@@ -1,8 +1,10 @@
-import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isCalendarDate, parseChangelogEntry, type ChangelogEntry } from "../page/changelog.ts";
 
 const isPlainFile = (path: string) => lstatSync(path, { throwIfNoEntry: false })?.isFile() === true;
+
+const isRealFolder = (path: string) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
 
 function readEntry(root: string, file: string): ChangelogEntry {
   const date = file.slice(0, -".json".length);
@@ -21,8 +23,10 @@ function readEntry(root: string, file: string): ChangelogEntry {
 
 export function loadChangelog(root: string): ChangelogEntry[] {
   const folder = join(root, "changelog");
-  if (!existsSync(folder)) return [];
+  if (!lstatSync(folder, { throwIfNoEntry: false })) return [];
+  for (const path of ["changelog", "page", "page/art"]) if (!isRealFolder(join(root, path))) throw new Error(`${path} must be a real folder, not a symlink`);
   const files = readdirSync(folder).filter((file) => file.endsWith(".json"));
+  for (const file of files) if (!isPlainFile(join(folder, file))) throw new Error(`changelog/${file} must be a plain file, not a symlink`);
   return files.map((file) => readEntry(root, file)).toSorted((left, right) => right.date.localeCompare(left.date));
 }
 

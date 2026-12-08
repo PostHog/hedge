@@ -17,7 +17,8 @@ The page links the full `CHANGELOG.md` on GitHub. It does not replace it.
 
 Each release is one file, `changelog/YYYY-MM-DD.json`. The file name owns the
 date: the build refuses a file whose name is not a calendar date, and it
-refuses a `date` key inside the file. The build reads every file, checks it,
+refuses a `date` key inside the file. The build also refuses a symlinked release
+file, and a symlinked `changelog/`, `page/`, or `page/art/` folder. The build reads every file, checks it,
 and shows the releases newest first.
 
 ```json
@@ -51,9 +52,10 @@ and shows the releases newest first.
 - `hog` names a PNG file in `page/art/`. Use only the files that are there.
   Never draw, change, or generate a hedgehog.
 - `prs` holds pull request numbers of the engine repository.
-- `link.to` is a relative route of the site, such as `slack/` or
-  `start/#how-it-works`. A link to a page the build does not make stops the
-  build.
+- `link.to` is a folder route of the site that ends in `/`, with an
+  optional `#anchor`, such as `slack/` or `start/#how-it-works`. A link to a
+  page the build does not make, or to an anchor that page does not have,
+  stops the build.
 - `link.fallbackTo` is a second route for builds without that page. A build
   without `--lesson-media` has no `learn/` pages, so a link to `learn/` needs
   a fallback. The site tests check both builds.

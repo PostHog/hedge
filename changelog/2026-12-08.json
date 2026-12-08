@@ -11,7 +11,7 @@
       "summary": "No Slack app of your own. Your hub starts a T3 Code thread and can post *live updates* back.",
       "bullets": [
         "The shared `@Hedge` app routes your own mentions and reactions to your hub.",
-        "Tag `@Hedge` again in the same Slack thread and the same T3 Code thread picks it up.",
+        "Tag `@Hedge` again in the same Slack thread, and the same T3 Code thread picks it up while Hedge still tracks it: for 31 days after its last Slack message, and while the thread exists.",
         "Replies stay private by default with an `:eyes:` reaction. Visible replies need router support and opt-in in the app's Home tab.",
         "If you ran your own Slack app before, pair your hub once with a copy-paste pairing code."
       ],
@@ -38,11 +38,11 @@
     {
       "slug": "sliders",
       "tag": "Control",
-      "title": "Two sliders. You set the pace.",
+      "title": "Two controls. You set the pace.",
       "summary": "*Mode* sets how much an agent decides alone. *Effort* sets the review level.",
       "bullets": [
         "Mode is `supervised`, `auto`, or `full`, granted on one question card per thread or per repository.",
-        "Effort sets the review level to `low`, `medium`, or `high`."
+        "Effort sets the review level of a pull request to `low`, `medium`, or `high` with `hedge proof level`."
       ],
       "hog": "robot-hog.png",
       "prs": [389, 451, 488],
@@ -80,11 +80,11 @@
       "slug": "cost",
       "tag": "Cost",
       "title": "See what each PR costs",
-      "summary": "Your hub estimates cost per thread and per pull request, with a nightly report.",
+      "summary": "Your hub estimates cost per thread and per pull request, with a nightly report. It needs the hub's *Own-account balancing* workflow.",
       "bullets": [
         "Run `hedge cost prs` to inspect estimated spend per pull request.",
         "A nightly hub job writes a daily cost report with `hedge cost report`.",
-        "Every number is an estimate calculated from local session records."
+        "Every number is an estimate from the proxy's request records and your session records."
       ],
       "hog": "burning-money-hog.png",
       "prs": [534, 535],
@@ -95,7 +95,7 @@
       "slug": "packs",
       "tag": "Packs",
       "title": "Bring your own packs",
-      "summary": "Publish a pack repo or a skills-only repo. Every outside source passes the *source gate* first.",
+      "summary": "Publish a pack repo or a skills-only repo. Every third-party pack source passes the *source gate* first.",
       "bullets": [
         "Added the `pack.json` schema, author guide, starter pack, and the Extend page.",
         "Before loading anything, the source gate fetches one commit without running code, builds a capability card, runs an AI audit, and asks you to approve that exact commit on a question card."
@@ -103,7 +103,7 @@
       "hog": "x-ray-hog.png",
       "prs": [616, 609, 617],
       "link": { "label": "Extend Hedge", "to": "extend/" },
-      "command": "/hedge add pack"
+      "command": "/hedge add pack <owner/repo>"
     },
     {
       "slug": "learn",
@@ -117,7 +117,7 @@
       ],
       "hog": "professor-hog.png",
       "prs": [581, 592, 509, 508, 507, 530],
-      "link": { "label": "Browse lessons", "to": "learn/", "fallbackTo": "start/#how-it-works" },
+      "link": { "label": "See how Hedge works", "to": "learn/", "fallbackTo": "start/#how-it-works" },
       "command": "/learn-hedge"
     }
   ],

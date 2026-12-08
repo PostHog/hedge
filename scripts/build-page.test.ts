@@ -777,14 +777,17 @@ describe("the site build", () => {
 });
 
 describe("the changelog route", () => {
-  const release = (date: string, title: string, highlights: ChangelogHighlight[]): ChangelogEntry => ({ date, throughCommit: "0123456789abcdef0123456789abcdef01234567", title, summary: "A short summary.", hog: "desk-hog.png", highlights });
+  const release = (date: string, title: string, highlights: ChangelogHighlight[], fixes?: ChangelogEntry["fixes"]): ChangelogEntry => ({ date, throughCommit: "0123456789abcdef0123456789abcdef01234567", title, summary: "A short summary.", hog: "desk-hog.png", highlights, ...(fixes ? { fixes } : {}) });
   const slack: ChangelogHighlight = { slug: "slack", tag: "Slack", title: "Tag @Hedge in Slack", summary: "Your hub posts *live updates* back.", bullets: ["Run `hedge slack-trigger check`."], hog: "phone-pair-hogs.png", prs: [12, 34], link: { label: "Pair your hub", to: "slack/" }, command: "/slack-pair" };
-  const sliders: ChangelogHighlight = { slug: "sliders", tag: "Control", title: "Two sliders", summary: "Mode and effort.", hog: "robot-hog.png", prs: [56], link: { label: "Browse lessons", to: "learn/", fallbackTo: "start/#how-it-works" } };
-  const fixture = [release("2026-12-08", "The older release", [slack, sliders]), release("2026-12-22", "The newer release", [{ ...slack, title: "Slack again" }])];
-  let twoReleases: SiteFiles;
-  let noLessons: SiteFiles;
+  const sliders: ChangelogHighlight = { slug: "sliders", tag: "Control", title: "Two controls", summary: "Mode and effort.", hog: "robot-hog.png", prs: [56], link: { label: "See how Hedge works", to: "learn/", fallbackTo: "start/#how-it-works" } };
+  const named = (slug: string): ChangelogHighlight => ({ ...slack, slug, title: `The ${slug} card` });
+  const older = release("2026-12-08", "The older release", [slack, sliders]);
+  const edges = release("2026-11-24", "Slugs that look like other ids", [named("h"), named("fixes"), named("slack"), named("slack-h")], [{ text: "A fix.", prs: [78] }]);
+  const fixture = [older, release("2026-12-22", "The newer release", [{ ...slack, title: "Slack again" }]), edges];
+  let threeReleases: SiteFiles;
+  let oneRelease: SiteFiles;
   beforeAll(async () => {
-    [twoReleases, noLessons] = await Promise.all([buildSite({ ...withLessons(), audience: "public", changelog: fixture }), buildSite({ audience: "public", lessons: [], changelog: fixture })]);
+    [threeReleases, oneRelease] = await Promise.all([buildSite({ ...withLessons(), audience: "public", changelog: fixture }), buildSite({ audience: "public", lessons: [], changelog: [older] })]);
   });
   const documentOf = (site: SiteFiles) => parsePage(page("changelog/index.html", site), `${siteOrigin}/changelog/index.html`).document;
 
@@ -793,58 +796,69 @@ describe("the changelog route", () => {
     expect(document.title).toBe("PostHog Hedge changelog: major updates and fixes");
     expect(document.querySelector("h1")!.textContent.replace(/\s+/g, " ").trim()).toBe("What's new in Hedge.");
     expect(linksOf("changelog/index.html", document.querySelector(".cl-hero .cta")!)).toEqual([["Every change in CHANGELOG.md", `https://github.com/${data.engineRepo}/blob/main/CHANGELOG.md`]]);
-    expect(document.querySelector(".cl-releases")).toBeNull();
     const first = document.getElementById("2026-12-08")!;
     expect(readText(first.querySelector(".cl-cover .cl-pill")!)).toBe("Dec 8, 2026 · 8 highlights");
-    expect([...first.querySelectorAll(".cl-card h3")].map(readText)).toEqual(["Tag @Hedge in Slack", "Starts on your Mac. Grows over SSH.", "Two sliders. You set the pace.", "Review rounds end", "One thread. A whole stack of PRs.", "See what each PR costs", "Bring your own packs", "New homepage. Better lessons."]);
+    expect([...first.querySelectorAll(".cl-card h3")].map(readText)).toEqual(["Tag @Hedge in Slack", "Starts on your Mac. Grows over SSH.", "Two controls. You set the pace.", "Review rounds end", "One thread. A whole stack of PRs.", "See what each PR costs", "Bring your own packs", "New homepage. Better lessons."]);
     expect(linksOf("changelog/index.html", first.querySelector(".cl-cover nav")!).map(([, target]) => target)).toEqual([...first.querySelectorAll(".cl-card")].map((card) => `changelog/index.html#${card.id}`));
-    expect(linksOf("changelog/index.html", document.getElementById("2026-12-08-learn")!).find(([label]) => label === "Browse lessons")).toEqual(["Browse lessons", "learn/index.html"]);
-    expect([...document.getElementById("2026-12-08-fixes")!.querySelectorAll("li")].map((fix) => [...fix.querySelectorAll("a")].map(readText))).toEqual([["#386", "#387"], ["#495", "#611"], ["#574"], ["#646"]]);
+    expect(linksOf("changelog/index.html", document.getElementById("2026-12-08-learn")!).find(([label]) => label === "See how Hedge works")).toEqual(["See how Hedge works", "learn/index.html"]);
+    expect([...first.querySelectorAll(".cl-fixes li")].map((fix) => [...fix.querySelectorAll("a")].map(readText))).toEqual([["#386", "#387"], ["#495", "#611"], ["#574"], ["#646"]]);
   });
 
-  test("two releases show newest first behind a release bar, and the same slug in both gets a date-prefixed anchor of its own", () => {
-    const document = documentOf(twoReleases);
-    expect([...document.querySelectorAll("article.cl-release")].map((article) => article.id)).toEqual(["2026-12-22", "2026-12-08"]);
-    expect(linksOf("changelog/index.html", document.querySelector('nav[aria-label="Releases"]')!)).toEqual([["Dec 22, 2026", "changelog/index.html#2026-12-22"], ["Dec 8, 2026", "changelog/index.html#2026-12-08"]]);
-    const cards = [...document.querySelectorAll(".cl-card")];
+  test("one release shows no release bar", () => {
+    const document = documentOf(oneRelease);
+    expect([[...document.querySelectorAll("article.cl-release")].map((article) => article.id), document.querySelector('nav[aria-label="Releases"]')]).toEqual([["2026-12-08"], null]);
+  });
+
+  test("releases show newest first behind a release bar, and the same slug in two releases gets a date-prefixed anchor of its own", () => {
+    const document = documentOf(threeReleases);
+    expect([...document.querySelectorAll("article.cl-release")].map((article) => article.id)).toEqual(["2026-12-22", "2026-12-08", "2026-11-24"]);
+    expect(linksOf("changelog/index.html", document.querySelector('nav[aria-label="Releases"]')!)).toEqual([["Dec 22, 2026", "changelog/index.html#2026-12-22"], ["Dec 8, 2026", "changelog/index.html#2026-12-08"], ["Nov 24, 2026", "changelog/index.html#2026-11-24"]]);
+    const cards = [...document.querySelectorAll(".cl-card")].filter((card) => !card.id.startsWith("2026-11-24"));
     expect(cards.map((card) => card.id)).toEqual(["2026-12-22-slack", "2026-12-08-slack", "2026-12-08-sliders"]);
-    expect(cards.map((card) => [card.querySelector(".cl-anchor")!.getAttribute("href"), card.querySelector(".cl-anchor")!.getAttribute("aria-label")])).toEqual([["#2026-12-22-slack", "Link to Slack again"], ["#2026-12-08-slack", "Link to Tag @Hedge in Slack"], ["#2026-12-08-sliders", "Link to Two sliders"]]);
+    expect(cards.map((card) => [card.querySelector(".cl-anchor")!.getAttribute("href"), card.querySelector(".cl-anchor")!.getAttribute("aria-label")])).toEqual([["#2026-12-22-slack", "Link to Slack again"], ["#2026-12-08-slack", "Link to Tag @Hedge in Slack"], ["#2026-12-08-sliders", "Link to Two controls"]]);
+    expect(localTargets("changelog/index.html", page("changelog/index.html", threeReleases)).filter((target) => !(target in threeReleases))).toEqual([]);
+  });
+
+  test("slugs that look like the ids of headings and fixes repeat no id, and each card keeps its public anchor", () => {
+    const document = documentOf(threeReleases);
     const ids = [...document.querySelectorAll("[id]")].map((element) => element.id);
     expect(ids.filter((id, index) => ids.indexOf(id) !== index)).toEqual([]);
-    expect(localTargets("changelog/index.html", page("changelog/index.html", twoReleases)).filter((target) => !(target in twoReleases))).toEqual([]);
+    expect(["2026-11-24-h", "2026-11-24-fixes", "2026-11-24-slack", "2026-11-24-slack-h"].map((id) => readText(document.getElementById(id)!.querySelector("h3")!))).toEqual(["The h card", "The fixes card", "The slack card", "The slack-h card"]);
+    expect(readText(document.getElementById("2026-11-24")!.querySelector(".cl-fixes h3")!)).toBe("Notable fixes");
   });
 
-  test("a card shows its command as plain selectable code with no copy button, its emphasis, and its pull requests behind a disclosure", () => {
-    const document = documentOf(twoReleases);
+  test("a card shows its command as plain code with no copy button, its emphasis, and its pull requests behind a disclosure", () => {
+    const document = documentOf(threeReleases);
     const card = document.getElementById("2026-12-08-slack")!;
-    expect(document.querySelectorAll("[data-copy]")).toHaveLength(0);
+    expect([...document.querySelectorAll("main button")].map(readText)).toEqual([]);
     expect(readText(card.querySelector("code.cl-cmd")!)).toBe("/slack-pair");
     expect(card.querySelector(".cl-summary em")!.textContent).toBe("live updates");
     expect(card.querySelector(".cl-bullets code")!.textContent).toBe("hedge slack-trigger check");
     expect(readText(card.querySelector("details.cl-prs summary")!)).toBe("2 PRs");
     expect(linksOf("changelog/index.html", card.querySelector("details.cl-prs")!)).toEqual([["#12", `https://github.com/${data.engineRepo}/pull/12`], ["#34", `https://github.com/${data.engineRepo}/pull/34`]]);
-    expect(card.querySelector(".cl-hog")!.getAttribute("data-wide")).toBe("true");
-    expect(document.getElementById("2026-12-08-sliders")!.querySelector(".cl-hog")!.hasAttribute("data-wide")).toBe(false);
   });
 
   test("changelog art that no other page uses is copied into assets/art", () => {
-    expect(["assets/art/robot-hog.png" in twoReleases, "assets/art/robot-hog.png" in files]).toEqual([true, true]);
-    expect(page("changelog/index.html", twoReleases)).toContain('src="../assets/art/robot-hog.png"');
+    expect(["assets/art/robot-hog.png" in threeReleases, "assets/art/robot-hog.png" in files]).toEqual([true, true]);
+    expect(page("changelog/index.html", threeReleases)).toContain('src="../assets/art/robot-hog.png"');
   });
 
   test("a link to the lessons falls back to its second route when the build has no lessons", () => {
-    const linkOf = (site: SiteFiles) => linksOf("changelog/index.html", documentOf(site).getElementById("2026-12-08-sliders")!).find(([label]) => label === "Browse lessons");
-    expect([linkOf(twoReleases), linkOf(noLessons)]).toEqual([["Browse lessons", "learn/index.html"], ["Browse lessons", "start/index.html#how-it-works"]]);
+    const linkOf = (site: SiteFiles) => linksOf("changelog/index.html", documentOf(site).getElementById("2026-12-08-sliders")!).find(([label]) => label === "See how Hedge works");
+    expect([linkOf(threeReleases), linkOf(oneRelease)]).toEqual([["See how Hedge works", "learn/index.html"], ["See how Hedge works", "start/index.html#how-it-works"]]);
+    expect(rendered("start/index.html").document.getElementById("how-it-works")).not.toBeNull();
   });
 
-  test("a link that leads to no page of the site stops the build", async () => {
-    const broken = [release("2026-12-08", "Broken", [{ ...slack, link: { label: "Nowhere", to: "nowhere/" } }])];
-    await expect(buildSite({ audience: "public", lessons: [], changelog: broken })).rejects.toThrow("changelog/2026-12-08.json: the link of slack leads to no page of the site: nowhere/");
+  test("a link to a page or an anchor the site does not have stops the build", async () => {
+    const broken = (to: string) => buildSite({ audience: "public", lessons: [], changelog: [release("2026-12-08", "Broken", [{ ...slack, link: { label: "Nowhere", to } }])] });
+    await expect(broken("nowhere/")).rejects.toThrow("changelog/2026-12-08.json: the link of slack leads to no page of the site: nowhere/");
+    await expect(broken("start/#no-such-anchor")).rejects.toThrow("changelog/2026-12-08.json: the link of slack leads to no #no-such-anchor on start/index.html");
   });
 
   test("only the changelog route carries the changelog styles, and with no release the site has no changelog route or link", async () => {
-    const styles = readFileSync(join(root, "page/changelog.css"), "utf8");
-    for (const [path, html] of pagesOf(files)) expect([path, html.includes(styles), html.match(/<style>/g)!.length]).toEqual(path === "changelog/index.html" ? [path, true, 2] : [path, false, 1]);
+    const window = rendered("changelog/index.html");
+    expect(window.getComputedStyle(window.document.querySelector(".cl-card")!).display).toBe("grid");
+    for (const [path, html] of pagesOf(files)) expect([path, /\.cl-card\b/.test(html.match(/<head>[\s\S]*?<\/head>/)![0])]).toEqual([path, path === "changelog/index.html"]);
     const none = await buildSite({ audience: "public", lessons: [], changelog: [] });
     expect([Object.keys(none).some((path) => path.startsWith("changelog/")), Object.values(none).some((content) => typeof content === "string" && content.includes("changelog/"))]).toEqual([false, false]);
   });

@@ -11,7 +11,7 @@ export type ChangelogEntry = { date: string; throughCommit: string; title: strin
 type Raw = Record<string, unknown>;
 
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const routeShape = /^(?:\.\/|(?:[a-z0-9][a-z0-9_-]*\/)+)(?:#[a-z0-9][a-z0-9_-]*)?$/;
+const routeShape = /^(?:[a-z0-9][a-z0-9_-]*\/)+(?:#[a-z0-9][a-z0-9_-]*)?$/;
 const slugShape = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const hogShape = /^[a-z0-9][a-z0-9._-]*\.png$/;
 const commitShape = /^[0-9a-f]{40}$/;
@@ -38,13 +38,13 @@ export const fmtEmphasis = (text: string) =>
     .map((part, index) => (index % 2 ? `<code>${part.slice(1, -1)}</code>` : part.replace(/\*([^\s*](?:[^*]*[^\s*])?)\*/g, "<em>$1</em>")))
     .join("");
 
-const routeFile = (to: string) => {
-  const path = to.replace(/#.*$/, "").replace(/^\.\//, "");
-  return path === "" ? "index.html" : `${path}index.html`;
+export const changelogLinkTarget = (to: string) => {
+  const [path = "", anchor] = to.split("#");
+  return { file: `${path}index.html`, anchor };
 };
 
 export const resolveChangelogLink = (link: ChangelogLink, routePaths: ReadonlySet<string>) =>
-  [link.to, link.fallbackTo].find((to): to is string => to !== undefined && isSafeRelativeRoute(to) && routePaths.has(routeFile(to)));
+  [link.to, link.fallbackTo].find((to): to is string => to !== undefined && isSafeRelativeRoute(to) && routePaths.has(changelogLinkTarget(to).file));
 
 export function parseChangelogEntry(date: string, raw: unknown): ChangelogEntry {
   const file = `changelog/${date}.json`;

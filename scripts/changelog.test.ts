@@ -1,13 +1,15 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../src/testing/git.ts";
+import { closePages, parsePage } from "../src/testing/page-dom.ts";
 import { cardId, fmtEmphasis, formatChangelogDate, isCalendarDate, isSafeRelativeRoute, parseChangelogEntry, resolveChangelogLink, type ChangelogEntry } from "../page/changelog.ts";
 import { changelogArtFiles, loadChangelog } from "./changelog.ts";
 
 const engineRoot = join(import.meta.dir, "..");
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
+afterAll(closePages);
 
 const commit = "0123456789abcdef0123456789abcdef01234567";
 
@@ -70,6 +72,21 @@ describe("loading changelog files", () => {
     expect(() => loadChangelog(root)).toThrow("page/art has no plain file linked-hog.png");
   });
 
+  test("a symlinked release file, changelog folder, or art folder stops the load", () => {
+    const linkedFile = engineWith({ "2026-12-08.json": entry() });
+    symlinkSync(join(linkedFile, "changelog/2026-12-08.json"), join(linkedFile, "changelog/2026-12-22.json"));
+    expect(() => loadChangelog(linkedFile)).toThrow("changelog/2026-12-22.json must be a plain file, not a symlink");
+    const elsewhere = engineWith({ "2026-12-08.json": entry() });
+    const linkedChangelog = engineWith({});
+    rmSync(join(linkedChangelog, "changelog"), { recursive: true });
+    symlinkSync(join(elsewhere, "changelog"), join(linkedChangelog, "changelog"));
+    expect(() => loadChangelog(linkedChangelog)).toThrow("changelog must be a real folder, not a symlink");
+    const linkedArt = engineWith({ "2026-12-08.json": entry() }, []);
+    rmSync(join(linkedArt, "page/art"), { recursive: true });
+    symlinkSync(join(elsewhere, "page/art"), join(linkedArt, "page/art"));
+    expect(() => loadChangelog(linkedArt)).toThrow("page/art must be a real folder, not a symlink");
+  });
+
   test("the art list names each file once, sorted", () => {
     const parsed = parseChangelogEntry("2026-12-08", entry({ highlights: [highlight(), highlight({ slug: "more", hog: "cover-hog.png" })] }));
     expect(changelogArtFiles([parsed, parsed])).toEqual(["cover-hog.png", "slack-hog.png"]);
@@ -127,7 +144,7 @@ describe("parsing a changelog entry", () => {
       expect([to, problemOf(entry({ highlights: [highlight({ link: { label: "Go", to } })] })).includes("highlights[0].link.to must be a relative site route")]).toEqual([to, true]);
     }
     expect(problemOf(entry({ highlights: [highlight({ link: { label: "Go", to: "learn/", fallbackTo: "//x/" } })] }))).toContain("highlights[0].link.fallbackTo must be a relative site route");
-    expect(["slack/", "start/#how-it-works", "learn/", "packs/pull-requests/", "./"].map(isSafeRelativeRoute)).toEqual([true, true, true, true, true]);
+    expect(["slack/", "start/#how-it-works", "learn/", "packs/pull-requests/", "./", "."].map(isSafeRelativeRoute)).toEqual([true, true, true, true, false, false]);
   });
 });
 
@@ -139,11 +156,15 @@ describe("changelog helpers", () => {
   });
 
   test("emphasis escapes all HTML first, keeps inline code literal, and marks only non-space-bounded stars", () => {
-    expect(fmtEmphasis("A *base read budget* and `hedge cost prs`.")).toBe("A <em>base read budget</em> and <code>hedge cost prs</code>.");
-    expect(fmtEmphasis("<script>alert('x')</script> & *<b>bold</b>*")).toBe("&#60;script&#62;alert(&#39;x&#39;)&#60;/script&#62; &#38; <em>&#60;b&#62;bold&#60;/b&#62;</em>");
-    expect(fmtEmphasis("`a *b* c` and *d*")).toBe("<code>a *b* c</code> and <em>d</em>");
-    expect(fmtEmphasis("2 * 3 * 4, ** and * spaced *")).toBe("2 * 3 * 4, ** and * spaced *");
-    expect(fmtEmphasis('`"><img src=x onerror=alert(1)>`')).toBe("<code>&#34;&#62;&#60;img src=x onerror=alert(1)&#62;</code>");
+    const shown = (text: string) => {
+      const paragraph = parsePage(`<p>${fmtEmphasis(text)}</p>`, "https://site.test/").document.querySelector("p")!;
+      return [paragraph.textContent, [...paragraph.querySelectorAll("*")].map((element) => `${element.tagName.toLowerCase()}:${element.textContent}`)];
+    };
+    expect(shown("A *base read budget* and `hedge cost prs`.")).toEqual(["A base read budget and hedge cost prs.", ["em:base read budget", "code:hedge cost prs"]]);
+    expect(shown("<script>alert('x')</script> & *<b>bold</b>*")).toEqual(["<script>alert('x')</script> & <b>bold</b>", ["em:<b>bold</b>"]]);
+    expect(shown("`a *b* c` and *d*")).toEqual(["a *b* c and d", ["code:a *b* c", "em:d"]]);
+    expect(shown("2 * 3 * 4, ** and * spaced *")).toEqual(["2 * 3 * 4, ** and * spaced *", []]);
+    expect(shown('`"><img src=x onerror=alert(1)>` "quoted" \'single\'')).toEqual(['"><img src=x onerror=alert(1)> "quoted" \'single\'', ['code:"><img src=x onerror=alert(1)>']]);
   });
 
   test("a link resolves to its route when the site has it, falls back when it does not, and is undefined when neither exists", () => {
@@ -152,7 +173,7 @@ describe("changelog helpers", () => {
     const lessons = { label: "Browse lessons", to: "learn/", fallbackTo: "start/#how-it-works" };
     expect([resolveChangelogLink(lessons, withLessons), resolveChangelogLink(lessons, withoutLessons)]).toEqual(["learn/", "start/#how-it-works"]);
     expect(resolveChangelogLink({ label: "Slack", to: "slack/" }, withoutLessons)).toBeUndefined();
-    expect(resolveChangelogLink({ label: "Home", to: "./" }, withoutLessons)).toBe("./");
+    expect(resolveChangelogLink({ label: "Home", to: "./" }, withoutLessons)).toBeUndefined();
     expect(resolveChangelogLink({ label: "Bad", to: "../index.html" }, new Set(["../index.html"]))).toBeUndefined();
     expect(cardId("2026-12-08", "slack")).toBe("2026-12-08-slack");
   });
