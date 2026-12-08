@@ -1,6 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
-import { linkLabelLimit, postLengthLimit, renderPost, renderPostLink, type PostLink } from "../../../slack-router/slack-text.ts";
+import { defaultLinkHosts, isDnsHostname, linkLabelLimit, postLengthLimit, renderPost, renderPostLink, type PostLink } from "../../../slack-router/slack-text.ts";
 import { markLifetimeMs } from "../../../slack-router/store.ts";
 import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import type { Mark } from "./marker.ts";
@@ -144,6 +144,56 @@ export async function boundedText(stdin: ReadableStream<Uint8Array>): Promise<st
   return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
 }
 
+const httpsCandidate = /https:\/\/[^\s<>|[\]`"']+/gi;
+const slackLabeledLink = /<https:\/\/[^<>|\s]+\|([^<>]*)>/g;
+const slackBareUrl = /<(https:\/\/[^<>|\s]+)>/g;
+const markdownLabeledLink = /\[([^[\]\n]+)\]\(https:\/\/(?:[^\s<>|[\]`()]|\([^\s<>|[\]`()]*\))+\)/g;
+const unescapeSlack = (value: string) => value.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+const visibleSlack = (mrkdwn: string) => unescapeSlack(mrkdwn.replace(slackLabeledLink, "$1").replace(slackBareUrl, "$1"));
+const visibleMarkdown = (text: string) =>
+  unescapeSlack(
+    text
+      .replace(markdownLabeledLink, (_, label: string) => label.replaceAll("\t", ""))
+      .replace(slackLabeledLink, (_, label: string) => label.replaceAll("\t", "")),
+  );
+
+function trimClosingParens(url: string) {
+  let balance = 0;
+  let end = 0;
+  for (; end < url.length; end += 1) {
+    if (url[end] === "(") balance += 1;
+    else if (url[end] === ")") {
+      if (balance === 0) break;
+      balance -= 1;
+    }
+  }
+  return url.slice(0, end);
+}
+
+function renderedVariants(text: string, base: string | undefined): string[] {
+  const variants = new Set<string>([text, visibleMarkdown(text)]);
+  if (base !== undefined) {
+    variants.add(base);
+    variants.add(visibleSlack(base));
+    variants.add(visibleMarkdown(base));
+  }
+  const hosts = new Set(defaultLinkHosts);
+  for (const match of text.matchAll(httpsCandidate)) {
+    const parsed = URL.parse(trimClosingParens(match[0]).replaceAll("&amp;", "&"));
+    if (!parsed) continue;
+    variants.add(parsed.href);
+    if (isDnsHostname(parsed.hostname)) hosts.add(parsed.hostname);
+  }
+  if (hosts.size > defaultLinkHosts.length) {
+    const wide = renderPost(text, [...hosts]);
+    if (wide !== undefined) {
+      variants.add(wide);
+      variants.add(visibleSlack(wide));
+    }
+  }
+  return [...variants];
+}
+
 const containsToken = (text: string, tokens: string[]) => {
   const lower = text.toLowerCase();
   return tokens.some((token) => lower.includes(token));
@@ -151,9 +201,7 @@ const containsToken = (text: string, tokens: string[]) => {
 
 export function holdsToken(text: string, tokens: string[]) {
   if (tokens.length === 0) return false;
-  if (containsToken(text, tokens)) return true;
-  const rendered = renderPost(text);
-  return rendered !== undefined && containsToken(rendered, tokens);
+  return renderedVariants(text, renderPost(text)).some((candidate) => containsToken(candidate, tokens));
 }
 
 function secretsIn(text: string, scan: SecretScan): string[] | undefined {
@@ -170,11 +218,13 @@ export function replyProblem(text: string, scan: SecretScan = secretKinds): stri
   if (controlCharacters.test(text)) return "it holds control characters";
   const rendered = renderPost(text);
   if (!rendered) return `it is empty, or longer than ${postLengthLimit} characters once rendered for Slack`;
-  const kinds = secretsIn(text, scan);
-  const renderedKinds = secretsIn(rendered, scan);
-  if (!kinds || !renderedKinds) return "Hedge could not check it for secrets";
-  const found = [...new Set([...kinds, ...renderedKinds])];
-  if (found.length) return `it looks like it holds a ${found.join(", ")}`;
+  const found = new Set<string>();
+  for (const candidate of renderedVariants(text, rendered)) {
+    const kinds = secretsIn(candidate, scan);
+    if (!kinds) return "Hedge could not check it for secrets";
+    for (const kind of kinds) found.add(kind);
+  }
+  if (found.size) return `it looks like it holds a ${[...found].join(", ")}`;
   return undefined;
 }
 

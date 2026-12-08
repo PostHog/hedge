@@ -83,36 +83,62 @@ function counted(state: PostState, rendered: string | undefined, source: string)
   return { kind: "slack", text: rendered };
 }
 
+type ImageBrackets = { square: ReadonlyMap<number, number>; paren: ReadonlyMap<number, number> };
+
 function backtickRun(line: string, at: number) {
   let end = at;
   while (line[end] === "`") end += 1;
   return end - at;
 }
 
-function codeSpanAt(line: string, at: number, unmatched: Set<number>): Found | undefined {
-  if (line[at] !== "`") return undefined;
-  const run = backtickRun(line, at);
-  const afterOpen = at + run;
-  if (unmatched.has(run)) return { token: { kind: "plain", text: line.slice(at, afterOpen) }, end: afterOpen };
-  let scan = afterOpen;
-  while (scan < line.length) {
-    if (line[scan] !== "`") {
-      scan += 1;
+function backtickPairs(line: string) {
+  const nextByLength = new Map<number, number>();
+  const pairs = new Map<number, number>();
+  let at = line.length;
+  while (at > 0) {
+    if (line[at - 1] !== "`") {
+      at -= 1;
       continue;
     }
-    const found = backtickRun(line, scan);
-    if (found === run) return { token: { kind: "plain", text: line.slice(at, scan + found) }, end: scan + found };
-    scan += found;
+    let start = at - 1;
+    while (start > 0 && line[start - 1] === "`") start -= 1;
+    const run = at - start;
+    const next = nextByLength.get(run);
+    if (next !== undefined) pairs.set(start, next + run);
+    nextByLength.set(run, start);
+    at = start;
   }
-  unmatched.add(run);
-  return { token: { kind: "plain", text: line.slice(at, afterOpen) }, end: afterOpen };
+  return pairs;
+}
+
+function bracketEnds(line: string, open: string, close: string) {
+  const stack: number[] = [];
+  const ends = new Map<number, number>();
+  for (let at = 0; at < line.length; at += 1) {
+    if (line[at] === open) stack.push(at);
+    else if (line[at] === close && stack.length > 0) ends.set(stack.pop()!, at);
+  }
+  return ends;
+}
+
+function codeSpanAt(line: string, at: number, pairs: ReadonlyMap<number, number>): Found | undefined {
+  if (line[at] !== "`") return undefined;
+  const end = pairs.get(at) ?? at + backtickRun(line, at);
+  return { token: { kind: "plain", text: line.slice(at, end) }, end };
+}
+
+function imageAt(line: string, at: number, brackets: ImageBrackets | undefined): Found | undefined {
+  if (!brackets || line[at] !== "!" || line[at + 1] !== "[") return undefined;
+  const close = brackets.square.get(at + 1);
+  if (close === undefined || line[close + 1] !== "(") return undefined;
+  const end = brackets.paren.get(close + 1);
+  if (end === undefined) return undefined;
+  return { token: { kind: "plain", text: line.slice(at, end + 1) }, end: end + 1 };
 }
 
 function markdownLinkAt(line: string, at: number, state: PostState): Found | undefined {
-  const image = line[at] === "!" && line[at + 1] === "[";
-  const open = image ? at + 1 : at;
-  if (line[open] !== "[") return undefined;
-  let close = open + 1;
+  if (line[at] !== "[") return undefined;
+  let close = at + 1;
   while (close < line.length && line[close] !== "[" && line[close] !== "]") close += 1;
   if (line[close] !== "]" || line[close + 1] !== "(") return undefined;
   let end = close + 2;
@@ -129,9 +155,9 @@ function markdownLinkAt(line: string, at: number, state: PostState): Found | und
     }
   }
   const source = line.slice(at, end + 1);
-  const label = line.slice(open + 1, close);
+  const label = line.slice(at + 1, close);
   const url = line.slice(close + 2, end);
-  if (image || label.length === 0 || url.length === 0) return { token: { kind: "plain", text: source }, end: end + 1 };
+  if (label.length === 0 || url.length === 0 || unsafeInLink.test(url)) return { token: { kind: "plain", text: source }, end: end + 1 };
   return { token: counted(state, slackLink(url, label, state.hosts), source), end: end + 1 };
 }
 
@@ -192,11 +218,12 @@ function bareLinkAt(line: string, at: number, state: PostState): Found | undefin
 
 function inlineTokens(line: string, state: PostState) {
   const tokens: Token[] = [];
-  const unmatchedTicks = new Set<number>();
+  const ticks = line.includes("`") ? backtickPairs(line) : new Map<number, number>();
+  const images = line.includes("![") ? { square: bracketEnds(line, "[", "]"), paren: bracketEnds(line, "(", ")") } : undefined;
   let textStart = 0;
   let at = 0;
   while (at < line.length) {
-    const found = codeSpanAt(line, at, unmatchedTicks) ?? markdownLinkAt(line, at, state) ?? angleAt(line, at, state) ?? bareLinkAt(line, at, state);
+    const found = codeSpanAt(line, at, ticks) ?? imageAt(line, at, images) ?? markdownLinkAt(line, at, state) ?? angleAt(line, at, state) ?? bareLinkAt(line, at, state);
     if (!found) {
       at += 1;
       continue;

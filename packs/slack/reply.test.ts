@@ -507,6 +507,37 @@ describe("the reply socket on the hub", () => {
     expect(rig.writes).toHaveLength(0);
   });
 
+  test("scans normalized custom-host URLs and rendered forms when checking secrets and tokens", async () => {
+    const joined = "https://custom.example/secret-token";
+    const rig = await socketRig({ scan: (text) => (text.includes(joined) ? ["custom token"] : []) });
+    const result = await rig.reply("see [doc](https://custom.example/drop/../secret-token)");
+    const labelRig = await socketRig({ scan: (text) => (text.includes("<https://custom.example/a|x ¦ y>") ? ["custom label"] : []) });
+    const labelResult = await labelRig.reply("[x | y](https://custom.example/a)");
+
+    expect(result).toEqual([400, { ok: false, code: "invalid", message: "it looks like it holds a custom token" }]);
+    expect(labelResult).toEqual([400, { ok: false, code: "invalid", message: "it looks like it holds a custom label" }]);
+    expect(rig.writes).toHaveLength(0);
+    expect(labelRig.writes).toHaveLength(0);
+  });
+
+  test("refuses secrets and reply tokens split across link syntax or stripped tabs on default and extra router hosts", async () => {
+    const rig = await socketRig();
+    const secretCases = [
+      `${slackShaped.slice(0, 5)}[${slackShaped.slice(5)}](https://github.com/a)`,
+      `[${slackShaped.slice(0, 5)}](https://github.com/a)[${slackShaped.slice(5)}](https://github.com/b)`,
+      `[${slackShaped.slice(0, 5)}\t${slackShaped.slice(5)}](https://custom.example/a)`,
+      `<https://custom.example/a|${slackShaped.slice(0, 5)}\t${slackShaped.slice(5)}>`,
+    ];
+    const tokenCases = [
+      `${rig.token.slice(0, 32)}[${rig.token.slice(32)}](https://github.com/a)`,
+      `[${rig.token.slice(0, 32)}](https://custom.example/a)[${rig.token.slice(32)}](https://custom.example/b)`,
+      `[${rig.token.slice(0, 32)}\t${rig.token.slice(32)}](https://custom.example/a)`,
+    ];
+    for (const body of secretCases) expect(await rig.reply(body)).toEqual([400, { ok: false, code: "invalid", message: "it looks like it holds a Slack token" }]);
+    for (const body of tokenCases) expect(await rig.reply(body)).toEqual([400, { ok: false, code: "invalid", message: "it holds a reply token" }]);
+    expect(rig.writes).toHaveLength(0);
+  });
+
   test("refuses the text when the secret check fails", async () => {
     const rig = await socketRig({ scan: () => { throw new Error("broken"); } });
 

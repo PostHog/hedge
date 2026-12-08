@@ -87,8 +87,12 @@ describe("renderPost links only to allowed hosts", () => {
     expect(renderPost("[q](https://github.com/a?b=1&c=2)")).toBe("<https://github.com/a?b=1&amp;c=2|q>");
     expect(renderPost("[case](https://GitHub.com/a)")).toBe("<https://github.com/a|case>");
     expect(renderPost("![alt](https://github.com/a.png)")).toBe("![alt](https://github.com/a.png)");
+    expect(renderPost("![a [b]](https://github.com/a.png)")).toBe("![a [b]](https://github.com/a.png)");
+    expect(renderPost('![alt](https://github.com/a.png "title")')).toBe('![alt](https://github.com/a.png "title")');
+    expect(renderPost("![alt](<https://github.com/a.png>)")).toBe("![alt](&lt;https://github.com/a.png&gt;)");
     expect(renderPost("[](https://github.com/a)")).toBe("[](https://github.com/a)");
     expect(renderPost("[x](https://github.com/a|b)")).toBe("[x](https://github.com/a|b)");
+    expect(renderPost("[x](https://github.com/a|b/../c)")).toBe("[x](https://github.com/a|b/../c)");
     expect(renderPost("[t3](https://app.t3.codes/threads/a)")).toBe("<https://app.t3.codes/threads/a|t3>");
   });
 
@@ -178,9 +182,11 @@ describe("renderPost keeps Slack syntax plain", () => {
   });
 
   test("hostile input renders in linear time", () => {
-    for (const piece of ["[", "[a](b", "[a](https://github.com/(", "<", "<https://", "<https://a|<", "` ", "`` ", "``` ", "https://", "**", "~~", "** ", "[a](", "![a](https://github.com/a)", "[](https://github.com/a)"]) {
+    for (const piece of ["[", "[a](b", "[a](https://github.com/(", "<", "<https://", "<https://a|<", "` ", "`` ", "``` ", "https://", "**", "~~", "** ", "[a](", "![a](https://github.com/a)", "![a](b", "[](https://github.com/a)"]) {
       expect(renderPost(piece.repeat(50_000))).toBeUndefined();
     }
+    const ascendingTicks = Array.from({ length: 320 }, (_, index) => "`".repeat(index + 1)).join(" ");
+    expect(renderPost(ascendingTicks)).toBeUndefined();
   });
 });
 
