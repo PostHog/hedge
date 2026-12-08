@@ -97,12 +97,18 @@ async function askedOf(request: Request, field: Field): Promise<Asked | string> 
 
 const mediaType = (request: Request) => (request.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
 
-function contentProblem(kind: Kind, { token, value }: Asked, deps: ReplyServerDeps): string | undefined {
+function shapeProblem(kind: Kind, { token, value }: Asked, deps: ReplyServerDeps): string | undefined {
   if (kind === "react") return isAgentReaction(value) ? undefined : `the emoji is not one of ${agentReactions.join(", ")}`;
-  const held = [token, ...Object.keys(replyTokensOf(deps.statePath))];
-  if (kind === "unmute") return !isUnmuteKey(value) ? `the unmuteKey is not ${unmuteKeyShape}` : held.some((one) => one.toLowerCase().includes(value)) ? "the unmuteKey is part of a reply token" : undefined;
-  if (holdsToken(value, held)) return "it holds a reply token";
+  if (kind === "unmute") return !isUnmuteKey(value) ? `the unmuteKey is not ${unmuteKeyShape}` : token.toLowerCase().includes(value) ? "the unmuteKey is part of a reply token" : undefined;
+  if (holdsToken(value, [token])) return "it holds a reply token";
   return kind === "status" ? statusProblem(value, deps.scan) : replyProblem(value, deps.scan);
+}
+
+function storedTokenProblem(kind: Kind, value: string, held: ReplyTokens): string | undefined {
+  if (kind === "react") return undefined;
+  const tokens = Object.keys(held);
+  if (kind === "unmute") return tokens.some((one) => one.toLowerCase().includes(value)) ? "the unmuteKey is part of a reply token" : undefined;
+  return holdsToken(value, tokens) ? "it holds a reply token" : undefined;
 }
 
 async function answer(request: Request, deps: ReplyServerDeps, stopping: () => boolean): Promise<Response> {
@@ -115,31 +121,34 @@ async function answer(request: Request, deps: ReplyServerDeps, stopping: () => b
   if (kind !== "reply" && kind !== "unmute" && !verbosityAllows(verbosity, kind)) return Response.json(refused("denied", verbosityRefusal(kind, verbosity)), { status: 403 });
   const asked = await askedOf(request, fieldOf[kind]);
   if (typeof asked === "string") return refusal(400, asked);
-  const problem = contentProblem(kind, asked, deps);
+  const problem = shapeProblem(kind, asked, deps);
   if (problem) return refusal(400, problem);
-  const written = await posted(kind, asked, request.signal, deps, stopping);
-  deps.log(`${logName[kind]}: ${written.ok ? doneWord[kind] : `${written.code}${written.unknown ? ", outcome unknown" : ""}`}`);
-  return Response.json(written);
+  const result = await posted(kind, asked, request.signal, deps, stopping);
+  if ("rejected" in result) return refusal(400, result.rejected);
+  deps.log(`${logName[kind]}: ${result.ok ? doneWord[kind] : `${result.code}${result.unknown ? ", outcome unknown" : ""}`}`);
+  return Response.json(result);
 }
 
-function withHint(written: Written, held: ReplyTokens, entry: ReplyToken, now: number): Written {
-  if (written.ok || !hintedCodes.includes(written.code) || ownerChoices.includes(written.message ?? "") || !newerToken(held, entry, now)) return written;
+function withHint(written: Written, held: ReplyTokens, entry: ReplyToken, now: number, activePairing?: string): Written {
+  if (written.ok || !hintedCodes.includes(written.code) || ownerChoices.includes(written.message ?? "") || !newerToken(held, entry, now, activePairing)) return written;
   return { ...written, message: `${written.message || writeCauses[written.code]} (${newerTokenHint})` };
 }
 
-async function posted(kind: Kind, { token, value }: Asked, ended: AbortSignal, deps: ReplyServerDeps, stopping: () => boolean): Promise<Written> {
+async function posted(kind: Kind, { token, value }: Asked, ended: AbortSignal, deps: ReplyServerDeps, stopping: () => boolean): Promise<Written | { rejected: string }> {
   if (stopping()) return refused("unavailable", "the Slack trigger on the hub is stopping");
   const paired = await deps.stillPaired();
   const held = replyTokensOf(deps.statePath);
   const entry = tokenEntry(held, token);
   if (!entry || entry.team !== deps.paired.team || entry.user !== deps.paired.user || deps.now() >= entry.expiresAt) return refused("denied", "the token is unknown, expired, or from another pairing");
   if (!paired) return refused("denied", "the hub was paired again since this token was made");
+  const leaked = storedTokenProblem(kind, value, held);
+  if (leaked) return { rejected: leaked };
   if (kind === "status" && !isStatusKey(entry.statusKey)) return refused("denied", "this token has no status message, because a Hedge before status messages made it; use the token of a newer mark");
   if (!deps.link.takesWrites()) return noWrites;
   if (!deps.link.visibleReplies()) return refused("denied", "visible replies are off for you");
   if (ended.aborted || stopping()) return refused("unavailable", "the request ended before Hedge sent it");
   if (kind === "unmute" && deps.link.threadMute?.() !== true) return noThreadMute;
-  const write = async (action: RouterWriteAction) => withHint((await deps.link.write(entry.eventId, action)) ?? noWrites, replyTokensOf(deps.statePath), entry, deps.now());
+  const write = async (action: RouterWriteAction) => withHint((await deps.link.write(entry.eventId, action)) ?? noWrites, replyTokensOf(deps.statePath), entry, deps.now(), deps.paired.fingerprint);
   if (kind === "react" && isAgentReaction(value)) return write({ action: "agent-react", emoji: value });
   if (kind === "unmute") return write({ action: "unmute", unmuteKey: value });
   const link = threadLink(entry, (shown) => !holdsToken(shown, [token, ...Object.keys(held)]) && !holdsSecret(shown, deps.scan));

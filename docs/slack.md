@@ -729,11 +729,13 @@ hedge set slack.verbosity=updates
   the prompt says that the thread's first status edits the message if it
   shows, or posts it. The log names only the error code and the outcome,
   never the router's own words. A retry of the same start never posts it
-  again, also after a restart. While the hub stops, the trigger starts no T3
-  thread: the mark waits, and the trigger starts it after the restart. When
-  the trigger gives up on the start after a day, or cannot confirm that T3
-  started the thread, it edits the first status to say so, so the message
-  does not stay at `Working on it...`.
+  again, also after a restart. While the hub stops during a live start, the
+  trigger starts no T3 thread: the mark waits, and the trigger starts it after
+  the restart. When the trigger gives up on the start after a day and T3 never
+  took the launch, it verifies the pairing and owner again and edits the first
+  status to say so, so the message does not stay at `Working on it...`. When T3
+  may already have started the thread, the trigger leaves the status alone so
+  it cannot overwrite an update from the running thread.
 
 The reactions are `wave`, `thinking_face`, `mag`, `wrench`, `rocket`,
 `tada`, `sparkles`, `bulb`, `memo` and `warning`. A thread cannot remove a

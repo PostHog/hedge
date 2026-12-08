@@ -309,7 +309,7 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
   };
   const replies = stop.aborted
     ? undefined
-    : await serveReplies({ home: deps.home, stateDir: deps.stateDir, statePath: trigger.statePath, paired: { team: pairing.team, user: pairing.user }, stillPaired: async () => !(await changed()), link, now: trigger.now, log, verbosity }).catch((error: Error) => void log(`shared Slack app: T3 threads cannot reply in Slack: ${error.message}`));
+    : await serveReplies({ home: deps.home, stateDir: deps.stateDir, statePath: trigger.statePath, paired: { team: pairing.team, user: pairing.user, fingerprint: fingerprintOf(pairing.signingKey) }, stillPaired: async () => !(await changed()), link, now: trigger.now, log, verbosity }).catch((error: Error) => void log(`shared Slack app: T3 threads cannot reply in Slack: ${error.message}`));
   serving = replies !== undefined;
   const allowed = async () => {
     if (stop.aborted) return false;

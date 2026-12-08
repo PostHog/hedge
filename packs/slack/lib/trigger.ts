@@ -192,10 +192,8 @@ async function launchTrigger(trigger: Trigger, deps: TriggerDeps): Promise<{ rep
     const outcome: Outcome = await start(trigger, key, pending, deps, locks).catch((error: Error): Outcome => ({ failed: error.message }));
     if ("deferred" in outcome) return void (outcome.deferred && deps.log(`${key}: ${outcome.deferred}`));
     if ("ended" in outcome) {
-      const ended = readState(deps.statePath).pending[key];
       await forget(key, deps, true, outcome.unused);
       deps.log(`${key}: ${outcome.ended}`);
-      await finishInitialStatus(key, ended, unconfirmedStatus, deps);
       return void (await reply(trigger, key, outcome.thread, deps, outcome.tell));
     }
     if ("gone" in outcome) {
@@ -399,7 +397,7 @@ export async function retryPending(deps: TriggerDeps): Promise<void> {
       const kept = !!mayHaveStarted(entry);
       await forget(key, deps, kept);
       deps.log(`${key}: gave up after a day without a confirmed start${kept ? "; T3 may have started it, so the same message starts nothing for 31 days" : ""}`);
-      await finishInitialStatus(key, entry, kept ? unconfirmedStatus : notStartedStatus, deps);
+      if (!kept) await finishInitialStatus(key, entry, notStartedStatus, deps);
       if (entry.upgrading && entry.where) await reply(trigger, key, entry.rootTs, deps, [{ text: `Hedge gave up on this follow-up: ${entry.where} did not update to a Hedge that can take it within a day. Mention Hedge again once it has.` }]);
       continue;
     }
@@ -795,11 +793,12 @@ async function postInitialStatus(key: string, trigger: Trigger, statusKey: strin
 }
 
 export const notStartedStatus = "Could not start a T3 thread. Mention Hedge again to retry.";
-export const unconfirmedStatus = "Could not confirm that a T3 thread started.";
 
 async function finishInitialStatus(key: string, entry: Pending | undefined, text: string, deps: TriggerDeps) {
   const eventId = entry?.trigger.eventId;
   if (!entry?.initialStatusAttempted || entry.initialStatus === "skipped" || !eventId || !isStatusKey(entry.statusKey)) return;
+  if (deps.stop?.aborted || deps.router.visibleReplies?.() !== true) return;
+  if (!sameOwner(entry.trigger.mark, deps.paired) || (await pairingNow(deps)) !== "match") return;
   if (deps.stop?.aborted || deps.router.visibleReplies?.() !== true) return;
   const outcome = await settledWrite(eventId, { action: "status", statusKey: entry.statusKey, text }, deps);
   if (deliveryOf(outcome) !== "posted") deps.log(`${key}: could not finish the first status (${codeOf(outcome)})`);

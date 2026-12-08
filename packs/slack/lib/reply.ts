@@ -12,7 +12,7 @@ export const verbosities = ["quiet", "updates", "live"] as const;
 export type Verbosity = (typeof verbosities)[number];
 export type AgentWrite = "react" | "status";
 export type AgentAbilities = { agentReactions: boolean; status: boolean };
-export type Owned = { team: string; user: string };
+export type Owned = { team: string; user: string; fingerprint?: string };
 export type SecretScan = (text: string) => string[];
 
 export const replySocketName = "reply.sock";
@@ -80,9 +80,10 @@ function tokenOf(value: unknown): ReplyToken | undefined {
 
 export const isTokenSeq = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 
-export function newerToken(tokens: ReplyTokens, entry: ReplyToken, now: number): boolean {
+export function newerToken(tokens: ReplyTokens, entry: ReplyToken, now: number, activePairing?: string): boolean {
   const { threadKey, seq, pairing } = entry;
   if (!threadKey || seq === undefined || !pairing) return false;
+  if (activePairing !== undefined && pairing !== activePairing) return false;
   return Object.values(tokens).some((other) => other.threadKey === threadKey && other.pairing === pairing && other.team === entry.team && other.user === entry.user && other.expiresAt > now && other.seq !== undefined && other.seq > seq);
 }
 

@@ -462,7 +462,7 @@ const writeStdout = async (text: string) => {
 /** A node of the profile, or a Mac on a profile with a hub, runs a hub command on the hub over the one SSH path, with this terminal. Any other machine is told where it runs. When ssh exits 255, it exits 1, so a caller can fall back to another way. */
 async function runOnHub(name: string, { args, noteFailure }: HubArgs, plan: Plan, options: CliOptions) {
   if (!plan.pullsFromHub) throw new Error(`hedge ${name} runs on the hub${plan.hub ? `, ${plan.hub}` : ""}. Run it there.`);
-  const answer = await (options.capture ?? spawnRunner)(onHub(plan.hub!, [name, ...args]), { inherit: true });
+  const answer = await (options.capture ?? spawnRunner)(onHub(plan.hub!, [name, ...args]), noteFailure ? {} : { inherit: true });
   const fail = options.fail ?? options.print;
   for (const line of lines(answer.stdout)) options.print(line);
   for (const line of lines(answer.stderr ?? "")) fail(line);

@@ -43,7 +43,7 @@ ${formatting}`;
 const unmuteHelp = `${unmuteUsage}
 
 Turns Hedge's posts in the Slack thread that started this T3 thread back on, after its owner chose Mute there.
-Unmutes only when the owner explicitly asked to unmute and resume Slack replies; a request to post a reply is not permission to unmute.
+Run only when the owner explicitly asked to unmute and resume Slack replies; a request to post a reply is not permission to unmute.
 It needs a live reply token, which works for 25 hours after the mark. After that, the owner mentions Hedge in the Slack thread again for a new token.
 Hedge makes a new unmute key when you leave out --key. When the outcome is unknown, the command prints the key: run it again with that --key, never without it, so the router does the unmute once.
 The key is ${unmuteKeyShape}. It is not the reply token, nor any part of it.`;
@@ -142,16 +142,27 @@ function unmuteArgsOf(args: string[]): UnmuteArgs | string {
   return key === undefined ? { token } : { token, key };
 }
 
-const settledAnswers = ["Hedge did not", "Retry with --key", "Usage:"];
+const settledStdoutLines = [
+  /^Hedge did not unmute the Slack thread(?::|\.)/,
+  /^Usage: hedge slack-reply unmute /,
+  /^hedge slack-reply unmute: outcome unknown\. .*Retry with --key [a-f0-9]{32}(?:$|\s)/,
+];
+
+const hasSettledStdout = (stdout: string) =>
+  stdout
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .some((line) => settledStdoutLines.some((pattern) => pattern.test(line)));
 
 export function slackReplyHubArgs(args: string[]): HubArgs {
   if (args[0] !== "unmute") return { args };
   const parsed = unmuteArgsOf(args.slice(1));
   if (typeof parsed === "string") return { args };
-  const key = parsed.key ?? newUnmuteKey();
-  const note = `hedge slack-reply unmute: outcome unknown. Check the Slack thread, and if you retry, pass --key ${key} (do not drop --key).`;
-  const settled = (stdout: string, stderr: string) => settledAnswers.some((said) => stdout.includes(said) || stderr.includes(said));
-  return { args: parsed.key ? args : [...args, "--key", key], noteFailure: (code, stdout, stderr) => (code === 0 || settled(stdout, stderr) ? undefined : note) };
+  const generated = parsed.key === undefined ? newUnmuteKey() : undefined;
+  const note = generated
+    ? `hedge slack-reply unmute: outcome unknown. Check the Slack thread, and if you retry, pass --key ${generated} (do not drop --key).`
+    : "hedge slack-reply unmute: outcome unknown. Check the Slack thread, and if you retry, pass the same --key value you supplied (do not drop --key).";
+  return { args: generated ? [...args, "--key", generated] : args, noteFailure: (code, stdout) => (code === 0 || hasSettledStdout(stdout) ? undefined : note) };
 }
 
 function unmuteArgsProblem(args: string[]): string | undefined {

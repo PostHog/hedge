@@ -14,7 +14,7 @@ import { slackReply, type ReplyCommandDeps } from "./lib/reply-command.ts";
 import { ReplySocketRefused, serveReplies, type ReplyServer } from "./lib/reply-socket.ts";
 import { markSource } from "./lib/shared.ts";
 import { slackApi } from "./lib/slack.ts";
-import { admitTrigger, initialStatusText, notStartedStatus, unconfirmedStatus, type Started, type TriggerDeps } from "./lib/trigger.ts";
+import { admitTrigger, initialStatusText, notStartedStatus, type Started, type TriggerDeps } from "./lib/trigger.ts";
 import { pairHome } from "./router-testing.ts";
 import { startSlackStub } from "./testing.ts";
 
@@ -249,11 +249,8 @@ describe("a reply token for a T3 thread", () => {
     expect(rig.state().pending["C1:100.1:reaction"].initialStatusAttempted).toBeUndefined();
   });
 
-  test.each([
-    ["T3 never started the thread", { failed: "T3 is down" }, notStartedStatus],
-    ["T3 may have started the thread", { failed: "T3 did not answer", reachedT3: true as const }, unconfirmedStatus],
-  ])("a start given up after a day edits the first status once, when %s", async (_, failure, text) => {
-    const rig = await issuing({ verbosity: "live", answers: [failure] });
+  test("a start given up after a day edits the first status once when T3 never started the thread", async () => {
+    const rig = await issuing({ verbosity: "live", answers: [{ failed: "T3 is down" }] });
     await rig.admit(reaction("t3code"));
     rig.later(day + 1);
     await rig.source.retry();
@@ -261,16 +258,39 @@ describe("a reply token for a T3 thread", () => {
     const statusKey = statusWrites(rig)[0]!.action === "status" ? (statusWrites(rig)[0] as { statusKey: string }).statusKey : "";
     expect(statusWrites(rig)).toEqual([
       { eventId: "Ev1", action: "status", statusKey, text: initialStatusText },
-      { eventId: "Ev1", action: "status", statusKey, text },
+      { eventId: "Ev1", action: "status", statusKey, text: notStartedStatus },
     ]);
     expect(rig.state().pending).toEqual({});
   });
 
-  test("a start that T3 may have taken on a lost box edits the first status to say Hedge could not confirm it", async () => {
+  test("a start given up after a day when T3 may have started leaves the live status alone so an agent edit is not overwritten", async () => {
+    const rig = await issuing({ verbosity: "live", answers: [{ failed: "T3 did not answer", reachedT3: true as const }] });
+    await rig.admit(reaction("t3code"));
+    rig.later(day + 1);
+    await rig.source.retry();
+
+    expect(statusWrites(rig).map((write) => (write as { text: string }).text)).toEqual([initialStatusText]);
+    expect(rig.state().pending).toEqual({});
+  });
+
+  test("a start that T3 may have taken on a lost box leaves the live status alone so an agent edit is not overwritten", async () => {
     const rig = await issuing({ verbosity: "live", answers: [{ failed: "node-1 is no longer where this hub starts threads", lost: true }] });
     await rig.admit(reaction("t3code"));
 
-    expect(statusWrites(rig).map((write) => (write as { text: string }).text)).toEqual([initialStatusText, unconfirmedStatus]);
+    expect(statusWrites(rig).map((write) => (write as { text: string }).text)).toEqual([initialStatusText]);
+  });
+
+  test("a start given up after a day skips editing the first status when another owner owns the mark", async () => {
+    const rig = await issuing({ verbosity: "live", answers: [{ failed: "T3 is down" }] });
+    await rig.admit(reaction("t3code"));
+    const saved = rig.state();
+    const only = Object.values(saved.pending)[0] as { trigger: { mark: Record<string, unknown> } };
+    only.trigger.mark = { ...only.trigger.mark, user: "U0000000999" };
+    writeFileSync(rig.statePath, JSON.stringify(saved));
+    rig.later(day + 1);
+    await rig.source.retry();
+
+    expect(statusWrites(rig).map((write) => (write as { text: string }).text)).toEqual([initialStatusText]);
   });
 
   test.each([
