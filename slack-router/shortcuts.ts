@@ -75,7 +75,7 @@ function parseJson(text: string): unknown {
 function payloadOf(body: string): unknown {
   const fields = [...new URLSearchParams(body)];
   const [only] = fields;
-  return fields.length === 1 && only?.[0] === "payload" ? parseJson(only[1]) : undefined;
+  return body.startsWith("payload=") && fields.length === 1 && only?.[0] === "payload" ? parseJson(only[1]) : undefined;
 }
 
 const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;

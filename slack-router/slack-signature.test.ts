@@ -3,10 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SQL } from "bun";
-import { createCounts } from "./counts.ts";
-import { createSlackEvents } from "./events.ts";
-import { homeClick, muteClick, reactionAdded, slackSignature } from "./fake-slack.ts";
-import { createSlackSignatures } from "./slack-signature.ts";
+import { channelIdChanged, homeClick, muteClick, reactionAdded, slackSignature } from "./fake-slack.ts";
 import { connectPairedHub, startTestRouter, type TestHub, type TestRouter } from "./test-hub.ts";
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-signature-"));
@@ -87,6 +84,7 @@ describe("an interaction body", () => {
   test.each([
     ["holds a field beside payload", (payload: unknown) => `${formOf(payload)}&extra=1`],
     ["holds payload twice", (payload: unknown) => `${formOf(payload)}&${formOf(payload)}`],
+    ["starts with a question mark", (payload: unknown) => `?${formOf(payload)}`],
     ["is a Slack event whose text holds a payload field", (payload: unknown) => JSON.stringify(mentionThatHoldsAForm(payload))],
   ])("that %s gets 400 and changes nothing, even when Slack signed it", async (_name, bodyOf) => {
     const { one, database } = await setup();
@@ -133,17 +131,14 @@ describe("a signed request sent again", () => {
     expect(await database`SELECT allowed FROM channel_post_grants`).toEqual([{ allowed: 1 }]);
   });
 
-  test("to the events endpoint after a failed answer is taken, so Slack's retry of a failed channel move runs", async () => {
-    const now = Date.parse("2026-12-05T10:00:00Z");
-    const results = [false, true];
-    const moved: string[] = [];
-    const events = createSlackEvents({ signatures: createSlackSignatures(signingSecret, () => now), team, monotonic: () => 0, counts: createCounts(() => 0, () => undefined), routes: { deliver: () => true }, home: { opened: () => undefined, mentioned: () => undefined }, channelMoved: async (_team, from) => Boolean(moved.push(from)) && (results.shift() ?? true) });
-    const body = JSON.stringify({ type: "event_callback", team_id: team, event_id: "Ev1", event: { type: "channel_id_changed", old_channel_id: "G0000000001", new_channel_id: "C0000000001", event_ts: "1700000000.000100" } });
-    const timestamp = Math.floor(now / 1000);
-    const send = () => events.fetch(new Request("http://router.test/slack/events", { method: "POST", headers: { "x-slack-request-timestamp": String(timestamp), "x-slack-signature": slackSignature(signingSecret, timestamp, body) }, body }));
-    expect((await send()).status).toBe(500);
-    expect((await send()).status).toBe(200);
-    expect((await send()).status).toBe(401);
-    expect(moved).toEqual(["G0000000001", "G0000000001"]);
+  test("to the events endpoint after the router answered 500 is taken, so Slack's retry of a failed channel move runs", async () => {
+    const { one, database } = await setup();
+    const signed = signedNow(one, JSON.stringify(channelIdChanged(team, "G0000000001", "C0000000001", "1700000000.000100")));
+    await database`ALTER TABLE channel_aliases RENAME TO channel_aliases_aside`;
+    expect((await postTo(one, "/slack/events", signed)).status).toBe(500);
+    await database`ALTER TABLE channel_aliases_aside RENAME TO channel_aliases`;
+    expect((await postTo(one, "/slack/events", signed)).status).toBe(200);
+    expect(await database`SELECT old_channel, new_channel FROM channel_aliases`).toEqual([{ old_channel: "G0000000001", new_channel: "C0000000001" }]);
+    expect((await postTo(one, "/slack/events", signed)).status).toBe(401);
   });
 });
