@@ -77,27 +77,33 @@ function fakeHaiku() {
   writeFileSync(bin, `#!/bin/sh
 dir='${dir}'
 case " $* " in *" --model claude-haiku-5-5 --effort high "*"--output-format json --json-schema "*) ;; *) echo "unexpected argv" >&2; exit 2;; esac
+schema=""; previous=""
+for arg in "$@"; do [ "$previous" = "--json-schema" ] && schema="$arg"; previous="$arg"; done
 i=1
 while ! (set -C; : > "$dir/claim.$i") 2>/dev/null; do [ -e "$dir/claim.$i" ] || exit 3; i=$((i+1)); done
 cat > "$dir/prompt.$i"
 for hold in "$dir/hold" "$dir/hold.$i"; do if [ -f "$hold" ]; then sh "$hold"; fi; done
 if [ -f "$dir/fail.$i" ]; then cat "$dir/fail.$i" >&2; exit 1; fi
 if [ -f "$dir/garbled.$i" ]; then cat "$dir/garbled.$i" >&2; echo "not json"; exit 0; fi
-if [ -f "$dir/answer.$i" ]; then cat "$dir/answer.$i"; exit 0; fi
+if [ -f "$dir/answer.$i" ]; then
+  jq -e --argjson schema "$schema" '(.structured_output | keys) == ($schema.required | sort)' "$dir/answer.$i" >/dev/null || { echo "answer does not fit the schema" >&2; exit 5; }
+  cat "$dir/answer.$i"; exit 0
+fi
 echo "no answer for call $i" >&2
 exit 1
 `);
   chmodSync(bin, 0o755);
   let next = 0;
-  const verdict = (page: boolean) => ({ type: "result", is_error: false, result: "", structured_output: { critical: page ? 8 : 2, time_sensitive: page ? 8 : 1, needs_recipient: page ? 9 : 2, recipient_answered: false, page, reason: page ? "Checkout is down and only Nora can roll it back." : "An FYI that can wait." } });
-  const answeredVerdict = { type: "result", is_error: false, result: "", structured_output: { critical: 9, time_sensitive: 9, needs_recipient: 2, recipient_answered: true, page: false, reason: "Nora said she is rolling it back." } };
+  const verdict = (page: boolean) => ({ type: "result", is_error: false, result: "", structured_output: { critical: page ? 8 : 2, time_sensitive: page ? 8 : 1, needs_recipient: page ? 9 : 2, recipient_answered: false, page_if_unanswered: page, page, reason: page ? "Checkout is down and only Nora can roll it back." : "An FYI that can wait." } });
+  const answeredVerdict = { type: "result", is_error: false, result: "", structured_output: { critical: 9, time_sensitive: 9, needs_recipient: 2, recipient_answered: true, page_if_unanswered: true, page: false, reason: "Nora said she is rolling it back." } };
+  const handledVerdict = { type: "result", is_error: false, result: "", structured_output: { critical: 1, time_sensitive: 1, needs_recipient: 2, recipient_answered: true, page_if_unanswered: false, page: false, reason: "An FYI about work Nora already handled." } };
   return {
     bin,
-    answers(...calls: Array<"page" | "wait" | "answered" | "fail">) {
+    answers(...calls: Array<"page" | "wait" | "answered" | "handled" | "fail">) {
       for (const call of calls) {
         next++;
         if (call === "fail") writeFileSync(join(dir, `fail.${next}`), "API Error: 529 overloaded\n");
-        else writeFileSync(join(dir, `answer.${next}`), JSON.stringify(call === "answered" ? answeredVerdict : verdict(call === "page")));
+        else writeFileSync(join(dir, `answer.${next}`), JSON.stringify(call === "answered" ? answeredVerdict : call === "handled" ? handledVerdict : verdict(call === "page")));
       }
     },
     failsWith(stderr: string) {
@@ -1683,6 +1689,15 @@ test("a vote that says the recipient answered counts as a page while the owner's
   await run.checkAt(message, 5);
   expect(run.pages()).toMatchObject([{ status: "firing", deduplication_key: `mention:C1:${message.ts}`, description: expect.stringContaining("Why: Haiku read that you answered, but you posted nothing after the mention.") }]);
   expect(run.log().find((entry) => entry.kind === "check")).toMatchObject({ votes: 2, overruled: 2 });
+});
+
+test("a vote that says the recipient answered a mention that would not page anyway stays a vote against the page", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1", `<@${ownerId}> FYI the dashboard you fixed yesterday looks good now`);
+  run.haiku.answers("handled", "handled", "handled");
+  await run.checkAt(message, 5);
+  expect(run.pages()).toEqual([]);
+  expect(run.log().find((entry) => entry.kind === "check")).toMatchObject({ votes: 0 });
 });
 
 test("one member's mentions in many channels page once in an hour, also while the first page is still being sent, and the rest are logged as suppressed", async () => {

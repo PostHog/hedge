@@ -17,4 +17,4 @@ Judge severity from what the messages say, not from the channel name: a channel 
 - A security alert about a machine, account, or credentials the recipient owns or used is theirs to answer: only they know what ran there and which secrets it held. Stopping or deleting the machine does not make stolen credentials safe.
 - A bare @-mention in an alert or incident thread asks the recipient to respond.
 
-Set recipient_answered to true when the conversation suggests that the recipient already answered, is on it, or asked not to be paged. Then set page to true or false and give a one-sentence reason.
+Set recipient_answered to true when the conversation suggests that the recipient already answered, is on it, or asked not to be paged. Set page_if_unanswered to whether you would page if the recipient had not answered at all. Then set page to true or false and give a one-sentence reason.

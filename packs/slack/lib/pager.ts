@@ -304,8 +304,8 @@ export function mentionPager(deps: PagerDeps): Pager {
     });
     if (!slack.intact()) throw new AccountUnchecked(lostThisMinute);
     const verdicts = calls.filter((call): call is Verdict => !isFailure(call));
-    const overruled = verdicts.filter((call) => !call.page && call.recipient_answered);
-    const pages = verdicts.filter((call) => call.page || call.recipient_answered);
+    const overruled = verdicts.filter((call) => !call.page && call.recipient_answered && call.page_if_unanswered);
+    const pages = verdicts.filter((call) => call.page || overruled.includes(call));
     record({ kind: "check", ...about(mention), checkpoint, votes: pages.length, ...(overruled.length ? { overruled: overruled.length } : {}), calls });
     const paging = pages.length >= votesToPage;
     if (!paging) {
