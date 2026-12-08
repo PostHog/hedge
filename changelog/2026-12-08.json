@@ -25,7 +25,7 @@
         "views": [
           {
             "label": "Private (default)",
-            "note": "Only you see Hedge's status. Nothing is posted to the channel.",
+            "note": "Everyone sees the :eyes: reaction. Only you see Hedge's reply with the link to its T3 Code thread.",
             "messages": [{ "sender": "Sam", "avatar": "S", "text": "@Hedge CSV export breaks on Safari", "status": { "tone": "info", "text": "Hedge reacted with :eyes:" } }]
           },
           {
@@ -72,7 +72,7 @@
       "summary": "*Mode* sets how much an agent decides alone. *Effort* sets the review level.",
       "bullets": [
         "Mode is `supervised`, `auto`, or `full`, granted on one question card per thread or per repository.",
-        "Effort is the review level of a pull request: `low`, `medium`, or `high`. Run `hedge proof level set` to change it before the first review."
+        "Effort is the review level of a pull request: `low`, `medium`, or `high`. Run `hedge proof level set <level> --reason \"<why>\"` to change it before the first review."
       ],
       "hog": "robot-hog.png",
       "prs": [389, 451, 488],
@@ -122,9 +122,9 @@
         "mode": "cap",
         "steps": ["Read 1", "Read 2", "Read 3", "Read 4", "Read 5", "Read 6"],
         "levels": [
-          { "label": "Low · 3", "cap": 3, "detail": "At `low`, the review stops after 3 base reads." },
-          { "label": "Medium · 4", "cap": 4, "detail": "At `medium`, the review stops after 4 base reads." },
-          { "label": "High · 5", "cap": 5, "detail": "At `high`, the review stops after 5 base reads." }
+          { "label": "Low · 3", "cap": 3, "detail": "Base budget of 3 reads at `low`, before narrow follow-up exceptions." },
+          { "label": "Medium · 4", "cap": 4, "detail": "Base budget of 4 reads at `medium`, before narrow follow-up exceptions." },
+          { "label": "High · 5", "cap": 5, "detail": "Base budget of 5 reads at `high`, before narrow follow-up exceptions." }
         ],
         "defaultIndex": 0,
         "doneLabel": "Done",
@@ -230,9 +230,9 @@
         "headline": "Turn Claude Code and Codex into a team that ships.",
         "cta": { "label": "Set up on your Mac", "to": "start/" },
         "cards": [
-          { "eyebrow": "Lesson 1", "title": "What Hedge is", "link": { "label": "What Hedge is", "to": "learn/what-hedge-is/", "fallbackTo": "start/#how-it-works" } },
-          { "eyebrow": "Lesson 2", "title": "Build your first feature", "link": { "label": "Build your first feature", "to": "learn/build-your-first-feature/", "fallbackTo": "start/#how-it-works" } },
-          { "eyebrow": "Lesson 3", "title": "Ship it", "link": { "label": "Ship it", "to": "learn/ship-it/", "fallbackTo": "start/#how-it-works" } }
+          { "eyebrow": "Lesson 1", "title": "What Hedge is", "link": { "to": "learn/what-hedge-is/", "fallbackTo": "start/#how-it-works" } },
+          { "eyebrow": "Lesson 2", "title": "Build your first feature", "link": { "to": "learn/build-your-first-feature/", "fallbackTo": "start/#how-it-works" } },
+          { "eyebrow": "Lesson 3", "title": "Ship it", "link": { "to": "learn/ship-it/", "fallbackTo": "start/#how-it-works" } }
         ]
       }
     }

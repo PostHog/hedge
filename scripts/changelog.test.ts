@@ -3,7 +3,7 @@ import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../src/testing/git.ts";
 import { closePages, parsePage } from "../src/testing/page-dom.ts";
-import { fmtEmphasis, formatChangelogDate, isCalendarDate, isSafeRelativeRoute, parseChangelogEntry, type ChangelogEntry } from "../page/changelog.ts";
+import { fmtEmphasis, formatChangelogDate, isCalendarDate, parseChangelogEntry, type ChangelogEntry } from "../page/changelog.ts";
 import { changelogArtFiles, loadChangelog } from "./changelog.ts";
 
 const engineRoot = join(import.meta.dir, "..");
@@ -95,6 +95,11 @@ describe("parsing a changelog entry", () => {
     expect(parsed).toEqual({ date: "2026-12-08", ...raw } as ChangelogEntry);
   });
 
+  test("a version is optional and must be a release tag", () => {
+    expect(parseChangelogEntry("2026-12-08", entry({ version: "v1.2.3" })).version).toBe("v1.2.3");
+    for (const version of ["1.2.3", "v1.2", "v1.2.3-rc1", "latest", ""]) expect([version, problemOf(entry({ version }))]).toEqual([version, "changelog/2026-12-08.json: version must be a release tag such as v1.2.3"]);
+  });
+
   test("a date inside the JSON is refused, since the file name owns the date", () => {
     expect(problemOf(entry({ date: "2026-12-08" }))).toBe("changelog/2026-12-08.json: the entry has unknown keys: date");
   });
@@ -135,11 +140,10 @@ describe("parsing a changelog entry", () => {
 
   test("a link must be a relative site route: no scheme, no root path, no protocol-relative URL, no way up", () => {
     for (const to of ["javascript:alert(1)", "https://example.com/", "//example.com/", "/slack/", "../slack/", "slack/../../x/", "slack\\x/", "", " slack/", "slack", "slack/?x=1", "#top", "data:text/html,x", "JAVASCRIPT:x", "./", "."]) {
-      expect([to, isSafeRelativeRoute(to)]).toEqual([to, false]);
       expect([to, problemOf(entry({ highlights: [highlight({ link: { label: "Go", to } })] })).includes("highlights[0].link.to must be a relative site route")]).toEqual([to, true]);
     }
     expect(problemOf(entry({ highlights: [highlight({ link: { label: "Go", to: "learn/", fallbackTo: "//x/" } })] }))).toContain("highlights[0].link.fallbackTo must be a relative site route");
-    expect(["slack/", "start/#how-it-works", "learn/", "packs/pull-requests/"].map(isSafeRelativeRoute)).toEqual([true, true, true, true]);
+    for (const to of ["slack/", "start/#how-it-works", "learn/", "packs/pull-requests/"]) expect([to, problemOf(entry({ highlights: [highlight({ link: { label: "Go", to, fallbackTo: to } })] }))]).toEqual([to, "parsed"]);
   });
 });
 
@@ -177,7 +181,7 @@ describe("parsing a scene", () => {
     list,
     { kind: "list", tiles: [{ label: "Base" }, { label: "yours", accent: true }], panelLabel: "Source gate", checks: ["Checked"], badge: { tone: "ok", text: "Approved" } },
     { kind: "bars", heading: "Cost per PR", caption: "Example shape", rows: [{ label: "a", width: 5 }, { label: "b", width: 100, tone: "orange" }] },
-    { kind: "preview", url: "example.test", headline: "Hello", cta: { label: "Start", to: "start/" }, cards: [{ eyebrow: "Lesson 1", title: "Tour", link: { label: "Tour", to: "learn/tour/", fallbackTo: "start/#how-it-works" } }] },
+    { kind: "preview", url: "example.test", headline: "Hello", cta: { label: "Start", to: "start/" }, cards: [{ eyebrow: "Lesson 1", title: "Tour", link: { to: "learn/tour/", fallbackTo: "start/#how-it-works" } }] },
   ];
 
   test("each of the six scene kinds parses and keeps its fields", () => {
@@ -202,8 +206,14 @@ describe("parsing a scene", () => {
       [{ ...list, modes: [list.modes[0], { ...list.modes[1], states: [] }] }, "highlights[0].scene.modes[1].states must be a non-empty list"],
       [{ ...list, rows: [{ title: "PR 1" }, { title: "PR 2" }] }, "highlights[0].scene.modes[0].states must hold one state for each row"],
       [{ ...list, modes: [{ ...list.modes[0], states: [{ tone: "red", text: "x" }] }, list.modes[1]] }, "highlights[0].scene.modes[0].states[0].tone must be one of ok, warn, info, muted"],
-      [{ kind: "list" }, "highlights[0].scene needs rows or tiles"],
-      [{ kind: "list", tiles: [{ label: "Base", accent: "yes" }] }, "highlights[0].scene.tiles[0].accent must be true when set"],
+      [{ kind: "list" }, "highlights[0].scene misses keys: rows"],
+      [{ kind: "list", tiles: [{ label: "Base", accent: "yes" }], checks: ["Checked"] }, "highlights[0].scene.tiles[0].accent must be true when set"],
+      [{ kind: "list", tiles: [{ label: "Base" }] }, "highlights[0].scene misses keys: checks"],
+      [{ ...list, checks: ["Checked"], badge: { tone: "ok", text: "Approved" } }, "highlights[0].scene has unknown keys: checks, badge"],
+      [{ kind: "list", rows: [{ title: "PR 1" }], badge: { tone: "ok", text: "Approved" } }, "highlights[0].scene has unknown keys: badge"],
+      [{ kind: "list", tiles: [{ label: "Base" }], checks: ["Checked"], rows: [{ title: "PR 1" }] }, "highlights[0].scene has unknown keys: rows"],
+      [{ ...list, modes: [list.modes[0], { ...list.modes[1], states: Array(6).fill({ tone: "ok", text: "x" }) }] }, "highlights[0].scene.modes[1].states must hold 1 to 5 items"],
+      [{ ...chat, views: [{ ...chat.views[0], messages: Array(7).fill(1) }] }, "highlights[0].scene.views[0].messages must hold 1 to 6 items"],
       [{ ...valid[6], rows: [{ label: "a", width: 4 }] }, "highlights[0].scene.rows[0].width must be a whole number from 5 to 100"],
       [{ ...valid[6], rows: [{ label: "a", width: 101 }] }, "highlights[0].scene.rows[0].width must be a whole number from 5 to 100"],
       [{ ...valid[6], rows: [{ label: "a", width: 50.5 }] }, "highlights[0].scene.rows[0].width must be a whole number from 5 to 100"],
@@ -215,8 +225,9 @@ describe("parsing a scene", () => {
   test("a link inside a preview passes the same route check as a card link", () => {
     for (const to of ["javascript:alert(1)", "https://example.com/", "//example.com/", "/start/", "../start/", "./"]) {
       expect([to, sceneProblem({ kind: "preview", url: "x", headline: "y", cta: { label: "Go", to } })]).toEqual([to, "changelog/2026-12-08.json: highlights[0].scene.cta.to must be a relative site route, such as slack/ or start/#how-it-works"]);
-      expect([to, sceneProblem({ kind: "preview", url: "x", headline: "y", cards: [{ eyebrow: "a", title: "b", link: { label: "Go", to: "learn/", fallbackTo: to } }] })]).toEqual([to, "changelog/2026-12-08.json: highlights[0].scene.cards[0].link.fallbackTo must be a relative site route, such as slack/ or start/#how-it-works"]);
+      expect([to, sceneProblem({ kind: "preview", url: "x", headline: "y", cards: [{ eyebrow: "a", title: "b", link: { to: "learn/", fallbackTo: to } }] })]).toEqual([to, "changelog/2026-12-08.json: highlights[0].scene.cards[0].link.fallbackTo must be a relative site route, such as slack/ or start/#how-it-works"]);
     }
     expect(sceneProblem({ kind: "preview", url: "x", headline: "y", cta: { label: "Go", to: "start/", href: "https://example.com/" } })).toContain("highlights[0].scene.cta has unknown keys: href");
+    expect(sceneProblem({ kind: "preview", url: "x", headline: "y", cards: [{ eyebrow: "a", title: "b", link: { label: "Unused", to: "start/" } }] })).toContain("highlights[0].scene.cards[0].link has unknown keys: label");
   });
 });

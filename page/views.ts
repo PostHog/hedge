@@ -6,7 +6,7 @@ import { logoMark } from "./logo.ts";
 import { firstStart, heldOnStart, installLine, installPrompt, promptData, startPacksOn, startPrompt, type PageData, type PagePack, type PageSetting, type SettingWhen } from "./model.ts";
 import { addPackTemplate, buildPackPrompt, engineFile, engineFolder, pagesUrl } from "./extend.ts";
 import { esc, fmt, promptHtml, promptToggleLabel, slackPairPrompt, t3Link } from "./prompt.ts";
-import { cardId, changelogLinkTarget, fmtEmphasis, formatChangelogDate, highlightLinks, resolveChangelogLink, type ChangelogEntry, type ChangelogHighlight, type ChangelogLink } from "./changelog.ts";
+import { cardId, changelogLinkTarget, fmtEmphasis, formatChangelogDate, highlightLinks, resolveChangelogLink, type ChangelogEntry, type ChangelogHighlight, type ChangelogRoute } from "./changelog.ts";
 import { renderChangelogScene } from "./changelog-scenes.ts";
 
 export type ArtSizes = Record<string, { width: number; height: number }>;
@@ -756,7 +756,7 @@ ${slackEmojiBand(root)}
 
   const prLink = (pr: number) => `<a class="cl-chip" href="${repoUrl}/pull/${pr}">#${pr}</a>`;
 
-  const resolvedLink = (entry: ChangelogEntry, highlight: ChangelogHighlight, routePaths: ReadonlySet<string>) => (link: ChangelogLink) =>
+  const resolvedLink = (entry: ChangelogEntry, highlight: ChangelogHighlight, routePaths: ReadonlySet<string>) => (link: ChangelogRoute) =>
     resolveChangelogLink(link, routePaths) ??
     (() => {
       throw new Error(`changelog/${entry.date}.json: the link of ${highlight.slug} leads to no page of the site: ${link.to}`);
@@ -784,7 +784,7 @@ ${slackEmojiBand(root)}
       : "";
     return `<article class="cl-release" id="${entry.date}" aria-labelledby="cl-title-${entry.date}">
   <header class="cl-cover">
-    <div class="cl-cover-text"><p class="cl-pill"><time datetime="${entry.date}">${formatChangelogDate(entry.date)}</time><span aria-hidden="true">·</span>${count === 1 ? "1 highlight" : `${count} highlights`}</p><h2 id="cl-title-${entry.date}">${esc(entry.title)}</h2><p class="cl-lead">${fmtEmphasis(entry.summary)}</p>${hog(root, entry.hog, "cl-cover-hog")}</div>
+    <div class="cl-cover-text"><p class="cl-pill cl-release-pill">${entry.version ? `<b class="cl-version">${esc(entry.version)}</b>` : ""}<time datetime="${entry.date}">${entry.date}</time><span aria-hidden="true">·</span><span>${formatChangelogDate(entry.date)}</span><span aria-hidden="true">·</span><span>${count === 1 ? "1 highlight" : `${count} highlights`}</span></p><h2 id="cl-title-${entry.date}">${esc(entry.title)}</h2><p class="cl-lead">${fmtEmphasis(entry.summary)}</p>${hog(root, entry.hog, "cl-cover-hog")}</div>
     <nav class="cl-jump" aria-label="Highlights of ${formatChangelogDate(entry.date)}"><ol>${jumps}</ol></nav>
   </header>
   ${entry.highlights.map((highlight, index) => highlightCard(root, routePaths, entry, highlight, index)).join("\n  ")}
