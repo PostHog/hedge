@@ -9,6 +9,7 @@ import type { AgentRouterWrite } from "./router-source.ts";
 import type { SlackApi } from "./slack.ts";
 import { ThreadTooLong, type ReadThread, type ThreadRead } from "./thread-read.ts";
 import { markLifetimeMs } from "../../../slack-router/store.ts";
+import { shortcutEventPrefix } from "../../../slack-router/events.ts";
 import { isStatusKey, isTokenSeq, keptTokens, newReplyToken, newStatusKey, readTokens, replyExpiry, wellFormed, type Owned, type ReplyGrant, type ReplyTokens, type Verbosity } from "./reply.ts";
 import { agentReactions, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
 import type { SteerState } from "../../../src/integrations/t3/index.ts";
@@ -65,7 +66,7 @@ export type TriggerDeps = {
   share?: Share;
   paired: Paired;
   timer?: Timer;
-  router: { write: AgentRouterWrite; readThread: ReadThread; visibleReplies?: () => boolean; verbosity?: () => Verbosity; threadMute?: () => boolean };
+  router: { write: AgentRouterWrite; readThread: ReadThread; visibleReplies?: () => boolean; verbosity?: () => Verbosity; threadMute?: () => boolean; broadcast?: () => boolean };
   stop?: AbortSignal;
   activePairing?: () => Promise<Owned | "missing" | "unreadable">;
 };
@@ -309,8 +310,10 @@ async function announce(trigger: Trigger, key: string, { started, name, thread, 
     return kept;
   });
   const link: Parts = started.url ? [{ url: started.url, label: title }] : [{ text: `${title} (thread ${started.threadId})` }];
-  const muteButton = !!replyToken && deps.router.threadMute?.() === true;
-  await feedbackFor(trigger, key, deps).tell(thread, [{ text: "Started " }, ...link, { text: ` on ${started.where}${incident ? " as an incident, on the incident row of your model table" : ""}.` }], { muteButton });
+  const buttons = !!replyToken && !trigger.eventId?.startsWith(shortcutEventPrefix) && deps.router.visibleReplies?.() === true;
+  const muteButton = buttons && deps.router.threadMute?.() === true;
+  const broadcastButton = buttons && deps.router.broadcast?.() === true;
+  await feedbackFor(trigger, key, deps).tell(thread, [{ text: "Started " }, ...link, { text: ` on ${started.where}${incident ? " as an incident, on the incident row of your model table" : ""}.` }], { muteButton, broadcastButton });
 }
 
 async function shownTitle(started: Started, key: string, deps: TriggerDeps): Promise<string | undefined> {
@@ -1084,7 +1087,7 @@ With the same token in place of <token>:
 ${more.join("\n")}
 \`\`\`
 
-The emoji is one of ${agentReactions.join(", ")}. Hedge cannot remove a reaction, so add each one only once it is true.${level === "live" ? ` Write each status to ${statusFile} the same way. The router takes one status edit every 5 seconds and 30 edits in all. When the command says that Slack may already show the status, read the Slack thread, and never send the same status again blindly.` : ""}`
+The emoji is one of ${agentReactions.join(", ")}. Hedge cannot remove a reaction, so add each one only once it is true.${level === "live" ? ` Write each status to ${statusFile} the same way. The router takes one status edit every 5 seconds and 120 edits per status message. When the command says that Slack may already show the status, read the Slack thread, and never send the same status again blindly.` : ""}`
     : "";
   return `
 
@@ -1102,7 +1105,7 @@ The token works until ${new Date(expiresAt).toISOString()}. When a follow-up giv
 
 Write pull requests, issues, and other links as plain Markdown links, such as [#1234](https://github.com/org/repo/pull/1234), never as a bare #1234 or in backticks. To notify a person, write <@U...> with their Slack member ID, from slack_read_thread (From: Name (U...)) or slack_search_users: a plain name or @Name notifies no one, never add a |Name label, and name at most 5 people in one post.
 
-"Posted the reply in the Slack thread." confirms the post, and a line that starts with "Hedge did not post the reply" means Slack got nothing. After any other answer, Slack may show the reply, so read the Slack thread before you post again. When Hedge says the thread is muted by owner, stop posting in Slack until ${owner.name} tells you to unmute it.`;
+A line that starts with "Posted the reply in the Slack thread" confirms the post, and a line that starts with "Hedge did not post the reply" means Slack got nothing. After any other answer, Slack may show the reply, so read the Slack thread before you post again. The confirmation names the ts of the reply, such as (ts 1700000000.123456): to fix a reply or update a progress reply, run hedge slack-reply edit <message_ts> --token <token> with the new text on standard input, instead of posting another message (Slack notifies no one on an edit, so post a new reply for a final answer or a question someone must see). Add --broadcast to a reply only when ${owner.name} chose Allow channel posts in Slack and explicitly asked for a copy in the channel. When Hedge says the thread is muted by owner, stop posting in Slack until ${owner.name} tells you to unmute it.`;
 }
 
 function asData(owner: Owner, text: string): string {

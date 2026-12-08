@@ -1,6 +1,6 @@
 ---
 name: slack-reply
-description: Post a reply, a reaction, or a live status in the Slack thread that started this T3 thread, with hedge slack-reply, and format it for Slack. Use when the prompt of the thread gives you a Slack reply token, or when the owner asks you to unmute Hedge in that Slack thread.
+description: Post or edit a reply, a reaction, or a live status in the Slack thread that started this T3 thread, with hedge slack-reply, and format it for Slack. Use when the prompt of the thread gives you a Slack reply token, or when the owner asks you to unmute Hedge in that Slack thread.
 ---
 
 # Write in the Slack thread that started this T3 thread
@@ -41,6 +41,40 @@ Reply in the thread:
 hedge slack-reply --token <token> < slack-reply-<from the prompt>.md
 ```
 
+The answer names the reply's ts, as in `Posted the reply in the Slack thread
+(ts 1700000000.123456).` Keep it. A router of the release before prints no
+ts.
+
+Edit a reply or a live status message instead of posting a new one to fix a
+mistake or update a progress reply (Slack notifies no one about an edit, so
+post a new reply for a final answer or a question someone must see):
+
+```sh
+hedge slack-reply edit <message_ts> --token <token> < slack-reply-<from the prompt>.md
+```
+
+`<message_ts>` is the ts that `hedge slack-reply` printed. The edit needs a
+live token from the last 25 hours and works on any reply or still-live status
+message that Hedge posted for the owner in this Slack thread in the last 32
+days. Hedge sets the T3 thread link under it to the editing thread, and keeps
+the **Mute** button of a status message. The new text replaces the whole
+message, so write all of it again. Prefer one edited progress reply to a row
+of short follow-up replies.
+
+Post a reply to the channel as well as the thread:
+
+```sh
+hedge slack-reply --broadcast --token <token> < slack-reply-<from the prompt>.md
+```
+
+Channel posts are off by default. Use `--broadcast` only when the owner chose
+**Allow channel posts** on the private `Started` reply in Slack and asked for
+a copy in the channel. Otherwise the router answers `channel posts are not
+allowed for this thread`. To edit a reply that went to the channel, channel
+posts must still be allowed. The owner can also send any Hedge reply to the
+channel with the **Send reply to channel** message shortcut in Slack, without
+you.
+
 Add a reaction to the marked message, at `updates` or `live`:
 
 ```sh
@@ -61,8 +95,8 @@ When the prompt says that Hedge already posted the status message, each
 status edits it. When the prompt says that Hedge started a status message
 that may already show, the first status edits it if it shows, or posts it.
 Otherwise the first status posts it. The router takes one
-edit every 5 seconds and 30 edits in all, so update it at meaningful steps
-only.
+edit every 5 seconds and 120 edits per status message, so update it at
+meaningful steps only.
 
 Unmute Hedge in the thread:
 
@@ -87,6 +121,16 @@ the reply token, nor any part of it.
 
 Each command takes `--help`.
 
+## Limits
+
+The router takes, per mark, 50 replies and first status posts, 120 reply
+edits, and 10 reactions. Past a per-mark limit, such as `the router allows at
+most 120 reply edits per Slack mark`, a newer token from a follow-up prompt has
+its own count. It also takes 120 edits per status message, one every 5 seconds;
+those limits belong to the status message, so a newer token does not reset
+them. When Slack itself limits Hedge, the answer starts with `Slack
+rate-limited`: wait before you try again, as a newer token does not help.
+
 ## Format for Slack
 
 - Links: write each pull request, issue, commit, doc, and T3 thread as a
@@ -110,9 +154,11 @@ Each command takes `--help`.
 
 ## Outcomes
 
-- `Posted the reply in the Slack thread.`, `Added the reaction to the marked
-  Slack message.`, `Wrote the status message in the Slack thread.`, and
-  `Unmuted Hedge replies in the Slack thread.` confirm the write.
+- A line that starts with `Posted the reply in the Slack thread`, `Edited
+  the reply in the Slack thread`, or `Wrote the status message in the Slack
+  thread` confirms the write and may end with `(ts <message_ts>).`.
+- `Added the reaction to the marked Slack message.` and `Unmuted Hedge replies
+  in the Slack thread.` confirm those writes.
 - A line that starts with `Hedge did not` means Slack got nothing.
 - After any other answer, such as `outcome unknown`, Slack may show the
   write. Read the Slack thread with `slack_read_thread` before you try again,
@@ -122,3 +168,9 @@ Each command takes `--help`.
   unmute.
 - `a newer reply token exists for this thread`: a follow-up prompt gave you a
   newer token. Use the token from the latest Slack follow-up prompt.
+- `that message was not posted by Hedge in this thread (or is older than 32
+  days)`, `the message is gone from Slack`, or `that status message is no
+  longer live, so the router does not edit it`: post a new reply instead.
+- `the router does not support editing replies yet` or `the router does not
+  support channel posts yet`: the router is older. Post a new reply in the
+  thread instead.

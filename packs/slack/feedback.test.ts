@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { defaultLinkHosts, ephemeralLengthLimit, ephemeralPartsLimit, renderEphemeral } from "../../slack-router/slack-text.ts";
-import { routerParts, type Parts } from "./lib/feedback.ts";
+import { feedbackFor, routerParts, type Parts } from "./lib/feedback.ts";
 
 const rendered = (parts: Parts) => renderEphemeral(parts, defaultLinkHosts);
 
@@ -42,4 +42,16 @@ test("sends a reply of more parts than the router takes as its plain text", () =
 
   expect(shown).toStartWith(", #1, #3");
   expect(shown).not.toContain("<https://");
+});
+
+test("logs only the router error code when a feedback write fails, never its message", async () => {
+  const logged: string[] = [];
+  const feedback = feedbackFor({ channel: "C1", ts: "1.1", eventId: "Ev1" }, "C1:1.1:message", {
+    log: (line) => logged.push(line),
+    router: { write: async () => ({ ok: false, code: "denied", message: "sensitive router text" }) },
+  });
+
+  await feedback.tell("1.1", [{ text: "Started" }], { broadcastButton: true });
+
+  expect(logged).toEqual(["C1:1.1:message: the ephemeral reply failed: denied"]);
 });

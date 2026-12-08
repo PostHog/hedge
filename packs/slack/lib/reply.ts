@@ -22,6 +22,26 @@ export const unknownOutcome = "outcome unknown — check the Slack thread before
 export const untitledThread = "Open thread";
 export const mutedByOwner = "muted by owner";
 export const mutedAgain = "thread was muted again after this unmute";
+export const tokenFreeRefusals = [
+  mutedByOwner,
+  mutedAgain,
+  "channel posts are not allowed for this thread",
+  "channel posts are not allowed for this thread, so this channel-shared reply cannot be edited",
+  "that message was not posted by Hedge in this thread (or is older than 32 days)",
+  "the message is gone from Slack",
+  "the status message is gone from Slack, so the router does not post it again",
+  "that status message is no longer live, so the router does not edit it",
+];
+const tokenFreeLimits = [
+  /^Slack rate-limited /,
+  /^the router allows at most \d{1,6} writes per minute per person$/,
+  /^the router allows at most \d{1,6} writes at once per hub$/,
+  /^the router is at its \d{1,6} in-flight writes limit$/,
+  /^the router allows at most \d{1,6} status edits per minute$/,
+  /^the status took its \d{1,6} edits$/,
+  /^wait \d{1,6}(?:\.\d{1,3})? seconds between status edits$/,
+];
+export const tokenFree = (message: string | undefined) => message !== undefined && (tokenFreeRefusals.includes(message) || tokenFreeLimits.some((limit) => limit.test(message)));
 export const newerTokenHint = "a newer reply token exists for this thread; use the token from the latest Slack follow-up prompt";
 export const writeCauses: Record<string, string> = {
   denied: "the router refused it: the mark is older than 25 hours, the hub was paired again, or visible replies are off for you",
