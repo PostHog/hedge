@@ -7,12 +7,14 @@ afterEach(cleanFixtures);
 
 const oneWayDoor = `## Merge risk\n\n<!-- merge-risk -->\n**Merge risk: medium** · one-way door: the stored greetings change shape\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n${noDecisions}`;
 const quoted = 'send to "all".txt';
+const spaced = " lead.txt";
 
 async function reviewedPr(body: string) {
   const pr = await checkout();
   pr.pullRequestState({ body });
   await pr.git("config", "diff.interHunkContext", "5");
   await pr.advanceBase("names.txt", "ada\ngrace\nalan\nlinus\n");
+  await pr.advanceBase("roster.txt", "one\ntwo\nthree\nfour\nfive\nsix\n");
   await pr.git("merge", "-q", "--ff-only", "main");
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "the greeting has no runtime");
@@ -25,6 +27,9 @@ async function reviewedPr(body: string) {
   await pr.commit("shared.txt", "one\ntwo\n");
   await pr.commit("names.txt", "ada\nalan\nlinus!\n");
   await pr.commit(quoted, "hi\n");
+  await pr.commit(spaced, "hi\n");
+  await pr.git("mv", "roster.txt", "team-roster.txt");
+  await pr.commit("team-roster.txt", "one\ntwo\nthree\nfour\nfive!\nsix\n");
   await pr.commit("greet.test.ts", "expect(greet()).toBe(\"hi\");\n");
   return { pr, reviewed, reviewer };
 }
@@ -38,7 +43,7 @@ test("the first final read of a critical PR names each changed production hunk t
   const typed = join(pr.home, "typed.txt");
   writeFileSync(typed, "killed shared.txt:2 by shared.test.ts\n");
   expect((await pr.hedge("save", "--kind", "mutation-sweep", typed)).code).toBe(0);
-  expect((await sweep(pr, "killed feature.txt:2 by greet.test.ts", `killed ${quoted}:1 by send.test.ts`, "equivalent names.txt:3 because the name is only shown", "survived shared.txt:2 by shared.test.ts", "killed shared.txt:1 by shared.test.ts", "killed shared.txt:2 (no test named)")).code).toBe(0);
+  expect((await sweep(pr, "killed feature.txt:2 by greet.test.ts", `killed ${quoted}:1 by send.test.ts`, "equivalent names.txt:3 because the name is only shown", `killed ${spaced}:1 by lead.test.ts`, "killed team-roster.txt:5 by roster.test.ts", "survived shared.txt:2 by shared.test.ts", "killed shared.txt:1 by shared.test.ts", "killed shared.txt:2 (no test named)")).code).toBe(0);
   const asked = reviewer.prompts().length;
 
   const refusal = await refused(finalRead(pr, reviewed));
@@ -55,14 +60,14 @@ test("the first final read of a one-way door needs the sweep of every changed pr
   const refusal = await refused(finalRead(pr, reviewed));
 
   expect(refusal).toContain("example/product#42 is a one-way door, so its first final read needs mutation-sweep evidence");
-  expect(refusal).toContain(`No killed mutant covers:\n- feature.txt:1-2\n- names.txt:3\n- ${quoted}:1\n- shared.txt:2\nMutate each hunk`);
+  expect(refusal).toContain(`No killed mutant covers:\n- ${spaced}:1\n- feature.txt:1-2\n- names.txt:3\n- ${quoted}:1\n- shared.txt:2\n- team-roster.txt:5\nMutate each hunk`);
 });
 
 test("a sweep that covers every changed production hunk lets the first final read run, the refusal before it reserved nothing, and later final reads need no new sweep", async () => {
   const { pr, reviewed } = await reviewedPr(graded("critical"));
   expect((await sweep(pr, "killed feature.txt:1 by greet.test.ts")).code).toBe(0);
-  expect(await refused(finalRead(pr, reviewed))).toContain("No killed mutant covers:\n- names.txt:3\n");
-  expect((await sweep(pr, "killed shared.txt:2 by shared.test.ts", "killed names.txt:3 by names.test.ts", `killed ${quoted}:1 by send.test.ts`)).code).toBe(0);
+  expect(await refused(finalRead(pr, reviewed))).toContain("\n- names.txt:3\n");
+  expect((await sweep(pr, "killed shared.txt:2 by shared.test.ts", "killed names.txt:3 by names.test.ts", `killed ${quoted}:1 by send.test.ts`, `killed ${spaced}:1 by lead.test.ts`, "killed team-roster.txt:5 by roster.test.ts")).code).toBe(0);
 
   const first = await finalRead(pr, reviewed);
   const firstRead = await pr.git("rev-parse", "HEAD");

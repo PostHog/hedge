@@ -12,7 +12,7 @@ type Hunk = { path: string; start: number; end: number };
 type Covered = { path: string; line: number };
 
 const hunkHeader = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
-const coveringLine = /^(?:killed\s+(.+):(\d+)\s+by|equivalent\s+(.+):(\d+)\s+because)\s+\S/;
+const coveringLine = /^(?:killed (.+):(\d+) by|equivalent (.+):(\d+) because) +\S/;
 
 export async function requireMutationSweep(home: string, head: ProofIdentity, run: Run, body?: string) {
   const reason = sweepReason(gradeOf(body ?? readPullRequest(head, run).body));
@@ -42,8 +42,11 @@ function git(run: Run, args: string[]) {
 
 function changedHunks(head: ProofIdentity, run: Run) {
   const base = mergeBase(head, run);
-  const paths = git(run, ["diff", "--name-only", "-z", "--no-renames", "--no-relative", base, head.commit]).split("\0").filter((path) => path && isProductionFile(path));
-  return paths.flatMap((path) => hunksOf(path, git(run, ["diff", "--unified=0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative", base, head.commit, "--", `:(literal)${path}`])));
+  const range = ["--find-renames", "--no-relative", base, head.commit];
+  const paths = git(run, ["diff", "--name-only", "-z", ...range]).split("\0").filter(Boolean);
+  const files = git(run, ["diff", "--unified=0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv", ...range]).split(/^diff --git /m).slice(1);
+  if (files.length !== paths.length) throw new Error(`Cannot read the changed hunks here: git diff names ${paths.length} files but shows ${files.length}`);
+  return paths.flatMap((path, index) => isProductionFile(path) ? hunksOf(path, files[index]!) : []);
 }
 
 function hunksOf(path: string, diff: string) {
@@ -62,7 +65,7 @@ async function coveredLines(home: string, head: ProofIdentity) {
   const captured = (await Promise.all(files.map(async (file) => await runRecordOf(join(directory, file)) ? join(directory, file) : undefined))).filter((file) => file !== undefined);
   const texts = await Promise.all(captured.map((file) => readFile(file, "utf8")));
   return texts.flatMap((text) => text.split("\n")).flatMap((line): Covered[] => {
-    const covering = coveringLine.exec(line.trim());
+    const covering = coveringLine.exec(line);
     return covering ? [{ path: covering[1] ?? covering[3]!, line: Number(covering[2] ?? covering[4]) }] : [];
   });
 }
