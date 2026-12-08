@@ -158,10 +158,13 @@ describe("the reply socket refuses the hub's own secrets by value", () => {
       writeFileSync(shared, JSON.stringify({ ...JSON.parse(readFileSync(shared, "utf8")), scopes }), { mode: 0o600 });
       return hubSecretValues(rig.home);
     };
-    expect(withScopes(["identify", "reactions:read"])).not.toEqual(expect.arrayContaining(["identify"]));
-    expect(withScopes(["identify", "reactions:read"])).not.toEqual(expect.arrayContaining(["reactions:read"]));
-    expect(withScopes(["identify", "reactions:read", "chat:write", "stray-scope-secret-1"])).toEqual(expect.arrayContaining(["identify", "stray-scope-secret-1"]));
-    expect(withScopes({ grant: ["identify", "reactions:read"] })).toEqual(expect.arrayContaining(["identify", "reactions:read"]));
+    const holds = (scopes: unknown, values: string[]) => {
+      const inventory = withScopes(scopes);
+      return values.map((value) => inventory.includes(value));
+    };
+    expect(holds(["identify", "reactions:read"], ["identify", "reactions:read"])).toEqual([false, false]);
+    expect(holds(["identify", "reactions:read", "chat:write", "stray-scope-secret-1"], ["identify", "stray-scope-secret-1"])).toEqual([true, true]);
+    expect(holds({ grant: ["identify", "reactions:read"] }, ["identify", "reactions:read"])).toEqual([true, true]);
   });
 
   test("a stored value with a Unicode line separator in it is refused as hex", async () => {
