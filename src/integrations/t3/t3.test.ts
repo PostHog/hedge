@@ -253,6 +253,43 @@ test("only the user's own messages and question answers in T3 count as their wor
   expect(new Set(words.map((word) => word.at))).toEqual(new Set(["2026-10-25T07:02:00Z"]));
 });
 
+test("the latest-word read stops paging back once a page holds a word of the user's, and a full read pages to the start", async () => {
+  const item = (id: string, fields: Record<string, unknown>) => ({ item: { id, startedAt: "2026-10-25T07:00:00Z", updatedAt: `2026-10-25T07:0${id.length}:00Z`, ...fields } });
+  const typed = (id: string, text: string) => item(id, { type: "user_message", createdBy: "user", creationSource: "web", messageId: id, text });
+  const pages: Record<string, { items: unknown[]; next?: string }> = {
+    c1: { items: [typed("m2", "Run another round")], next: "c2" },
+    c2: { items: [typed("m1", "Start the lane")] },
+  };
+  const client = (latest: unknown[]) => {
+    const asked: string[] = [];
+    return { asked, client: {
+      getShell: async () => ({ projects: [], threads: [{ id: "mcp:thread-1" }] }),
+      call: async () => ({ projects: [], threads: [] }),
+      get: async (path: string) => {
+        asked.push(path);
+        const cursor = new URL(path, "http://t3").searchParams.get("cursor");
+        if (!cursor) return { projection: { visibleTurnItems: latest }, historyCursor: "c1", hasMoreHistory: true };
+        const page = pages[cursor]!;
+        return { items: page.items, nextCursor: page.next ?? null, hasMoreHistory: Boolean(page.next) };
+      },
+    } };
+  };
+  const events = t3EventStore([]);
+  const texts = (words: { text: string }[]) => words.map((word) => word.text);
+
+  const quiet = client([item("a1", { type: "assistant_message", text: "Round 2 is done." })]);
+  expect(texts(await readThreadWords(quiet.client as never, "thread-1", events, true))).toEqual(["Run another round"]);
+  expect(quiet.asked).toHaveLength(2);
+
+  const spoke = client([typed("m3", "Stop here")]);
+  expect(texts(await readThreadWords(spoke.client as never, "thread-1", events, true))).toEqual(["Stop here"]);
+  expect(spoke.asked).toHaveLength(1);
+
+  const full = client([typed("m3", "Stop here")]);
+  expect(texts(await readThreadWords(full.client as never, "thread-1", events))).toEqual(["Start the lane", "Run another round", "Stop here"]);
+  expect(full.asked).toHaveLength(3);
+});
+
 test("question answers stored as option values resolve to their option labels while preserving free-text and label-only answers", async () => {
   const at = "2026-11-30T14:00:35Z";
   const t3 = await stub({

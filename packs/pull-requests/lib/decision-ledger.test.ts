@@ -1024,17 +1024,35 @@ test("in mode supervised, an agent's round whose decision the hub already holds 
   expect(hubLines(hub.remote)).toHaveLength(1);
 });
 
-test("a review-round answer recorded as a decision refuses, names the --override command, and stays free for that read", async () => {
+test("a review-round card answer recorded as a decision refuses: a run names the --override command and stays free for that read, a stop says to stop", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
   pr.choose("Run one more round");
 
   for (const mark of ["👤", "👍"]) {
     await expect(pr.decide("record", "--mark", mark, "--class", "review", "--pr", "example/product#42"))
-      .rejects.toThrow(`answers a review-round card. hedge decision record would use it up, and the read would then refuse it. Pass it to the read instead: hedge proof review --repo example/product --pr 42 --override '2026-10-25 "Run one more round"' --thread mcp:thread-1`);
+      .rejects.toThrow(`answers a review-round card, and hedge decision record keeps no review round. Pass it to the read instead: hedge proof review --repo example/product --pr 42 --override '2026-10-25 "Run one more round"' --thread mcp:thread-1`);
   }
   await expect(pr.decide("record", "--mark", "👤", "--class", "scope", "--pr", "example/product#42", "--words", `2026-10-25 "Run one more round"`)).rejects.toThrow("answers a review-round card");
   expect(ledgerDecisions(pr)).toEqual([]);
-
   expect((await pr.hedge(...overrideStart)).code).toBe(0);
+  const afterRead = ledgerDecisions(pr).length;
+
+  pr.choose("Stop here (Recommended)");
+  const stop = pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42");
+  await expect(stop).rejects.toThrow("They declined another round of example/product#42: run no read, revert or cut the unread commit, list its finding under Known issues, and report it");
+  await expect(stop).rejects.not.toThrow("--override");
+
+  pr.choose("Only fix the blocker");
+  await expect(pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42")).rejects.toThrow(`Only "Run one more round" runs a read, through hedge proof review --override. Act on their words`);
+  expect(ledgerDecisions(pr)).toHaveLength(afterRead);
+});
+
+test("a typed reply to a message that starts with the round question is no card answer, and meets the typed-message check, not the --override hint", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "new\n");
+  pr.say("Keep the scope to the guard", "Run one more review round? example/product#42: the review budget is spent.");
+  const typed = pr.decide("record", "--mark", "👤", "--class", "scope", "--pr", "example/product#42", "--message", "message-1");
+  await expect(typed).rejects.toThrow(`"Keep the scope to the guard" is a message the user typed. Only their answer to your question tool counts`);
+  await expect(typed).rejects.not.toThrow("review-round card");
 });

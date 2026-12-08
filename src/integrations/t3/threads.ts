@@ -123,9 +123,11 @@ function resolveAnswerText(questions: Question[] | undefined, questionId: string
   return [answer].flat().map(labelOf).join(", ");
 }
 
-export async function readThreadWords(client: T3HttpClient, value: string, statePath = t3StatePath(t3UserData(homedir()))): Promise<ThreadWord[]> {
+const userWordAt = ({ item }: TurnItem) => (typedByUser(item) && Boolean(item.text)) || (item.type === "user_input_request" && item.questionAnswer !== undefined);
+
+export async function readThreadWords(client: T3HttpClient, value: string, statePath = t3StatePath(t3UserData(homedir())), latestOnly = false): Promise<ThreadWord[]> {
   const threadId = await resolveThreadId(client, value);
-  const items = await readTurnItems(client, threadId, () => true);
+  const items = await readTurnItems(client, threadId, (_oldest, _page, read) => !latestOnly || !read.some(userWordAt));
   const answeredInClient = questionsAnsweredInClient(statePath, threadId);
   const words: ThreadWord[] = [];
   let lastAssistant = "";

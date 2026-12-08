@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ledgerPath, localLedger, mergeCardQuestion, type LedgerEvent } from "../pull-requests/lib/decision-ledger.ts";
+import { githubGateIO } from "../pull-requests/lib/merge-card-question.ts";
 import type { Mode } from "../pull-requests/lib/mode.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { cardLog, hook, mergeCardGate, mergeGate } from "./hooks/merge-gate.ts";
@@ -208,17 +209,32 @@ const roundCard = "Run one more review round? example/product#9: the review budg
 const roundChoices = [{ label: "Run one more round", description: "x" }, { label: "Stop here", description: "y" }];
 const word = (source: ThreadWord["source"], text: string): ThreadWord => ({ thread, id: `w-${text}`, text, answered: "earlier", at: "2026-11-16T10:00:00Z", source });
 
-test("in mode auto or full a review-round card is refused until the user's latest word in the thread is a message they typed", async () => {
-  for (const mode of ["auto", "full"] as const) {
+const grant = (mode: Mode, place: { for: string } | { repo: string }) => ({ type: "mode", mode, ...place, words: `2026-11-16 "mode ${mode}"`, thread, message: `m-${mode}`, machine: "hub", at: "2026-11-16T08:00:00.000Z" }) as LedgerEvent;
+function granted(grants: LedgerEvent[], words: ThreadWord[] = []) {
+  const at = where({ ledger: grants });
+  return { ...at, gate: { ...githubGateIO(at.env, async () => [{ id: thread, title: thread, projectId: "product", status: "idle" }], async () => undefined, at.gate.ledger), words: async () => words } };
+}
+
+test("in mode auto or full, from the thread's own or the repository's grant, a review-round card is refused until the user's latest word in the thread is a message they typed", async () => {
+  for (const [mode, grants] of [["auto", [grant("auto", { repo: "example/product" })]], ["full", [grant("full", { for: thread })]]] as const) {
     for (const words of [[], [word("question", "Merge")], [word("typed", "Run another round"), word("question", "Run one more round")]]) {
-      const refused = await reason(ask(roundCard, roundChoices), { mode, words });
+      const refused = await reason(ask(roundCard, roundChoices), granted([...grants], words));
       expect(refused).toContain(`Hedge blocked this card: this thread runs example/product in mode ${mode}, where you decide each review round within the caps that hedge proof review --help prints`);
       expect(refused).toContain("A refusal at the ceiling is a stop, not a card");
     }
-    expect(await reason(ask(roundCard, roundChoices), { mode, words: [word("question", "Merge"), word("typed", "Run another round on #9")] })).toBeUndefined();
+    expect(await reason(ask(roundCard, roundChoices), granted([...grants], [word("question", "Merge"), word("typed", "Run another round on #9")]))).toBeUndefined();
+    expect(await reason(ask("Which color?", roundChoices), granted([...grants]))).toBeUndefined();
   }
-  expect(await reason(ask(roundCard, roundChoices), { mode: "supervised" })).toBeUndefined();
-  expect(await reason(ask("Which color?", roundChoices), { mode: "auto" })).toBeUndefined();
+  expect(await reason(ask(roundCard, roundChoices), granted([]))).toBeUndefined();
+  expect(await reason(ask(roundCard, roundChoices), granted([grant("supervised", { for: thread })]))).toBeUndefined();
+});
+
+test("a review-round card that names its PR in any form but owner/repo#number is refused with that form, in every mode", async () => {
+  for (const question of ["Run one more review round? [#9](https://github.com/example/product/pull/9): the review budget is spent.", "Run one more review round? #9: the budget is spent."]) {
+    for (const grants of [[], [grant("full", { for: thread })]]) {
+      expect(await reason(ask(question, roundChoices), granted(grants))).toContain(`a review-round card names its PR as owner/repo#number, as hedge proof printed it, such as "Run one more review round? PostHog/hedge#12: <why>"`);
+    }
+  }
 });
 
 test("a review-round card goes out unchecked, and the log says so, when the mode cannot be read", async () => {

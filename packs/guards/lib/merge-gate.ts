@@ -578,13 +578,15 @@ const roundCardReason = (repository: string, mode: Mode, person: string) => `Hed
   + "Run the read with --agent '<your reason>' while the caps allow one. A refusal at the ceiling is a stop, not a card: revert or cut the unread commit, list its finding under Known issues, and report it. "
   + `Ask this card only right after ${person} asks for another round in a message they type in this thread.`;
 
+const roundCardForm = `Hedge blocked this card: a review-round card names its PR as owner/repo#number, as hedge proof printed it, such as "${roundQuestion} PostHog/hedge#12: <why>", so hedge proof review --override can read the answer. Ask it again in that form.`;
+
 async function roundCardCheck(asks: CardAsk[], io: GateIO, person: string): Promise<CardCheck> {
   const rounds = asks.filter(isRoundCard);
   if (!rounds.length) return {};
   const events = await io.ledger();
   for (const ask of rounds) {
     const repository = roundRepository(ask);
-    if (!repository) continue;
+    if (!repository) return { refusal: roundCardForm };
     const mode = io.mode ? await io.mode(repository, events) : "supervised";
     if (mode === "supervised") continue;
     const latest = (await io.words?.() ?? []).at(-1);
@@ -644,5 +646,5 @@ export async function beforeDeadline(check: () => Promise<string | undefined>, d
 
 export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Threads(home)): GateIO {
   const thread = env.T3CODE_THREAD_ID;
-  return { ...githubGateIO(env, threads, githubApi(env), () => hubLedger(home, env).read()), words: async () => thread ? t3ThreadWords(home)(thread) : [] };
+  return { ...githubGateIO(env, threads, githubApi(env), () => hubLedger(home, env).read()), words: async () => thread ? t3ThreadWords(home, true)(thread) : [] };
 }
