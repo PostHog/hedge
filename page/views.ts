@@ -527,12 +527,12 @@ ${player}`;
     const href = `${root}assets/emoji/hedge.png`;
     const steps = [
       "Download <code>hedge.png</code>.",
-      "In Slack, click your workspace name, then open <strong>Tools &amp; settings</strong>, <strong>Customize workspace</strong>, and <strong>Emoji</strong>.",
-      "Choose <strong>Add Custom Emoji</strong>, upload <code>hedge.png</code>, and name it <code>hedge</code>.",
+      "In Slack desktop, click the emoji icon in any message box and choose <strong>Add Emoji</strong>. You can also open your workspace name, then <strong>Tools &amp; settings</strong> and <strong>Customize workspace</strong>. If you do not see the option, ask a workspace owner or admin to upload it.",
+      "Choose <strong>Upload Image</strong>, select <code>hedge.png</code>, name it <code>hedge</code>, and click <strong>Save</strong>.",
       "Run <code>hedge set slack.emoji=hedge</code> on your hub (or on a lone Mac with no hub). Skip this if your team pack already sets it, or use any other emoji name you prefer.",
     ];
     return `<section class="band band-tight" id="emoji" aria-labelledby="emoji-h"><div class="wrap">
-  <header class="band-head"><p class="eyebrow">Workspace emoji · once per workspace</p><h2 id="emoji-h">Add the <code>:hedge:</code> emoji to Slack</h2><p class="lead">Slack does not let a standard app upload custom emoji on its own. One person adds it once for the whole workspace. Skip this step if your workspace already has <code>:hedge:</code>.</p></header>
+  <header class="band-head"><p class="eyebrow">Workspace emoji · once per workspace</p><h2 id="emoji-h">Add the <code>:hedge:</code> emoji to Slack</h2><p class="lead">Slack does not let a standard app upload custom emoji on its own. One person adds it once for the whole workspace. The default trigger emoji is <code>:t3code:</code>, so skip the upload if your workspace already has <code>:hedge:</code> and run step 4.</p></header>
   <div class="emoji-grid">
     <div class="fact emoji-card">
       <div class="emoji-card-head">

@@ -35,14 +35,16 @@ no hub, the trigger runs on that Mac while it is awake; run steps 3 and 4
    window instead (over `ssh -t coder.<hub>` when you have a hub, or directly
    on a lone Mac). It gives the link and asks for the pairing code itself.
 
-5. Optional: to use `:hedge:` as the trigger emoji, check whether the workspace
-   already has it. If not, one person downloads
+5. Optional: to use `:hedge:` as the trigger emoji (the default is `:t3code:`),
+   check whether the workspace already has it. If not, one person downloads
    [`hedge.png`](https://posthog.github.io/hedge/assets/emoji/hedge.png)
    (128 x 128 PNG, upload steps on
    [Hedge in Slack](https://posthog.github.io/hedge/slack/#emoji)) and adds it
-   once in Slack custom emoji with the name `hedge`. Then run
-   `hedge set slack.emoji=hedge` on the hub (or directly on the Mac when there
-   is no hub), unless the profile already sets it through a team pack.
+   once from Slack's emoji picker (**Add Emoji** -> **Upload Image**) with the
+   name `hedge`. If custom emoji uploads are restricted, ask a workspace owner
+   or admin to add it. Then run `hedge set slack.emoji=hedge` on the hub (or
+   directly on the Mac when there is no hub), unless the profile already sets
+   it through a team pack.
 
 [Start a thread from Slack](https://github.com/PostHog/hedge/blob/main/docs/slack.md)
 explains the rest.

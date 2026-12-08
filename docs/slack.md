@@ -31,9 +31,11 @@ hedge set slack.emoji=eye
 ```
 
 To use the Hedge icon as `:hedge:`, one person adds it once for the whole Slack
-workspace. Slack does not let a standard app upload custom emoji on its own.
-Download [`hedge.png`](https://posthog.github.io/hedge/assets/emoji/hedge.png)
-(128 x 128 PNG with transparent corners), follow the upload steps on
+workspace. Slack does not let a standard app upload custom emoji on its own, and
+some workspaces limit uploads to owners or admins. Download
+[`hedge.png`](https://posthog.github.io/hedge/assets/emoji/hedge.png)
+(128 x 128 PNG with transparent corners), upload it from Slack's emoji picker
+(**Add Emoji** -> **Upload Image**) or follow the steps on
 [Hedge in Slack](https://posthog.github.io/hedge/slack/#emoji) to name it
 `hedge`, and run:
 
