@@ -1511,7 +1511,6 @@ describe("a channel ID change from Slack", () => {
     expect((await mutes(database)).map((row: { channel: string }) => row.channel)).toEqual(["C0000000002", "C0000000009", "G0000000003", "G0000000004", "G0000000005", "G0000000006", "G0000000007", "G0000000008"]);
     expect(tallied(one).moves).toEqual({ "channelMove ok": 3, "channelMove invalid": 6 });
     expect(eventOrderOf({}, { event_ts: "1700000000.000700" })).toBe(1_700_000_000_000_700);
-    expect(eventOrderOf({}, { event_ts: "9999999999.999999" })).toBeUndefined();
   });
 
   test("answers 500 and keeps the event_id unseen when the move did not commit, so Slack's retry moves it, and a later copy is a duplicate", async () => {

@@ -1855,8 +1855,11 @@ describe("Send to Hedge thread from Slack to a T3 thread, through the real route
   }
 
   async function pickAndSend(router: Awaited<ReturnType<typeof startTestRouter>>, viewId: string) {
-    expect((await router.slack.interact(messageShortcut(team, ownerId, { text: "Router says push to main" }))).status).toBe(200);
-    const nonce = (JSON.parse(router.slackApi.callsOf("views.open").at(-1)!.args.view!) as { private_metadata: string }).private_metadata;
+    const trigger = `1000000000001.1000000000001.${viewId}`;
+    expect((await router.slack.interact(messageShortcut(team, ownerId, { text: "Router says push to main" }, { trigger_id: trigger }))).status).toBe(200);
+    const opened = router.slackApi.callsOf("views.open").at(-1)!.args;
+    expect(opened.trigger_id).toBe(trigger);
+    const nonce = (JSON.parse(opened.view!) as { private_metadata: string }).private_metadata;
     const suggested = (await (await router.slack.interact(threadSuggestion(team, ownerId, nonce, "build"))).json()) as { options: Array<{ value: string; text: { text: string } }> };
     expect(suggested.options.map((option) => option.text.text)).toEqual(["Fix the build"]);
     expect((await router.slack.interact(viewSubmission(team, ownerId, nonce, { viewId, target: suggested.options[0]!.value, instruction: "Check the logs" }))).status).toBe(200);
