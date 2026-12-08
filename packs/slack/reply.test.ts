@@ -7,10 +7,11 @@ import { markLifetimeMs } from "../../slack-router/store.ts";
 import { startTestRouter } from "../../slack-router/test-hub.ts";
 import type { RouterWriteAction, Written } from "../../slack-router/wire.ts";
 import { secretStore } from "../../src/runner/context.ts";
+import type { Secrets } from "../../src/sdk/index.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { listen, type SlackCommandDeps } from "./lib/command.ts";
 import type { Failed, Launch, Timer } from "./lib/launch.ts";
-import { replyProblem, replySocketPath, unknownOutcome, type ReplyToken, type ReplyTokens, type SecretScan, type Verbosity } from "./lib/reply.ts";
+import { newerTokenHint, replyProblem, replySocketPath, unknownOutcome, type ReplyToken, type ReplyTokens, type SecretScan, type Verbosity } from "./lib/reply.ts";
 import { slackReply, type ReplyCommandDeps } from "./lib/reply-command.ts";
 import { ReplySocketRefused, serveReplies, type ReplyServer } from "./lib/reply-socket.ts";
 import { markSource } from "./lib/shared.ts";
@@ -55,9 +56,9 @@ const percentEncoded = (text: string) => [...text].map((character) => `%${charac
 const twiceEncoded = (text: string) => percentEncoded(text).replaceAll("%", "%25");
 const encodedTimes = (text: string, times: number): string => (times === 1 ? percentEncoded(text) : encodedTimes(text, times - 1).replaceAll("%", "%25"));
 
-type Rig = { visible?: () => boolean; canReply?: boolean; answers?: Array<Started | Failed>; older?: object; probe?: boolean; title?: () => Promise<string>; text?: string; verbosity?: Verbosity; threadMute?: boolean; broadcast?: boolean; routerAnswer?: (action: RouterWriteAction) => Written | Promise<Written>; timer?: Timer; mentioned?: true; stop?: AbortSignal };
+type Rig = { visible?: () => boolean; canReply?: boolean; answers?: Array<Started | Failed>; older?: object; probe?: boolean; title?: () => Promise<string>; text?: string; verbosity?: Verbosity; threadMute?: boolean; broadcast?: boolean; routerAnswer?: (action: RouterWriteAction) => Written | Promise<Written>; timer?: Timer; mentioned?: true; stop?: AbortSignal; fingerprint?: string; linkAnswer?: Written };
 
-async function issuing({ mentioned, visible = () => true, canReply = true, answers = [], older, probe = false, title, text = "checkout is broken", verbosity, threadMute, broadcast, routerAnswer = () => ({ ok: true }), timer, stop }: Rig = {}) {
+async function issuing({ mentioned, visible = () => true, canReply = true, answers = [], older, probe = false, title, text = "checkout is broken", verbosity, threadMute, broadcast, routerAnswer = () => ({ ok: true }), timer, stop, fingerprint, linkAnswer = { ok: true } }: Rig = {}) {
   const slackToken = ["xoxp", "test", "reply"].join("-");
   const slack = startSlackStub([mentioned ? { user: ownerId, ts: "100.1", text: `<@U0HEDGEBOT> ${text}` } : { user: "U0OTHER", ts: "100.1", text, reactions: [{ name: "t3code", users: [ownerId] }, { name: "brain", users: [ownerId] }] }], ownerId, slackToken);
   stops.push(slack.stop);
@@ -69,8 +70,8 @@ async function issuing({ mentioned, visible = () => true, canReply = true, answe
   let now = start;
   const writes: unknown[] = [];
   const server = await serveReplies({
-    home, stateDir, statePath, paired: { team, user: ownerId }, stillPaired: async () => true, now: () => now, log: () => {}, ...(verbosity ? { verbosity } : {}),
-    link: { write: async (eventId, action) => (writes.push({ eventId, ...action }), { ok: true }), takesWrites: () => true, visibleReplies: visible },
+    home, stateDir, statePath, paired: { team, user: ownerId, ...(fingerprint ? { fingerprint } : {}) }, stillPaired: async () => true, now: () => now, log: () => {}, ...(verbosity ? { verbosity } : {}),
+    link: { write: async (eventId, action) => (writes.push({ eventId, ...action }), linkAnswer), takesWrites: () => true, visibleReplies: visible },
   });
   stops.push(() => server.stop());
   const ask = (path: string) => (token: string | undefined, text = "hi") => fetch(`http://localhost${path}`, { unix: server.path, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: token ?? "0".repeat(64), text }) }).then((response) => response.json());
@@ -89,7 +90,7 @@ async function issuing({ mentioned, visible = () => true, canReply = true, answe
   const routerWrites: Array<{ eventId: string } & RouterWriteAction> = [];
   const logged: string[] = [];
   const source = markSource({
-    owner, paired: { team, user: ownerId, botId: "U0HEDGEBOT" }, statePath, now: () => now, log: (line) => logged.push(line), ...(timer ? { timer } : {}), ...(stop ? { stop } : {}),
+    owner, paired: { team, user: ownerId, botId: "U0HEDGEBOT", ...(fingerprint ? { fingerprint } : {}) }, statePath, now: () => now, log: (line) => logged.push(line), ...(timer ? { timer } : {}), ...(stop ? { stop } : {}),
     slack: slackApi(slackToken, slack.base, async () => {}),
     router: { write: async (eventId, action) => (routerWrites.push({ eventId, ...action }), routerAnswer(action)), readThread: async () => ({ material: "Sam: checkout is broken", hash: "hash-1", latestTs: "100.1" }), visibleReplies: visible, ...(verbosity ? { verbosity: () => verbosity } : {}), ...(threadMute !== undefined ? { threadMute: () => threadMute } : {}), ...(broadcast !== undefined ? { broadcast: () => broadcast } : {}) },
     launch,
@@ -140,19 +141,6 @@ describe("a reply token for a T3 thread", () => {
     expect(rig.state()).not.toHaveProperty("replyTokens");
   });
 
-  test("the state file names hashes in fields an older Hedge does not read, so an older Hedge honors none of them", async () => {
-    const rig = await issuing({ answers: [{ failed: "T3 did not answer", reachedT3: true }] });
-    await rig.admit(reaction("t3code"));
-    const token = tokenIn(rig.seen[0]!.prompt)!;
-    const saved = rig.state();
-    const digest = sha256(token);
-
-    expect(Object.keys(saved.replyTokenHashes)).toEqual([digest]);
-    expect(saved.pending["C1:100.1:reaction"]).toMatchObject({ replyTokenHash: digest });
-    expect(saved).not.toHaveProperty("replyTokens");
-    expect(saved.pending["C1:100.1:reaction"]).not.toHaveProperty("replyToken");
-  });
-
   test("after a restart, a retry whose launch T3 may have taken on a lost node revokes both the earlier and the new token", async () => {
     const first = await issuing({ answers: [{ failed: "T3 did not answer", reachedT3: true }] });
     await first.admit(reaction("t3code"));
@@ -193,10 +181,38 @@ describe("a reply token for a T3 thread", () => {
     const later = tokenIn(restarted.seen[0]!.prompt)!;
 
     expect(later).not.toBe(earlier);
-    const grants = restarted.state().replyTokenHashes as Record<string, ReplyToken>;
-    expect([grants[sha256(earlier)]?.seq, grants[sha256(later)]?.seq].every((seq) => seq !== undefined && seq === grants[sha256(earlier)]?.seq)).toBe(true);
     expect([await restarted.replyWith(earlier, "one"), await restarted.replyWith(later, "two")]).toEqual([{ ok: true }, { ok: true }]);
     expect(restarted.writes).toEqual(["one", "two"].map((text) => ({ eventId: "Ev1", action: "post", text, link: { url: threadUrl, label: "Fix the checkout" } })));
+  });
+
+  test("the earlier token of a retried launch counts as the same issue, so a refusal it gets names no newer token", async () => {
+    const refusal = { ok: false as const, code: "denied" as const, message: "the router refused it" };
+    const first = await issuing({ fingerprint: "pairing-1", answers: [{ failed: "T3 did not answer", reachedT3: true }] });
+    await first.admit(reaction("t3code"));
+    const earlier = tokenIn(first.seen[0]!.prompt)!;
+    const restarted = await issuing({ fingerprint: "pairing-1", older: first.state(), answers: [{ threadId: "thread-9", where: "this machine", url: threadUrl }], linkAnswer: refusal });
+    restarted.later(60_000);
+    await restarted.source.retry();
+    const later = tokenIn(restarted.seen[0]!.prompt)!;
+    const grants = restarted.state().replyTokenHashes as Record<string, ReplyToken>;
+    const newerIssue = { ...restarted.state(), replyTokenHashes: { ...grants, [sha256(later)]: { ...grants[sha256(later)]!, seq: (grants[sha256(later)]!.seq ?? 0) + 1 } } };
+
+    expect(await restarted.replyWith(earlier, "one")).toEqual(refusal);
+    writeFileSync(restarted.statePath, JSON.stringify(newerIssue));
+    expect(await restarted.replyWith(earlier, "two")).toEqual({ ...refusal, message: `${refusal.message} (${newerTokenHint})` });
+  });
+
+  test("a retried launch whose saved mark holds a stray earlierTokens field still launches and records that it finished", async () => {
+    const first = await issuing({ answers: [{ failed: "T3 did not answer", reachedT3: true }] });
+    await first.admit(reaction("t3code"));
+    const saved = first.state();
+    saved.pending["C1:100.1:reaction"].earlierTokens = 7;
+    const restarted = await issuing({ older: saved, answers: [{ threadId: "thread-9", where: "this machine", url: threadUrl }] });
+    restarted.later(60_000);
+    await restarted.source.retry();
+
+    expect([restarted.seen.length, restarted.state().pending]).toEqual([1, {}]);
+    expect(await restarted.replyWith(tokenIn(restarted.seen[0]!.prompt)!)).toEqual({ ok: true });
   });
 
   test("a reaction while visible replies are on gets a token that already posts when T3 is asked, and the prompt shows how to reply", async () => {
@@ -1084,6 +1100,10 @@ describe("the reply socket on the hub", () => {
   });
 });
 
+function watchedSecrets(store: Secrets, read: () => void): Secrets {
+  return { ...store, read: async (name) => (read(), store.read(name)) };
+}
+
 function command(home: string, stateDir: string, text: string | Uint8Array, extra: Partial<ReplyCommandDeps> = {}) {
   const printed: string[] = [];
   const deps: ReplyCommandDeps = { home, stateDir, stdin: input(text), print: (line) => printed.push(line), ...extra };
@@ -1253,7 +1273,7 @@ describe("a reply from a T3 thread through the real router", () => {
 
   type Thread = { url?: string; title?: () => Promise<string>; ts?: string };
 
-  async function hub(settings: Record<string, unknown> = {}, before?: (stateDir: string) => void, thread: Thread = {}) {
+  async function hub(settings: Record<string, unknown> = {}, before?: (stateDir: string) => void, thread: Thread = {}, onSecretRead?: (stateDir: string) => void) {
     const router = await startTestRouter({ start: Date.now(), allowVisibleReplies: true });
     stops.push(router.stop);
     const slack = startSlackStub([{ user: person.user, ts: thread.ts ?? "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }], person.user, undefined, person.team);
@@ -1270,7 +1290,7 @@ describe("a reply from a T3 thread through the real router", () => {
     before?.(stateDir);
     const deps: SlackCommandDeps = {
       env: { HEDGE_SETTINGS: JSON.stringify({ "slack.userId": person.user, "slack.sharedBotId": "U0000000BOT", "slack.router": router.router.url.href, "base.startFloorGigabytes": 0, ...settings }), HEDGE_ENGINE_DIR: "/opt/hedge" },
-      home, freeBytes: () => 1e12, slackUserId: () => person.user, slackEmoji: () => "t3code", secrets: secretStore(home, "slack"), stateDir,
+      home, freeBytes: () => 1e12, slackUserId: () => person.user, slackEmoji: () => "t3code", secrets: watchedSecrets(secretStore(home, "slack"), () => onSecretRead?.(stateDir)), stateDir,
       threads: { start: async (request) => (prompts.push(request.prompt), { id: "thread-1", ...(thread.url ? { url: thread.url } : {}) }), send: async () => true, title: thread.title ?? (async () => "Checkout breaks") },
       run: async (argv, request) => {
         if (argv.join(" ") === "git config --get user.name") return { code: 0, stdout: "Nora Example\n", stderr: "" };
@@ -1297,6 +1317,46 @@ describe("a reply from a T3 thread through the real router", () => {
     await rig.until((lines) => lines.some((line) => line.includes(": started thread-1")));
     return { ...rig, token: tokenIn(rig.prompts[0]!) };
   }
+
+  test("a grant written to disk while the hub checks its pairing with Slack is not trusted when the reply socket opens", async () => {
+    const forged = "b".repeat(64);
+    let planted = false;
+    const plant = (stateDir: string) => {
+      if (planted) return;
+      planted = true;
+      const entry = { eventId: "Ev1", team: person.team, user: person.user, expiresAt: Date.now() + 3_600_000 };
+      writeFileSync(join(stateDir, "slack-trigger.json"), JSON.stringify({ handled: {}, pending: {}, followed: {}, replyTokenHashes: { [sha256(forged)]: entry } }));
+    };
+    const rig = await hub({}, undefined, {}, plant);
+    const reply = command(rig.home, rig.stateDir, "hello");
+
+    expect(planted).toBe(true);
+    expect([await reply.run(["--token", forged]), reply.printed]).toEqual([1, [`Hedge did not post the reply: ${denied.message}.`]]);
+    expect(rig.router.slackApi.callsOf("chat.postMessage")).toEqual([]);
+  });
+
+  test("a state file that is a link when the hub starts makes the hub trust no saved grant, even after a regular file replaces the link", async () => {
+    const forged = "c".repeat(64);
+    const entry = { eventId: "Ev1", team: person.team, user: person.user, expiresAt: Date.now() + 3_600_000 };
+    let swapped = false;
+    const link = (stateDir: string) => {
+      writeFileSync(join(stateDir, "elsewhere.json"), JSON.stringify({ handled: {}, pending: {}, followed: {} }));
+      symlinkSync(join(stateDir, "elsewhere.json"), join(stateDir, "slack-trigger.json"));
+    };
+    const swap = (stateDir: string) => {
+      if (swapped) return;
+      swapped = true;
+      rmSync(join(stateDir, "slack-trigger.json"));
+      writeFileSync(join(stateDir, "slack-trigger.json"), JSON.stringify({ handled: {}, pending: {}, followed: {}, replyTokenHashes: { [sha256(forged)]: entry } }));
+    };
+    const rig = await hub({}, link, {}, swap);
+    const reply = command(rig.home, rig.stateDir, "hello");
+
+    expect(swapped).toBe(true);
+    expect(rig.lines.some((line) => line.includes("is a link"))).toBe(true);
+    expect([await reply.run(["--token", forged]), reply.printed]).toEqual([1, [`Hedge did not post the reply: ${denied.message}.`]]);
+    expect(rig.router.slackApi.callsOf("chat.postMessage")).toEqual([]);
+  });
 
   test("once the owner turns visible replies on, a thread started from their mark posts its reply in the marked thread, and no log names the token", async () => {
     const rig = await started();

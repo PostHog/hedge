@@ -687,10 +687,10 @@ function issuedAt(statePath: string) {
 
 export function trustStoredTokens(statePath: string) {
   if (trustedFiles.has(statePath)) return;
-  const { state, plain } = readStateAndPlain(statePath);
-  const issued = issuedAt(statePath);
-  for (const hash of Object.keys(state.replyTokens ?? {})) if (!issued.has(hash)) issued.set(hash, plain.get(hash));
   trustedFiles.add(statePath);
+  const issued = issuedAt(statePath);
+  const { state, plain } = readStateAndPlain(statePath);
+  for (const hash of Object.keys(state.replyTokens ?? {})) if (!issued.has(hash)) issued.set(hash, plain.get(hash));
 }
 
 export function replyGrantsOf(statePath: string): { trusted: ReplyTokens; stored: string[] } {
@@ -1309,6 +1309,7 @@ function hashedTokens(state: Record<string, unknown>, pending: Record<string, Pe
     delete entry.replyTokenHash;
     delete entry.earlierTokenHashes;
     delete entry.replyToken;
+    delete entry.earlierTokens;
     const current = isReplyToken(replyTokenHash) ? replyTokenHash : isReplyToken(replyToken) ? hashOf(replyToken) : undefined;
     if (current) entry.replyToken = current;
     const earlier = hashList(earlierTokenHashes);
