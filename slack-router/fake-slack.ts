@@ -11,8 +11,10 @@ export function fakeSlack(routerUrl: URL, signingSecret: string, clock: SlackClo
   const eventsUrl = new URL("/slack/events", routerUrl);
   const interactionsUrl = new URL("/slack/interactions", routerUrl);
   const post = (body: string, headers: Record<string, string>, url = eventsUrl) => fetch(url, { method: "POST", headers: { "content-type": url === eventsUrl ? "application/json" : "application/x-www-form-urlencoded", ...headers }, body });
+  const lastSignedAt = new Map<string, number>();
   const signed = (body: string) => {
-    const timestamp = Math.floor(clock.now() / 1000);
+    const timestamp = Math.max(Math.floor(clock.now() / 1000), (lastSignedAt.get(body) ?? Number.NEGATIVE_INFINITY) + 1);
+    lastSignedAt.set(body, timestamp);
     return { "x-slack-request-timestamp": String(timestamp), "x-slack-signature": slackSignature(signingSecret, timestamp, body) };
   };
   const signedPost = (body: string, headers: Record<string, string> = {}) => post(body, { ...headers, ...signed(body) });

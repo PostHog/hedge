@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SQL } from "bun";
 import { createCounts } from "./counts.ts";
+import { createSlackSignatures } from "./slack-signature.ts";
 import { createSlackEvents, eventOrderOf } from "./events.ts";
 import { channelIdChanged, homeClick, muteClick, reactionAdded, slackSignature } from "./fake-slack.ts";
 import { clickDeadlineMs } from "./home.ts";
@@ -1462,11 +1463,11 @@ describe("a channel ID change from Slack", () => {
   const signingSecret = "test-signing-secret";
   const received = (now: number, results: boolean[] = []) => {
     const moved: [string, string, string, number][] = [];
-    const events = createSlackEvents({ signingSecret, team, now: () => now, monotonic: () => 0, counts: createCounts(() => 0, () => undefined), routes: { deliver: () => true }, home: { opened: () => undefined, mentioned: () => undefined }, channelMoved: async (...args) => Boolean(moved.push(args)) && (results.shift() ?? true) });
+    const events = createSlackEvents({ signatures: createSlackSignatures(signingSecret, () => now), team, monotonic: () => 0, counts: createCounts(() => 0, () => undefined), routes: { deliver: () => true }, home: { opened: () => undefined, mentioned: () => undefined }, channelMoved: async (...args) => Boolean(moved.push(args)) && (results.shift() ?? true) });
     let n = 0;
     const send = (event: Record<string, unknown>, envelope: Record<string, unknown> = {}) => {
       const body = JSON.stringify({ type: "event_callback", team_id: team, event_id: `Ev${(n += 1)}`, event, ...envelope });
-      const timestamp = Math.floor(now / 1000);
+      const timestamp = Math.floor(now / 1000) + n;
       return events.fetch(new Request("http://router.test/slack/events", { method: "POST", headers: { "x-slack-request-timestamp": String(timestamp), "x-slack-signature": slackSignature(signingSecret, timestamp, body) }, body }));
     };
     return { moved, send };

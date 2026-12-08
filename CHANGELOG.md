@@ -6,6 +6,16 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### The Slack router takes each signed Slack request once
+
+- The router takes each Slack signature once while its 5 minutes last, on
+  `/slack/events` and `/slack/interactions` alike. A signed request sent
+  again, to either path, gets 401 and changes nothing. When the router
+  answers 500, it forgets the signature, so Slack's retry is taken.
+- `/slack/interactions` reads the body only as a form with exactly one field,
+  `payload`, and answers 400 to any other body, such as a Slack event.
+- Deploy the router. Hubs need no update.
+
 ### The first final read of a critical PR needs a mutation sweep
 
 - On a PR whose merge-risk callout marks it critical in its Tier line or a

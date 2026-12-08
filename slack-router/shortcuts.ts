@@ -7,7 +7,7 @@ import type { createChannelPosts } from "./channel-posts.ts";
 import type { createMuteClicks } from "./mute.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import type { SlackCall } from "./slack-api.ts";
-import { isSignedBySlack } from "./slack-signature.ts";
+import type { SlackSignatures } from "./slack-signature.ts";
 import type { After, MarkPlace, Store } from "./store.ts";
 import { threadOptionLimits, type ThreadOption } from "./wire.ts";
 import { isSlackTs, mayHaveSent, notAfter } from "./writes.ts";
@@ -33,7 +33,7 @@ type Pending = Person & { channel: string; ts: string; threadTs: string; message
 type Selected = Omit<Pending, keyof Person | "generation" | "createdAt"> & { triggerId: string };
 type Hubs = { shortcutHubOf: (person: Person) => ShortcutHub; bufferedHubOf: (person: Person, generation: number) => BufferedHub; listThreads: (person: Person, query: string, generation: number) => Promise<ThreadOption[]> };
 type ShortcutOptions = {
-  signingSecret: string;
+  signatures: SlackSignatures;
   team: string;
   store: Store;
   slack: SlackCall;
@@ -70,6 +70,12 @@ function parseJson(text: string): unknown {
   } catch {
     return undefined;
   }
+}
+
+function payloadOf(body: string): unknown {
+  const fields = [...new URLSearchParams(body)];
+  const [only] = fields;
+  return fields.length === 1 && only?.[0] === "payload" ? parseJson(only[1]) : undefined;
 }
 
 const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
@@ -173,7 +179,7 @@ function instructionOf(view: Record<string, unknown>) {
 
 const isShortcutView = (view: unknown): view is Record<string, unknown> => isRecord(view) && view.type === "modal" && view.callback_id === shortcutCallback;
 
-export function createShortcuts({ signingSecret, team, store, slack, counts, routes, hubs, home, mute, channelPosts, registerPlace, now, monotonic, after }: ShortcutOptions) {
+export function createShortcuts({ signatures, team, store, slack, counts, routes, hubs, home, mute, channelPosts, registerPlace, now, monotonic, after }: ShortcutOptions) {
   const pending = new Map<string, Pending>();
   const submitted = new Map<string, number>();
   const opens = new Map<string, number[]>();
@@ -333,8 +339,8 @@ export function createShortcuts({ signingSecret, team, store, slack, counts, rou
   return {
     async interact(request: Request) {
       const body = await request.text();
-      if (!isSignedBySlack(request.headers, body, signingSecret, now())) return answer(401);
-      const payload = parseJson(new URLSearchParams(body).get("payload") ?? "");
+      if (!signatures.takeOnce(request.headers, body)) return answer(401);
+      const payload = payloadOf(body);
       if (!isRecord(payload)) return answer(400);
       if (payload.type === "message_action" && payload.callback_id === broadcastReplyCallback) return channelPosts.shortcut(payload);
       if (payload.type === "message_action" && payload.callback_id === shortcutCallback) {
