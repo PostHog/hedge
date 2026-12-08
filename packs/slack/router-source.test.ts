@@ -1394,10 +1394,11 @@ describe("the hub's connection to a router that misbehaves", () => {
     ]);
   });
 
-  test("the hub keeps the router's per-person status limit and its capped Slack wait as they arrive over the socket", async () => {
+  test("the hub keeps the router's per-person status limit, its capped Slack wait and its mention cap as they arrive over the socket", async () => {
     const replies = [
       { ok: false, code: "rate_limited", message: "the router allows at most 12 status edits per minute per person" },
       { ok: false, code: "rate_limited", message: "Slack rate-limited this write; wait 120 seconds before retrying" },
+      { ok: false, code: "rate_limited", message: "the router allows at most 10 people mentioned per Slack mark" },
     ];
     const router = scripted((frame, send) => {
       challenge(frame, send);
@@ -1409,13 +1410,14 @@ describe("the hub's connection to a router that misbehaves", () => {
     const following = followRouter(deps);
     await log.until(connected);
 
-    const results = [await link.write("Ev1", { action: "status", statusKey: "0".repeat(32), text: "a" }), await link.write("Ev1", { action: "post", text: "b" })];
+    const results = [await link.write("Ev1", { action: "status", statusKey: "0".repeat(32), text: "a" }), await link.write("Ev1", { action: "post", text: "b" }), await link.write("Ev1", { action: "post", text: "c <@U0000000002>" })];
     stop.abort();
     await following;
 
     expect(results).toEqual([
       { ok: false, code: "rate_limited", message: "the router allows at most 12 status edits per minute per person" },
       { ok: false, code: "rate_limited", message: "Slack rate-limited this write; wait 120 seconds before retrying" },
+      { ok: false, code: "rate_limited", message: "the router allows at most 10 people mentioned per Slack mark" },
     ]);
   });
 

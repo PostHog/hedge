@@ -9,7 +9,7 @@ import { secretStore } from "../../src/runner/context.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { listen, type SlackCommandDeps } from "./lib/command.ts";
 import type { Failed, Launch, Timer } from "./lib/launch.ts";
-import { replyProblem, replySocketPath, unknownOutcome, type ReplyToken, type ReplyTokens, type SecretScan, type Verbosity } from "./lib/reply.ts";
+import { replyProblem, replySocketPath, threadLink, unknownOutcome, untitledThread, type ReplyToken, type ReplyTokens, type SecretScan, type Verbosity } from "./lib/reply.ts";
 import { slackReply, type ReplyCommandDeps } from "./lib/reply-command.ts";
 import { ReplySocketRefused, serveReplies, type ReplyServer } from "./lib/reply-socket.ts";
 import { markSource } from "./lib/shared.ts";
@@ -93,6 +93,13 @@ async function issuing({ mentioned, visible = () => true, canReply = true, answe
 }
 
 describe("a reply token for a T3 thread", () => {
+  test("screens the thread title without its format characters, and falls back to Open thread when that fails", () => {
+    const threadUrl = "https://app.t3.codes/threads/env-1/thread-1";
+    expect(threadLink({ threadUrl, threadTitle: "fix\u200bcheckout" }, () => true)?.label).toBe("fixcheckout");
+    expect(threadLink({ threadUrl, threadTitle: "fix\u200bcheckout" }, (shown) => !shown.includes("fixcheckout"))?.label).toBe(untitledThread);
+  });
+
+
   test("a reaction while visible replies are on gets a token that already posts when T3 is asked, and the prompt shows how to reply", async () => {
     const rig = await issuing({ probe: true });
     await rig.admit(reaction("t3code"));

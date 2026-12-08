@@ -767,7 +767,7 @@ describe("editing a reply and posting it to the channel", () => {
       statusEditsPerMinute(30),
       statusEditsPerPersonPerMinute(12),
     ];
-    const hinted = [routerLimits.posts, routerLimits.edits, { ok: false, code: "denied" } as Written];
+    const hinted = [routerLimits.posts, routerLimits.edits, routerLimits.mentions, { ok: false, code: "denied" } as Written];
 
     expect(fixed.map((refusal) => !refusal.ok && tokenFree(refusal.message))).toEqual(fixed.map(() => true));
     expect(hinted.map((refusal) => !refusal.ok && tokenFree(refusal.message))).toEqual(hinted.map(() => false));
@@ -777,6 +777,8 @@ describe("editing a reply and posting it to the channel", () => {
     }
     const limited = await agentRig({ answer: routerLimits.edits, tokens: { [token]: own, ["9".repeat(64)]: newer } });
     expect(await limited.ask("edit", { token, text: "hi", ts })).toEqual([200, { ...routerLimits.edits, message: `${routerLimits.edits.message} (a newer reply token exists for this thread; use the token from the latest Slack follow-up prompt)` }]);
+    const mentioned = await agentRig({ answer: routerLimits.mentions, tokens: { [token]: own, ["9".repeat(64)]: newer } });
+    expect(await mentioned.ask("reply", { token, text: "hi <@U0000000002>" })).toEqual([200, { ...routerLimits.mentions, message: `${routerLimits.mentions.message} (a newer reply token exists for this thread; use the token from the latest Slack follow-up prompt)` }]);
   });
 
   test("the reply socket itself refuses an edit or a channel reply when its link does not name replyEdit or broadcast", async () => {
