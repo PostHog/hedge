@@ -223,10 +223,11 @@ describe("the revoke command", () => {
     expect(one.logs.map((line) => JSON.parse(line))[0]).toMatchObject({ hour: "2026-12-05T10:00:00.000Z", storeFailed: 1 });
   });
 
-  test("the router's check reads the floors of connected people only, so with no hub connected it reads nothing and a missing table counts no storeFailed", async () => {
+  test("the router's check reads the floors of connected people only, so after the only hub disconnects it reads nothing and a missing table counts no storeFailed", async () => {
     const databaseUrl = `sqlite://${join(folder, `${(databases += 1)}.db`)}`;
     const one = await router({ databaseUrl });
-    await pairThroughSlack(one, person);
+    const { hub } = await connectThroughSlack(one, person);
+    await hub.close();
     const database = new SQL(databaseUrl);
     await database`ALTER TABLE user_settings RENAME TO user_settings_aside`;
     one.clock.advance(30_000);
