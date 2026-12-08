@@ -79,6 +79,7 @@ test("the first final read of a critical PR names each changed production hunk t
   expect(refusal).toContain("example/product#42 is critical, so its first final read needs mutation-sweep evidence");
   expect(refusal).toContain(`No killed mutant covers:\n- lineup.txt:2\n- policy:1\n- ${colon}:1\n- shared.txt:2\nMutate each hunk`);
   expect(refusal).toContain("hedge proof run --kind mutation-sweep -- <your sweep command>");
+  expect(await refused(pr.hedge("review-start", "--scope", "final", "--base", reviewed))).toBe(refusal);
   expect(reviewer.prompts().length).toBe(asked);
 });
 
