@@ -5,7 +5,7 @@ import type { ModelRow } from "../../../base/lib/models.ts";
 import { docUrl, stateDir, type Library } from "./config.ts";
 import { must, type Git } from "./git.ts";
 import { leanCommand, runLean } from "./lean-agent.ts";
-import { catalogName, field, isoDay, oneLineTitle, parseDoc, readLibrary, renderCatalog } from "./library.ts";
+import { catalogName, field, isoDay, oneLineTitle, parseDoc, readLibrary, renderCatalog, titleLimit } from "./library.ts";
 import { readMaterial, type Material, type Sources } from "./source.ts";
 
 export type CaptureInput = { source: string; via: "slack" | "cli"; material?: string; canvases?: string[]; note?: string; startedAt?: string; markedBy?: string };
@@ -163,9 +163,12 @@ function withField(text: string, name: string, value: string | undefined): strin
 const namedByOwner = (series: string | undefined, note: string | undefined) => !!series && !!note?.toLowerCase().split(/[^a-z0-9-]+/).includes(series);
 const dayAfter = (day: string) => isoDay(new Date(Date.parse(day) + 86_400_000));
 
-function cappedTitle(text: string, path: string): string {
+function cappedTitle(text: string, path: string, note: string): string {
   const title = parseDoc(path, text).title;
-  return title === oneLineTitle(title) ? text : withField(text, "title", oneLineTitle(title));
+  const capped = oneLineTitle(title);
+  if (capped === title) return text;
+  if (Array.from(title.trim().split(/\s+/)[0]!).length > titleLimit) throw new Error(`${note}: the draft's title is one word longer than ${titleLimit} characters; nothing was saved`);
+  return withField(text, "title", capped);
 }
 
 function guarded(text: string, path: string, existing: Existing | undefined, input: CaptureInput, today: string): string {
@@ -179,7 +182,7 @@ function guarded(text: string, path: string, existing: Existing | undefined, inp
   const drafted = field(text, "series");
   const series = existing ? was("series") : namedByOwner(drafted, input.note) ? drafted : undefined;
   const withStatus = status === was("status") ? text : withField(text, "status", was("status"));
-  return cappedTitle(series === drafted ? withStatus : withField(withStatus, "series", series), path);
+  return cappedTitle(series === drafted ? withStatus : withField(withStatus, "series", series), path, note);
 }
 
 export async function capture(input: CaptureInput, deps: CaptureDeps): Promise<Captured> {
@@ -199,7 +202,7 @@ export async function capture(input: CaptureInput, deps: CaptureDeps): Promise<C
     const topics = [...new Set(docs.flatMap((doc) => doc.topics))].sort();
     const draft = await deps.agent(capturePrompt(input, library, existing, today, material, topics));
     const wispr = wisprOf(draft, input, material);
-    const text = guarded(withSource(inert(cappedTitle(lines(draft.text), existing?.path ?? draft.path), readLinks(input, material, existing)), input.source), existing?.path ?? draft.path, existing, input, today);
+    const text = guarded(withSource(inert(lines(draft.text), readLinks(input, material, existing)), input.source), existing?.path ?? draft.path, existing, input, today);
     if (found && existing && text === existing.text) {
       return { path: found.path, title: oneLineTitle(found.title), url: docUrl(library, found.path), updated: true, changed: false, text: existing.text, wispr };
     }
@@ -210,12 +213,13 @@ export async function capture(input: CaptureInput, deps: CaptureDeps): Promise<C
     const secrets = secretKinds(text);
     if (secrets.length) throw new Error(`${path} holds a secret (${secrets.join(", ")}); nothing was saved`);
     const commit = async () => {
-      const before = new Map(readLibrary(worktree, undefined, dayAfter(today)).map((one) => [one.path, one.status]));
+      const statuses = () => [today, dayAfter(today)].map((day) => new Map(readLibrary(worktree, undefined, day).map((one) => [one.path, one.status])));
+      const before = statuses();
       mkdirSync(dirname(join(worktree, path)), { recursive: true });
       writeFileSync(join(worktree, path), text);
-      const after = readLibrary(worktree, undefined, dayAfter(today));
-      const retired = namedByOwner(doc.series, input.note) ? undefined : after.find((one) => one.path !== path && before.has(one.path) && one.status === "superseded" && before.get(one.path) !== "superseded");
-      if (retired) throw new Error(`${path} would mark ${retired.path} ${retired.status}; nothing was saved`);
+      const after = statuses();
+      const retired = namedByOwner(doc.series, input.note) ? undefined : after.flatMap((day, at) => [...day].filter(([one, status]) => one !== path && before[at]!.has(one) && status === "superseded" && before[at]!.get(one) !== "superseded")).at(0)?.[0];
+      if (retired) throw new Error(`${path} would mark ${retired} superseded; nothing was saved`);
       writeFileSync(join(worktree, catalogName), renderCatalog(readLibrary(worktree, undefined, today)));
       await must(git, ["add", "--", path, catalogName], worktree);
       await must(git, ["commit", "--quiet", "-m", `context: ${doc.title}`, "-m", `Source: ${input.source}\nVia: ${input.via}`], worktree);

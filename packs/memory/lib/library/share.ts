@@ -99,12 +99,12 @@ ${message}`;
 const takesAgentText = new Set(["approval-required", "auto-accept-edits", "auto"]);
 const markdownLink = /\[([^\]]*)\]\(\s*<?([^)\s>]*)>?(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/g;
 const linkToken = /\/\/|www\.|^[a-z][\w+.-]*:\S|^[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?:[/:?#]\S*)?$/i;
-const wrapping = /^[`("'<[*_]+|[`.,;:!?)\]}'">*_]+$/g;
+const wrapping = /^[`("'<[]+|[`.,;:!?)\]}'">]+$/g;
 const codeBlock = /~~~|^(?: {4}|\t)\S/m;
 const notHeld = "the routing agent's message holds a link or code that the note does not hold";
 
 function linksOf(text: string): Set<string> {
-  const destinations = [...text.matchAll(markdownLink)].map((link) => link[2]!.replace(wrapping, ""));
+  const destinations = [...text.matchAll(markdownLink)].map((link) => link[2]!);
   const tokens = text.replace(markdownLink, " $1 ").split(/\s+/).map((token) => token.replace(wrapping, "")).filter((token) => linkToken.test(token));
   return new Set([...destinations, ...tokens]);
 }
