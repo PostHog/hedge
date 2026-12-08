@@ -19,6 +19,13 @@
   `hedge update` on the hub, then pair again. The pair prompt of the Home tab
   and the `/slack/` page now asks the agent to do this first.
 
+### Mode full accepts user-confirmed overrides without switching modes
+
+- Mode full now accepts the user's confirmed review-round `--override` and
+  `gate-override` decisions once the user steps in on a stopped or parked
+  part, without switching modes or consuming a confirmation read. Autonomous
+  mode-full work still never solicits either override.
+
 ### Every member of the router's Slack workspace may pair with the shared Slack app
 
 - The Slack router no longer keeps a list of Slack users. Every member of

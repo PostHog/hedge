@@ -17,6 +17,7 @@ import type { Thread } from "./pr-threads.ts";
 import type { CiPolicy } from "./pr-ci.ts";
 import { capOf, confirmationReads, extraFinalReads, finalCeilingOf, isPin, type Pin, type ReadLimits } from "./review-level.ts";
 import { endTableNote, gradeOf, shellQuoted, type Autonomy } from "./proof-autonomy.ts";
+import type { Mode } from "./mode.ts";
 
 export type ProofIdentity = { repository: string; pr: number; commit: string };
 const sha = /^[0-9a-f]{40}$/;
@@ -238,9 +239,10 @@ const roundSpent = (limits: ReadLimits): Stop => ({ lead: `${budgetLead(limits)}
 const decideFinalDelta = (stop: Stop, remaining: number) => `${stop.lead} Up to ${remaining} narrow --scope final read${remaining === 1 ? "" : "s"} remain${remaining === 1 ? "s" : ""} with --agent '<your reason>' (for fixes from a review bot, StampHog, the judge, or a proof failure). It lands in the ledger as a 🤖 review decision, and ${endTableNote}. When no read is worth it: ${stop.next}`;
 const finalOnlyPastBudget = (stop: Stop, limits: ReadLimits, remaining: number) => `${stop.lead} Past the base budget of ${capOf(limits)} reads at review level ${limits.level}, --agent runs only narrow --scope final reads (${remaining} remaining), never another full or fixes panel. Run --scope final --base <sha> --agent '<your reason>', or stop: ${stop.next}`;
 const askUser = (identity: ProofIdentity, lead: string, next: string) => `${lead} Stop here, or ask the user for one --override read instead of closing and recreating the PR. Question: "${roundQuestion} ${identity.repository}#${identity.pr}: ${lead}" Options: "${runOption}", "${stopOption}". When they choose "${runOption}", run this command again with --override '<date> "${runOption}"'. When they choose "${stopOption}": ${next}`;
-const autoCeilingReached = (identity: ProofIdentity, limits: ReadLimits, next: string) => `${ceilingLead(limits)}. Do not ask the user for another round. ${next} Only the user's --override runs one: when the user asks for it, confirm it with your question tool. Question: "${roundQuestion} ${identity.repository}#${identity.pr}: ${ceilingLead(limits)}." Options: "${runOption}", "${stopOption}". When they choose "${runOption}", run this command again with --override '<date> "${runOption}"'.`;
-const confirmationsLeft = (left: number) => left ? `Mode full has ${left} of ${confirmationReads} confirmation reads left: run --scope final --base <the latest reviewed commit> --agent '<your reason>' when hedge proof gate fails only because HEAD is not reviewed, and HEAD descends from that commit; push HEAD first, and run hedge proof gate to see any other hold.` : `No further read runs in mode full: its ${confirmationReads} confirmation reads are spent.`;
-const fullCeilingReached = (limits: ReadLimits, next: string, left: number) => `${ceilingLead(limits)}. ${confirmationsLeft(left)} After them, revert or cut the unread commit, and list a finding a finished read left open under Known issues. ${next}`;
+const overrideCardHint = (identity: ProofIdentity, lead: string) => `The user's --override runs one: when the user asks for it, confirm it with your question tool. Question: "${roundQuestion} ${identity.repository}#${identity.pr}: ${lead}" Options: "${runOption}", "${stopOption}". When they choose "${runOption}", run this command again with --override '<date> "<their full option label>"' (such as '${runOption}', including " (Recommended)" if present, replacing --agent or --standing).`;
+const autoCeilingReached = (identity: ProofIdentity, limits: ReadLimits, next: string) => `${ceilingLead(limits)}. Do not ask the user for another round. ${next} ${overrideCardHint(identity, `${ceilingLead(limits)}.`)}`;
+const confirmationsLeft = (left: number) => left ? `Mode full has ${left} of ${confirmationReads} confirmation reads left: run --scope final --base <the latest reviewed commit> --agent '<your reason>' when hedge proof gate fails only because HEAD is not reviewed, and HEAD descends from that commit; push HEAD first, and run hedge proof gate to see any other hold.` : `No further agent read runs in mode full: its ${confirmationReads} confirmation reads are spent.`;
+const fullCeilingReached = (identity: ProofIdentity, limits: ReadLimits, next: string, left: number) => `${ceilingLead(limits)}. ${confirmationsLeft(left)} After them, revert or cut the unread commit, and list a finding a finished read left open under Known issues. Do not ask the user for another round. ${next} ${overrideCardHint(identity, `${ceilingLead(limits)}.`)}`;
 
 type Permitted = { conflictRead?: true; quietRead?: true; pastBudget?: true; confirmation?: true; from?: string };
 
@@ -263,14 +265,16 @@ async function failingReads(home: string, identity: ProofIdentity) {
   return reads;
 }
 
-async function requireCut(home: string, identity: ProofIdentity, stop: Stop | undefined, { scopeCut, agentDecides }: Permit) {
+const modeOf = async (permit: Permit): Promise<Mode> => await permit.mode?.() ?? "supervised";
+
+async function requireCut(home: string, identity: ProofIdentity, stop: Stop | undefined, permit: Permit) {
   const reads = await failingReads(home, identity);
   if (reads.length < cutAfter) return;
   const last = reads.at(-1)!;
   const findings = createHash("sha256").update(`${last.commit}\n`).update(await readFile(join(last.directory, "findings.md"))).digest("hex").slice(0, 12);
   const suffix = ` after ${last.name} (findings ${findings})?`;
-  const cuts = await scopeCut?.() ?? [];
-  if (!cuts.some((question) => question.endsWith(suffix))) throw new Error(cutFirst(identity, stop, reads.map(({ name }) => name), suffix, Boolean(await agentDecides?.())));
+  const cuts = await permit.scopeCut?.() ?? [];
+  if (!cuts.some((question) => question.endsWith(suffix))) throw new Error(cutFirst(identity, stop, reads.map(({ name }) => name), suffix, await modeOf(permit) !== "supervised"));
 }
 
 type ReviewCheck = { spent: number; stop: Stop | undefined; finalRead: boolean; panel?: boolean; counts: boolean; bypassCut?: boolean; decision: DecisionMark | undefined; permit: Permit; confirmations?: number; mayConfirm?: boolean };
@@ -283,22 +287,21 @@ async function permitReview(home: string, identity: ProofIdentity, { spent, stop
     return overBase;
   }
   const ceiling = finalCeilingOf(permit.limits);
-  const agentDecides = Boolean(await permit.agentDecides?.());
-  const allowsOverride = Boolean(await permit.allowsOverride?.());
+  const mode = await modeOf(permit);
   if (spent < ceiling) {
-    if (!agentDecides) throw new Error(askUser(identity, stop.lead, stop.next));
+    if (mode === "supervised") throw new Error(askUser(identity, stop.lead, stop.next));
     if (!finalRead || panel) throw new Error(finalOnlyPastBudget(stop, permit.limits, ceiling - spent));
     await requireCut(home, identity, stop, permit);
     if (!decision) throw new Error(decideFinalDelta(stop, ceiling - spent));
     return overBase;
   }
-  if (allowsOverride) throw new Error(agentDecides ? autoCeilingReached(identity, permit.limits, stop.next) : askUser(identity, `${ceilingLead(permit.limits)}.`, stop.next));
+  if (mode !== "full") throw new Error(mode === "auto" ? autoCeilingReached(identity, permit.limits, stop.next) : askUser(identity, `${ceilingLead(permit.limits)}.`, stop.next));
   const left = Math.max(0, confirmationReads - (confirmations ?? await confirmationsOf(home, identity)));
-  if (agentDecides && left && finalRead && !panel && decision?.mark === "🤖" && mayConfirm && await permit.confirmable?.()) {
+  if (left && finalRead && !panel && decision?.mark === "🤖" && mayConfirm && await permit.confirmable?.()) {
     await requireCut(home, identity, stop, permit);
     return { ...overBase, confirmation: true };
   }
-  throw new Error(fullCeilingReached(permit.limits, stop.next, left));
+  throw new Error(fullCeilingReached(identity, permit.limits, stop.next, left));
 }
 
 export const roundQuestion = "Run one more review round?";
@@ -310,9 +313,9 @@ export type DecisionMark = Pick<Decision, "mark" | "id">;
 export type DropRead = (directory: string) => Promise<boolean>;
 export type OnHistory = (commit: string) => boolean;
 export type ScopeCut = () => Promise<string[]>;
-export type ReviewRequest = { pullHead?: PullHead; panel?: boolean; dropUnanswered?: DropRead; onHistory?: OnHistory; agentDecides?: () => Promise<boolean>; allowsOverride?: () => Promise<boolean>; confirmable?: () => Promise<boolean>; scopeCut?: ScopeCut; opening?: () => Promise<boolean>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; limits: ReadLimits; pin?: Pin; pinNow?: () => Promise<Pin>; cleanBaseMerge?: CleanBaseMerge; baseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; sameTree?: SameTree; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: (start: string) => boolean };
+export type ReviewRequest = { pullHead?: PullHead; panel?: boolean; dropUnanswered?: DropRead; onHistory?: OnHistory; mode?: () => Promise<Mode>; confirmable?: () => Promise<boolean>; scopeCut?: ScopeCut; opening?: () => Promise<boolean>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; limits: ReadLimits; pin?: Pin; pinNow?: () => Promise<Pin>; cleanBaseMerge?: CleanBaseMerge; baseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; sameTree?: SameTree; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: (start: string) => boolean };
 export type Reserved = { round: number | "final"; id: string; directory: string; from?: string; pastBudget?: true; quietRead?: true };
-type Permit = { limits: ReadLimits; agentDecides?: () => Promise<boolean>; allowsOverride?: () => Promise<boolean>; confirmable?: () => Promise<boolean>; scopeCut?: ScopeCut };
+type Permit = { limits: ReadLimits; mode?: () => Promise<Mode>; confirmable?: () => Promise<boolean>; scopeCut?: ScopeCut };
 
 async function reserveDecided(reviews: string, name: string, record: object, decision: Decision | undefined, stamping: Stamping) {
   if (!await reserve(reviews, name, { ...record, ...decision ? { decision } : {} }, stamping)) throw new Error(`Review ${name} started while this one weighed the budget. ${weighAgain}`);
@@ -353,12 +356,9 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     const unfinished = (await Promise.all(names.map(async (name) => !saved.includes(name) || await panelOutcome(join(reviews, name)) === "unfinished"))).some(Boolean);
     const retry = async () => {
       if (unfinished) return "";
-      const agentMayRead = Boolean(await permit.agentDecides?.()) && spent < cap;
-      const overrideMayRead = Boolean(await permit.allowsOverride?.());
-      if (agentMayRead && overrideMayRead) return " To read it anyway, pass --agent '<your reason>', or the user's --override";
-      if (agentMayRead) return " To read it anyway, pass --agent '<your reason>'";
-      if (overrideMayRead) return " To read it anyway, pass the user's --override";
-      return "";
+      return await modeOf(permit) !== "supervised" && spent < cap
+        ? " To read it anyway, pass --agent '<your reason>', or the user's --override"
+        : " To read it anyway, pass the user's --override";
     };
     const quietMatch = quietSince(identity, counted, cleanBaseMerge, quietCommit);
     const quiet = coversQuietBase(base, quietMatch, cleanBaseMerge, onHistory);
@@ -399,7 +399,7 @@ const coversReview = (base: string, reviewed: string, cleanBaseMerge: CleanBaseM
 export async function startReview(home: string, identity: ProofIdentity, request: ReviewRequest): Promise<Reserved> {
   const { scope, base, phase, decision, cleanBaseMerge = () => undefined, quietCommit = () => undefined, capturedBy = "author", lock, lockBudget, now } = request;
   const from = request.from ?? base;
-  const permit = { limits: request.limits, agentDecides: request.agentDecides, allowsOverride: request.allowsOverride, confirmable: request.confirmable, scopeCut: request.scopeCut };
+  const permit = { limits: request.limits, mode: request.mode, confirmable: request.confirmable, scopeCut: request.scopeCut };
   if (!["full", "fixes", "final"].includes(scope)) throw new Error("Review scope must be full, fixes, or final");
   if (phase !== undefined && scope !== "final") throw new Error("--phase applies only to final reads");
   if (base !== undefined && !sha.test(base)) throw new Error("Review base needs a full commit SHA");

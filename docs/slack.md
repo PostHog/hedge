@@ -526,17 +526,22 @@ it sends the reply to the trigger through the socket
 `~/.local/state/hedge/slack/reply.sock`, which only you can open. The
 command and the trigger refuse a reply that is empty, holds control
 characters, holds more than 16 KiB, is longer than 3,000 characters once
-Slack's `&`, `<` and `>` are escaped, holds a reply token, or looks like it
-holds a secret. Right before the post, the trigger checks the token, its
+rendered for Slack, holds a reply token, or looks like it holds a secret. Right before the post, the trigger checks the token, its
 owner and its end, that the hub was not paired again since, and that visible
 replies are still on for you. The router checks again before it posts.
 
-The reply shows in full, without "Show more". A mention of a person by Slack
-member ID, such as `<@U0123456789>`, notifies that person, for at most 5
-people in each reply. Every other Slack syntax, such as `<!here>`, a channel,
-or a link, shows as plain text. Below the reply, the line "Sent from <you>'s
-Hedge" mentions you, links the T3 thread, and links the Hedge site so others
-can get started. Only the trigger adds the thread's link, never the reply.
+The reply shows in full, without "Show more". Write it in Markdown. Slack
+shows a heading as bold text, a line that starts with `- ` or `* ` as a
+bullet, `**bold**` as bold and `~~struck~~` as struck text. A fenced code
+block and an inline code span show as written. A Markdown link
+`[label](url)`, a Slack link `<url|label>` and a bare `https://` URL become
+links when the URL goes to `app.t3.codes`, `github.com`, or a host the router
+allows, for at most 50 links in a reply. Every other link shows as plain
+text. A mention of a person by Slack member ID, such as `<@U0123456789>`,
+notifies that person, for at most 5 people in each reply. Every other Slack
+syntax, such as `<!here>` or a channel, shows as plain text. Below the reply,
+the line "Sent from <you>'s Hedge" mentions you, links the T3 thread, and
+links "Hedge" to the Hedge site so others can get started. Only the trigger adds the thread's link, never the reply.
 The trigger adds it once T3 answers the start, so a reply sent before that
 has no link. The link uses the thread's first title until T3 gives the thread
 its own; the trigger waits up to 60 seconds for that title. A title that
