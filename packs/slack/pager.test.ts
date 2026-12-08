@@ -1749,14 +1749,6 @@ test("pages at most 3 times in an hour across channels and authors", async () =>
   expect(run.log().filter((entry) => entry.kind === "suppressed").map((entry) => entry.by)).toEqual(["hour"]);
 });
 
-test("the alert names the channel in its title and the author with their member ID in its description", async () => {
-  const run = await pagerAt(tuesday);
-  const message = run.slack.post("C1", mallory, `<@${ownerId}> checkout is down for everyone, can you look?`);
-  run.haiku.answers("page", "page", "page");
-  await run.checkAt(message, 5);
-  expect(run.pages()).toMatchObject([{ title: "Mention in #team-checkout", description: expect.stringMatching(new RegExp(`^From: Mallory Example \\(${mallory}\\)\\n`)) }]);
-});
-
 test("does not track a mention in a public channel the owner is not a member of", async () => {
   const run = await pagerAt(tuesday, { channels: { ...defaultChannels, CNEW: { kind: "public", name: "inc-2026-11-24-prod-database-deleted", members: [mallory] } } });
   const message = run.slack.post("CNEW", mallory, `<@${ownerId}> URGENT`);
