@@ -225,6 +225,8 @@ function restSearchOwners(gh: Gh, endpoint: string): string[] {
   return [...inUrl, ...inFields].flatMap(qualifiedOwners);
 }
 
+const issueReferenceFlags = ["--parent", "--add-sub-issue", "--remove-sub-issue", "--add-blocked-by", "--remove-blocked-by", "--add-blocking", "--remove-blocking"];
+
 function owners(gh: Gh, repoVariable: string | undefined): string[] {
   const listed = (...names: string[]) => values(gh, ...names).flatMap((value) => value.split(","));
   const repos = listed("-R", "--repo");
@@ -238,6 +240,7 @@ function owners(gh: Gh, repoVariable: string | undefined): string[] {
   if (gh.group === "repo" && gh.action === "sync") found.push(...values(gh, "-s", "--source").map(repoOwner));
   if (gh.group === "repo" && gh.action === "create") found.push(...values(gh, "-p", "--template").map(repoOwner));
   if (gh.group === "issue" && gh.action === "transfer" && gh.operands[1]) found.push(repoOwner(gh.operands[1]));
+  if (gh.group === "issue" && gh.action === "edit") found.push(...listed(...issueReferenceFlags).map((reference) => reference.trim().match(githubUrl)?.[1] ?? ""));
   if (gh.group === "label" && gh.action === "clone" && target) found.push(repoOwner(target));
   if (gh.group === "pr") found.push(...values(gh, "-H", "--head").filter((head) => head.includes(":")).map((head) => head.split(":")[0]));
   if (gh.group === "skill" && target && !githubUrl.test(target)) found.push(repoOwner(target));
