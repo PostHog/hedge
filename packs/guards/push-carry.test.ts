@@ -46,6 +46,7 @@ async function spentBudget(headRef?: string) {
   return { pr, read };
 }
 
+const moving = "Hedge blocked this push: a pull request of this repository has spent its review budget and its last read has not reached the base branch, and this command also runs another Git command, which can move a branch or change where the push goes, so Hedge cannot tell which commit the push sends or whether it carries that read. Run the push in a command of its own.";
 const short = (commit: string) => commit.slice(0, 12);
 const inShell = async (pr: Checkout, script: string) => expect((await spawnAsync(["sh", "-c", script], { cwd: pr.repository, env: pr.env })).exitCode).toBe(0);
 const conflictMerge = "git checkout -q main && echo 'greet base' > feature.txt && git add feature.txt && git commit -qm 'Base greeting' && git update-ref refs/remotes/origin/main HEAD && git checkout -q feature && ! git merge -q main && echo 'greet every member' > feature.txt && git add feature.txt && git commit -q --no-edit";
@@ -96,7 +97,6 @@ describe("a push to a pull request past its review budget", () => {
   test("is refused when the same command also moves the branch, since the commit it pushes does not exist yet", async () => {
     await fresh();
     writeFileSync(join(pr.repository, "feature.txt"), "greet each member\n");
-    const moving = "this command also runs another Git command, which can move a branch or change where the push goes, so Hedge cannot tell which commit the push sends or whether it carries that PR's last read. Run the push in a command of its own.";
     expect(await refusal(pr, "git commit -qam 'Greet each member' && git push origin feature")).toContain(moving);
     expect(await refusal(pr, "git checkout -qb scratch && git commit -qam 'Greet each member' && git push origin scratch:feature")).toContain(moving);
     expect(await refusal(pr, "ls && git push origin feature")).toBeUndefined();
@@ -175,8 +175,7 @@ describe("a push to a pull request past its review budget", () => {
     const denied = await refusal(pr, "git status && git push mirror feature");
     await pr.git("remote", "remove", "mirror");
     rmSync(copy, { recursive: true, force: true });
-    expect(denied).toContain("Run the push in a command of its own.");
-    expect(denied).not.toContain(name);
+    expect(denied).toBe(moving);
   });
 
   test("keeps a secret-shaped file name out of the refusal", async () => {
@@ -279,8 +278,7 @@ test("a same-command push names no branch, since the pull request past its budge
   const branch = ["gh", "p_", "b2".repeat(18)].join("");
   const { pr } = await spentBudget(branch);
   const denied = await refusal(pr, "git commit --allow-empty -qm 'Empty' && git push origin feature");
-  expect(denied).toContain("example/product#42 has spent its review budget");
-  expect(denied).toContain("Run the push in a command of its own.");
+  expect(denied).toBe(moving);
   expect(denied).not.toContain(branch);
   expect(denied).not.toContain("redacted");
 });
