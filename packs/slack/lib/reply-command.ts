@@ -1,6 +1,6 @@
 import { lstatSync } from "node:fs";
 import { agentReactions, type AgentReaction } from "../../../slack-router/wire.ts";
-import { boundedText, holdsToken, isReplyToken, replyBodyLimit, replyProblem, replySocketPath, replyWaitMs, statusProblem, unknownOutcome, type SecretScan } from "./reply.ts";
+import { boundedText, holdsToken, isReplyToken, isUnmuteKey, newUnmuteKey, replyBodyLimit, replyProblem, replySocketPath, replyWaitMs, statusProblem, unknownOutcome, writeCauses, type SecretScan } from "./reply.ts";
 import { refuseLinks } from "./reply-socket.ts";
 
 export type ReplyCommandDeps = {
@@ -14,17 +14,22 @@ export type ReplyCommandDeps = {
 };
 
 export const replyUsage = "Usage: hedge slack-reply --token <token>, with the reply on standard input";
+const formatting = `Write pull requests, issues, and other links as plain Markdown links, such as [#1234](https://github.com/org/repo/pull/1234), never as a bare #1234 or in backticks.
+To notify a person, write <@U...> with their Slack member ID, from slack_read_thread (From: Name (U...)) or slack_search_users. A plain name or @Name notifies no one. Never add a |Name label, and name at most 5 people in one post.`;
 const help = `${replyUsage}
 
 Posts the reply in the Slack thread that started this T3 thread, visible to everyone in the channel, sent by Hedge for you.
 The prompt of the thread names the token and how long it works. Hedge refuses a reply that looks like it holds a secret or a reply token.
-"Posted the reply in the Slack thread." confirms the post, and a line that starts with "Hedge did not post the reply" means Slack got nothing. After any other answer, Slack may show the reply, so read the Slack thread before you post again.`;
+${formatting}
+"Posted the reply in the Slack thread." confirms the post, and a line that starts with "Hedge did not post the reply" means Slack got nothing. After any other answer, Slack may show the reply, so read the Slack thread before you post again.
+The slack-reply skill has every command and its limits. hedge slack-reply react, status and unmute take --help too.`;
 const replyWords: Words = { failed: "Hedge did not post the reply", done: "Posted the reply in the Slack thread.", unknown: `hedge slack-reply: ${unknownOutcome}.`, takes: "replies" };
 const reactWords: Words = { failed: "Hedge did not add the reaction", done: "Added the reaction to the marked Slack message.", unknown: "hedge slack-reply react: outcome unknown. Slack may show the reaction already, so look at the marked message before you add it again.", takes: "reactions" };
 const statusWords: Words = { failed: "Hedge did not write the status", done: "Wrote the status message in the Slack thread.", unknown: "hedge slack-reply status: outcome unknown. Slack may already show this status or its update, so read the Slack thread first, and never send the same status again blindly.", takes: "status messages" };
 
 export const reactUsage = "Usage: hedge slack-reply react <emoji> --token <token>";
 export const statusUsage = "Usage: hedge slack-reply status --token <token>, with the status on standard input";
+export const unmuteUsage = "Usage: hedge slack-reply unmute --token <token> [--key <key>]";
 const reactHelp = `${reactUsage}
 
 Adds the shared app's reaction to the Slack message that started this T3 thread, to show your progress. It works while slack.verbosity is updates or live and visible replies are on.
@@ -32,17 +37,23 @@ The emoji is one of ${agentReactions.join(", ")}. Hedge cannot remove a reaction
 const statusHelp = `${statusUsage}
 
 Keeps one status message in the Slack thread that started this T3 thread up to date: the first status posts it, and each later one edits it. It works while slack.verbosity is live and visible replies are on.
-The status goes on standard input only, never in an argument. Hedge refuses a status that looks like it holds a secret or a reply token, or holds control characters. The router takes one edit every 5 seconds and 30 edits in all.`;
+The status goes on standard input only, never in an argument. Hedge refuses a status that looks like it holds a secret or a reply token, or holds control characters. The router takes one edit every 5 seconds and 30 edits in all.
+${formatting}`;
+const unmuteHelp = `${unmuteUsage}
+
+Turns Hedge's posts in the Slack thread that started this T3 thread back on, after its owner chose Mute there. Run it only when the owner asks you to post in Slack again.
+Hedge makes a new unmute key when you leave out --key. When the outcome is unknown, the command prints the key: run it again with that --key, never without it, so the router does the unmute once.
+The key is 16 to 64 lowercase hexadecimal characters. It is not the reply token.`;
 
 type Words = { failed: string; done: string; unknown: string; takes: string };
 
-const said: Record<string, string> = {
-  denied: "the router refused it: the mark is older than 25 hours, the hub was paired again, or visible replies are off for you",
-  not_in_channel: "Hedge's Slack app is not in that channel. Invite Hedge to the channel first",
-  rate_limited: "Slack or the router limits how often Hedge posts. Read the Slack thread before you try again",
-  invalid: "the router found it not valid",
-  unavailable: "the router could not reach Slack",
-};
+const said = writeCauses;
+const unmuteWords = (key: string): Words => ({
+  failed: "Hedge did not unmute the Slack thread",
+  done: "Unmuted Hedge replies in the Slack thread.",
+  unknown: `hedge slack-reply unmute: outcome unknown. The router may have unmuted the thread already. Retry with --key ${key} (do not drop --key).`,
+  takes: "unmutes",
+});
 
 const notServing = (words: Words) => `${words.failed}: the Slack trigger on the hub takes no ${words.takes} right now. Check that the Slack trigger runs on the hub and the hub is paired with the shared Slack app.`;
 
@@ -109,6 +120,29 @@ function statusArgsProblem(args: string[]): string | undefined {
   if (!isReplyToken(args[1]!)) return badToken(statusWords);
 }
 
+type UnmuteArgs = { token: string; key?: string };
+
+function unmuteArgsOf(args: string[]): UnmuteArgs | string {
+  if (args.length !== 2 && args.length !== 4) return unmuteUsage;
+  const flags = new Map<string, string>();
+  for (let at = 0; at < args.length; at += 2) {
+    const [flag, value] = [args[at]!, args[at + 1]!];
+    if ((flag !== "--token" && flag !== "--key") || flags.has(flag)) return unmuteUsage;
+    flags.set(flag, value);
+  }
+  const token = flags.get("--token");
+  const key = flags.get("--key");
+  if (token === undefined) return unmuteUsage;
+  if (!isReplyToken(token)) return badToken(unmuteWords(""));
+  if (key !== undefined && !isUnmuteKey(key)) return `${unmuteWords("").failed}: the key is not 16 to 64 lowercase hexadecimal characters.`;
+  return key === undefined ? { token } : { token, key };
+}
+
+function unmuteArgsProblem(args: string[]): string | undefined {
+  const parsed = unmuteArgsOf(args);
+  return typeof parsed === "string" ? parsed : undefined;
+}
+
 function replyArgsProblem(args: string[]): string | undefined {
   if (args.length !== 2 || args[0] !== "--token") return replyUsage;
   if (!isReplyToken(args[1]!)) return badToken(replyWords);
@@ -118,6 +152,7 @@ export function slackReplyArgsProblem(args: string[]): string | undefined {
   const [first, ...rest] = args;
   if (first === "react") return wantsHelp(rest) ? undefined : reactArgsProblem(rest);
   if (first === "status") return wantsHelp(rest) ? undefined : statusArgsProblem(rest);
+  if (first === "unmute") return wantsHelp(rest) ? undefined : unmuteArgsProblem(rest);
   return wantsHelp(args) ? undefined : replyArgsProblem(args);
 }
 
@@ -141,9 +176,18 @@ async function status(args: string[], deps: ReplyCommandDeps): Promise<number> {
   return sendToHub("/status", { token, text }, statusWords, deps);
 }
 
+async function unmute(args: string[], deps: ReplyCommandDeps): Promise<number> {
+  if (wantsHelp(args)) return deps.print(unmuteHelp), 0;
+  const parsed = unmuteArgsOf(args);
+  if (typeof parsed === "string") return deps.print(parsed), 2;
+  const unmuteKey = parsed.key ?? newUnmuteKey();
+  return sendToHub("/unmute", { token: parsed.token, unmuteKey }, unmuteWords(unmuteKey), deps);
+}
+
 export async function slackReply(args: string[], deps: ReplyCommandDeps): Promise<number> {
   if (args[0] === "react") return react(args.slice(1), deps);
   if (args[0] === "status") return status(args.slice(1), deps);
+  if (args[0] === "unmute") return unmute(args.slice(1), deps);
   if (wantsHelp(args)) return deps.print(help), 0;
   const refused = replyArgsProblem(args);
   if (refused) return deps.print(refused), 2;

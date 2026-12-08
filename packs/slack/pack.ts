@@ -37,7 +37,7 @@ export default {
   day: "A teammate reports a bug in a Slack thread. You react with your trigger emoji (default :t3code:), or mention @Hedge, and a T3 thread starts to find the cause. Its prompt holds the message you marked and asks the agent to read the Slack thread around it. When the teammate adds a detail, you mention @Hedge again in that Slack thread, and the same T3 thread gets your message.",
   cost: "You pair your hub with the shared Hedge Slack app once, with a Slack sign-in. One small process on the hub stays connected to the app's router.",
   risk: "Your Slack messages and the threads they belong to become agent prompts. Only your own reactions and mentions start a thread, and the prompt treats the rest of the Slack thread as data. The shared app's router passes your marks to your hub. Replies stay private to you until you turn on visible replies in the app's Home tab, where the router allows them. Then a T3 thread can post in the Slack thread for everyone in the channel to see.",
-  skills: ["skills/slack-pair"],
+  skills: ["skills/slack-pair", "skills/slack-reply"],
   register(hedge) {
     const userId = hedge.setting({
       key: "slack.userId",
@@ -171,8 +171,8 @@ export default {
     });
     hedge.command("slack-reply", {
       ...hub,
-      summary: "Post a reply, a reaction, or a status in the Slack thread that started this T3 thread",
-      subcommands: ["react", "status"],
+      summary: "Post a reply, a reaction, or a status in the Slack thread that started this T3 thread, or unmute Hedge there",
+      subcommands: ["react", "status", "unmute"],
       checkArgs: async (args) => (await import("./lib/reply-command.ts")).slackReplyArgsProblem(args),
       run: async (args, ctx) => (await import("./lib/reply-command.ts")).slackReply(args, { home: homedir(), stateDir: ctx.stateDir, stdin: ctx.stdin(), print: ctx.print }),
     });

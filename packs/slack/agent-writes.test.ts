@@ -31,19 +31,19 @@ const slackShaped = ["xoxb", "1234567890", "abcdefghijklmnop"].join("-");
 const input = (text: string) => new Response(text).body!;
 const unknownStatus: Written = { ok: false, code: "unavailable", unknown: true, message: "Slack may hold this status message already, so the router does not post it again" };
 
-type Rig = { verbosity?: Verbosity; can?: AgentAbilities; visible?: boolean; answer?: Written };
+type Rig = { verbosity?: Verbosity; can?: AgentAbilities; visible?: boolean; answer?: Written; mutes?: boolean; tokens?: Record<string, object> };
 
-async function agentRig({ verbosity, can = both, visible = true, answer = { ok: true } }: Rig = {}) {
+async function agentRig({ verbosity, can = both, visible = true, answer = { ok: true }, mutes = true, tokens = {} }: Rig = {}) {
   const home = temp.make("home-");
   const stateDir = join(home, ".local/state/hedge/slack");
   const statePath = join(stateDir, "slack-trigger.json");
   mkdirSync(stateDir, { recursive: true });
   const entry = { eventId: "Ev1", team, user: ownerId, expiresAt: start + 60_000, threadUrl, threadTitle: "Fix checkout" };
-  const replyTokens = { [token]: { ...entry, statusKey }, [legacy]: { ...entry, eventId: "Ev2" }, [expired]: { ...entry, eventId: "Ev3", expiresAt: start, statusKey } };
+  const replyTokens = { [token]: { ...entry, statusKey }, [legacy]: { ...entry, eventId: "Ev2" }, [expired]: { ...entry, eventId: "Ev3", expiresAt: start, statusKey }, ...tokens };
   writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: {}, replyTokens }));
   const link = routerLink();
   const frames: string[] = [];
-  link.opened((frame) => (frames.push(frame), queueMicrotask(() => link.answered(JSON.parse(frame).requestId, answer)), true), true, can);
+  link.opened((frame) => (frames.push(frame), queueMicrotask(() => link.answered(JSON.parse(frame).requestId, answer)), true), true, can, mutes);
   link.permitted({ visibleReplies: visible });
   const logged: string[] = [];
   const server = await serveReplies({ home, stateDir, statePath, paired: { team, user: ownerId }, stillPaired: async () => true, now: () => start, log: (line) => logged.push(line), link, ...(verbosity ? { verbosity } : {}) });
@@ -152,7 +152,7 @@ describe("a reaction from a T3 thread", () => {
   test("has no way to remove a reaction: no unreact route on the socket and no unreact command", async () => {
     const rig = await agentRig({ verbosity: "live" });
 
-    expect(await rig.ask("unreact", { token, emoji: "rocket" })).toEqual([404, { ok: false, code: "invalid", message: "Hedge answers only POST /reply, /react and /status" }]);
+    expect(await rig.ask("unreact", { token, emoji: "rocket" })).toEqual([404, { ok: false, code: "invalid", message: "Hedge answers only POST /reply, /react, /status and /unmute" }]);
     expect(await rig.cli(["unreact", "rocket", "--token", token])).toEqual([2, ["Usage: hedge slack-reply --token <token>, with the reply on standard input"]]);
     expect(await rig.cli(["react", "rocket", "--token", token, "--remove"])).toEqual([2, ["Usage: hedge slack-reply react <emoji> --token <token>"]]);
     expect(rig.frames).toEqual([]);
@@ -290,4 +290,135 @@ describe("slack-reply arguments, checked where they are typed before a node send
 test.each([["a".repeat(16), true], ["0f".repeat(32), true], ["a".repeat(15), false], ["a".repeat(65), false], ["A".repeat(32), false], ["g".repeat(32), false]])("takes %s as a status key only when the router does too: %p", (key, taken) => {
   expect(isStatusKey(key)).toBe(taken);
   expect(parseHubFrame(JSON.stringify({ type: "write", requestId: "r1", id: "Ev1", action: "status", statusKey: key, text: "half done" }))).toMatchObject({ write: taken ? { action: "status", statusKey: key } : undefined });
+});
+
+describe("hedge slack-reply unmute", () => {
+  const key = "c".repeat(32);
+  const unknownUnmute: Written = { ok: false, code: "unavailable", unknown: true, message: "the router did not get the database answer for unmute; retry with the same unmuteKey" };
+  const unmuteFrames = (frames: string[]) => frames.map((frame) => JSON.parse(frame) as Record<string, unknown>).map(({ requestId, ...rest }) => rest);
+
+  test.each(["quiet", "updates", "live"] as const)("sends a new 32-character unmute key to the router at slack.verbosity %s, and logs no token or key", async (verbosity) => {
+    const rig = await agentRig({ verbosity });
+
+    expect(await rig.cli(["unmute", "--token", token])).toEqual([0, ["Unmuted Hedge replies in the Slack thread."]]);
+    const [sent] = rig.sent();
+    expect([sent?.type, sent?.id, sent?.action, /^[a-f0-9]{32}$/.test(String(sent?.unmuteKey))]).toEqual(["write", "Ev1", "unmute", true]);
+    expect(rig.frames.map((frame) => parseHubFrame(frame)?.type)).toEqual(["write"]);
+    expect(rig.logged).toEqual(["slack-reply unmute: unmuted"]);
+    expect(rig.logged.join("\n")).not.toContain(String(sent?.unmuteKey));
+  });
+
+  test.each([[["unmute", "--token", token, "--key", key]], [["unmute", "--key", key, "--token", token]]])("takes --key before or after --token: %j", async (args) => {
+    const rig = await agentRig();
+
+    expect(await rig.cli(args)).toEqual([0, ["Unmuted Hedge replies in the Slack thread."]]);
+    expect(unmuteFrames(rig.frames)).toEqual([{ type: "write", id: "Ev1", action: "unmute", unmuteKey: key }]);
+  });
+
+  test("when the outcome is unknown, prints the key to retry with and never the token, and a retry with --key sends the same key", async () => {
+    const rig = await agentRig({ answer: unknownUnmute });
+
+    const [code, printed] = await rig.cli(["unmute", "--token", token]);
+    const minted = String(rig.sent()[0]?.unmuteKey);
+    expect([code, printed]).toEqual([1, [`hedge slack-reply unmute: outcome unknown. The router may have unmuted the thread already. Retry with --key ${minted} (do not drop --key).`]]);
+    expect(JSON.stringify(printed)).not.toContain(token);
+    await rig.cli(["unmute", "--token", token, "--key", minted]);
+    expect(rig.sent().map((frame) => frame.unmuteKey)).toEqual([minted, minted]);
+  });
+
+  test.each([
+    [["unmute", "--token", token, "--key", "C".repeat(32)], "Hedge did not unmute the Slack thread: the key is not 16 to 64 lowercase hexadecimal characters."],
+    [["unmute", "--token", token, "--key", "c".repeat(15)], "Hedge did not unmute the Slack thread: the key is not 16 to 64 lowercase hexadecimal characters."],
+    [["unmute", "--token", token, "--key", "c".repeat(65)], "Hedge did not unmute the Slack thread: the key is not 16 to 64 lowercase hexadecimal characters."],
+    [["unmute", "--token", "short"], "Hedge did not unmute the Slack thread: the token is not the 64-character token from the prompt of your thread."],
+    [["unmute"], "Usage: hedge slack-reply unmute --token <token> [--key <key>]"],
+    [["unmute", "--key", key], "Usage: hedge slack-reply unmute --token <token> [--key <key>]"],
+    [["unmute", "--token", token, "--token", token], "Usage: hedge slack-reply unmute --token <token> [--key <key>]"],
+    [["unmute", "--token", token, "--key"], "Usage: hedge slack-reply unmute --token <token> [--key <key>]"],
+    [["unmute", "--token", token, "now"], "Usage: hedge slack-reply unmute --token <token> [--key <key>]"],
+  ])("refuses %j before it reaches the hub", async (args, refusal) => {
+    const rig = await agentRig();
+
+    expect(await rig.cli(args)).toEqual([2, [refusal]]);
+    expect(rig.frames).toEqual([]);
+  });
+
+  test("refuses at the socket while the router does not take thread mute, and sends nothing", async () => {
+    const rig = await agentRig({ mutes: false });
+
+    expect(await rig.ask("unmute", { token, unmuteKey: key })).toEqual([200, { ok: false, code: "denied", message: "the router does not support unmuting threads yet" }]);
+    expect(await rig.cli(["unmute", "--token", token])).toEqual([1, ["Hedge did not unmute the Slack thread: the router does not support unmuting threads yet."]]);
+    expect(rig.frames).toEqual([]);
+  });
+
+  test.each([
+    ["a malformed unmuteKey", { token, unmuteKey: "nope" }, "the unmuteKey is not 16 to 64 lowercase hexadecimal characters"],
+    ["a text in place of the key", { token, text: "hi" }, "the request must hold a token and an unmuteKey and nothing else"],
+    ["no token", { unmuteKey: key }, "the request must hold a token and an unmuteKey and nothing else"],
+  ])("the socket refuses %s and sends nothing", async (_, body, message) => {
+    const rig = await agentRig();
+
+    expect(await rig.ask("unmute", body)).toEqual([400, { ok: false, code: "invalid", message }]);
+    expect(rig.frames).toEqual([]);
+  });
+
+  test("refuses an expired token and while visible replies are off", async () => {
+    const off = await agentRig({ visible: false });
+    const rig = await agentRig();
+
+    expect(await off.ask("unmute", { token, unmuteKey: key })).toEqual([200, { ok: false, code: "denied", message: "visible replies are off for you" }]);
+    expect(await rig.ask("unmute", { token: expired, unmuteKey: key })).toEqual([200, { ok: false, code: "denied", message: "the token is unknown, expired, or from another pairing" }]);
+    expect([...off.frames, ...rig.frames]).toEqual([]);
+  });
+
+  test("hedge slack-reply unmute --help explains the key, and checkArgs passes it", async () => {
+    const rig = await agentRig();
+    const checkArgs = recordPack(slackPack).code.commands["slack-reply"]!.checkArgs!;
+
+    const [code, printed] = await rig.cli(["unmute", "--help"]);
+    expect([code, String(printed).startsWith("Usage: hedge slack-reply unmute --token <token> [--key <key>]")]).toEqual([0, true]);
+    expect(String(printed)).toContain("Run it only when the owner asks you to post in Slack again.");
+    expect([await checkArgs(["unmute", "--token", token]), await checkArgs(["unmute", "--key", key, "--token", token]), await checkArgs(["unmute", "--help"])]).toEqual([undefined, undefined, undefined]);
+    expect(await checkArgs(["unmute", "--token", token, "--key", "bad"])).toBe("Hedge did not unmute the Slack thread: the key is not 16 to 64 lowercase hexadecimal characters.");
+  });
+});
+
+describe("a write with an older reply token of a Slack thread", () => {
+  const threadKey = `${team}:${ownerId}:C1:100.1`;
+  const newer = "9".repeat(64);
+  const hint = "a newer reply token exists for this thread; use the token from the latest Slack follow-up prompt";
+  const ownToken = { eventId: "Ev1", team, user: ownerId, expiresAt: start + 60_000, statusKey, threadKey, issuedAt: start - 2_000 };
+  const newerToken = { eventId: "Ev9", team, user: ownerId, expiresAt: start + 90_000, statusKey, threadKey, issuedAt: start - 1_000 };
+
+  test.each([
+    ["denied without a message", { ok: false, code: "denied" } as Written, `the router refused it: the mark is older than 25 hours, the hub was paired again, or visible replies are off for you (${hint})`],
+    ["rate limited with the router's message", { ok: false, code: "rate_limited", message: "wait 5 seconds between status edits" } as Written, `wait 5 seconds between status edits (${hint})`],
+  ])("names the newer token when the router answers %s, and never its value", async (_, answer, message) => {
+    const rig = await agentRig({ verbosity: "live", answer, tokens: { [token]: ownToken, [newer]: newerToken } });
+
+    const [, written] = await rig.ask("status", { token, text: "Looking" });
+    expect(written).toEqual({ ...answer, message });
+    expect(JSON.stringify([written, rig.logged])).not.toContain(newer);
+    const [code, printed] = await rig.cli(["--token", token], "hi");
+    expect([code, String(printed).endsWith(`(${hint}).`)]).toEqual([1, true]);
+    expect(JSON.stringify(printed)).not.toContain(newer);
+  });
+
+  test.each([
+    ["muted by owner", { ok: false, code: "denied", message: "muted by owner" } as Written, { [newer]: newerToken }],
+    ["a code other than denied or rate_limited", { ok: false, code: "unavailable" } as Written, { [newer]: newerToken }],
+    ["an older token of the same thread only", { ok: false, code: "denied" } as Written, { [newer]: { ...newerToken, issuedAt: start - 3_000 } }],
+    ["a newer token of another thread", { ok: false, code: "denied" } as Written, { [newer]: { ...newerToken, threadKey: `${threadKey}0` } }],
+    ["a newer token that expired", { ok: false, code: "denied" } as Written, { [newer]: { ...newerToken, expiresAt: start } }],
+  ])("adds no hint for %s", async (_, answer, others) => {
+    const rig = await agentRig({ verbosity: "live", answer, tokens: { [token]: ownToken, ...others } });
+
+    expect(await rig.ask("reply", { token, text: "hi" })).toEqual([200, answer]);
+  });
+
+  test("the newest token itself gets no hint", async () => {
+    const rig = await agentRig({ answer: { ok: false, code: "denied" }, tokens: { [token]: ownToken, [newer]: newerToken } });
+
+    expect(await rig.ask("reply", { token: newer, text: "hi" })).toEqual([200, { ok: false, code: "denied" }]);
+  });
 });

@@ -5,7 +5,7 @@ import { markLifetimeMs } from "../../../slack-router/store.ts";
 import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import type { Mark } from "./marker.ts";
 
-export type ReplyToken = { eventId: string; team: string; user: string; expiresAt: number; threadUrl?: string; threadTitle?: string; statusKey?: string };
+export type ReplyToken = { eventId: string; team: string; user: string; expiresAt: number; threadUrl?: string; threadTitle?: string; statusKey?: string; threadKey?: string; issuedAt?: number };
 export type ReplyTokens = Record<string, ReplyToken>;
 export type ReplyGrant = { token: string; expiresAt: number; fresh: boolean };
 export const verbosities = ["quiet", "updates", "live"] as const;
@@ -20,6 +20,15 @@ export const replyBodyLimit = 16 * 1024;
 export const replyWaitMs = 20_000;
 export const unknownOutcome = "outcome unknown — check the Slack thread before posting again";
 export const untitledThread = "Open thread";
+export const mutedByOwner = "muted by owner";
+export const newerTokenHint = "a newer reply token exists for this thread; use the token from the latest Slack follow-up prompt";
+export const writeCauses: Record<string, string> = {
+  denied: "the router refused it: the mark is older than 25 hours, the hub was paired again, or visible replies are off for you",
+  not_in_channel: "Hedge's Slack app is not in that channel. Invite Hedge to the channel first",
+  rate_limited: "Slack or the router limits how often Hedge posts. Read the Slack thread before you try again",
+  invalid: "the router found it not valid",
+  unavailable: "the router could not reach Slack",
+};
 
 const tokenPattern = /^[0-9a-f]{64}$/;
 const statusKeyPattern = /^[a-f0-9]{16,64}$/;
@@ -37,6 +46,8 @@ export const isReplyToken = (value: unknown): value is string => typeof value ==
 export const newReplyToken = () => randomBytes(32).toString("hex");
 export const isStatusKey = (value: unknown): value is string => typeof value === "string" && statusKeyPattern.test(value);
 export const newStatusKey = () => randomBytes(16).toString("hex");
+export const isUnmuteKey = isStatusKey;
+export const newUnmuteKey = newStatusKey;
 export const replySocketPath = (stateDir: string) => join(stateDir, replySocketName);
 export const isVerbosity = (value: unknown): value is Verbosity => verbosities.some((verbosity) => verbosity === value);
 
@@ -58,7 +69,16 @@ function tokenOf(value: unknown): ReplyToken | undefined {
     ...(isText(value.threadUrl) ? { threadUrl: value.threadUrl } : {}),
     ...(isText(value.threadTitle) ? { threadTitle: value.threadTitle } : {}),
     ...(isStatusKey(value.statusKey) ? { statusKey: value.statusKey } : {}),
+    ...(isText(value.threadKey) ? { threadKey: value.threadKey } : {}),
+    ...(typeof value.issuedAt === "number" && Number.isFinite(value.issuedAt) ? { issuedAt: value.issuedAt } : {}),
   };
+}
+
+const issuedOf = (entry: ReplyToken) => entry.issuedAt ?? entry.expiresAt;
+
+export function newerToken(tokens: ReplyTokens, entry: ReplyToken, now: number): boolean {
+  if (!entry.threadKey) return false;
+  return Object.values(tokens).some((other) => other.threadKey === entry.threadKey && other.team === entry.team && other.user === entry.user && other.expiresAt > now && issuedOf(other) > issuedOf(entry));
 }
 
 export const wellFormed = (text: string) => text.replace(loneSurrogates, "");

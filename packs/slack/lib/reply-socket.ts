@@ -1,11 +1,11 @@
 import { chmodSync, lstatSync, mkdirSync, unlinkSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
-import { agentReactions, type AgentReaction, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
-import { boundedText, holdsSecret, holdsToken, isReplyToken, isStatusKey, replyBodyLimit, replyProblem, replySocketPath, statusProblem, threadLink, tokenEntry, verbosityAllows, type AgentWrite, type Owned, type SecretScan, type Verbosity } from "./reply.ts";
-import type { AgentRouterWrite } from "./router-source.ts";
+import { agentReactions, type AgentReaction, type RouterWriteAction, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
+import { boundedText, holdsSecret, holdsToken, isReplyToken, isStatusKey, isUnmuteKey, mutedByOwner, newerToken, newerTokenHint, replyBodyLimit, replyProblem, replySocketPath, statusProblem, threadLink, tokenEntry, verbosityAllows, writeCauses, type AgentWrite, type Owned, type ReplyToken, type ReplyTokens, type SecretScan, type Verbosity } from "./reply.ts";
+import { noThreadMute, type AgentRouterWrite } from "./router-source.ts";
 import { replyTokensOf } from "./trigger.ts";
 
-export type ReplyLink = { write: AgentRouterWrite; takesWrites: () => boolean; visibleReplies: () => boolean };
+export type ReplyLink = { write: AgentRouterWrite; takesWrites: () => boolean; visibleReplies: () => boolean; threadMute?: () => boolean };
 export type ReplyServerDeps = { home: string; stateDir: string; statePath: string; paired: Owned; stillPaired: () => Promise<boolean>; link: ReplyLink; now: () => number; log: (line: string) => void; scan?: SecretScan; verbosity?: Verbosity };
 export type ReplyServer = { path: string; stop(): void };
 
@@ -58,19 +58,22 @@ const refusal = (status: number, message: string) => Response.json({ ok: false, 
 const refused = (code: WriteErrorCode, message: string): Written => ({ ok: false, code, message });
 const noWrites = refused("unavailable", "the hub is not connected to a router that takes writes");
 
-type Kind = "reply" | AgentWrite;
+type Kind = "reply" | "unmute" | AgentWrite;
+type Field = "text" | "emoji" | "unmuteKey";
 type Asked = { token: string; value: string };
 
-const kinds: Record<string, Kind> = { "/reply": "reply", "/react": "react", "/status": "status" };
-const fieldOf: Record<Kind, "text" | "emoji"> = { reply: "text", react: "emoji", status: "text" };
-const answered = "Hedge answers only POST /reply, /react and /status";
-const doneWord: Record<Kind, string> = { reply: "posted", react: "added", status: "written" };
-const logName: Record<Kind, string> = { reply: "slack-reply", react: "slack-reply react", status: "slack-reply status" };
+const kinds: Record<string, Kind> = { "/reply": "reply", "/react": "react", "/status": "status", "/unmute": "unmute" };
+const fieldOf: Record<Kind, Field> = { reply: "text", react: "emoji", status: "text", unmute: "unmuteKey" };
+const fieldName: Record<Field, string> = { text: "a text", emoji: "an emoji", unmuteKey: "an unmuteKey" };
+const answered = "Hedge answers only POST /reply, /react, /status and /unmute";
+const doneWord: Record<Kind, string> = { reply: "posted", react: "added", status: "written", unmute: "unmuted" };
+const logName: Record<Kind, string> = { reply: "slack-reply", react: "slack-reply react", status: "slack-reply status", unmute: "slack-reply unmute" };
+const hintedCodes: WriteErrorCode[] = ["denied", "rate_limited"];
 const isAgentReaction = (value: string): value is AgentReaction => agentReactions.some((reaction) => reaction === value);
 const verbosityRefusal = (kind: AgentWrite, verbosity: Verbosity) =>
   kind === "react" ? `slack.verbosity is ${verbosity}, so T3 threads add no reactions in Slack; it must be updates or live` : `slack.verbosity is ${verbosity}, so T3 threads write no status message in Slack; it must be live`;
 
-async function askedOf(request: Request, field: "text" | "emoji"): Promise<Asked | string> {
+async function askedOf(request: Request, field: Field): Promise<Asked | string> {
   let body: string | undefined;
   try {
     body = request.body ? await boundedText(request.body) : "";
@@ -84,7 +87,7 @@ async function askedOf(request: Request, field: "text" | "emoji"): Promise<Asked
   } catch {
     return "the request is not JSON";
   }
-  if (typeof value !== "object" || value === null || Array.isArray(value) || Object.keys(value).sort().join(",") !== [field, "token"].sort().join(",")) return `the request must hold a token and ${field === "text" ? "a text" : "an emoji"} and nothing else`;
+  if (typeof value !== "object" || value === null || Array.isArray(value) || Object.keys(value).sort().join(",") !== [field, "token"].sort().join(",")) return `the request must hold a token and ${fieldName[field]} and nothing else`;
   const { token, [field]: asked } = value as Record<string, unknown>;
   if (!isReplyToken(token)) return "the token is not 64 lowercase hexadecimal characters";
   if (typeof asked !== "string") return `the ${field} is not a string`;
@@ -95,6 +98,7 @@ const mediaType = (request: Request) => (request.headers.get("content-type") ?? 
 
 function contentProblem(kind: Kind, { token, value }: Asked, deps: ReplyServerDeps): string | undefined {
   if (kind === "react") return isAgentReaction(value) ? undefined : `the emoji is not one of ${agentReactions.join(", ")}`;
+  if (kind === "unmute") return isUnmuteKey(value) ? undefined : "the unmuteKey is not 16 to 64 lowercase hexadecimal characters";
   if (holdsToken(value, [token, ...Object.keys(replyTokensOf(deps.statePath))])) return "it holds a reply token";
   return kind === "status" ? statusProblem(value, deps.scan) : replyProblem(value, deps.scan);
 }
@@ -106,7 +110,7 @@ async function answer(request: Request, deps: ReplyServerDeps, stopping: () => b
   if (request.method !== "POST") return refusal(405, answered);
   if (mediaType(request) !== "application/json") return refusal(415, "the request must be application/json");
   const verbosity = deps.verbosity ?? "quiet";
-  if (kind !== "reply" && !verbosityAllows(verbosity, kind)) return Response.json(refused("denied", verbosityRefusal(kind, verbosity)), { status: 403 });
+  if (kind !== "reply" && kind !== "unmute" && !verbosityAllows(verbosity, kind)) return Response.json(refused("denied", verbosityRefusal(kind, verbosity)), { status: 403 });
   const asked = await askedOf(request, fieldOf[kind]);
   if (typeof asked === "string") return refusal(400, asked);
   const problem = contentProblem(kind, asked, deps);
@@ -114,6 +118,11 @@ async function answer(request: Request, deps: ReplyServerDeps, stopping: () => b
   const written = await posted(kind, asked, request.signal, deps, stopping);
   deps.log(`${logName[kind]}: ${written.ok ? doneWord[kind] : `${written.code}${written.unknown ? ", outcome unknown" : ""}`}`);
   return Response.json(written);
+}
+
+function withHint(written: Written, held: ReplyTokens, entry: ReplyToken, now: number): Written {
+  if (written.ok || !hintedCodes.includes(written.code) || written.message === mutedByOwner || !newerToken(held, entry, now)) return written;
+  return { ...written, message: `${written.message || writeCauses[written.code]} (${newerTokenHint})` };
 }
 
 async function posted(kind: Kind, { token, value }: Asked, ended: AbortSignal, deps: ReplyServerDeps, stopping: () => boolean): Promise<Written> {
@@ -127,11 +136,14 @@ async function posted(kind: Kind, { token, value }: Asked, ended: AbortSignal, d
   if (!deps.link.takesWrites()) return noWrites;
   if (!deps.link.visibleReplies()) return refused("denied", "visible replies are off for you");
   if (ended.aborted || stopping()) return refused("unavailable", "the request ended before Hedge sent it");
-  if (kind === "react" && isAgentReaction(value)) return (await deps.link.write(entry.eventId, { action: "agent-react", emoji: value })) ?? noWrites;
+  if (kind === "unmute" && deps.link.threadMute?.() !== true) return noThreadMute;
+  const write = async (action: RouterWriteAction) => withHint((await deps.link.write(entry.eventId, action)) ?? noWrites, replyTokensOf(deps.statePath), entry, deps.now());
+  if (kind === "react" && isAgentReaction(value)) return write({ action: "agent-react", emoji: value });
+  if (kind === "unmute") return write({ action: "unmute", unmuteKey: value });
   const link = threadLink(entry, (shown) => !holdsToken(shown, [token, ...Object.keys(held)]) && !holdsSecret(shown, deps.scan));
   const shown = link ? { link } : {};
-  if (kind === "status" && isStatusKey(entry.statusKey)) return (await deps.link.write(entry.eventId, { action: "status", statusKey: entry.statusKey, text: value, ...shown })) ?? noWrites;
-  return (await deps.link.write(entry.eventId, { action: "post", text: value, ...shown })) ?? noWrites;
+  if (kind === "status" && isStatusKey(entry.statusKey)) return write({ action: "status", statusKey: entry.statusKey, text: value, ...shown });
+  return write({ action: "post", text: value, ...shown });
 }
 
 export async function serveReplies(deps: ReplyServerDeps): Promise<ReplyServer> {
