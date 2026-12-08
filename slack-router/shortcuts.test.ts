@@ -248,7 +248,6 @@ describe("the Send to Hedge thread shortcut", () => {
     ["a server error", { ok: false, error: "internal_error" }, 500],
     ["an internal error", { ok: false, error: "internal_error" }, 200],
     ["a fatal error", { ok: false, error: "fatal_error" }, 200],
-    ["a spent budget", { ok: false, error: "budget" }, 200],
   ])("keeps the key after %s from views.open, since Slack may have opened the modal", async (_case, body, status) => {
     const { one } = await setup();
     const hub = await shortcutHub(one);
@@ -287,6 +286,8 @@ describe("the Send to Hedge thread shortcut", () => {
   test.each([
     ["the seconds it names", "7", 7_000],
     ["at most 2 minutes", "9999", 120_000],
+    ["at most 2 minutes for seven digits", "1000000", 120_000],
+    ["at most 2 minutes for huge retry values", "9".repeat(400), 120_000],
     ["5 seconds when it names none", undefined, 5_000],
     ["5 seconds when it names no whole seconds", "soon", 5_000],
   ])("after Slack's rate limit, opens no modal for anyone for %s", async (_case, retryAfter, waitMs) => {
@@ -683,6 +684,51 @@ describe("writes for a sent message", () => {
     const [hour] = one.logs.map((line) => JSON.parse(line) as { received: Record<string, number>; writes: Record<string, number> });
     expect([hour?.received.hedge_route_to_thread, hour?.writes["shortcut picker"]]).toEqual([1, 1]);
     expect(one.logs.join("\n")).not.toMatch(/private/);
+  });
+
+  test("refuses shortcut claims from a replacement pairing and refuses claims and writes from a hub without shortcut support", async () => {
+    const { one } = await setup();
+    const first = await connectPairedHub(one, { ...person, generation: 1, writes: true, shortcuts: true });
+    const { nonce } = await openShortcut(one);
+    expect((await submit(one, person, nonce, { viewId: "V0000000091" })).status).toBe(200);
+    await first.hub.nextOf("event");
+    await first.hub.close();
+    const olderSamePairing = await connectPairedHub(one, { ...person, generation: 1, writes: true });
+    olderSamePairing.hub.send({ type: "claim", id: "shortcut:V0000000091" });
+    expect(await olderSamePairing.hub.nextOf("claimed")).toEqual({ type: "claimed", id: "shortcut:V0000000091", granted: false });
+    expect(await write(olderSamePairing.hub, "shortcut:V0000000091", { action: "ephemeral", parts: [{ text: "no" }] })).toEqual({ ok: false, code: "denied" });
+    await olderSamePairing.hub.close();
+    const replaced = await connectPairedHub(one, { ...person, generation: 2, writes: true, shortcuts: true });
+    replaced.hub.send({ type: "claim", id: "shortcut:V0000000091" });
+    expect(await replaced.hub.nextOf("claimed")).toEqual({ type: "claimed", id: "shortcut:V0000000091", granted: false });
+  });
+
+  test("after re-pairing, reports the replacement and drops the key before checking missing fields", async () => {
+    const { one } = await setup();
+    await shortcutHub(one);
+    const { nonce } = await openShortcut(one);
+    await connectPairedHub(one, { ...person, generation: 2, writes: true, shortcuts: true });
+    expect((await submit(one, person, nonce, { target: "" })).body).toEqual({ response_action: "update", view: infoView("Hub paired again", text.pairedAgain) });
+    expect((await submit(one, person, nonce, { target: "env-1/thread-1" })).body).toEqual({ response_action: "update", view: infoView("Expired", text.expired) });
+  });
+
+  test("keeps timed-out search slots held until the hub answers, then allows a new search", async () => {
+    const { one } = await setup();
+    const hub = await shortcutHub(one);
+    const { nonce } = await openShortcut(one);
+    const first = one.slack.interact(threadSuggestion(team, person.user, nonce, "one"));
+    const second = one.slack.interact(threadSuggestion(team, person.user, nonce, "two"));
+    const firstAsked = await hub.nextOf("list-threads");
+    const secondAsked = await hub.nextOf("list-threads");
+    one.clock.advance(2_200);
+    expect(await (await first).json()).toEqual({ options: [] });
+    expect(await (await second).json()).toEqual({ options: [] });
+    expect(await (await one.slack.interact(threadSuggestion(team, person.user, nonce, "three"))).json()).toEqual({ options: [] });
+    hub.send({ type: "threads-list", requestId: firstAsked.requestId, options: [] });
+    const fourth = await suggest(one, hub, person, nonce, "four", [{ value: "env-1/t4", label: "Four" }]);
+    expect(fourth.query.query).toBe("four");
+    expect(fourth.answer).toEqual({ options: [{ text: { type: "plain_text", text: "Four", emoji: true }, value: "env-1/t4" }] });
+    hub.send({ type: "threads-list", requestId: secondAsked.requestId, options: [] });
   });
 });
 

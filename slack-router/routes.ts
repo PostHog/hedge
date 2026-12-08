@@ -132,6 +132,12 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
     },
     isActive: (person: Person, socket: FrameSocket) => routes.get(keyOf(person))?.socket === socket,
     isConnected: (person: Person) => routes.get(keyOf(person))?.socket !== undefined,
+    hasBuffered(person: Person, id: string) {
+      const route = routes.get(keyOf(person));
+      if (!route) return false;
+      dropExpired(route);
+      return route.buffer.some((outstanding) => outstanding.id === id);
+    },
     takesEventsFor(person: Person) {
       const route = routes.get(keyOf(person));
       return route !== undefined && takesEvents(route);

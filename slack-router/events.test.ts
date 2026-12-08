@@ -164,6 +164,27 @@ describe("routing Slack's events to hubs", () => {
     expect(events.placeDeliveredTo(person, `shortcut:V${deliveredLimit}`)).toEqual(place);
   });
 
+  test("keeps the place of a buffered event even past 10,000 later events, and binds shortcut places to their pairing generation", () => {
+    const buffered = new Set(["shortcut:V0"]);
+    const events = createSlackEvents({
+      signingSecret: "unused",
+      team: "T0000000001",
+      now: () => 0,
+      monotonic: () => 0,
+      counts: createCounts(() => 0, () => undefined),
+      routes: { deliver: () => true, hasBuffered: (_person, id) => buffered.has(id) },
+      home: { opened: () => undefined, mentioned: () => undefined },
+    });
+    const person = { team: "T0000000001", user: "U0000000001" };
+    const place = { channel: "C0000000001", ts: "1700000000.000100", threadTs: "" };
+    events.registerPlace(person, "shortcut:V0", place, 7);
+    for (let index = 1; index <= deliveredLimit + 5; index += 1) events.registerPlace(person, `Ev${index}`, place);
+    expect(events.placeDeliveredTo(person, "shortcut:V0", 7)).toEqual(place);
+    expect(events.placeDeliveredTo(person, "shortcut:V0", 8)).toBeUndefined();
+    expect(events.placeDeliveredTo(person, "Ev1")).toBeUndefined();
+    expect(events.placeDeliveredTo(person, `Ev${deliveredLimit + 5}`)).toEqual(place);
+  });
+
   test("Slack's rate-limit notice gets 200", async () => {
     const one = await router();
     expect((await one.slack.send({ type: "app_rate_limited", token: "unused", team_id: "T0000000001", minute_rate_limited: 1764932400, api_app_id: "A0000000001" })).status).toBe(200);

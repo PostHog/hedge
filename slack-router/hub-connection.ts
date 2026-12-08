@@ -1,6 +1,7 @@
 import { createPublicKey, randomBytes, randomUUID, verify, type KeyObject } from "node:crypto";
 import type { ServerWebSocket } from "bun";
 import { credentialClaims, fingerprintOf, isRenewalDue, issueCredential, readCredential, type CredentialClaims } from "./credential.ts";
+import { shortcutEventPrefix } from "./events.ts";
 import type { createPairing } from "./pairing.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import { storeDeadlineMs, type After, type Choice, type MarkPlace, type Store } from "./store.ts";
@@ -25,7 +26,7 @@ export type HubSocketData = { stage: Stage; openedAt: number; closed: boolean; w
 export type ShortcutHub = { state: "offline" | "older" } | { state: "ready"; generation: number };
 export type BufferedHub = "offline" | "older" | "replaced" | "ready";
 type HubSocket = ServerWebSocket<HubSocketData>;
-type ThreadQuery = { socket: HubSocket; generation: number; resolve: (options: ThreadOption[]) => void; stop: () => void };
+type ThreadQuery = { socket: HubSocket; generation: number; resolve?: (options: ThreadOption[]) => void; stop: () => void };
 type HubOptions = {
   credentialKey: string;
   team: string;
@@ -34,7 +35,7 @@ type HubOptions = {
   routes: ReturnType<typeof createRoutes>;
   pairing: ReturnType<typeof createPairing>;
   store: Store;
-  placeDeliveredTo: (person: Person, id: string) => MarkPlace | undefined;
+  placeDeliveredTo: (person: Person, id: string, generation?: number) => MarkPlace | undefined;
   writes: ReturnType<typeof createWrites>;
   allowVisibleReplies: boolean;
 };
@@ -61,14 +62,22 @@ export function createHubConnections({ credentialKey, team: allowedTeam, now, af
   const latest = new Map<string, Choice>();
   const shortcutsAt = new Map<string, { generation: number; shortcuts: boolean }>();
   const threadQueries = new Map<string, ThreadQuery>();
-  const answerThreads = (requestId: string, options: ThreadOption[]) => {
+  const finishThreads = (requestId: string, options: ThreadOption[]) => {
     const query = threadQueries.get(requestId);
     if (!query) return;
     threadQueries.delete(requestId);
     query.stop();
-    query.resolve(options);
+    query.resolve?.(options);
+  };
+  const expireThreads = (requestId: string) => {
+    const query = threadQueries.get(requestId);
+    if (!query?.resolve) return;
+    const { resolve } = query;
+    query.resolve = undefined;
+    resolve([]);
   };
   const queriesOf = (socket: HubSocket) => [...threadQueries].filter(([, query]) => query.socket === socket).map(([requestId]) => requestId);
+  const waitingQueries = () => [...threadQueries.values()].filter((query) => query.resolve !== undefined).length;
   const activeHubOf = (person: Person) =>
     [...open].find((socket) => socket.data.stage.name === "ready" && socket.data.stage.claims.team === person.team && socket.data.stage.claims.user === person.user && routes.isActive(person, socket));
   const newest = (person: Person, stored: Choice) => {
@@ -167,7 +176,7 @@ export function createHubConnections({ credentialKey, team: allowedTeam, now, af
   };
 
   const claim = (socket: HubSocket, claims: CredentialClaims, id: string) => {
-    if (socket.data.claiming || !routes.isActive(claims, socket)) return sendFrame(socket, { type: "claimed", id, granted: false });
+    if (socket.data.claiming || !routes.isActive(claims, socket) || (id.startsWith(shortcutEventPrefix) && !socket.data.shortcuts)) return sendFrame(socket, { type: "claimed", id, granted: false });
     const reply = (result: "granted" | "refused" | "failed") => {
       socket.data.claiming = false;
       if (socket.data.closed) return;
@@ -178,7 +187,7 @@ export function createHubConnections({ credentialKey, team: allowedTeam, now, af
     if (socket.data.querying || routes.isFenced(claims)) return reply("failed");
     socket.data.claiming = true;
     socket.data.querying = true;
-    const outcome = store.claim(claims, claims.generation, id, placeDeliveredTo(claims, id)).then((claimed) =>
+    const outcome = store.claim(claims, claims.generation, id, placeDeliveredTo(claims, id, claims.generation)).then((claimed) =>
       routes.isFenced(claims) ? ("failed" as const) : claimed !== "refused" && routes.isActive(claims, socket) ? ("granted" as const) : ("refused" as const),
     );
     void outcome.catch(() => undefined).finally(() => (socket.data.querying = false));
@@ -189,13 +198,15 @@ export function createHubConnections({ credentialKey, team: allowedTeam, now, af
     const query = threadQueries.get(requestId);
     if (query?.socket !== socket) return;
     const current = routes.isActive(claims, socket) && !routes.isFenced(claims) && claims.generation === query.generation;
-    answerThreads(requestId, current ? options : []);
+    finishThreads(requestId, current ? options : []);
   };
 
-  const write = (socket: HubSocket, claims: CredentialClaims, frame: WriteFrame) =>
+  const write = (socket: HubSocket, claims: CredentialClaims, frame: WriteFrame) => {
+    if (frame.id.startsWith(shortcutEventPrefix) && !socket.data.shortcuts) return void sendFrame(socket, { type: "written", requestId: frame.requestId, ok: false, code: "denied" });
     writes.write(socket, claims, frame, (written) => {
       if (!socket.data.closed) sendFrame(socket, { type: "written", requestId: frame.requestId, ...written });
     });
+  };
 
   const proof = (socket: HubSocket, stage: Extract<Stage, { name: "challenged" }>, signature: string) => {
     if (!signs(stage.signingKey, stage.nonce, signature)) return refuse(socket);
@@ -226,10 +237,10 @@ export function createHubConnections({ credentialKey, team: allowedTeam, now, af
     listThreads(person: Person, query: string, generation: number): Promise<ThreadOption[]> {
       const socket = activeHubOf(person);
       if (!socket?.data.shortcuts || socket.data.stage.name !== "ready" || socket.data.stage.claims.generation !== generation || routes.isFenced(person)) return Promise.resolve([]);
-      if (queriesOf(socket).length >= threadQueryLimits.perSocket || threadQueries.size >= threadQueryLimits.app) return Promise.resolve([]);
+      if (queriesOf(socket).length >= threadQueryLimits.perSocket || waitingQueries() >= threadQueryLimits.app) return Promise.resolve([]);
       const requestId = randomUUID();
       return new Promise((resolve) => {
-        threadQueries.set(requestId, { socket, generation, resolve, stop: after(threadQueryMs, () => answerThreads(requestId, [])) });
+        threadQueries.set(requestId, { socket, generation, resolve, stop: after(threadQueryMs, () => expireThreads(requestId)) });
         sendFrame(socket, { type: "list-threads", requestId, query });
       });
     },
@@ -258,7 +269,7 @@ export function createHubConnections({ credentialKey, team: allowedTeam, now, af
       close(socket: HubSocket) {
         socket.data.closed = true;
         open.delete(socket);
-        for (const requestId of queriesOf(socket)) answerThreads(requestId, []);
+        for (const requestId of queriesOf(socket)) finishThreads(requestId, []);
         const { stage } = socket.data;
         if (stage.name === "ready") routes.disconnect(stage.claims, socket);
         if (stage.name === "registered") pairing.forget(stage.state);

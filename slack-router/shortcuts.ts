@@ -38,7 +38,7 @@ type ShortcutOptions = {
   routes: Pick<ReturnType<typeof createRoutes>, "deliver">;
   hubs: Hubs;
   home: Pick<ReturnType<typeof createHome>, "click">;
-  registerPlace: (person: Person, id: string, place: MarkPlace) => void;
+  registerPlace: (person: Person, id: string, place: MarkPlace, generation?: number) => void;
   now: () => number;
   monotonic: () => number;
   after: After;
@@ -77,7 +77,9 @@ function previewOf(text: string) {
 }
 
 function retrySecondsOf(retryAfter: string | undefined) {
-  const seconds = retryAfter !== undefined && /^\d{1,6}$/.test(retryAfter) ? Number(retryAfter) : openRetrySeconds.fallback;
+  if (retryAfter === undefined || !/^\d+$/.test(retryAfter)) return openRetrySeconds.fallback;
+  const seconds = Number(retryAfter);
+  if (!Number.isFinite(seconds)) return openRetrySeconds.max;
   return Math.min(openRetrySeconds.max, Math.max(openRetrySeconds.min, seconds));
 }
 
@@ -240,6 +242,11 @@ export function createShortcuts({ signingSecret, team, store, slack, counts, rou
     const stop = after(clickDeadlineMs, () => budget.abort());
     try {
       const { kind, view, nonce } = await viewFor(person, selected);
+      if (monotonic() < openBlockedUntil || budget.signal.aborted) {
+        if (nonce) drop(nonce);
+        counts.wrote("shortcut", budget.signal.aborted ? "failed" : "limited");
+        return answer(200);
+      }
       const opened = await slack("views.open", { trigger_id: selected.triggerId, view }, budget.signal);
       if (!opened.ok && opened.error === "ratelimited") {
         openBlockedUntil = Math.max(openBlockedUntil, monotonic() + retrySecondsOf(opened.retryAfter) * 1000);
@@ -272,13 +279,16 @@ export function createShortcuts({ signingSecret, team, store, slack, counts, rou
     const nonce = view.private_metadata;
     const entry = pendingOf(person, nonce);
     if (!entry || typeof nonce !== "string") return replaced("Expired", shortcutText.expired);
+    const hub = hubs.bufferedHubOf(person, entry.generation);
+    if (hub === "replaced") {
+      drop(nonce);
+      return replaced("Hub paired again", shortcutText.pairedAgain);
+    }
     const target = targetOf(view);
     if (!target) return fieldError(shortcutFields.targetBlock, shortcutText.pickThread);
     const instruction = instructionOf(view);
     if (instruction === undefined) return fieldError(shortcutFields.instructionBlock, shortcutText.longInstruction);
     drop(nonce);
-    const hub = hubs.bufferedHubOf(person, entry.generation);
-    if (hub === "replaced") return replaced("Hub paired again", shortcutText.pairedAgain);
     if (hub !== "ready") return replaced("Hedge", hub === "older" ? shortcutText.older : shortcutText.offline);
     const id = `${shortcutEventPrefix}${view.id}`;
     const event = {
@@ -299,7 +309,7 @@ export function createShortcuts({ signingSecret, team, store, slack, counts, rou
       submitted_at: Math.floor(now() / 1000),
     };
     if (!routes.deliver(person.user, { type: "event", id, team, event }, { generation: entry.generation, requireShortcuts: true })) return replaced("Could not send", shortcutText.notSent);
-    registerPlace(person, id, { channel: entry.channel, ts: entry.ts, threadTs: entry.threadTs });
+    registerPlace(person, id, { channel: entry.channel, ts: entry.ts, threadTs: entry.threadTs }, entry.generation);
     const oldest = submitted.keys().next();
     if (submitted.size >= shortcutLimits.submitted && !oldest.done) submitted.delete(oldest.value);
     submitted.set(submission, monotonic());
