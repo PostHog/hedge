@@ -6,6 +6,21 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### The Slack router tells a person about each new pairing
+
+- After each new pairing, the first one too, the bot sends the person a
+  direct message that names the hub's label in quotes, as a name Hedge did
+  not choose, and says how to undo a pairing they did not make. The sign-in
+  page shows the label the same way.
+- When two hubs keep taking turns on one person's pairing, the bot tells the
+  person once a day that a copy of their pairing may be in use.
+- An operator revokes one person with `bun main.ts revoke <member ID>`: their
+  hubs stop within a minute, and everyone else's stay connected.
+- The router holds at most 3 registrations from one source, never ends a
+  registration younger than 2 minutes to make room, and ends a person's
+  other signed-in registrations when they finish a sign-in.
+- Deploy the router. Hubs need no update.
+
 ### The Slack router takes each signed Slack request once
 
 - The router takes each Slack signature once while its 5 minutes last, on
