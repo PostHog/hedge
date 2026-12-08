@@ -327,6 +327,8 @@ describe("the secret guard checks where a search can reach", () => {
     ["printf ready | rg ready", "~"],
     ["rg ready <<< ready", "~"],
     ["rg ready < notes.txt", "~"],
+    ["cat < \"notes`echo .txt`\"", "~/dev/app"],
+    ["cat < <(pwd)", "~/dev/app"],
   ])("lets the shell command %j through from %s, since it reaches no protected folder", (command, cwd) => {
     expect(guard("claude", call("Bash", { command }, cwd.replace("~", home)))).toBeUndefined();
   });
@@ -353,6 +355,8 @@ describe("the secret guard checks where a search can reach", () => {
     ["ack -f ~/.config", "~/dev/app"],
     ["ag -g json ~/.local", "~/dev/app"],
     ["cd ~/.config/hedge && cat < secrets/slack/shared", "~/dev/app"],
+    ["cat < \"door/shared`echo y`\"", "~/dev/app"],
+    ["cat < \"door/shared`true`\"", "~/dev/app"],
     ["cd ~/.config && cat hedge/se*ets/slack/shared", "~/dev/app"],
     ["cd ~/.local/state/hedge && head slack/*", "~/dev/app"],
     ["cd ~/.config/hedge && cp -r secrets /tmp/out", "~/dev/app"],
