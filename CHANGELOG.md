@@ -11,7 +11,8 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 - After each new pairing, the first one too, the bot sends the person a
   direct message that names the hub's label in quotes, as a name Hedge did
   not choose, and says how to undo a pairing they did not make. The sign-in
-  page shows the label the same way.
+  page shows the label the same way. The router refuses a label with a
+  quote, a control or format character, or a line or paragraph separator.
 - When two hubs keep taking turns on one person's pairing, the bot tells the
   person once a day that a copy of their pairing may be in use, and to remove
   the app's authorization before they pair their trusted hub again.

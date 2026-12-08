@@ -80,6 +80,8 @@ export function fromBase64Url(text: string) {
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown, maxLength = 4096): value is string => typeof value === "string" && value.length > 0 && value.length <= maxLength;
+const unsafeInLabel = /["\p{Cc}\p{Cf}\u2028\u2029]/u;
+const isLabel = (value: unknown): value is string => isText(value, 100) && !unsafeInLabel.test(value);
 
 export function parseHubFrame(text: string): HubToRouter | undefined {
   let frame: unknown;
@@ -92,7 +94,7 @@ export function parseHubFrame(text: string): HubToRouter | undefined {
   if (frame.type === "hello" && isText(frame.credential) && isText(frame.signingKey)) return { type: "hello", credential: frame.credential, signingKey: frame.signingKey, ...(frame.writes === true ? { writes: true } : {}), ...(frame.shortcuts === true ? { shortcuts: true } : {}), ...(frame.threadMute === true ? { threadMute: true } : {}), ...(frame.replyEdit === true ? { replyEdit: true } : {}), ...(frame.broadcast === true ? { broadcast: true } : {}) };
   if (frame.type === "hello" && isRecord(frame.register)) {
     const { signingKey, encryptionKey, label } = frame.register;
-    if (isText(signingKey) && isText(encryptionKey) && isText(label, 100)) return { type: "hello", register: { signingKey, encryptionKey, label } };
+    if (isText(signingKey) && isText(encryptionKey) && isLabel(label)) return { type: "hello", register: { signingKey, encryptionKey, label } };
   }
   if (frame.type === "proof" && isText(frame.signature)) return { type: "proof", signature: frame.signature };
   if (frame.type === "code" && typeof frame.code === "string" && frame.code.length <= 200) return { type: "code", code: frame.code };

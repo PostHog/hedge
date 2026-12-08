@@ -116,10 +116,26 @@ describe("a new pairing", () => {
     expect(one.slackApi.statusesOf("chat.postMessage")).toEqual([429]);
   });
 
-  test("shows a label's quotes, control characters, and bidi and zero-width format characters as ? in the direct message and on the sign-in page", async () => {
+  test.each([
+    ["a quote", 'work "laptop"'],
+    ["a line break", "work\nlaptop"],
+    ["a bell", "work\u0007laptop"],
+    ["a bidi override", "work\u202Elaptop"],
+    ["a zero-width space", "work\u200Blaptop"],
+    ["a line separator", "work\u2028laptop"],
+    ["a paragraph separator", "work\u2029laptop"],
+  ])("refuses a label with %s at register, as it refuses one over 100 characters, and starts no pairing", async (_, label) => {
     const one = await router();
-    const label = 'a"b\nc\u202Ed\u200Be\u2028f\u0007g';
-    const shownLabel = "a?b?c?d?e?f?g";
+    const hub = await TestHub.connect(one.router.url);
+    await expect(hub.register(label)).rejects.toThrow("the router closed the hub socket (1008 protocol)");
+    expect(await hub.closed).toEqual({ code: 1008, reason: "protocol" });
+    one.clock.advance(60 * minute);
+    expect(one.logs.map((line) => JSON.parse(line))).toMatchObject([{ pairingsStarted: 0 }]);
+  });
+
+  test("shows an accepted label in quotes on the sign-in page and in the direct message, escaped for HTML and for Slack", async () => {
+    const one = await router();
+    const label = "Zoë's *bold* <@U0000000999> & co <b>";
     const sent = one.slackApi.holdBot("chat.postMessage");
     const hub = await TestHub.connect(one.router.url);
     const registered = await hub.register(label);
@@ -127,15 +143,17 @@ describe("a new pairing", () => {
     const page = await signIn(one, new URL(registered.signInUrl).searchParams.get("state") ?? "");
     const window = new Window();
     window.document.write(await page.text());
-    const shownOnPage = window.document.getElementById("hub")?.textContent;
+    const named = window.document.getElementById("hub")?.parentElement?.textContent ?? "";
+    const bold = window.document.querySelectorAll("b").length;
     const code = window.document.getElementById("code")?.textContent ?? "";
     await window.happyDOM.close();
-    expect(shownOnPage).toBe(shownLabel);
+    expect(named).toStartWith(`A hub named "${label}" asked for this sign-in.`);
+    expect(bold).toBe(0);
     hub.pasteCode(code);
     await hub.nextOf("paired");
     await sent.callArrived;
     sent.release();
-    expect(directMessages(one)).toEqual([{ channel: person.user, text: pairedNotice(shownLabel), ...quiet }]);
+    expect(directMessages(one)).toEqual([{ channel: person.user, text: pairedNotice("Zoë's *bold* &lt;@U0000000999&gt; &amp; co &lt;b&gt;"), ...quiet }]);
   });
 });
 
