@@ -22,14 +22,6 @@ export type LockOwner = { pid: number; now: () => Date; startTime: StartTime };
 export type PanelIO = LockOwner & { env: Record<string, string | undefined>; pause: () => Promise<void>; slots: string; slotCount: number; limit: number; cwd: string };
 
 const checkoutOf = (plan: Plan, io: { cwd: string }) => existsSync(plan.cwd) ? plan.cwd : io.cwd;
-
-async function lensCheckout(directory: string, plan: Plan, io: { cwd: string }) {
-  if (existsSync(plan.cwd)) return plan.cwd;
-  const { commit } = await readJson<{ commit?: string }>(join(directory, "round.json"), {});
-  const head = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: io.cwd, stdout: "pipe", stderr: "pipe" }).stdout.toString().trim();
-  if (!commit || head !== commit) throw new Error(`the checkout that started the round is gone, and ${io.cwd} is not at ${commit?.slice(0, 7)}; run hedge proof review --wait from a checkout at that commit`);
-  return io.cwd;
-}
 export type Restart = (name: string) => Promise<void>;
 
 const attemptsPerLens = 2;
@@ -219,7 +211,7 @@ async function othersFinished(directory: string, io: PanelIO) {
 async function askLens(directory: string, plan: Plan, lens: Plan["lenses"][number], io: PanelIO, slot: Slot, record: (usage: Usage) => Promise<unknown>) {
   const brief = await readFile(lensFile(directory, lens.name, ".prompt.md"), "utf8");
   const prompt = lens.name === sweep ? `${brief}\n${await otherFindings(directory, plan)}` : brief;
-  const answer = await askModel("reviewer", lens.row, { prompt, cwd: await lensCheckout(directory, plan, io), readable: plan.readable, started: slot.recordReviewer }, io.env, io.limit, lens.security === true);
+  const answer = await askModel("reviewer", lens.row, { prompt, cwd: plan.cwd, readable: plan.readable, started: slot.recordReviewer }, io.env, io.limit, lens.security === true);
   if (!answer.ok) return answer.cause;
   if (answer.usage) await record(answer.usage);
   await writeFile(lensFile(directory, lens.name, ".md"), answer.text + "\n", { mode: 0o600 });
@@ -457,11 +449,10 @@ async function earlierFindings(directory: string) {
 }
 
 export async function waitForPanel(directory: string, io: PanelIO, restart: Restart, polls: number) {
-  const plan = await requirePlan(directory);
+  await requirePlan(directory);
   for (let poll = 0; ; poll++) {
     for (const { name, status } of await lensStates(directory)) {
       if (!["queued", "running"].includes(status.state) || await workerAlive(directory, name)) continue;
-      await lensCheckout(directory, plan, io);
       await reclaimSlots(io);
       if (status.attempts < attemptsPerLens) await restart(name);
       else await writeStatus(directory, name, { ...status, state: "failed", finishedAt: io.now().toISOString(), cause: "the worker exited without an answer" });

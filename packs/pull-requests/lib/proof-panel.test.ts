@@ -60,45 +60,29 @@ COVERED: feature.txt
   expect(check).not.toContain("| major |");
 });
 
-async function roundOfRemovedWorktree() {
+test("--wait finishes a round whose lenses are done from the caller's checkout when the worktree that ran them was removed", async () => {
   const pr = await checkout();
-  const reviewed = await pr.commit("feature.txt", "greet the new member\n");
+  await pr.commit("feature.txt", "greet the new member\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
-  fakeModel(pr, "REVIEWER", `FINDINGS:
+  const reviewer = fakeModel(pr, "REVIEWER", `FINDINGS:
 - feature.txt:1 | minor | Correctness | a typo -> confusion | fix it | sites: feature.txt:1 | anchor: welcome every new member
 COVERED: feature.txt
 `);
   const removed = fixture("hedge-removed-worktree-");
   rmSync(removed, { recursive: true });
   await pr.git("worktree", "add", "--detach", removed, "HEAD");
-  pr.panel.lostWorkers = true;
-  await pr.hedgeIn(removed, "review", "--lens", "correctness");
-  await expect(readPlan(join(pr.pullRequest, "reviews/1"))).resolves.toMatchObject({ cwd: realpathSync(removed) });
-  await pr.git("worktree", "remove", "--force", removed);
-  pr.panel.lostWorkers = false;
-  return { pr, reviewed };
-}
+  const answering = pr.env.HEDGE_PROOF_REVIEWER;
+  pr.env.HEDGE_PROOF_REVIEWER = `${answering}; if [ "$(ls "${join(pr.home, "reviewer-prompts")}" | wc -l)" -ge ${pairLenses} ]; then rm -rf "${removed}"; fi`;
 
-test("--wait finishes a round from the caller's checkout when the worktree that started it was removed", async () => {
-  const { pr } = await roundOfRemovedWorktree();
+  await expect(pr.hedgeIn(removed, "review", "--lens", "correctness")).rejects.toThrow("ENOENT");
+  expect(reviewer.prompts()).toHaveLength(pairLenses);
+  expect(existsSync(removed)).toBe(false);
+  expect(existsSync(join(pr.pullRequest, "reviews/1/findings.md"))).toBe(false);
+  pr.env.HEDGE_PROOF_REVIEWER = answering;
 
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   expect(readFileSync(join(pr.pullRequest, "reviews/1/findings.md"), "utf8")).toContain("## Correctness lens");
   expect(readFileSync(join(pr.pullRequest, "reviews/1/anchors.md"), "utf8")).toContain("Not in the diff, so check it before triage: - feature.txt:1 | minor");
-});
-
-test("--wait restarts no lens of a round whose worktree was removed from a checkout at another commit, and recovers from one at the round's commit", async () => {
-  const { pr, reviewed } = await roundOfRemovedWorktree();
-  await pr.commit("later.txt", "a later change\n");
-
-  await expect(pr.hedge("review", "--wait", "--round", "1")).rejects.toThrow(`is not at ${reviewed.slice(0, 7)}; run hedge proof review --wait from a checkout at that commit`);
-  expect((await pr.hedge("show", "--round", "1")).output).toContain("correctness: queued by gpt");
-
-  const atRound = fixture("hedge-round-checkout-");
-  rmSync(atRound, { recursive: true });
-  await pr.git("worktree", "add", "--detach", atRound, reviewed);
-  expect((await pr.hedgeIn(atRound, "review", "--wait", "--round", "1")).code).toBe(0);
-  expect(readFileSync(join(pr.pullRequest, "reviews/1/findings.md"), "utf8")).toContain("## Correctness lens");
 });
 
 test("a lens without a FINDINGS block or a full COVERED list runs once more, then keeps the round unfinished until the same command reruns it", async () => {
