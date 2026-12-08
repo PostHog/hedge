@@ -7,6 +7,6 @@ export type ThreadWords = (thread: string) => Promise<ThreadWord[]>;
 
 export { normalized } from "./decision-ledger.ts";
 
-export const t3ThreadWords = (home: string): ThreadWords => (thread) =>
-  withT3Session((client) => readThreadWords(client, thread, t3StatePath(t3UserData(home))), { home })
+export const t3ThreadWords = (home: string, latestOnly = false): ThreadWords => (thread) =>
+  withT3Session((client) => readThreadWords(client, thread, t3StatePath(t3UserData(home)), latestOnly), { home })
     .catch((error: Error) => { throw new Error(`Cannot read T3 thread ${thread} (${error.message})`); });
