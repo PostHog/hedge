@@ -1216,9 +1216,10 @@ describe("a held service that Hedge cannot trace to a file it wrote", () => {
       if (!/^hedge-[A-Za-z0-9._-]+\.service$/.test(unit)) throw new Error(`systemctl got no unit name: ${line}`);
       const current = units.get(unit) ?? { state: "inactive", enabled: false };
       if (verb === "show") {
-        const valueOnly = flags[1] === "--value" && flags.length === 2;
-        const asked = (flags.length === 1 || valueOnly) && flags[0]!.startsWith("--property=") ? flags[0]!.slice("--property=".length).split(",") : [];
-        if (!asked.length || asked.some((name) => !properties.includes(name))) throw new Error(`systemctl show got options it does not take: ${line}`);
+        const valueOnly = flags.includes("--value");
+        const words = flags.filter((flag) => flag !== "--value").flatMap((flag) => (flag.startsWith("--property=") ? ["-p", flag.slice("--property=".length)] : flag === "--property" ? ["-p"] : [flag]));
+        const asked = words.flatMap((word, index) => (index % 2 === 0 && word === "-p" && words[index + 1] !== undefined ? words[index + 1]!.split(",") : []));
+        if (!asked.length || words.length !== 2 * words.filter((word) => word === "-p").length || asked.some((name) => !properties.includes(name))) throw new Error(`systemctl show got options it does not take: ${line}`);
         if (valueOnly && asked.join() === "ActiveState" && probe.has(unit)) return probe.get(unit)!;
         const value = { ActiveState: current.state, UnitFileState: current.enabled ? "enabled" : "disabled", NeedDaemonReload: "no" } as Record<string, string>;
         return { code: 0, stdout: asked.map((name) => `${valueOnly ? "" : `${name}=`}${value[name]}\n`).join("") };
