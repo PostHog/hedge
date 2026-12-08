@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rm } from "node:fs/promises";
-import { join, relative, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import type { ModelRow } from "../../base/lib/models.ts";
 import { numberSetting } from "../../base/lib/settings.ts";
 import { covers, hubLedger, refText, riskCalloutOf, tierOf, type Env, type Ledger, type LedgerEvent, type PrRef, type Ssh } from "./decision-ledger.ts";
@@ -11,6 +11,7 @@ import { askGap, authorOf, ciRunningCode, conditionName, decisionsStatus, movedS
 import { answeredFindings } from "./proof-findings.ts";
 import { displayEntry } from "./proof-display.ts";
 import { isAttachmentRecord } from "./proof-publish.ts";
+import { ledgerRoot } from "./proof-store.ts";
 import { receiptMarker } from "./proof-receipt.ts";
 import { baseRefs, cleanBaseMerge, diffOf, mergeBase, pullRequestTemplate, remotesOf, topLevel } from "./proof-checkout.ts";
 import { gitCommitReader, quietCommitIn, sameTreeIn, testOnlyRange } from "./proof-delta.ts";
@@ -99,6 +100,34 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   return { ...gate, seenGaps, pull: latest ?? pull, ...events ? { events } : {}, cardOf: () => mergeCardLine({ ref: head, summary: gate.summary, body: pull.body, timeline: readTimeline(head, pull, run), held }, now?.() ?? new Date()) };
 }
 
+export const previewDirectory = (home: string, head: ProofIdentity) => join(dirname(ledgerRoot(home)), "proof-preview", head.repository.toLowerCase(), String(head.pr));
+
+const previewNote = "This is no gate pass: hedge proof gate runs the judge again once its other checks pass.";
+const unpushed = "is not the PR's head on GitHub";
+
+export async function previewJudge(head: ProofIdentity, context: JudgingContext): Promise<{ code: number; lines: string[] }> {
+  const initial = pullSnapshot(head, context.run);
+  const refused = (lines: string[], why: string) => ({ code: 1, lines: [...lines, `judge preview: unavailable: ${why}`] });
+  const firstLine = (error: unknown) => `${(error as Error).message.trim().split("\n")[0]}; preview again once that is fixed`;
+  let checked: Checked;
+  try { checked = await proofGate(context.home, head, { ...liveChecks(head, context, initial, true), ledger: hubLedger(context.home, context.env, context.ssh), now: context.now?.(), readOnly: true }); }
+  catch (error) { return refused([], firstLine(error)); }
+  if (!checked.owed) return refused(checked.lines, "record the owed proofs first with hedge proof require, since the judge weighs them");
+  const { head: pushed } = checked.proofSummary;
+  if (pushed.state !== "pushed") return refused(checked.lines, pushed.line.includes(unpushed) && !pushed.line.includes("(none)") ? "the judge reads the PR's head on GitHub, so push this commit first" : "preview again once GitHub shows the PR's head");
+  if (!Array.isArray(checked.decisions)) return refused(checked.lines, `the decision ledger cannot be read (${checked.decisions.unreachable}), so the judge cannot weigh accepted gaps`);
+  const modes: Modes = (repository) => context.modes(repository).catch(() => ({ mode: "supervised", from: "the thread's mode could not be read" }));
+  let judged: Judged;
+  try { judged = await judgeHead(head, checked, { ...context, modes }, initial, previewDirectory(context.home, head), Infinity); }
+  catch (error) { return refused(checked.lines, firstLine(error)); }
+  const reread = pushedHeadOf(freshPull(head, context.run))();
+  const unread = "error" in reread ? reread.error : reread.commit ? undefined : "GitHub gave no head commit";
+  const moved = unread !== undefined ? { line: `head: cannot read the PR head on GitHub again after the judge (${unread})` } : movedStatus(head, pushedHeadOf(initial)(), reread, "while the judge ran");
+  const state = unread !== undefined || judged.judge.state === "unavailable" ? "unavailable" : moved ? "stale" : judged.code === 0 ? "pass" : "fail";
+  const movedLines = moved ? [`${moved.line.replace(/; run the gate again$/, "")}; preview again`] : [];
+  return { code: state === "pass" ? 0 : 1, lines: [...checked.lines, ...judged.lines, ...movedLines, `judge preview: ${state}. ${previewNote}`] };
+}
+
 export async function onlyHeadUnread(head: ProofIdentity, context: GateContext) {
   const { home, env, run, now, ssh } = context;
   if (gatesOnCandidate(env) && !await isCandidate(home, head)) return false;
@@ -106,9 +135,9 @@ export async function onlyHeadUnread(head: ProofIdentity, context: GateContext) 
   return checked.onlyUnread;
 }
 
-const liveChecks = (head: ProofIdentity, { home, env, run, now }: GateContext, initial: PullReader) => ({
+const liveChecks = (head: ProofIdentity, { home, env, run, now }: GateContext, initial: PullReader, readOnly = false) => ({
   cleanBaseMerge: cleanBaseMerge(head, run, false, initial), quietCommit: quietCommitIn(run, () => baseRefs(head, run, initial)), sameTree: sameTreeIn(run),
-  ci: () => ciOf(home, head, run, now?.() ?? new Date(), env, initial),
+  ci: () => ciOf(home, head, run, now?.() ?? new Date(), env, initial, readOnly),
   pushedHead: pushedHeadOf(initial), pushedAgain: pushedHeadOf(freshPull(head, run)), openBotFindings: botFindingsOf(head, run),
 });
 
@@ -176,13 +205,11 @@ async function savedGate(home: string, ref: PrRef, pull: PullRequest, ledger: Le
   return JSON.stringify(saved.key) === JSON.stringify(key) ? saved : undefined;
 }
 
-async function judgeHead(head: ProofIdentity, checked: Checked, context: JudgingContext, initial: PullReader): Promise<Judged> {
-  const { home, env, run, now } = context;
+async function judgeInput(head: ProofIdentity, checked: Checked, context: JudgingContext, initial: PullReader, extraConditions: Condition[]) {
+  const { home, env } = context;
   const author = await authorOf(home, head);
   const row = reviewerRow(author, env);
   const riskRubric = await readRiskRubric(home);
-  const today = now?.() ?? new Date();
-  const weighedGap = await judgeGap(home, head, today, checked.decisions, checked.tier);
   const snapshot = initial();
   const body = "missing" in riskRubric
     ? (snapshot.state !== "merged" && riskCalloutOf(snapshot.body) !== undefined ? snapshot.body : undefined)
@@ -193,10 +220,16 @@ async function judgeHead(head: ProofIdentity, checked: Checked, context: Judging
     ..."missing" in riskRubric ? { body } : { riskRubric: riskRubric.rubric, body },
     commit: head.commit, crossFamily: otherFamily(row, author), ci: checked.ci, owed: checked.owed!, ledger: checked.lines,
     evidence: checked.evidence, reviews, rubric: await readRubric(home), references: skillReferences(home), hasKnown,
-    conditions: [...checked.conditions, ...weighedGap?.condition ? [weighedGap.condition] : []], criticalPaths: await readCriticalPaths(home, head.repository, env),
+    conditions: [...checked.conditions, ...extraConditions], criticalPaths: await readCriticalPaths(home, head.repository, env),
   };
+  return { known, row, riskRubric };
+}
+
+async function judgeHead(head: ProofIdentity, checked: Checked, context: JudgingContext, initial: PullReader, directory = judgeDirectory(context.home, head), failLimit?: number): Promise<Judged> {
+  const weighedGap = await judgeGap(context.home, head, context.now?.() ?? new Date(), checked.decisions, checked.tier);
+  const { known, row, riskRubric } = await judgeInput(head, checked, context, initial, weighedGap?.condition ? [weighedGap.condition] : []);
   const { mode } = await context.modes(head.repository);
-  const outcome = await judgeDiff(head, known, row, context, initial);
+  const outcome = await judgeDiff(head, known, row, context, initial, directory, failLimit);
   const verdict = (lines: string[], gap?: JudgeSummary["gap"]): JudgeSummary => ({ state: outcome.state, model: outcome.model, ...gap ? { gap } : {}, lines });
   if ("missing" in riskRubric) outcome.lines.push(`judge risk: not asked; ${riskRubric.missing} is not installed`);
   const reason = outcome.lines.find((line) => /^judge [a-z]+: fail\b/.test(line)) ?? outcome.lines[0];
@@ -232,14 +265,13 @@ async function judgeHead(head: ProofIdentity, checked: Checked, context: Judging
   return { code: 1, lines, covered: "", judge: verdict(lines), reason };
 }
 
-async function judgeDiff(head: ProofIdentity, known: Omit<JudgeInput, "cwd" | "from" | "diff" | "testOnly" | "template">, row: ModelRow, context: JudgingContext, initial: PullReader) {
-  const { home, cwd, env, run, now, lock } = context;
+async function judgeDiff(head: ProofIdentity, known: Omit<JudgeInput, "cwd" | "from" | "diff" | "testOnly" | "template">, row: ModelRow, context: JudgingContext, initial: PullReader, directory: string, failLimit = numberSetting("pull-requests.reviewCeiling", context.env)) {
+  const { cwd, env, run, now, lock } = context;
   const from = mergeBase(head, run, initial);
-  const directory = judgeDirectory(home, head);
   const testOnly = testOnlyRange(gitCommitReader(run, () => baseRefs(head, run, initial)), from, known.commit);
   return judge({ ...known, cwd: topLevel(run) ?? cwd, from, diff: diffOf(from, known.commit, run), testOnly, template: pullRequestTemplate(from, run) }, {
     ask: (request) => askModel("judge", row, request, env, reviewLimit(env)), model: modelLabel("judge", row, env),
-    directory, commit: known.commit, now: now?.() ?? new Date(), failLimit: numberSetting("pull-requests.reviewCeiling", env),
+    directory, commit: known.commit, now: now?.() ?? new Date(), failLimit,
     serialize: async (step) => { await mkdir(directory, { recursive: true, mode: 0o700 }); return withRoundLock(directory, await lock(), step); },
   });
 }

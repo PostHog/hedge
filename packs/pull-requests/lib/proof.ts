@@ -932,7 +932,7 @@ export async function readDecisions(ledger: Ledger): Promise<Decisions> {
 
 type Acceptance = { by: "the user" | "agent" | "standing rule"; line: string; id?: string; mark?: Mark };
 export type Condition = { id: string; kind: string; condition: string };
-type Weigh = { home: string; identity: ProofIdentity; now: Date; decisions: Decisions; tier: Tier; unread?: string; ci?: CiResult };
+type Weigh = { home: string; identity: ProofIdentity; now: Date; decisions: Decisions; tier: Tier; unread?: string; ci?: CiResult; readOnly?: boolean };
 type Weighed = { acceptance?: Acceptance; lapsed?: { id: string; reason: string }; condition?: Condition; kept?: string };
 
 async function gapAcceptance(weigh: Weigh, gap: Gap | undefined, kind: GapKind): Promise<Weighed> {
@@ -1171,11 +1171,11 @@ function gateCarry(identity: ProofIdentity, finished: FinishedReview[], cleanBas
   return { counted, found: reviewedThrough(identity.commit, new Set(counted.map((review) => review.commit)), cleanBaseMerge, quietCommit, carryLimits, latestTree) };
 }
 
-async function carryForward(home: string, identity: ProofIdentity, found: ReturnType<typeof reviewedThrough>) {
+async function carryForward(home: string, identity: ProofIdentity, found: ReturnType<typeof reviewedThrough>, readOnly = false) {
   if (!found || (!found.merges.length && !found.quiet.length)) return undefined;
   const quiet = found.quiet.length ? { quiet: found.quiet, reason: quietReason(found.kinds) } : {};
   const carried: Carried = { commit: identity.commit, from: found.from, merges: found.merges, ...quiet, recordedAt: new Date().toISOString() };
-  await writeJson(carriedPath(home, identity, identity.commit), carried);
+  if (!readOnly) await writeJson(carriedPath(home, identity, identity.commit), carried);
   return carried;
 }
 
@@ -1184,28 +1184,28 @@ const panelHint = "Run hedge proof review, which runs the lenses of the PR's rev
 const isFullPanel = (review: Pick<FinishedReview, "panel" | "scope">) => review.panel && review.scope !== "final";
 
 async function reviewStatus(weigh: Weigh, cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit, sameTree?: SameTree): Promise<Status & { panelGap?: GapProof }> {
-  const { home, identity, decisions } = weigh;
+  const { home, identity, decisions, readOnly } = weigh;
   const all = await finishedReviews(home, identity);
   const carry = gateCarry(identity, all, cleanBaseMerge, quietCommit, sameTree);
-  if (all.some(isFullPanel)) return headReview(home, identity, carry);
+  if (all.some(isFullPanel)) return headReview(home, identity, carry, readOnly);
   const gap = await readJson<Gap | undefined>(gapPath(home, identity, "panel"), undefined);
   const weighed = await gapAcceptance(weigh, gap, "panel");
   const acceptance = weighed.acceptance;
   if (!gap && acceptance?.by !== "the user") return { problem: "missing", line: `review: no finished panel round on the PR${all.length ? `; ${all.length} single-reviewer review(s) do not count` : ""}. ${panelHint}`, ...lapseOf(weighed) };
   const panelGap = gapProof(gap, weighed, decisions);
   const line = `panel ${gapText(panelGap)}`;
-  const head = await headReview(home, identity, carry);
+  const head = await headReview(home, identity, carry, readOnly);
   if (!acceptance) return { problem: head.problem ?? "gap", line: `${head.line}; ${line}`, panelGap, ...countedGap(weighed) };
   return { ...head, line: `${head.line}; ${line}`, covered: head.covered && `${head.covered}, ${line}`, panelGap, ...countedGap(weighed) };
 }
 
-async function headReview(home: string, identity: ProofIdentity, { counted: finished, found }: ReturnType<typeof gateCarry>): Promise<Status> {
+async function headReview(home: string, identity: ProofIdentity, { counted: finished, found }: ReturnType<typeof gateCarry>, readOnly = false): Promise<Status> {
   const head = finished.filter((review) => review.commit === identity.commit).at(-1);
   if (head) {
     const covered = `${reviewLabel(head.name)}${head.reviewer ? ` by ${head.reviewer}` : ""}`;
     return { problem: undefined, line: `review: HEAD reviewed in ${covered}`, covered };
   }
-  const carried = await carryForward(home, identity, found);
+  const carried = await carryForward(home, identity, found, readOnly);
   if (carried?.reason) {
     const review = finished.filter((done) => done.commit === carried.from).at(-1)!;
     const merges = carried.merges.length ? ` and ${carried.merges.length} clean merge(s) of the base` : "";
@@ -1276,7 +1276,7 @@ export function movedStatus(identity: ProofIdentity, before: PushedHead, after: 
   return policyStatus(before, after, during);
 }
 
-export type GateOptions = { ci: () => CiResult; pushedHead: () => PushedHead; pushedAgain?: () => PushedHead; openBotFindings: () => Promise<Thread[]>; ledger: Ledger; landed?: boolean; cleanBaseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; sameTree?: SameTree; now?: Date };
+export type GateOptions = { ci: () => CiResult; pushedHead: () => PushedHead; pushedAgain?: () => PushedHead; openBotFindings: () => Promise<Thread[]>; ledger: Ledger; landed?: boolean; readOnly?: boolean; cleanBaseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; sameTree?: SameTree; now?: Date };
 
 // A fenced block is an example, never the section: drop it before looking for the heading.
 const unfenced = (body: string) => body.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[^\n]*$/gm, "");
@@ -1364,12 +1364,12 @@ const owedPart = (owed: Owed | undefined): CheckedSummary["owed"] =>
 
 const lapsedLine = (ids: string[]) => ids.length ? `lapsed: ${ids.map((id) => `🤖 decision ${id}`).join(", ")} no longer count${ids.length === 1 ? "s" : ""}; ask the user, or decide again once the reason is gone` : undefined;
 
-export async function proofGate(home: string, identity: ProofIdentity, { ci, pushedHead, pushedAgain = pushedHead, openBotFindings, ledger, landed = false, cleanBaseMerge = () => undefined, quietCommit = () => undefined, sameTree, now = new Date() }: GateOptions) {
+export async function proofGate(home: string, identity: ProofIdentity, { ci, pushedHead, pushedAgain = pushedHead, openBotFindings, ledger, landed = false, readOnly = false, cleanBaseMerge = () => undefined, quietCommit = () => undefined, sameTree, now = new Date() }: GateOptions) {
   const before = pushedHead();
   const grade = gradeOf("error" in before ? undefined : before.body);
   const tier = grade.tier;
   const decisions = await readDecisions(ledger);
-  const weigh: Weigh = { home, identity, now, decisions, tier, ...("error" in before ? { unread: before.error } : {}) };
+  const weigh: Weigh = { home, identity, now, decisions, tier, readOnly, ...("error" in before ? { unread: before.error } : {}) };
   const owed = await readOwed(home, identity);
   const merges: CleanBaseMerge = "error" in before ? () => undefined : cleanBaseMerge;
   const kinds = await Promise.all((owed?.kinds ?? []).map((kind) => kindStatus(weigh, kind, landed, merges, quietCommit, sameTree)));
