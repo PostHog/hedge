@@ -1255,10 +1255,11 @@ describe("writes whose store or Slack answer waits past the write's budget", () 
     expect(await database`SELECT edits, updated_at, expires_at FROM mark_status`).toEqual(before);
   });
 
-  test("an edit claim that commits after its write ran out of time gives its edit back, so the status's edits never run ahead of its Mute button", async () => {
+  test("an edit claim that commits after its write ran out of time gives back its edit, update time and expiry, so the status's edits never run ahead of its Mute button", async () => {
     const { send, hold, runOutOfTime, advance, database, calls } = await harness();
     expect(await send(status("first"))).toEqual({ ok: true, ts: statusTs });
     advance(5_000);
+    const before = await database`SELECT edits, updated_at, expires_at FROM mark_status`;
     const claim = hold("claimStatusEdit");
     const answer = send(status("second"));
     await claim.arrived;
@@ -1267,6 +1268,7 @@ describe("writes whose store or Slack answer waits past the write's budget", () 
     claim.release();
     expect(await eventually(async () => Number((await database`SELECT edits FROM mark_status`)[0]?.edits) === 0)).toBe(true);
     expect(await eventually(async () => (await database`SELECT edits FROM mark_status`)[0]?.edits !== 0)).toBe(false);
+    expect(await database`SELECT edits, updated_at, expires_at FROM mark_status`).toEqual(before);
     expect(calls.filter((call) => call.method === "chat.update")).toEqual([]);
     advance(5_000);
     expect(await send(status("third"))).toEqual({ ok: true, ts: statusTs });
