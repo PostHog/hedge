@@ -47,7 +47,7 @@ const codexLimit = (fiveHour: number, weeklyUsed: number, fields: Record<string,
   ...fields,
 });
 
-function managementApi(state: { strategy?: string; usage?: Record<string, unknown>; codexUsage?: Record<string, unknown>; files?: Record<string, unknown>[] } = {}) {
+function managementApi(state: { strategy?: string; forcePrefix?: boolean; usage?: Record<string, unknown>; codexUsage?: Record<string, unknown>; profiles?: Record<string, unknown>; files?: Record<string, unknown>[] } = {}) {
   const calls: Call[] = [];
   const iso = (days: number) => new Date(now + days * day).toISOString();
   const usage: Record<string, unknown> = state.usage ?? {
@@ -57,6 +57,8 @@ function managementApi(state: { strategy?: string; usage?: Record<string, unknow
   };
   const codexUsage: Record<string, unknown> = state.codexUsage ?? { "5": { rate_limit: codexLimit(30, 10) } };
   let strategy = state.strategy ?? "round-robin";
+  let forcePrefix = state.forcePrefix ?? true;
+  const profiles: Record<string, unknown> = state.profiles ?? {};
   const resumedAtPriority = new Map<string, number>();
   const files: Record<string, unknown>[] = structuredClone(state.files ?? [
     { name: "a.json", provider: "claude", auth_index: "1", priority: 2 },
@@ -78,10 +80,22 @@ function managementApi(state: { strategy?: string; usage?: Record<string, unknow
       return Response.json({ status: "ok" });
     }
     if (method === "GET" && path === "auth-files") return Response.json({ files });
+    if (method === "GET" && path === "force-model-prefix") return Response.json({ "force-model-prefix": forcePrefix });
+    if (method === "PUT" && path === "force-model-prefix" && typeof body?.value === "boolean") {
+      forcePrefix = body.value;
+      return Response.json({ status: "ok" });
+    }
+    if (method === "GET" && path === "auth-files/models") {
+      const listed = files.find((file) => file.name === url.searchParams.get("name"));
+      const base = listed?.provider === "codex" ? ["gpt-6.2-sol"] : ["claude-opus-5-5"];
+      const prefix = typeof listed?.prefix === "string" && listed.prefix ? `${listed.prefix}/` : "";
+      return Response.json({ models: listed ? base.map((id) => ({ id: `${prefix}${id}` })) : [] });
+    }
     if (method === "POST" && path === "api-call") {
       expect(body.header.Authorization).toBe("Bearer $TOKEN$");
       const account = body.header["Chatgpt-Account-Id"];
-      const found = body.url === codexUsageUrl ? codexUsage[account ? `${body.auth_index}@${account}` : body.auth_index] : body.url === "https://api.anthropic.com/api/oauth/usage" ? usage[body.auth_index] : undefined;
+      const answers: Record<string, Record<string, unknown>> = { [codexUsageUrl]: codexUsage, "https://api.anthropic.com/api/oauth/usage": usage, "https://api.anthropic.com/api/oauth/profile": profiles };
+      const found = answers[body.url]?.[body.url === codexUsageUrl && account ? `${body.auth_index}@${account}` : body.auth_index];
       return Response.json(found ? { status_code: 200, body: JSON.stringify(found) } : { status_code: 401, body: "" });
     }
     const file = files.find((file) => file.name === body?.name);
@@ -94,6 +108,10 @@ function managementApi(state: { strategy?: string; usage?: Record<string, unknow
       file.priority = body.priority;
       return Response.json({ status: "ok" });
     }
+    if (method === "PATCH" && path === "auth-files/fields" && file && typeof body.prefix === "string") {
+      file.prefix = body.prefix;
+      return Response.json({ status: "ok" });
+    }
     if (method === "POST" && path === "reset-quota" && files.some((file) => file.auth_index === body?.auth_index)) {
       return Response.json({ status: "ok" });
     }
@@ -103,8 +121,9 @@ function managementApi(state: { strategy?: string; usage?: Record<string, unknow
     return new Response("Unsupported management request", { status: 400 });
   };
   const subscriptions = () => fetch("http://127.0.0.1:8317/v0/management/auth-files").then((response) => response.json()) as Promise<{ files: Record<string, unknown>[] }>;
+  const storedPrefixes = () => subscriptions().then(({ files: rows }) => Object.fromEntries(rows.map((row) => [row.name, row.prefix ?? ""])));
   const storedPriorities = () => subscriptions().then(({ files: rows }) => Object.fromEntries(rows.map((row) => [row.name, row.priority])));
-  return { fetch, calls, subscriptions, storedPriorities, resumedAtPriority };
+  return { fetch, calls, subscriptions, storedPriorities, storedPrefixes, resumedAtPriority, forcePrefix: () => forcePrefix };
 }
 
 test("balance sets fill-first routing, ranks Claude and Codex subscriptions by reset, and clears a cooldown that live usage disproves", async () => {
@@ -125,6 +144,34 @@ test("balance sets fill-first routing, ranks Claude and Codex subscriptions by r
   expect(lines).toContain("Claude subscription 1: priority 2 -> 1, 7d 20% resets in 5d 0h, 5h 5% resets in 2h");
   expect(lines).toContain("Codex subscription 5: priority 7 -> 1, 7d 10% resets in 3d 0h, 5h 30% resets in 2h");
   expect(lines).toContain("Claude subscription 2: cleared quota cooldown after live usage confirmed capacity");
+});
+
+test("balance reserves team-plan Claude and Codex subscriptions for security/ models and returns one that left its team plan", async () => {
+  const files = [
+    { name: "max.json", provider: "claude", auth_index: "1", priority: 2 },
+    { name: "claude-team.json", provider: "claude", auth_index: "2", priority: 1 },
+    { name: "left-team.json", provider: "claude", auth_index: "3", priority: 0, prefix: "security" },
+    { name: "unread.json", provider: "claude", auth_index: "4", priority: 0, prefix: "security" },
+    { name: "codex-team.json", provider: "codex", auth_index: "5", priority: 1 },
+    { name: "codex-pro.json", provider: "codex", auth_index: "6", priority: 2 },
+  ];
+  const profiles = { "1": { organization: { organization_type: "claude_max" } }, "2": { organization: { organization_type: "claude_team" } }, "3": { organization: { organization_type: "claude_max" } } };
+  const codexUsage = { "5": { plan_type: "team", rate_limit: codexLimit(10, 10) }, "6": { plan_type: "pro", rate_limit: codexLimit(10, 10) } };
+  const api = managementApi({ strategy: "fill-first", forcePrefix: false, files, profiles, codexUsage });
+  const lines: string[] = [];
+  await balance({ fetch: api.fetch, managementKey, now, dryRun: false, log: (line) => lines.push(line) });
+  expect(await api.storedPrefixes()).toEqual({ "max.json": "", "claude-team.json": "security", "left-team.json": "", "unread.json": "security", "codex-team.json": "security", "codex-pro.json": "" });
+  expect(api.forcePrefix()).toBe(true);
+  expect(lines).toContain("Claude subscription 2: reserved for security/ models, since it is on a team plan");
+  expect(lines).toContain("Codex subscription 5: reserved for security/ models, since it is on a team plan");
+  expect(lines).toContain("Claude subscription 3: back in the shared pool, since it left its team plan");
+  expect(lines).toContain("force-model-prefix -> true, so only security/ models reach the security pool");
+
+  const again = managementApi({ strategy: "fill-first", files: (await api.subscriptions()).files, profiles, codexUsage });
+  const quiet: string[] = [];
+  await balance({ fetch: again.fetch, managementKey, now, dryRun: false, log: (line) => quiet.push(line) });
+  expect(again.calls.filter((call) => (call.body as { prefix?: string } | undefined)?.prefix !== undefined || call.path === "force-model-prefix" && call.method === "PUT")).toEqual([]);
+  expect(quiet).toContain("Codex subscription 5 (security pool): priority 1, 7d 10% resets in 3d 0h, 5h 10% resets in 2h");
 });
 
 test("a dry run reads usage and logs the ranking, but writes nothing", async () => {
@@ -178,10 +225,12 @@ test("balance ranks Codex subscriptions separately from Claude with paid plans a
   const dryLines: string[] = [];
   await balance({ fetch: dry.fetch, managementKey, now, dryRun: true, log: (line) => dryLines.push(line) });
   expect(dryLines).toEqual([
+    "Codex subscription 6: reserved for security/ models, since it is on a team plan",
+    "Codex subscription 8: reserved for security/ models, since it is on a team plan",
     "Codex subscription 5: priority 0 -> 1, 30d 25% resets in 1d 0h, 5h unknown",
-    "Codex subscription 6: priority 0 -> 2, 7d 0% resets in 7d 0h, 5h 10% resets in 5h",
+    "Codex subscription 6 (security pool): priority 0 -> 2, 7d 0% resets in 7d 0h, 5h 10% resets in 5h",
     "Codex subscription 7: priority 0 -> 3, 7d 2% resets in 6d 0h, 5h unknown",
-    "Codex subscription 8: priority 0 -> 4, 30d 30% resets in 3d 0h, 5h unknown",
+    "Codex subscription 8 (security pool): priority 0 -> 4, 30d 30% resets in 3d 0h, 5h unknown",
     "Codex subscription 9: priority 2 -> 0, 7d 100% resets in 3d 0h, 5h 100% resets in 2h",
   ]);
   expect(dry.calls.filter((call) => call.path === "auth-files/fields")).toEqual([]);

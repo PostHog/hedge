@@ -11,6 +11,7 @@ export const upstreamRegistries = [
   "https://raw.githubusercontent.com/router-for-me/models/refs/heads/main/models.json",
   "https://models.router-for.me/models.json",
 ];
+export const securityPool = "security";
 export const ultrafastModels = ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6-astra"];
 export const earlyModels: Record<string, { from: string; name: string; plans: string[] }> = {
   "gpt-6.2-sol": { from: "gpt-6.1-sol", name: "GPT-6.2-Sol", plans: ["codex-pro"] },
@@ -38,8 +39,12 @@ export function servedCatalog(raw: unknown): Catalog {
     const tiers = Array.isArray(model.service_tiers) ? (model.service_tiers as Array<{ id?: unknown }>) : [];
     return tiers.some((tier) => tier.id === ultrafast.id) ? model : { ...model, service_tiers: [...tiers, ultrafast] };
   });
-  return { ...catalog, models };
+  return { ...catalog, models: [...models, ...models.filter((model) => model.visibility === "list").map(inSecurityPool)] };
 }
+
+const inSecurityPool = (model: Model): Model => ({
+  ...model, slug: `${securityPool}/${model.slug}`, display_name: `${model.display_name ?? model.slug} (${securityPool})`, ...(typeof model.priority === "number" ? { priority: model.priority + 1000 } : {}),
+});
 
 export function servedRegistry(raw: unknown): Registry {
   const registry = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Registry) : undefined;
