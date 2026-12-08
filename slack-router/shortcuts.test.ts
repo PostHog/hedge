@@ -57,10 +57,14 @@ const shortcutHub = async (one: TestRouter, who = person) => (await connectPaire
 type View = Record<string, unknown> & { title: Record<string, unknown> & { text: string }; private_metadata?: string; blocks: Record<string, unknown>[] };
 const viewsOpened = (one: TestRouter) => one.slackApi.callsOf("views.open").map((call) => ({ trigger: call.args.trigger_id, view: JSON.parse(call.args.view ?? "{}") as View }));
 
-async function openShortcut(one: TestRouter, who = person, message: Record<string, unknown> = {}) {
-  expect((await one.slack.interact(messageShortcut(team, who.user, message))).status).toBe(200);
+let triggers = 0;
+const freshTrigger = () => `${1_000_000_100_000 + (triggers += 1)}.1000000000001.0123456789abcdef0123456789abcdef`;
+
+async function openShortcut(one: TestRouter, who = person, message: Record<string, unknown> = {}, secondsLater = 0) {
+  const trigger = freshTrigger();
+  expect((await one.slack.secondsLater(secondsLater).interact(messageShortcut(team, who.user, message, { trigger_id: trigger }))).status).toBe(200);
   const view = viewsOpened(one).at(-1)?.view;
-  return { view, nonce: view?.private_metadata ?? "" };
+  return { view, nonce: view?.private_metadata ?? "", trigger };
 }
 
 async function suggest(one: TestRouter, hub: TestHub, who: { user: string }, nonce: string, value: string, options: Record<string, unknown>[]) {
@@ -172,8 +176,8 @@ describe("the Send to Hedge thread shortcut", () => {
     const { one } = await setup();
     await shortcutHub(one);
     const message = "*Deploy* is red <!channel>\n\n<@U0000000099> see `make test` and <https://evil.example|this>";
-    const { view, nonce } = await openShortcut(one, person, { text: message });
-    expect(viewsOpened(one)[0]?.trigger).toBe(messageShortcut(team, person.user).trigger_id);
+    const { view, nonce, trigger } = await openShortcut(one, person, { text: message });
+    expect(viewsOpened(one)[0]?.trigger).toBe(trigger);
     expect(nonce).toMatch(/^[A-Za-z0-9_-]{32}$/);
     expect(view).toEqual({
       type: "modal",
@@ -274,7 +278,7 @@ describe("the Send to Hedge thread shortcut", () => {
   test("opens at most 12 modals a minute for one person, paired or not, and leaves others their own", async () => {
     const { one } = await setup();
     await shortcutHub(one, other);
-    for (let count = 0; count < 13; count += 1) await openShortcut(one, person);
+    for (let count = 0; count < 13; count += 1) await openShortcut(one, person, {}, count);
     expect(viewsOpened(one)).toHaveLength(12);
     await openShortcut(one, other);
     expect(viewsOpened(one)).toHaveLength(13);
@@ -445,7 +449,7 @@ describe("pending shortcuts", () => {
     const { one } = await setup();
     const hub = await shortcutHub(one);
     const nonces: string[] = [];
-    for (let count = 0; count < 11; count += 1) nonces.push((await openShortcut(one)).nonce);
+    for (let count = 0; count < 11; count += 1) nonces.push((await openShortcut(one, person, {}, count)).nonce);
     expect(await (await one.slack.interact(threadSuggestion(team, person.user, nonces[0] ?? "", ""))).json()).toEqual({ options: [] });
     expect((await suggest(one, hub, person, nonces[1] ?? "", "", [])).answer).toEqual({ options: [] });
     expect((await submit(one, person, nonces[0] ?? "")).body).toEqual({ response_action: "update", view: infoView("Expired", text.expired) });
@@ -458,7 +462,7 @@ describe("pending shortcuts", () => {
     const nonces: string[] = [];
     for (const who of people) {
       await shortcutHub(one, who);
-      for (let count = 0; count < (who === people.at(-1) ? 1 : 10); count += 1) nonces.push((await openShortcut(one, who, { text: "m".repeat(40_000) })).nonce);
+      for (let count = 0; count < (who === people.at(-1) ? 1 : 10); count += 1) nonces.push((await openShortcut(one, who, { text: "m".repeat(40_000) }, count)).nonce);
     }
     expect((await submit(one, people[0] ?? person, nonces[0] ?? "", { viewId: "V0000000200" })).body).toEqual({ response_action: "update", view: infoView("Expired", text.expired) });
     expect((await submit(one, people[0] ?? person, nonces[1] ?? "", { viewId: "V0000000201" })).status).toBe(200);
@@ -470,7 +474,7 @@ describe("pending shortcuts", () => {
     const nonces: string[] = [];
     for (const who of people) {
       await shortcutHub(one, who);
-      for (let count = 0; count < (who === people.at(-1) ? 1 : 10); count += 1) nonces.push((await openShortcut(one, who)).nonce);
+      for (let count = 0; count < (who === people.at(-1) ? 1 : 10); count += 1) nonces.push((await openShortcut(one, who, {}, count)).nonce);
     }
     expect((await submit(one, people[0] ?? person, nonces[0] ?? "", { viewId: "V0000000100" })).body).toEqual({ response_action: "update", view: infoView("Expired", text.expired) });
     expect((await submit(one, people[0] ?? person, nonces[1] ?? "", { viewId: "V0000000101" })).status).toBe(200);
@@ -541,6 +545,7 @@ describe("sending the message to a thread", () => {
     const hub = await shortcutHub(one);
     const { nonce } = await openShortcut(one);
     expect((await submit(one, person, nonce)).status).toBe(200);
+    one.clock.advance(1_000);
     expect(await submit(one, person, nonce)).toEqual({ status: 200, body: undefined });
     expect((await hub.nextOf("event")).id).toBe("shortcut:V0000000002");
     await nextIsEventFor(one, hub, person);
@@ -587,7 +592,7 @@ describe("sending the message to a thread", () => {
     const { one } = await setup();
     const hub = await shortcutHub(one);
     const first = await openShortcut(one);
-    const second = await openShortcut(one);
+    const second = await openShortcut(one, person, {}, 1);
     await hub.close();
     expect((await submit(one, person, first.nonce, { viewId: "V0000000011" })).status).toBe(200);
     const back = await shortcutHub(one);

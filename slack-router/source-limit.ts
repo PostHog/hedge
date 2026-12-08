@@ -1,4 +1,4 @@
-import { isIPv6 } from "node:net";
+import { isIPv4, isIPv6 } from "node:net";
 
 const windowMs = 60_000;
 
@@ -71,4 +71,8 @@ function networkOf(address: string) {
 export function sourceOf(request: Request, peerAddress: string | undefined, header: string | undefined) {
   const forwarded = header ? request.headers.get(header)?.split(",").at(-1)?.trim() : undefined;
   return networkOf(forwarded || peerAddress || "unknown");
+}
+
+export function registrationSourceOf(source: string) {
+  return isIPv4(source) || /^[0-9a-f]{1,4}(:[0-9a-f]{1,4}){3}::\/64$/.test(source) ? source : undefined;
 }

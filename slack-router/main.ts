@@ -1,4 +1,5 @@
 import { minimumCredentialKeyLength, realEvery, startRouter } from "./router.ts";
+import { revoke } from "./revoke.ts";
 import { isDatabaseUrl } from "./store.ts";
 import { isDnsHostname } from "./slack-text.ts";
 
@@ -59,6 +60,13 @@ function readSettings(env: Env) {
       port,
     },
   };
+}
+
+if (process.argv[2] === "revoke") {
+  const { exitCode, line } = await revoke(process.env, process.argv[3]);
+  if (exitCode === 0) console.log(line);
+  else console.error(`slack-router: ${line}`);
+  process.exit(exitCode);
 }
 
 const read = readSettings(process.env);

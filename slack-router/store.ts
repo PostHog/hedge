@@ -173,11 +173,23 @@ const sameCanonical = (sql: SQL, team: string, column: SQL.Query<unknown>, chann
 
 const unanswered = () => new Error("the database at DATABASE_URL did not answer");
 
+export const openSql = (url: string) => new SQL(url, { connection: { statement_timeout: String(storeDeadlineMs) } });
+
+export async function revokePerson(sql: SQL, { team, user }: Person, at: number) {
+  const rows = await sql`
+    UPDATE user_settings
+      SET issued_generation = CASE WHEN issued_generation > min_generation THEN issued_generation ELSE min_generation END,
+        min_generation = CASE WHEN issued_generation > min_generation THEN issued_generation ELSE min_generation END + 1, updated_at = CAST(${at} AS BIGINT)
+      WHERE team = ${team} AND user_id = ${user} AND (min_generation > 0 OR issued_generation > 0)
+    RETURNING min_generation`;
+  return rows.length === 1;
+}
+
 export async function openStore(url: string, { now, after, counts, unmarkedWriteMs: optionalMs = unmarkedWriteMs }: StoreOptions) {
   const isPostgres = /^postgres(ql)?:\/\//.test(url);
   let sql: SQL;
   try {
-    sql = new SQL(url, { connection: { statement_timeout: String(storeDeadlineMs) } });
+    sql = openSql(url);
   } catch {
     throw unanswered();
   }
@@ -305,6 +317,11 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
   return {
     highestGeneration,
     answered,
+    async minGenerations(team: string, users: string[]) {
+      const listed = isPostgres ? sql`user_id = ANY(${users})` : sql`user_id IN (SELECT value FROM json_each(${JSON.stringify(users)}))`;
+      const rows = await sql<{ user_id: string; min_generation: unknown }[]>`SELECT user_id, min_generation FROM user_settings WHERE team = ${team} AND ${listed} AND min_generation > 0`;
+      return rows.map((row) => ({ person: { team, user: row.user_id }, minGeneration: Number(row.min_generation) }));
+    },
     async resume({ team, user }: Person, generation: number) {
       const rows = await sql`
         INSERT INTO user_settings (team, user_id, min_generation, updated_at)
@@ -317,7 +334,8 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
     },
     async settingsOf({ team, user }: Person): Promise<Settings> {
       const [row] = await sql<(ChoiceRow & { min_generation: unknown; issued_generation: unknown })[]>`SELECT min_generation, issued_generation, visible_replies, visible_replies_action_ts FROM user_settings WHERE team = ${team} AND user_id = ${user}`;
-      return { paired: Number(row?.min_generation ?? 0) > 0, issued: Number(row?.issued_generation ?? 0) > 0, ...choiceOf(row ?? { visible_replies: 0, visible_replies_action_ts: 0 }) };
+      const [floor, issued] = [Number(row?.min_generation ?? 0), Number(row?.issued_generation ?? 0)];
+      return { paired: floor > 0 && (issued === 0 || floor <= issued), issued: issued > 0, ...choiceOf(row ?? { visible_replies: 0, visible_replies_action_ts: 0 }) };
     },
     async chooseVisibleReplies({ team, user }: Person, on: boolean, actionTs: number): Promise<Choice | undefined> {
       const [row] = await sql<ChoiceRow[]>`

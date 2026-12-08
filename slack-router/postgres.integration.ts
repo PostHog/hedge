@@ -870,6 +870,40 @@ describe("a database that does not answer within 5 seconds", () => {
   });
 });
 
+describe("the revoke command on Postgres", () => {
+  test("runs only its update, so a transaction that reads the pairings table does not hold it up", async () => {
+    const one = await router();
+    await connectPairedHub(one, person);
+    const revoked = await lockedRow(
+      (sql) => sql`SELECT * FROM unmarked_pairings`,
+      async () => {
+        const command = Bun.spawn(["bun", `${import.meta.dir}/main.ts`, "revoke", person.user], { env: { ...process.env, DATABASE_URL: databaseUrl, HEDGE_ROUTER_ALLOWED_TEAM: person.team }, stdout: "pipe", stderr: "pipe" });
+        return { exitCode: await command.exited, stdout: await new Response(command.stdout).text() };
+      },
+    );
+    expect(revoked).toEqual({ exitCode: 0, stdout: `revoked ${person.user}: recorded; connected hubs stop when the router next reads it, within a minute while its database answers, and they pair again to come back\n` });
+  });
+
+  test("a check whose answer stalls ends at the 5-second deadline and counts storeFailed, so the next check 30 seconds later cuts a hub revoked meanwhile", async () => {
+    const dropper = await startConnectionDropper();
+    const one = await router(undefined, dropper.url);
+    const paired = await pairThroughSlack(one, person);
+    const hub = await TestHub.connect(one.router.url, paired.keys);
+    expect(await hub.reconnect(paired.credential)).toMatchObject({ type: "ready" });
+    dropper.holdAnswerOf("SELECT");
+    one.clock.advance(30_000);
+    await until(() => dropper.holdsAnswerOf("SELECT"));
+    one.clock.advance(5_000);
+    const command = Bun.spawn(["bun", `${import.meta.dir}/main.ts`, "revoke", person.user], { env: { ...process.env, DATABASE_URL: databaseUrl, HEDGE_ROUTER_ALLOWED_TEAM: person.team } });
+    expect(await command.exited).toBe(0);
+    one.clock.advance(25_000);
+    expect(await hub.next()).toEqual({ type: "superseded" });
+    dropper.releaseAnswers();
+    one.clock.advance(60 * 60_000);
+    expect(one.logs.map((line) => JSON.parse(line))[0]).toMatchObject({ storeFailed: 1 });
+  });
+});
+
 describe("writes on Postgres", () => {
   const marked = async (one: TestRouter, hub: TestHub) => {
     const event = reactionAdded(person.team, person.user);
@@ -1976,6 +2010,7 @@ describe("muted threads on a Postgres router", () => {
       },
     );
     expect((await one.slack.retry(moved)).status).toBe(200);
+    one.clock.advance(1_000);
     expect((await one.slack.retry(moved, 2)).status).toBe(200);
     expect(await admin`SELECT channel, muted FROM muted_threads`).toEqual([{ channel: "C0000000002", muted: 1 }]);
     expect(await written({ action: "post", text: "hi" })).toEqual({ ok: false, code: "denied", message: "muted by owner" });
