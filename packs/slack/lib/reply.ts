@@ -1,6 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
-import { defaultLinkHosts, isDnsHostname, linkLabelLimit, postLengthLimit, renderPost, renderPostLink, type PostLink } from "../../../slack-router/slack-text.ts";
+import { inspectPost, linkLabelLimit, postLengthLimit, renderPost, renderPostLink, type PostLink } from "../../../slack-router/slack-text.ts";
 import { markLifetimeMs } from "../../../slack-router/store.ts";
 import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import type { Mark } from "./marker.ts";
@@ -145,18 +145,11 @@ export async function boundedText(stdin: ReadableStream<Uint8Array>): Promise<st
   return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
 }
 
-const stopsHttpsScan = /[\s<>|[\]`"']/;
 const slackLabeledLink = /<https:\/\/[^<>|\s]+\|([^<>]*)>/gi;
 const slackBareUrl = /<(https:\/\/[^<>|\s]+)>/gi;
-const markdownLabeledLink = /\[([^[\]\n]+)\]\(https:\/\/(?:[^\s<>|[\]`()]|\([^\s<>|[\]`()]*\))+\)/gi;
 const unescapeSlack = (value: string) => value.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
-const visibleSlack = (mrkdwn: string) => unescapeSlack(mrkdwn.replace(slackLabeledLink, "$1").replace(slackBareUrl, "$1"));
-const visibleMarkdown = (text: string) =>
-  unescapeSlack(
-    text
-      .replace(markdownLabeledLink, (_, label: string) => label.replaceAll("\t", ""))
-      .replace(slackLabeledLink, (_, label: string) => label.replaceAll("\t", "")),
-  );
+const visibleSlack = (mrkdwn: string, before = "", after = "") =>
+  unescapeSlack(mrkdwn.replace(slackLabeledLink, `${before}$1${after}`).replace(slackBareUrl, `${before}$1${after}`));
 
 function decodedUrlForms(url: string): string[] | undefined {
   const full = percentDecoded(url, false);
@@ -175,31 +168,18 @@ function decodedUrlForms(url: string): string[] | undefined {
 }
 
 function renderedVariants(text: string, base: string | undefined): string[] | undefined {
-  const variants = new Set<string>([text, visibleMarkdown(text)]);
+  const variants = new Set<string>([text]);
   if (base !== undefined) {
     variants.add(base);
     variants.add(visibleSlack(base));
-    variants.add(visibleMarkdown(base));
   }
-  const hosts = new Set(defaultLinkHosts);
-  const scheme = /https:\/\//gi;
-  for (let match = scheme.exec(text); match !== null; match = scheme.exec(text)) {
-    const at = match.index;
-    let end = at + 8;
-    let balance = 0;
-    for (; end < text.length; end += 1) {
-      const char = text[end]!;
-      if (stopsHttpsScan.test(char)) break;
-      if (char === "(") balance += 1;
-      else if (char === ")") {
-        if (balance === 0) break;
-        balance -= 1;
-      }
-    }
-    const raw = text.slice(at, end).replaceAll("&amp;", "&");
-    const parsed = URL.parse(raw);
-    const sources = parsed && parsed.href !== raw ? [raw, parsed.href] : [raw];
-    for (const source of sources) {
+  const inspected = inspectPost(text);
+  if (inspected) {
+    variants.add(inspected.mrkdwn);
+    variants.add(visibleSlack(inspected.mrkdwn));
+    variants.add(visibleSlack(inspected.mrkdwn, " ", ""));
+    variants.add(visibleSlack(inspected.mrkdwn, "", " "));
+    for (const source of inspected.urls) {
       const forms = decodedUrlForms(source);
       if (!forms) return undefined;
       for (const form of forms) {
@@ -209,15 +189,6 @@ function renderedVariants(text: string, base: string | undefined): string[] | un
           if (normalized) variants.add(normalized.href);
         }
       }
-    }
-    if (parsed && isDnsHostname(parsed.hostname)) hosts.add(parsed.hostname);
-    scheme.lastIndex = end;
-  }
-  if (hosts.size > defaultLinkHosts.length) {
-    const wide = renderPost(text, [...hosts]);
-    if (wide !== undefined) {
-      variants.add(wide);
-      variants.add(visibleSlack(wide));
     }
   }
   return [...variants];

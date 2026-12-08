@@ -536,10 +536,15 @@ describe("the reply socket on the hub", () => {
       `[doc](https://github.com/%ff%${slackShaped.charCodeAt(0).toString(16)}${slackShaped.slice(1)})`,
       `[doc](https://github.com/%25${slackShaped.charCodeAt(0).toString(16)}${slackShaped.slice(1)})`,
       `[doc](https://custom.example/%${slackShaped.charCodeAt(0).toString(16)}${slackShaped.slice(1)}/../ok)`,
+      `[doc](https://github.com/'%${slackShaped.charCodeAt(0).toString(16)}${slackShaped.slice(1)})`,
+      `[doc](https://github.com/"%${slackShaped.charCodeAt(0).toString(16)}${slackShaped.slice(1)})`,
+      `<https://github.com/'%${slackShaped.charCodeAt(0).toString(16)}${slackShaped.slice(1)}|doc>`,
+      `[a](https://other.example/x)${slackShaped.slice(0, 5)}[${slackShaped.slice(5)}](https://custom.example/y)`,
     ];
     const tokenCases = [
       `${rig.token.slice(0, 32)}[${rig.token.slice(32)}](https://github.com/a)`,
       `[doc](https://github.com/%${rig.token.charCodeAt(0).toString(16)}${rig.token.slice(1)})`,
+      `[doc](https://github.com/'%${rig.token.charCodeAt(0).toString(16)}${rig.token.slice(1)})`,
       `[doc](https://custom.example/%${rig.token.charCodeAt(0).toString(16)}${rig.token.slice(1)}/../ok)`,
       `[doc](https://github.com/%252525252578)`,
       `[doc](https://github.com/%ff%252525252578)`,
