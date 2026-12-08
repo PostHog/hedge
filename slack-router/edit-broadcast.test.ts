@@ -3,16 +3,18 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SQL } from "bun";
-import { channelPostsElement, channelPostsKeyOf, readChannelPosts, signChannelPosts, type ChannelPostsButton } from "./channel-posts-button.ts";
-import { channelPostsText, copiedMrkdwn, footerOf, replyOf } from "./channel-posts.ts";
+import { channelPostsElement, channelPostsKeyOf, channelPostsValueLimit, readChannelPosts, signChannelPosts, type ChannelPostsButton } from "./channel-posts-button.ts";
+import { channelPostsText, copiedMrkdwn, createChannelPosts, footerOf, replyOf } from "./channel-posts.ts";
 import { createCounts } from "./counts.ts";
 import { channelIdChanged, messageShortcut, muteClick, reactionAdded } from "./fake-slack.ts";
 import { issuedAtOf, muteKeyOf, signMute } from "./mute-button.ts";
-import { openStore, statusLifetimeMs, type BotPost, type Store, type ThreadPlace } from "./store.ts";
+import type { SlackAnswer, SlackCall } from "./slack-api.ts";
+import { openStore, statusLifetimeMs, type After, type BotPost, type Store, type ThreadPlace } from "./store.ts";
 import { connectPairedHub, startTestRouter, type TestHub, type TestRouter } from "./test-hub.ts";
 import { parseHubFrame } from "./wire.ts";
 import { defaultLinkHosts } from "./slack-text.ts";
-import { broadcastEditDenied, channelPostsDenied, hedgeLink, messageGone, mutedByOwner, notHedgePost, slackHeldEdits, slackHeldStatusEdits, slackRateLimited, unknownDelivery } from "./writes.ts";
+import { broadcastEditDenied, channelPostsDenied, createWrites, hedgeLink, messageGone, mutedByOwner, notHedgePost, slackHeldEdits, slackHeldStatusEdits, slackRateLimited, statusLimits, unknownDelivery, writeBudgetMs } from "./writes.ts";
+import type { Written } from "./wire.ts";
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-edit-broadcast-"));
 let databases = 0;
@@ -45,13 +47,13 @@ const statusKey = (n = 1) => n.toString(16).padStart(32, "0");
 const status = (text: string, n = 1) => ({ action: "status", statusKey: statusKey(n), text });
 const limitMessage = (message: string) => ({ ok: false as const, code: "rate_limited" as const, message });
 
-async function setup(settings: Parameters<typeof startTestRouter>[0] = {}, { replyEdit = true, broadcast = true, consent = true } = {}) {
+async function setup(settings: Parameters<typeof startTestRouter>[0] = {}, { replyEdit = true, broadcast = true, consent = true, threadMute = true } = {}) {
   const databaseUrl = databaseFile();
   const one = await startTestRouter({ databaseUrl, allowVisibleReplies: true, ...settings });
   started.push(one);
   const database = new SQL(databaseUrl);
   opened.push(database);
-  const { hub, first } = await connectPairedHub(one, { ...person, writes: true, threadMute: true, replyEdit, broadcast });
+  const { hub, first } = await connectPairedHub(one, { ...person, writes: true, threadMute, replyEdit, broadcast });
   if (consent) await database`UPDATE user_settings SET visible_replies = 1`;
   const key = muteKeyOf(one.credentialKey);
   return { one, hub, first, database, key, postsKey: channelPostsKeyOf(key) };
@@ -80,7 +82,7 @@ const answerPost = (one: TestRouter, ts: string, at = channel) => one.slackApi.a
 const argsOf = (one: TestRouter, method: string, index = -1) => one.slackApi.callsOf(method).at(index)?.args ?? {};
 const blocksOf = (args: Record<string, string>) => JSON.parse(args.blocks ?? "[]") as Record<string, unknown>[];
 const muteBlockOf = (key: Buffer, epoch: number, revision: number | undefined, at: ThreadPlace, issuedAt: number) => ({ type: "button", action_id: "hedge_mute_thread", value: signMute(key, { place: at, epoch, ...(revision === undefined ? {} : { revision }), issuedAt }), text: { type: "plain_text", text: "Mute" } });
-const postsButton = (key: Buffer, button: Partial<ChannelPostsButton> = {}) => signChannelPosts(key, { place, epoch: 0, allow: true, issuedAt: issued, ...button });
+const postsButton = (key: Buffer, button: Partial<ChannelPostsButton> = {}) => signChannelPosts(key, { place, epoch: 0, muteEpoch: 0, allow: true, issuedAt: issued, ...button });
 const channelPostsClick = (user: string, value: string, overrides: Record<string, unknown> = {}) =>
   muteClick(team, user, value, "1700000002.000100", { actions: [{ type: "button", action_id: "hedge_channel_posts", block_id: "bC1", value, action_ts: "1700000002.000100", text: { type: "plain_text", text: "Allow channel posts", emoji: true } }], ...overrides });
 const broadcastShortcut = (user: string, message: Record<string, unknown>, overrides: Record<string, unknown> = {}) => messageShortcut(team, user, { bot_id: "B0000000BOT", thread_ts: root, ...message }, { callback_id: "hedge_broadcast_reply", ...overrides });
@@ -324,7 +326,7 @@ describe("channel posts", () => {
     const id = await marked(one, hub);
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "hi" }], muteButton: true, broadcastButton: true })).toEqual({ ok: true });
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "hi" }], broadcastButton: true })).toEqual({ ok: true });
-    const allow = channelPostsElement(postsKey, { place, epoch: 0, allow: true, issuedAt: issued });
+    const allow = channelPostsElement(postsKey, { place, epoch: 0, muteEpoch: 0, allow: true, issuedAt: issued });
     expect(allow.text).toEqual({ type: "plain_text", text: "Allow channel posts" });
     expect(blocksOf(argsOf(one, "chat.postEphemeral", 0))[1]).toEqual({ type: "actions", elements: [muteBlockOf(key, 0, undefined, place, issued), allow] });
     expect(blocksOf(argsOf(one, "chat.postEphemeral", 1))[1]).toEqual({ type: "actions", elements: [allow] });
@@ -339,7 +341,7 @@ describe("channel posts", () => {
     expect(await held(one, "chat.postEphemeral", () => one.slack.interact(channelPostsClick(person.user, postsButton(postsKey))))).toBe(200);
     expect(await database`SELECT team, user_id, channel, thread_ts, allowed, epoch FROM channel_post_grants`).toEqual([{ team, user_id: person.user, channel, thread_ts: root, allowed: 1, epoch: start }]);
     const confirmation = argsOf(one, "chat.postEphemeral");
-    const stop = channelPostsElement(postsKey, { place, epoch: start, allow: false, issuedAt: issued });
+    const stop = channelPostsElement(postsKey, { place, epoch: start, muteEpoch: 0, allow: false, issuedAt: issued });
     expect([confirmation.channel, confirmation.user, confirmation.text, confirmation.thread_ts]).toEqual([channel, person.user, channelPostsText.allowed, root]);
     expect(blocksOf(confirmation)[1]).toEqual({ type: "actions", elements: [stop] });
     expect(stop.text.text).toBe("Stop channel posts");
@@ -526,14 +528,15 @@ describe.each([
     if (visible) await store.chooseVisibleReplies(person, true, 1);
   };
   const post = (overrides: Partial<BotPost> = {}): BotPost => ({ team, channel, messageTs: replyTs(1), user: person.user, rootTs: root, kind: "post", statusKey: null, broadcast: false, hasMute: false, ...overrides });
+  const recorded = (overrides: Partial<BotPost> = {}, createdAt = start) => ({ ...post(overrides), createdAt });
 
   test("a recorded post reads back by its channel or an old ID of it, goes at 32 days, and is deleted on request", async () => {
     const { store, advance } = await open();
     await store.recordBotPost(post({ channel: "G0000000001" }));
-    expect(await store.botPostOf(team, "G0000000001", replyTs(1))).toEqual(post({ channel: "G0000000001" }));
+    expect(await store.botPostOf(team, "G0000000001", replyTs(1))).toEqual(recorded({ channel: "G0000000001" }));
     expect(await store.moveMutedChannel(team, "G0000000001", channel, 100)).toMatchObject({ to: channel });
-    expect(await store.botPostOf(team, "G0000000001", replyTs(1))).toEqual(post());
-    expect(await store.botPostOf(team, channel, replyTs(1))).toEqual(post());
+    expect(await store.botPostOf(team, "G0000000001", replyTs(1))).toEqual(recorded());
+    expect(await store.botPostOf(team, channel, replyTs(1))).toEqual(recorded());
     expect(await store.botPostOf("T0000000002", channel, replyTs(1))).toBeUndefined();
     await store.recordBotPost(post({ messageTs: replyTs(2) }));
     await store.deleteBotPost(team, "G0000000001", replyTs(2));
@@ -542,10 +545,10 @@ describe.each([
     expect(await store.botPostOf(team, channel, replyTs(1))).toBeUndefined();
     await store.recordBotPost(post({ messageTs: replyTs(3) }));
     await store.sweep();
-    expect(await store.botPostOf(team, channel, replyTs(3))).toEqual(post({ messageTs: replyTs(3) }));
+    expect(await store.botPostOf(team, channel, replyTs(3))).toEqual(recorded({ messageTs: replyTs(3) }, start + statusLifetimeMs));
     advance(statusLifetimeMs - 1);
     await store.sweep();
-    expect(await store.botPostOf(team, channel, replyTs(3))).toEqual(post({ messageTs: replyTs(3) }));
+    expect(await store.botPostOf(team, channel, replyTs(3))).toEqual(recorded({ messageTs: replyTs(3) }, start + statusLifetimeMs));
     advance(1);
     await store.sweep();
     expect(await store.botPostOf(team, channel, replyTs(3))).toBeUndefined();
@@ -553,45 +556,45 @@ describe.each([
 
   test("a toggle needs a pairing, allows only at the current epoch with visible replies on and no mute, stops at any epoch, and moves the epoch to at least its own time", async () => {
     const { store, advance, at } = await open();
-    expect(await store.toggleChannelPosts(place, 0, true)).toEqual({ outcome: "unpaired", allowed: false, epoch: 0 });
+    expect(await store.toggleChannelPosts(place, 0, 0, true)).toEqual({ outcome: "unpaired", allowed: false, epoch: 0, muteEpoch: 0, channel });
     await paired(store);
-    expect(await store.toggleChannelPosts(place, 5, true)).toEqual({ outcome: "stale", allowed: false, epoch: 0 });
-    expect(await store.toggleChannelPosts(place, 0, false)).toEqual({ outcome: "already", allowed: false, epoch: 0 });
-    expect(await store.toggleChannelPosts(place, 0, true)).toEqual({ outcome: "allowed", allowed: true, epoch: start });
-    expect(await store.toggleChannelPosts(place, start, true)).toEqual({ outcome: "already", allowed: true, epoch: start });
-    expect(await store.toggleChannelPosts(place, 0, false)).toEqual({ outcome: "stopped", allowed: false, epoch: start + 1 });
+    expect(await store.toggleChannelPosts(place, 5, 0, true)).toEqual({ outcome: "stale", allowed: false, epoch: 0, muteEpoch: 0, channel });
+    expect(await store.toggleChannelPosts(place, 0, 3, true)).toEqual({ outcome: "stale", allowed: false, epoch: 0, muteEpoch: 0, channel });
+    expect(await store.toggleChannelPosts(place, 0, 0, true)).toEqual({ outcome: "allowed", allowed: true, epoch: start, muteEpoch: 0, channel });
+    expect(await store.toggleChannelPosts(place, start, 0, true)).toEqual({ outcome: "already", allowed: true, epoch: start, muteEpoch: 0, channel });
+    expect(await store.toggleChannelPosts(place, 0, 0, false)).toEqual({ outcome: "stopped", allowed: false, epoch: start + 1, muteEpoch: 0, channel });
+    expect(await store.toggleChannelPosts(place, start + 1, 0, false)).toEqual({ outcome: "already", allowed: false, epoch: start + 1, muteEpoch: 0, channel });
     await store.chooseVisibleReplies(person, false, 2);
-    expect(await store.toggleChannelPosts(place, start + 1, true)).toEqual({ outcome: "optedOut", allowed: false, epoch: start + 1 });
+    expect(await store.toggleChannelPosts(place, start + 1, 0, true)).toEqual({ outcome: "optedOut", allowed: false, epoch: start + 1, muteEpoch: 0, channel });
     await store.chooseVisibleReplies(person, true, 3);
     expect(await store.muteThread(place, 0)).toBe("muted");
-    expect(await store.toggleChannelPosts(place, start + 1, true)).toEqual({ outcome: "muted", allowed: false, epoch: start + 2 });
-    expect(await store.toggleChannelPosts(place, start + 2, true)).toEqual({ outcome: "muted", allowed: false, epoch: start + 2 });
+    expect(await store.toggleChannelPosts(place, start + 1, 0, true)).toEqual({ outcome: "muted", allowed: false, epoch: start + 2, muteEpoch: 0, channel });
+    expect(await store.toggleChannelPosts(place, start + 2, 0, true)).toEqual({ outcome: "muted", allowed: false, epoch: start + 2, muteEpoch: 0, channel });
     advance(5_000);
-    expect(await store.toggleChannelPosts({ ...place, rootTs: "1700000000.000900" }, 0, true)).toEqual({ outcome: "allowed", allowed: true, epoch: at() });
+    expect(await store.toggleChannelPosts({ ...place, rootTs: "1700000000.000900" }, 0, 0, true)).toEqual({ outcome: "allowed", allowed: true, epoch: at(), muteEpoch: 0, channel });
   });
 
   test("a mute stops channel posts in the same transaction and moves their epoch, so the Allow button from before the mute is stale", async () => {
     const { store, advance } = await open();
     await paired(store);
-    expect(await store.toggleChannelPosts(place, 0, true)).toMatchObject({ outcome: "allowed" });
+    expect(await store.toggleChannelPosts(place, 0, 0, true)).toMatchObject({ outcome: "allowed" });
     advance(1_000);
     expect(await store.muteThread(place, 0)).toBe("muted");
-    expect(await store.toggleChannelPosts(place, 0, false)).toEqual({ outcome: "already", allowed: false, epoch: start + 1_000 });
+    expect(await store.toggleChannelPosts(place, 0, 0, false)).toEqual({ outcome: "already", allowed: false, epoch: start + 1_000, muteEpoch: 0, channel });
     const writer = { ...person, generation: 1, id: "Ev0000000001" };
     expect(await store.claim(person, 1, writer.id, { channel, ts: root, threadTs: "" })).toBe("inserted");
     expect(await store.unmuteThread(writer, place, statusKey(9))).toBe("unmuted");
-    expect(await store.toggleChannelPosts(place, start, true)).toMatchObject({ outcome: "stale" });
+    expect(await store.toggleChannelPosts(place, start, 0, true)).toMatchObject({ outcome: "stale" });
     expect(await store.writeMark(person, 1, writer.id, root)).toMatchObject({ broadcastAllowed: false, broadcastEpoch: start + 1_000 });
   });
 
   test("after the sweep deleted a toggle 32 days old, the next toggle's epoch is past every epoch a 31 day old button carries", async () => {
     const { store, advance, at } = await open();
     await paired(store);
-    expect(await store.toggleChannelPosts(place, 0, true)).toMatchObject({ epoch: start });
+    expect(await store.toggleChannelPosts(place, 0, 0, true)).toMatchObject({ epoch: start });
     advance(statusLifetimeMs);
     await store.sweep();
-    expect(await store.toggleChannelPosts(place, start, false)).toEqual({ outcome: "already", allowed: false, epoch: 0 });
-    expect(await store.toggleChannelPosts(place, 0, true)).toEqual({ outcome: "allowed", allowed: true, epoch: at() });
+    expect(await store.toggleChannelPosts(place, 0, 0, true)).toEqual({ outcome: "allowed", allowed: true, epoch: at(), muteEpoch: 0, channel });
     expect(at()).toBeGreaterThan(start);
   });
 
@@ -600,20 +603,20 @@ describe.each([
     await paired(store);
     const at = (where: string, rootTs: string): ThreadPlace => ({ ...place, channel: where, rootTs });
     const [newerOld, newerNew, muted] = ["1700000000.000101", "1700000000.000102", "1700000000.000103"];
-    expect(await store.toggleChannelPosts(at(channel, newerOld), 0, true)).toMatchObject({ outcome: "allowed" });
-    expect(await store.toggleChannelPosts(at(channel, newerOld), 0, false)).toMatchObject({ outcome: "stopped" });
-    expect(await store.toggleChannelPosts(at("G0000000001", newerNew), 0, true)).toMatchObject({ outcome: "allowed" });
-    expect(await store.toggleChannelPosts(at(channel, muted), 0, true)).toMatchObject({ outcome: "allowed" });
+    expect(await store.toggleChannelPosts(at(channel, newerOld), 0, 0, true)).toMatchObject({ outcome: "allowed" });
+    expect(await store.toggleChannelPosts(at(channel, newerOld), 0, 0, false)).toMatchObject({ outcome: "stopped" });
+    expect(await store.toggleChannelPosts(at("G0000000001", newerNew), 0, 0, true)).toMatchObject({ outcome: "allowed" });
+    expect(await store.toggleChannelPosts(at(channel, muted), 0, 0, true)).toMatchObject({ outcome: "allowed" });
     advance(1_000);
-    expect(await store.toggleChannelPosts(at("G0000000001", newerOld), 0, true)).toMatchObject({ outcome: "allowed", epoch: start + 1_000 });
-    expect(await store.toggleChannelPosts(at(channel, newerNew), 0, true)).toMatchObject({ outcome: "allowed" });
-    expect(await store.toggleChannelPosts(at(channel, newerNew), start + 1_000, false)).toMatchObject({ outcome: "stopped", epoch: start + 1_001 });
+    expect(await store.toggleChannelPosts(at("G0000000001", newerOld), 0, 0, true)).toMatchObject({ outcome: "allowed", epoch: start + 1_000 });
+    expect(await store.toggleChannelPosts(at(channel, newerNew), 0, 0, true)).toMatchObject({ outcome: "allowed" });
+    expect(await store.toggleChannelPosts(at(channel, newerNew), start + 1_000, 0, false)).toMatchObject({ outcome: "stopped", epoch: start + 1_001 });
     expect(await store.muteThread(at("G0000000001", muted), 0)).toBe("muted");
     advance(1_000);
     expect(await store.moveMutedChannel(team, "G0000000001", channel, 100)).toMatchObject({ to: channel });
-    expect(await store.toggleChannelPosts(at("G0000000001", newerOld), 0, false)).toEqual({ outcome: "stopped", allowed: false, epoch: start + 2_000 });
-    expect(await store.toggleChannelPosts(at(channel, newerNew), 0, false)).toEqual({ outcome: "already", allowed: false, epoch: start + 1_001 });
-    expect(await store.toggleChannelPosts(at(channel, muted), 0, false)).toEqual({ outcome: "already", allowed: false, epoch: start + 1_000 });
+    expect(await store.toggleChannelPosts(at("G0000000001", newerOld), 0, 0, false)).toEqual({ outcome: "stopped", allowed: false, epoch: start + 2_000, muteEpoch: 0, channel });
+    expect(await store.toggleChannelPosts(at(channel, newerNew), 0, 0, false)).toEqual({ outcome: "already", allowed: false, epoch: start + 1_001, muteEpoch: 0, channel });
+    expect(await store.toggleChannelPosts(at(channel, muted), 0, 0, false)).toEqual({ outcome: "already", allowed: false, epoch: start + 1_000, muteEpoch: 0, channel });
   });
 
   test("a mute with no grant yet still writes a stop at its own time, so an Allow button from before the mute is stale after the unmute", async () => {
@@ -622,10 +625,11 @@ describe.each([
     const writer = { ...person, generation: 1, id: "Ev0000000001" };
     expect(await store.claim(person, 1, writer.id, { channel, ts: root, threadTs: "" })).toBe("inserted");
     expect(await store.muteThread(place, 0)).toBe("muted");
-    expect(await store.toggleChannelPosts(place, 0, false)).toEqual({ outcome: "already", allowed: false, epoch: start });
+    expect(await store.toggleChannelPosts(place, 0, 0, false)).toEqual({ outcome: "already", allowed: false, epoch: start, muteEpoch: 0, channel });
     expect(await store.unmuteThread(writer, place, statusKey(3))).toBe("unmuted");
-    expect(await store.toggleChannelPosts(place, 0, true)).toEqual({ outcome: "stale", allowed: false, epoch: start });
-    expect(await store.toggleChannelPosts(place, start, true)).toEqual({ outcome: "allowed", allowed: true, epoch: start + 1 });
+    expect(await store.toggleChannelPosts(place, 0, 0, true)).toEqual({ outcome: "stale", allowed: false, epoch: start, muteEpoch: start, channel });
+    expect(await store.toggleChannelPosts(place, start, 0, true)).toEqual({ outcome: "stale", allowed: false, epoch: start, muteEpoch: start, channel });
+    expect(await store.toggleChannelPosts(place, start, start, true)).toEqual({ outcome: "allowed", allowed: true, epoch: start + 1, muteEpoch: start, channel });
     expect(await store.writeMark(person, 1, writer.id, root)).toMatchObject({ broadcastAllowed: true, epoch: start });
   });
 
@@ -642,14 +646,15 @@ describe.each([
       expect(await store.claim(person, 1, writer.id, { channel, ts: root, threadTs: "" })).toBe("inserted");
       const other = { ...place, rootTs: "1700000000.000900" };
       expect(await store.claim(person, 1, "Ev0000000002", { channel, ts: other.rootTs, threadTs: "" })).toBe("inserted");
-      expect(await store.toggleChannelPosts(place, 0, true)).toMatchObject({ outcome: "allowed" });
-      expect(await store.toggleChannelPosts(other, 0, true)).toMatchObject({ outcome: "allowed" });
+      expect(await store.toggleChannelPosts(place, 0, 0, true)).toMatchObject({ outcome: "allowed" });
+      expect(await store.toggleChannelPosts(other, 0, 0, true)).toMatchObject({ outcome: "allowed" });
       await database`INSERT INTO muted_threads (team, user_id, channel, thread_ts, muted, epoch, updated_at) VALUES (${team}, ${person.user}, ${channel}, ${root}, 1, 0, ${time})`;
       expect(await store.writeMark(person, 1, writer.id, root)).toMatchObject({ broadcastAllowed: false });
       await database`UPDATE muted_threads SET muted = 0, epoch = ${time + 1}`;
       expect(await store.writeMark(person, 1, writer.id, root)).toMatchObject({ broadcastAllowed: false, muted: false, epoch: time + 1 });
-      expect(await store.toggleChannelPosts(place, start, false)).toEqual({ outcome: "already", allowed: false, epoch: start });
-      expect(await store.toggleChannelPosts(place, start, true)).toMatchObject({ outcome: "allowed" });
+      expect(await store.toggleChannelPosts(place, start, 0, false)).toEqual({ outcome: "stopped", allowed: false, epoch: start + 1, muteEpoch: start + 1, channel });
+      expect(await store.toggleChannelPosts(place, start + 1, 0, true)).toMatchObject({ outcome: "stale" });
+      expect(await store.toggleChannelPosts(place, start + 1, start + 1, true)).toMatchObject({ outcome: "allowed" });
       expect(await store.writeMark(person, 1, writer.id, root)).toMatchObject({ broadcastAllowed: true });
       await database`INSERT INTO muted_threads (team, user_id, channel, thread_ts, muted, epoch, updated_at) VALUES (${team}, ${person.user}, 'G0000000001', ${other.rootTs}, 0, ${time + 5}, ${time})`;
       time += 1_000;
@@ -668,12 +673,12 @@ describe.each([
       await store.recordBotPost(post({ channel: "G0000000001", broadcast: true }));
       await store.recordBotPost(post({ channel, hasMute: true }));
       expect(await store.moveMutedChannel(team, "G0000000001", channel, 100)).toMatchObject({ to: channel });
-      expect(await store.botPostOf(team, channel, replyTs(1))).toEqual(post({ broadcast: true, hasMute: true }));
+      expect(await store.botPostOf(team, channel, replyTs(1))).toEqual(recorded({ broadcast: true, hasMute: true }));
     });
   }
 
   if (urlOf() !== ":memory:") {
-    test("a channel ID change keeps the grant on an epoch tie only when both IDs allowed it", async () => {
+    test("a channel ID change stops a grant on any epoch tie, and stops one past its 32 days, while a younger grant that only the old ID holds keeps its choice", async () => {
       const url = databaseFile();
       let time = start;
       const store = await openStore(url, { now: () => time, after: () => () => undefined, counts: createCounts(() => time, () => undefined) });
@@ -687,14 +692,18 @@ describe.each([
         [channel, "1700000000.000102", 1],
         ["G0000000001", "1700000000.000103", 0],
         [channel, "1700000000.000103", 1],
+        ["G0000000001", "1700000000.000104", 1],
       ] as const;
-      for (const [where, rootTs, allowed] of rows) await database`INSERT INTO channel_post_grants (team, user_id, channel, thread_ts, allowed, epoch, updated_at) VALUES (${team}, ${person.user}, ${where}, ${rootTs}, ${allowed}, 7, 7)`;
+      for (const [where, rootTs, allowed] of rows) await database`INSERT INTO channel_post_grants (team, user_id, channel, thread_ts, allowed, epoch, updated_at) VALUES (${team}, ${person.user}, ${where}, ${rootTs}, ${allowed}, 7, ${time})`;
+      await database`INSERT INTO channel_post_grants (team, user_id, channel, thread_ts, allowed, epoch, updated_at) VALUES (${team}, ${person.user}, 'G0000000001', '1700000000.000105', 1, 7, ${time - statusLifetimeMs})`;
       time += 1_000;
       expect(await store.moveMutedChannel(team, "G0000000001", channel, 100)).toMatchObject({ to: channel });
       expect(await database`SELECT channel, thread_ts, allowed, epoch FROM channel_post_grants ORDER BY thread_ts`).toEqual([
         { channel, thread_ts: "1700000000.000101", allowed: 0, epoch: 7 },
-        { channel, thread_ts: "1700000000.000102", allowed: 1, epoch: 7 },
+        { channel, thread_ts: "1700000000.000102", allowed: 0, epoch: 7 },
         { channel, thread_ts: "1700000000.000103", allowed: 0, epoch: 7 },
+        { channel, thread_ts: "1700000000.000104", allowed: 1, epoch: 7 },
+        { channel, thread_ts: "1700000000.000105", allowed: 0, epoch: time },
       ]);
     });
   }
@@ -703,7 +712,7 @@ describe.each([
 describe("channel posts and edits after the round 1 review", () => {
   const allowed = async (one: TestRouter, postsKey: Buffer) => {
     expect(await held(one, "chat.postEphemeral", () => one.slack.interact(channelPostsClick(person.user, postsButton(postsKey))))).toBe(200);
-    return channelPostsElement(postsKey, { place, epoch: start, allow: false, issuedAt: issued }).value;
+    return channelPostsElement(postsKey, { place, epoch: start, muteEpoch: 0, allow: false, issuedAt: issued }).value;
   };
   const sendWrite = (hub: TestHub, requestId: string, id: string, action: Record<string, unknown>) => hub.send({ type: "write", requestId, id, ...action });
   const answers = async (hub: TestHub, count: number) => {
@@ -806,14 +815,14 @@ describe("channel posts and edits after the round 1 review", () => {
     const { one, postsKey, database } = await setup();
     const old = { ...place, channel: "G0000000001" };
     expect((await one.slack.send(channelIdChanged(team, "G0000000001", channel, "1700000000.000700"))).status).toBe(200);
-    const allow = signChannelPosts(postsKey, { place: old, epoch: 0, allow: true, issuedAt: issued });
+    const allow = signChannelPosts(postsKey, { place: old, epoch: 0, muteEpoch: 0, allow: true, issuedAt: issued });
     expect(await held(one, "chat.postEphemeral", () => one.slack.interact(channelPostsClick(person.user, allow)))).toBe(200);
     expect(await database`SELECT channel, allowed FROM channel_post_grants`).toEqual([{ channel, allowed: 1 }]);
     const confirmation = argsOf(one, "chat.postEphemeral");
     expect([confirmation.channel, confirmation.thread_ts, confirmation.text]).toEqual([channel, root, channelPostsText.allowed]);
-    expect(blocksOf(confirmation)[1]).toEqual({ type: "actions", elements: [channelPostsElement(postsKey, { place, epoch: start, allow: false, issuedAt: issued })] });
+    expect(blocksOf(confirmation)[1]).toEqual({ type: "actions", elements: [channelPostsElement(postsKey, { place, epoch: start, muteEpoch: 0, allow: false, issuedAt: issued })] });
     one.clock.advance(1_000);
-    const stop = signChannelPosts(postsKey, { place: old, epoch: start, allow: false, issuedAt: issued });
+    const stop = signChannelPosts(postsKey, { place: old, epoch: start, muteEpoch: 0, allow: false, issuedAt: issued });
     expect(await held(one, "chat.postEphemeral", () => one.slack.interact(channelPostsClick(person.user, stop, { channel: { id: "G0000000001", name: "old" } })))).toBe(200);
     expect(await database`SELECT channel, allowed FROM channel_post_grants`).toEqual([{ channel, allowed: 0 }]);
     expect([argsOf(one, "chat.postEphemeral").channel, argsOf(one, "chat.postEphemeral").text]).toEqual([channel, channelPostsText.stopped]);
@@ -907,5 +916,303 @@ describe("Send reply to channel after the round 1 review", () => {
     expect(await held(one, "chat.postEphemeral", () => one.slack.interact(channelPostsClick(person.user, postsButton(postsKey), { user: noTeam, is_ext_shared_channel: false })))).toBe(200);
     expect(await database`SELECT allowed FROM channel_post_grants`).toEqual([{ allowed: 1 }]);
     expect(posts(one)).toBe(before);
+  });
+
+  test("a click before a channel ID change and a click after it share one cooldown, so the reply goes to the channel once", async () => {
+    const { one, message } = await replied("the answer", "G0000000001");
+    const before = posts(one);
+    answerPost(one, replyTs(2), "G0000000001");
+    expect(await held(one, "chat.postMessage", () => one.slack.interact(broadcastShortcut(person.user, message, { trigger_id: "t1", channel: { id: "G0000000001", name: "old" } })))).toBe(200);
+    expect((await one.slack.send(channelIdChanged(team, "G0000000001", channel, "1700000000.000700"))).status).toBe(200);
+    expect((await one.slack.interact(broadcastShortcut(person.user, message, { trigger_id: "t2" }))).status).toBe(200);
+    expect(await eventually(async () => posts(one) > before + 1)).toBe(false);
+    expect(logged(one)).toMatchObject({ "broadcastReply ok": 1, "broadcastReply duplicate": 1 });
+  });
+
+  test("escapes a whole span of nested angle brackets, so no mention or link inside it stays live", () => {
+    expect(copiedMrkdwn("<bad <@U0123456789>>", defaultLinkHosts)).toBe("&lt;bad &lt;@U0123456789&gt;&gt;");
+    expect(copiedMrkdwn("<https://github.com/a <https://github.com/b>>", defaultLinkHosts)).toBe("&lt;https://github.com/a &lt;https://github.com/b&gt;&gt;");
+    expect(copiedMrkdwn("x <a <@U0123456789> b", defaultLinkHosts)).toBe("x &lt;a &lt;@U0123456789&gt; b");
+    expect(copiedMrkdwn("<<@U0123456789>> then <@U0123456789>", defaultLinkHosts)).toBe("&lt;&lt;@U0123456789&gt;&gt; then <@U0123456789>");
+  });
+});
+
+describe("channel posts and edits after the round 2 review", () => {
+  const openAt = async () => {
+    const url = databaseFile();
+    let time = start;
+    const store = await openStore(url, { now: () => time, after: () => () => undefined, counts: createCounts(() => time, () => undefined) });
+    closers.push(store.close);
+    const database = new SQL(url);
+    opened.push(database);
+    await store.resume(person, 1);
+    await store.chooseVisibleReplies(person, true, 1);
+    const writer = { ...person, generation: 1, id: "Ev0000000001" };
+    expect(await store.claim(person, 1, writer.id, { channel, ts: root, threadTs: "" })).toBe("inserted");
+    return { store, database, writer, advance: (ms: number) => (time += ms), at: () => time };
+  };
+
+  test("a grant past its 32 days allows nothing even before the sweep, and a Stop writes a revocation that a grant an older router kept on an old ID never undoes", async () => {
+    const { store, database, writer, advance, at } = await openAt();
+    await database`INSERT INTO channel_post_grants (team, user_id, channel, thread_ts, allowed, epoch, mute_epoch, updated_at) VALUES (${team}, ${person.user}, ${channel}, ${root}, 1, 7, 0, ${start - statusLifetimeMs + 1})`;
+    expect(await store.writeMark(person, 1, writer.id, root)).toMatchObject({ broadcastAllowed: true, broadcastEpoch: 7 });
+    advance(1);
+    expect(await store.writeMark(person, 1, writer.id, root)).toMatchObject({ broadcastAllowed: false, broadcastEpoch: 0 });
+    expect(await store.toggleChannelPosts(place, 7, 0, true)).toMatchObject({ outcome: "stale", epoch: 0 });
+    expect(await store.toggleChannelPosts(place, 7, 0, false)).toEqual({ outcome: "stopped", allowed: false, epoch: at(), muteEpoch: 0, channel });
+    expect(await store.toggleChannelPosts(place, at(), 0, false)).toEqual({ outcome: "already", allowed: false, epoch: at(), muteEpoch: 0, channel });
+    await database`INSERT INTO channel_post_grants (team, user_id, channel, thread_ts, allowed, epoch, mute_epoch, updated_at) VALUES (${team}, ${person.user}, 'G0000000001', ${root}, 1, ${at() - 1}, 0, ${at()})`;
+    advance(1_000);
+    expect(await store.moveMutedChannel(team, "G0000000001", channel, 100)).toMatchObject({ to: channel });
+    expect(await database`SELECT channel, allowed, epoch FROM channel_post_grants`).toEqual([{ channel, allowed: 0, epoch: start + 1 }]);
+    expect(await store.writeMark(person, 1, writer.id, root)).toMatchObject({ broadcastAllowed: false });
+    const other = { ...place, rootTs: "1700000000.000900" };
+    expect(await store.toggleChannelPosts(other, 0, 0, false)).toEqual({ outcome: "stopped", allowed: false, epoch: at(), muteEpoch: 0, channel });
+    expect(await database`SELECT allowed, epoch FROM channel_post_grants WHERE thread_ts = ${other.rootTs}`).toEqual([{ allowed: 0, epoch: at() }]);
+  });
+
+  test("an Allow signed before an older router muted and unmuted the thread is stale, since that moved the mute epoch and no grant, while a Stop with an older mute epoch still stops at the current one", async () => {
+    const { store, database, writer } = await openAt();
+    await database`INSERT INTO muted_threads (team, user_id, channel, thread_ts, muted, epoch, updated_at) VALUES (${team}, ${person.user}, ${channel}, ${root}, 0, ${start + 5}, ${start})`;
+    expect(await store.toggleChannelPosts(place, 0, 0, true)).toEqual({ outcome: "stale", allowed: false, epoch: 0, muteEpoch: start + 5, channel });
+    expect(await database`SELECT * FROM channel_post_grants`).toEqual([]);
+    expect(await store.toggleChannelPosts(place, 0, start + 5, true)).toEqual({ outcome: "allowed", allowed: true, epoch: start, muteEpoch: start + 5, channel });
+    expect(await store.writeMark(person, 1, writer.id, root)).toMatchObject({ broadcastAllowed: true, epoch: start + 5 });
+    expect(await store.toggleChannelPosts(place, start, 0, false)).toEqual({ outcome: "stopped", allowed: false, epoch: start + 1, muteEpoch: start + 5, channel });
+    expect(await database`SELECT allowed, mute_epoch FROM channel_post_grants`).toEqual([{ allowed: 0, mute_epoch: start + 5 }]);
+  });
+
+  test("a button signs its mute epoch with its grant epoch, so a changed mute epoch fails its signature, and its value stays within Slack's 2,000 characters", () => {
+    const key = channelPostsKeyOf(muteKeyOf("k".repeat(32)));
+    const button: ChannelPostsButton = { place: { ...place, user: "U".repeat(64), channel: `C${"0".repeat(30)}` }, epoch: 999_999_999_999_999, muteEpoch: 999_999_999_999_999, allow: true, issuedAt: 999_999_999_999 };
+    const value = signChannelPosts(key, button);
+    expect(value.length).toBeLessThan(channelPostsValueLimit);
+    expect(readChannelPosts(key, team, value)).toEqual(button);
+    const small = signChannelPosts(key, { place, epoch: 5, muteEpoch: 6, allow: false, issuedAt: issued });
+    expect(readChannelPosts(key, team, small)).toEqual({ place, epoch: 5, muteEpoch: 6, allow: false, issuedAt: issued });
+    expect(readChannelPosts(key, team, small.replace(":5:6:0:", ":5:7:0:"))).toBeUndefined();
+    expect(readChannelPosts(key, team, small.replace(":5:6:0:", ":5:0:"))).toBeUndefined();
+  });
+
+  test("an ephemeral's Allow button carries the thread's mute epoch, and a click of one from before an unmute is stale while the new one allows", async () => {
+    const { one, hub, postsKey, database } = await setup();
+    const id = await marked(one, hub);
+    await database`INSERT INTO muted_threads (team, user_id, channel, thread_ts, muted, epoch, updated_at) VALUES (${team}, ${person.user}, ${channel}, ${root}, 0, ${start + 5}, ${start})`;
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "hi" }], broadcastButton: true })).toEqual({ ok: true });
+    const fresh = channelPostsElement(postsKey, { place, epoch: 0, muteEpoch: start + 5, allow: true, issuedAt: issued });
+    expect(blocksOf(argsOf(one, "chat.postEphemeral"))[1]).toEqual({ type: "actions", elements: [fresh] });
+    expect(await held(one, "chat.postEphemeral", () => one.slack.interact(channelPostsClick(person.user, postsButton(postsKey))))).toBe(200);
+    expect(argsOf(one, "chat.postEphemeral").text).toBe(channelPostsText.stale);
+    expect(await held(one, "chat.postEphemeral", () => one.slack.interact(channelPostsClick(person.user, fresh.value)))).toBe(200);
+    expect(argsOf(one, "chat.postEphemeral").text).toBe(channelPostsText.allowed);
+    expect(blocksOf(argsOf(one, "chat.postEphemeral"))[1]).toEqual({ type: "actions", elements: [channelPostsElement(postsKey, { place, epoch: start, muteEpoch: start + 5, allow: false, issuedAt: issued })] });
+  });
+
+  test("an Allow whose commit sees a channel ID change confirms on the ID it committed at and signs the next button with that ID and its mute epoch", async () => {
+    let time = start;
+    const counts = createCounts(() => time, () => undefined);
+    const store = await openStore(databaseFile(), { now: () => time, after: () => () => undefined, counts });
+    closers.push(store.close);
+    await store.resume(person, 1);
+    await store.chooseVisibleReplies(person, true, 1);
+    const calls: { method: string; args: Record<string, unknown> }[] = [];
+    const slack: SlackCall = async (method, args) => {
+      calls.push({ method, args });
+      return { ok: true, body: {} };
+    };
+    const renaming: Store = {
+      ...store,
+      toggleChannelPosts: async (...args: Parameters<Store["toggleChannelPosts"]>) => {
+        await store.moveMutedChannel(team, channel, "C0000000002", 100);
+        return store.toggleChannelPosts(...args);
+      },
+    };
+    const muteKey = muteKeyOf("k".repeat(32));
+    const postsKey = channelPostsKeyOf(muteKey);
+    const posts = createChannelPosts({ team, muteKey, store: renaming, slack, counts, now: () => time, monotonic: () => time, after: () => () => undefined, allowVisibleReplies: true, linkHosts: defaultLinkHosts });
+    expect((await posts.click(channelPostsClick(person.user, postsButton(postsKey)))).status).toBe(200);
+    expect(await eventually(async () => calls.length > 0)).toBe(true);
+    const [told] = calls;
+    expect([told?.method, told?.args.channel, told?.args.thread_ts, told?.args.text]).toEqual(["chat.postEphemeral", "C0000000002", root, channelPostsText.allowed]);
+    expect((told?.args.blocks as Record<string, unknown>[])[1]).toEqual({ type: "actions", elements: [channelPostsElement(postsKey, { place: { ...place, channel: "C0000000002" }, epoch: start, muteEpoch: 0, allow: false, issuedAt: issuedAtOf(time) })] });
+  });
+
+  test("a status posted without Mute and edited with it keeps Mute on an edit by ts from a hub without threadMute", async () => {
+    const { one, hub, key, database } = await setup({}, { threadMute: false });
+    const id = await marked(one, hub);
+    expect(await write(hub, id, status("first"))).toEqual({ ok: true, ts: statusTs });
+    expect(blocksOf(argsOf(one, "chat.postMessage"))).toHaveLength(2);
+    expect(await database`SELECT has_mute FROM bot_posts`).toEqual([{ has_mute: 0 }]);
+    const muting = await connectPairedHub(one, { ...person, writes: true, threadMute: true, replyEdit: true });
+    await database`UPDATE user_settings SET visible_replies = 1`;
+    await muting.hub.nextOf("event");
+    const second = await marked(one, muting.hub, onMessage(person, root));
+    one.clock.advance(5_000);
+    expect(await write(muting.hub, second, status("second"))).toEqual({ ok: true, ts: statusTs });
+    expect(blocksOf(argsOf(one, "chat.update"))[2]).toEqual({ type: "actions", elements: [muteBlockOf(key, 0, 1, place, issuedAtOf(one.clock.now()))] });
+    expect(await database`SELECT has_mute FROM bot_posts`).toEqual([{ has_mute: 1 }]);
+    const plain = await connectPairedHub(one, { ...person, writes: true, replyEdit: true });
+    await database`UPDATE user_settings SET visible_replies = 1`;
+    await plain.hub.nextOf("event");
+    await plain.hub.nextOf("event");
+    const third = await marked(one, plain.hub, onMessage(person, root));
+    one.clock.advance(5_000);
+    expect(await write(plain.hub, third, { action: "edit", ts: statusTs, text: "third" })).toEqual({ ok: true, ts: statusTs });
+    expect(blocksOf(argsOf(one, "chat.update"))[2]).toEqual({ type: "actions", elements: [muteBlockOf(key, 0, 2, place, issuedAtOf(one.clock.now()))] });
+  });
+
+  test("a status posted with Mute keeps it on an edit by its statusKey from a hub without threadMute", async () => {
+    const { one, hub, key, database } = await setup();
+    const id = await marked(one, hub);
+    expect(await write(hub, id, status("first"))).toEqual({ ok: true, ts: statusTs });
+    const plain = await connectPairedHub(one, { ...person, writes: true, replyEdit: true });
+    await database`UPDATE user_settings SET visible_replies = 1`;
+    await plain.hub.nextOf("event");
+    const later = await marked(one, plain.hub, onMessage(person, root));
+    one.clock.advance(5_000);
+    expect(await write(plain.hub, later, status("second"))).toEqual({ ok: true, ts: statusTs });
+    expect(blocksOf(argsOf(one, "chat.update"))[2]).toEqual({ type: "actions", elements: [muteBlockOf(key, 0, 1, place, issuedAtOf(one.clock.now()))] });
+  });
+});
+
+describe("writes whose store or Slack answer waits past the write's budget", () => {
+  type Held = { arrived: Promise<void>; arrive: () => void; release: () => void; released: Promise<void> };
+  const holdOf = (): Held => {
+    let arrive = () => undefined as void;
+    let release = () => undefined as void;
+    const arrived = new Promise<void>((wake) => (arrive = wake));
+    const released = new Promise<void>((wake) => (release = wake));
+    return { arrived, arrive, release, released };
+  };
+
+  const harness = async () => {
+    const url = databaseFile();
+    let time = start;
+    const timers: { ms: number; run: () => void }[] = [];
+    const after: After = (ms, run) => {
+      const timer = { ms, run };
+      timers.push(timer);
+      return () => {
+        const at = timers.indexOf(timer);
+        if (at !== -1) timers.splice(at, 1);
+      };
+    };
+    const counts = createCounts(() => time, () => undefined);
+    const store = await openStore(url, { now: () => time, after: () => () => undefined, counts });
+    closers.push(store.close);
+    const database = new SQL(url);
+    opened.push(database);
+    await store.resume(person, 1);
+    await store.chooseVisibleReplies(person, true, 1);
+    const holds = new Map<string, Held>();
+    const gated = <T>(name: string, run: () => Promise<T>) => {
+      const held = holds.get(name);
+      if (!held) return run();
+      holds.delete(name);
+      held.arrive();
+      return held.released.then(run);
+    };
+    const wrapped: Store = {
+      ...store,
+      claimStatusEdit: (...args: Parameters<Store["claimStatusEdit"]>) => gated("claimStatusEdit", () => store.claimStatusEdit(...args)),
+      botPostOf: (...args: Parameters<Store["botPostOf"]>) => gated("botPostOf", () => store.botPostOf(...args)),
+      recordBotPost: (...args: Parameters<Store["recordBotPost"]>) => gated("recordBotPost", () => store.recordBotPost(...args)),
+    };
+    const calls: { method: string; args: Record<string, unknown> }[] = [];
+    const answers: SlackAnswer[] = [];
+    const slack: SlackCall = (method, args) => {
+      calls.push({ method, args });
+      return gated(method, async () => answers.shift() ?? { ok: true, body: { ok: true, ts: statusTs } });
+    };
+    const socket = { send: () => undefined, close: () => undefined };
+    const writes = createWrites({ store: wrapped, slack, counts, routes: { isActive: () => true, isFenced: () => false }, now: () => time, monotonic: () => time, after, allowVisibleReplies: true, linkHosts: defaultLinkHosts, statusLimits, muteKey: muteKeyOf("k".repeat(32)) });
+    const writer = { ...person, generation: 1 };
+    const id = "Ev0000000001";
+    expect(await store.claim(person, 1, id, { channel, ts: root, threadTs: "" })).toBe("inserted");
+    const send = (action: Record<string, unknown>) =>
+      new Promise<Written>((answered) => writes.write(socket, writer, { type: "write", requestId: "r", id, write: action as never }, answered, { threadMute: true, replyEdit: true, broadcast: true }));
+    const hold = (name: string) => {
+      const held = holdOf();
+      holds.set(name, held);
+      return held;
+    };
+    const runOutOfTime = () => {
+      for (const timer of timers.filter((one) => one.ms === writeBudgetMs)) timer.run();
+    };
+    return { store, database, calls, answers, send, hold, runOutOfTime, advance: (ms: number) => (time += ms) };
+  };
+
+  test("an edit claim that commits after its write ran out of time gives its edit back, so the status's edits never run ahead of its Mute button", async () => {
+    const { send, hold, runOutOfTime, advance, database, calls } = await harness();
+    expect(await send(status("first"))).toEqual({ ok: true, ts: statusTs });
+    advance(5_000);
+    const claim = hold("claimStatusEdit");
+    const answer = send(status("second"));
+    await claim.arrived;
+    runOutOfTime();
+    expect(await answer).toEqual({ ok: false, code: "unavailable" });
+    claim.release();
+    expect(await eventually(async () => Number((await database`SELECT edits FROM mark_status`)[0]?.edits) === 0)).toBe(true);
+    expect(await eventually(async () => (await database`SELECT edits FROM mark_status`)[0]?.edits !== 0)).toBe(false);
+    expect(calls.filter((call) => call.method === "chat.update")).toEqual([]);
+    advance(5_000);
+    expect(await send(status("third"))).toEqual({ ok: true, ts: statusTs });
+    expect(await database`SELECT edits FROM mark_status`).toEqual([{ edits: 1 }]);
+  });
+
+  test("a broadcast post that runs out of time while Slack holds it is unknown, and one Slack confirmed whose row is still being stored is ok with its ts", async () => {
+    const { store, send, hold, runOutOfTime, answers, database } = await harness();
+    expect(await store.toggleChannelPosts(place, 0, 0, true)).toMatchObject({ outcome: "allowed" });
+    const posting = hold("chat.postMessage");
+    const unknown = send({ action: "post", text: "to everyone", broadcast: true });
+    await posting.arrived;
+    runOutOfTime();
+    expect(await unknown).toEqual(unknownDelivery);
+    posting.release();
+    expect(await eventually(async () => (await database`SELECT message_ts FROM bot_posts`).length === 1)).toBe(true);
+    answers.push({ ok: true, body: { ok: true, ts: replyTs(2) } });
+    const recording = hold("recordBotPost");
+    const confirmed = send({ action: "post", text: "to everyone again", broadcast: true });
+    await recording.arrived;
+    runOutOfTime();
+    expect(await confirmed).toEqual({ ok: true, ts: replyTs(2) });
+    recording.release();
+  });
+
+  test("a Stop or a mute that lands while an edit looks its reply up keeps the edit out of Slack", async () => {
+    const { store, send, hold, calls, answers } = await harness();
+    expect(await store.toggleChannelPosts(place, 0, 0, true)).toMatchObject({ outcome: "allowed" });
+    answers.push({ ok: true, body: { ok: true, ts: replyTs(1) } });
+    expect(await send({ action: "post", text: "to everyone", broadcast: true })).toEqual({ ok: true, ts: replyTs(1) });
+    const stopped = hold("botPostOf");
+    const editing = send({ action: "edit", ts: replyTs(1), text: "edited" });
+    await stopped.arrived;
+    expect(await store.toggleChannelPosts(place, start, 0, false)).toMatchObject({ outcome: "stopped" });
+    stopped.release();
+    expect(await editing).toEqual(broadcastEditDenied);
+    answers.push({ ok: true, body: { ok: true, ts: replyTs(2) } });
+    expect(await send({ action: "post", text: "in the thread" })).toEqual({ ok: true, ts: replyTs(2) });
+    const muted = hold("botPostOf");
+    const editingMuted = send({ action: "edit", ts: replyTs(2), text: "edited" });
+    await muted.arrived;
+    expect(await store.muteThread(place, 0)).toBe("muted");
+    muted.release();
+    expect(await editingMuted).toEqual(mutedByOwner);
+    expect(calls.filter((call) => call.method === "chat.update")).toEqual([]);
+  });
+
+  test("an edit by ts of a status whose 32 days pass while its claim waits is refused and gives the claim back", async () => {
+    const { send, hold, advance, database, calls } = await harness();
+    expect(await send(status("first"))).toEqual({ ok: true, ts: statusTs });
+    await database`UPDATE bot_posts SET created_at = ${start + 5_000 - statusLifetimeMs + 1_000}`;
+    advance(5_000);
+    const claim = hold("claimStatusEdit");
+    const editing = send({ action: "edit", ts: statusTs, text: "late" });
+    await claim.arrived;
+    advance(1_000);
+    claim.release();
+    expect(await editing).toEqual(notHedgePost);
+    expect(await database`SELECT edits FROM mark_status`).toEqual([{ edits: 0 }]);
+    expect(calls.filter((call) => call.method === "chat.update")).toEqual([]);
   });
 });

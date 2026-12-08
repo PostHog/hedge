@@ -56,6 +56,7 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
   const channelMoved = (team: string, from: string, to: string, order: number) => {
     const moving = store.moveMutedChannel(team, from, to, order).then((move) => {
       writes.moved(team, from, move.to);
+      channelPosts.moved(team, from, move.to);
       return move;
     });
     moving.catch(() => undefined);

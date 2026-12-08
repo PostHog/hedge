@@ -86,13 +86,22 @@ export function copiedMrkdwn(text: string, hosts: readonly string[]) {
       at += 1;
       continue;
     }
-    const close = text.indexOf(">", at + 1);
-    const open = text.indexOf("<", at + 1);
-    if (close === -1 || (open !== -1 && open < close)) {
-      copied += "&lt;";
-      at += 1;
+    let close = at + 1;
+    let depth = 1;
+    let nested = false;
+    while (close < text.length && depth > 0) {
+      if (text[close] === "<") {
+        depth += 1;
+        nested = true;
+      } else if (text[close] === ">") depth -= 1;
+      close += 1;
+    }
+    if (nested || depth > 0) {
+      copied += text.slice(at, close).replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+      at = close;
       continue;
     }
+    close -= 1;
     const inner = text.slice(at + 1, close);
     copied += keptTag(inner, allowed, seen) ?? `&lt;${inner}&gt;`;
     at = close + 1;
@@ -210,17 +219,17 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
     privately(where, user, where !== undefined && where === canonical && click.threaded ? click.button.place.rootTs : undefined, text, extra);
   };
 
-  const confirm = (click: Click, canonical: string, { allowed, epoch }: ChannelPostsToggle) => {
+  const confirm = (click: Click, { allowed, epoch, muteEpoch, channel }: ChannelPostsToggle) => {
     const text = allowed ? channelPostsText.allowed : channelPostsText.stopped;
-    const next: ChannelPostsButton = { place: { ...click.button.place, channel: canonical }, epoch, allow: !allowed, issuedAt: Math.floor(now() / 1000) };
-    tell(click, canonical, click.button.place.user, text, allowVisibleReplies ? { blocks: [{ type: "section", text: { type: "mrkdwn", text, verbatim: true } }, { type: "actions", elements: [channelPostsElement(key, next)] }] } : {});
+    const next: ChannelPostsButton = { place: { ...click.button.place, channel }, epoch, muteEpoch, allow: !allowed, issuedAt: Math.floor(now() / 1000) };
+    tell(click, channel, click.button.place.user, text, allowVisibleReplies ? { blocks: [{ type: "section", text: { type: "mrkdwn", text, verbatim: true } }, { type: "actions", elements: [channelPostsElement(key, next)] }] } : {});
   };
 
-  const settle = (click: Click, canonical: string, toggle: ChannelPostsToggle) => {
-    if (toggle.outcome === "allowed" || toggle.outcome === "stopped" || toggle.outcome === "already") return confirm(click, canonical, toggle);
-    if (toggle.outcome === "stale") return tell(click, canonical, click.button.place.user, channelPostsText.stale);
-    if (toggle.outcome === "muted") return tell(click, canonical, click.button.place.user, channelPostsText.muted);
-    if (toggle.outcome === "optedOut") return tell(click, canonical, click.button.place.user, channelPostsText.optedOut);
+  const settle = (click: Click, toggle: ChannelPostsToggle) => {
+    if (toggle.outcome === "allowed" || toggle.outcome === "stopped" || toggle.outcome === "already") return confirm(click, toggle);
+    if (toggle.outcome === "stale") return tell(click, toggle.channel, click.button.place.user, channelPostsText.stale);
+    if (toggle.outcome === "muted") return tell(click, toggle.channel, click.button.place.user, channelPostsText.muted);
+    if (toggle.outcome === "optedOut") return tell(click, toggle.channel, click.button.place.user, channelPostsText.optedOut);
   };
 
   const outcomeOf = (toggle: ChannelPostsToggle) => (toggle.outcome === "allowed" || toggle.outcome === "stopped" ? "ok" : toggle.outcome === "already" ? "unchanged" : toggle.outcome);
@@ -278,6 +287,17 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
     for (const [id, at] of cooling) if (monotonic() - at >= channelPostsLimits.cooldownMs) cooling.delete(id);
   };
 
+  const moved = (movedTeam: string, from: string, to: string) => {
+    if (from === to) return;
+    for (const [id, at] of [...cooling]) {
+      const [keyTeam, user, channel, messageTs] = JSON.parse(id) as string[];
+      if (keyTeam !== movedTeam || channel !== from || monotonic() - at >= channelPostsLimits.cooldownMs) continue;
+      cooling.delete(id);
+      const into = JSON.stringify([movedTeam, user, to, messageTs]);
+      cooling.set(into, Math.max(at, cooling.get(into) ?? Number.NEGATIVE_INFINITY));
+    }
+  };
+
   return {
     handles: isChannelPostsClick,
     async click(payload: Record<string, unknown>) {
@@ -295,7 +315,7 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
       }
       if (!resolved.matches) return answer(400);
       const { canonical } = resolved;
-      const { place, epoch, allow, issuedAt } = click.button;
+      const { place, epoch, muteEpoch, allow, issuedAt } = click.button;
       if (click.clicker.user !== place.user) {
         counts.wrote("channelPosts", "denied");
         if (click.local) tell(click, canonical, click.clicker.user, channelPostsText.notOwner);
@@ -311,7 +331,7 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
         tell(click, canonical, place.user, channelPostsText.notAllowed);
         return answer(200);
       }
-      const update = store.toggleChannelPosts(place, epoch, allow);
+      const update = store.toggleChannelPosts(place, epoch, muteEpoch, allow);
       const stored = await store.answered(update, Math.max(1, clickDeadlineMs - (monotonic() - startedAt))).then(
         (toggle) => ({ toggle }),
         () => undefined,
@@ -319,13 +339,13 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
       if (!stored) {
         counts.wrote("channelPosts", "failed");
         update.then(
-          (toggle) => settle(click, canonical, toggle),
+          (toggle) => settle(click, toggle),
           () => undefined,
         );
         return answer(500);
       }
       counts.wrote("channelPosts", outcomeOf(stored.toggle));
-      settle(click, canonical, stored.toggle);
+      settle(click, stored.toggle);
       return answer(200);
     },
     shortcut(payload: Record<string, unknown>) {
@@ -349,6 +369,7 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
         .finally(() => (broadcasting -= 1));
       return answer(200);
     },
+    moved,
     sweep: forgetOld,
   };
 }
