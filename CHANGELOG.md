@@ -6,6 +6,16 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### `hedge proof gate --preview-judge` reads the judge early
+
+- `hedge proof gate --preview-judge` asks the gate's judge about the PR's
+  head before the gate's other checks pass, such as right after review
+  round 1, and prints its verdict and findings. The PR must record its
+  owed proofs first, since the judge weighs them.
+- A preview never passes the gate, records nothing in the decision ledger,
+  and spends none of the judge budget. `hedge proof gate` runs the judge
+  again once its other checks pass.
+
 ### `hedge decision gates` prints the gate rows of the decision ledger
 
 _2026-12-08 · [#654](https://github.com/PostHog/hedge/pull/654) · [60da64a](https://github.com/PostHog/hedge/commit/60da64a850bc6a00460cc6ea71f18c770c580657)_
