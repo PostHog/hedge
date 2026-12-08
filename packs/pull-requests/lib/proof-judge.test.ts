@@ -961,7 +961,9 @@ test("gate --preview-judge asks the judge before the gate's other checks pass, p
   expect(previewed.output.split("\n").at(-1)).toBe("judge preview: fail. This is no gate pass: hedge proof gate runs the judge again once its other checks pass.");
   expect(failing.prompts()).toHaveLength(1);
   await pr.commit("feature.txt", "greet new members by name\n");
-  expect((await pr.hedge("gate", "--preview-judge")).output).toContain("judge owed: fail");
+  expect((await pr.hedge("gate", "--preview-judge", "--repo", "example/product", "--pr", "42")).output).toContain("judge owed: fail");
+  expect(failing.prompts()).toHaveLength(2);
+  for (const other of [["--wait", "5"], ["--landed"]]) expect((await pr.hedge("gate", "--preview-judge", ...other)).output).toContain("--preview-judge takes no other gate option");
   expect(failing.prompts()).toHaveLength(2);
   expect((await pr.hedge("gate")).code).toBe(1);
 

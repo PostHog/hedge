@@ -566,7 +566,7 @@ code and the reason. The gate's lines and hedge decision report come from the sa
     run: async ({ flags, options }, identity, context) => {
       const { print } = context;
       if (flags.has("--preview-judge")) {
-        if (flags.size > 1 || options.size) throw new Error("--preview-judge takes no other option");
+        if (flags.size > 1 || options.has("--wait")) throw new Error("--preview-judge takes no other gate option, such as --landed, --json or --wait");
         const preview = await previewJudge(identity(), context);
         preview.lines.forEach((line) => print(line));
         return preview.code;
