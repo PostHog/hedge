@@ -131,12 +131,12 @@ describe("the Base pack", () => {
   });
 
   const checkedTools = {
-    claude: ["Bash", "Agent", "Task", "AskUserQuestion", "Write", "Edit", "MultiEdit", "NotebookEdit", "mcp__t3-code__t3_thread_organize", "mcp__github__merge_pull_request", "mcp__playwright__browser_click"],
+    claude: ["Bash", "Read", "Grep", "Glob", "Agent", "Task", "AskUserQuestion", "Write", "Edit", "MultiEdit", "NotebookEdit", "mcp__t3-code__t3_thread_organize", "mcp__github__merge_pull_request", "mcp__playwright__browser_click"],
     codex: ["Bash", "exec_command", "shell", "shell_command", "local_shell", "request_user_input", "apply_patch", "mcp__t3-code__t3_thread_organize", "mcp__github__merge_pull_request"],
   };
-  const unchecked = ["Read", "Glob", "Grep", "LS", "WebFetch", "WebSearch", "TodoWrite", "update_plan", "view_image", "Bashful", "XBash", "Agents", "Writer", "NotebookEditor"];
+  const unchecked = ["LS", "WebFetch", "WebSearch", "TodoWrite", "update_plan", "view_image", "Bashful", "XBash", "Agents", "Writer", "NotebookEditor", "Reader", "Globals"];
 
-  test.each(["claude", "codex"] as const)("starts %s's PreToolUse hooks only for shell, file-edit, agent, question, and MCP tools", (provider) => {
+  test.each(["claude", "codex"] as const)("starts %s's PreToolUse hooks only for shell, file-read, file-edit, agent, question, and MCP tools", (provider) => {
     const entry = plan("both").config.find((item) => item.provider === provider && item.key === "hooks.PreToolUse");
     const groups = entry?.value as Array<{ matcher?: string }>;
     expect(groups.length).toBeGreaterThan(0);

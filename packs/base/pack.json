@@ -364,7 +364,7 @@
       "key": "hooks.PreToolUse",
       "value": [
         {
-          "matcher": "^(Bash|Agent|Task|AskUserQuestion|Write|Edit|MultiEdit|NotebookEdit|mcp__.*)$",
+          "matcher": "^(Bash|Read|Grep|Glob|Agent|Task|AskUserQuestion|Write|Edit|MultiEdit|NotebookEdit|mcp__.*)$",
           "hooks": [
             {
               "type": "command",

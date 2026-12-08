@@ -1,4 +1,5 @@
 import { type Hook, printing, runHook } from "../lib/hook.ts";
+import { editPathField, patchTargets, patchTools } from "../lib/ledger-guard.ts";
 
 export type Provider = "claude" | "codex";
 export type HookEvent =
@@ -291,9 +292,6 @@ const protectedPaths = [
   /(?:\.config|\.local\/state)\/hedge(?:\/[^/\s]*[*?[{]|\/?(?=$|[\s;|&)<>]))/,
   /[*?[{][^/\s]*\/(?:secrets|slack)(?![\w.-])/,
 ];
-const editTools: Record<string, string[]> = { Write: ["file_path"], Edit: ["file_path"], MultiEdit: ["file_path"], NotebookEdit: ["notebook_path"] };
-const patchTools = new Set(["apply_patch", "applypatch"]);
-const patchHeader = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm;
 const askFirst = "Leave the path out of this call, or stop and ask the person who runs this machine.";
 const readReason = "Hedge refused this call: it names a file or folder that holds Hedge's secrets and the Slack trigger's state, under ~/.config/hedge/secrets/ or ~/.local/state/hedge/slack/. "
   + `Agents never read or change them; Hedge's own commands do, such as hedge secret and hedge slack-reply. ${askFirst}`;
@@ -303,9 +301,10 @@ const namesProtectedPath = (text: string) => protectedPaths.some((path) => path.
 const stringsIn = (value: unknown) => [...jsonNodes(value)].filter((entry): entry is string => typeof entry === "string");
 
 function pathsNamed(tool: string, input: unknown): string[] {
-  const fields = editTools[tool];
-  if (fields) return fields.map((field) => (input as Record<string, unknown> | undefined)?.[field]).filter((entry): entry is string => typeof entry === "string");
-  if (patchTools.has(tool)) return stringsIn(input).flatMap((text) => Array.from(text.matchAll(patchHeader), ([, path]) => path!));
+  const field = editPathField[tool];
+  const fieldValue = field ? (input as Record<string, unknown> | undefined)?.[field] : undefined;
+  if (field) return typeof fieldValue === "string" ? [fieldValue] : stringsIn(input);
+  if (patchTools.has(tool)) return stringsIn(input).flatMap((text) => patchTargets(text) ?? [text]);
   return stringsIn(input);
 }
 

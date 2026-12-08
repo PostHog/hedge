@@ -66,13 +66,21 @@ const emptyPlan: Plan = {
   models: [],
 };
 
-type HookGroup ={ hooks: Array<{ command: string }> };
+type HookGroup ={ matcher?: string; hooks: Array<{ command: string }> };
 
 function installedHook(home: string, provider: "claude" | "codex", event: string) {
   const config = provider === "claude" ? JSON.parse(readFileSync(join(home, ".claude/settings.json"), "utf8")) : parseToml(readFileSync(join(home, ".codex/config.toml"), "utf8"));
   const groups = (config.hooks as Record<string, HookGroup[] | undefined>)[event];
   if (!groups?.[0]?.hooks[0]) throw new Error(`${provider} has no ${event} hook`);
   return groups[0].hooks[0].command;
+}
+
+function hookCalledFor(home: string, provider: "claude" | "codex", tool: string) {
+  const config = provider === "claude" ? JSON.parse(readFileSync(join(home, ".claude/settings.json"), "utf8")) : parseToml(readFileSync(join(home, ".codex/config.toml"), "utf8"));
+  const groups = (config.hooks as Record<string, HookGroup[] | undefined>).PreToolUse ?? [];
+  const group = groups.find(({ matcher }) => matcher === undefined || new RegExp(matcher).test(tool));
+  if (!group?.hooks[0]) throw new Error(`${provider} calls no PreToolUse hook for ${tool}`);
+  return group.hooks[0].command;
 }
 
 function addFixtureHook(home: string, event: string) {
@@ -99,12 +107,28 @@ describe("the Base pack's hook events", () => {
     expect(await fire(home, installedHook(home, provider, event), input)).toEqual({ code: 0, stdout: `${provider} saw ${JSON.stringify(input)}` });
   });
 
-  test.each(["claude", "codex"] as const)("an applied home refuses a %s read of the Slack pairing file before it runs", async (provider) => {
+  test.each([
+    ["claude", "Read", { file_path: "~/.config/hedge/secrets/slack/shared" }],
+    ["claude", "Grep", { pattern: "credential", path: "~/.config/hedge/secrets" }],
+    ["claude", "Glob", { pattern: "*", path: "~/.local/state/hedge/slack" }],
+    ["claude", "Bash", { command: "cat ~/.config/hedge/secrets/slack/shared" }],
+    ["codex", "Bash", { command: "cat ~/.config/hedge/secrets/slack/shared" }],
+  ] as const)("an applied home refuses a %s %s call on the Slack pairing secrets before it runs", async (provider, tool, toolInput) => {
     const { home, code } = await appliedHome();
     expect(code).toBe(0);
-    const read = { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "cat ~/.config/hedge/secrets/slack/shared" } };
-    const answer = await fire(home, installedHook(home, provider, "PreToolUse"), read);
+    const call = { hook_event_name: "PreToolUse", tool_name: tool, tool_input: toolInput };
+    const answer = await fire(home, hookCalledFor(home, provider, tool), call);
     expect(JSON.parse(answer.stdout).hookSpecificOutput).toMatchObject({ hookEventName: "PreToolUse", permissionDecision: "deny" });
+  });
+
+  test.each([
+    ["Read", { file_path: "~/.local/state/hedge/settings.json" }],
+    ["Grep", { pattern: "TODO", path: "src" }],
+    ["Glob", { pattern: "**/*.ts" }],
+  ] as const)("an applied home lets a claude %s call elsewhere through", async (tool, toolInput) => {
+    const { home } = await appliedHome();
+    const answer = await fire(home, hookCalledFor(home, "claude", tool), { hook_event_name: "PreToolUse", tool_name: tool, tool_input: toolInput });
+    expect(answer).toEqual({ code: 0, stdout: "" });
   });
 });
 
