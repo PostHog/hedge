@@ -218,11 +218,11 @@ export function startFakeSlackApi(app: SlackApp, bot: { token: string; team: str
     }
     const answer = (body: Record<string, unknown>, status = 200, headers?: Record<string, string>) => {
       served.push({ method, status });
-      const retryAfter = status === 429 ? headers?.["retry-after"] : undefined;
-      if (retryAfter !== undefined && /^\d+$/.test(retryAfter)) cooldowns.set(method, arrivedAt + Number(retryAfter) * 1000);
       return Response.json(body, { status, headers });
     };
     if (coolingMs > 0) return answer({ ok: false, error: "ratelimited" }, 429, { "retry-after": String(Math.ceil(coolingMs / 1000)) });
+    const announced = queued?.status === 429 ? queued.headers?.["retry-after"] : undefined;
+    if (announced !== undefined && /^\d+$/.test(announced)) cooldowns.set(method, arrivedAt + Number(announced) * 1000);
     if (queued) return answer(queued.body, queued.status, queued.headers);
     const body = botAnswerOf(method, args, bot.team);
     const parent = threads.get(args.timestamp ?? "");

@@ -96,9 +96,10 @@ describe("a new pairing", () => {
     ["120", 120_000],
     ["3600", 3_600_000],
     ["0", 1_000],
+    ["none", 5_000],
   ])("that Slack refuses with 429 and Retry-After %s goes again once, after %i ms, and Slack takes it", async (retryAfter, waitMs) => {
     const one = await router();
-    one.slackApi.answerBot("chat.postMessage", rateLimited, 429, { "retry-after": retryAfter });
+    one.slackApi.answerBot("chat.postMessage", rateLimited, 429, retryAfter === "none" ? undefined : { "retry-after": retryAfter });
     const retry = one.clock.scheduled(waitMs);
     await arrivedAfter(one, () => pairThroughSlack(one, person));
     await retry;
