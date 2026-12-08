@@ -514,11 +514,39 @@ describe("channel ID changes that Slack sends late or again", () => {
     const { store, at, aliases, rowsAt } = await movedStore();
     expect(await store.moveMutedChannel(team, C1, C2, 200)).toEqual({ moved: 0, to: C2 });
     expect(await store.moveMutedChannel(team, G1, C1, 100)).toEqual({ moved: 1, to: C2 });
-    expect(await aliases()).toEqual([[C1, C2, 200], [G1, C2, 100]]);
+    expect(await aliases()).toEqual([[C1, C2, 200], [G1, C2, 200]]);
     expect(await rowsAt()).toEqual([C2]);
     for (const channel of [G1, C1, C2]) expect(await store.muteOf(at(channel))).toEqual({ muted: true, epoch: 0 });
     expect(await store.moveMutedChannel(team, G1, C1, 100)).toEqual({ moved: 0, to: C2 });
-    expect(await aliases()).toEqual([[C1, C2, 200], [G1, C2, 100]]);
+    expect(await aliases()).toEqual([[C1, C2, 200], [G1, C2, 200]]);
+  });
+
+  test("all delivery orders of a 3-step cycle back to A followed by A to D preserve the mute under D", async () => {
+    const steps: Array<[string, string, number]> = [
+      ["G0000000001", "C0000000001", 100],
+      ["C0000000001", "C0000000002", 200],
+      ["C0000000002", "G0000000001", 300],
+    ];
+    const orders = [
+      [0, 1, 2],
+      [0, 2, 1],
+      [1, 0, 2],
+      [1, 2, 0],
+      [2, 0, 1],
+      [2, 1, 0],
+    ];
+    for (const order of orders) {
+      const { store, at, rowsAt } = await movedStore();
+      for (const index of order) {
+        const [from, to, ts] = steps[index]!;
+        await store.moveMutedChannel(team, from, to, ts);
+      }
+      await store.moveMutedChannel(team, "G0000000001", "C0000000003", 400);
+      expect(await rowsAt()).toEqual(["C0000000003"]);
+      for (const channel of ["G0000000001", "C0000000001", "C0000000002", "C0000000003"]) {
+        expect(await store.muteOf(at(channel))).toEqual({ muted: true, epoch: 0 });
+      }
+    }
   });
 
   test("a later change back C2 to C1 moves the rows to C1 with no loop, and stale copies of the older changes then change nothing", async () => {
@@ -1483,8 +1511,10 @@ describe("a channel ID change on the router", () => {
     one.clock.advance(5_000);
     expect(await write(hub, id, status("second"))).toEqual({ ok: true });
     const refreshed = buttonOf(key, 0, 1, place, issued + 5);
+    expect(one.slackApi.callsOf("chat.update").at(-1)?.args.channel).toBe("C0000000001");
     expect(edited(one).blocks[2]).toEqual(muteBlock(refreshed));
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "hi" }], muteButton: true })).toEqual({ ok: true });
+    expect(one.slackApi.callsOf("chat.postEphemeral").at(-1)?.args.channel).toBe("C0000000001");
     expect(JSON.parse(one.slackApi.callsOf("chat.postEphemeral").at(-1)?.args.blocks ?? "[]")[1]).toEqual(muteBlock(buttonOf(key, 0, undefined, place, issued + 5)));
     expect(await clicked(one, "chat.update", () => one.slack.interact(muteClick(team, person.user, refreshed, "1700000002.000100", { message: edited(one) })))).toBe(200);
     const strip = one.slackApi.callsOf("chat.update").at(-1)?.args ?? {};

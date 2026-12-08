@@ -419,17 +419,20 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
         };
         const fromAlias = await aliasOf(from);
         if (from === to || (fromAlias && fromAlias.order >= order)) return { moved: 0, to: fromAlias?.to ?? from };
+        const [incoming] = await tx<{ max_order: unknown }[]>`SELECT MAX(event_order) AS max_order FROM channel_aliases WHERE team = ${team} AND new_channel = ${from}`;
+        if (incoming?.max_order !== null && incoming?.max_order !== undefined && Number(incoming.max_order) >= order) return { moved: 0, to: from };
         const toAlias = await aliasOf(to);
         const later = toAlias !== undefined && toAlias.order >= order;
         const target = later ? toAlias.to : to;
+        const effectiveOrder = later ? toAlias.order : order;
         if (target === from) return { moved: 0, to: from };
         if (toAlias && !later) await tx`DELETE FROM channel_aliases WHERE team = ${team} AND old_channel = ${to}`;
         await tx`
           UPDATE channel_aliases SET new_channel = ${target}, updated_at = CAST(${at} AS BIGINT),
-            event_order = CASE WHEN event_order >= CAST(${order} AS BIGINT) THEN event_order ELSE CAST(${order} AS BIGINT) END
+            event_order = CAST(${effectiveOrder} AS BIGINT)
           WHERE team = ${team} AND new_channel = ${from}`;
         await tx`
-          INSERT INTO channel_aliases (team, old_channel, new_channel, event_order, updated_at) VALUES (${team}, ${from}, ${target}, CAST(${order} AS BIGINT), CAST(${at} AS BIGINT))
+          INSERT INTO channel_aliases (team, old_channel, new_channel, event_order, updated_at) VALUES (${team}, ${from}, ${target}, CAST(${effectiveOrder} AS BIGINT), CAST(${at} AS BIGINT))
           ON CONFLICT (team, old_channel) DO UPDATE SET new_channel = EXCLUDED.new_channel, event_order = EXCLUDED.event_order, updated_at = EXCLUDED.updated_at`;
         await tx`UPDATE unmute_keys SET channel = ${target} WHERE team = ${team} AND channel = ${from}`;
         const merge = tx`
@@ -462,7 +465,14 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
         .then(() => failOpen(sql`DELETE FROM mark_status WHERE expires_at <= CAST(${now()} AS BIGINT)`, []))
         .then(() => failOpen(sql`DELETE FROM muted_threads WHERE updated_at <= CAST(${now() - statusLifetimeMs} AS BIGINT)`, []))
         .then(() => failOpen(sql`DELETE FROM unmute_keys WHERE applied_at <= CAST(${now() - statusLifetimeMs} AS BIGINT)`, []))
-        .then(() => failOpen(sql`DELETE FROM channel_aliases WHERE updated_at <= CAST(${now() - statusLifetimeMs} AS BIGINT)`, []))
+        .then(() =>
+          failOpen(
+            isPostgres
+              ? sql`DELETE FROM channel_aliases WHERE ctid IN (SELECT ctid FROM channel_aliases WHERE updated_at <= CAST(${now() - statusLifetimeMs} AS BIGINT) FOR UPDATE SKIP LOCKED)`
+              : sql`DELETE FROM channel_aliases WHERE updated_at <= CAST(${now() - statusLifetimeMs} AS BIGINT)`,
+            [],
+          ),
+        )
         .then(() => undefined)
         .finally(() => (sweeping = false));
     },

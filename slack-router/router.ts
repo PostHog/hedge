@@ -52,10 +52,14 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
   const routes = createRoutes(options.now, counts, store.highestGeneration);
   const allowVisibleReplies = options.allowVisibleReplies === true;
   const home = createHome({ team: options.team, allowVisibleReplies, store, slack, counts, routes, monotonic: options.monotonic, after: once(options.every), permit: (person, choice) => hubs.permit(person, choice), introLimit: options.introLimit ?? defaultIntroLimit });
-  const channelMoved = (team: string, from: string, to: string, order: number) =>
-    store.answered(store.moveMutedChannel(team, from, to, order), channelMoveDeadlineMs).then(
-      (move) => {
-        writes.moved(team, from, move.to);
+  const channelMoved = (team: string, from: string, to: string, order: number) => {
+    const moving = store.moveMutedChannel(team, from, to, order).then((move) => {
+      writes.moved(team, from, move.to);
+      return move;
+    });
+    moving.catch(() => undefined);
+    return store.answered(moving, channelMoveDeadlineMs).then(
+      () => {
         counts.wrote("channelMove", "ok");
         return true;
       },
@@ -64,6 +68,7 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
         return false;
       },
     );
+  };
   const events = createSlackEvents({ signingSecret: options.signingSecret, team: options.team, now: options.now, monotonic: options.monotonic, counts, routes, home, channelMoved });
   const pairing = createPairing({ slackApp: options.slackApp, team: options.team, credentialKey: options.credentialKey, now: options.now, after: once(options.every), counts, issueGeneration: (person) => store.answered(store.issueGeneration(person, routes.nextGeneration())) });
   const muteKey = muteKeyOf(options.credentialKey);

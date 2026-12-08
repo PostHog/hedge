@@ -210,7 +210,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     if (!live(mark)) return denied;
     const content = withMute("button" in choice ? choice.button : undefined);
     if (typeof thread === "string") {
-      const answer = await slack("chat.postEphemeral", { channel: mark.channel, user: writer.user, ...content(text), ...(thread ? { thread_ts: thread } : {}), ...quiet }, signal);
+      const answer = await slack("chat.postEphemeral", { channel: "button" in choice ? choice.button.place.channel : mark.muteChannel, user: writer.user, ...content(text), ...(thread ? { thread_ts: thread } : {}), ...quiet }, signal);
       if (answer.ok) return ok;
       if (answer.error === "user_not_in_channel") await end(writer, id, mark, signal);
       if (!isNotInChannel(answer)) return failureOf(answer);
@@ -234,7 +234,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     if ("ok" in gate) return gate;
     if (!charge(writer, id, gate, "posts")) return rateLimited;
     const message = messageOf(text, `Sent from <@${writer.user}>'s ${hedgeLink}${link ? ` · ${link}` : ""}`);
-    return sentOrNot(await slack("chat.postMessage", { channel: gate.channel, thread_ts: thread || gate.ts, reply_broadcast: false, ...quiet, ...message }, signal));
+    return sentOrNot(await slack("chat.postMessage", { channel: gate.muteChannel, thread_ts: thread || gate.ts, reply_broadcast: false, ...quiet, ...message }, signal));
   };
 
   const followed = (team: string, channel: string) => movedChannels.get(channelKey(team, channel))?.to ?? channel;
@@ -256,8 +256,8 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
   };
 
   const moved = (team: string, from: string, to: string) => {
-    movedChannels.delete(channelKey(team, to));
     if (from === to) return;
+    movedChannels.delete(channelKey(team, to));
     for (const entry of movedChannels.values()) if (entry.team === team && entry.to === from) entry.to = to;
     movedChannels.delete(channelKey(team, from));
     movedChannels.set(channelKey(team, from), { team, to, at: monotonic() });
@@ -304,7 +304,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     if (!charge(writer, id, again, "posts")) return refuse(rateLimited);
     const message = compose(threadMute ? { place: { ...threadOfStatus(place), channel: again.muteChannel }, epoch: again.epoch, revision: 0, issuedAt: issuedAtOf(now()) } : undefined);
     attempt.sent = statusUnknown;
-    const answer = await slack("chat.postMessage", { channel: place.channel, thread_ts: place.rootTs, reply_broadcast: false, ...quiet, ...message }, signal);
+    const answer = await slack("chat.postMessage", { channel: again.muteChannel, thread_ts: place.rootTs, reply_broadcast: false, ...quiet, ...message }, signal);
     if (!answer.ok && !maybeSent.has(answer.error)) {
       await dropReservation();
       return failureOf(answer);
@@ -351,7 +351,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     update.at = monotonic();
     attempt.sent = unknownDelivery;
     const message = compose(threadMute ? { place: { ...threadOfStatus(place), channel: fresh.muteChannel }, epoch: fresh.epoch, revision: claimed.edits, issuedAt: issuedAtOf(now()) } : undefined);
-    const answer = await slack("chat.update", { channel: place.channel, ts: claimed.statusTs, link_names: false, parse: "none", ...message }, signal);
+    const answer = await slack("chat.update", { channel: fresh.muteChannel, ts: claimed.statusTs, link_names: false, parse: "none", ...message }, signal);
     if (!answer.ok && answer.error === "message_not_found") return store.answered(store.deletedStatus(place)).then(() => statusDeleted, () => unavailable);
     if (!answer.ok && answer.error === "ratelimited") statusBlockedUntil = Math.max(statusBlockedUntil, monotonic() + (Number(answer.retryAfter) || 5) * 1000);
     return sentOrNot(answer);
