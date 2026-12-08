@@ -6,6 +6,7 @@ import { SQL } from "bun";
 import { channelIdChanged, homeClick, messageShortcut, muteClick, reactionAdded, slackSignature, threadSuggestion } from "./fake-slack.ts";
 import { connectPairedHub, startTestRouter, type TestHub, type TestRouter } from "./test-hub.ts";
 import { sweepIntervalMs } from "./router.ts";
+import { createSlackSignatures } from "./slack-signature.ts";
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-signature-"));
 let databases = 0;
@@ -136,11 +137,25 @@ describe("a signed request sent again", () => {
     expect((await postTo(one, "/slack/interactions", click)).status).toBe(401);
   });
 
-  test("never refuses a fresh click after the router's wall clock jumped ahead and came back", async () => {
+  test("signed near 5 minutes ahead of the router stays refused when the wall clock moves back by less than 5 minutes after the sweeps", async () => {
+    const { one } = await setup();
+    one.clock.time += 299_000;
+    const click = signedNow(one, formOf(homeClick(team, person.user, "on", "1700000300.000001")));
+    one.clock.time -= 299_000;
+    expect((await postTo(one, "/slack/interactions", click)).status).toBe(200);
+    one.clock.advance(11 * 60_000);
+    one.clock.time -= 2 * 60_000;
+    expect((await postTo(one, "/slack/interactions", click)).status).toBe(401);
+  });
+
+  test("keeps a taken click and never refuses a fresh one after the router's wall clock jumped ahead and came back", async () => {
     const { one, database } = await setup();
-    expect((await postTo(one, "/slack/interactions", signedNow(one, formOf(homeClick(team, person.user, "on", "1700000300.000001"))))).status).toBe(200);
-    one.clock.advance(6 * 60_000);
-    one.clock.time -= 6 * 60_000;
+    const click = signedNow(one, formOf(homeClick(team, person.user, "on", "1700000300.000001")));
+    expect((await postTo(one, "/slack/interactions", click)).status).toBe(200);
+    one.clock.time += 11 * 60_000;
+    one.clock.advance(sweepIntervalMs);
+    one.clock.time -= 11 * 60_000 + sweepIntervalMs;
+    expect((await postTo(one, "/slack/interactions", click)).status).toBe(401);
     expect((await postTo(one, "/slack/interactions", signedNow(one, formOf(homeClick(team, person.user, "off", "1700000301.000001"))))).status).toBe(200);
     expect(await visibleRepliesOf(database)).toEqual([{ visible_replies: 0 }]);
   });
@@ -209,5 +224,23 @@ describe("a signed request sent again", () => {
     expect((await postTo(one, "/slack/events", signed)).status).toBe(200);
     expect(await database`SELECT old_channel, new_channel FROM channel_aliases`).toEqual([{ old_channel: "G0000000001", new_channel: "C0000000001" }]);
     expect((await postTo(one, "/slack/events", signed)).status).toBe(401);
+  });
+});
+
+describe("the taken signatures", () => {
+  test("are forgotten once they are 10 minutes old on both clocks, so the router's memory stays bounded", () => {
+    let wall = 1_700_000_000_000;
+    let elapsed = 0;
+    const signatures = createSlackSignatures("unused", () => wall, () => elapsed);
+    const headers = new Headers({ "x-slack-request-timestamp": String(wall / 1000), "x-slack-signature": "v0=taken" });
+    expect(signatures.takeOnce(headers)).toBe(true);
+    wall += 10 * 60_000;
+    elapsed += 10 * 60_000;
+    signatures.sweep();
+    expect(signatures.takeOnce(headers)).toBe(false);
+    wall += 1;
+    elapsed += 1;
+    signatures.sweep();
+    expect(signatures.takeOnce(headers)).toBe(true);
   });
 });

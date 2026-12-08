@@ -32,9 +32,9 @@ export function createSlackSignatures(signingSecret: string, now: () => number, 
       taken.delete(signatureOf(headers));
     },
     sweep() {
-      const staleBefore = now() / 1000 - maxSkewSeconds;
+      const staleBefore = now() - keptMs;
       const takenBefore = monotonic() - keptMs;
-      for (const [signature, { timestamp, takenAt }] of taken) if (timestamp < staleBefore && takenAt < takenBefore) taken.delete(signature);
+      for (const [signature, { timestamp, takenAt }] of taken) if (timestamp * 1000 < staleBefore && takenAt < takenBefore) taken.delete(signature);
     },
   };
 }
