@@ -5,7 +5,7 @@ import type { ModelRow } from "../../../base/lib/models.ts";
 import { docUrl, stateDir, type Library } from "./config.ts";
 import { must, type Git } from "./git.ts";
 import { leanCommand, runLean } from "./lean-agent.ts";
-import { catalogName, field, isoDay, oneLineTitle, parseDoc, readLibrary, renderCatalog, titleLimit } from "./library.ts";
+import { catalogName, field, isoDay, oneLineTitle, parseDoc, readDoc, readLibrary, renderCatalog, titleLimit } from "./library.ts";
 import { readMaterial, type Material, type Sources } from "./source.ts";
 
 export type CaptureInput = { source: string; via: "slack" | "cli"; material?: string; canvases?: string[]; note?: string; startedAt?: string; markedBy?: string };
@@ -183,7 +183,10 @@ function guarded(text: string, path: string, existing: Existing | undefined, inp
   const series = existing ? was("series") : namedByOwner(drafted, input.note) ? drafted : undefined;
   const withStatus = status === was("status") ? text : withField(text, "status", was("status"));
   const withSeries = series === drafted ? withStatus : withField(withStatus, "series", series);
-  return cappedTitle(existing && field(text, "date") !== was("date") ? withField(withSeries, "date", was("date")) : withSeries, path, note);
+  const capped = cappedTitle(existing && field(text, "date") !== was("date") ? withField(withSeries, "date", was("date")) : withSeries, path, note);
+  const [full, read] = [parseDoc(path, capped), readDoc(path, capped)];
+  if ((["title", "type", "date", "source", "series", "status"] as const).some((name) => full[name] !== read[name])) throw new Error(`${note}: the draft's header runs past what the library reads; nothing was saved`);
+  return capped;
 }
 
 export async function capture(input: CaptureInput, deps: CaptureDeps): Promise<Captured> {

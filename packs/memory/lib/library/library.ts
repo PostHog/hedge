@@ -97,7 +97,8 @@ function markSeries(docs: Doc[], today: string): Doc[] {
   return docs.map((doc) => (doc.series && (doc.date ?? "") < (newest.get(doc.series) ?? "") ? { ...doc, status: "superseded" } : doc));
 }
 
-const parseAll = (root: string, files: string[], today: string) => markSeries(files.map((file) => parseDoc(file, redactSecrets(readFileSync(join(root, file), "utf8")).slice(0, headLimit))), today);
+export const readDoc = (path: string, text: string) => parseDoc(path, redactSecrets(text).slice(0, headLimit));
+const parseAll = (root: string, files: string[], today: string) => markSeries(files.map((file) => readDoc(file, readFileSync(join(root, file), "utf8"))), today);
 
 export function readLibrary(root: string, cacheFile?: string, today = isoDay()): Doc[] {
   if (!existsSync(root)) return [];
