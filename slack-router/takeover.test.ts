@@ -100,10 +100,11 @@ describe("a new pairing", () => {
   ])("that Slack refuses with 429 and Retry-After %s goes again once, after %i ms, and Slack takes it", async (retryAfter, waitMs) => {
     const one = await router();
     one.slackApi.answerBot("chat.postMessage", rateLimited, 429, retryAfter === "none" ? undefined : { "retry-after": retryAfter });
-    const retry = one.clock.scheduled(waitMs);
     await arrivedAfter(one, () => pairThroughSlack(one, person));
-    await retry;
-    await arrivedAfter(one, async () => one.clock.advance(waitMs));
+    one.clock.advance(waitMs - 1);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(one.slackApi.callsOf("chat.postMessage")).toHaveLength(1);
+    await arrivedAfter(one, async () => one.clock.advance(1));
     expect(directMessages(one)).toEqual([0, 1].map(() => ({ channel: person.user, text: pairedNotice("laptop"), ...quiet })));
     expect(one.slackApi.statusesOf("chat.postMessage")).toEqual([429, 200]);
   });
@@ -306,7 +307,7 @@ describe("pairing registrations", () => {
 
   test("a registration from a source that is no IP address is refused and closed, so quoted copies of one address with other ports get no buckets of their own", async () => {
     const one = await router({ clientAddressHeader: testSourceHeader });
-    for (const source of ['"198.51.100.7":1111', '"198.51.100.7":2222', '"198.51.100.7":3333', '"198.51.100.7":4444', "unknown"]) {
+    for (const source of ['"198.51.100.7":1111', '"198.51.100.7":2222', '"198.51.100.7":3333', '"198.51.100.7":4444', "unknown", '2001:db8::1%bad"tail', '[2001:db8::1%bad"tail]:1111']) {
       const hub = await TestHub.connect(one.router.url, undefined, source);
       expect(await hub.register("laptop")).toEqual({ type: "code-refused", triesLeft: 0 });
       expect(await hub.closed).toEqual({ code: 1000, reason: "registration ended" });
