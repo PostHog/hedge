@@ -116,7 +116,7 @@ test("a test carries when code names it only inside a longer word, in another la
   expect(await gateAfterTyping("#!/usr/bin/env python3\nfrom api.test.test_hog_function import test_create\n", "bin/worker")).toContain("review: HEAD not reviewed, last review covered <reviewed>");
 });
 
-test("a JS test carries when only a data file names it, and not when a module of any kind, a package manifest or a script imports it", async () => {
+test("a JS test carries when only a data file names it, and not when a module of any kind, a config or a script loads it", async () => {
   const gateAfterNaming = async (path: string, text: string) => {
     const pr = await checkout();
     await pr.commit("feature.ts", "export const greet = (name: string) => `hi ${name}`;\n");
@@ -133,6 +133,7 @@ test("a JS test carries when only a data file names it, and not when a module of
   expect(await gateAfterNaming("src/app.tsx", "import \"../feature.test.ts\";\n")).toContain("review: HEAD not reviewed, last review covered <reviewed>");
   expect(await gateAfterNaming("src/greeting.gts", "import \"../feature.test.ts\";\n")).toContain("review: HEAD not reviewed, last review covered <reviewed>");
   expect(await gateAfterNaming("package.json", "{ \"exports\": { \"./greet\": \"./feature.test.ts\" } }\n")).toContain("review: HEAD not reviewed, last review covered <reviewed>");
+  expect(await gateAfterNaming(".github/workflows/release.yml", "jobs:\n  release:\n    steps:\n      - run: bun ./feature.test.ts\n")).toContain("review: HEAD not reviewed, last review covered <reviewed>");
   expect(await gateAfterNaming("bin/check", "#!/usr/bin/env bun\nimport \"../feature.test.ts\";\n")).toContain("review: HEAD not reviewed, last review covered <reviewed>");
 });
 
