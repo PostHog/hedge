@@ -1233,6 +1233,20 @@ describe("a saved thread the hub follows through the router", () => {
     expect(again.told()).toEqual(["Added the meeting's Wispr notes to <https://github.com/example/notes/blob/main/notes/checkout.md|Checkout>."].map((text) => `:brain: ${text}`));
   });
 
+  test("a due Wispr look that finds no meeting notes but saves new replies tells the owner which note it changed", async () => {
+    const outcomes = await Promise.all([true, false].map(async (changed) => {
+      const statePath = join(temp.make("state-"), "slack-trigger.json");
+      const followed = { channel: "C1", threadTs: "1700000000.000100", latestTs: "1700000000.000200", failures: 0, markedBy: ownerId, markedTeam: "T0TEAM", eventId: "Ev1", source: "https://example.slack.com/archives/C1/p1700000000000100", capturedHash: "a".repeat(64), startedAt: 1_700_000_000_000, wisprLookAt: 1_700_000_000_000 };
+      writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: { "C1:1700000000.000100": followed } }));
+      const noNotes: Capture = async () => ({ path: "notes/checkout.md", title: "Checkout", url: "https://github.com/example/notes/blob/main/notes/checkout.md", updated: true, changed, wispr: "none" });
+      const { source, told } = await rig(replies(), { statePath, capture: noNotes });
+      await source.sync();
+      return told();
+    }));
+
+    expect(outcomes).toEqual([[":brain: Updated <https://github.com/example/notes/blob/main/notes/checkout.md|Checkout> from new replies in this thread. Check what changed."], []]);
+  });
+
   test("stops following without a save when its 31 days end while a Wispr look reads the thread, and its mark saves nothing again", async () => {
     const looks: string[] = [];
     const capture: Capture = async (input) => (looks.push(input.source), { path: "notes/checkout.md", title: "Checkout", url: "https://github.com/example/notes/blob/main/notes/checkout.md", updated: looks.length > 1, wispr: "pending" });

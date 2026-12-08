@@ -1,11 +1,11 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { redactSecrets, secretKinds } from "../../../base/hooks/secret-guard.ts";
 import type { ModelRow } from "../../../base/lib/models.ts";
 import { docUrl, stateDir, type Library } from "./config.ts";
 import { must, type Git } from "./git.ts";
 import { leanCommand, runLean } from "./lean-agent.ts";
-import { catalogName, field, oneLineTitle, parseDoc, readLibrary, renderCatalog } from "./library.ts";
+import { catalogName, field, isoDay, oneLineTitle, parseDoc, readLibrary, renderCatalog } from "./library.ts";
 import { readMaterial, type Material, type Sources } from "./source.ts";
 
 export type CaptureInput = { source: string; via: "slack" | "cli"; material?: string; canvases?: string[]; note?: string; startedAt?: string; markedBy?: string };
@@ -160,21 +160,26 @@ function withField(text: string, name: string, value: string | undefined): strin
   });
 }
 
-const namedByOwner = (series: string | undefined, note: string | undefined) => !!series && !!note?.includes(series);
+const namedByOwner = (series: string | undefined, note: string | undefined) => !!series && !!note?.toLowerCase().split(/[^a-z0-9-]+/).includes(series);
+const dayAfter = (day: string) => isoDay(new Date(Date.parse(day) + 86_400_000));
+
+function cappedTitle(text: string, path: string): string {
+  const title = parseDoc(path, text).title;
+  return title === oneLineTitle(title) ? text : withField(text, "title", oneLineTitle(title));
+}
 
 function guarded(text: string, path: string, existing: Existing | undefined, input: CaptureInput, today: string): string {
   const was = (name: string) => (existing ? field(existing.text, name) : undefined);
+  const note = existing?.path ?? "the new note";
   const date = parseDoc(path, text).date;
-  if (date && date > today) throw new Error(`${path} dates itself ${date}, after today; nothing was saved`);
+  if (date && date > dayAfter(today)) throw new Error(`${note}: the draft dates it after today; nothing was saved`);
   const status = field(text, "status");
-  if (status !== undefined && status !== was("status")) throw new Error(`${path} sets its status to ${status}; nothing was saved`);
-  if (field(text, "type") === "hub" && was("type") !== "hub") throw new Error(`${path} makes itself a hub; nothing was saved`);
+  if (status !== undefined && status !== was("status")) throw new Error(`${note}: the draft changes its status; nothing was saved`);
+  if (field(text, "type") === "hub" && was("type") !== "hub") throw new Error(`${note}: the draft makes it a hub; nothing was saved`);
   const drafted = field(text, "series");
   const series = existing ? was("series") : namedByOwner(drafted, input.note) ? drafted : undefined;
   const withStatus = status === was("status") ? text : withField(text, "status", was("status"));
-  const kept = series === drafted ? withStatus : withField(withStatus, "series", series);
-  const title = parseDoc(path, kept).title;
-  return title === oneLineTitle(title) ? kept : withField(kept, "title", oneLineTitle(title));
+  return series === drafted ? withStatus : withField(withStatus, "series", series);
 }
 
 export async function capture(input: CaptureInput, deps: CaptureDeps): Promise<Captured> {
@@ -194,7 +199,7 @@ export async function capture(input: CaptureInput, deps: CaptureDeps): Promise<C
     const topics = [...new Set(docs.flatMap((doc) => doc.topics))].sort();
     const draft = await deps.agent(capturePrompt(input, library, existing, today, material, topics));
     const wispr = wisprOf(draft, input, material);
-    const text = guarded(withSource(inert(draft.text, readLinks(input, material, existing)), input.source), existing?.path ?? draft.path, existing, input, today);
+    const text = guarded(withSource(inert(cappedTitle(lines(draft.text), existing?.path ?? draft.path), readLinks(input, material, existing)), input.source), existing?.path ?? draft.path, existing, input, today);
     if (found && existing && text === existing.text) {
       return { path: found.path, title: oneLineTitle(found.title), url: docUrl(library, found.path), updated: true, changed: false, text: existing.text, wispr };
     }
@@ -206,9 +211,10 @@ export async function capture(input: CaptureInput, deps: CaptureDeps): Promise<C
     if (secrets.length) throw new Error(`${path} holds a secret (${secrets.join(", ")}); nothing was saved`);
     const commit = async () => {
       const before = new Map(readLibrary(worktree, undefined, today).map((one) => [one.path, one.status]));
+      mkdirSync(dirname(join(worktree, path)), { recursive: true });
       writeFileSync(join(worktree, path), text);
       const after = readLibrary(worktree, undefined, today);
-      const retired = namedByOwner(doc.series, input.note) ? undefined : after.find((one) => one.path !== path && before.has(one.path) && one.status !== before.get(one.path));
+      const retired = namedByOwner(doc.series, input.note) ? undefined : after.find((one) => one.path !== path && before.has(one.path) && one.status === "superseded" && before.get(one.path) !== "superseded");
       if (retired) throw new Error(`${path} would mark ${retired.path} ${retired.status}; nothing was saved`);
       writeFileSync(join(worktree, catalogName), renderCatalog(after));
       await must(git, ["add", "--", path, catalogName], worktree);
@@ -222,10 +228,11 @@ export async function capture(input: CaptureInput, deps: CaptureDeps): Promise<C
       if (!pushed.code) break;
       if (attempt === 2) throw new Error(`the push to main kept failing; nothing was saved: ${(pushed.stderr || pushed.stdout).trim().split("\n").slice(-3).join(" ")}`);
       await must(git, ["fetch", "--quiet", "origin", "main"], worktree);
-      if ((await noteAt(base)) !== (await noteAt("origin/main"))) throw new Error(`${path} changed on main while the capture ran; nothing was saved. Add the link again to fold both in`);
-      await must(git, ["reset", "--quiet", "--hard", "origin/main"], worktree);
+      const fetched = (await must(git, ["rev-parse", "FETCH_HEAD"], worktree)).trim();
+      if ((await noteAt(base)) !== (await noteAt(fetched))) throw new Error(`${path} changed on main while the capture ran; nothing was saved. Add the link again to fold both in`);
+      await must(git, ["reset", "--quiet", "--hard", fetched], worktree);
       await commit();
-      base = (await must(git, ["rev-parse", "origin/main"], worktree)).trim();
+      base = fetched;
     }
     await git(["pull", "--quiet", "--ff-only"], root);
     return { path, title: doc.title, url: docUrl(library, path), updated: !!existing, changed: true, text, wispr };

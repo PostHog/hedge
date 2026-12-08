@@ -82,7 +82,7 @@ export function parseDoc(path: string, text: string): Doc {
 }
 
 export const titleLimit = 120;
-export const oneLineTitle = (title: string) => title.replace(/\s+/g, " ").trim().slice(0, titleLimit).trim();
+export const oneLineTitle = (title: string) => Array.from(title.replace(/\s+/g, " ").trim()).slice(0, titleLimit).join("").trim();
 export const isoDay = (at = new Date()) => at.toISOString().slice(0, 10);
 
 function markSeries(docs: Doc[], today: string): Doc[] {

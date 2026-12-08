@@ -1031,8 +1031,9 @@ async function lookAgainForWispr(entry: Followed, capture: Capture, deps: Trigge
   const key = `${entry.channel}:${entry.threadTs}`;
   try {
     const saved = await captureThread(entry.channel, entry.threadTs, capture, deps, "drop");
-    if (hasWispr(saved)) await tellWispr(entry, saved, deps);
-    else deps.log(`${key}: still no Wispr notes`);
+    if (hasWispr(saved)) return await tellWispr(entry, saved, deps);
+    deps.log(`${key}: still no Wispr notes`);
+    if (saved.changed !== false) await tellUpdated(entry, saved, deps);
   } catch (error) {
     if (deps.stop?.aborted) return void deps.log(`${key}: the hub stopped during the Wispr look, so it looks again once it starts again`);
     deps.log(`${key}: the Wispr look failed: ${(error as Error).message}`);

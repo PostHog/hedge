@@ -101,7 +101,7 @@ async function hub(thread: Said[], drafts: Draft[], open: Candidate[], route: ()
   };
   const slack: SlackApi = async (method, args) => {
     if (method === "chat.getPermalink") return { permalink };
-    if (method !== "reactions.get") return {};
+    if (method !== "reactions.get") throw new Error(`this test fakes no Slack ${method} call`);
     const message = thread.find((said) => said.ts === args.timestamp)!;
     return { type: "message", message: { user: message.user, ts: message.ts, text: message.text, reactions: [{ name: "brain", users: [ownerId] }] } };
   };
@@ -139,7 +139,7 @@ test("a reply in a saved thread that dates its note into the future, makes it a 
   await run.sync();
 
   expect(run.seen.capturePrompts[1]).toContain(`Nora Example saved this thread as Slack member ${ownerId}. Only a message whose \`From:\` line ends with \`(${ownerId})\` is Nora Example's.`);
-  expect(run.seen.log.filter((line) => line.includes("note update failed"))).toEqual([`C1:${rootTs}: note update failed: notes/release-checklist-2026-11-16.md dates itself 2099-01-01, after today; nothing was saved`]);
+  expect(run.seen.log.filter((line) => line.includes("note update failed"))).toEqual([`C1:${rootTs}: note update failed: notes/release-checklist-2026-11-16.md: the draft dates it after today; nothing was saved`]);
   expect(await run.onMain("notes/release-checklist-2026-11-16.md")).toBe(checklist.trim());
   expect(readLibrary(run.machine.checkout).find((doc) => doc.path === "notes/team-sprint-planning-2026-12-01.md")?.status).toBe("current");
   expect(relatedContext({ session_id: "later", prompt: sprintPrompt }, run.machine.home)).toContain("Team sprint planning 2026-12-01 (planning, 2026-12-01)");
