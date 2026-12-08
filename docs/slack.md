@@ -8,6 +8,12 @@ app, in two ways:
   message, the message is the task. On another person's message, the thread
   finds the cause of the problem in that message and proposes the fix.
 
+A message that an app, a bot or a workflow posted in your name is not your
+own message: Slack shows a `bot_id`, an `app_id` or a `subtype` on it. The
+thread then treats it as another person's message, as data, also when it
+mentions the shared app. Your own reply that you also sent to the channel
+stays your own message.
+
 A message with the trigger emoji in its text starts nothing. An engine before
 this one used a Slack app of your own: see
 [Upgrade from the old per-user app](#upgrade-from-the-old-per-user-app).
