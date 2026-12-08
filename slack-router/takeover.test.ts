@@ -198,6 +198,22 @@ describe("pairing registrations", () => {
     expect(await hub.nextOf("paired")).toMatchObject(person);
   });
 
+  test("a full router measures a registration's 2 minutes on the monotonic clock, so a wall clock jump of 3 minutes does not let a new registration end one 15 seconds old", async () => {
+    const one = await router({ clientAddressHeader: testSourceHeader });
+    const hub = await TestHub.connect(one.router.url, undefined, "203.0.113.19");
+    const registered = await hub.register("laptop");
+    if (registered.type !== "registered") throw new Error("not registered");
+    const pool = await Promise.all(Array.from({ length: 99 }, (_, index) => registerFrom(one, `203.0.113.${index + 20}`)));
+    expect(pool.every((registration) => "state" in registration)).toBe(true);
+    one.clock.advance(15_000);
+    one.clock.time = one.clock.now() + 3 * minute;
+    expect(await registerFrom(one, "198.51.100.1")).toEqual({ type: "code-refused", triesLeft: 0 });
+    const page = await signIn(one, new URL(registered.signInUrl).searchParams.get("state") ?? "");
+    expect(page.status).toBe(200);
+    hub.pasteCode((await codeOn(page)).code);
+    expect(await hub.nextOf("paired")).toMatchObject(person);
+  });
+
   test("a person who signs in on a second registration ends their first, so one member holds at most one", async () => {
     const one = await router({ clientAddressHeader: testSourceHeader });
     const first = await registerFrom(one, "203.0.113.10");
