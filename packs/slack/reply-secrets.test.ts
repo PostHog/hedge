@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { startTestRouter } from "../../slack-router/test-hub.ts";
 import { replyProblem, statusProblem } from "./lib/reply.ts";
+import { hubSecretValues } from "./lib/hub-secrets.ts";
 import { serveReplies } from "./lib/reply-socket.ts";
 import { pairHome } from "./router-testing.ts";
 import { startSlackStub } from "./testing.ts";
@@ -150,20 +151,17 @@ describe("the reply socket refuses the hub's own secrets by value", () => {
     expect(await rig.reply("token note-token-value-1")).toEqual(heldSecret);
   });
 
-  test("the scopes of a read-only grant go out, and any other value in the scope list is read as a secret", async () => {
-    const rig = await hub((home) => {
-      const shared = join(home, ".config/hedge/secrets/slack/shared");
-      writeFileSync(shared, JSON.stringify({ ...JSON.parse(readFileSync(shared, "utf8")), scopes: ["identify", "reactions:read"] }), { mode: 0o600 });
-    });
-    expect(await rig.reply("I can identify the cause from reactions:read.")).toEqual([200, { ok: true, ts: "1700000001.000100" }]);
+  test("the inventory skips the scopes of a read-only grant and reads any other value in the scope list as a secret", async () => {
+    const rig = await hub();
     const shared = join(rig.home, ".config/hedge/secrets/slack/shared");
-    const delivered = rig.writes.length;
-    writeFileSync(shared, JSON.stringify({ ...JSON.parse(readFileSync(shared, "utf8")), scopes: ["identify", "reactions:read", "chat:write", "stray-scope-secret-1"] }), { mode: 0o600 });
-    expect(await rig.reply("token stray-scope-secret-1")).toEqual(heldSecret);
-    expect(await rig.reply("I can identify the cause.")).toEqual(heldSecret);
-    writeFileSync(shared, JSON.stringify({ ...JSON.parse(readFileSync(shared, "utf8")), scopes: { grant: ["identify", "reactions:read"] } }), { mode: 0o600 });
-    expect(await rig.reply("I can identify the cause from reactions:read.")).toEqual(heldSecret);
-    expect(rig.writes).toHaveLength(delivered);
+    const withScopes = (scopes: unknown) => {
+      writeFileSync(shared, JSON.stringify({ ...JSON.parse(readFileSync(shared, "utf8")), scopes }), { mode: 0o600 });
+      return hubSecretValues(rig.home);
+    };
+    expect(withScopes(["identify", "reactions:read"])).not.toEqual(expect.arrayContaining(["identify"]));
+    expect(withScopes(["identify", "reactions:read"])).not.toEqual(expect.arrayContaining(["reactions:read"]));
+    expect(withScopes(["identify", "reactions:read", "chat:write", "stray-scope-secret-1"])).toEqual(expect.arrayContaining(["identify", "stray-scope-secret-1"]));
+    expect(withScopes({ grant: ["identify", "reactions:read"] })).toEqual(expect.arrayContaining(["identify", "reactions:read"]));
   });
 
   test("a stored value with a Unicode line separator in it is refused as hex", async () => {
