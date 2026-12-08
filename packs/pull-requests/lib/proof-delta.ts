@@ -81,11 +81,8 @@ export function testOnlyRange(reader: CommitReader, from: string, to: string) {
 }
 
 export type CarryBreak = { commit: string; why: string };
-export type BaseMerges = { clean: (commit: string) => string | undefined; resolved: (commit: string) => string | undefined };
-export const conflictMergeReason = "a merge of the base with a conflict resolution";
-export const otherMergeReason = "a merge of another branch, or a merge of the base that changes files";
-const walkLimit = 500;
 
+const walkLimit = 500;
 const short = (commit: string) => commit.slice(0, 12);
 const listed = (paths: string[]) => paths.length > 3 ? `${paths.slice(0, 3).join(", ")} and ${paths.length - 3} more` : paths.join(", ");
 const revertedBy = (reader: CommitReader, commit: string) => /^This reverts commit ([0-9a-f]{40})\b/m.exec(reader.message(commit) ?? "")?.[1];
@@ -106,17 +103,13 @@ function whyNotQuiet(reader: CommitReader, commit: string, parent: string) {
   return "a change the gate does not count as test-only";
 }
 
-function mergeBreak(merges: BaseMerges, commit: string) {
-  return merges.resolved(commit) ? conflictMergeReason : otherMergeReason;
-}
-
 function firstReviewed(reader: CommitReader, start: string, reviewed: Set<string>) {
   let commit: string | undefined = start;
   for (let steps = 0; commit && !reviewed.has(commit); steps++) commit = steps < walkLimit ? reader.parents(commit)?.[0] : undefined;
   return commit;
 }
 
-export function carryBreaks(reader: CommitReader, start: string, reviewed: Set<string>, merges: BaseMerges, restored: (commit: string) => boolean) {
+export function carryBreaks(reader: CommitReader, start: string, reviewed: Set<string>, restored: (commit: string) => boolean) {
   const from = firstReviewed(reader, start, reviewed);
   const breaks: CarryBreak[] = [];
   if (!from) return { from, breaks };
@@ -127,11 +120,6 @@ export function carryBreaks(reader: CommitReader, start: string, reviewed: Set<s
     const undone = cancelled.get(commit);
     if (undone) { cancelled.delete(commit); commit = undone; continue; }
     const parents: string[] = reader.parents(commit) ?? [];
-    if (parents.length > 1) {
-      if (!merges.clean(commit)) broken(commit, mergeBreak(merges, commit));
-      commit = parents[0];
-      continue;
-    }
     const step = quietStep(reader, commit);
     if (step?.cancels && from && reader.isAncestor(step.cancels.commit, from)) broken(commit, `a revert of ${short(step.cancels.commit)}, which the last read already covered, so it brings back code no read checked`);
     else if (step?.cancels) cancelled.set(step.cancels.commit, step.cancels.parent);

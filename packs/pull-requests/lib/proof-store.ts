@@ -56,12 +56,12 @@ export function openRounds(home: string, holds: (head: PullHead) => boolean = ()
   return eachPullRequest(home, (reviews, at) => entriesOf(reviews).filter(isReviewName).flatMap((round) => openRound(join(reviews, round), { ...at, round }, holds) ?? []));
 }
 
-export type ReviewedPull = { repository: string; pr: number; pullHead: PullHead };
+export type ReviewedPull = { repository: string; pr: number; commit: string; pullHead: PullHead };
 
 export function reviewedPulls(home: string, holds: (head: PullHead) => boolean): ReviewedPull[] {
   return eachPullRequest(home, (reviews, at) => {
     const latest = entriesOf(reviews).filter(isReviewName).flatMap((round) => reservationOf(join(reviews, round, "round.json")) ?? [])
       .sort((a, b) => a.startedAt.localeCompare(b.startedAt)).at(-1);
-    return latest && holds(latest.pullHead) ? [{ ...at, pullHead: latest.pullHead }] : [];
+    return latest && holds(latest.pullHead) ? [{ ...at, commit: latest.commit, pullHead: latest.pullHead }] : [];
   });
 }

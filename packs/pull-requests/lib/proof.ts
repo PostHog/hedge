@@ -1171,15 +1171,17 @@ function gateCarry(identity: ProofIdentity, finished: FinishedReview[], cleanBas
   return { counted, found: reviewedThrough(identity.commit, new Set(counted.map((review) => review.commit)), cleanBaseMerge, quietCommit, carryLimits, latestTree) };
 }
 
-export type CarryChecks = { cleanBaseMerge: CleanBaseMerge; quietCommit: QuietCommit; sameTree: SameTree };
-export type PushCarry = { level: Level; cap: number; spent: number; reviewed: string[]; carried: boolean };
+export type ReviewBudget = { level: Level; cap: number; spent: number };
 
-export async function pushCarry(home: string, identity: ProofIdentity, { cleanBaseMerge, quietCommit, sameTree }: CarryChecks): Promise<PushCarry | undefined> {
+export async function reviewBudget(home: string, identity: ProofIdentity): Promise<ReviewBudget | undefined> {
   const pin = await pinnedLevel(home, identity);
   if (!pin) return undefined;
-  const { spent } = await readsSpent(home, identity);
-  const { counted, found } = gateCarry(identity, await finishedReviews(home, identity), cleanBaseMerge, quietCommit, sameTree);
-  return { level: pin.level, cap: capOf({ level: pin.level }), spent, reviewed: counted.map((review) => review.commit), carried: found !== undefined };
+  return { level: pin.level, cap: capOf({ level: pin.level }), spent: (await readsSpent(home, identity)).spent };
+}
+
+export async function pushCarry(home: string, identity: ProofIdentity, quietCommit: QuietCommit, sameTree: SameTree) {
+  const { counted, found } = gateCarry(identity, await finishedReviews(home, identity), () => undefined, quietCommit, sameTree);
+  return { reviewed: counted.map((review) => review.commit), carried: found !== undefined };
 }
 
 async function carryForward(home: string, identity: ProofIdentity, found: ReturnType<typeof reviewedThrough>, readOnly = false) {

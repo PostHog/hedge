@@ -584,7 +584,7 @@ export function gitRisk(command: string, cwd: string, person: string, mainPushRe
 }
 
 export type Landing = { branch: string; source: string };
-export type Pushed = { repositories: string[]; unplaced: boolean; destinations: string[]; landing: Landing[]; dir: string; selectors: string[]; env: ReadonlyMap<string, string> };
+export type Pushed = { repositories: string[]; unplaced: boolean; destinations: string[]; landing: Landing[]; dir: string; selectors: string[]; env: ReadonlyMap<string, string>; prefixed: ReadonlySet<string> };
 
 function expandTags(specs: string[]) {
   const kept: string[] = [];
@@ -628,9 +628,12 @@ function updatedBranches(push: Push, repo: Repo, remote: string | undefined): La
 }
 
 const refMovers = new Set(["am", "checkout", "cherry-pick", "commit", "merge", "pull", "rebase", "reset", "revert", "switch", "update-ref"]);
+const pathForms = new Set(["checkout", "reset"]);
+
+const movesRef = ({ sub = "", args }: GitCall) => refMovers.has(sub) && !(pathForms.has(sub) && args.includes("--"));
 
 export const movesRefs = (command: string, cwd: string) => withDirectories(commandsIn(command), cwd)
-  .some(([call, directory]) => call.name === "git" && refMovers.has(gitCall(call.args, directory, call.env).sub ?? ""));
+  .some(([call, directory]) => call.name === "git" && movesRef(gitCall(call.args, directory, call.env)));
 
 export function pushesIn(command: string, cwd: string): Pushed[] {
   const pushes: Pushed[] = [];
@@ -644,7 +647,8 @@ export function pushesIn(command: string, cwd: string): Pushed[] {
     const repo = withSettings(found, settings);
     const remote = remoteOf(push, repo);
     const landing = updatedBranches(push, repo, remote.name);
-    pushes.push({ ...pushedRepositories(remote.urls), destinations: landing.map(({ branch }) => branch), landing, dir, selectors, env: call.env });
+    const prefixed = new Set(call.rawPrefix.flatMap((word) => word.match(/^([A-Za-z_]\w*)=/)?.[1] ?? []));
+    pushes.push({ ...pushedRepositories(remote.urls), destinations: landing.map(({ branch }) => branch), landing, dir, selectors, env: call.env, prefixed });
   }
   return pushes;
 }
