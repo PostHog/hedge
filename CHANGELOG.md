@@ -6,6 +6,23 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### The first final read of a critical PR needs a mutation sweep
+
+- On a PR whose merge-risk callout marks it critical in its Tier line or a
+  one-way door, `hedge proof review --scope final` refuses the first final
+  read until the PR has `mutation-sweep` evidence at HEAD. The refusal lists
+  each changed production hunk that no killed mutant covers, and the command
+  that saves the sweep.
+- Save the sweep with `hedge proof run --kind mutation-sweep -- <command>`.
+  The command prints one line per killed mutant:
+  `killed <path>:<line> by <test>`, or `equivalent <path>:<line> because <why>`
+  for a hunk that no mutant can change. A line covers the hunk of the diff
+  from the merge base to HEAD that holds it. Only output that
+  `hedge proof run` captured counts.
+- Later final reads, and PRs that are neither critical nor a one-way door,
+  need no sweep. `mutation-sweep` is no kind that `hedge proof require` owes,
+  so the gate and its judge never ask for it.
+
 ### `hedge proof gate --preview-judge` reads the judge early
 
 - `hedge proof gate --preview-judge` asks the gate's judge about the PR's

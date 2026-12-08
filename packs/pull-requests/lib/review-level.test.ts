@@ -153,7 +153,7 @@ test("the first read pins the level: a regrade, a level set, a raced or respelle
   const pinned = "Review level: low (set by 🤖 on 2026-10-25: seam check, pinned at the PR's first read)";
   expect((await pr.hedge("level")).output).toBe(pinned);
 
-  pr.pullRequestState({ body: graded("critical (b)", "high") });
+  pr.pullRequestState({ body: graded("non-critical", "high") });
   expect((await pr.hedge("level")).output).toBe(pinned);
   await expect(pr.hedge("level", "set", "high", "--reason", "touches the budget")).rejects.toThrow("The review level of example/product#42 is pinned at low by its first read. A level set, a regrade or a voided level decision changes nothing on this PR");
   await pr.decide("record", "--mark", "🤖", "--class", "review", "--pr", "Example/Product#42", "--question", "Which review level does Example/Product#42 get?", "--answer", "high", "--rejected", "Keep low", "--reason", "raced the first read");
@@ -171,7 +171,7 @@ test("the pin and the level set hold for the PR whatever case names its reposito
   const { pr } = await pullRequestAt(graded("non-critical", "medium"));
   fakeModel(pr, "REVIEWER", clean);
   await panel(pr, false);
-  pr.pullRequestState({ body: graded("critical (b)", "high") });
+  pr.pullRequestState({ body: graded("non-critical", "high") });
   const respelled = ["--repo", "Example/Product", "--pr", "42"];
   expect((await pr.hedge("level", ...respelled)).output).toBe("Review level: medium (derived: merge-risk grade medium, Tier non-critical, pinned at the PR's first read)");
   await expect(pr.hedge("level", "set", "high", "--reason", "respelled", ...respelled)).rejects.toThrow("The review level of Example/Product#42 is pinned at medium by its first read");
@@ -315,7 +315,7 @@ test("at review level medium the panel runs three lenses, a clean read counts, b
 });
 
 test("at review level high the panel adds the security lens, and the PR is done at its first clean read", async () => {
-  const { pr, reviewer } = await pullRequestAt(graded("critical (b)", "high"));
+  const { pr, reviewer } = await pullRequestAt(graded("non-critical", "high"));
   const { started, reviewed } = await panel(pr);
   expect(jsonLine(started.output).lenses.map(({ name }: { name: string }) => name)).toEqual(["fresh-eyes", "correctness", "risk", "design", "anti-overengineering", "security"]);
   const base = (await fixThenRead(pr, reviewer, reviewed, 1, major("greet 1"))).reviewed;

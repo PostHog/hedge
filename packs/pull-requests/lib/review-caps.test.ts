@@ -57,7 +57,7 @@ async function spendTo(pr: Checkout, reviewer: ReturnType<typeof fakeModel>, rea
   return ["review", "--scope", "final", "--base", base];
 }
 
-test.each([["low", 3, "non-critical"], ["medium", 4, "non-critical"], ["high", 5, "critical (b)"]] as const)("level %s stops at base cap %d reads without --agent, offers 2 post-stage --scope final reads, and unlocks known answers at the base cap", async (level, cap, tier) => {
+test.each([["low", 3, "non-critical"], ["medium", 4, "non-critical"], ["high", 5, "non-critical"]] as const)("level %s stops at base cap %d reads without --agent, offers 2 post-stage --scope final reads, and unlocks known answers at the base cap", async (level, cap, tier) => {
   const { pr, reviewer } = await pullRequestAt(level, tier, "auto");
   expect((await pr.hedge("level")).output).toStartWith(`Review level: ${level} (`);
   const next = await spendTo(pr, reviewer, cap);
@@ -73,7 +73,7 @@ test.each([["low", 3, "non-critical"], ["medium", 4, "non-critical"], ["high", 5
   expect((await pr.hedge("respond", "--round", "1", "responses.md")).code).toBe(0);
 });
 
-test.each([["low", "auto", "non-critical", 3], ["medium", "full", "non-critical", 4], ["high", "auto", "critical (b)", 5]] as const)("at level %s in mode %s, --agent runs up to 2 narrow --scope final reads past base cap %d and stops at the hard ceiling", async (level, mode, tier, cap) => {
+test.each([["low", "auto", "non-critical", 3], ["medium", "full", "non-critical", 4], ["high", "auto", "non-critical", 5]] as const)("at level %s in mode %s, --agent runs up to 2 narrow --scope final reads past base cap %d and stops at the hard ceiling", async (level, mode, tier, cap) => {
   const { pr, reviewer } = await pullRequestAt(level, tier, mode);
   const ceiling = cap + 2;
   const atCeiling = await spendTo(pr, reviewer, ceiling, cap);

@@ -192,6 +192,10 @@ _Avoid_: Diff size, LOC
 A pushed head that the author marks with `hedge proof candidate` after fixing every finding of a review round and pushing once. With the setting `pull-requests.gateOnCandidate` on, `hedge proof gate` and its judge run only on a candidate, and the final CI wait, the approval bot, and the ready mark wait for one. Each mark is one file, `~/.local/state/hedge/candidates/<owner>/<repo>/<pr>/<commit>`, with the repository name in lower case.
 _Avoid_: Release candidate, final head
 
+**Mutation sweep**:
+Proof that a test kills a mutant in each changed production hunk of a pull request. `hedge proof run --kind mutation-sweep` saves it at HEAD, one line `killed <path>:<line> by <test>` per mutant, or `equivalent <path>:<line> because <why>` for a hunk that no mutant can change. The first final read of a pull request that is critical or a one-way door refuses until the sweep covers every hunk.
+_Avoid_: Mutation test, coverage report
+
 **Stop rule**:
 A review round runs after another review only when the latest finished review, a round or a final read, found a bug in production code that the pull request introduced. Such a finding states its severity as blocker or major, and its location field names a production file or no file. It is not a TESTS item, none of its fields starts with `[base]`, and it is not answered rejected or known. Without one, `hedge proof review` refuses the round and prints what the review level allows next. The first panel of a pull request still runs, since the gate needs it. Fixes since the last round get a final read.
 _Avoid_: Round limit, cutoff

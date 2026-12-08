@@ -168,7 +168,7 @@ test("explicit --agent read on a carried test-only commit still hits the cut bra
   const pr = await checkout();
   inMode(pr, "auto");
   await pr.commit("feature.ts", "greet\n");
-  pr.pullRequestState({ body: graded("critical (b)", "high") });
+  pr.pullRequestState({ body: graded("non-critical", "high") });
   await pr.hedge("require", "--none", "--reason", "docs only");
   let base = await runPanel(pr);
   for (const read of [1, 2, 3]) base = await readWithBlocker(pr, read, base);
@@ -192,7 +192,7 @@ test("a failing conflict-resolution merge read counts as the third failing read 
   const pr = await checkout();
   inMode(pr, "auto");
   await pr.commit("feature.ts", "greet\n");
-  pr.pullRequestState({ body: graded("critical (b)", "high") });
+  pr.pullRequestState({ body: graded("non-critical", "high") });
   await pr.hedge("require", "--none", "--reason", "docs only");
   let base = await runPanel(pr);
   base = await readWithBlocker(pr, 1, base);
@@ -215,7 +215,7 @@ test("a clean automatic quiet refresh after 31 test-only commits diffs only from
   const pr = await checkout();
   inMode(pr, "auto");
   await pr.commit("feature.ts", "greet\n");
-  pr.pullRequestState({ body: graded("critical (b)", "high") });
+  pr.pullRequestState({ body: graded("non-critical", "high") });
   await pr.hedge("require", "--none", "--reason", "docs only");
   let base = await runPanel(pr);
   for (const read of [1, 2, 3]) base = await readWithBlocker(pr, read, base);
@@ -240,7 +240,7 @@ test("an automatic quiet refresh on a branch returned to an earlier reviewed com
   const pr = await checkout();
   inMode(pr, "auto");
   await pr.commit("feature.ts", "greet\n");
-  pr.pullRequestState({ body: graded("critical (b)", "high") });
+  pr.pullRequestState({ body: graded("non-critical", "high") });
   await pr.hedge("require", "--none", "--reason", "docs only");
   const branchPoint = await runPanel(pr);
   let side = branchPoint;
@@ -261,7 +261,7 @@ test("respond takes the budget lock so a concurrent answer change cannot slip pa
   const pr = await checkout();
   inMode(pr, "auto");
   await pr.commit("feature.ts", "greet\n");
-  pr.pullRequestState({ body: graded("critical (b)", "high") });
+  pr.pullRequestState({ body: graded("non-critical", "high") });
   await pr.hedge("require", "--none", "--reason", "docs only");
   let base = await runPanel(pr);
   base = await readWithBlocker(pr, 1, base);
@@ -300,7 +300,7 @@ test("changing an answer to fixed between weighing and reserving rejects the res
   const pr = await checkout();
   inMode(pr, "auto");
   await pr.commit("feature.ts", "greet\n");
-  pr.pullRequestState({ body: graded("critical (b)", "high") });
+  pr.pullRequestState({ body: graded("non-critical", "high") });
   await pr.hedge("require", "--none", "--reason", "docs only");
   let base = await runPanel(pr);
   base = await readWithBlocker(pr, 1, base);

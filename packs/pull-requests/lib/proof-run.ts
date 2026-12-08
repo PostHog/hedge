@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { constants, tmpdir } from "node:os";
 import { mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { proofKind, pullRequestDirectory, saveProof, uiWalkRule, writeJson } from "./proof.ts";
+import { evidenceKind, pullRequestDirectory, saveProof, uiWalkRule, writeJson } from "./proof.ts";
 import { runRecordPath, type Provenance } from "./proof-provenance.ts";
 import { redactSecrets } from "../../base/hooks/secret-guard.ts";
 
@@ -23,7 +23,7 @@ const forwarded: NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
 const signalExit = (signal: NodeJS.Signals) => 128 + (constants.signals[signal] ?? 0);
 
 export async function runProof({ home, pr, kind, command, cwd, env, print, io = {}, now = () => new Date() }: ProofRun): Promise<number> {
-  const owed = proofKind(kind);
+  const owed = evidenceKind(kind);
   if (owed === "ui-walk") throw new Error(uiWalkRule);
   const refuse = (problem: string, code: number) => { print(redactSecrets(`hedge proof run: ${problem}; nothing saved`)); return code; };
   const git: GitRead = (args, at) => gitRead(args, at, env);
