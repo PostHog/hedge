@@ -20,6 +20,12 @@ To start, copy [`examples/starter-pack/`](../examples/starter-pack/).
 | Pack repo | `packs/<name>/pack.json` and the files it names | `hedge packs --add <name>` |
 | **Skills-only repo** | `skills/<name>/SKILL.md` or `skills/<group>/<name>/SKILL.md`, and no `packs/` folder | Add `<source>:<path>` to `overrides.skills` in the profile's `hedge.json`, or name the skill in another skill's `metadata.requires` |
 
+For a skills-only repo, the source gate fetches only the `skills/` folder.
+It ignores every other file, such as a README, a changelog, or a link at
+the top of the repo, and the hard limits below count only the files in
+`skills/`. A repo that has a `packs/` folder is a pack repo, and the gate
+checks all of its files.
+
 A pack repo can hold more than one pack. Each pack lives in its own folder,
 and its `name` equals the folder name. A pack name can not be one that
 another source of the person already ships.

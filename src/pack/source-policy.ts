@@ -199,6 +199,12 @@ export function validateTreeLayout(entries: ReadonlyArray<Omit<TreeEntry, "size"
   return problems;
 }
 
+const isUnder = (folder: string) => (entry: { path: string }) => entry.path.toLowerCase().startsWith(`${folder}/`);
+
+export function inspectedEntries<T extends { path: string }>(entries: ReadonlyArray<T>): T[] {
+  return entries.some(isUnder("packs")) ? [...entries] : entries.filter(isUnder("skills"));
+}
+
 export function validateTreeEntries(entries: ReadonlyArray<TreeEntry>): string[] {
   const problems = validateTreeLayout(entries);
   const images = entries.filter((entry) => isImagePath(entry.path));

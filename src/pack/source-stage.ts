@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { checkParents } from "../files/install.ts";
 import { waitLock } from "../lock.ts";
 import { promptlessGitEnv } from "../repo-env.ts";
-import { isFullCommitSha, readNoFollow, repoHash, sourceLimits, validateRemoteRepo, validateTreeEntries, validateTreeLayout, type FileMode, type SourceFile, type TreeEntry } from "./source-policy.ts";
+import { inspectedEntries, isFullCommitSha, readNoFollow, repoHash, sourceLimits, validateRemoteRepo, validateTreeEntries, validateTreeLayout, type FileMode, type SourceFile, type TreeEntry } from "./source-policy.ts";
 
 export type FetchedFile = SourceFile & { sha256: string };
 export type QuarantinedSource = { outcome: "fetched"; bareDir: string; repoKey: string; url: string; commitSha: string; entries: FetchedFile[]; cleanup(): Promise<void> };
@@ -327,6 +327,8 @@ function parseTree(bytes: Uint8Array): { entries: ListedEntry[]; problems: strin
   return { entries, problems };
 }
 
+const inspectedTree = (tree: { entries: ListedEntry[]; problems: string[] }) => ({ entries: inspectedEntries(tree.entries), problems: tree.problems });
+
 const fetchFlags = ["fetch", "-q", "--depth", "1", "--no-tags"];
 
 async function boundedFetch(dir: string, ctx: RunContext, filter: string, url: string, commitSha: string, maxFileBytes: number, maxStoreBytes: number) {
@@ -357,14 +359,14 @@ async function fetchedBlobsOrRefusal(dir: string, ctx: RunContext, git: Git, url
   await boundedFetch(dir, ctx, "--filter=blob:none", url, commitSha, maxTreePackBytes, maxTreePackBytes);
   if (text(await git(["rev-parse", "--verify", `${commitSha}^{commit}`], maxControlBytes)).trim() !== commitSha) throw new Error(`${commitSha} is not a commit`);
   await checkMetadataSizes(git, commitSha);
-  const layout = parseTree(await git(["ls-tree", "-r", "-z", commitSha], maxListingBytes));
+  const layout = inspectedTree(parseTree(await git(["ls-tree", "-r", "-z", commitSha], maxListingBytes)));
   const layoutProblems = [...layout.problems, ...validateTreeLayout(layout.entries)];
   if (layoutProblems.length) return { refused: layoutProblems };
   await boundedFetch(dir, ctx, `--filter=blob:limit=${sourceLimits.imageBytes + 1}`, url, commitSha, maxBlobPackBytes, maxTreePackBytes + maxBlobPackBytes);
   const missing = new Set(text(await git(["rev-list", "--objects", "--missing=print", commitSha], maxListingBytes)).split("\n").filter((line) => line.startsWith("?")).map((line) => line.slice(1).trim()));
   const oversized = layout.entries.filter((entry) => missing.has(entry.oid)).map((entry) => `${entry.path} is over the 512 KB fetch limit`);
   if (oversized.length) return { refused: oversized };
-  const listed = parseTree(await git(["ls-tree", "-r", "-l", "-z", commitSha], maxListingBytes));
+  const listed = inspectedTree(parseTree(await git(["ls-tree", "-r", "-l", "-z", commitSha], maxListingBytes)));
   const problems = [...listed.problems, ...validateTreeEntries(listed.entries)];
   return problems.length ? { refused: problems } : { entries: listed.entries };
 }
