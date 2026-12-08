@@ -71,7 +71,8 @@ test("install on the hub downloads the pinned release, checks it, and writes a l
   expect(calls.some((call) => call.startsWith("install -m 0755 ") && call.endsWith(join(dataDir(home), "cli-proxy-api")))).toBe(true);
   const config = readFileSync(join(dataDir(home), "config.yaml"), "utf8");
   expect(config.split("\n")[0]).toBe("# Managed by Hedge CLI proxy.");
-  for (const line of ['host: "127.0.0.1"', "port: 8317", "  allow-remote: false", "  disable-control-panel: true", `  - "${clientKey}"`, '  strategy: "fill-first"', "  session-affinity: true", "  force-model-prefix: true", "usage-statistics-enabled: true", "redis-usage-queue-retention-seconds: 3600", `auth-dir: "${join(dataDir(home), "auth")}"`]) expect(config).toContain(`${line}\n`);
+  expect(config).toContain(`routing:\n  strategy: "fill-first"\n  session-affinity: true\n  session-affinity-ttl: "1h"\n  force-model-prefix: true\n`);
+  for (const line of ['host: "127.0.0.1"', "port: 8317", "  allow-remote: false", "  disable-control-panel: true", `  - "${clientKey}"`, '  strategy: "fill-first"', "  session-affinity: true", "usage-statistics-enabled: true", "redis-usage-queue-retention-seconds: 3600", `auth-dir: "${join(dataDir(home), "auth")}"`]) expect(config).toContain(`${line}\n`);
   expect(Bun.YAML.parse(config)).toMatchObject({ "usage-statistics-enabled": true, "redis-usage-queue-retention-seconds": 3600 });
   const unit = readFileSync(unitFile(home), "utf8");
   expect(unit).toContain(`ExecStart=${join(dataDir(home), "cli-proxy-api")} -config ${join(dataDir(home), "config.yaml")}`);

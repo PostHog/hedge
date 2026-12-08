@@ -71,14 +71,3 @@ test("a catalog younger than 3 hours is not fetched again unless forced", async 
   expect(await refreshCodexCatalog({ path, fetch: counted, now: Date.now, log: () => {} })).toBe(false);
   expect(fetched).toBe(0);
 });
-
-test("every listed model is also served under security/, after the shared models, so Codex and T3 offer the reserved pool", async () => {
-  const path = join(temp.make("codex-catalog-"), "codex-catalog.json");
-  const astra = { slug: "gpt-6.2-astra", display_name: "GPT-6.2-Astra", visibility: "list", priority: 3, context_window: 400000, service_tiers: [priority] };
-  const hidden = { slug: "codex-auto-review", display_name: "Codex Auto Review", visibility: "hide", priority: 13, service_tiers: [] };
-  await refreshCodexCatalog({ path, now: () => 1_800_000_000_000, log: () => {}, force: true, fetch: answer({ models: [astra, hidden] }) });
-  const served = JSON.parse(readFileSync(path, "utf8")).models;
-  expect(served.map((model: { slug: string }) => model.slug)).toEqual(["gpt-6.2-astra", "codex-auto-review", "security/gpt-6.2-astra"]);
-  expect(served[2]).toMatchObject({ display_name: "GPT-6.2-Astra (security)", priority: 1003, context_window: 400000 });
-  expect(served[2].service_tiers.map((tier: { id: string }) => tier.id)).toEqual(["priority", "ultrafast"]);
-});

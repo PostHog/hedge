@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { requireHubRole, stateDir, writeStateFile } from "./hub-job.ts";
 import type { Fetch } from "../../mcp-gateway/lib/client.ts";
-import { refreshCodexCatalog, securityPool } from "./codex-catalog.ts";
+import { refreshCodexCatalog } from "./codex-catalog.ts";
 import { proxyUrl } from "../../../src/adapters/provider-config/proxy-route.ts";
 
 export { proxyUrl };
@@ -32,7 +32,8 @@ export const modelRegistryPath = (home: string) => join(proxyDir(home), "models-
 export const managementPattern = /^MANAGEMENT_PASSWORD=([0-9a-f]{64})\n$/;
 const usageUrl = "https://api.anthropic.com/api/oauth/usage";
 const profileUrl = "https://api.anthropic.com/api/oauth/profile";
-const teamPlans = new Set(["team", "business", "enterprise", "claude_team", "claude_enterprise"]);
+export const securityPool = "security";
+const teamPlan = /team|business|enterprise/;
 const codexUsageUrl = "https://chatgpt.com/backend-api/wham/usage";
 const providerNames: Record<Provider, string> = { claude: "Claude", codex: "Codex" };
 const signInBlocks = ["invalid_grant", "unauthorized", "authentication_error", "permission_error"];
@@ -116,12 +117,11 @@ export async function balance(options: Balance): Promise<void> {
   const enabled = files.filter((file) => (file.provider === "claude" || file.provider === "codex") && file.auth_index && (!file.disabled || (file.provider === "claude" && pausedBefore.has(file.name))));
   const all = await Promise.all(enabled.map(async (file): Promise<Credential> => {
     const provider = file.provider as Provider;
-    const usage = provider === "codex" ? await readCodexUsage(call, file.auth_index!, codexAccount(file)) : await readUsage(call, file.auth_index!);
-    const plan = provider === "codex" ? usage?.plan : await readClaudePlan(call, file.auth_index!);
+    const { usage, plan } = provider === "codex" ? await readCodexUsage(call, file.auth_index!, codexAccount(file)) : { usage: await readUsage(call, file.auth_index!), plan: await readClaudePlan(call, file.auth_index!) };
     const reserved = await readReserved(call, file.name);
     return {
       name: file.name, authIndex: file.auth_index!, provider, priority: file.priority ?? 0, quotaCooldown: quotaCooldown(file), blocked: blocked(file), usage,
-      ...(loginExpired(file) ? { loginExpired: true as const } : {}), ...(file.disabled ? { paused: true as const } : {}), ...(plan === undefined ? {} : { teamPlan: teamPlans.has(plan) }), ...(reserved === undefined ? {} : { reserved }),
+      ...(loginExpired(file) ? { loginExpired: true as const } : {}), ...(file.disabled ? { paused: true as const } : {}), ...(plan === undefined ? {} : { teamPlan: teamPlan.test(plan) }), ...(reserved === undefined ? {} : { reserved }),
     };
   }));
   await reservePool(all, options, call);
@@ -170,13 +170,18 @@ export async function balance(options: Balance): Promise<void> {
 }
 
 export function poolChanges(credentials: Credential[]): Array<{ credential: Credential; reserve: boolean }> {
-  return credentials.filter((credential) => credential.teamPlan !== undefined && credential.teamPlan !== (credential.reserved ?? false)).map((credential) => ({ credential, reserve: credential.teamPlan! }));
+  return credentials.filter((credential) => credential.teamPlan !== undefined && credential.reserved !== undefined && credential.teamPlan !== credential.reserved).map((credential) => ({ credential, reserve: credential.teamPlan! }));
 }
 
 async function reservePool(credentials: Credential[], options: Balance, call: Call): Promise<void> {
   for (const { credential, reserve } of poolChanges(credentials)) {
+    const write = options.dryRun ? Promise.resolve() : call("auth-files/fields", { method: "PATCH", body: JSON.stringify({ name: credential.name, prefix: reserve ? securityPool : "" }) });
+    const failed = await write.then(() => undefined, (error: Error) => error.message);
+    if (failed) {
+      options.log(`${label(credential)}: could not change its pool: ${failed}`);
+      continue;
+    }
     options.log(reserve ? `${label(credential)}: reserved for ${securityPool}/ models, since it is on a team plan` : `${label(credential)}: back in the shared pool, since it left its team plan`);
-    if (!options.dryRun) await call("auth-files/fields", { method: "PATCH", body: JSON.stringify({ name: credential.name, prefix: reserve ? securityPool : "" }) });
     credential.reserved = reserve;
   }
 }
@@ -248,30 +253,34 @@ function codexAccount(file: AuthFile): string | undefined {
   return typeof account === "string" && accountPattern.test(account) ? account : undefined;
 }
 
-async function readCodexUsage(call: Call, authIndex: string, account: string | undefined): Promise<Usage | undefined> {
+async function readCodexUsage(call: Call, authIndex: string, account: string | undefined): Promise<{ usage?: Usage; plan?: string }> {
   try {
     const header = { Authorization: "Bearer $TOKEN$", ...(account ? { "Chatgpt-Account-Id": account } : {}) };
     const response = (await call("api-call", { method: "POST", body: JSON.stringify({ auth_index: authIndex, method: "GET", url: codexUsageUrl, header }) })) as { status_code: number; body: string };
-    if (response.status_code !== 200) return undefined;
+    if (response.status_code !== 200) return {};
     const raw = JSON.parse(response.body) as { plan_type?: unknown; rate_limit?: CodexLimit; additional_rate_limits?: { rate_limit?: CodexLimit }[] };
     const plan = typeof raw.plan_type === "string" ? raw.plan_type.trim().toLowerCase() : undefined;
-    const usage: Usage = { scoped: [], ...(plan === undefined ? {} : { plan }) };
-    for (const [index, limit] of [raw.rate_limit, ...(raw.additional_rate_limits ?? []).map((item) => item?.rate_limit)].entries()) {
-      if (typeof limit?.allowed !== "boolean" || typeof limit.limit_reached !== "boolean" || !limit.primary_window) return undefined;
-      for (const value of [limit.primary_window, limit.secondary_window]) {
-        if (value == null) continue;
-        const read = codexWindow(value);
-        if (!read) return undefined;
-        const id = index === 0 ? codexWindowId(value.limit_window_seconds) : undefined;
-        const window = id ? { ...read, id } : read;
-        if (index === 0 && value.limit_window_seconds === 18_000 && !usage.fiveHour) usage.fiveHour = window;
-        else if (index === 0 && value.limit_window_seconds === 604_800 && !usage.sevenDay) usage.sevenDay = window;
-        else usage.scoped.push(window);
-      }
-      if (!limit.allowed || limit.limit_reached) usage.scoped.push({ utilization: 100 });
+    return { usage: codexWindows(raw, plan), ...(plan === undefined ? {} : { plan }) };
+  } catch { return {}; }
+}
+
+function codexWindows(raw: { rate_limit?: CodexLimit; additional_rate_limits?: { rate_limit?: CodexLimit }[] }, plan: string | undefined): Usage | undefined {
+  const usage: Usage = { scoped: [], ...(plan === undefined ? {} : { plan }) };
+  for (const [index, limit] of [raw.rate_limit, ...(raw.additional_rate_limits ?? []).map((item) => item?.rate_limit)].entries()) {
+    if (typeof limit?.allowed !== "boolean" || typeof limit.limit_reached !== "boolean" || !limit.primary_window) return undefined;
+    for (const value of [limit.primary_window, limit.secondary_window]) {
+      if (value == null) continue;
+      const read = codexWindow(value);
+      if (!read) return undefined;
+      const id = index === 0 ? codexWindowId(value.limit_window_seconds) : undefined;
+      const window = id ? { ...read, id } : read;
+      if (index === 0 && value.limit_window_seconds === 18_000 && !usage.fiveHour) usage.fiveHour = window;
+      else if (index === 0 && value.limit_window_seconds === 604_800 && !usage.sevenDay) usage.sevenDay = window;
+      else usage.scoped.push(window);
     }
-    return usage;
-  } catch { return undefined; }
+    if (!limit.allowed || limit.limit_reached) usage.scoped.push({ utilization: 100 });
+  }
+  return usage;
 }
 
 function codexWindow(raw: NonNullable<CodexWindow>): UsageWindow | undefined {

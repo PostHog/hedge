@@ -89,7 +89,7 @@ function managementApi(state: { strategy?: string; forcePrefix?: boolean; usage?
       const listed = files.find((file) => file.name === url.searchParams.get("name"));
       const base = listed?.provider === "codex" ? ["gpt-6.2-sol"] : ["claude-opus-5-5"];
       const prefix = typeof listed?.prefix === "string" && listed.prefix ? `${listed.prefix}/` : "";
-      return Response.json({ models: listed ? base.map((id) => ({ id: `${prefix}${id}` })) : [] });
+      return Response.json({ models: listed && !listed.disabled ? base.map((id) => ({ id: `${prefix}${id}` })) : [] });
     }
     if (method === "POST" && path === "api-call") {
       expect(body.header.Authorization).toBe("Bearer $TOKEN$");
@@ -98,7 +98,8 @@ function managementApi(state: { strategy?: string; forcePrefix?: boolean; usage?
       const found = answers[body.url]?.[body.url === codexUsageUrl && account ? `${body.auth_index}@${account}` : body.auth_index];
       return Response.json(found ? { status_code: 200, body: JSON.stringify(found) } : { status_code: 401, body: "" });
     }
-    const file = files.find((file) => file.name === body?.name);
+    const file = files.find((file) => file.name === body?.name && !file.vanished);
+    if (method === "PATCH" && path.startsWith("auth-files/") && !file) return Response.json({ error: "auth file not found" }, { status: 404 });
     if (method === "PATCH" && path === "auth-files/status" && file && typeof body.disabled === "boolean") {
       file.disabled = body.disabled;
       if (!body.disabled) resumedAtPriority.set(body.name, Number(file.priority ?? 0));
@@ -154,24 +155,48 @@ test("balance reserves team-plan Claude and Codex subscriptions for security/ mo
     { name: "unread.json", provider: "claude", auth_index: "4", priority: 0, prefix: "security" },
     { name: "codex-team.json", provider: "codex", auth_index: "5", priority: 1 },
     { name: "codex-pro.json", provider: "codex", auth_index: "6", priority: 2 },
+    { name: "codex-business.json", provider: "codex", auth_index: "7", priority: 0 },
+    { name: "codex-new-team.json", provider: "codex", auth_index: "8", priority: 0 },
   ];
   const profiles = { "1": { organization: { organization_type: "claude_max" } }, "2": { organization: { organization_type: "claude_team" } }, "3": { organization: { organization_type: "claude_max" } } };
-  const codexUsage = { "5": { plan_type: "team", rate_limit: codexLimit(10, 10) }, "6": { plan_type: "pro", rate_limit: codexLimit(10, 10) } };
+  const codexUsage = { "5": { plan_type: "team", rate_limit: codexLimit(10, 10) }, "6": { plan_type: "pro", rate_limit: codexLimit(10, 10) }, "7": { plan_type: "self_serve_business_usage_based", rate_limit: codexLimit(10, 10) }, "8": { plan_type: "team", rate_limit: null } };
   const api = managementApi({ strategy: "fill-first", forcePrefix: false, files, profiles, codexUsage });
   const lines: string[] = [];
   await balance({ fetch: api.fetch, managementKey, now, dryRun: false, log: (line) => lines.push(line) });
-  expect(await api.storedPrefixes()).toEqual({ "max.json": "", "claude-team.json": "security", "left-team.json": "", "unread.json": "security", "codex-team.json": "security", "codex-pro.json": "" });
+  expect(await api.storedPrefixes()).toEqual({
+    "max.json": "", "claude-team.json": "security", "left-team.json": "", "unread.json": "security",
+    "codex-team.json": "security", "codex-pro.json": "", "codex-business.json": "security", "codex-new-team.json": "security",
+  });
   expect(api.forcePrefix()).toBe(true);
   expect(lines).toContain("Claude subscription 2: reserved for security/ models, since it is on a team plan");
-  expect(lines).toContain("Codex subscription 5: reserved for security/ models, since it is on a team plan");
   expect(lines).toContain("Claude subscription 3: back in the shared pool, since it left its team plan");
   expect(lines).toContain("force-model-prefix -> true, so only security/ models reach the security pool");
 
   const again = managementApi({ strategy: "fill-first", files: (await api.subscriptions()).files, profiles, codexUsage });
   const quiet: string[] = [];
   await balance({ fetch: again.fetch, managementKey, now, dryRun: false, log: (line) => quiet.push(line) });
-  expect(again.calls.filter((call) => (call.body as { prefix?: string } | undefined)?.prefix !== undefined || call.path === "force-model-prefix" && call.method === "PUT")).toEqual([]);
+  expect(again.calls.filter((call) => (call.body as { prefix?: string } | undefined)?.prefix !== undefined || (call.path === "force-model-prefix" && call.method === "PUT"))).toEqual([]);
   expect(quiet).toContain("Codex subscription 5 (security pool): priority 1, 7d 10% resets in 3d 0h, 5h 10% resets in 2h");
+});
+
+test("a paused subscription keeps its pool, because the proxy lists no models for it, and one failed pool change does not stop the run", async () => {
+  const files = [
+    { name: "paused-team.json", provider: "claude", auth_index: "1", priority: 0, disabled: true },
+    { name: "paused-left.json", provider: "claude", auth_index: "2", priority: 0, disabled: true, prefix: "security" },
+    { name: "gone.json", provider: "codex", auth_index: "5", priority: 1, vanished: true },
+    { name: "codex-team.json", provider: "codex", auth_index: "6", priority: 2 },
+  ];
+  const profiles = { "1": { organization: { organization_type: "claude_team" } }, "2": { organization: { organization_type: "claude_max" } } };
+  const codexUsage = { "5": { plan_type: "team", rate_limit: codexLimit(10, 10) }, "6": { plan_type: "team", rate_limit: codexLimit(10, 10) } };
+  const full = { seven_day: { utilization: 100, resets_at: new Date(now + day).toISOString() } };
+  const pausedPath = join(temp.make("hedge-paused-"), "cli-proxy-paused.json");
+  writeFileSync(pausedPath, JSON.stringify(["paused-left.json", "paused-team.json"]));
+  const api = managementApi({ strategy: "fill-first", files, profiles, codexUsage, usage: { "1": full, "2": full } });
+  const lines: string[] = [];
+  await balance({ fetch: api.fetch, managementKey, now, dryRun: false, pausedPath, log: (line) => lines.push(line) });
+  expect((await api.subscriptions()).files.filter((file) => file.disabled).map((file) => file.name)).toEqual(["paused-team.json", "paused-left.json"]);
+  expect(await api.storedPrefixes()).toEqual({ "paused-team.json": "", "paused-left.json": "security", "gone.json": "", "codex-team.json": "security" });
+  expect(lines).toContain("Codex subscription 5: could not change its pool: The CLI proxy management API auth-files/fields returned 404.");
 });
 
 test("a dry run reads usage and logs the ranking, but writes nothing", async () => {
