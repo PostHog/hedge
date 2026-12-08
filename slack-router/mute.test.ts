@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SQL } from "bun";
 import { createCounts } from "./counts.ts";
-import { createSlackEvents } from "./events.ts";
-import { homeClick, muteClick, reactionAdded, slackSignature } from "./fake-slack.ts";
+import { createSlackEvents, eventOrderOf } from "./events.ts";
+import { channelIdChanged, homeClick, muteClick, reactionAdded, slackSignature } from "./fake-slack.ts";
 import { clickDeadlineMs } from "./home.ts";
 import { issuedAtOf, muteActions, muteKeyOf, readMute, signMute, type MuteButton } from "./mute-button.ts";
 import { createMuteClicks, muteButtonLifetimeMs, muteClickLimits, muteText, mutedMessageOf } from "./mute.ts";
@@ -13,7 +13,7 @@ import type { SlackAnswer, SlackCall } from "./slack-api.ts";
 import { markLifetimeMs, openStore, statusLifetimeMs, type Store, type ThreadPlace } from "./store.ts";
 import { connectPairedHub, startTestRouter, type TestHub, type TestRouter } from "./test-hub.ts";
 import type { Written } from "./wire.ts";
-import { createWrites, mutedAgain, mutedByOwner, statusLimits, unmuteUnknown, type QueueStatus } from "./writes.ts";
+import { createWrites, movedChannelsLimit, mutedAgain, mutedByOwner, statusLimits, unmuteUnknown, writeBudgetMs, type QueueStatus } from "./writes.ts";
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-mute-"));
 let databases = 0;
@@ -194,11 +194,11 @@ describe.each([
     const writer = await consented(store);
     expect(await store.muteThread(place, 0)).toBe("muted");
     expect(await store.unmuteThread(writer, place, hex(1))).toBe("unmuted");
-    expect(await store.muteOf(place)).toEqual({ muted: false, epoch: 1 });
+    expect(await store.muteOf(place)).toEqual({ muted: false, epoch: start });
     expect(await store.muteThread(place, 0)).toBe("stale");
-    expect(await store.muteOf(place)).toEqual({ muted: false, epoch: 1 });
-    expect(await store.muteThread(place, 1)).toBe("muted");
-    expect(await store.muteOf(place)).toEqual({ muted: true, epoch: 1 });
+    expect(await store.muteOf(place)).toEqual({ muted: false, epoch: start });
+    expect(await store.muteThread(place, start)).toBe("muted");
+    expect(await store.muteOf(place)).toEqual({ muted: true, epoch: start });
   });
 
   test("an unmute sent again with its key changes nothing, so a retry never clears a newer mute, and another key unmutes", async () => {
@@ -207,12 +207,12 @@ describe.each([
     expect(await store.muteThread(place, 0)).toBe("muted");
     expect(await store.unmuteThread(writer, place, hex(1))).toBe("unmuted");
     expect(await store.unmuteThread(writer, place, hex(1))).toBe("unmuted");
-    expect(await store.muteOf(place)).toEqual({ muted: false, epoch: 1 });
-    expect(await store.muteThread(place, 1)).toBe("muted");
+    expect(await store.muteOf(place)).toEqual({ muted: false, epoch: start });
+    expect(await store.muteThread(place, start)).toBe("muted");
     expect(await store.unmuteThread(writer, place, hex(1))).toBe("remuted");
-    expect(await store.muteOf(place)).toEqual({ muted: true, epoch: 1 });
+    expect(await store.muteOf(place)).toEqual({ muted: true, epoch: start });
     expect(await store.unmuteThread(writer, place, hex(2))).toBe("unmuted");
-    expect(await store.muteOf(place)).toEqual({ muted: false, epoch: 2 });
+    expect(await store.muteOf(place)).toEqual({ muted: false, epoch: start + 1 });
   });
 
   test("keeps every unmuteKey, so a late retry of an older key after a newer unmute and a new mute never clears that mute", async () => {
@@ -221,10 +221,10 @@ describe.each([
     expect(await store.muteThread(place, 0)).toBe("muted");
     expect(await store.unmuteThread(writer, place, hex(1))).toBe("unmuted");
     expect(await store.unmuteThread(writer, place, hex(2))).toBe("unmuted");
-    expect(await store.muteThread(place, 1)).toBe("muted");
+    expect(await store.muteThread(place, start)).toBe("muted");
     expect(await store.unmuteThread(writer, place, hex(1))).toBe("remuted");
     expect(await store.unmuteThread(writer, place, hex(2))).toBe("remuted");
-    expect(await store.muteOf(place)).toEqual({ muted: true, epoch: 1 });
+    expect(await store.muteOf(place)).toEqual({ muted: true, epoch: start });
   });
 
   test("checks the mark, the pairing and the opt-in on a retried key too, and records a key on a thread that is not muted, so its late retry never clears a later mute", async () => {
@@ -237,7 +237,7 @@ describe.each([
     expect(await store.chooseVisibleReplies(person, false, 2)).toBeDefined();
     expect(await store.unmuteThread(writer, place, hex(2))).toBe("refused");
     expect(await store.unmuteThread({ ...writer, id: "Ev0000000009" }, place, hex(2))).toBe("refused");
-    expect(await store.muteOf(place)).toEqual({ muted: false, epoch: 1 });
+    expect(await store.muteOf(place)).toEqual({ muted: false, epoch: start });
   });
 
   test("keeps every unmuteKey across a channel ID change", async () => {
@@ -246,13 +246,13 @@ describe.each([
     const writer = await consented(store, "G0000000001");
     expect(await store.muteThread(oldPlace, 0)).toBe("muted");
     expect(await store.unmuteThread(writer, oldPlace, hex(1))).toBe("unmuted");
-    expect(await store.muteThread(oldPlace, 1)).toBe("muted");
+    expect(await store.muteThread(oldPlace, start)).toBe("muted");
     expect(await store.unmuteThread(writer, oldPlace, hex(2))).toBe("unmuted");
-    expect(await store.moveMutedChannel(team, "G0000000001", "C0000000001")).toBe(1);
-    expect(await store.muteThread(place, 2)).toBe("muted");
+    expect(await store.moveMutedChannel(team, "G0000000001", "C0000000001", 100)).toEqual({ moved: 1, to: "C0000000001" });
+    expect(await store.muteThread(place, start + 1)).toBe("muted");
     expect(await store.unmuteThread(writer, oldPlace, hex(1))).toBe("remuted");
     expect(await store.unmuteThread(writer, oldPlace, hex(2))).toBe("remuted");
-    expect(await store.muteOf(place)).toEqual({ muted: true, epoch: 2 });
+    expect(await store.muteOf(place)).toEqual({ muted: true, epoch: start + 1 });
   });
 
   test("an unmute of a thread that was never muted keeps its epoch, so its first button still mutes", async () => {
@@ -301,7 +301,7 @@ describe.each([
     expect(await store.writeMark(person, 1, markId, root)).toMatchObject({ visibleReplies: true, muted: true, epoch: 0 });
     expect(await store.writeMark(person, 1, markId)).toMatchObject({ muted: false, epoch: 0 });
     expect(await store.unmuteThread(writer, place, hex(1))).toBe("unmuted");
-    expect(await store.writeMark(person, 1, markId, root)).toMatchObject({ muted: false, epoch: 1 });
+    expect(await store.writeMark(person, 1, markId, root)).toMatchObject({ muted: false, epoch: start });
   });
 
   test("a muted thread takes no status reservation and no edit, and an edit leaves the count and its time as they were", async () => {
@@ -319,7 +319,7 @@ describe.each([
     expect(await store.claimStatusEdit(statusPlace, 30, 5_000)).toBeUndefined();
     expect(await store.statusOf(statusPlace)).toEqual(before);
     expect(await store.unmuteThread(writer, place, hex(1))).toBe("unmuted");
-    expect(await store.claimStatusEdit(statusPlace, 30, 5_000, writer)).toEqual({ statusTs, edits: 1, epoch: 1 });
+    expect(await store.claimStatusEdit(statusPlace, 30, 5_000, writer)).toEqual({ statusTs, edits: 1, epoch: start + 5_000 });
     advance(5_000);
     expect(await store.chooseVisibleReplies(person, false, 2)).toBeDefined();
     expect(await store.claimStatusEdit(statusPlace, 30, 5_000, writer)).toBeUndefined();
@@ -343,12 +343,12 @@ describe.each([
     expect(await store.strippable(place, statusTs, 0, 1)).toBe(false);
     expect(await store.unmuteThread(writer, place, hex(1))).toBe("unmuted");
     advance(5_000);
-    expect(await store.claimStatusEdit(statusPlace, 30, 5_000, writer)).toEqual({ statusTs, edits: 1, epoch: 1 });
-    expect(await store.muteThread(place, 1)).toBe("muted");
-    expect(await store.strippable(place, statusTs, 0, 1)).toBe(false);
-    expect(await store.strippable(place, statusTs, 1, 1)).toBe(true);
+    expect(await store.claimStatusEdit(statusPlace, 30, 5_000, writer)).toEqual({ statusTs, edits: 1, epoch: start });
+    expect(await store.muteThread(place, start)).toBe("muted");
+    expect(await store.strippable(place, statusTs, 0, start)).toBe(false);
+    expect(await store.strippable(place, statusTs, 1, start)).toBe(true);
     expect(await store.chooseVisibleReplies(person, false, 2)).toBeDefined();
-    expect(await store.strippable(place, statusTs, 1, 1)).toBe(false);
+    expect(await store.strippable(place, statusTs, 1, start)).toBe(false);
   });
 
   test("a channel ID change moves the channel's mutes to the new ID, and where both IDs hold the thread it keeps a mute and the higher epoch", async () => {
@@ -361,18 +361,18 @@ describe.each([
     expect(await store.muteThread({ ...oldPlace, team: "T0000000009" }, 0)).toBe("unpaired");
     expect(await store.muteThread(place, 0)).toBe("muted");
     expect(await store.unmuteThread(writer, place, hex(1))).toBe("unmuted");
-    expect(await store.muteThread(place, 1)).toBe("muted");
+    expect(await store.muteThread(place, start)).toBe("muted");
     expect(await store.unmuteThread(writer, place, hex(2))).toBe("unmuted");
     advance(1_000);
-    expect(await store.moveMutedChannel(team, "G0000000001", "C0000000001")).toBe(2);
-    expect(await store.muteOf(place)).toEqual({ muted: true, epoch: 2 });
+    expect(await store.moveMutedChannel(team, "G0000000001", "C0000000001", 100)).toEqual({ moved: 2, to: "C0000000001" });
+    expect(await store.muteOf(place)).toEqual({ muted: true, epoch: start + 1 });
     expect(await store.muteOf({ ...other, channel: "C0000000001" })).toEqual({ muted: true, epoch: 0 });
-    expect(await store.muteOf(oldPlace)).toEqual({ muted: true, epoch: 2 });
+    expect(await store.muteOf(oldPlace)).toEqual({ muted: true, epoch: start + 1 });
     expect(await store.muteOf(other)).toEqual({ muted: true, epoch: 0 });
-    expect(await store.moveMutedChannel("T0000000009", "C0000000001", "C0000000002")).toBe(0);
-    expect(await store.muteOf(place)).toEqual({ muted: true, epoch: 2 });
-    expect(await store.moveMutedChannel(team, "G0000000001", "C0000000001")).toBe(0);
-    expect(await store.muteOf(place)).toEqual({ muted: true, epoch: 2 });
+    expect(await store.moveMutedChannel("T0000000009", "C0000000001", "C0000000002", 100)).toEqual({ moved: 0, to: "C0000000002" });
+    expect(await store.muteOf(place)).toEqual({ muted: true, epoch: start + 1 });
+    expect(await store.moveMutedChannel(team, "G0000000001", "C0000000001", 100)).toEqual({ moved: 0, to: "C0000000001" });
+    expect(await store.muteOf(place)).toEqual({ muted: true, epoch: start + 1 });
   });
 
   test("after a channel ID change, a mark, a status and a button on the old ID read and write the mute of the new ID", async () => {
@@ -382,7 +382,7 @@ describe.each([
     const statusPlace = { ...oldPlace, statusKey: statusKey() };
     expect(await store.reserveStatus(statusPlace, "token")).toBe(true);
     await store.postedStatus(statusPlace, "token", statusTs);
-    expect(await store.moveMutedChannel(team, "G0000000001", "C0000000001")).toBe(0);
+    expect(await store.moveMutedChannel(team, "G0000000001", "C0000000001", 100)).toEqual({ moved: 0, to: "C0000000001" });
     expect(await store.writeMark(person, 1, markId, root)).toMatchObject({ channel: "G0000000001", muteChannel: "C0000000001", muted: false });
     expect(await store.muteThread(oldPlace, 0)).toBe("muted");
     expect(await store.muteOf(place)).toEqual({ muted: true, epoch: 0 });
@@ -391,8 +391,8 @@ describe.each([
     expect(await store.liveStatusKeyOf(oldPlace, statusTs)).toEqual({ statusKey: statusKey(), muteChannel: "C0000000001" });
     expect(await store.strippable(oldPlace, statusTs, 0, 0)).toBe(true);
     expect(await store.unmuteThread(writer, oldPlace, hex(1))).toBe("unmuted");
-    expect(await store.muteOf(place)).toEqual({ muted: false, epoch: 1 });
-    expect(await store.claimStatusEdit(statusPlace, 30, 0, writer)).toEqual({ statusTs, edits: 1, epoch: 1 });
+    expect(await store.muteOf(place)).toEqual({ muted: false, epoch: start });
+    expect(await store.claimStatusEdit(statusPlace, 30, 0, writer)).toEqual({ statusTs, edits: 1, epoch: start });
   });
 
   test("a chained change G1 to C1 to C2 points every old ID straight at the newest, and a change back to an old ID drops its alias", async () => {
@@ -400,16 +400,35 @@ describe.each([
     const writer = await consented(store, "G0000000001");
     const at = (channel: string) => ({ ...place, channel });
     expect(await store.muteThread(at("G0000000001"), 0)).toBe("muted");
-    expect(await store.moveMutedChannel(team, "G0000000001", "C0000000001")).toBe(1);
-    expect(await store.moveMutedChannel(team, "C0000000001", "C0000000002")).toBe(1);
+    expect(await store.moveMutedChannel(team, "G0000000001", "C0000000001", 100)).toEqual({ moved: 1, to: "C0000000001" });
+    expect(await store.moveMutedChannel(team, "C0000000001", "C0000000002", 200)).toEqual({ moved: 1, to: "C0000000002" });
     for (const channel of ["G0000000001", "C0000000001", "C0000000002"]) expect(await store.muteOf(at(channel))).toEqual({ muted: true, epoch: 0 });
     expect(await store.writeMark(person, 1, markId, root)).toMatchObject({ muteChannel: "C0000000002", muted: true });
     expect(await store.unmuteThread(writer, at("G0000000001"), hex(1))).toBe("unmuted");
-    expect(await store.muteOf(at("C0000000002"))).toEqual({ muted: false, epoch: 1 });
-    expect(await store.moveMutedChannel(team, "C0000000002", "C0000000001")).toBe(1);
-    expect(await store.writeMark(person, 1, markId, root)).toMatchObject({ muteChannel: "C0000000001", epoch: 1 });
-    expect(await store.muteThread(at("C0000000002"), 1)).toBe("muted");
-    expect(await store.muteOf(at("C0000000001"))).toEqual({ muted: true, epoch: 1 });
+    expect(await store.muteOf(at("C0000000002"))).toEqual({ muted: false, epoch: start });
+    expect(await store.moveMutedChannel(team, "C0000000002", "C0000000001", 300)).toEqual({ moved: 1, to: "C0000000001" });
+    expect(await store.writeMark(person, 1, markId, root)).toMatchObject({ muteChannel: "C0000000001", epoch: start });
+    expect(await store.muteThread(at("C0000000002"), start)).toBe("muted");
+    expect(await store.muteOf(at("C0000000001"))).toEqual({ muted: true, epoch: start });
+  });
+
+  test("an unmute moves the epoch to at least its own time, so after the sweep deleted the row a new mute and unmute never give back an epoch a 31 day old button still carries", async () => {
+    const { store, advance } = await open();
+    const writer = await consented(store);
+    expect(await store.muteThread(place, 0)).toBe("muted");
+    expect(await store.unmuteThread(writer, place, hex(1))).toBe("unmuted");
+    const carried = (await store.muteOf(place)).epoch;
+    expect(carried).toBe(start);
+    advance(32 * day);
+    await store.sweep();
+    expect(await store.muteOf(place)).toEqual({ muted: false, epoch: 0 });
+    advance(3 * day);
+    const later = await consented(store, "C0000000001", "Ev0000000002");
+    expect(await store.muteThread(place, 0)).toBe("muted");
+    expect(await store.unmuteThread(later, place, hex(2))).toBe("unmuted");
+    expect((await store.muteOf(place)).epoch).toBe(start + 35 * day);
+    expect(await store.muteThread(place, carried)).toBe("stale");
+    expect(await store.muteOf(place)).toEqual({ muted: false, epoch: start + 35 * day });
   });
 
   test("the hourly sweep deletes a row 32 days after its last change, and keeps a younger one", async () => {
@@ -441,10 +460,10 @@ test("the hourly sweep deletes an unmuteKey and a channel alias 32 days after th
   expect(await store.claim(person, 1, "Ev0000000001", { channel: "C0000000001", ts: root, threadTs: "" })).toBe("inserted");
   const writer = { ...person, generation: 1, id: "Ev0000000001" };
   expect(await store.unmuteThread(writer, place, hex(1))).toBe("unmuted");
-  expect(await store.moveMutedChannel(team, "G0000000001", "C0000000001")).toBe(0);
+  expect(await store.moveMutedChannel(team, "G0000000001", "C0000000001", 100)).toEqual({ moved: 0, to: "C0000000001" });
   time += day;
   expect(await store.unmuteThread(writer, place, hex(2))).toBe("unmuted");
-  expect(await store.moveMutedChannel(team, "G0000000002", "C0000000001")).toBe(0);
+  expect(await store.moveMutedChannel(team, "G0000000002", "C0000000001", 200)).toEqual({ moved: 0, to: "C0000000001" });
   time += statusLifetimeMs - day - 1;
   await store.sweep();
   expect(await database`SELECT unmute_key FROM unmute_keys ORDER BY unmute_key`).toEqual([{ unmute_key: hex(1) }, { unmute_key: hex(2) }]);
@@ -453,6 +472,78 @@ test("the hourly sweep deletes an unmuteKey and a channel alias 32 days after th
   await store.sweep();
   expect(await database`SELECT unmute_key FROM unmute_keys`).toEqual([{ unmute_key: hex(2) }]);
   expect(await database`SELECT old_channel FROM channel_aliases`).toEqual([{ old_channel: "G0000000002" }]);
+});
+
+describe("channel ID changes that Slack sends late or again", () => {
+  const G1 = "G0000000001";
+  const C1 = "C0000000001";
+  const C2 = "C0000000002";
+  const movedStore = async () => {
+    const url = databaseFile();
+    const store = await openStore(url, { now: () => start, after: () => () => undefined, counts: createCounts(() => start, () => undefined) });
+    closers.push(store.close);
+    const database = new SQL(url);
+    opened.push(database);
+    await store.resume(person, 1);
+    const at = (channel: string) => ({ ...place, channel });
+    expect(await store.muteThread(at(G1), 0)).toBe("muted");
+    const aliases = async () => {
+      const rows = (await database`SELECT old_channel, new_channel, event_order FROM channel_aliases ORDER BY old_channel`) as { old_channel: string; new_channel: string; event_order: unknown }[];
+      const pairs = rows.map((row) => [row.old_channel, row.new_channel, Number(row.event_order)] as const);
+      for (const [from, to] of pairs) {
+        expect(from).not.toBe(to);
+        expect(pairs.some(([other]) => other === to)).toBe(false);
+      }
+      return pairs;
+    };
+    const rowsAt = async () => ((await database`SELECT channel FROM muted_threads ORDER BY channel`) as { channel: string }[]).map((row) => row.channel);
+    return { store, at, aliases, rowsAt };
+  };
+
+  test("a retry of G1 to C1 after C1 to C2 changes nothing, and both old IDs keep pointing at C2", async () => {
+    const { store, at, aliases, rowsAt } = await movedStore();
+    expect(await store.moveMutedChannel(team, G1, C1, 100)).toEqual({ moved: 1, to: C1 });
+    expect(await store.moveMutedChannel(team, C1, C2, 200)).toEqual({ moved: 1, to: C2 });
+    expect(await store.moveMutedChannel(team, G1, C1, 100)).toEqual({ moved: 0, to: C2 });
+    expect(await aliases()).toEqual([[C1, C2, 200], [G1, C2, 200]]);
+    expect(await rowsAt()).toEqual([C2]);
+    for (const channel of [G1, C1, C2]) expect(await store.muteOf(at(channel))).toEqual({ muted: true, epoch: 0 });
+  });
+
+  test("a G1 to C1 that arrives after C1 to C2 moves G1's rows straight to C2 and keeps C1 to C2", async () => {
+    const { store, at, aliases, rowsAt } = await movedStore();
+    expect(await store.moveMutedChannel(team, C1, C2, 200)).toEqual({ moved: 0, to: C2 });
+    expect(await store.moveMutedChannel(team, G1, C1, 100)).toEqual({ moved: 1, to: C2 });
+    expect(await aliases()).toEqual([[C1, C2, 200], [G1, C2, 100]]);
+    expect(await rowsAt()).toEqual([C2]);
+    for (const channel of [G1, C1, C2]) expect(await store.muteOf(at(channel))).toEqual({ muted: true, epoch: 0 });
+    expect(await store.moveMutedChannel(team, G1, C1, 100)).toEqual({ moved: 0, to: C2 });
+    expect(await aliases()).toEqual([[C1, C2, 200], [G1, C2, 100]]);
+  });
+
+  test("a later change back C2 to C1 moves the rows to C1 with no loop, and stale copies of the older changes then change nothing", async () => {
+    const { store, at, aliases, rowsAt } = await movedStore();
+    expect(await store.moveMutedChannel(team, G1, C1, 100)).toEqual({ moved: 1, to: C1 });
+    expect(await store.moveMutedChannel(team, C1, C2, 200)).toEqual({ moved: 1, to: C2 });
+    expect(await store.moveMutedChannel(team, C2, C1, 300)).toEqual({ moved: 1, to: C1 });
+    expect(await aliases()).toEqual([[C2, C1, 300], [G1, C1, 300]]);
+    expect(await rowsAt()).toEqual([C1]);
+    expect(await store.moveMutedChannel(team, C1, C2, 200)).toEqual({ moved: 0, to: C1 });
+    expect(await store.moveMutedChannel(team, G1, C1, 100)).toEqual({ moved: 0, to: C1 });
+    expect(await store.moveMutedChannel(team, C1, C1, 400)).toEqual({ moved: 0, to: C1 });
+    expect(await aliases()).toEqual([[C2, C1, 300], [G1, C1, 300]]);
+    expect(await rowsAt()).toEqual([C1]);
+    for (const channel of [G1, C1, C2]) expect(await store.muteOf(at(channel))).toEqual({ muted: true, epoch: 0 });
+  });
+
+  test("the alias table refuses a channel that points at itself", async () => {
+    const url = databaseFile();
+    const store = await openStore(url, { now: () => start, after: () => () => undefined, counts: createCounts(() => start, () => undefined) });
+    closers.push(store.close);
+    const database = new SQL(url);
+    opened.push(database);
+    expect(database`INSERT INTO channel_aliases (team, old_channel, new_channel, event_order, updated_at) VALUES (${team}, ${C1}, ${C1}, 1, 0)`).rejects.toThrow();
+  });
 });
 
 describe("the hub's threadMute ability", () => {
@@ -749,7 +840,7 @@ describe("visible writes on a muted thread", () => {
     expect(await write(hub, id, unmute())).toEqual({ ok: true });
     expect(await write(hub, id, status("after"))).toEqual({ ok: true });
     expect((await database`SELECT edits FROM mark_status`)[0]).toEqual({ edits: 1 });
-    expect(edited(one).blocks[2]).toEqual(muteBlock(buttonOf(key, 1, 1, place, issued + 60)));
+    expect(edited(one).blocks[2]).toEqual(muteBlock(buttonOf(key, start + 60_000, 1, place, issued + 60)));
     for (let n = 0; n < 4; n += 1) expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: true });
     expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: false, code: "rate_limited" });
     one.clock.advance(60_000);
@@ -773,7 +864,7 @@ describe("the unmute write", () => {
     expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: true });
     expect(await write(hub, id, { action: "agent-react", emoji: "rocket" })).toEqual({ ok: true });
     expect(await write(hub, id, status("back"))).toEqual({ ok: true });
-    expect(posted(one).blocks[2]).toEqual(muteBlock(buttonOf(key, 1, 0)));
+    expect(posted(one).blocks[2]).toEqual(muteBlock(buttonOf(key, start, 0)));
     expect(logged(one)).toMatchObject({ "unmute ok": 1, "post denied": 1, "post ok": 1 });
   });
 
@@ -790,7 +881,7 @@ describe("the unmute write", () => {
     expect(await clicked(one, "chat.postEphemeral", () => one.slack.interact(muteClick(team, person.user, buttonOf(key), "4000000000.000100", fromEphemeral)))).toBe(200);
     expect(one.slackApi.callsOf("chat.postEphemeral").map((call) => call.args)).toEqual([{ channel: "C0000000001", user: person.user, text: muteText.stale, thread_ts: root, ...quiet }]);
     expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: true });
-    expect(await clicked(one, "chat.postEphemeral", () => one.slack.interact(muteClick(team, person.user, buttonOf(key, 1), "1000000000.000100", fromEphemeral)))).toBe(200);
+    expect(await clicked(one, "chat.postEphemeral", () => one.slack.interact(muteClick(team, person.user, buttonOf(key, start), "1000000000.000100", fromEphemeral)))).toBe(200);
     expect(await write(hub, id, { action: "post", text: "hi" })).toEqual(mutedByOwner);
     expect(logged(one)).toMatchObject({ "mute unchanged": 1, "mute ok": 1 });
   });
@@ -799,13 +890,13 @@ describe("the unmute write", () => {
     const { one, hub, id, key, database } = await mutedThread();
     expect(await write(hub, id, unmute(1))).toEqual({ ok: true });
     const fromEphemeral = { container: { type: "message", is_ephemeral: true, thread_ts: root }, message: undefined };
-    expect(await clicked(one, "chat.postEphemeral", () => one.slack.interact(muteClick(team, person.user, buttonOf(key, 1), "1700000002.000100", fromEphemeral)))).toBe(200);
+    expect(await clicked(one, "chat.postEphemeral", () => one.slack.interact(muteClick(team, person.user, buttonOf(key, start), "1700000002.000100", fromEphemeral)))).toBe(200);
     expect(await write(hub, id, unmute(1))).toEqual(mutedAgain);
     expect(await write(hub, id, { action: "post", text: "hi" })).toEqual(mutedByOwner);
-    expect(await database`SELECT muted, epoch FROM muted_threads`).toEqual([{ muted: 1, epoch: 1 }]);
+    expect(await database`SELECT muted, epoch FROM muted_threads`).toEqual([{ muted: 1, epoch: start }]);
     expect(await write(hub, id, unmute(2))).toEqual({ ok: true });
     expect(await write(hub, id, unmute(2))).toEqual({ ok: true });
-    expect(await database`SELECT muted, epoch FROM muted_threads`).toEqual([{ muted: 0, epoch: 2 }]);
+    expect(await database`SELECT muted, epoch FROM muted_threads`).toEqual([{ muted: 0, epoch: start + 1 }]);
   });
 
   test("needs the workspace switch and the person's opt-in, and unmutes only the mark's own thread", async () => {
@@ -929,7 +1020,7 @@ async function direct({ allowVisibleReplies = true, answers = [] as (SlackAnswer
     counts.writeAllHours();
     return JSON.parse(lines.at(-1) ?? "{}") as { writes: Record<string, number>; slackRateLimited: number };
   };
-  return { run, clicks, hooks, calls, called, database, key, tally, advance: (ms: number) => (time += ms), advanceMonotonic: (ms: number) => (mono += ms) };
+  return { run, clicks, hooks, calls, called, database, key, tally, store, writes, advance: (ms: number) => (time += ms), advanceMonotonic: (ms: number) => (mono += ms) };
 }
 
 describe("the gate before a visible write", () => {
@@ -1032,7 +1123,7 @@ describe("the reads around a visible or muteable write", () => {
     expect(await run(unmute(1))).toEqual(unmuteUnknown);
     hooks.unmuteLost = false;
     expect(await run(unmute(1))).toEqual({ ok: true });
-    expect(await database`SELECT muted, epoch FROM muted_threads`).toEqual([{ muted: 0, epoch: 1 }]);
+    expect(await database`SELECT muted, epoch FROM muted_threads`).toEqual([{ muted: 0, epoch: start }]);
   });
 
   test("an unmute that is refused uses none of the mark's 10 private writes, and one whose answer is lost uses one", async () => {
@@ -1071,7 +1162,72 @@ describe("the reads around a visible or muteable write", () => {
     answerUpdate({ ok: true, body: {} });
     expect(await unmuting).toEqual({ ok: true });
     expect(hooks.reads.slice(watchedUnmute)).toEqual(["unmuteThread"]);
-    expect(await database`SELECT muted, epoch FROM muted_threads`).toEqual([{ muted: 0, epoch: 1 }]);
+    expect(await database`SELECT muted, epoch FROM muted_threads`).toEqual([{ muted: 0, epoch: start }]);
+  });
+});
+
+describe("the thread's queue across a channel ID change", () => {
+  test("an unmute after G1 to C1 waits behind a Mute click's chat.update that was queued on G1, and so does a write that read G1 before the change", async () => {
+    let answerUpdate: (answer: SlackAnswer) => void = () => undefined;
+    const update = new Promise<SlackAnswer>((resolve) => (answerUpdate = resolve));
+    const setup = await direct({ answers: [{ ok: true, body: { ts: statusTs } }, update] });
+    const { run, clicks, hooks, called, calls, database, key, store, writes } = setup;
+    const oldPlace = { ...place, channel: "G0000000001" };
+    await database`UPDATE marks SET channel = 'G0000000001'`;
+    expect(await run(status("working"))).toEqual({ ok: true });
+    const message = { ts: statusTs, thread_ts: root, blocks: calls[0]?.args.blocks };
+    const inOldChannel = { channel: { id: "G0000000001", name: "private" }, container: { type: "message", message_ts: statusTs, channel_id: "G0000000001", is_ephemeral: false, thread_ts: root }, message };
+    expect((await clicks.click(muteClick(team, person.user, buttonOf(key, 0, 0, oldPlace), "1700000002.000100", inOldChannel))).status).toBe(200);
+    await called(2);
+    expect(calls[1]?.method).toBe("chat.update");
+    expect((await store.moveMutedChannel(team, "G0000000001", "C0000000001", 100)).to).toBe("C0000000001");
+    writes.moved(team, "G0000000001", "C0000000001");
+    const order: string[] = [];
+    const late = writes.queueStatus(oldPlace, new AbortController().signal, async () => void order.push("late"));
+    const watchedUnmute = hooks.reads.length;
+    const unmuting = run(unmute());
+    await flush();
+    expect(hooks.reads.slice(watchedUnmute)).toEqual([]);
+    expect(order).toEqual([]);
+    expect(await database`SELECT channel, muted FROM muted_threads`).toEqual([{ channel: "C0000000001", muted: 1 }]);
+    answerUpdate({ ok: true, body: {} });
+    expect(await unmuting).toEqual({ ok: true });
+    await late;
+    expect(order).toEqual(["late"]);
+    expect(hooks.reads.slice(watchedUnmute)).toEqual(["unmuteThread"]);
+    expect(await database`SELECT channel, muted, epoch FROM muted_threads`).toEqual([{ channel: "C0000000001", muted: 0, epoch: start }]);
+  });
+
+  test("forgets a channel change once a write's budget has passed, and keeps at most its limit of changes", async () => {
+    const { writes, advanceMonotonic } = await direct();
+    const order: string[] = [];
+    const signal = new AbortController().signal;
+    let release: () => void = () => undefined;
+    writes.moved(team, "G0000000001", "C0000000001");
+    const held = writes.queueStatus({ ...place, channel: "C0000000001" }, signal, () => new Promise<void>((resolve) => (release = resolve)));
+    const followed = writes.queueStatus({ ...place, channel: "G0000000001" }, signal, async () => void order.push("followed"));
+    await flush();
+    expect(order).toEqual([]);
+    release();
+    await Promise.all([held, followed]);
+    advanceMonotonic(writeBudgetMs);
+    writes.sweep();
+    const blocking = writes.queueStatus({ ...place, channel: "C0000000001" }, signal, () => new Promise<void>((resolve) => (release = resolve)));
+    const apart = writes.queueStatus({ ...place, channel: "G0000000001" }, signal, async () => void order.push("apart"));
+    await apart;
+    expect(order).toEqual(["followed", "apart"]);
+    release();
+    await blocking;
+    for (let n = 0; n <= movedChannelsLimit; n += 1) writes.moved(team, `G${String(n).padStart(10, "0")}`, `C${String(n).padStart(10, "0")}`);
+    const newest = writes.queueStatus({ ...place, channel: `C${String(movedChannelsLimit).padStart(10, "0")}` }, signal, () => new Promise<void>((resolve) => (release = resolve)));
+    const oldest = writes.queueStatus({ ...place, channel: "G0000000000" }, signal, async () => void order.push("oldest"));
+    const kept = writes.queueStatus({ ...place, channel: `G${String(movedChannelsLimit).padStart(10, "0")}` }, signal, async () => void order.push("kept"));
+    await oldest;
+    await flush();
+    expect(order).toEqual(["followed", "apart", "oldest"]);
+    release();
+    await Promise.all([newest, kept]);
+    expect(order).toEqual(["followed", "apart", "oldest", "kept"]);
   });
 });
 
@@ -1112,7 +1268,7 @@ describe("the confirmation of a mute", () => {
     await read;
     await flush();
     expect(calls.map((call) => call.method)).toEqual(["chat.postMessage"]);
-    expect(await database`SELECT muted, epoch FROM muted_threads`).toEqual([{ muted: 0, epoch: 1 }]);
+    expect(await database`SELECT muted, epoch FROM muted_threads`).toEqual([{ muted: 0, epoch: start }]);
   });
 
   test("keeps at most 10 Slack calls of feedback in flight, skips feedback past that, and still stores each mute", async () => {
@@ -1263,7 +1419,7 @@ describe("a click whose database answer is late", () => {
 describe("a channel ID change from Slack", () => {
   const signingSecret = "test-signing-secret";
   const received = (now: number, results: boolean[] = []) => {
-    const moved: [string, string, string][] = [];
+    const moved: [string, string, string, number][] = [];
     const events = createSlackEvents({ signingSecret, team, now: () => now, monotonic: () => 0, counts: createCounts(() => 0, () => undefined), routes: { deliver: () => true }, home: { opened: () => undefined, mentioned: () => undefined }, channelMoved: async (...args) => Boolean(moved.push(args)) && (results.shift() ?? true) });
     let n = 0;
     const send = (event: Record<string, unknown>, envelope: Record<string, unknown> = {}) => {
@@ -1286,7 +1442,24 @@ describe("a channel ID change from Slack", () => {
       [changed(undefined, "C0000000005"), {}],
       [{ ...changed("G0000000006", "C0000000006"), team: "T0000000009" }, {}],
     ] as const) expect((await send(event, envelope)).status).toBe(200);
-    expect(moved).toEqual([[team, "G0000000001", "C0000000001"]]);
+    expect(moved).toEqual([[team, "G0000000001", "C0000000001", 1_700_000_000_000_100]]);
+  });
+
+  test("orders a change by its event_ts in microseconds, falls back to the envelope's event_time only when event_ts is absent, and drops a change with neither", async () => {
+    const { moved, send } = received(Date.parse("2026-12-05T10:00:00Z"));
+    const { event_ts: _absent, ...noEventTs } = changed("G0000000002", "C0000000002");
+    expect((await send(noEventTs, { event_time: 1_700_000_001 })).status).toBe(200);
+    for (const [event, envelope] of [
+      [{ ...changed("G0000000003", "C0000000003"), event_ts: "1700000000.1" }, { event_time: 1_700_000_001 }],
+      [{ ...changed("G0000000004", "C0000000004"), event_ts: 1_700_000_000 }, {}],
+      [{ ...changed("G0000000005", "C0000000005"), event_ts: "99999999999.000000" }, {}],
+      [noEventTs, { event_time: "1700000001" }],
+      [noEventTs, { event_time: 0 }],
+      [noEventTs, {}],
+    ] as const) expect((await send(event, envelope)).status).toBe(200);
+    expect(moved).toEqual([[team, "G0000000002", "C0000000002", 1_700_000_001_000_000]]);
+    expect(eventOrderOf({}, { event_ts: "1700000000.000700" })).toBe(1_700_000_000_000_700);
+    expect(eventOrderOf({}, { event_ts: "9999999999.999999" })).toBeUndefined();
   });
 
   test("answers 500 and keeps the event_id unseen when the move did not commit, so Slack's retry moves it, and a later copy is a duplicate", async () => {
@@ -1300,19 +1473,40 @@ describe("a channel ID change from Slack", () => {
 });
 
 describe("a channel ID change on the router", () => {
+  test("a status written after the change signs its Mute button with the new ID, and the owner's click on it in the new channel mutes the thread and strips the button", async () => {
+    const { one, hub, database, key } = await setup();
+    const oldPlace = { ...place, channel: "G0000000001" };
+    const id = await marked(one, hub, reactionAdded(team, person.user, { event: { type: "reaction_added", user: person.user, reaction: "eyes", item_user: "U0000000099", item: { type: "message", channel: "G0000000001", ts: root }, event_ts: "1700000000.000600" } }));
+    expect(await write(hub, id, status("first"))).toEqual({ ok: true });
+    expect(posted(one).blocks[2]).toEqual(muteBlock(buttonOf(key, 0, 0, oldPlace)));
+    expect((await one.slack.send(channelIdChanged(team, "G0000000001", "C0000000001", "1700000000.000700"))).status).toBe(200);
+    one.clock.advance(5_000);
+    expect(await write(hub, id, status("second"))).toEqual({ ok: true });
+    const refreshed = buttonOf(key, 0, 1, place, issued + 5);
+    expect(edited(one).blocks[2]).toEqual(muteBlock(refreshed));
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "hi" }], muteButton: true })).toEqual({ ok: true });
+    expect(JSON.parse(one.slackApi.callsOf("chat.postEphemeral").at(-1)?.args.blocks ?? "[]")[1]).toEqual(muteBlock(buttonOf(key, 0, undefined, place, issued + 5)));
+    expect(await clicked(one, "chat.update", () => one.slack.interact(muteClick(team, person.user, refreshed, "1700000002.000100", { message: edited(one) })))).toBe(200);
+    const strip = one.slackApi.callsOf("chat.update").at(-1)?.args ?? {};
+    expect([strip.channel, strip.ts, String(strip.text).startsWith("second\n"), String(strip.text).endsWith(" · Muted")]).toEqual(["C0000000001", statusTs, true, true]);
+    expect(JSON.parse(strip.blocks ?? "[]").map((block: { type: string }) => block.type)).toEqual(["section", "context"]);
+    expect(await database`SELECT channel, muted FROM muted_threads`).toEqual([{ channel: "C0000000001", muted: 1 }]);
+    expect(await database`SELECT channel, state FROM mark_status`).toEqual([{ channel: "G0000000001", state: "live" }]);
+    expect(await write(hub, id, { action: "post", text: "hi" })).toEqual(mutedByOwner);
+  });
+
   test("lets a mark on the old ID see a mute on the new ID, mutes the new ID from an old button in the direct-message fallback, and unmutes it from the old mark", async () => {
     const { one, hub, database, key } = await setup();
     const oldPlace = { ...place, channel: "G0000000001" };
     const id = await marked(one, hub, reactionAdded(team, person.user, { event: { type: "reaction_added", user: person.user, reaction: "eyes", item_user: "U0000000099", item: { type: "message", channel: "G0000000001", ts: root }, event_ts: "1700000000.000600" } }));
-    const moved = { type: "event_callback", team_id: team, event_id: "Ev0000000200", event: { type: "channel_id_changed", old_channel_id: "G0000000001", new_channel_id: "C0000000001", event_ts: "1700000000.000700" } };
-    expect((await one.slack.send(moved)).status).toBe(200);
+    expect((await one.slack.send(channelIdChanged(team, "G0000000001", "C0000000001", "1700000000.000700"))).status).toBe(200);
     expect(await database`SELECT old_channel, new_channel FROM channel_aliases`).toEqual([{ old_channel: "G0000000001", new_channel: "C0000000001" }]);
     const fromDirectMessage = { channel: { id: "D0000000001", name: "directmessage" }, container: { type: "message", message_ts: "1700000003.000100", channel_id: "D0000000001", is_ephemeral: false }, message: { type: "message", ts: "1700000003.000100", text: "hi", blocks: [] } };
     expect(await clicked(one, "chat.postEphemeral", () => one.slack.interact(muteClick(team, person.user, buttonOf(key, 0, undefined, oldPlace), "1700000002.000100", fromDirectMessage)))).toBe(200);
     expect(await database`SELECT channel, muted FROM muted_threads`).toEqual([{ channel: "C0000000001", muted: 1 }]);
     expect(await write(hub, id, { action: "post", text: "hi" })).toEqual(mutedByOwner);
     expect(await write(hub, id, unmute())).toEqual({ ok: true });
-    expect(await database`SELECT channel, muted, epoch FROM muted_threads`).toEqual([{ channel: "C0000000001", muted: 0, epoch: 1 }]);
+    expect(await database`SELECT channel, muted, epoch FROM muted_threads`).toEqual([{ channel: "C0000000001", muted: 0, epoch: start }]);
     expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: true });
     expect(logged(one)).toMatchObject({ "channelMove ok": 1 });
   });

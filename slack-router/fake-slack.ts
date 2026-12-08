@@ -50,6 +50,10 @@ export function reactionAdded(team: string, user: string, overrides: Record<stri
   };
 }
 
+export function channelIdChanged(team: string, from: string, to: string, eventTs: string, overrides: Record<string, unknown> = {}) {
+  return reactionAdded(team, "", { event_time: Number(eventTs.split(".")[0]), event: { type: "channel_id_changed", old_channel_id: from, new_channel_id: to, event_ts: eventTs }, ...overrides });
+}
+
 export function appMention(team: string, user: string) {
   return reactionAdded(team, user, {
     event: { type: "app_mention", user, text: "<@U0000000BOT> look at this", ts: "1700000000.000300", channel: "C0000000001", event_ts: "1700000000.000300" },

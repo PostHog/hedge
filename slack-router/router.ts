@@ -52,9 +52,10 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
   const routes = createRoutes(options.now, counts, store.highestGeneration);
   const allowVisibleReplies = options.allowVisibleReplies === true;
   const home = createHome({ team: options.team, allowVisibleReplies, store, slack, counts, routes, monotonic: options.monotonic, after: once(options.every), permit: (person, choice) => hubs.permit(person, choice), introLimit: options.introLimit ?? defaultIntroLimit });
-  const channelMoved = (team: string, from: string, to: string) =>
-    store.answered(store.moveMutedChannel(team, from, to), channelMoveDeadlineMs).then(
-      () => {
+  const channelMoved = (team: string, from: string, to: string, order: number) =>
+    store.answered(store.moveMutedChannel(team, from, to, order), channelMoveDeadlineMs).then(
+      (move) => {
+        writes.moved(team, from, move.to);
         counts.wrote("channelMove", "ok");
         return true;
       },

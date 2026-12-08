@@ -19,7 +19,7 @@ type EventsOptions = {
   counts: Counts;
   routes: Pick<ReturnType<typeof createRoutes>, "deliver"> & { placeOf?: (person: Person, id: string, generation?: number) => MarkPlace | undefined };
   home: Pick<ReturnType<typeof createHome>, "opened" | "mentioned">;
-  channelMoved?: (team: string, from: string, to: string) => Promise<boolean>;
+  channelMoved?: (team: string, from: string, to: string, order: number) => Promise<boolean>;
 };
 type Delivered = MarkPlace & { generation?: number; receivedAt: number };
 
@@ -28,6 +28,18 @@ const isText = (value: unknown): value is string => typeof value === "string" &&
 const isFromWorkspace = (team: string, event: Record<string, unknown>) => [event.team, event.user_team].every((actorTeam) => actorTeam === undefined || actorTeam === team);
 const movableChannel = /^[CG][A-Z0-9]{1,30}$/;
 const isMovableChannel = (value: unknown): value is string => typeof value === "string" && movableChannel.test(value);
+const eventTsPattern = /^(\d{1,10})\.(\d{6})$/;
+const safeOrder = (order: number) => (Number.isSafeInteger(order) && order > 0 ? order : undefined);
+
+export function eventOrderOf(envelope: Record<string, unknown>, event: Record<string, unknown>) {
+  if (event.event_ts !== undefined) {
+    const parts = typeof event.event_ts === "string" ? eventTsPattern.exec(event.event_ts) : null;
+    return parts ? safeOrder(Number(parts[1]) * 1_000_000 + Number(parts[2])) : undefined;
+  }
+  const time = envelope.event_time;
+  return typeof time === "number" && Number.isSafeInteger(time) ? safeOrder(time * 1_000_000) : undefined;
+}
+
 const namesLocalActor = (team: string, envelope: Record<string, unknown>, event: Record<string, unknown>) => envelope.is_ext_shared_channel === false || event.user_team === team;
 
 function placeOf(event: Record<string, unknown>): MarkPlace | undefined {
@@ -73,17 +85,22 @@ export function createSlackEvents({ signingSecret, team: allowedTeam, now, monot
     counts.add("duplicates");
     return true;
   };
-  const moved = async (event: Record<string, unknown>) => {
+  const moved = async (envelope: Record<string, unknown>, event: Record<string, unknown>) => {
     const { old_channel_id: from, new_channel_id: to } = event;
     if (event.type !== "channel_id_changed" || !isMovableChannel(from) || !isMovableChannel(to) || from === to || !channelMoved) return true;
-    return channelMoved(allowedTeam, from, to);
+    const order = eventOrderOf(envelope, event);
+    if (order === undefined) {
+      counts.wrote("channelMove", "invalid");
+      return true;
+    }
+    return channelMoved(allowedTeam, from, to, order);
   };
   const receive = async (envelope: Record<string, unknown>, isRetry: boolean) => {
     const { event_id: id, team_id: team, event } = envelope;
     if (typeof id !== "string" || id.startsWith(shortcutEventPrefix) || team !== allowedTeam || !isRecord(event) || typeof event.type !== "string" || !isFromWorkspace(allowedTeam, event) || event.bot_id !== undefined) return true;
     if (isRetry) counts.add("retried");
     if (isDuplicate(id)) return true;
-    if (!(await moved(event))) return false;
+    if (!(await moved(envelope, event))) return false;
     if (isDuplicate(id)) return true;
     seen.set(id, monotonic());
     counts.received(event.type);
