@@ -57,9 +57,7 @@ const hextetsOf = (address: string) => {
 
 const ipv6Of = (source: string) => {
   const address = /^\[([^\]]+)\](?::\d+)?$/.exec(source)?.[1] ?? source;
-  const portless = address.replace(/:\d+$/, "");
-  const valid = isIPv6(address) ? address : isIPv6(portless) ? portless : undefined;
-  return valid?.replace(/%.*$/, "");
+  return isIPv6(address) ? address.replace(/%.*$/, "") : undefined;
 };
 
 export function registrationSourceOf(source: string) {

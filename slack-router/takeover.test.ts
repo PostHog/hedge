@@ -178,10 +178,12 @@ describe("a copy of a pairing", () => {
     const one = await router();
     const takeTurns = await takingTurns(one);
     for (let answer = 0; answer < 2; answer += 1) one.slackApi.answerBot("chat.postMessage", rateLimited, 429, { "retry-after": "1" });
-    const retry = one.clock.scheduled(1_000);
     await arrivedAfter(one, () => takeTurns(3));
-    await retry;
-    await arrivedAfter(one, async () => one.clock.advance(1_000));
+    const refused = one.slackApi.callsOf("chat.postMessage").length;
+    one.clock.advance(999);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(one.slackApi.callsOf("chat.postMessage")).toHaveLength(refused);
+    await arrivedAfter(one, async () => one.clock.advance(1));
     await arrivedAfter(one, () => takeTurns(1));
     expect(directMessages(one)).toEqual([copyMessage, copyMessage, copyMessage]);
   });
@@ -307,7 +309,7 @@ describe("pairing registrations", () => {
 
   test("a registration from a source that is no IP address is refused and closed, so quoted copies of one address with other ports get no buckets of their own", async () => {
     const one = await router({ clientAddressHeader: testSourceHeader });
-    for (const source of ['"198.51.100.7":1111', '"198.51.100.7":2222', '"198.51.100.7":3333', '"198.51.100.7":4444', "unknown", '2001:db8::1%bad"tail', '[2001:db8::1%bad"tail]:1111']) {
+    for (const source of ['"198.51.100.7":1111', '"198.51.100.7":2222', '"198.51.100.7":3333', '"198.51.100.7":4444', "unknown", '2001:db8::1%bad"tail', '[2001:db8::1%bad"tail]:1111', "[2001:db8::1:123456]", "[2001:db8::1:123456]:443", "2001:db8::a:b:c:d:10000"]) {
       const hub = await TestHub.connect(one.router.url, undefined, source);
       expect(await hub.register("laptop")).toEqual({ type: "code-refused", triesLeft: 0 });
       expect(await hub.closed).toEqual({ code: 1000, reason: "registration ended" });
