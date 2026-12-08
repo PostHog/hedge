@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { cleanFixtures, lookup, checkout, type Checkout, verdict, fakeModel, reviewHead, reviewHeadFixed, finishRound, recordingModel, stalledOnQuota, acceptGap, graded, noDecisions, inMode, settings, ungradedBody } from "./proof-testing.ts";
+import { cleanFixtures, lookup, checkout, type Checkout, verdict, fakeModel, hubAt, reviewHead, reviewHeadFixed, finishRound, recordingModel, stalledOnQuota, acceptGap, graded, noDecisions, inMode, settings, ungradedBody } from "./proof-testing.ts";
 import { ledgerPath, riskCalloutOf, tierOf } from "./decision-ledger.ts";
 import { withoutReceipt } from "./proof-receipt.ts";
 import { judgePrompt, type JudgeInput } from "./proof-judge.ts";
@@ -946,77 +946,146 @@ test("the judge prompt stays byte-identical when no known answer exists, and ins
   expect(prompt).not.toContain("reverted, never known");
 });
 
-test("gate --preview-judge asks the judge before the gate's other checks pass, prints its verdict, and neither passes the gate nor spends the judge budget", async () => {
+const previewNote = "This is no gate pass: hedge proof gate runs the judge again once its other checks pass.";
+const lastLine = (output: string) => output.split("\n").at(-1);
+
+async function previewable() {
   const pr = await checkout();
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2 });
   await pr.commit("feature.txt", "greet new members\n");
-  expect((await pr.hedge("gate", "--preview-judge")).output).toContain("judge preview: record the owed proofs first with hedge proof require");
   await pr.hedge("require", "--none", "--reason", "Docs only");
-  const failing = fakeModel(pr, "JUDGE", verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: ["feature.txt"] } }));
+  return pr;
+}
 
-  const previewed = await pr.hedge("gate", "--preview-judge");
-  expect(previewed.code).toBe(1);
-  expect(previewed.output).toContain("judge owed: fail: feature.txt is code, not docs");
-  expect(previewed.output).toContain("review: no finished panel round on the PR");
-  expect(previewed.output.split("\n").at(-1)).toBe("judge preview: fail. This is no gate pass: hedge proof gate runs the judge again once its other checks pass.");
-  expect(failing.prompts()).toHaveLength(1);
-  await pr.commit("feature.txt", "greet new members by name\n");
-  expect((await pr.hedge("gate", "--preview-judge", "--repo", "example/product", "--pr", "42")).output).toContain("judge owed: fail");
-  expect(failing.prompts()).toHaveLength(2);
-  for (const other of [["--wait", "5"], ["--landed"]]) expect((await pr.hedge("gate", "--preview-judge", ...other)).output).toContain("--preview-judge takes no other gate option");
-  expect(failing.prompts()).toHaveLength(2);
-  expect((await pr.hedge("gate")).code).toBe(1);
+test("gate --preview-judge is unavailable until the owed proofs are recorded", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "greet new members\n");
+  const judge = fakeModel(pr, "JUDGE", verdict());
+  const preview = await pr.hedge("gate", "--preview-judge");
+  expect(preview.code).toBe(1);
+  expect(lastLine(preview.output)).toBe("judge preview: unavailable: record the owed proofs first with hedge proof require, since the judge weighs them");
+  expect(judge.prompts()).toHaveLength(0);
+});
 
-  const passing = fakeModel(pr, "JUDGE", verdict());
-  await pr.commit("README.md", "Greets new members by name.\n");
+test("gate --preview-judge asks the judge before the gate's other checks pass and prints its failing verdict", async () => {
+  const pr = await previewable();
+  fakeModel(pr, "JUDGE", verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: ["feature.txt"] } }));
+  const preview = await pr.hedge("gate", "--preview-judge");
+  expect(preview.code).toBe(1);
+  expect(preview.output).toContain("review: no finished panel round on the PR");
+  expect(preview.output).toContain("judge owed: fail: feature.txt is code, not docs");
+  expect(lastLine(preview.output)).toBe(`judge preview: fail. ${previewNote}`);
+});
+
+test("gate --preview-judge exits 0 on the judge's pass, and the gate still fails on its other checks", async () => {
+  const pr = await previewable();
+  fakeModel(pr, "JUDGE", verdict());
   const preview = await pr.hedge("gate", "--preview-judge");
   expect(preview.code).toBe(0);
-  expect(passing.prompts()).toHaveLength(3);
-  expect(preview.output.split("\n").at(-1)).toBe("judge preview: pass. This is no gate pass: hedge proof gate runs the judge again once its other checks pass.");
+  expect(lastLine(preview.output)).toBe(`judge preview: pass. ${previewNote}`);
+  expect((await pr.hedge("gate")).code).toBe(1);
+});
+
+test("failed previews spend no judge budget", async () => {
+  const pr = await previewable();
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2 });
+  fakeModel(pr, "JUDGE", verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: ["feature.txt"] } }));
+  expect((await pr.hedge("gate", "--preview-judge")).code).toBe(1);
+  await pr.commit("feature.txt", "greet new members by name\n");
+  expect((await pr.hedge("gate", "--preview-judge")).code).toBe(1);
+  fakeModel(pr, "JUDGE", verdict());
+  await pr.commit("README.md", "Greets new members by name.\n");
   await reviewHead(pr);
   const gate = await pr.hedge("gate");
   expect(gate.output).not.toContain("budget spent");
   expect(gate.code).toBe(0);
-  expect(passing.prompts()).toHaveLength(4);
 });
 
-test("gate --preview-judge previews only the PR's head on GitHub, weighs the accepted judge gap's condition, and writes neither the proof tree nor a gate row", async () => {
-  const pr = await checkout();
-  await pr.commit("feature.txt", "greet new members\n");
-  await pr.hedge("require", "--none", "--reason", "Docs only");
+test("gate --preview-judge takes --repo and --pr", async () => {
+  const pr = await previewable();
+  const judge = fakeModel(pr, "JUDGE", verdict());
+  const preview = await pr.hedge("gate", "--preview-judge", "--repo", "example/product", "--pr", "42");
+  expect(lastLine(preview.output)).toBe(`judge preview: pass. ${previewNote}`);
+  expect(judge.prompts()).toHaveLength(1);
+});
+
+test("gate --preview-judge refuses every other gate option", async () => {
+  const pr = await previewable();
+  const judge = fakeModel(pr, "JUDGE", verdict());
+  for (const other of [["--wait", "5"], ["--landed"], ["--json"]]) {
+    const refused = await pr.hedge("gate", "--preview-judge", ...other);
+    expect(refused.code).not.toBe(0);
+    expect(refused.output).toContain("--preview-judge takes no other gate option, such as --landed, --json or --wait");
+  }
+  expect(judge.prompts()).toHaveLength(0);
+});
+
+test("gate --preview-judge asks for a push when HEAD is not the PR's head on GitHub", async () => {
+  const pr = await previewable();
   const judge = fakeModel(pr, "JUDGE", verdict());
   pr.githubHead("f".repeat(40));
-  const unpushed = await pr.hedge("gate", "--preview-judge");
-  expect(unpushed.code).toBe(1);
-  expect(unpushed.output).toContain("judge preview: the judge reads the PR's head on GitHub, so push this commit first");
+  const preview = await pr.hedge("gate", "--preview-judge");
+  expect(preview.code).toBe(1);
+  expect(lastLine(preview.output)).toBe("judge preview: unavailable: the judge reads the PR's head on GitHub, so push this commit first");
   expect(judge.prompts()).toHaveLength(0);
-  pr.githubHead(undefined);
+});
 
+test("gate --preview-judge asks to preview again when GitHub cannot show the PR's head", async () => {
+  const pr = await previewable();
+  const judge = fakeModel(pr, "JUDGE", verdict());
+  pr.pullRequestState({ unreadable: "HTTP 502" });
+  const preview = await pr.hedge("gate", "--preview-judge");
+  expect(preview.code).toBe(1);
+  expect(lastLine(preview.output)).toBe("judge preview: unavailable: preview again once GitHub shows the PR's head");
+  expect(judge.prompts()).toHaveLength(0);
+});
+
+test("gate --preview-judge is unavailable while the decision ledger cannot be read", async () => {
+  const pr = await previewable();
+  const judge = fakeModel(pr, "JUDGE", verdict());
+  hubAt(pr, "down");
+  const preview = await pr.hedge("gate", "--preview-judge");
+  expect(preview.code).toBe(1);
+  expect(lastLine(preview.output)).toStartWith("judge preview: unavailable: the decision ledger cannot be read (");
+  expect(judge.prompts()).toHaveLength(0);
+});
+
+test("gate --preview-judge weighs an accepted judge gap's condition", async () => {
+  const pr = await previewable();
+  const judge = fakeModel(pr, "JUDGE", verdict());
   await pr.hedge("gap", "--kind", "judge", "--reason", "The judge reads feature.txt as code");
   pr.chooseGap("judge", "The judge reads feature.txt as code");
   const id = /\[(d-[0-9a-f]+)\]/.exec((await acceptGap(pr, "judge", "--condition", "feature.txt holds copy only")).output)![1]!;
-  const ledger = ledgerPath(pr.home);
-  const gateRows = () => readFileSync(ledger, "utf8").split("\n").filter((line) => line.includes('"type":"gate"')).length;
-  const rowsBefore = gateRows();
-  const proofTree = join(pr.home, ".local/state/hedge/proof/example/product/42");
-  const treeBefore = readdirSync(proofTree, { recursive: true }).sort();
-
   expect((await pr.hedge("gate", "--preview-judge")).code).toBe(0);
   expect(judge.prompts().at(-1)).toContain(`- judge (decision ${id}): feature.txt holds copy only`);
+});
+
+test("gate --preview-judge writes no gate row and leaves the proof tree alone", async () => {
+  const pr = await previewable();
+  fakeModel(pr, "JUDGE", verdict());
+  const gateRows = () => existsSync(ledgerPath(pr.home)) ? readFileSync(ledgerPath(pr.home), "utf8").split("\n").filter((line) => line.includes('"type":"gate"')).length : 0;
+  await reviewHead(pr);
+  const proofTree = join(pr.home, ".local/state/hedge/proof/example/product/42");
+  const treeBefore = readdirSync(proofTree, { recursive: true }).sort();
+  const rowsBefore = gateRows();
+  expect((await pr.hedge("gate", "--preview-judge")).code).toBe(0);
   expect(gateRows()).toBe(rowsBefore);
   expect(readdirSync(proofTree, { recursive: true }).sort()).toEqual(treeBefore);
-  expect(readdirSync(join(pr.home, ".local/state/hedge/proof-preview/example/product/42"))).toHaveLength(1);
-  await pr.commit("README.md", "Greets new members.\n");
-  const moved = "b".repeat(40);
-  const fakeJudge = pr.env.HEDGE_PROOF_JUDGE;
-  pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; echo ${moved} > "${join(pr.repository, "../github/head")}"; echo '${verdict()}'`;
-  const raced = await pr.hedge("gate", "--preview-judge");
-  expect(raced.code).toBe(1);
-  expect(raced.output).toContain("head: the PR head moved to bbbbbbb while the judge ran");
-  expect(raced.output.split("\n").at(-1)).toBe("judge preview: stale. This is no gate pass: hedge proof gate runs the judge again once its other checks pass.");
-  pr.env.HEDGE_PROOF_JUDGE = fakeJudge;
-  pr.githubHead(undefined);
-  await reviewHead(pr);
   expect((await pr.hedge("gate")).code).toBe(0);
   expect(gateRows()).toBeGreaterThan(rowsBefore);
+});
+
+test("gate --preview-judge keeps its verdicts under the lowercased repository", async () => {
+  const pr = await previewable();
+  fakeModel(pr, "JUDGE", verdict());
+  expect((await pr.hedge("gate", "--preview-judge", "--repo", "Example/Product", "--pr", "42")).code).toBe(0);
+  expect(readdirSync(join(pr.home, ".local/state/hedge/proof-preview/example/product/42")).length).toBeGreaterThan(0);
+});
+
+test("gate --preview-judge is stale when the PR's head moves while the judge runs", async () => {
+  const pr = await previewable();
+  pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; echo ${"b".repeat(40)} > "${join(pr.repository, "../github/head")}"; echo '${verdict()}'`;
+  const preview = await pr.hedge("gate", "--preview-judge");
+  expect(preview.code).toBe(1);
+  expect(preview.output).toContain("head: the PR head moved to bbbbbbb while the judge ran; preview again");
+  expect(lastLine(preview.output)).toBe(`judge preview: stale. ${previewNote}`);
 });
