@@ -269,7 +269,7 @@ describe("the shared source takes the kind of work from what Slack shows", () =>
     await source.retry();
 
     expect([admitted.outcome, redelivered, marked]).toEqual(["accepted", "rejected", "rejected"]);
-    expect(logged).toContainEqual("C1:200.2:message: the owner's mark is gone, so it waits for the next check of the mark");
+    expect(logged).toContainEqual("C1:200.2:message: the message changed after the owner marked it, so it waits for the next check of the mark");
     expect(launched()).toEqual([]);
   });
 
@@ -1662,16 +1662,16 @@ describe("a retry of shared work", () => {
   test.each([
     ["answers non-zero", (held: PromiseWithResolvers<{ code: number; stdout: string; stderr: string }>) => held.resolve({ code: 1, stdout: "", stderr: "box-1 is not this hub's\n" }), "C1:300.1:reaction: could not release box-1: Error: hedge box release box-1: box-1 is not this hub's"],
     ["fails", (held: PromiseWithResolvers<{ code: number; stdout: string; stderr: string }>) => held.reject(new Error("the hub stopped")), "C1:300.1:reaction: could not release box-1: Error: the hub stopped"],
-  ])("a mark after the hub pairs with another Slack person, and a later mark, are admitted while the former person's box release still runs, and a release that %s is logged once it ends", async (_, end, logs) => {
+  ])("a mark after the hub pairs with another Slack person, and a later mark in the same Slack thread, are admitted while the former person's box release still runs, the later mark waits for the first, and a release that %s is logged once it ends", async (_, end, logs) => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
     const thread: Message[] = [...markedByBoth("t3code"), { user: "U0OTHER", ts: "300.2", text: "and the cart too", reactions: [{ name: "t3code", users: ["U0THIRD"] }] }];
     const former = await rig(thread, { statePath });
     former.source.trigger.launch = onBox("box-1", async () => refused, []);
     await former.admit(reaction(ownerId, "t3code", "300.1"));
     const latest = await rig(thread, { auth: "U0THIRD", statePath });
-    const [releasing, released] = [Promise.withResolvers<{ code: number; stdout: string; stderr: string }>(), [] as string[]];
+    const [releasing, released, spawning] = [Promise.withResolvers<{ code: number; stdout: string; stderr: string }>(), [] as string[], Promise.withResolvers<void>()];
     latest.source.trigger.launch = launchOnBox("hedge", async (argv, input) => {
-      if (argv.slice(1).join(" ") === "box spawn") return { code: 0, stdout: "box-2 env-box-2\n", stderr: "" };
+      if (argv.slice(1).join(" ") === "box spawn") return await spawning.promise, { code: 0, stdout: "box-2 env-box-2\n", stderr: "" };
       if (argv[2] === "release") return released.push(argv[3]!), releasing.promise;
       return launchOnMachine(latest.t3.home, input);
     });
@@ -1681,11 +1681,13 @@ describe("a retry of shared work", () => {
     const next = await latest.source.admit(reaction("U0THIRD", "t3code", "300.2"), granted);
     await workOf(next);
     const whileReleasing = [first.outcome, next.outcome, released, releaseLogs()];
+    spawning.resolve();
     end(releasing);
     await workOf(first);
 
     expect(whileReleasing).toEqual(["accepted", "accepted", ["box-1"], []]);
-    expect([latest.t3.threads.length, releaseLogs()]).toEqual([2, [logs]]);
+    expect([latest.t3.threads.length, releaseLogs()]).toEqual([1, [logs]]);
+    expect(latest.logged).toContain("C1:300.2:reaction: waits for an earlier mark in the same Slack thread");
   });
 
   test("a mark after the hub pairs with another Slack person keeps a former person's box launch that never answered, and its box", async () => {

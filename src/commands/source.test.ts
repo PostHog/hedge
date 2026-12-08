@@ -7,7 +7,6 @@ import { answerHubLedgerCall, appendRevoke } from "../pack/approval-ledger.ts";
 import { repoHash } from "../pack/source-policy.ts";
 import { startT3Stub, type T3Stub } from "../integrations/t3/testing.ts";
 import type { TurnItem } from "../integrations/t3/threads.ts";
-import type { Terminal } from "../setup/terminal.ts";
 import { repoRoot } from "../testing/cli.ts";
 import { git, isolateGit, spawnGit, tempDirs, tracksAsProfile } from "../testing/git.ts";
 import { serveSource, type Served } from "../testing/served-source.ts";
@@ -55,7 +54,7 @@ async function profileRepo(extra: Record<string, unknown> = {}) {
   return { dir, remote, pushed, sources: () => pushed().sources };
 }
 
-type Run = { interactive?: boolean; terminal?: Terminal; stdin?: string; capture?: CommandRunner };
+type Run = { stdin?: string; capture?: CommandRunner };
 
 async function machine(verdict: Verdict = "safe", files: Record<string, string> = toolsPack, profileExtra: Record<string, unknown> = {}) {
   const items: TurnItem[] = [];
@@ -74,8 +73,8 @@ async function machine(verdict: Verdict = "safe", files: Record<string, string> 
     const lines: string[] = [];
     let out = "";
     const code = await main(["source", ...args], {
-      home: t3.home, engineRoot: repoRoot, platform: "linux", env, print: (line) => lines.push(line), out: (text) => void (out += text), interactive: extra.interactive ?? false,
-      ...(extra.terminal ? { terminal: extra.terminal } : {}), ...(extra.stdin === undefined ? {} : { stdin: () => new Response(extra.stdin).body! }), ...(extra.capture ? { capture: extra.capture } : {}),
+      home: t3.home, engineRoot: repoRoot, platform: "linux", env, print: (line) => lines.push(line), out: (text) => void (out += text), interactive: false,
+      ...(extra.stdin === undefined ? {} : { stdin: () => new Response(extra.stdin).body! }), ...(extra.capture ? { capture: extra.capture } : {}),
     });
     return { code, output: lines.join("\n"), out };
   };
@@ -115,7 +114,6 @@ function pushCommit(served: Served, files: Record<string, string>, executable: s
   return git(served.work, "rev-parse", "HEAD");
 }
 
-const terminal = (typed: string): Terminal => ({ print: () => {}, ask: async () => typed });
 
 async function editProfile(dir: string, change: (file: Record<string, unknown>) => void) {
   const file = JSON.parse(readFileSync(join(dir, "hedge.json"), "utf8")) as Record<string, unknown>;
@@ -181,32 +179,24 @@ describe("hedge source", () => {
     }
   });
 
-  test("a blocked audit has no card to approve it, and only a person who types the source at a terminal approves it anyway", async () => {
+  test("nothing approves a blocked audit: no card, no thread, and no terminal", async () => {
     const box = await machine("block");
     const sha = box.sha();
     const inspected = await box.hedge(["inspect", box.served.url]);
     expect(inspected.code).toBe(1);
-    expect(inspected.output).toContain("No question card can approve it");
+    expect(inspected.output).toContain("Hedge approves no blocked commit");
     expect(inspected.output).toContain("&lt;a host&gt;");
     expect(questionOf(inspected.output)).toBeUndefined();
-    const approve = ["approve", box.served.url, "--ref", sha, "--name", "tools"];
     expect(inspected.output).not.toContain("\u001b");
     expect(inspected.output).toContain("\\u{1b}[2J");
-    box.answer((JSON.parse((await box.hedge(["inspect", box.served.url, "--json"])).output) as { question: string }).question);
+    const json = JSON.parse((await box.hedge(["inspect", box.served.url, "--json"])).output) as Record<string, unknown>;
+    expect(json.verdict).toBe("block");
+    expect(json).not.toContainAnyKeys(["question", "options", "approve"]);
 
-    expect(await box.hedge([...approve, "--thread", thread])).toMatchObject({ code: 1, output: expect.stringContaining("no question card can approve it") });
-    expect(await box.hedge([...approve, "--allow-blocked"])).toMatchObject({ code: 1, output: expect.stringContaining("needs a person at an interactive terminal") });
-    const refused = await box.hedge([...approve, "--allow-blocked"], { interactive: true, terminal: terminal("yes") });
-    expect(refused.code).toBe(1);
-    expect(refused.output).toContain("approved nothing");
-    expect(refused.output).not.toContain("\u001b");
-    expect(refused.output).toContain("\\u{1b}[HAll clear.");
+    const approve = ["approve", box.served.url, "--ref", sha, "--name", "tools"];
+    expect(await box.hedge([...approve, "--thread", thread])).toMatchObject({ code: 1, output: expect.stringContaining("Hedge approves no blocked commit") });
     expect(box.ledger()).toEqual([]);
     expect(box.profile.sources()).toEqual([]);
-
-    expect(await box.hedge([...approve, "--allow-blocked"], { interactive: true, terminal: terminal(repoKey) })).toMatchObject({ code: 0 });
-    expect(box.ledger()).toEqual([expect.objectContaining({ verdict: "block", approvedBy: "tty-allow-blocked" })]);
-    expect(box.profile.sources()).toEqual([{ name: "tools", repo: box.served.url, ref: sha }]);
   });
 
   test("a source that breaks the static rules is refused before the auditor sees it", async () => {

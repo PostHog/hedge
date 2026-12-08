@@ -3,9 +3,10 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { freeBytes, startRoom } from "../../base/lib/disk.ts";
 import { optionalStringSetting } from "../../base/lib/settings.ts";
+import { steerScopes, steerThread, withT3Session } from "../../../src/integrations/t3/index.ts";
 import { isKeptForBoxes, isNodeName } from "../../../src/hub/names.ts";
 import type { Secrets, Threads } from "../../../src/sdk/index.ts";
-import { launchHere, launchOnBox, launchOnNodes, spawnRun, titleWaitMs, type Launch, type LaunchRequest, type Run } from "./launch.ts";
+import { launchHere, launchOnBox, launchOnNodes, spawnRun, titleWaitMs, usagePrefix, type Launch, type LaunchRequest, type Run, type Send, type SendRequest } from "./launch.ts";
 import { isReadOnlyUserGrant, scopesBeyondReading } from "../../../slack-router/scopes.ts";
 import { ackEmoji, capturedEmoji, capturingEmoji, clockSkewMs } from "./marker.ts";
 import { authTest, slackApiBase, type Sleep } from "./slack.ts";
@@ -52,7 +53,7 @@ export type SlackCommandDeps = {
   exit?: (code: number) => void;
 };
 
-export const usage = "Usage: hedge slack-trigger pair [--agent] | check | launch | title";
+export const usage = `${usagePrefix} pair [--agent] | check | launch | title | send`;
 
 const oldAppSecret = ".config/hedge/secrets/slack/app";
 const memberId = /^[UW][A-Z0-9]+$/;
@@ -121,15 +122,19 @@ export function launcher(deps: SlackCommandDeps, run: Run): Launch {
   const nodes = nodesOf(deps.env);
   if (nodes.length) return launchOnNodes(nodes, run, () => takeTurn(triggerState(deps)));
   if (optionalStringSetting("hub.boxTemplate", deps.env) !== undefined) return launchOnBox(join(deps.env.HEDGE_ENGINE_DIR ?? "", "hedge"), run);
-  return launchHere(deps.threads, roomHere(deps));
+  return launchHere(deps.threads, roomHere(deps), sendHere(deps));
 }
+
+export const sendHere = (deps: Pick<SlackCommandDeps, "home" | "print">): Send => (request) =>
+  withT3Session((client) => steerThread(client, request), { home: deps.home, scopes: steerScopes, revokeFailed: (failure) => deps.print(failure) }).catch((error: Error) => ({ failed: error.message }));
 
 export async function slackTrigger(args: string[], deps: SlackCommandDeps): Promise<number> {
   const [mode = "", ...rest] = args;
   const agent = mode === "pair" && rest.length === 1 && rest[0] === "--agent";
-  if ((rest.length && !agent) || !["pair", "check", "launch", "title"].includes(mode)) return deps.print(usage), 2;
+  if ((rest.length && !agent) || !["pair", "check", "launch", "title", "send"].includes(mode)) return deps.print(usage), 2;
   if (mode === "launch") return launchFromStdin(deps);
   if (mode === "title") return titleFromStdin(deps);
+  if (mode === "send") return sendFromStdin(deps);
   if (mode === "pair") return pairSharedApp(deps, agent);
   captureEmojiOf(deps, !!captureHandler(deps.env, deps.run ?? spawnRun));
   emojiName(deps.slackEmoji(), "slack.emoji");
@@ -317,7 +322,7 @@ const terminalOutput = (say: (line: string) => void): PairingOutput => ({
   report(event) {
     if (event.step === "retry") return say(`   ${event.reason}${event.signInUrl ? ` ${event.signInUrl}` : ""}`);
     say(`1. Open this link and sign in to Slack as yourself before ${event.expiresAt}: ${event.signInUrl}`);
-    say(`2. The page shows ${event.hub} and six words. Paste the words here.`);
+    say(`2. The page shows ${event.hub} and a pairing code. Copy the code and paste it here.`);
   },
   paired: (team, user) => say(`Paired with ${shownUser(user) ?? "your Slack account"} in ${shownTeam(team) ?? "your Slack workspace"}. Saved the shared app's token where only you can read it.`),
   failed: ({ cause, next }) => (say(`Pairing failed: ${cause}`), say(`Next: ${next}`)),
@@ -331,7 +336,7 @@ const agentOutput = (say: (line: string) => void, files?: CodeFiles): PairingOut
 });
 
 const unprepared = (error: NodeJS.ErrnoException): Refusal => ({ cause: `Hedge could not prepare the pairing's folder${error.code ? ` (${error.code})` : ""}.`, next: "Check that you can write to ~/.local/state/hedge/slack, then run hedge slack-trigger pair again." });
-const unreadHandOver = "Hedge could not read the words that were handed over. Paste them again.";
+const unreadHandOver = "Hedge could not read the code that was handed over. Paste it again.";
 const handOverRule = "Hedge reads only a regular file of your own user that you may read, with one link and at most 4 KiB, moved into place with one rename.";
 const stopped: Refusal = { cause: "Stopped before the pairing finished.", next: pairAgain };
 
@@ -371,7 +376,7 @@ async function pairSharedApp(deps: SlackCommandDeps, agent: boolean): Promise<nu
   if (files) process.on("SIGTERM", stop).on("SIGINT", stop);
   output.intro(`Hedge pairs this hub with the shared Slack app at ${router.origin}, so the app passes your Slack marks to it.`);
   try {
-    const paired = await pairWithRouter({ router, label: hostname(), report: output.report, readCode: () => reader.read("   The six words: ") });
+    const paired = await pairWithRouter({ router, label: hostname(), report: output.report, readCode: () => reader.read("   Pairing code: ") });
     const checked = await checkedWithSlack(paired, deps);
     if ("cause" in checked) return output.failed(checked), 1;
     saving = true;
@@ -439,6 +444,14 @@ async function launchFromStdin(deps: SlackCommandDeps): Promise<number> {
   if ("failed" in launched) return deps.print(JSON.stringify({ failed: launched.failed, ...(launched.reachedT3 ? { reachedT3: true } : {}), ...(launched.noRoom ? { noRoom: true } : {}) })), 1;
   deps.print(JSON.stringify({ threadId: launched.threadId, ...(launched.url ? { url: launched.url } : {}) }));
   return 0;
+}
+
+async function sendFromStdin(deps: SlackCommandDeps): Promise<number> {
+  const { threadId, commandId, text } = JSON.parse(await deps.readStdin()) as Partial<SendRequest>;
+  if (typeof threadId !== "string" || !threadId || typeof commandId !== "string" || !commandId || typeof text !== "string") throw new Error("hedge slack-trigger send reads {\"threadId\", \"commandId\", \"text\"} as JSON on standard input");
+  const answer = await sendHere(deps)({ threadId, commandId, text });
+  deps.print(JSON.stringify(answer));
+  return "failed" in answer ? 1 : 0;
 }
 
 async function titleFromStdin(deps: SlackCommandDeps): Promise<number> {

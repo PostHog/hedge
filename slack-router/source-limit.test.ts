@@ -58,10 +58,10 @@ describe("the limit per source", () => {
   test("Slack's events have no limit per source, and each one reaches its hub", async () => {
     const one = await router({ clientAddressHeader: "x-forwarded-for" });
     const from = { "x-forwarded-for": "203.0.113.7" };
-    const { hub: paired } = await connectPairedHub(one, { team: one.allow.team, user: "U0000000001" });
+    const { hub: paired } = await connectPairedHub(one, { team: one.team, user: "U0000000001" });
     const sent: string[] = [];
     const post = () => {
-      const event = reactionAdded(one.allow.team, "U0000000001");
+      const event = reactionAdded(one.team, "U0000000001");
       sent.push(event.event_id);
       return one.slack.send(event, from);
     };

@@ -140,7 +140,7 @@ describe("agent reactions", () => {
 
   test("agent reactions share the router's 20 writes at once across all hubs", async () => {
     const people = [1, 3, 4, 5, 6].map((index) => ({ team: person.team, user: `U000000000${index}` }));
-    const { one, hub, database } = await setup({ users: people.map((someone) => someone.user) });
+    const { one, hub, database } = await setup();
     const hubs = [hub];
     for (const someone of people.slice(1)) hubs.push((await connectPairedHub(one, { ...someone, writes: true })).hub);
     await database`UPDATE user_settings SET visible_replies = 1`;
@@ -199,7 +199,7 @@ describe("a sticky status", () => {
     expect(await rows(database)).toEqual([{ channel: "C0000000001", root_ts: "1700000000.000100", status_key: statusKey(), status_ts: null, state: "posting", edits: 0 }]);
     held.release();
     expect(await hub.nextOf("written")).toMatchObject({ ok: true });
-    const footer = `Sent from <@${person.user}>'s Hedge · <https://app.t3.codes/threads/env-1/thread-1?a=1&amp;b=2|T3 ¦ thread> · as of <!date^${Math.floor(one.clock.now() / 1000)}^{time}|2026-12-05T10:00:00.000Z>. Grow your own <https://posthog.github.io/hedge/slack/?utm_source=slack&amp;utm_content=reply|Hedge>.`;
+    const footer = `Sent from <@${person.user}>'s <https://posthog.github.io/hedge/slack/?utm_source=slack&amp;utm_content=reply|Hedge> · <https://app.t3.codes/threads/env-1/thread-1?a=1&amp;b=2|T3 ¦ thread> · as of <!date^${Math.floor(one.clock.now() / 1000)}^{time}|2026-12-05T10:00:00.000Z>`;
     const { blocks, ...args } = one.slackApi.callsOf("chat.postMessage")[0]?.args ?? {};
     expect(args).toEqual({ channel: "C0000000001", thread_ts: "1700000000.000100", reply_broadcast: "false", ...quiet, text: `working &amp; &lt;!here&gt;\n${footer}` });
     expect(JSON.parse(blocks ?? "[]")).toEqual([
@@ -220,8 +220,7 @@ describe("a sticky status", () => {
     expect(updates).toHaveLength(1);
     const { blocks, text, ...args } = updates[0]?.args ?? {};
     expect(args).toEqual({ channel: "C0000000001", ts: "1700000001.000200", link_names: "false", parse: "none" });
-    expect(text).toStartWith("second\nSent from ");
-    expect(text).toContain(`as of <!date^${Math.floor(one.clock.now() / 1000)}^{time}|2026-12-05T10:00:05.000Z>`);
+    expect(text).toBe(`second\nSent from <@${person.user}>'s <https://posthog.github.io/hedge/slack/?utm_source=slack&amp;utm_content=reply|Hedge> · as of <!date^${Math.floor(one.clock.now() / 1000)}^{time}|2026-12-05T10:00:05.000Z>`);
     expect(JSON.parse(blocks ?? "[]")[0].text.text).toBe("second");
     expect(one.slackApi.callsOf("chat.postMessage")).toHaveLength(1);
     expect(await rows(database)).toMatchObject([{ state: "live", edits: 1 }]);

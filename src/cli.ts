@@ -6,7 +6,7 @@ import { loadPacks } from "./pack/manifest.ts";
 import { branchRef, sourceCache, unpinnedSources, withoutUserinfo } from "./pack/sources.ts";
 import { gatedSource, trustClassOf, vouchFor, type ExemptSources, type SourceGate, type Vouch } from "./pack/source-gate.ts";
 import { normalizeRepoKey } from "./pack/source-policy.ts";
-import { gitValue, readProfileSource } from "./profile/profile-source.ts";
+import { anchoredProfileSource, gitValue } from "./profile/profile-source.ts";
 import { defaultSources } from "./setup/defaults.ts";
 import { teamSources } from "./setup/signins.ts";
 import { cannotTell } from "./pack/types.ts";
@@ -80,7 +80,7 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
                      On the hub, print a served service's credential for a node
   hedge source inspect <owner/repo | name> [--ref <ref>] [--json]
                      Fetch a pack source without running it, check it, and audit it
-  hedge source approve <owner/repo> --ref <sha> --name <name> [--thread <id>] [--allow-blocked]
+  hedge source approve <owner/repo> --ref <sha> --name <name> [--thread <id>]
                      Approve an inspected source after the person answered its question card
   hedge source update <name> [--ref <ref>] [--json]
   hedge source remove <name> [--reason <text>] [--revoke-only]
@@ -320,7 +320,7 @@ async function runRefresh(args: string[], options: CliOptions) {
     printReport({ ok: !result.blocked, actions: result.actions, findings: result.findings, humanLeft: [] }, "apply", options.print);
     return !result.blocked;
   };
-  const exempt = exemptSources((machine.profileDir === profileDir ? machine.profileSource : undefined) ?? (await readProfileSource(profileDir)));
+  const exempt = exemptSources(await anchoredProfileSource(machine.profileDir === profileDir ? machine.profileSource : undefined, profileDir));
   const branches = profile.sources.filter((ref) => trustClassOf(ref, exempt) !== "third-party" && trustClassOf(ref, exempt) !== "default").map(branchRef);
   return refresh({ home: options.home, cache: sourceCache(options.home), sources: branches, print: options.print, apply: applyFiles });
 }
@@ -339,7 +339,11 @@ async function runPackCommand(name: string, args: string[], options: CliOptions)
     return 2;
   }
   if (name !== "usage") trackCommand(options.home, name, args, command.subcommands ?? [], options.env ?? {}, options.interactive);
-  if (command.on === "hub" && !plan.onHub) return runOnHub(name, args, plan, options);
+  if (command.on === "hub" && !plan.onHub) {
+    const refused = await loadedPack(sources, command.pack)?.code?.commands[name]?.checkArgs?.(args);
+    if (refused) return options.print(refused), 2;
+    return runOnHub(name, args, plan, options);
+  }
   const workflow = command.workflow ? plan.workflows.find((entry) => entry.id === command.workflow) : undefined;
   if (workflow && !workflow.active) throw new Error(`hedge ${name} belongs to the ${workflow.id} workflow, which ${workflow.reason === "turned off" ? `is off. Turn it on with hedge packs --workflows ${workflow.id}=on.` : `is off on this machine: it ${workflow.reason}.`}`);
   const loaded = loadedPack(sources, command.pack);
@@ -444,7 +448,6 @@ async function source(args: string[], options: CliOptions) {
       ...io, plan, packSkills, loadedSources, reload, resolvesWith, profileDir, profile, exempt: exemptSources(profileSource), env: { ...Bun.env, ...options.env, HOME: options.home },
       ...(claudeSecurityRow ? { claudeSecurityRow: { provider: "claude" as const, model: claudeSecurityRow.model, effort: claudeSecurityRow.effort } } : {}),
       ...hubOf(profile),
-      terminal: options.terminal ?? ttyTerminal(), interactive: options.interactive ?? Boolean(process.stdin.isTTY && process.stdout.isTTY),
       now: options.now ?? (() => new Date()), tempRoot: join(tmpdir(), `hedge-sources-${process.getuid?.() ?? "user"}`),
     };
   });
@@ -658,7 +661,7 @@ async function machineProfile(options: CliOptions, profileFlag: string | undefin
   if (!given) throw new Error(noProfile("pass --profile <dir>"));
   const profileDir = hedgeProfile(options, given);
   const { profileSource: _saved, ...known } = thisMachine(saved, options.platform, options.env ?? {}, (options.hostname ?? hostname)());
-  const profileSource = (saved?.profileDir === profileDir ? saved.profileSource : undefined) ?? (await readProfileSource(profileDir));
+  const profileSource = await anchoredProfileSource(saved?.profileDir === profileDir ? saved.profileSource : undefined, profileDir);
   const machine: KnownMachine = { ...known, profileDir, ...(profileSource ? { profileSource } : {}) };
   if (mode.pull) await pullProfile(profileDir), refuseLinkedProfile(profileDir, options.platform);
   return { saved, profileDir, profileSource, machine, loaded: await loadProfile(profileDir) };

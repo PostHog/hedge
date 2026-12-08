@@ -1,13 +1,17 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
-import { linkLabelLimit, postLengthLimit, renderPost, renderPostLink, type PostLink } from "../../../slack-router/slack-text.ts";
+import { inspectPost, linkLabelLimit, postLengthLimit, renderPost, renderPostLink, type PostLink } from "../../../slack-router/slack-text.ts";
 import { markLifetimeMs } from "../../../slack-router/store.ts";
 import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import type { Mark } from "./marker.ts";
 
-export type ReplyToken = { eventId: string; team: string; user: string; expiresAt: number; threadUrl?: string; threadTitle?: string };
+export type ReplyToken = { eventId: string; team: string; user: string; expiresAt: number; threadUrl?: string; threadTitle?: string; statusKey?: string };
 export type ReplyTokens = Record<string, ReplyToken>;
-export type ReplyGrant = { token: string; expiresAt: number };
+export type ReplyGrant = { token: string; expiresAt: number; fresh: boolean };
+export const verbosities = ["quiet", "updates", "live"] as const;
+export type Verbosity = (typeof verbosities)[number];
+export type AgentWrite = "react" | "status";
+export type AgentAbilities = { agentReactions: boolean; status: boolean };
 export type Owned = { team: string; user: string };
 export type SecretScan = (text: string) => string[];
 
@@ -18,9 +22,11 @@ export const unknownOutcome = "outcome unknown — check the Slack thread before
 export const untitledThread = "Open thread";
 
 const tokenPattern = /^[0-9a-f]{64}$/;
+const statusKeyPattern = /^[a-f0-9]{16,64}$/;
 const controlCharacters = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
 const allControlCharacters = /[\x00-\x1f\x7f]/g;
 const anyControlCharacter = /[\x00-\x1f\x7f]/;
+const statusControlCharacters = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
 const loneSurrogates = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 const threadHosts = ["app.t3.codes"];
 const percentEscape = /%[0-9a-fA-F]{2}/;
@@ -29,7 +35,18 @@ const decodePasses = 5;
 
 export const isReplyToken = (value: unknown): value is string => typeof value === "string" && tokenPattern.test(value);
 export const newReplyToken = () => randomBytes(32).toString("hex");
+export const isStatusKey = (value: unknown): value is string => typeof value === "string" && statusKeyPattern.test(value);
+export const newStatusKey = () => randomBytes(16).toString("hex");
 export const replySocketPath = (stateDir: string) => join(stateDir, replySocketName);
+export const isVerbosity = (value: unknown): value is Verbosity => verbosities.some((verbosity) => verbosity === value);
+
+const lowestVerbosity: Record<AgentWrite, Verbosity> = { react: "updates", status: "live" };
+export const verbosityAllows = (verbosity: Verbosity, write: AgentWrite) => verbosities.indexOf(verbosity) >= verbosities.indexOf(lowestVerbosity[write]);
+
+export function effectiveVerbosity(asked: Verbosity, can: AgentAbilities): Verbosity {
+  if (asked === "live" && can.agentReactions && can.status) return "live";
+  return asked !== "quiet" && can.agentReactions ? "updates" : "quiet";
+}
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === "string" && value.length > 0;
@@ -40,6 +57,7 @@ function tokenOf(value: unknown): ReplyToken | undefined {
     eventId: value.eventId, team: value.team, user: value.user, expiresAt: value.expiresAt,
     ...(isText(value.threadUrl) ? { threadUrl: value.threadUrl } : {}),
     ...(isText(value.threadTitle) ? { threadTitle: value.threadTitle } : {}),
+    ...(isStatusKey(value.statusKey) ? { statusKey: value.statusKey } : {}),
   };
 }
 
@@ -126,7 +144,49 @@ export async function boundedText(stdin: ReadableStream<Uint8Array>): Promise<st
   return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
 }
 
-export const holdsToken = (text: string, tokens: string[]) => tokens.some((token) => text.toLowerCase().includes(token));
+const slackLabeledLink = /<https:\/\/[^<>|\s]+\|([^<>]*)>/gi;
+const slackBareUrl = /<(https:\/\/[^<>|\s]+)>/gi;
+const unescapeSlack = (value: string) => value.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+const visibleSlack = (mrkdwn: string, before = "", after = "") =>
+  unescapeSlack(mrkdwn.replace(slackLabeledLink, `${before}$1${after}`).replace(slackBareUrl, `${before}$1${after}`));
+
+function renderedVariants(text: string, base: string | undefined): string[] | undefined {
+  const variants = new Set<string>([text]);
+  if (base !== undefined) {
+    variants.add(base);
+    variants.add(visibleSlack(base));
+  }
+  const inspected = inspectPost(text);
+  if (inspected) {
+    variants.add(inspected.mrkdwn);
+    variants.add(visibleSlack(inspected.mrkdwn));
+    variants.add(visibleSlack(inspected.mrkdwn, " ", ""));
+    variants.add(visibleSlack(inspected.mrkdwn, "", " "));
+    for (const source of inspected.urls) {
+      const forms = percentDecoded(source, false);
+      if (!forms) return undefined;
+      for (const form of forms) {
+        variants.add(form);
+        if (form !== source) {
+          const normalized = URL.parse(form);
+          if (normalized) variants.add(normalized.href);
+        }
+      }
+    }
+  }
+  return [...variants];
+}
+
+const containsToken = (text: string, tokens: string[]) => {
+  const lower = text.toLowerCase();
+  return tokens.some((token) => lower.includes(token));
+};
+
+export function holdsToken(text: string, tokens: string[]) {
+  if (tokens.length === 0) return false;
+  const variants = renderedVariants(text, renderPost(text));
+  return !variants || variants.some((candidate) => containsToken(candidate, tokens));
+}
 
 function secretsIn(text: string, scan: SecretScan): string[] | undefined {
   try {
@@ -140,9 +200,18 @@ export const holdsSecret = (text: string, scan: SecretScan = secretKinds) => sec
 
 export function replyProblem(text: string, scan: SecretScan = secretKinds): string | undefined {
   if (controlCharacters.test(text)) return "it holds control characters";
-  if (!renderPost(text)) return `it is empty, or longer than ${postLengthLimit} characters once Slack's &, < and > are escaped`;
-  const kinds = secretsIn(text, scan);
-  if (!kinds) return "Hedge could not check it for secrets";
-  if (kinds.length) return `it looks like it holds a ${kinds.join(", ")}`;
+  const rendered = renderPost(text);
+  if (!rendered) return `it is empty, or longer than ${postLengthLimit} characters once rendered for Slack`;
+  const variants = renderedVariants(text, rendered);
+  if (!variants) return "Hedge could not check it for secrets";
+  const found = new Set<string>();
+  for (const candidate of variants) {
+    const kinds = secretsIn(candidate, scan);
+    if (!kinds) return "Hedge could not check it for secrets";
+    for (const kind of kinds) found.add(kind);
+  }
+  if (found.size) return `it looks like it holds a ${[...found].join(", ")}`;
   return undefined;
 }
+
+export const statusProblem = (text: string, scan: SecretScan = secretKinds): string | undefined => (statusControlCharacters.test(text) ? "it holds control characters" : replyProblem(text, scan));

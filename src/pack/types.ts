@@ -199,7 +199,7 @@ export type PackCode = {
   serviceId(handle: unknown): string;
   workflowId(handle: unknown): string;
   repairs: Record<string, (ctx: Context) => Promise<void>>;
-  commands: Record<string, { run(args: string[], ctx: Context): Promise<number>; on?: "hub"; workflow?: string; subcommands?: string[] }>;
+  commands: Record<string, { run(args: string[], ctx: Context): Promise<number>; checkArgs?(args: string[]): Promise<string | undefined>; on?: "hub"; workflow?: string; subcommands?: string[] }>;
   services: Record<string, (ctx: Context) => Promise<void>>;
   credentials: Record<string, (ctx: Context, node: string) => Promise<string>>;
   checks: Record<string, (ctx: Context) => Promise<boolean>>;
@@ -232,7 +232,7 @@ export type Profile = ProfileFile & { dir: string; aboutMe?: string };
 export type SetupProgress = { done: string[]; draft?: Partial<ProfileFile>; inferred?: Record<string, SettingValue> };
 
 /** coder: this machine is a Coder workspace. Saved once seen, because cron and services lack the Coder variables. name: this machine's SSH name, which the profile's hub names. */
-export type ProfileSource = { repoKey: string; branch: string };
+export type ProfileSource = { repoKey: string; destination?: string; branch: string };
 
 export type MachineFile = { schema: 1; role: MachineRole; os?: Os; name?: string; coder?: true; profileDir?: string; profileSource?: ProfileSource; devboxes?: string[]; t3Environments?: Record<string, string>; setup?: SetupProgress };
 

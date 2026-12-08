@@ -75,12 +75,29 @@ describe("the local approvals ledger", () => {
     expect(ledgerLines(home)).toEqual([row]);
   });
 
-  test("approves a 64-character commit and an allowed block from the terminal", async () => {
+  test("approves a 64-character commit", async () => {
     const home = temp.make("home-");
     const long = await appendApproval(home, input({ commitSha: longSha }), 0, local());
-    const blocked = await appendApproval(home, input({ commitSha: otherSha, verdict: "block", approvedBy: "tty-allow-blocked", threadId: undefined, messageId: undefined }), 0, local());
     expect(await lookupApproval(home, repoKey, longSha, local())).toEqual(long);
-    expect(await lookupApproval(home, repoKey, otherSha, local())).toEqual(blocked);
+    expect(ledgerLines(home)).toEqual([long]);
+  });
+
+  test("the hub refuses an older node's terminal approval of a blocked commit and keeps its ledger as it was", async () => {
+    const home = temp.make("home-");
+    writeLedger(home, [approveRow()]);
+    const terminal = { type: "approve", expectedEpoch: 0, input: { ...input({ commitSha: otherSha }), verdict: "block", approvedBy: "tty-allow-blocked", threadId: undefined, messageId: undefined } };
+    const reply = await answerHubLedgerCall(home, "append", JSON.stringify(terminal), local());
+    expect(reply).toMatchObject({ code: 1, stdout: "", stderr: expect.stringContaining("not a valid approval") });
+    expect(ledgerLines(home)).toEqual([approveRow()]);
+  });
+
+  test("reads an older terminal approval of a blocked commit, which approves nothing and clears an earlier approval of that commit", async () => {
+    const home = temp.make("home-");
+    const card = approveRow({ commitSha: otherSha });
+    const terminal = approveRow({ commitSha: otherSha, verdict: "block", approvedBy: "tty-allow-blocked", threadId: undefined, messageId: undefined });
+    writeLedger(home, [approveRow(), card, terminal]);
+    expect(await lookupApproval(home, repoKey, otherSha, local())).toBeUndefined();
+    expect(await listApprovals(home, local())).toEqual([approveRow()]);
   });
 
   test("a revoke raises the epoch and drops every earlier approval of that source only", async () => {
@@ -200,7 +217,6 @@ describe("the local approvals ledger", () => {
 
   test("refuses to write an approval it could not read back", async () => {
     const home = temp.make("home-");
-    await expect(appendApproval(home, input({ verdict: "block" }), 0, local())).rejects.toThrow("not a valid approval");
     await expect(appendApproval(home, input({ verdict: "fine" as "safe" }), 0, local())).rejects.toThrow("not a valid approval");
     expect(existsSync(ledgerFile(home))).toBe(false);
   });

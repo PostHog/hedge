@@ -263,8 +263,17 @@ checkpoint, its error, and its standard error. The search keeps its place in
 ## Pair the hub with the shared Slack app
 
 The shared Hedge Slack app passes your Slack marks to your hub through a
-router. Pair the hub once. The mention pager runs inside the trigger, also
-while the hub is not paired.
+router. Pair the hub once. Every member of the router's Slack workspace may
+pair. The router refuses a Slack account of another workspace. The mention
+pager runs inside the trigger, also while the hub is not paired.
+
+When you mention the shared app and no hub takes the mention, the app tells
+you privately, at most once a day, to pair your hub or that it is not
+connected. It does so only when Slack shows that you are a member of the
+router's workspace: the channel is not shared with another workspace, or the
+event names the router's workspace as your team. A mention in a Slack Connect
+channel without your team in the event, or one Slack did not flag without your
+team, gets no answer.
 
 Set the router's address and the shared app's Slack member ID on the hub.
 Put your router's address in place of `https://router.example.com`. For the
@@ -282,8 +291,17 @@ password, query or fragment.
 Then ask an agent on the hub to pair it: the Slack pack's `slack-pair` skill
 tells the agent how. The agent runs `hedge slack-trigger pair --agent` and
 opens a T3 secret card with the Slack sign-in link as its button. You sign in
-to Slack, and the page shows the hub's host name and six words. Paste the
-words into the card. Hedge pairs the hub and the agent tells you the result.
+to Slack, and the page shows the hub's host name and a pairing code that
+starts with `hsp_`. Copy the code and paste it into the card. Hedge pairs the
+hub and the agent tells you the result.
+
+The pairing code replaced six words. Roll the change out in this order:
+deploy the updated router first, then run `hedge update` on each hub. A hub
+that is already paired stays connected through both steps: only a new
+pairing uses the code. A hub with an older Hedge asks for six words and
+refuses the code: run `hedge update` on it, then pair again. When the page
+shows six words, the router is older than the hub, and the hub refuses the
+words: ask the router's operator to update the router, then pair again.
 
 You can also pair in a terminal on the hub. `pair` runs only on the hub,
 where the trigger runs, and refuses on any other machine:
@@ -294,9 +312,12 @@ hedge slack-trigger pair
 
 1. Open the link it shows, and sign in to Slack as yourself. The link lasts
    10 minutes.
-2. The page shows the hub's host name and six words. Paste the words in the
-   terminal. The terminal does not show what you type, and Hedge sends only
-   six words to the router. After five wrong tries, or when the sign-in fails
+2. The page shows the hub's host name and a pairing code. Copy the code and
+   paste it in the terminal. The terminal does not show what you paste, and
+   Hedge sends the router only text that has the shape of a pairing code:
+   `hsp_` and then 32 letters, digits, `-` or `_`. Hedge removes spaces and
+   line breaks around it, and keeps the case of each letter, also in `hsp_`.
+   After five wrong tries, or when the sign-in fails
    or its time runs out, run `hedge slack-trigger pair` again. The prompt
    ends when the sign-in's time runs out, and never before the link's 10
    minutes.
@@ -315,17 +336,17 @@ standard output, and nothing else:
 
 - `{"step":"sign-in","signInUrl":…,"expiresAt":…,"hub":…,"codeFile":…}`: the
   Slack sign-in link, when it expires, the host name the page shows, and the
-  file to put the six words in.
-- `{"step":"retry","reason":…,"codeFile":…}`: the words did not pair. A new
-  `codeFile` takes the next words. `triesLeft` says how many tries the router
+  file to put the pairing code in.
+- `{"step":"retry","reason":…,"codeFile":…}`: the code did not pair. A new
+  `codeFile` takes the next code. `triesLeft` says how many tries the router
   has left, when it counted one. `signInUrl` comes back when the Slack
   sign-in has not finished. `handOver` names the rule a refused file broke:
-  the words were not at fault.
+  the code was not at fault.
 - `{"step":"paired","team":…,"user":…}`: the hub is paired. It exits 0.
 - `{"step":"failed","reason":…,"next":…}`: the cause and the one next step.
   It exits 1, or 130 when it was stopped.
 
-Put the words in `codeFile` with one rename in its folder, such as with
+Put the code in `codeFile` with one rename in its folder, such as with
 `test ! -e <codeFile> && cat <file> > <codeFile>.part && mv <codeFile>.part <codeFile>`, so Hedge
 never reads half a file. Hedge makes the folder for each pairing, readable
 only by you, under `~/.local/state/hedge/slack/`. It reads only a plain file of
@@ -333,7 +354,7 @@ yours that you may read, with one link and at most 4 KiB, never a symbolic
 link, and deletes it. When the pairing ends, Hedge deletes the files in the
 folder, then the folder once it is empty. It never deletes a folder it did
 not make, and nothing once a folder took the place of its own. A pairing
-that was killed leaves its folder. Words left in it no longer pair: the
+that was killed leaves its folder. A code left in it no longer pairs: the
 router drops a pairing when its hub's connection closes. SIGTERM and SIGINT stop
 the pairing and save nothing, unless they come while Hedge saves the
 pairing: then the save finishes, and Hedge reports what it saved.
@@ -353,16 +374,22 @@ credential for the router, and the hub's signing key in
 
 Pairing again replaces the hub's earlier pairing in this file. When the new
 pairing is with the same router, for the same Slack workspace and person, the
-router stops the old one once the new one connects. After a router restart,
-the old one can connect again until the new one has reconnected. A pairing with another
+router stops the old one once the new one connects. With a persistent database,
+that higher generation survives router restarts once the new hub has connected;
+only with an in-memory or lost database can the old one connect again after a
+restart until the new one has reconnected. A pairing with another
 router, or as another person, leaves the old one connected to its router.
 Removing your authorization of the shared app in Slack revokes the old token,
 but it leaves the old hub's credential for the router valid, and the router
-renews it while the old hub stays connected. The router refuses it only when
-the old hub next connects: once you are off the router's allowlist, which is
-separate from your Slack authorization, or once the credential expired while the
-hub was away. To end it at once, ask the router's operator to replace the
-router's credential key, as below; that ends every hub's credential.
+renews it while the old hub stays connected. The router stops the old hub
+only when a new pairing of the same person connects, when the old hub
+connects after its credential expired while it was away, or when the router's
+operator replaces the router's credential key, `HEDGE_ROUTER_CREDENTIAL_KEY`.
+Because the router has no per-user allowlist, rotate that key before upgrading
+a deployment that used `HEDGE_ROUTER_ALLOWED_USERS` to revoke someone's access,
+or when offboarding someone who cannot pair a replacement hub. To end an old
+credential at once, ask the operator to replace the key, as below; that ends
+every hub's credential.
 
 If you lose the hub, or its disk, remove your authorization of the shared app
 in Slack: on your workspace's **Manage apps** page, open the shared Hedge app
@@ -499,17 +526,22 @@ it sends the reply to the trigger through the socket
 `~/.local/state/hedge/slack/reply.sock`, which only you can open. The
 command and the trigger refuse a reply that is empty, holds control
 characters, holds more than 16 KiB, is longer than 3,000 characters once
-Slack's `&`, `<` and `>` are escaped, holds a reply token, or looks like it
-holds a secret. Right before the post, the trigger checks the token, its
+rendered for Slack, holds a reply token, or looks like it holds a secret. Right before the post, the trigger checks the token, its
 owner and its end, that the hub was not paired again since, and that visible
 replies are still on for you. The router checks again before it posts.
 
-The reply shows in full, without "Show more". A mention of a person by Slack
-member ID, such as `<@U0123456789>`, notifies that person, for at most 5
-people in each reply. Every other Slack syntax, such as `<!here>`, a channel,
-or a link, shows as plain text. Below the reply, the line "Sent from <you>'s
-Hedge" mentions you, links the T3 thread, and links the Hedge site so others
-can get started. Only the trigger adds the thread's link, never the reply.
+The reply shows in full, without "Show more". Write it in Markdown. Slack
+shows a heading as bold text, a line that starts with `- ` or `* ` as a
+bullet, `**bold**` as bold and `~~struck~~` as struck text. A fenced code
+block and an inline code span show as written. A Markdown link
+`[label](url)`, a Slack link `<url|label>` and a bare `https://` URL become
+links when the URL goes to `app.t3.codes`, `github.com`, or a host the router
+allows, for at most 50 links in a reply. Every other link shows as plain
+text. A mention of a person by Slack member ID, such as `<@U0123456789>`,
+notifies that person, for at most 5 people in each reply. Every other Slack
+syntax, such as `<!here>` or a channel, shows as plain text. Below the reply,
+the line "Sent from <you>'s Hedge" mentions you, links the T3 thread, and
+links "Hedge" to the Hedge site so others can get started. Only the trigger adds the thread's link, never the reply.
 The trigger adds it once T3 answers the start, so a reply sent before that
 has no link. The link uses the thread's first title until T3 gives the thread
 its own; the trigger waits up to 60 seconds for that title. A title that
@@ -522,6 +554,54 @@ the post, and a line that starts with `Hedge did not post the reply` means
 Slack got nothing. After any other answer, such as `outcome unknown` or an SSH
 error from a node, Slack may show the reply: read the thread before you post
 again.
+
+## Show progress in Slack
+
+`slack.verbosity` sets how much a T3 thread shows of its work in the Slack
+thread that started it. It controls what the agent does. It is not a
+security gate: visible replies in the Home tab of the shared app, and
+`HEDGE_ROUTER_ALLOW_VISIBLE_REPLIES` on the router, still decide whether
+a T3 thread can post, react or write a status at all.
+
+```sh
+hedge set slack.verbosity=updates
+```
+
+- `quiet`, the default: the thread posts a reply only when you ask it to,
+  as above. It adds no reactions and writes no status message.
+- `updates`: the thread may also add one of 10 reactions to the marked
+  message at a real step of its work, and post a short reply at a
+  milestone, such as when it found the cause or opened a PR.
+- `live`: the thread may also keep one status message in the Slack thread
+  up to date, and writes a final status before it finishes.
+
+The reactions are `wave`, `thinking_face`, `mag`, `wrench`, `rocket`,
+`tada`, `sparkles`, `bulb`, `memo` and `warning`. A thread cannot remove a
+reaction, and it cannot add the shared app's own `:eyes:`,
+`:hourglass_flowing_sand:` or `:white_check_mark:`.
+
+```sh
+hedge slack-reply react <emoji> --token <token>
+hedge slack-reply status --token <token> < slack-status-<from the prompt>.md
+```
+
+On a node of `slack.nodes`, these commands run on the hub over SSH, as
+`hedge slack-reply` does. The status goes on standard input only: the command refuses status text in
+an argument, so it never shows in a process list. The command and the
+trigger check a status as they check a reply, and also refuse C1 control
+characters; a tab and a line break stay. The first status posts the
+message, and each later one edits it, at most once every 5 seconds and 30
+times in all. A token from a Hedge before status messages writes no status.
+When the command says the outcome is unknown, Slack may already show the
+status: read the Slack thread before you send it again.
+
+The trigger enforces the setting at its reply socket, not only in the
+prompt: at `quiet` it refuses reactions and status messages, and at
+`updates` it refuses status messages. The prompt offers only what the
+setting allows and the router takes. A router of the release before takes
+neither, so the trigger refuses both and sends the router nothing. A value
+that is not `quiet`, `updates` or `live` counts as `quiet`, and the trigger
+logs that. The trigger reads the setting when it starts.
 
 ## Upgrade from the old per-user app
 

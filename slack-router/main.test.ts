@@ -15,7 +15,6 @@ const settings = {
   SLACK_REDIRECT_URI: "https://router.example/slack/oauth/callback",
   HEDGE_ROUTER_CREDENTIAL_KEY: credentialKey,
   HEDGE_ROUTER_ALLOWED_TEAM: "T0000000001",
-  HEDGE_ROUTER_ALLOWED_USERS: "U0000000001,U0000000002",
   DATABASE_URL: ":memory:",
   SLACK_BOT_TOKEN: testBotToken,
   HEDGE_ROUTER_SLACK_API_URL: slackApi.apiBase.href,
@@ -58,8 +57,8 @@ async function listeningOn(child: Bun.Subprocess<"ignore", "pipe", "pipe">) {
 
 describe("the start command", () => {
   test("names every missing setting and prints no value", async () => {
-    const { SLACK_CLIENT_SECRET: _secret, HEDGE_ROUTER_ALLOWED_USERS: _users, ...partial } = settings;
-    expect(await refusal(partial)).toBe("slack-router: missing: SLACK_CLIENT_SECRET, HEDGE_ROUTER_ALLOWED_USERS\n");
+    const { SLACK_CLIENT_SECRET: _secret, HEDGE_ROUTER_ALLOWED_TEAM: _team, ...partial } = settings;
+    expect(await refusal(partial)).toBe("slack-router: missing: SLACK_CLIENT_SECRET, HEDGE_ROUTER_ALLOWED_TEAM\n");
   });
 
   test("names a missing database", async () => {
@@ -83,8 +82,13 @@ describe("the start command", () => {
     expect(await refusal({ ...settings, HEDGE_ROUTER_CREDENTIAL_KEY: "short" })).toBe("slack-router: HEDGE_ROUTER_CREDENTIAL_KEY needs at least 32 characters\n");
   });
 
-  test("refuses an empty entry in a list", async () => {
-    expect(await refusal({ ...settings, HEDGE_ROUTER_ALLOWED_USERS: "U0000000001," })).toBe("slack-router: HEDGE_ROUTER_ALLOWED_USERS has an empty entry\n");
+  test("starts without HEDGE_ROUTER_ALLOWED_USERS, and ignores it when an older deployment still sets it, also with an empty entry", async () => {
+    for (const users of [undefined, "U0000000001,", "U0000000098,U0000000099", ","]) {
+      const url = await listening(users === undefined ? settings : { ...settings, HEDGE_ROUTER_ALLOWED_USERS: users });
+      const hub = await TestHub.connect(url);
+      expect((await hub.register("laptop")).type).toBe("registered");
+      await hub.close();
+    }
   });
 
   test("refuses a redirect URL that is not https", async () => {
@@ -174,7 +178,7 @@ describe("the start command", () => {
     expect([fromOne.includes(429), (await open("203.0.113.8")).status]).toEqual([true, 404]);
   });
 
-  test("trims each setting and list entry before the sign-in link uses it, which asks only for reactions:read as the person", async () => {
+  test("trims each setting before the sign-in link uses it, which asks only for reactions:read as the person", async () => {
     const url = await listening({ ...settings, SLACK_CLIENT_ID: " 1234.5678 ", HEDGE_ROUTER_ALLOWED_TEAM: " T0000000001\n" });
     const hub = await TestHub.connect(url);
     const registered = await hub.register("laptop");

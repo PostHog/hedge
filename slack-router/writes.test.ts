@@ -395,10 +395,10 @@ describe("visible thread replies", () => {
     const id = await marked(one, hub, appMention(person.team, person.user));
     expect(await write(hub, id, { action: "post", text: "done <!here> & @here #general shipped" })).toEqual({ ok: true });
     const { blocks, ...args } = one.slackApi.callsOf("chat.postMessage")[0]?.args ?? {};
-    expect(args).toEqual({ channel: "C0000000001", thread_ts: "1700000000.000300", reply_broadcast: "false", ...quiet, text: `done &lt;!here&gt; &amp; @here #general shipped\nSent from <@${person.user}>'s Hedge. Grow your own <https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=reply|Hedge>.` });
+    expect(args).toEqual({ channel: "C0000000001", thread_ts: "1700000000.000300", reply_broadcast: "false", ...quiet, text: `done &lt;!here&gt; &amp; @here #general shipped\nSent from <@${person.user}>'s <https://posthog.github.io/hedge/slack/?utm_source=slack&amp;utm_content=reply|Hedge>` });
     expect(JSON.parse(blocks ?? "[]")).toEqual([
       { type: "section", expand: true, text: { type: "mrkdwn", text: "done &lt;!here&gt; &amp; @here #general shipped", verbatim: true } },
-      { type: "context", elements: [{ type: "mrkdwn", text: `Sent from <@${person.user}>'s Hedge. Grow your own <https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=reply|Hedge>.`, verbatim: true }] },
+      { type: "context", elements: [{ type: "mrkdwn", text: `Sent from <@${person.user}>'s <https://posthog.github.io/hedge/slack/?utm_source=slack&amp;utm_content=reply|Hedge>`, verbatim: true }] },
     ]);
   });
 
@@ -417,13 +417,30 @@ describe("visible thread replies", () => {
     ]);
   });
 
+  test("a post renders its Markdown as Slack mrkdwn, links only to the router's allowed hosts, and keeps the footer's Hedge link escaped", async () => {
+    const { one, hub, database } = await setup({ allowVisibleReplies: true, linkHosts: ["hedge.example"] });
+    await allowPosts(database);
+    const id = await marked(one, hub, appMention(person.team, person.user));
+    const text = "## Shipped\n- **[#42](https://github.com/org/repo/pull/42)** fixes ~~it~~\n- [docs](https://hedge.example/a?b=1&c=2) and [spoof](https://evil.example/a) and `<@U0123456789>`";
+    expect(await write(hub, id, { action: "post", text })).toEqual({ ok: true });
+    const section = "*Shipped*\n• *<https://github.com/org/repo/pull/42|#42>* fixes ~it~\n• <https://hedge.example/a?b=1&amp;c=2|docs> and [spoof](https://evil.example/a) and `&lt;@U0123456789&gt;`";
+    const footer = `Sent from <@${person.user}>'s <https://posthog.github.io/hedge/slack/?utm_source=slack&amp;utm_content=reply|Hedge>`;
+    const [post] = one.slackApi.callsOf("chat.postMessage");
+    expect(post?.args.text).toBe(`${section}\n${footer}`);
+    expect(JSON.parse(post?.args.blocks ?? "[]")).toEqual([
+      { type: "section", expand: true, text: { type: "mrkdwn", text: section, verbatim: true } },
+      { type: "context", elements: [{ type: "mrkdwn", text: footer, verbatim: true }] },
+    ]);
+    expect(footer).not.toContain("Grow your own");
+  });
+
   test("a post with a link to its T3 thread names it after the owner, in the text and the context block, and a link the router does not allow is invalid", async () => {
     const { one, hub, database } = await setup({ allowVisibleReplies: true });
     await allowPosts(database);
     const id = await marked(one, hub, appMention(person.team, person.user));
     expect(await write(hub, id, { action: "post", text: "done", link: threadLink })).toEqual({ ok: true });
     for (const link of badPostLinks) expect(await write(hub, id, { action: "post", text: "done", link })).toEqual({ ok: false, code: "invalid" });
-    const footer = `Sent from <@${person.user}>'s Hedge · <https://app.t3.codes/threads/env-1/thread-1|Checkout ¦ breaks>. Grow your own <https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=reply|Hedge>.`;
+    const footer = `Sent from <@${person.user}>'s <https://posthog.github.io/hedge/slack/?utm_source=slack&amp;utm_content=reply|Hedge> · <https://app.t3.codes/threads/env-1/thread-1|Checkout ¦ breaks>`;
     const [post, ...more] = one.slackApi.callsOf("chat.postMessage");
     expect(more).toEqual([]);
     expect(post?.args).toMatchObject({ ...quiet, text: `done\n${footer}` });
@@ -575,7 +592,7 @@ describe("limits and Slack's answers", () => {
 
   test("the router runs 20 writes at once across all hubs; the next hub's write is rate_limited until one ends", async () => {
     const people = [1, 3, 4, 5, 6].map((index) => ({ team: person.team, user: `U000000000${index}` }));
-    const { one, hub } = await setup({ users: people.map((someone) => someone.user) });
+    const { one, hub } = await setup();
     const hubs = [hub];
     for (const someone of people.slice(1)) hubs.push((await connectPairedHub(one, { ...someone, writes: true })).hub);
     const ids = [];

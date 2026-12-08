@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, opendir } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join, normalize } from "node:path";
 import { inflateSync } from "node:zlib";
 import { engineSettings, packName, parseManifest, sourceName } from "./manifest.ts";
 import { isT3Slug } from "./t3-slug.ts";
@@ -84,6 +84,8 @@ export function fetchDestination(value: string): string {
   const scp = trimmed.match(/^([^@\s:/]+@)?([^:\s/]+):(.+)$/);
   return scp ? `${scp[1] ?? ""}${scp[2]!.toLowerCase()}:${scp[3]}` : trimmed;
 }
+
+export const fetchedAsNamed = (repo: string) => validateRemoteRepo(repo).ok || (isAbsolute(repo) && !/\s/.test(repo) && normalize(repo) === repo);
 
 export const repoHash = (repoKey: string) => createHash("sha256").update(repoKey).digest("hex");
 

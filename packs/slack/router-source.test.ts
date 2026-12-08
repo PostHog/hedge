@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { credentialClaims, fingerprintOf, issueCredential } from "../../slack-router/credential.ts";
 import { reactionAdded } from "../../slack-router/fake-slack.ts";
 import { startTestRouter, TestHub } from "../../slack-router/test-hub.ts";
-import { toBase64Url } from "../../slack-router/wire.ts";
+import { parseHubFrame, toBase64Url } from "../../slack-router/wire.ts";
 import { secretStore } from "../../src/runner/context.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { listen, type SlackCommandDeps } from "./lib/command.ts";
@@ -734,7 +734,7 @@ describe("the hub's marks through the router", () => {
     expect(launched).toHaveLength(1);
   });
 
-  test("a mark whose claim the router granted while this hub was paired again still starts once and is acked, then the old connection closes and the new pairing takes the next mark", async () => {
+  test("a mark whose claim the router granted while this hub was paired again still starts once and is acked, then the old connection closes and the new pairing takes the next mark, a follow-up in the same Slack thread", async () => {
     const home = temp.make("home-");
     const events = { Ev1: reaction("100.1").event, Ev2: reaction("100.2").event };
     const event = (id: keyof typeof events) => ({ type: "event", id, team: person.team, event: events[id] });
@@ -758,7 +758,8 @@ describe("the hub's marks through the router", () => {
     await running;
 
     expect(router.heard.filter((frame) => ["hello", "claim", "ack"].includes(frame.type)).map((frame) => (frame.type === "hello" ? "hello" : `${frame.type} ${frame.id}`))).toEqual(["hello", "claim Ev1", "ack Ev1", "hello", "claim Ev2", "ack Ev2"]);
-    expect(launched).toHaveLength(2);
+    expect(launched).toHaveLength(1);
+    expect(log.lines.filter((line) => line.includes("C1:100.2:message: send failed: T3 is not running on this machine"))).toHaveLength(1);
   });
 
   test("a claim in flight when the minute finds a new pairing still starts the mark once the router grants it, while the old connection takes no new claim and then closes", async () => {
@@ -1240,6 +1241,60 @@ describe("the hub's connection to a router that misbehaves", () => {
     await following;
 
     expect(log.lines.filter((line) => !connectedLine(line))).toEqual(["shared Slack app: a mark's check took more than 2 minutes; connecting again"]);
+  });
+
+  test.each([
+    ["an older router, which names neither on ready, refuses both before it sends a frame and keeps the connection", {}, false],
+    ["a router that names both on ready takes both, in the frames the router reads", { agentReactions: true, status: true }, true],
+    ["a router that names only reactions takes no status", { agentReactions: true }, false],
+  ])("reactions and status messages from T3 threads: %s", async (_, flags, takes) => {
+    const writes: Array<Record<string, any>> = [];
+    const router = scripted((frame, send) => {
+      challenge(frame, send);
+      if (frame.type === "proof") [{ type: "ready", claims: true, writes: true, ...flags }, { type: "permissions", permissions: { visibleReplies: true } }].forEach(send);
+      if (frame.type === "write") writes.push(frame), send({ type: "written", requestId: frame.requestId, ok: true });
+    });
+    const link = routerLink();
+    const { deps, stop, log } = await followDeps(router.router, { link });
+    const following = followRouter(deps);
+    await log.until(connected);
+    const statusWrite = { action: "status", statusKey: "a".repeat(32), text: "Found the cause\tin checkout", link: { url: "https://app.t3.codes/threads/env-1/thread-1", label: "Fix checkout" } } as const;
+
+    const reacted = await link.write("Ev1", { action: "agent-react", emoji: "rocket" });
+    const status = await link.write("Ev1", statusWrite);
+    const posted = await link.write("Ev1", { action: "post", text: "hi" });
+    const opened = router.opened();
+    const abilities = link.abilities();
+    stop.abort();
+    await following;
+
+    const tooOld = (what: string) => ({ ok: false as const, code: "unavailable" as const, message: `the router is too old to take ${what}, so Hedge sent nothing; its operator must update it` });
+    const reactions = "agentReactions" in flags;
+    expect([reacted, status, posted, opened]).toEqual([reactions ? { ok: true } : tooOld("reactions from T3 threads"), takes ? { ok: true } : tooOld("status messages"), { ok: true }, 1]);
+    expect(abilities).toEqual({ agentReactions: reactions, status: takes });
+    expect(writes.map(({ requestId, ...rest }) => rest)).toEqual([
+      ...(reactions ? [{ type: "write", id: "Ev1", action: "agent-react", emoji: "rocket" }] : []),
+      ...(takes ? [{ type: "write", id: "Ev1", ...statusWrite }] : []),
+      { type: "write", id: "Ev1", action: "post", text: "hi" },
+    ]);
+    expect(writes.map((frame) => parseHubFrame(JSON.stringify(frame)))).toEqual(writes.map(({ type, requestId, id, ...write }) => ({ type, requestId, id, write })) as never);
+    expect(log.lines.filter((line) => line.includes("connecting again"))).toEqual([]);
+  });
+
+  test("a router that names reactions and status messages on ready, on a connection that agreed no writes, gets neither", async () => {
+    const router = scripted((frame, send) => {
+      challenge(frame, send);
+      if (frame.type === "proof") send({ type: "ready", claims: true, agentReactions: true, status: true });
+    });
+    const link = routerLink();
+    const { deps, stop, log } = await followDeps(router.router, { link });
+    const following = followRouter(deps);
+    await log.until(connected);
+    const abilities = link.abilities();
+    stop.abort();
+    await following;
+
+    expect(abilities).toEqual({ agentReactions: false, status: false });
   });
 
   test.each([

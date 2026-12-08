@@ -4,7 +4,7 @@ import { branchRef, cachedSource, fetchSource } from "../pack/sources.ts";
 import { trustClassOf } from "../pack/source-gate.ts";
 import type { AiPlan, AvailableSource, FetchedSource, KnownMachine, PackSetting, Plan, Preset, Profile, ProfileSource, SetupProgress, SourceRef } from "../pack/types.ts";
 import { asDevbox, divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
-import { readProfileSource } from "../profile/profile-source.ts";
+import { anchoredProfileSource } from "../profile/profile-source.ts";
 import { resolve } from "../reconciler/resolve.ts";
 import { defaultPlan, defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
 import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
@@ -56,7 +56,8 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const box: Machine = { ...realMachine, ...options.machine };
   if (machine.profileDir) await fastForward(box, options.home, machine.profileDir, terminal.print);
   const progress = { done: machine.setup?.done ?? [], draft: machine.profileDir ? profileDraft(await loadProfile(machine.profileDir)) : withInferred(machine.setup ?? { done: [] }) };
-  const profileSource = machine.profileSource ?? (machine.profileDir ? await readProfileSource(machine.profileDir) : undefined);
+  const profileSource = machine.profileDir ? await anchoredProfileSource(machine.profileSource, machine.profileDir) : machine.profileSource;
+  if (profileSource) machine.profileSource = profileSource;
   const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft, profileSource), options.home);
   const remember = () => saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: progress.done } : { done: progress.done, ...withoutInferred(progress.draft) } });
   const fetchTeam = async (ref: SourceRef): Promise<FetchedSource> => ({ ...(await (options.fetchSource ?? fetchSource)(branchRef(ref), sourceCache(options.home))), ref });
@@ -153,7 +154,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     if (!machine.profileDir || !options.apply) throw new Error("no profile to apply yet");
     if ((await options.apply(machine.profileDir, skip)) !== 0) throw new Error("hedge apply could not set up this machine. Fix what it says above, then run hedge setup again.");
     const applied = await loadMachine(options.home);
-    if (applied) Object.assign(machine, { role: applied.role }, applied.name ? { name: applied.name } : {});
+    if (applied) Object.assign(machine, { role: applied.role }, applied.name ? { name: applied.name } : {}, applied.profileSource ? { profileSource: applied.profileSource } : {});
   };
   const applySteps = (codexOnly: string[]): Step[] => {
     const title = machine.role === "mac" ? "Set up this Mac" : "Set up this machine";

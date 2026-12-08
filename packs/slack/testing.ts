@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openRoute } from "../mcp-gateway/lib/route.ts";
-export type Message = { user: string; ts: string; text: string; edited?: { user: string; ts: string }; files?: Array<{ id: string; title?: string; filetype?: string; permalink?: string }>; reactions?: Array<{ name: string; users: string[] }> };
+export type Message = { user: string; ts: string; text: string; alone?: true; edited?: { user: string; ts: string }; files?: Array<{ id: string; title?: string; filetype?: string; permalink?: string }>; reactions?: Array<{ name: string; users: string[] }> };
 
 const modeledReads = new Set(["auth.test", "reactions.get", "conversations.replies", "chat.getPermalink", "users.info"]);
 
@@ -40,10 +40,11 @@ export function startSlackStub(thread: Message[], ownerId: string, userToken?: s
         if (method === "auth.test") return Response.json({ ok: true, user_id: ownerId, team_id: team }, { headers: { "x-oauth-scopes": "reactions:read" } });
         if ((method === "reactions.get" || method === "conversations.replies" || method.startsWith("reactions.")) && args.channel !== "C1") return Response.json({ ok: false, error: "channel_not_found" });
         if (method === "reactions.get") {
-          const message = thread.find((candidate) => candidate.ts === args.timestamp);
-          if (!message) return Response.json({ ok: false, error: "message_not_found" });
+          const found = thread.find((candidate) => candidate.ts === args.timestamp);
+          if (!found) return Response.json({ ok: false, error: "message_not_found" });
+          const { alone, ...message } = found;
           const reactions = (message.reactions ?? []).filter((reaction) => reaction.users.length).map((reaction) => ({ ...reaction, users: args.full === "true" ? reaction.users : [...new Set([reaction.users[0]!, ...reaction.users.filter((user) => user === ownerId)])], count: reaction.users.length }));
-          return Response.json({ ok: true, type: "message", channel: args.channel, message: { type: "message", ...message, thread_ts: thread[0]!.ts, ...(reactions.length ? { reactions } : {}) } });
+          return Response.json({ ok: true, type: "message", channel: args.channel, message: { type: "message", ...message, ...(alone ? {} : { thread_ts: thread[0]!.ts }), ...(reactions.length ? { reactions } : {}) } });
         }
         if (method === "conversations.replies") {
           const [parent, ...replies] = thread.map((message) => ({ ...message, thread_ts: thread[0]!.ts }));

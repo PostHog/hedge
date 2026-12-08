@@ -3,11 +3,7 @@ const hourMs = 60 * minuteMs;
 export const introGapMs = 24 * hourMs;
 
 export type IntroLimit = { people: number; perMinute: number; perHour: number };
-export type IntroLimits = Record<"allowed" | "denied", IntroLimit>;
-export const defaultIntroLimits: IntroLimits = {
-  allowed: { people: 1_000, perMinute: 20, perHour: 200 },
-  denied: { people: 500, perMinute: 5, perHour: 50 },
-};
+export const defaultIntroLimit: IntroLimit = { people: 1_000, perMinute: 20, perHour: 200 };
 
 export function createIntroLimit(monotonic: () => number, { people, perMinute, perHour }: IntroLimit) {
   const introduced = new Map<string, number>();

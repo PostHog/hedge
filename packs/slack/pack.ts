@@ -78,11 +78,23 @@ export default {
       ask: "never",
       question: "What is the shared Hedge Slack app's Slack member ID, such as U012ABCDEF? A mention of the shared app counts only when it names this ID.",
     });
+    const verbosity = hedge.setting({
+      key: "slack.verbosity",
+      type: "choice",
+      choices: [
+        { value: "quiet", label: "Quiet: a T3 thread posts in Slack only when you ask it to" },
+        { value: "updates", label: "Updates: a T3 thread also adds reactions and short replies at milestones" },
+        { value: "live", label: "Live: a T3 thread also keeps one status message up to date" },
+      ],
+      default: "quiet",
+      ask: "never",
+      question: "How much does a T3 thread that a Slack mark started show of its work in that Slack thread? It needs visible replies, which you turn on in the shared app's Home tab.",
+    });
     const threads = hedge.workflow({
       id: "slack-thread",
       name: "Start a thread from Slack",
       default: true,
-      settings: [userId, emoji, captureEmoji, nodes],
+      settings: [userId, emoji, captureEmoji, nodes, verbosity],
       sentence: "Your reaction with your trigger emoji (default :t3code:), or your mention of the shared Hedge Slack app, starts a T3 thread, and Slack shows you its link. With the context library of the Memory pack on, your :brain: reaction saves the thread to your notes.",
       risk: "Your Slack messages and the threads they belong to become agent prompts. Only your own reactions and mentions start a thread.",
     });
@@ -147,12 +159,14 @@ export default {
     });
     hedge.command("slack-trigger", {
       summary: "Pair with the shared Slack app, or check the pairing",
-      subcommands: ["pair", "check", "launch", "title"],
+      subcommands: ["pair", "check", "launch", "title", "send"],
       run: async (args, ctx) => (await import("./lib/command.ts")).slackTrigger(args, await commandDeps(ctx, userId, emoji, captureEmoji)),
     });
     hedge.command("slack-reply", {
       ...hub,
-      summary: "Post a reply in the Slack thread that started this T3 thread",
+      summary: "Post a reply, a reaction, or a status in the Slack thread that started this T3 thread",
+      subcommands: ["react", "status"],
+      checkArgs: async (args) => (await import("./lib/reply-command.ts")).slackReplyArgsProblem(args),
       run: async (args, ctx) => (await import("./lib/reply-command.ts")).slackReply(args, { home: homedir(), stateDir: ctx.stateDir, stdin: ctx.stdin(), print: ctx.print }),
     });
     hedge.service({

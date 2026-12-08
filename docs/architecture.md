@@ -433,7 +433,10 @@ hedge.command("box", { on: "hub", summary: "Borrow, run on, and return boxes", r
 
 On the hub the engine runs it. On a node that the profile names the engine
 runs `ssh <hub> hedge box ...` with this terminal and returns the hub's exit
-code. Any other machine is told to run it on the hub. Resolve collects every command
+code. A command can also carry `checkArgs`. The node runs it before SSH:
+when it returns a message, the node prints the message, exits 2, and sends
+nothing to the hub. `slack-reply` uses it so that a status typed as an
+argument never reaches an SSH command line. Any other machine is told to run it on the hub. Resolve collects every command
 before it filters items for the local machine, as `packCommands` does today
 (`resolve.ts:360`), so every node knows the name. `on` only selects where
 the command runs. Pack code no longer calls `requireHub` or builds
