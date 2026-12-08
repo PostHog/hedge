@@ -37,12 +37,21 @@ function anchoredFindings(findings: string, lines: Map<string, FileLines>): Find
     const marker = anchorMarker.exec(text);
     if (!marker) return [];
     const anchor = normalized(text.slice(marker.index + marker[0].length));
-    const locations = [...text.slice(0, marker.index).matchAll(location)];
-    const found = locations.find((match) => lines.has(match[1]!)) ?? locations[0];
+    const cited = text.slice(0, marker.index);
+    const locations = [...cited.matchAll(location)];
+    const found = diffPathIn(cited, lines) ?? locations.find((match) => lines.has(match[1]!)) ?? locations[0];
     if (!anchor || !found) return [];
     const first = Number(found[2]);
     return [{ text, file: found[1]!, lines: [first, Math.max(first, Number(found[3] ?? first))], anchor }];
   });
+}
+
+function diffPathIn(cited: string, lines: Map<string, FileLines>) {
+  return [...lines.keys()].flatMap((path) => {
+    const at = cited.indexOf(`${path}:`);
+    const range = at < 0 || (at > 0 && !/[\s|`(]/.test(cited[at - 1]!)) ? null : /^(\d+)(?:-(\d+))?/.exec(cited.slice(at + path.length + 1));
+    return range ? [{ at, match: [`${path}:${range[0]}`, path, range[1]!, range[2]] as const }] : [];
+  }).sort((left, right) => left.at - right.at || right.match[1].length - left.match[1].length)[0]?.match;
 }
 
 export function anchoredInDelta(finding: string, diff: string) {

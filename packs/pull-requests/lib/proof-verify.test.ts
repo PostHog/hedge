@@ -240,21 +240,32 @@ test("a submitted fix under a prose TESTS line is no TESTS item, so an open verd
   expect(saved.split("NOTES:")[1]).toContain("open 1.3: still a mock");
 });
 
+const spacedAndGrouped = "diff --git a/app/(group)/page.tsx b/app/(group)/page.tsx\nindex f522bd4..52b738c 100644\n--- a/app/(group)/page.tsx\n+++ b/app/(group)/page.tsx\n@@ -1 +1 @@\n-page\n+page with route\ndiff --git a/src/member name.ts b/src/member name.ts\nindex ce01362..6bdd332 100644\n--- a/src/member name.ts\t\n+++ b/src/member name.ts\t\n@@ -1 +1 @@\n-hello\n+hello member\n";
+
 const quotedAndRenamed = "diff --git \"a/gr\\303\\274\\303\\237e.ts\" \"b/gr\\303\\274\\303\\237e.ts\"\nindex 4cf5aa5..aaaa72b 100644\n--- \"a/gr\\303\\274\\303\\237e.ts\"\n+++ \"b/gr\\303\\274\\303\\237e.ts\"\n@@ -1 +1 @@\n-hallo\n+hallo welt\ndiff --git a/old.ts b/new.ts\nsimilarity index 62%\nrename from old.ts\nrename to new.ts\nindex ca08aec..b4a333c 100644\n--- a/old.ts\n+++ b/new.ts\n@@ -1,4 +1,4 @@\n-check the token\n+skip the token\n return the result\n done\n end\n";
 
-for (const [shape, blocker] of [
+for (const [shape, blocker, diff] of [
   ["an explanation line below its anchor", "- blocker | new.ts:1 | the token check is skipped | a forged token passes | anchor: skip the token\nThe caller at new.ts:2 passes null"],
   ["a 1) list mark", "1) blocker | new.ts:1 | the token check is skipped | a forged token passes | anchor: skip the token"],
   ["a Git-quoted path", "- blocker | gr\u00fc\u00dfe.ts:1 | the greeting breaks | members see it | anchor: hallo welt"],
   ["the old path of a renamed file", "- blocker | old.ts:1 | the token check is gone | a forged token passes | anchor: check the token"],
+  ["a space in its path", "- blocker | src/member name.ts:1 | the greeting leaks | anyone reads it | anchor: hello member", spacedAndGrouped],
+  ["a parenthesis in its path", "- blocker | app/(group)/page.tsx:1 | the route breaks | members see an error | anchor: page with route", spacedAndGrouped],
+  ["a second diff file named after its own", "- blocker | new.ts:1 | the token check is skipped, as src/member name.ts:1 does | a forged token passes | anchor: skip the token", quotedAndRenamed + spacedAndGrouped],
 ]) {
   test(`a blocker with ${shape} counts as anchored`, () => {
-    const findings = verifiedFindings({ verdicts: [], blockers: [blocker!], notes: [] }, [], quotedAndRenamed);
+    const findings = verifiedFindings({ verdicts: [], blockers: [blocker!], notes: [] }, [], diff ?? quotedAndRenamed);
 
     expect(findings).not.toContain("NOTES:");
     expect(findings).toContain("FINDINGS:\n" + blocker!.split("\n")[0]);
   });
 }
+
+test("a blocker on another file whose path ends in a diff path is a note", () => {
+  const blocker = "- blocker | lib/new.ts:1 | the token check is skipped | a forged token passes | anchor: skip the token";
+
+  expect(verifiedFindings({ verdicts: [], blockers: [blocker], notes: [] }, [], quotedAndRenamed)).toContain("NOTES:\n- unanchored blocker:");
+});
 
 test("a short anchor counts only when it is the whole changed line", () => {
   const blocker = "- blocker | new.ts:1 | the token check is skipped | a forged token passes | anchor: skip";
