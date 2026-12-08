@@ -536,6 +536,11 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
     const held = pendingShortcutsOf(statePath)[eventId];
     if (held && !sameLink(held)) return log(`${eventId}: sends nothing: the request came through another pairing`), finish(eventId), { outcome: "rejected" };
     if (held?.dispatched) return { outcome: "accepted", work: restarted(held) };
+    if (!held && !parsed.messageHash) {
+      log(`${eventId}: sends nothing: the router cut the message, so Hedge cannot check it`);
+      finish(eventId);
+      return { outcome: "accepted", work: tell(eventId, [{ text: failures.unchecked }]) };
+    }
     const entry: PendingShortcut = held ?? { eventId, team: link.paired.team, user: link.paired.user, router: link.router, signingKey: link.signingKey, channel: parsed.channel, ts: parsed.ts, target: parsed.target, ...(parsed.messageHash ? { messageHash: parsed.messageHash } : {}), ...(parsed.instruction ? { instruction: parsed.instruction } : {}), since: deps.now() };
     if (!holdShortcut(statePath, entry)) {
       log(`${eventId}: sends nothing: too many requests wait on this hub`);
