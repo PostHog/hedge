@@ -81,6 +81,17 @@ test("a node runs a hub command's argument check before ssh, so refused words ne
   expect((await node("issued-admin", "here")).output).toContain("ssh: connect to host hub-1 port 22: Connection refused");
 });
 
+test("a node fixes a hub command's words before ssh, and prints the command's note only when the hub call fails without an answer", async () => {
+  const { hub, node, hosts } = linkedHedges(temp);
+  await hub("apply");
+  expect(await node("issued-admin", "keyed")).toEqual({ code: 0, output: 'yes ["keyed","--key","k1"]' });
+  expect(await node("issued-admin", "keyed", "fail")).toEqual({ code: 3, output: 'yes ["keyed","fail","--key","k1"]\nhedge issued-admin: exit 3; retry with --key k1' });
+  expect(await node("issued-admin", "keyed", "refused")).toEqual({ code: 1, output: "Hedge did not admit it." });
+  expect(await node("issued-admin", "plain", "fail")).toEqual({ code: 3, output: 'yes ["plain","fail"]' });
+  hosts["hub-1"] = "down";
+  expect(await node("issued-admin", "keyed")).toEqual({ code: 1, output: "ssh: connect to host hub-1 port 22: Connection refused\nhedge issued-admin: ssh to the hub hub-1 exited 255. Either ssh could not reach the hub, or the command failed there with 255.\nhedge issued-admin: exit 255; retry with --key k1" });
+});
+
 test("the hub runs its own hub command", async () => {
   const { hub } = linkedHedges(temp);
   await hub("apply");

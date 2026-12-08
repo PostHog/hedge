@@ -4,7 +4,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startT3Stub } from "../../src/integrations/t3/testing.ts";
 import { tempDirs } from "../../src/testing/git.ts";
-import type { WriteAction } from "../../slack-router/wire.ts";
+import type { RouterWriteAction } from "../../slack-router/wire.ts";
+import type { Verbosity } from "./lib/reply.ts";
 import { slackTrigger, type SlackCommandDeps } from "./lib/command.ts";
 import { launchHere, launchOnNodes, type Launch, type LaunchRequest, type SendAnswer, type SendRequest } from "./lib/launch.ts";
 import { markSource } from "./lib/shared.ts";
@@ -41,15 +42,15 @@ type State = {
   replyTokens?: Record<string, { threadUrl?: string; threadTitle?: string; statusKey?: string }>;
 };
 
-type Rig = { auth?: string; statePath?: string; sends?: SendAnswer[]; holdLaunch?: Promise<void>; holdSend?: Promise<void>; active?: () => { team: string; user: string } | "missing" | "unreadable"; launch?: Launch; title?: (threadId: string) => Promise<string> };
+type Rig = { auth?: string; statePath?: string; sends?: SendAnswer[]; holdLaunch?: Promise<void>; holdSend?: Promise<void>; active?: () => { team: string; user: string } | "missing" | "unreadable"; launch?: Launch; title?: (threadId: string) => Promise<string>; verbosity?: Verbosity; threadMute?: boolean };
 
-function rig(thread: Message[], { auth = ownerId, statePath = join(temp.make("state-"), "slack-trigger.json"), sends = [], holdLaunch, holdSend, active, launch: given, title }: Rig = {}) {
+function rig(thread: Message[], { auth = ownerId, statePath = join(temp.make("state-"), "slack-trigger.json"), sends = [], holdLaunch, holdSend, active, launch: given, title, verbosity, threadMute }: Rig = {}) {
   const token = `xoxp-test-${auth.toLowerCase()}`;
   const slack = startSlackStub(thread, auth, token, team);
   stops.push(slack.stop);
   let now = 1_700_000_100_000;
   const logged: string[] = [];
-  const written: Array<{ eventId: string } & WriteAction> = [];
+  const written: Array<{ eventId: string } & RouterWriteAction> = [];
   const launches: LaunchRequest[] = [];
   const sent: SendRequest[] = [];
   const answers = [...sends];
@@ -73,7 +74,7 @@ function rig(thread: Message[], { auth = ownerId, statePath = join(temp.make("st
   const source = markSource({
     owner, paired: { team, user: auth, botId }, statePath, now: () => now, log: (line) => logged.push(line),
     slack: slackApi(token, slack.base, async () => {}),
-    router: { write: async (eventId, action) => (written.push({ eventId, ...action }), { ok: true }), readThread: async () => { throw new Error("no read"); }, visibleReplies: () => true },
+    router: { write: async (eventId, action) => (written.push({ eventId, ...action }), { ok: true }), readThread: async () => { throw new Error("no read"); }, visibleReplies: () => true, ...(verbosity ? { verbosity: () => verbosity } : {}), ...(threadMute ? { threadMute: () => true } : {}) },
     launch,
     ...(active ? { activePairing: async () => active() } : {}),
   });
@@ -87,7 +88,7 @@ function rig(thread: Message[], { auth = ownerId, statePath = join(temp.make("st
   const reacted = () => written.filter((one) => one.action === "react").map((one) => ("emoji" in one ? one.emoji : ""));
   const untilLaunches = (count: number) => new Promise<void>(function wait(resolve) { if (launches.length >= count) resolve(); else waiters.push(() => wait(resolve)); });
   const untilSends = (count: number) => new Promise<void>(function wait(resolve) { if (sent.length >= count) resolve(); else waiters.push(() => wait(resolve)); });
-  return { source, admit, state, told, reacted, logged, launches, sent, answers, statePath, launch, slack, untilLaunches, untilSends, later: (ms: number) => void (now += ms) };
+  return { source, admit, state, told, reacted, written, logged, launches, sent, answers, statePath, launch, slack, untilLaunches, untilSends, later: (ms: number) => void (now += ms) };
 }
 
 const tokenIn = (text: string) => text.match(/--token ([0-9a-f]{64})/)?.[1];
@@ -118,6 +119,25 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     expect(state.pending).toEqual({});
     expect(hub.reacted()).toEqual(["eyes", "eyes"]);
     expect(hub.told().at(-1)).toBe(`Follow-up accepted in <${urlOf("thread-1")}|Title of thread-1>.`);
+  });
+
+  test("at slack.verbosity live, the follow-up posts no new first status, names its one new token, and only the Started reply has the Mute button", async () => {
+    const hub = rig([said(root, "why does checkout fail?"), said(second, "also check the cart")], { verbosity: "live", threadMute: true });
+    await hub.admit(mention(root));
+    hub.later(1_000);
+    await hub.admit(mention(second));
+
+    const state = hub.state() as State & { replyTokens: Record<string, { threadKey?: string; seq?: number; statusKey?: string }> };
+    const [firstToken, newToken] = [tokenIn(hub.launches[0]!.prompt)!, tokenIn(hub.sent[0]!.text)!];
+    const statusKey = state.threads![threadKey()]!.statusKey;
+    expect(hub.written.filter((one) => one.action === "status")).toEqual([{ eventId: "Ev1", action: "status", statusKey, text: ":hourglass_flowing_sand: Working on it..." }]);
+    expect(hub.sent[0]!.text.split(newToken).length - 1).toBe(1);
+    expect(hub.sent[0]!.text).toContain("This follow-up has a new reply token. Use it for any Slack reply from now on, not the token of an earlier message.");
+    expect(hub.sent[0]!.text).toContain("Each status you send edits the status message in this Slack thread in place, or posts it when there is none yet.");
+    expect(hub.sent[0]!.text).not.toContain("Hedge already posted the status message");
+    expect([state.replyTokens[firstToken]!.threadKey, state.replyTokens[newToken]!.threadKey]).toEqual([threadKey(), threadKey()]);
+    expect([state.replyTokens[firstToken]!.seq, state.replyTokens[newToken]!.seq]).toEqual([1, 2]);
+    expect(hub.written.filter((one) => one.action === "ephemeral").map((one) => "muteButton" in one && one.muteButton === true)).toEqual([true, false]);
   });
 
   test.each([

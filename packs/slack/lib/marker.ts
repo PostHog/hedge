@@ -5,7 +5,7 @@ import type { Owner, Trigger } from "./trigger.ts";
 export const ackEmoji = "eyes";
 export const capturingEmoji = "hourglass_flowing_sand";
 export const capturedEmoji = "white_check_mark";
-export type Paired = { team: string; user: string; botId: string };
+export type Paired = { team: string; user: string; botId: string; fingerprint?: string };
 export type Mark = { team: string; user: string; at: string; marker: "reaction"; emoji: string } | { team: string; user: string; at: string; marker: "mention"; botId: string };
 export type Marked = { channel: string; ts: string; mark: Mark };
 export type Confirmed = { kind: Trigger["kind"]; seen: string; revision: string };

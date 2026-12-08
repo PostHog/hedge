@@ -627,6 +627,16 @@ why. A retry of the same start keeps its token. The trigger keeps the tokens
 in `~/.local/state/hedge/slack/slack-trigger.json` and drops each one once it
 ends, and every token of another Slack person.
 
+The prompt names the token once, with the exact command to reply. It points
+the thread to the `slack-reply` skill, which every machine with the Slack pack
+gets. The skill holds each `hedge slack-reply` command, its limits, the
+Slack format, and what each answer means. With visible replies on,
+`slack.verbosity` below says when the thread posts. At `quiet`, the thread
+still waits for your ask or your yes before it posts in Slack. Only at
+`updates` and `live` does it post short progress updates without checking
+with you first. It still asks before GitHub comments, pushes, or PRs, unless
+your task asks for them.
+
 The thread writes its reply with its file tool, not with the shell, to the
 new file that its prompt names, such as `slack-reply-<16 hexadecimal
 characters>.md`. Each prompt names its own file, so two threads never send
@@ -653,10 +663,18 @@ bullet, `**bold**` as bold and `~~struck~~` as struck text. A fenced code
 block and an inline code span show as written. A Markdown link
 `[label](url)`, a Slack link `<url|label>` and a bare `https://` URL become
 links when the URL goes to `app.t3.codes`, `github.com`, or a host the router
-allows, for at most 50 links in a reply. Every other link shows as plain
-text. A mention of a person by Slack member ID, such as `<@U0123456789>`,
-notifies that person, for at most 5 people in each reply. Every other Slack
-syntax, such as `<!here>` or a channel, shows as plain text. Below the reply,
+allows in `HEDGE_ROUTER_ALLOWED_LINK_HOSTS`, for at most 50 links in a reply.
+Every other link shows as plain text. The prompt and the skill ask the thread
+to write each pull request, issue, and other link as a Markdown link, such as
+`[#1234](https://github.com/org/repo/pull/1234)`, never as a bare `#1234` or
+in backticks. A mention of a person by Slack member ID, such as
+`<@U0123456789>`, notifies that person, for at most 5 people in each reply.
+The thread finds the ID in `slack_read_thread`, in lines such as
+`From: Name (U...)`, or with `slack_search_users`. The router posts with
+`link_names: false` and `parse: "none"`, so a plain name or `@Name` notifies
+no one, and a mention with a label, such as `<@U0123456789|Name>`, shows as
+plain text. Every other Slack syntax, such as `<!here>`, `<!channel>`, a group
+handle, or a channel, shows as plain text. Below the reply,
 the line "Sent from <you>'s Hedge" mentions you, links the T3 thread, and
 links "Hedge" to the Hedge site so others can get started. Only the trigger adds the thread's link, never the reply.
 The trigger adds it once T3 answers the start, so a reply sent before that
@@ -671,6 +689,13 @@ the post, and a line that starts with `Hedge did not post the reply` means
 Slack got nothing. After any other answer, such as `outcome unknown` or an SSH
 error from a node, Slack may show the reply: read the thread before you post
 again.
+
+A follow-up in the same Slack thread gives the T3 thread a new token, and its
+prompt says to use it. When the router refuses a write as `denied` or
+`rate_limited` and the trigger holds a newer token for the same Slack thread,
+the answer adds `a newer reply token exists for this thread; use the token
+from the latest Slack follow-up prompt`. It never names the newer token. A
+refusal for a muted thread gets no such hint.
 
 ## Show progress in Slack
 
@@ -690,7 +715,27 @@ hedge set slack.verbosity=updates
   message at a real step of its work, and post a short reply at a
   milestone, such as when it found the cause or opened a PR.
 - `live`: the thread may also keep one status message in the Slack thread
-  up to date, and writes a final status before it finishes.
+  up to date, and writes a final status before it finishes. When the trigger
+  starts a new T3 thread from a mention or a reaction, it posts that status
+  message itself first, as `:hourglass_flowing_sand: Working on it...`, so the
+  Slack thread shows at once that work started. The thread's own statuses
+  edit that same message. A follow-up to a thread that already runs posts no
+  new first status, and neither does a capture. When the router refuses the
+  first status, such as for a muted thread or a rate limit, the trigger logs
+  the error code and starts the T3 thread anyway, and the prompt says that
+  the thread's first status posts the message. When the router does not
+  answer within 5 seconds, or answers that the outcome is unknown, the status
+  may still show in Slack: the trigger logs that the outcome is unknown, and
+  the prompt says that the thread's first status edits the message if it
+  shows, or posts it. The log names only the error code and the outcome,
+  never the router's own words. A retry of the same start never posts it
+  again, also after a restart. While the hub stops during a live start, the
+  trigger starts no T3 thread: the mark waits, and the trigger starts it after
+  the restart. When the trigger gives up on the start after a day and T3 never
+  took the launch, it verifies the pairing and owner again and edits the first
+  status to say so, so the message does not stay at `Working on it...`. When T3
+  may already have started the thread, the trigger leaves the status alone so
+  it cannot overwrite an update from the running thread.
 
 The reactions are `wave`, `thinking_face`, `mag`, `wrench`, `rocket`,
 `tada`, `sparkles`, `bulb`, `memo` and `warning`. A thread cannot remove a
@@ -719,6 +764,47 @@ setting allows and the router takes. A router of the release before takes
 neither, so the trigger refuses both and sends the router nothing. A value
 that is not `quiet`, `updates` or `live` counts as `quiet`, and the trigger
 logs that. The trigger reads the setting when it starts.
+
+## Mute Hedge in a Slack thread
+
+When visible replies are on and the router takes thread mute, the private
+`Started` reply that only you see has a **Mute** button, and so does each
+status message. Only you can use it. Mute stops every post, reaction, and
+status that a T3 thread sends to that Slack thread, and the router answers
+the thread with `muted by owner`. The prompt and the skill tell the thread to
+stop posting in Slack then, until you tell it to unmute.
+
+To turn the posts back on, tell the T3 thread to unmute. It runs:
+
+```sh
+hedge slack-reply unmute --token <token> [--key <key>]
+```
+
+The command makes a new unmute key when `--key` is left out. When the outcome
+is unknown, it prints `Retry with --key <key>`, so a retry with that key
+unmutes only once. The key is 32 lowercase hexadecimal characters, so a reply
+token, which has 64, never passes as a key. The command and the hub also
+refuse a key that is part of a reply token. No log names the key or the
+token. Unmute works at every `slack.verbosity`. A token ends 25 hours after
+your mark: after that, mention Hedge in the Slack thread first, so the T3
+thread gets a new token to unmute with.
+
+On a node of `slack.nodes`, the node makes the key before it calls the hub
+over SSH, and sends it with `--key`. When SSH fails and the hub said nothing
+about the outcome, such as when SSH exits 255, the node prints the key to
+retry with, and never the token.
+
+Mute stops the thread's posts at once, but it is not a hard stop. While the
+thread holds a live reply token, `hedge slack-reply unmute` can clear the
+mute, so you can tell the thread to unmute from T3 without a post in Slack.
+The prompt and the skill tell the thread to unmute only when you ask it to.
+For a stop that no running thread and no reply token can undo, turn visible
+replies off in the Home tab of the shared app, or pair the hub again.
+
+The hub asks the router for thread mute when it connects. A router of the
+release before does not take it: the `Started` reply then has no button, and
+`hedge slack-reply unmute` answers `the router does not support unmuting
+threads yet` and sends the router nothing.
 
 ## Upgrade from the old per-user app
 

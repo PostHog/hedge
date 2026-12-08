@@ -9,6 +9,7 @@ import { openStore, statusLifetimeMs, type StatusPlace, type Store } from "./sto
 import { connectPairedHub, startTestRouter, type TestHub, type TestRouter } from "./test-hub.ts";
 import { agentReactions, botReactions } from "./wire.ts";
 import type { SlackCall } from "./slack-api.ts";
+import { muteKeyOf } from "./mute-button.ts";
 import { createWrites, statusDeleted, statusLimits, statusUnknown } from "./writes.ts";
 import type { Written } from "./wire.ts";
 
@@ -471,10 +472,10 @@ describe("the status table on its own", () => {
     await store.postedStatus(place, "token", "1700000001.000200");
     expect(await store.claimStatusEdit(place, 2, 5_000)).toBeUndefined();
     advance(5_000);
-    expect(await store.claimStatusEdit(place, 2, 5_000)).toBe("1700000001.000200");
+    expect((await store.claimStatusEdit(place, 2, 5_000))?.statusTs).toBe("1700000001.000200");
     expect(await store.claimStatusEdit(place, 2, 5_000)).toBeUndefined();
     advance(5_000);
-    expect(await store.claimStatusEdit(place, 2, 5_000)).toBe("1700000001.000200");
+    expect((await store.claimStatusEdit(place, 2, 5_000))?.statusTs).toBe("1700000001.000200");
     advance(5_000);
     expect(await store.claimStatusEdit(place, 2, 5_000)).toBeUndefined();
     expect(await store.statusOf(place)).toMatchObject({ state: "live", edits: 2 });
@@ -541,7 +542,7 @@ describe("the status write checks the route in the same turn that calls Slack", 
         return route.fenced;
       },
     };
-    const writes = createWrites({ store: watched, slack, counts, routes, now: () => time, monotonic: () => time, after: () => () => undefined, allowVisibleReplies: true, linkHosts: [], statusLimits });
+    const writes = createWrites({ store: watched, slack, counts, routes, now: () => time, monotonic: () => time, after: () => () => undefined, allowVisibleReplies: true, linkHosts: [], statusLimits, muteKey: muteKeyOf("test-mute-key") });
     const run = (text: string) => new Promise<Written>((resolve) => writes.write(socket, writer, { type: "write", requestId: "request", id: markId, write: { action: "status", statusKey: statusKey(), text } }, resolve));
     const storeFailed = () => {
       counts.writeAllHours();

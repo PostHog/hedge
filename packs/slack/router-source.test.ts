@@ -1281,6 +1281,52 @@ describe("the hub's connection to a router that misbehaves", () => {
     expect(log.lines.filter((line) => line.includes("connecting again"))).toEqual([]);
   });
 
+  test.each([
+    ["a router that names threadMute on ready takes unmute and the Mute button", { threadMute: true }, true],
+    ["an older router, which does not name threadMute, gets no unmute frame and the ephemeral reply without its Mute button", {}, false],
+  ])("thread mute: %s", async (_, flags, mutes) => {
+    const writes: Array<Record<string, any>> = [];
+    const router = scripted((frame, send) => {
+      challenge(frame, send);
+      if (frame.type === "proof") [{ type: "ready", claims: true, writes: true, agentReactions: true, status: true, ...flags }, { type: "permissions", permissions: { visibleReplies: true } }].forEach(send);
+      if (frame.type === "write") writes.push(frame), send({ type: "written", requestId: frame.requestId, ok: true });
+    });
+    const link = routerLink();
+    const { deps, stop, log } = await followDeps(router.router, { link });
+    const following = followRouter(deps);
+    await log.until(connected);
+
+    const unmuted = await link.write("Ev1", { action: "unmute", unmuteKey: "b".repeat(32) });
+    const told = await link.write("Ev1", { action: "ephemeral", parts: [{ text: "Started" }], muteButton: true });
+    const threadMute = link.threadMute();
+    stop.abort();
+    await following;
+
+    const hello = router.heard.find((frame) => frame.type === "hello");
+    expect([hello?.writes, hello?.threadMute]).toEqual([true, true]);
+    expect([unmuted, told, threadMute, link.threadMute()]).toEqual([mutes ? { ok: true } : { ok: false, code: "denied", message: "the router does not support unmuting threads yet" }, { ok: true }, mutes, false]);
+    expect(writes.map(({ requestId, ...rest }) => rest)).toEqual([
+      ...(mutes ? [{ type: "write", id: "Ev1", action: "unmute", unmuteKey: "b".repeat(32) }] : []),
+      { type: "write", id: "Ev1", action: "ephemeral", parts: [{ text: "Started" }], ...(mutes ? { muteButton: true } : {}) },
+    ]);
+  });
+
+  test("a router that names threadMute on ready, on a connection that agreed no writes, gets no thread mute", async () => {
+    const router = scripted((frame, send) => {
+      challenge(frame, send);
+      if (frame.type === "proof") send({ type: "ready", claims: true, threadMute: true });
+    });
+    const link = routerLink();
+    const { deps, stop, log } = await followDeps(router.router, { link });
+    const following = followRouter(deps);
+    await log.until(connected);
+    const threadMute = link.threadMute();
+    stop.abort();
+    await following;
+
+    expect(threadMute).toBe(false);
+  });
+
   test("a router that names reactions and status messages on ready, on a connection that agreed no writes, gets neither", async () => {
     const router = scripted((frame, send) => {
       challenge(frame, send);

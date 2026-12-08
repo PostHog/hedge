@@ -334,7 +334,7 @@ describe("marks of messages sent from the shortcut", () => {
       expect(await store.claim(person, 2, shortcutId, place)).toBe("refused");
       expect((await sql`SELECT id FROM marks`).map((row: { id: string }) => row.id)).toEqual(["Ev0000000001"]);
       expect((await sql`SELECT id FROM shortcut_marks`).map((row: { id: string }) => row.id)).toEqual([shortcutId]);
-      expect(await store.writeMark(person, 1, shortcutId)).toEqual({ ...place, visibleReplies: false, expiresAt: at + markLifetimeMs });
+      expect(await store.writeMark(person, 1, shortcutId)).toEqual({ ...place, visibleReplies: false, expiresAt: at + markLifetimeMs, muted: false, epoch: 0, muteChannel: place.channel });
       expect((await store.writeMark(person, 1, "Ev0000000001"))?.visibleReplies).toBe(true);
       await store.resolveThread(person, shortcutId, "1699999999.000100");
       expect((await sql`SELECT thread_ts FROM shortcut_marks`)[0]).toEqual({ thread_ts: "" });
