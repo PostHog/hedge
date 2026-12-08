@@ -627,7 +627,7 @@ function updatedBranches(push: Push, repo: Repo, remote: string | undefined): La
     .flatMap((spec) => spec === ":" ? matching() : tagDestinations(spec, repo, remoteBranch) ?? (updatesOnlyOtherRefs(spec, repo) ? remoteBranch(spec.slice(spec.indexOf(":") + 1)).map((branch) => ({ branch, source: spec.split(":")[0]! })) : targets({ ...push, refspecs: [spec] }, repo, remote).map(landingOf)));
 }
 
-const keepsBranches = new Set(["add", "blame", "cat-file", "config", "describe", "diff", "fetch", "for-each-ref", "grep", "help", "log", "ls-files", "ls-remote", "merge-base", "mv", "push", "remote", "restore", "rev-list", "rev-parse", "rm", "shortlog", "show", "show-ref", "status", "tag", "version"]);
+const keepsBranches = new Set(["add", "blame", "cat-file", "describe", "diff", "for-each-ref", "grep", "help", "log", "ls-files", "ls-remote", "merge-base", "mv", "push", "restore", "rev-list", "rev-parse", "rm", "shortlog", "show", "show-ref", "status", "tag", "version"]);
 
 const movesRef = ({ sub = "" }: GitCall) => !keepsBranches.has(sub);
 
