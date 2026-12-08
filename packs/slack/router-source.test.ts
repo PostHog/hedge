@@ -1394,6 +1394,31 @@ describe("the hub's connection to a router that misbehaves", () => {
     ]);
   });
 
+  test("the hub keeps the router's per-person status limit and its capped Slack wait as they arrive over the socket", async () => {
+    const replies = [
+      { ok: false, code: "rate_limited", message: "the router allows at most 12 status edits per minute per person" },
+      { ok: false, code: "rate_limited", message: "Slack rate-limited this write; wait 120 seconds before retrying" },
+    ];
+    const router = scripted((frame, send) => {
+      challenge(frame, send);
+      if (frame.type === "proof") [{ type: "ready", claims: true, writes: true }, { type: "permissions", permissions: { visibleReplies: true } }].forEach(send);
+      if (frame.type === "write") send({ type: "written", requestId: frame.requestId, ...replies.shift() });
+    });
+    const link = routerLink();
+    const { deps, stop, log } = await followDeps(router.router, { link });
+    const following = followRouter(deps);
+    await log.until(connected);
+
+    const results = [await link.write("Ev1", { action: "post", text: "a" }), await link.write("Ev1", { action: "post", text: "b" })];
+    stop.abort();
+    await following;
+
+    expect(results).toEqual([
+      { ok: false, code: "rate_limited", message: "the router allows at most 12 status edits per minute per person" },
+      { ok: false, code: "rate_limited", message: "Slack rate-limited this write; wait 120 seconds before retrying" },
+    ]);
+  });
+
   test.each([
     ["a ts with too few digits after the point", "1700000100.2"],
     ["a ts that is a number", 1700000100.0002],
