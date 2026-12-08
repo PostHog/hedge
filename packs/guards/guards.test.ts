@@ -703,7 +703,8 @@ describe("the gh guard", () => {
     const reason = refusal(command);
     expect(reason).toContain("GraphQL");
     expect(reason).toContain("`jq -n --rawfile body <body file> '{body: $body}' > <payload file>`");
-    expect(reason).toContain("`gh api -X PATCH repos/<owner>/<repo>/issues/<number> --input <payload file>`");
+    expect(reason).toContain("`gh api -X PATCH repos/<owner>/<repo>/issues/<number> --input <payload file>`, with `--hostname <host>` when the issue is not on github.com, once for each issue the edit named");
+    expect(reason).toContain("`--arg body '<text>'`");
   });
 
   test.each([

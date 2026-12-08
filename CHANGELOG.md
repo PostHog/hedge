@@ -13,7 +13,8 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   gh guard now refuses it and prints, as a template, the two REST calls
   that make the same edit: a `jq` call that writes the payload to a file of
   its own, and
-  `gh api -X PATCH repos/<owner>/<repo>/issues/<number> --input <payload file>`.
+  `gh api -X PATCH repos/<owner>/<repo>/issues/<number> --input <payload file>`,
+  once for each issue, with `--hostname` for an issue outside github.com.
 - Title, label, and assignee edits with `gh issue edit` pass as before.
 
 ### `hedge decision gates` prints the gate rows of the decision ledger

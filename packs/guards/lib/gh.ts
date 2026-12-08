@@ -180,8 +180,10 @@ function exposure(gh: Gh, person: string): string | undefined {
 
 const issueBodyReason = "Hedge blocked this command: gh issue edit changes the body over GitHub's GraphQL API, "
   + "whose quota every agent on this account shares, and a map or ticket edit fails when it runs out. Edit the body over REST instead, in two calls of their own. "
-  + "First write the body as a JSON payload to a new file of this edit's own, such as `jq -n --rawfile body <body file> '{body: $body}' > <payload file>`. "
-  + "Then send it: `gh api -X PATCH repos/<owner>/<repo>/issues/<number> --input <payload file>`. Edit the title, labels and assignees with gh issue edit as before.";
+  + "First write the body as a JSON payload to a new file of this edit's own, such as `jq -n --rawfile body <body file> '{body: $body}' > <payload file>`; "
+  + "for body text given on the command line, use `--arg body '<text>'` in place of `--rawfile body <body file>`, and save a body from stdin to a file first. "
+  + "Then send it: `gh api -X PATCH repos/<owner>/<repo>/issues/<number> --input <payload file>`, with `--hostname <host>` when the issue is not on github.com, once for each issue the edit named. "
+  + "Edit the title, labels and assignees with gh issue edit as before.";
 
 const editsIssueBody = (gh: Gh) => gh.group === "issue" && gh.action === "edit" && ["-b", "--body", "-F", "--body-file"].some((flag) => gh.flags.has(flag));
 
