@@ -117,7 +117,7 @@ describe("the hourly counts log", () => {
     await markOnce(again.credential, again.keys);
     one.clock.advance(hour);
     expect(logged(one)).toEqual([
-      { hour: "2026-12-05T10:00:00.000Z", ...zero, received: { app_mention: 1, app_home_opened: 1, reaction_added: 4 }, writes: { "intro ok": 1, "home ok": 1 }, pairingsStarted: 2, signIns: { signedIn: 2, paired: 2 }, firstMarks: 2, routed: 4, dropped: 1 },
+      { hour: "2026-12-05T10:00:00.000Z", ...zero, received: { app_mention: 1, app_home_opened: 1, reaction_added: 4 }, writes: { "intro ok": 1, "home ok": 1, "pairingNotice ok": 2 }, pairingsStarted: 2, signIns: { signedIn: 2, paired: 2 }, firstMarks: 2, routed: 4, dropped: 1 },
     ]);
     expect(one.logs.join("\n")).not.toMatch(/[TUCW]0{3,}|Ev0|1700000000/);
   });

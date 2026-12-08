@@ -49,10 +49,10 @@ export class TestHub {
     });
   }
 
-  static async connect(routerUrl: URL, keys?: HubKeys) {
+  static async connect(routerUrl: URL, keys?: HubKeys, source?: string) {
     const url = new URL("/hub", routerUrl);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-    const socket = new WebSocket(url);
+    const socket = source === undefined ? new WebSocket(url) : new WebSocket(url, { headers: { [testSourceHeader]: source } } as unknown as string[]);
     await new Promise<void>((resolve, reject) => {
       socket.onopen = () => resolve();
       socket.onerror = () => reject(new Error("the router refused the hub socket"));
@@ -156,6 +156,8 @@ export function testClock(start: number) {
 }
 
 type TestRouterSettings = { start?: number; signingSecret?: string; log?: (line: string) => unknown; clientAddressHeader?: string; limitPerMinute?: LimitPerMinute; databaseUrl?: string; team?: string; botTeam?: string; allowVisibleReplies?: boolean; linkHosts?: string[]; introLimit?: IntroLimit; statusLimits?: Partial<StatusLimits> };
+
+export const testSourceHeader = "x-forwarded-for";
 
 export const testBotToken = ["xoxb", "0000000000", "test", "bot"].join("-");
 

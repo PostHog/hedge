@@ -305,6 +305,18 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
   return {
     highestGeneration,
     answered,
+    async revoke({ team, user }: Person) {
+      const rows = await sql`
+        UPDATE user_settings
+          SET min_generation = CASE WHEN issued_generation > min_generation THEN issued_generation ELSE min_generation END + 1, updated_at = CAST(${now()} AS BIGINT)
+          WHERE team = ${team} AND user_id = ${user} AND (min_generation > 0 OR issued_generation > 0)
+        RETURNING min_generation`;
+      return rows.length === 1;
+    },
+    async minGenerations(team: string) {
+      const rows = await sql<{ user_id: string; min_generation: unknown }[]>`SELECT user_id, min_generation FROM user_settings WHERE team = ${team} AND min_generation > 0`;
+      return rows.map((row) => ({ person: { team, user: row.user_id }, minGeneration: Number(row.min_generation) }));
+    },
     async resume({ team, user }: Person, generation: number) {
       const rows = await sql`
         INSERT INTO user_settings (team, user_id, min_generation, updated_at)

@@ -4,6 +4,7 @@ import { createHome } from "./home.ts";
 import { defaultIntroLimit, type IntroLimit } from "./intro-limit.ts";
 import { createHubConnections, type HubSocketData } from "./hub-connection.ts";
 import { createPairing, type SlackAppConfig } from "./pairing.ts";
+import { createNotices } from "./notices.ts";
 import { createRoutes } from "./routes.ts";
 import { createChannelPosts } from "./channel-posts.ts";
 import { createShortcuts } from "./shortcuts.ts";
@@ -51,7 +52,8 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
   if (botTeam !== options.team) throw new Error("SLACK_BOT_TOKEN belongs to another Slack workspace than HEDGE_ROUTER_ALLOWED_TEAM");
   const counts = createCounts(options.now, options.log);
   const store = await openStore(options.databaseUrl, { now: options.now, after: once(options.every), counts });
-  const routes = createRoutes(options.now, counts, store.highestGeneration);
+  const notices = createNotices({ slack, counts, monotonic: options.monotonic, after: once(options.every) });
+  const routes = createRoutes(options.now, counts, store.highestGeneration, notices.replaced);
   const allowVisibleReplies = options.allowVisibleReplies === true;
   const home = createHome({ team: options.team, allowVisibleReplies, store, slack, counts, routes, monotonic: options.monotonic, after: once(options.every), permit: (person, choice) => hubs.permit(person, choice), introLimit: options.introLimit ?? defaultIntroLimit });
   const channelMoved = (team: string, from: string, to: string, order: number) => {
@@ -74,7 +76,19 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
   };
   const signatures = createSlackSignatures(options.signingSecret, options.now);
   const events = createSlackEvents({ signatures, team: options.team, monotonic: options.monotonic, counts, routes, home, channelMoved });
-  const pairing = createPairing({ slackApp: options.slackApp, team: options.team, credentialKey: options.credentialKey, now: options.now, after: once(options.every), counts, issueGeneration: (person) => store.answered(store.issueGeneration(person, routes.nextGeneration())) });
+  const pairing = createPairing({ slackApp: options.slackApp, team: options.team, credentialKey: options.credentialKey, now: options.now, after: once(options.every), counts, issueGeneration: (person) => store.answered(store.issueGeneration(person, routes.nextGeneration())), paired: notices.paired });
+  let checkingRevokes = false;
+  const revokeMarked = () => {
+    if (checkingRevokes) return;
+    checkingRevokes = true;
+    store
+      .minGenerations(options.team)
+      .then(
+        (rows) => rows.forEach(({ person, minGeneration }) => routes.revokeBelow(person, minGeneration)),
+        () => counts.add("storeFailed"),
+      )
+      .finally(() => (checkingRevokes = false));
+  };
   const muteKey = muteKeyOf(options.credentialKey);
   const limit = createSourceLimit(options.monotonic, options.limitPerMinute ?? defaultLimitPerMinute);
   const linkHosts = [...defaultLinkHosts, ...(options.linkHosts ?? [])];
@@ -90,7 +104,8 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
     fetch(request, server) {
       const { pathname } = new URL(request.url);
       const limited = limitedPathOf(pathname);
-      if (limited && !limit.allows(limited, sourceOf(request, server.requestIP(request)?.address, options.clientAddressHeader))) {
+      const source = sourceOf(request, server.requestIP(request)?.address, options.clientAddressHeader);
+      if (limited && !limit.allows(limited, source)) {
         counts.add("sourceLimited");
         return new Response("Too many requests from this address. Try again in a minute.\n", { status: 429, headers: { "retry-after": limit.retryAfterSeconds() } });
       }
@@ -98,7 +113,7 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
       if (pathname === "/slack/interactions" && request.method === "POST") return shortcuts.interact(request);
       if (pathname === "/slack/oauth/callback" && request.method === "GET") return pairing.callback(request);
       if (pathname === "/hub" && !hubs.hasRoomForAnother()) return new Response(null, { status: 503 });
-      if (pathname === "/hub" && server.upgrade(request, { data: hubs.socketData() })) return undefined;
+      if (pathname === "/hub" && server.upgrade(request, { data: hubs.socketData(source) })) return undefined;
       return new Response(null, { status: 404 });
     },
     websocket: { ...hubs.handlers, maxPayloadLength: hubFrameBytesLimit, backpressureLimit: 4 * 1024 * 1024, closeOnBackpressureLimit: true },
@@ -106,6 +121,8 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
   const stopPinging = options.every(pingIntervalMs, hubs.ping);
   const stopSweeping = options.every(sweepIntervalMs, () => {
     routes.sweep();
+    revokeMarked();
+    notices.sweep();
     hubs.sweep();
     pairing.sweep();
     events.sweep();

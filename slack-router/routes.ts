@@ -18,7 +18,7 @@ const keyOf = ({ team, user }: Person) => JSON.stringify([team, user]);
 export const eventKey = ({ team, user }: Person, id: string) => JSON.stringify([team, user, id]);
 const bytesOf = (buffer: Outstanding[]) => buffer.reduce((sum, outstanding) => sum + outstanding.bytes, 0);
 
-export function createRoutes(now: () => number, counts: Counts, highestStoredGeneration: number) {
+export function createRoutes(now: () => number, counts: Counts, highestStoredGeneration: number, replaced: (person: Person) => void = () => undefined) {
   const routes = new Map<string, Route>();
   let highestGeneration = Math.max(now(), highestStoredGeneration + 1);
 
@@ -73,7 +73,10 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
       const previous = route.socket;
       route.socket = socket;
       route.shortcuts = capabilities.shortcuts;
-      if (previous && previous !== socket) previous.close(4000, "replaced");
+      if (previous && previous !== socket) {
+        previous.close(4000, "replaced");
+        replaced(person);
+      }
       greet();
       dropExpired(route);
       dropOtherPairings(route);
@@ -87,6 +90,10 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
     },
     raise(person: Person, generation: number) {
       raise(routeOf(person), generation);
+    },
+    revokeBelow(person: Person, minGeneration: number) {
+      const route = routes.get(keyOf(person));
+      if (route && route.generation < minGeneration) raise(route, minGeneration);
     },
     fence(person: Person, generation: number) {
       const route = routeOf(person);

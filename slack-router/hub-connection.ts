@@ -23,7 +23,7 @@ type Stage =
   | { name: "ready"; claims: CredentialClaims }
   | { name: "registered"; state: string };
 
-export type HubSocketData = { stage: Stage; openedAt: number; closed: boolean; writes: boolean; shortcuts: boolean; threadMute: boolean; replyEdit: boolean; broadcast: boolean; claiming: boolean; querying: boolean; told?: Choice };
+export type HubSocketData = { stage: Stage; source: string; openedAt: number; closed: boolean; writes: boolean; shortcuts: boolean; threadMute: boolean; replyEdit: boolean; broadcast: boolean; claiming: boolean; querying: boolean; told?: Choice };
 export type ShortcutHub = { state: "offline" | "older" } | { state: "ready"; generation: number };
 export type BufferedHub = "offline" | "older" | "replaced" | "ready";
 type HubSocket = ServerWebSocket<HubSocketData>;
@@ -222,7 +222,7 @@ export function createHubConnections({ credentialKey, team: allowedTeam, now, af
   const proof = (socket: HubSocket, stage: Extract<Stage, { name: "challenged" }>, signature: string) => {
     if (!signs(stage.signingKey, stage.nonce, signature)) return refuse(socket);
     if ("claims" in stage.purpose) return void resume(socket, stage.purpose.claims);
-    const state = pairing.register(socket, stage.purpose.registration);
+    const state = pairing.register(socket, stage.purpose.registration, socket.data.source);
     if (state) socket.data.stage = { name: "registered", state };
   };
 
@@ -256,7 +256,7 @@ export function createHubConnections({ credentialKey, team: allowedTeam, now, af
         sendFrame(socket, { type: "list-threads", requestId, query });
       });
     },
-    socketData: (): HubSocketData => ({ stage: { name: "hello" }, openedAt: now(), closed: false, writes: false, shortcuts: false, threadMute: false, replyEdit: false, broadcast: false, claiming: false, querying: false }),
+    socketData: (source: string): HubSocketData => ({ stage: { name: "hello" }, source, openedAt: now(), closed: false, writes: false, shortcuts: false, threadMute: false, replyEdit: false, broadcast: false, claiming: false, querying: false }),
     hasRoomForAnother() {
       refuseLateHandshakes();
       return [...open].filter(isProving).length < pendingSocketLimit;
