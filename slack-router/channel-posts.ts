@@ -1,0 +1,415 @@
+import { channelPostsAction, channelPostsElement, channelPostsKeyOf, readChannelPosts, type ChannelPostsButton } from "./channel-posts-button.ts";
+import type { Counts } from "./counts.ts";
+import { actionTsOf, clickDeadlineMs } from "./home.ts";
+import { isLocal, isThreaded, mrkdwnOf, muteButtonLifetimeMs, muteButtonSkewMs, muteClickLimits, whereOf } from "./mute.ts";
+import { eventKey, type Person } from "./routes.ts";
+import type { SlackAnswer, SlackCall } from "./slack-api.ts";
+import { checkedHref, isUserMention, postLengthLimit, postLinkLimit, postMentionLimit, renderPostLink } from "./slack-text.ts";
+import { retrySecondsOf, trustedActorOf } from "./shortcuts.ts";
+import type { After, ChannelPostsToggle, Store } from "./store.ts";
+import { hedgeLink, isSlackTs, mayHaveSent, quiet, writeBudgetMs } from "./writes.ts";
+
+export const channelPostsText = {
+  notOwner: "Only the person who started this Hedge thread can allow or stop its channel posts.",
+  allowed: "Hedge may now send its replies in this thread to the channel too.",
+  stopped: "Hedge keeps its replies in this thread again.",
+  muted: "Unmute this thread before allowing channel posts.",
+  stale: "That button is from before a later change. Use the newest one.",
+  expired: "That button has expired.",
+  optedOut: "Turn on visible replies in the Hedge App Home first.",
+  notAllowed: "This Hedge router does not post visible replies, so it cannot post to the channel.",
+  notOwnReply: "Only the person whose Hedge posted this reply can send it to the channel (within 32 days).",
+  notReply: "Hedge can send only its own replies to the channel, and this message does not look like one.",
+  failed: "Hedge could not send this reply to the channel. Try again in a minute.",
+  unconfirmed: "Slack did not confirm whether this reply reached the channel. Check the channel before you try again.",
+};
+export const footerLinkHosts = ["app.t3.codes"];
+export const channelPostsLimits = { perPerson: 20, windowMs: 60_000, people: 10_000, broadcastsInFlight: 10, cooldownMs: 60_000, handledMs: 10 * 60_000, remembered: 10_000 };
+
+type ChannelPostsOptions = { team: string; muteKey: Buffer; store: Store; slack: SlackCall; counts: Counts; now: () => number; monotonic: () => number; after: After; allowVisibleReplies: boolean; linkHosts: readonly string[] };
+type Click = { clicker: Person; button: ChannelPostsButton; local: boolean; threaded: boolean; where?: string };
+type Picked = { channel: string; ts: string; threadTs?: string; blocks: unknown; once: string };
+type Reply = { text: string; blocks: Record<string, unknown>[] };
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const channelPattern = /^[CDG][A-Z0-9]{1,30}$/;
+const answer = (status: number) => new Response(null, { status });
+
+export const isChannelPostsClick = (payload: Record<string, unknown>) => payload.type === "block_actions" && Array.isArray(payload.actions) && payload.actions.some((action) => isRecord(action) && action.action_id === channelPostsAction);
+
+function clickOf(payload: Record<string, unknown>, team: string, key: Buffer, now: number): Click | undefined {
+  const clicker = trustedActorOf(payload, team);
+  const { actions } = payload;
+  const action: unknown = Array.isArray(actions) && actions.length === 1 ? actions[0] : undefined;
+  if (!clicker || !isRecord(action) || action.type !== "button" || action.action_id !== channelPostsAction || actionTsOf(action.action_ts) === undefined) return undefined;
+  const button = readChannelPosts(key, team, action.value);
+  const located = whereOf(payload);
+  if (!button || !located || button.issuedAt * 1000 > now + muteButtonSkewMs) return undefined;
+  const { where } = located;
+  return { clicker, button, local: isLocal(payload, team), threaded: isThreaded(payload), ...(where ? { where } : {}) };
+}
+
+function pickedOf(payload: Record<string, unknown>): Picked | undefined {
+  const { channel, message, trigger_id: triggerId, action_ts: actionTs } = payload;
+  const once = typeof triggerId === "string" && triggerId !== "" ? triggerId : typeof actionTs === "string" && actionTs !== "" ? actionTs : undefined;
+  if (!once || once.length > 200 || !isRecord(channel) || typeof channel.id !== "string" || !channelPattern.test(channel.id) || !isRecord(message) || !isSlackTs(message.ts)) return undefined;
+  if (message.thread_ts !== undefined && !isSlackTs(message.thread_ts)) return undefined;
+  return { channel: channel.id, ts: message.ts, ...(isSlackTs(message.thread_ts) ? { threadTs: message.thread_ts } : {}), blocks: message.blocks, once };
+}
+
+function keptTag(inner: string, hosts: ReadonlySet<string>, seen: { mentions: Set<string>; links: number }) {
+  if (isUserMention(inner)) {
+    const user = inner.slice(1);
+    if (!seen.mentions.has(user) && seen.mentions.size >= postMentionLimit) return undefined;
+    seen.mentions.add(user);
+    return `<${inner}>`;
+  }
+  if (!inner.startsWith("https://")) return undefined;
+  const bar = inner.indexOf("|");
+  const href = bar === -1 ? inner : inner.slice(0, bar);
+  const label = bar === -1 ? undefined : inner.slice(bar + 1);
+  if (label !== undefined && (label.trim() === "" || label.includes("|"))) return undefined;
+  if (seen.links >= postLinkLimit || checkedHref(href.replaceAll("&amp;", "&"), (host) => hosts.has(host)) !== href) return undefined;
+  seen.links += 1;
+  return `<${inner}>`;
+}
+
+export function copiedMrkdwn(text: string, hosts: readonly string[]) {
+  const allowed = new Set(hosts);
+  const seen = { mentions: new Set<string>(), links: 0 };
+  let copied = "";
+  let at = 0;
+  while (at < text.length) {
+    const char = text[at] ?? "";
+    if (char !== "<") {
+      copied += char === ">" ? "&gt;" : char;
+      at += 1;
+      continue;
+    }
+    let close = at + 1;
+    let depth = 1;
+    let nested = false;
+    while (close < text.length && depth > 0) {
+      if (text[close] === "<") {
+        depth += 1;
+        nested = true;
+      } else if (text[close] === ">") depth -= 1;
+      close += 1;
+    }
+    if (nested || depth > 0) {
+      copied += text.slice(at, close).replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+      at = close;
+      continue;
+    }
+    close -= 1;
+    const inner = text.slice(at + 1, close);
+    copied += keptTag(inner, allowed, seen) ?? `&lt;${inner}&gt;`;
+    at = close + 1;
+  }
+  return copied;
+}
+
+const footerLinkPattern = /^ · (<(https:\/\/[^<>|\s]+)\|([^<>|]+)>)/;
+const unescapeLabel = (label: string) => label.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+
+export function footerOf(owner: string, shown: string) {
+  const base = `Sent from <@${owner}>'s ${hedgeLink}`;
+  const found = shown.startsWith(base) ? footerLinkPattern.exec(shown.slice(base.length)) : null;
+  const [, link, href, label] = found ?? [];
+  const valid = link !== undefined && href !== undefined && label !== undefined && renderPostLink({ url: href.replaceAll("&amp;", "&"), label: unescapeLabel(label) }, footerLinkHosts) === link;
+  return valid ? `${base} · ${link}` : base;
+}
+
+export function replyOf(blocks: unknown, owner: string, hosts: readonly string[]): Reply | undefined {
+  if (!Array.isArray(blocks) || !blocks.every((block) => isRecord(block) && ["section", "context", "actions"].includes(String(block.type)))) return undefined;
+  const sections = blocks.filter((block) => block.type === "section");
+  const contexts = blocks.filter((block) => block.type === "context");
+  if (sections.length !== 1 || contexts.length !== 1) return undefined;
+  const shownText = mrkdwnOf(sections[0]?.text, muteClickLimits.section);
+  const elements = contexts[0]?.elements;
+  const shownFooter = Array.isArray(elements) && elements.length === 1 ? mrkdwnOf(elements[0], muteClickLimits.footer) : undefined;
+  if (shownText === undefined || shownFooter === undefined) return undefined;
+  const text = copiedMrkdwn(shownText, hosts);
+  const footer = footerOf(owner, shownFooter);
+  if (text.length > postLengthLimit) return undefined;
+  return {
+    text: `${text}\n${footer}`,
+    blocks: [
+      { type: "section", expand: true, text: { type: "mrkdwn", text, verbatim: true } },
+      { type: "context", elements: [{ type: "mrkdwn", text: footer, verbatim: true }] },
+    ],
+  };
+}
+
+export function createChannelPosts({ team, muteKey, store, slack, counts, now, monotonic, after, allowVisibleReplies, linkHosts }: ChannelPostsOptions) {
+  type CooldownSlot = { key: string; at: number };
+  const key = channelPostsKeyOf(muteKey);
+  const acts = new Map<string, number[]>();
+  const handled = new Map<string, number>();
+  const cooling = new Map<string, Set<CooldownSlot>>();
+  const channelMoves = new Map<string, { to: string; at: number }>();
+  let broadcasting = 0;
+  let feedbackInFlight = 0;
+  let postBlockedUntil = Number.NEGATIVE_INFINITY;
+  let ephemeralBlockedUntil = Number.NEGATIVE_INFINITY;
+
+  const recentOf = (times: number[]) => times.filter((at) => monotonic() - at < channelPostsLimits.windowMs);
+  const putBounded = <V>(map: Map<string, V>, id: string, value: V) => {
+    map.delete(id);
+    const oldest = map.keys().next();
+    if (map.size >= channelPostsLimits.remembered && !oldest.done) map.delete(oldest.value);
+    map.set(id, value);
+  };
+  const bounded = (map: Map<string, number>, id: string) => putBounded(map, id, monotonic());
+  const holds = (map: Map<string, number>, id: string, ms: number) => {
+    const at = map.get(id);
+    if (at === undefined) return false;
+    if (monotonic() - at < ms) return true;
+    map.delete(id);
+    return false;
+  };
+  const currentChannel = (channel: string) => {
+    const entry = channelMoves.get(channel);
+    if (!entry) return channel;
+    if (monotonic() - entry.at < channelPostsLimits.cooldownMs) return entry.to;
+    channelMoves.delete(channel);
+    return channel;
+  };
+  const pruneCooldown = (id: string, slots: Set<CooldownSlot>) => {
+    for (const slot of slots) if (monotonic() - slot.at >= channelPostsLimits.cooldownMs) slots.delete(slot);
+    if (slots.size === 0) cooling.delete(id);
+    return slots.size > 0;
+  };
+  const holdsCooldown = (id: string) => {
+    const slots = cooling.get(id);
+    return slots !== undefined && pruneCooldown(id, slots);
+  };
+  const dropCooldown = (slot: CooldownSlot) => {
+    const slots = cooling.get(slot.key);
+    if (!slots) return;
+    slots.delete(slot);
+    if (slots.size === 0) cooling.delete(slot.key);
+  };
+
+  const mayAct = (person: Person) => {
+    const id = eventKey(person, "");
+    const times = recentOf(acts.get(id) ?? []);
+    if (times.length >= channelPostsLimits.perPerson) return false;
+    acts.delete(id);
+    const oldest = acts.keys().next();
+    if (acts.size >= channelPostsLimits.people && !oldest.done) acts.delete(oldest.value);
+    acts.set(id, [...times, monotonic()]);
+    return true;
+  };
+
+  const withBudget = async <T>(work: (signal: AbortSignal) => Promise<T>) => {
+    const budget = new AbortController();
+    const stop = after(writeBudgetMs, () => budget.abort());
+    try {
+      return await work(budget.signal);
+    } finally {
+      stop();
+    }
+  };
+
+  const noteLimit = (method: "post" | "ephemeral", answered: SlackAnswer) => {
+    if (answered.ok || answered.error !== "ratelimited") return;
+    const until = monotonic() + retrySecondsOf(answered.retryAfter) * 1000;
+    if (method === "post") postBlockedUntil = Math.max(postBlockedUntil, until);
+    else ephemeralBlockedUntil = Math.max(ephemeralBlockedUntil, until);
+    counts.add("slackRateLimited");
+  };
+
+  const call = async (method: string, args: Record<string, unknown>, signal: AbortSignal): Promise<SlackAnswer | undefined> => {
+    if (monotonic() < ephemeralBlockedUntil) return undefined;
+    try {
+      const answered = await slack(method, args, signal);
+      noteLimit("ephemeral", answered);
+      return answered;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const optional = (work: (signal: AbortSignal) => Promise<unknown>) => {
+    if (feedbackInFlight >= muteClickLimits.feedbackInFlight || monotonic() < ephemeralBlockedUntil) return counts.wrote("channelPostsNote", "skipped");
+    feedbackInFlight += 1;
+    void withBudget(work)
+      .catch(() => undefined)
+      .finally(() => (feedbackInFlight -= 1));
+  };
+
+  const privately = (channel: string | undefined, user: string, threadTs: string | undefined, text: string, extra: Record<string, unknown> = {}) =>
+    channel === undefined ? undefined : optional((signal) => call("chat.postEphemeral", { channel, user, text, ...extra, ...(threadTs ? { thread_ts: threadTs } : {}), ...quiet }, signal));
+
+  const tell = (click: Click, canonical: string | undefined, user: string, text: string, extra: Record<string, unknown> = {}) => {
+    const where = click.where === undefined || click.where.startsWith("D") || canonical === undefined ? click.where : canonical;
+    privately(where, user, where !== undefined && where === canonical && click.threaded ? click.button.place.rootTs : undefined, text, extra);
+  };
+
+  const confirm = (click: Click, { allowed, epoch, muteEpoch, channel }: ChannelPostsToggle) => {
+    const text = allowed ? channelPostsText.allowed : channelPostsText.stopped;
+    const next: ChannelPostsButton = { place: { ...click.button.place, channel }, epoch, muteEpoch, allow: !allowed, issuedAt: Math.floor(now() / 1000) };
+    tell(click, channel, click.button.place.user, text, allowVisibleReplies ? { blocks: [{ type: "section", text: { type: "mrkdwn", text, verbatim: true } }, { type: "actions", elements: [channelPostsElement(key, next)] }] } : {});
+  };
+
+  const settle = (click: Click, toggle: ChannelPostsToggle) => {
+    if (toggle.outcome === "allowed" || toggle.outcome === "stopped" || toggle.outcome === "already") return confirm(click, toggle);
+    if (toggle.outcome === "stale") return tell(click, toggle.channel, click.button.place.user, channelPostsText.stale);
+    if (toggle.outcome === "muted") return tell(click, toggle.channel, click.button.place.user, channelPostsText.muted);
+    if (toggle.outcome === "optedOut") return tell(click, toggle.channel, click.button.place.user, channelPostsText.optedOut);
+  };
+
+  const outcomeOf = (toggle: ChannelPostsToggle) => (toggle.outcome === "allowed" || toggle.outcome === "stopped" ? "ok" : toggle.outcome === "already" ? "unchanged" : toggle.outcome);
+
+  const canonicalOf = async (click: Click, deadlineMs: number) => {
+    const { where, button } = click;
+    const asked = where === undefined || where.startsWith("D") ? [button.place.channel] : [button.place.channel, where];
+    const found = await store.answered(Promise.all(asked.map((channel) => store.canonicalChannelOf(team, channel))), deadlineMs).catch(() => undefined);
+    if (!found) return { failed: true as const };
+    const [canonical, here] = found;
+    return { failed: false as const, canonical: canonical ?? button.place.channel, matches: here === undefined || here === canonical };
+  };
+
+  const broadcast = async (actor: Person, picked: Picked, once: string, signal: AbortSignal) => {
+    let cooldown: CooldownSlot | undefined;
+    const refuse = (text: string, outcome: string, channel = picked.channel) => {
+      handled.delete(once);
+      if (cooldown !== undefined) dropCooldown(cooldown);
+      privately(currentChannel(channel), actor.user, picked.threadTs, text);
+      return outcome;
+    };
+    if (!allowVisibleReplies) return refuse(channelPostsText.notAllowed, "denied");
+    const row = await store.answered(store.botPostOf(team, picked.channel, picked.ts)).catch(() => null);
+    if (row === null) return refuse(channelPostsText.failed, "failed");
+    if (!row || row.user !== actor.user || (picked.threadTs !== undefined && picked.threadTs !== row.rootTs)) return refuse(channelPostsText.notOwnReply, "denied");
+    const targetChannel = currentChannel(row.channel);
+    const coolingKey = JSON.stringify([team, actor.user, targetChannel, picked.ts]);
+    if (holdsCooldown(coolingKey)) return "duplicate";
+    cooldown = { key: coolingKey, at: monotonic() };
+    putBounded(cooling, coolingKey, new Set([cooldown]));
+    const settings = await store.answered(store.settingsOf(actor)).catch(() => undefined);
+    if (!settings) return refuse(channelPostsText.failed, "failed", row.channel);
+    if (!settings.paired || !settings.visibleReplies) return refuse(channelPostsText.optedOut, "denied", row.channel);
+    const reply = replyOf(picked.blocks, row.user, linkHosts);
+    if (!reply) return refuse(channelPostsText.notReply, "invalid", row.channel);
+    if (monotonic() < postBlockedUntil) return refuse(channelPostsText.failed, "limited", row.channel);
+    const sendChannel = currentChannel(row.channel);
+    const sent = await slack("chat.postMessage", { channel: sendChannel, thread_ts: row.rootTs, reply_broadcast: true, ...quiet, ...reply }, signal).catch((): SlackAnswer => ({ ok: false, error: "ambiguous" }));
+    noteLimit("post", sent);
+    if (!sent.ok && mayHaveSent(sent)) {
+      privately(currentChannel(sendChannel), actor.user, row.rootTs, channelPostsText.unconfirmed);
+      return "unknown";
+    }
+    if (!sent.ok) return refuse(channelPostsText.failed, "failed", sendChannel);
+    const ts = sent.body.ts;
+    if (isSlackTs(ts)) await store.answered(store.recordBotPost({ team, channel: currentChannel(sendChannel), messageTs: ts, user: actor.user, rootTs: row.rootTs, kind: "post", statusKey: null, broadcast: true, hasMute: false })).catch(() => counts.wrote("botPost", "failed"));
+    return "ok";
+  };
+
+  const forgetOld = () => {
+    for (const [id, times] of acts) {
+      const recent = recentOf(times);
+      if (recent.length === 0) acts.delete(id);
+      else acts.set(id, recent);
+    }
+    for (const [id, at] of handled) if (monotonic() - at >= channelPostsLimits.handledMs) handled.delete(id);
+    for (const [id, slots] of [...cooling]) pruneCooldown(id, slots);
+    for (const [id, entry] of channelMoves) if (monotonic() - entry.at >= channelPostsLimits.cooldownMs) channelMoves.delete(id);
+  };
+
+  const moved = (movedTeam: string, from: string, to: string) => {
+    if (movedTeam !== team || from === to) return;
+    channelMoves.delete(to);
+    for (const entry of channelMoves.values()) if (entry.to === from) entry.to = to;
+    putBounded(channelMoves, from, { to, at: monotonic() });
+    for (const [id, slots] of [...cooling]) pruneCooldown(id, slots);
+    for (const [id, slots] of [...cooling]) {
+      const [keyTeam, user, channel, messageTs] = JSON.parse(id) as string[];
+      if (keyTeam !== movedTeam || channel !== from) continue;
+      cooling.delete(id);
+      const into = JSON.stringify([movedTeam, user, to, messageTs]);
+      const existing = cooling.get(into) ?? new Set<CooldownSlot>();
+      for (const slot of slots) {
+        slot.key = into;
+        existing.add(slot);
+      }
+      putBounded(cooling, into, existing);
+    }
+  };
+
+  return {
+    handles: isChannelPostsClick,
+    async click(payload: Record<string, unknown>) {
+      const click = clickOf(payload, team, key, now());
+      if (!click) return answer(400);
+      if (!mayAct(click.clicker)) {
+        counts.wrote("channelPosts", "limited");
+        return answer(200);
+      }
+      const startedAt = monotonic();
+      const resolved = await canonicalOf(click, clickDeadlineMs);
+      if (resolved.failed) {
+        counts.wrote("channelPosts", "failed");
+        return answer(500);
+      }
+      if (!resolved.matches) return answer(400);
+      const { canonical } = resolved;
+      const { place, epoch, muteEpoch, allow, issuedAt } = click.button;
+      if (click.clicker.user !== place.user) {
+        counts.wrote("channelPosts", "denied");
+        if (click.local) tell(click, canonical, click.clicker.user, channelPostsText.notOwner);
+        return answer(200);
+      }
+      if (now() - issuedAt * 1000 > muteButtonLifetimeMs) {
+        counts.wrote("channelPosts", "expired");
+        tell(click, canonical, place.user, channelPostsText.expired);
+        return answer(200);
+      }
+      if (allow && !allowVisibleReplies) {
+        counts.wrote("channelPosts", "denied");
+        tell(click, canonical, place.user, channelPostsText.notAllowed);
+        return answer(200);
+      }
+      const update = store.toggleChannelPosts(place, epoch, muteEpoch, allow);
+      const stored = await store.answered(update, Math.max(1, clickDeadlineMs - (monotonic() - startedAt))).then(
+        (toggle) => ({ toggle }),
+        () => undefined,
+      );
+      if (!stored) {
+        counts.wrote("channelPosts", "failed");
+        update.then(
+          (toggle) => settle(click, toggle),
+          () => undefined,
+        );
+        return answer(500);
+      }
+      counts.wrote("channelPosts", outcomeOf(stored.toggle));
+      settle(click, stored.toggle);
+      return answer(200);
+    },
+    shortcut(payload: Record<string, unknown>) {
+      const actor = trustedActorOf(payload, team);
+      const picked = pickedOf(payload);
+      if (!actor || !picked) return answer(400);
+      const once = eventKey(actor, picked.once);
+      if (holds(handled, once, channelPostsLimits.handledMs)) {
+        counts.wrote("broadcastReply", "duplicate");
+        return answer(200);
+      }
+      if (!mayAct(actor) || broadcasting >= channelPostsLimits.broadcastsInFlight) {
+        counts.wrote("broadcastReply", "limited");
+        return answer(200);
+      }
+      bounded(handled, once);
+      broadcasting += 1;
+      void withBudget((signal) => broadcast(actor, picked, once, signal))
+        .catch(() => "failed")
+        .then((outcome) => counts.wrote("broadcastReply", outcome))
+        .finally(() => (broadcasting -= 1));
+      return answer(200);
+    },
+    moved,
+    sweep: forgetOld,
+  };
+}

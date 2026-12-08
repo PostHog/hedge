@@ -25,11 +25,19 @@ describe("the Slack app manifest", () => {
     expect(settings.socket_mode_enabled).toBe(false);
   });
 
-  test("offers one message shortcut and no slash command, so a person sends a message to a thread only from its menu", async () => {
-    const { features } = JSON.parse((await run("https://router.example")).stdout);
-    expect(features.shortcuts).toEqual([{ name: "Send to Hedge thread", type: "message", callback_id: "hedge_route_to_thread", description: "Send this message and its thread to an open T3 Code thread." }]);
+  test("offers two message shortcuts and no slash command, within Slack's name, description and callback limits, and asks for no new bot scope", async () => {
+    const { features, oauth_config } = JSON.parse((await run("https://router.example")).stdout);
+    expect(features.shortcuts).toEqual([
+      { name: "Send to Hedge thread", type: "message", callback_id: "hedge_route_to_thread", description: "Send this message and its thread to an open T3 Code thread." },
+      { name: "Send reply to channel", type: "message", callback_id: "hedge_broadcast_reply", description: "Send a reply your Hedge posted in this thread to the channel too." },
+    ]);
     expect(features.slash_commands).toBeUndefined();
-    expect(features.shortcuts[0].name.length).toBeLessThanOrEqual(24);
+    for (const shortcut of features.shortcuts as { name: string; description: string; callback_id: string }[]) {
+      expect(shortcut.name.length).toBeLessThanOrEqual(24);
+      expect(shortcut.description.length).toBeLessThanOrEqual(150);
+      expect(shortcut.callback_id.length).toBeLessThanOrEqual(255);
+    }
+    expect(oauth_config.scopes.bot).toEqual(["app_mentions:read", "commands", "reactions:read", "reactions:write", "chat:write"]);
   });
 
   test.each([["https://ROUTER.example"], ["https://router.example:443"], ["https://router.example:443/"], ["https://xn--router-9ya.example"], [`https://${"a".repeat(63)}.example`], [`https://${[63, 63, 63, 53].map((length) => "a".repeat(length)).join(".")}.example`]])("takes %p as its origin", async (url) => {

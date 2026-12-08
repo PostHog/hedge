@@ -3,6 +3,7 @@ import type { Counts } from "./counts.ts";
 import { shortcutEventPrefix } from "./events.ts";
 import { clickDeadlineMs, homeText, type createHome } from "./home.ts";
 import type { BufferedHub, ShortcutHub } from "./hub-connection.ts";
+import type { createChannelPosts } from "./channel-posts.ts";
 import type { createMuteClicks } from "./mute.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import type { SlackCall } from "./slack-api.ts";
@@ -12,6 +13,7 @@ import { threadOptionLimits, type ThreadOption } from "./wire.ts";
 import { isSlackTs, mayHaveSent, notAfter } from "./writes.ts";
 
 export const shortcutCallback = "hedge_route_to_thread";
+export const broadcastReplyCallback = "hedge_broadcast_reply";
 const shortcutFields = { targetBlock: "hedge_target_block", targetAction: "hedge_target_thread", instructionBlock: "hedge_instruction_block", instructionAction: "hedge_instruction" };
 const shortcutLimits = { pendingMs: 30 * 60_000, pendingPerPerson: 10, pending: 500, pendingChars: 4_000_000, submittedMs: 60 * 60_000, submitted: 5_000, messageText: 40_000, instruction: 3_000, query: 200, preview: 140, settingsMs: 1_000, opensPerPerson: 12, opensWindowMs: 60_000 };
 export const openRetrySeconds = { fallback: 5, min: 1, max: 120 };
@@ -40,6 +42,7 @@ type ShortcutOptions = {
   hubs: Hubs;
   home: Pick<ReturnType<typeof createHome>, "click">;
   mute: Pick<ReturnType<typeof createMuteClicks>, "click"> & { handles: (payload: Record<string, unknown>) => boolean };
+  channelPosts: Pick<ReturnType<typeof createChannelPosts>, "handles" | "click" | "shortcut">;
   registerPlace: (person: Person, id: string, place: MarkPlace, generation?: number) => void;
   now: () => number;
   monotonic: () => number;
@@ -123,6 +126,13 @@ export function actorOf(payload: Record<string, unknown>, team: string): Person 
   return { team, user: user.id };
 }
 
+export function trustedActorOf(payload: Record<string, unknown>, team: string): Person | undefined {
+  const actor = actorOf(payload, team);
+  const { user } = payload;
+  if (!actor || !isRecord(user) || user.is_bot === true || user.bot_id !== undefined || payload.bot_id !== undefined) return undefined;
+  return payload.is_ext_shared_channel === false || user.team_id === team ? actor : undefined;
+}
+
 function selectedOf(payload: Record<string, unknown>): Selected | undefined {
   const { trigger_id: triggerId, channel, message } = payload;
   if (!isText(triggerId) || !isRecord(channel) || typeof channel.id !== "string" || !channelPattern.test(channel.id) || !isRecord(message) || !isSlackTs(message.ts)) return undefined;
@@ -163,7 +173,7 @@ function instructionOf(view: Record<string, unknown>) {
 
 const isShortcutView = (view: unknown): view is Record<string, unknown> => isRecord(view) && view.type === "modal" && view.callback_id === shortcutCallback;
 
-export function createShortcuts({ signingSecret, team, store, slack, counts, routes, hubs, home, mute, registerPlace, now, monotonic, after }: ShortcutOptions) {
+export function createShortcuts({ signingSecret, team, store, slack, counts, routes, hubs, home, mute, channelPosts, registerPlace, now, monotonic, after }: ShortcutOptions) {
   const pending = new Map<string, Pending>();
   const submitted = new Map<string, number>();
   const opens = new Map<string, number[]>();
@@ -326,6 +336,7 @@ export function createShortcuts({ signingSecret, team, store, slack, counts, rou
       if (!isSignedBySlack(request.headers, body, signingSecret, now())) return answer(401);
       const payload = parseJson(new URLSearchParams(body).get("payload") ?? "");
       if (!isRecord(payload)) return answer(400);
+      if (payload.type === "message_action" && payload.callback_id === broadcastReplyCallback) return channelPosts.shortcut(payload);
       if (payload.type === "message_action" && payload.callback_id === shortcutCallback) {
         const person = actorOf(payload, team);
         const selected = selectedOf(payload);
@@ -334,6 +345,7 @@ export function createShortcuts({ signingSecret, team, store, slack, counts, rou
       if (payload.type === "block_suggestion") return suggest(payload);
       if (payload.type === "view_submission") return submit(payload);
       if (mute.handles(payload)) return mute.click(payload);
+      if (channelPosts.handles(payload)) return channelPosts.click(payload);
       return home.click(payload);
     },
     sweep: forgetOld,

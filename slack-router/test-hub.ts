@@ -85,8 +85,8 @@ export class TestHub {
     this.send({ type: "proof", signature: await signNonce(this.keys, challenge.nonce) });
   }
 
-  async reconnect(credential: string, { writes = false, shortcuts = false, threadMute = false } = {}) {
-    this.send({ type: "hello", credential, signingKey: this.keys.signingKey, ...(writes ? { writes: true } : {}), ...(shortcuts ? { shortcuts: true } : {}), ...(threadMute ? { threadMute: true } : {}) });
+  async reconnect(credential: string, { writes = false, shortcuts = false, threadMute = false, replyEdit = false, broadcast = false } = {}) {
+    this.send({ type: "hello", credential, signingKey: this.keys.signingKey, ...(writes ? { writes: true } : {}), ...(shortcuts ? { shortcuts: true } : {}), ...(threadMute ? { threadMute: true } : {}), ...(replyEdit ? { replyEdit: true } : {}), ...(broadcast ? { broadcast: true } : {}) });
     await this.prove();
     return this.next();
   }
@@ -182,11 +182,11 @@ export type TestRouter = Awaited<ReturnType<typeof startTestRouter>>;
 export const credentialFor = (router: TestRouter, person: { team: string; user: string; generation?: number }, keys: { signingKey: string }) =>
   issueCredential(router.credentialKey, credentialClaims({ team: person.team, user: person.user, fingerprint: fingerprintOf(keys.signingKey), generation: person.generation ?? 1 }, router.clock.now()));
 
-export async function connectPairedHub(router: TestRouter, person: { team: string; user: string; generation?: number; keys?: HubKeys; writes?: boolean; shortcuts?: boolean; threadMute?: boolean }) {
+export async function connectPairedHub(router: TestRouter, person: { team: string; user: string; generation?: number; keys?: HubKeys; writes?: boolean; shortcuts?: boolean; threadMute?: boolean; replyEdit?: boolean; broadcast?: boolean }) {
   const keys = person.keys ?? (await createHubKeys());
   const credential = credentialFor(router, person, keys);
   const hub = await TestHub.connect(router.router.url, keys);
-  const first = await hub.reconnect(credential, { writes: person.writes, shortcuts: person.shortcuts, threadMute: person.threadMute });
+  const first = await hub.reconnect(credential, { writes: person.writes, shortcuts: person.shortcuts, threadMute: person.threadMute, replyEdit: person.replyEdit, broadcast: person.broadcast });
   const permissions = person.writes && first.type === "ready" ? (await hub.nextOf("permissions")).permissions : undefined;
   return { hub, credential, first, permissions };
 }

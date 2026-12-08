@@ -28,18 +28,18 @@ const answer = (status: number) => new Response(null, { status });
 
 export const isMuteClick = (payload: Record<string, unknown>) => payload.type === "block_actions" && Array.isArray(payload.actions) && payload.actions.some((action) => isRecord(action) && action.action_id === muteAction);
 
-function whereOf(payload: Record<string, unknown>) {
+export function whereOf(payload: Record<string, unknown>) {
   if (payload.channel === undefined || payload.channel === null) return { where: undefined };
   const id = isRecord(payload.channel) ? payload.channel.id : undefined;
   return typeof id === "string" && channelPattern.test(id) ? { where: id } : undefined;
 }
 
-const isLocal = (payload: Record<string, unknown>, team: string) => {
+export const isLocal = (payload: Record<string, unknown>, team: string) => {
   const user = isRecord(payload.user) ? payload.user : {};
   return user.team_id === team || (user.team_id === undefined && payload.is_ext_shared_channel === false);
 };
 
-const isThreaded = (payload: Record<string, unknown>) => [payload.container, payload.message].some((part) => isRecord(part) && isSlackTs(part.thread_ts));
+export const isThreaded = (payload: Record<string, unknown>) => [payload.container, payload.message].some((part) => isRecord(part) && isSlackTs(part.thread_ts));
 
 function clickOf(payload: Record<string, unknown>, team: string, key: Buffer, now: number): Click | undefined {
   const clicker = actorOf(payload, team);
@@ -56,7 +56,7 @@ function clickOf(payload: Record<string, unknown>, team: string, key: Buffer, no
   return { clicker, button, local: isLocal(payload, team), threaded: isThreaded(payload), ...(where ? { where } : {}), ...(message ? { message } : {}) };
 }
 
-const mrkdwnOf = (value: unknown, limit: number) => (isRecord(value) && value.type === "mrkdwn" && typeof value.text === "string" && value.text !== "" && value.text.length <= limit ? value.text : undefined);
+export const mrkdwnOf = (value: unknown, limit: number) => (isRecord(value) && value.type === "mrkdwn" && typeof value.text === "string" && value.text !== "" && value.text.length <= limit ? value.text : undefined);
 
 export function mutedMessageOf(blocks: unknown) {
   if (!Array.isArray(blocks)) return undefined;

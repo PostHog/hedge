@@ -10,7 +10,7 @@ import { connectPairedHub, startTestRouter, type TestHub, type TestRouter } from
 import { agentReactions, botReactions } from "./wire.ts";
 import type { SlackCall } from "./slack-api.ts";
 import { muteKeyOf } from "./mute-button.ts";
-import { createWrites, statusDeleted, statusLimits, statusUnknown } from "./writes.ts";
+import { createWrites, statusDeleted, statusLimits, statusUnknown, writeLimits } from "./writes.ts";
 import type { Written } from "./wire.ts";
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-agent-writes-"));
@@ -129,13 +129,13 @@ describe("agent reactions", () => {
     const { one, hub } = await setup();
     const id = await marked(one, hub);
     for (let index = 0; index < 10; index += 1) expect(await write(hub, id, { action: "agent-react", emoji: "wave" })).toEqual({ ok: true });
-    expect(await write(hub, id, { action: "agent-react", emoji: "wave" })).toEqual({ ok: false, code: "rate_limited" });
+    expect(await write(hub, id, { action: "agent-react", emoji: "wave" })).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 10 agent reactions per Slack mark" });
     for (let index = 0; index < 9; index += 1) expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: true });
     const second = await marked(one, hub);
-    expect(await write(hub, second, { action: "agent-react", emoji: "wave" })).toEqual({ ok: false, code: "rate_limited" });
+    expect(await write(hub, second, { action: "agent-react", emoji: "wave" })).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 20 writes per minute per person" });
     one.clock.advance(60_000);
     expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: true });
-    expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited" });
+    expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 10 feedback writes per Slack mark" });
     expect(await write(hub, second, { action: "agent-react", emoji: "wave" })).toEqual({ ok: true });
   });
 
@@ -151,7 +151,7 @@ describe("agent reactions", () => {
     for (const index of [0, 1, 2, 3]) for (let count = 0; count < 5; count += 1) send(hubs[index] as TestHub, ids[index] ?? "", { action: "agent-react", emoji: "rocket" });
     await held.arrived(20);
     const last = hubs[4] as TestHub;
-    expect(await write(last, ids[4] ?? "", { action: "agent-react", emoji: "rocket" })).toEqual({ ok: false, code: "rate_limited" });
+    expect(await write(last, ids[4] ?? "", { action: "agent-react", emoji: "rocket" })).toEqual({ ok: false, code: "rate_limited", message: "the router is at its 20 in-flight writes limit" });
     held.release();
     for (const index of [0, 1, 2, 3]) for (let count = 0; count < 5; count += 1) expect(await (hubs[index] as TestHub).nextOf("written")).toMatchObject({ ok: true });
     expect(await write(last, ids[4] ?? "", { action: "agent-react", emoji: "rocket" })).toEqual({ ok: true });
@@ -227,8 +227,22 @@ describe("a sticky status", () => {
     expect(await rows(database)).toMatchObject([{ state: "live", edits: 1 }]);
   });
 
-  test("a status takes 30 edits, shared by every mark of the same person in the same Slack thread", async () => {
+  test("a status takes the default 120 edits, the 120th still edits and the 121st is refused with the cap in its message", async () => {
     const { one, hub, database } = await setup();
+    const id = await marked(one, hub);
+    expect(await write(hub, id, status("start"))).toEqual({ ok: true });
+    for (let edit = 1; edit <= statusLimits.editsPerStatus; edit += 1) {
+      one.clock.advance(statusLimits.editCooldownMs);
+      expect(await write(hub, id, status(`edit ${edit}`))).toEqual({ ok: true });
+    }
+    one.clock.advance(statusLimits.editCooldownMs);
+    expect(await write(hub, id, status("one more"))).toEqual({ ok: false, code: "rate_limited", message: "the status took its 120 edits" });
+    expect(one.slackApi.callsOf("chat.update")).toHaveLength(120);
+    expect(await rows(database)).toMatchObject([{ state: "live", edits: 120 }]);
+  });
+
+  test("a status takes its edit cap, here set to 30, shared by every mark of the same person in the same Slack thread", async () => {
+    const { one, hub, database } = await setup({ statusLimits: { editsPerStatus: 30 } });
     const first = await marked(one, hub, onMessage("1700000000.000100"));
     const second = await marked(one, hub, replyIn("1700000000.000100"));
     expect(await write(hub, first, status("start"))).toEqual({ ok: true });
@@ -280,13 +294,17 @@ describe("a sticky status", () => {
     expect(one.slackApi.callsOf("chat.postMessage")).toHaveLength(1);
   });
 
-  test("a first status counts toward the mark's 5 posts", async () => {
+  test("a first status counts toward the mark's 50 posts", async () => {
     const { one, hub } = await setup();
     const id = await marked(one, hub);
     expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: true });
-    for (let n = 1; n <= 4; n += 1) expect(await write(hub, id, status("hi", n))).toEqual({ ok: true });
-    expect(await write(hub, id, status("hi", 5))).toEqual({ ok: false, code: "rate_limited" });
-    expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: false, code: "rate_limited" });
+    for (let n = 1; n <= 49; n += 1) {
+      if (n % 19 === 0) one.clock.advance(60_000);
+      expect(await write(hub, id, status("hi", n))).toEqual({ ok: true });
+    }
+    one.clock.advance(60_000);
+    expect(await write(hub, id, status("hi", 50))).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 50 posts per Slack mark" });
+    expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 50 posts per Slack mark" });
     one.clock.advance(5_000);
     expect(await write(hub, id, status("edit", 1))).toEqual({ ok: true });
   });
@@ -343,13 +361,13 @@ describe("a sticky status", () => {
     one.clock.advance(5_000);
     expect(await write(hub, id, status("edit", 1))).toEqual({ ok: true });
     expect(await write(hub, id, status("edit", 2))).toEqual({ ok: true });
-    expect(await write(hub, id, status("edit", 3))).toEqual({ ok: false, code: "rate_limited" });
+    expect(await write(hub, id, status("edit", 3))).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 2 status edits per minute" });
     expect((await rows(database)).map((row) => row.edits)).toEqual([1, 1, 0]);
     one.clock.advance(60_000);
     one.slackApi.answerBot("chat.update", { ok: false, error: "ratelimited" }, 429, { "retry-after": "20" });
-    expect(await write(hub, id, status("edit", 3))).toEqual({ ok: false, code: "rate_limited", message: "Slack asked to wait 20 seconds" });
+    expect(await write(hub, id, status("edit", 3))).toEqual({ ok: false, code: "rate_limited", message: "Slack rate-limited this write; wait 20 seconds before retrying" });
     one.clock.advance(19_000);
-    expect(await write(hub, id, status("edit", 1))).toEqual({ ok: false, code: "rate_limited" });
+    expect(await write(hub, id, status("edit", 1))).toEqual({ ok: false, code: "rate_limited", message: "Slack rate-limited status edits; wait before retrying" });
     expect((await rows(database)).map((row) => row.edits)).toEqual([1, 1, 1]);
     one.clock.advance(1_000);
     expect(await write(hub, id, status("edit", 1))).toEqual({ ok: true });
@@ -364,7 +382,7 @@ describe("a sticky status", () => {
     expect(await write(hub, id, status("edit", 1))).toEqual({ ok: true });
     expect(await write(hub, id, status("too soon", 1))).toEqual({ ok: false, code: "rate_limited", message: "wait 5 seconds between status edits" });
     expect(await write(hub, id, status("edit", 2))).toEqual({ ok: true });
-    expect(await write(hub, id, status("edit", 3))).toEqual({ ok: false, code: "rate_limited" });
+    expect(await write(hub, id, status("edit", 3))).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 2 status edits per minute" });
     expect(one.slackApi.callsOf("chat.update")).toHaveLength(2);
   });
 
@@ -416,15 +434,19 @@ describe("a sticky status", () => {
     expect(JSON.parse(lines.at(-1) ?? "{}").storeFailed).toBe(1);
   });
 
-  test("a first status whose reservation the database refuses uses none of the mark's 5 posts", async () => {
+  test("a first status whose reservation the database refuses uses none of the mark's 50 posts", async () => {
     const { one, hub, database } = await setup();
     const id = await marked(one, hub);
     await database.unsafe("CREATE TRIGGER refuse_status_insert BEFORE INSERT ON mark_status BEGIN SELECT RAISE(ABORT, 'refused'); END");
     for (let n = 1; n <= 6; n += 1) expect(await write(hub, id, status("hi", n))).toEqual({ ok: false, code: "unavailable" });
     await database.unsafe("DROP TRIGGER refuse_status_insert");
-    for (let n = 1; n <= 5; n += 1) expect(await write(hub, id, status("hi", n))).toEqual({ ok: true });
-    expect(await write(hub, id, status("hi", 6))).toEqual({ ok: false, code: "rate_limited" });
-    expect(one.slackApi.callsOf("chat.postMessage")).toHaveLength(5);
+    one.clock.advance(60_000);
+    for (let n = 1; n <= 50; n += 1) {
+      if (n % 20 === 0) one.clock.advance(60_000);
+      expect(await write(hub, id, status("hi", n))).toEqual({ ok: true });
+    }
+    expect(await write(hub, id, status("hi", 51))).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 50 posts per Slack mark" });
+    expect(one.slackApi.callsOf("chat.postMessage")).toHaveLength(50);
   });
 
   test("an edit whose claim the database fails gives its slot in the router's minute budget back", async () => {
@@ -439,8 +461,9 @@ describe("a sticky status", () => {
     expect(one.slackApi.callsOf("chat.update")).toHaveLength(1);
   });
 
-  test("the default status limits are 30 edits, a 5 second cooldown, and 30 edits a minute for the router", () => {
-    expect(statusLimits).toEqual({ editsPerStatus: 30, editCooldownMs: 5_000, updatesPerMinute: 30 });
+  test("the default limits are 50 posts, 120 reply edits, 10 feedback writes and 10 agent reactions a mark, and 120 edits, a 5 second cooldown, and 30 edits a minute for the router per status", () => {
+    expect(statusLimits).toEqual({ editsPerStatus: 120, editCooldownMs: 5_000, updatesPerMinute: 30 });
+    expect(writeLimits).toEqual({ perSocket: 5, app: 20, perPersonPerMinute: 20, feedbackPerMark: 10, postsPerMark: 50, editsPerMark: 120, agentReactionsPerMark: 10 });
   });
 
   test("an opt-out after the status is posted stops its next edit before Slack gets it", async () => {
