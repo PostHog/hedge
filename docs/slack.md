@@ -707,16 +707,21 @@ hedge slack-reply edit <message_ts> --token <token> < slack-reply-<from the prom
 ```
 
 The token or the ts may come first. The command and the trigger check the new
-text as they check a reply, and also check that the ts has the form of a Slack
-timestamp, such as `1700000000.123456`. The router edits only a message that
-your Hedge posted in that Slack thread in the last 32 days. It answers `that
-message was not posted by Hedge in this thread (or is older than 32 days)` for
-any other message, and `the message is gone from Slack` when someone deleted
-it. The edit keeps the line "Sent from <you>'s Hedge" with the T3 thread's
-link, and a status message keeps its **Mute** button. An edit of a status
-message counts toward its 120 edits, at most one every 5 seconds. Other edits
-count toward 120 reply edits per mark. When Slack limits edits, the answer is
-`Slack rate-limited edits; wait before retrying`.
+text as they check a status message (rejecting secrets, tokens, and C0 or C1
+control characters), and also check that the ts has the form of a Slack
+timestamp, such as `1700000000.123456`. The edit needs a live 25-hour token,
+and the router edits only a reply or still-live status message that your Hedge
+posted in that Slack thread in the last 32 days. It answers `that message was
+not posted by Hedge in this thread (or is older than 32 days)` for any other
+message, `the message is gone from Slack` when someone deleted it, and `that
+status message is no longer live, so the router does not edit it` for a status
+message that is no longer live. The edit keeps the line "Sent from <you>'s
+Hedge" linked to the editing T3 thread, and a status message keeps its **Mute**
+button. An edit of a status message counts toward its 120 edits, at most one
+every 5 seconds. Other edits count toward 120 reply edits per mark. When Slack
+limits reply edits, the answer is `Slack rate-limited edits; wait before
+retrying`; for a status message, it is `Slack rate-limited status edits; wait
+before retrying`.
 
 `slack.verbosity` does not limit edits, as a T3 thread can only edit what it
 was allowed to post. Visible replies must be on, and Mute stops edits as it
@@ -729,7 +734,8 @@ before you edit again.
 
 By default, every reply stays in the Slack thread. When visible replies are on
 and the router takes channel posts, the private `Started` reply also has an
-**Allow channel posts** button. Only you can use it. After you choose it, a T3
+**Allow channel posts** button (threads started from a Slack message shortcut
+show neither **Mute** nor **Allow channel posts**). Only you can use it. After you choose it, a T3
 thread may also post a reply to the channel:
 
 ```sh
@@ -757,8 +763,9 @@ the answer adds `a newer reply token exists for this thread; use the token
 from the latest Slack follow-up prompt`. It never names the newer token. A
 refusal that a newer token cannot fix gets no such hint: a muted thread,
 channel posts that are not allowed, a message that Hedge did not post or that
-is gone, a status message that is no longer live, a limit by Slack, and the
-router's limits per person, per hub, and across the router.
+is gone, a status message that is no longer live or hit its edit cap or
+cooldown, a limit by Slack, and the router's limits per person, per hub, and
+across the router.
 
 ## Show progress in Slack
 
@@ -866,7 +873,8 @@ replies off in the Home tab of the shared app, or pair the hub again.
 
 The hub asks the router for thread mute, reply edits, and channel posts when
 it connects. A router of the release before does not take them: the `Started`
-reply then has no **Mute** or **Allow channel posts** button, `hedge
+reply then has no **Mute** or **Allow channel posts** button (threads started
+from a Slack message shortcut leave both buttons off on every router), `hedge
 slack-reply unmute` answers `the router does not support unmuting threads
 yet`, `hedge slack-reply edit` answers `the router does not support editing
 replies yet`, and `hedge slack-reply --broadcast` answers `the router does not

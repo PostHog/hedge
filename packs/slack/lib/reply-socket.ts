@@ -115,7 +115,7 @@ function shapeProblem(kind: Kind, { token, value }: Asked, deps: ReplyServerDeps
   if (kind === "react") return isAgentReaction(value) ? undefined : `the emoji is not one of ${agentReactions.join(", ")}`;
   if (kind === "unmute") return !isUnmuteKey(value) ? `the unmuteKey is not ${unmuteKeyShape}` : token.toLowerCase().includes(value) ? "the unmuteKey is part of a reply token" : undefined;
   if (holdsToken(value, [token])) return "it holds a reply token";
-  return kind === "status" ? statusProblem(value, deps.scan) : replyProblem(value, deps.scan);
+  return kind === "status" || kind === "edit" ? statusProblem(value, deps.scan) : replyProblem(value, deps.scan);
 }
 
 function storedTokenProblem(kind: Kind, value: string, held: ReplyTokens): string | undefined {
@@ -135,8 +135,6 @@ async function answer(request: Request, deps: ReplyServerDeps, stopping: () => b
   if (isAgentWrite(kind) && !verbosityAllows(verbosity, kind)) return Response.json(refused("denied", verbosityRefusal(kind, verbosity)), { status: 403 });
   const asked = await askedOf(request, kind);
   if (typeof asked === "string") return refusal(400, asked);
-  const problem = shapeProblem(kind, asked, deps);
-  if (problem) return refusal(400, problem);
   const result = await posted(kind, asked, request.signal, deps, stopping);
   if ("rejected" in result) return refusal(400, result.rejected);
   deps.log(`${logName[kind]}: ${result.ok ? doneWord[kind] : `${result.code}${result.unknown ? ", outcome unknown" : ""}`}`);
@@ -154,7 +152,10 @@ async function posted(kind: Kind, { token, value, ts, broadcast }: Asked, ended:
   const held = replyTokensOf(deps.statePath);
   const entry = tokenEntry(held, token);
   if (!entry || entry.team !== deps.paired.team || entry.user !== deps.paired.user || deps.now() >= entry.expiresAt) return refused("denied", "the token is unknown, expired, or from another pairing");
-  if (!paired || (deps.paired.fingerprint && entry.pairing && entry.pairing !== deps.paired.fingerprint)) return refused("denied", "the hub was paired again since this token was made");
+  const needsFingerprint = kind === "edit" || (kind === "reply" && broadcast === true);
+  if (!paired || (deps.paired.fingerprint && (needsFingerprint ? entry.pairing !== deps.paired.fingerprint : entry.pairing && entry.pairing !== deps.paired.fingerprint))) return refused("denied", "the hub was paired again since this token was made");
+  const problem = shapeProblem(kind, { token, value, ts, broadcast }, deps);
+  if (problem) return { rejected: problem };
   const leaked = storedTokenProblem(kind, value, held);
   if (leaked) return { rejected: leaked };
   if (kind === "status" && !isStatusKey(entry.statusKey)) return refused("denied", "this token has no status message, because a Hedge before status messages made it; use the token of a newer mark");

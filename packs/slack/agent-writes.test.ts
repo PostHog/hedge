@@ -412,7 +412,7 @@ describe("a write with an older reply token of a Slack thread", () => {
 
   test.each([
     ["denied without a message", { ok: false, code: "denied" } as Written, `the router refused it: the mark is older than 25 hours, the hub was paired again, or visible replies are off for you (${hint})`],
-    ["rate limited with the router's message", { ok: false, code: "rate_limited", message: "wait 5 seconds between status edits" } as Written, `wait 5 seconds between status edits (${hint})`],
+    ["rate limited with the router's message", { ok: false, code: "rate_limited", message: "the router allows at most 50 posts per Slack mark" } as Written, `the router allows at most 50 posts per Slack mark (${hint})`],
   ])("names the newer token when the router answers %s, and never its value", async (_, answer, message) => {
     const rig = await agentRig({ verbosity: "live", answer, tokens: { [token]: ownToken, [newer]: newerToken } });
 
@@ -736,7 +736,7 @@ describe("editing a reply and posting it to the channel", () => {
     const [editCode, editHelp] = await rig.cli(["edit", "--help"]);
     const [code, help] = await rig.cli(["--help"]);
     expect([editCode, String(editHelp).startsWith("Usage: hedge slack-reply edit <message_ts> --token <token>"), code]).toEqual([0, true, 0]);
-    expect(String(editHelp)).toContain("in the last 32 days. Hedge keeps the T3 thread link under it, and the Mute button of a status message.");
+    expect(String(editHelp)).toContain("in the last 32 days (with a live 25-hour token). Hedge sets the T3 thread link under it to this thread, and keeps the Mute button of a status message.");
     expect(String(editHelp)).toContain("The router takes 120 reply edits per mark and 120 edits per status message.");
     expect(String(help)).toContain("--broadcast also shows the reply in the channel. Use it only when the owner chose Allow channel posts in Slack");
     expect(String(help)).toContain("The router takes 50 replies and 120 reply edits per mark.");
@@ -746,7 +746,26 @@ describe("editing a reply and posting it to the channel", () => {
     const threadKey = `${team}:${ownerId}:C1:100.1`;
     const own = { eventId: "Ev1", team, user: ownerId, expiresAt: start + 60_000, threadKey, seq: 4, pairing: "pairing-one" };
     const newer = { ...own, eventId: "Ev9", seq: 5 };
-    const fixed = [routerMutedByOwner, routerMutedAgain, channelPostsDenied, broadcastEditDenied, notHedgePost, messageGone, statusNotLive, routerLimits.perPersonPerMinute, routerLimits.perSocket, routerLimits.app, slackHeldEdits, slackHeldStatusEdits, slackRateLimited("7"), slackRateLimited(undefined), statusEditsPerMinute(30)];
+    const fixed: Written[] = [
+      routerMutedByOwner,
+      routerMutedAgain,
+      channelPostsDenied,
+      broadcastEditDenied,
+      notHedgePost,
+      messageGone,
+      statusNotLive,
+      { ok: false, code: "denied", message: "the status message is gone from Slack, so the router does not post it again" },
+      { ok: false, code: "rate_limited", message: "the status took its 120 edits" },
+      { ok: false, code: "rate_limited", message: "wait 5 seconds between status edits" },
+      routerLimits.perPersonPerMinute,
+      routerLimits.perSocket,
+      routerLimits.app,
+      slackHeldEdits,
+      slackHeldStatusEdits,
+      slackRateLimited("7"),
+      slackRateLimited(undefined),
+      statusEditsPerMinute(30),
+    ];
     const hinted = [routerLimits.posts, routerLimits.edits, { ok: false, code: "denied" } as Written];
 
     expect(fixed.map((refusal) => !refusal.ok && tokenFree(refusal.message))).toEqual(fixed.map(() => true));
@@ -787,14 +806,28 @@ describe("editing a reply and posting it to the channel", () => {
     const statePath = join(stateDir, "slack-trigger.json");
     mkdirSync(stateDir, { recursive: true, mode: 0o700 });
     const entry = { eventId: "Ev1", team, user: ownerId, expiresAt: start + 60_000, pairing: "retired-pairing" };
-    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: {}, replyTokens: { [token]: entry, [other]: entry } }));
+    const legacy = { eventId: "Ev2", team, user: ownerId, expiresAt: start + 60_000 };
+    const legacyToken = "7".repeat(64);
+    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: {}, replyTokens: { [token]: entry, [legacyToken]: legacy, [other]: entry } }));
     const writes: unknown[] = [];
     const server = await serveReplies({ home, stateDir, statePath, paired: { team, user: ownerId, fingerprint: "active-pairing" }, stillPaired: async () => true, now: () => start, log: () => {}, link: { write: async (_, action) => (writes.push(action), { ok: true }), takesWrites: () => true, visibleReplies: () => true, replyEdit: () => true, broadcast: () => true } });
     stops.push(() => server.stop());
     const ask = (route: string, body: Record<string, unknown>) => fetch(`http://localhost/${route}`, { unix: server.path, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(async (response) => [response.status, await response.json()]);
     const retired = [200, { ok: false, code: "denied", message: "the hub was paired again since this token was made" }];
 
-    expect([await ask("edit", { token, text: `see ${other}`, ts }), await ask("reply", { token, text: `see ${other}`, broadcast: true })]).toEqual([retired, retired]);
+    expect([
+      await ask("edit", { token, text: `see ${other}`, ts }),
+      await ask("reply", { token, text: `see ${other}`, broadcast: true }),
+      await ask("edit", { token: legacyToken, text: `see ${other}`, ts }),
+      await ask("reply", { token: legacyToken, text: `see ${other}`, broadcast: true }),
+    ]).toEqual([retired, retired, retired, retired]);
     expect(writes).toEqual([]);
+  });
+
+  test("edit refuses C1 control characters in both the CLI and reply socket", async () => {
+    const rig = await agentRig();
+    expect(await rig.cli(["edit", ts, "--token", token], "bad\u0085text")).toEqual([1, ["Hedge did not edit the reply in the Slack thread: it holds control characters."]]);
+    expect(await rig.ask("edit", { token, text: "bad\u0085text", ts })).toEqual([400, { ok: false, code: "invalid", message: "it holds control characters" }]);
+    expect(rig.frames).toEqual([]);
   });
 });

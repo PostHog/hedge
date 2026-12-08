@@ -25,8 +25,8 @@ Posts the reply in the Slack thread that started this T3 thread, visible to ever
 The prompt of the thread names the token and how long it works. Hedge refuses a reply that looks like it holds a secret or a reply token.
 ${formatting}
 A line that starts with "Posted the reply in the Slack thread" confirms the post, and a line that starts with "Hedge did not post the reply" means Slack got nothing. After any other answer, Slack may show the reply, so read the Slack thread before you post again.
-Keep the ts: to fix or extend that reply later, edit it with hedge slack-reply edit <ts> instead of posting a new one. An older router prints no ts.
---broadcast also shows the reply in the channel. Use it only when the owner chose Allow channel posts in Slack and asked for a copy in the channel.
+Keep the ts: to fix a reply or update a progress reply later, edit it with hedge slack-reply edit <ts> instead of posting a new one (Slack notifies no one on an edit, so post a new reply for a final answer or a question someone must see). An older router prints no ts.
+--broadcast also shows the reply in the channel. Use it only when the owner chose Allow channel posts in Slack and explicitly asked for a copy in the channel.
 The router takes 50 replies and 120 reply edits per mark. The slack-reply skill has every command and its limits. hedge slack-reply react, status, edit and unmute take --help too.`;
 const replyWords: Words = { failed: "Hedge did not post the reply", done: "Posted the reply in the Slack thread.", unknown: `hedge slack-reply: ${unknownOutcome}.`, takes: "replies" };
 const broadcastWords: Words = { ...replyWords, done: "Posted the reply in the Slack thread and channel." };
@@ -49,7 +49,7 @@ The answer names the ts of the status message when the router gives it.
 ${formatting}`;
 const editHelp = `${editUsage}
 
-Edits a reply or the live status message that Hedge posted for you in the Slack thread that started this T3 thread, in the last 32 days. Hedge keeps the T3 thread link under it, and the Mute button of a status message.
+Edits a reply or a live status message that Hedge posted for you in the Slack thread that started this T3 thread, in the last 32 days (with a live 25-hour token). Hedge sets the T3 thread link under it to this thread, and keeps the Mute button of a status message.
 <message_ts> is the ts that hedge slack-reply printed for that reply, such as 1700000000.123456. The new text goes on standard input only, never in an argument. Hedge refuses text that looks like it holds a secret or a reply token.
 It works while visible replies are on. To edit a reply that also shows in the channel, channel posts must still be allowed for the thread. The router takes 120 reply edits per mark and 120 edits per status message.
 A line that starts with "Edited the reply in the Slack thread" confirms the edit, and a line that starts with "Hedge did not edit the reply" means Slack changed nothing. After any other answer, read the Slack thread before you edit again.
@@ -265,7 +265,7 @@ async function edit(args: string[], deps: ReplyCommandDeps): Promise<number> {
   if (typeof parsed === "string") return deps.print(parsed), 2;
   const text = await stdinText(editWords, deps);
   if (typeof text === "number") return text;
-  const problem = holdsToken(text, [parsed.token]) ? "it holds the reply token" : replyProblem(text, deps.scan);
+  const problem = holdsToken(text, [parsed.token]) ? "it holds the reply token" : statusProblem(text, deps.scan);
   if (problem) return deps.print(`${editWords.failed}: ${problem}.`), 1;
   return sendToHub("/edit", { token: parsed.token, ts: parsed.ts, text }, editWords, deps);
 }

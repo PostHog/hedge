@@ -392,6 +392,14 @@ describe("a reply token for a T3 thread", () => {
     expect([...capture.routerWrites, ...shortcut.routerWrites].filter((write) => write.action === "ephemeral").map((write) => ["muteButton" in write, "broadcastButton" in write])).toEqual([[false, false], [false, false]]);
   });
 
+  test("the private Started reply omits both buttons when visible replies turn off before the announcement", async () => {
+    let allow = true;
+    const rig = await issuing({ threadMute: true, broadcast: true, visible: () => allow, title: async () => ((allow = false), "Fix checkout") });
+    await rig.admit(reaction("t3code"));
+
+    expect(rig.routerWrites.filter((write) => write.action === "ephemeral").map((write) => ["muteButton" in write, "broadcastButton" in write])).toEqual([[false, false]]);
+  });
+
   test("a capture's private reply never has the Mute button", async () => {
     const rig = await issuing({ threadMute: true });
     await rig.admit(reaction("brain"));

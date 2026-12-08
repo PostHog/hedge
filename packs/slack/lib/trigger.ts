@@ -310,7 +310,7 @@ async function announce(trigger: Trigger, key: string, { started, name, thread, 
     return kept;
   });
   const link: Parts = started.url ? [{ url: started.url, label: title }] : [{ text: `${title} (thread ${started.threadId})` }];
-  const buttons = !!replyToken && !trigger.eventId?.startsWith(shortcutEventPrefix);
+  const buttons = !!replyToken && !trigger.eventId?.startsWith(shortcutEventPrefix) && deps.router.visibleReplies?.() === true;
   const muteButton = buttons && deps.router.threadMute?.() === true;
   const broadcastButton = buttons && deps.router.broadcast?.() === true;
   await feedbackFor(trigger, key, deps).tell(thread, [{ text: "Started " }, ...link, { text: ` on ${started.where}${incident ? " as an incident, on the incident row of your model table" : ""}.` }], { muteButton, broadcastButton });
@@ -1105,7 +1105,7 @@ The token works until ${new Date(expiresAt).toISOString()}. When a follow-up giv
 
 Write pull requests, issues, and other links as plain Markdown links, such as [#1234](https://github.com/org/repo/pull/1234), never as a bare #1234 or in backticks. To notify a person, write <@U...> with their Slack member ID, from slack_read_thread (From: Name (U...)) or slack_search_users: a plain name or @Name notifies no one, never add a |Name label, and name at most 5 people in one post.
 
-A line that starts with "Posted the reply in the Slack thread" confirms the post, and a line that starts with "Hedge did not post the reply" means Slack got nothing. After any other answer, Slack may show the reply, so read the Slack thread before you post again. The confirmation names the ts of the reply, such as (ts 1700000000.123456): to fix or extend that reply, run hedge slack-reply edit <message_ts> --token <token> with the new text on standard input, instead of posting another message. Add --broadcast to a reply only when ${owner.name} chose Allow channel posts in Slack and wants a copy in the channel. When Hedge says the thread is muted by owner, stop posting in Slack until ${owner.name} tells you to unmute it.`;
+A line that starts with "Posted the reply in the Slack thread" confirms the post, and a line that starts with "Hedge did not post the reply" means Slack got nothing. After any other answer, Slack may show the reply, so read the Slack thread before you post again. The confirmation names the ts of the reply, such as (ts 1700000000.123456): to fix a reply or update a progress reply, run hedge slack-reply edit <message_ts> --token <token> with the new text on standard input, instead of posting another message (Slack notifies no one on an edit, so post a new reply for a final answer or a question someone must see). Add --broadcast to a reply only when ${owner.name} chose Allow channel posts in Slack and explicitly asked for a copy in the channel. When Hedge says the thread is muted by owner, stop posting in Slack until ${owner.name} tells you to unmute it.`;
 }
 
 function asData(owner: Owner, text: string): string {

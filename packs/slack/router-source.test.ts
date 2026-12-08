@@ -1051,7 +1051,7 @@ describe("the hub's connection to a router that misbehaves", () => {
       { type: "write", id: "Ev1", action: "unreact", emoji: "eyes" },
     ]);
     expect(new Set(writes.map((one) => one.requestId)).size).toBe(3);
-    expect(answered).toEqual({ ok: false, code: "denied", message: "the mark expired" });
+    expect(answered).toEqual({ ok: false, code: "denied" });
     expect([waitedJustUnder, timedOut, closed]).toEqual([true, { ok: false, code: "unavailable", unknown: true }, { ok: false, code: "unavailable", unknown: true }]);
     expect(log.lines.filter((line) => line.includes("out of order"))).toEqual([]);
   });
@@ -1349,7 +1349,7 @@ describe("the hub's connection to a router that misbehaves", () => {
     expect([editedReply, channelReply, threadReply, startedBoth, startedMute]).toEqual([
       edits ? { ok: true, ts } : { ok: false, code: "denied", message: "the router does not support editing replies yet" },
       broadcasts ? { ok: true, ts } : { ok: false, code: "denied", message: "the router does not support channel posts yet" },
-      { ok: true, ts },
+      edits ? { ok: true, ts } : { ok: true },
       broadcasts ? { ok: true } : { ok: false, code: "denied", message: "the router does not support channel posts yet" },
       { ok: true },
     ]);
@@ -1361,6 +1361,37 @@ describe("the hub's connection to a router that misbehaves", () => {
       { type: "write", id: "Ev1", action: "ephemeral", parts: [{ text: "Started" }], ...(mutes ? { muteButton: true } : {}) },
     ]);
     expect(writes.map((frame) => parseHubFrame(JSON.stringify(frame)))).toEqual(writes.map(({ type, requestId, id, ...write }) => ({ type, requestId, id, write })) as never);
+  });
+
+  test("the hub keeps known router refusal messages and drops unrecognized text", async () => {
+    const replies = [
+      { ok: false, code: "denied", message: "channel posts are not allowed for this thread" },
+      { ok: false, code: "rate_limited", message: "the router allows at most 120 reply edits per Slack mark" },
+      { ok: false, code: "denied", message: "unrecognized router text with secret-value" },
+    ];
+    const router = scripted((frame, send) => {
+      challenge(frame, send);
+      if (frame.type === "proof") [{ type: "ready", claims: true, writes: true, replyEdit: true, broadcast: true }, { type: "permissions", permissions: { visibleReplies: true } }].forEach(send);
+      if (frame.type === "write") send({ type: "written", requestId: frame.requestId, ...replies.shift() });
+    });
+    const link = routerLink();
+    const { deps, stop, log } = await followDeps(router.router, { link });
+    const following = followRouter(deps);
+    await log.until(connected);
+
+    const results = [
+      await link.write("Ev1", { action: "post", text: "a", broadcast: true }),
+      await link.write("Ev1", { action: "edit", ts, text: "b" }),
+      await link.write("Ev1", { action: "post", text: "c" }),
+    ];
+    stop.abort();
+    await following;
+
+    expect(results).toEqual([
+      { ok: false, code: "denied", message: "channel posts are not allowed for this thread" },
+      { ok: false, code: "rate_limited", message: "the router allows at most 120 reply edits per Slack mark" },
+      { ok: false, code: "denied" },
+    ]);
   });
 
   test.each([
