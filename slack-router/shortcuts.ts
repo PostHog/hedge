@@ -2,31 +2,33 @@ import { randomBytes } from "node:crypto";
 import type { Counts } from "./counts.ts";
 import { shortcutEventPrefix } from "./events.ts";
 import { clickDeadlineMs, homeText, type createHome } from "./home.ts";
-import type { ShortcutHub } from "./hub-connection.ts";
+import type { BufferedHub, ShortcutHub } from "./hub-connection.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import type { SlackCall } from "./slack-api.ts";
 import { isSignedBySlack } from "./slack-signature.ts";
 import type { After, MarkPlace, Store } from "./store.ts";
 import { threadOptionLimits, type ThreadOption } from "./wire.ts";
-import { isSlackTs, notAfter } from "./writes.ts";
+import { isSlackTs, mayHaveSent, notAfter } from "./writes.ts";
 
 export const shortcutCallback = "hedge_route_to_thread";
 const shortcutFields = { targetBlock: "hedge_target_block", targetAction: "hedge_target_thread", instructionBlock: "hedge_instruction_block", instructionAction: "hedge_instruction" };
-const shortcutLimits = { pendingMs: 30 * 60_000, pendingPerPerson: 10, pending: 500, submittedMs: 60 * 60_000, submitted: 5_000, messageText: 40_000, instruction: 3_000, query: 200, preview: 140, settingsMs: 1_000 };
+const shortcutLimits = { pendingMs: 30 * 60_000, pendingPerPerson: 10, pending: 500, pendingChars: 4_000_000, submittedMs: 60 * 60_000, submitted: 5_000, messageText: 40_000, instruction: 3_000, query: 200, preview: 140, settingsMs: 1_000, opensPerPerson: 12, opensWindowMs: 60_000 };
+export const openRetrySeconds = { fallback: 5, min: 1, max: 120 };
 const shortcutText = {
   offline: "Your Hedge hub is offline. Start your hub and try again.",
   older: "Update your Hedge hub first with `hedge update`, then try again.",
   unchecked: "Hedge could not check your hub right now. Try again in a minute.",
   expired: "This dialog expired. Close it and choose Send to Hedge thread again.",
   notSent: "Your Hedge hub could not receive this request right now. Check that it is running and try again.",
+  pairedAgain: "Your Hedge hub was paired again. Close this dialog and choose Send to Hedge thread again.",
   pickThread: "Pick an open thread.",
   longInstruction: `Keep the instructions to ${shortcutLimits.instruction} characters.`,
   noText: "Selected message (no text)",
 };
 
-type Pending = Person & { channel: string; ts: string; threadTs: string; messageText: string; messageUser?: string; messageBotId?: string; messageTruncated: boolean; createdAt: number };
-type Selected = Omit<Pending, keyof Person | "createdAt"> & { triggerId: string };
-type Hubs = { shortcutHubOf: (person: Person) => ShortcutHub; bufferedHubOf: (person: Person) => ShortcutHub; listThreads: (person: Person, query: string) => Promise<ThreadOption[]> };
+type Pending = Person & { channel: string; ts: string; threadTs: string; messageText: string; messageUser?: string; messageBotId?: string; messageTruncated: boolean; generation: number; createdAt: number };
+type Selected = Omit<Pending, keyof Person | "generation" | "createdAt"> & { triggerId: string };
+type Hubs = { shortcutHubOf: (person: Person) => ShortcutHub; bufferedHubOf: (person: Person, generation: number) => BufferedHub; listThreads: (person: Person, query: string, generation: number) => Promise<ThreadOption[]> };
 type ShortcutOptions = {
   signingSecret: string;
   team: string;
@@ -65,12 +67,18 @@ function parseJson(text: string): unknown {
   }
 }
 
-const withoutBrokenEnd = (text: string) => (/[\ud800-\udbff]$/.test(text) ? text.slice(0, -1) : text);
+const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
+export const safeSlice = (text: string, max: number) => (text.length <= max ? text : text.slice(0, isHighSurrogate(text.charCodeAt(max - 1)) ? max - 1 : max));
 
 function previewOf(text: string) {
-  const characters = Array.from(text.replace(controlCharacters, " ").replace(/\s+/g, " ").trim());
-  if (characters.length === 0) return shortcutText.noText;
-  return characters.length <= shortcutLimits.preview ? characters.join("") : `${characters.slice(0, shortcutLimits.preview - 3).join("")}...`;
+  const flat = text.replace(controlCharacters, " ").replace(/\s+/g, " ").trim();
+  if (flat === "") return shortcutText.noText;
+  return flat.length <= shortcutLimits.preview ? flat : `${safeSlice(flat, shortcutLimits.preview - 3)}...`;
+}
+
+function retrySecondsOf(retryAfter: string | undefined) {
+  const seconds = retryAfter !== undefined && /^\d{1,6}$/.test(retryAfter) ? Number(retryAfter) : openRetrySeconds.fallback;
+  return Math.min(openRetrySeconds.max, Math.max(openRetrySeconds.min, seconds));
 }
 
 const pickerModal = (nonce: string, messageText: string) => ({
@@ -93,9 +101,21 @@ const pickerModal = (nonce: string, messageText: string) => ({
   ],
 });
 
+const enterprisePattern = /^E[A-Z0-9]{1,64}$/;
+
+function enterpriseOf(from: Record<string, unknown>, enterprise: unknown) {
+  if (!isRecord(enterprise) || typeof enterprise.id !== "string" || !enterprisePattern.test(enterprise.id)) return undefined;
+  return from.enterprise_id === undefined || from.enterprise_id === enterprise.id ? enterprise.id : undefined;
+}
+
+function isLocalMember(userTeam: unknown, from: Record<string, unknown>, enterprise: unknown, team: string) {
+  if (isRecord(enterprise) && from.enterprise_id !== undefined && from.enterprise_id !== enterprise.id) return false;
+  return userTeam === undefined || userTeam === team || (typeof userTeam === "string" && userTeam === enterpriseOf(from, enterprise));
+}
+
 function actorOf(payload: Record<string, unknown>, team: string): Person | undefined {
-  const { team: from, user } = payload;
-  if (!isRecord(from) || from.id !== team || payload.is_enterprise_install === true || !isRecord(user) || !isText(user.id) || (user.team_id !== undefined && user.team_id !== team)) return undefined;
+  const { team: from, user, enterprise } = payload;
+  if (!isRecord(from) || from.id !== team || payload.is_enterprise_install === true || !isRecord(user) || !isText(user.id) || !isLocalMember(user.team_id, from, enterprise, team)) return undefined;
   return { team, user: user.id };
 }
 
@@ -111,7 +131,7 @@ function selectedOf(payload: Record<string, unknown>): Selected | undefined {
     channel: channel.id,
     ts: message.ts,
     threadTs,
-    messageText: messageTruncated ? withoutBrokenEnd(text.slice(0, shortcutLimits.messageText)) : text,
+    messageText: safeSlice(text, shortcutLimits.messageText),
     ...(isSlackId(message.user) ? { messageUser: message.user } : {}),
     ...(isSlackId(message.bot_id) ? { messageBotId: message.bot_id } : {}),
     messageTruncated,
@@ -142,27 +162,54 @@ const isShortcutView = (view: unknown): view is Record<string, unknown> => isRec
 export function createShortcuts({ signingSecret, team, store, slack, counts, routes, hubs, home, registerPlace, now, monotonic, after }: ShortcutOptions) {
   const pending = new Map<string, Pending>();
   const submitted = new Map<string, number>();
+  const opens = new Map<string, number[]>();
+  let pendingChars = 0;
+  let openBlockedUntil = Number.NEGATIVE_INFINITY;
   const isOld = (since: number, lifetimeMs: number) => monotonic() - since >= lifetimeMs;
+
+  const drop = (nonce: string) => {
+    const entry = pending.get(nonce);
+    if (!entry) return;
+    pending.delete(nonce);
+    pendingChars -= entry.messageText.length;
+  };
 
   const forgetOld = () => {
     for (const [nonce, entry] of pending) {
       if (!isOld(entry.createdAt, shortcutLimits.pendingMs)) break;
-      pending.delete(nonce);
+      drop(nonce);
     }
     for (const [key, at] of submitted) {
       if (!isOld(at, shortcutLimits.submittedMs)) break;
       submitted.delete(key);
     }
+    for (const [key, times] of opens) {
+      const recent = times.filter((at) => !isOld(at, shortcutLimits.opensWindowMs));
+      if (recent.length === 0) opens.delete(key);
+      else opens.set(key, recent);
+    }
   };
 
-  const remember = (person: Person, { triggerId: _triggerId, ...selected }: Selected) => {
+  const mayOpen = (person: Person) => {
+    forgetOld();
+    const key = eventKey(person, "");
+    const times = opens.get(key) ?? [];
+    if (times.length >= shortcutLimits.opensPerPerson) return false;
+    opens.set(key, [...times, monotonic()]);
+    return true;
+  };
+
+  const remember = (person: Person, generation: number, { triggerId: _triggerId, ...selected }: Selected) => {
     forgetOld();
     const theirs = [...pending].filter(([, entry]) => entry.team === person.team && entry.user === person.user);
-    if (theirs.length >= shortcutLimits.pendingPerPerson && theirs[0]) pending.delete(theirs[0][0]);
-    const oldest = pending.keys().next();
-    if (pending.size >= shortcutLimits.pending && !oldest.done) pending.delete(oldest.value);
+    if (theirs.length >= shortcutLimits.pendingPerPerson && theirs[0]) drop(theirs[0][0]);
+    for (const [oldest] of pending) {
+      if (pending.size < shortcutLimits.pending && pendingChars + selected.messageText.length <= shortcutLimits.pendingChars) break;
+      drop(oldest);
+    }
     const nonce = randomBytes(24).toString("base64url");
-    pending.set(nonce, { ...person, ...selected, createdAt: monotonic() });
+    pending.set(nonce, { ...person, ...selected, generation, createdAt: monotonic() });
+    pendingChars += selected.messageText.length;
     return nonce;
   };
 
@@ -174,23 +221,31 @@ export function createShortcuts({ signingSecret, team, store, slack, counts, rou
 
   const viewFor = async (person: Person, selected: Selected): Promise<{ kind: string; view: Record<string, unknown>; nonce?: string }> => {
     const hub = hubs.shortcutHubOf(person);
-    if (hub === "ready") {
-      const nonce = remember(person, selected);
+    if (hub.state === "ready") {
+      const nonce = remember(person, hub.generation, selected);
       return { kind: "picker", view: pickerModal(nonce, selected.messageText), nonce };
     }
-    if (hub === "older") return { kind: "older", view: infoModal("Hedge", shortcutText.older) };
+    if (hub.state === "older") return { kind: "older", view: infoModal("Hedge", shortcutText.older) };
     const settings = await store.answered(store.settingsOf(person), shortcutLimits.settingsMs).catch(() => undefined);
     if (!settings) return { kind: "unchecked", view: infoModal("Hedge", shortcutText.unchecked) };
     return settings.paired || settings.issued ? { kind: "offline", view: infoModal("Hedge", shortcutText.offline) } : { kind: "unpaired", view: infoModal("Hedge", homeText.unpaired) };
   };
 
   const open = async (person: Person, selected: Selected) => {
+    if (monotonic() < openBlockedUntil || !mayOpen(person)) {
+      counts.wrote("shortcut", "limited");
+      return answer(200);
+    }
     const budget = new AbortController();
     const stop = after(clickDeadlineMs, () => budget.abort());
     try {
       const { kind, view, nonce } = await viewFor(person, selected);
       const opened = await slack("views.open", { trigger_id: selected.triggerId, view }, budget.signal);
-      if (!opened.ok && nonce) pending.delete(nonce);
+      if (!opened.ok && opened.error === "ratelimited") {
+        openBlockedUntil = Math.max(openBlockedUntil, monotonic() + retrySecondsOf(opened.retryAfter) * 1000);
+        counts.add("slackRateLimited");
+      }
+      if (!opened.ok && nonce && !mayHaveSent(opened) && opened.error !== "budget") drop(nonce);
       counts.wrote("shortcut", opened.ok ? kind : "failed");
     } finally {
       stop();
@@ -200,9 +255,10 @@ export function createShortcuts({ signingSecret, team, store, slack, counts, rou
 
   const suggest = async (payload: Record<string, unknown>) => {
     const person = actorOf(payload, team);
-    if (!person || payload.action_id !== shortcutFields.targetAction || !isShortcutView(payload.view) || !pendingOf(person, payload.view.private_metadata)) return noOptions();
-    const query = typeof payload.value === "string" ? payload.value.replace(controlCharacters, " ").trim().slice(0, shortcutLimits.query) : "";
-    const options = await hubs.listThreads(person, query);
+    const entry = person && payload.action_id === shortcutFields.targetAction && isShortcutView(payload.view) ? pendingOf(person, payload.view.private_metadata) : undefined;
+    if (!person || !entry) return noOptions();
+    const query = typeof payload.value === "string" ? safeSlice(payload.value.replace(controlCharacters, " ").trim(), shortcutLimits.query).toWellFormed() : "";
+    const options = await hubs.listThreads(person, query, entry.generation);
     return Response.json({ options: options.map(({ value, label }) => ({ text: { type: "plain_text", text: label, emoji: true }, value })) });
   };
 
@@ -220,8 +276,9 @@ export function createShortcuts({ signingSecret, team, store, slack, counts, rou
     if (!target) return fieldError(shortcutFields.targetBlock, shortcutText.pickThread);
     const instruction = instructionOf(view);
     if (instruction === undefined) return fieldError(shortcutFields.instructionBlock, shortcutText.longInstruction);
-    pending.delete(nonce);
-    const hub = hubs.bufferedHubOf(person);
+    drop(nonce);
+    const hub = hubs.bufferedHubOf(person, entry.generation);
+    if (hub === "replaced") return replaced("Hub paired again", shortcutText.pairedAgain);
     if (hub !== "ready") return replaced("Hedge", hub === "older" ? shortcutText.older : shortcutText.offline);
     const id = `${shortcutEventPrefix}${view.id}`;
     const event = {
@@ -241,7 +298,7 @@ export function createShortcuts({ signingSecret, team, store, slack, counts, rou
       ...(instruction ? { instruction } : {}),
       submitted_at: Math.floor(now() / 1000),
     };
-    if (!routes.deliver(person.user, { type: "event", id, team, event })) return replaced("Could not send", shortcutText.notSent);
+    if (!routes.deliver(person.user, { type: "event", id, team, event }, { generation: entry.generation, requireShortcuts: true })) return replaced("Could not send", shortcutText.notSent);
     registerPlace(person, id, { channel: entry.channel, ts: entry.ts, threadTs: entry.threadTs });
     const oldest = submitted.keys().next();
     if (submitted.size >= shortcutLimits.submitted && !oldest.done) submitted.delete(oldest.value);

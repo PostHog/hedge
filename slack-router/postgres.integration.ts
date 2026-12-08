@@ -1,9 +1,9 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { SQL, type Socket } from "bun";
-import { appMention, homeClick, homeOpened, reactionAdded } from "./fake-slack.ts";
+import { appMention, homeClick, homeOpened, messageShortcut, reactionAdded, viewSubmission } from "./fake-slack.ts";
 import { markSweepIntervalMs } from "./router.ts";
 import { createCounts } from "./counts.ts";
-import { openStore, statusLifetimeMs, type StatusPlace } from "./store.ts";
+import { markLifetimeMs, openStore, statusLifetimeMs, type StatusPlace } from "./store.ts";
 import type { StatusLimits } from "./writes.ts";
 import { connectPairedHub, createHubKeys, credentialFor as credentialOf, pairThroughSlack, startTestRouter, TestHub, type HubKeys, type TestRouter } from "./test-hub.ts";
 
@@ -24,7 +24,7 @@ const restart = (one: TestRouter) => {
   return router(one.clock.now());
 };
 beforeEach(async () => {
-  await admin`DROP TABLE IF EXISTS marks, user_settings, unmarked_pairings, mark_status`;
+  await admin`DROP TABLE IF EXISTS marks, shortcut_marks, user_settings, unmarked_pairings, mark_status`;
   await admin`DROP FUNCTION IF EXISTS hold_mark(), note_timeout(), refuse_generation_two(), refuse_unmarked(), note_status_change() CASCADE`;
   await admin`DROP TABLE IF EXISTS timeouts_seen, status_changes`;
 });
@@ -1362,6 +1362,41 @@ describe("the App Home on Postgres", () => {
     writer.hub.claim(event.event_id);
     expect(await writer.hub.nextOf("claimed")).toMatchObject({ granted: false });
     expect(one.slackApi.callsOf("chat.postMessage")).toEqual([]);
+  });
+});
+
+describe("marks of messages sent from the shortcut on Postgres", () => {
+  test("live only in their own table, which a router of the release before never reads, stay private with visible replies on, end on a gone person, and go with the mark sweep", async () => {
+    const one = await startTestRouter({ databaseUrl, allowVisibleReplies: true });
+    started.push(one);
+    const { hub } = await connectPairedHub(one, { ...person, writes: true, shortcuts: true });
+    await admin`UPDATE user_settings SET visible_replies = 1`;
+    expect((await one.slack.interact(messageShortcut(person.team, person.user))).status).toBe(200);
+    const nonce = String(JSON.parse(one.slackApi.callsOf("views.open")[0]?.args.view ?? "{}").private_metadata);
+    expect((await one.slack.interact(viewSubmission(person.team, person.user, nonce))).status).toBe(200);
+    const { id } = await hub.nextOf("event");
+    expect(id).toBe("shortcut:V0000000002");
+    hub.claim(id);
+    expect(await hub.nextOf("claimed")).toEqual({ type: "claimed", id, granted: true });
+    hub.claim(id);
+    expect(await hub.nextOf("claimed")).toEqual({ type: "claimed", id, granted: true });
+    expect(await admin`SELECT id FROM marks`).toEqual([]);
+    expect(await admin`SELECT id, team, user_id, channel, ts, thread_ts FROM shortcut_marks`).toEqual([{ id, team: person.team, user_id: person.user, channel: "C0000000001", ts: "1700000000.000100", thread_ts: "" }]);
+    hub.send({ type: "write", requestId: "post", id, action: "post", text: "hi" });
+    expect(await hub.nextOf("written")).toEqual({ type: "written", requestId: "post", ok: false, code: "denied" });
+    hub.send({ type: "write", requestId: "note", id, action: "ephemeral", parts: [{ text: "Sent" }] });
+    expect(await hub.nextOf("written")).toEqual({ type: "written", requestId: "note", ok: true });
+    one.slackApi.answerBot("chat.postEphemeral", { ok: false, error: "user_not_in_channel" });
+    hub.send({ type: "write", requestId: "gone", id, action: "ephemeral", parts: [{ text: "Sent" }] });
+    expect(await hub.nextOf("written")).toEqual({ type: "written", requestId: "gone", ok: false, code: "unavailable" });
+    expect((await admin`SELECT expires_at FROM shortcut_marks`).map((row: { expires_at: unknown }) => Number(row.expires_at))).toEqual([0]);
+    hub.send({ type: "write", requestId: "after", id, action: "ephemeral", parts: [{ text: "Sent" }] });
+    expect(await hub.nextOf("written")).toEqual({ type: "written", requestId: "after", ok: false, code: "denied" });
+    expect(one.slackApi.callsOf("chat.postMessage")).toEqual([]);
+    const sweeper = await openStore(databaseUrl, { now: () => one.clock.now() + markLifetimeMs, after: () => () => undefined, counts: createCounts(one.clock.now, () => undefined) });
+    await sweeper.sweep();
+    await sweeper.close();
+    expect(await admin`SELECT id FROM shortcut_marks`).toEqual([]);
   });
 });
 

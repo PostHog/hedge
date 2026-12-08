@@ -3,7 +3,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SQL } from "bun";
+import { createCounts } from "./counts.ts";
 import { reactionAdded } from "./fake-slack.ts";
+import { markLifetimeMs, openStore } from "./store.ts";
 import { connectPairedHub, createHubKeys, credentialFor, pairThroughSlack, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "slack-router-store-"));
@@ -311,5 +313,44 @@ describe("one person never reaches another's events or pairing", () => {
     const { hub } = await connectPairedHub(one, person);
     hub.claim(early.event_id);
     expect(await hub.next()).toEqual({ type: "claimed", id: early.event_id, granted: false });
+  });
+});
+
+describe("marks of messages sent from the shortcut", () => {
+  const place = { channel: "C0000000001", ts: "1700000000.000100", threadTs: "" };
+  const shortcutId = "shortcut:V0000000002";
+
+  test("live only in their own table, so a router of the release before finds no mark to post or react on, and stay private even when visible replies are on", async () => {
+    const databaseUrl = databaseFile();
+    let at = Date.parse("2026-12-05T10:00:00Z");
+    const store = await openStore(databaseUrl, { now: () => at, after: () => () => undefined, counts: createCounts(() => at, () => undefined) });
+    const sql = beside(databaseUrl);
+    try {
+      await store.resume(person, 1);
+      await sql`UPDATE user_settings SET visible_replies = 1`;
+      expect(await store.claim(person, 1, shortcutId, place)).toBe("inserted");
+      expect(await store.claim(person, 1, "Ev0000000001", place)).toBe("inserted");
+      expect(await store.claim(person, 1, shortcutId, undefined)).toBe("held");
+      expect(await store.claim(person, 2, shortcutId, place)).toBe("refused");
+      expect((await sql`SELECT id FROM marks`).map((row: { id: string }) => row.id)).toEqual(["Ev0000000001"]);
+      expect((await sql`SELECT id FROM shortcut_marks`).map((row: { id: string }) => row.id)).toEqual([shortcutId]);
+      expect(await store.writeMark(person, 1, shortcutId)).toEqual({ ...place, visibleReplies: false, expiresAt: at + markLifetimeMs });
+      expect((await store.writeMark(person, 1, "Ev0000000001"))?.visibleReplies).toBe(true);
+      await store.resolveThread(person, shortcutId, "1699999999.000100");
+      expect((await sql`SELECT thread_ts FROM shortcut_marks`)[0]).toEqual({ thread_ts: "" });
+      await sql`UPDATE shortcut_marks SET thread_ts = NULL`;
+      await store.resolveThread(person, shortcutId, "1699999999.000100");
+      expect((await store.writeMark(person, 1, shortcutId))?.threadTs).toBe("1699999999.000100");
+      await store.endMark(person, shortcutId);
+      expect(await store.writeMark(person, 1, shortcutId)).toBeUndefined();
+      expect(await store.writeMark(person, 1, "Ev0000000001")).toBeDefined();
+      expect(await store.claim(person, 1, "shortcut:V0000000003", place)).toBe("inserted");
+      at += markLifetimeMs;
+      await store.sweep();
+      expect(await sql`SELECT id FROM shortcut_marks`).toEqual([]);
+      expect(await sql`SELECT id FROM marks`).toEqual([]);
+    } finally {
+      await store.close();
+    }
   });
 });

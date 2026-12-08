@@ -37,6 +37,7 @@ export type WriteFrame = { type: "write"; requestId: string; id: string; write?:
 export type UserPermissions = { visibleReplies: boolean };
 export type ThreadOption = { value: string; label: string };
 export const threadOptionLimits = { options: 100, value: 150, label: 75 };
+export const hubFrameBytesLimit = 160 * 1024;
 export type Written = { ok: true } | { ok: false; code: WriteErrorCode; message?: string; unknown?: true };
 
 export type HubToRouter =
@@ -109,9 +110,9 @@ const isBotReaction = (value: unknown): value is BotReaction => botReactions.som
 const isAgentReaction = (value: unknown): value is AgentReaction => agentReactions.some((reaction) => reaction === value);
 const isPostLink = (link: unknown): link is PostLink => isRecord(link) && Object.keys(link).length === 2 && typeof link.url === "string" && typeof link.label === "string";
 const controlCharacter = /[\u0000-\u001f\u007f-\u009f]/;
-const isOptionText = (value: unknown, maxLength: number): value is string => isText(value, maxLength) && !controlCharacter.test(value);
+const isOptionText = (value: unknown, maxLength: number): value is string => isText(value, maxLength) && value.isWellFormed() && !controlCharacter.test(value);
 const isThreadOption = (option: unknown): option is ThreadOption => isRecord(option) && Object.keys(option).length === 2 && isOptionText(option.value, threadOptionLimits.value) && isOptionText(option.label, threadOptionLimits.label);
-const isThreadOptions = (options: unknown): options is ThreadOption[] => Array.isArray(options) && options.length <= threadOptionLimits.options && options.every(isThreadOption);
+const isThreadOptions = (options: unknown): options is ThreadOption[] => Array.isArray(options) && options.length <= threadOptionLimits.options && options.every(isThreadOption) && new Set(options.map(({ value }) => value)).size === options.length;
 const isEphemeralPart = (part: unknown): part is EphemeralPart => isRecord(part) && (Object.keys(part).length === 1 ? typeof part.text === "string" : isPostLink(part));
 
 function writeActionOf(frame: Record<string, unknown>): RouterWriteAction | undefined {
