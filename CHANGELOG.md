@@ -6,6 +6,19 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### `scripts/proof-eval.ts` scores a review prompt on frozen cases
+
+- `bun scripts/proof-eval.ts --prompt final` builds the real final-read
+  prompt for each case in the folder `HEDGE_EVAL_FIXTURES` names, asks the
+  reviewer that `HEDGE_PROOF_REVIEWER_MODEL` names, and parses its answer
+  with the real findings parser.
+- It scores by file and line, with no grader model: the share of must-find
+  items a blocker or major finding hits, false blocks, the share of cases
+  meant to come back clean that do, and tokens, under one prompt hash.
+- It exits 1 when a read fails or misses a must-find item marked critical,
+  so a prompt change that drops a known critical catch does not pass. The
+  repository holds one synthetic case; real cases stay private.
+
 ### Slack prompts name you by member ID, and Send to Hedge thread refuses a changed message
 
 - The prompt of a thread that a mark starts, and of a thread that Send to
