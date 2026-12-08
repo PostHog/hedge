@@ -130,6 +130,10 @@ _Avoid_: Prompt, popup, dialog
 A short lesson that Hedge shows while a long step runs: packs, the profile, or one pack. One set of words makes two forms: a card in the look of the Hedge site for the chat of T3 Code, and plain text for a terminal. `hedge explain` prints either form. The words of a pack's explainer are the section "What this pack does for you" at the end of its setup note.
 _Avoid_: Tooltip, tutorial, info box
 
+**Changelog entry**:
+One release on the site's `/changelog/` page: a file `changelog/YYYY-MM-DD.json` with a few curated highlights, notable fixes, and the last commit it covers. `CHANGELOG.md` keeps every change; a changelog entry picks the biggest ones. `docs/changelog.md` has the format.
+_Avoid_: Release note, update post
+
 ## Decisions
 
 **Decision ledger**:

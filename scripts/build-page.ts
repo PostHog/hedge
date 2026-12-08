@@ -5,6 +5,8 @@ import { artFiles, packGroups, videoFiles } from "../page/cast.ts";
 import { captions, isBuilt, type BuiltLesson } from "../page/lessons.ts";
 import type { PageData, PagePack, PageSetting, SettingNeed } from "../page/model.ts";
 import { knownNames, lessonProblems, loadLessons, loadVoice } from "./lessons.ts";
+import { changelogArtFiles, loadChangelog } from "./changelog.ts";
+import type { ChangelogEntry } from "../page/changelog.ts";
 import { site, type ArtSizes } from "../page/views.ts";
 import { engineSettings, loadPacks } from "../src/pack/manifest.ts";
 import type { Audience, LoadedPack, Need, PackManifest, PackSetting, Preset, Workflow } from "../src/pack/types.ts";
@@ -30,7 +32,7 @@ const needLabels: Record<Need, string> = {
 
 export type PageOptions = { audience: Audience; team?: LoadedPack[] };
 
-export type SiteOptions = PageOptions & { lessonMedia?: string; lessons?: BuiltLesson[] };
+export type SiteOptions = PageOptions & { lessonMedia?: string; lessons?: BuiltLesson[]; changelog?: ChangelogEntry[] };
 
 export type SiteFiles = Record<string, string | Uint8Array>;
 
@@ -146,11 +148,13 @@ export async function buildSite(options: SiteOptions): Promise<SiteFiles> {
   const lessons = options.lessonMedia ? checked : [];
   const bundle = await Bun.build({ entrypoints: [join(engineRoot, "page/app.ts")], root: engineRoot, target: "browser", minify: true });
   if (!bundle.success) throw new AggregateError(bundle.logs, "the page script did not build");
-  const art = await Promise.all(artFiles().map(async (file) => [file, await Bun.file(join(artDir, file)).bytes()] as const));
+  const changelog = options.changelog ?? loadChangelog(engineRoot);
+  const art = await Promise.all([...new Set([...artFiles(), ...changelogArtFiles(changelog)])].map(async (file) => [file, await Bun.file(join(artDir, file)).bytes()] as const));
   const sizes: ArtSizes = Object.fromEntries(art.filter(([file]) => file.endsWith(".png")).map(([file, bytes]) => [file, pngSize(bytes)]));
   const script = await bundle.outputs[0]!.text();
   const styles = await Bun.file(join(engineRoot, "page/style.css")).text();
-  const routes = site(data, sizes, { script, styles }, lessons);
+  const changelogStyles = await Bun.file(join(engineRoot, "page/changelog.css")).text();
+  const routes = site(data, sizes, { script, styles, changelogStyles }, lessons, changelog);
   const used = (folder: string, file: string) => routes.some((route) => route.html.includes(`assets/${folder}/${file}"`));
   const shown = art.filter(([file]) => used("art", file));
   const videos = await Promise.all(videoFiles().filter((file) => used("video", file)).map(async (file) => [file, await Bun.file(join(videoDir, file)).bytes()] as const));
