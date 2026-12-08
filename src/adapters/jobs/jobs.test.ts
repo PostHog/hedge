@@ -1180,6 +1180,7 @@ WantedBy=default.target
       expect((await held()).ok).toBe(true);
       expect(unit.active).toBe(after);
       expect(owner()).toBeUndefined();
+      expect(existsSync(join(home, ".local/state/hedge/jobs/worker.sh"))).toBe(false);
     }
   });
 
@@ -1194,16 +1195,16 @@ WantedBy=default.target
     }
   });
 
-  test("releases a quarantined service that already stopped, and a preview reports its removal only while its launcher remains", async () => {
+  test("releases a quarantined service that already stopped and leaves its launcher, which a person may have replaced, as main does", async () => {
     const { home, unit, owner, held, preview } = await heldService();
+    const launcher = join(home, ".local/state/hedge/jobs/worker.sh");
+    writeFileSync(launcher, Buffer.from([0x23, 0x21, 0xff, 0xfe, 0x0a]));
     unit.active = "failed";
-    const removal = expect.objectContaining({ id: "job:worker", say: expect.stringContaining("needs to be removed") });
-    expect((await preview()).findings).toContainEqual(removal);
-    rmSync(join(home, ".local/state/hedge/jobs/worker.sh"));
-    expect((await preview()).findings).not.toContainEqual(removal);
+    expect((await preview()).findings.filter((item) => item.id === "job:worker")).toEqual([]);
     expect((await held()).ok).toBe(true);
     expect(unit.active).toBe("failed");
     expect(owner()).toBeUndefined();
+    expect(readFileSync(launcher)).toEqual(Buffer.from([0x23, 0x21, 0xff, 0xfe, 0x0a]));
   });
 
   test("keeps ownership while systemctl cannot start or the user manager cannot answer", async () => {

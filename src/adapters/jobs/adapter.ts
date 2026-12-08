@@ -363,7 +363,7 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
     else if (current !== undefined || copy !== undefined) result.findings.push(needs(id, "removed"));
     else {
       const running = await stillRuns(id);
-      if (running || (await read(launcherTarget(id))) !== undefined) result.findings.push(running ?? needs(id, "removed"));
+      if (running) result.findings.push(running);
     }
   }
   if (dryRun) return done;
@@ -377,6 +377,7 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
     let removed = false;
     for (const id of ids) {
       const present = (await read(unitTarget(id))) !== undefined;
+      const traced = present || (await read(copyTarget(id))) !== undefined;
       const problem = present ? notStopped(id, await systemctl("disable", "--now", unitName(id))) : await stopLoaded(id);
       if (problem) {
         unreached(result, "service");
@@ -390,7 +391,7 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
       }
       await rm(inside(home, copyTarget(id)), { force: true });
       await rm(inside(home, restartTarget(id)), { force: true });
-      if (!moving.has(id)) await removeLauncher(home, id);
+      if (!moving.has(id) && traced) await removeLauncher(home, id);
     }
     return removed;
   };
