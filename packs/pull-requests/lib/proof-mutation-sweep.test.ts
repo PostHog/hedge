@@ -93,11 +93,15 @@ test("the first final read of a one-way door needs the sweep of every changed pr
   expect(refusal.replace(`- ${odd}:1\n`, "")).toContain(`No killed mutant covers:\n- ${spaced}:1-2\n- crlf.txt:1\n- feature.txt:1-2\n- lineup.txt:2\n- lineup.txt:5\n- link.txt:1\n- names.txt:3\n- palette.txt:3\n- policy:1\n- ${colon}:1\n- ${quoted}:1\n- shared.txt:2\n- wire.txt:2\nMutate each hunk`);
 });
 
-test("a sweep that covers every changed production hunk lets the first final read run, the refusal before it reserved nothing, and later final reads need no new sweep", async () => {
+test("a sweep that covers every changed production hunk at HEAD lets the first final read run, the refusal before it reserved nothing, and later final reads need no new sweep", async () => {
   const { pr, reviewed, odd } = await reviewedPr(graded("critical"));
   expect((await sweep(pr, "killed feature.txt:1 by greet.test.ts")).code).toBe(0);
   expect(await refused(finalRead(pr, reviewed))).toContain("\n- names.txt:3\n");
-  expect((await sweep(pr, "killed shared.txt:2 by shared.test.ts", "killed names.txt:3 by names.test.ts", `killed ${quoted}:1 by send.test.ts`, `killed ${spaced}:1 by lead.test.ts`, "killed lineup.txt:2 by roster.test.ts", "killed lineup.txt:5 by roster.test.ts", "killed crlf.txt:1 by crlf.test.ts", "killed palette.txt:3 by colors.test.ts", "killed link.txt:1 by link.test.ts", "killed wire.txt:2 by wire.test.ts", `equivalent ${colon}:1 because the policy is only shown`, "killed policy:1 by policy.test.ts", `killed ${odd}:1 by odd.test.ts`)).code).toBe(0);
+  const complete = ["killed feature.txt:1 by greet.test.ts", "killed shared.txt:2 by shared.test.ts", "killed names.txt:3 by names.test.ts", `killed ${quoted}:1 by send.test.ts`, `killed ${spaced}:1 by lead.test.ts`, "killed lineup.txt:2 by roster.test.ts", "killed lineup.txt:5 by roster.test.ts", "killed crlf.txt:1 by crlf.test.ts", "killed palette.txt:3 by colors.test.ts", "killed link.txt:1 by link.test.ts", "killed wire.txt:2 by wire.test.ts", `equivalent ${colon}:1 because the policy is only shown`, "killed policy:1 by policy.test.ts", `killed ${odd}:1 by odd.test.ts`];
+  expect((await sweep(pr, ...complete)).code).toBe(0);
+  await pr.commit("notes.test.ts", "expect(notes()).toBe(1);\n");
+  expect(await refused(finalRead(pr, reviewed))).toContain("\n- names.txt:3\n");
+  expect((await sweep(pr, ...complete)).code).toBe(0);
 
   const first = await finalRead(pr, reviewed);
   const firstRead = await pr.git("rev-parse", "HEAD");
