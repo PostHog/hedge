@@ -426,8 +426,9 @@ replaces the router's credential key, `HEDGE_ROUTER_CREDENTIAL_KEY`.
 Because the router has no per-user allowlist, rotate that key before upgrading
 a deployment that used `HEDGE_ROUTER_ALLOWED_USERS` to revoke someone's access.
 To end an old credential at once, or to offboard someone, ask the operator to
-revoke that one person: their hubs stop within a minute, everyone else's stay
-connected, and the person can pair again later. The slack-router README names
+revoke that one person: their hubs stop within a minute while the router's
+database answers, everyone else's stay connected, and the person can pair
+again later. The slack-router README names
 the command.
 
 If you lose the hub, or its disk, remove your authorization of the shared app
