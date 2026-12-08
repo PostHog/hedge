@@ -15,7 +15,7 @@ import { answeredFindings, answerNumbers, fenceLine, fieldsOutsideCode, knownBlo
 import type { Growth } from "./proof-end-table.ts";
 import type { Thread } from "./pr-threads.ts";
 import type { CiPolicy } from "./pr-ci.ts";
-import { capOf, confirmationReads, extraFinalReads, finalCeilingOf, isPin, type Pin, type ReadLimits } from "./review-level.ts";
+import { capOf, confirmationReads, extraFinalReads, finalCeilingOf, isPin, type Level, type Pin, type ReadLimits } from "./review-level.ts";
 import { endTableNote, gradeOf, shellQuoted, type Autonomy } from "./proof-autonomy.ts";
 import type { Mode } from "./mode.ts";
 
@@ -705,7 +705,7 @@ export async function respondToReview(home: string, identity: ProofIdentity, rou
   const { count, past } = numbersPast(findings, bytes.toString());
   if (past.length && !count) throw new Error(`Round ${round} has no findings, so it needs no answers.`);
   if (past.length) throw new Error(`Round ${round} has ${count} findings; answers numbered past them: ${spans(past)}. Number your answers by this list, which hedge proof show --round ${round} prints too:\n${answerNumbers(findings)}`);
-  const missing = unanswered(findings, bytes.toString());
+  const missing = unanswered(findings, bytes.toString(), String(round));
   if (missing.length) throw new Error(`Answer findings ${missing.join(", ")} too: one line each, numbered by the list below, such as "${missing[0]}. fixed in 1a2b3c4: <how>", "${missing[0]}. rejected: <why>", or, at the review budget, "${missing[0]}. known: <why>" for a finding listed under Known issues. Minor and nit findings need no answer; a TESTS item gets a test-only rewrite or delete\n${answerNumbers(findings)}`);
   const limits = answeredFindings(findings, bytes.toString()).findings.some(({ answer }) => answer?.verdict === "known") ? await limitsNow() : undefined;
   const reviews = join(pullRequestDirectory(home, identity), "reviews");
@@ -1122,7 +1122,7 @@ export type CleanBaseMerge = (commit: string) => string | undefined;
 export type QuietCommit = (commit: string) => QuietStep | undefined;
 type Carried = { commit: string; from: string; merges: string[]; quiet?: string[]; reason?: string; recordedAt: string };
 const carriedPath = (home: string, identity: ProofIdentity, commit: string) => join(pullRequestDirectory(home, identity), "carried", `${commit}.json`);
-const carryLimits = { merges: 20, quiet: 30 };
+export const carryLimits = { merges: 20, quiet: 30 };
 const unlimited = { merges: Infinity, quiet: Infinity };
 
 function reviewedThroughMerges(start: string, reviewed: Set<string>, cleanBaseMerge: CleanBaseMerge) {
@@ -1179,6 +1179,19 @@ function gateCarry(identity: ProofIdentity, finished: FinishedReview[], cleanBas
   return { counted, found: reviewedThrough(identity.commit, new Set(counted.map((review) => review.commit)), cleanBaseMerge, quietCommit, carryLimits, latestTree) };
 }
 
+export type ReviewBudget = { level: Level; cap: number; spent: number };
+
+export async function reviewBudget(home: string, identity: ProofIdentity): Promise<ReviewBudget | undefined> {
+  const pin = await pinnedLevel(home, identity);
+  if (!pin) return undefined;
+  return { level: pin.level, cap: capOf({ level: pin.level }), spent: (await readsSpent(home, identity)).spent };
+}
+
+export async function pushCarry(home: string, identity: ProofIdentity, quietCommit: QuietCommit, sameTree: SameTree) {
+  const { counted, found } = gateCarry(identity, await finishedReviews(home, identity), () => undefined, quietCommit, sameTree);
+  return { reviewed: counted.map((review) => review.commit), carried: found !== undefined };
+}
+
 async function carryForward(home: string, identity: ProofIdentity, found: ReturnType<typeof reviewedThrough>, readOnly = false) {
   if (!found || (!found.merges.length && !found.quiet.length)) return undefined;
   const quiet = found.quiet.length ? { quiet: found.quiet, reason: quietReason(found.kinds) } : {};
@@ -1230,7 +1243,7 @@ async function responseStatuses(home: string, identity: ProofIdentity, body: str
   const statuses = await Promise.all((await finishedReviews(home, identity)).map(async ({ name }): Promise<Status | undefined> => {
     const findings = await readFile(join(reviews, name, "findings.md"), "utf8");
     const responses = await readFile(join(reviews, name, "responses.md"), "utf8").catch(() => "");
-    const missing = unanswered(findings, responses);
+    const missing = unanswered(findings, responses, name);
     if (missing.length) return { problem: "missing", line: `review: ${reviewLabel(name)} has unanswered findings ${missing.join(", ")}; answer each with hedge proof respond --round ${name} <responses.md>` };
     const unlisted = body === undefined ? [] : unlistedKnown(findings, responses, knownIssues(body));
     if (unlisted.length) return { problem: "missing", line: `known issues: ${reviewLabel(name)} answers findings ${unlisted.join(", ")} known, but the "## Known issues" section of the PR body does not list their file:line` };

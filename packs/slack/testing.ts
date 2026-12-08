@@ -170,6 +170,7 @@ export function slackWorkspace() {
     const found = posts
       .filter((post) => !post.unindexed)
       .filter((post) => (mention ? post.text.includes(`<@${mention}>`) && types.includes(kindOf(post)) : post.user === from![1] && post.channel === from![2]))
+      .filter((post) => !args.only_my_channels || kindOf(post) !== "public_channel" || !!channels[post.channel]?.members?.includes(caller!))
       .filter((post) => args.after === undefined || Number(post.ts) > Number(args.after))
       .sort((a, b) => (args.sort_dir === "asc" ? byTs(a, b) : byTs(b, a)));
     const page = args.cursor ? Number(/^CURRENT_PAGE:(\d+)$/.exec(atob(args.cursor))?.[1]) : 1;

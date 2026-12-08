@@ -38,6 +38,7 @@ export type UserPermissions = { visibleReplies: boolean };
 export type ThreadOption = { value: string; label: string };
 export const threadOptionLimits = { options: 100, value: 150, label: 75 };
 export const hubFrameBytesLimit = 160 * 1024;
+const writeTextLimit = 12_000;
 export type Written = { ok: true; ts?: string } | { ok: false; code: WriteErrorCode; message?: string; unknown?: true };
 
 export type HubToRouter =
@@ -113,6 +114,7 @@ const controlCharacter = /[\u0000-\u001f\u007f-\u009f]/;
 const isOptionText = (value: unknown, maxLength: number): value is string => isText(value, maxLength) && value.isWellFormed() && !controlCharacter.test(value);
 const isThreadOption = (option: unknown): option is ThreadOption => isRecord(option) && Object.keys(option).length === 2 && isOptionText(option.value, threadOptionLimits.value) && isOptionText(option.label, threadOptionLimits.label);
 const isThreadOptions = (options: unknown): options is ThreadOption[] => Array.isArray(options) && options.length <= threadOptionLimits.options && options.every(isThreadOption) && new Set(options.map(({ value }) => value)).size === options.length;
+const isWriteText = (value: unknown): value is string => typeof value === "string" && value.length <= writeTextLimit;
 const isFlag = (value: unknown): value is true | undefined => value === undefined || value === true;
 const isOptionalLink = (link: unknown): link is PostLink | undefined => link === undefined || isPostLink(link);
 const isSlackTimestamp = (value: unknown): value is string => typeof value === "string" && /^\d{1,13}\.\d{6}$/.test(value);
@@ -125,11 +127,11 @@ const isEphemeralPart = (part: unknown): part is EphemeralPart => isRecord(part)
 function writeActionOf(frame: Record<string, unknown>): RouterWriteAction | undefined {
   if ((frame.action === "react" || frame.action === "unreact") && isBotReaction(frame.emoji)) return { action: frame.action, emoji: frame.emoji };
   if (frame.action === "agent-react" && isAgentReaction(frame.emoji)) return { action: "agent-react", emoji: frame.emoji };
-  if (frame.action === "status" && isStatusKey(frame.statusKey) && typeof frame.text === "string" && frame.link === undefined) return { action: "status", statusKey: frame.statusKey, text: frame.text };
-  if (frame.action === "status" && isStatusKey(frame.statusKey) && typeof frame.text === "string" && isPostLink(frame.link)) return { action: "status", statusKey: frame.statusKey, text: frame.text, link: frame.link };
+  if (frame.action === "status" && isStatusKey(frame.statusKey) && isWriteText(frame.text) && frame.link === undefined) return { action: "status", statusKey: frame.statusKey, text: frame.text };
+  if (frame.action === "status" && isStatusKey(frame.statusKey) && isWriteText(frame.text) && isPostLink(frame.link)) return { action: "status", statusKey: frame.statusKey, text: frame.text, link: frame.link };
   if (frame.action === "ephemeral" && hasOnly(frame, ephemeralKeys) && Array.isArray(frame.parts) && frame.parts.every(isEphemeralPart) && isFlag(frame.muteButton) && isFlag(frame.broadcastButton)) return { action: "ephemeral", parts: frame.parts, ...(frame.muteButton ? { muteButton: true } : {}), ...(frame.broadcastButton ? { broadcastButton: true } : {}) };
   if (frame.action === "unmute" && isStatusKey(frame.unmuteKey)) return { action: "unmute", unmuteKey: frame.unmuteKey };
-  if (frame.action === "post" && hasOnly(frame, postKeys) && typeof frame.text === "string" && isOptionalLink(frame.link) && isFlag(frame.broadcast)) return { action: "post", text: frame.text, ...(frame.link ? { link: frame.link } : {}), ...(frame.broadcast ? { broadcast: true } : {}) };
-  if (frame.action === "edit" && hasOnly(frame, editKeys) && isSlackTimestamp(frame.ts) && typeof frame.text === "string" && isOptionalLink(frame.link)) return { action: "edit", ts: frame.ts, text: frame.text, ...(frame.link ? { link: frame.link } : {}) };
+  if (frame.action === "post" && hasOnly(frame, postKeys) && isWriteText(frame.text) && isOptionalLink(frame.link) && isFlag(frame.broadcast)) return { action: "post", text: frame.text, ...(frame.link ? { link: frame.link } : {}), ...(frame.broadcast ? { broadcast: true } : {}) };
+  if (frame.action === "edit" && hasOnly(frame, editKeys) && isSlackTimestamp(frame.ts) && isWriteText(frame.text) && isOptionalLink(frame.link)) return { action: "edit", ts: frame.ts, text: frame.text, ...(frame.link ? { link: frame.link } : {}) };
   return undefined;
 }

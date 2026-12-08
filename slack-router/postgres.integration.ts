@@ -769,13 +769,14 @@ describe("a database that does not answer within 5 seconds", () => {
     });
   });
 
-  test("a reconnect that waits on the database counts as unproven, so the proof minute still closes it", async () => {
+  test("a reconnect that waits on the database counts as unproven, so the sweep still closes it after its 10 seconds", async () => {
     const one = await router();
     const { hub, credential } = await connectPairedHub(one, person);
     await hub.close();
+    one.clock.advance(50_000);
     await lockedRow(lockSettings, async () => {
       const again = await TestHub.connect(one.router.url, hub.keys);
-      one.clock.advance(58_000);
+      one.clock.advance(8_000);
       const answer = again.reconnect(credential);
       await waitForLock();
       one.clock.advance(2_000);
@@ -784,13 +785,13 @@ describe("a database that does not answer within 5 seconds", () => {
     });
   });
 
-  test("a reconnect whose database answer comes after its proof minute, between two sweeps, closes with 1008 and never gets ready", async () => {
+  test("a reconnect whose database answer comes after its 10 seconds, between two sweeps, closes with 1008 and never gets ready", async () => {
     const one = await router();
     const { hub, credential } = await connectPairedHub(one, person);
     await hub.close();
     one.clock.advance(30_000);
     const again = await TestHub.connect(one.router.url, hub.keys);
-    one.clock.advance(59_000);
+    one.clock.advance(9_000);
     const { reply } = await lockedRow(lockSettings, async () => {
       const reply = again.reconnect(credential);
       reply.catch(() => undefined);
