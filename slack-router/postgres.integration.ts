@@ -1976,6 +1976,7 @@ describe("muted threads on a Postgres router", () => {
       },
     );
     expect((await one.slack.retry(moved)).status).toBe(200);
+    one.clock.advance(1_000);
     expect((await one.slack.retry(moved, 2)).status).toBe(200);
     expect(await admin`SELECT channel, muted FROM muted_threads`).toEqual([{ channel: "C0000000002", muted: 1 }]);
     expect(await written({ action: "post", text: "hi" })).toEqual({ ok: false, code: "denied", message: "muted by owner" });

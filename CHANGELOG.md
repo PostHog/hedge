@@ -6,6 +6,22 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### The Slack router takes each signed Slack request once
+
+- The router takes each Slack signature once while its 5 minutes last, on
+  `/slack/events` and `/slack/interactions` alike. A signed request sent
+  again to its own path gets 401 and changes nothing. Each path first checks
+  that the body is its own kind and answers 400 to the other kind without
+  taking the signature, so a copy sent to the wrong path cannot use up a
+  real request. When the router
+  answers 500 to an event on `/slack/events`, it forgets the signature, so
+  Slack's retry is taken. A thread search whose signature the router already
+  took gets no options instead of 401, so the same search typed again within
+  its second still loads.
+- `/slack/interactions` reads the body only as a form with exactly one field,
+  `payload`, and answers 400 to any other body, such as a Slack event.
+- Deploy the router. Hubs need no update.
+
 ### `scripts/proof-eval.ts` scores a review prompt on frozen cases
 
 - `bun scripts/proof-eval.ts --prompt final` builds the real final-read

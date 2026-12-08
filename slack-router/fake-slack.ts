@@ -11,19 +11,25 @@ export function fakeSlack(routerUrl: URL, signingSecret: string, clock: SlackClo
   const eventsUrl = new URL("/slack/events", routerUrl);
   const interactionsUrl = new URL("/slack/interactions", routerUrl);
   const post = (body: string, headers: Record<string, string>, url = eventsUrl) => fetch(url, { method: "POST", headers: { "content-type": url === eventsUrl ? "application/json" : "application/x-www-form-urlencoded", ...headers }, body });
-  const signed = (body: string) => {
-    const timestamp = Math.floor(clock.now() / 1000);
-    return { "x-slack-request-timestamp": String(timestamp), "x-slack-signature": slackSignature(signingSecret, timestamp, body) };
-  };
-  const signedPost = (body: string, headers: Record<string, string> = {}) => post(body, { ...headers, ...signed(body) });
   const form = (payload: unknown) => new URLSearchParams({ payload: typeof payload === "string" ? payload : JSON.stringify(payload) }).toString();
+  const deliveriesSignedAt = (signingClock: SlackClock) => {
+    const signed = (body: string) => {
+      const timestamp = Math.floor(signingClock.now() / 1000);
+      return { "x-slack-request-timestamp": String(timestamp), "x-slack-signature": slackSignature(signingSecret, timestamp, body) };
+    };
+    const signedPost = (body: string, headers: Record<string, string> = {}) => post(body, { ...headers, ...signed(body) });
+    return {
+      signedPost,
+      interact: (payload: unknown) => post(form(payload), signed(form(payload)), interactionsUrl),
+      send: (envelope: Record<string, unknown>, headers: Record<string, string> = {}) => signedPost(JSON.stringify(envelope), headers),
+      retry: (envelope: Record<string, unknown>, attempt = 1) => signedPost(JSON.stringify(envelope), { "x-slack-retry-num": String(attempt), "x-slack-retry-reason": "http_timeout" }),
+    };
+  };
   return {
     post,
-    signedPost,
-    interact: (payload: unknown) => post(form(payload), signed(form(payload)), interactionsUrl),
     interactUnsigned: (payload: unknown) => post(form(payload), {}, interactionsUrl),
-    send: (envelope: Record<string, unknown>, headers: Record<string, string> = {}) => signedPost(JSON.stringify(envelope), headers),
-    retry: (envelope: Record<string, unknown>, attempt = 1) => signedPost(JSON.stringify(envelope), { "x-slack-retry-num": String(attempt), "x-slack-retry-reason": "http_timeout" }),
+    ...deliveriesSignedAt(clock),
+    secondsLater: (seconds: number) => deliveriesSignedAt({ now: () => clock.now() + seconds * 1000 }),
   };
 }
 

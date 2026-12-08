@@ -34,6 +34,7 @@ describe("the hourly counts log", () => {
     const { hub } = await connectPairedHub(one, { team, user });
     const reaction = reactionAdded(team, user);
     await one.slack.send(reaction);
+    one.clock.advance(1_000);
     await one.slack.send(reaction);
     await one.slack.send(appMention(team, user));
     await one.slack.send(reactionAdded(team, user, { event: { type: "message", user, ts: "1.2", channel: "C0000000001" } }));
@@ -48,6 +49,7 @@ describe("the hourly counts log", () => {
     const one = await router();
     const reaction = reactionAdded(team, user);
     await one.slack.retry(reaction, 1);
+    one.clock.advance(1_000);
     await one.slack.retry(reaction, 2);
     one.clock.advance(hour);
     expect(logged(one)).toEqual([{ hour: "2026-12-05T10:00:00.000Z", ...zero, received: { reaction_added: 1 }, retried: 2, duplicates: 1, dropped: 1 }]);
