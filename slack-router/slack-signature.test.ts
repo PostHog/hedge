@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { SQL } from "bun";
 import { channelIdChanged, homeClick, messageShortcut, muteClick, reactionAdded, slackSignature, threadSuggestion } from "./fake-slack.ts";
 import { connectPairedHub, startTestRouter, type TestHub, type TestRouter } from "./test-hub.ts";
-import { createSlackSignatures } from "./slack-signature.ts";
+import { sweepIntervalMs } from "./router.ts";
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-signature-"));
 let databases = 0;
@@ -115,6 +115,17 @@ describe("a signed request sent again", () => {
     expect(await hub.nextOf("event")).toMatchObject({ id: mark.event_id });
   });
 
+  test("is forgotten by the router's sweep once its 5 minutes pass, so a wall clock moved back after that lets it run once more", async () => {
+    const { one } = await setup();
+    const click = signedNow(one, formOf(homeClick(team, person.user, "on", "1700000300.000001")));
+    expect((await postTo(one, "/slack/interactions", click)).status).toBe(200);
+    one.clock.advance(5 * 60_000);
+    expect((await postTo(one, "/slack/interactions", click)).status).toBe(401);
+    one.clock.advance(sweepIntervalMs);
+    one.clock.time -= 5 * 60_000 + sweepIntervalMs;
+    expect((await postTo(one, "/slack/interactions", click)).status).toBe(200);
+  });
+
   test("to the interactions endpoint within 5 minutes gets 401, so a captured Stop channel posts click cannot stop a later Allow", async () => {
     const { one, hub, database } = await setup();
     await database`UPDATE user_settings SET visible_replies = 1`;
@@ -179,20 +190,5 @@ describe("a signed request sent again", () => {
     expect((await postTo(one, "/slack/events", signed)).status).toBe(200);
     expect(await database`SELECT old_channel, new_channel FROM channel_aliases`).toEqual([{ old_channel: "G0000000001", new_channel: "C0000000001" }]);
     expect((await postTo(one, "/slack/events", signed)).status).toBe(401);
-  });
-});
-
-describe("the taken signatures", () => {
-  test("are forgotten once their 5 minutes have passed, so the router's memory stays bounded", () => {
-    let wall = 1_700_000_000_000;
-    const signatures = createSlackSignatures("unused", () => wall);
-    const headers = new Headers({ "x-slack-request-timestamp": String(wall / 1000), "x-slack-signature": "v0=taken" });
-    expect(signatures.takeOnce(headers)).toBe(true);
-    wall += 5 * 60_000;
-    signatures.sweep();
-    expect(signatures.takeOnce(headers)).toBe(false);
-    wall += 1;
-    signatures.sweep();
-    expect(signatures.takeOnce(headers)).toBe(true);
   });
 });
