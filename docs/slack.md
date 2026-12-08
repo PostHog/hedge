@@ -353,10 +353,15 @@ it, remove your authorization of the shared app on your workspace's
 **Manage apps** page, then pair your own hub again. When two hubs keep
 taking turns on your pairing, 3 times within 10 minutes, the bot sends you
 a direct message once a day: a copy of your hub's pairing may be in use
-somewhere else, and pairing again stops every copy of the old one.
+somewhere else. A copy also holds a Slack token, so when you did not make
+it, first remove your authorization of the shared app on your workspace's
+**Manage apps** page, then pair your trusted hub again: the new pairing
+stops every copy of the old one.
 
 The router holds at most 3 pairings under way from one address, and a
 pairing younger than 2 minutes is never ended to make room for another.
+It counts an IPv4 address without its port, and an IPv6 address by its
+first 64 bits.
 When you finish a sign-in, the router ends your other pairings whose
 sign-in already finished.
 
