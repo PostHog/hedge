@@ -557,10 +557,34 @@ describe("limits and Slack's answers", () => {
     const { one, hub } = await setup();
     const id = await marked(one, hub);
     for (let index = 0; index < 39; index += 1) expect((await write(hub, id, { action: "post", text: " " })).ok).toBe(false);
+    one.clock.time -= 3_600_000;
     one.clock.advance(60_000);
     for (let index = 0; index < 39; index += 1) expect((await write(hub, id, { action: "post", text: " " })).ok).toBe(false);
     expect((await write(hub, id, { action: "post", text: " " })).ok).toBe(false);
     expect(await hub.closed).toEqual({ code: 1008, reason: "too many refused writes" });
+  });
+
+  test("refusals from a Slack wait or a per-mark limit do not count toward the 40, and the person's status share does", async () => {
+    const perPerson = { ok: false, code: "rate_limited", message: "the router allows at most 20 writes per minute per person" } as const;
+    const shared = await setup();
+    const sharedId = await marked(shared.one, shared.hub);
+    for (let index = 0; index < 20; index += 1) {
+      shared.one.slackApi.answerBot("reactions.add", { ok: false, error: "ratelimited" }, 429, { "retry-after": "7" });
+      expect(await write(shared.hub, sharedId, { action: "react", emoji: "eyes" })).toMatchObject({ ok: false, code: "rate_limited" });
+    }
+    for (let index = 0; index < 39; index += 1) expect(await write(shared.hub, sharedId, { action: "react", emoji: "eyes" })).toEqual(perPerson);
+    expect(await write(shared.hub, sharedId, { action: "react", emoji: "eyes" })).toEqual(perPerson);
+    expect(await shared.hub.closed).toEqual({ code: 1008, reason: "too many refused writes" });
+
+    const own = await setup({ allowVisibleReplies: true, statusLimits: { updatesPerPersonPerMinute: 0 } });
+    await allowPosts(own.database);
+    const ownId = await marked(own.one, own.hub);
+    const status = { action: "status", statusKey: "0".repeat(32), text: "working" };
+    expect((await write(own.hub, ownId, status)).ok).toBe(true);
+    for (let index = 0; index < 19; index += 1) expect(await write(own.hub, ownId, status)).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 0 status edits per minute per person" });
+    for (let index = 0; index < 20; index += 1) expect(await write(own.hub, ownId, status)).toEqual(perPerson);
+    expect(await write(own.hub, ownId, status)).toEqual(perPerson);
+    expect(await own.hub.closed).toEqual({ code: 1008, reason: "too many refused writes" });
   });
 
   test("a post or status text over 12,000 characters is invalid before the router renders it", async () => {

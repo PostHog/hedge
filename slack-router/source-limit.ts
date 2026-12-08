@@ -60,8 +60,9 @@ function ipv4Of(high: string, low: string) {
 }
 
 function networkOf(address: string) {
-  const canonical = isIPv6(address) ? canonicalIPv6(address) : undefined;
-  if (canonical === undefined) return address;
+  if (!isIPv6(address)) return address;
+  const unscoped = address.split("%")[0] ?? address;
+  const canonical = canonicalIPv6(unscoped) ?? unscoped;
   const [, high, low] = ipv4Mapped.exec(canonical) ?? [];
   return high !== undefined && low !== undefined ? ipv4Of(high, low) : ipv6Prefix(canonical);
 }

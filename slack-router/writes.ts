@@ -40,7 +40,8 @@ export const routerLimits = {
   perSocket: limited(`the router allows at most ${writeLimits.perSocket} writes at once per hub`),
   app: limited(`the router is at its ${writeLimits.app} in-flight writes limit`),
 };
-export const isOwnRefusal = (written: Written) => !written.ok && (written.code === "invalid" || written.message === routerLimits.perPersonPerMinute.message || written.message === routerLimits.perSocket.message);
+const personStatusLimit = /^the router allows at most \d+ status edits per minute per person$/;
+export const isOwnRefusal = (written: Written) => !written.ok && (written.code === "invalid" || written.message === routerLimits.perPersonPerMinute.message || written.message === routerLimits.perSocket.message || personStatusLimit.test(written.message ?? ""));
 export const statusEditsPerMinute = (perMinute: number) => limited(`the router allows at most ${perMinute} status edits per minute`);
 export const statusEditsPerPersonPerMinute = (perMinute: number) => limited(`the router allows at most ${perMinute} status edits per minute per person`);
 export const slackHeldStatusEdits = limited("Slack rate-limited status edits; wait before retrying");

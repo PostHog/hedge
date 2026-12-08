@@ -1401,7 +1401,7 @@ describe("the hub's connection to a router that misbehaves", () => {
     ];
     const router = scripted((frame, send) => {
       challenge(frame, send);
-      if (frame.type === "proof") [{ type: "ready", claims: true, writes: true }, { type: "permissions", permissions: { visibleReplies: true } }].forEach(send);
+      if (frame.type === "proof") [{ type: "ready", claims: true, writes: true, status: true }, { type: "permissions", permissions: { visibleReplies: true } }].forEach(send);
       if (frame.type === "write") send({ type: "written", requestId: frame.requestId, ...replies.shift() });
     });
     const link = routerLink();
@@ -1409,7 +1409,7 @@ describe("the hub's connection to a router that misbehaves", () => {
     const following = followRouter(deps);
     await log.until(connected);
 
-    const results = [await link.write("Ev1", { action: "post", text: "a" }), await link.write("Ev1", { action: "post", text: "b" })];
+    const results = [await link.write("Ev1", { action: "status", statusKey: "0".repeat(32), text: "a" }), await link.write("Ev1", { action: "post", text: "b" })];
     stop.abort();
     await following;
 
