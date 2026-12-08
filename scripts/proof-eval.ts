@@ -7,6 +7,7 @@ import { earlierAnswers, fieldsOutsideCode, reviewedFindings, statedSeverity, ty
 import { askModel, readRubric, skillReferences, type Usage } from "../packs/pull-requests/lib/proof-models.ts";
 import { panelLenses } from "../packs/pull-requests/lib/proof-panel.ts";
 import { historyCap, reviewedDiff, reviewPrompt } from "../packs/pull-requests/lib/proof-review.ts";
+import { parseVerify, submittedFixes, verifiedFindings, verifyPrompt } from "../packs/pull-requests/lib/proof-verify.ts";
 
 type Labelled = { at: string; what: string; critical?: boolean; window?: number };
 export type EvalCase = {
@@ -15,7 +16,7 @@ export type EvalCase = {
 };
 type Place = { file: string; line: number };
 type Finding = { place?: Place; blocks: boolean };
-type Reviewer = { build: (evalCase: EvalCase, setting: { diffFile: string; home: string; rubric: string }) => string; findings: (answer: string) => Finding[] | undefined };
+type Reviewer = { build: (evalCase: EvalCase, setting: { diffFile: string; home: string; rubric: string }) => string; findings: (answer: string, evalCase: EvalCase) => Finding[] | string };
 
 const lineWindow = 5;
 const readLimit = 30 * 60_000;
@@ -26,19 +27,33 @@ const finalRead: Reviewer = {
     title: evalCase.title, body: evalCase.body, rubric, references: skillReferences(home), reviewRules: evalCase.reviewRules ?? "",
     lens: panelLenses.get("correctness")!.text, deltaOnly: "quiet", answered: earlierAnswers(evalCase.reads, historyCap),
   }),
-  findings: (answer) => {
-    const rated = reviewedFindings(answer).map((text) => {
-      const fields = fieldsOutsideCode(text) ?? [text];
-      return { fields, severity: statedSeverity(fields) };
-    });
-    const readable = !rated.length || rated.some(({ severity }) => severity) || testsBlock.test(answer);
-    return readable ? rated.map(({ fields, severity }) => ({ place: placeIn(fields.join(" | ")), blocks: severity === "blocker" || severity === "major" })) : undefined;
+  findings: (answer) => listedFindings(answer) ?? "the answer lists no findings and does not say No findings.",
+};
+
+const saysNoFindings = /\bno findings\b/i;
+
+function listedFindings(answer: string): Finding[] | undefined {
+  const rated = reviewedFindings(answer).map((text) => {
+    const fields = fieldsOutsideCode(text) ?? [text];
+    return { place: placeIn(fields.join(" | ")), severity: statedSeverity(fields) };
+  });
+  const readable = rated.length ? rated.every(({ place, severity }) => place || severity) : saysNoFindings.test(answer);
+  return readable ? rated.map(({ place, severity }) => ({ place, blocks: severity === "blocker" || severity === "major" })) : undefined;
+}
+
+const fixesOf = (evalCase: EvalCase) => submittedFixes(evalCase.reads.slice(-1));
+
+const verifyRead: Reviewer = {
+  build: (evalCase, { diffFile }) => verifyPrompt({ from: evalCase.from, commit: evalCase.commit, diff: reviewedDiff(evalCase.diff), diffFile, crossFamily: true, fixes: fixesOf(evalCase) }),
+  findings: (answer, evalCase) => {
+    const fixes = fixesOf(evalCase);
+    const parsed = parseVerify(answer, fixes.map(({ id }) => id));
+    if ("malformed" in parsed) return `the verify read gave no readable verdict (${parsed.malformed})`;
+    return listedFindings(verifiedFindings(parsed, fixes, reviewedDiff(evalCase.diff))) ?? "the stored verify read lists no findings";
   },
 };
 
-const testsBlock = /^\s*(?:#+\s*)?\**TESTS\b/m;
-
-const reviewers: Record<string, Reviewer> = { final: finalRead };
+const reviewers: Record<string, Reviewer> = { final: finalRead, verify: verifyRead };
 
 class UsageError extends Error {}
 
@@ -142,9 +157,9 @@ export async function runEval(args: string[], env: Record<string, string | undef
   const row = reviewerRow(model);
   const scored = await Promise.all(cases.map(async (evalCase) => {
     const answer = await readCase(evalCase, reviewer, row, home, rubric, env);
-    const findings = answer.ok ? reviewer.findings(answer.text) : undefined;
-    const error = answer.ok ? (findings ? undefined : "the answer lists no findings and does not say No findings.") : answer.cause;
-    return { id: evalCase.id, kind: evalCase.kind, expected: evalCase.verdict, ...scoreRead(evalCase, findings ?? []), tokens: answer.ok ? tokensOf(answer.usage) : 0, ...answer.ok ? { answer: answer.text } : {}, ...error ? { error } : {} };
+    const findings = answer.ok ? reviewer.findings(answer.text, evalCase) : answer.cause;
+    const error = typeof findings === "string" ? findings : undefined;
+    return { id: evalCase.id, kind: evalCase.kind, expected: evalCase.verdict, ...scoreRead(evalCase, error ? [] : findings as Finding[]), tokens: answer.ok ? tokensOf(answer.usage) : 0, ...answer.ok ? { answer: answer.text } : {}, ...error ? { error } : {} };
   }));
   const summary = summaryOf(scored);
   const promptHash = hashOf(reviewer.build(probeCase, { diffFile: "diff.patch", home, rubric }));
