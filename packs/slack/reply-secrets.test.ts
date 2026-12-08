@@ -2,7 +2,6 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
-import { hubSecretValues } from "./lib/hub-secrets.ts";
 import { startTestRouter } from "../../slack-router/test-hub.ts";
 import { replyProblem, statusProblem } from "./lib/reply.ts";
 import { serveReplies } from "./lib/reply-socket.ts";
@@ -158,12 +157,13 @@ describe("the reply socket refuses the hub's own secrets by value", () => {
     });
     expect(await rig.reply("I can identify the cause from reactions:read.")).toEqual([200, { ok: true, ts: "1700000001.000100" }]);
     const shared = join(rig.home, ".config/hedge/secrets/slack/shared");
+    const delivered = rig.writes.length;
     writeFileSync(shared, JSON.stringify({ ...JSON.parse(readFileSync(shared, "utf8")), scopes: ["identify", "reactions:read", "chat:write", "stray-scope-secret-1"] }), { mode: 0o600 });
-    const held = hubSecretValues(rig.home);
-    expect(["identify", "chat:write", "stray-scope-secret-1"].map((value) => held.includes(value))).toEqual([true, true, true]);
+    expect(await rig.reply("token stray-scope-secret-1")).toEqual(heldSecret);
+    expect(await rig.reply("I can identify the cause.")).toEqual(heldSecret);
     writeFileSync(shared, JSON.stringify({ ...JSON.parse(readFileSync(shared, "utf8")), scopes: { grant: ["identify", "reactions:read"] } }), { mode: 0o600 });
-    const nested = hubSecretValues(rig.home);
-    expect(["identify", "reactions:read"].map((value) => nested.includes(value))).toEqual([true, true]);
+    expect(await rig.reply("I can identify the cause from reactions:read.")).toEqual(heldSecret);
+    expect(rig.writes).toHaveLength(delivered);
   });
 
   test("a stored value with a Unicode line separator in it is refused as hex", async () => {
