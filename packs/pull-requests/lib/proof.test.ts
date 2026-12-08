@@ -67,12 +67,14 @@ test("a clean merge of the base carries the review of the PR forward and records
   expect((await pr.hedge("review-start", "--scope", "final", "--base", merge.slice(0, 8))).output).toContain(`"round":"final"`);
 });
 
-test("commits that change only test files carry the final read, and a final read of them needs a decision", async () => {
+test("commits that change only test files carry the final read past docs and test reports that name them, and a final read of them needs a decision", async () => {
   const pr = await checkout();
   inMode(pr, "auto");
   pr.pullRequestState({ body: graded("non-critical", "medium") });
   await pr.commit("feature.ts", "export const greet = (name: string) => `hi ${name}`;\n");
   await pr.commit("README.md", "Run `bun test feature.test.ts` before a release.\n");
+  mkdirSync(join(pr.repository, "fixtures/junit"), { recursive: true });
+  await pr.commit("fixtures/junit/results.xml", "<testsuite name=\"feature.test.ts\"><testcase file=\"feature.test.ts\" time=\"0.1\"/></testsuite>\n");
   const reviewed = await reviewHead(pr);
   await pr.hedge("require", "--none", "--reason", "fixture");
   const firstTest = await pr.commit("feature.test.ts", "expect(greet(\"a\")).toBe(\"hi a\");\n");
@@ -114,6 +116,19 @@ test("a test carries when code names it only inside a longer word, in another la
   expect(await gateAfterTyping("latest_hog_function_error = None\n")).toContain("review: final read carried from <reviewed>: test-only delta");
   expect(await gateAfterTyping("from api.test.test_hog_function import test_create\n")).toContain("review: HEAD not reviewed, last review covered <reviewed>");
   expect(await gateAfterTyping("#!/usr/bin/env python3\nfrom api.test.test_hog_function import test_create\n", "bin/worker")).toContain("review: HEAD not reviewed, last review covered <reviewed>");
+
+});
+
+test("a JS test that an MDX page imports needs a new review even when a test report names it too", async () => {
+  const pr = await checkout();
+  mkdirSync(join(pr.repository, "fixtures"), { recursive: true });
+  await pr.commit("greeting.test.tsx", "export const Greeting = () => \"hi\";\n");
+  await pr.commit("fixtures/results.xml", "<testcase file=\"greeting.test.tsx\"/>\n");
+  await pr.commit("page.mdx", "import { Greeting } from \"./greeting.test.tsx\";\n\n<Greeting />\n");
+  const reviewed = await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "fixture");
+  await pr.commit("greeting.test.tsx", "export const Greeting = () => \"hello\";\n");
+  expect((await pr.hedge("gate")).output).toContain(`review: HEAD not reviewed, last review covered ${reviewed.slice(0, 7)}`);
 });
 
 test("a comment, a test folder, a code change beside a test, a test that code imports, a strange name, a mode change, a symlink, or a hidden submodule needs a new review", async () => {

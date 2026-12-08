@@ -1014,7 +1014,7 @@ const proofEntry = resolve(import.meta.dir, "../commands/proof.ts");
 
 const panelIO = (context: CommandContext): PanelIO => ({
   ...lockOwner(context), pid: process.pid, env: context.env, pause: pausing(context), slots: join(ledgerRoot(context.home), ".panel-slots"),
-  slotCount: numberSetting("pull-requests.panelSlots", context.env), limit: reviewLimit(context.env),
+  slotCount: numberSetting("pull-requests.panelSlots", context.env), limit: reviewLimit(context.env), cwd: topLevel(context.run) ?? context.cwd,
 });
 
 const pausing = ({ pause }: ProofContext) => pause ?? (() => Bun.sleep(pollInterval));
