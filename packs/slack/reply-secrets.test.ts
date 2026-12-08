@@ -161,6 +161,9 @@ describe("the reply socket refuses the hub's own secrets by value", () => {
     writeFileSync(shared, JSON.stringify({ ...JSON.parse(readFileSync(shared, "utf8")), scopes: ["identify", "reactions:read", "chat:write", "stray-scope-secret-1"] }), { mode: 0o600 });
     const held = hubSecretValues(rig.home);
     expect(["identify", "chat:write", "stray-scope-secret-1"].map((value) => held.includes(value))).toEqual([true, true, true]);
+    writeFileSync(shared, JSON.stringify({ ...JSON.parse(readFileSync(shared, "utf8")), scopes: { grant: ["identify", "reactions:read"] } }), { mode: 0o600 });
+    const nested = hubSecretValues(rig.home);
+    expect(["identify", "reactions:read"].map((value) => nested.includes(value))).toEqual([true, true]);
   });
 
   test("a stored value with a Unicode line separator in it is refused as hex", async () => {
