@@ -211,19 +211,18 @@ describe("an edit of a reply", () => {
     expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: fence(12_000) })).toEqual({ ok: true, ts: replyTs(1) });
   });
 
-  test("a mark's posts, statuses and edits mention at most 10 people in all, and a newer mark in the thread edits an earlier reply that keeps its mentions", async () => {
+  test("a mark's posts, statuses and edits mention at most 10 people besides its owner, and a newer mark in the thread edits an earlier reply that keeps its mentions", async () => {
     const { one, hub, id } = await replied();
     const pings = (from: number, count = 5) => Array.from({ length: count }, (_, at) => `<@U00000001${String(from + at).padStart(2, "0")}>`).join(" ");
     expect(await write(hub, id, { action: "edit", ts: "1700000000.999999", text: `${pings(50)} ${pings(55)}` })).toEqual(notHedgePost);
     answerPost(one, replyTs(2));
     expect(await write(hub, id, { action: "post", text: `${pings(10)} please look` })).toEqual({ ok: true, ts: replyTs(2) });
-    answerPost(one, replyTs(3));
-    expect(await write(hub, id, { action: "post", text: `${pings(20)} please look` })).toEqual({ ok: true, ts: replyTs(3) });
+    expect(await write(hub, id, status(`${pings(20)} working`))).toEqual({ ok: true, ts: statusTs });
     const tooMany = { ok: false, code: "rate_limited", message: "the router allows at most 10 people mentioned per Slack mark" } as const;
     expect(await write(hub, id, { action: "post", text: `${pings(30, 1)} please look` })).toEqual(tooMany);
-    expect(await write(hub, id, status(`${pings(30, 1)} working`))).toEqual(tooMany);
-    answerPost(one, replyTs(4));
-    expect(await write(hub, id, { action: "post", text: `${pings(10)} ${pings(20)} again` })).toEqual({ ok: true, ts: replyTs(4) });
+    expect(await write(hub, id, status(`${pings(30, 1)} working`, 2))).toEqual(tooMany);
+    answerPost(one, replyTs(3));
+    expect(await write(hub, id, { action: "post", text: `${pings(10)} ${pings(20)} again` })).toEqual({ ok: true, ts: replyTs(3) });
     expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: `first, for ${pings(12, 1)}` })).toEqual({ ok: true, ts: replyTs(1) });
     expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: `first, for ${pings(40, 1)}` })).toEqual(tooMany);
     const sent = [...one.slackApi.callsOf("chat.postMessage"), ...one.slackApi.callsOf("chat.update")].map((call) => call.args.text ?? "").join("\n");
@@ -233,6 +232,7 @@ describe("an edit of a reply", () => {
     expect(await write(hub, newer, { action: "edit", ts: replyTs(2), text: `${pings(10)} done` })).toEqual({ ok: true, ts: replyTs(2) });
     expect(await write(hub, newer, { action: "edit", ts: replyTs(3), text: `${pings(20)} done` })).toEqual({ ok: true, ts: replyTs(3) });
     expect(await write(hub, newer, { action: "edit", ts: replyTs(1), text: `first, for ${pings(40, 1)}` })).toEqual(tooMany);
+    expect(await write(hub, newer, { action: "edit", ts: replyTs(2), text: `${pings(10, 4)} and <@${person.user}>` })).toEqual({ ok: true, ts: replyTs(2) });
   });
 
   test("is refused, with no Slack call, on another person's reply, a reply in another thread, an unrecorded message, and a reply past its 32 days", async () => {
@@ -790,8 +790,9 @@ describe("channel posts and edits after the round 1 review", () => {
     ]);
     expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: "edited" })).toEqual({ ok: true, ts: replyTs(1) });
     expect(await held(one, "chat.postEphemeral", () => one.slack.interact(channelPostsClick(person.user, stop)))).toBe(200);
-    for (let n = 0; n < 5; n += 1) expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: "again" })).toEqual(broadcastEditDenied);
-    expect(await write(hub, id, { action: "edit", ts: replyTs(2), text: "still mine" })).toEqual({ ok: true, ts: replyTs(2) });
+    const pings = (from: number) => Array.from({ length: 5 }, (_, at) => `<@U00000002${String(from + at).padStart(2, "0")}>`).join(" ");
+    for (let n = 0; n < 5; n += 1) expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: `again for ${pings(n % 2 === 0 ? 0 : 10)}` })).toEqual(broadcastEditDenied);
+    expect(await write(hub, id, { action: "edit", ts: replyTs(2), text: `still mine, for ${pings(20)}` })).toEqual({ ok: true, ts: replyTs(2) });
     expect(one.slackApi.callsOf("chat.update")).toHaveLength(2);
     for (let n = 0; n < 118; n += 1) {
       if (n % 15 === 0) one.clock.advance(60_000);

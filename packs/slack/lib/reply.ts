@@ -1,6 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
-import { inspectPost, linkLabelLimit, postLengthLimit, renderPost, renderPostLink, type PostLink } from "../../../slack-router/slack-text.ts";
+import { inspectPost, linkLabelLimit, postLengthLimit, renderPost, renderPostLink, shownPartOf, type PostLink } from "../../../slack-router/slack-text.ts";
 import { markLifetimeMs } from "../../../slack-router/store.ts";
 import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import type { Mark } from "./marker.ts";
@@ -110,7 +110,7 @@ export function newerToken(tokens: ReplyTokens, entry: ReplyToken, now: number, 
 export const wellFormed = (text: string) => text.replace(loneSurrogates, "");
 
 function linkLabel(title: string | undefined) {
-  const plain = wellFormed((title ?? "").replace(allControlCharacters, " ")).trim();
+  const plain = wellFormed(shownPartOf((title ?? "").replace(allControlCharacters, " "))).trim();
   if (!plain) return untitledThread;
   return plain.length <= linkLabelLimit ? plain : `${wellFormed(plain.slice(0, linkLabelLimit - 1))}…`;
 }

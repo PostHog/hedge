@@ -198,14 +198,14 @@ test("the footer's Hedge link escapes its query for Slack and points at the Slac
 
 describe("links to github.com", () => {
   test("go only to a repository's pull requests, issues, commits, files, trees, runs and compares", () => {
-    for (const path of ["org/repo/pull/42", "org/repo/pull/42/files", "org/repo/issues/7", "org/repo/commit/abc123", "org/repo/blob/main/README.md", "org/repo/tree/main/src", "org/repo/actions/runs/1", "org/repo/compare/main...fix"]) {
+    for (const path of ["org/repo/pull/42", "org/repo/pull/42/files", "org/repo/issues/7", "org/repo/issues/7/", "org/repo/actions/runs/1/job/2", "org/repo/commit/abc123", "org/repo/blob/main/README.md", "org/repo/tree/main/src", "org/repo/actions/runs/1", "org/repo/compare/main...fix"]) {
       expect(renderPost(`[x](https://github.com/${path})`)).toBe(`<https://github.com/${path}|x>`);
       expect(renderPostLink({ url: `https://github.com/${path}`, label: "x" }, defaultLinkHosts)).toBe(`<https://github.com/${path}|x>`);
     }
   });
 
   test("to any other github.com page stay plain text in a post, and a footer link to one is refused", () => {
-    for (const path of ["login/oauth/authorize?client_id=Iv1.attacker&scope=repo", "org/repo", "org", "", "settings/tokens", "apps/hedge/installations/new", "org/repo/pulls", "org/repo/pull/", "org/repo/settings/keys", "org/repo/issues/new", "org/repo/issues/new/choose", "org/repo/actions", "org/repo/actions/workflows/ci.yml", "org/repo/actions/caches"]) {
+    for (const path of ["login/oauth/authorize?client_id=Iv1.attacker&scope=repo", "org/repo", "org", "", "settings/tokens", "apps/hedge/installations/new", "org/repo/pulls", "org/repo/pull/", "org/repo/settings/keys", "org/repo/issues/new", "org/repo/issues/new/choose", "org/repo/issues/12draft", "org/repo/actions/runs/7x", "org/repo/actions", "org/repo/actions/workflows/ci.yml", "org/repo/actions/caches"]) {
       expect(renderPost(`[x](https://github.com/${path})`)).toBe(`[x](https://github.com/${path.replaceAll("&", "&amp;")})`);
       expect(renderPostLink({ url: `https://github.com/${path}`, label: "x" }, defaultLinkHosts)).toBeUndefined();
     }

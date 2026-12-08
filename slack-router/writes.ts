@@ -202,7 +202,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
   const refusedMentions = (writer: Writer, id: string, mark: WriteMark, mentions: readonly string[]): Failure | undefined => {
     const key = eventKey(writer, id);
     const used = perMark.get(key) ?? unused(mark);
-    const added = mentions.filter((mention) => !used.mentioned.has(mention));
+    const added = mentions.filter((mention) => mention !== writer.user && !used.mentioned.has(mention));
     if (added.length === 0) return undefined;
     if (used.mentioned.size + added.length > writeLimits.mentionsPerMark) return routerLimits.mentions;
     perMark.set(key, { ...used, mentioned: new Set([...used.mentioned, ...added]) });
@@ -514,10 +514,12 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     });
   };
 
-  const editPost = async (writer: Writer, id: string, fresh: WriteMark, target: RecordedBotPost, { ts, text, link }: Extract<Prepared, { action: "edit" }>, signal: AbortSignal, attempt: Attempt): Promise<Written> => {
+  const editPost = async (writer: Writer, id: string, fresh: WriteMark, target: RecordedBotPost, { ts, text, link, mentions }: Extract<Prepared, { action: "edit" }>, signal: AbortSignal, attempt: Attempt): Promise<Written> => {
     if (target.broadcast && !fresh.broadcastAllowed) return broadcastEditDenied;
     if (monotonic() < statusBlockedUntil) return slackHeldEdits;
     if (!young(target.createdAt)) return notHedgePost;
+    const mentionRefusal = refusedMentions(writer, id, fresh, mentions);
+    if (mentionRefusal) return mentionRefusal;
     if (!charge(writer, id, fresh, "edits")) return routerLimits.edits;
     attempt.sent = unknownDelivery;
     const answer = await slack("chat.update", { channel: fresh.muteChannel, ts, link_names: false, parse: "none", ...messageOf(text, footerOf(writer, link)) }, signal);
@@ -534,11 +536,11 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     if ("ok" in fresh) return fresh;
     const here: ThreadPlace = { team: writer.team, user: writer.user, channel: fresh.muteChannel, rootTs: thread || fresh.ts };
     if (!target || target.user !== writer.user || target.rootTs !== here.rootTs || !young(target.createdAt)) return notHedgePost;
-    const mentionRefusal = refusedMentions(writer, id, fresh, prepared.mentions);
-    if (mentionRefusal) return mentionRefusal;
     if (target.kind === "post") return editPost(writer, id, fresh, target, prepared, signal, attempt);
     const liveStatus = await within(signal, store.answered(store.liveStatusKeyOf(here, prepared.ts)));
     if (!liveStatus || liveStatus.statusKey !== target.statusKey) return statusNotLive;
+    const mentionRefusal = refusedMentions(writer, id, fresh, prepared.mentions);
+    if (mentionRefusal) return mentionRefusal;
     const place: StatusPlace = { ...here, channel: liveStatus.channel, statusKey: liveStatus.statusKey };
     const compose = (button?: MuteButton) => statusMessage(writer, prepared, place, button);
     return editStatus(writer, id, place, compose, features, signal, live, attempt, { ts: prepared.ts, markChannel: mark.channel, hasMute: target.hasMute, createdAt: target.createdAt });
