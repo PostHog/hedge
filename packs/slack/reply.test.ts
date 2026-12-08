@@ -601,8 +601,11 @@ describe("a reply token for a T3 thread", () => {
     expect(await reached.replyWith(tokenIn(reached.seen[0]!.prompt))).toEqual({ ok: true });
   });
 
-  test("a refused node launch of another Slack person that a new mark takes over drops its reply token at once", () => {
-    const statePath = join(temp.make("state-"), "slack-trigger.json");
+  test("a refused node launch of another Slack person that a new mark takes over drops its reply token at once", async () => {
+    const home = temp.make("home-");
+    const stateDir = stateDirOf(home);
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    const statePath = join(stateDir, "slack-trigger.json");
     const former = { team, user: "U0FORMER" };
     const token = "f".repeat(64);
     const kept = "e".repeat(64);
@@ -615,7 +618,10 @@ describe("a reply token for a T3 thread", () => {
 
     const { admitted } = admitTrigger({ kind: "reaction", channel: "C1", ts: "300.1", seen: "seen", revision: "1", mark: mark(ownerId) }, deps);
 
-    expect([admitted, Object.keys(JSON.parse(readFileSync(statePath, "utf8")).replyTokenHashes)]).toEqual([true, [sha256(kept)]]);
+    const server = await serveReplies({ home, stateDir, statePath, paired: former, stillPaired: async () => true, now: () => start, log: () => {}, link: { write: async () => ({ ok: true }), takesWrites: () => true, visibleReplies: () => true } });
+    stops.push(() => server.stop());
+    const replyWith = (one: string) => fetch("http://localhost/reply", { unix: server.path, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: one, text: "hi" }) }).then((response) => response.json());
+    expect([admitted, await replyWith(token), await replyWith(kept)]).toEqual([true, denied, { ok: true }]);
   });
 
   test("each minute drops tokens past their expiry and tokens of another Slack person from the state file", async () => {

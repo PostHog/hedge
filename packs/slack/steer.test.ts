@@ -249,7 +249,7 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
   });
 
   test("stops at T3's schema refusal, tells the owner, and lets the next mark in the thread go", async () => {
-    const hub = rig([said(root, "why?"), said(second, "and this?"), said(third, "and that?")], { sends: [{ refused: "T3 RPC request failed: Expected ..." }] });
+    const hub = rig([said(root, "why?"), said(second, "and this?"), said(third, "and that?")], { sends: [{ refused: "T3 RPC request failed: Expected ..." }], statePath: hubStatePath() });
     await hub.admit(mention(root));
     await hub.admit(mention(second));
 
@@ -257,7 +257,8 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
 
     expect(hub.state().pending).toEqual({});
     expect(hub.state().handled[`C1:${second}:message`]).toBeDefined();
-    expect(Object.keys(hub.state().replyTokenHashes!)).not.toContain(sha256(tokenIn(hub.sent[0]!.text)!));
+    const socket = await replies(hub.statePath);
+    expect([await socket.reply(tokenIn(hub.sent[0]!.text)!, "refused"), await socket.reply(tokenIn(hub.launches[0]!.prompt)!, "first")]).toEqual([{ ok: false, code: "denied", message: "the token is unknown, expired, or from another pairing" }, { ok: true }]);
     expect(hub.sent.map((request) => request.threadId)).toEqual(["thread-1", "thread-1"]);
     expect(hub.told()).toContain(`T3 refused the follow-up to <${urlOf("thread-1")}|Title of thread-1>: the hub log has the reason. Hedge does not send it again.`);
     expect(hub.told().at(-1)).toBe(`Follow-up accepted in <${urlOf("thread-1")}|Title of thread-1>.`);
