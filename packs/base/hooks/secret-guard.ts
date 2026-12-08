@@ -294,7 +294,15 @@ const protectedPaths = [
   /(?:\.config|\.local\/state|_HOME\}?)\/\S*?[*?[{][^/\s]*\/(?:secrets|slack)(?![\w.-])/,
 ];
 const globUnderHedge = /(?:\.config|\.local\/state|_HOME\}?)\/hedge\/([^/\s;|&)<>]*[*?[{][^/\s;|&)<>]*)/g;
-const globReachesSecrets = (text: string) => [...text.matchAll(globUnderHedge)].some(([, glob]) => ["secrets", "slack"].some((segment) => new Bun.Glob(glob!).match(segment)));
+const bracketClass = /\[(?:[^\]]|\[:\w+:\])*\[:\w+:\](?:[^\]]|\[:\w+:\])*\]/g;
+const reachesProtectedName = (glob: string) => ["secrets", "slack"].some((segment) => new Bun.Glob(glob.replace(bracketClass, "?")).match(segment));
+const globReachesSecrets = (text: string) => [...text.matchAll(globUnderHedge)].some(([, glob]) => reachesProtectedName(glob!));
+const cdIntoHedgeRoot = /(?:^|[\s;|&(])cd\s+\S*?(?:\.config|\.local\/state|_HOME\}?)\/hedge\/?(?=$|[\s;|&)<>])/;
+const relativeFirstSegments = (text: string) => text.split(/[\s;|&()<>=]+/).filter((word) => word && !/^[/~$!-]/.test(word)).map((word) => word.replace(/^(?:\.\/)+/, "").split("/")[0]!);
+function reachesFromHedgeRoot(text: string) {
+  const entered = cdIntoHedgeRoot.exec(text);
+  return entered !== null && relativeFirstSegments(text.slice(entered.index + entered[0].length)).some((segment) => (/[*?[{]/.test(segment) ? reachesProtectedName(segment) : segment === "secrets" || segment === "slack"));
+}
 const askFirst = "Stop and ask the person who runs this machine.";
 const readReason = "Hedge refused this call: it names a file or folder that holds Hedge's secrets and the Slack trigger's state, under ~/.config/hedge/secrets/ or ~/.local/state/hedge/slack/. "
   + `Agents never read or change them, and never look for them another way; Hedge's own commands do, such as hedge secret and hedge slack-reply. ${askFirst}`;
@@ -304,7 +312,7 @@ const asPath = (text: string) => text.replace(/["'\\]/g, "").replace(/\/{2,}/g, 
 const stateFileName = /(?:^|[/\s=])slack-trigger\.json(?![\w.-])/;
 function namesProtectedPath(text: string, target: boolean) {
   const path = asPath(text);
-  return protectedPaths.some((pattern) => pattern.test(path)) || globReachesSecrets(path) || (!target && stateFileName.test(path));
+  return protectedPaths.some((pattern) => pattern.test(path)) || globReachesSecrets(path) || (!target && (stateFileName.test(path) || reachesFromHedgeRoot(path)));
 }
 const stringsIn = (value: unknown) => [...jsonNodes(value)].filter((entry): entry is string => typeof entry === "string");
 const textOf = (value: unknown) => (typeof value === "string" && value ? value : undefined);
