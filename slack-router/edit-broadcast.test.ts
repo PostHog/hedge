@@ -1362,4 +1362,90 @@ describe("channel posts and edits after the round 3 review", () => {
     expect((await posts.shortcut(secondDup)).status).toBe(200);
     expect(await eventually(async () => calls.filter((call) => call.method === "chat.postMessage").length > 3)).toBe(false);
   });
+
+  test("a failed shortcut merged after a channel move keeps an earlier succeeded slot, and expired destination slots do not erase moved ones", async () => {
+    const url = databaseFile();
+    let time = start;
+    const counts = createCounts(() => time, () => undefined);
+    const store = await openStore(url, { now: () => time, after: () => () => undefined, counts });
+    closers.push(store.close);
+    await store.resume(person, 1);
+    await store.chooseVisibleReplies(person, true, 1);
+    const oldChannel = "G0000000001";
+    const firstOld = "G0000000002";
+    const secondOld = "G0000000003";
+    await store.recordBotPost({ team, channel: oldChannel, messageTs: replyTs(1), user: person.user, rootTs: root, kind: "post", statusKey: null, broadcast: false, hasMute: false });
+    await store.recordBotPost({ team, channel: firstOld, messageTs: replyTs(2), user: person.user, rootTs: root, kind: "post", statusKey: null, broadcast: false, hasMute: false });
+    await store.recordBotPost({ team, channel: secondOld, messageTs: replyTs(2), user: person.user, rootTs: root, kind: "post", statusKey: null, broadcast: false, hasMute: false });
+    const replyBlocks = [{ type: "section", text: { type: "mrkdwn", text: "the answer", verbatim: true } }, { type: "context", elements: [{ type: "mrkdwn", text: `Sent from <@${person.user}>'s ${hedgeLink}`, verbatim: true }] }];
+    let releaseFail = () => undefined as void;
+    let failArrived = () => undefined as void;
+    const failing = new Promise<void>((wake) => (failArrived = wake));
+    const failGate = new Promise<void>((wake) => (releaseFail = wake));
+    const postCalls: Record<string, unknown>[] = [];
+    const answers: SlackAnswer[] = [
+      { ok: true, body: { ok: true, ts: replyTs(3) } },
+      { ok: false, error: "channel_not_found" },
+      { ok: true, body: { ok: true, ts: replyTs(4) } },
+      { ok: true, body: { ok: true, ts: replyTs(5) } },
+    ];
+    const slack: SlackCall = async (method, args) => {
+      if (method !== "chat.postMessage") return { ok: true, body: { ok: true } };
+      postCalls.push(args);
+      if (postCalls.length === 2) {
+        failArrived();
+        await failGate;
+      }
+      return answers.shift() ?? { ok: true, body: { ok: true } };
+    };
+    const posts = createChannelPosts({ team, muteKey: muteKeyOf("k".repeat(32)), store, slack, counts, now: () => time, monotonic: () => time, after: () => () => undefined, allowVisibleReplies: true, linkHosts: defaultLinkHosts });
+    expect((await posts.shortcut(broadcastShortcut(person.user, { ts: replyTs(1), blocks: replyBlocks }, { trigger_id: "c1", channel: { id: oldChannel, name: "old" } }))).status).toBe(200);
+    expect(await eventually(async () => postCalls.length === 1)).toBe(true);
+    await store.moveMutedChannel(team, oldChannel, channel, 100);
+    time += 1_000;
+    expect((await posts.shortcut(broadcastShortcut(person.user, { ts: replyTs(1), blocks: replyBlocks }, { trigger_id: "c2", channel: { id: channel, name: "new" } }))).status).toBe(200);
+    await failing;
+    posts.moved(team, oldChannel, channel);
+    releaseFail();
+    expect(await eventually(async () => postCalls.length === 2)).toBe(true);
+    await new Promise((wake) => setImmediate(wake));
+    expect((await posts.shortcut(broadcastShortcut(person.user, { ts: replyTs(1), blocks: replyBlocks }, { trigger_id: "c3", channel: { id: channel, name: "new" } }))).status).toBe(200);
+    expect(await eventually(async () => postCalls.length > 2)).toBe(false);
+    expect((await posts.shortcut(broadcastShortcut(person.user, { ts: replyTs(2), blocks: replyBlocks }, { trigger_id: "e1", channel: { id: firstOld, name: "first" } }))).status).toBe(200);
+    expect(await eventually(async () => postCalls.length === 3)).toBe(true);
+    time += 50_000;
+    expect((await posts.shortcut(broadcastShortcut(person.user, { ts: replyTs(2), blocks: replyBlocks }, { trigger_id: "e2", channel: { id: secondOld, name: "second" } }))).status).toBe(200);
+    expect(await eventually(async () => postCalls.length === 4)).toBe(true);
+    time += 1_000;
+    posts.moved(team, firstOld, channel);
+    time += 10_000;
+    await store.moveMutedChannel(team, secondOld, channel, 200);
+    posts.moved(team, secondOld, channel);
+    expect((await posts.shortcut(broadcastShortcut(person.user, { ts: replyTs(2), blocks: replyBlocks }, { trigger_id: "e3", channel: { id: channel, name: "new" } }))).status).toBe(200);
+    expect(await eventually(async () => postCalls.length > 4)).toBe(false);
+  });
+
+  test("a rate limit on chat.postEphemeral does not hold back chat.postMessage broadcasts", async () => {
+    const url = databaseFile();
+    const time = start;
+    const counts = createCounts(() => time, () => undefined);
+    const store = await openStore(url, { now: () => time, after: () => () => undefined, counts });
+    closers.push(store.close);
+    await store.resume(person, 1);
+    await store.chooseVisibleReplies(person, true, 1);
+    await store.recordBotPost({ team, channel, messageTs: replyTs(1), user: person.user, rootTs: root, kind: "post", statusKey: null, broadcast: false, hasMute: false });
+    const replyBlocks = [{ type: "section", text: { type: "mrkdwn", text: "the answer", verbatim: true } }, { type: "context", elements: [{ type: "mrkdwn", text: `Sent from <@${person.user}>'s ${hedgeLink}`, verbatim: true }] }];
+    const calls: string[] = [];
+    const slack: SlackCall = async (method) => {
+      calls.push(method);
+      if (method === "chat.postEphemeral") return { ok: false, error: "ratelimited", retryAfter: "60" };
+      return { ok: true, body: { ok: true, ts: replyTs(2) } };
+    };
+    const muteKey = muteKeyOf("k".repeat(32));
+    const posts = createChannelPosts({ team, muteKey, store, slack, counts, now: () => time, monotonic: () => time, after: () => () => undefined, allowVisibleReplies: true, linkHosts: defaultLinkHosts });
+    expect((await posts.click(channelPostsClick(person.user, postsButton(channelPostsKeyOf(muteKey))))).status).toBe(200);
+    expect(await eventually(async () => calls.includes("chat.postEphemeral"))).toBe(true);
+    expect((await posts.shortcut(broadcastShortcut(person.user, { ts: replyTs(1), blocks: replyBlocks }, { trigger_id: "r1" }))).status).toBe(200);
+    expect(await eventually(async () => calls.includes("chat.postMessage"))).toBe(true);
+  });
 });
