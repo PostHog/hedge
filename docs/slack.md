@@ -361,7 +361,7 @@ stops every copy of the old one.
 The router holds at most 3 pairings under way from one address, and a
 pairing younger than 2 minutes is never ended to make room for another.
 It counts an IPv4 address without its port, and an IPv6 address by its
-first 64 bits.
+first 64 bits. It refuses a pairing from a source that is no IP address.
 When you finish a sign-in, the router ends your other pairings whose
 sign-in already finished.
 

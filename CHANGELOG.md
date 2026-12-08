@@ -20,7 +20,8 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   rolling deploy before you rely on it.
 - The router holds at most 3 registrations from one source, never ends a
   registration younger than 2 minutes to make room, and ends a person's
-  other signed-in registrations when they finish a sign-in.
+  other signed-in registrations when they finish a sign-in. It refuses a
+  registration from a source that is no IP address.
 - Deploy the router. Hubs need no update.
 
 ### The Slack router takes each signed Slack request once

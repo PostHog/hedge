@@ -66,7 +66,7 @@ export function registrationSourceOf(source: string) {
   const ipv4 = /^(\d+\.\d+\.\d+\.\d+)(?::\d+)?$/.exec(source)?.[1];
   if (ipv4 !== undefined && isIPv4(ipv4)) return ipv4;
   const ipv6 = ipv6Of(source);
-  if (ipv6 === undefined) return source;
+  if (ipv6 === undefined) return undefined;
   const hextets = hextetsOf(ipv6);
   if (hextets.slice(0, 5).every((hextet) => hextet === 0) && hextets[5] === 0xffff) return [hextets[6]! >> 8, hextets[6]! & 255, hextets[7]! >> 8, hextets[7]! & 255].join(".");
   return `${hextets.slice(0, 4).map((hextet) => hextet.toString(16)).join(":")}::/64`;

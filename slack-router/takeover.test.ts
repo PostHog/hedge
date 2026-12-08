@@ -285,6 +285,16 @@ describe("pairing registrations", () => {
     expect(await registerFrom(one, "2001:db8:1:3::a")).toMatchObject({ state: expect.any(String) });
   });
 
+  test("a registration from a source that is no IP address is refused and closed, so quoted copies of one address with other ports get no buckets of their own", async () => {
+    const one = await router({ clientAddressHeader: testSourceHeader });
+    for (const source of ['"198.51.100.7":1111', '"198.51.100.7":2222', '"198.51.100.7":3333', '"198.51.100.7":4444', "unknown"]) {
+      const hub = await TestHub.connect(one.router.url, undefined, source);
+      expect(await hub.register("laptop")).toEqual({ type: "code-refused", triesLeft: 0 });
+      expect(await hub.closed).toEqual({ code: 1000, reason: "registration ended" });
+    }
+    for (const source of ["198.51.100.7:1111", "198.51.100.7:2222", "198.51.100.7:3333"]) expect(await registerFrom(one, source)).toMatchObject({ state: expect.any(String) });
+  });
+
   test("a full router measures a registration's 2 minutes on the monotonic clock, so a wall clock jump of 3 minutes does not let a new registration end one 15 seconds old", async () => {
     const one = await router({ clientAddressHeader: testSourceHeader });
     const hub = await TestHub.connect(one.router.url, undefined, "203.0.113.19");

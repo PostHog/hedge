@@ -103,7 +103,7 @@ export function createPairing({ slackApp, team: allowedTeam, credentialKey, now,
   return {
     register(socket: FrameSocket, hub: HubRegistration, address: string) {
       const source = registrationSourceOf(address);
-      if (!makeRoom(source)) {
+      if (source === undefined || !makeRoom(source)) {
         sendFrame(socket, { type: "code-refused", triesLeft: 0 });
         socket.close(1000, "registration ended");
         return undefined;
