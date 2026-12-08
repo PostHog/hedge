@@ -14,9 +14,12 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   runs its anchor check in the checkout of the command that waits. A lens
   that `--wait` restarts still runs only in the recorded checkout.
 - A commit that changes only tests carried no review when a JUnit XML
-  report, or another text file, named the test. Files ending in `.md`,
-  `.txt`, `.rst`, `.xml`, `.csv`, or `.log` no longer count as code that
-  imports a test. An `.mdx` page still does.
+  report, or another text file, named the test. A JUnit XML report, which
+  holds `<testsuite`, and a file ending in `.md`, `.rst`, `.csv`, or `.log`
+  no longer count as code that imports a test. An `.mdx` page, a `.txt`
+  build file such as `CMakeLists.txt`, and any other XML file still do.
+  The anchor check asks Git for `a/` and `b/` prefixes, so a checkout's
+  `diff.noprefix` no longer hides a finding's anchor.
 
 ### The first final read of a critical PR needs a mutation sweep
 

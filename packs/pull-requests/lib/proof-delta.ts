@@ -27,11 +27,13 @@ export type CommitReader = {
 };
 
 const pythonImporter = (file: string) => /\.py[ix]?$/.test(file) || !file.split("/").at(-1)!.includes(".");
-const textOnly = /\.(md|txt|rst|xml|csv|log)$/i;
+const textOnly = /\.(md|rst|csv|log)$/i;
 const canImport = (test: string, file: string) => test.endsWith(".py") ? pythonImporter(file) : !textOnly.test(file);
 const importName = (path: string) => /_test\.go$/.test(path) ? undefined : path.endsWith(".snap") ? path.split("/").at(-1)! : path.split("/").at(-1)!.replace(/\.[cm]?[jt]sx?$|\.py$/, "");
 
 function importedByCode(reader: CommitReader, commit: string, path: string) {
+  let reports: Set<string> | undefined;
+  const isTestReport = (file: string) => file.endsWith(".xml") && (reports ??= new Set(reader.filesNaming(commit, "<testsuite") ?? [])).has(file);
   const seen = new Set([path]);
   const queue = [path];
   while (queue.length) {
@@ -40,7 +42,7 @@ function importedByCode(reader: CommitReader, commit: string, path: string) {
     if (name === undefined) continue;
     const naming = reader.filesNaming(commit, name);
     if (naming === undefined) return true;
-    for (const importer of naming.filter((candidate) => canImport(file, candidate))) {
+    for (const importer of naming.filter((candidate) => canImport(file, candidate) && !isTestReport(candidate))) {
       if (!isTestFile(importer)) return true;
       if (!seen.has(importer)) { seen.add(importer); queue.push(importer); }
     }

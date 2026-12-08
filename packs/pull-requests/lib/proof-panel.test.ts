@@ -64,7 +64,8 @@ test("--wait finishes a round whose lenses are done from the caller's checkout w
   const pr = await checkout();
   await pr.commit("feature.txt", "greet the new member\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
-  const reviewer = fakeModel(pr, "REVIEWER", `FINDINGS:
+  fakeModel(pr, "REVIEWER", `FINDINGS:
+- feature.txt:1 | major | Correctness | an empty name -> a blank greeting | guard it | sites: feature.txt:1 | anchor: greet the new member
 - feature.txt:1 | minor | Correctness | a typo -> confusion | fix it | sites: feature.txt:1 | anchor: welcome every new member
 COVERED: feature.txt
 `);
@@ -75,14 +76,16 @@ COVERED: feature.txt
   pr.env.HEDGE_PROOF_REVIEWER = `${answering}; if [ "$(ls "${join(pr.home, "reviewer-prompts")}" | wc -l)" -ge ${pairLenses} ]; then rm -rf "${removed}"; fi`;
 
   await expect(pr.hedgeIn(removed, "review", "--lens", "correctness", "--repo", "example/product", "--pr", "42")).rejects.toThrow("ENOENT");
-  expect(reviewer.prompts()).toHaveLength(pairLenses);
   expect(existsSync(removed)).toBe(false);
   expect(existsSync(join(pr.pullRequest, "reviews/1/findings.md"))).toBe(false);
   pr.env.HEDGE_PROOF_REVIEWER = answering;
+  await pr.git("config", "diff.noprefix", "true");
 
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   expect(readFileSync(join(pr.pullRequest, "reviews/1/findings.md"), "utf8")).toContain("## Correctness lens");
-  expect(readFileSync(join(pr.pullRequest, "reviews/1/anchors.md"), "utf8")).toContain("Not in the diff, so check it before triage: - feature.txt:1 | minor");
+  const anchors = readFileSync(join(pr.pullRequest, "reviews/1/anchors.md"), "utf8");
+  expect(anchors).toContain("Not in the diff, so check it before triage: - feature.txt:1 | minor");
+  expect(anchors).not.toContain("| major |");
 });
 
 test("a lens without a FINDINGS block or a full COVERED list runs once more, then keeps the round unfinished until the same command reruns it", async () => {

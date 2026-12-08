@@ -116,19 +116,25 @@ test("a test carries when code names it only inside a longer word, in another la
   expect(await gateAfterTyping("latest_hog_function_error = None\n")).toContain("review: final read carried from <reviewed>: test-only delta");
   expect(await gateAfterTyping("from api.test.test_hog_function import test_create\n")).toContain("review: HEAD not reviewed, last review covered <reviewed>");
   expect(await gateAfterTyping("#!/usr/bin/env python3\nfrom api.test.test_hog_function import test_create\n", "bin/worker")).toContain("review: HEAD not reviewed, last review covered <reviewed>");
-
 });
 
-test("a JS test that an MDX page imports needs a new review even when a test report names it too", async () => {
-  const pr = await checkout();
-  mkdirSync(join(pr.repository, "fixtures"), { recursive: true });
-  await pr.commit("greeting.test.tsx", "export const Greeting = () => \"hi\";\n");
-  await pr.commit("fixtures/results.xml", "<testcase file=\"greeting.test.tsx\"/>\n");
-  await pr.commit("page.mdx", "import { Greeting } from \"./greeting.test.tsx\";\n\n<Greeting />\n");
-  const reviewed = await reviewHead(pr);
-  await pr.hedge("require", "--none", "--reason", "fixture");
-  await pr.commit("greeting.test.tsx", "export const Greeting = () => \"hello\";\n");
-  expect((await pr.hedge("gate")).output).toContain(`review: HEAD not reviewed, last review covered ${reviewed.slice(0, 7)}`);
+test("a JS test that an MDX page, a CMake list, or an Ant build file names needs a new review even when a JUnit report names it too", async () => {
+  const gateAfterNaming = async (path: string, text: string) => {
+    const pr = await checkout();
+    mkdirSync(join(pr.repository, "fixtures"), { recursive: true });
+    await pr.commit("greeting.test.tsx", "export const Greeting = () => \"hi\";\n");
+    await pr.commit("fixtures/results.xml", "<testsuites><testsuite name=\"greeting.test.tsx\"><testcase file=\"greeting.test.tsx\"/></testsuite></testsuites>\n");
+    await pr.commit(path, text);
+    const reviewed = await reviewHead(pr);
+    await pr.hedge("require", "--none", "--reason", "fixture");
+    await pr.commit("greeting.test.tsx", "export const Greeting = () => \"hello\";\n");
+    return (await pr.hedge("gate")).output.replace(reviewed.slice(0, 7), "<reviewed>");
+  };
+
+  expect(await gateAfterNaming("page.mdx", "import { Greeting } from \"./greeting.test.tsx\";\n\n<Greeting />\n")).toContain("review: HEAD not reviewed, last review covered <reviewed>");
+  expect(await gateAfterNaming("CMakeLists.txt", "add_custom_target(greet ALL COMMAND node greeting.test.tsx)\n")).toContain("review: HEAD not reviewed, last review covered <reviewed>");
+  expect(await gateAfterNaming("build.xml", "<project><target name=\"greet\"><exec executable=\"node\"><arg value=\"greeting.test.tsx\"/></exec></target></project>\n")).toContain("review: HEAD not reviewed, last review covered <reviewed>");
+  expect(await gateAfterNaming("notes.log", "ran greeting.test.tsx\n")).toContain("review: final read carried from <reviewed>: test-only delta");
 });
 
 test("a comment, a test folder, a code change beside a test, a test that code imports, a strange name, a mode change, a symlink, or a hidden submodule needs a new review", async () => {
