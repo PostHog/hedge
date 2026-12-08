@@ -224,7 +224,7 @@ describe("the revoke command", () => {
     expect(await probe.hub.next()).toEqual({ type: "superseded" });
 
     const revoked = await revokeWith(databaseUrl, person.user);
-    expect({ exitCode: revoked.exitCode, stdout: revoked.stdout }).toEqual({ exitCode: 0, stdout: `revoked ${person.user}: recorded; their hub stops at the router's next database read that answers, within a minute, and they pair again to come back\n` });
+    expect({ exitCode: revoked.exitCode, stdout: revoked.stdout }).toEqual({ exitCode: 0, stdout: `revoked ${person.user}: recorded; connected hubs stop when the router next reads it, within a minute while its database answers, and they pair again to come back\n` });
     one.clock.advance(30_000);
     expect(await victim.hub.next()).toEqual({ type: "superseded" });
     for (const issued of [victim, spare]) {
