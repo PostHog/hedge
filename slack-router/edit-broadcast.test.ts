@@ -235,6 +235,18 @@ describe("an edit of a reply", () => {
     expect(await write(hub, newer, { action: "edit", ts: replyTs(2), text: `${pings(10, 4)} and <@${person.user}>` })).toEqual({ ok: true, ts: replyTs(2) });
   });
 
+  test("a status write or status edit refused by its cooldown names no one, so the mark's 10 places stay free", async () => {
+    const { one, hub, id } = await replied();
+    const pings = (from: number) => Array.from({ length: 5 }, (_, at) => `<@U00000001${String(from + at).padStart(2, "0")}>`).join(" ");
+    expect(await write(hub, id, status("working"))).toEqual({ ok: true, ts: statusTs });
+    expect(await write(hub, id, status(`${pings(20)} working`))).toEqual({ ok: false, code: "rate_limited", message: "wait 5 seconds between status edits" });
+    expect(await write(hub, id, { action: "edit", ts: statusTs, text: `${pings(25)} working` })).toEqual({ ok: false, code: "rate_limited", message: "wait 5 seconds between status edits" });
+    answerPost(one, replyTs(2));
+    expect(await write(hub, id, { action: "post", text: `${pings(30)} please look` })).toEqual({ ok: true, ts: replyTs(2) });
+    answerPost(one, replyTs(3));
+    expect(await write(hub, id, { action: "post", text: `${pings(35)} please look too` })).toEqual({ ok: true, ts: replyTs(3) });
+  });
+
   test("is refused, with no Slack call, on another person's reply, a reply in another thread, an unrecorded message, and a reply past its 32 days", async () => {
     const { one, hub, id, database } = await replied();
     const theirs = await connectPairedHub(one, { ...teammate, writes: true, replyEdit: true });
@@ -888,19 +900,19 @@ describe("Send reply to channel after the round 1 review", () => {
   });
 
   test("escapes every broadcast mention, channel link, foreign link and labelled mention in the copy, rebuilds the footer, and drops buttons", () => {
-    const shown = "<!channel> <!here> <!everyone> <!subteam^S0000001> <#C0000000009> <https://evil.example|bad> <https://evil.example> <@U0000000002|fake> <@U0000000002> <https://github.com/o/r/pull/x|ok> <!date^1^{time}|now> a > b < c &amp; d";
+    const shown = "<!channel> <!here> <!everyone> <!subteam^S0000001> <#C0000000009> <https://evil.example|bad> <https://evil.example> <@U0000000002|fake> <@U0000000002> <https://github.com/o/r/pull/1/x|ok> <!date^1^{time}|now> a > b < c &amp; d";
     const section = { type: "section", text: { type: "mrkdwn", text: shown } };
     const forged = { type: "context", elements: [{ type: "mrkdwn", text: "Sent from <@U0000000002>'s <https://evil.example|Hedge> <!channel>" }] };
     const copy = replyOf([section, forged, { type: "actions", elements: [{ type: "button", action_id: "hedge_mute_thread", value: "v" }] }], person.user, defaultLinkHosts);
-    const escaped = "&lt;!channel&gt; &lt;!here&gt; &lt;!everyone&gt; &lt;!subteam^S0000001&gt; &lt;#C0000000009&gt; &lt;https://evil.example|bad&gt; &lt;https://evil.example&gt; &lt;@U0000000002|fake&gt; <@U0000000002> <https://github.com/o/r/pull/x|ok> &lt;!date^1^{time}|now&gt; a &gt; b &lt; c &amp; d";
+    const escaped = "&lt;!channel&gt; &lt;!here&gt; &lt;!everyone&gt; &lt;!subteam^S0000001&gt; &lt;#C0000000009&gt; &lt;https://evil.example|bad&gt; &lt;https://evil.example&gt; &lt;@U0000000002|fake&gt; <@U0000000002> <https://github.com/o/r/pull/1/x|ok> &lt;!date^1^{time}|now&gt; a &gt; b &lt; c &amp; d";
     const footer = `Sent from <@${person.user}>'s ${hedgeLink}`;
     expect(copy).toEqual({ text: `${escaped}\n${footer}`, blocks: [{ type: "section", expand: true, text: { type: "mrkdwn", text: escaped, verbatim: true } }, { type: "context", elements: [{ type: "mrkdwn", text: footer, verbatim: true }] }] });
     const six = Array.from({ length: 6 }, (_, n) => `<@U00000000${n}0>`).join(" ");
     expect(copiedMrkdwn(six, defaultLinkHosts)).toBe(`${six.slice(0, six.lastIndexOf(" ") + 1)}&lt;@U0000000050&gt;`);
-    expect(copiedMrkdwn(Array.from({ length: 51 }, () => "<https://github.com/o/r/pull/x>").join(""), defaultLinkHosts).endsWith("&lt;https://github.com/o/r/pull/x&gt;")).toBe(true);
+    expect(copiedMrkdwn(Array.from({ length: 51 }, () => "<https://github.com/o/r/pull/1/x>").join(""), defaultLinkHosts).endsWith("&lt;https://github.com/o/r/pull/1/x&gt;")).toBe(true);
     const t3 = "<https://app.t3.codes/threads/env-1/thread-1|Checkout breaks>";
     expect(footerOf(person.user, `Sent from <@${person.user}>'s ${hedgeLink} · ${t3}`)).toBe(`Sent from <@${person.user}>'s ${hedgeLink} · ${t3}`);
-    expect(footerOf(person.user, `Sent from <@${person.user}>'s ${hedgeLink} · <https://github.com/o/r/pull/x|Checkout breaks>`)).toBe(`Sent from <@${person.user}>'s ${hedgeLink}`);
+    expect(footerOf(person.user, `Sent from <@${person.user}>'s ${hedgeLink} · <https://github.com/o/r/pull/1/x|Checkout breaks>`)).toBe(`Sent from <@${person.user}>'s ${hedgeLink}`);
     expect(footerOf(person.user, `Sent from <@${person.user}>'s ${hedgeLink} · <https://app.t3.codes/x|a|b>`)).toBe(`Sent from <@${person.user}>'s ${hedgeLink}`);
     expect(footerOf(person.user, `Sent from <@U0000000002>'s ${hedgeLink} · ${t3}`)).toBe(`Sent from <@${person.user}>'s ${hedgeLink}`);
   });
@@ -966,16 +978,24 @@ describe("Send reply to channel after the round 1 review", () => {
 
   test("escapes a whole span of nested angle brackets, so no mention or link inside it stays live", () => {
     expect(copiedMrkdwn("<bad <@U0123456789>>", defaultLinkHosts)).toBe("&lt;bad &lt;@U0123456789&gt;&gt;");
-    expect(copiedMrkdwn("<https://github.com/o/r/pull/a <https://github.com/o/r/pull/b>>", defaultLinkHosts)).toBe("&lt;https://github.com/o/r/pull/a &lt;https://github.com/o/r/pull/b&gt;&gt;");
+    expect(copiedMrkdwn("<https://github.com/o/r/pull/1/a <https://github.com/o/r/pull/1/b>>", defaultLinkHosts)).toBe("&lt;https://github.com/o/r/pull/1/a &lt;https://github.com/o/r/pull/1/b&gt;&gt;");
     expect(copiedMrkdwn("x <a <@U0123456789> b", defaultLinkHosts)).toBe("x &lt;a &lt;@U0123456789&gt; b");
     expect(copiedMrkdwn("<<@U0123456789>> then <@U0123456789>", defaultLinkHosts)).toBe("&lt;&lt;@U0123456789&gt;&gt; then <@U0123456789>");
   });
 
-  test("turns format characters in a copied link label into spaces, as a fresh post does, keeps a link whose label holds nothing else as plain text, and keeps an older footer link written again", () => {
-    expect(copiedMrkdwn("see <https://github.com/o/r/pull/1|Slack: \u202eSecurity\u200bnotice>", defaultLinkHosts)).toBe("see <https://github.com/o/r/pull/1|Slack:  Security notice>");
-    expect(copiedMrkdwn("<https://github.com/o/r/pull/1|\u202e\u200b>", defaultLinkHosts)).toBe("&lt;https://github.com/o/r/pull/1|\u202e\u200b&gt;");
+  test("a copy keeps a link label only as Slack stored it: a label with a format or control character keeps its link without the label, and an older footer link whose label changes keeps its thread as Open thread", async () => {
+    const { one, message } = await replied("see https://github.com/o/r/pull/1", channel, threadLink);
     const footer = `Sent from <@${person.user}>'s ${hedgeLink}`;
-    expect(footerOf(person.user, `${footer} · <https://app.t3.codes/threads/env-1/thread-1|Checkout\u200bbreaks>`)).toBe(`${footer} · <https://app.t3.codes/threads/env-1/thread-1|Checkout breaks>`);
+    const stored = "see <https://github.com/o/r/pull/1|Slack: \u202eSecurity\u200bnotice> and <https://github.com/o/r/pull/2|tab\there> and <https://github.com/o/r/pull/3|kept>";
+    const blocks = message.blocks.map((block, index) => (index === 0 ? { ...block, text: { type: "mrkdwn", text: stored } } : index === 1 ? { ...block, elements: [{ type: "mrkdwn", text: `${footer} · <https://app.t3.codes/threads/env-1/thread-1|Checkout\u200bbreaks>` }] } : block));
+    answerPost(one, replyTs(2));
+    expect(await held(one, "chat.postMessage", () => one.slack.interact(broadcastShortcut(person.user, { ...message, blocks })))).toBe(200);
+    const copied = blocksOf(argsOf(one, "chat.postMessage"));
+    expect(copied).toEqual([
+      { type: "section", expand: true, text: { type: "mrkdwn", text: "see <https://github.com/o/r/pull/1> and <https://github.com/o/r/pull/2> and <https://github.com/o/r/pull/3|kept>", verbatim: true } },
+      { type: "context", elements: [{ type: "mrkdwn", text: `${footer} · <https://app.t3.codes/threads/env-1/thread-1|Open thread>`, verbatim: true }] },
+    ]);
+    expect(copiedMrkdwn("<https://github.com/o/r/pull/1|\u202e\u200b>", defaultLinkHosts)).toBe("&lt;https://github.com/o/r/pull/1|\u202e\u200b&gt;");
   });
 });
 

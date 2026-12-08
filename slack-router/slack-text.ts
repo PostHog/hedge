@@ -13,7 +13,7 @@ export type EphemeralPart = { text: string } | PostLink;
 
 const controlCharacters = /[\x00-\x1f\x7f]/g;
 const formatCharacters = /\p{Cf}/gu;
-const githubRepositoryPage = /^\/[^/]+\/[^/]+\/(?:(?:issues|actions\/runs)\/\d+(?:\/|$)|(?:pull|commit|blob|tree|compare)\/[^/])/;
+const githubRepositoryPage = /^\/[^/]+\/[^/]+\/(?:(?:issues|pull|actions\/runs)\/\d+(?:\/|$)|(?:commit|blob|tree|compare)\/[^/])/;
 const unsafeInLink = /[\x00-\x1f\x7f<>|\s]/;
 const dnsLabel = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 const dnsName = new RegExp(`^(?:${dnsLabel}\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$`);

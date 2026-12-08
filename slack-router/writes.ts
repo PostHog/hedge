@@ -316,9 +316,12 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     const gate = await visibleGate(writer, id, mark, thread, signal, live);
     if ("ok" in gate) return gate;
     if (broadcast && !gate.broadcastAllowed) return channelPostsDenied;
-    const mentionRefusal = refusedMentions(writer, id, gate, mentions);
-    if (mentionRefusal) return mentionRefusal;
     if (!charge(writer, id, gate, "posts")) return routerLimits.posts;
+    const mentionRefusal = refusedMentions(writer, id, gate, mentions);
+    if (mentionRefusal) {
+      refund(writer, id, "posts");
+      return mentionRefusal;
+    }
     const rootTs = thread || gate.ts;
     attempt.sent = unknownDelivery;
     const answer = await slack("chat.postMessage", { channel: gate.muteChannel, thread_ts: rootTs, reply_broadcast: broadcast, ...quiet, ...messageOf(text, footerOf(writer, link)) }, signal);
@@ -380,7 +383,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
 
   const mayWrite = (mark: WriteMark | undefined, signal: AbortSignal, live: Live): mark is WriteMark => mark !== undefined && mark.visibleReplies && !signal.aborted && live(mark);
 
-  const firstStatus = async (writer: Writer, id: string, place: StatusPlace, compose: (button?: MuteButton) => Message, features: WriteFeatures, signal: AbortSignal, live: Live, attempt: Attempt, mark: WriteMark): Promise<Written | undefined> => {
+  const firstStatus = async (writer: Writer, id: string, place: StatusPlace, compose: (button?: MuteButton) => Message, features: WriteFeatures, signal: AbortSignal, live: Live, attempt: Attempt, mark: WriteMark, mentions: readonly string[]): Promise<Written | undefined> => {
     if (!hasRoom(writer, id, mark, "posts")) return routerLimits.posts;
     const token = randomUUID();
     const unreserve = () => store.answered(store.unreserveStatus(place, token)).then(
@@ -400,6 +403,11 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     if (again?.muted) return refuse(mutedByOwner);
     if (!mayWrite(again, signal, live)) return refuse(denied);
     if (!charge(writer, id, again, "posts")) return refuse(routerLimits.posts);
+    const mentionRefusal = refusedMentions(writer, id, again, mentions);
+    if (mentionRefusal) {
+      refund(writer, id, "posts");
+      return refuse(mentionRefusal);
+    }
     const message = compose(features.threadMute ? { place: { ...threadOfStatus(place), channel: again.muteChannel }, epoch: again.epoch, revision: 0, issuedAt: issuedAtOf(now()) } : undefined);
     attempt.sent = statusUnknown;
     const answer = await slack("chat.postMessage", { channel: again.muteChannel, thread_ts: place.rootTs, reply_broadcast: false, ...quiet, ...message }, signal);
@@ -445,7 +453,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     return refusedEdit(await within(signal, store.answered(store.statusOf(place))), limits);
   };
 
-  const editStatus = async (writer: Writer, id: string, place: StatusPlace, compose: (button?: MuteButton) => Message, features: WriteFeatures, signal: AbortSignal, live: Live, attempt: Attempt, target?: EditTarget): Promise<Written> => {
+  const editStatus = async (writer: Writer, id: string, place: StatusPlace, compose: (button?: MuteButton) => Message, features: WriteFeatures, signal: AbortSignal, live: Live, attempt: Attempt, mentions: readonly string[], target?: EditTarget): Promise<Written> => {
     statusUpdates = statusUpdates.filter((update) => monotonic() - update.at < minute);
     if (monotonic() < statusBlockedUntil) return slackHeldStatusEdits;
     const person = eventKey(writer, "");
@@ -486,6 +494,8 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
       const afterMark = refusalOf(fresh);
       if (afterMark || !fresh) return release(afterMark ?? unavailable);
     }
+    const mentionRefusal = refusedMentions(writer, id, fresh, mentions);
+    if (mentionRefusal) return release(mentionRefusal);
     update.at = monotonic();
     attempt.sent = unknownDelivery;
     const message = compose(withMute ? { place: { ...threadOfStatus(place), channel: fresh.muteChannel }, epoch: fresh.epoch, revision: claimed.edits, issuedAt: issuedAtOf(now()) } : undefined);
@@ -506,11 +516,9 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
       const fresh = await gateOf(writer, id, place.rootTs, signal);
       if (!mayWrite(fresh, signal, live)) return denied;
       if (fresh.muted) return mutedByOwner;
-      const mentionRefusal = refusedMentions(writer, id, fresh, prepared.mentions);
-      if (mentionRefusal) return mentionRefusal;
       const compose = (button?: MuteButton) => statusMessage(writer, prepared, place, button);
-      const first = (await within(signal, store.answered(store.statusOf(place)))) ? undefined : await firstStatus(writer, id, place, compose, features, signal, live, attempt, fresh);
-      return first ?? editStatus(writer, id, place, compose, features, signal, live, attempt);
+      const first = (await within(signal, store.answered(store.statusOf(place)))) ? undefined : await firstStatus(writer, id, place, compose, features, signal, live, attempt, fresh, prepared.mentions);
+      return first ?? editStatus(writer, id, place, compose, features, signal, live, attempt, prepared.mentions);
     });
   };
 
@@ -518,9 +526,12 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     if (target.broadcast && !fresh.broadcastAllowed) return broadcastEditDenied;
     if (monotonic() < statusBlockedUntil) return slackHeldEdits;
     if (!young(target.createdAt)) return notHedgePost;
-    const mentionRefusal = refusedMentions(writer, id, fresh, mentions);
-    if (mentionRefusal) return mentionRefusal;
     if (!charge(writer, id, fresh, "edits")) return routerLimits.edits;
+    const mentionRefusal = refusedMentions(writer, id, fresh, mentions);
+    if (mentionRefusal) {
+      refund(writer, id, "edits");
+      return mentionRefusal;
+    }
     attempt.sent = unknownDelivery;
     const answer = await slack("chat.update", { channel: fresh.muteChannel, ts, link_names: false, parse: "none", ...messageOf(text, footerOf(writer, link)) }, signal);
     if (answer.ok) return { ok: true, ts };
@@ -539,11 +550,9 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     if (target.kind === "post") return editPost(writer, id, fresh, target, prepared, signal, attempt);
     const liveStatus = await within(signal, store.answered(store.liveStatusKeyOf(here, prepared.ts)));
     if (!liveStatus || liveStatus.statusKey !== target.statusKey) return statusNotLive;
-    const mentionRefusal = refusedMentions(writer, id, fresh, prepared.mentions);
-    if (mentionRefusal) return mentionRefusal;
     const place: StatusPlace = { ...here, channel: liveStatus.channel, statusKey: liveStatus.statusKey };
     const compose = (button?: MuteButton) => statusMessage(writer, prepared, place, button);
-    return editStatus(writer, id, place, compose, features, signal, live, attempt, { ts: prepared.ts, markChannel: mark.channel, hasMute: target.hasMute, createdAt: target.createdAt });
+    return editStatus(writer, id, place, compose, features, signal, live, attempt, prepared.mentions, { ts: prepared.ts, markChannel: mark.channel, hasMute: target.hasMute, createdAt: target.createdAt });
   };
 
   const edit = async (writer: Writer, id: string, mark: WriteMark, prepared: Extract<Prepared, { action: "edit" }>, features: WriteFeatures, signal: AbortSignal, live: Live, attempt: Attempt): Promise<Written> => {

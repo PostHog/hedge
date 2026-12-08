@@ -67,11 +67,12 @@ function keptTag(inner: string, allowsLink: Parameters<typeof checkedHref>[1], s
   if (!inner.startsWith("https://")) return undefined;
   const bar = inner.indexOf("|");
   const href = bar === -1 ? inner : inner.slice(0, bar);
-  const label = bar === -1 ? undefined : shownPartOf(inner.slice(bar + 1));
+  const written = bar === -1 ? undefined : inner.slice(bar + 1);
+  const label = written === undefined ? undefined : shownPartOf(written);
   if (label !== undefined && (label.trim() === "" || label.includes("|"))) return undefined;
   if (seen.links >= postLinkLimit || checkedHref(href.replaceAll("&amp;", "&"), allowsLink) !== href) return undefined;
   seen.links += 1;
-  return label === undefined ? `<${href}>` : `<${href}|${label}>`;
+  return label === undefined || label !== written ? `<${href}>` : `<${href}|${label}>`;
 }
 
 export function copiedMrkdwn(text: string, hosts: readonly string[]) {
@@ -109,6 +110,7 @@ export function copiedMrkdwn(text: string, hosts: readonly string[]) {
   return copied;
 }
 
+const footerFallbackLabel = "Open thread";
 const footerLinkPattern = /^ · (<(https:\/\/[^<>|\s]+)\|([^<>|]+)>)/;
 const unescapeLabel = (label: string) => label.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 
@@ -117,7 +119,8 @@ export function footerOf(owner: string, shown: string) {
   const found = shown.startsWith(base) ? footerLinkPattern.exec(shown.slice(base.length)) : null;
   const [, link, href, label] = found ?? [];
   const rendered = link !== undefined && href !== undefined && label !== undefined ? renderPostLink({ url: href.replaceAll("&amp;", "&"), label: unescapeLabel(label) }, footerLinkHosts) : undefined;
-  return rendered?.startsWith(`<${href}|`) ? `${base} · ${rendered}` : base;
+  if (rendered !== undefined && rendered === link) return `${base} · ${link}`;
+  return rendered?.startsWith(`<${href}|`) ? `${base} · <${href}|${footerFallbackLabel}>` : base;
 }
 
 export function replyOf(blocks: unknown, owner: string, hosts: readonly string[]): Reply | undefined {

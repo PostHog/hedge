@@ -207,8 +207,8 @@ describe("ephemeral replies", () => {
   test("a top-level mention gets its reply in the channel without a thread, escaped, with Slack's own parsing off and only its checked link", async () => {
     const { one, hub } = await setup();
     const id = await marked(one, hub, appMention(person.team, person.user));
-    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "<!channel> & <@U0000000002> @here https://evil.example " }, { url: "https://github.com/o/r/pull/a?b=1&c=2", label: "the PR | <now>\n" }] })).toEqual({ ok: true });
-    expect(one.slackApi.callsOf("chat.postEphemeral")[0]?.args).toEqual({ channel: "C0000000001", user: person.user, text: "&lt;!channel&gt; &amp; &lt;@U0000000002&gt; @here https://evil.example <https://github.com/o/r/pull/a?b=1&amp;c=2|the PR ¦ &lt;now&gt;>", ...quiet });
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "<!channel> & <@U0000000002> @here https://evil.example " }, { url: "https://github.com/o/r/pull/1/a?b=1&c=2", label: "the PR | <now>\n" }] })).toEqual({ ok: true });
+    expect(one.slackApi.callsOf("chat.postEphemeral")[0]?.args).toEqual({ channel: "C0000000001", user: person.user, text: "&lt;!channel&gt; &amp; &lt;@U0000000002&gt; @here https://evil.example <https://github.com/o/r/pull/1/a?b=1&amp;c=2|the PR ¦ &lt;now&gt;>", ...quiet });
     expect(one.slackApi.callsOf("reactions.get")).toEqual([]);
   });
 
@@ -279,15 +279,15 @@ describe("ephemeral replies", () => {
   test("links go only to allowed https hosts without credentials, keep their canonical form, and the parts stay within 50, 2,000 characters and 3,900 UTF-8 bytes", async () => {
     const { one, hub } = await setup({ linkHosts: ["hedge.example"] });
     const id = await marked(one, hub, appMention(person.team, person.user));
-    for (const url of ["http://github.com/o/r/pull/a", "https://evil.example/a", "https://user:pass@github.com/o/r/pull/a", "https://github.com.evil.example/", "javascript:alert(1)", "https://github.com/o/r/pull/a|<https://evil.example|x>"]) expect(await write(hub, id, { action: "ephemeral", parts: [{ url, label: "a" }] })).toEqual({ ok: false, code: "invalid" });
-    for (const label of ["", "\n\u0000", "x".repeat(201)]) expect(await write(hub, id, { action: "ephemeral", parts: [{ url: "https://github.com/o/r/pull/a", label }] })).toEqual({ ok: false, code: "invalid" });
+    for (const url of ["http://github.com/o/r/pull/1/a", "https://evil.example/a", "https://user:pass@github.com/o/r/pull/1/a", "https://github.com.evil.example/", "javascript:alert(1)", "https://github.com/o/r/pull/1/a|<https://evil.example|x>"]) expect(await write(hub, id, { action: "ephemeral", parts: [{ url, label: "a" }] })).toEqual({ ok: false, code: "invalid" });
+    for (const label of ["", "\n\u0000", "x".repeat(201)]) expect(await write(hub, id, { action: "ephemeral", parts: [{ url: "https://github.com/o/r/pull/1/a", label }] })).toEqual({ ok: false, code: "invalid" });
     expect(await write(hub, id, { action: "ephemeral", parts: Array.from({ length: 51 }, () => ({ text: "a" })) })).toEqual({ ok: false, code: "invalid" });
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "&".repeat(401) }] })).toEqual({ ok: false, code: "invalid" });
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "&".repeat(400) }] })).toEqual({ ok: true });
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "界".repeat(1_301) }] })).toEqual({ ok: false, code: "invalid" });
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "界".repeat(1_300) }] })).toEqual({ ok: true });
-    expect(await write(hub, id, { action: "ephemeral", parts: [{ url: "https://hedge.example/x", label: "ok" }, { url: "https://GitHub.com/o/r/pull/a b", label: "x".repeat(200) }] })).toEqual({ ok: true });
-    expect(one.slackApi.callsOf("chat.postEphemeral").map((call) => call.args.text)).toEqual(["&amp;".repeat(400), "界".repeat(1_300), `<https://hedge.example/x|ok><https://github.com/o/r/pull/a%20b|${"x".repeat(200)}>`]);
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ url: "https://hedge.example/x", label: "ok" }, { url: "https://GitHub.com/o/r/pull/1/a b", label: "x".repeat(200) }] })).toEqual({ ok: true });
+    expect(one.slackApi.callsOf("chat.postEphemeral").map((call) => call.args.text)).toEqual(["&amp;".repeat(400), "界".repeat(1_300), `<https://hedge.example/x|ok><https://github.com/o/r/pull/1/a%20b|${"x".repeat(200)}>`]);
   });
 
   test("a channel the bot is not in gets the reply as a direct message with an invite hint, and a direct message channel gets it without one", async () => {
