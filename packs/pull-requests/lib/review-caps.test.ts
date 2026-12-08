@@ -559,3 +559,12 @@ test("in mode full, --override on an unrecorded confirmation read is refused wit
   const head = await pr.git("rev-parse", "HEAD~1");
   expect((await pr.hedge("review", "--scope", "final", "--base", head, "--override", override)).code).toBe(0);
 });
+
+test("--override stops with No mode when a lane has no own grant and incomplete T3 lineage", async () => {
+  const { pr, base } = await atFullCeiling();
+  pr.env.T3CODE_THREAD_ID = "lane-orphan";
+  pr.t3.threads = async () => [{ id: "lane-orphan", title: "lane", projectId: "product", status: "idle", lineage: { parentThreadId: "missing-parent" } }];
+  pr.choose("Run one more round");
+  expect(await refusal(pr.hedge("review-start", "--scope", "final", "--base", base, "--override", override, "--thread", "thread-1"))).toContain("No mode: the T3 lineage of thread lane-orphan could not be read");
+  expect((await pr.decide("list", "--class", "review")).output).not.toContain("👤");
+});

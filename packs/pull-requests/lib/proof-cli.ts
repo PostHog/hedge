@@ -1170,6 +1170,7 @@ async function decisionOf(options: Map<string, string>, head: ProofIdentity, con
   const reason = options.get("--agent") ?? options.get("--standing");
   if (options.has("--agent") && options.has("--standing")) throw new Error("Pass --agent, not --standing too: --standing is its old name");
   if (words !== undefined && reason !== undefined) throw new Error("Pass --override with the user's answer or --agent with your reason, not both");
+  if (words !== undefined) await mode();
   if (words === undefined && reason === undefined) return rest;
   const ask = { class: "review" as const, prs: [head] };
   const lead = `${roundQuestion} ${head.repository}#${head.pr}:`;

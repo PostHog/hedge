@@ -49,9 +49,7 @@ async function spendToCeiling(pr: Checkout, targets: Target[], commits: string[]
   mkdirSync(join(pr.home, ".local/state/hedge"), { recursive: true });
   writeFileSync(ledgerPath(pr.home), `${JSON.stringify(grant("auto", "seed"))}\n`);
   const cleanFile = join(pr.home, "clean.md");
-  const respFile = join(pr.home, "responses.md");
   writeFileSync(cleanFile, "FINDINGS:\n(none)\nCOVERED: feature.txt\n");
-  writeFileSync(respFile, "1. fixed: updated line\n");
   const remoteRef = (await pr.git("rev-parse", "refs/remotes/origin/main")).trim();
   for (const target of targets) {
     const extra = target.repository.toLowerCase() !== product.repository;
@@ -60,23 +58,16 @@ async function spendToCeiling(pr: Checkout, targets: Target[], commits: string[]
       await pr.git("update-ref", "refs/remotes/seed/main", remoteRef);
     }
     const named = ["--repo", target.repository, "--pr", String(target.pr)];
-    for (let round = 1; round <= 3; round++) {
-      const commit = commits[round - 1]!;
-      const findings = join(pr.home, `major-${round}.md`);
-      writeFileSync(findings, `FINDINGS:\n- feature.txt:1 | major | Correctness | missing detail | add detail | anchor: r${round}\nCOVERED: feature.txt\n`);
-      const scope = round === 1 ? ["--scope", "full"] : ["--scope", "fixes", "--base", commits[round - 2]!];
-      await pr.hedge("review-start", ...named, "--commit", commit, ...scope);
-      await pr.hedge("review-finish", ...named, "--commit", commit, "--round", String(round), "--reviewer", "gpt-6.2-sol", findings);
-      await pr.hedge("respond", ...named, "--commit", commit, "--round", String(round), respFile);
-    }
-    for (let read = 1; read <= 2; read++) {
-      const commit = commits[2 + read]!;
-      await pr.hedge("review-start", ...named, "--commit", commit, "--scope", "final", "--base", commits[1 + read]!, "--agent", `seed ${read}`);
+    await pr.hedge("review-start", ...named, "--commit", commits[0]!, "--scope", "full");
+    await pr.hedge("review-finish", ...named, "--commit", commits[0]!, "--round", "1", "--reviewer", "gpt-6.2-sol", cleanFile);
+    for (let read = 1; read <= 4; read++) {
+      const commit = commits[read]!;
+      const agent = read > 2 ? ["--agent", `seed ${read}`] : [];
+      await pr.hedge("review-start", ...named, "--commit", commit, "--scope", "final", "--base", commits[read - 1]!, ...agent);
       await pr.hedge("review-finish", ...named, "--commit", commit, "--round", `final-${read}`, "--reviewer", "gpt-6.2-sol", cleanFile);
     }
     if (extra) await pr.git("remote", "remove", "seed");
   }
-  rmSync(ledgerPath(pr.home), { force: true });
 }
 
 async function machine(given: Machine, reviewTargets: Target[] = []) {
@@ -106,7 +97,7 @@ async function machine(given: Machine, reviewTargets: Target[] = []) {
     return (given.cards ?? []).filter((one) => sameThread(one.thread, id));
   };
   pr.t3.threads = threads;
-  return { pr, head, lastRound: commits[2]!, threads, words, reads };
+  return { pr, head, lastRound: commits[0]!, threads, words, reads };
 }
 
 type At = Awaited<ReturnType<typeof machine>>;
