@@ -86,7 +86,7 @@ for hold in "$dir/hold" "$dir/hold.$i"; do if [ -f "$hold" ]; then sh "$hold"; f
 if [ -f "$dir/fail.$i" ]; then cat "$dir/fail.$i" >&2; exit 1; fi
 if [ -f "$dir/garbled.$i" ]; then cat "$dir/garbled.$i" >&2; echo "not json"; exit 0; fi
 if [ -f "$dir/answer.$i" ]; then
-  jq -e --argjson schema "$schema" '(.structured_output | keys) == ($schema.required | sort)' "$dir/answer.$i" >/dev/null || { echo "answer does not fit the schema" >&2; exit 5; }
+  jq -e --argjson schema "$schema" '(.structured_output | keys) == ($schema.required | sort) and all(.structured_output | to_entries[]; (.value | type) == ({ integer: "number" }[$schema.properties[.key].type] // $schema.properties[.key].type))' "$dir/answer.$i" >/dev/null || { echo "answer does not fit the schema" >&2; exit 5; }
   cat "$dir/answer.$i"; exit 0
 fi
 echo "no answer for call $i" >&2
@@ -1719,13 +1719,38 @@ test("a page that an older version saved holds back the same author in that chan
   const run = await pagerAt(tuesday);
   const first = await run.mention("C1");
   mkdirSync(run.stateDir, { recursive: true });
-  writeFileSync(join(run.stateDir, "mention-pager.json"), JSON.stringify({ mentions: { [`C1:${first.ts}`]: { channel: "C1", ts: first.ts, user: sam, channelName: "team-checkout", author: "Sam Example", permalink: permalinkOf(first), done: [5], pageTried: true, paged: true } }, lastPage: { C1: { at: tuesday + 5 * minute, ts: first.ts } } }));
+  writeFileSync(join(run.stateDir, "mention-pager.json"), JSON.stringify({ mentions: { [`C1:${first.ts}`]: { channel: "C1", ts: first.ts, user: sam, channelName: "team-checkout", author: "Sam Example", permalink: permalinkOf(first), done: [5], pageTried: true, paged: true } }, lastPage: { C0: null, C1: { at: tuesday + 5 * minute, ts: first.ts } } }));
   run.clock.now = tuesday + 60 * minute;
   const second = await run.mention("C1", `<@${ownerId}> still broken`);
   run.haiku.answers("page", "page", "page");
   await run.checkAt(second, 5);
   expect(run.pages()).toEqual([]);
   expect(run.log().filter((entry) => entry.kind === "suppressed")).toMatchObject([{ ts: second.ts, by: "author-in-channel", after: first.ts }]);
+});
+
+test("a vote that says the recipient answered stays a vote against the page when the recipient's member ID posted in the conversation", async () => {
+  const run = await pagerAt(tuesday);
+  run.slack.post("C1", ownerId, "on it, rolling back checkout now, no need to page me");
+  run.clock.now += minute;
+  const message = await run.mention("C1", `<@${ownerId}> checkout is still down, are you on it?`);
+  run.haiku.answers("answered", "answered", "answered");
+  await run.checkAt(message, 5);
+  expect(run.pages()).toEqual([]);
+  expect(run.log().find((entry) => entry.kind === "check")).toMatchObject({ votes: 0 });
+});
+
+test("a mention whose saved state disappears while Haiku judges it pages nothing", async () => {
+  const run = await pagerAt(tuesday);
+  const message = await run.mention("C1");
+  const hold = holdPoint();
+  run.haiku.holds(hold.wait, 1);
+  run.haiku.answers("page", "page", "page");
+  const checking = run.checkAt(message, 5);
+  await hold.entered;
+  writeFileSync(join(run.stateDir, "mention-pager.json"), JSON.stringify({ mentions: {} }));
+  hold.release();
+  await checking;
+  expect(run.pages()).toEqual([]);
 });
 
 test("one member's mentions in many channels page once in an hour, also while the first page is still being sent, and the rest are logged as suppressed", async () => {

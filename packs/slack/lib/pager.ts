@@ -15,7 +15,7 @@ export type Pager = { check(): Promise<void> };
 
 type Tracked = { channel: string; ts: string; threadTs?: string; user: string; channelName: string; author?: string; permalink?: string; done: number[]; private?: true; pageTried?: true; sentAt?: number; paged?: true; checkedAt?: number; answered?: number; resolved?: true; finished?: true };
 type State = { mentions: Record<string, Tracked> };
-type Legacy = { lastPage?: Record<string, { at: number; ts: string }> };
+type Legacy = { lastPage?: Record<string, { at?: unknown; ts?: unknown } | null> };
 type Held = { by: "author-in-channel" | "author" | "hour"; after: string };
 type Step = "next" | "finished" | "retry";
 type Session = ReturnType<typeof sessionOf>;
@@ -159,9 +159,10 @@ export function mentionPager(deps: PagerDeps): Pager {
     try {
       const state = JSON.parse(readFileSync(statePath, "utf8")) as Partial<State> & Legacy;
       const mentions = state.mentions ?? {};
-      for (const [channel, { at, ts }] of Object.entries(state.lastPage ?? {})) {
-        const paged = mentions[`${channel}:${ts}`];
-        if (paged) paged.sentAt ??= at;
+      for (const [channel, page] of Object.entries(state.lastPage ?? {})) {
+        if (typeof page?.at !== "number") continue;
+        const paged = mentions[`${channel}:${page.ts}`];
+        if (paged) paged.sentAt ??= page.at;
       }
       return { mentions };
     } catch {
@@ -260,18 +261,21 @@ export function mentionPager(deps: PagerDeps): Pager {
     return lastHour.length >= pagesPerHour ? { by: "hour", after: lastHour.at(-1)!.ts } : undefined;
   }
 
-  function claim(mention: Tracked): Held | "quiet" | undefined {
+  function claim(mention: Tracked): Held | "quiet" | "untracked" | undefined {
     return updateState((state) => {
+      const entry = state.mentions[keyOf(mention)];
+      if (!entry) return "untracked";
       const held = heldBack(state.mentions, mention);
       if (held) return held;
       if (!inPagingHours(deps.now(), deps.settings)) return "quiet";
-      Object.assign(state.mentions[keyOf(mention)] ?? {}, { pageTried: true, sentAt: deps.now() });
+      Object.assign(entry, { pageTried: true, sentAt: deps.now() });
       return undefined;
     });
   }
 
   async function sendPage(mention: Tracked, checkpoint: number, kind: "needs-you" | "could-not-judge", args: string[]): Promise<Step> {
     const held = claim(mention);
+    if (held === "untracked") return "finished";
     if (held === "quiet") return record({ kind: "quiet", ...about(mention), checkpoint, page: kind }), "next";
     if (held) return record({ kind: "suppressed", ...about(mention), checkpoint, page: kind, ...held }), "next";
     const sent = await deps.page(args);
@@ -296,7 +300,7 @@ export function mentionPager(deps: PagerDeps): Pager {
     if (deps.now() > dueAt(mention, checkpoint) + lateBy) return record({ kind: "late", ...about(mention), checkpoint }), "next";
     const { githubLogin: login, githubRepo: repo } = deps.settings;
     const factsFor = login && repo ? (visible: string) => prFacts({ login, repo, gh: deps.gh, stateDir: deps.stateDir, now: deps.now, log: deps.log }, visible) : undefined;
-    const { prompt, excerpt } = await renderMention(slack, mention, checkpoint, names, factsFor);
+    const { prompt, excerpt, recipientPosted } = await renderMention(slack, mention, checkpoint, names, factsFor);
     if (!slack.intact()) throw new AccountUnchecked(lostThisMinute);
     const calls: Call[] = await judge(redactSecrets(prompt), (failure, attempt) => {
       record({ kind: "failure", ...about(mention), checkpoint, attempt, ...failure });
@@ -304,7 +308,7 @@ export function mentionPager(deps: PagerDeps): Pager {
     });
     if (!slack.intact()) throw new AccountUnchecked(lostThisMinute);
     const verdicts = calls.filter((call): call is Verdict => !isFailure(call));
-    const overruled = verdicts.filter((call) => !call.page && call.recipient_answered && call.page_if_unanswered);
+    const overruled = recipientPosted ? [] : verdicts.filter((call) => !call.page && call.recipient_answered && call.page_if_unanswered);
     const pages = verdicts.filter((call) => call.page || overruled.includes(call));
     record({ kind: "check", ...about(mention), checkpoint, votes: pages.length, ...(overruled.length ? { overruled: overruled.length } : {}), calls });
     const paging = pages.length >= votesToPage;

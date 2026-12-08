@@ -119,8 +119,9 @@ function render(talk: Conversation, checkpoint: number, facts?: PrFacts): string
   ].join("\n");
 }
 
-export async function renderMention(slack: SlackReads, mention: Mentioned, checkpoint: number, names: Names, factsFor?: FactsFor): Promise<{ prompt: string; excerpt: string }> {
+export async function renderMention(slack: SlackReads, mention: Mentioned, checkpoint: number, names: Names, factsFor?: FactsFor): Promise<{ prompt: string; excerpt: string; recipientPosted: boolean }> {
   const talk = await conversation(slack, mention, checkpoint, names);
   const facts = await factsFor?.([...talk.head, ...talk.before, ...talk.after].map((message) => message.text).join("\n"));
-  return { prompt: render(talk, checkpoint, facts), excerpt: clean(talk.mentionText).replace(/\s+/g, " ").trim() };
+  const recipientPosted = [...talk.head, ...talk.before, ...talk.after].some((message) => message.authorId === talk.recipient.id);
+  return { prompt: render(talk, checkpoint, facts), excerpt: clean(talk.mentionText).replace(/\s+/g, " ").trim(), recipientPosted };
 }
