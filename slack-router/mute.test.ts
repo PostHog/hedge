@@ -4,9 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SQL } from "bun";
 import { createCounts } from "./counts.ts";
-import { createSlackSignatures } from "./slack-signature.ts";
-import { createSlackEvents, eventOrderOf } from "./events.ts";
-import { channelIdChanged, homeClick, muteClick, reactionAdded, slackSignature } from "./fake-slack.ts";
+import { eventOrderOf } from "./events.ts";
+import { channelIdChanged, homeClick, muteClick, reactionAdded } from "./fake-slack.ts";
 import { clickDeadlineMs } from "./home.ts";
 import { issuedAtOf, muteActions, muteKeyOf, readMute, signMute, type MuteButton } from "./mute-button.ts";
 import { createMuteClicks, muteButtonLifetimeMs, muteClickLimits, muteText, mutedMessageOf } from "./mute.ts";
@@ -1460,58 +1459,77 @@ describe("a click whose database answer is late", () => {
 });
 
 describe("a channel ID change from Slack", () => {
-  const signingSecret = "test-signing-secret";
-  const received = (now: number, results: boolean[] = []) => {
-    const moved: [string, string, string, number][] = [];
-    const events = createSlackEvents({ signatures: createSlackSignatures(signingSecret, () => now), team, monotonic: () => 0, counts: createCounts(() => 0, () => undefined), routes: { deliver: () => true }, home: { opened: () => undefined, mentioned: () => undefined }, channelMoved: async (...args) => Boolean(moved.push(args)) && (results.shift() ?? true) });
-    let n = 0;
-    const send = (event: Record<string, unknown>, envelope: Record<string, unknown> = {}) => {
-      const body = JSON.stringify({ type: "event_callback", team_id: team, event_id: `Ev${(n += 1)}`, event, ...envelope });
-      const timestamp = Math.floor(now / 1000) + n;
-      return events.fetch(new Request("http://router.test/slack/events", { method: "POST", headers: { "x-slack-request-timestamp": String(timestamp), "x-slack-signature": slackSignature(signingSecret, timestamp, body) }, body }));
-    };
-    return { moved, send };
+  const changeOf = (from: unknown, to: unknown, event: Record<string, unknown> = {}, envelope: Record<string, unknown> = {}) => reactionAdded(team, "", { event: { type: "channel_id_changed", old_channel_id: from, new_channel_id: to, event_ts: "1700000000.000100", ...event }, ...envelope });
+  const muteIn = (database: SQL, channel: string, workspace = team) => database`INSERT INTO muted_threads (team, user_id, channel, thread_ts, muted, epoch, updated_at) VALUES (${workspace}, ${person.user}, ${channel}, ${root}, 1, 0, ${start})`;
+  const mutes = (database: SQL) => database`SELECT team, channel, muted FROM muted_threads ORDER BY team, channel`;
+  const aliases = (database: SQL) => database`SELECT team, old_channel, new_channel, event_order FROM channel_aliases ORDER BY old_channel`;
+  const tallied = (one: TestRouter) => {
+    one.stop();
+    const hours = one.logs.map((line) => JSON.parse(line) as { received: Record<string, number>; writes: Record<string, number>; duplicates: number; retried: number });
+    return { received: hours.reduce((sum, hour) => sum + (hour.received.channel_id_changed ?? 0), 0), duplicates: hours.reduce((sum, hour) => sum + hour.duplicates, 0), retried: hours.reduce((sum, hour) => sum + hour.retried, 0), moves: logged(one) };
   };
-  const changed = (from: unknown, to: unknown) => ({ type: "channel_id_changed", old_channel_id: from, new_channel_id: to, event_ts: "1700000000.000100" });
 
   test("moves the workspace's mutes from the old ID to the new one, and ignores a change of another workspace or of a malformed or unchanged ID", async () => {
-    const { moved, send } = received(Date.parse("2026-12-05T10:00:00Z"));
-    expect((await send(changed("G0000000001", "C0000000001"))).status).toBe(200);
-    for (const [event, envelope] of [
-      [changed("G0000000002", "C0000000002"), { team_id: "T0000000009" }],
-      [changed("D0000000001", "C0000000003"), {}],
-      [changed("G0000000003", "general"), {}],
-      [changed("C0000000004", "C0000000004"), {}],
-      [changed(undefined, "C0000000005"), {}],
-      [{ ...changed("G0000000006", "C0000000006"), team: "T0000000009" }, {}],
-    ] as const) expect((await send(event, envelope)).status).toBe(200);
-    expect(moved).toEqual([[team, "G0000000001", "C0000000001", 1_700_000_000_000_100]]);
+    const { one, database } = await setup();
+    for (const channel of ["G0000000001", "G0000000002", "D0000000001", "G0000000003", "C0000000004", "G0000000006"]) await muteIn(database, channel);
+    await muteIn(database, "G0000000001", "T0000000009");
+    expect((await one.slack.send(changeOf("G0000000001", "C0000000001"))).status).toBe(200);
+    for (const change of [
+      changeOf("G0000000002", "C0000000002", {}, { team_id: "T0000000009" }),
+      changeOf("D0000000001", "C0000000003"),
+      changeOf("G0000000003", "general"),
+      changeOf("C0000000004", "C0000000004"),
+      changeOf(undefined, "C0000000005"),
+      changeOf("G0000000006", "C0000000006", { team: "T0000000009" }),
+    ]) expect((await one.slack.send(change)).status).toBe(200);
+    expect(await aliases(database)).toEqual([{ team, old_channel: "G0000000001", new_channel: "C0000000001", event_order: 1_700_000_000_000_100 }]);
+    expect(await mutes(database)).toEqual([
+      ...["C0000000001", "C0000000004", "D0000000001", "G0000000002", "G0000000003", "G0000000006"].map((channel) => ({ team, channel, muted: 1 })),
+      { team: "T0000000009", channel: "G0000000001", muted: 1 },
+    ]);
+    expect(tallied(one).moves).toEqual({ "channelMove ok": 1 });
   });
 
   test("orders a change by its event_ts in microseconds, falls back to the envelope's event_time only when event_ts is absent, and drops a change with neither", async () => {
-    const { moved, send } = received(Date.parse("2026-12-05T10:00:00Z"));
-    const { event_ts: _absent, ...noEventTs } = changed("G0000000002", "C0000000002");
-    expect((await send(noEventTs, { event_time: 1_700_000_001 })).status).toBe(200);
-    for (const [event, envelope] of [
-      [{ ...changed("G0000000003", "C0000000003"), event_ts: "1700000000.1" }, { event_time: 1_700_000_001 }],
-      [{ ...changed("G0000000004", "C0000000004"), event_ts: 1_700_000_000 }, {}],
-      [{ ...changed("G0000000005", "C0000000005"), event_ts: "99999999999.000000" }, {}],
-      [noEventTs, { event_time: "1700000001" }],
-      [noEventTs, { event_time: 0 }],
-      [noEventTs, {}],
-    ] as const) expect((await send(event, envelope)).status).toBe(200);
-    expect(moved).toEqual([[team, "G0000000002", "C0000000002", 1_700_000_001_000_000]]);
+    const { one, database } = await setup();
+    for (let n = 2; n <= 9; n += 1) await muteIn(database, `G000000000${n}`);
+    expect((await one.slack.send(changeOf("G0000000002", "C0000000002", { event_ts: undefined }, { event_time: 1_700_000_001 }))).status).toBe(200);
+    for (const change of [
+      changeOf("G0000000003", "C0000000003", { event_ts: "1700000000.1" }, { event_time: 1_700_000_001 }),
+      changeOf("G0000000004", "C0000000004", { event_ts: 1_700_000_000 }),
+      changeOf("G0000000005", "C0000000005", { event_ts: "99999999999.000000" }),
+      changeOf("G0000000006", "C0000000006", { event_ts: undefined }, { event_time: "1700000001" }),
+      changeOf("G0000000007", "C0000000007", { event_ts: undefined }, { event_time: 0 }),
+      changeOf("G0000000008", "C0000000008", { event_ts: undefined }, { event_time: undefined }),
+    ]) expect((await one.slack.send(change)).status).toBe(200);
+    expect((await one.slack.send(changeOf("G0000000009", "C0000000009", { event_ts: "1700000000.000200" }))).status).toBe(200);
+    expect((await one.slack.send(changeOf("G0000000009", "C0000000010", { event_ts: "1700000000.000199" }))).status).toBe(200);
+    expect(await aliases(database)).toEqual([
+      { team, old_channel: "G0000000002", new_channel: "C0000000002", event_order: 1_700_000_001_000_000 },
+      { team, old_channel: "G0000000009", new_channel: "C0000000009", event_order: 1_700_000_000_000_200 },
+    ]);
+    expect((await mutes(database)).map((row: { channel: string }) => row.channel)).toEqual(["C0000000002", "C0000000009", "G0000000003", "G0000000004", "G0000000005", "G0000000006", "G0000000007", "G0000000008"]);
+    expect(tallied(one).moves).toEqual({ "channelMove ok": 3, "channelMove invalid": 6 });
     expect(eventOrderOf({}, { event_ts: "1700000000.000700" })).toBe(1_700_000_000_000_700);
     expect(eventOrderOf({}, { event_ts: "9999999999.999999" })).toBeUndefined();
   });
 
   test("answers 500 and keeps the event_id unseen when the move did not commit, so Slack's retry moves it, and a later copy is a duplicate", async () => {
-    const { moved, send } = received(Date.parse("2026-12-05T10:00:00Z"), [false]);
-    const id = { event_id: "Ev0000000100" };
-    expect((await send(changed("G0000000001", "C0000000001"), id)).status).toBe(500);
-    expect((await send(changed("G0000000001", "C0000000001"), id)).status).toBe(200);
-    expect((await send(changed("G0000000001", "C0000000001"), id)).status).toBe(200);
-    expect(moved).toHaveLength(2);
+    const { one, database } = await setup();
+    await muteIn(database, "G0000000001");
+    const change = changeOf("G0000000001", "C0000000001");
+    await database`ALTER TABLE channel_aliases RENAME TO channel_aliases_aside`;
+    expect((await one.slack.send(change)).status).toBe(500);
+    await database`ALTER TABLE channel_aliases_aside RENAME TO channel_aliases`;
+    expect(await mutes(database)).toEqual([{ team, channel: "G0000000001", muted: 1 }]);
+    expect(await aliases(database)).toEqual([]);
+    one.clock.advance(1_000);
+    expect((await one.slack.retry(change, 1)).status).toBe(200);
+    expect(await aliases(database)).toEqual([{ team, old_channel: "G0000000001", new_channel: "C0000000001", event_order: 1_700_000_000_000_100 }]);
+    expect(await mutes(database)).toEqual([{ team, channel: "C0000000001", muted: 1 }]);
+    one.clock.advance(60_000);
+    expect((await one.slack.retry(change, 2)).status).toBe(200);
+    expect(tallied(one)).toEqual({ received: 1, duplicates: 1, retried: 2, moves: { "channelMove failed": 1, "channelMove ok": 1 } });
   });
 });
 
