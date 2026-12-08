@@ -1007,8 +1007,10 @@ test("failed previews spend no judge budget", async () => {
 test("gate --preview-judge takes --repo and --pr", async () => {
   const pr = await previewable();
   const judge = fakeModel(pr, "JUDGE", verdict());
-  const other = await pr.hedge("gate", "--preview-judge", "--repo", "example/product", "--pr", "43");
-  expect(lastLine(other.output)).toBe("judge preview: unavailable: record the owed proofs first with hedge proof require, since the judge weighs them");
+  for (const [repository, number] of [["example/product", "43"], ["example/other", "42"]]) {
+    const other = await pr.hedge("gate", "--preview-judge", "--repo", repository!, "--pr", number!);
+    expect(lastLine(other.output)).toBe("judge preview: unavailable: record the owed proofs first with hedge proof require, since the judge weighs them");
+  }
   const named = await pr.hedge("gate", "--preview-judge", "--repo", "example/product", "--pr", "42");
   expect(lastLine(named.output)).toBe(`judge preview: pass. ${previewNote}`);
   expect(judge.prompts()).toHaveLength(1);
@@ -1125,14 +1127,15 @@ test("gate --preview-judge prints the judge's verdict when the thread's mode can
   expect(lastLine(preview.output)).toBe(`judge preview: fail. ${previewNote}`);
 });
 
-test("gate --preview-judge leaves the gate's required-check cache unwritten", async () => {
+test("a gate after a preview reads the base branch's required checks afresh", async () => {
   const pr = await previewable();
   fakeModel(pr, "JUDGE", verdict());
-  const cache = join(pr.home, ".local/state/hedge/required-checks");
+  pr.ci([{ name: "test", bucket: "pass" }]);
+  pr.required("main", [{ context: "test" }]);
   await pr.hedge("gate", "--preview-judge");
-  expect(existsSync(cache)).toBe(false);
-  await pr.hedge("gate");
-  expect(existsSync(cache)).toBe(true);
+  pr.required("main", [{ context: "lint" }]);
+  const gate = await pr.hedge("gate");
+  expect(gate.output.split("\n").find((line) => line.startsWith("ci: "))).toBe("ci: pending, required not reported yet: lint");
 });
 
 test("gate --preview-judge carries a review without writing the carried record", async () => {
