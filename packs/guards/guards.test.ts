@@ -647,6 +647,10 @@ describe("the gh guard", () => {
     ["gh repo -h x create acme/notes --public", "makes code public"],
     ["gh repo -h x edit acme/app --visibility public --accept-visibility-change-consequences", "makes code public"],
     ["gh repo -h x create other-org/notes --private", "`other-org` is not one of the GitHub owners"],
+    ["gh issue edit 603 -R acme/app --parent https://github.com/other-org/app/issues/42", "`other-org` is not one of the GitHub owners"],
+    ["gh issue edit 603 -R acme/app --add-sub-issue 7,https://github.com/other-org/app/issues/8", "`other-org` is not one of the GitHub owners"],
+    ["gh issue edit 603 -R acme/app --add-blocked-by=https://github.com/other-org/app/issues/9", "`other-org` is not one of the GitHub owners"],
+    ["gh issue edit 603 -R acme/app --remove-blocking https://github.com/other-org/app/issues/9", "`other-org` is not one of the GitHub owners"],
     ["gh repo -h x edit other-org/app --description notes", "`other-org` is not one of the GitHub owners"],
     ["gh extension install someone/gh-thing", "gh extension"],
     ["gh repo delete acme/app --yes", "makes code public"],
@@ -690,6 +694,33 @@ describe("the gh guard", () => {
     ["flox activate -d ~/posthog -- gh repo delete acme/app --yes", "makes code public"],
   ])("refuses account, token, extension and exposure commands: %s", (command, why) => {
     expect(refusal(command)).toContain(why);
+  });
+
+  test.each([
+    "gh issue edit 603 --repo acme/app --body-file map.md",
+    "gh issue edit 603 -R acme/app -F map.md",
+    "gh issue edit https://github.com/acme/app/issues/7 --body=Done",
+    "gh -R acme/app issue edit 9 -b Done --title Map",
+    "gh issue edit 23 34 --repo acme/app --body-file \"map draft.md\"",
+    "gh issue edit 12 --body-file -",
+    "gh issue edit 603 --repo acme/app --body \"Map update\" --parent --attach --parent=",
+    "gh issue edit 603 --repo acme/app --body-file map.md --attach=",
+  ])("refuses a gh issue edit of the body and names the REST form as a template: %s", (command) => {
+    const reason = refusal(command);
+    expect(reason).toContain("GraphQL");
+    expect(reason).toContain("`jq -n --rawfile body <body file> '{body: $body}' > <payload file>`");
+    expect(reason).toContain("`gh api -X PATCH repos/<owner>/<repo>/issues/<number> --hostname <host> --input <payload file>`, naming each issue's own host, github.com included, once for each issue the edit named");
+    expect(reason).toContain("for a body given on the command line or from stdin, write its exact text to a body file first");
+    expect(reason).not.toContain("--arg");
+  });
+
+  test.each([
+    "gh issue edit 603 --repo acme/app --title Map --add-label map",
+    "gh issue edit 603 --repo acme/app --body-file map.md --help",
+    "gh api -X PATCH repos/acme/app/issues/603 --hostname github.com --input payload.json",
+    "gh issue edit 603 --repo acme/app --body-file map.md --attach ./login.png",
+  ])("lets an issue edit that keeps the body, an edit that uploads attachments, which REST cannot, and the REST form, through: %s", (command) => {
+    expect(refusal(command)).toBeUndefined();
   });
 
   test.each([

@@ -12,7 +12,7 @@ import { slackApi } from "./lib/slack.ts";
 import { UnsafeTriggerState, type Capture, type Route, type Share } from "./lib/trigger.ts";
 import { mcpThreads, type OpenSlack, type ReadThread } from "./lib/thread-read.ts";
 import { ToolRefusal } from "../mcp-gateway/lib/route.ts";
-import type { WriteAction } from "../../slack-router/wire.ts";
+import type { RouterWriteAction } from "../../slack-router/wire.ts";
 import { failedAnswersNaming, profileAnswer, startSlackStub, startThreadGateway, threadAnswer, type Message } from "./testing.ts";
 
 const temp = tempDirs();
@@ -63,7 +63,7 @@ async function rig(thread: Message[], { readThread: reader, auth = ownerId, team
   const captured: string[] = [];
   const logged: string[] = [];
   let now = 1_700_000_100_000;
-  const written: Array<{ eventId: string } & WriteAction> = [];
+  const written: Array<{ eventId: string } & RouterWriteAction> = [];
   let refusing = false;
   const reading = { count: 0, failing: undefined as string | undefined, stalls: [] as Array<Promise<void>>, waiters: [] as Array<() => void> };
   const gateway: OpenSlack = async () => ({
@@ -95,7 +95,7 @@ async function rig(thread: Message[], { readThread: reader, auth = ownerId, team
   const launched = () => t3.rpcCalls.filter((call) => call.tag === "orchestration.launchThread").map((call) => call.payload as { title: string; commandId: string; initialMessage: { text: string } });
   const writes = () => [
     ...slack.calls.filter((call) => call.method.startsWith("reactions.add") || call.method.startsWith("reactions.remove") || call.method.startsWith("chat.post")).map((call) => `${call.method} ${call.args.timestamp ?? call.args.text}`),
-    ...written.map((one) => `${one.action} ${"emoji" in one ? one.emoji : "parts" in one ? one.parts.map((part) => ("url" in part ? `<${part.url}|${part.label}>` : part.text)).join("") : one.text}`),
+    ...written.map((one) => `${one.action} ${"emoji" in one ? one.emoji : "parts" in one ? one.parts.map((part) => ("url" in part ? `<${part.url}|${part.label}>` : part.text)).join("") : "text" in one ? one.text : one.action}`),
   ];
   const told = () => written.filter((one) => one.action === "ephemeral").map((one) => ("parts" in one ? one.parts.map((part) => ("url" in part ? `<${part.url}|${part.label}>` : part.text)).join("") : ""));
   const reads = {
@@ -755,7 +755,7 @@ describe("a saved thread the hub follows through the router", () => {
     { user: "U0OTHER", ts: "1700000000.000100", text: "checkout is broken", reactions: [{ name: "brain", users: [ownerId] }] },
     { user: ownerId, ts: "1700000000.000200", text: "on it" },
   ];
-  const marks = (written: Array<{ eventId: string } & WriteAction>) => written.filter((one) => one.action !== "ephemeral").map((one) => `${one.eventId} ${one.action} ${"emoji" in one ? one.emoji : ""}`);
+  const marks = (written: Array<{ eventId: string } & RouterWriteAction>) => written.filter((one) => one.action !== "ephemeral").map((one) => `${one.eventId} ${one.action} ${"emoji" in one ? one.emoji : ""}`);
 
   test("saves a reply once the thread has been quiet for 30 minutes, and the bot leaves the capture's :white_check_mark: as it is", async () => {
     const thread = replies();

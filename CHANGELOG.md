@@ -21,6 +21,19 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   `proof-preview/`, beside the proof tree, so no Hedge version reads them as
   proof. `hedge proof gate` runs the judge again once its other checks pass.
 
+### The gh guard sends issue body edits over REST
+
+- `gh issue edit` with `--body` or `--body-file` changes the body over
+  GitHub's GraphQL API, whose quota every agent on the account shares. The
+  gh guard now refuses it and prints, as a template, the two REST calls
+  that make the same edit: a `jq` call that writes the payload to a file of
+  its own, and
+  `gh api -X PATCH repos/<owner>/<repo>/issues/<number> --hostname <host> --input <payload file>`,
+  once for each issue, with the issue's own host. A body given on the
+  command line or from stdin goes to a body file first.
+- Title, label, and assignee edits with `gh issue edit` pass as before, and
+  so does a body edit with `--attach`, whose upload REST cannot make.
+
 ### `hedge decision gates` prints the gate rows of the decision ledger
 
 _2026-12-08 · [#654](https://github.com/PostHog/hedge/pull/654) · [60da64a](https://github.com/PostHog/hedge/commit/60da64a850bc6a00460cc6ea71f18c770c580657)_

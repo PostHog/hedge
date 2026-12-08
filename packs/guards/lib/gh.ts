@@ -35,7 +35,7 @@ const valuedFlags: Record<string, string> = {
   "pr list": "-A --author -a --assignee -B --base -H --head -l --label -L --limit -S --search -s --state --app --json -q --jq -t --template",
   "issue create": "-a --assignee -b --body -F --body-file -l --label -m --milestone -p --project -T --template -t --title --recover",
   "issue comment": "-b --body -F --body-file",
-  "issue edit": "--add-assignee --add-label --add-project --remove-assignee --remove-label --remove-project -b --body -F --body-file -m --milestone -t --title",
+  "issue edit": "--add-assignee --add-blocked-by --add-blocking --add-label --add-project --add-sub-issue --attach --parent --remove-assignee --remove-blocked-by --remove-blocking --remove-label --remove-project --remove-sub-issue --type -b --body -F --body-file -m --milestone -t --title",
   "issue view": "--json -q --jq -t --template",
   "issue close": "-c --comment -r --reason",
   "issue reopen": "-c --comment",
@@ -178,6 +178,15 @@ function exposure(gh: Gh, person: string): string | undefined {
   return undefined;
 }
 
+const issueBodyReason = "Hedge blocked this command: gh issue edit changes the body over GitHub's GraphQL API, "
+  + "whose quota every agent on this account shares, and a map or ticket edit fails when it runs out. Edit the body over REST instead, in two calls of their own. "
+  + "First write the body as a JSON payload to a new file of this edit's own, such as `jq -n --rawfile body <body file> '{body: $body}' > <payload file>`; "
+  + "for a body given on the command line or from stdin, write its exact text to a body file first, so no quoting changes it. "
+  + "Then send it: `gh api -X PATCH repos/<owner>/<repo>/issues/<number> --hostname <host> --input <payload file>`, naming each issue's own host, github.com included, once for each issue the edit named. "
+  + "Edit the title, labels and assignees with gh issue edit as before.";
+
+const editsIssueBody = (gh: Gh) => gh.group === "issue" && gh.action === "edit" && !values(gh, "--attach").some((file) => file.trim()) && ["-b", "--body", "-F", "--body-file"].some((flag) => gh.flags.has(flag));
+
 const destinationFields = new Set(["owner", "new_owner", "organization", "org"]);
 const placeholders = new Set(["{owner}", ":owner"]);
 const plainName = /^[A-Za-z0-9._-]+$/;
@@ -216,6 +225,8 @@ function restSearchOwners(gh: Gh, endpoint: string): string[] {
   return [...inUrl, ...inFields].flatMap(qualifiedOwners);
 }
 
+const issueReferenceFlags = ["--parent", "--add-sub-issue", "--remove-sub-issue", "--add-blocked-by", "--remove-blocked-by", "--add-blocking", "--remove-blocking"];
+
 function owners(gh: Gh, repoVariable: string | undefined): string[] {
   const listed = (...names: string[]) => values(gh, ...names).flatMap((value) => value.split(","));
   const repos = listed("-R", "--repo");
@@ -229,6 +240,7 @@ function owners(gh: Gh, repoVariable: string | undefined): string[] {
   if (gh.group === "repo" && gh.action === "sync") found.push(...values(gh, "-s", "--source").map(repoOwner));
   if (gh.group === "repo" && gh.action === "create") found.push(...values(gh, "-p", "--template").map(repoOwner));
   if (gh.group === "issue" && gh.action === "transfer" && gh.operands[1]) found.push(repoOwner(gh.operands[1]));
+  if (gh.group === "issue" && gh.action === "edit") found.push(...listed(...issueReferenceFlags).map((reference) => reference.trim().match(githubUrl)?.[1] ?? ""));
   if (gh.group === "label" && gh.action === "clone" && target) found.push(repoOwner(target));
   if (gh.group === "pr") found.push(...values(gh, "-H", "--head").filter((head) => head.includes(":")).map((head) => head.split(":")[0]));
   if (gh.group === "skill" && target && !githubUrl.test(target)) found.push(repoOwner(target));
@@ -372,7 +384,7 @@ export function ghRisk(command: string, allowed: ReadonlySet<string> | null, per
     const narrowed = allowRuleRisk(ghArgs, writes, allowRules, person);
     if (narrowed) return narrowed;
     if (values(gh, "--help").some((value) => !/^(?:0|f|false)$/i.test(value))) continue;
-    const risk = exposure(gh, person);
+    const risk = exposure(gh, person) ?? (editsIssueBody(gh) ? issueBodyReason : undefined);
     if (risk) return risk;
     if (!allowed) continue;
     for (const owner of owners(gh, env.get("GH_REPO") ?? inheritedRepo)) {
