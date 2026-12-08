@@ -2,7 +2,7 @@ import { normalized, t3ThreadWords, type HeardAnswer, type ThreadWord, type Thre
 import { renderReport } from "./decision-report.ts";
 import { laneSecretLines } from "../../hub/lib/secret-lane-source.ts";
 import { readPullRequest, runIn } from "./pr-ci.ts";
-import { gapKind, refuseInstructionQuote, usedAnswer } from "./proof.ts";
+import { gapKind, refuseInstructionQuote, roundQuestion, usedAnswer } from "./proof.ts";
 import { commandModes, t3Threads, type Modes, type ReadThreads } from "./mode.ts";
 import {
   answerUse, sameThread, askClasses, gateOverride, keepOpenChoice, isMergeCard, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
@@ -184,6 +184,18 @@ function fitsMergeCard(scope: Scope): ((heard: HeardAnswer) => void) | undefined
     if (scope.prs.length !== 1 || !ref) throw new Error("A merge card names exactly one PR: record each PR's card on its own with its own --pr");
     if (!isMergeCard(heard.answered, ref, head)) throw new Error(`The question the user answered is not the merge card. A merge card asks exactly "${mergeCardQuestion(ref, head)}", and only to lift an agent's proof gaps it adds " An agent accepted <each held decision as the merge hook names it, such as d-1a2b3c4d for live-run/prod-shape>, joined by commas."; ask them again with that question. The question: ${heard.answered}`);
     if (!cardChoices.map(normalized).includes(normalized(heard.words))) throw new Error(`The user chose "${heard.words}", not "${mergeCardChoice}" or "${keepOpenChoice}". The merge stays held`);
+  };
+}
+
+function refusingRoundAnswer(inner: ((heard: HeardAnswer) => void) | undefined): (heard: HeardAnswer) => void {
+  return (heard) => {
+    if (normalized(heard.answered).startsWith(normalized(roundQuestion))) {
+      const [, repository = "<owner/repo>", pr = "<n>"] = /#?\s*([\w.-]+\/[\w.-]+)#(\d+)/.exec(heard.answered) ?? [];
+      throw new Error(`The user's "${heard.words}" answers a review-round card. hedge decision record would use it up, and the read would then refuse it. `
+        + `Pass it to the read instead: hedge proof review --repo ${repository} --pr ${pr} --override '${heard.at.slice(0, 10)} "${heard.words}"' --thread ${heard.thread}, with the --scope and --base that hedge proof printed. `
+        + "Ask any design question that came with it as its own question");
+    }
+    inner?.(heard);
   };
 }
 
@@ -372,7 +384,7 @@ async function record(parsed: Parsed, context: DecisionContext, ledger: Ledger) 
     decision = await decideAlone({ ...scope, question: required(parsed, "--question"), answer: required(parsed, "--answer"), rejected: required(parsed, "--rejected"), reason: required(parsed, "--reason"), thread: parsed.options.get("--thread"), link: parsed.options.get("--link") }, { ...context, modes: modesOf(context) }, ledger);
   } else if (mark === "👤" || mark === "👍") {
     for (const option of ["--question", "--answer", "--rejected", "--reason", "--link"]) if (parsed.options.has(option)) throw new Error(`${option} belongs to the agent's own decision. The user's decision takes its question and answer from T3`);
-    decision = await hearUser({ ...scope, mark, keepOwed, thread: parsed.options.get("--thread"), words: parsed.options.get("--words"), message: parsed.options.get("--message"), fits: fitsOverride(scope) ?? fitsMergeCard(scope) }, context, ledger);
+    decision = await hearUser({ ...scope, mark, keepOwed, thread: parsed.options.get("--thread"), words: parsed.options.get("--words"), message: parsed.options.get("--message"), fits: refusingRoundAnswer(fitsOverride(scope) ?? fitsMergeCard(scope)) }, context, ledger);
   } else throw new Error("--mark takes 👤 (the user's own answer), 👍 (they accepted the recommended default) or 🤖 (the agent's own decision)");
   const decisions = await appendDecision(ledger, decision);
   context.print(decisionLine(decision));

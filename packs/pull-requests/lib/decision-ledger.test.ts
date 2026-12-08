@@ -1023,3 +1023,18 @@ test("in mode supervised, an agent's round whose decision the hub already holds 
   expect((await pr.hedge("review-finish", "--round", "final-1", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
   expect(hubLines(hub.remote)).toHaveLength(1);
 });
+
+test("a review-round answer recorded as a decision refuses, names the --override command, and stays free for that read", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "new\n");
+  pr.choose("Run one more round");
+
+  for (const mark of ["👤", "👍"]) {
+    await expect(pr.decide("record", "--mark", mark, "--class", "review", "--pr", "example/product#42"))
+      .rejects.toThrow(`answers a review-round card. hedge decision record would use it up, and the read would then refuse it. Pass it to the read instead: hedge proof review --repo example/product --pr 42 --override '2026-10-25 "Run one more round"' --thread mcp:thread-1`);
+  }
+  await expect(pr.decide("record", "--mark", "👤", "--class", "scope", "--pr", "example/product#42", "--words", `2026-10-25 "Run one more round"`)).rejects.toThrow("answers a review-round card");
+  expect(ledgerDecisions(pr)).toEqual([]);
+
+  expect((await pr.hedge(...overrideStart)).code).toBe(0);
+});
