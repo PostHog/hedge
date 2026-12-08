@@ -570,8 +570,19 @@ node of `slack.nodes` over SSH with `hedge slack-trigger send`, and to a
 thread on another linked machine through T3's link. It sends over SSH only
 when exactly one node of `slack.nodes` recorded that machine's link. It
 sends only to a thread that is still open: it does not reopen a settled
-thread. The message waits behind an active turn or an open question, so it
-keeps open cards.
+thread. A node gets `hedge slack-trigger send --open-only`, and a node with an
+older Hedge refuses that flag before it reads the message, so the hub says to
+run `hedge update` there. T3's tool for a linked machine has no open-only
+choice, so the hub reads the thread's state right before it sends. The
+message waits behind an active turn or an open question, so it keeps open
+cards.
+
+Right before the hub hands the message to T3 or to SSH, it checks again that
+`slack.shortcuts` and `slack.router` still name the paired router and that
+the pairing did not change. When the router ends the connection because the
+hub was paired again or another pairing took over, the hub drops the requests
+that wait, and sends none of them. When Hedge stops, the requests that did
+not start to send wait for the next start.
 
 The hub saves each request before it answers the router, without the
 message text. When the same request comes again, such as after the

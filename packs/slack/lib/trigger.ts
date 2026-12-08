@@ -360,10 +360,12 @@ export function holdShortcut(path: string, entry: PendingShortcut): boolean {
   });
 }
 
-export function markShortcutDispatched(path: string, eventId: string, fields: Pick<PendingShortcut, "routeKind" | "threadTitle" | "threadUrl">) {
-  updateState(path, (state) => {
+export function markShortcutDispatched(path: string, eventId: string, fields: Pick<PendingShortcut, "routeKind" | "threadTitle" | "threadUrl">): boolean {
+  return updateState(path, (state) => {
     const held = state.pendingShortcuts?.[eventId];
-    if (held) state.pendingShortcuts![eventId] = { ...held, ...fields, dispatched: true };
+    if (!held || held.dispatched) return false;
+    state.pendingShortcuts![eventId] = { ...held, ...fields, dispatched: true };
+    return true;
   });
 }
 
@@ -611,6 +613,7 @@ function settleSend(key: string, deps: TriggerDeps, { threadKey, target, thread,
     deps.log(`${key}: ${answer.gone}, so it starts a new thread`);
     return "launch";
   }
+  if ("revoked" in answer) return { failed: answer.revoked, thread, target };
   if (answer.upgrading) {
     const first = updateState(deps.statePath, (state) => {
       const entry = state.pending[key];

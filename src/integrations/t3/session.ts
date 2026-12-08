@@ -213,7 +213,8 @@ export async function withT3Session<T>(run: (client: T3HttpClient) => Promise<T>
   const revoked = await revokeEach(server, runCli, issued);
   const revokeFailure = revoked.failures.length ? `T3 auth session revoke failed: ${revoked.failures.join("; ")}` : undefined;
   if ("error" in outcome) {
-    if (revokeFailure && outcome.error instanceof Error) outcome.error.message += `; ${revokeFailure}`;
+    if (revokeFailure && options.revokeFailed) options.revokeFailed(revokeFailure, revoked.exits);
+    else if (revokeFailure && outcome.error instanceof Error) outcome.error.message += `; ${revokeFailure}`;
     throw outcome.error;
   }
   if (revokeFailure && !options.revokeFailed) throw new Error(revokeFailure);

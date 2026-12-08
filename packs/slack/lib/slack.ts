@@ -1,4 +1,4 @@
-export type SlackApi = (method: string, args: Record<string, string | undefined>) => Promise<Record<string, any>>;
+export type SlackApi = (method: string, args: Record<string, string | undefined>, signal?: AbortSignal) => Promise<Record<string, any>>;
 export type Sleep = (ms: number, signal?: AbortSignal) => Promise<void>;
 
 export const slackApiBase = "https://slack.com/api";
@@ -55,10 +55,10 @@ export const refusedWith = (error: unknown, method: string, codes: readonly stri
 const isRecord = (value: unknown): value is Record<string, any> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 export function slackApi(token: string, base = slackApiBase, sleep: Sleep = wait): SlackApi {
-  return async (method, args) => {
-    const response = await post(token, base, sleep, method, args);
+  return async (method, args, signal) => {
+    const response = await post(token, base, sleep, method, args, signal);
     if (response.status !== 200) throw new SlackTrouble(`${method}: HTTP ${response.status}`);
-    const result: unknown = await response.json().catch(() => undefined);
+    const result: unknown = await untilAborted(response.json(), signal).catch(() => undefined);
     if (isRecord(result) && result.ok === true) return result;
     if (!isRecord(result) || result.ok !== false || typeof result.error !== "string") throw new SlackTrouble(`${method}: Slack answered in a form Hedge cannot read`);
     throw new SlackRefusal(method, result.error);

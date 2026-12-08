@@ -10,7 +10,7 @@ import { peerEnvironmentOf } from "../../hub/lib/peers.ts";
 import { catalogLimits, catalogOf, routeKeyOf, routeOf, threadCatalog, titleCheck, type CatalogReader, type Delivery, type ShortcutDeps } from "./shortcut.ts";
 import { isKeptForBoxes, isNodeName } from "../../../src/hub/names.ts";
 import type { Secrets, Threads } from "../../../src/sdk/index.ts";
-import { launchHere, launchOnBox, launchOnNodes, realTimer, spawnRun, titleWaitMs, usagePrefix, type Launch, type LaunchRequest, type Run, type Send, type SendRequest, type Timer } from "./launch.ts";
+import { launchHere, launchOnBox, launchOnNodes, realTimer, spawnRun, titleWaitMs, openOnlyFlag, usagePrefix, type Launch, type LaunchRequest, type Run, type Send, type SendRequest, type Timer } from "./launch.ts";
 import { isReadOnlyUserGrant, scopesBeyondReading } from "../../../slack-router/scopes.ts";
 import { ackEmoji, capturedEmoji, capturingEmoji, clockSkewMs } from "./marker.ts";
 import { authTest, slackApiBase, type Sleep } from "./slack.ts";
@@ -57,7 +57,7 @@ export type SlackCommandDeps = {
   exit?: (code: number) => void;
 };
 
-export const usage = `${usagePrefix} pair [--agent] | check | launch | title | send`;
+export const usage = `${usagePrefix} pair [--agent] | check | launch | title | send [${openOnlyFlag}]`;
 
 const oldAppSecret = ".config/hedge/secrets/slack/app";
 const memberId = /^[UW][A-Z0-9]+$/;
@@ -145,11 +145,12 @@ export const sendHere = (deps: Pick<SlackCommandDeps, "home" | "print">): Send =
 
 export async function slackTrigger(args: string[], deps: SlackCommandDeps): Promise<number> {
   const [mode = "", ...rest] = args;
-  const agent = mode === "pair" && rest.length === 1 && rest[0] === "--agent";
-  if ((rest.length && !agent) || !["pair", "check", "launch", "title", "send"].includes(mode)) return deps.print(usage), 2;
+  const flagged = rest.length === 1 && ((mode === "pair" && rest[0] === "--agent") || (mode === "send" && rest[0] === openOnlyFlag));
+  const agent = flagged && mode === "pair";
+  if ((rest.length && !flagged) || !["pair", "check", "launch", "title", "send"].includes(mode)) return deps.print(usage), 2;
   if (mode === "launch") return launchFromStdin(deps);
   if (mode === "title") return titleFromStdin(deps);
-  if (mode === "send") return sendFromStdin(deps);
+  if (mode === "send") return sendFromStdin(deps, flagged);
   if (mode === "pair") return pairSharedApp(deps, agent);
   captureEmojiOf(deps, !!captureHandler(deps.env, deps.run ?? spawnRun));
   emojiName(deps.slackEmoji(), "slack.emoji");
@@ -203,11 +204,17 @@ async function localEnvironment(client: T3HttpClient): Promise<string | undefine
   return typeof answer?.environmentId === "string" ? answer.environmentId : undefined;
 }
 
-const approvalRefusal = /approval|runtime.?mode|escalation/i;
-const linkedFailure = (error: unknown): Delivery =>
-  error instanceof T3ToolError ? { failed: "linked send refused", notSent: true, ...(approvalRefusal.test(`${error.code} ${error.message}`) ? { approval: true as const } : {}) } : { failed: "linked send failed", unknown: true };
+const approvalCode = /approval|runtime_mode|escalation/;
+const rejectedCodes = new Set(["invalid_params", "invalid_arguments", "invalid_request", "capability_denied", "not_found", "thread_not_found", "validation_error"]);
+export const linkedFailure = (error: unknown): Delivery => {
+  if (!(error instanceof T3ToolError)) return { failed: "linked send failed", unknown: true };
+  if (approvalCode.test(error.code)) return { failed: "linked send refused", notSent: true, approval: true };
+  return rejectedCodes.has(error.code) ? { failed: "linked send refused", notSent: true } : { failed: "linked send failed", unknown: true };
+};
 
-async function sendLinked(client: T3HttpClient, environmentId: string, threadId: string, text: string, commandId: string, dispatching: () => void): Promise<Delivery> {
+const withdrawn: Delivery = { revoked: "the sender withdrew the message before it was sent" };
+
+async function sendLinked(client: T3HttpClient, environmentId: string, threadId: string, text: string, commandId: string, dispatching: () => void, beforeDispatch?: () => Promise<boolean>): Promise<Delivery> {
   const detail = await readLinkedThread(client, environmentId, { threadId, limit: 1, maxCharsPerItem: 1 }).then(
     (read) => read,
     (error: unknown) => (error instanceof T3ToolError && error.code === "thread_not_found" ? ("gone" as const) : ("unread" as const)),
@@ -215,6 +222,7 @@ async function sendLinked(client: T3HttpClient, environmentId: string, threadId:
   if (detail === "gone") return { gone: "not found" };
   if (detail === "unread") return { failed: "linked read failed", notSent: true };
   if (detail.thread.settled || detail.thread.archived) return { gone: "settled" };
+  if (beforeDispatch && !(await beforeDispatch())) return withdrawn;
   dispatching();
   return sendLinkedMessage(client, environmentId, threadId, text, "queue", `hedge-shortcut:${commandId}`).then((sent): Delivery => ({ sent: sent.delivery }), linkedFailure);
 }
@@ -260,11 +268,11 @@ export function shortcutsFor(deps: SlackCommandDeps, run: Run, { owner, now, log
   return {
     owner, statePath, now, log,
     catalog: threadCatalog({ read: catalogReader(deps, nodes, revokeFailed), now, log, clean: titleCheck(statePath) }),
-    send: async ({ route, threadId }, { commandId, text }) => {
-      if (route.kind === "local") return sendHere({ home: deps.home, print: log })({ threadId, commandId, text, openOnly: true });
-      if (route.kind === "node") return onNodes.send!({ where: route.node, threadId, commandId, text, openOnly: true });
+    send: async ({ route, threadId }, { commandId, text, beforeDispatch }) => {
+      if (route.kind === "local") return sendHere({ home: deps.home, print: log })({ threadId, commandId, text, openOnly: true, beforeDispatch });
+      if (route.kind === "node") return onNodes.send!({ where: route.node, threadId, commandId, text, openOnly: true, beforeDispatch });
       let dispatching = false;
-      return withT3Session((client) => sendLinked(client, route.environmentId, threadId, text, commandId, () => void (dispatching = true)), { home: deps.home, scopes: steerScopes, runCli: runT3CliAsync, revokeFailed })
+      return withT3Session((client) => sendLinked(client, route.environmentId, threadId, text, commandId, () => void (dispatching = true), beforeDispatch), { home: deps.home, scopes: steerScopes, runCli: runT3CliAsync, revokeFailed })
         .catch((): Delivery => (dispatching ? { failed: "linked send failed", unknown: true } : { failed: "linked session failed", notSent: true }));
     },
   };
@@ -534,10 +542,10 @@ async function launchFromStdin(deps: SlackCommandDeps): Promise<number> {
   return 0;
 }
 
-async function sendFromStdin(deps: SlackCommandDeps): Promise<number> {
+async function sendFromStdin(deps: SlackCommandDeps, openOnlyFlagged: boolean): Promise<number> {
   const { threadId, commandId, text, openOnly } = JSON.parse(await deps.readStdin()) as Partial<SendRequest>;
   if (typeof threadId !== "string" || !threadId || typeof commandId !== "string" || !commandId || typeof text !== "string") throw new Error("hedge slack-trigger send reads {\"threadId\", \"commandId\", \"text\"} as JSON on standard input");
-  const answer = await sendHere(deps)({ threadId, commandId, text, ...(openOnly === true ? { openOnly } : {}) });
+  const answer = await sendHere(deps)({ threadId, commandId, text, ...(openOnlyFlagged || openOnly === true ? { openOnly: true as const } : {}) });
   deps.print(JSON.stringify(answer));
   return "failed" in answer ? 1 : 0;
 }

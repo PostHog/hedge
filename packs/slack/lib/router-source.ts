@@ -10,7 +10,9 @@ export type RouterFollow = {
   admit: (event: Record<string, unknown>, ended: AbortSignal, claim: () => Promise<boolean>, eventId: string) => Promise<(() => void) | void>;
   link?: RouterLink;
   listThreads?: (query: string) => Promise<ThreadOption[] | undefined>;
+  listAllowed?: () => Promise<boolean>;
   ready?: () => void;
+  onTerminalEnd?: (reason: "superseded" | "re-pair") => void;
   renew: (credential: string) => Promise<boolean>;
   grant?: () => Promise<"ok" | "retry" | "refused">;
   log: (line: string) => void;
@@ -210,8 +212,22 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
     if (fenced) end();
   };
   const listThreads = deps.link ? deps.listThreads : undefined;
+  const refuseList = async (requestId: string) => {
+    const allowed = !ended.signal.aborted && (await Promise.resolve().then(() => deps.listAllowed?.() ?? true).catch(() => false));
+    if (allowed && !ended.signal.aborted) send({ type: "threads-list", requestId, options: [] });
+  };
+  const warm = async (list: (query: string) => Promise<ThreadOption[] | undefined>) => {
+    if (listing >= threadListLimits.running) return;
+    listing += 1;
+    try {
+      await list("");
+    } catch {
+    } finally {
+      listing -= 1;
+    }
+  };
   const answerThreads = async (requestId: string, query: string, list: (query: string) => Promise<ThreadOption[] | undefined>) => {
-    if (listing >= threadListLimits.running || query.length > threadListLimits.query) return void send({ type: "threads-list", requestId, options: [] });
+    if (listing >= threadListLimits.running || query.length > threadListLimits.query) return refuseList(requestId);
     listing += 1;
     try {
       const options = await Promise.resolve().then(() => list(query)).then((listed) => (listed === undefined ? undefined : sanitizedOptions(listed)), () => []);
@@ -250,7 +266,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
     const bytes = Buffer.byteLength(text);
     const frame = readFrame(text);
     if (!frame) return drop("the router sent a message Hedge cannot read");
-    if (frame.type === "re-pair" || frame.type === "superseded") return void ((session.end = frame.type), end());
+    if (frame.type === "re-pair" || frame.type === "superseded") return void ((session.end = frame.type), deps.onTerminalEnd?.(frame.type), end());
     if (frame.type === "challenge" && !challenged && isText(frame.nonce)) {
       const nonce = frame.nonce;
       challenged = true;
@@ -266,7 +282,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
       serverShortcuts = frame.shortcuts === true && !!listThreads;
       log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`);
       opened(frame.writes === true, { agentReactions: frame.agentReactions === true, status: frame.status === true });
-      if (serverShortcuts) void Promise.resolve().then(() => listThreads?.("")).catch(() => {});
+      if (serverShortcuts && listThreads) void warm(listThreads);
       return void deps.ready?.();
     }
     if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && frame.granted === false && frame.retryable === true) return answerClaim(new Error("the router could not record the mark's claim, so it hands the mark over again"));

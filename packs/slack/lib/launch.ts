@@ -119,10 +119,12 @@ export function launchOnNodes(nodes: string[], run: Run, turn: () => number): La
     return { failed, claim: { box: node }, ...(answer.reachedT3 || answer.failed === undefined ? { reachedT3: true as const } : {}) };
   };
   launch.place = () => ({ box: nodes[turn() % nodes.length]! });
-  launch.send = async ({ where, ...request }) => {
+  launch.send = async ({ where, beforeDispatch, ...request }) => {
     if (!isNodeName(where) || !nodes.includes(where)) return { gone: `${where} is not one of slack.nodes` };
-    const ran = await run(onHost(where, ["slack-trigger", "send"], keepAlive), JSON.stringify(request), { timeoutMs: nodeLaunchLimitMs });
-    if (ran.code === 2 && `${ran.stdout}\n${ran.stderr}`.includes(usagePrefix)) return { failed: `${where} runs a Hedge without hedge slack-trigger send`, upgrading: true };
+    if (beforeDispatch && !(await beforeDispatch())) return { revoked: "the sender withdrew the message before it was sent" };
+    const command = ["slack-trigger", "send", ...(request.openOnly ? [openOnlyFlag] : [])];
+    const ran = await run(onHost(where, command, keepAlive), JSON.stringify(request), { timeoutMs: nodeLaunchLimitMs });
+    if (ran.code === 2 && `${ran.stdout}\n${ran.stderr}`.includes(usagePrefix)) return { failed: `${where} runs a Hedge without hedge slack-trigger ${command.slice(1).join(" ")}`, upgrading: true, notSent: true };
     const answer = sendAnswerOf(lastLine(ran.stdout));
     if (answer && !("failed" in answer) && ran.code === 0) return answer;
     const failed = `hedge slack-trigger send on ${where}: ${answer && "failed" in answer ? answer.failed : why(ran)}`;
@@ -138,6 +140,7 @@ export function launchOnNodes(nodes: string[], run: Run, turn: () => number): La
 }
 
 export const usagePrefix = "Usage: hedge slack-trigger";
+export const openOnlyFlag = "--open-only";
 const steerStates: SteerState[] = ["accepted", "queued", "held", "reopened", "closed"];
 const isSteerState = (value: unknown): value is SteerState => steerStates.includes(value as SteerState);
 
