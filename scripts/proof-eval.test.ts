@@ -123,11 +123,15 @@ test("a read that fails, or answers in prose with no finding list, is reported a
   evalCase("silent", { verdict: "clean" });
   evalCase("refusal", { verdict: "clean" });
   answer("refusal", "I cannot perform this review because the source files are unavailable.");
+  evalCase("listed-refusal", { verdict: "clean" });
+  answer("listed-refusal", "- I cannot perform this review because the source files are unavailable.");
+  evalCase("tests-only", { verdict: "clean" });
+  answer("tests-only", "TESTS:\n- src/parse.test.ts:4 | asserts on a mock");
 
   const { code, report } = await evaluate();
 
   expect(code).toBe(1);
-  expect(report.summary.failed.sort()).toEqual(["refusal: the answer lists no findings and does not say No findings.", "silent: empty answer"]);
+  expect(report.summary.failed.sort()).toEqual(["listed-refusal: the answer lists no findings and does not say No findings.", "refusal: the answer lists no findings and does not say No findings.", "silent: empty answer"]);
 });
 
 test("a location without a file extension is matched too", async () => {

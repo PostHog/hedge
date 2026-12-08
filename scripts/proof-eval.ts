@@ -27,15 +27,16 @@ const finalRead: Reviewer = {
     lens: panelLenses.get("correctness")!.text, deltaOnly: "quiet", answered: earlierAnswers(evalCase.reads, historyCap),
   }),
   findings: (answer) => {
-    const items = reviewedFindings(answer);
-    if (items.some((text) => !fieldsOutsideCode(text))) return undefined;
-    return items.map((text) => {
-      const fields = fieldsOutsideCode(text)!;
-      const severity = statedSeverity(fields);
-      return { place: placeIn(fields.join(" | ")), blocks: severity === "blocker" || severity === "major" };
+    const rated = reviewedFindings(answer).map((text) => {
+      const fields = fieldsOutsideCode(text) ?? [text];
+      return { fields, severity: statedSeverity(fields) };
     });
+    const readable = !rated.length || rated.some(({ severity }) => severity) || testsBlock.test(answer);
+    return readable ? rated.map(({ fields, severity }) => ({ place: placeIn(fields.join(" | ")), blocks: severity === "blocker" || severity === "major" })) : undefined;
   },
 };
+
+const testsBlock = /^\s*(?:#+\s*)?\**TESTS\b/m;
 
 const reviewers: Record<string, Reviewer> = { final: finalRead };
 
