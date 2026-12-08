@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, posix } from "node:path";
+import { inflateSync } from "node:zlib";
 import type { LoadedPack, PackManifest } from "../src/pack/types.ts";
 import { tempDirs } from "../src/testing/git.ts";
 import { spawnAsync } from "../src/testing/spawn.ts";
@@ -479,7 +480,7 @@ describe("the site build", () => {
     expect(held.length).toBeGreaterThan(15);
   });
 
-  const videoPacks = ["hub", "pull-requests", "orchestration", "memory"];
+  const videoPacks = ["hub", "pull-requests", "orchestration", "memory", "slack"];
   const attributesOf = (tag: string): Record<string, string | true | undefined> => Object.fromEntries([...tag.matchAll(/\s([a-z-]+)(?:=(?:"([^"]*)"|'([^']*)'))?/g)].map((match) => [match[1]!, (match[2] ?? match[3]) === undefined || (match[2] ?? match[3]) === "" || (match[2] ?? match[3]) === match[1] ? true : match[2] ?? match[3]]));
   const describedBy = (html: string, tag: string) => String(attributesOf(tag)["aria-describedby"] ?? "").split(" ").map((id) => visibleText(html.match(new RegExp(`<(\\w+)[^>]* id="${id}"[^>]*>([\\s\\S]*?)</\\1>`))?.[2] ?? "").trim());
 
@@ -495,6 +496,7 @@ describe("the site build", () => {
       ["pull-requests", "Watch · 29 s"],
       ["orchestration", "Watch · 30 s"],
       ["memory", "Watch · 29 s"],
+      ["slack", "Watch · 20 s"],
       ["hub", "Watch · 29 s"],
     ]);
     expect(html.match(/<dialog\b/g)).toHaveLength(1);
@@ -542,6 +544,83 @@ describe("the site build", () => {
       expect(shipped.toSorted()).toEqual(expected);
       for (const path of shipped) expect([path, Buffer.from(site[path]!).equals(readFileSync(join(videoDir, posix.basename(path))))]).toEqual([path, true]);
     }
+  });
+
+  const rgbaPngPixels = (bytes: Uint8Array) => {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const width = view.getUint32(16);
+    const height = view.getUint32(20);
+    const chunks: Uint8Array[] = [];
+    for (let offset = 8; offset + 12 <= bytes.length;) {
+      const length = view.getUint32(offset);
+      const kind = Buffer.from(bytes.subarray(offset + 4, offset + 8)).toString("ascii");
+      if (kind === "IDAT") chunks.push(bytes.subarray(offset + 8, offset + 8 + length));
+      offset += 12 + length;
+      if (kind === "IEND") break;
+    }
+    const raw = inflateSync(Buffer.concat(chunks));
+    const stride = width * 4;
+    const pixels = new Uint8Array(height * stride);
+    const paeth = (a: number, b: number, c: number) => {
+      const p = a + b - c;
+      const pa = Math.abs(p - a);
+      const pb = Math.abs(p - b);
+      const pc = Math.abs(p - c);
+      return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+    };
+    for (let y = 0; y < height; y++) {
+      const filter = raw[y * (stride + 1)]!;
+      const row = y * stride;
+      const prev = row - stride;
+      for (let x = 0; x < stride; x++) {
+        const value = raw[y * (stride + 1) + 1 + x]!;
+        const left = x >= 4 ? pixels[row + x - 4]! : 0;
+        const up = y > 0 ? pixels[prev + x]! : 0;
+        const upLeft = y > 0 && x >= 4 ? pixels[prev + x - 4]! : 0;
+        const predictor = filter === 0 ? 0 : filter === 1 ? left : filter === 2 ? up : filter === 3 ? (left + up) >> 1 : paeth(left, up, upLeft);
+        pixels[row + x] = (value + predictor) & 0xff;
+      }
+    }
+    return { width, height, alphaAt: (x: number, y: number) => pixels[(y * width + x) * 4 + 3]! };
+  };
+
+  test("a build ships the downloadable :hedge: Slack emoji PNG unchanged and links it as a step on both Slack pages", async () => {
+    const source = readFileSync(join(root, "page/emoji/hedge.png"));
+    const header = new DataView(source.buffer, source.byteOffset, source.byteLength);
+    expect([source.subarray(0, 8).toString("hex"), header.getUint32(16), header.getUint32(20), source[24], source[25]]).toEqual(["89504e470d0a1a0a", 128, 128, 8, 6]);
+    const decoded = rgbaPngPixels(source);
+    expect([
+      decoded.alphaAt(0, 0),
+      decoded.alphaAt(127, 0),
+      decoded.alphaAt(0, 127),
+      decoded.alphaAt(127, 127),
+      decoded.alphaAt(64, 64),
+    ]).toEqual([0, 0, 0, 0, 255]);
+    const team = await buildSite({ ...withLessons(), audience: "posthog", team: [teamPack()] });
+    for (const site of [files, team]) {
+      const shipped = Object.keys(site).filter((path) => path.startsWith("assets/emoji/"));
+      expect(shipped).toEqual(["assets/emoji/hedge.png"]);
+      expect(Buffer.from(site["assets/emoji/hedge.png"]!).equals(source)).toBe(true);
+    }
+    for (const [route, expectedSrc] of [
+      ["slack/index.html", "../assets/emoji/hedge.png"],
+      ["packs/slack/index.html", "../../assets/emoji/hedge.png"],
+    ] as const) {
+      const document = rendered(route).document;
+      const section = document.getElementById("emoji")!;
+      expect([route, section.tagName, readText(section.querySelector("h2")!)]).toEqual([route, "SECTION", "Add the :hedge: emoji to Slack"]);
+      const preview = section.querySelector("img.emoji-preview")!;
+      expect([route, preview.getAttribute("src"), preview.getAttribute("alt")]).toEqual([route, expectedSrc, "Hedge Slack emoji"]);
+      const download = section.querySelector("a[download]")!;
+      expect([route, download.getAttribute("href"), download.getAttribute("download"), readText(download), download.hasAttribute("data-event")]).toEqual([route, expectedSrc, "hedge.png", "Download hedge.png", false]);
+      const steps = [...section.querySelectorAll("ol li")].map(readText);
+      expect(steps).toHaveLength(4);
+      expect(steps[1]).toContain("Add Emoji");
+      expect(steps[1]).toContain("workspace owner or admin");
+      expect(steps[2]).toContain("name it hedge");
+      expect(steps[3]).toContain("hedge set slack.emoji=hedge");
+    }
+    expect(rendered("packs/hub/index.html").document.getElementById("emoji")).toBeNull();
   });
 
   test("a pack's page shows how the pack works in three to five short steps", () => {
