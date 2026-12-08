@@ -5,7 +5,7 @@ import { startRouter } from "./router.ts";
 import { openToken } from "./seal.ts";
 import type { IntroLimit } from "./intro-limit.ts";
 import type { LimitPerMinute } from "./source-limit.ts";
-import type { StatusLimits } from "./writes.ts";
+import { writeBudgetMs, type StatusLimits } from "./writes.ts";
 import { fromBase64Url, toBase64Url, type HubToRouter, type RouterToHub, type SealedToken } from "./wire.ts";
 
 export type HubKeys = { signing: CryptoKeyPair; signingKey: string; encryption: CryptoKeyPair; encryptionKey: string };
@@ -208,6 +208,17 @@ export async function connectPairedHub(router: TestRouter, person: { team: strin
   const first = await hub.reconnect(credential, { writes: person.writes, shortcuts: person.shortcuts, threadMute: person.threadMute, replyEdit: person.replyEdit, broadcast: person.broadcast });
   const permissions = person.writes && first.type === "ready" ? (await hub.nextOf("permissions")).permissions : undefined;
   return { hub, credential, first, permissions };
+}
+
+export async function arrivedAfter<T>(router: TestRouter, act: () => Promise<T>, method = "chat.postMessage") {
+  const held = router.slackApi.holdBot(method);
+  const acted = await act();
+  await held.callArrived;
+  const answered = router.clock.cleared(writeBudgetMs);
+  held.release();
+  await answered;
+  await new Promise((settled) => setImmediate(settled));
+  return acted;
 }
 
 export async function pairThroughSlack(router: TestRouter, person: { team: string; user: string }, label = "laptop") {

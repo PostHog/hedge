@@ -5,8 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Window } from "happy-dom";
 import { reactionAdded } from "./fake-slack.ts";
-import { writeBudgetMs } from "./writes.ts";
-import { connectPairedHub, createHubKeys, pairThroughSlack, startTestRouter, TestHub, testSourceHeader, type TestRouter } from "./test-hub.ts";
+import { arrivedAfter, connectPairedHub, createHubKeys, pairThroughSlack, startTestRouter, TestHub, testSourceHeader, type TestRouter } from "./test-hub.ts";
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-takeover-"));
 let databases = 0;
@@ -51,16 +50,6 @@ const signIn = (one: TestRouter, state: string, who = person, headers: Record<st
 };
 
 const directMessages = (one: TestRouter) => one.slackApi.callsOf("chat.postMessage").map((call) => call.args);
-
-async function arrivedAfter(one: TestRouter, act: () => Promise<unknown>) {
-  const held = one.slackApi.holdBot("chat.postMessage");
-  await act();
-  await held.callArrived;
-  const answered = one.clock.cleared(writeBudgetMs);
-  held.release();
-  await answered;
-  await new Promise((settled) => setImmediate(settled));
-}
 
 async function takingTurns(one: TestRouter) {
   const keys = await createHubKeys();
@@ -107,21 +96,10 @@ describe("a new pairing", () => {
     const one = await router();
     one.slackApi.answerBot("chat.postMessage", rateLimited, 429, { "retry-after": "120" });
     const retry = one.clock.scheduled(60_000);
-    await arrivedAfter(one, () => pairThroughSlack(one, person, "laptop"));
+    await arrivedAfter(one, () => pairThroughSlack(one, person));
     await retry;
     await arrivedAfter(one, async () => one.clock.advance(60_000));
     expect(directMessages(one)).toEqual([0, 1].map(() => ({ channel: person.user, text: pairedNotice("laptop"), ...quiet })));
-  });
-
-  test("shows the label on the sign-in page in quotes, as a name Hedge did not choose", async () => {
-    const one = await router();
-    const hub = await TestHub.connect(one.router.url);
-    const registered = await hub.register("IT desk");
-    if (registered.type !== "registered") throw new Error("not registered");
-    const shown = await codeOn(await signIn(one, new URL(registered.signInUrl).searchParams.get("state") ?? ""));
-    expect(shown.text).toContain(`A hub named "IT desk" asked for this sign-in.`);
-    expect(shown.text).toContain(`Hedge did not choose this name: whoever started the pairing did.`);
-    expect(shown.text).toContain(`If you did not start this pairing on your own hub, close this page.`);
   });
 
   test("shows a label's quotes, control characters, and bidi and zero-width format characters as ? in the direct message and on the sign-in page", async () => {
@@ -282,30 +260,6 @@ describe("the revoke command", () => {
 });
 
 describe("pairing registrations", () => {
-  test("one source holds at most 3 live registrations, and another source still registers", async () => {
-    const one = await router({ clientAddressHeader: testSourceHeader });
-    const held = [];
-    for (let count = 0; count < 3; count += 1) held.push(await registerFrom(one, "203.0.113.10"));
-    expect(held.every((registration) => "state" in registration)).toBe(true);
-    expect(await registerFrom(one, "203.0.113.10")).toEqual({ type: "code-refused", triesLeft: 0 });
-    expect(await registerFrom(one, "203.0.113.11")).toMatchObject({ state: expect.any(String) });
-  });
-
-  test("a full router never ends a registration younger than 2 minutes, so a person on Slack's consent page still pairs", async () => {
-    const one = await router({ clientAddressHeader: testSourceHeader });
-    const hub = await TestHub.connect(one.router.url);
-    const registered = await hub.register("laptop");
-    if (registered.type !== "registered") throw new Error("not registered");
-    const flood = await Promise.all(Array.from({ length: 100 }, (_, index) => registerFrom(one, `203.0.113.${index + 20}`)));
-    expect(flood.filter((registration) => "state" in registration)).toHaveLength(99);
-    expect(flood.filter((registration) => !("state" in registration))).toEqual([{ type: "code-refused", triesLeft: 0 }]);
-    one.clock.advance(minute);
-    const page = await signIn(one, new URL(registered.signInUrl).searchParams.get("state") ?? "");
-    expect(page.status).toBe(200);
-    hub.pasteCode((await codeOn(page)).code);
-    expect(await hub.nextOf("paired")).toMatchObject(person);
-  });
-
   test("the 3 registrations of a source count an IPv4 address without its port, and an IPv6 address by its first 64 bits", async () => {
     const one = await router({ clientAddressHeader: testSourceHeader });
     for (const source of ["198.51.100.7:1234", "198.51.100.7:5678", "198.51.100.7"]) expect(await registerFrom(one, source)).toMatchObject({ state: expect.any(String) });

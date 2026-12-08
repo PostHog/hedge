@@ -121,7 +121,7 @@ describe("the Slack callback", () => {
     expect(page.status).toBe(200);
     expect(page.headers.get("cache-control")).toBe("no-store");
     expect(shown.label).toBe("work laptop");
-    expect(shown.text).toContain('A hub named "work laptop" asked for this sign-in.');
+    expect(shown.text).toContain('A hub named "work laptop" asked for this sign-in. Hedge did not choose this name: whoever started the pairing did.');
     expect(shown.text).toContain("Copy this pairing code and paste it where it asked for it: into the card your agent opened, or at the hedge slack-trigger pair prompt in your terminal.");
     expect(shown.text).toContain("If you did not start this pairing on your own hub, close this page. Never send this code to anyone: it pairs your Slack with that hub.");
     expect(shown.next).toBe("If your hub asks for six words, run hedge update on it first, then pair again.");

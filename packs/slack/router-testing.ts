@@ -34,7 +34,7 @@ export function pairDeps(home: string, router: TestRouter | string, slackBase: s
   };
 }
 
-export type SlackThread = { channel: string; threadTs: string };
+type SlackThread = { channel: string; threadTs: string };
 export const postsIn = (router: TestRouter, { channel, threadTs }: SlackThread) => router.slackApi.callsOf("chat.postMessage").filter((call) => call.args.channel === channel && call.args.thread_ts === threadTs);
 
 export async function pairHome(home: string, router: TestRouter, slackBase: string, who: Person) {
