@@ -1182,3 +1182,139 @@ WantedBy=default.target
     expect(JSON.parse(readFileSync(join(holdHome, ".local/state/hedge/source-owners.json"), "utf8")).jobRunners.worker).toEqual(["cron", "service"]);
   });
 });
+
+describe("a held service that Hedge cannot trace to a file it wrote", () => {
+  const origin = { trustClass: "third-party" as const, repoKey: "github:example/tools", commitSha: "a".repeat(40) };
+  const worker: PackJob = { id: "worker", command: ["hedge", "worker"], schedule: { every: "always" } };
+  const nightly: PackJob = { id: "nightly", command: ["true"], schedule: { every: "1d", at: "03:00" } };
+  const installed: Plan = {
+    ...plan("linux", []),
+    packs: [{ name: "base", source: "engine", ref: "main", available: true }, { name: "tools", source: "tools", ref: origin.commitSha, available: true, origin }],
+    jobs: [worker, nightly].map((job) => ({ ...job, pack: "tools" })),
+  };
+  const held: Plan = { ...plan("linux", []), gated: [{ source: "tools", repoKey: origin.repoKey, reason: "revoked" }] };
+  const t3 = async () => ({ list: async () => [], upsert: async () => {}, setEnabled: async () => {} });
+  const properties = ["ActiveState", "UnitFileState", "NeedDaemonReload"];
+  type Answer = { code: number; stdout: string; stderr?: string };
+
+  function userManager() {
+    const units = new Map<string, { state: string; enabled: boolean }>();
+    const probe = new Map<string, Answer>();
+    const requests: string[][] = [];
+    const manager = { missing: false, crontab: "" };
+    const run: CommandRunner = async (command, options) => {
+      const line = JSON.stringify(command);
+      if (Bun.deepEquals(command, ["crontab", "-l"])) return { code: 0, stdout: manager.crontab };
+      if (Bun.deepEquals(command, ["crontab", "-"])) return (manager.crontab = options?.input ?? ""), { code: 0, stdout: "" };
+      if (command[0] !== "systemctl" || command[1] !== "--user") throw new Error(`unexpected command: ${line}`);
+      if (manager.missing) return { code: 127, stdout: "", stderr: "systemctl could not start: ENOENT\n" };
+      const [verb, ...rest] = command.slice(2);
+      requests.push(command.slice(2));
+      if (verb === "daemon-reload" && !rest.length) return { code: 0, stdout: "" };
+      const unit = rest.at(-1) ?? "";
+      const flags = rest.slice(0, -1);
+      if (!/^hedge-[A-Za-z0-9._-]+\.service$/.test(unit)) throw new Error(`systemctl got no unit name: ${line}`);
+      const current = units.get(unit) ?? { state: "inactive", enabled: false };
+      if (verb === "show") {
+        const valueOnly = flags.includes("--value");
+        const words = flags.filter((flag) => flag !== "--value").flatMap((flag) => (flag.startsWith("--property=") ? ["-p", flag.slice("--property=".length)] : flag === "--property" ? ["-p"] : flag.startsWith("-p") && flag.length > 2 ? ["-p", flag.slice(2)] : [flag]));
+        const asked = words.flatMap((word, index) => (index % 2 === 0 && word === "-p" && words[index + 1] !== undefined ? words[index + 1]!.split(",") : []));
+        if (!asked.length || words.length !== 2 * words.filter((word) => word === "-p").length || asked.some((name) => !properties.includes(name))) throw new Error(`systemctl show got options it does not take: ${line}`);
+        if (valueOnly && asked.join() === "ActiveState" && probe.has(unit)) return probe.get(unit)!;
+        const value = { ActiveState: current.state, UnitFileState: current.enabled ? "enabled" : "disabled", NeedDaemonReload: "no" } as Record<string, string>;
+        return { code: 0, stdout: asked.map((name) => `${valueOnly ? "" : `${name}=`}${value[name]}\n`).join("") };
+      }
+      const allowed: Record<string, string> = { enable: "", restart: "", stop: "", disable: "--now" };
+      if (!Object.hasOwn(allowed, verb!) || flags.join(" ") !== allowed[verb!]) throw new Error(`systemctl got a verb or option Hedge must not send: ${line}`);
+      if (verb === "enable") units.set(unit, { ...current, enabled: true });
+      if (verb === "restart") units.set(unit, { ...current, state: "active" });
+      if (verb === "stop") units.set(unit, { ...current, state: "inactive" });
+      if (verb === "disable") units.set(unit, { state: "inactive", enabled: false });
+      return { code: 0, stdout: "" };
+    };
+    return { units, probe, requests, manager, adapter: jobsAdapter({ run, engineRoot: engine, t3 }) };
+  }
+
+  const owner = (home: string, id: string) => JSON.parse(readFileSync(join(home, ".local/state/hedge/source-owners.json"), "utf8")).jobs[id];
+
+  async function fileless() {
+    const home = temp.make("home-");
+    const systemd = userManager();
+    expect((await apply(installed, { home, adapters: [systemd.adapter] })).ok).toBe(true);
+    expect(systemd.units.get("hedge-worker.service")?.state).toBe("active");
+    rmSync(join(home, ".config/systemd/user/hedge-worker.service"));
+    rmSync(join(home, ".local/state/hedge/jobs/worker.service"));
+    return { home, systemd, from: systemd.requests.length };
+  }
+
+  const stopTodo = expect.objectContaining({ id: "job:worker", todo: true, say: expect.stringContaining("systemctl --user stop hedge-worker.service") });
+
+  test("keeps the ownership of one that still runs, gives the stop command, and releases it once it stops", async () => {
+    const { home, systemd, from } = await fileless();
+
+    for (const _ of [1, 2]) {
+      const report = await apply(held, { home, adapters: [systemd.adapter] });
+      expect(report.ok).toBe(false);
+      expect(report.findings).toContainEqual(stopTodo);
+      expect(owner(home, "worker")).toBe("tools");
+    }
+    expect(systemd.units.get("hedge-worker.service")).toEqual({ state: "active", enabled: true });
+    expect(systemd.requests.slice(from).filter(([verb]) => verb !== "show")).toEqual([]);
+
+    systemd.units.set("hedge-worker.service", { state: "inactive", enabled: true });
+    const released = await apply(held, { home, adapters: [systemd.adapter] });
+    expect(released.ok).toBe(true);
+    expect(owner(home, "worker")).toBeUndefined();
+  });
+
+  test("releases a held pack whose jobs are only scheduled, also when systemctl cannot start", async () => {
+    const home = temp.make("home-");
+    const systemd = userManager();
+    expect((await apply({ ...installed, jobs: [{ ...nightly, pack: "tools" }] }, { home, adapters: [systemd.adapter] })).ok).toBe(true);
+    systemd.manager.missing = true;
+
+    expect((await apply(held, { home, adapters: [systemd.adapter] })).ok).toBe(true);
+    expect(owner(home, "nightly")).toBeUndefined();
+  });
+
+  test("releases one that systemd reports failed", async () => {
+    const { home, systemd } = await fileless();
+    systemd.units.set("hedge-worker.service", { state: "failed", enabled: true });
+
+    expect((await apply(held, { home, adapters: [systemd.adapter] })).ok).toBe(true);
+    expect(owner(home, "worker")).toBeUndefined();
+  });
+
+  const unclear: Array<[string, Answer]> = [
+    ["a failed probe", { code: 1, stdout: "inactive\n", stderr: "Failed to connect to bus\n" }],
+    ["a missing ActiveState", { code: 0, stdout: "" }],
+    ["a repeated ActiveState", { code: 0, stdout: "inactive\nactive\n" }],
+    ["a garbled answer", { code: 0, stdout: "ActiveState=inactive\n" }],
+    ["an unknown ActiveState", { code: 0, stdout: "parked\n" }],
+    ["a unit that is stopping", { code: 0, stdout: "deactivating\n" }],
+  ];
+
+  test.each(unclear)("keeps the ownership on %s, and stops nothing", async (_, answer) => {
+    const { home, systemd, from } = await fileless();
+    systemd.probe.set("hedge-worker.service", answer);
+
+    const report = await apply(held, { home, adapters: [systemd.adapter] });
+    expect(report.ok).toBe(false);
+    expect(report.findings).toContainEqual(stopTodo);
+    expect(owner(home, "worker")).toBe("tools");
+    expect(systemd.requests.slice(from).filter(([verb]) => verb !== "show")).toEqual([]);
+  });
+
+  test("keeps the ownership when systemctl cannot start, and names the held service before a wanted service stops the run", async () => {
+    const { home, systemd } = await fileless();
+    systemd.manager.missing = true;
+    const wanted: PackJob = { id: "trigger", command: ["hedge", "trigger"], schedule: { every: "always" } };
+
+    const report = await apply({ ...held, jobs: [{ ...wanted, pack: "base" }] }, { home, adapters: [systemd.adapter] });
+    expect(report.ok).toBe(false);
+    expect(report.findings).toContainEqual(stopTodo);
+    expect(report.findings).toContainEqual(expect.objectContaining({ id: "job:worker", say: expect.stringContaining("as in a normal login session, run hedge apply again") }));
+    expect(report.findings).toContainEqual(expect.objectContaining({ id: "jobs:systemd", say: expect.stringContaining("Could not reach systemd's user manager") }));
+    expect(owner(home, "worker")).toBe("tools");
+  });
+});
