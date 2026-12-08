@@ -693,22 +693,23 @@ describe("the gh guard", () => {
   });
 
   test.each([
-    ["gh issue edit 603 --repo acme/app --body-file map.md", "jq -n --rawfile body map.md '{body: $body}' > issue-body.json", "gh api -X PATCH repos/acme/app/issues/603 --input issue-body.json"],
-    ["gh issue edit 603 -R acme/app -F map.md", "jq -n --rawfile body map.md '{body: $body}' > issue-body.json", "gh api -X PATCH repos/acme/app/issues/603 --input issue-body.json"],
-    ["gh issue edit https://github.com/acme/app/issues/7 --body=Done", "jq -n --arg body <the new body> '{body: $body}' > issue-body.json", "gh api -X PATCH repos/acme/app/issues/7 --input issue-body.json"],
-    ["gh -R acme/app issue edit 9 -b Done --title Map", "jq -n --arg body <the new body> '{body: $body}' > issue-body.json", "gh api -X PATCH repos/acme/app/issues/9 --input issue-body.json"],
-    ["gh issue edit 12 --body-file -", "jq -n --rawfile body <the body file> '{body: $body}' > issue-body.json", "gh api -X PATCH repos/<owner>/<repo>/issues/12 --input issue-body.json"],
-  ])("refuses a gh issue edit of the body and names the REST form: %s", (command, payload, patch) => {
+    "gh issue edit 603 --repo acme/app --body-file map.md",
+    "gh issue edit 603 -R acme/app -F map.md",
+    "gh issue edit https://github.com/acme/app/issues/7 --body=Done",
+    "gh -R acme/app issue edit 9 -b Done --title Map",
+    "gh issue edit 23 34 --repo acme/app --body-file \"map draft.md\"",
+    "gh issue edit 12 --body-file -",
+  ])("refuses a gh issue edit of the body and names the REST form as a template: %s", (command) => {
     const reason = refusal(command);
     expect(reason).toContain("GraphQL");
-    expect(reason).toContain(payload);
-    expect(reason).toContain(patch);
+    expect(reason).toContain("`jq -n --rawfile body <body file> '{body: $body}' > <payload file>`");
+    expect(reason).toContain("`gh api -X PATCH repos/<owner>/<repo>/issues/<number> --input <payload file>`");
   });
 
   test.each([
     "gh issue edit 603 --repo acme/app --title Map --add-label map",
     "gh issue edit 603 --repo acme/app --body-file map.md --help",
-    "gh api -X PATCH repos/acme/app/issues/603 --input issue-body.json",
+    "gh api -X PATCH repos/acme/app/issues/603 --input payload.json",
   ])("lets an issue edit that keeps the body, and the REST form, through: %s", (command) => {
     expect(refusal(command)).toBeUndefined();
   });

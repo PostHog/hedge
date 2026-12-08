@@ -10,9 +10,10 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 - `gh issue edit` with `--body` or `--body-file` changes the body over
   GitHub's GraphQL API, whose quota every agent on the account shares. The
-  gh guard now refuses it and prints the two REST calls that make the same
-  edit: a `jq` call that writes the payload, and
-  `gh api -X PATCH repos/<owner>/<repo>/issues/<n> --input issue-body.json`.
+  gh guard now refuses it and prints, as a template, the two REST calls
+  that make the same edit: a `jq` call that writes the payload to a file of
+  its own, and
+  `gh api -X PATCH repos/<owner>/<repo>/issues/<number> --input <payload file>`.
 - Title, label, and assignee edits with `gh issue edit` pass as before.
 
 ### `hedge decision gates` prints the gate rows of the decision ledger
