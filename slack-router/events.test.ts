@@ -157,7 +157,7 @@ describe("routing Slack's events to hubs", () => {
   });
 
   test("keeps the places of at most 10,000 delivered events, and forgets the oldest past that", () => {
-    const events = createSlackEvents({ signatures: createSlackSignatures("unused", () => 0, () => 0), team: "T0000000001", monotonic: () => 0, counts: createCounts(() => 0, () => undefined), routes: { deliver: () => true }, home: { opened: () => undefined, mentioned: () => undefined } });
+    const events = createSlackEvents({ signatures: createSlackSignatures("unused", () => 0), team: "T0000000001", monotonic: () => 0, counts: createCounts(() => 0, () => undefined), routes: { deliver: () => true }, home: { opened: () => undefined, mentioned: () => undefined } });
     const person = { team: "T0000000001", user: "U0000000001" };
     const place = { channel: "C0000000001", ts: "1700000000.000100", threadTs: null };
     for (let index = 0; index <= deliveredLimit; index += 1) events.registerPlace(person, `shortcut:V${index}`, place);
@@ -173,7 +173,7 @@ describe("routing Slack's events to hubs", () => {
     const socket = { send: () => undefined, close: () => undefined };
     routes.attach(person, 7, socket, () => undefined, { shortcuts: true });
     routes.disconnect(person, socket);
-    const events = createSlackEvents({ signatures: createSlackSignatures("unused", () => 0, () => 0), team: "T0000000001", monotonic: () => 0, counts, routes, home: { opened: () => undefined, mentioned: () => undefined } });
+    const events = createSlackEvents({ signatures: createSlackSignatures("unused", () => 0), team: "T0000000001", monotonic: () => 0, counts, routes, home: { opened: () => undefined, mentioned: () => undefined } });
     const place = { channel: "C0000000001", ts: "1700000000.000100", threadTs: "" };
     expect(routes.deliver(person.user, { type: "event", id: "shortcut:V0", team: person.team, event: { type: "hedge_route_to_thread" } }, { generation: 7, requireShortcuts: true, place })).toBe(true);
     events.registerPlace(person, "shortcut:V0", place, 7);

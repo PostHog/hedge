@@ -17,9 +17,7 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   answers 500 to an event on `/slack/events`, it forgets the signature, so
   Slack's retry is taken. A thread search whose signature the router already
   took gets no options instead of 401, so the same search typed again within
-  its second still loads. The router keeps a taken signature
-  for at least 10 minutes on a monotonic clock, so it stays refused when the
-  wall clock moves back within that time.
+  its second still loads.
 - `/slack/interactions` reads the body only as a form with exactly one field,
   `payload`, and answers 400 to any other body, such as a Slack event.
 - Deploy the router. Hubs need no update.

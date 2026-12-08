@@ -72,7 +72,7 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
       },
     );
   };
-  const signatures = createSlackSignatures(options.signingSecret, options.now, options.monotonic);
+  const signatures = createSlackSignatures(options.signingSecret, options.now);
   const events = createSlackEvents({ signatures, team: options.team, monotonic: options.monotonic, counts, routes, home, channelMoved });
   const pairing = createPairing({ slackApp: options.slackApp, team: options.team, credentialKey: options.credentialKey, now: options.now, after: once(options.every), counts, issueGeneration: (person) => store.answered(store.issueGeneration(person, routes.nextGeneration())) });
   const muteKey = muteKeyOf(options.credentialKey);

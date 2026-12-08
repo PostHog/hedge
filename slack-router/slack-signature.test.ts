@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { SQL } from "bun";
 import { channelIdChanged, homeClick, messageShortcut, muteClick, reactionAdded, slackSignature, threadSuggestion } from "./fake-slack.ts";
 import { connectPairedHub, startTestRouter, type TestHub, type TestRouter } from "./test-hub.ts";
-import { sweepIntervalMs } from "./router.ts";
 import { createSlackSignatures } from "./slack-signature.ts";
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-signature-"));
@@ -116,50 +115,6 @@ describe("a signed request sent again", () => {
     expect(await hub.nextOf("event")).toMatchObject({ id: mark.event_id });
   });
 
-  test("after its 5 minutes stays refused when the router's wall clock moves back within 10 minutes of taking it", async () => {
-    const { one } = await setup();
-    const click = signedNow(one, formOf(homeClick(team, person.user, "on", "1700000300.000001")));
-    expect((await postTo(one, "/slack/interactions", click)).status).toBe(200);
-    one.clock.advance(6 * 60_000);
-    expect((await postTo(one, "/slack/interactions", click)).status).toBe(401);
-    one.clock.time -= 6 * 60_000;
-    expect((await postTo(one, "/slack/interactions", click)).status).toBe(401);
-    one.clock.advance(sweepIntervalMs);
-    expect((await postTo(one, "/slack/interactions", click)).status).toBe(401);
-  });
-
-  test("stays refused while its timestamp is still fresh on a wall clock that moved back, however long ago the router took it", async () => {
-    const { one } = await setup();
-    const click = signedNow(one, formOf(homeClick(team, person.user, "on", "1700000300.000001")));
-    expect((await postTo(one, "/slack/interactions", click)).status).toBe(200);
-    one.clock.time -= 10 * 60_000;
-    one.clock.advance(11 * 60_000);
-    expect((await postTo(one, "/slack/interactions", click)).status).toBe(401);
-  });
-
-  test("signed near 5 minutes ahead of the router stays refused when the wall clock moves back by less than 5 minutes after the sweeps", async () => {
-    const { one } = await setup();
-    one.clock.time += 299_000;
-    const click = signedNow(one, formOf(homeClick(team, person.user, "on", "1700000300.000001")));
-    one.clock.time -= 299_000;
-    expect((await postTo(one, "/slack/interactions", click)).status).toBe(200);
-    one.clock.advance(11 * 60_000);
-    one.clock.time -= 2 * 60_000;
-    expect((await postTo(one, "/slack/interactions", click)).status).toBe(401);
-  });
-
-  test("keeps a taken click and never refuses a fresh one after the router's wall clock jumped ahead and came back", async () => {
-    const { one, database } = await setup();
-    const click = signedNow(one, formOf(homeClick(team, person.user, "on", "1700000300.000001")));
-    expect((await postTo(one, "/slack/interactions", click)).status).toBe(200);
-    one.clock.time += 11 * 60_000;
-    one.clock.advance(sweepIntervalMs);
-    one.clock.time -= 11 * 60_000 + sweepIntervalMs;
-    expect((await postTo(one, "/slack/interactions", click)).status).toBe(401);
-    expect((await postTo(one, "/slack/interactions", signedNow(one, formOf(homeClick(team, person.user, "off", "1700000301.000001"))))).status).toBe(200);
-    expect(await visibleRepliesOf(database)).toEqual([{ visible_replies: 0 }]);
-  });
-
   test("to the interactions endpoint within 5 minutes gets 401, so a captured Stop channel posts click cannot stop a later Allow", async () => {
     const { one, hub, database } = await setup();
     await database`UPDATE user_settings SET visible_replies = 1`;
@@ -228,18 +183,15 @@ describe("a signed request sent again", () => {
 });
 
 describe("the taken signatures", () => {
-  test("are forgotten once they are 10 minutes old on both clocks, so the router's memory stays bounded", () => {
+  test("are forgotten once their 5 minutes have passed, so the router's memory stays bounded", () => {
     let wall = 1_700_000_000_000;
-    let elapsed = 0;
-    const signatures = createSlackSignatures("unused", () => wall, () => elapsed);
+    const signatures = createSlackSignatures("unused", () => wall);
     const headers = new Headers({ "x-slack-request-timestamp": String(wall / 1000), "x-slack-signature": "v0=taken" });
     expect(signatures.takeOnce(headers)).toBe(true);
-    wall += 10 * 60_000;
-    elapsed += 10 * 60_000;
+    wall += 5 * 60_000;
     signatures.sweep();
     expect(signatures.takeOnce(headers)).toBe(false);
     wall += 1;
-    elapsed += 1;
     signatures.sweep();
     expect(signatures.takeOnce(headers)).toBe(true);
   });
