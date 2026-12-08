@@ -30,7 +30,6 @@ const statusControlCharacters = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\
 const loneSurrogates = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 const threadHosts = ["app.t3.codes"];
 const percentEscape = /%[0-9a-fA-F]{2}/;
-const anyPercent = /%([0-9a-fA-F]{2})/g;
 const barePercent = /%(?![0-9a-fA-F]{2})/g;
 const decodePasses = 5;
 
@@ -151,22 +150,6 @@ const unescapeSlack = (value: string) => value.replaceAll("&lt;", "<").replaceAl
 const visibleSlack = (mrkdwn: string, before = "", after = "") =>
   unescapeSlack(mrkdwn.replace(slackLabeledLink, `${before}$1${after}`).replace(slackBareUrl, `${before}$1${after}`));
 
-function decodedUrlForms(url: string): string[] | undefined {
-  const full = percentDecoded(url, false);
-  if (full) return full;
-  const forms = [url];
-  for (let pass = 0; pass <= decodePasses; pass += 1) {
-    const current = forms.at(-1)!;
-    const next = current.replace(anyPercent, (_, hex: string) => {
-      const byte = Number.parseInt(hex, 16);
-      return byte < 0x80 ? String.fromCharCode(byte) : "\ufffd";
-    });
-    if (next === current) return forms;
-    forms.push(next);
-  }
-  return undefined;
-}
-
 function renderedVariants(text: string, base: string | undefined): string[] | undefined {
   const variants = new Set<string>([text]);
   if (base !== undefined) {
@@ -180,7 +163,7 @@ function renderedVariants(text: string, base: string | undefined): string[] | un
     variants.add(visibleSlack(inspected.mrkdwn, " ", ""));
     variants.add(visibleSlack(inspected.mrkdwn, "", " "));
     for (const source of inspected.urls) {
-      const forms = decodedUrlForms(source);
+      const forms = percentDecoded(source, false);
       if (!forms) return undefined;
       for (const form of forms) {
         variants.add(form);
