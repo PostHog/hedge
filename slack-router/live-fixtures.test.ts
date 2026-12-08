@@ -88,7 +88,7 @@ describe("Slack's recorded answers", () => {
 
 async function setup({ optIn = true } = {}) {
   const databaseUrl = `sqlite://${join(folder, `${(databases += 1)}.db`)}`;
-  const one = await startTestRouter({ databaseUrl, team, users: [owner], allowVisibleReplies: true });
+  const one = await startTestRouter({ databaseUrl, team, allowVisibleReplies: true });
   started.push(one);
   const database = new SQL(databaseUrl);
   opened.push(database);

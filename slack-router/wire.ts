@@ -9,7 +9,7 @@ export const signInFailures: Record<SignInFailure, { cause: string; remedy?: str
   slackBusy: { cause: "Slack was too busy to finish the sign-in.", remedy: "Wait a minute." },
   slackSlow: { cause: "Slack took too long to confirm the sign-in." },
   slackUnconfirmed: { cause: "Slack did not confirm the sign-in to the router.", remedy: "When this happens twice, ask the router's operator to check the router's Slack app." },
-  notAllowed: { cause: "The Slack account you signed in with may not use the shared Hedge app.", remedy: "Ask the router's operator to add your Slack member ID, or sign in with an account that may use the app." },
+  notAllowed: { cause: "The Slack account you signed in with belongs to another Slack workspace than the shared Hedge app.", remedy: "Sign in with your account in the workspace that has the shared Hedge app." },
   otherScopes: { cause: "Slack granted the shared Hedge app other permissions than reading your reactions alone, so the router refused the sign-in.", remedy: "Remove the app from your Slack apps." },
   unsealable: { cause: "The router could not seal your Slack token to this hub's key." },
 };

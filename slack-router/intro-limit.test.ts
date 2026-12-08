@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createIntroLimit, defaultIntroLimits, introGapMs } from "./intro-limit.ts";
+import { createIntroLimit, defaultIntroLimit, introGapMs } from "./intro-limit.ts";
 
 const minute = 60_000;
 const hour = 60 * minute;
@@ -12,8 +12,8 @@ const limitWith = (limit: { people: number; perMinute: number; perHour: number }
 const takes = (intros: ReturnType<typeof createIntroLimit>, keys: string[]) => keys.map((key) => intros.take(key));
 
 describe("the intro limit", () => {
-  test("keeps separate, smaller room and budgets for people not allowed than for allowed people", () => {
-    expect(defaultIntroLimits).toEqual({ allowed: { people: 1_000, perMinute: 20, perHour: 200 }, denied: { people: 500, perMinute: 5, perHour: 50 } });
+  test("keeps room for 1,000 people, 20 intros a minute, and 200 an hour, once a day each", () => {
+    expect(defaultIntroLimit).toEqual({ people: 1_000, perMinute: 20, perHour: 200 });
     expect(introGapMs).toBe(24 * hour);
   });
 

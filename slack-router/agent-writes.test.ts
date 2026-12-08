@@ -140,7 +140,7 @@ describe("agent reactions", () => {
 
   test("agent reactions share the router's 20 writes at once across all hubs", async () => {
     const people = [1, 3, 4, 5, 6].map((index) => ({ team: person.team, user: `U000000000${index}` }));
-    const { one, hub, database } = await setup({ users: people.map((someone) => someone.user) });
+    const { one, hub, database } = await setup();
     const hubs = [hub];
     for (const someone of people.slice(1)) hubs.push((await connectPairedHub(one, { ...someone, writes: true })).hub);
     await database`UPDATE user_settings SET visible_replies = 1`;

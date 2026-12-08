@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Every member of the router's Slack workspace may pair with the shared Slack app
+
+- The Slack router no longer keeps a list of Slack users. Every member of
+  `HEDGE_ROUTER_ALLOWED_TEAM` may pair, see the Home tab, and get the intro
+  when they mention the app. The router ignores `HEDGE_ROUTER_ALLOWED_USERS`,
+  so remove it from the deployment when you like.
+- The router still refuses a Slack account of another workspace, and a hub
+  whose credential names another workspace gets `re-pair`.
+- A mention in a Slack Connect channel, or one Slack did not flag, that does
+  not name the router's workspace as the sender's team gets no intro, and the
+  router reads no settings for it.
+
 ### `hedge proof gate` prints the exact merge question
 
 - On a pass, `hedge proof gate` prints a `merge question (thread <id>):`

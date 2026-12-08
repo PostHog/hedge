@@ -575,7 +575,7 @@ describe("limits and Slack's answers", () => {
 
   test("the router runs 20 writes at once across all hubs; the next hub's write is rate_limited until one ends", async () => {
     const people = [1, 3, 4, 5, 6].map((index) => ({ team: person.team, user: `U000000000${index}` }));
-    const { one, hub } = await setup({ users: people.map((someone) => someone.user) });
+    const { one, hub } = await setup();
     const hubs = [hub];
     for (const someone of people.slice(1)) hubs.push((await connectPairedHub(one, { ...someone, writes: true })).hub);
     const ids = [];

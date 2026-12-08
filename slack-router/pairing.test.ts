@@ -221,33 +221,37 @@ describe("the Slack callback", () => {
     expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
   });
 
-  test("a person outside the allowlist is refused and the registration ends", async () => {
+  test("any member of the workspace pairs, with no list of Slack users to join first", async () => {
+    const one = await router();
+    const member = { team: person.team, user: "U0000000077" };
+    const { hub, state } = await registeredHub(one);
+    const { page, code } = await signIn(one, state, member);
+    expect([page.status, code.split(" ").length]).toEqual([200, 6]);
+    hub.typeCode(code);
+    const { credential } = await hub.nextOf("paired");
+    const live = await TestHub.connect(one.router.url, hub.keys);
+    expect(await live.reconnect(credential)).toEqual({ type: "ready", claims: true, writes: true });
+  });
+
+  test("a person from another workspace is refused, the registration ends, and the page says to sign in with the shared app's workspace", async () => {
     const one = await router();
     const { hub, state } = await registeredHub(one);
-    const { page, code, shown } = await signIn(one, state, { team: person.team, user: "U0000000077" });
+    const { page, code, shown } = await signIn(one, state, { team: "T0000000002", user: person.user });
     expect(page.status).toBe(403);
     expect(code).toBe("");
-    expect(shown.text).toContain("The Slack account you signed in with may not use the shared Hedge app.");
-    expect(shown.next).toBe("Next: Ask the router's operator to add your Slack member ID, or sign in with an account that may use the app. Pair again: ask your agent to pair your hub, or run hedge slack-trigger pair.");
+    expect(shown.text).toContain("The Slack account you signed in with belongs to another Slack workspace than the shared Hedge app.");
+    expect(shown.next).toBe("Next: Sign in with your account in the workspace that has the shared Hedge app. Pair again: ask your agent to pair your hub, or run hedge slack-trigger pair.");
     expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0, ended: "notAllowed" });
     expect((await hub.closed).code).toBe(1000);
   });
 
-  test("a person outside the allowlist hears so, whatever scopes Slack granted", async () => {
+  test("a person from another workspace hears so, whatever scopes Slack granted", async () => {
     const one = await router();
     const { state } = await registeredHub(one);
-    const approval = one.slackApi.approve(person.team, "U0000000077", ["reactions:read", "users:read", "files:read"]);
+    const approval = one.slackApi.approve("T0000000002", person.user, ["reactions:read", "users:read", "files:read"]);
     const page = await callback(one, { code: approval.code, state });
     expect(page.status).toBe(403);
-    expect((await readPage(await page.text())).text).toContain("The Slack account you signed in with may not use the shared Hedge app.");
-  });
-
-  test("a workspace outside the allowlist is refused", async () => {
-    const one = await router();
-    const { hub, state } = await registeredHub(one);
-    const { page } = await signIn(one, state, { team: "T0000000099", user: person.user });
-    expect(page.status).toBe(403);
-    expect(await hub.next()).toEqual({ type: "code-refused", triesLeft: 0, ended: "notAllowed" });
+    expect((await readPage(await page.text())).text).toContain("belongs to another Slack workspace than the shared Hedge app.");
   });
 
   test("a failed exchange with Slack ends the registration", async () => {
@@ -428,7 +432,7 @@ describe("the exchange with Slack", () => {
     ["a grant of other scopes", "otherScopes", 403, async (one) => callback(one, { code: one.slackApi.approve(person.team, person.user, ["reactions:read", "users:read", "files:read"]).code, state: (await registeredHub(one)).state })],
     ["Slack's 429", "slackBusy", 503, busySlack],
     ["a Slack that answers too late", "slackSlow", 504, slowSlack],
-    ["an account the router does not allow", "notAllowed", 403, async (one) => (await signIn(one, (await registeredHub(one)).state, { team: person.team, user: "U0000000099" })).page],
+    ["an account from another workspace", "notAllowed", 403, async (one) => (await signIn(one, (await registeredHub(one)).state, { team: "T0000000002", user: "U0000000099" })).page],
   ];
 
   test.each(outcomes)("the hourly counts name %s as %s, and never who signed in", async (_, outcome, status, attempt) => {
@@ -732,11 +736,11 @@ describe("a pool of finished sign-ins", () => {
   });
 });
 
-describe("the allowlist", () => {
-  test("a hub whose person left the allowlist gets re-pair on reconnect", async () => {
+describe("the workspace on reconnect", () => {
+  test("a hub of any member of the workspace reconnects, and a hub whose credential names another workspace gets re-pair", async () => {
     const one = await router();
-    const { first } = await connectPairedHub(one, { team: person.team, user: "U0000000077" });
-    expect(first).toEqual({ type: "re-pair" });
+    expect((await connectPairedHub(one, { team: person.team, user: "U0000000077" })).first).toEqual({ type: "ready", claims: true, writes: true });
+    expect((await connectPairedHub(one, { team: "T0000000002", user: person.user })).first).toEqual({ type: "re-pair" });
   });
 });
 

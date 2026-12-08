@@ -9,7 +9,6 @@ const names = {
   redirectUri: "SLACK_REDIRECT_URI",
   credentialKey: "HEDGE_ROUTER_CREDENTIAL_KEY",
   allowedTeam: "HEDGE_ROUTER_ALLOWED_TEAM",
-  allowedUsers: "HEDGE_ROUTER_ALLOWED_USERS",
   databaseUrl: "DATABASE_URL",
   botToken: "SLACK_BOT_TOKEN",
 } as const;
@@ -29,8 +28,6 @@ function readSettings(env: Env) {
   const missing = Object.values(names).filter((name) => !env[name]?.trim());
   if (missing.length > 0) return { problem: `missing: ${missing.join(", ")}` };
   const value = (key: keyof typeof names) => (env[names[key]] ?? "").trim();
-  const allowedUsers = value("allowedUsers").split(",").map((entry) => entry.trim());
-  if (allowedUsers.includes("")) return { problem: `${names.allowedUsers} has an empty entry` };
   if (value("credentialKey").length < minimumCredentialKeyLength) return { problem: `${names.credentialKey} needs at least ${minimumCredentialKeyLength} characters` };
   if (!isHttpsUrl(value("redirectUri"))) return { problem: `${names.redirectUri} must be an https URL` };
   if (!isDatabaseUrl(value("databaseUrl"))) return { problem: `${names.databaseUrl} must start with postgres://, postgresql:// or sqlite://, or be :memory:` };
@@ -55,7 +52,7 @@ function readSettings(env: Env) {
       botToken: value("botToken"),
       allowVisibleReplies: visibleReplies === "true",
       linkHosts,
-      allow: { team: value("allowedTeam"), users: allowedUsers },
+      team: value("allowedTeam"),
       databaseUrl: value("databaseUrl"),
       hostname: env.HOST?.trim() || "0.0.0.0",
       clientAddressHeader,
