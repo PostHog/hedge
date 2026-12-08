@@ -126,7 +126,7 @@ function readRequired(repository: string, branch: string, run: Run): RequiredChe
   return [...checks.values()];
 }
 
-function requiredChecks(home: string, repository: string, branch: string, run: Run, now: Date, fresh: boolean): RequiredCheck[] {
+function requiredChecks(home: string, repository: string, branch: string, run: Run, now: Date, fresh: boolean, readOnly = false): RequiredCheck[] {
   const path = join(home, ".local/state/hedge/required-checks", repository, `${encodeURIComponent(branch)}.json`);
   if (!fresh) try {
     const cached = JSON.parse(readFileSync(path, "utf8")) as { version?: number; fetchedAt: string; checks: RequiredCheck[] };
@@ -134,6 +134,7 @@ function requiredChecks(home: string, repository: string, branch: string, run: R
     if (cached.version === cacheVersion && age >= 0 && age < cacheMs) return cached.checks;
   } catch {}
   const checks = readRequired(repository, branch, run);
+  if (readOnly) return checks;
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, JSON.stringify({ version: cacheVersion, fetchedAt: now.toISOString(), checks }));
   return checks;
@@ -298,14 +299,14 @@ const skipsCi = (pr: PullRequest) => pr.state === "open" && labeledNoCi(pr);
 export const ciPolicyOf = (pr: PullRequest): CiPolicy => ({ base: pr.base, draft: pr.draft, state: pr.state, mergedAt: pr.mergedAt, defaultBranch: pr.defaultBranch, noCi: labeledNoCi(pr) });
 const skippedCi: CiResult = { state: "red", detail: "the PR carries the no-ci label, so CI may skip its head; remove no-ci and get a full CI run on the head before the gate" };
 
-export function ciOf(home: string, identity: ProofIdentity, run: Run, now: Date, env: Record<string, string | undefined>, read = freshPull(identity, run)): CiResult {
+export function ciOf(home: string, identity: ProofIdentity, run: Run, now: Date, env: Record<string, string | undefined>, read = freshPull(identity, run), readOnly = false): CiResult {
   try {
     const pr = read();
     if (skipsCi(pr)) return skippedCi;
     const fresh = pr.mergedAt !== undefined;
-    let required = requiredChecks(home, identity.repository, pr.base, run, now, fresh);
+    let required = requiredChecks(home, identity.repository, pr.base, run, now, fresh, readOnly);
     const stacked = !required.length && pr.defaultBranch !== undefined && pr.defaultBranch !== pr.base;
-    if (stacked) required = requiredChecks(home, identity.repository, pr.defaultBranch!, run, now, fresh);
+    if (stacked) required = requiredChecks(home, identity.repository, pr.defaultBranch!, run, now, fresh, readOnly);
     const reported = entriesOf(identity, run);
     const byPerson = stacked ? [] : personPassed(required, reported, listedChecks("pull-requests.personChecks", identity.repository, env));
     const entries = reported.filter((entry) => !byPerson.some((check) => reportOf(check)(entry)));

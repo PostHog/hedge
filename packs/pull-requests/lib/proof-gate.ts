@@ -110,7 +110,7 @@ export async function previewJudge(head: ProofIdentity, context: JudgingContext)
   const refused = (lines: string[], why: string) => ({ code: 1, lines: [...lines, `judge preview: unavailable: ${why}`] });
   const firstLine = (error: unknown) => `${(error as Error).message.trim().split("\n")[0]}; preview again once that is fixed`;
   let checked: Checked;
-  try { checked = await proofGate(context.home, head, { ...liveChecks(head, context, initial), ledger: hubLedger(context.home, context.env, context.ssh), now: context.now?.(), readOnly: true }); }
+  try { checked = await proofGate(context.home, head, { ...liveChecks(head, context, initial, true), ledger: hubLedger(context.home, context.env, context.ssh), now: context.now?.(), readOnly: true }); }
   catch (error) { return refused([], firstLine(error)); }
   if (!checked.owed) return refused(checked.lines, "record the owed proofs first with hedge proof require, since the judge weighs them");
   const { head: pushed } = checked.proofSummary;
@@ -135,9 +135,9 @@ export async function onlyHeadUnread(head: ProofIdentity, context: GateContext) 
   return checked.onlyUnread;
 }
 
-const liveChecks = (head: ProofIdentity, { home, env, run, now }: GateContext, initial: PullReader) => ({
+const liveChecks = (head: ProofIdentity, { home, env, run, now }: GateContext, initial: PullReader, readOnly = false) => ({
   cleanBaseMerge: cleanBaseMerge(head, run, false, initial), quietCommit: quietCommitIn(run, () => baseRefs(head, run, initial)), sameTree: sameTreeIn(run),
-  ci: () => ciOf(home, head, run, now?.() ?? new Date(), env, initial),
+  ci: () => ciOf(home, head, run, now?.() ?? new Date(), env, initial, readOnly),
   pushedHead: pushedHeadOf(initial), pushedAgain: pushedHeadOf(freshPull(head, run)), openBotFindings: botFindingsOf(head, run),
 });
 

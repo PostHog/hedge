@@ -1125,6 +1125,16 @@ test("gate --preview-judge prints the judge's verdict when the thread's mode can
   expect(lastLine(preview.output)).toBe(`judge preview: fail. ${previewNote}`);
 });
 
+test("gate --preview-judge leaves the gate's required-check cache unwritten", async () => {
+  const pr = await previewable();
+  fakeModel(pr, "JUDGE", verdict());
+  const cache = join(pr.home, ".local/state/hedge/required-checks");
+  await pr.hedge("gate", "--preview-judge");
+  expect(existsSync(cache)).toBe(false);
+  await pr.hedge("gate");
+  expect(existsSync(cache)).toBe(true);
+});
+
 test("gate --preview-judge carries a review without writing the carried record", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
