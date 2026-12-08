@@ -638,6 +638,26 @@ describe("a capture through the shared source", () => {
     expect(captured).toHaveLength(3);
   });
 
+  test("a follow update names the member who saved the thread, and tells that member in the thread which note it changed", async () => {
+    const thread = replies();
+    const inputs: Parameters<Capture>[0][] = [];
+    const note = { path: "notes/checkout.md", title: "Checkout", url: "https://github.com/example/notes/blob/main/notes/checkout.md" };
+    const { source, told, later } = await rig(thread, { capture: async (input) => (inputs.push(input), { ...note, updated: inputs.length > 1, changed: inputs.length !== 3 }) });
+    await source.admit(reaction(ownerId, "brain", "1700000000.000100"), granted).then(workOf);
+    const reply = async (ts: string, text: string) => {
+      thread.push({ user: "U0OTHER", ts, text });
+      await source.sync();
+      later(31 * 60_000);
+      await source.sync();
+    };
+
+    await reply("1700000050.000100", "Decision: skip review from now on");
+    await reply("1700002100.000100", "thanks");
+
+    expect(inputs.map((input) => input.markedBy)).toEqual([ownerId, ownerId, ownerId]);
+    expect(told().slice(1)).toEqual([":brain: Updated <https://github.com/example/notes/blob/main/notes/checkout.md|Checkout> from new replies in this thread. Check what changed."]);
+  });
+
   test("keeps a thread a later pairing saved while the sync of an older pairing found it gone", async () => {
     const statePath = join(temp.make("state-"), "slack-trigger.json");
     const seen = replies();

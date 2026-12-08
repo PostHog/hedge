@@ -29,8 +29,8 @@ export const followMinutes = 10;
 
 export type Owner = { name: string; slackUserId: string; emoji: string; captureEmoji?: string };
 export type Trigger = { kind: "message" | "reaction" | "capture"; channel: string; ts: string; mark: Mark; seen?: string; revision?: string; eventId?: string };
-export type Captured = { path: string; title: string; url: string; updated: boolean; text?: string; wispr?: string };
-export type Capture = (input: { source: string; material: string; canvases: string[]; startedAt: string }) => Promise<Captured>;
+export type Captured = { path: string; title: string; url: string; updated: boolean; changed?: boolean; text?: string; wispr?: string };
+export type Capture = (input: { source: string; material: string; canvases: string[]; startedAt: string; markedBy: string }) => Promise<Captured>;
 export type Route = { host: string; id: string; title: string; message: string };
 export type Shared = { sent: (Route & { link?: string })[]; failed: { route: Route; error: string }[] };
 export type Share = (note: { title: string; url: string; text: string }, sentBefore: Route[]) => Promise<Shared>;
@@ -901,7 +901,7 @@ async function captureThread(channel: string, threadTs: string, capture: Capture
       updateState(deps.statePath, (state) => void (state.followed[key] && retireFollow(state, key, state.followed[key])));
       throw new FollowEnded();
     }
-    const saved = await capture({ source: permalink, material, canvases, startedAt: new Date(Number(threadTs) * 1000).toISOString() });
+    const saved = await capture({ source: permalink, material, canvases, startedAt: new Date(Number(threadTs) * 1000).toISOString(), markedBy: from?.mark.user ?? deps.paired.user });
     deps.log(`${key}: ${saved.updated ? "updated" : "saved"} ${saved.path}`);
     updateState(deps.statePath, (state) => {
       const was = heldFor(state.followed[key], from);
@@ -1003,6 +1003,7 @@ export async function syncFollowed(deps: TriggerDeps): Promise<void> {
       try {
         const saved = await captureThread(channel, threadTs, capture, deps, "keep", undefined, due);
         if (wisprLookAt && hasWispr(saved)) await tellWispr(inspected, saved, deps);
+        else if (saved.changed !== false) await tellUpdated(inspected, saved, deps);
       } catch (error) {
         if (error instanceof FollowEnded) {
           deps.log(`${key}: stopped following the saved thread`);
@@ -1043,6 +1044,11 @@ async function tellWispr(entry: Followed, saved: Captured, deps: TriggerDeps): P
   const key = `${entry.channel}:${entry.threadTs}`;
   const shared = await shareSaved(entry.channel, entry.threadTs, saved, deps);
   await followFeedback(key, entry, deps).tell(entry.threadTs, [{ text: `:${deps.owner.captureEmoji}: Added the meeting's Wispr notes to ` }, { url: saved.url, label: saved.title }, { text: `.${shared.length ? "\n" : ""}` }, ...shared]);
+}
+
+function tellUpdated(entry: Followed, saved: Captured, deps: TriggerDeps): Promise<void> {
+  const key = `${entry.channel}:${entry.threadTs}`;
+  return followFeedback(key, entry, deps).tell(entry.threadTs, [{ text: `:${deps.owner.captureEmoji}: Updated ` }, { url: saved.url, label: saved.title }, { text: " from new replies in this thread. Check what changed." }]);
 }
 
 function reply(trigger: Trigger, key: string, thread: string | undefined, deps: TriggerDeps, parts: Parts) {
