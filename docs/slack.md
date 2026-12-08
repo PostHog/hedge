@@ -291,10 +291,17 @@ password, query or fragment.
 Then ask an agent on the hub to pair it: the Slack pack's `slack-pair` skill
 tells the agent how. The agent runs `hedge slack-trigger pair --agent` and
 opens a T3 secret card with the Slack sign-in link as its button. You sign in
-to Slack, and the page shows the hub's host name and a pairing code. Copy
-the code and paste it into the card. Hedge pairs the hub and the agent tells
-you the result. A hub with an older Hedge asks for six words instead: run
-`hedge update` on it first, then pair again.
+to Slack, and the page shows the hub's host name and a pairing code that
+starts with `hsp_`. Copy the code and paste it into the card. Hedge pairs the
+hub and the agent tells you the result.
+
+The pairing code replaced six words. Roll the change out in this order:
+deploy the updated router first, then run `hedge update` on each hub. A hub
+that is already paired stays connected through both steps: only a new
+pairing uses the code. A hub with an older Hedge asks for six words and
+refuses the code: run `hedge update` on it, then pair again. When the page
+shows six words, the router is older than the hub, and the hub refuses the
+words: ask the router's operator to update the router, then pair again.
 
 You can also pair in a terminal on the hub. `pair` runs only on the hub,
 where the trigger runs, and refuses on any other machine:
@@ -307,9 +314,10 @@ hedge slack-trigger pair
    10 minutes.
 2. The page shows the hub's host name and a pairing code. Copy the code and
    paste it in the terminal. The terminal does not show what you paste, and
-   Hedge sends the router only text that has the shape of a pairing code: 32
-   letters, digits, `-` or `_`. Hedge removes spaces and line breaks around
-   it, and keeps the case of each letter. After five wrong tries, or when the sign-in fails
+   Hedge sends the router only text that has the shape of a pairing code:
+   `hsp_` and then 32 letters, digits, `-` or `_`. Hedge removes spaces and
+   line breaks around it, and keeps the case of each letter, also in `hsp_`.
+   After five wrong tries, or when the sign-in fails
    or its time runs out, run `hedge slack-trigger pair` again. The prompt
    ends when the sign-in's time runs out, and never before the link's 10
    minutes.

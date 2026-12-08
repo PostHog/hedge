@@ -80,7 +80,8 @@ const failure = (printed: string[]) => printed.slice(-2).join("\n");
 
 const credentialFor = (who: { team: string; user: string }, signingKey = "") => issueCredential(["test", "credential", "key", "of", "enough", "length"].join("-"), credentialClaims({ team: who.team, user: who.user, fingerprint: signingKey && fingerprintOf(signingKey), generation: 1 }, Date.now()));
 
-const wellShapedCode = "AbCd_EfGh-IjKl0123456789MnOpQrSt";
+const wellShapedCode = "hsp_AbCd_EfGh-IjKl0123456789MnOpQrSt";
+const wrongCode = `hsp_${"A".repeat(32)}`;
 
 const neverAsked = async (): Promise<string> => {
   throw new Error("pair asked for the pairing code");
@@ -163,7 +164,7 @@ describe("hedge slack-trigger pair", () => {
         if (!typed.length) {
           const signedIn = await signIn(router, printed);
           token = signedIn.token;
-          typed.push("A".repeat(32), signedIn.code);
+          typed.push(wrongCode, signedIn.code);
         }
         return typed.shift()!;
       },
@@ -184,7 +185,7 @@ describe("hedge slack-trigger pair", () => {
     const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, {
       print: (line) => printed.push(line),
       readSecret: async () => {
-        if (asked++ === 0) return "B".repeat(32);
+        if (asked++ === 0) return `hsp_${"B".repeat(32)}`;
         const signedIn = await signIn(router, printed);
         token = signedIn.token;
         return signedIn.code;
@@ -327,11 +328,17 @@ describe("hedge slack-trigger pair", () => {
     const heard: unknown[] = [];
     const router = scriptedRouter([challenge(), registered(slackLink), async (frame) => (heard.push(frame), JSON.stringify({ type: "code-refused", triesLeft: 0 }))]);
     const pastedCode = wellShapedCode;
-    const typed = ["acid acorn actor adapt agent alarm", `${pastedCode.slice(0, 16)} ${pastedCode.slice(16)}`, `${pastedCode.slice(0, 31)}=`, ` \t${pastedCode}\r\n`];
+    const random = pastedCode.slice(4);
+    const notCodes = ["0123456789abcdef0123456789abcdef", random, `HSP_${random}`, `abc_${random}`, `${pastedCode.slice(0, 20)} ${pastedCode.slice(20)}`, `${pastedCode.slice(0, 35)}=`];
+    const typed = ["acid acorn actor adapt agent alarm", ...notCodes, ` \t${pastedCode}\r\n`];
     const printed: string[] = [];
     const code = await slackTrigger(["pair"], pairDeps(temp.make("home-"), router, slack.base, { print: (line) => printed.push(line), readSecret: async () => typed.shift() ?? neverAsked() }));
 
-    expect([code, heard, printed.filter((line) => line.includes("not a pairing code from the page"))]).toEqual([1, [{ type: "code", code: pastedCode }], Array(3).fill("   That was not a pairing code from the page. Copy and paste the whole code without changes.")]);
+    expect([code, heard]).toEqual([1, [{ type: "code", code: pastedCode }]]);
+    expect(printed.filter((line) => line.includes("starting with hsp_"))).toEqual([
+      "   That looks like six words instead of a pairing code starting with hsp_. If Slack's page showed six words, cancel pairing and ask the router's operator to update the router. Otherwise paste the code starting with hsp_ from the page.",
+      ...notCodes.map(() => "   That was not a pairing code starting with hsp_. Copy and paste the whole code from the page without changes."),
+    ]);
   });
 
   test("saves nothing and says why when Slack refuses the sealed token", async () => {
@@ -359,7 +366,7 @@ describe("hedge slack-trigger pair", () => {
       print: (line) => printed.push(line),
       readSecret: async () => {
         if (!signedIn) await signIn(router, printed), (signedIn = true);
-        return "A".repeat(32);
+        return wrongCode;
       },
     }));
 
@@ -416,7 +423,7 @@ describe("hedge slack-trigger pair", () => {
     }));
 
     expect(code).toBe(0);
-    expect(printed.filter((line) => line === "   That was not a pairing code from the page. Copy and paste the whole code without changes.")).toHaveLength(3);
+    expect(printed.filter((line) => line === "   That was not a pairing code starting with hsp_. Copy and paste the whole code from the page without changes.")).toHaveLength(3);
     expect(printed.join("\n")).not.toContain("tries left");
     expect(JSON.parse(readFileSync(sharedSecretPath(home), "utf8")).userToken).toBe(token);
   });
@@ -882,6 +889,20 @@ describe("hedge slack-trigger pair --agent", () => {
     renameSync(`${codeFile}.part`, codeFile);
   };
 
+  test("tells the person to ask for a router update when they paste six words from an older router's page, and sends no words to the router", async () => {
+    const heard: unknown[] = [];
+    const router = scriptedRouter([challenge(), registered(slackLink), async (frame) => (heard.push(frame), JSON.stringify({ type: "code-refused", triesLeft: 0 }))]);
+    const pasted = ["acid acorn actor adapt agent alarm", "Acid  Acorn\tactor adapt agent alarm\n", wellShapedCode];
+    const run = agentRun(temp.make("home-"), router, "http://127.0.0.1:9/api", (step) => {
+      if (step.step !== "failed") handOver(step.codeFile ?? "", pasted.shift() ?? "");
+    });
+    const sixWords = "That looks like six words instead of a pairing code starting with hsp_. If Slack's page showed six words, cancel pairing and ask the router's operator to update the router. Otherwise paste the code starting with hsp_ from the page.";
+
+    expect(await run.done).toBe(1);
+    expect(run.steps.map((step) => [step.step, step.reason])).toEqual([["sign-in", undefined], ["retry", sixWords], ["retry", sixWords], ["failed", expect.stringContaining("five tries did not match")]]);
+    expect(heard).toEqual([{ type: "code", code: wellShapedCode }]);
+  });
+
   test("prints only JSON lines, takes the pairing code from the file it names, and pairs", async () => {
     const router = await routerUnderTest();
     let token = "";
@@ -915,7 +936,7 @@ describe("hedge slack-trigger pair --agent", () => {
       if (step.step === "sign-in") {
         const signedIn = await signIn(router, [step.signInUrl ?? ""]);
         [token, shownCode] = [signedIn.token, signedIn.code];
-        handOver(step.codeFile ?? "", "A".repeat(32));
+        handOver(step.codeFile ?? "", wrongCode);
       }
       if (step.step === "retry") handOver(step.codeFile ?? "", shownCode);
     });
@@ -980,7 +1001,7 @@ describe("hedge slack-trigger pair --agent", () => {
     const home = temp.make("home-");
     let link = "";
     const run = agentRun(home, router, slack.base, async (step) => {
-      if (step.step === "sign-in") (link = step.signInUrl ?? ""), handOver(step.codeFile ?? "", "A".repeat(32));
+      if (step.step === "sign-in") (link = step.signInUrl ?? ""), handOver(step.codeFile ?? "", wrongCode);
       if (step.step === "retry") {
         const signedIn = await signIn(router, [link]);
         token = signedIn.token;
@@ -997,7 +1018,7 @@ describe("hedge slack-trigger pair --agent", () => {
     const home = temp.make("home-");
     const router = scriptedRouter([challenge(), registered(slackLink), JSON.stringify({ type: "code-refused", triesLeft: 5 }), JSON.stringify({ type: "code-refused", triesLeft: 4 }), JSON.stringify({ type: "code-refused", triesLeft: 0 })]);
     const run = agentRun(home, router, "http://127.0.0.1:9/api", (step) => {
-      if (step.step !== "failed") handOver(step.codeFile ?? "", "A".repeat(32));
+      if (step.step !== "failed") handOver(step.codeFile ?? "", wrongCode);
     });
 
     expect(await run.done).toBe(1);
@@ -1149,7 +1170,7 @@ describe("hedge slack-trigger pair --agent", () => {
       token = `xoxp-${approval.tokenParts[0]}-${approval.tokenParts[1]}`;
       pages.push(await (await fetch(new URL(`/slack/oauth/callback?${new URLSearchParams({ code: approval.code, state })}`, router.router.url))).text());
       pages.push(await (await fetch(new URL(`/slack/oauth/callback?${new URLSearchParams({ code: approval.code, state })}`, router.router.url))).text());
-      handOver(step.codeFile ?? "", pages[0]!.match(/<p id="code">([A-Za-z0-9_-]{32})<\/p>/)?.[1] ?? "");
+      handOver(step.codeFile ?? "", pages[0]!.match(/<p id="code">(hsp_[A-Za-z0-9_-]{32})<\/p>/)?.[1] ?? "");
     });
 
     expect(await run.done).toBe(0);

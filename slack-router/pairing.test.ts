@@ -119,7 +119,7 @@ describe("the Slack callback", () => {
     expect(shown.text).toContain("Hedge on work laptop asked for this sign-in. Copy this pairing code and paste it where it asked for it: into the card your agent opened, or at the hedge slack-trigger pair prompt in your terminal.");
     expect(shown.text).toContain("If you did not start this pairing on work laptop, close this page. Never send this code to anyone: it pairs your Slack with that hub.");
     expect(shown.next).toBe("If your hub asks for six words, run hedge update on it first, then pair again.");
-    expect([shown.codeParts, code]).toEqual([0, expect.stringMatching(/^[A-Za-z0-9_-]{32}$/)]);
+    expect([shown.codeParts, code]).toEqual([0, expect.stringMatching(/^hsp_[A-Za-z0-9_-]{32}$/)]);
     hub.pasteCode(code);
     const paired = await hub.nextOf("paired");
     expect({ team: paired.team, user: paired.user }).toEqual(person);
@@ -238,7 +238,7 @@ describe("the Slack callback", () => {
     const member = { team: person.team, user: "U0000000077" };
     const { hub, state } = await registeredHub(one);
     const { page, code } = await signIn(one, state, member);
-    expect([page.status, code.length]).toEqual([200, 32]);
+    expect([page.status, code.length]).toEqual([200, 36]);
     hub.pasteCode(code);
     const { credential } = await hub.nextOf("paired");
     const live = await TestHub.connect(one.router.url, hub.keys);
@@ -636,7 +636,7 @@ describe("the code", () => {
     const one = await router();
     const { hub, state } = await registeredHub(one);
     const { code } = await signIn(one, state);
-    for (const [triesLeft, pasted] of [[4, "A".repeat(32)], [3, ""], [2, `${code} ${code}`], [1, code.slice(1)]] as const) {
+    for (const [triesLeft, pasted] of [[4, `hsp_${"A".repeat(32)}`], [3, ""], [2, `${code} ${code}`], [1, code.slice(1)]] as const) {
       hub.pasteCode(pasted);
       expect(await hub.next()).toEqual({ type: "code-refused", triesLeft });
     }

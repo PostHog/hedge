@@ -1,9 +1,10 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
+export const codePrefix = "hsp_";
 const codeBytes = 24;
-const codeShape = /^[A-Za-z0-9_-]{32}$/;
+const codeShape = new RegExp(`^${codePrefix}[A-Za-z0-9_-]{32}$`);
 
-export const pairingCode = () => randomBytes(codeBytes).toString("base64url");
+export const pairingCode = () => `${codePrefix}${randomBytes(codeBytes).toString("base64url")}`;
 
 export const trimmedCode = (pasted: string) => pasted.trim();
 

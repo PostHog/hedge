@@ -1,7 +1,7 @@
 import { fingerprintOf } from "../../../slack-router/credential.ts";
 import { openToken } from "../../../slack-router/seal.ts";
 import { fromBase64Url, toBase64Url, type HubToRouter, type RouterToHub, type SealedToken, codeTries, failureRefusal, isSignInFailure } from "../../../slack-router/wire.ts";
-import { couldBeCode, trimmedCode } from "../../../slack-router/code.ts";
+import { codePrefix, couldBeCode, trimmedCode } from "../../../slack-router/code.ts";
 import { isSharedUserScopeSet } from "../../../slack-router/scopes.ts";
 
 export type Pairing = { team: string; user: string; userToken: string; credential: string; signingKey: string; signingPrivateKey: string };
@@ -79,6 +79,9 @@ const signInMs = 10 * 60_000;
 const longestSignInMs = 60 * 60_000;
 const silence = () => new Promise<void>((resolve) => setTimeout(resolve, answerMs).unref());
 const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+const looksLikeSixWords = /^[a-z]+(?:\s+[a-z]+){5}$/i;
+const sixWordsPasted = `That looks like six words instead of a pairing code starting with ${codePrefix}. If Slack's page showed six words, cancel pairing and ask the router's operator to update the router. Otherwise paste the code starting with ${codePrefix} from the page.`;
+const notACode = `That was not a pairing code starting with ${codePrefix}. Copy and paste the whole code from the page without changes.`;
 const connectionClosed = "The connection to the router closed before the pairing finished.";
 const endsThePairing = (frame: RouterToHub | PairingEnded) => !(frame instanceof PairingEnded) && frame.type === "code-refused" && frame.triesLeft <= 0;
 
@@ -185,7 +188,7 @@ export async function pairWithRouter({ router, label, report, readCode }: PairDe
     for (;;) {
       const code = trimmedCode(await socket.quietly(readCode, deadline));
       if (!couldBeCode(code)) {
-        report({ step: "retry", reason: "That was not a pairing code from the page. Copy and paste the whole code without changes." });
+        report({ step: "retry", reason: looksLikeSixWords.test(code) ? sixWordsPasted : notACode });
         continue;
       }
       socket.send({ type: "code", code });

@@ -6,17 +6,14 @@ description: Pair the person's hub with the shared Hedge Slack app for them. Use
 # Pair with the shared Slack app
 
 The person runs no command. You run the pairing on the hub. They sign in to
-Slack, copy the pairing code that Slack's page shows, and paste it into a
-secret card. The code ties their sign-in to this hub, so it never goes into
+Slack, copy the pairing code that Slack's page shows, which starts with
+`hsp_`, and paste it into a secret card. The code ties their sign-in to this hub, so it never goes into
 a command line, a log, or the chat.
 
 ## 1. Start the pairing
 
 Run it on the hub: `hedge hub status` names this machine and the hub. On
 another machine, run each command below on the hub with `ssh -T <hub>`.
-
-First run `hedge update` on the hub. A hub with an older Hedge asks for six
-words, and refuses the code that Slack's page shows now.
 
 Start it in the background, in its own process group, with its output in a
 new private folder. The command prints the folder: write it in place of
@@ -97,8 +94,15 @@ with `reason` from the line. Give it `url` only when the line has
 with the code stays open. Then hand the code over as in step 3, to the new
 `codeFile`.
 
-When `reason` asks for six words, the hub runs an older Hedge. Stop the
-pairing, run `hedge update` on the hub, and start again at step 1.
+When `reason` is `That was not the six words from the page, with a space
+between each.`, the hub runs an older Hedge. Stop the pairing, run
+`hedge update` on the hub, and start again at step 1.
+
+When `reason` says to ask the router's operator to update the router, the
+person pasted six words. Open the new card, and also tell the person in the
+chat: if Slack's page showed six words and no code starting with `hsp_`,
+the router is older than the hub. Then they dismiss the card, and ask the
+router's operator to update the router before they pair again.
 
 When the line has `handOver`, the code was not at fault: Hedge refused the
 file it found, for the rule that `handOver` names. Hand the next code over
