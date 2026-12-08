@@ -297,24 +297,25 @@ describe("the revoke command", () => {
 });
 
 describe("pairing registrations", () => {
-  test("the 3 registrations of a source count an IPv4 address without its port, and an IPv6 address by its first 64 bits", async () => {
+  test("the 3 registrations of a source count a bare IPv4 address, and a bare IPv6 address by its first 64 bits", async () => {
     const one = await router({ clientAddressHeader: testSourceHeader });
-    for (const source of ["198.51.100.7:1234", "198.51.100.7:5678", "198.51.100.7"]) expect(await registerFrom(one, source)).toMatchObject({ state: expect.any(String) });
-    expect(await registerFrom(one, "198.51.100.7:9012")).toEqual({ type: "code-refused", triesLeft: 0 });
+    for (let index = 0; index < 3; index += 1) expect(await registerFrom(one, "198.51.100.7")).toMatchObject({ state: expect.any(String) });
+    expect(await registerFrom(one, "198.51.100.7")).toEqual({ type: "code-refused", triesLeft: 0 });
     expect(await registerFrom(one, "::ffff:198.51.100.7")).toEqual({ type: "code-refused", triesLeft: 0 });
-    for (const source of ["2001:db8:1:2::a", "[2001:db8:1:2::b]:443", "2001:db8:1:2:ffff::c"]) expect(await registerFrom(one, source)).toMatchObject({ state: expect.any(String) });
-    expect(await registerFrom(one, "[2001:db8:1:2:8000::d]:8443")).toEqual({ type: "code-refused", triesLeft: 0 });
+    for (const source of ["2001:db8:1:2::a", "2001:db8:1:2::b", "2001:db8:1:2:ffff::c"]) expect(await registerFrom(one, source)).toMatchObject({ state: expect.any(String) });
+    expect(await registerFrom(one, "2001:db8:1:2:8000::d")).toEqual({ type: "code-refused", triesLeft: 0 });
     expect(await registerFrom(one, "2001:db8:1:3::a")).toMatchObject({ state: expect.any(String) });
   });
 
-  test("a registration from a source that is no IP address is refused and closed, so quoted copies of one address with other ports get no buckets of their own", async () => {
+  test("a registration from a source that is no bare IP address is refused and closed, so copies of one address with ports, brackets or zones get no buckets of their own", async () => {
     const one = await router({ clientAddressHeader: testSourceHeader });
-    for (const source of ['"198.51.100.7":1111', '"198.51.100.7":2222', '"198.51.100.7":3333', '"198.51.100.7":4444', "unknown", '2001:db8::1%bad"tail', '[2001:db8::1%bad"tail]:1111', "[2001:db8::1:123456]", "[2001:db8::1:123456]:443", "2001:db8::a:b:c:d:10000"]) {
+    for (const source of ['"198.51.100.7"', "198.51.100.7:1111", "198.51.100.7:2222", "unknown", "[2001:db8::1]", "[2001:db8::1]:443", "2001:db8::1%eth0", '2001:db8::1%bad"tail', "[2001:db8::1:123456]", "2001:db8::a:b:c:d:10000"]) {
       const hub = await TestHub.connect(one.router.url, undefined, source);
       expect(await hub.register("laptop")).toEqual({ type: "code-refused", triesLeft: 0 });
       expect(await hub.closed).toEqual({ code: 1000, reason: "registration ended" });
     }
-    for (const source of ["198.51.100.7:1111", "198.51.100.7:2222", "198.51.100.7:3333"]) expect(await registerFrom(one, source)).toMatchObject({ state: expect.any(String) });
+    for (let index = 0; index < 3; index += 1) expect(await registerFrom(one, "198.51.100.7")).toMatchObject({ state: expect.any(String) });
+    for (let index = 0; index < 3; index += 1) expect(await registerFrom(one, "2001:db8::1")).toMatchObject({ state: expect.any(String) });
   });
 
   test("a full router measures a registration's 2 minutes on the monotonic clock, so a wall clock jump of 3 minutes does not let a new registration end one 15 seconds old", async () => {

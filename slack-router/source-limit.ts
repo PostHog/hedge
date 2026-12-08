@@ -55,17 +55,10 @@ const hextetsOf = (address: string) => {
   return [...front, ...Array<number>(8 - front.length - back.length).fill(0), ...back];
 };
 
-const ipv6Of = (source: string) => {
-  const address = /^\[([^\]]+)\](?::\d+)?$/.exec(source)?.[1] ?? source;
-  return isIPv6(address) ? address.replace(/%.*$/, "") : undefined;
-};
-
 export function registrationSourceOf(source: string) {
-  const ipv4 = /^(\d+\.\d+\.\d+\.\d+)(?::\d+)?$/.exec(source)?.[1];
-  if (ipv4 !== undefined && isIPv4(ipv4)) return ipv4;
-  const ipv6 = ipv6Of(source);
-  if (ipv6 === undefined) return undefined;
-  const hextets = hextetsOf(ipv6);
+  if (isIPv4(source)) return source;
+  if (!isIPv6(source) || source.includes("%")) return undefined;
+  const hextets = hextetsOf(source);
   if (hextets.slice(0, 5).every((hextet) => hextet === 0) && hextets[5] === 0xffff) return [hextets[6]! >> 8, hextets[6]! & 255, hextets[7]! >> 8, hextets[7]! & 255].join(".");
   return `${hextets.slice(0, 4).map((hextet) => hextet.toString(16)).join(":")}::/64`;
 }
