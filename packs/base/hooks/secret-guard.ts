@@ -289,15 +289,27 @@ const protectedPaths = [
   /hedge\/(?:secrets|slack)(?![\w.-])/,
   /secrets\/slack(?![\w.-])/,
   /slack-trigger\.json/,
-  /(?:\.config|\.local\/state)\/hedge(?:\/[^/\s]*[*?[{]|\/?(?=$|[\s;|&)<>]))/,
   /[*?[{][^/\s]*\/(?:secrets|slack)(?![\w.-])/,
 ];
+const globUnderHedge = /(?:\.config|\.local\/state|_HOME\}?)\/hedge\/([^/\s;|&)<>]*[*?[{][^/\s;|&)<>]*)/g;
+function globMatcher(glob: string) {
+  const source = glob.replace(/[.+^$()|\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".").replace(/\[!/g, "[^").replace(/\{([^}]*)\}/g, (_, options: string) => `(?:${options.split(",").join("|")})`);
+  try {
+    return new RegExp(`^${source}$`);
+  } catch {
+    return new RegExp(`^${source.replace(/\[/g, "\\[")}$`);
+  }
+}
+const globReachesSecrets = (text: string) => [...text.matchAll(globUnderHedge)].some(([, glob]) => ["secrets", "slack"].some((segment) => globMatcher(glob!).test(segment)));
 const askFirst = "Leave the path out of this call, or stop and ask the person who runs this machine.";
 const readReason = "Hedge refused this call: it names a file or folder that holds Hedge's secrets and the Slack trigger's state, under ~/.config/hedge/secrets/ or ~/.local/state/hedge/slack/. "
   + `Agents never read or change them; Hedge's own commands do, such as hedge secret and hedge slack-reply. ${askFirst}`;
 
 const asPath = (text: string) => text.replace(/["'\\]/g, "").replace(/\/{2,}/g, "/").replace(/\/\.(?=\/)/g, "");
-const namesProtectedPath = (text: string) => protectedPaths.some((path) => path.test(asPath(text)));
+function namesProtectedPath(text: string) {
+  const path = asPath(text);
+  return protectedPaths.some((pattern) => pattern.test(path)) || globReachesSecrets(path);
+}
 const stringsIn = (value: unknown) => [...jsonNodes(value)].filter((entry): entry is string => typeof entry === "string");
 
 function pathsNamed(tool: string, input: unknown): string[] {
