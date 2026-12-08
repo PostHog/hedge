@@ -19,7 +19,9 @@ export type Plan = { lenses: ({ name: string; title: string } & Cast)[]; changed
 type LensStatus = { state: "queued" | "running" | "done" | "failed"; attempts: number; startedAt?: string; finishedAt?: string; cause?: string; usage?: Usage };
 export type StartTime = (pid: number) => Promise<string | undefined>;
 export type LockOwner = { pid: number; now: () => Date; startTime: StartTime };
-export type PanelIO = LockOwner & { env: Record<string, string | undefined>; pause: () => Promise<void>; slots: string; slotCount: number; limit: number };
+export type PanelIO = LockOwner & { env: Record<string, string | undefined>; pause: () => Promise<void>; slots: string; slotCount: number; limit: number; cwd: string };
+
+const checkoutOf = (plan: Plan, io: { cwd: string }) => existsSync(plan.cwd) ? plan.cwd : io.cwd;
 export type Restart = (name: string) => Promise<void>;
 
 const attemptsPerLens = 2;
@@ -188,7 +190,7 @@ export async function runLens(directory: string, name: string, io: PanelIO) {
       const problem = await askLens(directory, plan, lens, io, slot, (usage) => save({ usage })).catch((error: Error) => error.message);
       if (problem === undefined) {
         await save({ state: "done", finishedAt: io.now().toISOString(), cause: undefined });
-        return void await finishPanel(directory);
+        return void await finishPanel(directory, io);
       }
       await save({ cause: cause = problem });
       if (isQuotaExhausted(problem)) break;
@@ -209,7 +211,7 @@ async function othersFinished(directory: string, io: PanelIO) {
 async function askLens(directory: string, plan: Plan, lens: Plan["lenses"][number], io: PanelIO, slot: Slot, record: (usage: Usage) => Promise<unknown>) {
   const brief = await readFile(lensFile(directory, lens.name, ".prompt.md"), "utf8");
   const prompt = lens.name === sweep ? `${brief}\n${await otherFindings(directory, plan)}` : brief;
-  const answer = await askModel("reviewer", lens.row, { prompt, cwd: plan.cwd, readable: plan.readable, started: slot.recordReviewer }, io.env, io.limit, lens.security === true);
+  const answer = await askModel("reviewer", lens.row, { prompt, cwd: checkoutOf(plan, io), readable: plan.readable, started: slot.recordReviewer }, io.env, io.limit, lens.security === true);
   if (!answer.ok) return answer.cause;
   if (answer.usage) await record(answer.usage);
   await writeFile(lensFile(directory, lens.name, ".md"), answer.text + "\n", { mode: 0o600 });
@@ -418,7 +420,7 @@ function isAlive(pid: number) {
   catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
 }
 
-async function finishPanel(directory: string) {
+async function finishPanel(directory: string, io: { cwd: string }) {
   const plan = await requirePlan(directory);
   const statuses = await Promise.all(plan.lenses.map((lens) => readStatus(directory, lens.name)));
   if (statuses.some((status) => status.state !== "done")) return false;
@@ -427,15 +429,15 @@ async function finishPanel(directory: string) {
   if (!round) throw new Error(`${directory} has no reservation`);
   const identity = { repository: round.repository, pr: round.pr, commit: round.commit };
   const joined = answers.join("\n\n");
-  const diff = plan.from ? roundDiff(plan, plan.from, round.commit) : undefined;
+  const diff = plan.from ? roundDiff(checkoutOf(plan, io), plan.from, round.commit) : undefined;
   const anchors = diff ? anchorCheck(joined, diff, await earlierFindings(directory)) : "";
   if (anchors) await writeFile(join(directory, "anchors.md"), anchors + "\n", { mode: 0o600 });
   await storeCapturedFindings(directory, identity, roundId(basename(directory)), joined, [...new Set(plan.lenses.map((lens) => lens.model))].join(", "));
   return true;
 }
 
-function roundDiff(plan: Plan, from: string, commit: string) {
-  const diff = Bun.spawnSync(["git", "diff", "--no-ext-diff", "--no-textconv", "--no-relative", from, commit], { cwd: plan.cwd, stdout: "pipe", stderr: "pipe" });
+function roundDiff(cwd: string, from: string, commit: string) {
+  const diff = Bun.spawnSync(["git", "diff", "--no-ext-diff", "--no-textconv", "--no-relative", from, commit], { cwd, stdout: "pipe", stderr: "pipe" });
   return diff.exitCode === 0 ? reviewedDiff(diff.stdout.toString()) : undefined;
 }
 
@@ -457,7 +459,7 @@ export async function waitForPanel(directory: string, io: PanelIO, restart: Rest
     }
     const statuses = (await lensStates(directory)).map(({ status }) => status);
     const states = statuses.map(({ state }) => state);
-    if (states.every((state) => state === "done")) { await finishPanel(directory); return 0; }
+    if (states.every((state) => state === "done")) { await finishPanel(directory, io); return 0; }
     if (states.every((state) => state === "done" || state === "failed")) return statuses.some(({ state, cause }) => state === "failed" && isQuotaExhausted(cause)) ? quotaExitCode : 1;
     if (poll >= polls) return 2;
     await io.pause();

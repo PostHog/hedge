@@ -67,12 +67,14 @@ test("a clean merge of the base carries the review of the PR forward and records
   expect((await pr.hedge("review-start", "--scope", "final", "--base", merge.slice(0, 8))).output).toContain(`"round":"final"`);
 });
 
-test("commits that change only test files carry the final read, and a final read of them needs a decision", async () => {
+test("commits that change only test files carry the final read past docs and test reports that name them, and a final read of them needs a decision", async () => {
   const pr = await checkout();
   inMode(pr, "auto");
   pr.pullRequestState({ body: graded("non-critical", "medium") });
   await pr.commit("feature.ts", "export const greet = (name: string) => `hi ${name}`;\n");
   await pr.commit("README.md", "Run `bun test feature.test.ts` before a release.\n");
+  mkdirSync(join(pr.repository, "fixtures/junit"), { recursive: true });
+  await pr.commit("fixtures/junit/results.xml", "<testsuite name=\"feature.test.ts\"><testcase file=\"feature.test.ts\" time=\"0.1\"/></testsuite>\n");
   const reviewed = await reviewHead(pr);
   await pr.hedge("require", "--none", "--reason", "fixture");
   const firstTest = await pr.commit("feature.test.ts", "expect(greet(\"a\")).toBe(\"hi a\");\n");

@@ -60,6 +60,29 @@ COVERED: feature.txt
   expect(check).not.toContain("| major |");
 });
 
+test("--wait finishes a round from the caller's checkout when the worktree that started it was removed", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "greet the new member\n");
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  fakeModel(pr, "REVIEWER", `FINDINGS:
+- feature.txt:1 | minor | Correctness | a typo -> confusion | fix it | sites: feature.txt:1 | anchor: welcome every new member
+COVERED: feature.txt
+`);
+  const removed = fixture("hedge-removed-worktree-");
+  rmSync(removed, { recursive: true });
+  await pr.git("worktree", "add", "--detach", removed, "HEAD");
+
+  pr.panel.lostWorkers = true;
+  await pr.hedgeIn(removed, "review", "--lens", "correctness");
+  await expect(readPlan(join(pr.pullRequest, "reviews/1"))).resolves.toMatchObject({ cwd: realpathSync(removed) });
+  await pr.git("worktree", "remove", "--force", removed);
+
+  pr.panel.lostWorkers = false;
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  expect(readFileSync(join(pr.pullRequest, "reviews/1/findings.md"), "utf8")).toContain("## Correctness lens");
+  expect(readFileSync(join(pr.pullRequest, "reviews/1/anchors.md"), "utf8")).toContain("Not in the diff, so check it before triage: - feature.txt:1 | minor");
+});
+
 test("a lens without a FINDINGS block or a full COVERED list runs once more, then keeps the round unfinished until the same command reruns it", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "greet\n");
@@ -158,7 +181,7 @@ test("a lens reads the whole diff from the round directory and REVIEW.md from th
 
 
 function slotIO(slotCount: number): PanelIO {
-  return { env: {}, pause: () => new Promise((done) => setImmediate(done)), now: () => new Date(), startTime: async () => "Sun Oct 25 11:00:00 2026", slots: fixture("hedge-panel-slots-"), slotCount, pid: process.pid, limit: 60_000 };
+  return { env: {}, pause: () => new Promise((done) => setImmediate(done)), now: () => new Date(), startTime: async () => "Sun Oct 25 11:00:00 2026", slots: fixture("hedge-panel-slots-"), slotCount, pid: process.pid, limit: 60_000, cwd: process.cwd() };
 }
 
 test("claimants that find a dead worker's slot at once reclaim it once, so the panel never runs more lenses than its slots", async () => {
@@ -171,7 +194,7 @@ const [slots, running] = process.argv.slice(2);
 const tick = () => new Promise((done) => setImmediate(done));
 writeFileSync(running + "/ready-" + process.pid, "");
 while (readdirSync(running).filter((name) => name.startsWith("ready-")).length < 4) await tick();
-await withSlot({ env: {}, pause: tick, now: () => new Date(), startTime: async () => "Sun Oct 25 11:00:00 2026", slots, slotCount: 1, pid: process.pid, limit: 60000 }, async () => {
+await withSlot({ env: {}, pause: tick, now: () => new Date(), startTime: async () => "Sun Oct 25 11:00:00 2026", slots, slotCount: 1, pid: process.pid, limit: 60000, cwd: process.cwd() }, async () => {
   writeFileSync(running + "/" + process.pid, "");
   writeFileSync(running + "/most-" + process.pid, String(readdirSync(running).filter((name) => /^\\d+$/.test(name)).length));
   for (let count = 0; count < 2000; count++) await tick();
@@ -267,7 +290,7 @@ test("a claimant that crashed while it reclaimed a slot no longer holds it", asy
   const reviewer = await exitedPid();
   writeFileSync(crashing, `import { withSlot } from ${JSON.stringify(join(import.meta.dir, "proof-panel.ts"))};
 const startTime = async (pid: number) => { if (pid === ${reviewer}) process.kill(process.pid, "SIGKILL"); return "Sun Oct 25 11:00:00 2026"; };
-await withSlot({ env: {}, pause: async () => {}, now: () => new Date(), startTime, slots: ${JSON.stringify(slots)}, slotCount: 1, pid: process.pid, limit: 60000 }, async () => {});
+await withSlot({ env: {}, pause: async () => {}, now: () => new Date(), startTime, slots: ${JSON.stringify(slots)}, slotCount: 1, pid: process.pid, limit: 60000, cwd: process.cwd() }, async () => {});
 `);
   writeFileSync(join(slots, "0"), JSON.stringify({ pid: await exitedPid(), token: "dead", reviewer, reviewerStarted: "Sun Oct 25 10:00:00 2026" }));
   const crashed = Bun.spawn(["bun", crashing], { stdout: "ignore", stderr: "ignore" });
@@ -291,7 +314,7 @@ const startTime = async (pid: number) => {
   if (pid === ${reviewer}) { writeFileSync(${JSON.stringify(inSection)}, ""); process.kill(process.pid, "SIGSTOP"); }
   return "Sun Oct 25 11:00:00 2026";
 };
-await withSlot({ env: {}, pause: () => new Promise((done) => setImmediate(done)), now: () => new Date(), startTime, slots: ${JSON.stringify(slots)}, slotCount: 1, pid: process.pid, limit: 60000 }, async () => {});
+await withSlot({ env: {}, pause: () => new Promise((done) => setImmediate(done)), now: () => new Date(), startTime, slots: ${JSON.stringify(slots)}, slotCount: 1, pid: process.pid, limit: 60000, cwd: process.cwd() }, async () => {});
 `);
   writeFileSync(join(slots, "0"), JSON.stringify({ pid: await exitedPid(), token: "dead", reviewer, reviewerStarted: "Sun Oct 25 10:00:00 2026" }));
   const paused = Bun.spawn(["bun", pausing], { stdout: "ignore", stderr: "inherit" });
@@ -320,7 +343,7 @@ const startTime = async (pid: number) => {
   return "Sun Oct 25 11:00:00 2026";
 };
 const pause = () => { writeFileSync(${JSON.stringify(at("child-waits"))}, ""); return new Promise<void>((done) => setImmediate(done)); };
-await withSlot({ env: {}, pause, now: () => new Date(), startTime, slots: ${JSON.stringify(slots)}, slotCount: 1, pid: process.pid, limit: 60000 }, async () => {
+await withSlot({ env: {}, pause, now: () => new Date(), startTime, slots: ${JSON.stringify(slots)}, slotCount: 1, pid: process.pid, limit: 60000, cwd: process.cwd() }, async () => {
   writeFileSync(${JSON.stringify(at("child-in"))}, "");
   while (!existsSync(${JSON.stringify(at("parent-done"))}) && !existsSync(${JSON.stringify(at("parent-waits"))})) await new Promise((done) => setImmediate(done));
   writeFileSync(${JSON.stringify(at("child-out"))}, "");
