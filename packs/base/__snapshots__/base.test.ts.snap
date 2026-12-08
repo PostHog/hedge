@@ -100,7 +100,7 @@ Each guide binds like this file. Read it when its trigger fires.
 | Surveys: read docs, the web, or one area of the code and summarize | \`gpt-6.2-sol\` | medium |
 | Deep research on how code behaves, where a wrong answer misleads a decision | \`gpt-6.2-sol\` | high |
 | Implementation, tests, fixes, and UI work | \`gpt-6.2-sol\` | high |
-| Review, in a fresh session that did not write the code | \`gpt-6.2-sol\` | high |
+| Review, in a fresh session that did not write the code | \`gpt-6.1-sol\` | high |
 | Deep security review: exploit chains in a change that touches authentication, permissions, secrets, sandboxes, or machine access; the qa-swarm Security lens | \`gpt-6.2-astra\` | xhigh |
 | Incidents: a Slack message of yours that says /incident starts its thread on this model | \`gpt-6.2-sol\` | high, ultrafast tier |
 "
@@ -153,7 +153,7 @@ Each guide binds like this file. Read it when its trigger fires.
 | Surveys: read docs, the web, or one area of the code and summarize | \`claude-sonnet-5-5\` | high |
 | Deep research on how code behaves, where a wrong answer misleads a decision | \`gpt-6.2-sol\` | high |
 | Implementation, tests, fixes, and UI work | \`claude-opus-5-5\` | high |
-| Review of code Claude wrote | \`gpt-6.2-sol\` | high |
+| Review of code Claude wrote | \`gpt-6.1-sol\` | high |
 | Review of code Codex wrote, and of skills and agent documents | \`claude-opus-5-5\` | high |
 | Deep security review: exploit chains in a change that touches authentication, permissions, secrets, sandboxes, or machine access; the qa-swarm Security lens | \`gpt-6.2-astra\` | xhigh |
 | Incidents: a Slack message of yours that says /incident starts its thread on this model | \`gpt-6.2-sol\` | high, ultrafast tier |

@@ -128,11 +128,11 @@ async function answeredTestsItem() {
   return { pr, reviewer, base: await pr.git("rev-parse", "HEAD") };
 }
 
-test("a TESTS item that repeats an answered one, tagged with its name, still needs an answer", async () => {
+test("a TESTS item of a final read that repeats an answered one, tagged with its name, needs no answer like every TESTS item after round 1", async () => {
   const { pr, reviewer, base } = await answeredTestsItem();
   reviewer.answer("No findings.\n\nTESTS:\n- feature.test.ts:1 | [answered final-1.1] the test reads a private field | rewrite\n");
   await read(pr, base, 2);
-  expect((await pr.hedge("gate")).output).toContain("final read 2 has unanswered findings 1;");
+  expect((await pr.hedge("gate")).output).not.toContain("unanswered findings");
 });
 
 test("the earlier answers label an answered TESTS item as TESTS", async () => {

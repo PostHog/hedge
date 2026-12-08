@@ -28,9 +28,10 @@ its place. End with the sketch as a `SKETCH:` block after `COVERED`.
 
 Restructure the code the diff adds and the modules that own the concepts it
 touches, and leave unrelated code as it is. Prefer the move that deletes a
-concept to the move that relocates it. Grade a finding by what it deletes:
-a contract, a concept, or a layer is `major`, and a helper or a branch is
-`minor`. Rank findings by how much they delete.
+concept to the move that relocates it. A restructuring is no bug, so grade
+it `minor` unless it also fixes a bug or a contract break of the brief. Rank
+findings by what they delete: a contract, a concept, or a layer first, then
+a helper or a branch.
 
 Tests:
 
