@@ -12,7 +12,7 @@ type Hunk = { path: string; start: number; end: number };
 type Covered = { path: string; line: number };
 
 const hunkHeader = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
-const coveringLine = /^(?:killed (.+):(\d+) by|equivalent (.+):(\d+) because) +\S/;
+const coveringLine = /^(?:killed (.+?):(\d+) by|equivalent (.+?):(\d+) because) +\S/;
 
 export async function requireMutationSweep(home: string, head: ProofIdentity, run: Run, body?: string) {
   const reason = sweepReason(gradeOf(body ?? readPullRequest(head, run).body));
@@ -41,12 +41,27 @@ function git(run: Run, args: string[]) {
 }
 
 function changedHunks(head: ProofIdentity, run: Run) {
-  const base = mergeBase(head, run);
-  const range = ["--find-renames", "--no-relative", base, head.commit];
-  const paths = git(run, ["diff", "--name-only", "-z", ...range]).split("\0").filter(Boolean);
-  const files = git(run, ["diff", "--unified=0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv", ...range]).split(/^diff --git /m).slice(1);
-  if (files.length !== paths.length) throw new Error(`Cannot read the changed hunks here: git diff names ${paths.length} files but shows ${files.length}`);
-  return paths.flatMap((path, index) => isProductionFile(path) ? hunksOf(path, files[index]!) : []);
+  const fields = git(run, ["diff", "--raw", "-z", "--no-abbrev", "--find-renames", "--no-relative", mergeBase(head, run), head.commit]).split("\0");
+  const hunks: Hunk[] = [];
+  for (let index = 0; index + 1 < fields.length;) {
+    const [, mode, before, after, status] = fields[index]!.split(" ");
+    const paired = /^[RC]/.test(status ?? "");
+    const path = fields[index + (paired ? 2 : 1)]!;
+    index += paired ? 3 : 2;
+    if (mode?.startsWith("100") && isProductionFile(path)) hunks.push(...blobHunks(path, before!, after!, run));
+  }
+  return hunks;
+}
+
+const absent = /^0+$/;
+
+function blobHunks(path: string, before: string, after: string, run: Run): Hunk[] {
+  if (absent.test(before)) {
+    const lines = git(run, ["cat-file", "blob", after]).split("\n");
+    const count = lines.at(-1) === "" ? lines.length - 1 : lines.length;
+    return count > 0 ? [{ path, start: 1, end: count }] : [];
+  }
+  return hunksOf(path, git(run, ["diff", "--unified=0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv", before, after]));
 }
 
 function hunksOf(path: string, diff: string) {
