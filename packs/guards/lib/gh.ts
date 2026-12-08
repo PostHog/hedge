@@ -185,7 +185,7 @@ const issueBodyReason = "Hedge blocked this command: gh issue edit changes the b
   + "Then send it: `gh api -X PATCH repos/<owner>/<repo>/issues/<number> --hostname <host> --input <payload file>`, naming each issue's own host, github.com included, once for each issue the edit named. "
   + "Edit the title, labels and assignees with gh issue edit as before.";
 
-const editsIssueBody = (gh: Gh) => gh.group === "issue" && gh.action === "edit" && ["-b", "--body", "-F", "--body-file"].some((flag) => gh.flags.has(flag));
+const editsIssueBody = (gh: Gh) => gh.group === "issue" && gh.action === "edit" && !gh.flags.has("--attach") && ["-b", "--body", "-F", "--body-file"].some((flag) => gh.flags.has(flag));
 
 const destinationFields = new Set(["owner", "new_owner", "organization", "org"]);
 const placeholders = new Set(["{owner}", ":owner"]);

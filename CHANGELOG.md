@@ -16,7 +16,8 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   `gh api -X PATCH repos/<owner>/<repo>/issues/<number> --hostname <host> --input <payload file>`,
   once for each issue, with the issue's own host. A body given on the
   command line or from stdin goes to a body file first.
-- Title, label, and assignee edits with `gh issue edit` pass as before.
+- Title, label, and assignee edits with `gh issue edit` pass as before, and
+  so does a body edit with `--attach`, whose upload REST cannot make.
 
 ### `hedge decision gates` prints the gate rows of the decision ledger
 

@@ -711,8 +711,9 @@ describe("the gh guard", () => {
   test.each([
     "gh issue edit 603 --repo acme/app --title Map --add-label map",
     "gh issue edit 603 --repo acme/app --body-file map.md --help",
-    "gh api -X PATCH repos/acme/app/issues/603 --input payload.json",
-  ])("lets an issue edit that keeps the body, and the REST form, through: %s", (command) => {
+    "gh api -X PATCH repos/acme/app/issues/603 --hostname github.com --input payload.json",
+    "gh issue edit 603 --repo acme/app --body-file map.md --attach ./login.png",
+  ])("lets an issue edit that keeps the body, an edit that uploads attachments, which REST cannot, and the REST form, through: %s", (command) => {
     expect(refusal(command)).toBeUndefined();
   });
 
