@@ -3,7 +3,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { cleanFixtures, lookup, checkout, type Checkout, verdict, fakeModel, reviewHead, reviewHeadFixed, finishRound, recordingModel, stalledOnQuota, acceptGap, graded, noDecisions, inMode, settings, ungradedBody } from "./proof-testing.ts";
-import { riskCalloutOf, tierOf } from "./decision-ledger.ts";
+import { ledgerPath, riskCalloutOf, tierOf } from "./decision-ledger.ts";
 import { withoutReceipt } from "./proof-receipt.ts";
 import { judgePrompt, type JudgeInput } from "./proof-judge.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
@@ -462,7 +462,7 @@ test("a second gate stopped by the judge lock leaves no failure at HEAD, so the 
   const [started, go, held] = ["started", "go", "held"].map((name) => join(pr.home, name));
   await spawnAsync(["mkfifo", started, go]);
   pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; if (set -C; : > "${held}") 2>/dev/null; then echo > "${started}"; read line < "${go}"; fi; echo '${verdict().replaceAll("'", "")}'`;
-  const ledger = join(pr.home, ".local/state/hedge/decisions.jsonl");
+  const ledger = ledgerPath(pr.home);
   const gates = async () => (await readFile(ledger, "utf8")).trim().split("\n").map((line) => JSON.parse(line)).filter((event) => event.type === "gate");
 
   const first = pr.hedge("gate").catch((error: Error) => ({ code: 1, output: error.message }));
@@ -978,4 +978,35 @@ test("gate --preview-judge asks the judge before the gate's other checks pass, p
   expect(gate.output).not.toContain("budget spent");
   expect(gate.code).toBe(0);
   expect(passing.prompts()).toHaveLength(4);
+});
+
+test("gate --preview-judge previews only the PR's head on GitHub, weighs the accepted judge gap's condition, and writes neither the proof tree nor a gate row", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "greet new members\n");
+  await pr.hedge("require", "--none", "--reason", "Docs only");
+  const judge = fakeModel(pr, "JUDGE", verdict());
+  pr.githubHead("f".repeat(40));
+  const unpushed = await pr.hedge("gate", "--preview-judge");
+  expect(unpushed.code).toBe(1);
+  expect(unpushed.output).toContain("judge preview: the judge reads the PR's head on GitHub, so push this commit first");
+  expect(judge.prompts()).toHaveLength(0);
+  pr.githubHead(undefined);
+
+  await pr.hedge("gap", "--kind", "judge", "--reason", "The judge reads feature.txt as code");
+  pr.chooseGap("judge", "The judge reads feature.txt as code");
+  const id = /\[(d-[0-9a-f]+)\]/.exec((await acceptGap(pr, "judge", "--condition", "feature.txt holds copy only")).output)![1]!;
+  const ledger = ledgerPath(pr.home);
+  const gateRows = () => readFileSync(ledger, "utf8").split("\n").filter((line) => line.includes('"type":"gate"')).length;
+  const rowsBefore = gateRows();
+  const proofTree = join(pr.home, ".local/state/hedge/proof/example/product/42");
+  const treeBefore = readdirSync(proofTree, { recursive: true }).sort();
+
+  expect((await pr.hedge("gate", "--preview-judge")).code).toBe(0);
+  expect(judge.prompts().at(-1)).toContain(`- judge (decision ${id}): feature.txt holds copy only`);
+  expect(gateRows()).toBe(rowsBefore);
+  expect(readdirSync(proofTree, { recursive: true }).sort()).toEqual(treeBefore);
+  expect(readdirSync(join(pr.home, ".local/state/hedge/proof-preview/example/product/42"))).toHaveLength(1);
+  await reviewHead(pr);
+  expect((await pr.hedge("gate")).code).toBe(0);
+  expect(gateRows()).toBeGreaterThan(rowsBefore);
 });
