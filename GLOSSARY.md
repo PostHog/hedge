@@ -37,7 +37,7 @@ A Git repo that holds packs, fetched at a pinned ref. The engine repo is one, an
 _Avoid_: Registry, marketplace, tap
 
 **Skills-only repo**:
-A pack source with no `packs/` folder that holds only skills, as `skills/<name>/SKILL.md` or `skills/<group>/<name>/SKILL.md`. It offers no pack to turn on. A profile links its skills through `overrides.skills`, or a linked skill names them in `metadata.requires`. The source gate checks it like any other outside source.
+A pack source with no `packs/` folder that holds only skills, as `skills/<name>/SKILL.md` or `skills/<group>/<name>/SKILL.md`. It offers no pack to turn on. A profile links its skills through `overrides.skills`, or a linked skill names them in `metadata.requires`. The source gate checks, audits, and writes only its `skills/` folder and a top-level `SETUP.md`, and its approval records the digest of those files. It ignores every other file.
 _Avoid_: Skill pack, skill repo (for a pack source)
 
 **Source gate**:

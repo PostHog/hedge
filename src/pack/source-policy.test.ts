@@ -187,6 +187,7 @@ describe("tree entries", () => {
   test("size caps refuse before any byte is read", async () => {
     expect(validateTreeEntries([entry("big.md", "100644", 64 * 1024 + 1)]).join()).toContain("64 KB");
     expect(validateTreeEntries([entry("big.png", "100644", 512 * 1024 + 1)]).join()).toContain("512 KB");
+    expect(validateTreeEntries(Array.from({ length: 200 }, (_, index) => entry(`f${index}.md`)))).toEqual([]);
     expect(validateTreeEntries(Array.from({ length: 201 }, (_, index) => entry(`f${index}.md`)))).toEqual(["the source has 201 files, over the limit of 200 files"]);
     expect(validateTreeEntries(Array.from({ length: 11 }, (_, index) => entry(`i${index}.png`))).join()).toContain("10 images");
     expect(validateTreeEntries(Array.from({ length: 5 }, (_, index) => entry(`i${index}.png`, "100644", 500 * 1024))).join()).toContain("2 MB");

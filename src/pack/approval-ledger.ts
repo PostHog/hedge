@@ -33,6 +33,7 @@ export type ApprovalRow = {
   approvedBy: Approver;
   threadId?: string;
   messageId?: string;
+  treeDigest?: string;
 };
 export type RevokeRow = { type: "revoke"; repoKey: string; epoch: number; revokedAt: string; reason?: string };
 export type LedgerRow = ApprovalRow | RevokeRow;
@@ -85,7 +86,7 @@ function approverFits(value: Record<string, unknown>) {
 export function isApprovalRow(value: unknown): value is ApprovalRow {
   return isRecord(value) && value.type === "approve" && isFilled(value.repoKey) && isCommit(value.commitSha) && isFilled(value.auditDigest)
     && isOneOf(capabilities, value.capability) && isOneOf(verdicts, value.verdict) && isEpoch(value.epoch) && isTime(value.approvedAt)
-    && isOneOf(approvers, value.approvedBy) && isOptionalFilled(value.threadId) && isOptionalFilled(value.messageId) && approverFits(value);
+    && isOneOf(approvers, value.approvedBy) && isOptionalFilled(value.threadId) && isOptionalFilled(value.messageId) && isOptionalFilled(value.treeDigest) && approverFits(value);
 }
 
 export function isRevokeRow(value: unknown): value is RevokeRow {
@@ -186,11 +187,17 @@ type ApproveRequest = { type: "approve"; input: ApprovalInput; expectedEpoch: nu
 type RevokeRequest = { type: "revoke"; repoKey: string; reason?: string };
 type AppendRequest = ApproveRequest | RevokeRequest;
 
+const filesApproval = "approve-files";
+const isDigest = (value: unknown) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+const isApproveRequest = (request: Record<string, unknown>) =>
+  isRecord(request.input) && isEpoch(request.expectedEpoch) && (request.type === "approve" ? request.input.treeDigest === undefined : request.type === filesApproval && isDigest(request.input.treeDigest));
+const onTheWire = (request: AppendRequest) => (request.type === "approve" && request.input.treeDigest !== undefined ? { ...request, type: filesApproval } : request);
+
 function approvalRow(input: ApprovalInput, epoch: number, approvedAt: string): ApprovalRow {
-  const { repoKey, commitSha, auditDigest, capability, verdict, approvedBy, threadId, messageId } = input;
+  const { repoKey, commitSha, auditDigest, capability, verdict, approvedBy, threadId, messageId, treeDigest } = input;
   const row: ApprovalRow = {
     type: "approve", repoKey, commitSha: String(commitSha).toLowerCase(), auditDigest, capability, verdict, epoch, approvedAt, approvedBy,
-    threadId, messageId,
+    threadId, messageId, ...(treeDigest === undefined ? {} : { treeDigest }),
   };
   if (!isApprovalRow(row) || row.verdict === "block") throw new Error(`This is not a valid approval for ${String(repoKey)}: check its commit, verdict, capability, digest, approver, and card.`);
   return row;
@@ -293,7 +300,7 @@ function readAnswer(host: string, request: AppendRequest, stdout: string): Appen
 async function appendOnHub(home: string, hub: HubLedgerOptions, request: AppendRequest, options: LedgerOptions): Promise<LedgerRow> {
   let answer: AppendAnswer | undefined;
   const newest = await underMirrorLock(home, hub.host, options, async (mirrored) => {
-    answer = readAnswer(hub.host, request, await callHub(hub, "append", JSON.stringify(request)));
+    answer = readAnswer(hub.host, request, await callHub(hub, "append", JSON.stringify(onTheWire(request))));
     return newerOf(hub.host, mirrored, answer.ledger);
   });
   if (!answer || newest === undefined) throw new HubLedgerError(`The hub ${hub.host} gave no answer to the approvals ledger append.`);
@@ -390,7 +397,7 @@ export async function appendRevoke(home: string, repoKey: string, options: Revok
 
 function readRequest(stdin: string): AppendRequest {
   const request: unknown = JSON.parse(stdin);
-  if (isRecord(request) && request.type === "approve" && isRecord(request.input) && isEpoch(request.expectedEpoch)) return request as ApproveRequest;
+  if (isRecord(request) && isApproveRequest(request)) return { ...request, type: "approve" } as ApproveRequest;
   if (isRecord(request) && request.type === "revoke" && typeof request.repoKey === "string") return request as RevokeRequest;
   throw new Error("The approvals ledger append is not an approve or revoke request.");
 }

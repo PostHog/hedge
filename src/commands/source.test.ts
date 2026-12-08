@@ -5,6 +5,7 @@ import { main } from "../cli.ts";
 import type { CommandRunner } from "../adapters/run.ts";
 import { answerHubLedgerCall, appendRevoke } from "../pack/approval-ledger.ts";
 import { repoHash } from "../pack/source-policy.ts";
+import { materializeVerifiedSource, treeDigest } from "../pack/source-stage.ts";
 import { startT3Stub, type T3Stub } from "../integrations/t3/testing.ts";
 import type { TurnItem } from "../integrations/t3/threads.ts";
 import { repoRoot } from "../testing/cli.ts";
@@ -20,6 +21,7 @@ afterEach(async () => {
 });
 
 const repoKey = "github:example/tools";
+const wholeTree = (files: Record<string, string>) => Object.entries(files).map(([path, text]) => ({ path, mode: "100644" as const, bytes: new TextEncoder().encode(text) }));
 const thread = "mcp:00000000-0000-4000-8000-000000000001";
 const person = "0f38263e-3c0c-45c0-9c6c-1a73d6000001";
 const ledgerPath = ".local/state/hedge/approved-sources.jsonl";
@@ -229,6 +231,49 @@ describe("hedge source", () => {
     expect((await box.hedge(["approve", box.served.url, "--ref", second, "--name", "tools", "--thread", thread])).code).toBe(0);
     expect(box.profile.sources()).toEqual([{ name: "tools", repo: box.served.url, ref: second }]);
     expect(box.ledger().map((row) => [row.commitSha, row.capability])).toEqual([[first, "content-only"], [second, "executable"]]);
+  });
+
+  test("update of a skills-only source diffs both commits as their skills folders, also from a copy an older engine wrote whole, and reports that copy's capability", async () => {
+    const skill = "---\nname: jot\ndescription: Jot a note.\n---\nJot it.\n";
+    const tree = { "skills/jot/SKILL.md": skill, "SETUP.md": "# Setup\n", "README.md": "# Tools\n", "scripts/run.sh": "echo run\n" };
+    const box = await machine("safe", tree);
+    const first = box.sha();
+    const inspected = (await box.hedge(["inspect", box.served.url])).output;
+    expect(inspected).toContain("Capability: content-only");
+    expect(inspected).toContain("Layout: skills-only, 2 files in 1 audit chunk");
+    box.answer(questionOf(inspected));
+    expect((await box.hedge(["approve", box.served.url, "--ref", first, "--name", "tools", "--thread", thread])).code).toBe(0);
+    expect(readdirSync(verifiedDir(box.home, first), { recursive: true }).map(String).sort()).toEqual(["SETUP.md", "skills", "skills/jot", "skills/jot/SKILL.md"]);
+    rmSync(verifiedDir(box.home, first), { recursive: true, force: true });
+    rmSync(`${verifiedDir(box.home, first)}.manifest.json`, { force: true });
+    await materializeVerifiedSource(box.home, join(box.home, ".local/share/hedge/sources"), repoKey, first, wholeTree(tree));
+    pushCommit(box.served, { "skills/jot/SKILL.md": `${skill}Then file it.\n` });
+
+    const updated = await box.hedge(["update", "tools"]);
+    expect(updated.code).toBe(0);
+    expect(updated.output).toContain("changed skills/jot/SKILL.md");
+    expect(updated.output).toContain("capability executable -> content-only");
+    expect(updated.output).not.toContain("README.md");
+  });
+
+  test("approve records the files it audited, and approves nothing where an older engine's whole copy of the pin holds other files", async () => {
+    const skill = "---\nname: jot\ndescription: Jot a note.\n---\nJot it.\n";
+    const tree = { "skills/jot/SKILL.md": skill, "README.md": "# Tools\n" };
+    const fresh = await machine("safe", tree);
+    fresh.answer(questionOf((await fresh.hedge(["inspect", fresh.served.url])).output));
+    expect((await fresh.hedge(["approve", fresh.served.url, "--ref", fresh.sha(), "--name", "tools", "--thread", thread])).code).toBe(0);
+    expect(fresh.ledger()).toEqual([expect.objectContaining({ type: "approve", treeDigest: treeDigest(wholeTree({ "skills/jot/SKILL.md": skill })) })]);
+
+    const older = await machine("safe", tree);
+    const sha = older.sha();
+    await materializeVerifiedSource(older.home, join(older.home, ".local/share/hedge/sources"), repoKey, sha, wholeTree(tree));
+    older.answer(questionOf((await older.hedge(["inspect", older.served.url])).output));
+    const refused = await older.hedge(["approve", older.served.url, "--ref", sha, "--name", "tools", "--thread", thread]);
+    expect(refused.code).toBe(1);
+    expect(refused.output).toContain("Hedge approved nothing: this machine keeps a copy");
+    expect(readdirSync(verifiedDir(older.home, sha)).sort()).toEqual(["README.md", "skills"]);
+    expect(older.ledger()).toEqual([]);
+    expect(older.profile.sources()).toEqual([]);
   });
 
   test("remove revokes the source, unpins it, and deletes its copies except one a step's undo still needs", async () => {

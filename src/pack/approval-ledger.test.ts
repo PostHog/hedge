@@ -91,6 +91,17 @@ describe("the local approvals ledger", () => {
     expect(ledgerLines(home)).toEqual([approveRow()]);
   });
 
+  test("the hub refuses an approval with files that names no file digest, or a plain approval that names one, and keeps its ledger as it was", async () => {
+    const home = temp.make("home-");
+    writeLedger(home, [approveRow()]);
+    const requests = [...[undefined, "", "D".repeat(64), "d".repeat(63)].map((treeDigest) => ({ type: "approve-files", treeDigest })), { type: "approve", treeDigest: "x" }, { type: "approve", treeDigest: "d".repeat(64) }];
+    for (const { type, treeDigest } of requests) {
+      const reply = await answerHubLedgerCall(home, "append", JSON.stringify({ type, expectedEpoch: 0, input: input({ treeDigest }) }), local());
+      expect(reply).toMatchObject({ code: 1, stdout: "", stderr: expect.stringContaining("not an approve or revoke request") });
+    }
+    expect(ledgerLines(home)).toEqual([approveRow()]);
+  });
+
   test("reads an older terminal approval of a blocked commit, which approves nothing and clears an earlier approval of that commit", async () => {
     const home = temp.make("home-");
     const card = approveRow({ commitSha: otherSha });
@@ -288,6 +299,16 @@ describe("the approvals ledger on a hub", () => {
     expect(await lookupApproval(node, repoKey, sha, options)).toBeUndefined();
     expect(existsSync(ledgerFile(node))).toBe(false);
     expect(readFileSync(join(node, hubMirrorPath("hub.example")), "utf8")).toBe(readFileSync(ledgerFile(hub.home), "utf8"));
+  });
+
+  test("sends an approval with its files as a request an older hub refuses before it writes, and keeps the files on the hub", async () => {
+    const { hub, node, options } = setup();
+    const sent: string[] = [];
+    const run: LedgerRunner = async (argv, runOptions) => (sent.push(String(runOptions?.input ?? "")), options.hub!.run!(argv, runOptions));
+    const row = await appendApproval(node, input({ treeDigest: "d".repeat(64) }), 0, { ...options, hub: { host: "hub.example", run } });
+    expect(sent.map((stdin) => (stdin ? JSON.parse(stdin).type : undefined)).filter(Boolean)).toEqual(["approve-files"]);
+    expect(ledgerLines(hub.home)).toEqual([row]);
+    expect(row.treeDigest).toBe("d".repeat(64));
   });
 
   test("a hub approve and a hub revoke each write the hub's answer to the mirror, so a hub outage right after still sees them", async () => {
