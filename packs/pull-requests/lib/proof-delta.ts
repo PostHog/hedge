@@ -30,7 +30,9 @@ const pythonImporter = (file: string) => /\.py[ix]?$/.test(file) || !file.split(
 const canImport = (test: string, file: string) => test.endsWith(".py") ? pythonImporter(file) : !file.endsWith(".md");
 const importName = (path: string) => /_test\.go$/.test(path) ? undefined : path.endsWith(".snap") ? path.split("/").at(-1)! : path.split("/").at(-1)!.replace(/\.[cm]?[jt]sx?$|\.py$/, "");
 
-function importedByCode(reader: CommitReader, commit: string, path: string) {
+const unlistedImporter = "a file git grep could not list";
+
+function codeImporter(reader: CommitReader, commit: string, path: string) {
   const seen = new Set([path]);
   const queue = [path];
   while (queue.length) {
@@ -38,14 +40,16 @@ function importedByCode(reader: CommitReader, commit: string, path: string) {
     const name = importName(file);
     if (name === undefined) continue;
     const naming = reader.filesNaming(commit, name);
-    if (naming === undefined) return true;
+    if (naming === undefined) return unlistedImporter;
     for (const importer of naming.filter((candidate) => canImport(file, candidate))) {
-      if (!isTestFile(importer)) return true;
+      if (!isTestFile(importer)) return importer;
       if (!seen.has(importer)) { seen.add(importer); queue.push(importer); }
     }
   }
-  return false;
+  return undefined;
 }
+
+const importedByCode = (reader: CommitReader, commit: string, path: string) => codeImporter(reader, commit, path) !== undefined;
 
 const undoes = (revert: FileChange[], reverted: FileChange[]) => revert.length === reverted.length
   && revert.every((change) => reverted.some((done) => done.path === change.path && done.oldBlob === change.newBlob && done.newBlob === change.oldBlob && done.oldMode === change.newMode && done.newMode === change.oldMode));
@@ -74,6 +78,55 @@ export function quietStep(reader: CommitReader, commit: string): QuietStep | und
 export function testOnlyRange(reader: CommitReader, from: string, to: string) {
   const changes = reader.changes(from, to);
   return Boolean(changes?.length) && changes!.every(quietChange) && !changes!.some((change) => importedByCode(reader, to, change.path));
+}
+
+export type CarryBreak = { commit: string; why: string };
+
+const walkLimit = 500;
+const short = (commit: string) => commit.slice(0, 12);
+const listed = (paths: string[]) => paths.length > 3 ? `${paths.slice(0, 3).join(", ")} and ${paths.length - 3} more` : paths.join(", ");
+const revertedBy = (reader: CommitReader, commit: string) => /^This reverts commit ([0-9a-f]{40})\b/m.exec(reader.message(commit) ?? "")?.[1];
+
+function whyNotQuiet(reader: CommitReader, commit: string, parent: string) {
+  const reverted = revertedBy(reader, commit);
+  if (reverted) return reader.inBase(reverted) ? `a revert of ${short(reverted)}, a commit of the base, not of the PR` : `a revert of ${short(reverted)} that is not exact: it does not undo that commit file for file`;
+  const changes = reader.changes(parent, commit) ?? [];
+  if (!changes.length) return "a commit that changes no file";
+  const code = changes.filter((change) => !isTestFile(change.path)).map((change) => change.path);
+  if (code.length) return `a change to a non-test file: ${listed(code)}`;
+  const odd = changes.filter((change) => !quietChange(change)).map((change) => change.path);
+  if (odd.length) return `a change to the mode or type of a test file: ${listed(odd)}`;
+  for (const { path } of changes) {
+    const importer = codeImporter(reader, commit, path);
+    if (importer) return `a change to a test that code imports: ${path}, imported by ${importer}`;
+  }
+  return "a change the gate does not count as test-only";
+}
+
+function firstReviewed(reader: CommitReader, start: string, reviewed: Set<string>) {
+  let commit: string | undefined = start;
+  for (let steps = 0; commit && !reviewed.has(commit); steps++) commit = steps < walkLimit ? reader.parents(commit)?.[0] : undefined;
+  return commit;
+}
+
+export function carryBreaks(reader: CommitReader, start: string, reviewed: Set<string>, restored: (commit: string) => boolean) {
+  const from = firstReviewed(reader, start, reviewed);
+  const breaks: CarryBreak[] = [];
+  if (!from) return { from, breaks };
+  const cancelled = new Map<string, string>();
+  const broken = (commit: string, why: string) => breaks.push({ commit, why });
+  let commit: string | undefined = start;
+  while (commit && commit !== from && !(cancelled.size === 0 && restored(commit))) {
+    const undone = cancelled.get(commit);
+    if (undone) { cancelled.delete(commit); commit = undone; continue; }
+    const parents: string[] = reader.parents(commit) ?? [];
+    const step = quietStep(reader, commit);
+    if (step?.cancels && from && reader.isAncestor(step.cancels.commit, from)) broken(commit, `a revert of ${short(step.cancels.commit)}, which the last read already covered, so it brings back code no read checked`);
+    else if (step?.cancels) cancelled.set(step.cancels.commit, step.cancels.parent);
+    else if (!step && parents[0]) broken(commit, whyNotQuiet(reader, commit, parents[0]));
+    commit = parents[0];
+  }
+  return { from, breaks };
 }
 
 const kindReasons: Record<DeltaKind, string> = { test: "test-only delta", revert: "revert of a PR commit", unchanged: "unchanged tree" };
