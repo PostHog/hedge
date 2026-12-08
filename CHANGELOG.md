@@ -6,6 +6,22 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### The push guard says when a push past the review budget will not carry the last read
+
+- Once a PR has spent its review budget, the shell guards run the gate's
+  carry walk on the commit a push sends to the PR's branch. When the walk
+  does not carry the last read, they refuse the push before CI runs, and
+  name each commit that breaks the carry and why: a non-test file, a test
+  that code imports and its importer, a revert that is not exact, or a merge
+  of the base that resolves a conflict.
+- The refusal names the ways out: drop the commit, revert it exactly, run
+  the conflict merge's own final read, or push anyway with
+  `HEDGE_PUSH_UNREAD='<why>' git push …`. A push within the budget, and a
+  push that the walk carries, pass as before.
+- Each review round now records the PR's base branch, so the guard checks
+  base merges and reverts without asking GitHub. Rounds from an older Hedge
+  name no base branch, and the guard skips their PRs.
+
 ### `hedge proof gate --preview-judge` reads the judge early
 
 - `hedge proof gate --preview-judge` asks the gate's judge about the PR's
