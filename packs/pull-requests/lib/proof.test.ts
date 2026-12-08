@@ -116,7 +116,7 @@ test("a test carries when code names it only inside a longer word, in another la
   expect(await gateAfterTyping("#!/usr/bin/env python3\nfrom api.test.test_hog_function import test_create\n", "bin/worker")).toContain("review: HEAD not reviewed, last review covered <reviewed>");
 });
 
-test("a JS test carries when only a fixture data file names it, and not when a module, a config, a build file or a script loads it", async () => {
+test("a JS test carries when only an XML fixture names it, and not when a module, a config, other fixture data, a build file or a script loads it", async () => {
   const gateAfterNaming = async (path: string, text: string) => {
     const pr = await checkout();
     await pr.commit("feature.ts", "export const greet = (name: string) => `hi ${name}`;\n");
@@ -135,6 +135,8 @@ test("a JS test carries when only a fixture data file names it, and not when a m
     ["build.xml", "<project><target name=\"release\"><exec executable=\"bun\"><arg value=\"feature.test.ts\"/></exec></target></project>\n"],
     ["config/build.json", "{ \"compilerOptions\": { \"paths\": { \"greet\": [\"../feature.test.ts\"] } } }\n"],
     ["testdata/build.json", "{ \"compilerOptions\": { \"paths\": { \"greet\": [\"../feature.test.ts\"] } } }\n"],
+    ["testdata/build.txt", "{ \"compilerOptions\": { \"paths\": { \"greet\": [\"../feature.test.ts\"] } } }\n"],
+    ["fixtures/paths.jsonl", "{ \"compilerOptions\": { \"paths\": { \"greet\": [\"../feature.test.ts\"] } } }\n"],
     ["bunfig.toml", "preload = [\"./feature.test.ts\"]\n"],
     [".github/workflows/release.yml", "jobs:\n  release:\n    steps:\n      - run: bun ./feature.test.ts\n"],
     ["bin/check", "#!/usr/bin/env bun\nimport \"../feature.test.ts\";\n"],
