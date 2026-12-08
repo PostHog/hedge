@@ -1,7 +1,7 @@
 import { closeSync, existsSync, openSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { askGap, clearFailure, confirmationCaptured, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity, type ScopeCut } from "./proof.ts";
+import { askGap, clearFailure, confirmationCaptured, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, recordMalformed, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity, type ScopeCut } from "./proof.ts";
 import { answerNumbers, earlierAnswers, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
@@ -10,7 +10,7 @@ import { autonomyOf, gradeOf, type Grade } from "./proof-autonomy.ts";
 import { NoMode, t3Threads, type Mode, type Modes, type ReadThreads } from "./mode.ts";
 import { ciOf, readComment, readPullRequest, restJson, runIn, type PullRequest } from "./pr-ci.ts";
 import { isCommitSha } from "./proof-end-table.ts";
-import { askModel, family, isQuotaExhausted, otherFamily, modelLabel, quotaExitCode, readRubric, reviewerRow, sessionFamily, skillReferences, type Family } from "./proof-models.ts";
+import { askModel, family, isQuotaExhausted, otherFamily, modelLabel, quotaExitCode, readRubric, reviewerRow, sessionFamily, skillReferences, type Family, type Usage } from "./proof-models.ts";
 import { runProof, type RunIO } from "./proof-run.ts";
 import { requireMutationSweep } from "./proof-mutation-sweep.ts";
 import { combinedLens, lensBrief, lensIdle, lensLog, panelLenses, panelLines, publishPanel, readPlan, recordWorker, requeueFailed, resolveLens, runLens, stagedPlan, stagePanel, waitForPanel, withRoundLock, lockNewRound, processStart, roundLock, RoundBusy, RoundGone, type Lens, type LockOwner, type PanelIO, type Plan, type RoundLock, type StartTime } from "./proof-panel.ts";
@@ -21,6 +21,7 @@ import { runReceipt } from "./proof-receipt-command.ts";
 import { receiptBudget } from "./proof-receipt-page.ts";
 import { publisherSeam } from "./proof-receipt-publisher.ts";
 import { historyCap, reviewPrompt } from "./proof-review.ts";
+import { parseVerify, submittedFixes, unreadableFindings, verifiedFindings, verifyPrompt, type SubmittedFix, type VerifyInput } from "./proof-verify.ts";
 import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
 import { quietCommitIn, sameTreeIn } from "./proof-delta.ts";
@@ -709,7 +710,7 @@ needs the hub; a round whose decision is recorded finishes without it.`,
   },
 };
 
-type SingleRound = { round: number | "final"; id: string; directory: string; scope: string; base?: string; from?: string; phase?: string; pastBudget?: boolean; quietRead?: boolean };
+type SingleRound = { round: number | "final"; id: string; directory: string; scope: string; base?: string; from?: string; phase?: string };
 
 async function runReview(options: Map<string, string>, head: ProofIdentity, context: CommandContext, level: GradedLevel) {
   const { home, run } = context;
@@ -718,7 +719,7 @@ async function runReview(options: Map<string, string>, head: ProofIdentity, cont
   const pending = await unfinishedReview(home, head, "hedge");
   if (pending) requireSameRequest(pending, options, run);
   const reserved: SingleRound = pending
-    ? { round: pending.reservation.round, id: basename(pending.directory), directory: pending.directory, scope: pending.reservation.scope, base: pending.reservation.base, from: pending.reservation.from ?? rangeStart(pending.reservation.scope, pending.reservation.base, head, run), phase: (pending.reservation as { phase?: string }).phase, pastBudget: pending.reservation.pastBudget, quietRead: pending.reservation.quietRead }
+    ? { round: pending.reservation.round, id: basename(pending.directory), directory: pending.directory, scope: pending.reservation.scope, base: pending.reservation.base, from: pending.reservation.from ?? rangeStart(pending.reservation.scope, pending.reservation.base, head, run), phase: (pending.reservation as { phase?: string }).phase }
     : await reserveHedgeReview(options, head, context, level);
   return roundStep(reserved.directory, context, async () => {
     if (await readPlan(reserved.directory) || await stagedPlan(reserved.directory)) throw new Error(`${reserved.directory} is an unfinished panel. Rerun it with the same hedge proof review --lens command, or wait for it with --wait`);
@@ -763,17 +764,14 @@ async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: F
   const { print, home, cwd, env, run } = context;
   const row = reviewerRow(author, env);
   const limit = numberSetting("pull-requests.reviewTimeoutMinutes", env) * 60_000;
-  const rubric = await readRubric(home);
   const from = reserved.from!;
-  const pr = pullRequestDetails(head, run);
   const { files, leftOut, diff } = reviewRange(run, from, head.commit, mergeBase(head, run));
-  const rules = reviewRules(files, baseTip(head, run), run);
   const diffFile = join(reserved.directory, "diff.patch");
-  await writeFile(diffFile, diff, { mode: 0o600 });
   const records = await reviewRecords(home, head);
-  const lens = reserved.round === "final" && (reserved.phase ?? "review") === "review" ? panelLenses.get("correctness")?.text : undefined;
-  const deltaOnly = from === reserved.base ? (reserved.pastBudget ? "post-budget" : reserved.quietRead ? "quiet" : undefined) : undefined;
-  const prompt = reviewPrompt({ scope: reserved.scope, from, commit: head.commit, diff, diffFile, note: leftOutNote(leftOut), crossFamily: otherFamily(row, author), title: pr.title, body: pr.body, rubric, references: skillReferences(home), reviewRules: rules, lens, deltaOnly, answered: historyOf(records) });
+  const fixes = reserved.scope === "full" ? undefined : fixesSince(records, from);
+  const read = { from, commit: head.commit, diff, diffFile, note: leftOutNote(leftOut), crossFamily: otherFamily(row, author) };
+  const prompt = fixes ? verifyPrompt({ ...read, fixes }) : await fullPrompt(reserved.scope, read, files, records, head, context);
+  await writeFile(diffFile, diff, { mode: 0o600 });
   const answer = await askModel("reviewer", row, { prompt, cwd: topLevel(run) ?? cwd, readable: [join(home, ".agents/skills"), reserved.directory] }, env, limit);
   const label = reserved.round === "final" ? "The final read" : `Round ${reserved.round}`;
   if (!answer.ok) {
@@ -784,10 +782,32 @@ async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: F
     }
     throw new Error(`The reviewer ${answer.model} gave no findings (${answer.cause}). ${label} stays reserved; run hedge proof review again to retry it.${unsaved}`);
   }
+  if (fixes) return saveVerifyRead(reserved, head, { ...answer, label }, fixes, diff, print);
   const anchors = anchorCheck(answer.text, diff, records);
   await storeCapturedFindings(reserved.directory, head, roundId(reserved.id), answer.text, answer.model, answer.usage);
   if (anchors) await writeFile(join(reserved.directory, "anchors.md"), anchors + "\n", { mode: 0o600 });
   return printReview({ round: reserved.round, id: reserved.id, directory: reserved.directory, reviewer: answer.model }, answer.text, anchors, print);
+}
+
+async function fullPrompt(scope: string, read: Omit<VerifyInput, "fixes">, files: string[], records: Awaited<ReturnType<typeof reviewRecords>>, head: ProofIdentity, { home, run }: CommandContext) {
+  const pr = pullRequestDetails(head, run);
+  return reviewPrompt({ ...read, scope, title: pr.title, body: pr.body, rubric: await readRubric(home), references: skillReferences(home), reviewRules: reviewRules(files, baseTip(head, run), run), answered: historyOf(records) });
+}
+
+function fixesSince(records: Awaited<ReturnType<typeof reviewRecords>>, from: string) {
+  const at = records.some(({ commit }) => commit === from) ? from : records.at(-1)?.commit;
+  return submittedFixes(records.filter(({ commit }) => commit === at).map(({ directory, findings, responses }) => ({ name: basename(directory), findings, responses })));
+}
+
+type VerifyAnswerText = { text: string; model: string; usage?: Usage; label: string };
+
+async function saveVerifyRead(reserved: SingleRound, head: ProofIdentity, answer: VerifyAnswerText, fixes: SubmittedFix[], diff: string, print: CommandContext["print"]) {
+  const parsed = parseVerify(answer.text, fixes.map(({ id }) => id));
+  const readable = !("malformed" in parsed);
+  if (!readable && !await recordMalformed(reserved.directory, parsed.malformed)) throw new Error(`The reviewer ${answer.model} gave no readable verdict (${parsed.malformed}). ${answer.label} stays reserved; run hedge proof review again to retry it.`);
+  const findings = readable ? verifiedFindings(parsed, fixes, diff) : unreadableFindings(parsed.malformed, fixes);
+  await storeCapturedFindings(reserved.directory, head, roundId(reserved.id), findings, answer.model, answer.usage);
+  return printReview({ round: reserved.round, id: reserved.id, directory: reserved.directory, reviewer: answer.model }, findings, "", print);
 }
 
 async function reserveHedgeReview(options: Map<string, string>, head: ProofIdentity, context: CommandContext, level: GradedLevel, panel = false) {
@@ -810,8 +830,7 @@ async function reserveRound(options: Map<string, string>, head: ProofIdentity, c
   await settleStrandedRounds(head, context);
   const scope = options.get("--scope") ?? "full";
   const base = options.has("--base") ? resolveCommit(options.get("--base")!, context.run) : undefined;
-  const lastRead = scope === "final" && (options.get("--phase") ?? "review") === "review";
-  const from = lastRead ? await panelCommit(context.home, head) ?? base : rangeStart(scope, base, head, context.run);
+  const from = rangeStart(scope, base, head, context.run);
   const { decision, ...permit } = await decisionOf(options, head, context);
   const level = await levelNow();
   if (level.level === "low" && capturedBy === "hedge" && !panel && !decision && !await panelCommit(context.home, head)) throw new Error("A PR at review level low starts with its panel read: run hedge proof review, which runs its combined lens");

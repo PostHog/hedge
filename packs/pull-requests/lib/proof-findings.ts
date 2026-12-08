@@ -84,7 +84,7 @@ function reviewedLines(findings: string) {
     const note = notes.has(index);
     if (testsBlock.test(line)) { tests = true; headed = testsHeading.test(line); inside = false; return; }
     if (findingsBlock.test(line)) { tests = false; inside = true; kept.push({ text: line.replace(findingsBlock, ""), note }); return; }
-    if (/^COVERED\b/.test(line)) { tests = false; inside = false; }
+    if (/^(?:COVERED\b|NOTES:|VERIFY:)/.test(line)) { tests = false; inside = false; }
     else if (/^#/.test(line)) { tests = false; if (!lensAnswer) inside = true; }
     if (tests) tested.push({ text: line, note, headed });
     else if (inside) kept.push({ text: line, note });
@@ -202,7 +202,7 @@ const majorItem = /^\s*(?:[-*]|\d+[.)])\s+(?:[^|\n]*\|)?\s*\**major\**\s*\|/i;
 export const knownBlockers = (findings: string, responses: string) =>
   answeredFindings(findings, responses).findings.flatMap((finding, index) => finding.answer?.verdict === "known" && !finding.headed && !majorItem.test(finding.text) && !answerFree(finding) ? [index + 1] : []);
 
-const locations = (text: string) => [...text.matchAll(/(?<![\w./-])([\w./-]+:\d+)(?![\w:])/g)].map((match) => match[1]!);
+export const locations = (text: string) => [...text.matchAll(/(?<![\w./-])([\w./-]+:\d+)(?![\w:])/g)].map((match) => match[1]!);
 
 export const unlistedKnown = (findings: string, responses: string, listed: string[]) =>
   answeredFindings(findings, responses).findings.flatMap(({ text, headed, answer }, index) => {

@@ -177,7 +177,7 @@ test("explicit --agent read on a carried test-only commit still hits the cut bra
   await expect(pr.hedge("review-start", "--scope", "final", "--base", base, "--agent", "read the test")).rejects.toThrow(cutRule);
 
   await pr.git("reset", "-q", "--hard", base);
-  const merged = await spawnAsync(["sh", "-c", `git checkout -q main && echo "greet base" > feature.ts && git add feature.ts && git commit -qm "Base greeting" && git update-ref refs/remotes/origin/main HEAD && git checkout -q feature && ! git merge -q main && echo "greet 3" > feature.ts && git add feature.ts && git commit -q --no-edit`], { cwd: pr.repository, env: pr.env });
+  const merged = await spawnAsync(["sh", "-c", `git checkout -q main && echo "greet base" > feature.ts && git add feature.ts && git commit -qm "Base greeting" && git update-ref refs/remotes/origin/main HEAD && git checkout -q feature && ! git merge -q main && echo "greet 3 and the base" > feature.ts && git add feature.ts && git commit -q --no-edit`], { cwd: pr.repository, env: pr.env });
   expect(merged.exitCode).toBe(0);
   expect((await pr.hedge("review-start", "--scope", "final", "--base", base)).code).toBe(0);
   writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
@@ -225,9 +225,8 @@ test("a clean automatic quiet refresh after 31 test-only commits diffs only from
   const reviewer = fakeModel(pr, "REVIEWER", "No findings.\n");
   expect((await pr.hedge("review", "--scope", "final", "--base", base)).code).toBe(0);
   const quietPrompt = reviewer.prompts().at(-1)!;
-  expect(quietPrompt).toContain(`Review the change ${base}..`);
-  expect(quietPrompt).toContain("This is a narrow final read: the diff holds only the changes since the latest reviewed commit.");
-  expect(quietPrompt).not.toContain("post-budget");
+  expect(quietPrompt).toContain(`The diff ${base}..`);
+  expect(quietPrompt).toContain("holds only the changes since the latest reviewed commit.");
   expect(quietPrompt).not.toContain("every fix since the panel");
   expect(quietPrompt).not.toContain("+greet 3");
   const afterQuiet = await pr.git("rev-parse", "HEAD");
