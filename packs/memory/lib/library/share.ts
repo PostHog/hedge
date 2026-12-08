@@ -97,20 +97,20 @@ ${message}`;
 }
 
 const takesAgentText = new Set(["approval-required", "auto-accept-edits", "auto"]);
-const markdownLink = /\[([^\]]*)\]\(\s*<?([^)\s>]*)>?(?:\s+"[^"]*")?\s*\)/g;
+const markdownLink = /\[([^\]]*)\]\(\s*<?([^)\s>]*)>?(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/g;
 const linkToken = /\/\/|www\.|^[a-z][\w+.-]*:\S|^[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?:[/:?#]\S*)?$/i;
 const wrapping = /^[`("'<[*_]+|[`.,;:!?)\]}'">*_]+$/g;
 const codeBlock = /~~~|^(?: {4}|\t)\S/m;
 const notHeld = "the routing agent's message holds a link or code that the note does not hold";
 
 function linksOf(text: string): Set<string> {
-  const destinations = [...text.matchAll(markdownLink)].map((link) => link[2]!);
+  const destinations = [...text.matchAll(markdownLink)].map((link) => link[2]!.replace(wrapping, ""));
   const tokens = text.replace(markdownLink, " $1 ").split(/\s+/).map((token) => token.replace(wrapping, "")).filter((token) => linkToken.test(token));
   return new Set([...destinations, ...tokens]);
 }
 
 function holdsOnlyNoteText(note: string, message: string): boolean {
-  if (codeBlock.test(message)) return false;
+  if (codeBlock.test(message) || message.replace(markdownLink, "").includes("](")) return false;
   const spans = message.split(/`+/);
   if (spans.length % 2 === 0 || !spans.filter((_, at) => at % 2).every((span) => note.includes(span.trim()))) return false;
   const held = linksOf(note);
@@ -122,7 +122,7 @@ export async function share(note: SharedNote, deps: ShareDeps, sentBefore: Route
   if (!candidates.length) return { sent: [], failed: [] };
   const routes = parseRoutes(await deps.route(routerPrompt(deps.owner, note, candidates, sentBefore)), candidates);
   const result: Shared = { sent: [], failed: [] };
-  const modeNow = new Map((routes.length ? await deps.openThreads() : []).map((open) => [`${open.host}:${open.id}`, open.runtimeMode]));
+  const modeNow = new Map((routes.length ? await deps.openThreads().catch(() => []) : []).map((open) => [`${open.host}:${open.id}`, open.runtimeMode]));
   for (const { thread, message } of routes) {
     const agentText = takesAgentText.has(modeNow.get(`${thread.host}:${thread.id}`) ?? "");
     const route: Route = { host: thread.host, id: thread.id, title: thread.title, message: agentText ? message : readTheNote };

@@ -179,7 +179,7 @@ function guarded(text: string, path: string, existing: Existing | undefined, inp
   const drafted = field(text, "series");
   const series = existing ? was("series") : namedByOwner(drafted, input.note) ? drafted : undefined;
   const withStatus = status === was("status") ? text : withField(text, "status", was("status"));
-  return series === drafted ? withStatus : withField(withStatus, "series", series);
+  return cappedTitle(series === drafted ? withStatus : withField(withStatus, "series", series), path);
 }
 
 export async function capture(input: CaptureInput, deps: CaptureDeps): Promise<Captured> {
@@ -210,13 +210,13 @@ export async function capture(input: CaptureInput, deps: CaptureDeps): Promise<C
     const secrets = secretKinds(text);
     if (secrets.length) throw new Error(`${path} holds a secret (${secrets.join(", ")}); nothing was saved`);
     const commit = async () => {
-      const before = new Map(readLibrary(worktree, undefined, today).map((one) => [one.path, one.status]));
+      const before = new Map(readLibrary(worktree, undefined, dayAfter(today)).map((one) => [one.path, one.status]));
       mkdirSync(dirname(join(worktree, path)), { recursive: true });
       writeFileSync(join(worktree, path), text);
-      const after = readLibrary(worktree, undefined, today);
+      const after = readLibrary(worktree, undefined, dayAfter(today));
       const retired = namedByOwner(doc.series, input.note) ? undefined : after.find((one) => one.path !== path && before.has(one.path) && one.status === "superseded" && before.get(one.path) !== "superseded");
       if (retired) throw new Error(`${path} would mark ${retired.path} ${retired.status}; nothing was saved`);
-      writeFileSync(join(worktree, catalogName), renderCatalog(after));
+      writeFileSync(join(worktree, catalogName), renderCatalog(readLibrary(worktree, undefined, today)));
       await must(git, ["add", "--", path, catalogName], worktree);
       await must(git, ["commit", "--quiet", "-m", `context: ${doc.title}`, "-m", `Source: ${input.source}\nVia: ${input.via}`], worktree);
     };
