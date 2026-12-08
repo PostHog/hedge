@@ -108,8 +108,9 @@ reaches the hub within a second, and the hub needs no public address.
    and the thread asks you before anything other people see. The prompt names
    your Slack member ID: only a message from that ID is yours, also when
    another person shows the same name. It fences another person's message
-   with a fence longer than any run of backticks, tildes or non-ASCII
-   symbols in it. Invisible characters do not break a run.
+   with backticks or tildes, longer than any run in the message of
+   characters other than letters and digits. Only the other fence mark also
+   ends a run.
 3. The shared app's bot reacts with `:eyes:`. The thread's first title is the
    start of your message. A reaction on another person's message gets the
    first title `Slack: reaction in <channel ID>`, never that person's words.

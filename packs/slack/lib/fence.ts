@@ -1,23 +1,19 @@
-const invisible = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
-const combining = /[\p{Mn}\p{Me}]/u;
-const plain = /[\p{Lu}\p{Ll}\p{Lt}\p{Lo}\p{N}\s\x20-\x7e]/u;
-const clusters = new Intl.Segmenter();
+const letterOrDigit = /[\p{Lu}\p{Ll}\p{Lt}\p{Lo}\p{N}]/u;
+const ignorable = /\p{Default_Ignorable_Code_Point}/u;
 
-function longestRun(text: string, mark: string) {
+function longestRun(text: string, other: string) {
   let longest = 0;
   let run = 0;
-  for (const { segment } of clusters.segment(text)) {
-    const shown = [...segment].filter((character) => !invisible.test(character));
-    if (shown.length === 0) continue;
-    run = shown.some((character) => character === mark || combining.test(character) || !plain.test(character)) ? run + 1 : 0;
+  for (const character of text) {
+    run = character === other || (letterOrDigit.test(character) && !ignorable.test(character)) ? 0 : run + 1;
     if (run > longest) longest = run;
   }
   return longest;
 }
 
 function fenceFor(text: string) {
-  const ticks = longestRun(text, "`");
-  const tildes = longestRun(text, "~");
+  const ticks = longestRun(text, "~");
+  const tildes = longestRun(text, "`");
   return ticks <= tildes ? "`".repeat(Math.max(3, ticks + 1)) : "~".repeat(Math.max(3, tildes + 1));
 }
 
