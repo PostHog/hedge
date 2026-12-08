@@ -60,9 +60,9 @@ COVERED: feature.txt
   expect(check).not.toContain("| major |");
 });
 
-test("--wait finishes a round from the caller's checkout when the worktree that started it was removed", async () => {
+async function roundOfRemovedWorktree() {
   const pr = await checkout();
-  await pr.commit("feature.txt", "greet the new member\n");
+  const reviewed = await pr.commit("feature.txt", "greet the new member\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
   fakeModel(pr, "REVIEWER", `FINDINGS:
 - feature.txt:1 | minor | Correctness | a typo -> confusion | fix it | sites: feature.txt:1 | anchor: welcome every new member
@@ -71,16 +71,30 @@ COVERED: feature.txt
   const removed = fixture("hedge-removed-worktree-");
   rmSync(removed, { recursive: true });
   await pr.git("worktree", "add", "--detach", removed, "HEAD");
-
   pr.panel.lostWorkers = true;
   await pr.hedgeIn(removed, "review", "--lens", "correctness");
   await expect(readPlan(join(pr.pullRequest, "reviews/1"))).resolves.toMatchObject({ cwd: realpathSync(removed) });
   await pr.git("worktree", "remove", "--force", removed);
-
   pr.panel.lostWorkers = false;
+  return { pr, reviewed };
+}
+
+test("--wait finishes a round from the caller's checkout when the worktree that started it was removed", async () => {
+  const { pr } = await roundOfRemovedWorktree();
+
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   expect(readFileSync(join(pr.pullRequest, "reviews/1/findings.md"), "utf8")).toContain("## Correctness lens");
   expect(readFileSync(join(pr.pullRequest, "reviews/1/anchors.md"), "utf8")).toContain("Not in the diff, so check it before triage: - feature.txt:1 | minor");
+});
+
+test("a lens of a round whose worktree was removed does not run in a caller's checkout at another commit", async () => {
+  const { pr, reviewed } = await roundOfRemovedWorktree();
+  await pr.commit("later.txt", "a later change\n");
+
+  const waited = await pr.hedge("review", "--wait", "--round", "1");
+  expect(waited.code).toBe(1);
+  expect(waited.output).toContain(`is not at ${reviewed.slice(0, 7)}`);
+  expect(existsSync(join(pr.pullRequest, "reviews/1/findings.md"))).toBe(false);
 });
 
 test("a lens without a FINDINGS block or a full COVERED list runs once more, then keeps the round unfinished until the same command reruns it", async () => {

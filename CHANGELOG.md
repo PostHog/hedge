@@ -10,12 +10,13 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 - `hedge proof review --wait` finished no round whose worktree was removed
   after the round started: Git failed with `ENOENT` in the gone directory.
-  The panel now runs its lenses and its anchor check in the checkout of the
-  command that waits.
+  The panel now runs its anchor check in the checkout of the command that
+  waits. A lens that must run again runs there only when that checkout is at
+  the round's commit.
 - A commit that changes only tests carried no review when a JUnit XML
   report, or another text file, named the test. Files ending in `.md`,
-  `.mdx`, `.txt`, `.rst`, `.xml`, `.csv`, or `.log` no longer count as code
-  that imports a test.
+  `.txt`, `.rst`, `.xml`, `.csv`, or `.log` no longer count as code that
+  imports a test. An `.mdx` page still does.
 
 ### The first final read of a critical PR needs a mutation sweep
 
