@@ -86,8 +86,10 @@ function percentDecoded(text: string, strict: boolean): string[] | undefined {
   return undefined;
 }
 
-export function threadLink({ threadUrl, threadTitle }: ReplyToken, clean: (text: string) => boolean): PostLink | undefined {
-  const safe = (text: string, strict = false) => percentDecoded(text, strict)?.every(clean) === true;
+export const cleanText = (text: string, clean: (text: string) => boolean, strict = false) => percentDecoded(text, strict)?.every(clean) === true;
+
+export function threadLink({ threadUrl, threadTitle }: Pick<ReplyToken, "threadUrl" | "threadTitle">, clean: (text: string) => boolean): PostLink | undefined {
+  const safe = (text: string, strict = false) => cleanText(text, clean, strict);
   if (!threadUrl || anyControlCharacter.test(threadUrl)) return undefined;
   const parsed = URL.parse(threadUrl);
   if (!parsed || !safe(threadUrl, true) || !safe(parsed.href, true)) return undefined;

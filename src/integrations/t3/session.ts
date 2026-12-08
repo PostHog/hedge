@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { openMcp, type McpConnection } from "./mcp.ts";
-import { discoverT3Server, runT3Cli, t3AuthHeaders, t3CliFailure, type RunT3Cli, type T3Server } from "./server.ts";
+import { discoverT3Server, runT3Cli, t3AuthHeaders, t3CliExit, t3CliFailure, type RunT3Cli, type T3Server } from "./server.ts";
 
 export type T3Client = {
   getShell<T = unknown>(): Promise<T>;
@@ -20,7 +20,7 @@ export type T3SessionOptions = {
   timeoutMs?: number;
   runCli?: RunT3Cli;
   deadline?: T3Deadline;
-  revokeFailed?: (failure: string) => void;
+  revokeFailed?: (failure: string, exits: string[]) => void;
 };
 
 export type T3Deadline = (what: string, ms: number, expire: () => void) => () => void;
@@ -160,8 +160,8 @@ class T3Rpc {
   }
 }
 
-function issueSession(server: T3Server, runCli: RunT3Cli, args: string[]): IssuedSession {
-  const issued = runCli(server, ["auth", "session", "issue", "--json", ...args]);
+async function issueSession(server: T3Server, runCli: RunT3Cli, args: string[]): Promise<IssuedSession> {
+  const issued = await runCli(server, ["auth", "session", "issue", "--json", ...args]);
   if (issued.status !== 0) throw new Error(`T3 auth session issue failed: ${t3CliFailure(issued)}`);
   try {
     const session = JSON.parse(issued.stdout.slice(issued.stdout.indexOf("{"))) as IssuedSession;
@@ -177,7 +177,7 @@ export async function withT3Session<T>(run: (client: T3HttpClient) => Promise<T>
   const ttl = options.ttl ?? "5m";
   const timeoutMs = options.timeoutMs ?? defaultTimeoutMs;
   const scopes = options.scopes ?? ["orchestration:read", "access:read"];
-  const session = issueSession(server, runCli, ["--ttl", ttl, "--label", sessionLabel, "--subject", sessionLabel, ...scopes.flatMap((scope) => ["--scope", scope])]);
+  const session = await issueSession(server, runCli, ["--ttl", ttl, "--label", sessionLabel, "--subject", sessionLabel, ...scopes.flatMap((scope) => ["--scope", scope])]);
   const issued = [session];
   let rpc: Promise<T3Rpc> | undefined;
   let mcp: Promise<McpConnection> | undefined;
@@ -199,9 +199,9 @@ export async function withT3Session<T>(run: (client: T3HttpClient) => Promise<T>
       return (await rpc).call<R>(tag, payload, callTimeoutMs);
     },
     async callTool<R>(name: string, args: Record<string, unknown>) {
-      mcp ??= Promise.resolve().then(() => {
+      mcp ??= Promise.resolve().then(async () => {
         const mcpScopes = ["orchestration:read", ...scopes.filter((scope) => scope === "orchestration:operate")];
-        const client = issueSession(server, runCli, ["--ttl", ttl, "--label", sessionLabel, "--subject", "mcp-client", ...mcpScopes.flatMap((scope) => ["--scope", scope])]);
+        const client = await issueSession(server, runCli, ["--ttl", ttl, "--label", sessionLabel, "--subject", "mcp-client", ...mcpScopes.flatMap((scope) => ["--scope", scope])]);
         issued.push(client);
         return openMcp(server.origin, client.token, timeoutMs, deadline);
       });
@@ -210,20 +210,25 @@ export async function withT3Session<T>(run: (client: T3HttpClient) => Promise<T>
   })).then((value) => ({ value }), (error: unknown) => ({ error }));
   if (rpc) (await rpc.catch(() => undefined))?.close();
   await mcp?.catch(() => undefined);
-  const revokeFailure = revokeEach(server, runCli, issued);
+  const revoked = await revokeEach(server, runCli, issued);
+  const revokeFailure = revoked.failures.length ? `T3 auth session revoke failed: ${revoked.failures.join("; ")}` : undefined;
   if ("error" in outcome) {
     if (revokeFailure && outcome.error instanceof Error) outcome.error.message += `; ${revokeFailure}`;
     throw outcome.error;
   }
   if (revokeFailure && !options.revokeFailed) throw new Error(revokeFailure);
-  if (revokeFailure) options.revokeFailed?.(revokeFailure);
+  if (revokeFailure) options.revokeFailed?.(revokeFailure, revoked.exits);
   return outcome.value;
 }
 
-function revokeEach(server: T3Server, runCli: RunT3Cli, sessions: IssuedSession[]): string | undefined {
-  const failures = sessions.flatMap(({ sessionId }) => {
-    const revoked = runCli(server, ["auth", "session", "revoke", sessionId]);
-    return revoked.status === 0 ? [] : [`${sessionId} ${t3CliFailure(revoked)}`];
-  });
-  return failures.length ? `T3 auth session revoke failed: ${failures.join("; ")}` : undefined;
+async function revokeEach(server: T3Server, runCli: RunT3Cli, sessions: IssuedSession[]): Promise<{ failures: string[]; exits: string[] }> {
+  const failures: string[] = [];
+  const exits: string[] = [];
+  for (const { sessionId } of sessions) {
+    const revoked = await runCli(server, ["auth", "session", "revoke", sessionId]);
+    if (revoked.status === 0) continue;
+    failures.push(`${sessionId} ${t3CliFailure(revoked)}`);
+    exits.push(t3CliExit(revoked));
+  }
+  return { failures, exits };
 }

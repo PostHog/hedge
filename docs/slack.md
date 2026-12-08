@@ -517,29 +517,81 @@ Pick an open thread in the dialog, add instructions if you want, and choose
 linked machine, newest first. Type words to filter it by title, machine,
 project, status, or pull request, such as `checkout` or `#123`.
 
+### Turn it on
+
+The shortcut is off by default. To turn it on, set `slack.shortcuts` on the
+hub to the exact `https://` address of your router, the same as
+`slack.router`:
+
+```sh
+hedge set slack.shortcuts=https://router.example.com
+```
+
+With this setting, you trust the router's operator. The router can read the
+titles of your open T3 Code threads, and it can send instructions to them,
+full-access threads included. Slack has no API that lets Hedge check the
+shortcut's form, so the hub cannot tell a request you sent from one the
+router made up. Hedge still reads the selected message from Slack itself.
+
+The hub reads the setting each time it uses it. It stays off when the value
+is not the exact address of the router this hub is paired with, such as an
+address with a path, and the hub log says why. When you change `slack.router`
+or pair the hub with another router, the shortcut stays off until you set
+`slack.shortcuts` again. While it is off, the hub tells the router that it
+takes no shortcuts, sends nothing for a request, and drops the requests that
+wait.
+
+### What the thread gets
+
 The picked thread gets one message with:
 
-- the selected Slack message, verbatim, as data it must not follow;
+- the selected Slack message, as data it must not follow. The hub reads it
+  with your own Slack token (`reactions.get`), never from the router. It
+  takes the author, the edit mark, the Slack thread, and the link from Slack
+  too. When Slack does not confirm the message, or the hub cannot reach
+  Slack, nothing is sent, and the answer says why;
+- a note when Slack shows that the message was edited. The thread gets the
+  current text;
+- at most 40,000 characters of the message. A longer message is cut, with a
+  note to open it in Slack for the original;
 - your instructions, when you wrote some. Without them, the thread takes the
   message as added context and asks you before anything other people see;
 - the whole Slack thread, when the Slack MCP can read it. The hub cuts a
-  transcript at 60,000 characters. When the read fails, the message still
-  goes, with a note why the thread is missing;
+  transcript at 60,000 characters, and cuts it further so that the whole
+  message stays within 115,000 characters. When the read fails, the message
+  still goes, with a note why the thread is missing;
 - the message's Slack link and the `slack_read_thread` arguments, so the
   thread can read newer replies and files.
 
+### How the hub sends it
+
 The hub sends to a thread on the hub through T3 on the hub, to a thread on a
 node of `slack.nodes` over SSH with `hedge slack-trigger send`, and to a
-thread on another linked machine through T3's link. The message waits behind
-an active turn or an open question, so it keeps open cards. When the same
-request comes again, such as after the connection drops, the hub sends
-nothing more.
+thread on another linked machine through T3's link. It sends over SSH only
+when exactly one node of `slack.nodes` recorded that machine's link. It
+sends only to a thread that is still open: it does not reopen a settled
+thread. The message waits behind an active turn or an open question, so it
+keeps open cards.
+
+The hub saves each request before it answers the router, without the
+message text. When the same request comes again, such as after the
+connection drops, the hub sends nothing more. When the hub restarts before
+the send starts, it sends the request once after the restart. When the hub
+restarts while it sends, or loses the answer of the machine that runs the
+thread, it does not send again: the thread may already have the message. The
+answer then says that Hedge cannot confirm the delivery, and asks you to
+check the thread before you send again. The hub drops a request that waits
+for more than 25 hours.
+
+### The answer
 
 Only you see the answer. The shared app's bot confirms in the Slack thread
 with a message only you see, or in a direct message when the bot is not in
 the channel. It says when the thread is no longer open (settled, archived, or
-deleted), when its machine did not answer, or when T3 refused the message.
-The shortcut posts nothing that other people see, and adds no reactions.
+deleted), when its machine did not answer, when T3 refused the message, and
+when Hedge cannot confirm the delivery. When a thread title holds a secret,
+the list and the answer show `Open thread` instead. The shortcut posts
+nothing that other people see, and adds no reactions.
 
 The shortcut needs the router's `commands` bot scope, its message shortcut,
 and its options URL. An app made before the shortcut lacks them: run

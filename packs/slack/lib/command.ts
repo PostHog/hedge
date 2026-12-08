@@ -3,14 +3,14 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { freeBytes, startRoom } from "../../base/lib/disk.ts";
 import { optionalStringSetting } from "../../base/lib/settings.ts";
-import { sendLinkedMessage, steerScopes, steerThread, withT3Session, type T3HttpClient } from "../../../src/integrations/t3/index.ts";
+import { readLinkedThread, runT3CliAsync, sendLinkedMessage, steerScopes, steerThread, T3ToolError, withT3Session, type T3HttpClient } from "../../../src/integrations/t3/index.ts";
 import { readLinkedOpenWork, readOpenWork, type OpenWork } from "../../orchestration/lib/activity.ts";
-import { readEachMachine, readMachines } from "../../orchestration/lib/machines.ts";
+import { readEachMachine, readMachines, type Machine } from "../../orchestration/lib/machines.ts";
 import { peerEnvironmentOf } from "../../hub/lib/peers.ts";
-import { catalogOf, threadCatalog, type Delivery, type ShortcutDeps } from "./shortcut.ts";
+import { catalogLimits, catalogOf, routeKeyOf, routeOf, threadCatalog, titleCheck, type CatalogReader, type Delivery, type ShortcutDeps } from "./shortcut.ts";
 import { isKeptForBoxes, isNodeName } from "../../../src/hub/names.ts";
 import type { Secrets, Threads } from "../../../src/sdk/index.ts";
-import { launchHere, launchOnBox, launchOnNodes, spawnRun, titleWaitMs, usagePrefix, type Launch, type LaunchRequest, type Run, type Send, type SendRequest } from "./launch.ts";
+import { launchHere, launchOnBox, launchOnNodes, realTimer, spawnRun, titleWaitMs, usagePrefix, type Launch, type LaunchRequest, type Run, type Send, type SendRequest, type Timer } from "./launch.ts";
 import { isReadOnlyUserGrant, scopesBeyondReading } from "../../../slack-router/scopes.ts";
 import { ackEmoji, capturedEmoji, capturingEmoji, clockSkewMs } from "./marker.ts";
 import { authTest, slackApiBase, type Sleep } from "./slack.ts";
@@ -129,8 +129,19 @@ export function launcher(deps: SlackCommandDeps, run: Run): Launch {
   return launchHere(deps.threads, roomHere(deps), sendHere(deps));
 }
 
-export const sendHere = (deps: Pick<SlackCommandDeps, "home" | "print">): Send => (request) =>
-  withT3Session((client) => steerThread(client, request), { home: deps.home, scopes: steerScopes, revokeFailed: (failure) => deps.print(failure) }).catch((error: Error) => ({ failed: error.message }));
+export const revokeDiagnostic = (exits: string[]) => `T3 auth session revoke failed: ${exits.join(", ")}`;
+
+export const sendHere = (deps: Pick<SlackCommandDeps, "home" | "print">): Send => async (request) => {
+  let dispatching = false;
+  const watched = (client: T3HttpClient) => ({
+    call: <T>(tag: string, payload: unknown, timeoutMs?: number) => {
+      if (tag === "orchestration.dispatchCommand") dispatching = true;
+      return client.call<T>(tag, payload, timeoutMs);
+    },
+  });
+  return withT3Session((client) => steerThread(watched(client), request), { home: deps.home, scopes: steerScopes, runCli: runT3CliAsync, revokeFailed: (_failure, exits) => deps.print(revokeDiagnostic(exits)) })
+    .catch((error: Error) => ({ failed: error.message, ...(dispatching ? { unknown: true as const } : { notSent: true as const }) }));
+};
 
 export async function slackTrigger(args: string[], deps: SlackCommandDeps): Promise<number> {
   const [mode = "", ...rest] = args;
@@ -192,25 +203,69 @@ async function localEnvironment(client: T3HttpClient): Promise<string | undefine
   return typeof answer?.environmentId === "string" ? answer.environmentId : undefined;
 }
 
-const linkedFailure = (error: unknown): Delivery => ({ failed: "linked send failed", ...(/approval|runtime.?mode|escalation/i.test(String((error as Error)?.message ?? error)) ? { approval: true as const } : {}) });
+const approvalRefusal = /approval|runtime.?mode|escalation/i;
+const linkedFailure = (error: unknown): Delivery =>
+  error instanceof T3ToolError ? { failed: "linked send refused", notSent: true, ...(approvalRefusal.test(`${error.code} ${error.message}`) ? { approval: true as const } : {}) } : { failed: "linked send failed", unknown: true };
+
+async function sendLinked(client: T3HttpClient, environmentId: string, threadId: string, text: string, commandId: string, dispatching: () => void): Promise<Delivery> {
+  const detail = await readLinkedThread(client, environmentId, { threadId, limit: 1, maxCharsPerItem: 1 }).then(
+    (read) => read,
+    (error: unknown) => (error instanceof T3ToolError && error.code === "thread_not_found" ? ("gone" as const) : ("unread" as const)),
+  );
+  if (detail === "gone") return { gone: "not found" };
+  if (detail === "unread") return { failed: "linked read failed", notSent: true };
+  if (detail.thread.settled || detail.thread.archived) return { gone: "settled" };
+  dispatching();
+  return sendLinkedMessage(client, environmentId, threadId, text, "queue", `hedge-shortcut:${commandId}`).then((sent): Delivery => ({ sent: sent.delivery }), linkedFailure);
+}
+
+export function nodeOfEnvironment(home: string, nodes: string[], links: Machine["environment"][]): (environmentId: string) => string | undefined {
+  const linked = links.flatMap((link) => (link ? [link] : []));
+  const recorded = nodes.map((node) => [node, peerEnvironmentOf(home, node, linked)] as const);
+  return (environmentId) => {
+    const matches = recorded.filter(([, recordedId]) => recordedId === environmentId);
+    return matches.length === 1 ? matches[0]![0] : undefined;
+  };
+}
+
+function withinMs<T>(work: Promise<T>, ms: number, timer: Timer): Promise<T | undefined> {
+  return new Promise((resolve) => {
+    const limit = timer(() => resolve(undefined), ms);
+    work.then((value) => (limit.cancel(), resolve(value)), () => (limit.cancel(), resolve(undefined)));
+  });
+}
+
+export function catalogReader(deps: Pick<SlackCommandDeps, "home" | "print">, nodes: string[], revokeFailed: (failure: string, exits: string[]) => void, timer: Timer = realTimer): CatalogReader {
+  return (answered, only) =>
+    withT3Session(async (client) => {
+      const machines = await readMachines(client, hostname());
+      const nodeOf = nodeOfEnvironment(deps.home, nodes, machines.map((machine) => machine.environment));
+      const keyed = machines.map((machine) => ({ machine, key: routeKeyOf(routeOf(machine.environment?.environmentId, nodeOf)) }));
+      const chosen = only === undefined ? keyed : keyed.filter(({ key }) => key === only);
+      if (only !== undefined && chosen.length === 0) answered({ key: only });
+      await Promise.all(chosen.map(async ({ machine, key }) => {
+        const reading = readEachMachine<{ work: OpenWork[]; localEnvironmentId?: string }>([machine], async () => ({ work: await readOpenWork(client), localEnvironmentId: await localEnvironment(client) }), async (environmentId) => ({ work: await readLinkedOpenWork(client, environmentId) }));
+        const report = (await withinMs(reading, catalogLimits.machineMs, timer))?.[0];
+        const read = catalogOf([report ? { ...report, environmentId: machine.environment?.environmentId } : { host: machine.host, environmentId: machine.environment?.environmentId, error: "did not answer in time" }], nodeOf);
+        answered(read.unreachable.length ? { key } : { key, threads: read.threads });
+      }));
+    }, { home: deps.home, runCli: runT3CliAsync, revokeFailed });
+}
 
 export function shortcutsFor(deps: SlackCommandDeps, run: Run, { owner, now, log }: Logged): ShortcutDeps {
   const nodes = nodesOf(deps.env);
   const onNodes = launchOnNodes(nodes, run, () => 0);
-  const read = () =>
-    withT3Session(async (client) => {
-      const machines = await readMachines(client, hostname());
-      const links = machines.flatMap((machine) => (machine.environment ? [machine.environment] : []));
-      const reports = await readEachMachine<{ work: OpenWork[]; localEnvironmentId?: string }>(machines, async () => ({ work: await readOpenWork(client), localEnvironmentId: await localEnvironment(client) }), async (environmentId) => ({ work: await readLinkedOpenWork(client, environmentId) }));
-      return catalogOf(reports.map((report, index) => ({ ...report, environmentId: machines[index]?.environment?.environmentId })), (environmentId) => nodes.find((node) => peerEnvironmentOf(deps.home, node, links) === environmentId));
-    }, { home: deps.home });
+  const statePath = triggerState(deps);
+  const revokeFailed = (_failure: string, exits: string[]) => log(`Send to Hedge thread: ${revokeDiagnostic(exits)}`);
   return {
-    owner, statePath: triggerState(deps), now, log,
-    catalog: threadCatalog({ read, now, log }),
+    owner, statePath, now, log,
+    catalog: threadCatalog({ read: catalogReader(deps, nodes, revokeFailed), now, log, clean: titleCheck(statePath) }),
     send: async ({ route, threadId }, { commandId, text }) => {
-      if (route.kind === "local") return sendHere(deps)({ threadId, commandId, text });
-      if (route.kind === "node") return onNodes.send!({ where: route.node, threadId, commandId, text });
-      return withT3Session((client) => sendLinkedMessage(client, route.environmentId, threadId, text, "queue", `hedge-shortcut:${commandId}`), { home: deps.home, scopes: steerScopes }).then((sent): Delivery => ({ sent: sent.delivery }), linkedFailure);
+      if (route.kind === "local") return sendHere({ home: deps.home, print: log })({ threadId, commandId, text, openOnly: true });
+      if (route.kind === "node") return onNodes.send!({ where: route.node, threadId, commandId, text, openOnly: true });
+      let dispatching = false;
+      return withT3Session((client) => sendLinked(client, route.environmentId, threadId, text, commandId, () => void (dispatching = true)), { home: deps.home, scopes: steerScopes, runCli: runT3CliAsync, revokeFailed })
+        .catch((): Delivery => (dispatching ? { failed: "linked send failed", unknown: true } : { failed: "linked session failed", notSent: true }));
     },
   };
 }
@@ -480,9 +535,9 @@ async function launchFromStdin(deps: SlackCommandDeps): Promise<number> {
 }
 
 async function sendFromStdin(deps: SlackCommandDeps): Promise<number> {
-  const { threadId, commandId, text } = JSON.parse(await deps.readStdin()) as Partial<SendRequest>;
+  const { threadId, commandId, text, openOnly } = JSON.parse(await deps.readStdin()) as Partial<SendRequest>;
   if (typeof threadId !== "string" || !threadId || typeof commandId !== "string" || !commandId || typeof text !== "string") throw new Error("hedge slack-trigger send reads {\"threadId\", \"commandId\", \"text\"} as JSON on standard input");
-  const answer = await sendHere(deps)({ threadId, commandId, text });
+  const answer = await sendHere(deps)({ threadId, commandId, text, ...(openOnly === true ? { openOnly } : {}) });
   deps.print(JSON.stringify(answer));
   return "failed" in answer ? 1 : 0;
 }

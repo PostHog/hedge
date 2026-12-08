@@ -394,7 +394,7 @@ describe("the site build", () => {
       [["hub.coderUrl", "Required while the Hub pack is on"], ["hub.boxTemplate", "Required when you turn on Boxes in the Hub pack"]],
     ]);
     const slack = shown("packs/slack/index.html");
-    expect(slack.slice(0, 2)).toEqual(["Settings 14 settings: 1 required when you add the pack, 1 needed to turn on an optional workflow, 12 optional", "Your agent sets up Slack with you and syncs it to every machine."]);
+    expect(slack.slice(0, 2)).toEqual(["Settings 15 settings: 1 required when you add the pack, 1 needed to turn on an optional workflow, 13 optional", "Your agent sets up Slack with you and syncs it to every machine."]);
     expect(slack[2].find(([key]) => key === "slack.pagerTimeZone")).toEqual(["slack.pagerTimeZone", "Page you for an urgent Slack mention stays off until it is set"]);
     expect(shown("packs/guards/index.html").slice(0, 2)).toEqual(["Settings 6 optional settings", "Your agent sets up Guards with you and syncs it to every machine."]);
     const memory = shown("packs/memory/index.html");

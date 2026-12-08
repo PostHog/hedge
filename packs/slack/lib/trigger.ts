@@ -21,6 +21,8 @@ const quietFor = 30 * 60_000;
 const followFailures = 3;
 const savedKept = 1000;
 const threadsKept = 500;
+const handledKept = 10_000;
+export const pendingShortcutsKept = 50;
 const wisprLookAfter = 30 * 60_000;
 export const followMinutes = 10;
 
@@ -43,9 +45,13 @@ type Followed = {
 };
 type WisprLook = "plan" | "keep" | "drop";
 type Saved = { team: string; user: string; at: number };
+export type PendingShortcut = {
+  eventId: string; team: string; user: string; router: string; signingKey: string; channel: string; ts: string; target: string; instruction?: string; since: number;
+  dispatched?: true; routeKind?: string; threadTitle?: string; threadUrl?: string;
+};
 type State = {
   handled: Record<string, number>; pending: Record<string, Pending>; followed: Record<string, Followed>; saved?: Record<string, Saved>; next?: number; replyTokens?: ReplyTokens;
-  upgraded?: Record<string, number>; threads?: Record<string, SteeredThread>;
+  upgraded?: Record<string, number>; threads?: Record<string, SteeredThread>; pendingShortcuts?: Record<string, PendingShortcut>;
 };
 export type Started = { threadId: string; url?: string; where: string };
 export type TriggerDeps = {
@@ -328,11 +334,46 @@ async function shownTitle(started: Started, key: string, deps: TriggerDeps): Pro
 function keepHandled(state: State, key: string, now: number) {
   for (const [old, at] of Object.entries(state.handled)) if (now - at > keepFor) delete state.handled[old];
   state.handled[key] = now;
+  const kept = Object.entries(state.handled);
+  if (kept.length <= handledKept) return;
+  for (const [old] of kept.sort((one, other) => one[1] - other[1]).slice(0, kept.length - handledKept)) delete state.handled[old];
 }
 
 export const wasHandled = (path: string, key: string, now: number) => recent(readState(path).handled[key], now);
 
 export const markHandled = (path: string, key: string, now: number) => updateState(path, (state) => keepHandled(state, key, now));
+
+function setPendingShortcuts(state: State, entries: Record<string, PendingShortcut>) {
+  if (Object.keys(entries).length) state.pendingShortcuts = entries;
+  else delete state.pendingShortcuts;
+}
+
+export const pendingShortcutsOf = (path: string): Record<string, PendingShortcut> => readState(path).pendingShortcuts ?? {};
+
+export function holdShortcut(path: string, entry: PendingShortcut): boolean {
+  return updateState(path, (state) => {
+    const held = state.pendingShortcuts ?? {};
+    if (held[entry.eventId]) return true;
+    if (Object.keys(held).length >= pendingShortcutsKept) return false;
+    setPendingShortcuts(state, { ...held, [entry.eventId]: entry });
+    return true;
+  });
+}
+
+export function markShortcutDispatched(path: string, eventId: string, fields: Pick<PendingShortcut, "routeKind" | "threadTitle" | "threadUrl">) {
+  updateState(path, (state) => {
+    const held = state.pendingShortcuts?.[eventId];
+    if (held) state.pendingShortcuts![eventId] = { ...held, ...fields, dispatched: true };
+  });
+}
+
+export function finishShortcut(path: string, eventId: string, now: number) {
+  updateState(path, (state) => {
+    const { [eventId]: _, ...kept } = state.pendingShortcuts ?? {};
+    setPendingShortcuts(state, kept);
+    keepHandled(state, eventId, now);
+  });
+}
 
 export async function retryPending(deps: TriggerDeps): Promise<void> {
   const replies: Promise<void>[] = [];
@@ -1087,6 +1128,11 @@ const isSteered = (entry: Record<string, unknown>) =>
   typeof entry.where === "string" && !!entry.where && typeof entry.threadId === "string" && !!entry.threadId && typeof entry.title === "string"
   && (entry.url === undefined || typeof entry.url === "string") && isStatusKey(entry.statusKey) && typeof entry.updatedAt === "number"
   && (entry.titleConfirmed === undefined || entry.titleConfirmed === true);
+const optionalText = (value: unknown) => value === undefined || typeof value === "string";
+const isPendingShortcut = (entry: Record<string, unknown>) =>
+  ["eventId", "team", "user", "router", "signingKey", "channel", "ts", "target"].every((field) => typeof entry[field] === "string" && !!entry[field])
+  && typeof entry.since === "number" && Number.isFinite(entry.since) && (entry.dispatched === undefined || entry.dispatched === true)
+  && optionalText(entry.instruction) && optionalText(entry.routeKind) && optionalText(entry.threadTitle) && optionalText(entry.threadUrl);
 const isOwned = (entry: Record<string, unknown>) => !!(entry.markedBy && entry.markedTeam && entry.startedAt && entry.source && entry.capturedHash);
 const keptWhere = <T>(entries: Record<string, Record<string, unknown>>, keep: (entry: Record<string, unknown>) => boolean) => Object.fromEntries(Object.entries(entries).filter(([, entry]) => keep(entry))) as Record<string, T>;
 const droppedWhere = (entries: Record<string, Record<string, unknown>>, keep: (entry: Record<string, unknown>) => boolean) => Object.keys(entries).filter((key) => !keep(entries[key]!));
@@ -1097,6 +1143,7 @@ function readState(path: string): State {
   const saved = recordsIn(state.saved) as Record<string, Saved>;
   const upgraded = numbersIn(state.upgraded);
   const threads = keptWhere<SteeredThread>(recordsIn(state.threads), isSteered);
+  const pendingShortcuts = Object.fromEntries(Object.entries(keptWhere<PendingShortcut>(recordsIn(state.pendingShortcuts), isPendingShortcut)).filter(([eventId, entry]) => entry.eventId === eventId));
   return {
     handled: numbersIn(state.handled),
     pending: keptWhere<Pending>(recordsIn(state.pending), isMarked),
@@ -1106,6 +1153,7 @@ function readState(path: string): State {
     ...(replyTokens ? { replyTokens } : {}),
     ...(Object.keys(upgraded).length ? { upgraded } : {}),
     ...(Object.keys(threads).length ? { threads } : {}),
+    ...(Object.keys(pendingShortcuts).length ? { pendingShortcuts } : {}),
   };
 }
 

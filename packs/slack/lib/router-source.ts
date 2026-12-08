@@ -9,7 +9,8 @@ export type RouterFollow = {
   pairing: RouterPairing;
   admit: (event: Record<string, unknown>, ended: AbortSignal, claim: () => Promise<boolean>, eventId: string) => Promise<(() => void) | void>;
   link?: RouterLink;
-  listThreads?: (query: string) => Promise<ThreadOption[]>;
+  listThreads?: (query: string) => Promise<ThreadOption[] | undefined>;
+  ready?: () => void;
   renew: (credential: string) => Promise<boolean>;
   grant?: () => Promise<"ok" | "retry" | "refused">;
   log: (line: string) => void;
@@ -111,6 +112,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 const isText = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 
 const requestIdPattern = /^[A-Za-z0-9_.:-]{1,64}$/;
+export const threadListLimits = { running: 2, query: 200 };
 const controlCharacters = /[\u0000-\u001f\u007f-\u009f]/g;
 const optionText = (value: unknown, max: number, gap: string) => (typeof value === "string" ? safeSlice(value.replace(controlCharacters, gap).toWellFormed(), max).trim() : "");
 
@@ -151,6 +153,8 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   let queue = Promise.resolve();
   let claiming: { id: string; answer: (granted: boolean) => void; refuse: (error: Error) => void } | undefined;
   let fenced = false;
+  let serverShortcuts = false;
+  let listing = 0;
   const answerClaim = (granted: boolean | Error) => {
     const held = claiming;
     claiming = undefined;
@@ -206,9 +210,15 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
     if (fenced) end();
   };
   const listThreads = deps.link ? deps.listThreads : undefined;
-  const answerThreads = async (requestId: string, query: string, list: (query: string) => Promise<ThreadOption[]>) => {
-    const options = await Promise.resolve().then(() => list(query)).then(sanitizedOptions, () => []);
-    send({ type: "threads-list", requestId, options });
+  const answerThreads = async (requestId: string, query: string, list: (query: string) => Promise<ThreadOption[] | undefined>) => {
+    if (listing >= threadListLimits.running || query.length > threadListLimits.query) return void send({ type: "threads-list", requestId, options: [] });
+    listing += 1;
+    try {
+      const options = await Promise.resolve().then(() => list(query)).then((listed) => (listed === undefined ? undefined : sanitizedOptions(listed)), () => []);
+      if (options !== undefined && !ended.signal.aborted) send({ type: "threads-list", requestId, options });
+    } finally {
+      listing -= 1;
+    }
   };
   const onRenewed = async (frame: Record<string, unknown>) => {
     if (isText(frame.credential) && (await deps.renew(frame.credential))) return renewed(frame.credential);
@@ -250,12 +260,20 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
       }, bytes);
     }
     if (frame.type === "ready" && proved && !session.ready && frame.claims !== true) return void ((session.end = "no-claims"), end());
-    if (frame.type === "ready" && proved && !session.ready) return void ((session.ready = true), (readyAt = now()), log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`), opened(frame.writes === true, { agentReactions: frame.agentReactions === true, status: frame.status === true }), frame.shortcuts === true && listThreads && void Promise.resolve().then(() => listThreads("")).catch(() => {}));
+    if (frame.type === "ready" && proved && !session.ready) {
+      session.ready = true;
+      readyAt = now();
+      serverShortcuts = frame.shortcuts === true && !!listThreads;
+      log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`);
+      opened(frame.writes === true, { agentReactions: frame.agentReactions === true, status: frame.status === true });
+      if (serverShortcuts) void Promise.resolve().then(() => listThreads?.("")).catch(() => {});
+      return void deps.ready?.();
+    }
     if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && frame.granted === false && frame.retryable === true) return answerClaim(new Error("the router could not record the mark's claim, so it hands the mark over again"));
     if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && typeof frame.granted === "boolean") return answerClaim(frame.granted);
     if (frame.type === "written" && session.ready && isText(frame.requestId)) return deps.link?.answered(frame.requestId, writtenOf(frame));
     if (frame.type === "permissions" && session.ready && !!deps.link?.takesWrites() && isPermissions(frame.permissions)) return void (deps.link?.permitted(frame.permissions) && log(`shared Slack app: replies from T3 threads in Slack are ${frame.permissions.visibleReplies ? "on" : "off"}`));
-    if (frame.type === "list-threads") return void (session.ready && listThreads && typeof frame.requestId === "string" && requestIdPattern.test(frame.requestId) && typeof frame.query === "string" && answerThreads(frame.requestId, frame.query, listThreads));
+    if (frame.type === "list-threads" && session.ready && listThreads && serverShortcuts) return void (typeof frame.requestId === "string" && requestIdPattern.test(frame.requestId) && typeof frame.query === "string" && answerThreads(frame.requestId, frame.query, listThreads));
     if (frame.type === "event" && session.ready) return inOrder(() => onEvent(frame), bytes);
     if (frame.type === "renewed" && session.ready) return inOrder(() => onRenewed(frame), bytes);
     drop("the router answered out of order");

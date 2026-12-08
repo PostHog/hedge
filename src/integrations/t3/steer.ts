@@ -1,6 +1,6 @@
 import { T3Refusal, type T3Client } from "./session.ts";
 
-export type SteerRequest = { threadId: string; commandId: string; text: string };
+export type SteerRequest = { threadId: string; commandId: string; text: string; openOnly?: true };
 export type SteerState = "accepted" | "queued" | "held" | "reopened" | "closed";
 export type Steered = { sent: SteerState; title?: string } | { gone: string } | { refused: string } | { retry: string };
 
@@ -29,12 +29,13 @@ async function readProjection(client: Pick<T3Client, "call">, threadId: string):
   });
 }
 
-export async function steerThread(client: Pick<T3Client, "call">, { threadId, commandId, text }: SteerRequest): Promise<Steered> {
+export async function steerThread(client: Pick<T3Client, "call">, { threadId, commandId, text, openOnly }: SteerRequest): Promise<Steered> {
   const projection = await readProjection(client, threadId);
   const thread = projection?.thread;
   if (!projection || !thread) return { gone: `T3 has no thread ${threadId}` };
   if (thread.deletedAt) return { gone: `thread ${threadId} was deleted` };
   if (thread.archivedAt) return { gone: `thread ${threadId} was archived` };
+  if (openOnly && thread.settledOverride === "settled") return { gone: `thread ${threadId} was settled` };
   try {
     await client.call("orchestration.dispatchCommand", {
       type: "message.dispatch",
