@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { homeClick, muteClick, reactionAdded } from "../../slack-router/fake-slack.ts";
 import { markLifetimeMs } from "../../slack-router/store.ts";
@@ -186,6 +186,8 @@ describe("a reply token for a T3 thread", () => {
     const later = tokenIn(restarted.seen[0]!.prompt)!;
 
     expect(later).not.toBe(earlier);
+    const grants = restarted.state().replyTokenHashes as Record<string, ReplyToken>;
+    expect([grants[sha256(earlier)]?.seq, grants[sha256(later)]?.seq].every((seq) => seq !== undefined && seq === grants[sha256(earlier)]?.seq)).toBe(true);
     expect([await restarted.replyWith(earlier, "one"), await restarted.replyWith(later, "two")]).toEqual([{ ok: true }, { ok: true }]);
     expect(restarted.writes).toEqual(["one", "two"].map((text) => ({ eventId: "Ev1", action: "post", text, link: { url: threadUrl, label: "Fix the checkout" } })));
   });
@@ -605,7 +607,7 @@ describe("a reply token for a T3 thread", () => {
     const rig = await issuing({ older: { handled: {}, pending: {}, followed: {}, replyTokens: Object.fromEntries([entry("a", {}), entry("b", { expiresAt: start }), entry("c", { user: "U0SOMEONE" }), entry("d", { team: "T0OTHER" })]) } });
     await rig.source.retry();
 
-    expect(Object.keys(rig.state().replyTokenHashes)).toEqual([sha256("a".repeat(64))]);
+    expect(Object.values(rig.state().replyTokenHashes as Record<string, ReplyToken>).map((grant) => grant.eventId)).toEqual(["Ev-a"]);
     expect(await Promise.all(["a", "b", "c", "d"].map((one) => rig.replyWith(one.repeat(64))))).toEqual([{ ok: true }, denied, denied, denied]);
   });
 
@@ -857,6 +859,16 @@ describe("the reply socket on the hub", () => {
     expect(boldTokenResult).toEqual([400, { ok: false, code: "invalid", message: "it holds a reply token" }]);
     expect(starTokenResult).toEqual([400, { ok: false, code: "invalid", message: "it holds a reply token" }]);
     expect(rig.writes).toHaveLength(0);
+  });
+
+  test("checks the text against the tokens it read when it checked the token, also when the state file goes away before that check", async () => {
+    const other = "abcdef0123456789".repeat(4);
+    let during = () => {};
+    const rig = await socketRig({ tokens: { [other]: { eventId: "Ev2", team, user: ownerId, expiresAt: start + 60_000 } }, scan: () => (during(), []) });
+    during = () => (renameSync(rig.statePath, `${rig.statePath}.aside`), (during = () => {}));
+
+    expect(await rig.reply(`see ${other}`)).toEqual([400, { ok: false, code: "invalid", message: "it holds a reply token" }]);
+    expect(rig.writes).toEqual([]);
   });
 
   test("scans normalized custom-host URLs and rendered forms when checking secrets and tokens", async () => {
@@ -1134,6 +1146,16 @@ describe("hedge slack-reply", () => {
 
     expect(await reply.run(["--token", token])).toBe(1);
     expect(reply.printed).toEqual([said]);
+    expect(hub.requests).toEqual([]);
+  });
+
+  test("refuses its own token written backwards before it reaches a hub that listens", async () => {
+    const own = "abcdef0123456789".repeat(4);
+    const hub = await listeningHub();
+    const reply = command(hub.home, hub.stateDir, `tail ${[...own].reverse().join("")}`);
+
+    expect(await reply.run(["--token", own])).toBe(1);
+    expect(reply.printed).toEqual(["Hedge did not post the reply: it holds the reply token."]);
     expect(hub.requests).toEqual([]);
   });
 
