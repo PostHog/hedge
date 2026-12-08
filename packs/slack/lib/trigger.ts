@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { realTimer, titleWaitMs, type Claim, type Launch, type SendAnswer, type Timer } from "./launch.ts";
@@ -244,17 +244,17 @@ async function launchTrigger(trigger: Trigger, deps: TriggerDeps): Promise<{ rep
       return { replied: reply(trigger, key, outcome.thread, deps, said) };
     }
     const { started, name, threadKey, statusKey } = outcome;
-    const replyToken = updateState(deps.statePath, (state) => {
+    const replyTokens = updateState(deps.statePath, (state) => {
       keepHandled(state, key, deps.now());
       const tokens = grantsOf(state.pending[key]);
       delete state.pending[key];
       for (const token of tokens) linkToken(state, token, started.url, name, deps.now());
       if (pairing !== "other") keepThread(state, threadKey, { where: started.where, threadId: started.threadId, title: name, ...(started.url ? { url: started.url } : {}), statusKey }, deps.now(), pairing === "match");
-      return tokens[0];
+      return tokens;
     });
     deps.log(`${key}: started ${started.threadId} on ${started.where}`);
     await feedbackFor(trigger, key, deps).react(ackEmoji);
-    return { replied: announce(trigger, key, outcome, deps, replyToken) };
+    return { replied: announce(trigger, key, outcome, deps, replyTokens) };
   } finally {
     inFlight.delete(key);
     for (const lock of locks) inFlight.delete(lock);
@@ -301,18 +301,18 @@ function dropThread(state: State, threadKey: string, threadId: string) {
   setThreads(state, others);
 }
 
-async function announce(trigger: Trigger, key: string, { started, name, thread, incident, threadKey }: Extract<Outcome, { started: Started }>, deps: TriggerDeps, replyToken?: string): Promise<void> {
+async function announce(trigger: Trigger, key: string, { started, name, thread, incident, threadKey }: Extract<Outcome, { started: Started }>, deps: TriggerDeps, replyTokens: string[]): Promise<void> {
   const shown = await shownTitle(started, key, deps);
   const title = updateState(deps.statePath, (state) => {
     const saved = state.threads?.[threadKey];
     const confirmed = saved?.threadId === started.threadId && saved.titleConfirmed ? saved.title : undefined;
     if (shown && !confirmed && saved?.threadId === started.threadId) state.threads![threadKey] = { ...saved, title: shown, titleConfirmed: true };
     const kept = confirmed ?? shown ?? name;
-    if (replyToken) linkToken(state, replyToken, started.url, kept, deps.now());
+    for (const token of replyTokens) linkToken(state, token, started.url, kept, deps.now());
     return kept;
   });
   const link: Parts = started.url ? [{ url: started.url, label: title }] : [{ text: `${title} (thread ${started.threadId})` }];
-  const buttons = !!replyToken && !trigger.eventId?.startsWith(shortcutEventPrefix) && deps.router.visibleReplies?.() === true;
+  const buttons = replyTokens.length > 0 && !trigger.eventId?.startsWith(shortcutEventPrefix) && deps.router.visibleReplies?.() === true;
   const muteButton = buttons && deps.router.threadMute?.() === true;
   const broadcastButton = buttons && deps.router.broadcast?.() === true;
   await feedbackFor(trigger, key, deps).tell(thread, [{ text: "Started " }, ...link, { text: ` on ${started.where}${incident ? " as an incident, on the incident row of your model table" : ""}.` }], { muteButton, broadcastButton });
@@ -693,13 +693,15 @@ export function trustStoredTokens(statePath: string) {
   trustedFiles.add(statePath);
 }
 
-export function replyTokensOf(statePath: string): ReplyTokens {
+export function replyGrantsOf(statePath: string): { trusted: ReplyTokens; stored: string[] } {
   const { state, readable } = readStateAndPlain(statePath);
   const tokens = state.replyTokens ?? {};
   const issued = issuedAt(statePath);
   if (readable) for (const hash of issued.keys()) if (!Object.hasOwn(tokens, hash)) issued.delete(hash);
-  return Object.fromEntries(Object.entries(tokens).filter(([hash]) => issued.has(hash)));
+  return { trusted: Object.fromEntries(Object.entries(tokens).filter(([hash]) => issued.has(hash))), stored: Object.keys(tokens) };
 }
+
+export const replyTokensOf = (statePath: string): ReplyTokens => replyGrantsOf(statePath).trusted;
 
 export const storedTokenHashesOf = (statePath: string) => Object.keys(readState(statePath).replyTokens ?? {});
 
@@ -1229,12 +1231,12 @@ const shownCode = (error: unknown) => {
 };
 const openFailure = (error: unknown) => ((error as NodeJS.ErrnoException).code === "ELOOP" ? "is a link" : `cannot be opened${shownCode(error)}`);
 
-function savedState(path: string): { state: Record<string, unknown>; unreadable?: Buffer } {
+function savedState(path: string): { state: Record<string, unknown>; unreadable?: Buffer; missing?: true } {
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { state: {} };
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { state: {}, missing: true };
     throw new UnsafeTriggerState(path, openFailure(error));
   }
   let bytes: Buffer;
@@ -1320,7 +1322,7 @@ function readState(path: string): State {
 }
 
 function readStateAndPlain(path: string): { state: State; plain: Map<string, string>; readable: boolean } {
-  const { state, unreadable } = savedState(path);
+  const { state, unreadable, missing } = savedState(path);
   const pending = keptWhere<Pending>(recordsIn(state.pending), isMarked);
   const { replyTokens, plain } = hashedTokens(state, pending);
   const saved = recordsIn(state.saved) as Record<string, Saved>;
@@ -1340,7 +1342,7 @@ function readStateAndPlain(path: string): { state: State; plain: Map<string, str
     ...(Object.keys(pendingShortcuts).length ? { pendingShortcuts } : {}),
   };
   if (plain.size) writeState(path, read);
-  return { state: read, plain, readable: !unreadable && existsSync(path) };
+  return { state: read, plain, readable: !unreadable && !missing };
 }
 
 export type Upgrade = { starts: string[]; uncertain: { key: string; box?: string }[]; follows: string[]; unreadable?: string };

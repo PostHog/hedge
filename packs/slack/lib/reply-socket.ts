@@ -5,7 +5,7 @@ import type { PostLink } from "../../../slack-router/slack-text.ts";
 import { boundedText, holdsSecret, holdsToken, holdsTokenOf, holdsValue, isReplyToken, isStatusKey, isUnmuteKey, newerToken, newerTokenHint, replyBodyLimit, replyProblem, replySocketPath, statusProblem, threadLink, tokenEntry, tokenHash, tokenFree, unmuteKeyShape, verbosityAllows, writeCauses, type AgentWrite, type Owned, type ReplyToken, type ReplyTokens, type SecretScan, type Verbosity } from "./reply.ts";
 import { isSlackTs, noBroadcast, noReplyEdit, noThreadMute, type AgentRouterWrite } from "./router-source.ts";
 import { hubSecretValues } from "./hub-secrets.ts";
-import { replyTokensOf, storedTokenHashesOf, trustStoredTokens } from "./trigger.ts";
+import { replyGrantsOf, replyTokensOf, trustStoredTokens } from "./trigger.ts";
 
 export type ReplyLink = { write: AgentRouterWrite; takesWrites: () => boolean; visibleReplies: () => boolean; threadMute?: () => boolean; replyEdit?: () => boolean; broadcast?: () => boolean };
 export type ReplyServerDeps = { home: string; stateDir: string; statePath: string; paired: Owned; stillPaired: () => Promise<boolean>; link: ReplyLink; now: () => number; log: (line: string) => void; scan?: SecretScan; verbosity?: Verbosity };
@@ -166,7 +166,7 @@ function writtenFor(target: WrittenFor | undefined) {
 async function posted(kind: Kind, { token, value, ts, broadcast }: Asked, ended: AbortSignal, deps: ReplyServerDeps, stopping: () => boolean, found: (target: WrittenFor) => void): Promise<Written | { rejected: string }> {
   if (stopping()) return refused("unavailable", "the Slack trigger on the hub is stopping");
   const paired = await deps.stillPaired();
-  const held = replyTokensOf(deps.statePath);
+  const { trusted: held, stored } = replyGrantsOf(deps.statePath);
   const entry = tokenEntry(held, token);
   if (!entry || entry.team !== deps.paired.team || entry.user !== deps.paired.user || deps.now() >= entry.expiresAt) return refused("denied", "the token is unknown, expired, or from another pairing");
   found({ entry });
@@ -174,7 +174,6 @@ async function posted(kind: Kind, { token, value, ts, broadcast }: Asked, ended:
   if (!paired || (deps.paired.fingerprint && (needsFingerprint ? entry.pairing !== deps.paired.fingerprint : entry.pairing && entry.pairing !== deps.paired.fingerprint))) return refused("denied", "the hub was paired again since this token was made");
   const problem = shapeProblem(kind, { token, value, ts, broadcast }, deps);
   if (problem) return { rejected: problem };
-  const stored = storedTokenHashesOf(deps.statePath);
   const leaked = storedTokenProblem(kind, value, stored);
   if (leaked) return { rejected: leaked };
   if (kind === "status" && !isStatusKey(entry.statusKey)) return refused("denied", "this token has no status message, because a Hedge before status messages made it; use the token of a newer mark");

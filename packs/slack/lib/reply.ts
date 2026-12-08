@@ -243,6 +243,11 @@ const formsOf = (text: string) => {
   return variants && [...new Set(variants.flatMap(inspectedForms))];
 };
 
+const tokenForms = (text: string) => {
+  const forms = formsOf(text);
+  return forms && [...forms, ...forms.map(reversed)];
+};
+
 const containsToken = (text: string, tokens: string[]) => {
   const lower = text.toLowerCase();
   return tokens.some((token) => lower.includes(token));
@@ -263,7 +268,7 @@ const longHex = /[0-9a-fA-F]{64,}/g;
 
 export function holdsTokenOf(text: string, hashes: string[]) {
   if (hashes.length === 0) return false;
-  const forms = formsOf(text);
+  const forms = tokenForms(text);
   if (!forms) return true;
   const wanted = new Set(hashes);
   return forms.some((candidate) => [...candidate.matchAll(longHex)].some(([run]) => {
@@ -277,7 +282,7 @@ export function holdsTokenOf(text: string, hashes: string[]) {
 
 export function holdsToken(text: string, tokens: string[]) {
   if (tokens.length === 0) return false;
-  const forms = formsOf(text);
+  const forms = tokenForms(text);
   return !forms || forms.some((candidate) => containsToken(candidate, tokens));
 }
 

@@ -180,17 +180,14 @@ describe("a reply token for a T3 thread", () => {
     const first = await issuing({ answers: [{ failed: "T3 did not answer", reachedT3: true }] });
     await first.admit(reaction("t3code"));
     const earlier = tokenIn(first.seen[0]!.prompt)!;
-    const restarted = await issuing({ older: first.state(), answers: [{ threadId: "thread-9", where: "this machine", url: threadUrl }] });
+    const restarted = await issuing({ older: first.state(), answers: [{ threadId: "thread-9", where: "this machine", url: threadUrl }], title: async () => "Fix the checkout" });
     restarted.later(60_000);
     await restarted.source.retry();
     const later = tokenIn(restarted.seen[0]!.prompt)!;
-    const hashes = restarted.state().replyTokenHashes;
 
     expect(later).not.toBe(earlier);
-    expect([hashes[sha256(earlier)].threadUrl, hashes[sha256(later)].threadUrl]).toEqual([threadUrl, threadUrl]);
-    expect(hashes[sha256(later)].seq).toBe(hashes[sha256(earlier)].seq);
-    expect(await restarted.replyWith(earlier)).toEqual({ ok: true });
-    expect(await restarted.replyWith(later)).toEqual({ ok: true });
+    expect([await restarted.replyWith(earlier, "one"), await restarted.replyWith(later, "two")]).toEqual([{ ok: true }, { ok: true }]);
+    expect(restarted.writes).toEqual(["one", "two"].map((text) => ({ eventId: "Ev1", action: "post", text, link: { url: threadUrl, label: "Fix the checkout" } })));
   });
 
   test("a reaction while visible replies are on gets a token that already posts when T3 is asked, and the prompt shows how to reply", async () => {
@@ -604,12 +601,12 @@ describe("a reply token for a T3 thread", () => {
   });
 
   test("each minute drops tokens past their expiry and tokens of another Slack person from the state file", async () => {
-    const rig = await issuing();
     const entry = (token: string, change: Partial<ReplyToken>) => [token.repeat(64), { eventId: `Ev-${token}`, team, user: ownerId, expiresAt: start + 60_000, ...change }];
-    writeState(rig.statePath, { replyTokens: Object.fromEntries([entry("a", {}), entry("b", { expiresAt: start }), entry("c", { user: "U0SOMEONE" }), entry("d", { team: "T0OTHER" })]) });
+    const rig = await issuing({ older: { handled: {}, pending: {}, followed: {}, replyTokens: Object.fromEntries([entry("a", {}), entry("b", { expiresAt: start }), entry("c", { user: "U0SOMEONE" }), entry("d", { team: "T0OTHER" })]) } });
     await rig.source.retry();
 
     expect(Object.keys(rig.state().replyTokenHashes)).toEqual([sha256("a".repeat(64))]);
+    expect(await Promise.all(["a", "b", "c", "d"].map((one) => rig.replyWith(one.repeat(64))))).toEqual([{ ok: true }, denied, denied, denied]);
   });
 
   test("a token links its T3 thread from the moment the thread starts, named by its first title until T3 gives the thread its own", async () => {
@@ -837,12 +834,12 @@ describe("the reply socket on the hub", () => {
   });
 
   test("refuses text that holds its own reply token or any other one the hub holds, in any case", async () => {
-    const other = "a".repeat(64);
+    const other = "abcdef0123456789".repeat(4);
     const rig = await socketRig({ tokens: { [other]: { eventId: "Ev2", team, user: ownerId, expiresAt: start + 60_000 } } });
-    const refused = await Promise.all([`run hedge slack-reply --token ${rig.token}`, `token ${rig.token.toUpperCase()}`, `see ${other}.`, `hash 0${rig.token}1`, `digest ${sha256(other)}`, `digest ${sha256(rig.token).toUpperCase()}`].map((text) => rig.reply(text)));
+    const refused = await Promise.all([`run hedge slack-reply --token ${rig.token}`, `token ${rig.token.toUpperCase()}`, `see ${other}.`, `hash 0${rig.token}1`, `digest ${sha256(other)}`, `digest ${sha256(rig.token).toUpperCase()}`, `back ${[...other].reverse().join("")}`, `back ${[...sha256(rig.token)].reverse().join("")}`].map((text) => rig.reply(text)));
     const unrelated = await rig.reply(`commit ${"0123456789abcdef".repeat(4)}`);
 
-    expect(refused).toEqual(Array(6).fill([400, { ok: false, code: "invalid", message: "it holds a reply token" }]));
+    expect(refused).toEqual(Array(8).fill([400, { ok: false, code: "invalid", message: "it holds a reply token" }]));
     expect(unrelated).toEqual([200, { ok: true }]);
     expect(rig.writes).toHaveLength(1);
   });

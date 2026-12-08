@@ -902,7 +902,8 @@ unmutes only once. The key is 32 lowercase hexadecimal characters, so a reply
 token, which has 64, never passes as a key. The command and the hub also
 refuse a key that is part of the request's own reply token. The hub sends the
 router only the first 32 characters of the key's SHA-256, so the router never
-stores part of a token. No log names the key or the token. Unmute works at every `slack.verbosity`. A token ends 25 hours after
+stores part of a token. A retry with `--key` across a hub update from an
+earlier Hedge, which sent the key itself, counts as a new unmute. No log names the key or the token. Unmute works at every `slack.verbosity`. A token ends 25 hours after
 your mark: after that, mention Hedge in the Slack thread first, so the T3
 thread gets a new token to unmute with.
 
