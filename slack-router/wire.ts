@@ -35,15 +35,18 @@ export type RouterWriteAction = WriteAction | AgentWriteAction;
 export type WriteErrorCode = "denied" | "not_in_channel" | "rate_limited" | "invalid" | "unavailable";
 export type WriteFrame = { type: "write"; requestId: string; id: string; write?: RouterWriteAction };
 export type UserPermissions = { visibleReplies: boolean };
+export type ThreadOption = { value: string; label: string };
+export const threadOptionLimits = { options: 100, value: 150, label: 75 };
 export type Written = { ok: true } | { ok: false; code: WriteErrorCode; message?: string; unknown?: true };
 
 export type HubToRouter =
-  | { type: "hello"; credential: string; signingKey: string; writes?: true }
+  | { type: "hello"; credential: string; signingKey: string; writes?: true; shortcuts?: true }
   | { type: "hello"; register: HubRegistration }
   | { type: "proof"; signature: string }
   | { type: "code"; code: string }
   | { type: "ack"; id: string }
   | { type: "claim"; id: string }
+  | { type: "threads-list"; requestId: string; options: ThreadOption[] }
   | WriteFrame;
 
 export type RouterToHub =
@@ -51,11 +54,12 @@ export type RouterToHub =
   | { type: "registered"; signInUrl: string; expiresAt: string }
   | { type: "code-refused"; triesLeft: number; ended?: SignInFailure; pending?: true }
   | { type: "paired"; team: string; user: string; token: SealedToken; credential: string }
-  | { type: "ready"; claims?: true; writes?: true; agentReactions?: true; status?: true }
+  | { type: "ready"; claims?: true; writes?: true; agentReactions?: true; status?: true; shortcuts?: true }
   | { type: "renewed"; credential: string }
   | { type: "event"; id: string; team: string; event: Record<string, unknown> }
   | { type: "claimed"; id: string; granted: boolean; retryable?: true }
   | { type: "permissions"; permissions: UserPermissions }
+  | { type: "list-threads"; requestId: string; query: string }
   | ({ type: "written"; requestId: string } & Written)
   | { type: "re-pair" }
   | { type: "superseded" };
@@ -84,7 +88,7 @@ export function parseHubFrame(text: string): HubToRouter | undefined {
     return undefined;
   }
   if (!isRecord(frame)) return undefined;
-  if (frame.type === "hello" && isText(frame.credential) && isText(frame.signingKey)) return { type: "hello", credential: frame.credential, signingKey: frame.signingKey, ...(frame.writes === true ? { writes: true } : {}) };
+  if (frame.type === "hello" && isText(frame.credential) && isText(frame.signingKey)) return { type: "hello", credential: frame.credential, signingKey: frame.signingKey, ...(frame.writes === true ? { writes: true } : {}), ...(frame.shortcuts === true ? { shortcuts: true } : {}) };
   if (frame.type === "hello" && isRecord(frame.register)) {
     const { signingKey, encryptionKey, label } = frame.register;
     if (isText(signingKey) && isText(encryptionKey) && isText(label, 100)) return { type: "hello", register: { signingKey, encryptionKey, label } };
@@ -93,6 +97,7 @@ export function parseHubFrame(text: string): HubToRouter | undefined {
   if (frame.type === "code" && typeof frame.code === "string" && frame.code.length <= 200) return { type: "code", code: frame.code };
   if (frame.type === "ack" && isText(frame.id, 200)) return { type: "ack", id: frame.id };
   if (frame.type === "claim" && isText(frame.id, 200)) return { type: "claim", id: frame.id };
+  if (frame.type === "threads-list" && typeof frame.requestId === "string" && requestIdPattern.test(frame.requestId) && isThreadOptions(frame.options)) return { type: "threads-list", requestId: frame.requestId, options: frame.options.map(({ value, label }) => ({ value, label })) };
   if (frame.type === "write" && typeof frame.requestId === "string" && requestIdPattern.test(frame.requestId) && isText(frame.id, 200)) return { type: "write", requestId: frame.requestId, id: frame.id, write: writeActionOf(frame) };
   return undefined;
 }
@@ -103,6 +108,10 @@ const isStatusKey = (value: unknown): value is string => typeof value === "strin
 const isBotReaction = (value: unknown): value is BotReaction => botReactions.some((reaction) => reaction === value);
 const isAgentReaction = (value: unknown): value is AgentReaction => agentReactions.some((reaction) => reaction === value);
 const isPostLink = (link: unknown): link is PostLink => isRecord(link) && Object.keys(link).length === 2 && typeof link.url === "string" && typeof link.label === "string";
+const controlCharacter = /[\u0000-\u001f\u007f-\u009f]/;
+const isOptionText = (value: unknown, maxLength: number): value is string => isText(value, maxLength) && !controlCharacter.test(value);
+const isThreadOption = (option: unknown): option is ThreadOption => isRecord(option) && Object.keys(option).length === 2 && isOptionText(option.value, threadOptionLimits.value) && isOptionText(option.label, threadOptionLimits.label);
+const isThreadOptions = (options: unknown): options is ThreadOption[] => Array.isArray(options) && options.length <= threadOptionLimits.options && options.every(isThreadOption);
 const isEphemeralPart = (part: unknown): part is EphemeralPart => isRecord(part) && (Object.keys(part).length === 1 ? typeof part.text === "string" : isPostLink(part));
 
 function writeActionOf(frame: Record<string, unknown>): RouterWriteAction | undefined {

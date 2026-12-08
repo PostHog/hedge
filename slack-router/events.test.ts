@@ -143,6 +143,15 @@ describe("routing Slack's events to hubs", () => {
     expect(await hub.next()).toMatchObject({ type: "event", id: own.event_id });
   });
 
+  test("an event whose id takes the shortcut prefix reaches no hub, so an Events API id never names a sent message", async () => {
+    const one = await router();
+    const { hub } = await connectPairedHub(one, { team: "T0000000001", user: "U0000000001" });
+    expect((await one.slack.send(reactionAdded("T0000000001", "U0000000001", { event_id: "shortcut:V0000000002" }))).status).toBe(200);
+    const own = reactionAdded("T0000000001", "U0000000001");
+    await one.slack.send(own);
+    expect(await hub.next()).toMatchObject({ type: "event", id: own.event_id });
+  });
+
   test("Slack's rate-limit notice gets 200", async () => {
     const one = await router();
     expect((await one.slack.send({ type: "app_rate_limited", token: "unused", team_id: "T0000000001", minute_rate_limited: 1764932400, api_app_id: "A0000000001" })).status).toBe(200);

@@ -1,0 +1,270 @@
+import { randomBytes } from "node:crypto";
+import type { Counts } from "./counts.ts";
+import { shortcutEventPrefix } from "./events.ts";
+import { clickDeadlineMs, homeText, type createHome } from "./home.ts";
+import type { ShortcutHub } from "./hub-connection.ts";
+import { eventKey, type createRoutes, type Person } from "./routes.ts";
+import type { SlackCall } from "./slack-api.ts";
+import { isSignedBySlack } from "./slack-signature.ts";
+import type { After, MarkPlace, Store } from "./store.ts";
+import { threadOptionLimits, type ThreadOption } from "./wire.ts";
+import { isSlackTs, notAfter } from "./writes.ts";
+
+export const shortcutCallback = "hedge_route_to_thread";
+const shortcutFields = { targetBlock: "hedge_target_block", targetAction: "hedge_target_thread", instructionBlock: "hedge_instruction_block", instructionAction: "hedge_instruction" };
+const shortcutLimits = { pendingMs: 30 * 60_000, pendingPerPerson: 10, pending: 500, submittedMs: 60 * 60_000, submitted: 5_000, messageText: 40_000, instruction: 3_000, query: 200, preview: 140, settingsMs: 1_000 };
+const shortcutText = {
+  offline: "Your Hedge hub is offline. Start your hub and try again.",
+  older: "Update your Hedge hub first with `hedge update`, then try again.",
+  unchecked: "Hedge could not check your hub right now. Try again in a minute.",
+  expired: "This dialog expired. Close it and choose Send to Hedge thread again.",
+  notSent: "Your Hedge hub could not receive this request right now. Check that it is running and try again.",
+  pickThread: "Pick an open thread.",
+  longInstruction: `Keep the instructions to ${shortcutLimits.instruction} characters.`,
+  noText: "Selected message (no text)",
+};
+
+type Pending = Person & { channel: string; ts: string; threadTs: string; messageText: string; messageUser?: string; messageBotId?: string; messageTruncated: boolean; createdAt: number };
+type Selected = Omit<Pending, keyof Person | "createdAt"> & { triggerId: string };
+type Hubs = { shortcutHubOf: (person: Person) => ShortcutHub; bufferedHubOf: (person: Person) => ShortcutHub; listThreads: (person: Person, query: string) => Promise<ThreadOption[]> };
+type ShortcutOptions = {
+  signingSecret: string;
+  team: string;
+  store: Store;
+  slack: SlackCall;
+  counts: Counts;
+  routes: Pick<ReturnType<typeof createRoutes>, "deliver">;
+  hubs: Hubs;
+  home: Pick<ReturnType<typeof createHome>, "click">;
+  registerPlace: (person: Person, id: string, place: MarkPlace) => void;
+  now: () => number;
+  monotonic: () => number;
+  after: After;
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
+const hasControlCharacter = (text: string) => /[\u0000-\u001f\u007f-\u009f]/.test(text);
+const controlCharacters = /[\u0000-\u001f\u007f-\u009f]/g;
+const isSlackId = (value: unknown): value is string => typeof value === "string" && /^[A-Z0-9]{1,64}$/.test(value);
+const channelPattern = /^[CDG][A-Z0-9]{1,30}$/;
+const viewIdPattern = /^[A-Za-z0-9_-]{1,64}$/;
+const plain = (text: string) => ({ type: "plain_text", text });
+const answer = (status: number) => new Response(null, { status });
+const noOptions = () => Response.json({ options: [] });
+
+const infoModal = (title: string, text: string) => ({ type: "modal", title: plain(title), close: plain("Close"), blocks: [{ type: "section", text: { type: "mrkdwn", text, verbatim: true } }] });
+const replaced = (title: string, text: string) => Response.json({ response_action: "update", view: infoModal(title, text) });
+const fieldError = (block: string, text: string) => Response.json({ response_action: "errors", errors: { [block]: text } });
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+const withoutBrokenEnd = (text: string) => (/[\ud800-\udbff]$/.test(text) ? text.slice(0, -1) : text);
+
+function previewOf(text: string) {
+  const characters = Array.from(text.replace(controlCharacters, " ").replace(/\s+/g, " ").trim());
+  if (characters.length === 0) return shortcutText.noText;
+  return characters.length <= shortcutLimits.preview ? characters.join("") : `${characters.slice(0, shortcutLimits.preview - 3).join("")}...`;
+}
+
+const pickerModal = (nonce: string, messageText: string) => ({
+  type: "modal",
+  callback_id: shortcutCallback,
+  private_metadata: nonce,
+  title: plain("Send to Hedge thread"),
+  submit: plain("Send"),
+  close: plain("Cancel"),
+  blocks: [
+    { type: "context", elements: [{ type: "plain_text", text: previewOf(messageText), emoji: false }] },
+    { type: "input", block_id: shortcutFields.targetBlock, label: plain("Open T3 Code thread"), element: { type: "external_select", action_id: shortcutFields.targetAction, min_query_length: 0, placeholder: plain("Search open threads...") } },
+    {
+      type: "input",
+      block_id: shortcutFields.instructionBlock,
+      optional: true,
+      label: plain("Instructions"),
+      element: { type: "plain_text_input", action_id: shortcutFields.instructionAction, multiline: true, max_length: shortcutLimits.instruction, placeholder: plain("Optional: what should this thread do with the message?") },
+    },
+  ],
+});
+
+function actorOf(payload: Record<string, unknown>, team: string): Person | undefined {
+  const { team: from, user } = payload;
+  if (!isRecord(from) || from.id !== team || payload.is_enterprise_install === true || !isRecord(user) || !isText(user.id) || (user.team_id !== undefined && user.team_id !== team)) return undefined;
+  return { team, user: user.id };
+}
+
+function selectedOf(payload: Record<string, unknown>): Selected | undefined {
+  const { trigger_id: triggerId, channel, message } = payload;
+  if (!isText(triggerId) || !isRecord(channel) || typeof channel.id !== "string" || !channelPattern.test(channel.id) || !isRecord(message) || !isSlackTs(message.ts)) return undefined;
+  const threadTs = message.thread_ts === undefined || message.thread_ts === message.ts ? "" : isSlackTs(message.thread_ts) && notAfter(message.thread_ts, message.ts) ? message.thread_ts : undefined;
+  if (threadTs === undefined) return undefined;
+  const text = typeof message.text === "string" ? message.text : "";
+  const messageTruncated = text.length > shortcutLimits.messageText;
+  return {
+    triggerId,
+    channel: channel.id,
+    ts: message.ts,
+    threadTs,
+    messageText: messageTruncated ? withoutBrokenEnd(text.slice(0, shortcutLimits.messageText)) : text,
+    ...(isSlackId(message.user) ? { messageUser: message.user } : {}),
+    ...(isSlackId(message.bot_id) ? { messageBotId: message.bot_id } : {}),
+    messageTruncated,
+  };
+}
+
+function fieldOf(view: Record<string, unknown>, block: string, action: string) {
+  const values = isRecord(view.state) ? view.state.values : undefined;
+  const blockValues = isRecord(values) ? values[block] : undefined;
+  const field = isRecord(blockValues) ? blockValues[action] : undefined;
+  return isRecord(field) ? field : undefined;
+}
+
+function targetOf(view: Record<string, unknown>) {
+  const option = fieldOf(view, shortcutFields.targetBlock, shortcutFields.targetAction)?.selected_option;
+  const value = isRecord(option) ? option.value : undefined;
+  return isText(value) && value.length <= threadOptionLimits.value && !hasControlCharacter(value) ? value : undefined;
+}
+
+function instructionOf(view: Record<string, unknown>) {
+  const value = fieldOf(view, shortcutFields.instructionBlock, shortcutFields.instructionAction)?.value;
+  if (value === undefined || value === null) return "";
+  return typeof value === "string" && value.length <= shortcutLimits.instruction ? value.trim() : undefined;
+}
+
+const isShortcutView = (view: unknown): view is Record<string, unknown> => isRecord(view) && view.type === "modal" && view.callback_id === shortcutCallback;
+
+export function createShortcuts({ signingSecret, team, store, slack, counts, routes, hubs, home, registerPlace, now, monotonic, after }: ShortcutOptions) {
+  const pending = new Map<string, Pending>();
+  const submitted = new Map<string, number>();
+  const isOld = (since: number, lifetimeMs: number) => monotonic() - since >= lifetimeMs;
+
+  const forgetOld = () => {
+    for (const [nonce, entry] of pending) {
+      if (!isOld(entry.createdAt, shortcutLimits.pendingMs)) break;
+      pending.delete(nonce);
+    }
+    for (const [key, at] of submitted) {
+      if (!isOld(at, shortcutLimits.submittedMs)) break;
+      submitted.delete(key);
+    }
+  };
+
+  const remember = (person: Person, { triggerId: _triggerId, ...selected }: Selected) => {
+    forgetOld();
+    const theirs = [...pending].filter(([, entry]) => entry.team === person.team && entry.user === person.user);
+    if (theirs.length >= shortcutLimits.pendingPerPerson && theirs[0]) pending.delete(theirs[0][0]);
+    const oldest = pending.keys().next();
+    if (pending.size >= shortcutLimits.pending && !oldest.done) pending.delete(oldest.value);
+    const nonce = randomBytes(24).toString("base64url");
+    pending.set(nonce, { ...person, ...selected, createdAt: monotonic() });
+    return nonce;
+  };
+
+  const pendingOf = (person: Person, nonce: unknown) => {
+    forgetOld();
+    const entry = typeof nonce === "string" ? pending.get(nonce) : undefined;
+    return entry && entry.team === person.team && entry.user === person.user ? entry : undefined;
+  };
+
+  const viewFor = async (person: Person, selected: Selected): Promise<{ kind: string; view: Record<string, unknown>; nonce?: string }> => {
+    const hub = hubs.shortcutHubOf(person);
+    if (hub === "ready") {
+      const nonce = remember(person, selected);
+      return { kind: "picker", view: pickerModal(nonce, selected.messageText), nonce };
+    }
+    if (hub === "older") return { kind: "older", view: infoModal("Hedge", shortcutText.older) };
+    const settings = await store.answered(store.settingsOf(person), shortcutLimits.settingsMs).catch(() => undefined);
+    if (!settings) return { kind: "unchecked", view: infoModal("Hedge", shortcutText.unchecked) };
+    return settings.paired || settings.issued ? { kind: "offline", view: infoModal("Hedge", shortcutText.offline) } : { kind: "unpaired", view: infoModal("Hedge", homeText.unpaired) };
+  };
+
+  const open = async (person: Person, selected: Selected) => {
+    const budget = new AbortController();
+    const stop = after(clickDeadlineMs, () => budget.abort());
+    try {
+      const { kind, view, nonce } = await viewFor(person, selected);
+      const opened = await slack("views.open", { trigger_id: selected.triggerId, view }, budget.signal);
+      if (!opened.ok && nonce) pending.delete(nonce);
+      counts.wrote("shortcut", opened.ok ? kind : "failed");
+    } finally {
+      stop();
+    }
+    return answer(200);
+  };
+
+  const suggest = async (payload: Record<string, unknown>) => {
+    const person = actorOf(payload, team);
+    if (!person || payload.action_id !== shortcutFields.targetAction || !isShortcutView(payload.view) || !pendingOf(person, payload.view.private_metadata)) return noOptions();
+    const query = typeof payload.value === "string" ? payload.value.replace(controlCharacters, " ").trim().slice(0, shortcutLimits.query) : "";
+    const options = await hubs.listThreads(person, query);
+    return Response.json({ options: options.map(({ value, label }) => ({ text: { type: "plain_text", text: label, emoji: true }, value })) });
+  };
+
+  const submit = (payload: Record<string, unknown>) => {
+    const person = actorOf(payload, team);
+    const { view } = payload;
+    if (!person || !isShortcutView(view) || typeof view.id !== "string" || !viewIdPattern.test(view.id)) return answer(400);
+    forgetOld();
+    const submission = eventKey(person, view.id);
+    if (submitted.has(submission)) return answer(200);
+    const nonce = view.private_metadata;
+    const entry = pendingOf(person, nonce);
+    if (!entry || typeof nonce !== "string") return replaced("Expired", shortcutText.expired);
+    const target = targetOf(view);
+    if (!target) return fieldError(shortcutFields.targetBlock, shortcutText.pickThread);
+    const instruction = instructionOf(view);
+    if (instruction === undefined) return fieldError(shortcutFields.instructionBlock, shortcutText.longInstruction);
+    pending.delete(nonce);
+    const hub = hubs.bufferedHubOf(person);
+    if (hub !== "ready") return replaced("Hedge", hub === "older" ? shortcutText.older : shortcutText.offline);
+    const id = `${shortcutEventPrefix}${view.id}`;
+    const event = {
+      type: shortcutCallback,
+      team,
+      user: person.user,
+      channel: entry.channel,
+      ts: entry.ts,
+      ...(entry.threadTs ? { thread_ts: entry.threadTs } : {}),
+      message: {
+        text: entry.messageText,
+        ...(entry.messageUser ? { user: entry.messageUser } : {}),
+        ...(entry.messageBotId ? { bot_id: entry.messageBotId } : {}),
+        ...(entry.messageTruncated ? { truncated: true } : {}),
+      },
+      target,
+      ...(instruction ? { instruction } : {}),
+      submitted_at: Math.floor(now() / 1000),
+    };
+    if (!routes.deliver(person.user, { type: "event", id, team, event })) return replaced("Could not send", shortcutText.notSent);
+    registerPlace(person, id, { channel: entry.channel, ts: entry.ts, threadTs: entry.threadTs });
+    const oldest = submitted.keys().next();
+    if (submitted.size >= shortcutLimits.submitted && !oldest.done) submitted.delete(oldest.value);
+    submitted.set(submission, monotonic());
+    counts.received(shortcutCallback);
+    return answer(200);
+  };
+
+  return {
+    async interact(request: Request) {
+      const body = await request.text();
+      if (!isSignedBySlack(request.headers, body, signingSecret, now())) return answer(401);
+      const payload = parseJson(new URLSearchParams(body).get("payload") ?? "");
+      if (!isRecord(payload)) return answer(400);
+      if (payload.type === "message_action" && payload.callback_id === shortcutCallback) {
+        const person = actorOf(payload, team);
+        const selected = selectedOf(payload);
+        return person && selected ? open(person, selected) : answer(400);
+      }
+      if (payload.type === "block_suggestion") return suggest(payload);
+      if (payload.type === "view_submission") return submit(payload);
+      return home.click(payload);
+    },
+    sweep: forgetOld,
+  };
+}

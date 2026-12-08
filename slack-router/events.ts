@@ -5,6 +5,7 @@ import { isSignedBySlack } from "./slack-signature.ts";
 import type { MarkPlace } from "./store.ts";
 
 export const slackEvents = { bot: ["app_mention"], user: ["reaction_added"] };
+export const shortcutEventPrefix = "shortcut:";
 const routedTypes = new Set([...slackEvents.bot, ...slackEvents.user]);
 const dedupeMs = 60 * 60_000;
 
@@ -53,7 +54,7 @@ export function createSlackEvents({ signingSecret, team: allowedTeam, now, monot
   };
   const receive = (envelope: Record<string, unknown>, isRetry: boolean) => {
     const { event_id: id, team_id: team, event } = envelope;
-    if (typeof id !== "string" || team !== allowedTeam || !isRecord(event) || typeof event.type !== "string" || !isFromWorkspace(allowedTeam, event) || event.bot_id !== undefined) return;
+    if (typeof id !== "string" || id.startsWith(shortcutEventPrefix) || team !== allowedTeam || !isRecord(event) || typeof event.type !== "string" || !isFromWorkspace(allowedTeam, event) || event.bot_id !== undefined) return;
     if (isRetry) counts.add("retried");
     if (isDuplicate(id)) return counts.add("duplicates");
     counts.received(event.type);
@@ -75,6 +76,10 @@ export function createSlackEvents({ signingSecret, team: allowedTeam, now, monot
       if (envelope.type === "event_callback") receive(envelope, /^[1-9]\d*$/.test(request.headers.get("x-slack-retry-num") ?? ""));
       if (envelope.type === "app_rate_limited") counts.add("slackRateLimited");
       return new Response(null, { status: 200 });
+    },
+    registerPlace(person: Person, id: string, place: MarkPlace) {
+      forgetOld();
+      delivered.set(eventKey(person, id), { ...place, receivedAt: monotonic() });
     },
     placeDeliveredTo(person: Person, id: string): MarkPlace | undefined {
       forgetOld();
