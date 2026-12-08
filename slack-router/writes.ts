@@ -31,19 +31,23 @@ export const channelPostsDenied: Failure = { ok: false, code: "denied", message:
 export const broadcastEditDenied: Failure = { ok: false, code: "denied", message: "channel posts are not allowed for this thread, so this channel-shared reply cannot be edited" };
 export const rememberCapMs = 2_000;
 const limited = (message: string): Failure => ({ ok: false, code: "rate_limited", message });
+const ownRefusals = new WeakSet<Written>();
+const own = (failure: Failure) => {
+  ownRefusals.add(failure);
+  return failure;
+};
 export const routerLimits = {
   posts: limited(`the router allows at most ${writeLimits.postsPerMark} posts per Slack mark`),
   edits: limited(`the router allows at most ${writeLimits.editsPerMark} reply edits per Slack mark`),
   agentReactions: limited(`the router allows at most ${writeLimits.agentReactionsPerMark} agent reactions per Slack mark`),
   feedback: limited(`the router allows at most ${writeLimits.feedbackPerMark} feedback writes per Slack mark`),
-  perPersonPerMinute: limited(`the router allows at most ${writeLimits.perPersonPerMinute} writes per minute per person`),
-  perSocket: limited(`the router allows at most ${writeLimits.perSocket} writes at once per hub`),
+  perPersonPerMinute: own(limited(`the router allows at most ${writeLimits.perPersonPerMinute} writes per minute per person`)),
+  perSocket: own(limited(`the router allows at most ${writeLimits.perSocket} writes at once per hub`)),
   app: limited(`the router is at its ${writeLimits.app} in-flight writes limit`),
 };
-const personStatusLimit = /^the router allows at most \d+ status edits per minute per person$/;
-export const isOwnRefusal = (written: Written) => !written.ok && (written.code === "invalid" || written.message === routerLimits.perPersonPerMinute.message || written.message === routerLimits.perSocket.message || personStatusLimit.test(written.message ?? ""));
+export const isOwnRefusal = (written: Written) => !written.ok && (written.code === "invalid" || ownRefusals.has(written));
 export const statusEditsPerMinute = (perMinute: number) => limited(`the router allows at most ${perMinute} status edits per minute`);
-export const statusEditsPerPersonPerMinute = (perMinute: number) => limited(`the router allows at most ${perMinute} status edits per minute per person`);
+export const statusEditsPerPersonPerMinute = (perMinute: number) => own(limited(`the router allows at most ${perMinute} status edits per minute per person`));
 export const slackHeldStatusEdits = limited("Slack rate-limited status edits; wait before retrying");
 export const slackHeldEdits = limited("Slack rate-limited edits; wait before retrying");
 export const slackRateLimited = (retryAfter: string | undefined) => limited(retryAfter && /^\d+$/.test(retryAfter) ? `Slack rate-limited this write; wait ${retrySecondsOf(retryAfter)} seconds before retrying` : "Slack rate-limited this write; wait before retrying");
