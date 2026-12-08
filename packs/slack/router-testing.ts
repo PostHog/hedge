@@ -34,9 +34,20 @@ export function pairDeps(home: string, router: TestRouter | string, slackBase: s
   };
 }
 
+type BotCall = ReturnType<TestRouter["slackApi"]["callsOf"]>[number];
+const isPairingNotice = (call: BotCall) => call.args.text?.startsWith("A hub named ") === true && call.args.text.includes(" just paired with your Slack account");
+export const postsBesidePairingNotices = (router: TestRouter) => router.slackApi.callsOf("chat.postMessage").filter((call) => !isPairingNotice(call));
+
+async function pairingNoticeTo(router: TestRouter, who: Person) {
+  const arrived = () => router.slackApi.callsOf("chat.postMessage").some((call) => call.args.channel === who.user && isPairingNotice(call));
+  for (let turn = 0; turn < 2000 && !arrived(); turn += 1) await new Promise((wake) => setImmediate(wake));
+  if (!arrived()) throw new Error("the router sent no pairing notice");
+}
+
 export async function pairHome(home: string, router: TestRouter, slackBase: string, who: Person) {
   const printed: string[] = [];
   const code = await slackTrigger(["pair"], pairDeps(home, router, slackBase, { print: (line) => printed.push(line), readSecret: async () => (await signIn(router, printed, who)).code }));
   if (code !== 0) throw new Error(`pair failed: ${printed.join("\n")}`);
+  await pairingNoticeTo(router, who);
   return JSON.parse((await secretStore(home, "slack").read("shared"))!) as { router: string; credential: string; signingKey: string; signingPrivateKey: string; userToken: string };
 }

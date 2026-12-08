@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync
 import { PassThrough } from "node:stream";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
-import { startTestRouter, TestHub, type TestRouter } from "../../slack-router/test-hub.ts";
+import { startTestRouter, TestHub, testSourceHeader, type TestRouter } from "../../slack-router/test-hub.ts";
 import { credentialClaims, fingerprintOf, issueCredential } from "../../slack-router/credential.ts";
 import { sealToken } from "../../slack-router/seal.ts";
 import { toBase64Url, type HubToRouter } from "../../slack-router/wire.ts";
@@ -32,8 +32,8 @@ const gitIn = (home: string) => async (argv: string[]) => {
 };
 const sharedSecretPath = (home: string) => join(home, ".config/hedge/secrets/slack/shared");
 
-async function routerUnderTest() {
-  const router = await startTestRouter({ start: Date.now() });
+async function routerUnderTest(settings: Parameters<typeof startTestRouter>[0] = {}) {
+  const router = await startTestRouter({ start: Date.now(), ...settings });
   stops.push(router.stop);
   return router;
 }
@@ -633,13 +633,13 @@ describe("hedge slack-trigger pair", () => {
   });
 
   test("says the router is busy when every pairing slot holds a finished sign-in, and saves nothing", async () => {
-    const router = await routerUnderTest();
+    const router = await routerUnderTest({ clientAddressHeader: testSourceHeader });
     const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
-    const hubs = await Promise.all(Array.from({ length: 100 }, async () => {
-      const hub = await TestHub.connect(router.router.url);
+    const hubs = await Promise.all(Array.from({ length: 100 }, async (_, index) => {
+      const hub = await TestHub.connect(router.router.url, undefined, `198.51.100.${index + 1}`);
       const registered = await hub.register("another hub");
       if (registered.type !== "registered") throw new Error(`expected registered, got ${JSON.stringify(registered)}`);
-      const approval = router.slackApi.approve(person.team, person.user);
+      const approval = router.slackApi.approve(person.team, `U${String(index + 1).padStart(10, "0")}`);
       await (await fetch(new URL(`/slack/oauth/callback?${new URLSearchParams({ code: approval.code, state: new URL(registered.signInUrl).searchParams.get("state") ?? "" })}`, router.router.url))).text();
       return hub;
     }));
