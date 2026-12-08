@@ -79,13 +79,16 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
   const pairing = createPairing({ slackApp: options.slackApp, team: options.team, credentialKey: options.credentialKey, now: options.now, monotonic: options.monotonic, after: once(options.every), counts, issueGeneration: (person) => store.answered(store.issueGeneration(person, routes.nextGeneration())), paired: notices.paired });
   let checkingRevokes = false;
   const revokeMarked = () => {
-    if (checkingRevokes) return;
+    const connected = routes.connected();
+    if (checkingRevokes || connected.length === 0) return;
     checkingRevokes = true;
-    store
-      .minGenerations(options.team)
+    const reading = store.minGenerations(options.team, connected.map(({ user }) => user));
+    reading.catch(() => undefined);
+    void Promise.resolve()
+      .then(() => store.answered(reading))
       .then(
         (rows) => rows.forEach(({ person, minGeneration }) => routes.revokeBelow(person, minGeneration)),
-        () => counts.add("storeFailed"),
+        () => undefined,
       )
       .finally(() => (checkingRevokes = false));
   };

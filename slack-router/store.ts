@@ -316,8 +316,9 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
   return {
     highestGeneration,
     answered,
-    async minGenerations(team: string) {
-      const rows = await sql<{ user_id: string; min_generation: unknown }[]>`SELECT user_id, min_generation FROM user_settings WHERE team = ${team} AND min_generation > 0`;
+    async minGenerations(team: string, users: string[]) {
+      const listed = isPostgres ? sql`user_id = ANY(${users})` : sql`user_id IN (SELECT value FROM json_each(${JSON.stringify(users)}))`;
+      const rows = await sql<{ user_id: string; min_generation: unknown }[]>`SELECT user_id, min_generation FROM user_settings WHERE team = ${team} AND ${listed} AND min_generation > 0`;
       return rows.map((row) => ({ person: { team, user: row.user_id }, minGeneration: Number(row.min_generation) }));
     },
     async resume({ team, user }: Person, generation: number) {

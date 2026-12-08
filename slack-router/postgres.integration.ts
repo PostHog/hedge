@@ -882,6 +882,25 @@ describe("the revoke command on Postgres", () => {
     );
     expect(revoked).toEqual({ exitCode: 0, stdout: `revoked ${person.user}: their hub stops within a minute, and they pair again to come back\n` });
   });
+
+  test("a check whose answer stalls ends at the 5-second deadline and counts storeFailed, so the next check 30 seconds later cuts a hub revoked meanwhile", async () => {
+    const dropper = await startConnectionDropper();
+    const one = await router(undefined, dropper.url);
+    const paired = await pairThroughSlack(one, person);
+    const hub = await TestHub.connect(one.router.url, paired.keys);
+    expect(await hub.reconnect(paired.credential)).toMatchObject({ type: "ready" });
+    dropper.holdAnswerOf("SELECT");
+    one.clock.advance(30_000);
+    await until(() => dropper.holdsAnswerOf("SELECT"));
+    one.clock.advance(5_000);
+    const command = Bun.spawn(["bun", `${import.meta.dir}/main.ts`, "revoke", person.user], { env: { ...process.env, DATABASE_URL: databaseUrl, HEDGE_ROUTER_ALLOWED_TEAM: person.team } });
+    expect(await command.exited).toBe(0);
+    one.clock.advance(25_000);
+    expect(await hub.next()).toEqual({ type: "superseded" });
+    dropper.releaseAnswers();
+    one.clock.advance(60 * 60_000);
+    expect(one.logs.map((line) => JSON.parse(line))[0]).toMatchObject({ storeFailed: 1 });
+  });
 });
 
 describe("writes on Postgres", () => {

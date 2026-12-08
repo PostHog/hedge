@@ -12,7 +12,7 @@ export type Delivery = { generation?: number; requireShortcuts?: true; place?: M
 export type Capabilities = { shortcuts: boolean };
 
 type Outstanding = Delivery & { id: string; text: string; bytes: number; receivedAt: number };
-type Route = { generation: number; doubts: Set<{ generation: number }>; fences: Set<{ generation: number }>; socket?: FrameSocket; shortcuts: boolean; disconnectedAt: number; buffer: Outstanding[] };
+type Route = { person: Person; generation: number; doubts: Set<{ generation: number }>; fences: Set<{ generation: number }>; socket?: FrameSocket; shortcuts: boolean; disconnectedAt: number; buffer: Outstanding[] };
 
 const keyOf = ({ team, user }: Person) => JSON.stringify([team, user]);
 export const eventKey = ({ team, user }: Person, id: string) => JSON.stringify([team, user, id]);
@@ -39,7 +39,7 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
 
   const routeOf = (person: Person) => {
     const key = keyOf(person);
-    const route = routes.get(key) ?? { generation: 0, doubts: new Set(), fences: new Set(), shortcuts: false, disconnectedAt: Number.NEGATIVE_INFINITY, buffer: [] };
+    const route = routes.get(key) ?? { person: { team: person.team, user: person.user }, generation: 0, doubts: new Set(), fences: new Set(), shortcuts: false, disconnectedAt: Number.NEGATIVE_INFINITY, buffer: [] };
     routes.set(key, route);
     return route;
   };
@@ -140,6 +140,7 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
     },
     isActive: (person: Person, socket: FrameSocket) => routes.get(keyOf(person))?.socket === socket,
     isConnected: (person: Person) => routes.get(keyOf(person))?.socket !== undefined,
+    connected: () => [...routes.values()].filter((route) => route.socket !== undefined).map((route) => route.person),
     placeOf(person: Person, id: string, generation?: number): MarkPlace | undefined {
       const route = routes.get(keyOf(person));
       const found = route?.buffer.find((outstanding) => outstanding.id === id && isFresh(outstanding));
