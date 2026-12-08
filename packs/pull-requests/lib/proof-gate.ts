@@ -114,7 +114,7 @@ export async function previewJudge(head: ProofIdentity, context: JudgingContext)
   catch (error) { return refused([], firstLine(error)); }
   if (!checked.owed) return refused(checked.lines, "record the owed proofs first with hedge proof require, since the judge weighs them");
   const { head: pushed } = checked.proofSummary;
-  if (pushed.state !== "pushed") return refused(checked.lines, pushed.line.includes(unpushed) ? "the judge reads the PR's head on GitHub, so push this commit first" : "preview again once GitHub shows the PR's head");
+  if (pushed.state !== "pushed") return refused(checked.lines, pushed.line.includes(unpushed) && !pushed.line.includes("(none)") ? "the judge reads the PR's head on GitHub, so push this commit first" : "preview again once GitHub shows the PR's head");
   if (!Array.isArray(checked.decisions)) return refused(checked.lines, `the decision ledger cannot be read (${checked.decisions.unreachable}), so the judge cannot weigh accepted gaps`);
   const modes: Modes = (repository) => context.modes(repository).catch(() => ({ mode: "supervised", from: "the thread's mode could not be read" }));
   let judged: Judged;

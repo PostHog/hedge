@@ -1045,6 +1045,16 @@ test("gate --preview-judge asks to preview again when GitHub cannot show the PR'
   expect(judge.prompts()).toHaveLength(0);
 });
 
+test("gate --preview-judge asks to preview again when GitHub gives no head commit", async () => {
+  const pr = await previewable();
+  const judge = fakeModel(pr, "JUDGE", verdict());
+  writeFileSync(join(pr.repository, "../github/head"), "");
+  const preview = await pr.hedge("gate", "--preview-judge");
+  expect(preview.code).toBe(1);
+  expect(lastLine(preview.output)).toBe("judge preview: unavailable: preview again once GitHub shows the PR's head");
+  expect(judge.prompts()).toHaveLength(0);
+});
+
 test("gate --preview-judge is unavailable while the decision ledger cannot be read", async () => {
   const pr = await previewable();
   const judge = fakeModel(pr, "JUDGE", verdict());
