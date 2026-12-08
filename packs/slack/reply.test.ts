@@ -829,7 +829,7 @@ describe("the reply socket on the hub", () => {
 
     expect([posted, unknown]).toEqual([[200, { ok: true }], [200, { ok: false, code: "unavailable", unknown: true }]]);
     expect(rig.writes).toEqual([{ eventId: "Ev1", action: "post", text: "Found it: the card form drops the CVC." }, { eventId: "Ev1", action: "post", text: "second" }]);
-    expect(rig.logged).toEqual(["slack-reply: posted", "slack-reply: unavailable, outcome unknown"]);
+    expect(rig.logged).toEqual(["slack-reply: posted, for Slack event Ev1", "slack-reply: unavailable, outcome unknown, for Slack event Ev1"]);
   });
 
   test("links the thread a token holds, and reads a token without a thread, or with one Hedge cannot read, as a token without a link", async () => {
@@ -1261,7 +1261,7 @@ describe("a reply from a T3 thread through the real router", () => {
     const again = command(rig.home, rig.stateDir, "second");
     expect(await again.run(["--token", rig.token!])).toBe(0);
     expect(rig.router.slackApi.callsOf("chat.postMessage").map((call) => call.args.text?.split("\n")[0])).toEqual(["second"]);
-    expect(rig.lines.map((line) => line.replace(/^\S+ /, "")).filter((line) => line.startsWith("slack-reply"))).toEqual(["slack-reply: denied", "slack-reply unmute: unmuted", "slack-reply: posted"]);
+    expect(rig.lines.map((line) => line.replace(/^\S+ /, "")).filter((line) => line.startsWith("slack-reply"))).toEqual(["slack-reply: denied", "slack-reply unmute: unmuted", "slack-reply: posted"].map((line) => `${line}, for Slack thread T0000000001:U0000000001:C1:1700000000.000100`));
     expect(rig.lines.join("\n")).not.toContain(rig.token!);
   });
 

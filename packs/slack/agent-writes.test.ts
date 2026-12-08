@@ -118,7 +118,7 @@ describe("a reaction from a T3 thread", () => {
     expect(answers).toEqual(agentReactions.map(() => [200, { ok: true }]));
     expect(rig.sent()).toEqual(agentReactions.map((emoji) => ({ type: "write", id: "Ev1", action: "agent-react", emoji })));
     expect(rig.frames.map((frame) => parseHubFrame(frame))).toEqual(rig.frames.map((frame) => JSON.parse(frame)).map(({ type, requestId, id, ...write }) => ({ type, requestId, id, write })));
-    expect(rig.logged).toEqual(Array(10).fill("slack-reply react: added"));
+    expect(rig.logged).toEqual(Array(10).fill("slack-reply react: added, for T3 thread https://app.t3.codes/threads/env-1/thread-1"));
   });
 
   test.each([...botReactions, "t3code", "custom-party", ":rocket:", "rocket::skin-tone-2", "Rocket", ""])("refuses the emoji %j and sends nothing", async (emoji) => {
@@ -194,7 +194,7 @@ describe("a status message from a T3 thread", () => {
     expect(await rig.ask("status", { token, text })).toEqual([200, { ok: true }]);
     expect(rig.sent()).toEqual([{ type: "write", id: "Ev1", action: "status", statusKey, text, link: { url: threadUrl, label: "Fix checkout" } }]);
     expect(rig.frames.map((frame) => parseHubFrame(frame))).toEqual([{ type: "write", requestId: JSON.parse(rig.frames[0]!).requestId, id: "Ev1", write: { action: "status", statusKey, text, link: { url: threadUrl, label: "Fix checkout" } } }]);
-    expect(rig.logged).toEqual(["slack-reply status: written"]);
+    expect(rig.logged).toEqual(["slack-reply status: written, for T3 thread https://app.t3.codes/threads/env-1/thread-1"]);
   });
 
   test.each([
@@ -256,7 +256,7 @@ describe("a status message from a T3 thread", () => {
 
     expect(await rig.ask("status", { token, text: "first" })).toEqual([200, unknownStatus]);
     expect(await rig.cli(["status", "--token", token], "second")).toEqual([1, ["hedge slack-reply status: outcome unknown. Slack may already show this status or its update, so read the Slack thread first, and never send the same status again blindly."]]);
-    expect(rig.logged).toEqual(["slack-reply status: unavailable, outcome unknown", "slack-reply status: unavailable, outcome unknown"]);
+    expect(rig.logged).toEqual(Array(2).fill("slack-reply status: unavailable, outcome unknown, for T3 thread https://app.t3.codes/threads/env-1/thread-1"));
   });
 
   test("hedge slack-reply status says the hub takes none when no socket listens", async () => {
@@ -308,7 +308,7 @@ describe("hedge slack-reply unmute", () => {
     const [sent] = rig.sent();
     expect([sent?.type, sent?.id, sent?.action, /^[a-f0-9]{32}$/.test(String(sent?.unmuteKey))]).toEqual(["write", "Ev1", "unmute", true]);
     expect(rig.frames.map((frame) => parseHubFrame(frame)?.type)).toEqual(["write"]);
-    expect(rig.logged).toEqual(["slack-reply unmute: unmuted"]);
+    expect(rig.logged).toEqual(["slack-reply unmute: unmuted, for T3 thread https://app.t3.codes/threads/env-1/thread-1"]);
     expect(rig.logged.join("\n")).not.toContain(String(sent?.unmuteKey));
   });
 
@@ -579,7 +579,7 @@ describe("editing a reply and posting it to the channel", () => {
       { type: "write", id: "Ev1", action: "edit", ts, text: "Fixed in the PR.", link },
     ]);
     expect(rig.frames.map((frame) => parseHubFrame(frame))).toEqual(rig.frames.map((frame) => JSON.parse(frame)).map(({ type, requestId, id, ...write }) => ({ type, requestId, id, write })));
-    expect(rig.logged).toEqual(["slack-reply edit: edited", "slack-reply edit: edited"]);
+    expect(rig.logged).toEqual(Array(2).fill("slack-reply edit: edited, for T3 thread https://app.t3.codes/threads/env-1/thread-1"));
   });
 
   test("prints the ts of a reply, a channel reply and a status only when the router gives a well-formed one", async () => {

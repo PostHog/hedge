@@ -223,13 +223,43 @@ function renderedVariants(text: string, base: string | undefined): string[] | un
       }
     }
   }
-  return [...variants];
+  return [...variants].flatMap(hiddenForms);
+}
+
+const formatCharacters = /\p{Cf}/gu;
+const base64Run = /[A-Za-z0-9+/_-]{24,}={0,2}/g;
+const hexRun = /(?:[0-9a-fA-F]{2}){12,}/g;
+const reversed = (text: string) => [...text].reverse().join("");
+const decodedRuns = (text: string) => [
+  ...[...text.matchAll(base64Run)].map(([run]) => Buffer.from(run, "base64").toString("latin1")),
+  ...[...text.matchAll(hexRun)].map(([run]) => Buffer.from(run, "hex").toString("latin1")),
+];
+
+function hiddenForms(text: string): string[] {
+  const visible = text.replace(formatCharacters, "");
+  return [...new Set([text, visible, reversed(visible), ...decodedRuns(visible)])];
 }
 
 const containsToken = (text: string, tokens: string[]) => {
   const lower = text.toLowerCase();
   return tokens.some((token) => lower.includes(token));
 };
+
+const encodedCores = (value: string) => [0, 1, 2].flatMap((shift) => {
+  const encoded = Buffer.concat([Buffer.alloc(shift), Buffer.from(value)]).toString("base64").slice(4, -4);
+  return [encoded, encoded.replaceAll("+", "-").replaceAll("/", "_")];
+});
+
+export function holdsValue(text: string, values: string[]) {
+  if (values.length === 0) return false;
+  const variants = renderedVariants(text, renderPost(text));
+  if (!variants) return true;
+  const lower = variants.map((candidate) => candidate.toLowerCase());
+  return values.some((value) => {
+    const hex = Buffer.from(value).toString("hex");
+    return variants.some((candidate) => candidate.includes(value) || encodedCores(value).some((core) => candidate.includes(core))) || lower.some((candidate) => candidate.includes(hex));
+  });
+}
 
 export function holdsToken(text: string, tokens: string[]) {
   if (tokens.length === 0) return false;
