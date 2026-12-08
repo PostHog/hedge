@@ -987,10 +987,10 @@ test("a review with a prose TESTS line and then No findings. needs no answer", a
   expect((await pr.hedge("gate")).output).not.toContain("has unanswered findings");
 });
 
-test("a blocker or major below a prose TESTS line of a later read still needs an answer", async () => {
+test("every item below a prose TESTS line of a later read still needs an answer, as only a TESTS heading makes a block of TESTS items", async () => {
   const pr = await fixesRoundWith("TESTS pass under Bun.\n\n- major | feature.txt:1 | the greeting drops the name | anchor: greet\n- feature.txt:1 | blocker | the greeting leaks the token | anchor: greet\n- the farewell test checks a mock\n");
 
-  expect((await pr.hedge("gate")).output).toContain("review: final read 1 has unanswered findings 1, 2;");
+  expect((await pr.hedge("gate")).output).toContain("review: final read 1 has unanswered findings 1, 2, 3;");
 });
 
 test("a saved answer to a major below a prose TESTS line stays on the major when the review ends with an Anchor check note", async () => {

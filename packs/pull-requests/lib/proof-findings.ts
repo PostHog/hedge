@@ -8,6 +8,7 @@ const noFinding = /^(?:#.*|no findings\.?|findings:?|\(none\))$/i;
 
 const findingsBlock = /^\s*FINDINGS\b:?/;
 const testsBlock = /^\s*(?:#+\s*)?\**TESTS\b/;
+const testsHeading = /^\s*(?:#+\s*)?\**TESTS\**:?\**\s*$/;
 const listItem = /^\s*(?:[-*]|\d+[.)])\s+(.*)/;
 const severityField = /^\**(blocker|major|minor|nit)\**$/i;
 const severityShorthand = /^\**(?:minor|nit)(?:[,:]\**|\**[,:])\s/i;
@@ -55,7 +56,7 @@ function flooredItem(text: string) {
 const anchorIntro = /^(?:fleet|hedge) compared each finding's anchor with the diff and with earlier reviews of this PR\.$/;
 const anchorNote = /^- (?:Not in the diff, so check it before triage: \S|Seen before in [^:\n]+: \S|\d+ findings? quotes? no anchor\.$)/;
 
-type ReviewedLine = { text: string; note: boolean };
+type ReviewedLine = { text: string; note: boolean; headed?: boolean };
 
 function anchorCheckLines(lines: string[]) {
   const notes = new Set<number>();
@@ -76,15 +77,16 @@ function reviewedLines(findings: string) {
   const lensAnswer = lines.some((line) => findingsBlock.test(line));
   let inside = !lensAnswer;
   let tests = false;
+  let headed = false;
   const kept: ReviewedLine[] = [];
   const tested: ReviewedLine[] = [];
   lines.forEach((line, index) => {
     const note = notes.has(index);
-    if (testsBlock.test(line)) { tests = true; inside = false; return; }
+    if (testsBlock.test(line)) { tests = true; headed = testsHeading.test(line); inside = false; return; }
     if (findingsBlock.test(line)) { tests = false; inside = true; kept.push({ text: line.replace(findingsBlock, ""), note }); return; }
     if (/^COVERED\b/.test(line)) { tests = false; inside = false; }
     else if (/^#/.test(line)) { tests = false; if (!lensAnswer) inside = true; }
-    if (tests) tested.push({ text: line, note });
+    if (tests) tested.push({ text: line, note, headed });
     else if (inside) kept.push({ text: line, note });
   });
   return { kept, tested };
@@ -104,10 +106,8 @@ function reviewedItems(findings: string) {
   return [...parts.flatMap(({ items }) => items), ...parts.flatMap(({ recovered }) => recovered)];
 }
 
-const severeSeverity = (text: string) => ["blocker", "major"].includes(statedSeverity(itemFields(text) ?? []) ?? "");
-
 function testItems({ items, recovered }: { items: ReviewedItem[]; recovered: ReviewedItem[] }) {
-  const mark = (item: ReviewedItem) => severeSeverity(item.text) ? item : { ...item, test: true };
+  const mark = (item: ReviewedItem) => ({ ...item, test: true });
   return { items: items.map(mark), recovered: recovered.map(mark) };
 }
 
@@ -116,9 +116,9 @@ type ReviewedItem = ReviewedLine & { test?: boolean };
 function listedItems(reviewed: ReviewedLine[]): { items: ReviewedItem[]; recovered: ReviewedItem[] } {
   const items: ReviewedLine[] = [];
   let open = false;
-  for (const { text: line, note } of reviewed) {
+  for (const { text: line, note, headed } of reviewed) {
     const joins: boolean = items.length > 0 && (continued.test(line) || (open && lazyContinued.test(line)));
-    if (findingItem.test(line)) items.push({ text: line.trim(), note });
+    if (findingItem.test(line)) items.push({ text: line.trim(), note, ...headed ? { headed } : {} });
     else if (joins) items[items.length - 1]!.text += `\n${line.trim()}`;
     open = Boolean(line.trim()) && (findingItem.test(line) || joins);
   }
@@ -171,7 +171,7 @@ export function answeredFindings(findings: string, responses: string) {
     else if (!match && last && continued.test(line)) last.text += `\n${line.trim()}`;
     else if (line.trim()) { last = undefined; other.push(line.trim()); }
   }
-  return { findings: items.map(({ text, note, test }, index) => ({ text, ...note ? { note } : {}, ...test ? { test } : {}, ...answers.has(index + 1) ? { answer: answers.get(index + 1)! } : {} })), other: other.join("\n") };
+  return { findings: items.map(({ text, note, test, headed }, index) => ({ text, ...note ? { note } : {}, ...test ? { test } : {}, ...test && headed ? { headed } : {}, ...answers.has(index + 1) ? { answer: answers.get(index + 1)! } : {} })), other: other.join("\n") };
 }
 
 export type FinishedRead = { name: string; findings: string; responses?: string };
@@ -196,17 +196,17 @@ export function earlierAnswers(reads: FinishedRead[], cap: number) {
 const majorItem = /^\s*(?:[-*]|\d+[.)])\s+(?:[^|\n]*\|)?\s*\**major\**\s*\|/i;
 
 export const knownBlockers = (findings: string, responses: string) =>
-  answeredFindings(findings, responses).findings.flatMap(({ text, note, test, answer }, index) => answer?.verdict === "known" && !test && !note && !majorItem.test(text) && !flooredItem(text) ? [index + 1] : []);
+  answeredFindings(findings, responses).findings.flatMap(({ text, note, headed, answer }, index) => answer?.verdict === "known" && !headed && !note && !majorItem.test(text) && !flooredItem(text) ? [index + 1] : []);
 
 const locations = (text: string) => [...text.matchAll(/(?<![\w./-])([\w./-]+:\d+)(?![\w:])/g)].map((match) => match[1]!);
 
 export const unlistedKnown = (findings: string, responses: string, listed: string[]) =>
-  answeredFindings(findings, responses).findings.flatMap(({ text, test, answer }, index) => {
+  answeredFindings(findings, responses).findings.flatMap(({ text, headed, answer }, index) => {
     const location = locations(text)[0];
-    return answer?.verdict === "known" && !test && !(location && listed.some((item) => locations(item).includes(location))) ? [index + 1] : [];
+    return answer?.verdict === "known" && !headed && !(location && listed.some((item) => locations(item).includes(location))) ? [index + 1] : [];
   });
 
-const needsNoAnswer = ({ text, note, test }: { text: string; note?: boolean; test?: boolean }, round: string) => note || (test ? round !== "1" : flooredItem(text));
+const needsNoAnswer = ({ text, note, test, headed }: { text: string; note?: boolean; test?: boolean; headed?: boolean }, round: string) => note || (test ? Boolean(headed) && round !== "1" : flooredItem(text));
 
 export const unanswered = (findings: string, responses: string, round: string) =>
   answeredFindings(findings, responses).findings.flatMap((finding, index) => finding.answer || needsNoAnswer(finding, round) ? [] : [index + 1]);
