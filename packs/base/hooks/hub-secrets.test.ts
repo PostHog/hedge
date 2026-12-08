@@ -424,6 +424,8 @@ describe("the secret guard checks where a search can reach", () => {
     ["echo 'open", "could not check it"],
     ['cd "$WHERE" && grep -r token .', "a cd whose folder Hedge cannot tell"],
     ["for d in ~/dev/*; do (cd $d && grep -rn token .); done", "a cd whose folder Hedge cannot tell"],
+    ['grep -r token "$WHERE"', "a folder from a variable or a command whose value Hedge cannot tell"],
+    ['rg token "$(git rev-parse --show-toplevel)"', "a folder from a variable or a command whose value Hedge cannot tell"],
   ])("refuses the shell command %j, which the guard cannot place, and says why", (command, reason) => {
     expect(guard("claude", call("Bash", { command }))?.hookSpecificOutput).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: expect.stringContaining(reason) });
   });

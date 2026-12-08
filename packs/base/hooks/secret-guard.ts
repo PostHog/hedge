@@ -304,6 +304,7 @@ const readReason = "Hedge refused this call: it names a file or folder that hold
 const searchReason = "Hedge refused this search: it can reach the folders that hold Hedge's secrets and the Slack trigger's state, ~/.config/hedge/secrets/ and ~/.local/state/hedge/slack/. "
   + `Search a folder that does not hold them, or narrow the search with a glob that cannot match them. ${askFirst}`;
 const uncheckedReason = `Hedge refused this call: its secret guard could not check it. ${askFirst}`;
+const unexpandedReason = "Hedge refused this search: it searches a folder from a variable or a command whose value Hedge cannot tell. It could reach ~/.config/hedge/secrets/ or ~/.local/state/hedge/slack/. Give the search a folder written out in full.";
 const unplacedReason = "Hedge refused this search: it searches a relative folder after a cd whose folder Hedge cannot tell, such as one from a variable or a command. "
   + "It could reach ~/.config/hedge/secrets/ or ~/.local/state/hedge/slack/. Give the search an absolute folder, or cd to a folder written out in full.";
 
@@ -538,7 +539,7 @@ function shellSearchRefusal(program: string, cwd: string | undefined): string | 
       }
       for (const operand of readsFrom(command, pipeline.slice(index + 1), index > 0 || command.stdin !== undefined || command.redirects.some((redirect) => /^0?<(?![>(])/.test(redirect)))) {
         const expanded = expandedWord(operand, command.env);
-        if (expanded === undefined) continue;
+        if (expanded === undefined) return unexpandedReason;
         if (isAbsolute(expanded) && operandReaches(expanded, "/")) return searchReason;
         if (isAbsolute(expanded)) continue;
         if (from === undefined) return unplacedReason;
