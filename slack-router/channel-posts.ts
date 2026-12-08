@@ -110,7 +110,6 @@ export function copiedMrkdwn(text: string, hosts: readonly string[]) {
   return copied;
 }
 
-const footerFallbackLabel = "Open thread";
 const footerLinkPattern = /^ · (<(https:\/\/[^<>|\s]+)\|([^<>|]+)>)/;
 const unescapeLabel = (label: string) => label.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 
@@ -118,11 +117,8 @@ export function footerOf(owner: string, shown: string) {
   const base = `Sent from <@${owner}>'s ${hedgeLink}`;
   const found = shown.startsWith(base) ? footerLinkPattern.exec(shown.slice(base.length)) : null;
   const [, link, href, label] = found ?? [];
-  if (link === undefined || href === undefined || label === undefined) return base;
-  const url = href.replaceAll("&amp;", "&");
-  if (renderPostLink({ url, label: unescapeLabel(label) }, footerLinkHosts) === link) return `${base} · ${link}`;
-  const fallback = renderPostLink({ url, label: footerFallbackLabel }, footerLinkHosts);
-  return fallback === `<${href}|${footerFallbackLabel}>` ? `${base} · ${fallback}` : base;
+  const valid = link !== undefined && href !== undefined && label !== undefined && renderPostLink({ url: href.replaceAll("&amp;", "&"), label: unescapeLabel(label) }, footerLinkHosts) === link;
+  return valid ? `${base} · ${link}` : base;
 }
 
 export function replyOf(blocks: unknown, owner: string, hosts: readonly string[]): Reply | undefined {

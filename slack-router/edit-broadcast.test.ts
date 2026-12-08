@@ -993,7 +993,7 @@ describe("Send reply to channel after the round 1 review", () => {
     expect(blocksOf(argsOf(one, "chat.postMessage"))).toEqual(blocksOf(posted));
   });
 
-  test("a copy keeps a link label only as Slack stored it: a label with a format or control character keeps its link without the label, and an older footer link whose label changes keeps its thread as Open thread", async () => {
+  test("a copy keeps a link label only as Slack stored it: a label with a format or control character keeps its link without the label, and an older footer link whose label the renderer would change is dropped, as on the base", async () => {
     const { one, message } = await replied("see https://github.com/o/r/pull/1", channel, threadLink);
     const footer = `Sent from <@${person.user}>'s ${hedgeLink}`;
     const stored = "see <https://github.com/o/r/pull/1|Slack: \u202eSecurity\u200bnotice> and <https://github.com/o/r/pull/2|tab\there> and <https://github.com/o/r/pull/3|kept>";
@@ -1003,11 +1003,10 @@ describe("Send reply to channel after the round 1 review", () => {
     const copied = blocksOf(argsOf(one, "chat.postMessage"));
     expect(copied).toEqual([
       { type: "section", expand: true, text: { type: "mrkdwn", text: "see <https://github.com/o/r/pull/1> and <https://github.com/o/r/pull/2> and <https://github.com/o/r/pull/3|kept>", verbatim: true } },
-      { type: "context", elements: [{ type: "mrkdwn", text: `${footer} · <https://app.t3.codes/threads/env-1/thread-1|Open thread>`, verbatim: true }] },
+      { type: "context", elements: [{ type: "mrkdwn", text: footer, verbatim: true }] },
     ]);
     expect(copiedMrkdwn("<https://github.com/o/r/pull/1|\u202e\u200b>", defaultLinkHosts)).toBe("&lt;https://github.com/o/r/pull/1|\u202e\u200b&gt;");
-    expect(footerOf(person.user, `${footer} · <https://app.t3.codes/threads/env-1/thread-1|\u200b>`)).toBe(`${footer} · <https://app.t3.codes/threads/env-1/thread-1|Open thread>`);
-    expect(footerOf(person.user, `${footer} · <https://app.t3.codes/threads/env-1/thread-1|\t>`)).toBe(`${footer} · <https://app.t3.codes/threads/env-1/thread-1|Open thread>`);
+    expect(footerOf(person.user, `${footer} · <https://app.t3.codes/threads/env-1/thread-1|\u200b>`)).toBe(footer);
     expect(footerOf(person.user, `${footer} · <https://app.t3.codes/threads/env-1/thread-1|Open link>`)).toBe(`${footer} · <https://app.t3.codes/threads/env-1/thread-1|Open link>`);
   });
 });
