@@ -614,9 +614,9 @@ setting ${candidateSetting} on, hedge proof gate and its judge run only on a hea
 other head with exit 1 and a line that names this command, the first gate of a PR too. hedge proof gate --landed is
 outside the trial and never refused. HEAD must be the PR's head on GitHub. Wait for the final CI and ask the approval
 bot only on a candidate. Each mark is one file, ${candidateMarks}, holding the time of the mark; it is written to a
-temporary name and renamed into place. To count the heads that a gate checked after the first review, read the rows with type "gate"
-in the decision ledger that every gate run shares, on the hub or on this machine without one, by repository, pr, commit,
-passed, at (when the gate checked the head; --wait checks at pending CI and again at the end) and landed, join at with the PR's review rounds, count only the rows with landed false, as a --landed gate
+temporary name and renamed into place. To count the heads that a gate checked after the first review, print the gate rows
+of the decision ledger that every gate run shares with hedge decision gates --since <start> --json, which reads them on the hub or on this machine
+without one. Read them by repository, pr, commit, passed, at (when the gate checked the head; --wait checks at pending CI and again at the end) and landed, join at with the PR's review rounds, count only the rows with landed false, as a --landed gate
 writes true and older builds write none, and count each commit once: a gate that waits with --wait can share two rows
 for one head. Compare repository in lower case, start from every reviewed PR, so one with no counted head counts as
 zero, and start both samples once every machine that gates writes landed. A refused gate writes no row.
