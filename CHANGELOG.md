@@ -12,9 +12,12 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   head before the gate's other checks pass, such as right after review
   round 1, and prints its verdict and findings. The PR must record its
   owed proofs first, since the judge weighs them.
+- The preview reads only a commit that is the PR's head on GitHub, and
+  weighs the condition of an accepted judge gap, as the gate does.
 - A preview never passes the gate, records nothing in the decision ledger,
-  and spends none of the judge budget. `hedge proof gate` runs the judge
-  again once its other checks pass.
+  and spends none of the judge budget. It keeps its verdicts in
+  `proof-preview/`, beside the proof tree, so no Hedge version reads them as
+  proof. `hedge proof gate` runs the judge again once its other checks pass.
 
 ### `hedge decision gates` prints the gate rows of the decision ledger
 
