@@ -80,6 +80,20 @@ export function testOnlyRange(reader: CommitReader, from: string, to: string) {
   return Boolean(changes?.length) && changes!.every(quietChange) && !changes!.some((change) => importedByCode(reader, to, change.path));
 }
 
+export function revertsIn(reader: CommitReader, from: string, to: string) {
+  const reverts: { revert: string; reverted: string }[] = [];
+  let commit: string | undefined = to;
+  for (let steps = 0; commit && commit !== from && steps < walkLimit; steps++) {
+    const parents = reader.parents(commit);
+    const parent = parents?.length === 1 ? parents[0]! : undefined;
+    const changes = parent && revertedBy(reader, commit) ? reader.changes(parent, commit) : undefined;
+    const reverted = parent && changes?.length ? revertedPrCommit(reader, commit, parent, changes) : undefined;
+    if (reverted) reverts.unshift({ revert: commit, reverted: reverted.commit });
+    commit = parents?.[0];
+  }
+  return reverts;
+}
+
 export type CarryBreak = { commit: string; why: string };
 
 const walkLimit = 500;
