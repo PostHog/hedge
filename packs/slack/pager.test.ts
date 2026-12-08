@@ -1715,19 +1715,6 @@ test("a send counts toward the caps once per mention, also when it failed", asyn
   expect(run.log().filter((entry) => entry.kind === "suppressed").map((entry) => entry.by)).toEqual(["hour"]);
 });
 
-test("a page that an older version saved holds back the same author in that channel after the upgrade, from its latest send", async () => {
-  const run = await pagerAt(tuesday);
-  const first = await run.mention("C1");
-  mkdirSync(run.stateDir, { recursive: true });
-  writeFileSync(join(run.stateDir, "mention-pager.json"), JSON.stringify({ mentions: { [`C1:${first.ts}`]: { channel: "C1", ts: first.ts, user: sam, channelName: "team-checkout", author: "Sam Example", permalink: permalinkOf(first), done: [5], pageTried: true, paged: true, sentAt: tuesday + 5 * minute }, "C2:1795510000.000001": true }, lastPage: { C0: null, C2: { at: tuesday, ts: "1795510000.000001" }, CX: { at: tuesday, ts: { toString: null } }, C1: { at: tuesday + 15 * minute, ts: first.ts } } }));
-  run.clock.now = tuesday + 182 * minute;
-  const second = await run.mention("C1", `<@${ownerId}> still broken`);
-  run.haiku.answers("page", "page", "page");
-  await run.checkAt(second, 5);
-  expect(run.pages()).toEqual([]);
-  expect(run.log().filter((entry) => entry.kind === "suppressed")).toMatchObject([{ ts: second.ts, by: "author-in-channel", after: first.ts }]);
-});
-
 test("a vote that says the recipient answered stays a vote against the page when the answer it names is a message from the recipient's member ID", async () => {
   const run = await pagerAt(tuesday);
   run.slack.post("C1", ownerId, "on it, rolling back checkout now, no need to page me");

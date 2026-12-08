@@ -15,7 +15,6 @@ export type Pager = { check(): Promise<void> };
 
 type Tracked = { channel: string; ts: string; threadTs?: string; user: string; channelName: string; author?: string; permalink?: string; done: number[]; private?: true; pageTried?: true; sentAt?: number; paged?: true; checkedAt?: number; answered?: number; resolved?: true; finished?: true };
 type State = { mentions: Record<string, Tracked> };
-type Legacy = { lastPage?: Record<string, { at?: unknown; ts?: unknown } | null> };
 type Held = { by: "author-in-channel" | "author" | "hour"; after: string };
 type Step = "next" | "finished" | "retry";
 type Session = ReturnType<typeof sessionOf>;
@@ -157,14 +156,8 @@ export function mentionPager(deps: PagerDeps): Pager {
 
   function readState(): State {
     try {
-      const state = JSON.parse(readFileSync(statePath, "utf8")) as Partial<State> & Legacy;
-      const mentions = Object.fromEntries(Object.entries(state.mentions ?? {}).filter(([, mention]: [string, unknown]) => !!mention && typeof mention === "object"));
-      for (const [channel, page] of Object.entries(state.lastPage ?? {})) {
-        if (typeof page?.at !== "number" || typeof page.ts !== "string") continue;
-        const paged = mentions[`${channel}:${page.ts}`];
-        if (paged) paged.sentAt = Math.max(paged.sentAt ?? 0, page.at);
-      }
-      return { mentions };
+      const state = JSON.parse(readFileSync(statePath, "utf8")) as Partial<State>;
+      return { mentions: state.mentions ?? {} };
     } catch {
       return { mentions: {} };
     }
