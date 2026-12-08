@@ -6,6 +6,17 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### Review-round cards stay with `hedge proof review`
+
+- In modes auto and full, the question hook refuses a
+  `Run one more review round?` card, since the agent decides each round
+  within the caps of `hedge proof review --help`. The card goes out once
+  the user's latest word in the thread is a message they typed, which is
+  when they ask for another round. Mode supervised is unchanged.
+- `hedge decision record` refuses the user's answer to a review-round
+  card, which it would use up, and prints the
+  `hedge proof review --override` command that takes it.
+
 ### `hedge decision gates` prints the gate rows of the decision ledger
 
 _2026-12-08 · [#654](https://github.com/PostHog/hedge/pull/654) · [60da64a](https://github.com/PostHog/hedge/commit/60da64a850bc6a00460cc6ea71f18c770c580657)_
