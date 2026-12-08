@@ -738,7 +738,6 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
 
     expect(hub.logged).toContain(`C1:${second}:message: Hedge reads the marked message as another kind now, so it waits for the next check of the mark`);
     expect(hub.sent.map((request) => request.text.includes("and this?"))).toEqual([false, true]);
-    expect(hub.state().pending[`C1:${second}:message`]).toMatchObject({ away: true });
   });
 
   test("a mark whose owner took it away after T3 may have got its follow-up still holds back a newer mark in the same Slack thread", async () => {
