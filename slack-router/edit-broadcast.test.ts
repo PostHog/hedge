@@ -983,6 +983,16 @@ describe("Send reply to channel after the round 1 review", () => {
     expect(copiedMrkdwn("<<@U0123456789>> then <@U0123456789>", defaultLinkHosts)).toBe("&lt;&lt;@U0123456789&gt;&gt; then <@U0123456789>");
   });
 
+  test("a post from an older hub whose link labels hold a zero-width space shows them as Open link, and a copy keeps them", async () => {
+    const { one, posted, message } = await replied("see [notes\u200bhere](https://github.com/o/r/pull/1)", channel, { url: threadLink.url, label: "Checkout\u200bbreaks" });
+    expect(String(posted.text)).toContain("see <https://github.com/o/r/pull/1|Open link>");
+    expect(String(posted.text)).toContain(" · <https://app.t3.codes/threads/env-1/thread-1|Open link>");
+    expect(String(posted.text)).not.toContain("\u200b");
+    answerPost(one, replyTs(2));
+    expect(await held(one, "chat.postMessage", () => one.slack.interact(broadcastShortcut(person.user, message)))).toBe(200);
+    expect(blocksOf(argsOf(one, "chat.postMessage"))).toEqual(blocksOf(posted));
+  });
+
   test("a copy keeps a link label only as Slack stored it: a label with a format or control character keeps its link without the label, and an older footer link whose label changes keeps its thread as Open thread", async () => {
     const { one, message } = await replied("see https://github.com/o/r/pull/1", channel, threadLink);
     const footer = `Sent from <@${person.user}>'s ${hedgeLink}`;
@@ -996,6 +1006,9 @@ describe("Send reply to channel after the round 1 review", () => {
       { type: "context", elements: [{ type: "mrkdwn", text: `${footer} · <https://app.t3.codes/threads/env-1/thread-1|Open thread>`, verbatim: true }] },
     ]);
     expect(copiedMrkdwn("<https://github.com/o/r/pull/1|\u202e\u200b>", defaultLinkHosts)).toBe("&lt;https://github.com/o/r/pull/1|\u202e\u200b&gt;");
+    expect(footerOf(person.user, `${footer} · <https://app.t3.codes/threads/env-1/thread-1|\u200b>`)).toBe(`${footer} · <https://app.t3.codes/threads/env-1/thread-1|Open thread>`);
+    expect(footerOf(person.user, `${footer} · <https://app.t3.codes/threads/env-1/thread-1|\t>`)).toBe(`${footer} · <https://app.t3.codes/threads/env-1/thread-1|Open thread>`);
+    expect(footerOf(person.user, `${footer} · <https://app.t3.codes/threads/env-1/thread-1|Open link>`)).toBe(`${footer} · <https://app.t3.codes/threads/env-1/thread-1|Open link>`);
   });
 });
 
@@ -1097,6 +1110,29 @@ describe("channel posts and edits after the round 2 review", () => {
     const [told] = calls;
     expect([told?.method, told?.args.channel, told?.args.thread_ts, told?.args.text]).toEqual(["chat.postEphemeral", "C0000000002", root, channelPostsText.allowed]);
     expect((told?.args.blocks as Record<string, unknown>[])[1]).toEqual({ type: "actions", elements: [channelPostsElement(postsKey, { place: { ...place, channel: "C0000000002" }, epoch: start, muteEpoch: 0, allow: false, issuedAt: issuedAtOf(time) })] });
+  });
+
+  test("a status write or edit refused by the mention cap leaves the status's Mute record, edits and expiry as they were", async () => {
+    const { one, hub, database } = await setup({}, { threadMute: false });
+    const id = await marked(one, hub);
+    expect(await write(hub, id, status("first"))).toEqual({ ok: true, ts: statusTs });
+    const before = await database`SELECT edits, updated_at, expires_at FROM mark_status`;
+    const muting = await connectPairedHub(one, { ...person, writes: true, threadMute: true, replyEdit: true });
+    await database`UPDATE user_settings SET visible_replies = 1`;
+    await muting.hub.nextOf("event");
+    const second = await marked(one, muting.hub, onMessage(person, root));
+    const pings = (from: number) => Array.from({ length: 5 }, (_, at) => `<@U00000001${String(from + at).padStart(2, "0")}>`).join(" ");
+    answerPost(one, replyTs(2));
+    expect(await write(muting.hub, second, { action: "post", text: pings(10) })).toEqual({ ok: true, ts: replyTs(2) });
+    answerPost(one, replyTs(3));
+    expect(await write(muting.hub, second, { action: "post", text: pings(20) })).toEqual({ ok: true, ts: replyTs(3) });
+    one.clock.advance(5_000);
+    const tooMany = { ok: false, code: "rate_limited", message: "the router allows at most 10 people mentioned per Slack mark" } as const;
+    expect(await write(muting.hub, second, status(`${pings(30)} second`))).toEqual(tooMany);
+    expect(await write(muting.hub, second, { action: "edit", ts: statusTs, text: `${pings(30)} second` })).toEqual(tooMany);
+    expect(one.slackApi.callsOf("chat.update")).toEqual([]);
+    expect(await database`SELECT has_mute FROM bot_posts WHERE message_ts = ${statusTs}`).toEqual([{ has_mute: 0 }]);
+    expect(await database`SELECT edits, updated_at, expires_at FROM mark_status`).toEqual(before);
   });
 
   test("a status posted without Mute and edited with it keeps Mute on an edit by ts from a hub without threadMute", async () => {

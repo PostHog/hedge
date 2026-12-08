@@ -219,10 +219,12 @@ describe("links to github.com", () => {
 });
 
 describe("link labels", () => {
-  test("turn format characters, such as a right-to-left override or a zero-width space, into spaces, so they never join text, and a label of nothing else is refused", () => {
-    expect(renderPostLink({ url: "https://app.t3.codes/threads/env-1/thread-1", label: "Slack:\u202eSecurity notice" }, defaultLinkHosts)).toBe("<https://app.t3.codes/threads/env-1/thread-1|Slack: Security notice>");
-    expect(renderPost(`[a\u200bb\u2066c](${pull(1)})`)).toBe(`<${pull(1)}|a b c>`);
+  test("give a link whose label holds a format character, such as a right-to-left override or a zero-width space, the fixed label Open link, so a label an older hub checked whole never reaches Slack changed", () => {
+    expect(renderPostLink({ url: "https://app.t3.codes/threads/env-1/thread-1", label: "Slack:\u202eSecurity notice" }, defaultLinkHosts)).toBe("<https://app.t3.codes/threads/env-1/thread-1|Open link>");
+    expect(renderPost(`[a\u200bb\u2066c](${pull(1)})`)).toBe(`<${pull(1)}|Open link>`);
+    expect(renderPost(`<${pull(1)}|a\u200bb>`)).toBe(`<${pull(1)}|Open link>`);
+    expect(renderPostLink({ url: pull(1), label: "\u202e\u200b" }, defaultLinkHosts)).toBe(`<${pull(1)}|Open link>`);
     expect(renderPostLink({ url: pull(1), label: "a\tb" }, defaultLinkHosts)).toBe(`<${pull(1)}|ab>`);
-    expect(renderPostLink({ url: pull(1), label: "\u202e\u200b" }, defaultLinkHosts)).toBeUndefined();
+    expect(renderPostLink({ url: pull(1), label: "a b" }, defaultLinkHosts)).toBe(`<${pull(1)}|a b>`);
   });
 });

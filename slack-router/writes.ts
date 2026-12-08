@@ -199,13 +199,13 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     return true;
   };
 
-  const refusedMentions = (writer: Writer, id: string, mark: WriteMark, mentions: readonly string[]): Failure | undefined => {
+  const refusedMentions = (writer: Writer, id: string, mark: WriteMark, mentions: readonly string[], record = true): Failure | undefined => {
     const key = eventKey(writer, id);
     const used = perMark.get(key) ?? unused(mark);
     const added = mentions.filter((mention) => mention !== writer.user && !used.mentioned.has(mention));
     if (added.length === 0) return undefined;
     if (used.mentioned.size + added.length > writeLimits.mentionsPerMark) return routerLimits.mentions;
-    perMark.set(key, { ...used, mentioned: new Set([...used.mentioned, ...added]) });
+    if (record) perMark.set(key, { ...used, mentioned: new Set([...used.mentioned, ...added]) });
     return undefined;
   };
 
@@ -485,6 +485,8 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     let fresh = await gateOf(writer, id, place.rootTs, signal).catch(() => null);
     const initial = refusalOf(fresh);
     if (initial || !fresh) return release(initial ?? unavailable);
+    const mentionRefusal = refusedMentions(writer, id, fresh, mentions);
+    if (mentionRefusal) return release(mentionRefusal);
     const hadMute = claimed.hasMute || target?.hasMute === true;
     const withMute = features.threadMute || hadMute;
     if (withMute && !hadMute) {
@@ -494,8 +496,6 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
       const afterMark = refusalOf(fresh);
       if (afterMark || !fresh) return release(afterMark ?? unavailable);
     }
-    const mentionRefusal = refusedMentions(writer, id, fresh, mentions);
-    if (mentionRefusal) return release(mentionRefusal);
     update.at = monotonic();
     attempt.sent = unknownDelivery;
     const message = compose(withMute ? { place: { ...threadOfStatus(place), channel: fresh.muteChannel }, epoch: fresh.epoch, revision: claimed.edits, issuedAt: issuedAtOf(now()) } : undefined);
@@ -516,6 +516,8 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
       const fresh = await gateOf(writer, id, place.rootTs, signal);
       if (!mayWrite(fresh, signal, live)) return denied;
       if (fresh.muted) return mutedByOwner;
+      const overCap = refusedMentions(writer, id, fresh, prepared.mentions, false);
+      if (overCap) return overCap;
       const compose = (button?: MuteButton) => statusMessage(writer, prepared, place, button);
       const first = (await within(signal, store.answered(store.statusOf(place)))) ? undefined : await firstStatus(writer, id, place, compose, features, signal, live, attempt, fresh, prepared.mentions);
       return first ?? editStatus(writer, id, place, compose, features, signal, live, attempt, prepared.mentions);
@@ -550,6 +552,8 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     if (target.kind === "post") return editPost(writer, id, fresh, target, prepared, signal, attempt);
     const liveStatus = await within(signal, store.answered(store.liveStatusKeyOf(here, prepared.ts)));
     if (!liveStatus || liveStatus.statusKey !== target.statusKey) return statusNotLive;
+    const overCap = refusedMentions(writer, id, fresh, prepared.mentions, false);
+    if (overCap) return overCap;
     const place: StatusPlace = { ...here, channel: liveStatus.channel, statusKey: liveStatus.statusKey };
     const compose = (button?: MuteButton) => statusMessage(writer, prepared, place, button);
     return editStatus(writer, id, place, compose, features, signal, live, attempt, prepared.mentions, { ts: prepared.ts, markChannel: mark.channel, hasMute: target.hasMute, createdAt: target.createdAt });

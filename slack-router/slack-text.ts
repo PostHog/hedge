@@ -24,8 +24,12 @@ export const slackText = (text: string) => text.replaceAll("&", "&amp;").replace
 
 export const shownPartOf = (label: string) => label.replace(controlCharacters, "").replace(formatCharacters, " ");
 
+const formatCharacter = /\p{Cf}/u;
+export const fixedLinkLabel = "Open link";
+
 export function slackLinkLabel(label: string) {
-  const plain = shownPartOf(label);
+  if (formatCharacter.test(label)) return fixedLinkLabel;
+  const plain = label.replace(controlCharacters, "");
   if (plain.trim().length === 0 || plain.length > linkLabelLimit) return undefined;
   return slackText(plain).replaceAll("|", "¦");
 }
