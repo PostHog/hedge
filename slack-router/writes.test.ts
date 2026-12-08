@@ -678,6 +678,22 @@ describe("limits and Slack's answers", () => {
     expect(await write(hub, ids[5] ?? "", { action: "react", emoji: "eyes" })).toEqual({ ok: true });
   });
 
+  test("a per-mark refusal after 39 counted refusals leaves the hub open, and the next counted refusal closes it", async () => {
+    const { one, hub } = await setup();
+    const first = await marked(one, hub);
+    const second = await marked(one, hub);
+    const held = one.slackApi.holdBot("reactions.add");
+    for (let index = 0; index < 5; index += 1) send(hub, second, { action: "react", emoji: "eyes" });
+    await held.arrived(5);
+    for (let index = 0; index < 39; index += 1) expect(await write(hub, first, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 5 writes at once per hub" });
+    held.release();
+    for (let index = 0; index < 5; index += 1) expect(await hub.nextOf("written")).toMatchObject({ ok: true });
+    for (let index = 0; index < 10; index += 1) expect(await write(hub, first, { action: "react", emoji: "eyes" })).toEqual({ ok: true });
+    expect(await write(hub, first, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 10 feedback writes per Slack mark" });
+    expect(await write(hub, first, { action: "post", text: " " })).toEqual({ ok: false, code: "invalid" });
+    expect(await hub.closed).toEqual({ code: 1008, reason: "too many refused writes" });
+  });
+
   test("a hub refused 40 times at its 5 writes at once is closed", async () => {
     const { one, hub } = await setup();
     const id = await marked(one, hub);
