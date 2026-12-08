@@ -69,7 +69,7 @@ introduced, non-override reads wait for a scope decision that cuts the failing m
 those reads and a digest of its commit and findings, as the refusal prints.
 In every mode, the user's --override runs a read past the base budget or agent ceiling (and after a clean round):
 in mode supervised, when hedge proof asks for it, ask the question it prints with your question tool, with the options "Run one more round" and
-"Stop here"; in mode auto and mode full, never solicit that card and confirm it with your question tool only when the user asks for another round, without switching modes. Use the question hedge proof prints when it prints one; otherwise start the question with "Run one more review round? <owner/repo>#<n>:" using plain owner/repo#n (not a Markdown link), with the same two options. In mode full, a human --override does not consume a confirmation read, and an unrecorded confirmation read refuses --override until it is retried without --override. Only their choice of "Run one more round" there counts, quoted with the date they gave it, for example
+"Stop here"; in mode auto and mode full, never solicit that card and confirm it with your question tool only when the user asks for another round, without switching modes. Use the question hedge proof prints when it prints one; otherwise start the question with "Run one more review round? <owner/repo>#<n>:" using plain owner/repo#n (not a Markdown link), with the same two options. In mode full, a human --override does not consume a confirmation read, and an unrecorded confirmation read refuses --override until it is retried without --override. Only their choice of "Run one more round" there counts, quoted with the date they gave it (quote the full label when it ends with " (Recommended)"), for example
 --override '2026-10-24 "Run one more round"'. --thread names the T3 thread where they answered and defaults to this
 one (T3CODE_THREAD_ID). A typed message, a refusal, or a general rule, such as "ship everything autonomously", does
 not answer a round. The question names the PR, and an answer to the question of another PR does not count. The
@@ -1170,12 +1170,12 @@ async function decisionOf(options: Map<string, string>, head: ProofIdentity, con
   const reason = options.get("--agent") ?? options.get("--standing");
   if (options.has("--agent") && options.has("--standing")) throw new Error("Pass --agent, not --standing too: --standing is its old name");
   if (words !== undefined && reason !== undefined) throw new Error("Pass --override with the user's answer or --agent with your reason, not both");
-  if (words !== undefined) await mode();
   if (words === undefined && reason === undefined) return rest;
   const ask = { class: "review" as const, prs: [head] };
   const lead = `${roundQuestion} ${head.repository}#${head.pr}:`;
   if (reason !== undefined && !reason.trim()) throw new Error("--agent needs your reason for this review");
-  if (reason !== undefined && await mode() === "supervised") throw new Error(`${refText(head)}: the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints`);
+  const resolved = await mode();
+  if (reason !== undefined && resolved === "supervised") throw new Error(`${refText(head)}: the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints`);
   const ledger = ledgerOf(context);
   const decision = words !== undefined
     ? await hearUser({ ...ask, mark: "👤", words, thread: options.get("--thread"), fits: (heard) => requireChoice(heard, lead, [runOption, stopOption], "Stop the review loop") }, context, ledger)

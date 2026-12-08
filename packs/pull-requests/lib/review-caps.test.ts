@@ -542,9 +542,9 @@ test("in mode full, the user's --override runs before and after both confirmatio
   expect(refused).toContain(`Question: "Run one more review round? example/product#42:`);
 
   pr.clock.now = new Date("2026-10-26T12:00:00Z");
-  pr.choose("Run one more round");
+  pr.choose("Run one more round (Recommended)");
   const asked = reviewer.prompts().length;
-  expect((await pr.hedge("review", "--scope", "final", "--base", second, "--override", `2026-10-26 "Run one more round"`)).code).toBe(0);
+  expect((await pr.hedge("review", "--scope", "final", "--base", second, "--override", `2026-10-26 "Run one more round (Recommended)"`)).code).toBe(0);
   expect(reviewer.prompts().length).toBe(asked + 1);
   expect((await pr.decide("list", "--class", "review")).output).toContain(`👤 **Run one more review round? example/product#42:`);
 });

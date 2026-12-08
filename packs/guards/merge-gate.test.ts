@@ -1495,7 +1495,14 @@ describe("the merge hook is the one authority for agent merges", () => {
       if (recordOverride) {
         const code = await decisionCommand(
           ["record", "--mark", "👤", "--class", "merge", "--kind", "gate-override", "--pr", "example/product#9", "--condition", `${head}: user directed merge after park`],
-          { home, cwd: "/", env, print: () => {}, threads, threadWords: async () => [{ thread: "lane", id: "req-override:0", text: "Override the gate", answered: cardQuestion, at: t1, source: "question" }] },
+          {
+            home, cwd: "/", env, print: () => {}, threads,
+            threadWords: async (id) => {
+              if (id === "lane") return [{ thread: "lane", id: "req-override:0", text: "Override the gate", answered: cardQuestion, at: t1, source: "question" }];
+              if (id === "conductor") return [];
+              throw new Error(`No thread ${id}`);
+            },
+          },
         );
         expect(code).toBe(0);
       }

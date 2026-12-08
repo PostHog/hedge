@@ -44,7 +44,7 @@ These stop only the part they touch. Park that part, go on with the rest, and li
 
 Once a part stops or parks and the user replies with a decision or go-ahead, such as "continue", another review round, or "ship it", stay in mode full. Never ask the user to switch to mode auto or mode supervised to record their override.
 
-- **Another review round.** When the user asks for another read past the budget or ceiling, confirm it with your question tool using the procedure in `hedge proof review --help`. Only when they choose `"Run one more round"`, run the command again with `--override '<date> "Run one more round"'` (replacing `--agent` or `--standing` if present), and continue in mode full.
+- **Another review round.** When the user asks for another read past the budget or ceiling, confirm it with your question tool using the procedure in `hedge proof review --help`. Only when they choose `"Run one more round"`, run the command again with `--override` quoting the date and their full option label (replacing `--agent` or `--standing` if present), and continue in mode full.
 - **Merge past a failing gate.** When the user directs you to merge a parked pull request whose `hedge proof gate` still fails (for example, saying "ship it" with an open blocker or unread head), confirm it with your question tool naming the pull request, its full 40-character head SHA, and the literal word `gate-override`, with options `"Override the gate"` and `"Keep the gate closed"`. Record their answer with `hedge decision record --mark 👤 --class merge --kind gate-override --pr <owner/repo#n> --condition '<full head sha>: <reason>'`, then merge and watch the rollout in mode full. No separate merge card is needed when mode full already covers the merge above.
 
 ## Final report
