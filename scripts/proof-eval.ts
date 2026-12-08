@@ -3,7 +3,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ModelRow } from "../packs/base/lib/models.ts";
-import { earlierAnswers, fieldsOutsideCode, reviewedFindings, statedSeverity, type FinishedRead } from "../packs/pull-requests/lib/proof-findings.ts";
+import { answeredFindings, earlierAnswers, fieldsOutsideCode, statedSeverity, type FinishedRead } from "../packs/pull-requests/lib/proof-findings.ts";
 import { askModel, readRubric, skillReferences, type Usage } from "../packs/pull-requests/lib/proof-models.ts";
 import { panelLenses } from "../packs/pull-requests/lib/proof-panel.ts";
 import { historyCap, reviewedDiff, reviewPrompt } from "../packs/pull-requests/lib/proof-review.ts";
@@ -33,12 +33,12 @@ const finalRead: Reviewer = {
 const saysNoFindings = /\bno findings\b/i;
 
 function listedFindings(answer: string): Finding[] | undefined {
-  const rated = reviewedFindings(answer).map((text) => {
+  const items = answeredFindings(answer, "").findings.filter(({ note }) => !note).map(({ text, test }) => {
     const fields = fieldsOutsideCode(text) ?? [text];
-    return { place: placeIn(fields.join(" | ")), severity: statedSeverity(fields) };
+    return { test, place: placeIn(fields.join(" | ")), severity: statedSeverity(fields) };
   });
-  const readable = rated.length ? rated.every(({ place, severity }) => place || severity) : saysNoFindings.test(answer);
-  return readable ? rated.map(({ place, severity }) => ({ place, blocks: severity === "blocker" || severity === "major" })) : undefined;
+  const readable = items.length ? items.every(({ test, place, severity }) => test ? place : severity) : saysNoFindings.test(answer);
+  return readable ? items.map(({ place, severity }) => ({ place, blocks: severity === "blocker" || severity === "major" })) : undefined;
 }
 
 const fixesOf = (evalCase: EvalCase) => submittedFixes(evalCase.reads.slice(-1));

@@ -131,6 +131,8 @@ test("a read that fails, or answers in prose with no finding list, is reported a
   answer("heading-refusal", "# I cannot perform this review because the source files are unavailable.");
   evalCase("tests-refusal", { verdict: "clean" });
   answer("tests-refusal", "TESTS:\n- I cannot perform this review because the source files are unavailable.");
+  evalCase("located-refusal", { verdict: "clean" });
+  answer("located-refusal", "- I cannot review src/parse.ts:1 because its source is unavailable.");
   evalCase("headed-clean", { verdict: "clean" });
   answer("headed-clean", "# Final read\n\nNo findings.");
 
@@ -138,7 +140,7 @@ test("a read that fails, or answers in prose with no finding list, is reported a
 
   expect(code).toBe(1);
   const unread = "the answer lists no findings and does not say No findings.";
-  expect(report.summary.failed.sort()).toEqual([`heading-refusal: ${unread}`, `listed-refusal: ${unread}`, `refusal: ${unread}`, "silent: empty answer", `tests-refusal: ${unread}`]);
+  expect(report.summary.failed.sort()).toEqual([`heading-refusal: ${unread}`, `listed-refusal: ${unread}`, `located-refusal: ${unread}`, `refusal: ${unread}`, "silent: empty answer", `tests-refusal: ${unread}`]);
 });
 
 test("--prompt verify sends the real verify prompt with the fixes of the case's last read only", async () => {
