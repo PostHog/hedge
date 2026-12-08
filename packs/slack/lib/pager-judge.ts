@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { leanClaude, modelSessionEnv } from "../../base/lib/models.ts";
 
-export type Verdict = { critical: number; time_sensitive: number; needs_recipient: number; recipient_answered: boolean; recipient_answer_at: string; page_if_unanswered: boolean; page: boolean; reason: string };
+export type Verdict = { critical: number; time_sensitive: number; needs_recipient: number; recipient_answered: boolean; page_if_unanswered: boolean; page: boolean; reason: string };
 export type Failure = { error: string; stderr: string };
 export type Call = Verdict | Failure;
 export type Failed = (failure: Failure, attempt: number) => boolean;
@@ -17,8 +17,8 @@ const score = { type: "integer" };
 const schema = {
   type: "object",
   additionalProperties: false,
-  required: ["critical", "time_sensitive", "needs_recipient", "recipient_answered", "recipient_answer_at", "page_if_unanswered", "page", "reason"],
-  properties: { critical: score, time_sensitive: score, needs_recipient: score, recipient_answered: { type: "boolean" }, recipient_answer_at: { type: "string" }, page_if_unanswered: { type: "boolean" }, page: { type: "boolean" }, reason: { type: "string" } },
+  required: ["critical", "time_sensitive", "needs_recipient", "recipient_answered", "page_if_unanswered", "page", "reason"],
+  properties: { critical: score, time_sensitive: score, needs_recipient: score, recipient_answered: { type: "boolean" }, page_if_unanswered: { type: "boolean" }, page: { type: "boolean" }, reason: { type: "string" } },
 };
 
 export const isFailure = (call: Call): call is Failure => "error" in call;
@@ -33,7 +33,7 @@ function verdictOf(stdout: string): Verdict | undefined {
   let answer: { is_error?: boolean; structured_output?: Partial<Verdict> } = {};
   try { answer = JSON.parse(stdout); } catch {}
   const verdict = answer.structured_output;
-  return !answer.is_error && typeof verdict?.page === "boolean" && typeof verdict.recipient_answered === "boolean" && typeof verdict.recipient_answer_at === "string" && typeof verdict.page_if_unanswered === "boolean" && typeof verdict.reason === "string" ? (verdict as Verdict) : undefined;
+  return !answer.is_error && typeof verdict?.page === "boolean" && typeof verdict.recipient_answered === "boolean" && typeof verdict.page_if_unanswered === "boolean" && typeof verdict.reason === "string" ? (verdict as Verdict) : undefined;
 }
 
 async function askOnce(prompt: string, { claude = "claude", home, dir }: JudgeOptions): Promise<Call> {

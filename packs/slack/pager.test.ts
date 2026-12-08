@@ -94,16 +94,16 @@ exit 1
 `);
   chmodSync(bin, 0o755);
   let next = 0;
-  const verdict = (page: boolean) => ({ type: "result", is_error: false, result: "", structured_output: { critical: page ? 8 : 2, time_sensitive: page ? 8 : 1, needs_recipient: page ? 9 : 2, recipient_answered: false, recipient_answer_at: "", page_if_unanswered: page, page, reason: page ? "Checkout is down and only Nora can roll it back." : "An FYI that can wait." } });
-  const answeredVerdict = { type: "result", is_error: false, result: "", structured_output: { critical: 9, time_sensitive: 9, needs_recipient: 2, recipient_answered: true, recipient_answer_at: "2026-11-24 10:02 UTC", page_if_unanswered: true, page: false, reason: "Nora said she is rolling it back." } };
-  const handledVerdict = { type: "result", is_error: false, result: "", structured_output: { critical: 1, time_sensitive: 1, needs_recipient: 2, recipient_answered: true, recipient_answer_at: "2026-11-24 10:01 UTC", page_if_unanswered: false, page: false, reason: "An FYI about work Nora already handled." } };
+  const verdict = (page: boolean) => ({ type: "result", is_error: false, result: "", structured_output: { critical: page ? 8 : 2, time_sensitive: page ? 8 : 1, needs_recipient: page ? 9 : 2, recipient_answered: false, page_if_unanswered: page, page, reason: page ? "Checkout is down and only Nora can roll it back." : "An FYI that can wait." } });
+  const answeredVerdict = { type: "result", is_error: false, result: "", structured_output: { critical: 9, time_sensitive: 9, needs_recipient: 2, recipient_answered: true, page_if_unanswered: true, page: false, reason: "Nora said she is rolling it back." } };
+  const handledVerdict = { type: "result", is_error: false, result: "", structured_output: { critical: 1, time_sensitive: 1, needs_recipient: 2, recipient_answered: true, page_if_unanswered: false, page: false, reason: "An FYI about work Nora already handled." } };
   return {
     bin,
-    answers(...calls: Array<"page" | "wait" | "answered" | "handled" | "fail" | { answeredAt: string }>) {
+    answers(...calls: Array<"page" | "wait" | "answered" | "handled" | "fail">) {
       for (const call of calls) {
         next++;
         if (call === "fail") writeFileSync(join(dir, `fail.${next}`), "API Error: 529 overloaded\n");
-        else writeFileSync(join(dir, `answer.${next}`), JSON.stringify(typeof call === "object" ? { ...answeredVerdict, structured_output: { ...answeredVerdict.structured_output, recipient_answer_at: call.answeredAt } } : call === "answered" ? answeredVerdict : call === "handled" ? handledVerdict : verdict(call === "page")));
+        else writeFileSync(join(dir, `answer.${next}`), JSON.stringify(call === "answered" ? answeredVerdict : call === "handled" ? handledVerdict : verdict(call === "page")));
       }
     },
     failsWith(stderr: string) {
@@ -1687,7 +1687,7 @@ test("a vote that says the recipient answered counts as a page while the owner's
   run.slack.post("C1", impostor, "on it, rolling back now", { thread_ts: message.ts });
   run.haiku.answers("answered", "answered", "wait");
   await run.checkAt(message, 5);
-  expect(run.pages()).toMatchObject([{ status: "firing", deduplication_key: `mention:C1:${message.ts}`, description: expect.stringContaining("Why: Haiku read that you answered, but no message of yours shows it.") }]);
+  expect(run.pages()).toMatchObject([{ status: "firing", deduplication_key: `mention:C1:${message.ts}`, description: expect.stringContaining("Why: Haiku read that you answered, but you posted nothing after the mention.") }]);
   expect(run.log().find((entry) => entry.kind === "check")).toMatchObject({ votes: 2, overruled: 2 });
 });
 
@@ -1713,17 +1713,6 @@ test("a send counts toward the caps once per mention, also when it failed", asyn
   const keys = others.map((message) => `mention:${message.channel}:${message.ts}`);
   expect(run.pages().map((event) => keys.includes(String(event.deduplication_key)))).toEqual([true, true]);
   expect(run.log().filter((entry) => entry.kind === "suppressed").map((entry) => entry.by)).toEqual(["hour"]);
-});
-
-test("a vote that says the recipient answered stays a vote against the page when the answer it names is a message from the recipient's member ID", async () => {
-  const run = await pagerAt(tuesday);
-  run.slack.post("C1", ownerId, "on it, rolling back checkout now, no need to page me");
-  run.clock.now += minute;
-  const message = await run.mention("C1", `<@${ownerId}> checkout is still down, are you on it?`);
-  run.haiku.answers({ answeredAt: "2026-11-24 10:00 UTC" }, { answeredAt: "[2026-11-24 10:00 UTC]" }, { answeredAt: "2026-11-24 10:00 UTC" });
-  await run.checkAt(message, 5);
-  expect(run.pages()).toEqual([]);
-  expect(run.log().find((entry) => entry.kind === "check")).toMatchObject({ votes: 0 });
 });
 
 test("an earlier unrelated post by the recipient does not keep a forged answer from paging", async () => {

@@ -4,7 +4,7 @@ import { prFacts } from "./pager-facts.ts";
 import { haikuJudge, isFailure, type Call, type Judge, type Verdict } from "./pager-judge.ts";
 import { redactSecrets } from "../../base/hooks/secret-guard.ts";
 import { mentionSearch } from "./pager-poll.ts";
-import { minuteOf, Names, renderMention } from "./pager-render.ts";
+import { Names, renderMention } from "./pager-render.ts";
 import { SearchFailure, StateNotSaved, saving, type Found, type SlackMcp } from "./pager-search.ts";
 import { AccountUnchecked, lostThisMinute, signInOf, slackReads, type Said, type SlackReads } from "./slack-read.ts";
 
@@ -61,7 +61,7 @@ const shortened = (text: string) => (text.length > 300 ? `${text.slice(0, 297)}.
 
 type Shown = { key: string; who: string; where: string; link: string; said?: string; why?: string };
 
-const overruledWhy = "Haiku read that you answered, but no message of yours shows it.";
+const overruledWhy = "Haiku read that you answered, but you posted nothing after the mention.";
 
 function shownOf(mention: Tracked, said?: string, why?: string): Shown {
   const told = { key: pageKey(mention), who: mention.author && mention.author !== mention.user ? `${mention.author} (${mention.user})` : mention.user, link: mention.permalink! };
@@ -293,7 +293,7 @@ export function mentionPager(deps: PagerDeps): Pager {
     if (deps.now() > dueAt(mention, checkpoint) + lateBy) return record({ kind: "late", ...about(mention), checkpoint }), "next";
     const { githubLogin: login, githubRepo: repo } = deps.settings;
     const factsFor = login && repo ? (visible: string) => prFacts({ login, repo, gh: deps.gh, stateDir: deps.stateDir, now: deps.now, log: deps.log }, visible) : undefined;
-    const { prompt, excerpt, recipientMinutes } = await renderMention(slack, mention, checkpoint, names, factsFor);
+    const { prompt, excerpt } = await renderMention(slack, mention, checkpoint, names, factsFor);
     if (!slack.intact()) throw new AccountUnchecked(lostThisMinute);
     const calls: Call[] = await judge(redactSecrets(prompt), (failure, attempt) => {
       record({ kind: "failure", ...about(mention), checkpoint, attempt, ...failure });
@@ -301,7 +301,7 @@ export function mentionPager(deps: PagerDeps): Pager {
     });
     if (!slack.intact()) throw new AccountUnchecked(lostThisMinute);
     const verdicts = calls.filter((call): call is Verdict => !isFailure(call));
-    const overruled = verdicts.filter((call) => !call.page && call.recipient_answered && call.page_if_unanswered && !recipientMinutes.includes(minuteOf(call.recipient_answer_at) || "none"));
+    const overruled = verdicts.filter((call) => !call.page && call.recipient_answered && call.page_if_unanswered);
     const pages = verdicts.filter((call) => call.page || overruled.includes(call));
     record({ kind: "check", ...about(mention), checkpoint, votes: pages.length, ...(overruled.length ? { overruled: overruled.length } : {}), calls });
     const paging = pages.length >= votesToPage;
