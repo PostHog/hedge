@@ -73,9 +73,8 @@ function parseJson(text: string): unknown {
 }
 
 function payloadOf(body: string): unknown {
-  const fields = [...new URLSearchParams(body)];
-  const [only] = fields;
-  return body.startsWith("payload=") && fields.length === 1 && only?.[0] === "payload" ? parseJson(only[1]) : undefined;
+  const form = new URLSearchParams(body);
+  return body.startsWith("payload=") && form.size === 1 ? parseJson(form.get("payload") ?? "") : undefined;
 }
 
 const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
@@ -339,8 +338,10 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
   return {
     async interact(request: Request) {
       const body = await request.text();
-      if (!signatures.takeOnce(request.headers, body)) return answer(401);
+      const signed = signatures.take(request.headers, body);
+      if (signed === "unsigned") return answer(401);
       const payload = payloadOf(body);
+      if (signed === "again") return isRecord(payload) && payload.type === "block_suggestion" ? noOptions() : answer(401);
       if (!isRecord(payload)) return answer(400);
       if (payload.type === "message_action" && payload.callback_id === broadcastReplyCallback) return channelPosts.shortcut(payload);
       if (payload.type === "message_action" && payload.callback_id === shortcutCallback) {

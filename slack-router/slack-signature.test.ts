@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SQL } from "bun";
-import { channelIdChanged, homeClick, muteClick, reactionAdded, slackSignature } from "./fake-slack.ts";
+import { channelIdChanged, homeClick, messageShortcut, muteClick, reactionAdded, slackSignature, threadSuggestion } from "./fake-slack.ts";
 import { connectPairedHub, startTestRouter, type TestHub, type TestRouter } from "./test-hub.ts";
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-signature-"));
@@ -29,7 +29,7 @@ async function setup() {
   started.push(one);
   const database = new SQL(databaseUrl);
   opened.push(database);
-  const { hub } = await connectPairedHub(one, { ...person, writes: true, threadMute: true, replyEdit: true, broadcast: true });
+  const { hub } = await connectPairedHub(one, { ...person, writes: true, shortcuts: true, threadMute: true, replyEdit: true, broadcast: true });
   return { one, hub, database };
 }
 
@@ -42,11 +42,6 @@ const signedNow = (one: TestRouter, body: string): Signed => {
 const formOf = (payload: unknown) => new URLSearchParams({ payload: JSON.stringify(payload) }).toString();
 const postTo = (one: TestRouter, path: string, { body, headers }: Signed) => fetch(new URL(path, one.router.url), { method: "POST", headers, body });
 const visibleRepliesOf = (database: SQL) => database`SELECT visible_replies FROM user_settings WHERE user_id = ${person.user}`;
-
-async function eventually(check: () => boolean) {
-  for (let turn = 0; turn < 2000 && !check(); turn += 1) await new Promise((wake) => setImmediate(wake));
-  return check();
-}
 
 let requests = 0;
 async function write(hub: TestHub, id: string, action: Record<string, unknown>) {
@@ -107,16 +102,16 @@ describe("a signed request sent again", () => {
     const { one, hub, database } = await setup();
     await database`UPDATE user_settings SET visible_replies = 1`;
     const id = await claimedMark(one, hub);
-    const notes = () => one.slackApi.callsOf("chat.postEphemeral").length;
     const lastButton = () => {
       const blocks = JSON.parse(one.slackApi.callsOf("chat.postEphemeral").at(-1)?.args.blocks ?? "[]") as { elements?: { action_id?: string; value?: string }[] }[];
       return blocks.flatMap((block) => block.elements ?? []).find((element) => element.action_id === "hedge_channel_posts")?.value ?? "";
     };
     const click = async (value: string, actionTs: string) => {
-      const seen = notes();
       const signed = signedNow(one, formOf(muteClick(team, person.user, value, actionTs, { actions: [{ type: "button", action_id: "hedge_channel_posts", block_id: "bC1", value, action_ts: actionTs, text: { type: "plain_text", text: "x", emoji: true } }] })));
+      const note = one.slackApi.holdBot("chat.postEphemeral");
       expect((await postTo(one, "/slack/interactions", signed)).status).toBe(200);
-      expect(await eventually(() => notes() === seen + 1)).toBe(true);
+      await note.callArrived;
+      note.release();
       one.clock.advance(1_000);
       return signed;
     };
@@ -129,6 +124,23 @@ describe("a signed request sent again", () => {
     one.clock.advance(4 * 60_000 + 50_000);
     expect((await postTo(one, "/slack/interactions", capturedStop)).status).toBe(401);
     expect(await database`SELECT allowed FROM channel_post_grants`).toEqual([{ allowed: 1 }]);
+  });
+
+  test("to the interactions endpoint as the same thread search within its second gets no options and asks the hub nothing, so a captured search cannot read thread titles", async () => {
+    const { one, hub } = await setup();
+    expect((await postTo(one, "/slack/interactions", signedNow(one, formOf(messageShortcut(team, person.user))))).status).toBe(200);
+    const nonce = (JSON.parse(one.slackApi.callsOf("views.open").at(-1)?.args.view ?? "{}") as { private_metadata?: string }).private_metadata ?? "";
+    const search = signedNow(one, formOf(threadSuggestion(team, person.user, nonce, "ab")));
+    const first = postTo(one, "/slack/interactions", search);
+    const query = await hub.nextOf("list-threads");
+    hub.send({ type: "threads-list", requestId: query.requestId, options: [{ value: "env-1/thread-1", label: "Fix the build" }] });
+    expect(await (await first).json()).toEqual({ options: [{ text: { type: "plain_text", text: "Fix the build", emoji: true }, value: "env-1/thread-1" }] });
+
+    const again = await postTo(one, "/slack/interactions", search);
+    expect([again.status, await again.json()]).toEqual([200, { options: [] }]);
+    const mark = reactionAdded(team, person.user);
+    await one.slack.send(mark);
+    expect(await hub.next()).toMatchObject({ type: "event", id: mark.event_id });
   });
 
   test("to the events endpoint after the router answered 500 is taken, so Slack's retry of a failed channel move runs", async () => {

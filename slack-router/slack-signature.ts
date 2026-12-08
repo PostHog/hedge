@@ -19,12 +19,12 @@ export function createSlackSignatures(signingSecret: string, now: () => number) 
   const taken = new Map<string, number>();
   const isStale = (timestamp: number) => now() / 1000 - timestamp > maxSkewSeconds;
   return {
-    takeOnce(headers: Headers, body: string) {
-      if (!isSignedBySlack(headers, body, signingSecret, now())) return false;
+    take(headers: Headers, body: string): "new" | "again" | "unsigned" {
+      if (!isSignedBySlack(headers, body, signingSecret, now())) return "unsigned";
       const signature = signatureOf(headers);
-      if (taken.has(signature)) return false;
+      if (taken.has(signature)) return "again";
       taken.set(signature, Number(timestampOf(headers)));
-      return true;
+      return "new";
     },
     giveBack(headers: Headers) {
       taken.delete(signatureOf(headers));

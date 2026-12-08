@@ -115,7 +115,7 @@ export function createSlackEvents({ signatures, team: allowedTeam, monotonic, co
   return {
     async fetch(request: Request) {
       const body = await request.text();
-      if (!signatures.takeOnce(request.headers, body)) return new Response(null, { status: 401 });
+      if (signatures.take(request.headers, body) !== "new") return new Response(null, { status: 401 });
       const envelope = parseJson(body);
       if (!isRecord(envelope)) return new Response(null, { status: 400 });
       if (envelope.type === "url_verification" && typeof envelope.challenge === "string") return Response.json({ challenge: envelope.challenge });
