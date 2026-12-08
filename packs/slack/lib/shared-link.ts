@@ -192,11 +192,21 @@ function readProfileSettings(dir: string): Record<string, unknown> | undefined {
   }
 }
 
+const explicitRouter = new WeakMap<object, boolean>();
+
+function hasExplicitRouter(env: Record<string, string | undefined>, dir: string): boolean {
+  const known = explicitRouter.get(env);
+  if (known !== undefined) return known;
+  const initial = readProfileSettings(dir);
+  const explicit = initial === undefined || Object.hasOwn(initial, "slack.router");
+  explicitRouter.set(env, explicit);
+  return explicit;
+}
+
 function shortcutSettingsReader(env: Record<string, string | undefined>): () => { router?: string; shortcuts?: string } | undefined {
   const dir = env.HEDGE_PROFILE_DIR;
   if (!dir) return () => ({ router: optionalStringSetting("slack.router", env), shortcuts: optionalStringSetting("slack.shortcuts", env) });
-  const initial = readProfileSettings(dir);
-  const routerInProfile = initial !== undefined && Object.hasOwn(initial, "slack.router");
+  const routerInProfile = hasExplicitRouter(env, dir);
   return () => {
     const settings = readProfileSettings(dir);
     if (!settings) return undefined;

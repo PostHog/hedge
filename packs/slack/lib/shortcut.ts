@@ -466,6 +466,7 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
       if (link.revoked.aborted) return void (await halted());
       const found = await deps.catalog.find(entry.target);
       if (!("thread" in found)) {
+        if (("unavailable" in found || "unreachable" in found) && (await halted())) return;
         const kind = "closed" in found ? "closed" : "unreachable" in found ? "unreachable" : "unavailable" in found ? "unavailable" : "unknown";
         return await end(`sent nothing: ${kind}`, [{ text: failures[kind] }]);
       }
