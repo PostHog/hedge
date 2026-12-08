@@ -1216,3 +1216,150 @@ describe("writes whose store or Slack answer waits past the write's budget", () 
     expect(calls.filter((call) => call.method === "chat.update")).toEqual([]);
   });
 });
+
+describe("channel posts and edits after the round 3 review", () => {
+  test("a channel ID change stops an expired higher-epoch Allow even when the other ID holds a fresh Stop, and keeps a fresh Allow's own timestamp", async () => {
+    const url = databaseFile();
+    let time = start;
+    const store = await openStore(url, { now: () => time, after: () => () => undefined, counts: createCounts(() => time, () => undefined) });
+    closers.push(store.close);
+    const database = new SQL(url);
+    opened.push(database);
+    const expired = time - statusLifetimeMs;
+    const tenDaysAgo = time - 10 * 24 * 60 * 60 * 1000;
+    const fresh = time - 1_000;
+    const rows = [
+      ["G0000000001", "1700000000.000201", 1, 20, expired],
+      [channel, "1700000000.000201", 0, 10, fresh],
+      [channel, "1700000000.000202", 1, 20, expired],
+      ["G0000000001", "1700000000.000202", 0, 10, fresh],
+      ["G0000000001", "1700000000.000203", 1, 20, tenDaysAgo],
+      [channel, "1700000000.000203", 0, 10, fresh],
+      [channel, "1700000000.000204", 1, 20, tenDaysAgo],
+      ["G0000000001", "1700000000.000204", 0, 10, fresh],
+    ] as const;
+    for (const [where, rootTs, allowed, epoch, updatedAt] of rows) {
+      await database`INSERT INTO channel_post_grants (team, user_id, channel, thread_ts, allowed, epoch, mute_epoch, updated_at) VALUES (${team}, ${person.user}, ${where}, ${rootTs}, ${allowed}, ${epoch}, 0, ${updatedAt})`;
+    }
+    time += 1_000;
+    expect(await store.moveMutedChannel(team, "G0000000001", channel, 100)).toMatchObject({ to: channel });
+    expect(await database`SELECT channel, thread_ts, allowed, epoch, updated_at FROM channel_post_grants ORDER BY thread_ts`).toEqual([
+      { channel, thread_ts: "1700000000.000201", allowed: 0, epoch: time, updated_at: time },
+      { channel, thread_ts: "1700000000.000202", allowed: 0, epoch: time, updated_at: time },
+      { channel, thread_ts: "1700000000.000203", allowed: 1, epoch: 20, updated_at: tenDaysAgo },
+      { channel, thread_ts: "1700000000.000204", allowed: 1, epoch: 20, updated_at: tenDaysAgo },
+    ]);
+  });
+
+  test("a live status whose bot_posts row is absent keeps its Mute button on a statusKey edit from a hub without threadMute", async () => {
+    const { one, hub, key, database } = await setup();
+    const id = await marked(one, hub);
+    expect(await write(hub, id, status("first"))).toEqual({ ok: true, ts: statusTs });
+    await database`DELETE FROM bot_posts`;
+    const plain = await connectPairedHub(one, { ...person, writes: true, replyEdit: true });
+    await database`UPDATE user_settings SET visible_replies = 1`;
+    await plain.hub.nextOf("event");
+    const later = await marked(one, plain.hub, onMessage(person, root));
+    one.clock.advance(5_000);
+    expect(await write(plain.hub, later, status("second"))).toEqual({ ok: true, ts: statusTs });
+    expect(blocksOf(argsOf(one, "chat.update"))[2]).toEqual({ type: "actions", elements: [muteBlockOf(key, 0, 1, place, issuedAtOf(one.clock.now()))] });
+    expect(await database`SELECT * FROM bot_posts`).toEqual([]);
+  });
+
+  test("a failure to record Mute on a status posted without it releases the claimed edit and skips Slack", async () => {
+    const url = databaseFile();
+    let time = start;
+    const counts = createCounts(() => time, () => undefined);
+    const store = await openStore(url, { now: () => time, after: () => () => undefined, counts });
+    closers.push(store.close);
+    const database = new SQL(url);
+    opened.push(database);
+    await store.resume(person, 1);
+    await store.chooseVisibleReplies(person, true, 1);
+    const failing: Store = { ...store, markBotPostHasMute: async () => Promise.reject(new Error("db down")) };
+    const calls: { method: string; args: Record<string, unknown> }[] = [];
+    const slack: SlackCall = async (method, args) => {
+      calls.push({ method, args });
+      return { ok: true, body: { ok: true, ts: statusTs } };
+    };
+    const socket = { send: () => undefined, close: () => undefined };
+    const writes = createWrites({ store: failing, slack, counts, routes: { isActive: () => true, isFenced: () => false }, now: () => time, monotonic: () => time, after: () => () => undefined, allowVisibleReplies: true, linkHosts: defaultLinkHosts, statusLimits, muteKey: muteKeyOf("k".repeat(32)) });
+    const writer = { ...person, generation: 1 };
+    const id = "Ev0000000001";
+    expect(await store.claim(person, 1, id, { channel, ts: root, threadTs: "" })).toBe("inserted");
+    const send = (action: Record<string, unknown>, threadMute: boolean) =>
+      new Promise<Written>((answered) => writes.write(socket, writer, { type: "write", requestId: "r", id, write: action as never }, answered, { threadMute, replyEdit: true, broadcast: true }));
+    expect(await send(status("first"), false)).toEqual({ ok: true, ts: statusTs });
+    time += 5_000;
+    expect(await send(status("second"), true)).toEqual({ ok: false, code: "unavailable" });
+    expect(await database`SELECT edits FROM mark_status`).toEqual([{ edits: 0 }]);
+    expect(await database`SELECT has_mute FROM bot_posts`).toEqual([{ has_mute: 0 }]);
+    expect(calls.filter((call) => call.method === "chat.update")).toEqual([]);
+  });
+
+  test("Send reply to channel clears a migrated cooldown after a definite Slack failure and stores a late lookup under the new channel ID", async () => {
+    const url = databaseFile();
+    const time = start;
+    const counts = createCounts(() => time, () => undefined);
+    const store = await openStore(url, { now: () => time, after: () => () => undefined, counts });
+    closers.push(store.close);
+    await store.resume(person, 1);
+    await store.chooseVisibleReplies(person, true, 1);
+    const oldChannel = "G0000000001";
+    await store.recordBotPost({ team, channel: oldChannel, messageTs: replyTs(1), user: person.user, rootTs: root, kind: "post", statusKey: null, broadcast: false, hasMute: false });
+    await store.recordBotPost({ team, channel: oldChannel, messageTs: replyTs(2), user: person.user, rootTs: root, kind: "post", statusKey: null, broadcast: false, hasMute: false });
+    const replyBlocks = [{ type: "section", text: { type: "mrkdwn", text: "the answer", verbatim: true } }, { type: "context", elements: [{ type: "mrkdwn", text: `Sent from <@${person.user}>'s ${hedgeLink}`, verbatim: true }] }];
+    let releasePost = () => undefined as void;
+    let postArrived = () => undefined as void;
+    const posting = new Promise<void>((wake) => (postArrived = wake));
+    const postGate = new Promise<void>((wake) => (releasePost = wake));
+    const answers: SlackAnswer[] = [{ ok: false, error: "channel_not_found" }, { ok: true, body: { ok: true, ts: replyTs(3) } }, { ok: true, body: { ok: true, ts: replyTs(4) } }];
+    const calls: { method: string; args: Record<string, unknown> }[] = [];
+    const slack: SlackCall = async (method, args) => {
+      calls.push({ method, args });
+      if (method === "chat.postMessage" && calls.filter((call) => call.method === "chat.postMessage").length === 1) {
+        postArrived();
+        await postGate;
+      }
+      return method === "chat.postMessage" ? (answers.shift() ?? { ok: true, body: { ok: true } }) : { ok: true, body: { ok: true } };
+    };
+    let releaseLookup: (() => void) | undefined;
+    let lookupArrived = () => undefined as void;
+    const looking = new Promise<void>((wake) => (lookupArrived = wake));
+    const wrapped: Store = {
+      ...store,
+      botPostOf: async (askedTeam, askedChannel, messageTs) => {
+        const found = await store.botPostOf(askedTeam, askedChannel, messageTs);
+        if (messageTs === replyTs(2) && releaseLookup === undefined) {
+          lookupArrived();
+          await new Promise<void>((wake) => (releaseLookup = wake));
+        }
+        return found;
+      },
+    };
+    const posts = createChannelPosts({ team, muteKey: muteKeyOf("k".repeat(32)), store: wrapped, slack, counts, now: () => time, monotonic: () => time, after: () => () => undefined, allowVisibleReplies: true, linkHosts: defaultLinkHosts });
+    const first = broadcastShortcut(person.user, { ts: replyTs(1), blocks: replyBlocks }, { trigger_id: "t1", channel: { id: oldChannel, name: "old" } });
+    expect((await posts.shortcut(first)).status).toBe(200);
+    await posting;
+    await store.moveMutedChannel(team, oldChannel, channel, 100);
+    posts.moved(team, oldChannel, channel);
+    releasePost();
+    expect(await eventually(async () => calls.some((call) => call.method === "chat.postEphemeral"))).toBe(true);
+    const retry = broadcastShortcut(person.user, { ts: replyTs(1), blocks: replyBlocks }, { trigger_id: "t2", channel: { id: channel, name: "renamed" } });
+    expect((await posts.shortcut(retry)).status).toBe(200);
+    expect(await eventually(async () => calls.filter((call) => call.method === "chat.postMessage").length === 2)).toBe(true);
+    expect(calls.filter((call) => call.method === "chat.postMessage")[1]?.args.channel).toBe(channel);
+    const thirdChannel = "C0000000002";
+    const secondOld = broadcastShortcut(person.user, { ts: replyTs(2), blocks: replyBlocks }, { trigger_id: "t3", channel: { id: channel, name: "renamed" } });
+    expect((await posts.shortcut(secondOld)).status).toBe(200);
+    await looking;
+    await store.moveMutedChannel(team, channel, thirdChannel, 200);
+    posts.moved(team, channel, thirdChannel);
+    releaseLookup?.();
+    expect(await eventually(async () => calls.filter((call) => call.method === "chat.postMessage").length === 3)).toBe(true);
+    expect(calls.filter((call) => call.method === "chat.postMessage")[2]?.args.channel).toBe(thirdChannel);
+    const secondDup = broadcastShortcut(person.user, { ts: replyTs(2), blocks: replyBlocks }, { trigger_id: "t4", channel: { id: thirdChannel, name: "newest" } });
+    expect((await posts.shortcut(secondDup)).status).toBe(200);
+    expect(await eventually(async () => calls.filter((call) => call.method === "chat.postMessage").length > 3)).toBe(false);
+  });
+});

@@ -443,18 +443,29 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
       return refusal;
     };
     if (target !== undefined && claimed.statusTs !== target.ts) return release(notHedgePost);
-    const fresh = await gateOf(writer, id, place.rootTs, signal).catch(() => null);
-    if (fresh === null || !mayWrite(fresh, signal, live) || fresh.muted) return release(fresh === null ? unavailable : mayWrite(fresh, signal, live) ? mutedByOwner : denied);
-    if (target !== undefined && !young(target.createdAt)) return release(notHedgePost);
-    if (monotonic() < statusBlockedUntil) return release(slackHeldStatusEdits);
-    update.at = monotonic();
-    attempt.sent = unknownDelivery;
+    const refusalOf = (gate: WriteMark | null | undefined): Failure | undefined => {
+      if (gate === null || !mayWrite(gate, signal, live) || gate.muted) return gate === null ? unavailable : mayWrite(gate, signal, live) ? mutedByOwner : denied;
+      if (target !== undefined && !young(target.createdAt)) return notHedgePost;
+      if (monotonic() < statusBlockedUntil) return slackHeldStatusEdits;
+      return undefined;
+    };
+    let fresh = await gateOf(writer, id, place.rootTs, signal).catch(() => null);
+    const initial = refusalOf(fresh);
+    if (initial || !fresh) return release(initial ?? unavailable);
     const hadMute = claimed.hasMute || target?.hasMute === true;
     const withMute = features.threadMute || hadMute;
+    if (withMute && !hadMute) {
+      const marked = await within(signal, store.answered(store.markBotPostHasMute(place.team, fresh.muteChannel, claimed.statusTs))).then(() => true, () => false);
+      if (!marked) return release(unavailable);
+      fresh = await gateOf(writer, id, place.rootTs, signal).catch(() => null);
+      const afterMark = refusalOf(fresh);
+      if (afterMark || !fresh) return release(afterMark ?? unavailable);
+    }
+    update.at = monotonic();
+    attempt.sent = unknownDelivery;
     const message = compose(withMute ? { place: { ...threadOfStatus(place), channel: fresh.muteChannel }, epoch: fresh.epoch, revision: claimed.edits, issuedAt: issuedAtOf(now()) } : undefined);
     const answer = await slack("chat.update", { channel: fresh.muteChannel, ts: claimed.statusTs, link_names: false, parse: "none", ...message }, signal);
     if (answer.ok) attempt.sent = withTs(features, claimed.statusTs);
-    if (withMute && !hadMute && mayHaveSent(answer)) await capped(store.markBotPostHasMute(place.team, fresh.muteChannel, claimed.statusTs), signal);
     if (!answer.ok && answer.error === "message_not_found") return store.answered(store.deletedStatus(place)).then(() => statusDeleted, () => unavailable);
     if (!answer.ok && answer.error === "ratelimited") statusBlockedUntil = Math.max(statusBlockedUntil, monotonic() + (Number(answer.retryAfter) || 5) * 1000);
     return answer.ok ? withTs(features, claimed.statusTs) : sentOrNot(answer);

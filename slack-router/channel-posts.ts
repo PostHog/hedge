@@ -142,26 +142,43 @@ export function replyOf(blocks: unknown, owner: string, hosts: readonly string[]
 }
 
 export function createChannelPosts({ team, muteKey, store, slack, counts, now, monotonic, after, allowVisibleReplies, linkHosts }: ChannelPostsOptions) {
+  type CooldownSlot = { key: string; at: number };
   const key = channelPostsKeyOf(muteKey);
   const acts = new Map<string, number[]>();
   const handled = new Map<string, number>();
-  const cooling = new Map<string, number>();
+  const cooling = new Map<string, CooldownSlot>();
+  const channelMoves = new Map<string, { to: string; at: number }>();
   let broadcasting = 0;
   let feedbackInFlight = 0;
   let blockedUntil = Number.NEGATIVE_INFINITY;
 
   const recentOf = (times: number[]) => times.filter((at) => monotonic() - at < channelPostsLimits.windowMs);
-  const bounded = (map: Map<string, number>, id: string) => {
+  const putBounded = <V>(map: Map<string, V>, id: string, value: V) => {
     map.delete(id);
     const oldest = map.keys().next();
     if (map.size >= channelPostsLimits.remembered && !oldest.done) map.delete(oldest.value);
-    map.set(id, monotonic());
+    map.set(id, value);
   };
+  const bounded = (map: Map<string, number>, id: string) => putBounded(map, id, monotonic());
   const holds = (map: Map<string, number>, id: string, ms: number) => {
     const at = map.get(id);
     if (at === undefined) return false;
     if (monotonic() - at < ms) return true;
     map.delete(id);
+    return false;
+  };
+  const currentChannel = (channel: string) => {
+    const entry = channelMoves.get(channel);
+    if (!entry) return channel;
+    if (monotonic() - entry.at < channelPostsLimits.cooldownMs) return entry.to;
+    channelMoves.delete(channel);
+    return channel;
+  };
+  const holdsCooldown = (id: string) => {
+    const slot = cooling.get(id);
+    if (!slot) return false;
+    if (monotonic() - slot.at < channelPostsLimits.cooldownMs) return true;
+    cooling.delete(id);
     return false;
   };
 
@@ -244,36 +261,38 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
   };
 
   const broadcast = async (actor: Person, picked: Picked, once: string, signal: AbortSignal) => {
-    let cooldown: string | undefined;
+    let cooldown: CooldownSlot | undefined;
     const refuse = (text: string, outcome: string, channel = picked.channel) => {
       handled.delete(once);
-      if (cooldown !== undefined) cooling.delete(cooldown);
-      privately(channel, actor.user, picked.threadTs, text);
+      if (cooldown !== undefined && cooling.get(cooldown.key) === cooldown) cooling.delete(cooldown.key);
+      privately(currentChannel(channel), actor.user, picked.threadTs, text);
       return outcome;
     };
     if (!allowVisibleReplies) return refuse(channelPostsText.notAllowed, "denied");
     const row = await store.answered(store.botPostOf(team, picked.channel, picked.ts)).catch(() => null);
     if (row === null) return refuse(channelPostsText.failed, "failed");
     if (!row || row.user !== actor.user || (picked.threadTs !== undefined && picked.threadTs !== row.rootTs)) return refuse(channelPostsText.notOwnReply, "denied");
-    const coolingKey = JSON.stringify([team, actor.user, row.channel, picked.ts]);
-    if (holds(cooling, coolingKey, channelPostsLimits.cooldownMs)) return "duplicate";
-    bounded(cooling, coolingKey);
-    cooldown = coolingKey;
+    const targetChannel = currentChannel(row.channel);
+    const coolingKey = JSON.stringify([team, actor.user, targetChannel, picked.ts]);
+    if (holdsCooldown(coolingKey)) return "duplicate";
+    cooldown = { key: coolingKey, at: monotonic() };
+    putBounded(cooling, coolingKey, cooldown);
     const settings = await store.answered(store.settingsOf(actor)).catch(() => undefined);
     if (!settings) return refuse(channelPostsText.failed, "failed", row.channel);
     if (!settings.paired || !settings.visibleReplies) return refuse(channelPostsText.optedOut, "denied", row.channel);
     const reply = replyOf(picked.blocks, row.user, linkHosts);
     if (!reply) return refuse(channelPostsText.notReply, "invalid", row.channel);
     if (monotonic() < blockedUntil) return refuse(channelPostsText.failed, "limited", row.channel);
-    const sent = await slack("chat.postMessage", { channel: row.channel, thread_ts: row.rootTs, reply_broadcast: true, ...quiet, ...reply }, signal).catch((): SlackAnswer => ({ ok: false, error: "ambiguous" }));
+    const sendChannel = currentChannel(row.channel);
+    const sent = await slack("chat.postMessage", { channel: sendChannel, thread_ts: row.rootTs, reply_broadcast: true, ...quiet, ...reply }, signal).catch((): SlackAnswer => ({ ok: false, error: "ambiguous" }));
     noteLimit(sent);
     if (!sent.ok && mayHaveSent(sent)) {
-      privately(row.channel, actor.user, row.rootTs, channelPostsText.unconfirmed);
+      privately(currentChannel(sendChannel), actor.user, row.rootTs, channelPostsText.unconfirmed);
       return "unknown";
     }
-    if (!sent.ok) return refuse(channelPostsText.failed, "failed", row.channel);
+    if (!sent.ok) return refuse(channelPostsText.failed, "failed", sendChannel);
     const ts = sent.body.ts;
-    if (isSlackTs(ts)) await store.answered(store.recordBotPost({ team, channel: row.channel, messageTs: ts, user: actor.user, rootTs: row.rootTs, kind: "post", statusKey: null, broadcast: true, hasMute: false })).catch(() => counts.wrote("botPost", "failed"));
+    if (isSlackTs(ts)) await store.answered(store.recordBotPost({ team, channel: currentChannel(sendChannel), messageTs: ts, user: actor.user, rootTs: row.rootTs, kind: "post", statusKey: null, broadcast: true, hasMute: false })).catch(() => counts.wrote("botPost", "failed"));
     return "ok";
   };
 
@@ -284,17 +303,29 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
       else acts.set(id, recent);
     }
     for (const [id, at] of handled) if (monotonic() - at >= channelPostsLimits.handledMs) handled.delete(id);
-    for (const [id, at] of cooling) if (monotonic() - at >= channelPostsLimits.cooldownMs) cooling.delete(id);
+    for (const [id, slot] of cooling) if (monotonic() - slot.at >= channelPostsLimits.cooldownMs) cooling.delete(id);
+    for (const [id, entry] of channelMoves) if (monotonic() - entry.at >= channelPostsLimits.cooldownMs) channelMoves.delete(id);
   };
 
   const moved = (movedTeam: string, from: string, to: string) => {
-    if (from === to) return;
-    for (const [id, at] of [...cooling]) {
+    if (movedTeam !== team || from === to) return;
+    channelMoves.delete(to);
+    for (const entry of channelMoves.values()) if (entry.to === from) entry.to = to;
+    putBounded(channelMoves, from, { to, at: monotonic() });
+    for (const [id, slot] of [...cooling]) {
       const [keyTeam, user, channel, messageTs] = JSON.parse(id) as string[];
-      if (keyTeam !== movedTeam || channel !== from || monotonic() - at >= channelPostsLimits.cooldownMs) continue;
+      if (monotonic() - slot.at >= channelPostsLimits.cooldownMs) {
+        cooling.delete(id);
+        continue;
+      }
+      if (keyTeam !== movedTeam || channel !== from) continue;
       cooling.delete(id);
       const into = JSON.stringify([movedTeam, user, to, messageTs]);
-      cooling.set(into, Math.max(at, cooling.get(into) ?? Number.NEGATIVE_INFINITY));
+      const existing = cooling.get(into);
+      if (!existing || slot.at >= existing.at) {
+        slot.key = into;
+        cooling.set(into, slot);
+      }
     }
   };
 

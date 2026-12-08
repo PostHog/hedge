@@ -442,7 +442,7 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
           RETURNING status_ts, edits`;
         if (!row) return undefined;
         const [post] = await tx<{ has_mute: unknown }[]>`SELECT has_mute FROM bot_posts WHERE team = ${place.team} AND message_ts = ${row.status_ts} AND ${sameCanonical(tx, place.team, tx`bot_posts.channel`, place.channel)} LIMIT 1`;
-        return { statusTs: row.status_ts, edits: Number(row.edits), epoch: mute.epoch, previousUpdatedAt: Number(before.updated_at), hasMute: Number(post?.has_mute ?? 0) === 1 };
+        return { statusTs: row.status_ts, edits: Number(row.edits), epoch: mute.epoch, previousUpdatedAt: Number(before.updated_at), hasMute: post === undefined ? true : Number(post.has_mute) === 1 };
       }),
     async releaseStatusEdit(place: StatusPlace, edits: number, previousUpdatedAt: number) {
       await sql`UPDATE mark_status SET edits = edits - 1, updated_at = CAST(${previousUpdatedAt} AS BIGINT) WHERE ${statusWhere(sql, place)} AND state = 'live' AND edits = ${edits}`;
@@ -605,7 +605,12 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
               END,
               epoch = CASE WHEN channel_post_grants.epoch >= EXCLUDED.epoch THEN channel_post_grants.epoch ELSE EXCLUDED.epoch END,
               mute_epoch = CASE WHEN channel_post_grants.epoch >= EXCLUDED.epoch THEN channel_post_grants.mute_epoch ELSE EXCLUDED.mute_epoch END,
-              updated_at = CASE WHEN channel_post_grants.updated_at >= EXCLUDED.updated_at THEN channel_post_grants.updated_at ELSE EXCLUDED.updated_at END`;
+              updated_at = CASE
+                WHEN channel_post_grants.epoch > EXCLUDED.epoch AND channel_post_grants.allowed = 1 THEN channel_post_grants.updated_at
+                WHEN EXCLUDED.epoch > channel_post_grants.epoch AND EXCLUDED.allowed = 1 THEN EXCLUDED.updated_at
+                WHEN channel_post_grants.updated_at >= EXCLUDED.updated_at THEN channel_post_grants.updated_at
+                ELSE EXCLUDED.updated_at
+              END`;
         const postMerge = tx`
           ON CONFLICT (team, channel, message_ts) DO UPDATE
             SET broadcast = CASE WHEN bot_posts.broadcast = 1 OR EXCLUDED.broadcast = 1 THEN 1 ELSE 0 END,
