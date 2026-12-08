@@ -424,7 +424,8 @@ async function markShown(trigger: Trigger, deps: TriggerDeps): Promise<{ gone: s
     if ("removed" in looked) return { gone: "the owner's mark is gone", away: true };
     if ("edited" in looked) return { gone: "the message changed after the owner marked it", away: true };
     if ("unsure" in looked) return { gone: `${uncheckedMark}: ${looked.unsure}` };
-    if ("unconfirmed" in looked || looked.shown.kind !== trigger.kind) return { gone: "the owner's mark is gone" };
+    if ("unconfirmed" in looked) return { gone: "the owner's mark is gone" };
+    if (looked.shown.kind !== trigger.kind) return { gone: "Hedge reads the marked message as another kind now", away: true };
     return trigger.kind !== "capture" && looked.shown.seen !== trigger.seen ? { gone: "the message changed after the owner marked it" } : { message: looked.shown.message };
   } catch (error) {
     return { gone: `${uncheckedMark}: ${(error as Error).message}` };

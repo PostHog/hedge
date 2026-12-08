@@ -725,6 +725,22 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     expect(hub.state().pending[`C1:${second}:reaction`]).not.toHaveProperty("dispatched");
   });
 
+  test("a mention queued as the owner's follow-up before an upgrade, on a message Hedge now reads as an app's post, no longer holds back a newer mark in the same Slack thread", async () => {
+    const marked: Message = said(second, "check the deploy");
+    const hub = rig([said(root, "why?"), marked, said(third, "and this?")], { sends: [notYetInT3] });
+    await hub.admit(mention(root));
+    await hub.admit(mention(second));
+    marked.app_id = "A0FORWARD";
+    await hub.admit(mention(third));
+    hub.later(60_000);
+
+    await hub.source.retry();
+
+    expect(hub.logged).toContain(`C1:${second}:message: Hedge reads the marked message as another kind now, so it waits for the next check of the mark`);
+    expect(hub.sent.map((request) => request.text.includes("and this?"))).toEqual([false, true]);
+    expect(hub.state().pending[`C1:${second}:message`]).toMatchObject({ away: true });
+  });
+
   test("a mark whose owner took it away after T3 may have got its follow-up still holds back a newer mark in the same Slack thread", async () => {
     const marked: Message = { user: otherId, ts: second, text: "it fails on mobile too", reactions: [{ name: "t3code", users: [ownerId] }] };
     const hub = rig([said(root, "why?"), marked, said(third, "and this?")], { sends: [{ failed: "T3 did not answer" }] });
