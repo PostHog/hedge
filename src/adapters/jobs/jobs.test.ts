@@ -1203,9 +1203,9 @@ describe("a held service that Hedge cannot trace to a file it wrote", () => {
     const requests: string[][] = [];
     const manager = { missing: false, crontab: "" };
     const run: CommandRunner = async (command, options) => {
-      const line = command.join(" ");
-      if (line === "crontab -l") return { code: 0, stdout: manager.crontab };
-      if (line === "crontab -") return (manager.crontab = options?.input ?? ""), { code: 0, stdout: "" };
+      const line = JSON.stringify(command);
+      if (Bun.deepEquals(command, ["crontab", "-l"])) return { code: 0, stdout: manager.crontab };
+      if (Bun.deepEquals(command, ["crontab", "-"])) return (manager.crontab = options?.input ?? ""), { code: 0, stdout: "" };
       if (command[0] !== "systemctl" || command[1] !== "--user") throw new Error(`unexpected command: ${line}`);
       if (manager.missing) return { code: 127, stdout: "", stderr: "systemctl could not start: ENOENT\n" };
       const [verb, ...rest] = command.slice(2);
@@ -1216,11 +1216,12 @@ describe("a held service that Hedge cannot trace to a file it wrote", () => {
       if (!/^hedge-[A-Za-z0-9._-]+\.service$/.test(unit)) throw new Error(`systemctl got no unit name: ${line}`);
       const current = units.get(unit) ?? { state: "inactive", enabled: false };
       if (verb === "show") {
-        const asked = flags.length === 1 && flags[0]!.startsWith("--property=") ? flags[0]!.slice("--property=".length).split(",") : [];
+        const valueOnly = flags[1] === "--value" && flags.length === 2;
+        const asked = (flags.length === 1 || valueOnly) && flags[0]!.startsWith("--property=") ? flags[0]!.slice("--property=".length).split(",") : [];
         if (!asked.length || asked.some((name) => !properties.includes(name))) throw new Error(`systemctl show got options it does not take: ${line}`);
-        if (asked.join() === "ActiveState" && probe.has(unit)) return probe.get(unit)!;
+        if (valueOnly && asked.join() === "ActiveState" && probe.has(unit)) return probe.get(unit)!;
         const value = { ActiveState: current.state, UnitFileState: current.enabled ? "enabled" : "disabled", NeedDaemonReload: "no" } as Record<string, string>;
-        return { code: 0, stdout: asked.map((name) => `${name}=${value[name]}\n`).join("") };
+        return { code: 0, stdout: asked.map((name) => `${valueOnly ? "" : `${name}=`}${value[name]}\n`).join("") };
       }
       const allowed: Record<string, string> = { enable: "", restart: "", stop: "", disable: "--now" };
       if (!Object.hasOwn(allowed, verb!) || flags.join(" ") !== allowed[verb!]) throw new Error(`systemctl got a verb or option Hedge must not send: ${line}`);
@@ -1263,7 +1264,16 @@ describe("a held service that Hedge cannot trace to a file it wrote", () => {
     const released = await apply(held, { home, adapters: [systemd.adapter] });
     expect(released.ok).toBe(true);
     expect(owner(home, "worker")).toBeUndefined();
-    expect(systemd.requests.flat().filter((word) => word.includes("nightly"))).toEqual([]);
+  });
+
+  test("releases a held pack whose jobs are only scheduled, also when systemctl cannot start", async () => {
+    const home = temp.make("home-");
+    const systemd = userManager();
+    expect((await apply({ ...installed, jobs: [{ ...nightly, pack: "tools" }] }, { home, adapters: [systemd.adapter] })).ok).toBe(true);
+    systemd.manager.missing = true;
+
+    expect((await apply(held, { home, adapters: [systemd.adapter] })).ok).toBe(true);
+    expect(owner(home, "nightly")).toBeUndefined();
   });
 
   test("releases one that systemd reports failed", async () => {
@@ -1277,10 +1287,10 @@ describe("a held service that Hedge cannot trace to a file it wrote", () => {
   const unclear: Array<[string, Answer]> = [
     ["a failed probe", { code: 1, stdout: "", stderr: "Failed to connect to bus\n" }],
     ["a missing ActiveState", { code: 0, stdout: "" }],
-    ["a repeated ActiveState", { code: 0, stdout: "ActiveState=inactive\nActiveState=active\n" }],
-    ["a garbled answer", { code: 0, stdout: "ActiveState inactive\n" }],
-    ["an unknown ActiveState", { code: 0, stdout: "ActiveState=parked\n" }],
-    ["a unit that is stopping", { code: 0, stdout: "ActiveState=deactivating\n" }],
+    ["a repeated ActiveState", { code: 0, stdout: "inactive\nactive\n" }],
+    ["a garbled answer", { code: 0, stdout: "ActiveState=inactive\n" }],
+    ["an unknown ActiveState", { code: 0, stdout: "parked\n" }],
+    ["a unit that is stopping", { code: 0, stdout: "deactivating\n" }],
   ];
 
   test.each(unclear)("keeps the ownership on %s, and stops nothing", async (_, answer) => {
@@ -1294,11 +1304,12 @@ describe("a held service that Hedge cannot trace to a file it wrote", () => {
     expect(systemd.requests.slice(from).filter(([verb]) => verb !== "show")).toEqual([]);
   });
 
-  test("keeps the ownership when systemctl cannot start", async () => {
+  test("keeps the ownership when systemctl cannot start, and names the held service before a wanted service stops the run", async () => {
     const { home, systemd } = await fileless();
     systemd.manager.missing = true;
+    const wanted: PackJob = { id: "trigger", command: ["hedge", "trigger"], schedule: { every: "always" } };
 
-    const report = await apply(held, { home, adapters: [systemd.adapter] });
+    const report = await apply({ ...held, jobs: [{ ...wanted, pack: "base" }] }, { home, adapters: [systemd.adapter] });
     expect(report.ok).toBe(false);
     expect(report.findings).toContainEqual(stopTodo);
     expect(owner(home, "worker")).toBe("tools");
