@@ -27,7 +27,7 @@ async function lensCheckout(directory: string, plan: Plan, io: { cwd: string }) 
   if (existsSync(plan.cwd)) return plan.cwd;
   const { commit } = await readJson<{ commit?: string }>(join(directory, "round.json"), {});
   const head = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: io.cwd, stdout: "pipe", stderr: "pipe" }).stdout.toString().trim();
-  if (!commit || head !== commit) throw new Error(`the checkout that started the round is gone, and ${io.cwd} is not at ${commit?.slice(0, 7)}; rerun the lens from a checkout at that commit`);
+  if (!commit || head !== commit) throw new Error(`the checkout that started the round is gone, and ${io.cwd} is not at ${commit?.slice(0, 7)}; run hedge proof review --wait from a checkout at that commit`);
   return io.cwd;
 }
 export type Restart = (name: string) => Promise<void>;
@@ -457,10 +457,11 @@ async function earlierFindings(directory: string) {
 }
 
 export async function waitForPanel(directory: string, io: PanelIO, restart: Restart, polls: number) {
-  await requirePlan(directory);
+  const plan = await requirePlan(directory);
   for (let poll = 0; ; poll++) {
     for (const { name, status } of await lensStates(directory)) {
       if (!["queued", "running"].includes(status.state) || await workerAlive(directory, name)) continue;
+      await lensCheckout(directory, plan, io);
       await reclaimSlots(io);
       if (status.attempts < attemptsPerLens) await restart(name);
       else await writeStatus(directory, name, { ...status, state: "failed", finishedAt: io.now().toISOString(), cause: "the worker exited without an answer" });

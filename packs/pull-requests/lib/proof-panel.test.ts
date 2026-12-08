@@ -87,15 +87,18 @@ test("--wait finishes a round from the caller's checkout when the worktree that 
   expect(readFileSync(join(pr.pullRequest, "reviews/1/anchors.md"), "utf8")).toContain("Not in the diff, so check it before triage: - feature.txt:1 | minor");
 });
 
-test("a lens of a round whose worktree was removed does not run in a caller's checkout at another commit", async () => {
+test("--wait restarts no lens of a round whose worktree was removed from a checkout at another commit, and recovers from one at the round's commit", async () => {
   const { pr, reviewed } = await roundOfRemovedWorktree();
   await pr.commit("later.txt", "a later change\n");
 
-  const waited = await pr.hedge("review", "--wait", "--round", "1");
-  expect(waited.code).toBe(1);
-  expect(waited.output).toContain(`is not at ${reviewed.slice(0, 7)}; rerun the lens from a checkout at that commit`);
-  expect(waited.output).toContain("Run the same hedge proof review --lens command to rerun the failed lenses.");
-  expect(existsSync(join(pr.pullRequest, "reviews/1/findings.md"))).toBe(false);
+  await expect(pr.hedge("review", "--wait", "--round", "1")).rejects.toThrow(`is not at ${reviewed.slice(0, 7)}; run hedge proof review --wait from a checkout at that commit`);
+  expect((await pr.hedge("show", "--round", "1")).output).toContain("correctness: queued by gpt");
+
+  const atRound = fixture("hedge-round-checkout-");
+  rmSync(atRound, { recursive: true });
+  await pr.git("worktree", "add", "--detach", atRound, reviewed);
+  expect((await pr.hedgeIn(atRound, "review", "--wait", "--round", "1")).code).toBe(0);
+  expect(readFileSync(join(pr.pullRequest, "reviews/1/findings.md"), "utf8")).toContain("## Correctness lens");
 });
 
 test("a lens without a FINDINGS block or a full COVERED list runs once more, then keeps the round unfinished until the same command reruns it", async () => {
