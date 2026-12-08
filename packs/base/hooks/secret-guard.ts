@@ -298,12 +298,6 @@ const globUnderHedge = /(?:\.config|\.local\/state|_HOME\}?)\/hedge\/([^/\s;|&)<
 const bracketClass = /\[(?:[^\]]|\[:\w+:\])*\[:\w+:\](?:[^\]]|\[:\w+:\])*\]/g;
 const reachesProtectedName = (glob: string) => ["secrets", "slack"].some((segment) => new Bun.Glob(glob.replace(bracketClass, "?")).match(segment));
 const globReachesSecrets = (text: string) => [...text.matchAll(globUnderHedge)].some(([, glob]) => reachesProtectedName(glob!));
-const cdIntoHedgeRoot = /(?:^|[\s;|&(])cd\s+\S*?(?:\.config|\.local\/state|_HOME\}?)\/hedge\/?(?=$|[\s;|&)<>])/;
-const relativeFirstSegments = (text: string) => text.split(/[\s;|&()<>=]+/).filter((word) => word && !/^[/~$!-]/.test(word)).map((word) => word.replace(/^(?:\.\/)+/, "").split("/")[0]!);
-function reachesFromHedgeRoot(text: string) {
-  const entered = cdIntoHedgeRoot.exec(text);
-  return entered !== null && relativeFirstSegments(text.slice(entered.index + entered[0].length)).some((segment) => (/[*?[{]/.test(segment) ? reachesProtectedName(segment) : segment === "secrets" || segment === "slack"));
-}
 const askFirst = "Stop and ask the person who runs this machine.";
 const readReason = "Hedge refused this call: it names a file or folder that holds Hedge's secrets and the Slack trigger's state, under ~/.config/hedge/secrets/ or ~/.local/state/hedge/slack/. "
   + `Agents never read or change them, and never look for them another way; Hedge's own commands do, such as hedge secret and hedge slack-reply. ${askFirst}`;
@@ -317,7 +311,7 @@ const asPath = (text: string) => text.replace(/["'\\]/g, "").replace(/\/{2,}/g, 
 const stateFileName = /(?:^|[/\s=])slack-trigger\.json(?![\w.-])/;
 function namesProtectedPath(text: string, target: boolean) {
   const path = asPath(text);
-  return protectedPaths.some((pattern) => pattern.test(path)) || globReachesSecrets(path) || (!target && (stateFileName.test(path) || reachesFromHedgeRoot(path)));
+  return protectedPaths.some((pattern) => pattern.test(path)) || globReachesSecrets(path) || (!target && stateFileName.test(path));
 }
 const stringsIn = (value: unknown) => [...jsonNodes(value)].filter((entry): entry is string => typeof entry === "string");
 const textOf = (value: unknown) => (typeof value === "string" && value ? value : undefined);
@@ -404,10 +398,10 @@ function searchReachesSecrets(tool: string, input: unknown, cwd: string | undefi
 
 type Reader = { valued: string[]; pattern: boolean; patternGiven?: string[]; recursive?: string[] };
 const readers: Record<string, Reader> = {
-  grep: { valued: ["-e", "-f", "-m", "-A", "-B", "-C", "-d", "-D", "--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context", "--include", "--exclude", "--exclude-dir", "--directories", "--devices", "--label", "--binary-files"], pattern: true, patternGiven: ["-e", "-f", "--regexp", "--file"], recursive: ["-r", "-R", "--recursive", "--dereference-recursive", "-d=recurse", "--directories=recurse"] },
-  rg: { valued: ["-e", "-f", "-m", "-A", "-B", "-C", "-g", "-t", "-T", "-j", "-M", "-r", "-E", "-d", "--regexp", "--file", "--glob", "--iglob", "--type", "--type-not", "--max-count", "--context", "--after-context", "--before-context", "--replace", "--encoding", "--threads", "--max-depth", "--max-columns"], pattern: true, patternGiven: ["-e", "-f", "--regexp", "--file", "--files", "--type-list"] },
-  ag: { valued: ["-A", "-B", "-C", "-G", "-g", "-m", "--file-search-regex", "--filename-pattern", "--ignore", "--max-count", "--context", "--depth"], pattern: true, patternGiven: ["-g", "--filename-pattern"] },
-  ack: { valued: ["-A", "-B", "-C", "-g", "-m", "--type", "--max-count", "--context", "--files-from"], pattern: true, patternGiven: ["-f", "-g", "--files-from"] },
+  grep: { valued: ["-e", "-f", "-m", "-A", "-B", "-C", "-d", "-D", "--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context", "--include", "--exclude", "--exclude-dir", "--directories", "--devices", "--label", "--binary-files", "--exclude-from", "--group-separator"], pattern: true, patternGiven: ["-e", "-f", "--regexp", "--file"], recursive: ["-r", "-R", "--recursive", "--dereference-recursive", "-d=recurse", "--directories=recurse"] },
+  rg: { valued: ["-e", "-f", "-m", "-A", "-B", "-C", "-g", "-t", "-T", "-j", "-M", "-r", "-E", "-d", "--regexp", "--file", "--glob", "--iglob", "--type", "--type-not", "--max-count", "--context", "--after-context", "--before-context", "--replace", "--encoding", "--threads", "--max-depth", "--max-columns", "--sort", "--sortr", "--max-filesize", "--color", "--colors", "--context-separator", "--field-context-separator", "--field-match-separator", "--path-separator", "--pre", "--pre-glob", "--type-add", "--type-clear", "--ignore-file", "--engine", "--dfa-size-limit", "--regex-size-limit", "--hyperlink-format", "--hostname-bin", "--generate"], pattern: true, patternGiven: ["-e", "-f", "--regexp", "--file", "--files", "--type-list"] },
+  ag: { valued: ["-A", "-B", "-C", "-G", "-g", "-m", "--file-search-regex", "--filename-pattern", "--ignore", "--max-count", "--context", "--depth", "-p", "--path-to-ignore", "--pager", "--workers"], pattern: true, patternGiven: ["-g", "--filename-pattern"] },
+  ack: { valued: ["-A", "-B", "-C", "-g", "-m", "--type", "--max-count", "--context", "--files-from", "--ignore-dir", "--noignore-dir", "--ignore-file", "--type-add", "--type-set", "--type-del", "--output", "--pager"], pattern: true, patternGiven: ["-f", "-g", "--files-from"] },
   cp: { valued: ["-t", "--target-directory", "-S", "--suffix"], pattern: false, recursive: ["-r", "-R", "-a", "--recursive", "--archive"] },
   rsync: { valued: ["-e", "--rsh", "--exclude", "--include", "--filter", "-f"], pattern: false },
   tar: { valued: ["-f", "--file", "-C", "--directory", "-T", "--files-from", "-X", "--exclude-from", "--exclude"], pattern: false },
@@ -452,7 +446,7 @@ function parsedArgs(reader: Reader, args: string[]): Parsed {
 
 const optionNamed = (parsed: Parsed, names: string[] = []) => parsed.options.some((option) => names.includes(option.name) || names.includes(`${option.name}=${option.value}`));
 
-function operandsOf(name: string, args: string[]): string[] | undefined {
+function operandsOf(name: string, args: string[], fed = false, recursiveOnly = true): string[] | undefined {
   if (name === "find") {
     const roots = args.slice(0, Math.max(0, args.findIndex((arg) => /^[-(!]/.test(arg)))).filter(Boolean);
     const all = args.findIndex((arg) => /^[-(!]/.test(arg)) < 0 ? args : roots;
@@ -461,12 +455,12 @@ function operandsOf(name: string, args: string[]): string[] | undefined {
   const reader = readers[name];
   if (!reader) return undefined;
   const parsed = parsedArgs(reader, args);
-  if (reader.recursive && !optionNamed(parsed, reader.recursive)) return [];
+  if (recursiveOnly && reader.recursive && !optionNamed(parsed, reader.recursive)) return [];
   const words = reader.pattern && !optionNamed(parsed, reader.patternGiven) ? parsed.words.slice(1) : parsed.words;
   const operands = (name === "cp" && !optionNamed(parsed, ["-t", "--target-directory"])) || name === "rsync" ? words.slice(0, -1) : words;
   if (name === "tar") return operands.map(({ word, at }) => tarMember(word, parsed.options.filter((option) => ["-C", "--directory"].includes(option.name) && option.at < at && option.value !== undefined).map((option) => option.value!)));
   const found = operands.map(({ word }) => word);
-  return found.length || !reader.pattern ? found : ["."];
+  return found.length || !reader.pattern || fed || !recursiveOnly ? found : ["."];
 }
 
 const rooted = (word: string) => /^[/~]/.test(word);
@@ -535,7 +529,12 @@ function shellSearchRefusal(program: string, cwd: string | undefined): string | 
         continue;
       }
       const from = command.chdir === undefined ? place.at : movedTo(place.at, expandedWord(command.chdir, command.env), command.env);
-      for (const operand of readsFrom(command, pipeline.slice(index + 1))) {
+      for (const word of fileWords(command)) {
+        const expanded = expandedWord(word, command.env);
+        if (expanded === undefined) continue;
+        if (isAbsolute(expanded) ? landsInProtected(expanded, "/") : from?.some((directory) => landsInProtected(expanded, directory))) return readReason;
+      }
+      for (const operand of readsFrom(command, pipeline.slice(index + 1), index > 0 || command.stdin !== undefined || command.redirects.some((redirect) => /^0?<(?![>(])/.test(redirect)))) {
         const expanded = expandedWord(operand, command.env);
         if (expanded === undefined) continue;
         if (isAbsolute(expanded) && operandReaches(expanded, "/")) return searchReason;
@@ -571,10 +570,38 @@ function moveShell(place: ShellPlace, name: string, command: Command) {
   place.before = from;
 }
 
-function readsFrom(command: Command, rest: Command[]): string[] {
+const notFiles = new Set(["echo", "printf", "true", "false", "test", "[", "[[", "export", "local", "declare", "readonly", "hedge"]);
+function fileWords(command: Command): string[] {
+  const name = basename(command.name);
+  const redirected = command.redirects.map((redirect) => redirect.replace(/^\d*[<>]+\|?/, "")).filter((target) => target && !target.startsWith("&"));
+  if (notFiles.has(name) || name === "") return redirected;
+  const end = command.args.indexOf("--");
+  const plain = [...(end < 0 ? command.args : command.args.slice(0, end)).filter((arg) => !arg.startsWith("-") || arg === "-"), ...(end < 0 ? [] : command.args.slice(end + 1))];
+  return [...(operandsOf(name.replace(/^[ef]grep$/, "grep"), command.args, true, false) ?? plain), ...redirected];
+}
+
+function landsInProtected(operand: string, cwd: string): boolean {
+  const absolute = isAbsolute(operand) ? operand : `${cwd}/${operand}`;
+  return protectedFolders().some((spelled) => {
+    const folders = [...new Set([realOrNot(spelled) ?? spelled, spelled])];
+    if (!globChars.test(absolute)) {
+      const real = realTarget(absolute, cwd) ?? absolute;
+      return folders.some((folder) => real === folder || below(folder, real) !== undefined);
+    }
+    const base = absolute.slice(0, absolute.search(globChars)).replace(/[^/]*$/, "") || "/";
+    const pattern = join(realTarget(base, cwd) ?? base, absolute.slice(base.length)).replace(bracketClass, "?");
+    const parts = pattern.split("/");
+    return folders.some((folder) => {
+      const depth = folder.split("/").length;
+      return (parts.length >= depth && new Bun.Glob(parts.slice(0, depth).join("/")).match(folder)) || entriesUnder(folder).some((entry) => new Bun.Glob(pattern).match(entry));
+    });
+  });
+}
+
+function readsFrom(command: Command, rest: Command[], fed: boolean): string[] {
   const name = basename(command.name);
   if (name === "find") return findReads(command.args) || rest.some((next) => ["xargs", "parallel"].includes(basename(next.name))) ? operandsOf(name, command.args) ?? [] : [];
-  return operandsOf(name.replace(/^[ef]grep$/, "grep"), command.args) ?? [];
+  return operandsOf(name.replace(/^[ef]grep$/, "grep"), command.args, fed) ?? [];
 }
 
 const reachesProtectedFolder = (path: string) => protectedFolders().some((spelled) => {

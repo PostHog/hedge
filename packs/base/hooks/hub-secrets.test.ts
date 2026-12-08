@@ -167,7 +167,7 @@ describe("the secret guard reads the target a structured call reaches", () => {
 describe("the secret guard follows a protected folder that is itself a link", () => {
   const root = mkdtempSync(join(tmpdir(), "hub-secrets-vault-"));
   const home = join(root, "home");
-  const vault = join(root, "vault");
+  const vault = join(root, "store/vault");
   const workspace = join(root, "work");
   const realHome = process.env.HOME;
   beforeAll(() => void (process.env.HOME = home));
@@ -197,6 +197,11 @@ describe("the secret guard follows a protected folder that is itself a link", ()
     ["Bash", { command: `grep -r token ${vault}` }],
     ["Bash", { command: `rg token ${vault}/slack` }],
     ["Bash", { command: "rg token door/.." }],
+    ["Bash", { command: `cat ${vault}/slack/shared` }],
+    ["Bash", { command: "cat door/../shared" }],
+    ["Bash", { command: `grep -r token ${join(root, "store")}` }],
+    ["Bash", { command: `cd ${vault}/slack && rg token` }],
+    ["Bash", { command: "cat < door/../shared" }],
   ])("refuses %s %j, which lands in the linked secrets folder", (tool, input) => {
     expect(refusal(inWorkspace(tool, input))).toMatchObject({ permissionDecision: "deny" });
   });
@@ -314,7 +319,15 @@ describe("the secret guard checks where a search can reach", () => {
     ["grep -n token ~", "~/dev/app"],
     ["D=src; env -C \"$D\" bash -c 'grep -r TODO .'", "~/dev/app"],
     ["rg --max-count 5 / src", "~/dev/app"],
-  ])("lets the shell command %j through from %s, since it searches only below the checkout", (command, cwd) => {
+    ["rg --sort path / src", "~/dev/app"],
+    ["rg --max-filesize 1M / src", "~/dev/app"],
+    ["cd ~/.config/hedge && grep -n secrets machine.json", "~/dev/app"],
+    ["cd ~/.config/hedge && cd ~/dev/app && cat secrets", "~/dev/app"],
+    ["printf ready | rg ready", "~"],
+    ["rg ready <<< ready", "~"],
+    ["rg ready < notes.txt", "~"],
+    ["cd ~/.config/hedge && test -d secrets && echo ready", "~/dev/app"],
+  ])("lets the shell command %j through from %s, since it reaches no protected folder", (command, cwd) => {
     expect(guard("claude", call("Bash", { command }, cwd.replace("~", home)))).toBeUndefined();
   });
 
@@ -339,6 +352,12 @@ describe("the secret guard checks where a search can reach", () => {
     ["grep -r -ietoken ~/.config", "~/dev/app"],
     ["ack -f ~/.config", "~/dev/app"],
     ["ag -g json ~/.local", "~/dev/app"],
+    ["cd ~/.config/hedge && cat < secrets/slack/shared", "~/dev/app"],
+    ["cd ~/.config && cat hedge/se*ets/slack/shared", "~/dev/app"],
+    ["cd ~/.local/state/hedge && head slack/*", "~/dev/app"],
+    ["cd ~/.config/hedge && cp -r secrets /tmp/out", "~/dev/app"],
+    ["rg ready 2>/dev/null", "~"],
+    ["cd ~/.config && cat hedge/secr*/new-file", "~/dev/app"],
     ["cd -- ~ && grep -r token .", "~/dev/app"],
     ["D=~/.config; cd ~ && env -C \"$D\" bash -c 'grep -r token .'", "~/dev/app"],
     ["tar -C ~ -czf /tmp/out.tgz -C .config hedge", "~/dev/app"],
