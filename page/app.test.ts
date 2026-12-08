@@ -618,6 +618,7 @@ describe("the pack videos in a browser", () => {
       row("pull-requests", "Watch · 29 s, the Quality gates video"),
       row("orchestration", "Watch · 30 s, the Orchestration video"),
       row("memory", "Watch · 29 s, the Memory video"),
+      row("slack", "Watch · 20 s, the Slack video"),
       row("hub", "Watch · 29 s, the Hub video"),
     ]);
     expect([dialog(window).open, player.paused, selected(window)]).toEqual([false, true, []]);

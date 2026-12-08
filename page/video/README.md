@@ -12,10 +12,6 @@ site build copies a video and its poster only when a page shows them.
 | Hub | `hub.mp4` | `hub.jpg` |
 | Slack | `slack.mp4` | `slack.jpg` |
 
-No page shows the Slack video now. It shows the old Slack app that each
-person made, before the shared Hedge Slack app. `page/cast.ts` lists it again
-when a new approved cut replaces it.
-
 `page/cast.ts` holds the length of each video, which the Watch button shows.
 
 All videos are 1280 x 720, H.264, with no audio.

@@ -526,6 +526,35 @@ ${player}`;
     return `Every machine in your Hedge gets ${esc(pack.title)}.`;
   };
 
+  const slackEmojiBand = (root: string) => {
+    const href = `${root}assets/emoji/hedge.png`;
+    const steps = [
+      "Download <code>hedge.png</code>.",
+      "In Slack desktop, click the emoji icon in any message box and choose <strong>Add Emoji</strong>. You can also open your workspace name, then <strong>Tools &amp; settings</strong>, <strong>Customize workspace</strong>, <strong>Emoji</strong>, and <strong>Add Custom Emoji</strong>. If you do not see the option, ask a workspace owner or admin to upload it.",
+      "Choose <strong>Upload Image</strong>, select <code>hedge.png</code>, name it <code>hedge</code>, and click <strong>Save</strong>.",
+      "Run <code>hedge set slack.emoji=hedge</code> on your hub (or on a lone Mac with no hub). Skip this if your team pack already sets it, or use any other emoji name you prefer.",
+    ];
+    return `<section class="band band-tight" id="emoji" aria-labelledby="emoji-h"><div class="wrap">
+  <header class="band-head"><p class="eyebrow">Workspace emoji · once per workspace</p><h2 id="emoji-h">Add the <code>:hedge:</code> emoji to Slack</h2><p class="lead">Slack does not let a standard app upload custom emoji on its own. One person adds it once for the whole workspace. The default trigger emoji is <code>:t3code:</code>, so skip the upload if your workspace already has <code>:hedge:</code> and run step 4.</p></header>
+  <div class="emoji-grid">
+    <div class="fact emoji-card">
+      <div class="emoji-card-head">
+        <img class="emoji-preview" src="${href}" width="64" height="64" alt="Hedge Slack emoji" loading="lazy" decoding="async">
+        <div class="emoji-meta">
+          <p class="emoji-name"><code>:hedge:</code></p>
+          <p>128 × 128 PNG, transparent corners</p>
+        </div>
+      </div>
+      <a class="btn btn-yellow" href="${href}" download="hedge.png">Download hedge.png</a>
+    </div>
+    <aside class="add-aside" aria-labelledby="emoji-steps-h">
+      <p class="eyebrow" id="emoji-steps-h">Upload to Slack</p>
+      <ol class="emoji-steps">${steps.map((step) => `<li><span>${step}</span></li>`).join("")}</ol>
+    </aside>
+  </div>
+</div></section>`;
+  };
+
   const packPage = (pack: PagePack) => {
     const root = "../../";
     const role = roleOf(pack);
@@ -573,6 +602,7 @@ ${workflowsSection(pack)}
   ${pack.risk ? `<div class="fact warn"><p class="eyebrow">Know before you turn it on</p><p>${fmt(pack.risk)}</p></div>` : ""}
   ${pack.settings.length ? `<details class="fact settings"><summary><span class="eyebrow">Settings</span><span>${esc(settingsSummary(pack))}</span></summary><ul>${pack.settings.map(settingItem).join("")}</ul></details>` : ""}
 </div></section>
+${pack.name === "slack" ? slackEmojiBand(root) : ""}
 ${add}
 ${pager}`;
     return frame({ root, current: "packs", title: `${pack.title}: a Hedge pack`, description: pack.summary, body });
@@ -697,6 +727,7 @@ ${pager}`;
   <header class="band-head"><h2 id="marks-h">What the Hedge app does</h2><p class="lead">Only your own marks count. A mention or reaction by anyone else starts nothing on your hub.</p></header>
   <ul class="contract contract-pairs">${marks.map(([title, text]) => `<li class="fact"><h3>${esc(title!)}</h3><p>${fmt(text!)}</p></li>`).join("")}</ul>
 </div></section>
+${slackEmojiBand(root)}
 <section class="band band-pick band-tight" id="pair-hub" aria-labelledby="pair-h"><div class="wrap">
   <header class="band-head"><p class="eyebrow">I use Hedge</p><h2 id="pair-h">Pair your hub</h2><p class="lead">Open the prompt in T3 Code, or paste it into a thread on a machine that runs Hedge. Your agent pairs your hub and asks you for the pairing code from Slack on a secret card. Your hub needs the Slack pack and its router settings first: <a href="${root}packs/slack/"${tracked("slack_pack_clicked", "slack")}>set up the Slack pack</a>.</p></header>
   <div class="add-grid">
