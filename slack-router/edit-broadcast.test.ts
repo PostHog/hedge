@@ -477,6 +477,7 @@ describe("Send reply to channel", () => {
     const before = posts(one);
     answerPost(one, replyTs(2));
     expect(await held(one, "chat.postMessage", () => one.slack.interact(broadcastShortcut(person.user, message, { trigger_id: "t1" })))).toBe(200);
+    one.clock.advance(1_000);
     expect((await one.slack.interact(broadcastShortcut(person.user, message, { trigger_id: "t1" }))).status).toBe(200);
     expect((await one.slack.interact(broadcastShortcut(person.user, message, { trigger_id: "t2" }))).status).toBe(200);
     expect(posts(one)).toBe(before + 1);
@@ -888,6 +889,7 @@ describe("Send reply to channel after the round 1 review", () => {
     expect(argsOf(one, "chat.postEphemeral").text).toBe(channelPostsText.optedOut);
     await database`UPDATE user_settings SET visible_replies = 1`;
     answerPost(one, replyTs(2));
+    one.clock.advance(1_000);
     expect(await held(one, "chat.postMessage", () => one.slack.interact(broadcastShortcut(person.user, message, { trigger_id: "t1" })))).toBe(200);
     expect(argsOf(one, "chat.postMessage").reply_broadcast).toBe("true");
   });
@@ -898,6 +900,7 @@ describe("Send reply to channel after the round 1 review", () => {
     const before = posts(one);
     expect(await held(one, "chat.postEphemeral", () => one.slack.interact(broadcastShortcut(person.user, message, { trigger_id: "t1" })))).toBe(200);
     expect([argsOf(one, "chat.postEphemeral").text, argsOf(one, "chat.postEphemeral").user]).toEqual([channelPostsText.unconfirmed, person.user]);
+    one.clock.advance(1_000);
     expect((await one.slack.interact(broadcastShortcut(person.user, message, { trigger_id: "t1" }))).status).toBe(200);
     expect((await one.slack.interact(broadcastShortcut(person.user, message, { trigger_id: "t2" }))).status).toBe(200);
     expect(await eventually(async () => posts(one) > before + 1)).toBe(false);

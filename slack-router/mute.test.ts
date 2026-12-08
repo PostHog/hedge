@@ -803,8 +803,8 @@ describe("a click on Mute", () => {
 
   test("a click of one person shares no rate limit with another, and past 20 a minute a person's clicks reach neither the database nor Slack", async () => {
     const { one, value, message } = await muted();
-    for (let n = 0; n < 20; n += 1) expect((await one.slack.interact(muteClick(team, teammate.user, value, "1700000002.000100", { message }))).status).toBe(200);
-    expect((await one.slack.interact(muteClick(team, teammate.user, value, "1700000002.000100", { message }))).status).toBe(200);
+    for (let n = 0; n < 20; n += 1) expect((await one.slack.secondsLater(n).interact(muteClick(team, teammate.user, value, "1700000002.000100", { message }))).status).toBe(200);
+    expect((await one.slack.secondsLater(20).interact(muteClick(team, teammate.user, value, "1700000002.000100", { message }))).status).toBe(200);
     expect(await clicked(one, "chat.update", () => one.slack.interact(muteClick(team, person.user, value, "1700000002.000100", { message })))).toBe(200);
     one.clock.advance(60_000);
     expect((await one.slack.interact(muteClick(team, teammate.user, value, "1700000002.000100", { message }))).status).toBe(200);

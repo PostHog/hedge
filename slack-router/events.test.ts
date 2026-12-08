@@ -105,6 +105,7 @@ describe("routing Slack's events to hubs", () => {
     const { hub } = await connectPairedHub(one, { team: "T0000000001", user: "U0000000001" });
     const envelope = reactionAdded("T0000000001", "U0000000001");
     await one.slack.send(envelope);
+    one.clock.advance(1_000);
     expect((await one.slack.send(envelope)).status).toBe(200);
     const later = reactionAdded("T0000000001", "U0000000001");
     await one.slack.send(later);
