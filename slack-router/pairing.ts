@@ -6,6 +6,7 @@ import { sealToken } from "./seal.ts";
 import { sendFrame, toBase64Url, type FrameSocket, type HubRegistration, type SealedToken, type SignInFailure, codeTries, failureRefusal } from "./wire.ts";
 import { isSameCode, pairingCode } from "./code.ts";
 import { codePage, failurePage, pairAgain, type Refusal } from "./page.ts";
+import { registrationSourceOf } from "./source-limit.ts";
 
 const registrationMs = 10 * 60_000;
 const pendingLimit = 100;
@@ -100,7 +101,8 @@ export function createPairing({ slackApp, team: allowedTeam, credentialKey, now,
   };
 
   return {
-    register(socket: FrameSocket, hub: HubRegistration, source: string) {
+    register(socket: FrameSocket, hub: HubRegistration, address: string) {
+      const source = registrationSourceOf(address);
       if (!makeRoom(source)) {
         sendFrame(socket, { type: "code-refused", triesLeft: 0 });
         socket.close(1000, "registration ended");

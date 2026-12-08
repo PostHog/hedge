@@ -198,6 +198,16 @@ describe("pairing registrations", () => {
     expect(await hub.nextOf("paired")).toMatchObject(person);
   });
 
+  test("the 3 registrations of a source count an IPv4 address without its port, and an IPv6 address by its first 64 bits", async () => {
+    const one = await router({ clientAddressHeader: testSourceHeader });
+    for (const source of ["198.51.100.7:1234", "198.51.100.7:5678", "198.51.100.7"]) expect(await registerFrom(one, source)).toMatchObject({ state: expect.any(String) });
+    expect(await registerFrom(one, "198.51.100.7:9012")).toEqual({ type: "code-refused", triesLeft: 0 });
+    expect(await registerFrom(one, "::ffff:198.51.100.7")).toEqual({ type: "code-refused", triesLeft: 0 });
+    for (const source of ["2001:db8:1:2::a", "[2001:db8:1:2::b]:443", "2001:db8:1:2:ffff::c"]) expect(await registerFrom(one, source)).toMatchObject({ state: expect.any(String) });
+    expect(await registerFrom(one, "[2001:db8:1:2:8000::d]:8443")).toEqual({ type: "code-refused", triesLeft: 0 });
+    expect(await registerFrom(one, "2001:db8:1:3::a")).toMatchObject({ state: expect.any(String) });
+  });
+
   test("a full router measures a registration's 2 minutes on the monotonic clock, so a wall clock jump of 3 minutes does not let a new registration end one 15 seconds old", async () => {
     const one = await router({ clientAddressHeader: testSourceHeader });
     const hub = await TestHub.connect(one.router.url, undefined, "203.0.113.19");
