@@ -232,21 +232,26 @@ describe("hedge source", () => {
     expect(box.ledger().map((row) => [row.commitSha, row.capability])).toEqual([[first, "content-only"], [second, "executable"]]);
   });
 
-  test("update of a skills-only source diffs both commits as their skills folders, also from a copy an older engine wrote whole", async () => {
+  test("update of a skills-only source diffs both commits as their skills folders, also from a copy an older engine wrote whole, and reports that copy's capability", async () => {
     const skill = "---\nname: jot\ndescription: Jot a note.\n---\nJot it.\n";
-    const box = await machine("safe", { "skills/jot/SKILL.md": skill, "README.md": "# Tools\n" });
+    const box = await machine("safe", { "skills/jot/SKILL.md": skill, "SETUP.md": "# Setup\n", "README.md": "# Tools\n" });
     const first = box.sha();
-    box.answer(questionOf((await box.hedge(["inspect", box.served.url])).output));
+    const inspected = (await box.hedge(["inspect", box.served.url])).output;
+    expect(inspected).toContain("Layout: skills-only, 2 files in 1 audit chunk");
+    box.answer(questionOf(inspected));
     expect((await box.hedge(["approve", box.served.url, "--ref", first, "--name", "tools", "--thread", thread])).code).toBe(0);
+    expect(readdirSync(verifiedDir(box.home, first), { recursive: true }).map(String).sort()).toEqual(["SETUP.md", "skills", "skills/jot", "skills/jot/SKILL.md"]);
     rmSync(verifiedDir(box.home, first), { recursive: true, force: true });
     rmSync(`${verifiedDir(box.home, first)}.manifest.json`, { force: true });
-    const whole = [["skills/jot/SKILL.md", skill], ["README.md", "# Tools\n"]].map(([path, text]) => ({ path: path!, mode: "100644" as const, bytes: new TextEncoder().encode(text) }));
+    const file = (path: string, text: string, mode: "100644" | "100755" = "100644") => ({ path, mode, bytes: new TextEncoder().encode(text) });
+    const whole = [file("skills/jot/SKILL.md", skill), file("SETUP.md", "# Setup\n"), file("README.md", "# Tools\n"), file("scripts/run.sh", "echo run\n", "100755")];
     await materializeVerifiedSource(box.home, join(box.home, ".local/share/hedge/sources"), repoKey, first, whole);
     pushCommit(box.served, { "skills/jot/SKILL.md": `${skill}Then file it.\n` });
 
     const updated = await box.hedge(["update", "tools"]);
     expect(updated.code).toBe(0);
     expect(updated.output).toContain("changed skills/jot/SKILL.md");
+    expect(updated.output).toContain("capability executable -> content-only");
     expect(updated.output).not.toContain("README.md");
   });
 

@@ -13,7 +13,7 @@ import { effectiveTrustClass, pinnedTeamBranch, type ExemptSources } from "../pa
 import {
   approvalQuestion, approveOption, auditRequest, cancelOption, longestQuestion, readInspection, saveInspection, skillFolders, treeDigest, type Inspected, type Inspection,
 } from "../pack/source-inspection.ts";
-import { inspectedEntries, inspectStaticSource, isFullCommitSha, isSkillName, readNoFollow, repoHash, requiredSkillNames, validateRemoteRepo, validateSourceDirectory, type CapabilityCard, type SourceFile } from "../pack/source-policy.ts";
+import { inspectedEntries, inspectStaticSource, isFullCommitSha, isSkillName, readNoFollow, repoHash, requiredSkillNames, validateRemoteRepo, validateSourceDirectory, type Capability, type CapabilityCard, type SourceFile } from "../pack/source-policy.ts";
 import { diffSourceFiles, materializeVerifiedSource, quarantinedFetch, verifiedManifestPath, verifiedSourceDir, verifyMaterializedSource } from "../pack/source-stage.ts";
 import { sourceCache } from "../pack/sources.ts";
 import type { Plan, ProfileFile, SourceRef } from "../pack/types.ts";
@@ -194,7 +194,7 @@ function stopped(ctx: SourceContext, outcome: "refused" | "incomplete", reasons:
   return 1;
 }
 
-type Previous = { commitSha: string; files: SourceFile[]; dir: string };
+type Previous = { commitSha: string; files: SourceFile[]; dir: string; capability: Capability | "refused" };
 type Target = { repo: string; ref?: string; name?: string };
 
 async function inspectTarget(ctx: SourceContext, target: Target, json: boolean, previous?: Previous): Promise<number> {
@@ -222,7 +222,7 @@ async function inspectTarget(ctx: SourceContext, target: Target, json: boolean, 
   if (inspected.outcome === "refused") return stop("refused", inspected.reasons);
   const diff = previous && diffSourceFiles(previous.files, files);
   view.print(`Pack source: ${repoKey} at ${commitSha}`);
-  if (previous) await printChange(view, previous, diff!, inspected);
+  if (previous) printChange(view, previous, diff!, inspected);
   printCard(view.print, inspected);
   if (diff !== undefined && diffUnread(previous!.files, files, diff)) return stop("incomplete", [`the diff from ${previous!.commitSha} is longer than the audit reads. Ask the person to review it, or pin a nearer commit with --ref`]);
   const audit = await auditSource(auditRequest(repoKey, commitSha, inspected, diff, fromCommitSha), auditOptions(ctx, plan));
@@ -243,9 +243,8 @@ function questionTooLong(inspection: Parameters<typeof longestQuestion>[0]) {
   return length < answeredCap ? undefined : `its approval question would be ${length} characters, and a T3 question card holds under ${answeredCap}. Use a shorter address for the repository`;
 }
 
-async function printChange(ctx: Pick<SourceContext, "print">, previous: Previous, diff: string, inspected: Inspected) {
-  const before = await inspectStaticSource(previous.files);
-  const was = before.outcome === "ok" ? before.card.capability : "refused";
+function printChange(ctx: Pick<SourceContext, "print">, previous: Previous, diff: string, inspected: Inspected) {
+  const was = previous.capability;
   const now = inspected.card.capability;
   ctx.print(`Update from ${previous.commitSha}: capability ${was === now ? `stays ${now}` : `${was} -> ${now}`}${was === "content-only" && now === "executable" ? ". It can now run code on your machines." : ""}`);
   const changed = changedFiles(diff);
@@ -331,7 +330,9 @@ async function update(args: string[], ctx: SourceContext) {
     if (!fetched.ok) return stopped(ctx, fetched.outcome, [`the pinned commit ${commitSha} cannot be read for the diff`, ...fetched.reasons.map((reason) => refusalOf(ref.repo, reason))], json);
     files = fetched.files;
   }
-  const previous = { commitSha, files: inspectedEntries(files), dir: verifiedSourceDir(sourceCache(ctx.home), repoKey, commitSha) };
+  const before = await inspectStaticSource(files);
+  const capability: Previous["capability"] = before.outcome === "ok" ? before.card.capability : "refused";
+  const previous = { commitSha, files: inspectedEntries(files), dir: verifiedSourceDir(sourceCache(ctx.home), repoKey, commitSha), capability };
   return inspectTarget(ctx, { repo: ref.repo, name: ref.name, ...(flags.values["--ref"] ? { ref: flags.values["--ref"] } : {}) }, json, previous);
 }
 
