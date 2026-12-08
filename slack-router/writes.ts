@@ -199,23 +199,15 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     return true;
   };
 
-  const takeMentions = (writer: Writer, id: string, mark: WriteMark, mentions: readonly string[], record = true): string[] | undefined => {
+  const refusedMentions = (writer: Writer, id: string, mark: WriteMark, mentions: readonly string[], record = true): Failure | undefined => {
     const key = eventKey(writer, id);
     const used = perMark.get(key) ?? unused(mark);
     const added = mentions.filter((mention) => mention !== writer.user && !used.mentioned.has(mention));
-    if (added.length === 0) return added;
-    if (used.mentioned.size + added.length > writeLimits.mentionsPerMark) return undefined;
+    if (added.length === 0) return undefined;
+    if (used.mentioned.size + added.length > writeLimits.mentionsPerMark) return routerLimits.mentions;
     if (record) perMark.set(key, { ...used, mentioned: new Set([...used.mentioned, ...added]) });
-    return added;
+    return undefined;
   };
-
-  const giveMentionsBack = (writer: Writer, id: string, added: readonly string[]) => {
-    const key = eventKey(writer, id);
-    const used = perMark.get(key);
-    if (used && added.length > 0) perMark.set(key, { ...used, mentioned: new Set([...used.mentioned].filter((mention) => !added.includes(mention))) });
-  };
-
-  const refusedMentions = (writer: Writer, id: string, mark: WriteMark, mentions: readonly string[], record = true): Failure | undefined => (takeMentions(writer, id, mark, mentions, record) ? undefined : routerLimits.mentions);
 
   const refund = (writer: Writer, id: string, quota: Quota) => {
     const key = eventKey(writer, id);
@@ -493,20 +485,16 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     let fresh = await gateOf(writer, id, place.rootTs, signal).catch(() => null);
     const initial = refusalOf(fresh);
     if (initial || !fresh) return release(initial ?? unavailable);
-    const taken = takeMentions(writer, id, fresh, mentions);
-    if (!taken) return release(routerLimits.mentions);
-    const giveAllBack = (refusal: Failure) => {
-      giveMentionsBack(writer, id, taken);
-      return release(refusal);
-    };
+    const mentionRefusal = refusedMentions(writer, id, fresh, mentions);
+    if (mentionRefusal) return release(mentionRefusal);
     const hadMute = claimed.hasMute || target?.hasMute === true;
     const withMute = features.threadMute || hadMute;
     if (withMute && !hadMute) {
       const marked = await within(signal, store.answered(store.markBotPostHasMute(place.team, fresh.muteChannel, claimed.statusTs))).then(() => true, () => false);
-      if (!marked) return giveAllBack(unavailable);
+      if (!marked) return release(unavailable);
       fresh = await gateOf(writer, id, place.rootTs, signal).catch(() => null);
       const afterMark = refusalOf(fresh);
-      if (afterMark || !fresh) return giveAllBack(afterMark ?? unavailable);
+      if (afterMark || !fresh) return release(afterMark ?? unavailable);
     }
     update.at = monotonic();
     attempt.sent = unknownDelivery;

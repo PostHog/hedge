@@ -1199,9 +1199,7 @@ describe("writes whose store or Slack answer waits past the write's budget", () 
     await store.resume(person, 1);
     await store.chooseVisibleReplies(person, true, 1);
     const holds = new Map<string, Held>();
-    const failing = new Set<string>();
     const gated = <T>(name: string, run: () => Promise<T>) => {
-      if (failing.delete(name)) return Promise.reject(new Error(`${name} failed`));
       const held = holds.get(name);
       if (!held) return run();
       holds.delete(name);
@@ -1213,7 +1211,6 @@ describe("writes whose store or Slack answer waits past the write's budget", () 
       claimStatusEdit: (...args: Parameters<Store["claimStatusEdit"]>) => gated("claimStatusEdit", () => store.claimStatusEdit(...args)),
       botPostOf: (...args: Parameters<Store["botPostOf"]>) => gated("botPostOf", () => store.botPostOf(...args)),
       recordBotPost: (...args: Parameters<Store["recordBotPost"]>) => gated("recordBotPost", () => store.recordBotPost(...args)),
-      markBotPostHasMute: (...args: Parameters<Store["markBotPostHasMute"]>) => gated("markBotPostHasMute", () => store.markBotPostHasMute(...args)),
     };
     const calls: { method: string; args: Record<string, unknown> }[] = [];
     const answers: SlackAnswer[] = [];
@@ -1236,7 +1233,7 @@ describe("writes whose store or Slack answer waits past the write's budget", () 
     const runOutOfTime = () => {
       for (const timer of timers.filter((one) => one.ms === writeBudgetMs)) timer.run();
     };
-    return { store, database, calls, answers, send, hold, fail: (name: string) => void failing.add(name), runOutOfTime, advance: (ms: number) => (time += ms) };
+    return { store, database, calls, answers, send, hold, runOutOfTime, advance: (ms: number) => (time += ms) };
   };
   const pings = (from: number) => Array.from({ length: 5 }, (_, at) => `<@U00000001${String(from + at).padStart(2, "0")}>`).join(" ");
   const tooMany = { ok: false, code: "rate_limited", message: "the router allows at most 10 people mentioned per Slack mark" } as const;
@@ -1256,19 +1253,6 @@ describe("writes whose store or Slack answer waits past the write's budget", () 
     expect(await editing).toEqual(tooMany);
     expect(calls.filter((call) => call.method === "chat.update")).toEqual([]);
     expect(await database`SELECT edits, updated_at, expires_at FROM mark_status`).toEqual(before);
-  });
-
-  test("a status edit whose Mute record fails gives back the people it named, so a later reply can still name 10", async () => {
-    const { send, fail, advance, database, calls, answers } = await harness();
-    expect(await send(status("first"))).toEqual({ ok: true, ts: statusTs });
-    await database`UPDATE bot_posts SET has_mute = 0`;
-    advance(5_000);
-    fail("markBotPostHasMute");
-    expect(await send(status(`${pings(20)} second`))).toEqual({ ok: false, code: "unavailable" });
-    expect(calls.filter((call) => call.method === "chat.update")).toEqual([]);
-    answers.push({ ok: true, body: { ok: true, ts: replyTs(2) } }, { ok: true, body: { ok: true, ts: replyTs(3) } });
-    expect(await send({ action: "post", text: pings(30) })).toEqual({ ok: true, ts: replyTs(2) });
-    expect(await send({ action: "post", text: pings(35) })).toEqual({ ok: true, ts: replyTs(3) });
   });
 
   test("an edit claim that commits after its write ran out of time gives its edit back, so the status's edits never run ahead of its Mute button", async () => {
