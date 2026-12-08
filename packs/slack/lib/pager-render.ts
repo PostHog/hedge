@@ -105,10 +105,10 @@ function render(talk: Conversation, checkpoint: number, facts?: PrFacts): string
     ...(head.length ? ["--- Start of this incident channel ---", ...head.map((message) => line(message)), ""] : []),
     "--- Conversation up to and including the mention ---",
     ...talk.before.map((message) => line(message, message.ts === ts ? ">>> " : "")),
-    `--- Messages in the ${checkpoint} minutes after the mention (the recipient has not replied yet) ---`,
+    `--- Messages in the ${checkpoint} minutes after the mention ---`,
     ...(talk.after.length ? talk.after.map((message) => line(message)) : ["(none)"]),
     "",
-    `The message marked >>> is the one that @-mentions the recipient. It is now ${checkpoint} minutes later and the recipient has not replied.`,
+    `The message marked >>> is the one that @-mentions the recipient. It is now ${checkpoint} minutes later.`,
     mine.length
       ? `Fact: the recipient last posted in this conversation ${((Number(ts) - Math.max(...mine)) / 60).toFixed(0)} minutes before the mention.`
       : "Fact: the recipient has not posted in this conversation before the mention.",

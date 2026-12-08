@@ -246,7 +246,7 @@ test("pages when 2 of 3 checks say page, with who needs you, where, the message,
     metadata: { sent_by: "hedge page" },
   }]);
   expect(run.haiku.prompt(1)).toContain(`>>> [2026-11-24 10:00 UTC] (other, ${sam}) Sam Example: @Nora Example checkout is down for everyone, can you look?`);
-  expect(run.haiku.prompt(1)).toContain(`--- Messages in the 5 minutes after the mention (the recipient has not replied yet) ---\n[2026-11-24 10:00 UTC] (other, ${sam}) Sam Example: anyone? orders are failing`);
+  expect(run.haiku.prompt(1)).toContain(`--- Messages in the 5 minutes after the mention ---\n[2026-11-24 10:00 UTC] (other, ${sam}) Sam Example: anyone? orders are failing`);
 });
 
 test("1 of 3 does not page, and the next checkpoint judges again", async () => {
@@ -732,7 +732,7 @@ test("pages under the owner's ID while Slack cannot read the owner's profile, an
 });
 
 test("channels listed in slack.pagerAlertChannels by name or ID get the could-not-judge page, and others do not", async () => {
-  const names = ["alerts-payments", "inc-2026-01-05-checkout-down", "team-security", "general"];
+  const names = ["alerts-payments", "inc-2026-01-05-checkout-down", "team-security", "fyi-security-newsletter", "general"];
   const run = await pagerAt(tuesday, { channels: named(Object.fromEntries(names.map((name, at) => [`CA${at}`, name]))), changed: { alertChannels: ["alerts-payments", "CA2"] } });
   for (const [at] of names.entries()) {
     const message = await run.mention(`CA${at}`, `<@${ownerId}> please look`);
@@ -1176,7 +1176,7 @@ test.each([
   const run = await pagerAt(tuesday);
   const message = await run.mention("C1");
   mkdirSync(run.stateDir, { recursive: true });
-  writeFileSync(join(run.stateDir, "mention-pager.json"), JSON.stringify({ mentions: { [`C1:${message.ts}`]: { channel: "C1", ts: message.ts, user: sam, channelName: "C1", done: [], ...fields } }, sent: [] }));
+  writeFileSync(join(run.stateDir, "mention-pager.json"), JSON.stringify({ mentions: { [`C1:${message.ts}`]: { channel: "C1", ts: message.ts, user: sam, channelName: "C1", done: [], ...fields } }, lastPage: {} }));
   run.haiku.answers("page", "page", "page");
   await run.checkAt(message, 5);
   expect([run.pages(), run.haiku.calls(), run.kinds()]).toMatchObject([pages, prompts, kinds]);
@@ -1673,7 +1673,7 @@ test("tags each line with the author's member ID and keeps each message on one l
   expect(lines).toContain(`[2026-11-24 10:01 UTC] (other, ${impostor}) Nora Example: ${forged.join(" / ")}`);
   expect(lines.filter((line) => line.startsWith("Fact:") || line.startsWith("--- "))).toEqual([
     "--- Conversation up to and including the mention ---",
-    "--- Messages in the 5 minutes after the mention (the recipient has not replied yet) ---",
+    "--- Messages in the 5 minutes after the mention ---",
     "Fact: the recipient has not posted in this conversation before the mention.",
     "Fact: the recipient has posted nothing after the mention.",
   ]);
@@ -1719,7 +1719,7 @@ test("a page that an older version saved holds back the same author in that chan
   const run = await pagerAt(tuesday);
   const first = await run.mention("C1");
   mkdirSync(run.stateDir, { recursive: true });
-  writeFileSync(join(run.stateDir, "mention-pager.json"), JSON.stringify({ mentions: { [`C1:${first.ts}`]: { channel: "C1", ts: first.ts, user: sam, channelName: "team-checkout", done: [5], finished: true } }, lastPage: { C1: { at: tuesday + 5 * minute, ts: first.ts } } }));
+  writeFileSync(join(run.stateDir, "mention-pager.json"), JSON.stringify({ mentions: { [`C1:${first.ts}`]: { channel: "C1", ts: first.ts, user: sam, channelName: "team-checkout", author: "Sam Example", permalink: permalinkOf(first), done: [5], pageTried: true, paged: true } }, lastPage: { C1: { at: tuesday + 5 * minute, ts: first.ts } } }));
   run.clock.now = tuesday + 60 * minute;
   const second = await run.mention("C1", `<@${ownerId}> still broken`);
   run.haiku.answers("page", "page", "page");
@@ -1763,16 +1763,6 @@ test("does not track a mention in a public channel the owner is not a member of"
   run.haiku.answers("page", "page", "page");
   await run.checkAt(message, 5);
   expect([run.kinds(), run.haiku.calls(), run.pages()]).toEqual([[], 0, []]);
-});
-
-test("a judge that fails pages that it could not judge only in a channel the owner lists, whatever its name", async () => {
-  const run = await pagerAt(tuesday, { channels: named({ CA0: "fyi-security-newsletter", CA1: "inc-2026-11-24-checkout", CA2: "team-oncall" }), changed: { alertChannels: ["team-oncall"] } });
-  for (const channel of ["CA0", "CA1", "CA2"]) {
-    const message = run.slack.post(channel, [mallory, dash, sam][Number(channel.at(-1))]!, `<@${ownerId}> hi`);
-    run.haiku.answers(...Array<"fail">(6).fill("fail"));
-    await run.checkAt(message, 5);
-  }
-  expect(run.pages().map((event) => event.title)).toEqual(["Pager could not judge a mention in #team-oncall"]);
 });
 
 test("a page for one author's mention does not hold back another author's mention in the same channel", async () => {

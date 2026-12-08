@@ -13,9 +13,8 @@ export type Page = (args: string[]) => Promise<{ code: number; output: string }>
 export type PagerDeps = { ownerId: string; settings: PagerSettings; stateDir: string; home: string; slackMcp: SlackMcp; now: () => number; log: (line: string) => void; page: Page; claude?: string; gh?: string };
 export type Pager = { check(): Promise<void> };
 
-type Tracked = { channel: string; ts: string; threadTs?: string; user: string; channelName: string; author?: string; permalink?: string; done: number[]; private?: true; pageTried?: true; paged?: true; checkedAt?: number; answered?: number; resolved?: true; finished?: true };
-type Sent = { at: number; channel: string; user: string; ts: string };
-type State = { mentions: Record<string, Tracked>; sent: Sent[] };
+type Tracked = { channel: string; ts: string; threadTs?: string; user: string; channelName: string; author?: string; permalink?: string; done: number[]; private?: true; pageTried?: true; sentAt?: number; paged?: true; checkedAt?: number; answered?: number; resolved?: true; finished?: true };
+type State = { mentions: Record<string, Tracked> };
 type Legacy = { lastPage?: Record<string, { at: number; ts: string }> };
 type Held = { by: "author-in-channel" | "author" | "hour"; after: string };
 type Step = "next" | "finished" | "retry";
@@ -58,9 +57,6 @@ export function inPagingHours(now: number, { timeZone, from, until }: Pick<Pager
   return !["Sat", "Sun"].includes(weekday) && hour >= from && hour < until;
 }
 
-const isPageOf = (mention: Tracked) => (page: Sent) => page.channel === mention.channel && page.ts === mention.ts;
-const sentBefore = (mentions: Record<string, Tracked>, lastPage: Legacy["lastPage"] = {}): Sent[] =>
-  Object.entries(lastPage).map(([channel, { at, ts }]) => ({ at, channel, ts, user: mentions[`${channel}:${ts}`]?.user ?? "" }));
 const pageKey = (mention: Tracked) => `mention:${mention.channel}:${mention.ts}`;
 const shortened = (text: string) => (text.length > 300 ? `${text.slice(0, 297)}...` : text);
 
@@ -163,9 +159,13 @@ export function mentionPager(deps: PagerDeps): Pager {
     try {
       const state = JSON.parse(readFileSync(statePath, "utf8")) as Partial<State> & Legacy;
       const mentions = state.mentions ?? {};
-      return { mentions, sent: state.sent ?? sentBefore(mentions, state.lastPage) };
+      for (const [channel, { at, ts }] of Object.entries(state.lastPage ?? {})) {
+        const paged = mentions[`${channel}:${ts}`];
+        if (paged) paged.sentAt ??= at;
+      }
+      return { mentions };
     } catch {
-      return { mentions: {}, sent: [] };
+      return { mentions: {} };
     }
   }
 
@@ -250,12 +250,11 @@ export function mentionPager(deps: PagerDeps): Pager {
     return undefined;
   }
 
-  function heldBack(sent: Sent[], mention: Tracked): Held | undefined {
-    const earlier = sent.filter((page) => !isPageOf(mention)(page));
-    const within = (span: number) => earlier.filter((page) => deps.now() - page.at < span);
-    const sameChannel = within(dedupeFor).find((page) => page.channel === mention.channel && page.user === mention.user);
+  function heldBack(mentions: Record<string, Tracked>, mention: Tracked): Held | undefined {
+    const within = (span: number) => Object.values(mentions).filter((other) => other.sentAt !== undefined && keyOf(other) !== keyOf(mention) && deps.now() - other.sentAt < span);
+    const sameChannel = within(dedupeFor).find((other) => other.channel === mention.channel && other.user === mention.user);
     if (sameChannel) return { by: "author-in-channel", after: sameChannel.ts };
-    const sameAuthor = within(hour).find((page) => page.user === mention.user);
+    const sameAuthor = within(hour).find((other) => other.user === mention.user);
     if (sameAuthor) return { by: "author", after: sameAuthor.ts };
     const lastHour = within(hour);
     return lastHour.length >= pagesPerHour ? { by: "hour", after: lastHour.at(-1)!.ts } : undefined;
@@ -263,11 +262,10 @@ export function mentionPager(deps: PagerDeps): Pager {
 
   function claim(mention: Tracked): Held | "quiet" | undefined {
     return updateState((state) => {
-      const held = heldBack(state.sent, mention);
+      const held = heldBack(state.mentions, mention);
       if (held) return held;
       if (!inPagingHours(deps.now(), deps.settings)) return "quiet";
-      const kept = state.sent.filter((page) => deps.now() - page.at < dedupeFor && !isPageOf(mention)(page));
-      state.sent = [...kept, { at: deps.now(), channel: mention.channel, user: mention.user, ts: mention.ts }];
+      Object.assign(state.mentions[keyOf(mention)] ?? {}, { pageTried: true, sentAt: deps.now() });
       return undefined;
     });
   }
@@ -276,7 +274,6 @@ export function mentionPager(deps: PagerDeps): Pager {
     const held = claim(mention);
     if (held === "quiet") return record({ kind: "quiet", ...about(mention), checkpoint, page: kind }), "next";
     if (held) return record({ kind: "suppressed", ...about(mention), checkpoint, page: kind, ...held }), "next";
-    change(mention, { pageTried: true });
     const sent = await deps.page(args);
     record({ kind: "paged", ...about(mention), checkpoint, page: kind, code: sent.code, output: sent.output });
     deps.log(redactSecrets(`mention pager: paged (${sent.code}) for ${mention.permalink}: ${sent.output}`));

@@ -6,7 +6,7 @@ type Hit = Found & { bot: boolean };
 type Page = { hits: Hit[]; cursor?: string };
 
 const searchTool = "slack_search_public_and_private";
-const kinds = [{ types: "public_channel", private: false, only_my_channels: true }, { types: "private_channel,im,mpim", private: true, only_my_channels: false }] as const;
+const kinds = [{ private: false, args: { channel_types: "public_channel", only_my_channels: true } }, { private: true, args: { channel_types: "private_channel,im,mpim" } }] as const;
 const fields: Array<[RegExp, "optional"?]> = [
   [/^Channel: (.*) \(ID: ([A-Z0-9]+)\)$/], [/^Participants: .*$/, "optional"], [/^From: .*\(ID: ([A-Z0-9]+)\)( {1,2}\[BOT\])? ?$/], [/^Time: .+$/],
   [/^Message_ts: (\d+\.\d+)$/], [/^Reply count: \d+$/, "optional"], [/^Permalink: \[link\]\((https:\/\/[^\s)]+)\)$/], [/^Text: ?.*$/],
@@ -97,7 +97,7 @@ export async function searchMentions(slack: Pick<Route, "call">, ownerId: string
   const found = new Map<string, Found>();
   const kept = (hits: Hit[]): Found[] => hits.filter((hit) => !hit.bot && hit.author !== ownerId && !ignoredUsers.includes(hit.author)).map(({ bot: _, ...hit }) => hit);
   for (const kind of kinds) {
-    const args = { filters: `mentions:<@${ownerId}>`, channel_types: kind.types, after: String(after), sort: "timestamp", limit: 20, include_context: false, include_bots: false, ...(kind.only_my_channels ? { only_my_channels: true } : {}) };
+    const args = { filters: `mentions:<@${ownerId}>`, ...kind.args, after: String(after), sort: "timestamp", limit: 20, include_context: false, include_bots: false };
     for (const hit of kept(await searchPages(slack, args, kind.private))) found.set(`${hit.channel}:${hit.ts}`, hit);
   }
   return found;
