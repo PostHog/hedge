@@ -531,7 +531,6 @@ function shellSearchRefusal(program: string, cwd: string | undefined): string | 
       }
       const from = command.chdir === undefined ? place.at : movedTo(place.at, expandedWord(command.chdir, command.env), command.env);
       for (const word of fileWords(command)) {
-        if (word === undefined) return uncheckedReason;
         const expanded = expandedWord(word, command.env);
         if (expanded === undefined) continue;
         if (isAbsolute(expanded) ? landsInProtected(expanded, "/") : from?.some((directory) => landsInProtected(expanded, directory))) return readReason;
@@ -572,20 +571,11 @@ function moveShell(place: ShellPlace, name: string, command: Command) {
   place.before = from;
 }
 
-function decodedWord(raw: string): string | undefined {
-  try {
-    return pipelinesIn(`: ${raw}`).at(-1)?.[0]?.args[0];
-  } catch {
-    return undefined;
-  }
-}
-
-function fileWords(command: Command): (string | undefined)[] {
+function fileWords(command: Command): string[] {
   const name = basename(command.name);
-  const redirected = command.redirects.map((redirect) => redirect.replace(/^\d*[<>]+\|?/, "")).filter((target) => target && !/^[&(]/.test(target)).map(decodedWord);
   const end = command.args.indexOf("--");
   const plain = [...(end < 0 ? command.args : command.args.slice(0, end)).filter((arg) => !arg.startsWith("-") || arg === "-"), ...(end < 0 ? [] : command.args.slice(end + 1))];
-  return [...(operandsOf(name.replace(/^[ef]grep$/, "grep"), command.args, true, false) ?? plain), ...redirected];
+  return [...(operandsOf(name.replace(/^[ef]grep$/, "grep"), command.args, true, false) ?? plain), ...command.redirectTargets];
 }
 
 function landsInProtected(operand: string, cwd: string): boolean {

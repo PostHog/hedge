@@ -7,6 +7,7 @@ import { credentialClaims, fingerprintOf, issueCredential } from "../../../slack
 import { isCredentialFor } from "../../slack/lib/router-client.ts";
 import { usablePairing } from "../../slack/lib/shared-link.ts";
 import { toBase64Url } from "../../../slack-router/wire.ts";
+import { pipelinesIn } from "../lib/shell-words.ts";
 import { guard, type HookEvent } from "./secret-guard.ts";
 
 const signing = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
@@ -161,6 +162,22 @@ describe("the secret guard reads the target a structured call reaches", () => {
   test("lets a call on a plain workspace file through", () => {
     writeFileSync(join(workspace, "notes.md"), "x");
     expect(refusal(inWorkspace("Read", { file_path: "notes.md" }))).toBeUndefined();
+  });
+});
+
+describe("the shell parser hands out each redirect target as the shell reads it", () => {
+  test.each([
+    ["cat < \"door/shared`echo y`\"", ["door/shared`echo y`"]],
+    ["cat < 'door/../shared'", ["door/../shared"]],
+    ["cat < a\\ b 2>/dev/null", ["a b", "/dev/null"]],
+    ["cat &>x 3<>y >&z", ["x", "y", "z"]],
+    ["cat <&3 >&2 2>&- 3>&4-", []],
+    ["cat < <(pwd)", []],
+    ["cat <x <(pwd)", ["x"]],
+    ["cat >", []],
+    ["cat <<< x", []],
+  ])("%j has the targets %j", (command, targets) => {
+    expect(pipelinesIn(command).flat().find((entry) => entry.name === "cat")?.redirectTargets).toEqual(targets);
   });
 });
 
