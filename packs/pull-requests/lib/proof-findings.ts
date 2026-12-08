@@ -104,8 +104,10 @@ function reviewedItems(findings: string) {
   return [...parts.flatMap(({ items }) => items), ...parts.flatMap(({ recovered }) => recovered)];
 }
 
+const severeSeverity = (text: string) => ["blocker", "major"].includes(statedSeverity(itemFields(text) ?? []) ?? "");
+
 function testItems({ items, recovered }: { items: ReviewedItem[]; recovered: ReviewedItem[] }) {
-  const mark = (item: ReviewedItem) => ({ ...item, test: true });
+  const mark = (item: ReviewedItem) => severeSeverity(item.text) ? item : { ...item, test: true };
   return { items: items.map(mark), recovered: recovered.map(mark) };
 }
 

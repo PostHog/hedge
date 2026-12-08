@@ -29,5 +29,6 @@ test("the judge needs no answer to a TESTS item after round 1, and never rates a
   const { prompt } = await judgePrompt(judged);
 
   expect(prompt).toContain("the items of a TESTS block of round 1 need one, and their fix is a test-only rewrite or delete; a TESTS item of a later round or a final read needs no answer.");
+  expect(prompt).toContain("A TESTS item answered known needs no item under Known issues.");
   expect(prompt).toContain("high: a bug, data loss, or a security hole. medium: a missing test for changed behavior, a breach of the rubric, or a real design or test weakness. low: a nit. Never rate a missing test or a rubric breach high.");
 });
