@@ -33,8 +33,7 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   real request. When the router
   answers 500 to an event on `/slack/events`, it forgets the signature, so
   Slack's retry is taken. A thread search whose signature the router already
-  took gets an empty list of options instead of 401, so Slack shows no load
-  error.
+  took gets an empty list of options instead of 401.
 - `/slack/interactions` reads the body only as a form with exactly one field,
   `payload`, and answers 400 to any other body, such as a Slack event.
 - Deploy the router. Hubs need no update.
