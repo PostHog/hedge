@@ -105,9 +105,18 @@ reaches the hub within a second, and the hub needs no public address.
    - otherwise, in a scratch folder on this machine's T3 Code.
 
    The prompt quotes the Slack thread as data. Only your message is the task,
-   and the thread asks you before anything other people see.
-3. The shared app's bot reacts with `:eyes:`. T3 writes the thread's title from its
-   first message. When that title is set, or after 60 seconds, the trigger
+   and the thread asks you before anything other people see. The prompt names
+   your Slack member ID: only a message from that ID is yours, also when
+   another person shows the same name. It fences another person's message
+   with backticks or tildes, longer than any run, within one line of the
+   message, of characters other than letters and digits. Only the other
+   fence mark also ends a run. When the fence would make the prompt too
+   long for T3, Hedge cuts the message and says to read the rest with
+   `slack_read_thread`.
+3. The shared app's bot reacts with `:eyes:`. The thread's first title is the
+   start of your message. A reaction on another person's message gets the
+   first title `Slack: reaction in <channel ID>`, never that person's words.
+   T3 writes the thread's title from its first message. When that title is set, or after 60 seconds, the trigger
    posts an ephemeral reply, which only you see, with the thread's link on
    `app.t3.codes` and its title. On a node or a box, it reads the title there
    with `hedge slack-trigger title`. When it cannot read the title, the reply
@@ -550,12 +559,21 @@ The picked thread gets one message with:
   takes the author, the edit mark, the Slack thread, and the link from Slack
   too. When Slack does not confirm the message, or the hub cannot reach
   Slack, nothing is sent, and the answer says why;
-- a note when Slack shows that the message was edited. The thread gets the
-  current text;
-- at most 40,000 characters of the message. A longer message is cut, with a
-  note to open it in Slack for the original;
+- a note when Slack shows that the message was edited. The hub sends the
+  text only when it is the same text that the router saved when you chose
+  the message. It checks this before and after it reads the Slack thread.
+  When the message changed after you chose it, the hub sends nothing, and
+  the answer says that the message changed after you chose it. When the hub
+  cannot check it, such as for a message longer than the router keeps, it
+  sends nothing and says so;
+- the whole message, up to 40,000 UTF-16 code units, where an emoji can
+  count as two. The router keeps no more, so the hub sends nothing for a
+  longer message, as above;
 - your instructions, when you wrote some. Without them, the thread takes the
-  message as added context and asks you before anything other people see;
+  message as added context and asks you before anything other people see.
+  The message and the Slack thread are only material for your instructions,
+  and the prompt names your Slack member ID, so a person who shows your name
+  is not taken for you;
 - the whole Slack thread, when the Slack MCP can read it. The hub cuts a
   transcript at 60,000 characters, and cuts it further so that the whole
   message stays within 115,000 characters. When the read fails, the message
@@ -681,7 +699,9 @@ The trigger adds it once T3 answers the start, so a reply sent before that
 has no link. The link uses the thread's first title until T3 gives the thread
 its own; the trigger waits up to 60 seconds for that title. A title that
 looks like it holds a secret or a reply token shows as "Open thread", and a
-link whose URL does is left out. A thread whose link is not on
+link whose URL does is left out. The link drops invisible format
+characters from the title, such as a right-to-left override, and keeps
+joiners. A thread whose link is not on
 `app.t3.codes` gets no link. The reply posts in each case.
 
 Hedge tries each post once. A line that starts with `Posted the reply in the

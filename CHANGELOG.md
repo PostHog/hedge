@@ -6,6 +6,26 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### Slack prompts name you by member ID, and Send to Hedge thread refuses a changed message
+
+- The prompt of a thread that a mark starts, and of a thread that Send to
+  Hedge thread targets, names your Slack member ID. Only a message from that
+  ID is yours, also when another person shows the same name.
+- Another person's message sits in a fence of backticks or tildes that is
+  longer than any run, within one line of the message, of characters other
+  than letters and digits. Only the other fence mark also ends a run. When
+  the fence would make a mark's prompt too long for T3, Hedge cuts the
+  message and says to read the rest with `slack_read_thread`.
+- A reaction on another person's message gives the new thread the first
+  title `Slack: reaction in <channel ID>`, never that person's words. The
+  thread link under a reply drops format characters, such as a
+  right-to-left override.
+- Send to Hedge thread sends nothing when the message changed after you
+  chose it, also while the hub reads its thread, and tells you so. It sends
+  nothing for a message it cannot check: one longer than the router keeps,
+  or one an older Hedge saved without a digest. The prompt no longer calls the router trusted,
+  and the message and its thread are only material for your instructions.
+
 ### The push guard says when a push past the review budget will not carry the last read
 
 - Once a PR has spent its review budget, the shell guards run the gate's

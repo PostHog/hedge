@@ -56,6 +56,7 @@ const statusKeyPattern = /^[a-f0-9]{16,64}$/;
 const unmuteKeyPattern = /^[a-f0-9]{32}$/;
 const controlCharacters = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
 const allControlCharacters = /[\x00-\x1f\x7f]/g;
+const formatCharacters = /(?![\u200C\u200D])\p{Cf}/gu;
 const anyControlCharacter = /[\x00-\x1f\x7f]/;
 const statusControlCharacters = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
 const loneSurrogates = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
@@ -110,7 +111,7 @@ export function newerToken(tokens: ReplyTokens, entry: ReplyToken, now: number, 
 export const wellFormed = (text: string) => text.replace(loneSurrogates, "");
 
 function linkLabel(title: string | undefined) {
-  const plain = wellFormed((title ?? "").replace(allControlCharacters, " ")).trim();
+  const plain = wellFormed((title ?? "").replace(allControlCharacters, " ").replace(formatCharacters, "")).trim();
   if (!plain) return untitledThread;
   return plain.length <= linkLabelLimit ? plain : `${wellFormed(plain.slice(0, linkLabelLimit - 1))}…`;
 }
