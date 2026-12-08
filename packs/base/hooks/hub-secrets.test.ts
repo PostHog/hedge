@@ -219,7 +219,8 @@ describe("the secret guard checks where a search can reach", () => {
   mkdirSync(join(home, ".local/state/hedge/slack"), { recursive: true });
   writeFileSync(join(home, ".local/state/hedge/slack/slack-trigger.json"), "{}");
   writeFileSync(join(home, ".config/hedge/machine.json"), "{}");
-  mkdirSync(join(home, "dev/app"), { recursive: true });
+  mkdirSync(join(home, "dev/app/src"), { recursive: true });
+  symlinkSync(join(home, ".config/hedge/secrets/slack"), join(home, "dev/app/door"));
   const call = (tool: string, input: Record<string, unknown>, cwd = join(home, "dev/app")) => ({ hook_event_name: "PreToolUse" as const, tool_name: tool, tool_input: input, cwd });
 
   test.each([
@@ -297,6 +298,12 @@ describe("the secret guard checks where a search can reach", () => {
     ["rg -e / src", "~/dev/app"],
     ["find / -name liblz4.so.1 2>/dev/null | head -3", "~/dev/app"],
     ["find ~ -maxdepth 5 -path '*skills/*' -name SKILL.md | grep review", "~/dev/app"],
+    ["rg --files src", "~/dev/app"],
+    ["cp -r src /tmp/out", "~/dev/app"],
+    ["env -C src grep -r TODO .", "~/dev/app"],
+    ["cd ~ && (cd .config); cd dev/app && grep -r token .", "~/dev/app"],
+    ["cd ~ | true; grep -r token .", "~/dev/app"],
+    ["pushd src && popd && grep -r TODO .", "~/dev/app"],
   ])("lets the shell command %j through from %s, since it searches only below the checkout", (command, cwd) => {
     expect(guard("claude", call("Bash", { command }, cwd.replace("~", home)))).toBeUndefined();
   });
@@ -306,6 +313,22 @@ describe("the secret guard checks where a search can reach", () => {
     ["cd && grep -rn token .", "~/dev/app"],
     ["grep -r -e token ~/.config", "~/dev/app"],
     ["rg -m 5 token ~/.local", "~/dev/app"],
+    ["rg --files --hidden ~/.config | xargs cat", "~/dev/app"],
+    ["cp -r -t /tmp/out ~/.config", "~/dev/app"],
+    ["cp -rt /tmp/out ~/.config", "~/dev/app"],
+    ["cp -r --target-directory=/tmp/out ~/.local", "~/dev/app"],
+    ["cd ~ && (cd dev/app); grep -r token .", "~/dev/app"],
+    ["cd ~ && cd -P dev/app/door/.. && grep -r token .", "~/dev/app"],
+    ["cd ~ && pushd dev/app && popd && grep -r token .", "~/dev/app"],
+    ["cd ~ && cd dev/app && cd - && grep -r token .", "~/dev/app"],
+    ["env -C ~ grep -r token .", "~/dev/app"],
+    ["CDPATH=~ cd .config && grep -r token .", "~/dev/app"],
+    ["bash -c 'cd ~ && grep -r token .'", "~/dev/app"],
+    ["env -C ~ bash -c 'grep -r token .'", "~/dev/app"],
+    ["tar -C ~ -czf /tmp/out.tgz .config", "~/dev/app"],
+    ["grep -r -ietoken ~/.config", "~/dev/app"],
+    ["ack -f ~/.config", "~/dev/app"],
+    ["ag -g json ~/.local", "~/dev/app"],
     ["rg token ..", "~/dev"],
     ["cd .. && cd .. && rg token", "~/dev/app"],
     ["S=~/.local; grep -r token $S", "~/dev/app"],

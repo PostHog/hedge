@@ -1,9 +1,9 @@
 import { readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, relative } from "node:path";
 import { type Hook, printing, runHook } from "../lib/hook.ts";
 import { editPathField, patchTargets, patchTools } from "../lib/ledger-guard.ts";
-import { type Command, pipelinesIn, shellCommand, shellRefusal, shellTools } from "../lib/shell-words.ts";
+import { type Command, pipelinesIn, type Scope, shellCommand, shellRefusal, shellTools } from "../lib/shell-words.ts";
 
 export type Provider = "claude" | "codex";
 export type HookEvent =
@@ -400,11 +400,11 @@ function searchReachesSecrets(tool: string, input: unknown, cwd: string | undefi
   });
 }
 
-const readerOptions: Record<string, { valued: string[]; pattern: boolean; recursive: (args: string[]) => boolean }> = {
-  grep: { valued: ["-e", "-f", "-m", "-A", "-B", "-C", "-d", "-D", "--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context", "--include", "--exclude", "--exclude-dir", "--directories", "--devices", "--label", "--binary-files"], pattern: true, recursive: (args) => args.some((arg) => /^-[a-zA-Z]*[rR]/.test(arg) || /^--(?:dereference-)?recursive$|^--directories=recurse$/.test(arg)) || args.join(" ").includes("-d recurse") },
-  rg: { valued: ["-e", "-f", "-m", "-A", "-B", "-C", "-g", "-t", "-T", "-j", "-M", "-r", "-E", "-d", "--regexp", "--file", "--glob", "--iglob", "--type", "--type-not", "--max-count", "--context", "--after-context", "--before-context", "--replace", "--encoding", "--threads", "--max-depth", "--max-columns"], pattern: true, recursive: () => true },
-  ag: { valued: ["-A", "-B", "-C", "-G", "-m", "--file-search-regex", "--ignore", "--max-count", "--context", "--depth"], pattern: true, recursive: () => true },
-  ack: { valued: ["-A", "-B", "-C", "-m", "--type", "--max-count", "--context"], pattern: true, recursive: () => true },
+const readerOptions: Record<string, { valued: string[]; pattern: boolean; recursive: (args: string[]) => boolean; patternGiven?: RegExp }> = {
+  grep: { valued: ["-e", "-f", "-m", "-A", "-B", "-C", "-d", "-D", "--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context", "--include", "--exclude", "--exclude-dir", "--directories", "--devices", "--label", "--binary-files"], pattern: true, patternGiven: /^-[a-zA-Z]*[ef]|^--(?:regexp|file)(?:=|$)/, recursive: (args) => args.some((arg) => /^-[a-zA-Z]*[rR]/.test(arg) || /^--(?:dereference-)?recursive$|^--directories=recurse$/.test(arg)) || args.join(" ").includes("-d recurse") },
+  rg: { valued: ["-e", "-f", "-m", "-A", "-B", "-C", "-g", "-t", "-T", "-j", "-M", "-r", "-E", "-d", "--regexp", "--file", "--glob", "--iglob", "--type", "--type-not", "--max-count", "--context", "--after-context", "--before-context", "--replace", "--encoding", "--threads", "--max-depth", "--max-columns"], pattern: true, patternGiven: /^-[a-zA-Z]*[ef]|^--(?:regexp|file)(?:=|$)|^--(?:files|type-list)$/, recursive: () => true },
+  ag: { valued: ["-A", "-B", "-C", "-G", "-g", "-m", "--file-search-regex", "--filename-pattern", "--ignore", "--max-count", "--context", "--depth"], pattern: true, patternGiven: /^-[a-zA-Z]*g|^--filename-pattern(?:=|$)/, recursive: () => true },
+  ack: { valued: ["-A", "-B", "-C", "-g", "-m", "--type", "--max-count", "--context"], pattern: true, patternGiven: /^-[a-zA-Z]*[fg]|^--(?:regexp|files-from)(?:=|$)/, recursive: () => true },
   cp: { valued: ["-t", "--target-directory", "-S", "--suffix"], pattern: false, recursive: (args) => args.some((arg) => /^-[a-zA-Z]*[rRa]/.test(arg) || /^--(?:recursive|archive)$/.test(arg)) },
   rsync: { valued: ["-e", "--rsh", "--exclude", "--include", "--filter", "-f"], pattern: false, recursive: () => true },
   tar: { valued: ["-f", "--file", "-C", "--directory", "-T", "--files-from", "-X", "--exclude-from", "--exclude"], pattern: false, recursive: () => true },
@@ -421,22 +421,28 @@ function operandsOf(name: string, args: string[]): string[] | undefined {
   const options = readerOptions[name];
   if (!options) return undefined;
   const words: string[] = [];
-  let explicitPattern = false;
+  const directories: string[] = [];
+  let patternGiven = false;
+  let targetGiven = false;
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!;
     if (arg === "--") {
       words.push(...args.slice(index + 1));
       break;
     }
-    if (/^-(?:e|f)$|^--(?:regexp|file)(?:=|$)|^-[ef]./.test(arg)) explicitPattern = true;
+    if (options.patternGiven?.test(arg)) patternGiven = true;
+    if (/^-[a-zA-Z]*t|^--target-directory(?:=|$)/.test(arg)) targetGiven = true;
+    if (name === "tar" && /^(?:-C|--directory)$/.test(arg) && args[index + 1] !== undefined) directories.push(args[index + 1]!);
+    if (name === "tar" && /^(?:-C.|--directory=)/.test(arg)) directories.push(arg.replace(/^(?:-C|--directory=)/, ""));
     if (arg.startsWith("-") && arg !== "-") {
       if (options.valued.includes(arg)) index++;
       continue;
     }
     words.push(arg);
   }
-  const operands = options.pattern && !explicitPattern ? words.slice(1) : words;
-  if (name === "cp" || name === "rsync") return operands.slice(0, -1);
+  const operands = options.pattern && !patternGiven ? words.slice(1) : words;
+  if ((name === "cp" && !targetGiven) || name === "rsync") return operands.slice(0, -1);
+  if (directories.length) return [...directories, ...operands, ...directories.flatMap((directory) => operands.filter((operand) => !isAbsolute(operand)).map((operand) => `${directory}/${operand}`))];
   return operands.length || !options.pattern ? operands : ["."];
 }
 
@@ -467,25 +473,68 @@ function operandReaches(operand: string, cwd: string): boolean {
   });
 }
 
+type Directories = string[] | undefined;
+type ShellPlace = { at: Directories; before: Directories; stack: Directories[] };
+const maxDirectories = 8;
+
+function movedTo(from: Directories, target: string | undefined, env: ReadonlyMap<string, string>): Directories {
+  if (target === undefined || (from === undefined && !isAbsolute(target))) return undefined;
+  const searched = isAbsolute(target) || /^\.\.?(?:\/|$)/.test(target) ? [] : (env.get("CDPATH") ?? "").split(":").filter(Boolean).map((entry) => expandedWord(entry, env) ?? "/");
+  const moved = [...(from ?? ["/"]), ...searched].flatMap((base) => [isAbsolute(target) ? normalize(target) : join(base, target), realTarget(target, base) ?? join(base, target)]);
+  const unique = [...new Set(moved)];
+  return unique.length > maxDirectories ? undefined : unique;
+}
+
 function shellReachesSecrets(program: string, cwd: string | undefined): boolean {
-  let at = cwd;
+  const places = new Map<Scope, ShellPlace>();
+  const placeOf = (scope: Scope): ShellPlace => {
+    const known = places.get(scope);
+    if (known) return known;
+    const parent = scope.parent ? placeOf(scope.parent) : { at: cwd ? [cwd] : undefined, before: undefined, stack: [] };
+    const at = scope.chdir === undefined ? parent.at : movedTo(parent.at, expandedWord(scope.chdir, new Map()), new Map());
+    const place = { at, before: parent.before, stack: [...parent.stack] };
+    places.set(scope, place);
+    return place;
+  };
   for (const pipeline of pipelinesIn(program)) {
     for (const [index, command] of pipeline.entries()) {
-      if (command.name === "cd" || command.name === "pushd") {
-        const target = command.args.find((arg) => !arg.startsWith("-")) ?? "~";
-        const expanded = expandedWord(target, command.env);
-        at = expanded === undefined ? undefined : isAbsolute(expanded) ? expanded : at === undefined ? undefined : join(at, expanded);
+      const place = placeOf(command.scope);
+      const name = basename(command.name);
+      if (["cd", "pushd", "popd"].includes(name)) {
+        if (pipeline.length === 1) moveShell(place, name, command);
         continue;
       }
+      const from = command.chdir === undefined ? place.at : movedTo(place.at, expandedWord(command.chdir, command.env), command.env);
       if (readsFrom(command, pipeline.slice(index + 1)).some((operand) => {
         const expanded = expandedWord(operand, command.env);
         if (expanded === undefined) return false;
-        if (!isAbsolute(expanded) && at === undefined) return false;
-        return operandReaches(expanded, at ?? "/");
+        if (isAbsolute(expanded)) return operandReaches(expanded, "/");
+        return (from ?? []).some((directory) => operandReaches(expanded, directory));
       })) return true;
     }
   }
   return false;
+}
+
+function moveShell(place: ShellPlace, name: string, command: Command) {
+  const operands = command.args.filter((arg) => !/^-[LPe@]+$/.test(arg));
+  const from = place.at;
+  if (name === "popd") {
+    if (operands.length) place.stack = [];
+    else if (place.stack.length) place.at = place.stack.pop();
+  } else if (name === "pushd" && operands.length === 0) {
+    const top = place.stack.pop();
+    place.stack.push(from);
+    place.at = top;
+  } else if (name === "pushd" && /^[+-]\d+$/.test(operands[0]!)) {
+    place.stack.push(from);
+    place.at = undefined;
+  } else {
+    const target = operands[0] ?? "~";
+    if (name === "pushd") place.stack.push(from);
+    place.at = target === "-" ? place.before : movedTo(from, expandedWord(target, command.env), command.env);
+  }
+  place.before = from;
 }
 
 function readsFrom(command: Command, rest: Command[]): string[] {
