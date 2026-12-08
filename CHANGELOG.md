@@ -6,6 +6,15 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### The gh guard sends issue body edits over REST
+
+- `gh issue edit` with `--body` or `--body-file` changes the body over
+  GitHub's GraphQL API, whose quota every agent on the account shares. The
+  gh guard now refuses it and prints the two REST calls that make the same
+  edit: a `jq` call that writes the payload, and
+  `gh api -X PATCH repos/<owner>/<repo>/issues/<n> --input issue-body.json`.
+- Title, label, and assignee edits with `gh issue edit` pass as before.
+
 ### `hedge decision gates` prints the gate rows of the decision ledger
 
 _2026-12-08 · [#654](https://github.com/PostHog/hedge/pull/654) · [60da64a](https://github.com/PostHog/hedge/commit/60da64a850bc6a00460cc6ea71f18c770c580657)_
