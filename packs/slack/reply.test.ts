@@ -15,7 +15,7 @@ import { ReplySocketRefused, serveReplies, type ReplyServer } from "./lib/reply-
 import { markSource } from "./lib/shared.ts";
 import { slackApi } from "./lib/slack.ts";
 import { admitTrigger, initialStatusText, notStartedStatus, type Started, type TriggerDeps } from "./lib/trigger.ts";
-import { pairHome, postsBesidePairingNotices } from "./router-testing.ts";
+import { pairHome, postsIn } from "./router-testing.ts";
 import { startSlackStub } from "./testing.ts";
 
 const temp = tempDirs();
@@ -1123,6 +1123,7 @@ describe("hedge slack-reply", () => {
 
 describe("a reply from a T3 thread through the real router", () => {
   const person = { team: "T0000000001", user: "U0000000001" };
+  const testThread = { channel: "C1", threadTs: "100.1" };
   const ready = (lines: string[]) => lines.some((line) => line.includes("connected to the shared Slack app"));
 
   type Thread = { url?: string; title?: () => Promise<string>; ts?: string };
@@ -1177,7 +1178,7 @@ describe("a reply from a T3 thread through the real router", () => {
     const posted = command(rig.home, rig.stateDir, "Found it: the card form drops the CVC & retries <twice>.\n");
 
     expect(await posted.run(["--token", rig.token!])).toBe(0);
-    const [post] = postsBesidePairingNotices(rig.router);
+    const [post] = postsIn(rig.router, testThread);
     expect([post?.args.channel, post?.args.thread_ts, post?.args.text]).toEqual(["C1", "100.1", `Found it: the card form drops the CVC &amp; retries &lt;twice&gt;.\nSent from <@${person.user}>'s <https://posthog.github.io/hedge/slack/?utm_source=slack&amp;utm_content=reply|Hedge>`]);
     await rig.stop();
     expect(existsSync(replySocketPath(rig.stateDir))).toBe(false);
@@ -1192,7 +1193,7 @@ describe("a reply from a T3 thread through the real router", () => {
     expect(await posted.run(["--token", rig.token!])).toBe(0);
     named.resolve("Checkout breaks");
     await rig.stop();
-    const [post] = postsBesidePairingNotices(rig.router);
+    const [post] = postsIn(rig.router, testThread);
     expect(post?.args.text).toBe(`Found it, <@U0000000002>. &lt;!here&gt;\nSent from <@${person.user}>'s <https://posthog.github.io/hedge/slack/?utm_source=slack&amp;utm_content=reply|Hedge> · <${threadUrl}|Slack: checkout is broken>`);
   });
 
@@ -1219,7 +1220,7 @@ describe("a reply from a T3 thread through the real router", () => {
   test("with slack.verbosity live, the hub posts the first status before T3 starts, and the thread adds a curated reaction and edits that same status message through the router", async () => {
     const rig = await started({ "slack.verbosity": "live" });
     const run = (args: string[], text = "") => command(rig.home, rig.stateDir, text).run(args);
-    const firstPosts = postsBesidePairingNotices(rig.router).length;
+    const firstPosts = postsIn(rig.router, testThread).length;
 
     expect(rig.prompts[0]).toContain("hedge slack-reply status --token <token> < slack-status-");
     expect(rig.prompts[0]).toContain("Hedge already posted the status message");
@@ -1230,7 +1231,7 @@ describe("a reply from a T3 thread through the real router", () => {
     expect(await run(["status", "--token", rig.token!], "Found the cause\n")).toBe(0);
 
     expect(rig.router.slackApi.callsOf("reactions.add").map((call) => call.args.name)).toContain("mag");
-    const posts = postsBesidePairingNotices(rig.router);
+    const posts = postsIn(rig.router, testThread);
     const updates = rig.router.slackApi.callsOf("chat.update");
     expect([firstPosts, posts.length, updates.length]).toEqual([1, 1, 2]);
     expect([posts[0]?.args.thread_ts, posts[0]?.args.text?.split("\n")[0], updates.map((update) => update.args.text?.split("\n")[0])]).toEqual(["100.1", initialStatusText, ["Looking at checkout", "Found the cause"]]);
@@ -1258,7 +1259,7 @@ describe("a reply from a T3 thread through the real router", () => {
     expect([await unmuted.run(["unmute", "--token", rig.token!]), unmuted.printed]).toEqual([0, ["Unmuted Hedge replies in the Slack thread."]]);
     const again = command(rig.home, rig.stateDir, "second");
     expect(await again.run(["--token", rig.token!])).toBe(0);
-    expect(postsBesidePairingNotices(rig.router).map((call) => call.args.text?.split("\n")[0])).toEqual(["second"]);
+    expect(postsIn(rig.router, { channel: "C1", threadTs: ts }).map((call) => call.args.text?.split("\n")[0])).toEqual(["second"]);
     expect(rig.lines.map((line) => line.replace(/^\S+ /, "")).filter((line) => line.startsWith("slack-reply"))).toEqual(["slack-reply: denied", "slack-reply unmute: unmuted", "slack-reply: posted"]);
     expect(rig.lines.join("\n")).not.toContain(rig.token!);
   });
@@ -1275,7 +1276,7 @@ describe("a reply from a T3 thread through the real router", () => {
       "Hedge did not write the status: slack.verbosity is quiet, so T3 threads write no status message in Slack; it must be live.",
     ]);
     expect(rig.router.slackApi.callsOf("reactions.add").map((call) => call.args.name)).not.toContain("mag");
-    expect(postsBesidePairingNotices(rig.router)).toEqual([]);
+    expect(postsIn(rig.router, testThread)).toEqual([]);
   });
 
   test("after the owner turns visible replies off, the token posts nothing", async () => {
@@ -1286,7 +1287,7 @@ describe("a reply from a T3 thread through the real router", () => {
 
     expect(await off.run(["--token", rig.token!])).toBe(1);
     expect(off.printed).toEqual(["Hedge did not post the reply: visible replies are off for you."]);
-    expect(postsBesidePairingNotices(rig.router)).toEqual([]);
+    expect(postsIn(rig.router, testThread)).toEqual([]);
   });
 
   test("after the hub is paired again, a token from before posts nothing", async () => {
@@ -1296,7 +1297,7 @@ describe("a reply from a T3 thread through the real router", () => {
 
     expect(await before.run(["--token", rig.token!])).toBe(1);
     expect(before.printed).toEqual(["Hedge did not post the reply: the hub was paired again since this token was made."]);
-    expect(postsBesidePairingNotices(rig.router)).toEqual([]);
+    expect(postsIn(rig.router, testThread)).toEqual([]);
   });
 
   test("when the hub cannot open its reply socket, a thread gets no token and the hub log says why", async () => {

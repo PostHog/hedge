@@ -34,23 +34,18 @@ export function pairDeps(home: string, router: TestRouter | string, slackBase: s
   };
 }
 
-type BotCall = ReturnType<TestRouter["slackApi"]["callsOf"]>[number];
-const isPairingNotice = (call: BotCall) => call.args.text?.startsWith("A hub named ") === true && call.args.text.includes(" just paired with your Slack account");
-export const postsBesidePairingNotices = (router: TestRouter) => router.slackApi.callsOf("chat.postMessage").filter((call) => !isPairingNotice(call));
-
-const pairingNoticesTo = (router: TestRouter, who: Person) => router.slackApi.callsOf("chat.postMessage").filter((call) => call.args.channel === who.user && isPairingNotice(call)).length;
-
-async function nextPairingNoticeTo(router: TestRouter, who: Person, seen: number) {
-  const arrived = () => pairingNoticesTo(router, who) > seen;
-  for (let turn = 0; turn < 2000 && !arrived(); turn += 1) await new Promise((wake) => setImmediate(wake));
-  if (!arrived()) throw new Error("the router sent no pairing notice");
-}
+export type SlackThread = { channel: string; threadTs: string };
+export const postsIn = (router: TestRouter, { channel, threadTs }: SlackThread) => router.slackApi.callsOf("chat.postMessage").filter((call) => call.args.channel === channel && call.args.thread_ts === threadTs);
 
 export async function pairHome(home: string, router: TestRouter, slackBase: string, who: Person) {
   const printed: string[] = [];
-  const seen = pairingNoticesTo(router, who);
-  const code = await slackTrigger(["pair"], pairDeps(home, router, slackBase, { print: (line) => printed.push(line), readSecret: async () => (await signIn(router, printed, who)).code }));
-  if (code !== 0) throw new Error(`pair failed: ${printed.join("\n")}`);
-  await nextPairingNoticeTo(router, who, seen);
+  const notice = router.slackApi.holdBot("chat.postMessage");
+  try {
+    const code = await slackTrigger(["pair"], pairDeps(home, router, slackBase, { print: (line) => printed.push(line), readSecret: async () => (await signIn(router, printed, who)).code }));
+    if (code !== 0) throw new Error(`pair failed: ${printed.join("\n")}`);
+    await notice.callArrived;
+  } finally {
+    notice.release();
+  }
   return JSON.parse((await secretStore(home, "slack").read("shared"))!) as { router: string; credential: string; signingKey: string; signingPrivateKey: string; userToken: string };
 }

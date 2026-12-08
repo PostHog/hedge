@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { appMention, homeOpened, mentionIn, reactionAdded } from "./fake-slack.ts";
 import { connectPairedHub, pairThroughSlack, startTestRouter, TestHub } from "./test-hub.ts";
+import { writeBudgetMs } from "./writes.ts";
 
 const started: Awaited<ReturnType<typeof startTestRouter>>[] = [];
 const router = async (settings?: Parameters<typeof startTestRouter>[0]) => {
@@ -91,11 +92,15 @@ describe("the hourly counts log", () => {
 
   test("counts the way into Hedge: intro, Home view, pairing started and finished, and the first mark of each pairing, with no Slack ID in the log", async () => {
     const one = await router();
-    const arrive = async (method: string, trigger: () => Promise<unknown>) => {
+    const arrive = async <T>(method: string, trigger: () => Promise<T>) => {
       const held = one.slackApi.holdBot(method);
-      await trigger();
+      const triggered = await trigger();
       await held.callArrived;
+      const answered = one.clock.cleared(writeBudgetMs);
       held.release();
+      await answered;
+      await new Promise((settled) => setImmediate(settled));
+      return triggered;
     };
     await arrive("chat.postEphemeral", () => one.slack.send(mentionIn(team, user)));
     await arrive("views.publish", () => one.slack.send(homeOpened(team, user)));
@@ -111,9 +116,9 @@ describe("the hourly counts log", () => {
       }
       await hub.close();
     };
-    const first = await pairThroughSlack(one, { team, user });
+    const first = await arrive("chat.postMessage", () => pairThroughSlack(one, { team, user }));
     await markOnce(first.credential, first.keys);
-    const again = await pairThroughSlack(one, { team, user });
+    const again = await arrive("chat.postMessage", () => pairThroughSlack(one, { team, user }));
     await markOnce(again.credential, again.keys);
     one.clock.advance(hour);
     expect(logged(one)).toEqual([

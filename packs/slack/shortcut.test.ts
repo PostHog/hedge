@@ -24,7 +24,7 @@ import {
 import { SlackRefusal, SlackTrouble, slackApi, type SlackApi } from "./lib/slack.ts";
 import { threadRead, ThreadTooLong, type ThreadRead } from "./lib/thread-read.ts";
 import { finishShortcut, holdShortcut, markHandled, markShortcutDispatched, pendingShortcutsKept, pendingShortcutsOf, type PendingShortcut } from "./lib/trigger.ts";
-import { pairHome, postsBesidePairingNotices } from "./router-testing.ts";
+import { pairHome } from "./router-testing.ts";
 import { recordedAnswer, startSlackStub, startThreadGateway, type Message } from "./testing.ts";
 
 const temp = tempDirs();
@@ -1981,12 +1981,13 @@ describe("Send to Hedge thread from Slack to a T3 thread, through the real route
     expect(posted!.args.text).toContain("Fix the build");
 
     router.slackApi.answerBot("chat.postEphemeral", { ok: false, error: "not_in_channel" });
+    const setupPosts = router.slackApi.callsOf("chat.postMessage").length;
     const direct = router.slackApi.holdBot("chat.postMessage");
     router.clock.advance(1_000);
     await pickAndSend(router, "V0000000003");
     await direct.callArrived;
     direct.release();
-    const [dm] = postsBesidePairingNotices(router);
+    const [dm] = router.slackApi.callsOf("chat.postMessage").slice(setupPosts);
     expect(dm!.args.channel).toBe(ownerId);
     expect(dm!.args.text).toContain("Sent to ");
     expect(router.slackApi.callsOf("reactions.add")).toEqual([]);
