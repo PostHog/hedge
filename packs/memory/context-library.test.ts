@@ -1029,7 +1029,7 @@ describe("sending a note to the open threads that need it", () => {
     const prompts: string[] = [];
     const sent: string[] = [];
     const deps: ShareDeps = { owner: "Sam", openThreads: async () => [candidates[0]!], route: async (prompt) => (prompts.push(prompt), JSON.stringify([{ thread: 0, message: "Ada moves the queue to Postgres." }])), send: async (_thread, text) => void sent.push(text) };
-    await share({ ...note, title, text: `---\ntitle: ${title.replace("\n", " ")}\n---\n\n${note.text}` }, deps);
+    await share({ ...note, title, text: `---\ntitle: ${title.replaceAll("\n", " ")}\n---\n\n${note.text}` }, deps);
     const fence = prompts[0]!.indexOf("```markdown\n");
     expect(fence).toBeGreaterThan(0);
     expect(prompts[0]!.slice(0, fence)).not.toContain("Routing:");
