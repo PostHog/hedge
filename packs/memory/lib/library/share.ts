@@ -97,10 +97,9 @@ ${message}`;
 }
 
 const takesAgentText = new Set(["approval-required", "auto-accept-edits", "auto"]);
-const linkToken = /\/\/|www\.|^[a-z][\w+.-]*:\S|^[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?:[/:?#]\S*)?$/i;
-const wrapping = /^[("'<[*_]+|[.,;:!?)\]}'">*_]+$/g;
+const linkToken = /[/\\@]|www\.|^\p{L}[\p{L}\p{N}+.-]*:\S|[\p{L}\p{N}]\.\p{L}{2,}/u;
+const wrapping = /^[("'<[*_]+|[.,;:!?)\]}'">*_]+$/gu;
 const codeOrMarkup = /[`<>]|~~~|\]\(|^(?: {4}|\t)\S/m;
-const notProse = "the routing agent's message holds a link or code";
 
 const plainProse = (message: string) => !codeOrMarkup.test(message) && !message.split(/\s+/).some((token) => linkToken.test(token.replace(wrapping, "")));
 
@@ -111,14 +110,10 @@ export async function share(note: SharedNote, deps: ShareDeps, sentBefore: Route
   const result: Shared = { sent: [], failed: [] };
   const modeNow = new Map((routes.length ? await deps.openThreads().catch(() => []) : []).map((open) => [`${open.host}:${open.id}`, open.runtimeMode]));
   for (const { thread, message } of routes) {
-    const agentText = takesAgentText.has(modeNow.get(`${thread.host}:${thread.id}`) ?? "");
-    const route: Route = { host: thread.host, id: thread.id, title: thread.title, message: agentText ? message : readTheNote };
-    if (agentText && !plainProse(message)) {
-      result.failed.push({ route, error: notProse });
-      continue;
-    }
+    const routed = takesAgentText.has(modeNow.get(`${thread.host}:${thread.id}`) ?? "") && plainProse(message);
+    const route: Route = { host: thread.host, id: thread.id, title: thread.title, message: routed ? message : readTheNote };
     try {
-      if (!dryRun) await deps.send(thread, agentText ? framed(deps.owner, note, message) : `${headline(deps.owner, note)}\n\n${readTheNote}`);
+      if (!dryRun) await deps.send(thread, routed ? framed(deps.owner, note, message) : `${headline(deps.owner, note)}\n\n${readTheNote}`);
       result.sent.push({ ...route, ...(thread.link ? { link: thread.link } : {}) });
     } catch (error) {
       result.failed.push({ route, error: (error as Error).message ?? String(error) });

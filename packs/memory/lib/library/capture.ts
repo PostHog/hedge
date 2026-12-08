@@ -218,8 +218,8 @@ export async function capture(input: CaptureInput, deps: CaptureDeps): Promise<C
       mkdirSync(dirname(join(worktree, path)), { recursive: true });
       writeFileSync(join(worktree, path), text);
       const after = statuses();
-      const retired = namedByOwner(doc.series, input.note) ? undefined : after.flatMap((day, at) => [...day].filter(([one, status]) => one !== path && before[at]!.has(one) && status === "superseded" && before[at]!.get(one) !== "superseded")).at(0)?.[0];
-      if (retired) throw new Error(`${path} would mark ${retired} superseded; nothing was saved`);
+      const moved = namedByOwner(doc.series, input.note) ? undefined : after.flatMap((day, at) => [...day].filter(([one, status]) => one !== path && before[at]!.has(one) && status !== before[at]!.get(one)).map(([one, status]) => ({ one, status }))).at(0);
+      if (moved) throw new Error(`${path} would mark ${moved.one} ${moved.status}; nothing was saved`);
       writeFileSync(join(worktree, catalogName), renderCatalog(readLibrary(worktree, undefined, today)));
       await must(git, ["add", "--", path, catalogName], worktree);
       await must(git, ["commit", "--quiet", "-m", `context: ${doc.title}`, "-m", `Source: ${input.source}\nVia: ${input.via}`], worktree);
