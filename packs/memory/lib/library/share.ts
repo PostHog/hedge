@@ -97,11 +97,7 @@ ${message}`;
 }
 
 const takesAgentText = new Set(["approval-required", "auto-accept-edits", "auto"]);
-const linkToken = /[/\\@]|www\.|^\p{L}[\p{L}\p{N}+.-]*:\S|\.[\p{L}\p{N}_]/u;
-const wrapping = /^[("'<[*_]+|[.,;:!?)\]}'">*_]+$/gu;
-const codeOrMarkup = /[`<>]|~~~|\]\(|^(?: {4}|\t)\S/m;
-
-const plainProse = (message: string) => !codeOrMarkup.test(message) && !message.split(/\s+/).some((token) => linkToken.test(token.replace(wrapping, "")));
+const plainProse = (message: string) => /^[\p{L}\p{N} \n,;'"()?!\u2019\u201C\u201D-]*$/u.test(message.replace(/\.(?=\s|$)/g, ""));
 
 export async function share(note: SharedNote, deps: ShareDeps, sentBefore: Route[] = [], dryRun = false): Promise<Shared> {
   const candidates = await deps.openThreads();

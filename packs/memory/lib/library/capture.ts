@@ -182,7 +182,8 @@ function guarded(text: string, path: string, existing: Existing | undefined, inp
   const drafted = field(text, "series");
   const series = existing ? was("series") : namedByOwner(drafted, input.note) ? drafted : undefined;
   const withStatus = status === was("status") ? text : withField(text, "status", was("status"));
-  return cappedTitle(series === drafted ? withStatus : withField(withStatus, "series", series), path, note);
+  const withSeries = series === drafted ? withStatus : withField(withStatus, "series", series);
+  return cappedTitle(existing && field(text, "date") !== was("date") ? withField(withSeries, "date", was("date")) : withSeries, path, note);
 }
 
 export async function capture(input: CaptureInput, deps: CaptureDeps): Promise<Captured> {
@@ -213,14 +214,8 @@ export async function capture(input: CaptureInput, deps: CaptureDeps): Promise<C
     const secrets = secretKinds(text);
     if (secrets.length) throw new Error(`${path} holds a secret (${secrets.join(", ")}); nothing was saved`);
     const commit = async () => {
-      const days = [...new Set([today, dayAfter(today), doc.date, ...readLibrary(worktree, undefined, today).map((one) => one.date)])].filter((day): day is string => !!day && day >= today);
-      const statuses = () => days.map((day) => new Map(readLibrary(worktree, undefined, day).map((one) => [one.path, one.status])));
-      const before = statuses();
       mkdirSync(dirname(join(worktree, path)), { recursive: true });
       writeFileSync(join(worktree, path), text);
-      const after = statuses();
-      const moved = namedByOwner(doc.series, input.note) ? undefined : after.flatMap((day, at) => [...day].filter(([one, status]) => one !== path && before[at]!.has(one) && status !== before[at]!.get(one)).map(([one, status]) => ({ one, status }))).at(0);
-      if (moved) throw new Error(`${path} would mark ${moved.one} ${moved.status}; nothing was saved`);
       writeFileSync(join(worktree, catalogName), renderCatalog(readLibrary(worktree, undefined, today)));
       await must(git, ["add", "--", path, catalogName], worktree);
       await must(git, ["commit", "--quiet", "-m", `context: ${doc.title}`, "-m", `Source: ${input.source}\nVia: ${input.via}`], worktree);
