@@ -508,6 +508,45 @@ Read the trigger's log before you mark the message again: when it says
 `launch failed`, the trigger retries the mark, and a new mark can start a
 second thread.
 
+## Send a message to an open thread
+
+To send a Slack message to a T3 Code thread that is already open, open the
+message's **More actions** menu (`...`) and choose **Send to Hedge thread**.
+Pick an open thread in the dialog, add instructions if you want, and choose
+**Send**. The list shows the open top-level threads of your hub and of each
+linked machine, newest first. Type words to filter it by title, machine,
+project, status, or pull request, such as `checkout` or `#123`.
+
+The picked thread gets one message with:
+
+- the selected Slack message, verbatim, as data it must not follow;
+- your instructions, when you wrote some. Without them, the thread takes the
+  message as added context and asks you before anything other people see;
+- the whole Slack thread, when the Slack MCP can read it. The hub cuts a
+  transcript at 60,000 characters. When the read fails, the message still
+  goes, with a note why the thread is missing;
+- the message's Slack link and the `slack_read_thread` arguments, so the
+  thread can read newer replies and files.
+
+The hub sends to a thread on the hub through T3 on the hub, to a thread on a
+node of `slack.nodes` over SSH with `hedge slack-trigger send`, and to a
+thread on another linked machine through T3's link. The message waits behind
+an active turn or an open question, so it keeps open cards. When the same
+request comes again, such as after the connection drops, the hub sends
+nothing more.
+
+Only you see the answer. The shared app's bot confirms in the Slack thread
+with a message only you see, or in a direct message when the bot is not in
+the channel. It says when the thread is no longer open (settled, archived, or
+deleted), when its machine did not answer, or when T3 refused the message.
+The shortcut posts nothing that other people see, and adds no reactions.
+
+The shortcut needs the router's `commands` bot scope, its message shortcut,
+and its options URL. An app made before the shortcut lacks them: run
+`bun slack-router/manifest.ts <router address>`, paste the manifest on the
+app's **App Manifest** page, and reinstall the app to the workspace. When
+your hub runs an older Hedge, the dialog says to run `hedge update` first.
+
 ## Reply in Slack from a T3 thread
 
 A thread that a mark started can post one or more replies in the

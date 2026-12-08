@@ -87,6 +87,14 @@ export function linkFor(alias: string, links: PeerLink[], recordedId?: string): 
   return recordedId ? links.find((link) => link.environmentId === recordedId) : links.find((link) => link.label === alias);
 }
 
+export function peerEnvironmentOf(home: string, alias: string, links: PeerLink[]): string | undefined {
+  try {
+    return linkFor(alias, links, readRecord(recordOf({ home }, alias))?.environmentId)?.environmentId;
+  } catch {
+    return undefined;
+  }
+}
+
 export function peersToRenew(peers: string[], links: PeerLink[], now: number, recorded: Record<string, string> = {}): string[] {
   return peers.filter((alias) => {
     const linked = linkFor(alias, links, recorded[alias]);

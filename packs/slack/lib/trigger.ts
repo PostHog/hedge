@@ -330,6 +330,10 @@ function keepHandled(state: State, key: string, now: number) {
   state.handled[key] = now;
 }
 
+export const wasHandled = (path: string, key: string, now: number) => recent(readState(path).handled[key], now);
+
+export const markHandled = (path: string, key: string, now: number) => updateState(path, (state) => keepHandled(state, key, now));
+
 export async function retryPending(deps: TriggerDeps): Promise<void> {
   const replies: Promise<void>[] = [];
   const retry = async (trigger: Trigger) => {

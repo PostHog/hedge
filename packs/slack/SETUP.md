@@ -9,6 +9,8 @@ through a router. With the context library of the Memory pack on, their own
 `:brain:` reaction (set by `slack.captureEmoji`) saves the message's thread
 and the Wispr Flow meeting held with it to their context library, and sends
 its context to the open threads that need it.
+The **Send to Hedge thread** message shortcut sends a message and its thread
+to any open T3 thread they pick.
 The trigger runs on the hub, so it runs while the Mac sleeps, and the
 pairing step below runs on the hub. When a Mac is alone in its profile with
 no hub, the trigger runs on that Mac while it is awake; run steps 3 and 4

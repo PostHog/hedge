@@ -3,7 +3,11 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { freeBytes, startRoom } from "../../base/lib/disk.ts";
 import { optionalStringSetting } from "../../base/lib/settings.ts";
-import { steerScopes, steerThread, withT3Session } from "../../../src/integrations/t3/index.ts";
+import { sendLinkedMessage, steerScopes, steerThread, withT3Session, type T3HttpClient } from "../../../src/integrations/t3/index.ts";
+import { readLinkedOpenWork, readOpenWork, type OpenWork } from "../../orchestration/lib/activity.ts";
+import { readEachMachine, readMachines } from "../../orchestration/lib/machines.ts";
+import { peerEnvironmentOf } from "../../hub/lib/peers.ts";
+import { catalogOf, threadCatalog, type Delivery, type ShortcutDeps } from "./shortcut.ts";
 import { isKeptForBoxes, isNodeName } from "../../../src/hub/names.ts";
 import type { Secrets, Threads } from "../../../src/sdk/index.ts";
 import { launchHere, launchOnBox, launchOnNodes, spawnRun, titleWaitMs, usagePrefix, type Launch, type LaunchRequest, type Run, type Send, type SendRequest } from "./launch.ts";
@@ -183,6 +187,34 @@ function gatewaySlack(deps: SlackCommandDeps, stop: AbortSignal, client: string)
 
 type Logged = { owner: Owner; now: () => number; log: (line: string) => void };
 
+async function localEnvironment(client: T3HttpClient): Promise<string | undefined> {
+  const answer = await client.get<{ environmentId?: unknown }>("/.well-known/t3/environment").catch(() => undefined);
+  return typeof answer?.environmentId === "string" ? answer.environmentId : undefined;
+}
+
+const linkedFailure = (error: unknown): Delivery => ({ failed: "linked send failed", ...(/approval|runtime.?mode|escalation/i.test(String((error as Error)?.message ?? error)) ? { approval: true as const } : {}) });
+
+export function shortcutsFor(deps: SlackCommandDeps, run: Run, { owner, now, log }: Logged): ShortcutDeps {
+  const nodes = nodesOf(deps.env);
+  const onNodes = launchOnNodes(nodes, run, () => 0);
+  const read = () =>
+    withT3Session(async (client) => {
+      const machines = await readMachines(client, hostname());
+      const links = machines.flatMap((machine) => (machine.environment ? [machine.environment] : []));
+      const reports = await readEachMachine<{ work: OpenWork[]; localEnvironmentId?: string }>(machines, async () => ({ work: await readOpenWork(client), localEnvironmentId: await localEnvironment(client) }), async (environmentId) => ({ work: await readLinkedOpenWork(client, environmentId) }));
+      return catalogOf(reports.map((report, index) => ({ ...report, environmentId: machines[index]?.environment?.environmentId })), (environmentId) => nodes.find((node) => peerEnvironmentOf(deps.home, node, links) === environmentId));
+    }, { home: deps.home });
+  return {
+    owner, statePath: triggerState(deps), now, log,
+    catalog: threadCatalog({ read, now, log }),
+    send: async ({ route, threadId }, { commandId, text }) => {
+      if (route.kind === "local") return sendHere(deps)({ threadId, commandId, text });
+      if (route.kind === "node") return onNodes.send!({ where: route.node, threadId, commandId, text });
+      return withT3Session((client) => sendLinkedMessage(client, route.environmentId, threadId, text, "queue", `hedge-shortcut:${commandId}`), { home: deps.home, scopes: steerScopes }).then((sent): Delivery => ({ sent: sent.delivery }), linkedFailure);
+    },
+  };
+}
+
 function pagerFor(deps: SlackCommandDeps, { owner, now, log }: Logged, run: Run, stop: AbortSignal): Pager | undefined {
   if (!deps.pager) return undefined;
   const problem = pagerSettingsProblem(deps.pager);
@@ -251,6 +283,7 @@ export async function listen(deps: SlackCommandDeps): Promise<void> {
     active.add(tracked);
   };
   const trigger = { owner, now, log, launch: launcher(deps, run), capture, share: handler?.share, statePath, stop };
+  const shortcuts = shortcutsFor(deps, run, { owner, now, log });
   const slackMcp = gatewaySlack(deps, stop, "hedge-slack-trigger");
   let linkStop = new AbortController();
   let shared: Link | undefined;
@@ -259,7 +292,7 @@ export async function listen(deps: SlackCommandDeps): Promise<void> {
   const pairingNow = async () => JSON.stringify([await deps.secrets.read(sharedSecret).catch(() => "unreadable"), await deps.secrets.read("shared.renewal").catch(() => "unreadable")]);
   const linkDeps = (): SharedLinkDeps => {
     const own = linkStop;
-    return { home: deps.home, secrets: deps.secrets, env: deps.env, stateDir: deps.stateDir, slackBase: deps.slackBase, sleep: deps.sleep, slackDeadline: deps.slackDeadline, every: deps.every, trigger, track, stop: AbortSignal.any([stop, own.signal]), halt: stop, slackMcp, repaired: () => void (own === linkStop && startReload(false)) };
+    return { home: deps.home, secrets: deps.secrets, env: deps.env, stateDir: deps.stateDir, slackBase: deps.slackBase, sleep: deps.sleep, slackDeadline: deps.slackDeadline, every: deps.every, trigger, track, stop: AbortSignal.any([stop, own.signal]), halt: stop, slackMcp, shortcuts, repaired: () => void (own === linkStop && startReload(false)) };
   };
   const reload = async (retrying: boolean) => {
     linkStop.abort();

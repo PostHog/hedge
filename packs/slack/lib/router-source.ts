@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { SlackTrouble } from "./slack.ts";
-import { fromBase64Url, toBase64Url, type HubToRouter, type RouterWriteAction, type UserPermissions, type WriteAction, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
+import { safeSlice } from "../../../slack-router/shortcuts.ts";
+import { fromBase64Url, threadOptionLimits, toBase64Url, type HubToRouter, type RouterWriteAction, type ThreadOption, type UserPermissions, type WriteAction, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
 import type { AgentAbilities } from "./reply.ts";
 
 export type RouterPairing = { router: string; team: string; credential: string; signingKey: string; signingPrivateKey: string };
@@ -8,6 +9,7 @@ export type RouterFollow = {
   pairing: RouterPairing;
   admit: (event: Record<string, unknown>, ended: AbortSignal, claim: () => Promise<boolean>, eventId: string) => Promise<(() => void) | void>;
   link?: RouterLink;
+  listThreads?: (query: string) => Promise<ThreadOption[]>;
   renew: (credential: string) => Promise<boolean>;
   grant?: () => Promise<"ok" | "retry" | "refused">;
   log: (line: string) => void;
@@ -108,6 +110,21 @@ const terminal = {
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 
+const requestIdPattern = /^[A-Za-z0-9_.:-]{1,64}$/;
+const controlCharacters = /[\u0000-\u001f\u007f-\u009f]/g;
+const optionText = (value: unknown, max: number, gap: string) => (typeof value === "string" ? safeSlice(value.replace(controlCharacters, gap).toWellFormed(), max).trim() : "");
+
+export function sanitizedOptions(options: unknown): ThreadOption[] {
+  const kept = new Map<string, ThreadOption>();
+  for (const option of Array.isArray(options) ? options : []) {
+    if (kept.size >= threadOptionLimits.options) break;
+    const value = isRecord(option) ? optionText(option.value, threadOptionLimits.value, "") : "";
+    const label = isRecord(option) ? optionText(option.label, threadOptionLimits.label, " ") : "";
+    if (value && label && !kept.has(value)) kept.set(value, { value, label });
+  }
+  return [...kept.values()];
+}
+
 function readFrame(text: string): Record<string, unknown> | undefined {
   try {
     const frame: unknown = JSON.parse(text);
@@ -188,6 +205,11 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
     afterAck?.();
     if (fenced) end();
   };
+  const listThreads = deps.link ? deps.listThreads : undefined;
+  const answerThreads = async (requestId: string, query: string, list: (query: string) => Promise<ThreadOption[]>) => {
+    const options = await Promise.resolve().then(() => list(query)).then(sanitizedOptions, () => []);
+    send({ type: "threads-list", requestId, options });
+  };
   const onRenewed = async (frame: Record<string, unknown>) => {
     if (isText(frame.credential) && (await deps.renew(frame.credential))) return renewed(frame.credential);
     log("shared Slack app: the router sent a renewed credential that is not for this hub, so the hub keeps the one it has");
@@ -211,7 +233,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   };
   deps.stop.addEventListener("abort", stopped);
   socket.addEventListener("ping" as keyof WebSocketEventMap, () => void (heard = now()));
-  socket.onopen = () => send({ type: "hello", credential: credential(), signingKey: pairing.signingKey, ...(deps.link ? { writes: true as const } : {}) });
+  socket.onopen = () => send({ type: "hello", credential: credential(), signingKey: pairing.signingKey, ...(deps.link ? { writes: true as const } : {}), ...(listThreads ? { shortcuts: true as const } : {}) });
   socket.onmessage = (message) => {
     heard = now();
     const text = String(message.data);
@@ -228,11 +250,12 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
       }, bytes);
     }
     if (frame.type === "ready" && proved && !session.ready && frame.claims !== true) return void ((session.end = "no-claims"), end());
-    if (frame.type === "ready" && proved && !session.ready) return void ((session.ready = true), (readyAt = now()), log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`), opened(frame.writes === true, { agentReactions: frame.agentReactions === true, status: frame.status === true }));
+    if (frame.type === "ready" && proved && !session.ready) return void ((session.ready = true), (readyAt = now()), log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`), opened(frame.writes === true, { agentReactions: frame.agentReactions === true, status: frame.status === true }), frame.shortcuts === true && listThreads && void Promise.resolve().then(() => listThreads("")).catch(() => {}));
     if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && frame.granted === false && frame.retryable === true) return answerClaim(new Error("the router could not record the mark's claim, so it hands the mark over again"));
     if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && typeof frame.granted === "boolean") return answerClaim(frame.granted);
     if (frame.type === "written" && session.ready && isText(frame.requestId)) return deps.link?.answered(frame.requestId, writtenOf(frame));
     if (frame.type === "permissions" && session.ready && !!deps.link?.takesWrites() && isPermissions(frame.permissions)) return void (deps.link?.permitted(frame.permissions) && log(`shared Slack app: replies from T3 threads in Slack are ${frame.permissions.visibleReplies ? "on" : "off"}`));
+    if (frame.type === "list-threads") return void (session.ready && listThreads && typeof frame.requestId === "string" && requestIdPattern.test(frame.requestId) && typeof frame.query === "string" && answerThreads(frame.requestId, frame.query, listThreads));
     if (frame.type === "event" && session.ready) return inOrder(() => onEvent(frame), bytes);
     if (frame.type === "renewed" && session.ready) return inOrder(() => onRenewed(frame), bytes);
     drop("the router answered out of order");

@@ -7,6 +7,8 @@ import { serveReplies } from "./reply-socket.ts";
 import { effectiveVerbosity, isVerbosity, type Verbosity } from "./reply.ts";
 import { followRouter, routerLink, type RouterPairing } from "./router-source.ts";
 import { markSource } from "./shared.ts";
+import { shortcutAdmission, type ShortcutDeps } from "./shortcut.ts";
+import { shortcutCallback } from "../../../slack-router/shortcuts.ts";
 import { authTest, slackApi, slackApiBase, wait, type Sleep } from "./slack.ts";
 import { mcpThreads, type OpenSlack } from "./thread-read.ts";
 import { followMinutes, type TriggerDeps } from "./trigger.ts";
@@ -30,6 +32,7 @@ export type SharedLinkDeps = {
   track: (work: Promise<void>, failed: (error: unknown) => void) => void;
   stop: AbortSignal;
   slackMcp: OpenSlack;
+  shortcuts?: ShortcutDeps;
   repaired?: () => void;
   slackDeadline?: Deadline;
   halt?: AbortSignal;
@@ -185,7 +188,9 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
   const slack = slackApi(pairing.userToken, deps.slackBase, deps.sleep);
   let serving = false;
   const activePairing = () => pairingOwner(() => deps.secrets.read(sharedSecret), saved, pairing);
-  const live = markSource({ ...trigger, slack, router: { write: link.write, readThread: mcpThreads(deps.slackMcp, pairing.user), visibleReplies: () => serving && link.visibleReplies(), verbosity: () => effectiveVerbosity(verbosity, link.abilities()) }, paired: { team: pairing.team, user: pairing.user, botId }, activePairing });
+  const readThread = mcpThreads(deps.slackMcp, pairing.user);
+  const live = markSource({ ...trigger, slack, router: { write: link.write, readThread, visibleReplies: () => serving && link.visibleReplies(), verbosity: () => effectiveVerbosity(verbosity, link.abilities()) }, paired: { team: pairing.team, user: pairing.user, botId }, activePairing });
+  const shortcut = deps.shortcuts && shortcutAdmission(deps.shortcuts, { paired: { team: pairing.team, user: pairing.user, botId }, write: link.write, readThread, activePairing });
   const leaveStale = () => {
     if (!stale.signal.aborted) {
       log("shared Slack app: this hub was paired again, so the old connection takes no more marks and leaves them to the new pairing");
@@ -201,7 +206,7 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
       granted = await claim();
       return granted;
     };
-    const admitted = await live.admit(event, claimWhilePaired, eventId);
+    const admitted = shortcut && event.type === shortcutCallback ? await shortcut(event, claimWhilePaired, eventId) : await live.admit(event, claimWhilePaired, eventId);
     if (admitted.outcome === "accepted") track(admitted.work, (error) => log(`shared Slack app: failed: ${error}`));
     if (granted) return () => void changed().then((moved) => moved && leaveStale(), () => {});
     if (await changed()) throw leaveStale();
@@ -226,7 +231,7 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
     ? undefined
     : await serveReplies({ home: deps.home, stateDir: deps.stateDir, statePath: trigger.statePath, paired: { team: pairing.team, user: pairing.user }, stillPaired: async () => !(await changed()), link, now: trigger.now, log, verbosity }).catch((error: Error) => void log(`shared Slack app: T3 threads cannot reply in Slack: ${error.message}`));
   serving = replies !== undefined;
-  const done = followRouter({ pairing, admit, link, renew, grant: regrant, log, now: trigger.now, every: deps.every, sleep: deps.sleep ?? wait, stop, halt: deps.halt })
+  const done = followRouter({ pairing, admit, link, ...(deps.shortcuts ? { listThreads: deps.shortcuts.catalog.search } : {}), renew, grant: regrant, log, now: trigger.now, every: deps.every, sleep: deps.sleep ?? wait, stop, halt: deps.halt })
     .then(() => {})
     .catch(() => log("shared Slack app: the connection to the router stopped on an unexpected error"))
     .finally(() => replies?.stop());
