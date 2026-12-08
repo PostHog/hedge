@@ -200,9 +200,10 @@ the first search after the check passes looks back 15 minutes.
    `(other, <member ID>)` for everyone else's, since anyone can take your
    name. The last line says whether you posted after the mention. Each answer
    also says whether Haiku thinks you already answered, and whether it would
-   page if you had not. An answer that says both counts as a vote to page
-   while the conversation Haiku sees holds no message from your member ID,
-   before or after the mention.
+   page if you had not, and names the time of your message that shows the
+   answer. An answer that says both counts as a vote to page unless a
+   message from your member ID that Haiku sees was posted in the minute it
+   names.
    When 2 of the 3 answers say page, it runs
    `hedge page` with the key `mention:<channel>:<ts>`. The title is
    "Mention in #<channel>". The description holds the author's name with

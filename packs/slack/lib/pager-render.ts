@@ -85,6 +85,7 @@ async function conversation(slack: SlackReads, mention: Mentioned, checkpoint: n
   return { recipient: await names.owner(slack), channelName: mention.channelName, ts: mention.ts, threadReply: !!mention.threadTs, head: head.map(line), before: before.map(line), after: later.map(line), mentionText: redactSecrets(before.find((message) => message.ts === mention.ts)?.text ?? "") };
 }
 
+export const minuteOf = (time: string) => /\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.exec(time)?.[0] ?? "";
 const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const stamp = (ts: string) => `${new Date(Number(ts) * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 const fullStamp = (ts: string) => `${weekdays[new Date(Number(ts) * 1000).getUTCDay()]} ${stamp(ts)}`;
@@ -127,10 +128,9 @@ function render(talk: Conversation, checkpoint: number, facts?: PrFacts): string
   ].join("\n");
 }
 
-export async function renderMention(slack: SlackReads, mention: Mentioned, checkpoint: number, names: Names, factsFor?: FactsFor): Promise<{ prompt: string; excerpt: string; recipientPosted: boolean }> {
+export async function renderMention(slack: SlackReads, mention: Mentioned, checkpoint: number, names: Names, factsFor?: FactsFor): Promise<{ prompt: string; excerpt: string; recipientMinutes: string[] }> {
   const talk = await conversation(slack, mention, checkpoint, names);
   const facts = await factsFor?.([...talk.head, ...talk.before, ...talk.after].map((message) => message.text).join("\n"));
-  const { mine, since } = recipientPosts(talk);
-  const recipientPosted = mine.length + since.length > 0;
-  return { prompt: render(talk, checkpoint, facts), excerpt: clean(talk.mentionText).replace(/\s+/g, " ").trim(), recipientPosted };
+  const recipientMinutes = [...headOf(talk), ...talk.before, ...talk.after].filter((message) => message.authorId === talk.recipient.id).map((message) => minuteOf(stamp(message.ts)));
+  return { prompt: render(talk, checkpoint, facts), excerpt: clean(talk.mentionText).replace(/\s+/g, " ").trim(), recipientMinutes };
 }
