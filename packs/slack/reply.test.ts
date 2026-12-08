@@ -524,7 +524,7 @@ describe("a reply token for a T3 thread", () => {
 
     expect([early, late]).toEqual([{ ok: true }, { ok: true }]);
     expect(rig.writes).toEqual([
-      { eventId: "Ev1", action: "post", text: "early", link: { url: threadUrl, label: "Slack: checkout is broken" } },
+      { eventId: "Ev1", action: "post", text: "early", link: { url: threadUrl, label: "Slack: reaction in C1" } },
       { eventId: "Ev1", action: "post", text: "late", link: { url: threadUrl, label: "Checkout drops the CVC" } },
     ]);
   });
@@ -547,8 +547,8 @@ describe("a reply token for a T3 thread", () => {
   });
 
   test("a first title cut inside an emoji at 60 characters keeps no half of it, in the launch and the link", async () => {
-    const rig = await issuing({ text: `${"x".repeat(59)}\u{1F994} more`, answers: [{ threadId: "thread-1", url: threadUrl, where: "this machine" }] });
-    await rig.admit(reaction("t3code"));
+    const rig = await issuing({ mentioned: true, text: `${"x".repeat(59)}\u{1F994} more`, answers: [{ threadId: "thread-1", url: threadUrl, where: "this machine" }] });
+    await rig.admit(mention(`${"x".repeat(59)}\u{1F994} more`));
 
     expect(await rig.replyWith(tokenIn(rig.seen[0]!.prompt))).toEqual({ ok: true });
     expect(rig.seen[0]!.title).toBe(`Slack: ${"x".repeat(59)}`);
@@ -565,7 +565,7 @@ describe("a reply token for a T3 thread", () => {
     named.resolve("Checkout drops the CVC");
     if (admitted.outcome === "accepted") await admitted.work;
 
-    expect(Object.values(rig.state().replyTokens ?? {}).map((entry) => (entry as ReplyToken).threadTitle)).toEqual(["Slack: checkout is broken"]);
+    expect(Object.values(rig.state().replyTokens ?? {}).map((entry) => (entry as ReplyToken).threadTitle)).toEqual(["Slack: reaction in C1"]);
   });
 
   test("a state file from an engine without reply tokens reads as before and keeps every key once a token is added; tokens Hedge cannot read are dropped", async () => {
