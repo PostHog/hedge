@@ -1217,7 +1217,7 @@ describe("a held service that Hedge cannot trace to a file it wrote", () => {
       const current = units.get(unit) ?? { state: "inactive", enabled: false };
       if (verb === "show") {
         const valueOnly = flags.includes("--value");
-        const words = flags.filter((flag) => flag !== "--value").flatMap((flag) => (flag.startsWith("--property=") ? ["-p", flag.slice("--property=".length)] : flag === "--property" ? ["-p"] : [flag]));
+        const words = flags.filter((flag) => flag !== "--value").flatMap((flag) => (flag.startsWith("--property=") ? ["-p", flag.slice("--property=".length)] : flag === "--property" ? ["-p"] : flag.startsWith("-p") && flag.length > 2 ? ["-p", flag.slice(2)] : [flag]));
         const asked = words.flatMap((word, index) => (index % 2 === 0 && word === "-p" && words[index + 1] !== undefined ? words[index + 1]!.split(",") : []));
         if (!asked.length || words.length !== 2 * words.filter((word) => word === "-p").length || asked.some((name) => !properties.includes(name))) throw new Error(`systemctl show got options it does not take: ${line}`);
         if (valueOnly && asked.join() === "ActiveState" && probe.has(unit)) return probe.get(unit)!;
