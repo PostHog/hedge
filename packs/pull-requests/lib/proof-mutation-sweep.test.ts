@@ -38,7 +38,7 @@ test("the first final read of a critical PR names each changed production hunk t
   const typed = join(pr.home, "typed.txt");
   writeFileSync(typed, "killed shared.txt:2 by shared.test.ts\n");
   expect((await pr.hedge("save", "--kind", "mutation-sweep", typed)).code).toBe(0);
-  expect((await sweep(pr, "killed feature.txt:2 by greet.test.ts", `killed ${quoted}:1 by send.test.ts`, "equivalent names.txt:3 because the name is only shown", "survived shared.txt:2 by shared.test.ts", "killed shared.txt:1 by shared.test.ts", "killed shared.txt:2")).code).toBe(0);
+  expect((await sweep(pr, "killed feature.txt:2 by greet.test.ts", `killed ${quoted}:1 by send.test.ts`, "equivalent names.txt:3 because the name is only shown", "survived shared.txt:2 by shared.test.ts", "killed shared.txt:1 by shared.test.ts", "killed shared.txt:2 (no test named)")).code).toBe(0);
   const asked = reviewer.prompts().length;
 
   const refusal = await refused(finalRead(pr, reviewed));
