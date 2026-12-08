@@ -199,15 +199,23 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     return true;
   };
 
-  const refusedMentions = (writer: Writer, id: string, mark: WriteMark, mentions: readonly string[], record = true): Failure | undefined => {
+  const takeMentions = (writer: Writer, id: string, mark: WriteMark, mentions: readonly string[], record = true): string[] | undefined => {
     const key = eventKey(writer, id);
     const used = perMark.get(key) ?? unused(mark);
     const added = mentions.filter((mention) => mention !== writer.user && !used.mentioned.has(mention));
-    if (added.length === 0) return undefined;
-    if (used.mentioned.size + added.length > writeLimits.mentionsPerMark) return routerLimits.mentions;
+    if (added.length === 0) return added;
+    if (used.mentioned.size + added.length > writeLimits.mentionsPerMark) return undefined;
     if (record) perMark.set(key, { ...used, mentioned: new Set([...used.mentioned, ...added]) });
-    return undefined;
+    return added;
   };
+
+  const giveMentionsBack = (writer: Writer, id: string, added: readonly string[]) => {
+    const key = eventKey(writer, id);
+    const used = perMark.get(key);
+    if (used && added.length > 0) perMark.set(key, { ...used, mentioned: new Set([...used.mentioned].filter((mention) => !added.includes(mention))) });
+  };
+
+  const refusedMentions = (writer: Writer, id: string, mark: WriteMark, mentions: readonly string[], record = true): Failure | undefined => (takeMentions(writer, id, mark, mentions, record) ? undefined : routerLimits.mentions);
 
   const refund = (writer: Writer, id: string, quota: Quota) => {
     const key = eventKey(writer, id);
@@ -427,7 +435,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
 
   const claimEdit = async (writer: Writer, id: string, place: StatusPlace, signal: AbortSignal, live: Live, markChannel?: string): Promise<ClaimedEdit | Failure> => {
     const claiming = store.claimStatusEdit(place, limits.editsPerStatus, limits.editCooldownMs, { ...writer, id, ...(markChannel ? { channel: markChannel } : {}) });
-    const giveBackLate = (late: ClaimedEdit) => void store.answered(store.releaseStatusEdit(place, late.edits, late.previousUpdatedAt)).catch(() => undefined);
+    const giveBackLate = (late: ClaimedEdit) => void store.answered(store.releaseStatusEdit(place, late)).catch(() => undefined);
     let abandoned = false;
     let early: ClaimedEdit | undefined;
     void claiming.then(
@@ -472,7 +480,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     }
     const release = async (refusal: Failure) => {
       giveBack();
-      await within(signal, store.answered(store.releaseStatusEdit(place, claimed.edits, claimed.previousUpdatedAt))).catch(() => undefined);
+      await within(signal, store.answered(store.releaseStatusEdit(place, claimed))).catch(() => undefined);
       return refusal;
     };
     if (target !== undefined && claimed.statusTs !== target.ts) return release(notHedgePost);
@@ -485,16 +493,20 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     let fresh = await gateOf(writer, id, place.rootTs, signal).catch(() => null);
     const initial = refusalOf(fresh);
     if (initial || !fresh) return release(initial ?? unavailable);
-    const mentionRefusal = refusedMentions(writer, id, fresh, mentions);
-    if (mentionRefusal) return release(mentionRefusal);
+    const taken = takeMentions(writer, id, fresh, mentions);
+    if (!taken) return release(routerLimits.mentions);
+    const giveAllBack = (refusal: Failure) => {
+      giveMentionsBack(writer, id, taken);
+      return release(refusal);
+    };
     const hadMute = claimed.hasMute || target?.hasMute === true;
     const withMute = features.threadMute || hadMute;
     if (withMute && !hadMute) {
       const marked = await within(signal, store.answered(store.markBotPostHasMute(place.team, fresh.muteChannel, claimed.statusTs))).then(() => true, () => false);
-      if (!marked) return release(unavailable);
+      if (!marked) return giveAllBack(unavailable);
       fresh = await gateOf(writer, id, place.rootTs, signal).catch(() => null);
       const afterMark = refusalOf(fresh);
-      if (afterMark || !fresh) return release(afterMark ?? unavailable);
+      if (afterMark || !fresh) return giveAllBack(afterMark ?? unavailable);
     }
     update.at = monotonic();
     attempt.sent = unknownDelivery;

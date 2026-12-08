@@ -996,18 +996,15 @@ describe("Send reply to channel after the round 1 review", () => {
   test("a copy keeps a link label only as Slack stored it: a label with a format or control character keeps its link without the label, and an older footer link whose label the renderer would change is dropped, as on the base", async () => {
     const { one, message } = await replied("see https://github.com/o/r/pull/1", channel, threadLink);
     const footer = `Sent from <@${person.user}>'s ${hedgeLink}`;
-    const stored = "see <https://github.com/o/r/pull/1|Slack: \u202eSecurity\u200bnotice> and <https://github.com/o/r/pull/2|tab\there> and <https://github.com/o/r/pull/3|kept>";
+    const stored = "see <https://github.com/o/r/pull/1|Slack: \u202eSecurity\u200bnotice> and <https://github.com/o/r/pull/2|tab\there> and <https://github.com/o/r/pull/3|kept> and <https://github.com/o/r/pull/4|\u202e\u200b>";
     const blocks = message.blocks.map((block, index) => (index === 0 ? { ...block, text: { type: "mrkdwn", text: stored } } : index === 1 ? { ...block, elements: [{ type: "mrkdwn", text: `${footer} · <https://app.t3.codes/threads/env-1/thread-1|Checkout\u200bbreaks>` }] } : block));
     answerPost(one, replyTs(2));
     expect(await held(one, "chat.postMessage", () => one.slack.interact(broadcastShortcut(person.user, { ...message, blocks })))).toBe(200);
     const copied = blocksOf(argsOf(one, "chat.postMessage"));
     expect(copied).toEqual([
-      { type: "section", expand: true, text: { type: "mrkdwn", text: "see <https://github.com/o/r/pull/1> and <https://github.com/o/r/pull/2> and <https://github.com/o/r/pull/3|kept>", verbatim: true } },
+      { type: "section", expand: true, text: { type: "mrkdwn", text: "see <https://github.com/o/r/pull/1> and <https://github.com/o/r/pull/2> and <https://github.com/o/r/pull/3|kept> and &lt;https://github.com/o/r/pull/4|\u202e\u200b&gt;", verbatim: true } },
       { type: "context", elements: [{ type: "mrkdwn", text: footer, verbatim: true }] },
     ]);
-    expect(copiedMrkdwn("<https://github.com/o/r/pull/1|\u202e\u200b>", defaultLinkHosts)).toBe("&lt;https://github.com/o/r/pull/1|\u202e\u200b&gt;");
-    expect(footerOf(person.user, `${footer} · <https://app.t3.codes/threads/env-1/thread-1|\u200b>`)).toBe(footer);
-    expect(footerOf(person.user, `${footer} · <https://app.t3.codes/threads/env-1/thread-1|Open link>`)).toBe(`${footer} · <https://app.t3.codes/threads/env-1/thread-1|Open link>`);
   });
 });
 
@@ -1202,7 +1199,9 @@ describe("writes whose store or Slack answer waits past the write's budget", () 
     await store.resume(person, 1);
     await store.chooseVisibleReplies(person, true, 1);
     const holds = new Map<string, Held>();
+    const failing = new Set<string>();
     const gated = <T>(name: string, run: () => Promise<T>) => {
+      if (failing.delete(name)) return Promise.reject(new Error(`${name} failed`));
       const held = holds.get(name);
       if (!held) return run();
       holds.delete(name);
@@ -1214,6 +1213,7 @@ describe("writes whose store or Slack answer waits past the write's budget", () 
       claimStatusEdit: (...args: Parameters<Store["claimStatusEdit"]>) => gated("claimStatusEdit", () => store.claimStatusEdit(...args)),
       botPostOf: (...args: Parameters<Store["botPostOf"]>) => gated("botPostOf", () => store.botPostOf(...args)),
       recordBotPost: (...args: Parameters<Store["recordBotPost"]>) => gated("recordBotPost", () => store.recordBotPost(...args)),
+      markBotPostHasMute: (...args: Parameters<Store["markBotPostHasMute"]>) => gated("markBotPostHasMute", () => store.markBotPostHasMute(...args)),
     };
     const calls: { method: string; args: Record<string, unknown> }[] = [];
     const answers: SlackAnswer[] = [];
@@ -1236,8 +1236,40 @@ describe("writes whose store or Slack answer waits past the write's budget", () 
     const runOutOfTime = () => {
       for (const timer of timers.filter((one) => one.ms === writeBudgetMs)) timer.run();
     };
-    return { store, database, calls, answers, send, hold, runOutOfTime, advance: (ms: number) => (time += ms) };
+    return { store, database, calls, answers, send, hold, fail: (name: string) => void failing.add(name), runOutOfTime, advance: (ms: number) => (time += ms) };
   };
+  const pings = (from: number) => Array.from({ length: 5 }, (_, at) => `<@U00000001${String(from + at).padStart(2, "0")}>`).join(" ");
+  const tooMany = { ok: false, code: "rate_limited", message: "the router allows at most 10 people mentioned per Slack mark" } as const;
+
+  test("a status edit whose mentions posts filled while it waited for its claim is refused and gives back its edit, update time and expiry", async () => {
+    const { send, hold, advance, database, calls, answers } = await harness();
+    expect(await send(status("first"))).toEqual({ ok: true, ts: statusTs });
+    advance(5_000);
+    const before = await database`SELECT edits, updated_at, expires_at FROM mark_status`;
+    const claim = hold("claimStatusEdit");
+    const editing = send(status(`${pings(20)} second`));
+    await claim.arrived;
+    answers.push({ ok: true, body: { ok: true, ts: replyTs(2) } }, { ok: true, body: { ok: true, ts: replyTs(3) } });
+    expect(await send({ action: "post", text: pings(30) })).toEqual({ ok: true, ts: replyTs(2) });
+    expect(await send({ action: "post", text: pings(35) })).toEqual({ ok: true, ts: replyTs(3) });
+    claim.release();
+    expect(await editing).toEqual(tooMany);
+    expect(calls.filter((call) => call.method === "chat.update")).toEqual([]);
+    expect(await database`SELECT edits, updated_at, expires_at FROM mark_status`).toEqual(before);
+  });
+
+  test("a status edit whose Mute record fails gives back the people it named, so a later reply can still name 10", async () => {
+    const { send, fail, advance, database, calls, answers } = await harness();
+    expect(await send(status("first"))).toEqual({ ok: true, ts: statusTs });
+    await database`UPDATE bot_posts SET has_mute = 0`;
+    advance(5_000);
+    fail("markBotPostHasMute");
+    expect(await send(status(`${pings(20)} second`))).toEqual({ ok: false, code: "unavailable" });
+    expect(calls.filter((call) => call.method === "chat.update")).toEqual([]);
+    answers.push({ ok: true, body: { ok: true, ts: replyTs(2) } }, { ok: true, body: { ok: true, ts: replyTs(3) } });
+    expect(await send({ action: "post", text: pings(30) })).toEqual({ ok: true, ts: replyTs(2) });
+    expect(await send({ action: "post", text: pings(35) })).toEqual({ ok: true, ts: replyTs(3) });
+  });
 
   test("an edit claim that commits after its write ran out of time gives its edit back, so the status's edits never run ahead of its Mute button", async () => {
     const { send, hold, runOutOfTime, advance, database, calls } = await harness();

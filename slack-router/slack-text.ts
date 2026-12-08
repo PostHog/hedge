@@ -28,9 +28,10 @@ const formatCharacter = /\p{Cf}/u;
 export const fixedLinkLabel = "Open link";
 
 export function slackLinkLabel(label: string) {
-  if (formatCharacter.test(label)) return fixedLinkLabel;
   const plain = label.replace(controlCharacters, "");
-  if (plain.trim().length === 0 || plain.length > linkLabelLimit) return undefined;
+  if (plain.length > linkLabelLimit) return undefined;
+  if (formatCharacter.test(plain)) return fixedLinkLabel;
+  if (plain.trim().length === 0) return undefined;
   return slackText(plain).replaceAll("|", "¦");
 }
 

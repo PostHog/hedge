@@ -226,5 +226,7 @@ describe("link labels", () => {
     expect(renderPostLink({ url: pull(1), label: "\u202e\u200b" }, defaultLinkHosts)).toBe(`<${pull(1)}|Open link>`);
     expect(renderPostLink({ url: pull(1), label: "a\tb" }, defaultLinkHosts)).toBe(`<${pull(1)}|ab>`);
     expect(renderPostLink({ url: pull(1), label: "a b" }, defaultLinkHosts)).toBe(`<${pull(1)}|a b>`);
+    expect(renderPostLink({ url: pull(1), label: `${"x".repeat(200)}\u200b` }, defaultLinkHosts)).toBeUndefined();
+    expect(renderPostLink({ url: pull(1), label: `${"x".repeat(199)}\u200b` }, defaultLinkHosts)).toBe(`<${pull(1)}|Open link>`);
   });
 });
