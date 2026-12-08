@@ -678,8 +678,16 @@ stays in the thread's workspace. The reply never goes in an argument or a
 heredoc:
 
 ```sh
-hedge slack-reply --token <token> < slack-reply-<from the prompt>.md
+hedge slack-reply --token-file slack-token-<from the prompt>.txt < slack-reply-<from the prompt>.md
 ```
+
+The token goes in a file too. The thread saves it once, with its file tool, to
+the new file `slack-token-<16 hexadecimal characters>.txt` that its prompt
+names, and passes that file with `--token-file`. The command refuses
+`--token` in an argument, where the process list shows it. On a node, the
+command reads the token file and sends the token to the hub as the first line
+of standard input, with `--token-file -`, so the token is in no argument on
+the node, on the SSH hop, or on the hub.
 
 On a node of `slack.nodes`, the command runs on the hub over SSH. On the hub,
 it sends the reply to the trigger through the socket
@@ -749,7 +757,7 @@ for you in the Slack thread, instead of posting another message. It sends the
 new text on standard input, with the ts that `hedge slack-reply` printed:
 
 ```sh
-hedge slack-reply edit <message_ts> --token <token> < slack-reply-<from the prompt>.md
+hedge slack-reply edit <message_ts> --token-file slack-token-<from the prompt>.txt < slack-reply-<from the prompt>.md
 ```
 
 The token or the ts may come first. The command and the trigger check the new
@@ -785,10 +793,10 @@ show neither **Mute** nor **Allow channel posts**). Only you can use it. After y
 thread may also post a reply to the channel:
 
 ```sh
-hedge slack-reply --broadcast --token <token> < slack-reply-<from the prompt>.md
+hedge slack-reply --broadcast --token-file slack-token-<from the prompt>.txt < slack-reply-<from the prompt>.md
 ```
 
-`--broadcast` may come before or after `--token`. The answer is `Posted the
+`--broadcast` may come before or after `--token-file`. The answer is `Posted the
 reply in the Slack thread and channel.` Without your choice, the router
 answers `channel posts are not allowed for this thread` and posts nothing.
 The button then turns into **Stop channel posts**, which turns them off
@@ -859,8 +867,8 @@ reaction, and it cannot add the shared app's own `:eyes:`,
 `:hourglass_flowing_sand:` or `:white_check_mark:`.
 
 ```sh
-hedge slack-reply react <emoji> --token <token>
-hedge slack-reply status --token <token> < slack-status-<from the prompt>.md
+hedge slack-reply react <emoji> --token-file slack-token-<from the prompt>.txt
+hedge slack-reply status --token-file slack-token-<from the prompt>.txt < slack-status-<from the prompt>.md
 ```
 
 On a node of `slack.nodes`, these commands run on the hub over SSH, as
@@ -893,7 +901,7 @@ stop posting in Slack then, until you tell it to unmute.
 To turn the posts back on, tell the T3 thread to unmute. It runs:
 
 ```sh
-hedge slack-reply unmute --token <token> [--key <key>]
+hedge slack-reply unmute --token-file slack-token-<from the prompt>.txt [--key <key>]
 ```
 
 The command makes a new unmute key when `--key` is left out. When the outcome

@@ -173,7 +173,7 @@ export function tokenEntry(tokens: ReplyTokens, token: string): ReplyToken | und
   return Object.hasOwn(tokens, hash) ? tokens[hash] : undefined;
 }
 
-export async function boundedText(stdin: ReadableStream<Uint8Array>): Promise<string | undefined> {
+export async function boundedText(stdin: ReadableStream<Uint8Array>, limit = replyBodyLimit): Promise<string | undefined> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   const reader = stdin.getReader();
@@ -182,7 +182,7 @@ export async function boundedText(stdin: ReadableStream<Uint8Array>): Promise<st
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > replyBodyLimit) return undefined;
+      if (size > limit) return undefined;
       chunks.push(value);
     }
   } finally {

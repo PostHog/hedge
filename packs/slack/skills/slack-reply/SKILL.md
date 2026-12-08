@@ -33,12 +33,15 @@ which level is on.
 Write each reply or status to the new file that the prompt names, such as
 `slack-reply-<16 hex>.md` or `slack-status-<16 hex>.md`. Use your file tool,
 never a shell heredoc, an argument, or a file another thread could write.
-Then send that file on standard input.
+Then send that file on standard input. Save the token from the prompt once
+to the token file that the prompt names, such as `slack-token-<16 hex>.txt`,
+the same way, and pass it with `--token-file`. Never put the token in an
+argument: the command refuses `--token`.
 
 Reply in the thread:
 
 ```sh
-hedge slack-reply --token <token> < slack-reply-<from the prompt>.md
+hedge slack-reply --token-file slack-token-<from the prompt>.txt < slack-reply-<from the prompt>.md
 ```
 
 The answer names the reply's ts, as in `Posted the reply in the Slack thread
@@ -50,7 +53,7 @@ mistake or update a progress reply (Slack notifies no one about an edit, so
 post a new reply for a final answer or a question someone must see):
 
 ```sh
-hedge slack-reply edit <message_ts> --token <token> < slack-reply-<from the prompt>.md
+hedge slack-reply edit <message_ts> --token-file slack-token-<from the prompt>.txt < slack-reply-<from the prompt>.md
 ```
 
 `<message_ts>` is the ts that `hedge slack-reply` printed. The edit needs a
@@ -64,7 +67,7 @@ of short follow-up replies.
 Post a reply to the channel as well as the thread:
 
 ```sh
-hedge slack-reply --broadcast --token <token> < slack-reply-<from the prompt>.md
+hedge slack-reply --broadcast --token-file slack-token-<from the prompt>.txt < slack-reply-<from the prompt>.md
 ```
 
 Channel posts are off by default. Use `--broadcast` only when the owner chose
@@ -78,7 +81,7 @@ you.
 Add a reaction to the marked message, at `updates` or `live`:
 
 ```sh
-hedge slack-reply react <emoji> --token <token>
+hedge slack-reply react <emoji> --token-file slack-token-<from the prompt>.txt
 ```
 
 The emoji is one of `wave`, `thinking_face`, `mag`, `wrench`, `rocket`,
@@ -88,7 +91,7 @@ reaction, so add each one only once it is true.
 Create or edit the one live status message, at `live`:
 
 ```sh
-hedge slack-reply status --token <token> < slack-status-<from the prompt>.md
+hedge slack-reply status --token-file slack-token-<from the prompt>.txt < slack-status-<from the prompt>.md
 ```
 
 When the prompt says that Hedge already posted the status message, each
@@ -101,7 +104,7 @@ meaningful steps only.
 Unmute Hedge in the thread:
 
 ```sh
-hedge slack-reply unmute --token <token> [--key <key>]
+hedge slack-reply unmute --token-file slack-token-<from the prompt>.txt [--key <key>]
 ```
 
 Run it only when the owner explicitly asks you to unmute and resume posting
