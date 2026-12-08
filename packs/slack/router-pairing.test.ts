@@ -1051,16 +1051,16 @@ describe("hedge slack-trigger pair --agent", () => {
     expect(steps).toEqual([expect.objectContaining({ step: "sign-in" }), { step: "failed", reason: "Stopped before the pairing finished.", next: "Run hedge slack-trigger pair again." }]);
   });
 
-  test("names the router's cause and the next step as a JSON line when the Slack account may not use the app", async () => {
+  test("names the router's cause and the next step as a JSON line when the Slack account belongs to another workspace", async () => {
     const router = await routerUnderTest();
     const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
     const run = agentRun(home, router, slack.base, async (step) => {
-      if (step.step === "sign-in") await signIn(router, [step.signInUrl ?? ""], { team: person.team, user: "U0000000077" });
+      if (step.step === "sign-in") await signIn(router, [step.signInUrl ?? ""], { team: "T0000000002", user: person.user });
     });
 
     expect(await run.done).toBe(1);
-    expect(run.steps.at(-1)).toEqual({ step: "failed", reason: "The Slack account you signed in with may not use the shared Hedge app.", next: "Ask the router's operator to add your Slack member ID, or sign in with an account that may use the app. Run hedge slack-trigger pair again." });
+    expect(run.steps.at(-1)).toEqual({ step: "failed", reason: "The Slack account you signed in with may not use the shared Hedge app.", next: "Sign in with your account in the workspace that has the shared Hedge app, or ask the router's operator if the router restricts which accounts may use it. Run hedge slack-trigger pair again." });
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 

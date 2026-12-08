@@ -151,11 +151,11 @@ describe("routing Slack's events to hubs", () => {
 
 describe("starting the router", () => {
   const slackApp = { clientId: "1234.5678", clientSecret: ["test", "client", "secret"].join("-"), redirectUri: "https://router.example/slack/oauth/callback" };
-  const allow = { team: "T0000000001", users: ["U0000000001"] };
+  const team = "T0000000001";
   type Overrides = Partial<{ signingSecret: string; credentialKey: string }>;
   const options = (overrides: Overrides) => {
     const clock = testClock(Date.parse("2026-12-05T10:00:00Z"));
-    return { signingSecret: ["test", "signing", "secret"].join("-"), credentialKey: ["test", "credential", "key", "of", "enough", "length"].join("-"), slackApp, botToken: "", allow, databaseUrl: ":memory:", now: clock.now, monotonic: clock.monotonic, every: clock.every, log: () => {}, ...overrides };
+    return { signingSecret: ["test", "signing", "secret"].join("-"), credentialKey: ["test", "credential", "key", "of", "enough", "length"].join("-"), slackApp, botToken: "", team, databaseUrl: ":memory:", now: clock.now, monotonic: clock.monotonic, every: clock.every, log: () => {}, ...overrides };
   };
 
   test("an empty signing secret stops the start", async () => {
