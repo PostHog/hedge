@@ -119,6 +119,7 @@ describe("the secret guard keeps agents out of Hedge's secrets and the Slack tri
     ["Bash", { command: "bun -e 'rmSync(join(home, \".config/hedge\"), { recursive: true })'" }],
     ["Bash", { command: "ls ~/dev/hedge/slack-router/ packs/slack/lib" }],
     ["Bash", { command: "hedge secret list" }],
+    ["Bash", { command: "test ! -e /home/someone/.local/state/hedge/slack-pair/pair-Ab12Cd/code-1 && cat card.txt > /home/someone/.local/state/hedge/slack-pair/pair-Ab12Cd/code-1.part && mv /home/someone/.local/state/hedge/slack-pair/pair-Ab12Cd/code-1.part /home/someone/.local/state/hedge/slack-pair/pair-Ab12Cd/code-1" }],
     ["Edit", { file_path: "/home/someone/dev/hedge/docs/slack.md", old_string: "a", new_string: "Hedge keeps it in `~/.config/hedge/secrets/slack/shared`." }],
     ["Write", { file_path: "/home/someone/dev/hedge/docs/new.md", content: "`~/.local/state/hedge/slack/slack-trigger.json`" }],
     ["apply_patch", { command: "*** Begin Patch\n*** Update File: docs/slack.md\n@@\n-a\n+`~/.config/hedge/secrets/slack/shared`\n*** End Patch" }],
