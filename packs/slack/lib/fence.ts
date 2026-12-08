@@ -1,5 +1,5 @@
-const invisible = /[\p{Cf}\p{Mn}\p{Me}]/u;
-const plain = /[\p{Lu}\p{Ll}\p{Lt}\p{Lo}\p{N}\s\p{Extended_Pictographic}\x20-\x7e]/u;
+const invisible = /[\p{Cf}\p{Mn}\p{Me}\p{Default_Ignorable_Code_Point}]/u;
+const plain = /[\p{Lu}\p{Ll}\p{Lt}\p{Lo}\p{N}\s\p{Emoji_Presentation}\x20-\x7e]/u;
 
 function longestRun(text: string, mark: string) {
   let longest = 0;

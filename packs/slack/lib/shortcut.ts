@@ -448,6 +448,7 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
     };
     try {
       if (link.revoked.aborted) return void (await halted());
+      if (!entry.messageHash) return await end("sent nothing: the request holds no digest of the chosen text", [{ text: failures.unchecked }]);
       const found = await deps.catalog.find(entry.target);
       if (!("thread" in found)) {
         if (("unavailable" in found || "unreachable" in found) && (await halted())) return;
@@ -459,7 +460,6 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
         if (!("message" in verified) && (await halted())) return undefined;
         if ("refused" in verified) return void (await end("sent nothing: Slack did not confirm the message", [{ text: failures.unconfirmed }]));
         if ("unreachable" in verified) return void (await end("sent nothing: Hedge could not reach Slack to verify the message", [{ text: failures.unverified }]));
-        if (!entry.messageHash) return void (await end("sent nothing: the request holds no digest of the chosen text", [{ text: failures.unchecked }]));
         if (verified.message.seen !== entry.messageHash) return void (await end("sent nothing: the message changed after the owner chose it", [{ text: failures.changed }]));
         return verified.message;
       };
