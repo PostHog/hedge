@@ -97,7 +97,7 @@ ${message}`;
 }
 
 const takesAgentText = new Set(["approval-required", "auto-accept-edits", "auto"]);
-const plainProse = (message: string) => /^[\p{L}\p{N} ,;'"()?!\u2019\u201C\u201D-]*$/u.test(message.replace(/\.(?= |$)/g, ""));
+const plainProse = (message: string) => !/^(?:\d+[.)]|-) /.test(message) && /^[\p{L}\p{N} ,;'"()?!\u2019\u201C\u201D-]*$/u.test(message.replace(/\.(?= |$)/g, ""));
 
 export async function share(note: SharedNote, deps: ShareDeps, sentBefore: Route[] = [], dryRun = false): Promise<Shared> {
   const candidates = await deps.openThreads();
