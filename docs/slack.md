@@ -684,18 +684,81 @@ looks like it holds a secret or a reply token shows as "Open thread", and a
 link whose URL does is left out. A thread whose link is not on
 `app.t3.codes` gets no link. The reply posts in each case.
 
-Hedge tries each post once. `Posted the reply in the Slack thread.` confirms
-the post, and a line that starts with `Hedge did not post the reply` means
-Slack got nothing. After any other answer, such as `outcome unknown` or an SSH
-error from a node, Slack may show the reply: read the thread before you post
-again.
+Hedge tries each post once. A line that starts with `Posted the reply in the
+Slack thread` confirms the post, and a line that starts with `Hedge did not
+post the reply` means Slack got nothing. After any other answer, such as
+`outcome unknown` or an SSH error from a node, Slack may show the reply: read
+the thread before you post again. When the router names the reply's Slack
+timestamp, the answer ends with it, as in `(ts 1700000000.123456)`. A router of
+the release before names none.
+
+The router takes 50 replies and first status posts per mark. Past that, the
+answer is `the router allows at most 50 posts per Slack mark`. A follow-up
+gives a new mark with its own count.
+
+### Edit a reply
+
+A T3 thread can change a reply or the live status message that Hedge posted
+for you in the Slack thread, instead of posting another message. It sends the
+new text on standard input, with the ts that `hedge slack-reply` printed:
+
+```sh
+hedge slack-reply edit <message_ts> --token <token> < slack-reply-<from the prompt>.md
+```
+
+The token or the ts may come first. The command and the trigger check the new
+text as they check a reply, and also check that the ts has the form of a Slack
+timestamp, such as `1700000000.123456`. The router edits only a message that
+your Hedge posted in that Slack thread in the last 32 days. It answers `that
+message was not posted by Hedge in this thread (or is older than 32 days)` for
+any other message, and `the message is gone from Slack` when someone deleted
+it. The edit keeps the line "Sent from <you>'s Hedge" with the T3 thread's
+link, and a status message keeps its **Mute** button. An edit of a status
+message counts toward its 120 edits, at most one every 5 seconds. Other edits
+count toward 120 reply edits per mark. When Slack limits edits, the answer is
+`Slack rate-limited edits; wait before retrying`.
+
+`slack.verbosity` does not limit edits, as a T3 thread can only edit what it
+was allowed to post. Visible replies must be on, and Mute stops edits as it
+stops posts. A line that starts with `Edited the reply in the Slack thread`
+confirms the edit, and a line that starts with `Hedge did not edit the reply`
+means Slack changed nothing. When the outcome is unknown, read the thread
+before you edit again.
+
+### Post a reply to the channel
+
+By default, every reply stays in the Slack thread. When visible replies are on
+and the router takes channel posts, the private `Started` reply also has an
+**Allow channel posts** button. Only you can use it. After you choose it, a T3
+thread may also post a reply to the channel:
+
+```sh
+hedge slack-reply --broadcast --token <token> < slack-reply-<from the prompt>.md
+```
+
+`--broadcast` may come before or after `--token`. The answer is `Posted the
+reply in the Slack thread and channel.` Without your choice, the router
+answers `channel posts are not allowed for this thread` and posts nothing.
+The button then turns into **Stop channel posts**, which turns them off
+again. While channel posts are off, the router also refuses to edit a reply
+that went to the channel, with `channel posts are not allowed for this
+thread, so this channel-shared reply cannot be edited`. The prompt and the
+skill tell the thread to use `--broadcast` only when you allowed channel posts
+and asked for a copy in the channel.
+
+To send one reply to the channel yourself, use the **Send reply to channel**
+message shortcut on a reply that your Hedge posted in the thread. It needs no
+**Allow channel posts** choice, since you send your own reply.
 
 A follow-up in the same Slack thread gives the T3 thread a new token, and its
 prompt says to use it. When the router refuses a write as `denied` or
 `rate_limited` and the trigger holds a newer token for the same Slack thread,
 the answer adds `a newer reply token exists for this thread; use the token
 from the latest Slack follow-up prompt`. It never names the newer token. A
-refusal for a muted thread gets no such hint.
+refusal that a newer token cannot fix gets no such hint: a muted thread,
+channel posts that are not allowed, a message that Hedge did not post or that
+is gone, a status message that is no longer live, a limit by Slack, and the
+router's limits per person, per hub, and across the router.
 
 ## Show progress in Slack
 
@@ -752,7 +815,7 @@ On a node of `slack.nodes`, these commands run on the hub over SSH, as
 an argument, so it never shows in a process list. The command and the
 trigger check a status as they check a reply, and also refuse C1 control
 characters; a tab and a line break stay. The first status posts the
-message, and each later one edits it, at most once every 5 seconds and 30
+message, and each later one edits it, at most once every 5 seconds and 120
 times in all. A token from a Hedge before status messages writes no status.
 When the command says the outcome is unknown, Slack may already show the
 status: read the Slack thread before you send it again.
@@ -801,10 +864,15 @@ The prompt and the skill tell the thread to unmute only when you ask it to.
 For a stop that no running thread and no reply token can undo, turn visible
 replies off in the Home tab of the shared app, or pair the hub again.
 
-The hub asks the router for thread mute when it connects. A router of the
-release before does not take it: the `Started` reply then has no button, and
-`hedge slack-reply unmute` answers `the router does not support unmuting
-threads yet` and sends the router nothing.
+The hub asks the router for thread mute, reply edits, and channel posts when
+it connects. A router of the release before does not take them: the `Started`
+reply then has no **Mute** or **Allow channel posts** button, `hedge
+slack-reply unmute` answers `the router does not support unmuting threads
+yet`, `hedge slack-reply edit` answers `the router does not support editing
+replies yet`, and `hedge slack-reply --broadcast` answers `the router does not
+support channel posts yet`. Each sends the router nothing. A router that
+takes one of them but not another gets only the button or the write it
+takes.
 
 ## Upgrade from the old per-user app
 

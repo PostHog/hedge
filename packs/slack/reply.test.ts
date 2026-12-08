@@ -45,9 +45,9 @@ const percentEncoded = (text: string) => [...text].map((character) => `%${charac
 const twiceEncoded = (text: string) => percentEncoded(text).replaceAll("%", "%25");
 const encodedTimes = (text: string, times: number): string => (times === 1 ? percentEncoded(text) : encodedTimes(text, times - 1).replaceAll("%", "%25"));
 
-type Rig = { visible?: () => boolean; canReply?: boolean; answers?: Array<Started | Failed>; older?: object; probe?: boolean; title?: () => Promise<string>; text?: string; verbosity?: Verbosity; threadMute?: boolean; routerAnswer?: (action: RouterWriteAction) => Written | Promise<Written>; timer?: Timer; mentioned?: true; stop?: AbortSignal };
+type Rig = { visible?: () => boolean; canReply?: boolean; answers?: Array<Started | Failed>; older?: object; probe?: boolean; title?: () => Promise<string>; text?: string; verbosity?: Verbosity; threadMute?: boolean; broadcast?: boolean; routerAnswer?: (action: RouterWriteAction) => Written | Promise<Written>; timer?: Timer; mentioned?: true; stop?: AbortSignal };
 
-async function issuing({ mentioned, visible = () => true, canReply = true, answers = [], older, probe = false, title, text = "checkout is broken", verbosity, threadMute, routerAnswer = () => ({ ok: true }), timer, stop }: Rig = {}) {
+async function issuing({ mentioned, visible = () => true, canReply = true, answers = [], older, probe = false, title, text = "checkout is broken", verbosity, threadMute, broadcast, routerAnswer = () => ({ ok: true }), timer, stop }: Rig = {}) {
   const slackToken = ["xoxp", "test", "reply"].join("-");
   const slack = startSlackStub([mentioned ? { user: ownerId, ts: "100.1", text: `<@U0HEDGEBOT> ${text}` } : { user: "U0OTHER", ts: "100.1", text, reactions: [{ name: "t3code", users: [ownerId] }, { name: "brain", users: [ownerId] }] }], ownerId, slackToken);
   stops.push(slack.stop);
@@ -80,7 +80,7 @@ async function issuing({ mentioned, visible = () => true, canReply = true, answe
   const source = markSource({
     owner, paired: { team, user: ownerId, botId: "U0HEDGEBOT" }, statePath, now: () => now, log: (line) => logged.push(line), ...(timer ? { timer } : {}), ...(stop ? { stop } : {}),
     slack: slackApi(slackToken, slack.base, async () => {}),
-    router: { write: async (eventId, action) => (routerWrites.push({ eventId, ...action }), routerAnswer(action)), readThread: async () => ({ material: "Sam: checkout is broken", hash: "hash-1", latestTs: "100.1" }), visibleReplies: visible, ...(verbosity ? { verbosity: () => verbosity } : {}), ...(threadMute !== undefined ? { threadMute: () => threadMute } : {}) },
+    router: { write: async (eventId, action) => (routerWrites.push({ eventId, ...action }), routerAnswer(action)), readThread: async () => ({ material: "Sam: checkout is broken", hash: "hash-1", latestTs: "100.1" }), visibleReplies: visible, ...(verbosity ? { verbosity: () => verbosity } : {}), ...(threadMute !== undefined ? { threadMute: () => threadMute } : {}), ...(broadcast !== undefined ? { broadcast: () => broadcast } : {}) },
     launch,
     capture: async (request) => (captured.push(request.source), { path: "notes/checkout.md", title: "Checkout", url: "https://github.com/example/notes/blob/main/notes/checkout.md", updated: false }),
   });
@@ -367,6 +367,29 @@ describe("a reply token for a T3 thread", () => {
 
     const started = rig.routerWrites.filter((write) => write.action === "ephemeral");
     expect(started.map((write) => [write.action === "ephemeral" && "text" in write.parts[0]! && write.parts[0].text.startsWith("Started "), "muteButton" in write ? write.muteButton : "none"])).toEqual([[true, button ? true : "none"]]);
+  });
+
+  test.each([
+    ["visible replies on and a router with both", {}, true, true, true, true],
+    ["a router with channel posts but no thread mute", {}, false, true, false, true],
+    ["a router with thread mute but no channel posts", {}, true, false, true, false],
+    ["a router with neither", {}, false, false, false, false],
+    ["visible replies off", { visible: () => false }, true, true, false, false],
+  ])("the private Started reply has the Allow channel posts button only with %s", async (_, options, threadMute, broadcast, mute, allow) => {
+    const rig = await issuing({ ...options, threadMute, broadcast });
+    await rig.admit(reaction("t3code"));
+
+    const started = rig.routerWrites.filter((write) => write.action === "ephemeral");
+    expect(started.map((write) => ["muteButton" in write ? write.muteButton : "none", "broadcastButton" in write ? write.broadcastButton : "none"])).toEqual([[mute ? true : "none", allow ? true : "none"]]);
+  });
+
+  test("a capture's private reply, and the reply on a Send to Hedge thread mark, never have either button", async () => {
+    const capture = await issuing({ threadMute: true, broadcast: true });
+    await capture.admit(reaction("brain"));
+    const shortcut = await issuing({ threadMute: true, broadcast: true });
+    await shortcut.admit(reaction("t3code"), "shortcut:abc123");
+
+    expect([...capture.routerWrites, ...shortcut.routerWrites].filter((write) => write.action === "ephemeral").map((write) => ["muteButton" in write, "broadcastButton" in write])).toEqual([[false, false], [false, false]]);
   });
 
   test("a capture's private reply never has the Mute button", async () => {
@@ -987,7 +1010,7 @@ describe("hedge slack-reply", () => {
     const reply = command(temp.make("home-"), temp.make("state-"), "");
 
     expect(await reply.run(["--help"])).toBe(0);
-    expect(reply.printed.join("\n")).toContain("Usage: hedge slack-reply --token <token>, with the reply on standard input");
+    expect(reply.printed.join("\n")).toContain("Usage: hedge slack-reply --token <token> [--broadcast], with the reply on standard input");
     expect(reply.printed.join("\n")).toContain("After any other answer, Slack may show the reply, so read the Slack thread before you post again.");
   });
 

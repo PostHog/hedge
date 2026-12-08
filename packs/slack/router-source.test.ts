@@ -1311,6 +1311,80 @@ describe("the hub's connection to a router that misbehaves", () => {
     ]);
   });
 
+  const ts = "1700000100.000200";
+  const link = { url: "https://app.t3.codes/threads/env-1/thread-1", label: "Fix checkout" };
+
+  test.each([
+    ["a router that names replyEdit and broadcast on ready takes edits, channel replies and the Allow channel posts button, and its ts comes back", { threadMute: true, replyEdit: true, broadcast: true }],
+    ["a router that names broadcast but not threadMute gets the Allow channel posts button without the Mute button", { replyEdit: true, broadcast: true }],
+    ["a router that names threadMute but not replyEdit or broadcast gets the Mute button and refusals for the rest", { threadMute: true }],
+    ["an older router, which names none of them, gets neither button, no edit and no channel reply, and no ts", {}],
+  ] as Array<[string, { threadMute?: true; replyEdit?: true; broadcast?: true }]>)("reply edit and channel posts: %s", async (_, flags) => {
+    const writes: Array<Record<string, any>> = [];
+    const answers: Record<string, Record<string, unknown>> = { edit: { ok: true, ts }, post: { ok: true, ts }, ephemeral: { ok: true } };
+    const router = scripted((frame, send) => {
+      challenge(frame, send);
+      if (frame.type === "proof") [{ type: "ready", claims: true, writes: true, agentReactions: true, status: true, ...flags }, { type: "permissions", permissions: { visibleReplies: true } }].forEach(send);
+      if (frame.type === "write") writes.push(frame), send({ type: "written", requestId: frame.requestId, ...answers[frame.action] });
+    });
+    const routerLinkUnderTest = routerLink();
+    const { deps, stop, log } = await followDeps(router.router, { link: routerLinkUnderTest });
+    const following = followRouter(deps);
+    await log.until(connected);
+
+    const editedReply = await routerLinkUnderTest.write("Ev1", { action: "edit", ts, text: "Fixed", link });
+    const channelReply = await routerLinkUnderTest.write("Ev1", { action: "post", text: "To the channel", broadcast: true });
+    const threadReply = await routerLinkUnderTest.write("Ev1", { action: "post", text: "Thread only" });
+    const startedBoth = await routerLinkUnderTest.write("Ev1", { action: "ephemeral", parts: [{ text: "Started" }], muteButton: true, broadcastButton: true });
+    const startedMute = await routerLinkUnderTest.write("Ev1", { action: "ephemeral", parts: [{ text: "Started" }], muteButton: true });
+    const features = [routerLinkUnderTest.threadMute(), routerLinkUnderTest.replyEdit(), routerLinkUnderTest.broadcast()];
+    stop.abort();
+    await following;
+
+    const hello = router.heard.find((frame) => frame.type === "hello");
+    const [mutes, edits, broadcasts] = [flags.threadMute === true, flags.replyEdit === true, flags.broadcast === true];
+    expect([hello?.writes, hello?.threadMute, hello?.replyEdit, hello?.broadcast]).toEqual([true, true, true, true]);
+    expect(features).toEqual([mutes, edits, broadcasts]);
+    expect([routerLinkUnderTest.threadMute(), routerLinkUnderTest.replyEdit(), routerLinkUnderTest.broadcast()]).toEqual([false, false, false]);
+    expect([editedReply, channelReply, threadReply, startedBoth, startedMute]).toEqual([
+      edits ? { ok: true, ts } : { ok: false, code: "denied", message: "the router does not support editing replies yet" },
+      broadcasts ? { ok: true, ts } : { ok: false, code: "denied", message: "the router does not support channel posts yet" },
+      { ok: true, ts },
+      broadcasts ? { ok: true } : { ok: false, code: "denied", message: "the router does not support channel posts yet" },
+      { ok: true },
+    ]);
+    expect(writes.map(({ requestId, ...rest }) => rest)).toEqual([
+      ...(edits ? [{ type: "write", id: "Ev1", action: "edit", ts, text: "Fixed", link }] : []),
+      ...(broadcasts ? [{ type: "write", id: "Ev1", action: "post", text: "To the channel", broadcast: true }] : []),
+      { type: "write", id: "Ev1", action: "post", text: "Thread only" },
+      ...(broadcasts ? [{ type: "write", id: "Ev1", action: "ephemeral", parts: [{ text: "Started" }], ...(mutes ? { muteButton: true } : {}), broadcastButton: true }] : []),
+      { type: "write", id: "Ev1", action: "ephemeral", parts: [{ text: "Started" }], ...(mutes ? { muteButton: true } : {}) },
+    ]);
+    expect(writes.map((frame) => parseHubFrame(JSON.stringify(frame)))).toEqual(writes.map(({ type, requestId, id, ...write }) => ({ type, requestId, id, write })) as never);
+  });
+
+  test.each([
+    ["a ts with too few digits after the point", "1700000100.2"],
+    ["a ts that is a number", 1700000100.0002],
+    ["a ts with words in it", "1700000100.000200 extra"],
+  ])("the hub drops %s from a written answer", async (_, odd) => {
+    const router = scripted((frame, send) => {
+      challenge(frame, send);
+      if (frame.type === "proof") [{ type: "ready", claims: true, writes: true, replyEdit: true }, { type: "permissions", permissions: { visibleReplies: true } }].forEach(send);
+      if (frame.type === "write") send({ type: "written", requestId: frame.requestId, ok: true, ts: odd });
+    });
+    const routerLinkUnderTest = routerLink();
+    const { deps, stop, log } = await followDeps(router.router, { link: routerLinkUnderTest });
+    const following = followRouter(deps);
+    await log.until(connected);
+
+    const written = await routerLinkUnderTest.write("Ev1", { action: "edit", ts, text: "Fixed" });
+    stop.abort();
+    await following;
+
+    expect(written).toEqual({ ok: true });
+  });
+
   test("a router that names threadMute on ready, on a connection that agreed no writes, gets no thread mute", async () => {
     const router = scripted((frame, send) => {
       challenge(frame, send);

@@ -4,7 +4,7 @@ import type { RouterWrite } from "./router-source.ts";
 
 export type Parts = EphemeralPart[];
 export type Spot = { channel: string; ts: string; eventId?: string };
-export type TellOptions = { muteButton?: boolean };
+export type TellOptions = { muteButton?: boolean; broadcastButton?: boolean };
 export type Feedback = { react(emoji: BotReaction): Promise<void>; unreact(emoji: BotReaction): Promise<void>; tell(thread: string | undefined, parts: Parts, options?: TellOptions): Promise<void> };
 type FeedbackDeps = { log: (line: string) => void; router: { write: RouterWrite } };
 
@@ -54,6 +54,6 @@ export function feedbackFor({ eventId }: Spot, key: string, { log, router }: Fee
   return {
     react: (emoji) => send(`:${emoji}:`, { action: "react", emoji }),
     unreact: (emoji) => send(`removing :${emoji}:`, { action: "unreact", emoji }),
-    tell: (_thread, parts, options) => send("the ephemeral reply", { action: "ephemeral", parts: routerParts(parts), ...(options?.muteButton ? { muteButton: true as const } : {}) }),
+    tell: (_thread, parts, options) => send("the ephemeral reply", { action: "ephemeral", parts: routerParts(parts), ...(options?.muteButton ? { muteButton: true as const } : {}), ...(options?.broadcastButton ? { broadcastButton: true as const } : {}) }),
   };
 }
