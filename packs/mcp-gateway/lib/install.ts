@@ -104,7 +104,7 @@ export async function install(hub: Hub) {
 }
 
 export async function bridgeBundle(root: string) {
-  const build = await Bun.build({ entrypoints: [join(root, "lib/app-bridge.ts")], target: "node", format: "esm" });
+  const build = await Bun.build({ entrypoints: [join(root, "lib/app-bridge.ts")], target: "node", format: "esm", minify: { whitespace: true } });
   if (!build.success) throw new Error(`The app bridge did not build: ${build.logs.join("; ")}`);
   return Buffer.from(await build.outputs[0]!.arrayBuffer());
 }
