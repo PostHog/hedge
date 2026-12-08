@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { SQL } from "bun";
 import { channelIdChanged, homeClick, messageShortcut, muteClick, reactionAdded, slackSignature, threadSuggestion } from "./fake-slack.ts";
 import { connectPairedHub, startTestRouter, type TestHub, type TestRouter } from "./test-hub.ts";
+import { sweepIntervalMs } from "./router.ts";
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-signature-"));
 let databases = 0;
@@ -121,6 +122,8 @@ describe("a signed request sent again", () => {
     one.clock.advance(6 * 60_000);
     expect((await postTo(one, "/slack/interactions", click)).status).toBe(401);
     one.clock.time -= 6 * 60_000;
+    expect((await postTo(one, "/slack/interactions", click)).status).toBe(401);
+    one.clock.advance(sweepIntervalMs);
     expect((await postTo(one, "/slack/interactions", click)).status).toBe(401);
   });
 
