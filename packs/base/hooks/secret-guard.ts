@@ -1,10 +1,13 @@
+import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { type Hook, printing, runHook } from "../lib/hook.ts";
 import { editPathField, patchTargets, patchTools } from "../lib/ledger-guard.ts";
 
 export type Provider = "claude" | "codex";
 export type HookEvent =
   | { hook_event_name: "UserPromptSubmit"; prompt: string }
-  | { hook_event_name: "PreToolUse"; tool_name: string; tool_input: unknown }
+  | { hook_event_name: "PreToolUse"; tool_name: string; tool_input: unknown; cwd?: string }
   | { hook_event_name: "PostToolUse"; tool_response: unknown };
 export type HookDecision = {
   decision?: "block";
@@ -15,7 +18,7 @@ export type HookDecision = {
     | { hookEventName: "PostToolUse"; updatedToolOutput: unknown; additionalContext: string };
 };
 
-const start = String.raw`(?:(?<![A-Za-z0-9])|(?<=\x1b\[[0-9;]*m))`;
+const start = String.raw`(?:(?<![A-Za-z0-9])|(?<=\x1b\[[0-9;]*m)|(?<=\\[rnt]))`;
 const lineBreak = String.raw`(?:\s|\\[rn])`;
 const lineEnd = String.raw`(?:\r?\n|(?:\\r)?\\n)`;
 const coderToken = "[A-Za-z0-9]{10}-[A-Za-z0-9]{22}";
@@ -288,39 +291,64 @@ function toolOutputDecision(provider: Provider, kinds: string[], output: unknown
 const protectedPaths = [
   /hedge\/(?:secrets|slack)(?![\w.-])/,
   /secrets\/slack(?![\w.-])/,
-  /slack-trigger\.json/,
-  /[*?[{][^/\s]*\/(?:secrets|slack)(?![\w.-])/,
+  /(?:\.config|\.local\/state|_HOME\}?)\/\S*?[*?[{][^/\s]*\/(?:secrets|slack)(?![\w.-])/,
 ];
 const globUnderHedge = /(?:\.config|\.local\/state|_HOME\}?)\/hedge\/([^/\s;|&)<>]*[*?[{][^/\s;|&)<>]*)/g;
-function globMatcher(glob: string) {
-  const source = glob.replace(/[.+^$()|\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".").replace(/\[!/g, "[^").replace(/\{([^}]*)\}/g, (_, options: string) => `(?:${options.split(",").join("|")})`);
-  try {
-    return new RegExp(`^${source}$`);
-  } catch {
-    return new RegExp(`^${source.replace(/\[/g, "\\[")}$`);
-  }
-}
-const globReachesSecrets = (text: string) => [...text.matchAll(globUnderHedge)].some(([, glob]) => ["secrets", "slack"].some((segment) => globMatcher(glob!).test(segment)));
-const askFirst = "Leave the path out of this call, or stop and ask the person who runs this machine.";
+const globReachesSecrets = (text: string) => [...text.matchAll(globUnderHedge)].some(([, glob]) => ["secrets", "slack"].some((segment) => new Bun.Glob(glob!).match(segment)));
+const askFirst = "Stop and ask the person who runs this machine.";
 const readReason = "Hedge refused this call: it names a file or folder that holds Hedge's secrets and the Slack trigger's state, under ~/.config/hedge/secrets/ or ~/.local/state/hedge/slack/. "
-  + `Agents never read or change them; Hedge's own commands do, such as hedge secret and hedge slack-reply. ${askFirst}`;
+  + `Agents never read or change them, and never look for them another way; Hedge's own commands do, such as hedge secret and hedge slack-reply. ${askFirst}`;
+const uncheckedReason = `Hedge refused this call: its secret guard could not check it. ${askFirst}`;
 
 const asPath = (text: string) => text.replace(/["'\\]/g, "").replace(/\/{2,}/g, "/").replace(/\/\.(?=\/)/g, "");
-function namesProtectedPath(text: string) {
+const stateFileName = /(?:^|[/\s=])slack-trigger\.json(?![\w.-])/;
+function namesProtectedPath(text: string, target: boolean) {
   const path = asPath(text);
-  return protectedPaths.some((pattern) => pattern.test(path)) || globReachesSecrets(path);
+  return protectedPaths.some((pattern) => pattern.test(path)) || globReachesSecrets(path) || (!target && stateFileName.test(path));
 }
 const stringsIn = (value: unknown) => [...jsonNodes(value)].filter((entry): entry is string => typeof entry === "string");
+const textOf = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+const fieldsOf = (input: unknown) => (input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : {});
 
-function pathsNamed(tool: string, input: unknown): string[] {
-  const field = editPathField[tool];
-  const fieldValue = field ? (input as Record<string, unknown> | undefined)?.[field] : undefined;
-  if (field) return typeof fieldValue === "string" ? [fieldValue] : stringsIn(input);
-  if (patchTools.has(tool)) return stringsIn(input).flatMap((text) => patchTargets(text) ?? [text]);
-  return stringsIn(input);
+const pathFields: Record<string, string[]> = { Read: ["file_path"], Grep: ["path", "glob"], Glob: ["path", "pattern"], ...Object.fromEntries(Object.entries(editPathField).map(([tool, field]) => [tool, [field]])) };
+
+function realTarget(path: string, cwd: string | undefined): string | undefined {
+  const full = path.replace(/^~(?=\/|$)/, homedir());
+  const absolute = isAbsolute(full) ? full : cwd ? join(cwd, full) : undefined;
+  if (!absolute) return undefined;
+  const tail: string[] = [];
+  for (let at = absolute; ; at = dirname(at)) {
+    try {
+      return join(realpathSync(at), ...tail.reverse());
+    } catch {
+      if (dirname(at) === at) return absolute;
+      tail.push(basename(at));
+    }
+  }
+}
+
+function pathsNamed(tool: string, input: unknown, cwd: string | undefined): string[] | undefined {
+  if (patchTools.has(tool)) {
+    const patch = textOf(fieldsOf(input).command) ?? textOf(input);
+    const targets = patch ? patchTargets(patch) : undefined;
+    return targets?.flatMap((target) => [target, realTarget(target, cwd) ?? target]);
+  }
+  const fields = pathFields[tool];
+  if (!fields) return stringsIn(input);
+  const [root, pattern] = fields.map((field) => textOf(fieldsOf(input)[field]));
+  if (editPathField[tool] && !root) return undefined;
+  const named = [root, pattern, pattern && join(root ?? cwd ?? "", pattern)].filter((path): path is string => !!path);
+  return named.flatMap((path) => [path, realTarget(path, cwd) ?? path]);
 }
 
 const deniedCall = (reason: string): HookDecision => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });
+
+function refusedCall(tool: string, input: unknown, cwd: string | undefined): HookDecision | undefined {
+  const paths = pathsNamed(tool, input, cwd);
+  if (!paths) return deniedCall(uncheckedReason);
+  const target = patchTools.has(tool) || Object.hasOwn(pathFields, tool);
+  return paths.some((path) => namesProtectedPath(path, target)) ? deniedCall(readReason) : undefined;
+}
 
 export function guard(provider: Provider, event: HookEvent): HookDecision | undefined {
   try {
@@ -332,14 +360,14 @@ export function guard(provider: Provider, event: HookEvent): HookDecision | unde
 
 function uncheckedGuard(provider: Provider, event: HookEvent): HookDecision {
   const kinds = ["value Hedge's secret guard could not check"];
-  if (event.hook_event_name === "PreToolUse") return deniedCall(`Hedge refused this call: its secret guard could not check it. ${askFirst}`);
+  if (event.hook_event_name === "PreToolUse") return deniedCall(uncheckedReason);
   if (event.hook_event_name === "UserPromptSubmit") return promptDecision(provider, kinds);
   if (provider === "codex") return toolOutputDecision(provider, kinds, undefined);
   return { hookSpecificOutput: { hookEventName: "PostToolUse", updatedToolOutput: "[withheld: Hedge's secret guard could not check this output]", additionalContext: toolOutputReason(kinds, "withheld") } };
 }
 
 function checkedGuard(provider: Provider, event: HookEvent): HookDecision | undefined {
-  if (event.hook_event_name === "PreToolUse") return pathsNamed(event.tool_name, event.tool_input).some(namesProtectedPath) ? deniedCall(readReason) : undefined;
+  if (event.hook_event_name === "PreToolUse") return refusedCall(event.tool_name, event.tool_input, event.cwd);
   if (event.hook_event_name === "UserPromptSubmit") {
     const kinds = secretKinds(event.prompt);
     return kinds.length ? promptDecision(provider, kinds) : undefined;
