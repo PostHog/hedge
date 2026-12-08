@@ -1,64 +1,68 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, rmSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkout, cleanFixtures, fakeModel, graded, noDecisions, reviewHeadFixed, reviewJson, type Checkout } from "./proof-testing.ts";
+import { checkout, clean, cleanFixtures, fakeModel, graded, noDecisions, reviewJson, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
 const oneWayDoor = `## Merge risk\n\n<!-- merge-risk -->\n**Merge risk: medium** · one-way door: the stored greetings change shape\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n${noDecisions}`;
+const quoted = 'send to "all".txt';
 
 async function reviewedPr(body: string) {
   const pr = await checkout();
   pr.pullRequestState({ body });
-  await pr.advanceBase("names.txt", "ada\ngrace\n");
+  await pr.git("config", "diff.interHunkContext", "5");
+  await pr.advanceBase("names.txt", "ada\ngrace\nalan\nlinus\n");
   await pr.git("merge", "-q", "--ff-only", "main");
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "the greeting has no runtime");
-  const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "greet");
+  const reviewer = fakeModel(pr, "REVIEWER", clean);
+  expect((await pr.hedge("review")).code).toBe(0);
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  const reviewed = await pr.git("rev-parse", "HEAD");
+  reviewer.answer("No findings.");
   await pr.commit("feature.txt", "greet\nwave\n");
   await pr.commit("shared.txt", "one\ntwo\n");
-  await pr.commit("names.txt", "ada\n");
+  await pr.commit("names.txt", "ada\nalan\nlinus!\n");
+  await pr.commit(quoted, "hi\n");
   await pr.commit("greet.test.ts", "expect(greet()).toBe(\"hi\");\n");
-  for (const file of ["findings.md", "responses.md"]) rmSync(join(pr.repository, file), { force: true });
-  return { pr, reviewed };
+  return { pr, reviewed, reviewer };
 }
 
 const finalRead = (pr: Checkout, base: string) => pr.hedge("review", "--scope", "final", "--base", base);
-const sweep = (pr: Checkout, ...lines: string[]) => pr.hedge("run", "--kind", "mutation-sweep", "--", "printf", `${lines.join("\n")}\n`);
+const sweep = (pr: Checkout, ...lines: string[]) => pr.hedge("run", "--kind", "mutation-sweep", "--", "printf", "%s\\n", ...lines);
 const refused = (read: Promise<unknown>) => read.then(() => "the read ran", (error: Error) => error.message);
-const reserved = (pr: Checkout) => existsSync(join(pr.pullRequest, "reviews", "final-1"));
 
-test("the first final read of a critical PR names each changed production hunk that no killed mutant covers, and the command that saves the sweep", async () => {
-  const { pr, reviewed } = await reviewedPr(graded("critical"));
-  const reviewer = fakeModel(pr, "REVIEWER", "No findings.");
-  expect((await sweep(pr, "killed feature.txt:2 by greet.test.ts", "survived shared.txt:2 by shared.test.ts", "killed shared.txt:1 by shared.test.ts", "killed shared.txt:2")).code).toBe(0);
+test("the first final read of a critical PR names each changed production hunk that no captured killed mutant covers, and the command that saves the sweep", async () => {
+  const { pr, reviewed, reviewer } = await reviewedPr(graded("critical"));
+  const typed = join(pr.home, "typed.txt");
+  writeFileSync(typed, "killed shared.txt:2 by shared.test.ts\n");
+  expect((await pr.hedge("save", "--kind", "mutation-sweep", typed)).code).toBe(0);
+  expect((await sweep(pr, "killed feature.txt:2 by greet.test.ts", `killed ${quoted}:1 by send.test.ts`, "equivalent names.txt:3 because the name is only shown", "survived shared.txt:2 by shared.test.ts", "killed shared.txt:1 by shared.test.ts", "killed shared.txt:2")).code).toBe(0);
+  const asked = reviewer.prompts().length;
 
   const refusal = await refused(finalRead(pr, reviewed));
 
   expect(refusal).toContain("example/product#42 is critical, so its first final read needs mutation-sweep evidence");
-  expect(refusal).toContain("No killed mutant covers:\n- shared.txt:2\n");
+  expect(refusal).toContain("No killed mutant covers:\n- shared.txt:2\nMutate each hunk");
   expect(refusal).toContain("hedge proof run --kind mutation-sweep -- <your sweep command>");
-  expect(refusal).not.toContain("feature.txt");
-  expect(refusal).not.toContain("greet.test.ts");
-  expect(reviewer.prompts()).toEqual([]);
-  expect(reserved(pr)).toBe(false);
+  expect(reviewer.prompts().length).toBe(asked);
 });
 
-test("the first final read of a one-way door needs the sweep of every changed production hunk", async () => {
+test("the first final read of a one-way door needs the sweep of every changed production hunk, one per separate edit", async () => {
   const { pr, reviewed } = await reviewedPr(oneWayDoor);
 
   const refusal = await refused(finalRead(pr, reviewed));
 
   expect(refusal).toContain("example/product#42 is a one-way door, so its first final read needs mutation-sweep evidence");
-  expect(refusal).toContain("No killed mutant covers:\n- feature.txt:1-2\n- shared.txt:2\n");
-  expect(reserved(pr)).toBe(false);
+  expect(refusal).toContain(`No killed mutant covers:\n- feature.txt:1-2\n- names.txt:3\n- ${quoted}:1\n- shared.txt:2\nMutate each hunk`);
 });
 
-test("a sweep that kills a mutant in every changed production hunk lets the first final read run, and later final reads need no new sweep", async () => {
+test("a sweep that covers every changed production hunk lets the first final read run, the refusal before it reserved nothing, and later final reads need no new sweep", async () => {
   const { pr, reviewed } = await reviewedPr(graded("critical"));
-  fakeModel(pr, "REVIEWER", "No findings.");
   expect((await sweep(pr, "killed feature.txt:1 by greet.test.ts")).code).toBe(0);
-  expect((await sweep(pr, "killed shared.txt:2 by shared.test.ts")).code).toBe(0);
+  expect(await refused(finalRead(pr, reviewed))).toContain("No killed mutant covers:\n- names.txt:3\n");
+  expect((await sweep(pr, "killed shared.txt:2 by shared.test.ts", "killed names.txt:3 by names.test.ts", `killed ${quoted}:1 by send.test.ts`)).code).toBe(0);
 
   const first = await finalRead(pr, reviewed);
   const firstRead = await pr.git("rev-parse", "HEAD");

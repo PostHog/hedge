@@ -816,7 +816,7 @@ async function reserveRound(options: Map<string, string>, head: ProofIdentity, c
   const now = context.now ?? (() => new Date());
   const dropUnanswered = (directory: string) => roundStep(directory, context, () => dropFinalRead(directory, head, now()));
   const emptyRange = (start: string) => rangeIsEmpty(context.run, start, head.commit, mergeBase(head, context.run));
-  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), firstFinalRead: () => requireMutationSweep(context.home, head, context.run), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), sameTree: sameTreeIn(context.run), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
+  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), firstFinalRead: () => requireMutationSweep(context.home, head, context.run, pull?.body), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), sameTree: sameTreeIn(context.run), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
   return { ...reserved, scope, base, from: reserved.from ?? from, phase: options.get("--phase") };
 }
 
@@ -1215,7 +1215,7 @@ const identityHelp = `Every command works on the PR of the current branch and it
 or --commit to choose others. --commit and --base take any commit Git resolves here, such as a short SHA.`;
 const runIdentityHelp = `run works on the PR of the current branch. Pass --repo owner/name and --pr number to choose another. It
 reads HEAD from Git and takes no --commit.`;
-const kindsHelp = "Kinds: live-run, ui-walk, prod-shape, cross-version, shadow-diff, post-deploy-watch, mutation-sweep. A gap also takes ci, judge, and panel. A standing rule takes none of review, judge and post-deploy-watch.";
+const kindsHelp = "Kinds: live-run, ui-walk, prod-shape, cross-version, shadow-diff, post-deploy-watch. A gap also takes ci, judge, and panel. A standing rule takes none of review, judge and post-deploy-watch.";
 
 function overview() {
   const lines = Object.values(subcommands).filter((command) => !command.hidden).map((command) => `  hedge proof ${command.usage}`);

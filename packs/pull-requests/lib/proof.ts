@@ -79,7 +79,7 @@ export async function saveProof(home: string, identity: ProofIdentity, source: s
   if (!/^\.[a-z0-9]{1,10}$/.test(extension)) throw new Error("Proof files need a simple file extension");
   if (kind === "ui-walk" && !isScreenshot(source, bytes)) throw new Error(uiWalkRule);
   const name = proofName(source, bytes);
-  const directory = kind === undefined ? proofDirectory(home, identity) : join(proofDirectory(home, identity), proofKind(kind));
+  const directory = kind === undefined ? proofDirectory(home, identity) : join(proofDirectory(home, identity), evidenceKind(kind));
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const destination = join(directory, name);
   try { await writeFile(destination, bytes, { flag: "wx", mode: 0o600 }); }
@@ -724,14 +724,21 @@ export async function respondToReview(home: string, identity: ProofIdentity, rou
   });
 }
 
-export const proofKinds = ["live-run", "ui-walk", "prod-shape", "cross-version", "shadow-diff", "post-deploy-watch", "mutation-sweep"] as const;
+export const proofKinds = ["live-run", "ui-walk", "prod-shape", "cross-version", "shadow-diff", "post-deploy-watch"] as const;
 export type ProofKind = (typeof proofKinds)[number];
+const evidenceKinds = [...proofKinds, "mutation-sweep"] as const;
+export type EvidenceKind = (typeof evidenceKinds)[number];
 const gapKinds = [...proofKinds, "ci", "judge", "panel"] as const;
 export type GapKind = (typeof gapKinds)[number];
 
 export function proofKind(value: string): ProofKind {
   if (!(proofKinds as readonly string[]).includes(value)) throw new Error(`Unknown proof kind ${value}. Use one of ${proofKinds.join(", ")}`);
   return value as ProofKind;
+}
+
+export function evidenceKind(value: string): EvidenceKind {
+  if (!(evidenceKinds as readonly string[]).includes(value)) throw new Error(`Unknown proof kind ${value}. Use one of ${evidenceKinds.join(", ")}`);
+  return value as EvidenceKind;
 }
 
 export function gapKind(value: string): GapKind {
