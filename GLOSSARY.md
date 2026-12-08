@@ -193,7 +193,7 @@ A pushed head that the author marks with `hedge proof candidate` after fixing ev
 _Avoid_: Release candidate, final head
 
 **Mutation sweep**:
-Proof that a test kills a mutant in each changed production hunk of a pull request. `hedge proof run --kind mutation-sweep` saves it at HEAD, one line `killed <path>:<line> by <test>` per mutant. The first final read of a pull request that is critical or a one-way door refuses until the sweep covers every hunk.
+Proof that a test kills a mutant in each changed production hunk of a pull request. `hedge proof run --kind mutation-sweep` saves it at HEAD, one line `killed <path>:<line> by <test>` per mutant, or `equivalent <path>:<line> because <why>` for a hunk that no mutant can change. The first final read of a pull request that is critical or a one-way door refuses until the sweep covers every hunk.
 _Avoid_: Mutation test, coverage report
 
 **Stop rule**:
