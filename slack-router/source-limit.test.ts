@@ -148,6 +148,7 @@ describe("the limit per source", () => {
     expect(await statusesFrom(["::ffff:cb00:7102", "0:0:0:0:0:ffff:cb00:7102", "::ffff:cb00:7103", "203.0.113.2"])).toEqual([404, 404, 404, 429]);
     expect(await statusesFrom(["fe80::1%eth0", "fe80::2%eth1", "fe80:0:0:0::3", "fe80::4%eth0"])).toEqual([404, 404, 404, 429]);
     expect(await statusesFrom(["fe90::1%lo_test", "fe90::2", "fe90::3%lo_test", "fe90::4"])).toEqual([404, 404, 404, 429]);
+    expect(await statusesFrom(["fe80::5%", "fe80::6%a%b", "fe80::7% x", "fe90::5%"])).toEqual([404, 404, 404, 429]);
   });
 
   test("the hourly counts name the refused requests, never their source", async () => {

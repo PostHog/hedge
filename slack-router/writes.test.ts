@@ -678,6 +678,17 @@ describe("limits and Slack's answers", () => {
     expect(await write(hub, ids[5] ?? "", { action: "react", emoji: "eyes" })).toEqual({ ok: true });
   });
 
+  test("a hub refused 40 times at its 5 writes at once is closed", async () => {
+    const { one, hub } = await setup();
+    const id = await marked(one, hub);
+    const held = one.slackApi.holdBot("reactions.add");
+    for (let index = 0; index < 5; index += 1) send(hub, id, { action: "react", emoji: "eyes" });
+    await held.arrived(5);
+    for (let index = 0; index < 40; index += 1) expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 5 writes at once per hub" });
+    expect(await hub.closed).toEqual({ code: 1008, reason: "too many refused writes" });
+    held.release();
+  });
+
   test("the router runs 20 writes at once across all hubs; the next hub's write is rate_limited until one ends", async () => {
     const people = [1, 3, 4, 5, 6].map((index) => ({ team: person.team, user: `U000000000${index}` }));
     const { one, hub } = await setup();
@@ -689,7 +700,7 @@ describe("limits and Slack's answers", () => {
     for (const index of [0, 1, 2, 3]) for (let count = 0; count < 5; count += 1) send(hubs[index] as TestHub, ids[index] ?? "", { action: "react", emoji: "eyes" });
     await held.arrived(20);
     const last = hubs[4] as TestHub;
-    expect(await write(last, ids[4] ?? "", { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "the router is at its 20 in-flight writes limit" });
+    for (let index = 0; index < 40; index += 1) expect(await write(last, ids[4] ?? "", { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "the router is at its 20 in-flight writes limit" });
     held.release();
     for (const index of [0, 1, 2, 3]) for (let count = 0; count < 5; count += 1) expect(await (hubs[index] as TestHub).nextOf("written")).toMatchObject({ ok: true });
     expect(await write(last, ids[4] ?? "", { action: "react", emoji: "eyes" })).toEqual({ ok: true });

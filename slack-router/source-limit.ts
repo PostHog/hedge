@@ -59,9 +59,12 @@ function ipv4Of(high: string, low: string) {
   return [first >> 8, first & 255, second >> 8, second & 255].join(".");
 }
 
+const zone = /^[0-9A-Za-z_.~-]+$/;
+
 function networkOf(address: string) {
-  const unscoped = address.split("%")[0] ?? address;
+  const [unscoped = "", ...scope] = address.split("%");
   if (!isIPv6(unscoped)) return address;
+  if (scope.length > 1 || (scope.length === 1 && !zone.test(scope[0] ?? ""))) return "unknown";
   const canonical = canonicalIPv6(unscoped);
   if (canonical === undefined) return "unknown";
   const [, high, low] = ipv4Mapped.exec(canonical) ?? [];
