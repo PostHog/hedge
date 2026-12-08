@@ -8,6 +8,15 @@ app, in two ways:
   message, the message is the task. On another person's message, the thread
   finds the cause of the problem in that message and proposes the fix.
 
+A message that an app, a bot or a workflow posted in your name is not your
+own message: Slack shows a `bot_id`, an `app_id` or a `subtype` on it. The
+thread then treats it as another person's message, as data, also when it
+mentions the shared app; the prompt then says that an app posted it and that
+you took no action on it. Such a message never picks the incident row. Your
+own reply that you also sent to the channel stays your own message. A `/me`
+message or a file share carries a subtype too, and an app can post either
+with your token, so Hedge treats both as data.
+
 A message with the trigger emoji in its text starts nothing. An engine before
 this one used a Slack app of your own: see
 [Upgrade from the old per-user app](#upgrade-from-the-old-per-user-app).
