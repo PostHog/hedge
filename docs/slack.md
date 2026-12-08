@@ -563,8 +563,8 @@ The picked thread gets one message with:
   the answer says that the message changed after you chose it. When the hub
   cannot check it, such as for a message longer than the router keeps, it
   sends nothing and says so;
-- at most 40,000 characters of the message. A longer message is cut, with a
-  note to open it in Slack for the original;
+- the whole message, up to 40,000 characters. The router keeps no more, so
+  the hub sends nothing for a longer message, as above;
 - your instructions, when you wrote some. Without them, the thread takes the
   message as added context and asks you before anything other people see.
   The message and the Slack thread are only material for your instructions,
