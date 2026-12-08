@@ -540,7 +540,7 @@ export function requireChoice(answer: HeardAnswer, lead: string, [accept, declin
 }
 
 type RoundDecision = { decision?: Decision; recorded?: undefined } | { decision: DecisionMark; recorded: true };
-export type Reservation = ProofIdentity & { round: number | "final"; scope: string; base?: string; from?: string; forkBase?: string; pastBudget?: boolean; quietRead?: boolean; confirmation?: boolean; capturedBy?: CapturedBy; reviewer?: string; lastFailure?: string } & RoundDecision;
+export type Reservation = ProofIdentity & { round: number | "final"; scope: string; base?: string; from?: string; forkBase?: string; pastBudget?: boolean; quietRead?: boolean; confirmation?: boolean; capturedBy?: CapturedBy; reviewer?: string; lastFailure?: string; malformed?: true; unreadable?: true } & RoundDecision;
 
 export const readReservation = (directory: string) => readJson<Reservation | undefined>(join(directory, "round.json"), undefined);
 
@@ -568,6 +568,13 @@ export async function unrecordedElsewhere(directory: string, commit: string) {
 export async function clearFailure(directory: string) {
   const { lastFailure, ...reservation } = await requireReservation(directory);
   if (lastFailure !== undefined) await writeJson(join(directory, "round.json"), reservation satisfies Reservation);
+}
+
+export async function recordMalformed(directory: string, cause: string) {
+  const reservation = await requireReservation(directory);
+  const unreadable = reservation.malformed === true;
+  await writeJson(join(directory, "round.json"), { ...reservation, ...unreadable ? { unreadable: true as const } : { malformed: true as const }, lastFailure: redactSecrets(cause) } satisfies Reservation);
+  return unreadable;
 }
 
 export async function recordFailure(directory: string, cause: string) {
@@ -1097,11 +1104,11 @@ async function finishedReviewsIn(reviews: string) {
   const finished: StoredReview[] = [];
   for (const name of await reviewNames(reviews)) {
     const directory = join(reviews, name);
-    const reservation = await readJson<(ProofIdentity & { reviewer?: string; capturedBy?: CapturedBy; scope?: string; from?: string; forkBase?: string; conflictRead?: boolean; quietRead?: boolean; confirmation?: boolean }) | undefined>(join(directory, "round.json"), undefined);
+    const reservation = await readJson<(ProofIdentity & { reviewer?: string; capturedBy?: CapturedBy; scope?: string; from?: string; forkBase?: string; conflictRead?: boolean; quietRead?: boolean; confirmation?: boolean; unreadable?: boolean }) | undefined>(join(directory, "round.json"), undefined);
     const findings = await stat(join(directory, "findings.md"), { bigint: true }).catch(() => undefined);
     const panel = await panelOutcome(directory);
     const counted = (panel === "none" && (!reservation?.confirmation || reservation.capturedBy === "hedge")) || (panel === "finished" && reservation?.capturedBy === "hedge");
-    if (reservation && findings && counted) finished.push({ name, directory, commit: reservation.commit, reviewer: reservation.reviewer, finishedAt: findings.mtimeNs, panel: panel === "finished", scope: reservation.scope, from: reservation.from, forkBase: reservation.forkBase, conflictRead: reservation.conflictRead, quietRead: reservation.quietRead });
+    if (reservation && findings && counted && !reservation.unreadable) finished.push({ name, directory, commit: reservation.commit, reviewer: reservation.reviewer, finishedAt: findings.mtimeNs, panel: panel === "finished", scope: reservation.scope, from: reservation.from, forkBase: reservation.forkBase, conflictRead: reservation.conflictRead, quietRead: reservation.quietRead });
   }
   return finished.sort((a, b) => (a.finishedAt < b.finishedAt ? -1 : a.finishedAt > b.finishedAt ? 1 : 0));
 }

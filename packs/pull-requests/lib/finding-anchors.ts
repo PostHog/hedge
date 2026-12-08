@@ -45,7 +45,15 @@ function anchoredFindings(findings: string, lines: Map<string, FileLines>): Find
   });
 }
 
-function diffLines(diff: string) {
+export function anchoredInDelta(finding: string, diff: string) {
+  const lines = diffLines(diff, false);
+  const [found] = anchoredFindings(finding.split("\n").map((line) => line.trim()).join(" "), lines);
+  const changed = found && lines.get(found.file);
+  if (!found || !changed) return false;
+  return [...changed.added.values(), ...changed.removed.values()].some((text) => quotes(text, found.anchor));
+}
+
+function diffLines(diff: string, context = true) {
   const files = new Map<string, FileLines>();
   let current: FileLines | undefined;
   let oldPath: string | undefined;
@@ -64,7 +72,11 @@ function diffLines(diff: string) {
     const text = normalized(line.slice(1));
     if (line.startsWith("+")) current.added.set(newLine++, text);
     else if (line.startsWith("-")) current.removed.set(oldLine++, text);
-    else if (line.startsWith(" ")) { current.added.set(newLine++, text); current.removed.set(oldLine++, text); }
+    else if (line.startsWith(" ")) {
+      if (context) { current.added.set(newLine, text); current.removed.set(oldLine, text); }
+      newLine++;
+      oldLine++;
+    }
   }
   return files;
 }
@@ -72,9 +84,12 @@ function diffLines(diff: string) {
 function inDiff({ file, lines: [first, last], anchor }: Finding, lines: Map<string, FileLines>) {
   const changed = lines.get(file);
   if (!changed || !Number.isSafeInteger(first) || !Number.isSafeInteger(last)) return false;
-  const quoted = (text: string | undefined) => text !== undefined && (text === anchor || (anchor.length >= shortestQuote && text.includes(anchor)));
-  const inRange = ([line, text]: [number, string]) => line >= first && line <= last && quoted(text);
+  const inRange = ([line, text]: [number, string]) => line >= first && line <= last && quotes(text, anchor);
   return [...changed.added, ...changed.removed].some(inRange);
+}
+
+function quotes(text: string, anchor: string) {
+  return text === anchor || (anchor.length >= shortestQuote && text.includes(anchor));
 }
 
 function sameFinding(left: Finding, right: Finding) {

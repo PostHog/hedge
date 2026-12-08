@@ -651,7 +651,7 @@ test("the panel takes its brief, lenses and lanes from hedge, so rewording or de
   const base = await pr.git("rev-parse", "HEAD");
   await pr.commit("feature.txt", "greet again\n");
   expect((await pr.hedge("review", "--scope", "final", "--base", base)).code).toBe(0);
-  expect(reviewer.prompts().at(-1)).toContain("Read it with the Correctness lens:\n\nDoes the code do what the goal asks, for every input it will meet?");
+  expect(reviewer.prompts().at(-1)).toStartWith("You verify the fixes of a pull request as an independent reviewer");
 });
 
 const failPullReadsOnceReserved = (pr: Checkout) => pr.whileGithubReadsPull(`cp "$0" "$(dirname "$0")/while-reading"; [ -f "${join(pr.pullRequest, "reviews/1/round.json")}" ] && printf 'gh: Server Error (HTTP 502)' > "$(dirname "$0")/pull-error-42"; true`);
