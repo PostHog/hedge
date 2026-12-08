@@ -96,10 +96,12 @@ describe("a push to a pull request past its review budget", () => {
   test("is refused when the same command also moves the branch, since the commit it pushes does not exist yet", async () => {
     await fresh();
     writeFileSync(join(pr.repository, "feature.txt"), "greet each member\n");
-    const moving = "this command also runs a Git command that can move a branch or change where a push goes, so Hedge cannot tell which commit it pushes to feature or whether that commit carries the last read. Run the push in a command of its own.";
+    const moving = "this command also runs another Git command, which can move a branch or change where the push goes, so Hedge cannot tell which commit it pushes to feature or whether that commit carries the last read. Run the push in a command of its own.";
     expect(await refusal(pr, "git commit -qam 'Greet each member' && git push origin feature")).toContain(moving);
     expect(await refusal(pr, "git checkout -qb scratch && git commit -qam 'Greet each member' && git push origin scratch:feature")).toContain(moving);
-    expect(await refusal(pr, "git restore feature.txt && git push origin feature")).toBeUndefined();
+    expect(await refusal(pr, "ls && git push origin feature")).toBeUndefined();
+    expect(await refusal(pr, "git restore feature.txt && git push origin feature")).toContain(moving);
+    expect(await refusal(pr, "git status && git push origin feature")).toContain(moving);
     expect(await refusal(pr, "git reset --soft HEAD -- && git push origin feature")).toContain(moving);
     expect(await refusal(pr, "git stash -q && git push origin feature")).toContain(moving);
     expect(await refusal(pr, "git fetch -q . main:feature && git push origin feature")).toContain(moving);
