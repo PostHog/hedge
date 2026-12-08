@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rm } from "node:fs/promises";
-import { join, relative, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import type { ModelRow } from "../../base/lib/models.ts";
 import { numberSetting } from "../../base/lib/settings.ts";
 import { covers, hubLedger, refText, riskCalloutOf, tierOf, type Env, type Ledger, type LedgerEvent, type PrRef, type Ssh } from "./decision-ledger.ts";
@@ -11,6 +11,7 @@ import { askGap, authorOf, ciRunningCode, conditionName, decisionsStatus, movedS
 import { answeredFindings } from "./proof-findings.ts";
 import { displayEntry } from "./proof-display.ts";
 import { isAttachmentRecord } from "./proof-publish.ts";
+import { ledgerRoot } from "./proof-store.ts";
 import { receiptMarker } from "./proof-receipt.ts";
 import { baseRefs, cleanBaseMerge, diffOf, mergeBase, pullRequestTemplate, remotesOf, topLevel } from "./proof-checkout.ts";
 import { gitCommitReader, quietCommitIn, sameTreeIn, testOnlyRange } from "./proof-delta.ts";
@@ -37,7 +38,7 @@ type SavedGate = { key: GateKey; gate: FinalGate; conditions: Condition[]; start
 export const reviewLimit = (env: Env) => numberSetting("pull-requests.reviewTimeoutMinutes", env) * 60_000;
 
 const savedPath = (home: string, ref: PrRef, commit: string) => join(pullRequestDirectory(home, { ...ref, commit }), "gate-outcome", `${commit}.json`);
-const unhashed = new Set(["gate-outcome", "gate-record", "judge", "judge-preview", "carried", "receipt.json", displayEntry]);
+const unhashed = new Set(["gate-outcome", "gate-record", "judge", "carried", "receipt.json", displayEntry]);
 
 async function proofFiles(home: string, ref: PrRef) {
   const root = prDirectory(home, ref);
@@ -99,14 +100,18 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   return { ...gate, seenGaps, pull: latest ?? pull, ...events ? { events } : {}, cardOf: () => mergeCardLine({ ref: head, summary: gate.summary, body: pull.body, timeline: readTimeline(head, pull, run), held }, now?.() ?? new Date()) };
 }
 
+export const previewDirectory = (home: string, head: ProofIdentity) => join(dirname(ledgerRoot(home)), "proof-preview", head.repository, String(head.pr));
+
 const previewNote = "This is no gate pass: hedge proof gate runs the judge again once its other checks pass.";
 
 export async function previewJudge(head: ProofIdentity, context: JudgingContext): Promise<{ code: number; lines: string[] }> {
   const initial = pullSnapshot(head, context.run);
   const checked = await proofGate(context.home, head, { ...liveChecks(head, context, initial), ledger: hubLedger(context.home, context.env, context.ssh), now: context.now?.() });
   if (!checked.owed) return { code: 1, lines: ["judge preview: record the owed proofs first with hedge proof require, since the judge weighs them"] };
-  const { known, row, riskRubric } = await judgeInput(head, checked, context, initial, []);
-  const outcome = await judgeDiff(head, known, row, context, initial, join(pullRequestDirectory(context.home, head), "judge-preview"), Infinity);
+  if (checked.proofSummary.head.state !== "pushed") return { code: 1, lines: [checked.proofSummary.head.line, "judge preview: the judge reads the PR's head on GitHub, so push this commit first"] };
+  const weighedGap = await judgeGap(context.home, head, context.now?.() ?? new Date(), checked.decisions, checked.tier);
+  const { known, row, riskRubric } = await judgeInput(head, checked, context, initial, weighedGap?.condition ? [weighedGap.condition] : []);
+  const outcome = await judgeDiff(head, known, row, context, initial, previewDirectory(context.home, head), Infinity);
   const unasked = "missing" in riskRubric ? [`judge risk: not asked; ${riskRubric.missing} is not installed`] : [];
   return { code: outcome.state === "pass" ? 0 : 1, lines: [...checked.lines, ...outcome.lines, ...unasked, `judge preview: ${outcome.state}. ${previewNote}`] };
 }
