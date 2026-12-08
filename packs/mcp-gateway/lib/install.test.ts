@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
-import { gmail } from "./apps.ts";
+import { gmail, slack } from "./apps.ts";
 import { bridgeBundle, buildImage, install, mcphubImage } from "./install.ts";
 import { dockerHost, environmentOf, fakeHub, fakeMcpHub, fakeRun, mcphubFetch, writeMachineFile, writeMcpHubSettings, type FakeContainer, type RunCall } from "./testing.ts";
 
@@ -112,6 +112,18 @@ test("on a hub with the Slack bridge, install mounts the Slack secrets folder re
     expect(statSync(slackSecretsFolder(home)).mode & 0o777).toBe(0o700);
   }
   expect(results.map((result) => result.replaced)).toEqual([true, true, false]);
+});
+
+test.each([
+  ["the current entry", slackServer],
+  ["the entry an older Hedge registered", { ...slackServer, args: ["/app/hedge-slack-bridge.mjs"] }],
+  ["the entry Hedge registers, serving the Slack app", { ...slackServer, env: { HEDGE_APP: JSON.stringify(slack) } }],
+])("with Hedge's Slack bridge on %s, install mounts the Slack secrets folder read-only", async (_, server) => {
+  const home = hubHome();
+  bridgeSlack(home, server);
+  const host = dockerHost(home);
+  await install(fakeHub(home, { run: fakeRun(host).run }));
+  expect(secretsMountOf(host.container()!)).toEqual([{ Source: slackSecretsFolder(home), Destination: "/hedge-secrets/.config/hedge/secrets/slack", RW: false }]);
 });
 
 test.each([

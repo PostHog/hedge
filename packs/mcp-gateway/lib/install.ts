@@ -67,7 +67,7 @@ function appOf(env: unknown): unknown {
 
 async function bridgesSlack(home: string) {
   const server = (await readSettings(home))?.mcpServers[slack.name] as { command?: unknown; args?: unknown; enabled?: unknown; env?: unknown } | undefined;
-  return server?.enabled !== false && server?.command === "node" && Array.isArray(server.args) && server.args[0] === bridgeFile && appOf(server.env) === slack.app;
+  return server?.enabled !== false && server?.command === "node" && Array.isArray(server.args) && [bridgeFile, legacyBridgeFile].includes(server.args[0]) && appOf(server.env) === slack.app;
 }
 
 async function slackSecretsMounts(home: string): Promise<Mount[]> {
