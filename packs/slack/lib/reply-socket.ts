@@ -140,7 +140,7 @@ async function posted(kind: Kind, { token, value }: Asked, ended: AbortSignal, d
   const held = replyTokensOf(deps.statePath);
   const entry = tokenEntry(held, token);
   if (!entry || entry.team !== deps.paired.team || entry.user !== deps.paired.user || deps.now() >= entry.expiresAt) return refused("denied", "the token is unknown, expired, or from another pairing");
-  if (!paired) return refused("denied", "the hub was paired again since this token was made");
+  if (!paired || (deps.paired.fingerprint && entry.pairing && entry.pairing !== deps.paired.fingerprint)) return refused("denied", "the hub was paired again since this token was made");
   const leaked = storedTokenProblem(kind, value, held);
   if (leaked) return { rejected: leaked };
   if (kind === "status" && !isStatusKey(entry.statusKey)) return refused("denied", "this token has no status message, because a Hedge before status messages made it; use the token of a newer mark");

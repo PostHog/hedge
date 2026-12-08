@@ -51,10 +51,11 @@ The key is ${unmuteKeyShape}. It is not the reply token, nor any part of it.`;
 type Words = { failed: string; done: string; unknown: string; takes: string };
 
 const said = writeCauses;
-const unmuteWords = (key: string): Words => ({
+const unmuteUnknownSupplied = "hedge slack-reply unmute: outcome unknown. The router may have unmuted the thread already. Retry with the same --key value you supplied (do not drop --key).";
+const unmuteWords = (generated?: string): Words => ({
   failed: "Hedge did not unmute the Slack thread",
   done: "Unmuted Hedge replies in the Slack thread.",
-  unknown: `hedge slack-reply unmute: outcome unknown. The router may have unmuted the thread already. Retry with --key ${key} (do not drop --key).`,
+  unknown: generated ? `hedge slack-reply unmute: outcome unknown. The router may have unmuted the thread already. Retry with --key ${generated} (do not drop --key).` : unmuteUnknownSupplied,
   takes: "unmutes",
 });
 
@@ -142,17 +143,14 @@ function unmuteArgsOf(args: string[]): UnmuteArgs | string {
   return key === undefined ? { token } : { token, key };
 }
 
-const settledStdoutLines = [
-  /^Hedge did not unmute the Slack thread(?::|\.)/,
-  /^Usage: hedge slack-reply unmute /,
-  /^hedge slack-reply unmute: outcome unknown\. .*Retry with --key [a-f0-9]{32}(?:$|\s)/,
-];
+const completeRefusalLine = /^Hedge did not unmute the Slack thread(?:\.|: .+\.)$/;
 
-const hasSettledStdout = (stdout: string) =>
-  stdout
-    .replace(/\r\n/g, "\n")
-    .split("\n")
-    .some((line) => settledStdoutLines.some((pattern) => pattern.test(line)));
+const hasSettledStdout = (stdout: string, generated?: string) => {
+  const parts = stdout.replace(/\r\n/g, "\n").split("\n");
+  parts.pop();
+  const expectedUnknown = unmuteWords(generated).unknown;
+  return parts.some((line) => completeRefusalLine.test(line) || line === unmuteUsage || line === expectedUnknown);
+};
 
 export function slackReplyHubArgs(args: string[]): HubArgs {
   if (args[0] !== "unmute") return { args };
@@ -162,7 +160,7 @@ export function slackReplyHubArgs(args: string[]): HubArgs {
   const note = generated
     ? `hedge slack-reply unmute: outcome unknown. Check the Slack thread, and if you retry, pass --key ${generated} (do not drop --key).`
     : "hedge slack-reply unmute: outcome unknown. Check the Slack thread, and if you retry, pass the same --key value you supplied (do not drop --key).";
-  return { args: generated ? [...args, "--key", generated] : args, noteFailure: (code, stdout) => (code === 0 || hasSettledStdout(stdout) ? undefined : note) };
+  return { args: generated ? [...args, "--key", generated] : args, noteFailure: (code, stdout) => (code === 0 || hasSettledStdout(stdout, generated) ? undefined : note) };
 }
 
 function unmuteArgsProblem(args: string[]): string | undefined {
@@ -207,8 +205,8 @@ async function unmute(args: string[], deps: ReplyCommandDeps): Promise<number> {
   if (wantsHelp(args)) return deps.print(unmuteHelp), 0;
   const parsed = unmuteArgsOf(args);
   if (typeof parsed === "string") return deps.print(parsed), 2;
-  const unmuteKey = parsed.key ?? newUnmuteKey();
-  return sendToHub("/unmute", { token: parsed.token, unmuteKey }, unmuteWords(unmuteKey), deps);
+  const generated = parsed.key === undefined ? newUnmuteKey() : undefined;
+  return sendToHub("/unmute", { token: parsed.token, unmuteKey: parsed.key ?? generated! }, unmuteWords(generated), deps);
 }
 
 export async function slackReply(args: string[], deps: ReplyCommandDeps): Promise<number> {

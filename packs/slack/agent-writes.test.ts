@@ -325,7 +325,9 @@ describe("hedge slack-reply unmute", () => {
     const minted = String(rig.sent()[0]?.unmuteKey);
     expect([code, printed]).toEqual([1, [`hedge slack-reply unmute: outcome unknown. The router may have unmuted the thread already. Retry with --key ${minted} (do not drop --key).`]]);
     expect(JSON.stringify(printed)).not.toContain(token);
-    await rig.cli(["unmute", "--token", token, "--key", minted]);
+    const [retryCode, retryPrinted] = await rig.cli(["unmute", "--token", token, "--key", minted]);
+    expect([retryCode, retryPrinted]).toEqual([1, ["hedge slack-reply unmute: outcome unknown. The router may have unmuted the thread already. Retry with the same --key value you supplied (do not drop --key)."]]);
+    expect(JSON.stringify(retryPrinted)).not.toContain(minted);
     expect(rig.sent().map((frame) => frame.unmuteKey)).toEqual([minted, minted]);
   });
 
@@ -459,7 +461,7 @@ describe("a write with an older reply token of a Slack thread", () => {
     expect(await rig.ask("unmute", { token: unknown, unmuteKey: other.slice(0, 32) })).toEqual([200, { ok: false, code: "denied", message: "the token is unknown, expired, or from another pairing" }]);
   });
 
-  test("two unexpired tokens from the same retired pairing never hint each other when the active pairing differs", async () => {
+  test("two unexpired tokens from the same retired pairing are refused before fragment checks and never hint each other", async () => {
     const home = temp.make("hedge-reply-retired-");
     const stateDir = join(home, "state");
     const statePath = join(stateDir, "slack-trigger.json");
@@ -476,8 +478,10 @@ describe("a write with an older reply token of a Slack thread", () => {
       link: { write: async () => ({ ok: false, code: "denied" }), takesWrites: () => true, visibleReplies: () => true, threadMute: () => true },
     });
     try {
-      const response = await fetch("http://localhost/reply", { unix: server.path, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token, text: "hi" }) });
-      expect([response.status, await response.json()]).toEqual([200, { ok: false, code: "denied" }]);
+      const replyResponse = await fetch("http://localhost/reply", { unix: server.path, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token, text: "hi" }) });
+      expect([replyResponse.status, await replyResponse.json()]).toEqual([200, { ok: false, code: "denied", message: "the hub was paired again since this token was made" }]);
+      const unmuteResponse = await fetch("http://localhost/unmute", { unix: server.path, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token, unmuteKey: newer.slice(0, 32) }) });
+      expect([unmuteResponse.status, await unmuteResponse.json()]).toEqual([200, { ok: false, code: "denied", message: "the hub was paired again since this token was made" }]);
     } finally {
       server.stop();
     }
@@ -515,18 +519,23 @@ describe("hedge slack-reply unmute from a node", () => {
     expect(note).not.toContain(key);
   });
 
-  test("ignores unrelated stderr lines and truncated retry lines when deciding whether to keep the generated key", () => {
+  test("ignores unrelated stderr lines, incomplete stdout lines, and mismatched retry keys when deciding whether to keep the generated key", () => {
     const { args, noteFailure } = slackReplyHubArgs(["unmute", "--token", token]);
     const made = args.at(-1)!;
+    const otherKey = made === "c".repeat(32) ? "b".repeat(32) : "c".repeat(32);
 
-    expect(noteFailure!(255, "", "Banner: Hedge did not accept banner\n")).toBe(settledNote(made));
+    expect(noteFailure!(255, "", "Banner: Hedge did not unmute the Slack thread: ignored.\n")).toBe(settledNote(made));
+    expect(noteFailure!(255, "Hedge did not unmute the Slack thread:", "")).toBe(settledNote(made));
+    expect(noteFailure!(255, "Hedge did not unmute the Slack thread: truncated", "")).toBe(settledNote(made));
+    expect(noteFailure!(1, "hedge slack-reply unmute: outcome unknown. The router may have unmuted the thread already. Retry with the same --key value you supplied (do not drop --key).\n", "")).toBe(settledNote(made));
+    expect(noteFailure!(1, `hedge slack-reply unmute: outcome unknown. The router may have unmuted the thread already. Retry with --key ${otherKey} (do not drop --key).\n`, "")).toBe(settledNote(made));
     expect(noteFailure!(1, "hedge slack-reply unmute: outcome unknown. Retry with --key deadbeef\n", "")).toBe(settledNote(made));
   });
 
   test.each([
     ["the hub unmuted", 0, "Unmuted Hedge replies in the Slack thread.\n", ""],
     ["the hub said Slack got nothing", 1, "Hedge did not unmute the Slack thread: visible replies are off for you.\n", ""],
-    ["the hub already named the key", 1, `hedge slack-reply unmute: outcome unknown. The router may have unmuted the thread already. Retry with --key ${key} (do not drop --key).\n`, ""],
+    ["the hub already gave the supplied-key retry message", 1, "hedge slack-reply unmute: outcome unknown. The router may have unmuted the thread already. Retry with the same --key value you supplied (do not drop --key).\n", ""],
     ["the hub refused the words", 2, "Usage: hedge slack-reply unmute --token <token> [--key <key>]\n", ""],
   ])("adds no note when %s", (_, code, stdout, stderr) => {
     expect(slackReplyHubArgs(["unmute", "--token", token, "--key", key]).noteFailure!(code, stdout, stderr)).toBeUndefined();
