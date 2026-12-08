@@ -3,9 +3,9 @@ import type { Counts } from "./counts.ts";
 import { actionTsOf, clickDeadlineMs } from "./home.ts";
 import { isLocal, isThreaded, mrkdwnOf, muteButtonLifetimeMs, muteButtonSkewMs, muteClickLimits, whereOf } from "./mute.ts";
 import { eventKey, type Person } from "./routes.ts";
-import type { SlackAnswer, SlackCall } from "./slack-api.ts";
+import { retrySecondsOf, type SlackAnswer, type SlackCall } from "./slack-api.ts";
 import { checkedHref, isUserMention, postLengthLimit, postLinkLimit, postMentionLimit, renderPostLink } from "./slack-text.ts";
-import { retrySecondsOf, trustedActorOf } from "./shortcuts.ts";
+import { trustedActorOf } from "./shortcuts.ts";
 import type { After, ChannelPostsToggle, Store } from "./store.ts";
 import { hedgeLink, isSlackTs, mayHaveSent, quiet, writeBudgetMs } from "./writes.ts";
 

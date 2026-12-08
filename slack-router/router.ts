@@ -88,15 +88,16 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
     fetch(request, server) {
       const { pathname } = new URL(request.url);
       const limited = limitedPathOf(pathname);
-      if (limited && !limit.allows(limited, sourceOf(request, server.requestIP(request)?.address, options.clientAddressHeader))) {
+      const source = sourceOf(request, server.requestIP(request)?.address, options.clientAddressHeader);
+      if (limited && !limit.allows(limited, source)) {
         counts.add("sourceLimited");
         return new Response("Too many requests from this address. Try again in a minute.\n", { status: 429, headers: { "retry-after": limit.retryAfterSeconds() } });
       }
       if (pathname === "/slack/events" && request.method === "POST") return events.fetch(request);
       if (pathname === "/slack/interactions" && request.method === "POST") return shortcuts.interact(request);
       if (pathname === "/slack/oauth/callback" && request.method === "GET") return pairing.callback(request);
-      if (pathname === "/hub" && !hubs.hasRoomForAnother()) return new Response(null, { status: 503 });
-      if (pathname === "/hub" && server.upgrade(request, { data: hubs.socketData() })) return undefined;
+      if (pathname === "/hub" && !hubs.hasRoomForAnother(source)) return new Response(null, { status: 503 });
+      if (pathname === "/hub" && server.upgrade(request, { data: hubs.socketData(source) })) return undefined;
       return new Response(null, { status: 404 });
     },
     websocket: { ...hubs.handlers, maxPayloadLength: hubFrameBytesLimit, backpressureLimit: 4 * 1024 * 1024, closeOnBackpressureLimit: true },

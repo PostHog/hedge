@@ -1,3 +1,5 @@
+import { isIPv4, isIPv6 } from "node:net";
+
 const windowMs = 60_000;
 
 export type LimitedPath = "hub" | "callback";
@@ -35,7 +37,28 @@ export function createSourceLimit(monotonic: () => number, limitPerMinute: Limit
   };
 }
 
+const ipv4Mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i;
+
+const groupsOf = (part: string) => (part === "" ? [] : part.split(":").flatMap((group) => (group.includes(".") ? ["0", "0"] : [group])));
+
+function ipv6Prefix(address: string) {
+  const [head = "", tail] = address.split("::");
+  const front = groupsOf(head);
+  const back = tail === undefined ? [] : groupsOf(tail);
+  const groups = [...front, ...Array.from({ length: 8 - front.length - back.length }, () => "0"), ...back];
+  return `${groups
+    .slice(0, 4)
+    .map((group) => parseInt(group, 16).toString(16))
+    .join(":")}::/64`;
+}
+
+function networkOf(address: string) {
+  const mapped = ipv4Mapped.exec(address)?.[1];
+  if (mapped && isIPv4(mapped)) return mapped;
+  return isIPv6(address) ? ipv6Prefix(address) : address;
+}
+
 export function sourceOf(request: Request, peerAddress: string | undefined, header: string | undefined) {
   const forwarded = header ? request.headers.get(header)?.split(",").at(-1)?.trim() : undefined;
-  return forwarded || peerAddress || "unknown";
+  return networkOf(forwarded || peerAddress || "unknown");
 }

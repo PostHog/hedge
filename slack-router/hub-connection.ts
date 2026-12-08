@@ -8,8 +8,11 @@ import { storeDeadlineMs, type After, type Choice, type MarkPlace, type Store } 
 import { fromBase64Url, parseHubFrame, sendFrame, toBase64Url, type HubRegistration, type HubToRouter, type ThreadOption, type WriteFrame } from "./wire.ts";
 import type { createWrites } from "./writes.ts";
 
-const proofDeadlineMs = 60_000;
+export const proofDeadlineMs = 10_000;
 export const pendingSocketLimit = 100;
+export const pendingSocketsPerSource = 5;
+export const refusedWritesPerMinute = 40;
+const minuteMs = 60_000;
 export const threadQueryMs = 2_200;
 export const threadQueryAbandonMs = 30_000;
 export const threadQueryLimits = { perSocket: 2, app: 20 };
@@ -23,7 +26,7 @@ type Stage =
   | { name: "ready"; claims: CredentialClaims }
   | { name: "registered"; state: string };
 
-export type HubSocketData = { stage: Stage; openedAt: number; closed: boolean; writes: boolean; shortcuts: boolean; threadMute: boolean; replyEdit: boolean; broadcast: boolean; claiming: boolean; querying: boolean; told?: Choice };
+export type HubSocketData = { stage: Stage; source: string; openedAt: number; closed: boolean; writes: boolean; shortcuts: boolean; threadMute: boolean; replyEdit: boolean; broadcast: boolean; claiming: boolean; querying: boolean; refusedAt: number[]; told?: Choice };
 export type ShortcutHub = { state: "offline" | "older" } | { state: "ready"; generation: number };
 export type BufferedHub = "offline" | "older" | "replaced" | "ready";
 type HubSocket = ServerWebSocket<HubSocketData>;
@@ -206,6 +209,11 @@ export function createHubConnections({ credentialKey, team: allowedTeam, now, af
     finishThreads(requestId, current ? options : []);
   };
 
+  const countRefusal = (socket: HubSocket) => {
+    socket.data.refusedAt = [...socket.data.refusedAt.filter((at) => now() - at < minuteMs), now()];
+    if (socket.data.refusedAt.length >= refusedWritesPerMinute) socket.close(1008, "too many refused writes");
+  };
+
   const write = (socket: HubSocket, claims: CredentialClaims, frame: WriteFrame) => {
     if (frame.id.startsWith(shortcutEventPrefix) && !socket.data.shortcuts) return void sendFrame(socket, { type: "written", requestId: frame.requestId, ok: false, code: "denied" });
     writes.write(
@@ -213,7 +221,9 @@ export function createHubConnections({ credentialKey, team: allowedTeam, now, af
       claims,
       frame,
       (written) => {
-        if (!socket.data.closed) sendFrame(socket, { type: "written", requestId: frame.requestId, ...written });
+        if (socket.data.closed) return;
+        sendFrame(socket, { type: "written", requestId: frame.requestId, ...written });
+        if (!written.ok && (written.code === "invalid" || written.code === "rate_limited")) countRefusal(socket);
       },
       { threadMute: socket.data.threadMute, replyEdit: socket.data.replyEdit, broadcast: socket.data.broadcast },
     );
@@ -256,10 +266,11 @@ export function createHubConnections({ credentialKey, team: allowedTeam, now, af
         sendFrame(socket, { type: "list-threads", requestId, query });
       });
     },
-    socketData: (): HubSocketData => ({ stage: { name: "hello" }, openedAt: now(), closed: false, writes: false, shortcuts: false, threadMute: false, replyEdit: false, broadcast: false, claiming: false, querying: false }),
-    hasRoomForAnother() {
+    socketData: (source: string): HubSocketData => ({ stage: { name: "hello" }, source, openedAt: now(), closed: false, writes: false, shortcuts: false, threadMute: false, replyEdit: false, broadcast: false, claiming: false, querying: false, refusedAt: [] }),
+    hasRoomForAnother(source: string) {
       refuseLateHandshakes();
-      return [...open].filter(isProving).length < pendingSocketLimit;
+      const proving = [...open].filter(isProving);
+      return proving.length < pendingSocketLimit && proving.filter((socket) => socket.data.source === source).length < pendingSocketsPerSource;
     },
     handlers: {
       open(socket: HubSocket) {
