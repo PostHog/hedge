@@ -608,6 +608,15 @@ describe("the status write checks the route in the same turn that calls Slack", 
     return { run, route, calls, database, storeFailed, advance: (ms: number) => (time += ms) };
   };
 
+  test("writes from a fenced hub are denied without using the person's 20 writes a minute", async () => {
+    const { run, route, calls } = await direct();
+    route.fenced = true;
+    for (let index = 0; index < 25; index += 1) expect(await run("hi")).toEqual({ ok: false, code: "denied" });
+    route.fenced = false;
+    expect(await run("hi")).toEqual({ ok: true });
+    expect(calls).toEqual([{ method: "chat.postMessage", fenced: false }]);
+  });
+
   test("a first post goes to Slack only while the route was live in that same turn", async () => {
     const { run, route, calls } = await direct();
     route.onReserve = "fenceAfterCheck";

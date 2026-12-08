@@ -6,12 +6,12 @@ import type { createPairing } from "./pairing.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import { storeDeadlineMs, type After, type Choice, type MarkPlace, type Store } from "./store.ts";
 import { fromBase64Url, parseHubFrame, sendFrame, toBase64Url, type HubRegistration, type HubToRouter, type ThreadOption, type WriteFrame } from "./wire.ts";
-import type { createWrites } from "./writes.ts";
+import { isOwnRefusal, type createWrites } from "./writes.ts";
 
 const proofDeadlineMs = 10_000;
 export const pendingSocketLimit = 100;
-export const pendingSocketsPerSource = 5;
-export const refusedWritesPerMinute = 40;
+const pendingSocketsPerSource = 5;
+const refusedWritesPerMinute = 40;
 const minuteMs = 60_000;
 export const threadQueryMs = 2_200;
 export const threadQueryAbandonMs = 30_000;
@@ -35,6 +35,7 @@ type HubOptions = {
   credentialKey: string;
   team: string;
   now: () => number;
+  monotonic: () => number;
   after: After;
   routes: ReturnType<typeof createRoutes>;
   pairing: ReturnType<typeof createPairing>;
@@ -61,7 +62,7 @@ function signs(key: KeyObject, nonce: Uint8Array, signature: string) {
   }
 }
 
-export function createHubConnections({ credentialKey, team: allowedTeam, now, after, routes, pairing, store, placeDeliveredTo, writes, allowVisibleReplies }: HubOptions) {
+export function createHubConnections({ credentialKey, team: allowedTeam, now, monotonic, after, routes, pairing, store, placeDeliveredTo, writes, allowVisibleReplies }: HubOptions) {
   const open = new Set<HubSocket>();
   const latest = new Map<string, Choice>();
   const shortcutsAt = new Map<string, { generation: number; shortcuts: boolean }>();
@@ -210,7 +211,8 @@ export function createHubConnections({ credentialKey, team: allowedTeam, now, af
   };
 
   const countRefusal = (socket: HubSocket) => {
-    socket.data.refusedAt = [...socket.data.refusedAt.filter((at) => now() - at < minuteMs), now()];
+    const at = monotonic();
+    socket.data.refusedAt = [...socket.data.refusedAt.filter((earlier) => at - earlier < minuteMs), at];
     if (socket.data.refusedAt.length >= refusedWritesPerMinute) socket.close(1008, "too many refused writes");
   };
 
@@ -223,7 +225,7 @@ export function createHubConnections({ credentialKey, team: allowedTeam, now, af
       (written) => {
         if (socket.data.closed) return;
         sendFrame(socket, { type: "written", requestId: frame.requestId, ...written });
-        if (!written.ok && (written.code === "invalid" || written.code === "rate_limited")) countRefusal(socket);
+        if (isOwnRefusal(written)) countRefusal(socket);
       },
       { threadMute: socket.data.threadMute, replyEdit: socket.data.replyEdit, broadcast: socket.data.broadcast },
     );

@@ -38,7 +38,7 @@ export type UserPermissions = { visibleReplies: boolean };
 export type ThreadOption = { value: string; label: string };
 export const threadOptionLimits = { options: 100, value: 150, label: 75 };
 export const hubFrameBytesLimit = 160 * 1024;
-export const writeTextLimit = 12_000;
+const writeTextLimit = 12_000;
 export type Written = { ok: true; ts?: string } | { ok: false; code: WriteErrorCode; message?: string; unknown?: true };
 
 export type HubToRouter =

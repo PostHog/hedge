@@ -4,11 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SQL } from "bun";
 import { appMention, homeClick, reactionAdded } from "./fake-slack.ts";
-import { refusedWritesPerMinute } from "./hub-connection.ts";
 import { markSweepIntervalMs } from "./router.ts";
 import { connectPairedHub, startTestRouter, TestHub, testBotToken, type TestRouter } from "./test-hub.ts";
-import { writeTextLimit } from "./wire.ts";
-import { writeLimits } from "./writes.ts";
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-writes-"));
 let databases = 0;
@@ -547,11 +544,11 @@ describe("limits and Slack's answers", () => {
     const { one, hub } = await setup();
     const id = await marked(one, hub);
     const answers: string[] = [];
-    for (let index = 0; index < writeLimits.perPersonPerMinute + 1; index += 1) {
+    for (let index = 0; index < 21; index += 1) {
       const answer = await write(hub, id, { action: "post", text: " " });
       answers.push(answer.ok ? "ok" : answer.code);
     }
-    expect(answers).toEqual([...Array.from({ length: writeLimits.perPersonPerMinute }, () => "invalid"), "rate_limited"]);
+    expect(answers).toEqual([...Array.from({ length: 20 }, () => "invalid"), "rate_limited"]);
     one.clock.advance(60_000);
     expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: true });
   });
@@ -559,9 +556,9 @@ describe("limits and Slack's answers", () => {
   test("a hub whose writes the router refuses 40 times in a minute is closed, and a hub under that keeps its socket", async () => {
     const { one, hub } = await setup();
     const id = await marked(one, hub);
-    for (let index = 0; index < refusedWritesPerMinute - 1; index += 1) expect((await write(hub, id, { action: "post", text: " " })).ok).toBe(false);
+    for (let index = 0; index < 39; index += 1) expect((await write(hub, id, { action: "post", text: " " })).ok).toBe(false);
     one.clock.advance(60_000);
-    for (let index = 0; index < refusedWritesPerMinute - 1; index += 1) expect((await write(hub, id, { action: "post", text: " " })).ok).toBe(false);
+    for (let index = 0; index < 39; index += 1) expect((await write(hub, id, { action: "post", text: " " })).ok).toBe(false);
     expect((await write(hub, id, { action: "post", text: " " })).ok).toBe(false);
     expect(await hub.closed).toEqual({ code: 1008, reason: "too many refused writes" });
   });
@@ -571,10 +568,10 @@ describe("limits and Slack's answers", () => {
     await allowPosts(database);
     const id = await marked(one, hub);
     const fence = (length: number) => "`".repeat(length);
-    expect(await write(hub, id, { action: "post", text: fence(writeTextLimit + 1) })).toEqual({ ok: false, code: "invalid" });
-    expect(await write(hub, id, { action: "status", statusKey: "0".repeat(32), text: fence(writeTextLimit + 1) })).toEqual({ ok: false, code: "invalid" });
+    expect(await write(hub, id, { action: "post", text: fence(12_001) })).toEqual({ ok: false, code: "invalid" });
+    expect(await write(hub, id, { action: "status", statusKey: "0".repeat(32), text: fence(12_001) })).toEqual({ ok: false, code: "invalid" });
     expect(slackWrites(one).filter((call) => call.method !== "reactions.get")).toEqual([]);
-    expect((await write(hub, id, { action: "post", text: fence(writeTextLimit) })).ok).toBe(true);
+    expect((await write(hub, id, { action: "post", text: fence(12_000) })).ok).toBe(true);
   });
 
   test("a mark's quota starts when the mark is claimed, so writes refused before the claim neither use it nor end it early", async () => {

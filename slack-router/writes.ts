@@ -40,6 +40,7 @@ export const routerLimits = {
   perSocket: limited(`the router allows at most ${writeLimits.perSocket} writes at once per hub`),
   app: limited(`the router is at its ${writeLimits.app} in-flight writes limit`),
 };
+export const isOwnRefusal = (written: Written) => !written.ok && (written.code === "invalid" || written.message === routerLimits.perPersonPerMinute.message || written.message === routerLimits.perSocket.message);
 export const statusEditsPerMinute = (perMinute: number) => limited(`the router allows at most ${perMinute} status edits per minute`);
 export const statusEditsPerPersonPerMinute = (perMinute: number) => limited(`the router allows at most ${perMinute} status edits per minute per person`);
 export const slackHeldStatusEdits = limited("Slack rate-limited status edits; wait before retrying");
@@ -590,6 +591,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
         counts.wrote(action, written.ok ? "ok" : written.unknown ? "unknown" : written.code);
         reply(written);
       };
+      if (!isLive(socket, writer)) return answer(frame.write?.action ?? "invalid", denied);
       const release = admit(socket, writer);
       if (typeof release !== "function") return answer(frame.write?.action ?? "invalid", release);
       const refuse = (action: string, written: Written) => {
@@ -602,7 +604,6 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
       if (!threadMute && (prepared.action === "unmute" || (prepared.action === "ephemeral" && prepared.muteButton))) return refuse(prepared.action, { ok: false, code: "invalid" });
       if (!features.replyEdit && prepared.action === "edit") return refuse(prepared.action, { ok: false, code: "invalid" });
       if (!features.broadcast && ((prepared.action === "post" && prepared.broadcast) || (prepared.action === "ephemeral" && prepared.broadcastButton))) return refuse(prepared.action, { ok: false, code: "invalid" });
-      if (!isLive(socket, writer)) return refuse(prepared.action, denied);
       const budget = new AbortController();
       const stop = after(writeBudgetMs, () => budget.abort());
       const attempt: Attempt = {};

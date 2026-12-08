@@ -8,7 +8,6 @@ import { credentialClaims, fingerprintOf, issueCredential } from "../../slack-ro
 import { sealToken } from "../../slack-router/seal.ts";
 import { toBase64Url, type HubToRouter } from "../../slack-router/wire.ts";
 import { sharedUserScopes } from "../../slack-router/scopes.ts";
-import { pendingSocketsPerSource } from "../../slack-router/hub-connection.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { slackTrigger } from "./lib/command.ts";
 import { pairDeps, savedKeys, signIn as signInAs } from "./router-testing.ts";
@@ -645,7 +644,7 @@ describe("hedge slack-trigger pair", () => {
       return hub;
     };
     const hubs: TestHub[] = [];
-    while (hubs.length < 100) hubs.push(...(await Promise.all(Array.from({ length: pendingSocketsPerSource }, signedIn))));
+    while (hubs.length < 100) hubs.push(...(await Promise.all(Array.from({ length: 5 }, signedIn))));
     stops.push(() => void hubs.forEach((hub) => hub.close()));
     const home = temp.make("home-");
     const printed: string[] = [];
@@ -823,7 +822,7 @@ describe("hedge slack-trigger pair", () => {
 
   test("says Hedge could not connect, and to check the address or wait, when every handshake slot of its address is taken and the router refuses the connection", async () => {
     const router = await routerUnderTest();
-    const waiting = await Promise.all(Array.from({ length: pendingSocketsPerSource }, () => new Promise<WebSocket>((resolve) => {
+    const waiting = await Promise.all(Array.from({ length: 5 }, () => new Promise<WebSocket>((resolve) => {
       const socket = new WebSocket(new URL("/hub", router.router.url.href.replace(/^http/, "ws")));
       socket.onopen = () => resolve(socket);
     })));

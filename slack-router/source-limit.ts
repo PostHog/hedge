@@ -1,4 +1,4 @@
-import { isIPv4, isIPv6 } from "node:net";
+import { isIPv6 } from "node:net";
 
 const windowMs = 60_000;
 
@@ -37,9 +37,11 @@ export function createSourceLimit(monotonic: () => number, limitPerMinute: Limit
   };
 }
 
-const ipv4Mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i;
+const ipv4Mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/;
 
-const groupsOf = (part: string) => (part === "" ? [] : part.split(":").flatMap((group) => (group.includes(".") ? ["0", "0"] : [group])));
+const groupsOf = (part: string) => (part === "" ? [] : part.split(":"));
+
+const canonicalIPv6 = (address: string) => URL.parse(`http://[${address}]`)?.hostname.slice(1, -1);
 
 function ipv6Prefix(address: string) {
   const [head = "", tail] = address.split("::");
@@ -52,10 +54,16 @@ function ipv6Prefix(address: string) {
     .join(":")}::/64`;
 }
 
+function ipv4Of(high: string, low: string) {
+  const [first, second] = [parseInt(high, 16), parseInt(low, 16)];
+  return [first >> 8, first & 255, second >> 8, second & 255].join(".");
+}
+
 function networkOf(address: string) {
-  const mapped = ipv4Mapped.exec(address)?.[1];
-  if (mapped && isIPv4(mapped)) return mapped;
-  return isIPv6(address) ? ipv6Prefix(address) : address;
+  const canonical = isIPv6(address) ? canonicalIPv6(address) : undefined;
+  if (canonical === undefined) return address;
+  const [, high, low] = ipv4Mapped.exec(canonical) ?? [];
+  return high !== undefined && low !== undefined ? ipv4Of(high, low) : ipv6Prefix(canonical);
 }
 
 export function sourceOf(request: Request, peerAddress: string | undefined, header: string | undefined) {

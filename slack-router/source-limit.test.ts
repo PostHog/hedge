@@ -145,6 +145,7 @@ describe("the limit per source", () => {
     expect(await statusesFrom(["2001:db8:0:2::1"])).toEqual([404]);
     expect(await statusesFrom(["203.0.113.1", "::ffff:203.0.113.1", "203.0.113.1", "::FFFF:203.0.113.1"])).toEqual([404, 404, 404, 429]);
     expect(await statusesFrom(["203.0.113.2"])).toEqual([404]);
+    expect(await statusesFrom(["::ffff:cb00:7102", "0:0:0:0:0:ffff:cb00:7102", "::ffff:cb00:7103", "203.0.113.2"])).toEqual([404, 404, 404, 429]);
   });
 
   test("the hourly counts name the refused requests, never their source", async () => {
