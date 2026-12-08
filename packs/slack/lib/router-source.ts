@@ -157,6 +157,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   let fenced = false;
   let serverShortcuts = false;
   let listing = 0;
+  let refusing = 0;
   const answerClaim = (granted: boolean | Error) => {
     const held = claiming;
     claiming = undefined;
@@ -213,8 +214,14 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   };
   const listThreads = deps.link ? deps.listThreads : undefined;
   const refuseList = async (requestId: string) => {
-    const allowed = !ended.signal.aborted && (await Promise.resolve().then(() => deps.listAllowed?.() ?? true).catch(() => false));
-    if (allowed && !ended.signal.aborted) send({ type: "threads-list", requestId, options: [] });
+    if (refusing >= threadListLimits.running) return;
+    refusing += 1;
+    try {
+      const allowed = !ended.signal.aborted && (await Promise.resolve().then(() => deps.listAllowed?.() ?? true).catch(() => false));
+      if (allowed && !ended.signal.aborted) send({ type: "threads-list", requestId, options: [] });
+    } finally {
+      refusing -= 1;
+    }
   };
   const warm = async (list: (query: string) => Promise<ThreadOption[] | undefined>) => {
     if (listing >= threadListLimits.running) return;

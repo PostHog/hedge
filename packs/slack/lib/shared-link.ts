@@ -1,4 +1,6 @@
+import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { optionalStringSetting, resolvedSettings } from "../../base/lib/settings.ts";
+import { profileFile } from "../../../src/legacy.ts";
 import { fromBase64Url } from "../../../slack-router/wire.ts";
 import type { Secrets } from "../../../src/sdk/index.ts";
 import { isReadOnlyUserGrant } from "../../../slack-router/scopes.ts";
@@ -158,17 +160,44 @@ class StalePairing extends Error {
 
 export type ShortcutConsent = { on: true } | { off: string | undefined };
 
+const originControl = /[\u0000-\u001f\u007f-\u009f]/;
 const exactOrigin = /^https:\/\/[^/\s@?#\\]+\/?$/;
 const loopbackOrigin = /^http:\/\/127\.0\.0\.1(?::\d{1,5})?\/?$/;
 
 export function shortcutConsent(value: string | undefined, pairedRouter: string): ShortcutConsent {
-  const raw = value?.trim() ?? "";
+  const raw = value?.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "") ?? "";
   if (raw === "" || raw === "off") return { off: undefined };
-  const parsed = exactOrigin.test(raw) || loopbackOrigin.test(raw) ? URL.parse(raw) : undefined;
+  const parsed = !originControl.test(raw) && (exactOrigin.test(raw) || loopbackOrigin.test(raw)) ? URL.parse(raw) : undefined;
   const origin = routerAddress(raw)?.origin;
   if (!parsed || !origin || parsed.pathname !== "/") return { off: "slack.shortcuts is not off or the exact https:// address of your router, such as https://router.example.com" };
   if (origin !== routerAddress(pairedRouter)?.origin) return { off: `slack.shortcuts names ${origin}, not the router this hub is paired with, so it does not trust this router yet` };
   return { on: true };
+}
+
+function readProfileSettings(dir: string): Record<string, unknown> | undefined {
+  let fd: number;
+  try {
+    fd = openSync(profileFile(dir), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    return undefined;
+  }
+  try {
+    if (!fstatSync(fd).isFile()) return undefined;
+    const parsed: unknown = JSON.parse(readFileSync(fd, "utf8"));
+    return isRecord(parsed) && isRecord(parsed.settings) ? parsed.settings : isRecord(parsed) && parsed.settings === undefined ? {} : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function liveStringSetting(key: string, env: Record<string, string | undefined>): string | undefined {
+  const dir = env.HEDGE_PROFILE_DIR;
+  if (!dir) return optionalStringSetting(key, env);
+  const settings = readProfileSettings(dir);
+  if (!settings) return undefined;
+  return typeof settings[key] === "string" ? settings[key] : undefined;
 }
 
 export function verbosityOf(env: Record<string, string | undefined>, log: (line: string) => void): Verbosity {
@@ -208,7 +237,7 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
   const readThread = mcpThreads(deps.slackMcp, pairing.user);
   const live = markSource({ ...trigger, slack, router: { write: link.write, readThread, visibleReplies: () => serving && link.visibleReplies(), verbosity: () => effectiveVerbosity(verbosity, link.abilities()) }, paired: { team: pairing.team, user: pairing.user, botId }, activePairing });
   const pairedRouter = routerAddress(pairing.router)!.origin;
-  const consentNow = () => (routerAddress(optionalStringSetting("slack.router", deps.env) ?? "")?.origin === pairedRouter ? shortcutConsent(optionalStringSetting("slack.shortcuts", deps.env), pairedRouter) : { off: "slack.router no longer names the router this hub is paired with" });
+  const consentNow = () => (routerAddress(liveStringSetting("slack.router", deps.env) ?? "")?.origin === pairedRouter ? shortcutConsent(liveStringSetting("slack.shortcuts", deps.env), pairedRouter) : { off: "slack.router no longer names the router this hub is paired with" });
   const consent: ShortcutConsent = deps.shortcuts ? consentNow() : { off: undefined };
   if ("off" in consent && consent.off) log(`shared Slack app: Send to Hedge thread stays off, because ${consent.off}`);
   const consented = async () => !revoked.signal.aborted && !(await changed()) && "on" in consentNow();
@@ -247,7 +276,7 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
   const regrant = async () => {
     const again = await liveGrant(pairing, deps.slackBase, deps.sleep, stop, deps.slackDeadline);
     if ("ok" in again) return (toldUnreachable = false), "ok" as const;
-    if ("refused" in again) return log(`shared Slack app: the shared Slack app passes no marks to this hub, because ${again.refused}: ${pairHere}`), "refused" as const;
+    if ("refused" in again) return revoked.abort(), log(`shared Slack app: the shared Slack app passes no marks to this hub, because ${again.refused}: ${pairHere}`), "refused" as const;
     if (!toldUnreachable && !stop.aborted) log(`shared Slack app: ${unreachableSlack}`);
     toldUnreachable = true;
     return "retry" as const;
@@ -285,10 +314,10 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
 }
 
 async function shortcutsTrusted(env: Record<string, string | undefined>, saved: string | undefined): Promise<boolean> {
-  const router = routerAddress(optionalStringSetting("slack.router", env) ?? "")?.origin;
+  const router = routerAddress(liveStringSetting("slack.router", env) ?? "")?.origin;
   const paired = saved === undefined ? undefined : await usablePairing(saved);
   if (!router || !paired || routerAddress(paired.router)?.origin !== router) return false;
-  return "on" in shortcutConsent(optionalStringSetting("slack.shortcuts", env), paired.router);
+  return "on" in shortcutConsent(liveStringSetting("slack.shortcuts", env), paired.router);
 }
 
 const unreachableSlack = "the shared Slack app passes no marks to this hub yet, because Hedge could not reach Slack to check the pairing's token: it tries again every minute";

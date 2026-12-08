@@ -525,6 +525,23 @@ describe("the hub's side of the router's thread list", () => {
     expect(checks).toEqual([true, false]);
   });
 
+  test("bounds concurrent permission checks during a burst of oversized thread queries", async () => {
+    const gate = deferred<boolean>();
+    let checks = 0;
+    const router = scriptedRouter((frame, send) => {
+      challenge(frame, send);
+      if (frame.type === "proof") send({ type: "ready", claims: true, writes: true, shortcuts: true });
+    });
+    await followWith(router.url, { listThreads: async () => [], listAllowed: () => ((checks += 1), gate.promise), link: routerLink() });
+    await router.until(() => router.heard.some((frame) => frame.type === "proof"));
+    for (let index = 0; index < 6; index += 1) router.push({ type: "list-threads", requestId: `burst-${index}`, query: "x".repeat(201) });
+    while (checks < 2) await settle();
+    await settle();
+    expect(checks).toBe(2);
+    gate.resolve(true);
+    await router.until(() => router.heard.filter((frame) => frame.type === "threads-list").length === 2);
+  });
+
   test.each(["superseded", "re-pair"] as const)("tells the hub when the router ends the pairing with %s", async (reason) => {
     const ended: string[] = [];
     const router = scriptedRouter((frame, send) => {
@@ -770,6 +787,7 @@ function admissionRig({ threads = [openThread("a", { title: "Fix the secret buil
   const deps: ShortcutDeps = {
     owner, statePath, now, log: (line) => void logs.push(line), catalog,
     send: async (thread, message) => {
+      if (typeof answer !== "function" && (await message.beforeDispatch?.()) === false) return { revoked: "withdrawn" };
       sent.push({ thread, commandId: message.commandId, text: message.text });
       await hold;
       if (answer instanceof Error) throw answer;
@@ -943,6 +961,25 @@ describe("a Send to Hedge thread request that reaches the hub", () => {
     await rig.send("shortcut:V0000000002");
     expect(rig.writes.map((write) => write.action)).toEqual(["ephemeral"]);
     expect(ephemeralText(rig.writes[0]!)).toBe(said);
+  });
+
+  test("stops without marking dispatched when Hedge stops during the route preflight", async () => {
+    const stopping = new AbortController();
+    let dispatched = false;
+    const rig = admissionRig({
+      signal: stopping.signal,
+      answer: async (message) => {
+        stopping.abort();
+        if ((await message.beforeDispatch?.()) === false) return { revoked: "withdrawn" };
+        dispatched = true;
+        return { sent: "accepted" };
+      },
+    });
+    expect(await rig.send("shortcut:V0000000002")).toBe("accepted");
+    expect(dispatched).toBe(false);
+    expect(rig.writes).toEqual([]);
+    expect(rig.state().pendingShortcuts?.["shortcut:V0000000002"]?.dispatched).toBeUndefined();
+    expect(rig.state().handled).not.toHaveProperty(["shortcut:V0000000002"]);
   });
 
   test("asks right before the send whether consent still holds, and sends nothing and says nothing when it went away", async () => {
@@ -1151,7 +1188,8 @@ describe("a Send to Hedge thread request across a restart", () => {
     await settle();
     expect(Object.keys(rig.state().pendingShortcuts ?? {})).toHaveLength(7);
     revoking.abort();
-    expect(Object.keys(rig.state().pendingShortcuts ?? {})).toHaveLength(6);
+    expect(Object.keys(rig.state().pendingShortcuts ?? {})).toHaveLength(4);
+    expect(Object.keys(rig.state().handled)).toHaveLength(3);
     slackGate.resolve();
     await Promise.all(works);
     expect([rig.sent, rig.writes]).toEqual([[], []]);
@@ -1209,6 +1247,8 @@ describe("the slack.shortcuts setting", () => {
     ["a scheme without slashes", "https:router.example.com", "off", "slack.shortcuts is not off or the exact https:// address of your router, such as https://router.example.com"],
     ["a backslash", "https://router.example.com\\", "off", "slack.shortcuts is not off or the exact https:// address of your router, such as https://router.example.com"],
     ["a fragment", "https://router.example.com#x", "off", "slack.shortcuts is not off or the exact https:// address of your router, such as https://router.example.com"],
+    ["a trailing nul byte", "https://router.example.com\0", "off", "slack.shortcuts is not off or the exact https:// address of your router, such as https://router.example.com"],
+    ["a control character", "https://router.example.com\u0007", "off", "slack.shortcuts is not off or the exact https:// address of your router, such as https://router.example.com"],
     ["a loopback router of a test", "http://127.0.0.1:8080", "off", "slack.shortcuts names http://127.0.0.1:8080, not the router this hub is paired with, so it does not trust this router yet"],
   ])("%s turns Send to Hedge thread %s", (_case, value, state, why) => {
     const consent = shortcutConsent(value, routerOrigin);
@@ -1216,7 +1256,7 @@ describe("the slack.shortcuts setting", () => {
   });
 });
 
-async function linkRig({ shortcuts, pending, holdSearch, extra, prepare }: { shortcuts?: string; pending?: PendingShortcut[]; holdSearch?: Promise<void>; extra?: Record<string, unknown>; prepare?: (slack: ReturnType<typeof startSlackStub>) => void } = {}) {
+async function linkRig({ shortcuts, pending, holdSearch, holdSend, withProfile, sleep, extra, prepare }: { shortcuts?: string; pending?: PendingShortcut[]; holdSearch?: Promise<void>; holdSend?: Promise<void>; withProfile?: boolean; sleep?: () => Promise<void>; extra?: Record<string, unknown>; prepare?: (slack: ReturnType<typeof startSlackStub>) => void } = {}) {
   const home = temp.make("link-");
   const secrets = secretStore(home, "slack");
   const keys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
@@ -1239,20 +1279,37 @@ async function linkRig({ shortcuts, pending, holdSearch, extra, prepare }: { sho
   const statePath = join(stateDir, "slack-trigger.json");
   const origin = new URL(router.url).origin;
   for (const entry of pending ?? []) holdShortcut(statePath, { ...entry, router: entry.router === "(this router)" ? origin : entry.router, signingKey: entry.signingKey === "(this key)" ? signingKey : entry.signingKey });
-  const settings = (extra: Record<string, unknown> = {}) => JSON.stringify({ "slack.router": router.url, "slack.sharedBotId": "U0000000BOT", "slack.userId": ownerId, ...extra });
-  const env: Record<string, string | undefined> = { HEDGE_SETTINGS: settings({ ...(shortcuts === undefined ? {} : { "slack.shortcuts": shortcuts.replace("(router)", origin) }), ...extra }) };
+  const initialSettings = { "slack.router": router.url, "slack.sharedBotId": "U0000000BOT", "slack.userId": ownerId, ...(shortcuts === undefined ? {} : { "slack.shortcuts": shortcuts.replace("(router)", origin) }), ...extra };
+  const settings = (more: Record<string, unknown> = {}) => JSON.stringify({ "slack.router": router.url, "slack.sharedBotId": "U0000000BOT", "slack.userId": ownerId, ...more });
+  const profileDir = withProfile ? join(home, "profile") : undefined;
+  const profilePath = profileDir ? join(profileDir, "hedge.json") : undefined;
+  if (profileDir && profilePath) {
+    mkdirSync(profileDir, { recursive: true });
+    writeFileSync(profilePath, `${JSON.stringify({ schema: 1, settings: initialSettings }, null, 2)}\n`);
+  }
+  const env: Record<string, string | undefined> = { HEDGE_SETTINGS: JSON.stringify(initialSettings), ...(profileDir ? { HEDGE_PROFILE_DIR: profileDir } : {}) };
   prepare?.(slack);
   const log = watchedLog();
   const sent: Array<{ threadId: string; text: string }> = [];
   const searched: string[] = [];
+  let sendEntered = 0;
   const real = threadCatalog({ read: async (answered, only) => answerAll({ threads: [openThread("a")], unreachable: [] }, answered, only), now: Date.now, log: log.print });
   const catalog = { find: real.find, search: async (query: string) => (searched.push(query), query === "" ? [] : (await holdSearch, real.search(query))) };
-  const shortcutDeps: ShortcutDeps = { owner, statePath, now: Date.now, log: log.print, catalog, send: async (thread, message) => (sent.push({ threadId: thread.threadId, text: message.text }), { sent: "accepted" }) };
+  const shortcutDeps: ShortcutDeps = {
+    owner, statePath, now: Date.now, log: log.print, catalog,
+    send: async (thread, message) => {
+      sendEntered += 1;
+      await holdSend;
+      if ((await message.beforeDispatch?.()) === false) return { revoked: "withdrawn" };
+      sent.push({ threadId: thread.threadId, text: message.text });
+      return { sent: "accepted" };
+    },
+  };
   const tracked: Promise<void>[] = [];
   const stop = new AbortController();
   const noLaunch = Object.assign(async () => ({ failed: "the link rig starts no thread" }), {});
   const deps: SharedLinkDeps = {
-    home, secrets, env, stateDir, slackBase: slack.base, sleep: () => new Promise(() => {}), every: () => () => {},
+    home, secrets, env, stateDir, slackBase: slack.base, sleep: sleep ?? (() => new Promise(() => {})), every: () => () => {},
     trigger: { owner, statePath, now: Date.now, log: log.print, launch: noLaunch },
     track: (work, failed) => void tracked.push(work.catch(failed)),
     stop: stop.signal, slackMcp: async () => { throw new Error("the link rig has no Slack MCP"); }, shortcuts: shortcutDeps,
@@ -1269,7 +1326,7 @@ async function linkRig({ shortcuts, pending, holdSearch, extra, prepare }: { sho
   const state = () => JSON.parse(readFileSync(statePath, "utf8")) as { handled: Record<string, number>; pendingShortcuts?: Record<string, PendingShortcut> };
   const shortcutEvent = (id: string) => ({ type: "event", id, team, event: { type: "hedge_route_to_thread", team, user: ownerId, channel: "C1", ts, message: { text: "Router text that Hedge never sends", user: "U0000000099" }, target: optionValueOf(openThread("a")), instruction: "Check it" } });
   const repair = () => secrets.write("shared", `${JSON.stringify({ ...pairing, credential: `${credential}` }, null, 4)}\n`);
-  return { router, log, sent, searched, slack, env, settings, statePath, state, drain, shortcutEvent, repair, origin, link, stop, tracked };
+  return { router, log, sent, searched, slack, env, settings, profilePath, sendEntered: () => sendEntered, statePath, state, drain, shortcutEvent, repair, origin, link, stop, tracked };
 }
 
 describe("the hub's consent and pairing checks around Send to Hedge thread", () => {
@@ -1409,6 +1466,45 @@ describe("the hub's consent and pairing checks around Send to Hedge thread", () 
     else rig.router.push({ type: change });
     release();
     await rig.log.until((lines) => lines.some((line) => line.includes("Send to Hedge thread is off, or this hub's pairing changed")));
+    await rig.drain();
+    expect(rig.sent).toEqual([]);
+    expect(rig.state().pendingShortcuts).toBeUndefined();
+    expect(rig.state().handled).toHaveProperty(["shortcut:V0000000002"]);
+  });
+
+  test.each([
+    ["turning slack.shortcuts off in hedge.json", (origin: string) => JSON.stringify({ schema: 1, settings: { "slack.router": origin, "slack.shortcuts": "off" } })],
+    ["pointing slack.router at another router in hedge.json", (origin: string) => JSON.stringify({ schema: 1, settings: { "slack.router": "https://other.example.com", "slack.shortcuts": origin } })],
+    ["an unreadable hedge.json", () => "{not json"],
+  ])("%s stops dispatch without restarting or changing HEDGE_SETTINGS", async (_case, nextProfile) => {
+    const gate = deferred<void>();
+    const rig = await linkRig({ shortcuts: "(router)", withProfile: true, holdSend: gate.promise });
+    await rig.log.until((lines) => lines.some((line) => line.includes("connected to the shared Slack app")));
+    const startupEnv = rig.env.HEDGE_SETTINGS;
+    rig.router.push(rig.shortcutEvent("shortcut:V0000000002"));
+    while (rig.sendEntered() < 1) await settle();
+    writeFileSync(rig.profilePath!, nextProfile(rig.origin));
+    gate.resolve();
+    await rig.log.until((lines) => lines.some((line) => line.includes("Send to Hedge thread is off, or this hub's pairing changed")));
+    await rig.drain();
+    expect(rig.env.HEDGE_SETTINGS).toBe(startupEnv);
+    expect(rig.sent).toEqual([]);
+    expect(rig.state().pendingShortcuts).toBeUndefined();
+    expect(rig.state().handled).toHaveProperty(["shortcut:V0000000002"]);
+  });
+
+  test("a Slack token revocation on reconnect stops an already-verified delivery before dispatch", async () => {
+    const gate = deferred<void>();
+    const reconnect = deferred<void>();
+    const rig = await linkRig({ shortcuts: "(router)", holdSend: gate.promise, sleep: () => reconnect.promise });
+    await rig.log.until((lines) => lines.some((line) => line.includes("connected to the shared Slack app")));
+    rig.router.push(rig.shortcutEvent("shortcut:V0000000002"));
+    while (rig.sendEntered() < 1) await settle();
+    rig.slack.failing.set("auth.test", "token_revoked");
+    rig.router.push({ type: "unexpected" });
+    reconnect.resolve();
+    await rig.log.until((lines) => lines.some((line) => line.includes("Slack did not accept the pairing's token")));
+    gate.resolve();
     await rig.drain();
     expect(rig.sent).toEqual([]);
     expect(rig.state().pendingShortcuts).toBeUndefined();
@@ -1567,6 +1663,8 @@ describe("delivery to the machine that runs the picked thread", () => {
     expect(linkedFailure(new T3ToolError("orchestration_error", "lost"))).toEqual({ failed: "linked send failed", unknown: true });
     expect(linkedFailure(new T3ToolError("validation_error", "bad"))).toEqual({ failed: "linked send refused", notSent: true });
     expect(linkedFailure(new T3ToolError("runtime_mode_escalation_denied", "no"))).toEqual({ failed: "linked send refused", notSent: true, approval: true });
+    expect(linkedFailure(new T3ToolError("approval_outcome_unknown", "maybe"))).toEqual({ failed: "linked send failed", unknown: true });
+    expect(linkedFailure(new T3ToolError("runtime_mode_timeout", "maybe"))).toEqual({ failed: "linked send failed", unknown: true });
     expect(linkedFailure(new T3ToolError("orchestration_error", "needs approval from the runtime mode"))).toEqual({ failed: "linked send failed", unknown: true });
     expect(linkedFailure(new Error("T3 answered t3_thread_send with HTTP 502"))).toEqual({ failed: "linked send failed", unknown: true });
   });

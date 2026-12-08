@@ -425,6 +425,7 @@ export function dropPendingShortcuts(statePath: string, now: () => number, log: 
 
 export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): ShortcutAdmission {
   const running = new Set<string>();
+  const active = new Set<string>();
   const { log, statePath } = deps;
   const clean = titleCheck(statePath);
   const waiters: Array<() => void> = [];
@@ -478,11 +479,23 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
       const text = shortcutPrompt(deps.owner.name, link.router, entry, message, context);
       if (text === undefined) return await end("sent nothing: the prompt is longer than T3 takes", [{ text: failures.tooLong }]);
       const shown = shownThread(found.thread.title, found.thread.url, clean());
-      if (!markShortcutDispatched(statePath, eventId, { routeKind: found.thread.route.kind, threadTitle: shown.title, ...(shown.url ? { threadUrl: shown.url } : {}) })) return log(`${at}: sent nothing: the request no longer waits on this hub`);
-      dispatched = true;
-      const beforeDispatch = async () => (await standing()) !== "revoked";
-      const delivered = await deps.send(found.thread, { commandId: commandIdOf(eventId), text, beforeDispatch }).catch((): Delivery => ({ failed: "unexpected" }));
-      if ("revoked" in delivered) return log(`${at}: sent nothing: ${offNow}`), finish(eventId);
+      const waiting = pendingShortcutsOf(statePath)[eventId];
+      if (!waiting || waiting.dispatched) return log(`${at}: sent nothing: the request no longer waits on this hub`);
+      let withdraw: "stopped" | "revoked" | "gone" | undefined;
+      const beforeDispatch = async () => {
+        const now = await standing();
+        if (now === "stopped") return (withdraw = "stopped"), false;
+        if (now === "revoked") return (withdraw = "revoked"), false;
+        if (!markShortcutDispatched(statePath, eventId, { routeKind: found.thread.route.kind, threadTitle: shown.title, ...(shown.url ? { threadUrl: shown.url } : {}) })) return (withdraw = "gone"), false;
+        dispatched = true;
+        return true;
+      };
+      const delivered = await deps.send(found.thread, { commandId: commandIdOf(eventId), text, beforeDispatch }).catch((): Delivery => ({ failed: "unexpected", ...(dispatched ? { unknown: true } : { notSent: true }) }));
+      if ("revoked" in delivered) {
+        if (withdraw === "stopped") return log(`${at}: waits for the next start, because Hedge stops`);
+        if (withdraw === "gone") return log(`${at}: sent nothing: the request no longer waits on this hub`);
+        return log(`${at}: sent nothing: ${offNow}`), finish(eventId);
+      }
       const outcome = outcomeOf(delivered);
       const without = "omitted" in context ? ", without the thread" : "";
       if (outcome.failure) return await end(`${outcome.uncertain ? "outcome unknown" : "sent nothing"}: ${outcome.kind}${without}`, [{ text: outcome.failure }]);
@@ -502,9 +515,11 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
     running.add(entry.eventId);
     return (async () => {
       await acquire();
+      active.add(entry.eventId);
       try {
         await deliver(entry);
       } finally {
+        active.delete(entry.eventId);
         release();
       }
     })().finally(() => running.delete(entry.eventId));
@@ -552,7 +567,7 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
   };
   const sweep = () => {
     try {
-      for (const entry of Object.values(pendingShortcutsOf(statePath))) if (!running.has(entry.eventId)) log(`${entry.eventId}: sends nothing: ${offNow}`), finish(entry.eventId);
+      for (const entry of Object.values(pendingShortcutsOf(statePath))) if (!active.has(entry.eventId)) log(`${entry.eventId}: sends nothing: ${offNow}`), finish(entry.eventId);
     } catch (error) {
       log(`Send to Hedge thread: could not clear the requests that wait on this hub${error instanceof UnsafeTriggerState ? `, because ${error.message}` : ""}`);
     }

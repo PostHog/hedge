@@ -204,11 +204,11 @@ async function localEnvironment(client: T3HttpClient): Promise<string | undefine
   return typeof answer?.environmentId === "string" ? answer.environmentId : undefined;
 }
 
-const approvalCode = /approval|runtime_mode|escalation/;
+const approvalCodes = new Set(["approval_required", "runtime_mode_escalation_denied"]);
 const rejectedCodes = new Set(["invalid_params", "invalid_arguments", "invalid_request", "capability_denied", "not_found", "thread_not_found", "validation_error"]);
 export const linkedFailure = (error: unknown): Delivery => {
   if (!(error instanceof T3ToolError)) return { failed: "linked send failed", unknown: true };
-  if (approvalCode.test(error.code)) return { failed: "linked send refused", notSent: true, approval: true };
+  if (approvalCodes.has(error.code)) return { failed: "linked send refused", notSent: true, approval: true };
   return rejectedCodes.has(error.code) ? { failed: "linked send refused", notSent: true } : { failed: "linked send failed", unknown: true };
 };
 
