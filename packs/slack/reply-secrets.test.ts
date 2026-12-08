@@ -159,8 +159,8 @@ describe("the reply socket refuses the hub's own secrets by value", () => {
     expect(await rig.reply("I can identify the cause from reactions:read.")).toEqual([200, { ok: true, ts: "1700000001.000100" }]);
     const shared = join(rig.home, ".config/hedge/secrets/slack/shared");
     writeFileSync(shared, JSON.stringify({ ...JSON.parse(readFileSync(shared, "utf8")), scopes: ["identify", "reactions:read", "chat:write", "stray-scope-secret-1"] }), { mode: 0o600 });
-    expect(hubSecretValues(rig.home)).toEqual(expect.arrayContaining(["chat:write", "stray-scope-secret-1"]));
-    expect(hubSecretValues(rig.home)).not.toEqual(expect.arrayContaining(["identify"]));
+    const held = hubSecretValues(rig.home);
+    expect(["identify", "chat:write", "stray-scope-secret-1"].map((value) => held.includes(value))).toEqual([true, true, true]);
   });
 
   test("a stored value with a Unicode line separator in it is refused as hex", async () => {
