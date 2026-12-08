@@ -40,7 +40,8 @@ const signedNow = (one: TestRouter, body: string): Signed => {
   return { body, headers: { "x-slack-request-timestamp": String(timestamp), "x-slack-signature": slackSignature(signingSecret, timestamp, body) } };
 };
 const formOf = (payload: unknown) => new URLSearchParams({ payload: JSON.stringify(payload) }).toString();
-const postTo = (one: TestRouter, path: string, { body, headers }: Signed) => fetch(new URL(path, one.router.url), { method: "POST", headers, body });
+const contentTypeOf = (body: string) => (body.startsWith("{") ? "application/json" : "application/x-www-form-urlencoded");
+const postTo = (one: TestRouter, path: string, { body, headers }: Signed) => fetch(new URL(path, one.router.url), { method: "POST", headers: { "content-type": contentTypeOf(body), ...headers }, body });
 const visibleRepliesOf = (database: SQL) => database`SELECT visible_replies FROM user_settings WHERE user_id = ${person.user}`;
 
 let requests = 0;
@@ -166,6 +167,16 @@ describe("a signed request sent again", () => {
     const mark = reactionAdded(team, person.user);
     await one.slack.send(mark);
     expect(await hub.next()).toMatchObject({ type: "event", id: mark.event_id });
+  });
+
+  test("to the interactions endpoint after the router answered 500 gets 401, so a click that may have landed never runs twice", async () => {
+    const { one, database } = await setup();
+    const click = signedNow(one, formOf(homeClick(team, person.user, "on", "1700000300.000001")));
+    await database`ALTER TABLE user_settings RENAME TO user_settings_aside`;
+    expect((await postTo(one, "/slack/interactions", click)).status).toBe(500);
+    await database`ALTER TABLE user_settings_aside RENAME TO user_settings`;
+    expect((await postTo(one, "/slack/interactions", click)).status).toBe(401);
+    expect(await visibleRepliesOf(database)).toEqual([{ visible_replies: 0 }]);
   });
 
   test("to the events endpoint after the router answered 500 is taken, so Slack's retry of a failed channel move runs", async () => {
