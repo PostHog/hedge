@@ -1066,16 +1066,50 @@ test("gate --preview-judge weighs an accepted judge gap's condition", async () =
 test("gate --preview-judge writes no gate row and leaves the proof tree alone", async () => {
   const pr = await previewable();
   fakeModel(pr, "JUDGE", verdict());
-  const gateRows = () => existsSync(ledgerPath(pr.home)) ? readFileSync(ledgerPath(pr.home), "utf8").split("\n").filter((line) => line.includes('"type":"gate"')).length : 0;
+  const gateRows = async () => (await pr.decide("gates", "--json")).output.split("\n").filter((line) => line.startsWith("{")).length;
   await reviewHead(pr);
   const proofTree = join(pr.home, ".local/state/hedge/proof/example/product/42");
   const treeBefore = readdirSync(proofTree, { recursive: true }).sort();
-  const rowsBefore = gateRows();
+  const rowsBefore = await gateRows();
   expect((await pr.hedge("gate", "--preview-judge")).code).toBe(0);
-  expect(gateRows()).toBe(rowsBefore);
+  expect(await gateRows()).toBe(rowsBefore);
   expect(readdirSync(proofTree, { recursive: true }).sort()).toEqual(treeBefore);
   expect((await pr.hedge("gate")).code).toBe(0);
-  expect(gateRows()).toBeGreaterThan(rowsBefore);
+  expect(await gateRows()).toBeGreaterThan(rowsBefore);
+});
+
+test("gate --preview-judge passes a failing verdict that an accepted judge gap covers", async () => {
+  const pr = await previewable();
+  await pr.hedge("gap", "--kind", "judge", "--reason", "The judge reads feature.txt as code");
+  pr.chooseGap("judge", "The judge reads feature.txt as code");
+  await acceptGap(pr, "judge", "--condition", "feature.txt holds copy only");
+  fakeModel(pr, "JUDGE", verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: [] } }));
+  const preview = await pr.hedge("gate", "--preview-judge");
+  expect(preview.code).toBe(0);
+  expect(preview.output).toContain("judge gap: accepted");
+  expect(lastLine(preview.output)).toBe(`judge preview: pass. ${previewNote}`);
+});
+
+test("gate --preview-judge fails when the judge finds an accepted gap's condition broken", async () => {
+  const pr = await previewable();
+  await pr.hedge("gap", "--kind", "judge", "--reason", "The judge reads feature.txt as code");
+  pr.chooseGap("judge", "The judge reads feature.txt as code");
+  const id = /\[(d-[0-9a-f]+)\]/.exec((await acceptGap(pr, "judge", "--condition", "feature.txt holds copy only")).output)![1]!;
+  fakeModel(pr, "JUDGE", verdict({ owed: { verdict: "fail", reason: `HEAD breaks the condition of decision ${id}: feature.txt now holds code`, citations: [] } }));
+  const preview = await pr.hedge("gate", "--preview-judge");
+  expect(preview.code).toBe(1);
+  expect(preview.output).toContain(`judge gap: not accepted (the judge finds the condition of decision ${id} broken)`);
+  expect(lastLine(preview.output)).toBe(`judge preview: fail. ${previewNote}`);
+});
+
+test("gate --preview-judge prints the judge's verdict when the thread's mode cannot be read", async () => {
+  const pr = await previewable();
+  fakeModel(pr, "JUDGE", verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: [] } }));
+  pr.t3.threads = async () => { throw new Error("T3 is down"); };
+  const preview = await pr.hedge("gate", "--preview-judge");
+  expect(preview.code).toBe(1);
+  expect(preview.output).toContain("judge owed: fail: feature.txt is code, not docs");
+  expect(lastLine(preview.output)).toBe(`judge preview: fail. ${previewNote}`);
 });
 
 test("gate --preview-judge carries a review without writing the carried record", async () => {

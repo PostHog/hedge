@@ -463,7 +463,7 @@ unavailable when the judge gives no verdict, until hedge proof require records t
 first), and while the decision ledger cannot be read; stale means the PR's head moved while the judge ran, so preview
 again. It takes no other gate option. It saves no gate result and shares nothing to the decision ledger. Its verdicts
 live apart from the gate's, so a failed preview spends no judge budget, and the gate asks the judge again. It exits 0
-when the judge passes and 1 otherwise. Without it, exit 0 only on a pass: 1 means the owed proofs are not recorded, a proof is missing, the commit
+when the judge passes, or when an accepted judge gap covers its failing verdict, and 1 otherwise. Without it, exit 0 only on a pass: 1 means the owed proofs are not recorded, a proof is missing, the commit
 is not reviewed, a blocker or major finding has no answer, a "## Known issues" section of the PR body lists a blocker
 or misses a finding answered known, the PR body has neither a Decisions table (Question | Answer | Who | Where) nor
 the line "No load-bearing decisions." where the body renders as GitHub Markdown, not in code or a comment,
