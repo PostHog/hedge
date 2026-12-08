@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { startT3Stub } from "../../src/integrations/t3/testing.ts";
 import { tempDirs } from "../../src/testing/git.ts";
-import type { RouterWriteAction } from "../../slack-router/wire.ts";
-import { type Verbosity } from "./lib/reply.ts";
+import type { RouterWriteAction, Written } from "../../slack-router/wire.ts";
+import { newerTokenHint, type Verbosity } from "./lib/reply.ts";
+import { serveReplies } from "./lib/reply-socket.ts";
 import { slackTrigger, type SlackCommandDeps } from "./lib/command.ts";
 import { launchHere, launchOnNodes, type Launch, type LaunchRequest, type SendAnswer, type SendRequest } from "./lib/launch.ts";
 import { markSource } from "./lib/shared.ts";
@@ -45,9 +46,9 @@ type State = {
   replyTokenHashes?: Record<string, { threadUrl?: string; threadTitle?: string; statusKey?: string }>;
 };
 
-type Rig = { auth?: string; statePath?: string; sends?: SendAnswer[]; holdLaunch?: Promise<void>; holdSend?: Promise<void>; active?: () => { team: string; user: string } | "missing" | "unreadable"; launch?: Launch; title?: (threadId: string) => Promise<string>; verbosity?: Verbosity; threadMute?: boolean };
+type Rig = { auth?: string; statePath?: string; sends?: SendAnswer[]; holdLaunch?: Promise<void>; holdSend?: Promise<void>; active?: () => { team: string; user: string } | "missing" | "unreadable"; launch?: Launch; title?: (threadId: string) => Promise<string>; verbosity?: Verbosity; threadMute?: boolean; fingerprint?: string };
 
-function rig(thread: Message[], { auth = ownerId, statePath = join(temp.make("state-"), "slack-trigger.json"), sends = [], holdLaunch, holdSend, active, launch: given, title, verbosity, threadMute }: Rig = {}) {
+function rig(thread: Message[], { auth = ownerId, statePath = join(temp.make("state-"), "slack-trigger.json"), sends = [], holdLaunch, holdSend, active, launch: given, title, verbosity, threadMute, fingerprint }: Rig = {}) {
   const token = `xoxp-test-${auth.toLowerCase()}`;
   const slack = startSlackStub(thread, auth, token, team);
   stops.push(slack.stop);
@@ -75,7 +76,7 @@ function rig(thread: Message[], { auth = ownerId, statePath = join(temp.make("st
   launch.canReply = true;
   let events = 0;
   const source = markSource({
-    owner, paired: { team, user: auth, botId }, statePath, now: () => now, log: (line) => logged.push(line),
+    owner, paired: { team, user: auth, botId, ...(fingerprint ? { fingerprint } : {}) }, statePath, now: () => now, log: (line) => logged.push(line),
     slack: slackApi(token, slack.base, async () => {}),
     router: { write: async (eventId, action) => (written.push({ eventId, ...action }), { ok: true }), readThread: async () => { throw new Error("no read"); }, visibleReplies: () => true, ...(verbosity ? { verbosity: () => verbosity } : {}), ...(threadMute ? { threadMute: () => true } : {}) },
     launch,
@@ -95,11 +96,27 @@ function rig(thread: Message[], { auth = ownerId, statePath = join(temp.make("st
 }
 
 const tokenIn = (text: string) => text.match(/--token ([0-9a-f]{64})/)?.[1];
+const hubStatePath = () => {
+  const home = temp.make("home-");
+  mkdirSync(join(home, ".local/state/hedge/slack"), { recursive: true, mode: 0o700 });
+  return join(home, ".local/state/hedge/slack/slack-trigger.json");
+};
+
+async function replies(statePath: string, answer: Written = { ok: true }, fingerprint?: string) {
+  const writes: Array<{ eventId: string } & RouterWriteAction> = [];
+  const server = await serveReplies({
+    home: dirname(dirname(dirname(dirname(statePath)))), stateDir: dirname(statePath), statePath, paired: { team, user: ownerId, ...(fingerprint ? { fingerprint } : {}) }, stillPaired: async () => true, now: () => 1_700_000_200_000, log: () => {}, verbosity: "live",
+    link: { write: async (eventId, action) => (writes.push({ eventId, ...action }), answer), takesWrites: () => true, visibleReplies: () => true },
+  });
+  stops.push(() => server.stop());
+  const ask = (path: string) => (token: string, text: string) => fetch(`http://localhost${path}`, { unix: server.path, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token, text }) }).then((response) => response.json());
+  return { writes, reply: ask("/reply"), status: ask("/status") };
+}
 const threadKey = (ts = root, user = ownerId) => `${team}:${user}:C1:${ts}`;
 
 describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
   test("sends the owner's second mention to the same T3 thread with a fresh reply token, keeps the status key, and links the token to the thread", async () => {
-    const hub = rig([said(root, "why does checkout fail?"), said(second, "also check the cart")]);
+    const hub = rig([said(root, "why does checkout fail?"), said(second, "also check the cart")], { statePath: hubStatePath() });
     await hub.admit(mention(root));
     const first = hub.state();
 
@@ -117,30 +134,32 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     expect(statusKey).toMatch(/^[0-9a-f]{32}$/);
     expect(newToken).not.toBe(tokenIn(hub.launches[0]!.prompt));
     expect(state.threads![threadKey()]).toMatchObject({ threadId: "thread-1", statusKey, title: "Title of thread-1", url: urlOf("thread-1") });
-    expect(state.replyTokenHashes![sha256(newToken)]).toMatchObject({ threadUrl: urlOf("thread-1"), threadTitle: "Title of thread-1", statusKey });
-    expect(state.replyTokenHashes![sha256(tokenIn(hub.launches[0]!.prompt)!)]!.statusKey).toBe(statusKey);
+    const socket = await replies(hub.statePath);
+    const link = { url: urlOf("thread-1"), label: "Title of thread-1" };
+    expect([await socket.reply(newToken, "one"), await socket.status(tokenIn(hub.launches[0]!.prompt)!, "two"), await socket.status(newToken, "three")]).toEqual([{ ok: true }, { ok: true }, { ok: true }]);
+    expect(socket.writes.map(({ eventId: _, ...write }) => write)).toEqual([{ action: "post", text: "one", link }, { action: "status", statusKey, text: "two", link }, { action: "status", statusKey, text: "three", link }]);
     expect(state.pending).toEqual({});
     expect(hub.reacted()).toEqual(["eyes", "eyes"]);
     expect(hub.told().at(-1)).toBe(`Follow-up accepted in <${urlOf("thread-1")}|Title of thread-1>.`);
   });
 
   test("at slack.verbosity live, the follow-up posts no new first status, names its one new token, and only the Started reply has the Mute button", async () => {
-    const hub = rig([said(root, "why does checkout fail?"), said(second, "also check the cart")], { verbosity: "live", threadMute: true });
+    const hub = rig([said(root, "why does checkout fail?"), said(second, "also check the cart")], { verbosity: "live", threadMute: true, statePath: hubStatePath(), fingerprint: "pairing-1" });
     await hub.admit(mention(root));
     hub.later(1_000);
     await hub.admit(mention(second));
 
-    const state = hub.state() as State & { replyTokenHashes: Record<string, { threadKey?: string; seq?: number; statusKey?: string }> };
+    const state = hub.state();
     const [firstToken, newToken] = [tokenIn(hub.launches[0]!.prompt)!, tokenIn(hub.sent[0]!.text)!];
-    const [firstHash, newHash] = [sha256(firstToken), sha256(newToken)];
     const statusKey = state.threads![threadKey()]!.statusKey;
     expect(hub.written.filter((one) => one.action === "status")).toEqual([{ eventId: "Ev1", action: "status", statusKey, text: ":hourglass_flowing_sand: Working on it..." }]);
     expect(hub.sent[0]!.text.split(newToken).length - 1).toBe(1);
     expect(hub.sent[0]!.text).toContain("This follow-up has a new reply token. Use it for any Slack reply from now on, not the token of an earlier message.");
     expect(hub.sent[0]!.text).toContain("Each status you send edits the status message in this Slack thread in place, or posts it when there is none yet.");
     expect(hub.sent[0]!.text).not.toContain("Hedge already posted the status message");
-    expect([state.replyTokenHashes[firstHash]!.threadKey, state.replyTokenHashes[newHash]!.threadKey]).toEqual([threadKey(), threadKey()]);
-    expect([state.replyTokenHashes[firstHash]!.seq, state.replyTokenHashes[newHash]!.seq]).toEqual([1, 2]);
+    const refusal = { ok: false as const, code: "denied" as const, message: "the router refused it" };
+    const socket = await replies(hub.statePath, refusal, "pairing-1");
+    expect([await socket.reply(firstToken, "one"), await socket.reply(newToken, "two")]).toEqual([{ ...refusal, message: `${refusal.message} (${newerTokenHint})` }, refusal]);
     expect(hub.written.filter((one) => one.action === "ephemeral").map((one) => "muteButton" in one && one.muteButton === true)).toEqual([true, false]);
   });
 
