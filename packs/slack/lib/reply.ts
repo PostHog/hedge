@@ -165,8 +165,9 @@ function renderedVariants(text: string, base: string | undefined): string[] {
     variants.add(visibleMarkdown(base));
   }
   const hosts = new Set(defaultLinkHosts);
-  const lower = text.toLowerCase();
-  for (let at = lower.indexOf("https://"); at !== -1; ) {
+  const scheme = /https:\/\//gi;
+  for (let match = scheme.exec(text); match !== null; match = scheme.exec(text)) {
+    const at = match.index;
     let end = at + 8;
     let balance = 0;
     for (; end < text.length; end += 1) {
@@ -183,7 +184,7 @@ function renderedVariants(text: string, base: string | undefined): string[] {
       variants.add(parsed.href);
       if (isDnsHostname(parsed.hostname)) hosts.add(parsed.hostname);
     }
-    at = lower.indexOf("https://", end);
+    scheme.lastIndex = end;
   }
   if (hosts.size > defaultLinkHosts.length) {
     const wide = renderPost(text, [...hosts]);

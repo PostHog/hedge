@@ -512,11 +512,13 @@ describe("the reply socket on the hub", () => {
     const rig = await socketRig({ scan: (text) => (text === joined ? ["custom token"] : []) });
     const result = await rig.reply("see [doc](https://custom.example/drop/../secret-token)");
     const adjacentResult = await rig.reply("(https://first.example/ok)(https://custom.example/drop/../secret-token)");
+    const unicodeResult = await rig.reply("\u0130 [doc](HTTPS://custom.example/drop/../secret-token)");
     const labelRig = await socketRig({ scan: (text) => (text === "<https://custom.example/a|x ¦ y>" ? ["custom label"] : []) });
     const labelResult = await labelRig.reply("[x | y](https://custom.example/a)");
 
     expect(result).toEqual([400, { ok: false, code: "invalid", message: "it looks like it holds a custom token" }]);
     expect(adjacentResult).toEqual([400, { ok: false, code: "invalid", message: "it looks like it holds a custom token" }]);
+    expect(unicodeResult).toEqual([400, { ok: false, code: "invalid", message: "it looks like it holds a custom token" }]);
     expect(labelResult).toEqual([400, { ok: false, code: "invalid", message: "it looks like it holds a custom label" }]);
     expect(rig.writes).toHaveLength(0);
     expect(labelRig.writes).toHaveLength(0);
