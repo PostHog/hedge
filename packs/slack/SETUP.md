@@ -40,11 +40,13 @@ no hub, the trigger runs on that Mac while it is awake; run steps 3 and 4
    [`hedge.png`](https://posthog.github.io/hedge/assets/emoji/hedge.png)
    (128 x 128 PNG, upload steps on
    [Hedge in Slack](https://posthog.github.io/hedge/slack/#emoji)) and adds it
-   once from Slack's emoji picker (**Add Emoji** -> **Upload Image**) with the
-   name `hedge`. If custom emoji uploads are restricted, ask a workspace owner
-   or admin to add it. Then run `hedge set slack.emoji=hedge` on the hub (or
-   directly on the Mac when there is no hub), unless the profile already sets
-   it through a team pack.
+   once from Slack desktop's emoji picker (**Add Emoji** -> **Upload Image**,
+   name it `hedge`, and click **Save**), or from the workspace name menu
+   (**Tools & settings** -> **Customize workspace** -> **Emoji** -> **Add Custom
+   Emoji**, upload `hedge.png`, name it `hedge`, and click **Save**). If you do
+   not see the option, ask a workspace owner or admin to upload it. Then run
+   `hedge set slack.emoji=hedge` on the hub (or directly on the Mac when there
+   is no hub), unless the profile already sets it through a team pack.
 
 [Start a thread from Slack](https://github.com/PostHog/hedge/blob/main/docs/slack.md)
 explains the rest.

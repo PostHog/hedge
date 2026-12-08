@@ -527,7 +527,7 @@ ${player}`;
     const href = `${root}assets/emoji/hedge.png`;
     const steps = [
       "Download <code>hedge.png</code>.",
-      "In Slack desktop, click the emoji icon in any message box and choose <strong>Add Emoji</strong>. You can also open your workspace name, then <strong>Tools &amp; settings</strong> and <strong>Customize workspace</strong>. If you do not see the option, ask a workspace owner or admin to upload it.",
+      "In Slack desktop, click the emoji icon in any message box and choose <strong>Add Emoji</strong>. You can also open your workspace name, then <strong>Tools &amp; settings</strong>, <strong>Customize workspace</strong>, <strong>Emoji</strong>, and <strong>Add Custom Emoji</strong>. If you do not see the option, ask a workspace owner or admin to upload it.",
       "Choose <strong>Upload Image</strong>, select <code>hedge.png</code>, name it <code>hedge</code>, and click <strong>Save</strong>.",
       "Run <code>hedge set slack.emoji=hedge</code> on your hub (or on a lone Mac with no hub). Skip this if your team pack already sets it, or use any other emoji name you prefer.",
     ];
