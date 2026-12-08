@@ -69,6 +69,13 @@ function clean(text: string): string {
     .slice(0, 1500);
 }
 
+const oneLine = (text: string) => text.trim().replace(/\s*[\n\r\v\f\u0085\u2028\u2029]\s*/g, " / ");
+
+function tagOf(message: Line, recipient: Recipient): string {
+  if (message.authorId === recipient.id) return "(recipient)";
+  return message.authorId ? `(other, ${message.authorId})` : "(other)";
+}
+
 async function conversation(slack: SlackReads, mention: Mentioned, checkpoint: number, names: Names): Promise<Conversation> {
   const until = Number(mention.ts) + checkpoint * 60;
   const { before, after } = await around(slack, mention, until);
@@ -86,8 +93,9 @@ function render(talk: Conversation, checkpoint: number, facts?: PrFacts): string
   const { recipient, ts } = talk;
   const beforeTs = new Set(talk.before.map((message) => message.ts));
   const head = talk.head.filter((message) => !beforeTs.has(message.ts));
-  const line = (message: Line, mark = "") => `${mark}[${stamp(message.ts)}] ${message.author}: ${clean(message.text)}`;
+  const line = (message: Line, mark = "") => `${mark}[${stamp(message.ts)}] ${tagOf(message, recipient)} ${oneLine(message.author)}: ${oneLine(clean(message.text))}`;
   const mine = [...(talk.threadReply ? [] : head), ...talk.before].filter((message) => message.authorId === recipient.id).map((message) => Number(message.ts));
+  const since = talk.after.filter((message) => message.authorId === recipient.id).map((message) => Number(message.ts));
   return [
     `Recipient: ${recipient.name}${recipient.title ? ` (${recipient.title})` : ""}`,
     `Channel: #${talk.channelName}`,
@@ -105,6 +113,9 @@ function render(talk: Conversation, checkpoint: number, facts?: PrFacts): string
       ? `Fact: the recipient last posted in this conversation ${((Number(ts) - Math.max(...mine)) / 60).toFixed(0)} minutes before the mention.`
       : "Fact: the recipient has not posted in this conversation before the mention.",
     ...(facts ? prFactLines(facts, Number(ts) + checkpoint * 60) : []),
+    since.length
+      ? `Fact: the recipient posted ${((Math.min(...since) - Number(ts)) / 60).toFixed(0)} minutes after the mention.`
+      : "Fact: the recipient has posted nothing after the mention.",
   ].join("\n");
 }
 
