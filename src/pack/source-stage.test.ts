@@ -56,11 +56,11 @@ describe("quarantined fetch", () => {
     expect(readdirSync(quarantine)).toEqual([]);
   });
 
-  test("a skills-only source is fetched as its skills folder alone, so files outside it cannot refuse it", async () => {
+  test("a skills-only source is checked as its skills folder and setup guide alone, so other files cannot refuse it", async () => {
     const docs = Object.fromEntries(Array.from({ length: 201 }, (_, index) => [`docs/d${index}.md`, "x\n"]));
-    const source = served({ ...docs, "skills/jot/SKILL.md": "x\n", "CHANGELOG.md": "x".repeat(64 * 1024 + 1), "CLAUDE.md": "x\n" }, { links: { "AGENTS.md": "CLAUDE.md" } });
+    const source = served({ ...docs, "skills/jot/SKILL.md": "x\n", "SETUP.md": "x\n", "CHANGELOG.md": "x".repeat(64 * 1024 + 1), "CLAUDE.md": "x\n" }, { links: { "AGENTS.md": "CLAUDE.md" } });
     const result = fetched(await quarantinedFetch(source.url, undefined, temp.make(), { env: source.env }));
-    expect(result.entries.map((entry) => entry.path)).toEqual(["skills/jot/SKILL.md"]);
+    expect(result.entries.map((entry) => entry.path)).toEqual(["SETUP.md", "skills/jot/SKILL.md"]);
   });
 
   test("a pack source is still checked as a whole tree", async () => {

@@ -327,7 +327,10 @@ function parseTree(bytes: Uint8Array): { entries: ListedEntry[]; problems: strin
   return { entries, problems };
 }
 
-const inspectedTree = (tree: { entries: ListedEntry[]; problems: string[] }) => ({ entries: inspectedEntries(tree.entries), problems: tree.problems });
+function parseInspectedTree(bytes: Uint8Array) {
+  const tree = parseTree(bytes);
+  return { entries: inspectedEntries(tree.entries), problems: tree.problems };
+}
 
 const fetchFlags = ["fetch", "-q", "--depth", "1", "--no-tags"];
 
@@ -359,14 +362,14 @@ async function fetchedBlobsOrRefusal(dir: string, ctx: RunContext, git: Git, url
   await boundedFetch(dir, ctx, "--filter=blob:none", url, commitSha, maxTreePackBytes, maxTreePackBytes);
   if (text(await git(["rev-parse", "--verify", `${commitSha}^{commit}`], maxControlBytes)).trim() !== commitSha) throw new Error(`${commitSha} is not a commit`);
   await checkMetadataSizes(git, commitSha);
-  const layout = inspectedTree(parseTree(await git(["ls-tree", "-r", "-z", commitSha], maxListingBytes)));
+  const layout = parseInspectedTree(await git(["ls-tree", "-r", "-z", commitSha], maxListingBytes));
   const layoutProblems = [...layout.problems, ...validateTreeLayout(layout.entries)];
   if (layoutProblems.length) return { refused: layoutProblems };
   await boundedFetch(dir, ctx, `--filter=blob:limit=${sourceLimits.imageBytes + 1}`, url, commitSha, maxBlobPackBytes, maxTreePackBytes + maxBlobPackBytes);
   const missing = new Set(text(await git(["rev-list", "--objects", "--missing=print", commitSha], maxListingBytes)).split("\n").filter((line) => line.startsWith("?")).map((line) => line.slice(1).trim()));
   const oversized = layout.entries.filter((entry) => missing.has(entry.oid)).map((entry) => `${entry.path} is over the 512 KB fetch limit`);
   if (oversized.length) return { refused: oversized };
-  const listed = inspectedTree(parseTree(await git(["ls-tree", "-r", "-l", "-z", commitSha], maxListingBytes)));
+  const listed = parseInspectedTree(await git(["ls-tree", "-r", "-l", "-z", commitSha], maxListingBytes));
   const problems = [...listed.problems, ...validateTreeEntries(listed.entries)];
   return problems.length ? { refused: problems } : { entries: listed.entries };
 }

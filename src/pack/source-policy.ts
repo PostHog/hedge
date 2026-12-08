@@ -200,9 +200,10 @@ export function validateTreeLayout(entries: ReadonlyArray<Omit<TreeEntry, "size"
 }
 
 const isUnder = (folder: string) => (entry: { path: string }) => entry.path.toLowerCase().startsWith(`${folder}/`);
+const isSetupGuide = (entry: { path: string }) => entry.path.toLowerCase() === "setup.md";
 
 export function inspectedEntries<T extends { path: string }>(entries: ReadonlyArray<T>): T[] {
-  return entries.some(isUnder("packs")) ? [...entries] : entries.filter(isUnder("skills"));
+  return entries.some(isUnder("packs")) ? [...entries] : entries.filter((entry) => isUnder("skills")(entry) || isSetupGuide(entry));
 }
 
 export function validateTreeEntries(entries: ReadonlyArray<TreeEntry>): string[] {
