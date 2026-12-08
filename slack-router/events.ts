@@ -9,6 +9,7 @@ export const shortcutEventPrefix = "shortcut:";
 const routedTypes = new Set([...slackEvents.bot, ...slackEvents.user]);
 const dedupeMs = 60 * 60_000;
 export const deliveredLimit = 10_000;
+export const channelMoveDeadlineMs = 2_500;
 
 type EventsOptions = {
   signingSecret: string;
@@ -18,7 +19,7 @@ type EventsOptions = {
   counts: Counts;
   routes: Pick<ReturnType<typeof createRoutes>, "deliver"> & { placeOf?: (person: Person, id: string, generation?: number) => MarkPlace | undefined };
   home: Pick<ReturnType<typeof createHome>, "opened" | "mentioned">;
-  channelMoved?: (team: string, from: string, to: string) => void;
+  channelMoved?: (team: string, from: string, to: string) => Promise<boolean>;
 };
 type Delivered = MarkPlace & { generation?: number; receivedAt: number };
 
@@ -68,23 +69,31 @@ export function createSlackEvents({ signingSecret, team: allowedTeam, now, monot
   };
   const isDuplicate = (id: string) => {
     forgetOld();
-    if (seen.has(id)) return true;
-    seen.set(id, monotonic());
-    return false;
+    if (!seen.has(id)) return false;
+    counts.add("duplicates");
+    return true;
   };
-  const receive = (envelope: Record<string, unknown>, isRetry: boolean) => {
+  const moved = async (event: Record<string, unknown>) => {
+    const { old_channel_id: from, new_channel_id: to } = event;
+    if (event.type !== "channel_id_changed" || !isMovableChannel(from) || !isMovableChannel(to) || from === to || !channelMoved) return true;
+    return channelMoved(allowedTeam, from, to);
+  };
+  const receive = async (envelope: Record<string, unknown>, isRetry: boolean) => {
     const { event_id: id, team_id: team, event } = envelope;
-    if (typeof id !== "string" || id.startsWith(shortcutEventPrefix) || team !== allowedTeam || !isRecord(event) || typeof event.type !== "string" || !isFromWorkspace(allowedTeam, event) || event.bot_id !== undefined) return;
+    if (typeof id !== "string" || id.startsWith(shortcutEventPrefix) || team !== allowedTeam || !isRecord(event) || typeof event.type !== "string" || !isFromWorkspace(allowedTeam, event) || event.bot_id !== undefined) return true;
     if (isRetry) counts.add("retried");
-    if (isDuplicate(id)) return counts.add("duplicates");
+    if (isDuplicate(id)) return true;
+    if (!(await moved(event))) return false;
+    if (isDuplicate(id)) return true;
+    seen.set(id, monotonic());
     counts.received(event.type);
     if (event.type === "app_home_opened" && event.tab === "home" && isText(event.user)) home.opened({ team: allowedTeam, user: event.user });
-    if (event.type === "channel_id_changed" && isMovableChannel(event.old_channel_id) && isMovableChannel(event.new_channel_id) && event.old_channel_id !== event.new_channel_id) channelMoved?.(allowedTeam, event.old_channel_id, event.new_channel_id);
-    if (!routedTypes.has(event.type) || !isText(event.user)) return;
+    if (!routedTypes.has(event.type) || !isText(event.user)) return true;
     if (event.type === "app_mention" && isText(event.channel)) home.mentioned({ team: allowedTeam, user: event.user }, event.channel, isText(event.thread_ts) ? event.thread_ts : undefined, namesLocalActor(allowedTeam, envelope, event));
     const place = placeOf(event);
     const kept = routes.deliver(event.user, { type: "event", id, team, event }, place ? { place } : undefined);
     if (kept && place) keepPlace({ team, user: event.user }, id, place);
+    return true;
   };
 
   return {
@@ -94,7 +103,7 @@ export function createSlackEvents({ signingSecret, team: allowedTeam, now, monot
       const envelope = parseJson(body);
       if (!isRecord(envelope)) return new Response(null, { status: 400 });
       if (envelope.type === "url_verification" && typeof envelope.challenge === "string") return Response.json({ challenge: envelope.challenge });
-      if (envelope.type === "event_callback") receive(envelope, /^[1-9]\d*$/.test(request.headers.get("x-slack-retry-num") ?? ""));
+      if (envelope.type === "event_callback" && !(await receive(envelope, /^[1-9]\d*$/.test(request.headers.get("x-slack-retry-num") ?? "")))) return new Response(null, { status: 500 });
       if (envelope.type === "app_rate_limited") counts.add("slackRateLimited");
       return new Response(null, { status: 200 });
     },

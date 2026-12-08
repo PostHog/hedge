@@ -7,13 +7,13 @@ import { createCounts } from "./counts.ts";
 import { createSlackEvents } from "./events.ts";
 import { homeClick, muteClick, reactionAdded, slackSignature } from "./fake-slack.ts";
 import { clickDeadlineMs } from "./home.ts";
-import { muteActions, muteKeyOf, readMute, signMute, type MuteButton } from "./mute-button.ts";
-import { createMuteClicks, muteClickLimits, muteText, mutedMessageOf } from "./mute.ts";
+import { issuedAtOf, muteActions, muteKeyOf, readMute, signMute, type MuteButton } from "./mute-button.ts";
+import { createMuteClicks, muteButtonLifetimeMs, muteClickLimits, muteText, mutedMessageOf } from "./mute.ts";
 import type { SlackAnswer, SlackCall } from "./slack-api.ts";
 import { markLifetimeMs, openStore, statusLifetimeMs, type Store, type ThreadPlace } from "./store.ts";
 import { connectPairedHub, startTestRouter, type TestHub, type TestRouter } from "./test-hub.ts";
 import type { Written } from "./wire.ts";
-import { createWrites, mutedAgain, mutedByOwner, statusLimits, type QueueStatus } from "./writes.ts";
+import { createWrites, mutedAgain, mutedByOwner, statusLimits, unmuteUnknown, type QueueStatus } from "./writes.ts";
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-mute-"));
 let databases = 0;
@@ -44,7 +44,9 @@ const flush = async () => {
   for (let n = 0; n < 50; n += 1) await Promise.resolve();
 };
 
-const buttonOf = (key: Buffer, epoch = 0, revision?: number, at: ThreadPlace = place): string => signMute(key, { place: at, epoch, ...(revision === undefined ? {} : { revision }) });
+const start = Date.parse("2026-12-05T10:00:00Z");
+const issued = issuedAtOf(start);
+const buttonOf = (key: Buffer, epoch = 0, revision?: number, at: ThreadPlace = place, issuedAt = issued): string => signMute(key, { place: at, epoch, ...(revision === undefined ? {} : { revision }), issuedAt });
 
 async function setup(settings: Parameters<typeof startTestRouter>[0] = {}, { consent = true, threadMute = true } = {}) {
   const databaseUrl = databaseFile();
@@ -104,40 +106,45 @@ async function clicked(one: TestRouter, method: string, click: () => Promise<Res
 
 describe("the signed Mute button value", () => {
   const key = muteKeyOf("a-credential-key-of-enough-length-for-tests");
-  const button: MuteButton = { place, epoch: 3, revision: 7 };
+  const button: MuteButton = { place, epoch: 3, revision: 7, issuedAt: issued };
 
   test("binds the workspace, owner, channel, thread, epoch and status revision, stays short, and reads back only with the same key and workspace", () => {
     const value = signMute(key, button);
     expect(value.length).toBeLessThan(200);
-    expect(value.startsWith(`${person.user}:C0000000001:${root}:3:7:`)).toBe(true);
+    expect(value.startsWith(`${person.user}:C0000000001:${root}:3:7:${issued}:`)).toBe(true);
     expect(readMute(key, team, value)).toEqual(button);
     expect(readMute(key, "T0000000009", value)).toBeUndefined();
     expect(readMute(muteKeyOf("another-credential-key-of-enough-length"), team, value)).toBeUndefined();
-    const ephemeral = signMute(key, { place, epoch: 0 });
-    expect(ephemeral.startsWith(`${person.user}:C0000000001:${root}:0:-:`)).toBe(true);
-    expect(readMute(key, team, ephemeral)).toEqual({ place, epoch: 0 });
+    const ephemeral = signMute(key, { place, epoch: 0, issuedAt: issued });
+    expect(ephemeral.startsWith(`${person.user}:C0000000001:${root}:0:-:${issued}:`)).toBe(true);
+    expect(readMute(key, team, ephemeral)).toEqual({ place, epoch: 0, issuedAt: issued });
   });
 
-  test("refuses a value whose owner, channel, thread, epoch, revision or signature was changed, or that is out of shape", () => {
+  test("refuses a value whose owner, channel, thread, epoch, revision, issue time or signature was changed, or that is out of shape", () => {
     const value = signMute(key, button);
     const mac = value.split(":").at(-1) ?? "";
     const flipped = `${mac.slice(0, 10)}${mac[10] === "A" ? "B" : "A"}${mac.slice(11)}`;
     for (const forged of [
-      `${teammate.user}:C0000000001:${root}:3:7:${mac}`,
-      `${person.user}:C0000000002:${root}:3:7:${mac}`,
-      `${person.user}:C0000000001:1700000000.000500:3:7:${mac}`,
-      `${person.user}:C0000000001:${root}:2:7:${mac}`,
-      `${person.user}:C0000000001:${root}:4:7:${mac}`,
-      `${person.user}:C0000000001:${root}:3:6:${mac}`,
-      `${person.user}:C0000000001:${root}:3:-:${mac}`,
-      `${person.user}:C0000000001:${root}:03:7:${mac}`,
-      `${person.user}:C0000000001:${root}:3:7:${flipped}`,
-      `${person.user}:C0000000001:${root}:3:7:${mac.slice(1)}`,
+      `${teammate.user}:C0000000001:${root}:3:7:${issued}:${mac}`,
+      `${person.user}:C0000000002:${root}:3:7:${issued}:${mac}`,
+      `${person.user}:C0000000001:1700000000.000500:3:7:${issued}:${mac}`,
+      `${person.user}:C0000000001:${root}:2:7:${issued}:${mac}`,
+      `${person.user}:C0000000001:${root}:4:7:${issued}:${mac}`,
+      `${person.user}:C0000000001:${root}:3:6:${issued}:${mac}`,
+      `${person.user}:C0000000001:${root}:3:-:${issued}:${mac}`,
+      `${person.user}:C0000000001:${root}:03:7:${issued}:${mac}`,
+      `${person.user}:C0000000001:${root}:3:7:${issued}:${flipped}`,
+      `${person.user}:C0000000001:${root}:3:7:${issued}:${mac.slice(1)}`,
       `${person.user}:C0000000001:${root}:${mac}`,
       `${value}:extra`,
-      `${person.user}:X0000000001:${root}:3:7:${mac}`,
-      `${person.user}:C0000000001:1700000000.1:3:7:${mac}`,
-      `${person.user}:C0000000001:${root}:9999999999999999:7:${mac}`,
+      `${person.user}:C0000000001:${root}:3:7:${issued + 1}:${mac}`,
+      `${person.user}:C0000000001:${root}:3:7:${issued - 1}:${mac}`,
+      `${person.user}:C0000000001:${root}:3:7:-${issued}:${mac}`,
+      `${person.user}:C0000000001:${root}:3:7:0${issued}:${mac}`,
+      `${person.user}:C0000000001:${root}:3:7:${mac}`,
+      `${person.user}:X0000000001:${root}:3:7:${issued}:${mac}`,
+      `${person.user}:C0000000001:1700000000.1:3:7:${issued}:${mac}`,
+      `${person.user}:C0000000001:${root}:9999999999999999:7:${issued}:${mac}`,
       "",
       "x".repeat(2_001),
       7,
@@ -206,6 +213,46 @@ describe.each([
     expect(await store.muteOf(place)).toEqual({ muted: true, epoch: 1 });
     expect(await store.unmuteThread(writer, place, hex(2))).toBe("unmuted");
     expect(await store.muteOf(place)).toEqual({ muted: false, epoch: 2 });
+  });
+
+  test("keeps every unmuteKey, so a late retry of an older key after a newer unmute and a new mute never clears that mute", async () => {
+    const { store } = await open();
+    const writer = await consented(store);
+    expect(await store.muteThread(place, 0)).toBe("muted");
+    expect(await store.unmuteThread(writer, place, hex(1))).toBe("unmuted");
+    expect(await store.unmuteThread(writer, place, hex(2))).toBe("unmuted");
+    expect(await store.muteThread(place, 1)).toBe("muted");
+    expect(await store.unmuteThread(writer, place, hex(1))).toBe("remuted");
+    expect(await store.unmuteThread(writer, place, hex(2))).toBe("remuted");
+    expect(await store.muteOf(place)).toEqual({ muted: true, epoch: 1 });
+  });
+
+  test("checks the mark, the pairing and the opt-in on a retried key too, and records a key on a thread that is not muted, so its late retry never clears a later mute", async () => {
+    const { store } = await open();
+    const writer = await consented(store);
+    expect(await store.unmuteThread(writer, place, hex(1))).toBe("unmuted");
+    expect(await store.muteThread(place, 0)).toBe("muted");
+    expect(await store.unmuteThread(writer, place, hex(1))).toBe("remuted");
+    expect(await store.unmuteThread(writer, place, hex(2))).toBe("unmuted");
+    expect(await store.chooseVisibleReplies(person, false, 2)).toBeDefined();
+    expect(await store.unmuteThread(writer, place, hex(2))).toBe("refused");
+    expect(await store.unmuteThread({ ...writer, id: "Ev0000000009" }, place, hex(2))).toBe("refused");
+    expect(await store.muteOf(place)).toEqual({ muted: false, epoch: 1 });
+  });
+
+  test("keeps every unmuteKey across a channel ID change", async () => {
+    const { store } = await open();
+    const oldPlace = { ...place, channel: "G0000000001" };
+    const writer = await consented(store, "G0000000001");
+    expect(await store.muteThread(oldPlace, 0)).toBe("muted");
+    expect(await store.unmuteThread(writer, oldPlace, hex(1))).toBe("unmuted");
+    expect(await store.muteThread(oldPlace, 1)).toBe("muted");
+    expect(await store.unmuteThread(writer, oldPlace, hex(2))).toBe("unmuted");
+    expect(await store.moveMutedChannel(team, "G0000000001", "C0000000001")).toBe(1);
+    expect(await store.muteThread(place, 2)).toBe("muted");
+    expect(await store.unmuteThread(writer, oldPlace, hex(1))).toBe("remuted");
+    expect(await store.unmuteThread(writer, oldPlace, hex(2))).toBe("remuted");
+    expect(await store.muteOf(place)).toEqual({ muted: true, epoch: 2 });
   });
 
   test("an unmute of a thread that was never muted keeps its epoch, so its first button still mutes", async () => {
@@ -285,7 +332,7 @@ describe.each([
     const statusPlace = { ...place, statusKey: statusKey() };
     await store.reserveStatus(statusPlace, "token");
     await store.postedStatus(statusPlace, "token", statusTs);
-    expect(await store.liveStatusKeyOf(place, statusTs)).toBe(statusKey());
+    expect(await store.liveStatusKeyOf(place, statusTs)).toEqual({ statusKey: statusKey(), muteChannel: "C0000000001" });
     expect(await store.liveStatusKeyOf(place, "1700000009.000100")).toBeUndefined();
     expect(await store.hasLiveStatus(place)).toBe(true);
     expect(await store.hasLiveStatus({ ...place, rootTs: "1700000000.000500" })).toBe(false);
@@ -300,6 +347,8 @@ describe.each([
     expect(await store.muteThread(place, 1)).toBe("muted");
     expect(await store.strippable(place, statusTs, 0, 1)).toBe(false);
     expect(await store.strippable(place, statusTs, 1, 1)).toBe(true);
+    expect(await store.chooseVisibleReplies(person, false, 2)).toBeDefined();
+    expect(await store.strippable(place, statusTs, 1, 1)).toBe(false);
   });
 
   test("a channel ID change moves the channel's mutes to the new ID, and where both IDs hold the thread it keeps a mute and the higher epoch", async () => {
@@ -317,11 +366,50 @@ describe.each([
     advance(1_000);
     expect(await store.moveMutedChannel(team, "G0000000001", "C0000000001")).toBe(2);
     expect(await store.muteOf(place)).toEqual({ muted: true, epoch: 2 });
-    expect(await store.muteOf(other)).toEqual({ muted: false, epoch: 0 });
     expect(await store.muteOf({ ...other, channel: "C0000000001" })).toEqual({ muted: true, epoch: 0 });
-    expect(await store.muteOf(oldPlace)).toEqual({ muted: false, epoch: 0 });
+    expect(await store.muteOf(oldPlace)).toEqual({ muted: true, epoch: 2 });
+    expect(await store.muteOf(other)).toEqual({ muted: true, epoch: 0 });
     expect(await store.moveMutedChannel("T0000000009", "C0000000001", "C0000000002")).toBe(0);
     expect(await store.muteOf(place)).toEqual({ muted: true, epoch: 2 });
+    expect(await store.moveMutedChannel(team, "G0000000001", "C0000000001")).toBe(0);
+    expect(await store.muteOf(place)).toEqual({ muted: true, epoch: 2 });
+  });
+
+  test("after a channel ID change, a mark, a status and a button on the old ID read and write the mute of the new ID", async () => {
+    const { store } = await open();
+    const oldPlace = { ...place, channel: "G0000000001" };
+    const writer = await consented(store, "G0000000001");
+    const statusPlace = { ...oldPlace, statusKey: statusKey() };
+    expect(await store.reserveStatus(statusPlace, "token")).toBe(true);
+    await store.postedStatus(statusPlace, "token", statusTs);
+    expect(await store.moveMutedChannel(team, "G0000000001", "C0000000001")).toBe(0);
+    expect(await store.writeMark(person, 1, markId, root)).toMatchObject({ channel: "G0000000001", muteChannel: "C0000000001", muted: false });
+    expect(await store.muteThread(oldPlace, 0)).toBe("muted");
+    expect(await store.muteOf(place)).toEqual({ muted: true, epoch: 0 });
+    expect(await store.writeMark(person, 1, markId, root)).toMatchObject({ muted: true, epoch: 0 });
+    expect(await store.reserveStatus({ ...statusPlace, statusKey: statusKey(2) }, "token")).toBe(false);
+    expect(await store.liveStatusKeyOf(oldPlace, statusTs)).toEqual({ statusKey: statusKey(), muteChannel: "C0000000001" });
+    expect(await store.strippable(oldPlace, statusTs, 0, 0)).toBe(true);
+    expect(await store.unmuteThread(writer, oldPlace, hex(1))).toBe("unmuted");
+    expect(await store.muteOf(place)).toEqual({ muted: false, epoch: 1 });
+    expect(await store.claimStatusEdit(statusPlace, 30, 0, writer)).toEqual({ statusTs, edits: 1, epoch: 1 });
+  });
+
+  test("a chained change G1 to C1 to C2 points every old ID straight at the newest, and a change back to an old ID drops its alias", async () => {
+    const { store } = await open();
+    const writer = await consented(store, "G0000000001");
+    const at = (channel: string) => ({ ...place, channel });
+    expect(await store.muteThread(at("G0000000001"), 0)).toBe("muted");
+    expect(await store.moveMutedChannel(team, "G0000000001", "C0000000001")).toBe(1);
+    expect(await store.moveMutedChannel(team, "C0000000001", "C0000000002")).toBe(1);
+    for (const channel of ["G0000000001", "C0000000001", "C0000000002"]) expect(await store.muteOf(at(channel))).toEqual({ muted: true, epoch: 0 });
+    expect(await store.writeMark(person, 1, markId, root)).toMatchObject({ muteChannel: "C0000000002", muted: true });
+    expect(await store.unmuteThread(writer, at("G0000000001"), hex(1))).toBe("unmuted");
+    expect(await store.muteOf(at("C0000000002"))).toEqual({ muted: false, epoch: 1 });
+    expect(await store.moveMutedChannel(team, "C0000000002", "C0000000001")).toBe(1);
+    expect(await store.writeMark(person, 1, markId, root)).toMatchObject({ muteChannel: "C0000000001", epoch: 1 });
+    expect(await store.muteThread(at("C0000000002"), 1)).toBe("muted");
+    expect(await store.muteOf(at("C0000000001"))).toEqual({ muted: true, epoch: 1 });
   });
 
   test("the hourly sweep deletes a row 32 days after its last change, and keeps a younger one", async () => {
@@ -338,6 +426,33 @@ describe.each([
     expect((await store.muteOf(place)).muted).toBe(false);
     expect((await store.muteOf({ ...place, rootTs: "1700000000.000500" })).muted).toBe(true);
   });
+
+});
+
+test("the hourly sweep deletes an unmuteKey and a channel alias 32 days after they were written, and keeps younger ones", async () => {
+  let time = Date.parse("2026-12-05T10:00:00Z");
+  const url = databaseFile();
+  const store = await openStore(url, { now: () => time, after: () => () => undefined, counts: createCounts(() => time, () => undefined) });
+  closers.push(store.close);
+  const database = new SQL(url);
+  opened.push(database);
+  await store.resume(person, 1);
+  await store.chooseVisibleReplies(person, true, 1);
+  expect(await store.claim(person, 1, "Ev0000000001", { channel: "C0000000001", ts: root, threadTs: "" })).toBe("inserted");
+  const writer = { ...person, generation: 1, id: "Ev0000000001" };
+  expect(await store.unmuteThread(writer, place, hex(1))).toBe("unmuted");
+  expect(await store.moveMutedChannel(team, "G0000000001", "C0000000001")).toBe(0);
+  time += day;
+  expect(await store.unmuteThread(writer, place, hex(2))).toBe("unmuted");
+  expect(await store.moveMutedChannel(team, "G0000000002", "C0000000001")).toBe(0);
+  time += statusLifetimeMs - day - 1;
+  await store.sweep();
+  expect(await database`SELECT unmute_key FROM unmute_keys ORDER BY unmute_key`).toEqual([{ unmute_key: hex(1) }, { unmute_key: hex(2) }]);
+  expect(await database`SELECT old_channel FROM channel_aliases ORDER BY old_channel`).toEqual([{ old_channel: "G0000000001" }, { old_channel: "G0000000002" }]);
+  time += 1;
+  await store.sweep();
+  expect(await database`SELECT unmute_key FROM unmute_keys`).toEqual([{ unmute_key: hex(2) }]);
+  expect(await database`SELECT old_channel FROM channel_aliases`).toEqual([{ old_channel: "G0000000002" }]);
 });
 
 describe("the hub's threadMute ability", () => {
@@ -382,8 +497,8 @@ describe("the Mute button on the router's messages", () => {
     expect(await write(hub, id, status("third"))).toEqual({ ok: true });
     expect(posted(one).blocks.map((block) => block.type)).toEqual(["section", "context", "actions"]);
     expect(posted(one).blocks[2]).toEqual(muteBlock(buttonOf(key, 0, 0)));
-    expect(edited(one, 0).blocks[2]).toEqual(muteBlock(buttonOf(key, 0, 1)));
-    expect(edited(one, 1).blocks[2]).toEqual(muteBlock(buttonOf(key, 0, 2)));
+    expect(edited(one, 0).blocks[2]).toEqual(muteBlock(buttonOf(key, 0, 1, place, issued + 5)));
+    expect(edited(one, 1).blocks[2]).toEqual(muteBlock(buttonOf(key, 0, 2, place, issued + 10)));
   });
 
   test("a status in a thread signs the thread's parent, so every mark of the person in that thread shares one mute", async () => {
@@ -587,7 +702,7 @@ describe("a click on Mute", () => {
 
   test("with a forged or changed value, another button type, or no signature is refused", async () => {
     const { one, key, value, database } = await muted();
-    const forged = signMute(muteKeyOf("another-credential-key-of-enough-length"), { place, epoch: 0, revision: 0 });
+    const forged = signMute(muteKeyOf("another-credential-key-of-enough-length"), { place, epoch: 0, revision: 0, issuedAt: issued });
     const otherOwner = `${teammate.user}${value.slice(person.user.length)}`;
     const laterEpoch = value.replace(`:${root}:0:0:`, `:${root}:1:0:`);
     for (const bad of [forged, otherOwner, laterEpoch, `${value.slice(0, -1)}${value.endsWith("A") ? "B" : "A"}`]) expect((await one.slack.interact(muteClick(team, person.user, bad, "1700000002.000100"))).status).toBe(400);
@@ -634,7 +749,7 @@ describe("visible writes on a muted thread", () => {
     expect(await write(hub, id, unmute())).toEqual({ ok: true });
     expect(await write(hub, id, status("after"))).toEqual({ ok: true });
     expect((await database`SELECT edits FROM mark_status`)[0]).toEqual({ edits: 1 });
-    expect(edited(one).blocks[2]).toEqual(muteBlock(buttonOf(key, 1, 1)));
+    expect(edited(one).blocks[2]).toEqual(muteBlock(buttonOf(key, 1, 1, place, issued + 60)));
     for (let n = 0; n < 4; n += 1) expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: true });
     expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: false, code: "rate_limited" });
     one.clock.advance(60_000);
@@ -703,10 +818,8 @@ describe("the unmute write", () => {
     const elsewhere = await marked(one, hub, reactionAdded(team, person.user, { event: { type: "reaction_added", user: person.user, reaction: "eyes", item_user: "U0000000099", item: { type: "message", channel: "C0000000001", ts: "1700000000.000500" }, event_ts: "1700000000.000600" } }));
     expect(await write(hub, elsewhere, unmute())).toEqual({ ok: true });
     expect(await write(hub, id, { action: "post", text: "hi" })).toEqual(mutedByOwner);
-    expect(await database`SELECT thread_ts, muted FROM muted_threads ORDER BY thread_ts`).toEqual([
-      { thread_ts: root, muted: 1 },
-      { thread_ts: "1700000000.000500", muted: 0 },
-    ]);
+    expect(await database`SELECT thread_ts, muted FROM muted_threads ORDER BY thread_ts`).toEqual([{ thread_ts: root, muted: 1 }]);
+    expect(await database`SELECT thread_ts FROM unmute_keys`).toEqual([{ thread_ts: "1700000000.000500" }]);
   });
 
   test("is denied to a newer pairing's hub on a mark an older pairing claimed", async () => {
@@ -750,7 +863,17 @@ async function direct({ allowVisibleReplies = true, answers = [] as (SlackAnswer
   opened.push(database);
   await database`INSERT INTO user_settings (team, user_id, visible_replies, min_generation, updated_at) VALUES (${person.team}, ${person.user}, 1, 1, 0)`;
   await database`INSERT INTO marks (id, team, user_id, channel, ts, thread_ts, generation, claimed_at, expires_at) VALUES (${markId}, ${person.team}, ${person.user}, 'C0000000001', ${root}, '', 1, ${time}, ${time + day})`;
-  const hooks = { gateFails: false, afterFirstRead: undefined as undefined | (() => Promise<unknown>), beforeQueued: undefined as undefined | (() => Promise<unknown>), muteRead: () => undefined as unknown };
+  const hooks = {
+    gateFails: false,
+    fenced: false,
+    unmuteLost: false,
+    reads: [] as string[],
+    afterFirstRead: undefined as undefined | (() => Promise<unknown>),
+    afterGate: undefined as undefined | (() => Promise<unknown>),
+    afterClaim: undefined as undefined | (() => Promise<unknown>),
+    beforeQueued: undefined as undefined | (() => Promise<unknown>),
+    muteRead: () => undefined as unknown,
+  };
   const calls: { method: string; args: Record<string, unknown> }[] = [];
   const waiters: { count: number; wake: () => void }[] = [];
   const called = (count: number) => new Promise<void>((wake) => (calls.length >= count ? wake() : waiters.push({ count, wake })));
@@ -765,21 +888,42 @@ async function direct({ allowVisibleReplies = true, answers = [] as (SlackAnswer
       if (rootTs && hooks.gateFails) throw new Error("refused");
       const mark = await store.writeMark(who, generation, id, rootTs);
       if (!rootTs && hooks.afterFirstRead) await hooks.afterFirstRead();
+      if (rootTs && hooks.afterGate) await hooks.afterGate();
       return mark;
     },
+    claimStatusEdit: async (...args) => {
+      const claimed = await store.claimStatusEdit(...args);
+      if (hooks.afterClaim) await hooks.afterClaim();
+      return claimed;
+    },
+    unmuteThread: async (...args) => {
+      hooks.reads.push("unmuteThread");
+      const unmuted = await store.unmuteThread(...args);
+      if (hooks.unmuteLost) throw new Error("the connection closed before the answer");
+      return unmuted;
+    },
+    liveStatusKeyOf: (...args) => {
+      hooks.reads.push("liveStatusKeyOf");
+      return store.liveStatusKeyOf(...args);
+    },
+    strippable: (...args) => {
+      hooks.reads.push("strippable");
+      return store.strippable(...args);
+    },
     muteOf: async (at) => {
+      hooks.reads.push("muteOf");
       const mute = await store.muteOf(at);
       hooks.muteRead();
       return mute;
     },
   };
   const key = muteKeyOf("test-mute-key");
-  const writes = createWrites({ store: watched, slack, counts, routes: { isActive: () => true, isFenced: () => false }, now: () => time, monotonic: () => mono, after: () => () => undefined, allowVisibleReplies, linkHosts: [], statusLimits, muteKey: key });
+  const writes = createWrites({ store: watched, slack, counts, routes: { isActive: () => true, isFenced: () => hooks.fenced }, now: () => time, monotonic: () => mono, after: () => () => undefined, allowVisibleReplies, linkHosts: [], statusLimits, muteKey: key });
   const queueStatus: QueueStatus = async (statusPlace, signal, work) => {
     if (hooks.beforeQueued) await hooks.beforeQueued();
     return writes.queueStatus(statusPlace, signal, work);
   };
-  const clicks = createMuteClicks({ team, key, store: watched, slack, counts, monotonic: () => mono, after: () => () => undefined, allowVisibleReplies, queueStatus });
+  const clicks = createMuteClicks({ team, key, store: watched, slack, counts, now: () => time, monotonic: () => mono, after: () => () => undefined, allowVisibleReplies, queueStatus });
   const run = (action: Record<string, unknown>) => new Promise<Written>((resolve) => writes.write(socket, writer, { type: "write", requestId: "request", id: markId, write: action as never }, resolve, { threadMute: true }));
   const tally = () => {
     counts.writeAllHours();
@@ -835,6 +979,99 @@ describe("the gate before a visible write", () => {
     expect(await run({ action: "post", text: "hi" })).toEqual({ ok: false, code: "rate_limited" });
     advanceMonotonic(60_000);
     for (let n = 0; n < 10; n += 1) expect(await run({ action: "agent-react", emoji: "rocket" })).toEqual({ ok: true });
+  });
+});
+
+describe("the reads around a visible or muteable write", () => {
+  const mutedRow = (database: SQL) => database`INSERT INTO muted_threads (team, user_id, channel, thread_ts, muted, epoch, updated_at) VALUES (${team}, ${person.user}, 'C0000000001', ${root}, 1, 0, 0)`;
+
+  test("an edit reads the gate again after its claim, so a mute or an opt-out while the claim waited on the row lock sends no chat.update", async () => {
+    const { run, hooks, calls, database, advance } = await direct();
+    expect(await run(status("first"))).toEqual({ ok: true });
+    advance(5_000);
+    hooks.afterClaim = () => mutedRow(database);
+    expect(await run(status("edit"))).toEqual(mutedByOwner);
+    hooks.afterClaim = undefined;
+    await database`DELETE FROM muted_threads`;
+    advance(5_000);
+    hooks.afterClaim = () => database`UPDATE user_settings SET visible_replies = 0`;
+    expect(await run(status("edit"))).toEqual({ ok: false, code: "denied" });
+    await database`UPDATE user_settings SET visible_replies = 1`;
+    advance(5_000);
+    hooks.afterClaim = async () => (hooks.gateFails = true);
+    expect(await run(status("edit"))).toEqual({ ok: false, code: "unavailable" });
+    expect(calls.map((call) => call.method)).toEqual(["chat.postMessage"]);
+  });
+
+  test("an ephemeral with muteButton whose mark is gone or of a revoked pairing is denied, one whose gate read fails is unavailable, one whose hub was fenced meanwhile is denied, and none of them reaches Slack", async () => {
+    const { run, hooks, calls, database } = await direct();
+    const ephemeral = { action: "ephemeral", parts: [{ text: "hi" }], muteButton: true };
+    hooks.afterFirstRead = () => database`UPDATE user_settings SET min_generation = 2`;
+    expect(await run(ephemeral)).toEqual({ ok: false, code: "denied" });
+    hooks.afterFirstRead = () => database`UPDATE marks SET expires_at = 0`;
+    await database`UPDATE user_settings SET min_generation = 1`;
+    expect(await run(ephemeral)).toEqual({ ok: false, code: "denied" });
+    hooks.afterFirstRead = undefined;
+    await database`UPDATE marks SET expires_at = ${Number.MAX_SAFE_INTEGER}`;
+    hooks.gateFails = true;
+    expect(await run(ephemeral)).toEqual({ ok: false, code: "unavailable" });
+    hooks.gateFails = false;
+    hooks.afterGate = async () => (hooks.fenced = true);
+    expect(await run(ephemeral)).toEqual({ ok: false, code: "denied" });
+    expect(calls).toEqual([]);
+    hooks.afterGate = undefined;
+    hooks.fenced = false;
+    expect(await run(ephemeral)).toEqual({ ok: true });
+    expect(calls.map((call) => call.method)).toEqual(["chat.postEphemeral"]);
+  });
+
+  test("an unmute whose database answer is lost is unavailable and unknown, and its retry with the same key moves the epoch only once", async () => {
+    const { run, hooks, database } = await direct();
+    await mutedRow(database);
+    hooks.unmuteLost = true;
+    expect(await run(unmute(1))).toEqual(unmuteUnknown);
+    hooks.unmuteLost = false;
+    expect(await run(unmute(1))).toEqual({ ok: true });
+    expect(await database`SELECT muted, epoch FROM muted_threads`).toEqual([{ muted: 0, epoch: 1 }]);
+  });
+
+  test("an unmute that is refused uses none of the mark's 10 private writes, and one whose answer is lost uses one", async () => {
+    const { run, hooks, database, advanceMonotonic } = await direct();
+    await mutedRow(database);
+    expect(await run(unmute(1))).toEqual({ ok: true });
+    await database`UPDATE muted_threads SET muted = 1`;
+    for (let n = 0; n < 12; n += 1) expect(await run(unmute(1))).toEqual(mutedAgain);
+    advanceMonotonic(60_000);
+    hooks.unmuteLost = true;
+    expect(await run(unmute(2))).toEqual(unmuteUnknown);
+    hooks.unmuteLost = false;
+    for (let n = 3; n <= 10; n += 1) expect(await run(unmute(n))).toEqual({ ok: true });
+    expect(await run(unmute(11))).toEqual({ ok: false, code: "rate_limited" });
+  });
+
+  test("an unmute waits in the thread's queue behind a Mute click's chat.update, so the update never lands after the unmute answered", async () => {
+    let answerUpdate: (answer: SlackAnswer) => void = () => undefined;
+    const update = new Promise<SlackAnswer>((resolve) => (answerUpdate = resolve));
+    const setup = await direct({ answers: [{ ok: true, body: { ts: statusTs } }, update] });
+    const { run, clicks, hooks, called, calls, database, key } = setup;
+    expect(await run(status("working"))).toEqual({ ok: true });
+    const message = { ts: statusTs, thread_ts: root, blocks: calls[0]?.args.blocks };
+    expect((await clicks.click(muteClick(team, person.user, buttonOf(key, 0, 0), "1700000002.000100", { message }))).status).toBe(200);
+    await called(2);
+    expect(calls[1]?.method).toBe("chat.update");
+    let reached: () => void = () => undefined;
+    const firstRead = new Promise<void>((resolve) => (reached = resolve));
+    hooks.afterFirstRead = async () => reached();
+    const watchedUnmute = hooks.reads.length;
+    const unmuting = run(unmute());
+    await firstRead;
+    await flush();
+    expect(hooks.reads.slice(watchedUnmute)).toEqual([]);
+    expect(await database`SELECT muted FROM muted_threads`).toEqual([{ muted: 1 }]);
+    answerUpdate({ ok: true, body: {} });
+    expect(await unmuting).toEqual({ ok: true });
+    expect(hooks.reads.slice(watchedUnmute)).toEqual(["unmuteThread"]);
+    expect(await database`SELECT muted, epoch FROM muted_threads`).toEqual([{ muted: 0, epoch: 1 }]);
   });
 });
 
@@ -914,6 +1151,76 @@ describe("the confirmation of a mute", () => {
   });
 });
 
+describe("a Mute click's optional work", () => {
+  test("edits no status after the owner turned visible replies off, and confirms privately instead", async () => {
+    const setup = await direct();
+    const { run, clicks, calls, called, database, key } = setup;
+    expect(await run(status("working"))).toEqual({ ok: true });
+    const message = { ts: statusTs, thread_ts: root, blocks: calls[0]?.args.blocks };
+    await database`UPDATE user_settings SET visible_replies = 0`;
+    expect((await clicks.click(muteClick(team, person.user, buttonOf(key, 0, 0), "1700000002.000100", { message }))).status).toBe(200);
+    await called(2);
+    expect(calls.map((call) => call.method)).toEqual(["chat.postMessage", "chat.postEphemeral"]);
+    expect(calls[1]?.args.text).toBe(muteText.muted);
+    expect(await database`SELECT muted FROM muted_threads`).toEqual([{ muted: 1 }]);
+  });
+
+  test("after Slack rate limited a note, stores the owner's mute but reads nothing more for its confirmation until Retry-After passes", async () => {
+    const setup = await direct({ answers: [{ ok: true, body: { ts: statusTs } }, { ok: false, error: "ratelimited", retryAfter: "7" }] });
+    const { run, clicks, calls, called, hooks, database, key, tally } = setup;
+    expect(await run(status("working"))).toEqual({ ok: true });
+    const message = { ts: statusTs, thread_ts: root, blocks: calls[0]?.args.blocks };
+    expect((await clicks.click(muteClick(team, teammate.user, buttonOf(key, 0, 0), "1700000002.000100", { message }))).status).toBe(200);
+    await called(2);
+    await flush();
+    expect((await clicks.click(muteClick(team, person.user, buttonOf(key, 0, 0), "1700000002.000200", { message }))).status).toBe(200);
+    await flush();
+    expect(hooks.reads).toEqual([]);
+    expect(calls).toHaveLength(2);
+    expect(await database`SELECT muted FROM muted_threads`).toEqual([{ muted: 1 }]);
+    expect(tally().writes).toMatchObject({ "mute ok": 1, "muteNote skipped": 1 });
+  });
+
+  test("with 10 notes in flight, stores the owner's mute but reads nothing more for its confirmation", async () => {
+    const pending: ((answer: SlackAnswer) => void)[] = [];
+    const answers = Array.from({ length: 10 }, () => new Promise<SlackAnswer>((resolve) => pending.push(resolve)));
+    const { clicks, calls, hooks, database, key } = await direct({ answers });
+    for (let n = 0; n < 10; n += 1) expect((await clicks.click(muteClick(team, teammate.user, buttonOf(key), "1700000002.000100"))).status).toBe(200);
+    await flush();
+    expect(calls).toHaveLength(10);
+    expect((await clicks.click(muteClick(team, person.user, buttonOf(key), "1700000002.000200", { message: undefined }))).status).toBe(200);
+    await flush();
+    expect(hooks.reads).toEqual([]);
+    expect(await database`SELECT muted FROM muted_threads`).toEqual([{ muted: 1 }]);
+    for (const resolve of pending) resolve({ ok: true, body: {} });
+  });
+});
+
+describe("a Mute button's age", () => {
+  const fromEphemeral = { container: { type: "message", is_ephemeral: true, thread_ts: root }, message: undefined };
+
+  test("past 31 days, a click by the owner answers 200, stores nothing even when the sweep deleted the thread's row, and tells the owner the button expired", async () => {
+    const { clicks, calls, called, database, key, advance, tally } = await direct();
+    await database`INSERT INTO muted_threads (team, user_id, channel, thread_ts, muted, epoch, updated_at) VALUES (${team}, ${person.user}, 'C0000000001', ${root}, 0, 1, 0)`;
+    advance(muteButtonLifetimeMs + 1_000);
+    await database`DELETE FROM muted_threads`;
+    expect((await clicks.click(muteClick(team, person.user, buttonOf(key), "1700000002.000100", fromEphemeral))).status).toBe(200);
+    await called(1);
+    expect(calls.map((call) => call.args.text)).toEqual([muteText.expired]);
+    expect(await database`SELECT * FROM muted_threads`).toEqual([]);
+    expect(tally().writes).toEqual({ "mute expired": 1 });
+  });
+
+  test("at 31 days a click still mutes, and a value issued more than 5 minutes ahead of the router's clock is refused with 400", async () => {
+    const { clicks, database, key, advance } = await direct();
+    expect((await clicks.click(muteClick(team, person.user, buttonOf(key, 0, undefined, place, issued + 301), "1700000002.000100", fromEphemeral))).status).toBe(400);
+    expect(await database`SELECT * FROM muted_threads`).toEqual([]);
+    advance(muteButtonLifetimeMs);
+    expect((await clicks.click(muteClick(team, person.user, buttonOf(key), "1700000002.000100", fromEphemeral))).status).toBe(200);
+    expect(await database`SELECT muted FROM muted_threads`).toEqual([{ muted: 1 }]);
+  });
+});
+
 describe("a click whose database answer is late", () => {
   test("answers 500 after 2.5 seconds, and once the mute commits confirms it to the owner", async () => {
     const timers: { ms: number; run: () => void }[] = [];
@@ -937,7 +1244,7 @@ describe("a click whose database answer is late", () => {
       return { ok: true, body: {} };
     };
     const key = muteKeyOf("test-mute-key");
-    const clicks = createMuteClicks({ team, key, store: held, slack, counts, monotonic: () => 0, after, allowVisibleReplies: true, queueStatus: (_place, _signal, work) => work() });
+    const clicks = createMuteClicks({ team, key, store: held, slack, counts, now: () => start, monotonic: () => 0, after, allowVisibleReplies: true, queueStatus: (_place, _signal, work) => work() });
     const answer = clicks.click(muteClick(team, person.user, buttonOf(key), "1700000002.000100", { container: { type: "message", is_ephemeral: true, thread_ts: root }, message: undefined }));
     await Promise.resolve();
     const deadline = timers.find((timer) => timer.ms === clickDeadlineMs);
@@ -955,9 +1262,9 @@ describe("a click whose database answer is late", () => {
 
 describe("a channel ID change from Slack", () => {
   const signingSecret = "test-signing-secret";
-  const received = (now: number) => {
+  const received = (now: number, results: boolean[] = []) => {
     const moved: [string, string, string][] = [];
-    const events = createSlackEvents({ signingSecret, team, now: () => now, monotonic: () => 0, counts: createCounts(() => 0, () => undefined), routes: { deliver: () => true }, home: { opened: () => undefined, mentioned: () => undefined }, channelMoved: (...args) => void moved.push(args) });
+    const events = createSlackEvents({ signingSecret, team, now: () => now, monotonic: () => 0, counts: createCounts(() => 0, () => undefined), routes: { deliver: () => true }, home: { opened: () => undefined, mentioned: () => undefined }, channelMoved: async (...args) => Boolean(moved.push(args)) && (results.shift() ?? true) });
     let n = 0;
     const send = (event: Record<string, unknown>, envelope: Record<string, unknown> = {}) => {
       const body = JSON.stringify({ type: "event_callback", team_id: team, event_id: `Ev${(n += 1)}`, event, ...envelope });
@@ -966,10 +1273,10 @@ describe("a channel ID change from Slack", () => {
     };
     return { moved, send };
   };
+  const changed = (from: unknown, to: unknown) => ({ type: "channel_id_changed", old_channel_id: from, new_channel_id: to, event_ts: "1700000000.000100" });
 
   test("moves the workspace's mutes from the old ID to the new one, and ignores a change of another workspace or of a malformed or unchanged ID", async () => {
     const { moved, send } = received(Date.parse("2026-12-05T10:00:00Z"));
-    const changed = (from: unknown, to: unknown) => ({ type: "channel_id_changed", old_channel_id: from, new_channel_id: to, event_ts: "1700000000.000100" });
     expect((await send(changed("G0000000001", "C0000000001"))).status).toBe(200);
     for (const [event, envelope] of [
       [changed("G0000000002", "C0000000002"), { team_id: "T0000000009" }],
@@ -980,6 +1287,34 @@ describe("a channel ID change from Slack", () => {
       [{ ...changed("G0000000006", "C0000000006"), team: "T0000000009" }, {}],
     ] as const) expect((await send(event, envelope)).status).toBe(200);
     expect(moved).toEqual([[team, "G0000000001", "C0000000001"]]);
+  });
+
+  test("answers 500 and keeps the event_id unseen when the move did not commit, so Slack's retry moves it, and a later copy is a duplicate", async () => {
+    const { moved, send } = received(Date.parse("2026-12-05T10:00:00Z"), [false]);
+    const id = { event_id: "Ev0000000100" };
+    expect((await send(changed("G0000000001", "C0000000001"), id)).status).toBe(500);
+    expect((await send(changed("G0000000001", "C0000000001"), id)).status).toBe(200);
+    expect((await send(changed("G0000000001", "C0000000001"), id)).status).toBe(200);
+    expect(moved).toHaveLength(2);
+  });
+});
+
+describe("a channel ID change on the router", () => {
+  test("lets a mark on the old ID see a mute on the new ID, mutes the new ID from an old button in the direct-message fallback, and unmutes it from the old mark", async () => {
+    const { one, hub, database, key } = await setup();
+    const oldPlace = { ...place, channel: "G0000000001" };
+    const id = await marked(one, hub, reactionAdded(team, person.user, { event: { type: "reaction_added", user: person.user, reaction: "eyes", item_user: "U0000000099", item: { type: "message", channel: "G0000000001", ts: root }, event_ts: "1700000000.000600" } }));
+    const moved = { type: "event_callback", team_id: team, event_id: "Ev0000000200", event: { type: "channel_id_changed", old_channel_id: "G0000000001", new_channel_id: "C0000000001", event_ts: "1700000000.000700" } };
+    expect((await one.slack.send(moved)).status).toBe(200);
+    expect(await database`SELECT old_channel, new_channel FROM channel_aliases`).toEqual([{ old_channel: "G0000000001", new_channel: "C0000000001" }]);
+    const fromDirectMessage = { channel: { id: "D0000000001", name: "directmessage" }, container: { type: "message", message_ts: "1700000003.000100", channel_id: "D0000000001", is_ephemeral: false }, message: { type: "message", ts: "1700000003.000100", text: "hi", blocks: [] } };
+    expect(await clicked(one, "chat.postEphemeral", () => one.slack.interact(muteClick(team, person.user, buttonOf(key, 0, undefined, oldPlace), "1700000002.000100", fromDirectMessage)))).toBe(200);
+    expect(await database`SELECT channel, muted FROM muted_threads`).toEqual([{ channel: "C0000000001", muted: 1 }]);
+    expect(await write(hub, id, { action: "post", text: "hi" })).toEqual(mutedByOwner);
+    expect(await write(hub, id, unmute())).toEqual({ ok: true });
+    expect(await database`SELECT channel, muted, epoch FROM muted_threads`).toEqual([{ channel: "C0000000001", muted: 0, epoch: 1 }]);
+    expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: true });
+    expect(logged(one)).toMatchObject({ "channelMove ok": 1 });
   });
 });
 

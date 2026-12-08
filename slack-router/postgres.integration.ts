@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { SQL, type Socket } from "bun";
 import { appMention, homeClick, homeOpened, messageShortcut, muteClick, reactionAdded, viewSubmission } from "./fake-slack.ts";
-import { muteKeyOf, signMute } from "./mute-button.ts";
+import { issuedAtOf, muteKeyOf, signMute } from "./mute-button.ts";
 import { markSweepIntervalMs } from "./router.ts";
 import { createCounts } from "./counts.ts";
 import { markLifetimeMs, openStore, statusLifetimeMs, type StatusPlace, type ThreadPlace } from "./store.ts";
@@ -25,7 +25,7 @@ const restart = (one: TestRouter) => {
   return router(one.clock.now());
 };
 beforeEach(async () => {
-  await admin`DROP TABLE IF EXISTS marks, shortcut_marks, user_settings, unmarked_pairings, mark_status, muted_threads`;
+  await admin`DROP TABLE IF EXISTS marks, shortcut_marks, user_settings, unmarked_pairings, mark_status, muted_threads, unmute_keys, channel_aliases`;
   await admin`DROP FUNCTION IF EXISTS hold_mark(), note_timeout(), refuse_generation_two(), refuse_unmarked(), note_status_change() CASCADE`;
   await admin`DROP TABLE IF EXISTS timeouts_seen, status_changes`;
 });
@@ -1004,11 +1004,11 @@ describe("sticky statuses on Postgres", () => {
     started.push(one);
     const writer = await connectPairedHub(one, { ...person, writes: true });
     await admin`UPDATE user_settings SET visible_replies = 1 WHERE user_id = ${person.user}`;
-    const id = await marked(one, writer.hub, onMessage("1700000000.000100"));
-    for (const n of [1, 2, 3]) expect(await written(writer.hub, `start-${n}`, id, status("start", n))).toEqual({ ok: true });
+    const ids = [await marked(one, writer.hub, onMessage("1700000000.000100")), await marked(one, writer.hub, onMessage("1700000000.000600")), await marked(one, writer.hub, onMessage("1700000000.000700"))];
+    for (const n of [1, 2, 3]) expect(await written(writer.hub, `start-${n}`, ids[n - 1]!, status("start", n))).toEqual({ ok: true });
     one.clock.advance(5_000);
     await lockedRow((sql) => sql`SELECT * FROM mark_status FOR UPDATE`, async () => {
-      for (const n of [1, 2, 3]) writer.hub.send({ type: "write", requestId: `edit-${n}`, id, ...status("edit", n) });
+      for (const n of [1, 2, 3]) writer.hub.send({ type: "write", requestId: `edit-${n}`, id: ids[n - 1], ...status("edit", n) });
       await waitForLock(2);
       expect(await writer.hub.nextOf("written")).toMatchObject({ ok: false, code: "rate_limited" });
     });
@@ -1093,16 +1093,18 @@ describe("sticky statuses on Postgres", () => {
     expect(one.slackApi.callsOf("chat.update")).toHaveLength(1);
   });
 
-  test("an edit whose claim waits on a lock while another edit gets Slack's Retry-After makes no Slack call", async () => {
-    const { one, hub, id } = await statusRouter();
-    for (const n of [1, 2]) expect(await written(hub, `start-${n}`, id, status("start", n))).toEqual({ ok: true });
+  test("an edit whose claim waits on a lock while another thread's edit gets Slack's Retry-After makes no Slack call", async () => {
+    const { one, hub, id: first } = await statusRouter();
+    const other = await marked(one, hub, onMessage("1700000000.000700"));
+    const ids = [first, other];
+    for (const n of [1, 2]) expect(await written(hub, `start-${n}`, ids[n - 1]!, status("start", n))).toEqual({ ok: true });
     one.clock.advance(5_000);
     one.slackApi.answerBot("chat.update", { ok: false, error: "ratelimited" }, 429, { "retry-after": "20" });
     const update = one.slackApi.holdBot("chat.update");
-    hub.send({ type: "write", requestId: "limited", id, ...status("edit", 1) });
+    hub.send({ type: "write", requestId: "limited", id: first, ...status("edit", 1) });
     await update.callArrived;
     await lockedRow(shareLockStatuses, async () => {
-      hub.send({ type: "write", requestId: "waiting", id, ...status("edit", 2) });
+      hub.send({ type: "write", requestId: "waiting", id: other, ...status("edit", 2) });
       await waitForLock();
       update.release();
       expect(await hub.nextOf("written")).toEqual({ type: "written", requestId: "limited", ok: false, code: "rate_limited", message: "Slack asked to wait 20 seconds" });
@@ -1454,6 +1456,42 @@ describe("muted threads on Postgres", () => {
     expect(await admin`SELECT channel FROM muted_threads`).toEqual([{ channel: "C0000000001" }]);
   });
 
+  test("keeps every unmuteKey, so a late retry of an older key after a newer unmute and a new mute never clears that mute", async () => {
+    const { store, writer } = await openMuteStore();
+    expect(await store.muteThread(place, 0)).toBe("muted");
+    expect(await store.unmuteThread(writer, place, unmuteKey(1))).toBe("unmuted");
+    expect(await store.unmuteThread(writer, place, unmuteKey(2))).toBe("unmuted");
+    expect(await store.muteThread(place, 1)).toBe("muted");
+    expect(await Promise.all([store.unmuteThread(writer, place, unmuteKey(1)), store.unmuteThread(writer, place, unmuteKey(2))])).toEqual(["remuted", "remuted"]);
+    expect(await store.muteOf(place)).toEqual({ muted: true, epoch: 1 });
+    expect((await admin`SELECT unmute_key FROM unmute_keys ORDER BY unmute_key`).map((row: { unmute_key: string }) => row.unmute_key)).toEqual([unmuteKey(1), unmuteKey(2)]);
+  });
+
+  test("a channel ID change moves the row as a mute committed while the move waited on its lock left it, and chains of changes keep one hop", async () => {
+    const { store } = await openMuteStore();
+    const oldPlace = { ...place, channel: "G0000000001" };
+    expect(await store.muteThread(oldPlace, 0)).toBe("muted");
+    await admin`UPDATE muted_threads SET muted = 0, epoch = 4`;
+    const holder = await admin.reserve();
+    try {
+      await holder`BEGIN`;
+      await holder`UPDATE muted_threads SET muted = 1, updated_at = updated_at + 1 WHERE channel = 'G0000000001'`;
+      const moving = store.moveMutedChannel(person.team, "G0000000001", "C0000000001");
+      await waitForLock();
+      await holder`COMMIT`;
+      expect(await moving).toBe(1);
+    } finally {
+      holder.release();
+    }
+    expect(await admin`SELECT channel, muted, epoch FROM muted_threads`).toEqual([{ channel: "C0000000001", muted: 1, epoch: "4" }]);
+    expect(await store.moveMutedChannel(person.team, "C0000000001", "C0000000002")).toBe(1);
+    expect(await admin`SELECT old_channel, new_channel FROM channel_aliases ORDER BY old_channel`).toEqual([
+      { old_channel: "C0000000001", new_channel: "C0000000002" },
+      { old_channel: "G0000000001", new_channel: "C0000000002" },
+    ]);
+    expect(await store.muteOf(oldPlace)).toEqual({ muted: true, epoch: 4 });
+  });
+
   test("a mute row outlives the 25 hour mark sweep and goes 32 days after its last change", async () => {
     const { store, advance } = await openMuteStore();
     expect(await store.muteThread(place, 0)).toBe("muted");
@@ -1482,7 +1520,7 @@ describe("muted threads on Postgres", () => {
       return answer;
     };
     expect(await written("status", { action: "status", statusKey: "a".repeat(32), text: "working" })).toEqual({ ok: true });
-    const value = signMute(muteKeyOf(one.credentialKey), { place, epoch: 0, revision: 0 });
+    const value = signMute(muteKeyOf(one.credentialKey), { place, epoch: 0, revision: 0, issuedAt: issuedAtOf(one.clock.now()) });
     const confirmed = one.slackApi.holdBot("chat.postEphemeral");
     await lockedRow((sql) => sql`LOCK TABLE muted_threads IN ACCESS EXCLUSIVE MODE`, async () => {
       const answer = one.slack.interact(muteClick(person.team, person.user, value, "1700000002.000100", { container: { type: "message", is_ephemeral: true, thread_ts: place.rootTs }, message: undefined }));
@@ -1496,6 +1534,72 @@ describe("muted threads on Postgres", () => {
     expect(await written("react", { action: "agent-react", emoji: "rocket" })).toEqual({ ok: false, code: "denied", message: "muted by owner" });
     expect(await written("unmute", { action: "unmute", unmuteKey: unmuteKey(1) })).toEqual({ ok: true });
     expect(await written("again", { action: "post", text: "hi" })).toEqual({ ok: true });
+  });
+});
+
+describe("muted threads on a Postgres router", () => {
+  const place: ThreadPlace = { ...person, channel: "C0000000001", rootTs: "1700000000.000100" };
+  const markedRouter = async () => {
+    const one = await startTestRouter({ databaseUrl, allowVisibleReplies: true });
+    started.push(one);
+    const { hub } = await connectPairedHub(one, { ...person, writes: true, threadMute: true });
+    await admin`UPDATE user_settings SET visible_replies = 1`;
+    const event = reactionAdded(person.team, person.user);
+    await one.slack.send(event);
+    await hub.nextOf("event");
+    hub.claim(event.event_id);
+    expect(await hub.nextOf("claimed")).toMatchObject({ granted: true });
+    let n = 0;
+    const send = (action: Record<string, unknown>) => {
+      const requestId = `request-${(n += 1)}`;
+      hub.send({ type: "write", requestId, id: event.event_id, ...action });
+      return requestId;
+    };
+    const answerOf = async (requestId: string) => {
+      const { type: _type, requestId: answered, ...answer } = await hub.nextOf("written");
+      expect(answered).toBe(requestId);
+      return answer;
+    };
+    return { one, send, answerOf, written: async (action: Record<string, unknown>) => answerOf(send(action)) };
+  };
+
+  test("an edit whose claim waited on the status row's lock while the owner muted reads the mute again and sends no chat.update", async () => {
+    const { one, send, answerOf, written } = await markedRouter();
+    expect(await written({ action: "status", statusKey: "a".repeat(32), text: "working" })).toEqual({ ok: true });
+    one.clock.advance(5_000);
+    const requestId = await lockedRow(
+      (sql) => sql`SELECT * FROM mark_status FOR UPDATE`,
+      async () => {
+        const sent = send({ action: "status", statusKey: "a".repeat(32), text: "edit" });
+        await waitForLock();
+        await admin`INSERT INTO muted_threads (team, user_id, channel, thread_ts, muted, epoch, updated_at) VALUES (${person.team}, ${person.user}, ${place.channel}, ${place.rootTs}, 1, 0, 0)`;
+        return sent;
+      },
+    );
+    expect(await answerOf(requestId)).toEqual({ ok: false, code: "denied", message: "muted by owner" });
+    expect(one.slackApi.callsOf("chat.update")).toEqual([]);
+  });
+
+  test("a channel ID change whose move waits 2.5 seconds on a lock answers 500 and keeps the event unseen, so Slack's retry moves the mutes", async () => {
+    const { one, written } = await markedRouter();
+    const moved = { type: "event_callback", team_id: person.team, event_id: "Ev0000000300", event: { type: "channel_id_changed", old_channel_id: "C0000000001", new_channel_id: "C0000000002", event_ts: "1700000000.000700" } };
+    await admin`INSERT INTO muted_threads (team, user_id, channel, thread_ts, muted, epoch, updated_at) VALUES (${person.team}, ${person.user}, ${place.channel}, ${place.rootTs}, 1, 0, 0)`;
+    await lockedRow(
+      (sql) => sql`LOCK TABLE channel_aliases IN ACCESS EXCLUSIVE MODE`,
+      async () => {
+        const answer = one.slack.send(moved);
+        await waitForLock();
+        one.clock.advance(2_500);
+        expect((await answer).status).toBe(500);
+      },
+    );
+    expect((await one.slack.retry(moved)).status).toBe(200);
+    expect((await one.slack.retry(moved, 2)).status).toBe(200);
+    expect(await admin`SELECT channel, muted FROM muted_threads`).toEqual([{ channel: "C0000000002", muted: 1 }]);
+    expect(await written({ action: "post", text: "hi" })).toEqual({ ok: false, code: "denied", message: "muted by owner" });
+    one.stop();
+    const counts = one.logs.map((line) => JSON.parse(line) as { writes: Record<string, number>; duplicates: number }).reduce((all, hour) => ({ failed: all.failed + (hour.writes["channelMove failed"] ?? 0), ok: all.ok + (hour.writes["channelMove ok"] ?? 0), duplicates: all.duplicates + hour.duplicates }), { failed: 0, ok: 0, duplicates: 0 });
+    expect(counts).toEqual({ failed: 1, ok: 1, duplicates: 1 });
   });
 });
 
