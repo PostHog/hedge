@@ -9,10 +9,9 @@ import { proofDirectory, type ProofIdentity } from "./proof.ts";
 export const mutationSweepKind = "mutation-sweep";
 
 type Hunk = { path: string; start: number; end: number };
-type Covered = { path: string; line: number };
 
 const hunkHeader = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
-const coveringLine = /^(?:killed (.+?):(\d+) by|equivalent (.+?):(\d+) because) +\S/;
+const verdicts = [["killed ", /^(\d+) by +\S/], ["equivalent ", /^(\d+) because +\S/]] as const;
 
 export async function requireMutationSweep(home: string, head: ProofIdentity, run: Run, body?: string) {
   const reason = sweepReason(gradeOf(body ?? readPullRequest(head, run).body));
@@ -30,7 +29,13 @@ function sweepReason({ tier, oneWay }: Grade) {
   return critical ? "critical" : oneWay ? "a one-way door" : undefined;
 }
 
-const covers = (hunk: Hunk, line: Covered) => line.path === hunk.path && line.line >= hunk.start && line.line <= hunk.end;
+function covers({ path, start, end }: Hunk, line: string) {
+  return verdicts.some(([verdict, rest]) => {
+    const prefix = `${verdict}${path}:`;
+    const named = line.startsWith(prefix) && rest.exec(line.slice(prefix.length));
+    return !!named && Number(named[1]) >= start && Number(named[1]) <= end;
+  });
+}
 
 const hunkName = ({ path, start, end }: Hunk) => `${path}:${start === end ? start : `${start}-${end}`}`;
 
@@ -41,14 +46,16 @@ function git(run: Run, args: string[]) {
 }
 
 function changedHunks(head: ProofIdentity, run: Run) {
-  const fields = git(run, ["diff", "--raw", "-z", "--no-abbrev", "--find-renames", "-l0", "--no-relative", mergeBase(head, run), head.commit]).split("\0");
+  const base = mergeBase(head, run);
+  const fields = git(run, ["diff", "--raw", "-z", "--find-renames", "-l0", "--no-relative", base, head.commit]).split("\0");
   const hunks: Hunk[] = [];
   for (let index = 0; index + 1 < fields.length;) {
-    const [oldMode, mode, before, after, status] = fields[index]!.split(" ");
+    const [oldMode, mode, , , status] = fields[index]!.split(" ");
     const paired = /^[RC]/.test(status ?? "");
+    const oldPath = fields[index + 1]!;
     const path = fields[index + (paired ? 2 : 1)]!;
     index += paired ? 3 : 2;
-    if (regular(mode) && isProductionFile(path)) hunks.push(...blobHunks(path, regular(oldMode) ? before : undefined, after!, run));
+    if (regular(mode) && isProductionFile(path)) hunks.push(...blobHunks(path, regular(oldMode) ? `${base}:${oldPath}` : undefined, `${head.commit}:${path}`, run));
   }
   return hunks;
 }
@@ -79,8 +86,5 @@ async function coveredLines(home: string, head: ProofIdentity) {
   const files = await readdir(directory).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return [] as string[]; throw error; });
   const captured = (await Promise.all(files.map(async (file) => await runRecordOf(join(directory, file)) ? join(directory, file) : undefined))).filter((file) => file !== undefined);
   const texts = await Promise.all(captured.map((file) => readFile(file, "utf8")));
-  return texts.flatMap((text) => text.split("\n")).flatMap((line): Covered[] => {
-    const covering = coveringLine.exec(line);
-    return covering ? [{ path: covering[1] ?? covering[3]!, line: Number(covering[2] ?? covering[4]) }] : [];
-  });
+  return texts.flatMap((text) => text.split("\n"));
 }
