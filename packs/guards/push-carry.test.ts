@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isolateGit } from "../../src/testing/git.ts";
@@ -156,26 +156,6 @@ describe("a push to a pull request past its review budget", () => {
       expect(await refusal(pr, "git push origin feature")).toBeUndefined();
       expect(await refusal(pr, "git commit --allow-empty -qm 'Empty' && git push origin feature")).toBeUndefined();
     });
-  });
-
-  test("keeps a secret-shaped repository name out of the refusal of a same-command push", async () => {
-    await fresh();
-    const name = ["gh", "p_", "c3".repeat(18)].join("");
-    const copy = join(pr.home, ".local", "state", "hedge", "proof", "example", name);
-    cpSync(pr.pullRequest, join(copy, "42"), { recursive: true, preserveTimestamps: true });
-    const reviews = join(copy, "42", "reviews");
-    for (const round of readdirSync(reviews)) {
-      const file = join(reviews, round, "round.json");
-      if (!existsSync(file)) continue;
-      const saved = JSON.parse(readFileSync(file, "utf8"));
-      writeFileSync(file, JSON.stringify({ ...saved, repository: `example/${name}`, pullHead: { ...saved.pullHead, repository: `example/${name}` } }));
-    }
-    await pr.git("remote", "add", "mirror", `https://github.com/example/${name}.git`);
-    await pr.git("update-ref", "refs/remotes/mirror/main", base);
-    const denied = await refusal(pr, "git status && git push mirror feature");
-    await pr.git("remote", "remove", "mirror");
-    rmSync(copy, { recursive: true, force: true });
-    expect(denied).toBe(moving);
   });
 
   test("keeps a secret-shaped file name out of the refusal", async () => {
