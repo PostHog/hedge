@@ -144,10 +144,10 @@ export async function boundedText(stdin: ReadableStream<Uint8Array>): Promise<st
   return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
 }
 
-const httpsCandidate = /https:\/\/[^\s<>|[\]`"']+/gi;
-const slackLabeledLink = /<https:\/\/[^<>|\s]+\|([^<>]*)>/g;
-const slackBareUrl = /<(https:\/\/[^<>|\s]+)>/g;
-const markdownLabeledLink = /\[([^[\]\n]+)\]\(https:\/\/(?:[^\s<>|[\]`()]|\([^\s<>|[\]`()]*\))+\)/g;
+const stopsHttpsScan = /[\s<>|[\]`"']/;
+const slackLabeledLink = /<https:\/\/[^<>|\s]+\|([^<>]*)>/gi;
+const slackBareUrl = /<(https:\/\/[^<>|\s]+)>/gi;
+const markdownLabeledLink = /\[([^[\]\n]+)\]\(https:\/\/(?:[^\s<>|[\]`()]|\([^\s<>|[\]`()]*\))+\)/gi;
 const unescapeSlack = (value: string) => value.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 const visibleSlack = (mrkdwn: string) => unescapeSlack(mrkdwn.replace(slackLabeledLink, "$1").replace(slackBareUrl, "$1"));
 const visibleMarkdown = (text: string) =>
@@ -157,19 +157,6 @@ const visibleMarkdown = (text: string) =>
       .replace(slackLabeledLink, (_, label: string) => label.replaceAll("\t", "")),
   );
 
-function trimClosingParens(url: string) {
-  let balance = 0;
-  let end = 0;
-  for (; end < url.length; end += 1) {
-    if (url[end] === "(") balance += 1;
-    else if (url[end] === ")") {
-      if (balance === 0) break;
-      balance -= 1;
-    }
-  }
-  return url.slice(0, end);
-}
-
 function renderedVariants(text: string, base: string | undefined): string[] {
   const variants = new Set<string>([text, visibleMarkdown(text)]);
   if (base !== undefined) {
@@ -178,11 +165,25 @@ function renderedVariants(text: string, base: string | undefined): string[] {
     variants.add(visibleMarkdown(base));
   }
   const hosts = new Set(defaultLinkHosts);
-  for (const match of text.matchAll(httpsCandidate)) {
-    const parsed = URL.parse(trimClosingParens(match[0]).replaceAll("&amp;", "&"));
-    if (!parsed) continue;
-    variants.add(parsed.href);
-    if (isDnsHostname(parsed.hostname)) hosts.add(parsed.hostname);
+  const lower = text.toLowerCase();
+  for (let at = lower.indexOf("https://"); at !== -1; ) {
+    let end = at + 8;
+    let balance = 0;
+    for (; end < text.length; end += 1) {
+      const char = text[end]!;
+      if (stopsHttpsScan.test(char)) break;
+      if (char === "(") balance += 1;
+      else if (char === ")") {
+        if (balance === 0) break;
+        balance -= 1;
+      }
+    }
+    const parsed = URL.parse(text.slice(at, end).replaceAll("&amp;", "&"));
+    if (parsed) {
+      variants.add(parsed.href);
+      if (isDnsHostname(parsed.hostname)) hosts.add(parsed.hostname);
+    }
+    at = lower.indexOf("https://", end);
   }
   if (hosts.size > defaultLinkHosts.length) {
     const wide = renderPost(text, [...hosts]);

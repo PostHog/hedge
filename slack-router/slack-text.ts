@@ -26,28 +26,29 @@ export function slackLinkLabel(label: string) {
   return slackText(plain).replaceAll("|", "¦");
 }
 
-function checkedHref(url: string, hosts: readonly string[]) {
+function checkedHref(url: string, hosts: ReadonlySet<string>) {
   const parsed = URL.parse(url);
-  if (!parsed || parsed.protocol !== "https:" || parsed.username || parsed.password || !hosts.includes(parsed.hostname) || unsafeInLink.test(parsed.href)) return undefined;
+  if (!parsed || parsed.protocol !== "https:" || parsed.username || parsed.password || !hosts.has(parsed.hostname) || unsafeInLink.test(parsed.href)) return undefined;
   return parsed.href.replaceAll("&", "&amp;");
 }
 
-function slackLink(url: string, label: string, hosts: readonly string[]) {
+function slackLink(url: string, label: string, hosts: ReadonlySet<string>) {
   const href = checkedHref(url, hosts);
   const text = slackLinkLabel(label);
   return href && text ? `<${href}|${text}>` : undefined;
 }
 
-function slackBareLink(url: string, hosts: readonly string[]) {
+function slackBareLink(url: string, hosts: ReadonlySet<string>) {
   const href = checkedHref(url, hosts);
   return href && `<${href}>`;
 }
 
 export function renderEphemeral(parts: readonly EphemeralPart[], hosts: readonly string[]) {
   if (parts.length === 0 || parts.length > ephemeralPartsLimit) return undefined;
+  const allowed = new Set(hosts);
   let rendered = "";
   for (const part of parts) {
-    const piece = "url" in part ? slackLink(part.url, part.label, hosts) : slackText(part.text);
+    const piece = "url" in part ? slackLink(part.url, part.label, allowed) : slackText(part.text);
     if (piece === undefined) return undefined;
     rendered += piece;
   }
@@ -55,7 +56,7 @@ export function renderEphemeral(parts: readonly EphemeralPart[], hosts: readonly
 }
 
 export function renderPostLink({ url, label }: PostLink, hosts: readonly string[]) {
-  const rendered = slackLink(url, label, hosts);
+  const rendered = slackLink(url, label, new Set(hosts));
   return rendered !== undefined && rendered.length <= postLinkLengthLimit ? rendered : undefined;
 }
 
@@ -63,9 +64,10 @@ type Delimiter = "*" | "~";
 type Swap = { width: 1 | 2; swap: string };
 type Token = { kind: "text"; text: string; at: number } | { kind: "plain"; text: string } | { kind: "slack"; text: string };
 type Found = { token: Token; end: number };
-type PostState = { hosts: readonly string[]; links: number; mentions: Set<string> };
+type PostState = { hosts: ReadonlySet<string>; links: number; mentions: Set<string> };
 
 const userMention = /^@[UW][A-Z0-9]{8,15}$/;
+const httpsPrefix = /^https:\/\//i;
 const wordBeforeLink = /[A-Za-z0-9_[<]/;
 const whiteSpace = /\s/;
 const onlyBackticks = /^`+$/;
@@ -77,8 +79,10 @@ const endsLink = (char: string | undefined) => char === undefined || whiteSpace.
 const unescapeSlackAmp = (value: string) => value.replaceAll("&amp;", "&");
 const breakInnerFences = (line: string) => line.replace(/``(?=`)/g, "``\u200b");
 
-function counted(state: PostState, rendered: string | undefined, source: string): Token {
-  if (rendered === undefined || state.links >= postLinkLimit) return { kind: "plain", text: source };
+function counted(state: PostState, build: () => string | undefined, source: string): Token {
+  if (state.links >= postLinkLimit) return { kind: "plain", text: source };
+  const rendered = build();
+  if (rendered === undefined) return { kind: "plain", text: source };
   state.links += 1;
   return { kind: "slack", text: rendered };
 }
@@ -157,8 +161,8 @@ function markdownLinkAt(line: string, at: number, state: PostState): Found | und
   const source = line.slice(at, end + 1);
   const label = line.slice(at + 1, close);
   const url = line.slice(close + 2, end);
-  if (label.length === 0 || url.length === 0 || unsafeInLink.test(url)) return { token: { kind: "plain", text: source }, end: end + 1 };
-  return { token: counted(state, slackLink(url, label, state.hosts), source), end: end + 1 };
+  if (label.length === 0 || !httpsPrefix.test(url) || unsafeInLink.test(url)) return { token: { kind: "plain", text: source }, end: end + 1 };
+  return { token: counted(state, () => slackLink(url, label, state.hosts), source), end: end + 1 };
 }
 
 function angleAt(line: string, at: number, state: PostState): Found | undefined {
@@ -181,8 +185,7 @@ function angleAt(line: string, at: number, state: PostState): Found | undefined 
     const bar = inner.indexOf("|");
     const url = unescapeSlackAmp(bar === -1 ? inner : inner.slice(0, bar));
     if ([...url].some((char) => isSpace(char))) return { token: { kind: "plain", text: source }, end };
-    const rendered = bar === -1 ? slackBareLink(url, state.hosts) : slackLink(url, unescapeSlackAmp(inner.slice(bar + 1)), state.hosts);
-    return { token: counted(state, rendered, source), end };
+    return { token: counted(state, () => (bar === -1 ? slackBareLink(url, state.hosts) : slackLink(url, unescapeSlackAmp(inner.slice(bar + 1)), state.hosts)), source), end };
   }
   let close = at + 1;
   while (close < line.length && line[close] !== "<" && line[close] !== ">") close += 1;
@@ -213,7 +216,7 @@ function bareLinkAt(line: string, at: number, state: PostState): Found | undefin
   }
   if (end - at <= "https://".length) return undefined;
   const url = line.slice(at, end);
-  return { token: counted(state, slackBareLink(url, state.hosts), url), end };
+  return { token: counted(state, () => slackBareLink(url, state.hosts), url), end };
 }
 
 function inlineTokens(line: string, state: PostState) {
@@ -325,7 +328,7 @@ const closesFence = (line: string, length: number) => {
 
 export function renderPost(text: string, hosts: readonly string[] = defaultLinkHosts) {
   if (text.trim().length === 0) return undefined;
-  const state: PostState = { hosts, links: 0, mentions: new Set() };
+  const state: PostState = { hosts: new Set(hosts), links: 0, mentions: new Set() };
   const lines: string[] = [];
   let fence = 0;
   for (const line of text.replaceAll("\r\n", "\n").split("\n")) {

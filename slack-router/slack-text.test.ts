@@ -93,6 +93,8 @@ describe("renderPost links only to allowed hosts", () => {
     expect(renderPost("[](https://github.com/a)")).toBe("[](https://github.com/a)");
     expect(renderPost("[x](https://github.com/a|b)")).toBe("[x](https://github.com/a|b)");
     expect(renderPost("[x](https://github.com/a|b/../c)")).toBe("[x](https://github.com/a|b/../c)");
+    expect(renderPost("[x](https:github.com/a)")).toBe("[x](https:github.com/a)");
+    expect(renderPost("[x](HTTPS://github.com/a)")).toBe("<https://github.com/a|x>");
     expect(renderPost("[t3](https://app.t3.codes/threads/a)")).toBe("<https://app.t3.codes/threads/a|t3>");
   });
 
