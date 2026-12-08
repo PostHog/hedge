@@ -1497,7 +1497,7 @@ describe("a channel ID change from Slack", () => {
     for (const change of [
       changeOf("G0000000003", "C0000000003", { event_ts: "1700000000.1" }, { event_time: 1_700_000_001 }),
       changeOf("G0000000004", "C0000000004", { event_ts: 1_700_000_000 }),
-      changeOf("G0000000005", "C0000000005", { event_ts: "99999999999.000000" }),
+      changeOf("G0000000005", "C0000000005", { event_ts: "9999999999.999999" }),
       changeOf("G0000000006", "C0000000006", { event_ts: undefined }, { event_time: "1700000001" }),
       changeOf("G0000000007", "C0000000007", { event_ts: undefined }, { event_time: 0 }),
       changeOf("G0000000008", "C0000000008", { event_ts: undefined }, { event_time: undefined }),

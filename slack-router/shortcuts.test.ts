@@ -57,10 +57,14 @@ const shortcutHub = async (one: TestRouter, who = person) => (await connectPaire
 type View = Record<string, unknown> & { title: Record<string, unknown> & { text: string }; private_metadata?: string; blocks: Record<string, unknown>[] };
 const viewsOpened = (one: TestRouter) => one.slackApi.callsOf("views.open").map((call) => ({ trigger: call.args.trigger_id, view: JSON.parse(call.args.view ?? "{}") as View }));
 
+let triggers = 0;
+const freshTrigger = () => `${1_000_000_100_000 + (triggers += 1)}.1000000000001.0123456789abcdef0123456789abcdef`;
+
 async function openShortcut(one: TestRouter, who = person, message: Record<string, unknown> = {}, secondsLater = 0) {
-  expect((await one.slack.secondsLater(secondsLater).interact(messageShortcut(team, who.user, message))).status).toBe(200);
+  const trigger = freshTrigger();
+  expect((await one.slack.secondsLater(secondsLater).interact(messageShortcut(team, who.user, message, { trigger_id: trigger }))).status).toBe(200);
   const view = viewsOpened(one).at(-1)?.view;
-  return { view, nonce: view?.private_metadata ?? "" };
+  return { view, nonce: view?.private_metadata ?? "", trigger };
 }
 
 async function suggest(one: TestRouter, hub: TestHub, who: { user: string }, nonce: string, value: string, options: Record<string, unknown>[]) {
@@ -172,8 +176,8 @@ describe("the Send to Hedge thread shortcut", () => {
     const { one } = await setup();
     await shortcutHub(one);
     const message = "*Deploy* is red <!channel>\n\n<@U0000000099> see `make test` and <https://evil.example|this>";
-    const { view, nonce } = await openShortcut(one, person, { text: message });
-    expect(viewsOpened(one)[0]?.trigger).toBe(messageShortcut(team, person.user).trigger_id);
+    const { view, nonce, trigger } = await openShortcut(one, person, { text: message });
+    expect(viewsOpened(one)[0]?.trigger).toBe(trigger);
     expect(nonce).toMatch(/^[A-Za-z0-9_-]{32}$/);
     expect(view).toEqual({
       type: "modal",
