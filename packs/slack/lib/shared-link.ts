@@ -2,6 +2,7 @@ import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs
 import { optionalStringSetting, resolvedSettings } from "../../base/lib/settings.ts";
 import { profileFile } from "../../../src/legacy.ts";
 import { fromBase64Url } from "../../../slack-router/wire.ts";
+import { fingerprintOf } from "../../../slack-router/credential.ts";
 import type { Secrets } from "../../../src/sdk/index.ts";
 import { isReadOnlyUserGrant } from "../../../slack-router/scopes.ts";
 import { isCredentialFor, routerAddress } from "./router-client.ts";
@@ -260,7 +261,7 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
   let serving = false;
   const activePairing = () => pairingOwner(() => deps.secrets.read(sharedSecret), saved, pairing);
   const readThread = mcpThreads(deps.slackMcp, pairing.user);
-  const live = markSource({ ...trigger, slack, router: { write: link.write, readThread, visibleReplies: () => serving && link.visibleReplies(), verbosity: () => effectiveVerbosity(verbosity, link.abilities()), threadMute: () => link.threadMute() }, paired: { team: pairing.team, user: pairing.user, botId }, activePairing });
+  const live = markSource({ ...trigger, slack, router: { write: link.write, readThread, visibleReplies: () => serving && link.visibleReplies(), verbosity: () => effectiveVerbosity(verbosity, link.abilities()), threadMute: () => link.threadMute() }, paired: { team: pairing.team, user: pairing.user, botId, fingerprint: fingerprintOf(pairing.signingKey) }, activePairing });
   const pairedRouter = routerAddress(pairing.router)!.origin;
   const consentNow = () => consentFrom(readShortcutSettings(), pairedRouter);
   const consent: ShortcutConsent = deps.shortcuts ? consentNow() : { off: undefined };

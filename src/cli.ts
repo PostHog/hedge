@@ -11,6 +11,7 @@ import { defaultSources } from "./setup/defaults.ts";
 import { teamSources } from "./setup/signins.ts";
 import { cannotTell } from "./pack/types.ts";
 import type { AvailableSource, CatalogEntry, FetchedSource, Finding, KnownMachine, LoadedPack, Plan, Profile, ProfileFile, Report, SourceOrigin, SourceRef } from "./pack/types.ts";
+import type { HubArgs } from "./sdk/index.ts";
 import { isTheHub, loadMachine, loadProfile, pullProfile, saveMachine, thisMachine } from "./profile/profile.ts";
 import { engineAdapters } from "./adapters/index.ts";
 import { apply, check, filesAdapter, humanStepsLeft, type Adapter, type Issuer, type Runner } from "./reconciler/apply.ts";
@@ -340,9 +341,10 @@ async function runPackCommand(name: string, args: string[], options: CliOptions)
   }
   if (name !== "usage") trackCommand(options.home, name, args, command.subcommands ?? [], options.env ?? {}, options.interactive);
   if (command.on === "hub" && !plan.onHub) {
-    const refused = await loadedPack(sources, command.pack)?.code?.commands[name]?.checkArgs?.(args);
+    const code = loadedPack(sources, command.pack)?.code?.commands[name];
+    const refused = await code?.checkArgs?.(args);
     if (refused) return options.print(refused), 2;
-    return runOnHub(name, args, plan, options);
+    return runOnHub(name, (await code?.prepareHubArgs?.(args)) ?? { args }, plan, options);
   }
   const workflow = command.workflow ? plan.workflows.find((entry) => entry.id === command.workflow) : undefined;
   if (workflow && !workflow.active) throw new Error(`hedge ${name} belongs to the ${workflow.id} workflow, which ${workflow.reason === "turned off" ? `is off. Turn it on with hedge packs --workflows ${workflow.id}=on.` : `is off on this machine: it ${workflow.reason}.`}`);
@@ -458,15 +460,16 @@ const writeStdout = async (text: string) => {
 };
 
 /** A node of the profile, or a Mac on a profile with a hub, runs a hub command on the hub over the one SSH path, with this terminal. Any other machine is told where it runs. When ssh exits 255, it exits 1, so a caller can fall back to another way. */
-async function runOnHub(name: string, args: string[], plan: Plan, options: CliOptions) {
+async function runOnHub(name: string, { args, noteFailure }: HubArgs, plan: Plan, options: CliOptions) {
   if (!plan.pullsFromHub) throw new Error(`hedge ${name} runs on the hub${plan.hub ? `, ${plan.hub}` : ""}. Run it there.`);
   const answer = await (options.capture ?? spawnRunner)(onHub(plan.hub!, [name, ...args]), { inherit: true });
   const fail = options.fail ?? options.print;
   for (const line of lines(answer.stdout)) options.print(line);
   for (const line of lines(answer.stderr ?? "")) fail(line);
-  if (answer.code !== sshUnreachable) return answer.code;
-  fail(`hedge ${name}: ssh to the hub ${plan.hub} exited 255. Either ssh could not reach the hub, or the command failed there with 255.`);
-  return 1;
+  if (answer.code === sshUnreachable) fail(`hedge ${name}: ssh to the hub ${plan.hub} exited 255. Either ssh could not reach the hub, or the command failed there with 255.`);
+  const note = answer.code === 0 ? undefined : noteFailure?.(answer.code, answer.stdout, answer.stderr ?? "");
+  if (note) fail(note);
+  return answer.code === sshUnreachable ? 1 : answer.code;
 }
 
 const sshUnreachable = 255;

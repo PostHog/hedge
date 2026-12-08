@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { agentReactions, botReactions, parseHubFrame, type Written } from "../../slack-router/wire.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { effectiveVerbosity, isStatusKey, replySocketPath, verbosityAllows, type AgentAbilities, type Verbosity } from "./lib/reply.ts";
-import { slackReply, type ReplyCommandDeps } from "./lib/reply-command.ts";
+import { slackReply, slackReplyHubArgs, type ReplyCommandDeps } from "./lib/reply-command.ts";
+import { mutedAgain } from "./lib/reply.ts";
+import { mutedAgain as routerMutedAgain } from "../../slack-router/writes.ts";
+import { onHub } from "../../src/hub/ssh.ts";
 import { serveReplies } from "./lib/reply-socket.ts";
 import { routerLink } from "./lib/router-source.ts";
 import { verbosityOf } from "./lib/shared-link.ts";
@@ -327,9 +330,15 @@ describe("hedge slack-reply unmute", () => {
   });
 
   test.each([
-    [["unmute", "--token", token, "--key", "C".repeat(32)], "Hedge did not unmute the Slack thread: the key is not 16 to 64 lowercase hexadecimal characters."],
-    [["unmute", "--token", token, "--key", "c".repeat(15)], "Hedge did not unmute the Slack thread: the key is not 16 to 64 lowercase hexadecimal characters."],
-    [["unmute", "--token", token, "--key", "c".repeat(65)], "Hedge did not unmute the Slack thread: the key is not 16 to 64 lowercase hexadecimal characters."],
+    [["unmute", "--token", token, "--key", "C".repeat(32)], "Hedge did not unmute the Slack thread: the key is not 32 lowercase hexadecimal characters."],
+    [["unmute", "--token", token, "--key", "c".repeat(15)], "Hedge did not unmute the Slack thread: the key is not 32 lowercase hexadecimal characters."],
+    [["unmute", "--token", token, "--key", "c".repeat(65)], "Hedge did not unmute the Slack thread: the key is not 32 lowercase hexadecimal characters."],
+    [["unmute", "--token", token, "--key", "c".repeat(16)], "Hedge did not unmute the Slack thread: the key is not 32 lowercase hexadecimal characters."],
+    [["unmute", "--token", token, "--key", "c".repeat(48)], "Hedge did not unmute the Slack thread: the key is not 32 lowercase hexadecimal characters."],
+    [["unmute", "--token", token, "--key", token], "Hedge did not unmute the Slack thread: the key is not 32 lowercase hexadecimal characters."],
+    [["unmute", "--token", token, "--key", legacy], "Hedge did not unmute the Slack thread: the key is not 32 lowercase hexadecimal characters."],
+    [["unmute", "--token", token, "--key", token.slice(0, 32)], "Hedge did not unmute the Slack thread: the key is part of the reply token. Leave out --key, and Hedge makes a new key."],
+    [["unmute", "--token", `${key}${"0".repeat(32)}`, "--key", key], "Hedge did not unmute the Slack thread: the key is part of the reply token. Leave out --key, and Hedge makes a new key."],
     [["unmute", "--token", "short"], "Hedge did not unmute the Slack thread: the token is not the 64-character token from the prompt of your thread."],
     [["unmute"], "Usage: hedge slack-reply unmute --token <token> [--key <key>]"],
     [["unmute", "--key", key], "Usage: hedge slack-reply unmute --token <token> [--key <key>]"],
@@ -352,7 +361,11 @@ describe("hedge slack-reply unmute", () => {
   });
 
   test.each([
-    ["a malformed unmuteKey", { token, unmuteKey: "nope" }, "the unmuteKey is not 16 to 64 lowercase hexadecimal characters"],
+    ["a malformed unmuteKey", { token, unmuteKey: "nope" }, "the unmuteKey is not 32 lowercase hexadecimal characters"],
+    ["the reply token as the unmuteKey", { token, unmuteKey: token }, "the unmuteKey is not 32 lowercase hexadecimal characters"],
+    ["a 16-character unmuteKey", { token, unmuteKey: key.slice(0, 16) }, "the unmuteKey is not 32 lowercase hexadecimal characters"],
+    ["half of the token it sends", { token, unmuteKey: token.slice(16, 48) }, "the unmuteKey is part of a reply token"],
+    ["half of another token the hub holds", { token, unmuteKey: legacy.slice(0, 32) }, "the unmuteKey is part of a reply token"],
     ["a text in place of the key", { token, text: "hi" }, "the request must hold a token and an unmuteKey and nothing else"],
     ["no token", { unmuteKey: key }, "the request must hold a token and an unmuteKey and nothing else"],
   ])("the socket refuses %s and sends nothing", async (_, body, message) => {
@@ -377,9 +390,12 @@ describe("hedge slack-reply unmute", () => {
 
     const [code, printed] = await rig.cli(["unmute", "--help"]);
     expect([code, String(printed).startsWith("Usage: hedge slack-reply unmute --token <token> [--key <key>]")]).toEqual([0, true]);
-    expect(String(printed)).toContain("Run it only when the owner asks you to post in Slack again.");
+    expect(String(printed)).toContain("Unmutes only when the owner explicitly asked to unmute and resume Slack replies; a request to post a reply is not permission to unmute.");
+    expect(String(printed)).toContain("It needs a live reply token, which works for 25 hours after the mark.");
+    expect(String(printed)).toContain("The key is 32 lowercase hexadecimal characters.");
     expect([await checkArgs(["unmute", "--token", token]), await checkArgs(["unmute", "--key", key, "--token", token]), await checkArgs(["unmute", "--help"])]).toEqual([undefined, undefined, undefined]);
-    expect(await checkArgs(["unmute", "--token", token, "--key", "bad"])).toBe("Hedge did not unmute the Slack thread: the key is not 16 to 64 lowercase hexadecimal characters.");
+    expect(await checkArgs(["unmute", "--token", token, "--key", token])).toBe("Hedge did not unmute the Slack thread: the key is not 32 lowercase hexadecimal characters.");
+    expect(await checkArgs(["unmute", "--token", token, "--key", "bad"])).toBe("Hedge did not unmute the Slack thread: the key is not 32 lowercase hexadecimal characters.");
   });
 });
 
@@ -387,8 +403,9 @@ describe("a write with an older reply token of a Slack thread", () => {
   const threadKey = `${team}:${ownerId}:C1:100.1`;
   const newer = "9".repeat(64);
   const hint = "a newer reply token exists for this thread; use the token from the latest Slack follow-up prompt";
-  const ownToken = { eventId: "Ev1", team, user: ownerId, expiresAt: start + 60_000, statusKey, threadKey, issuedAt: start - 2_000 };
-  const newerToken = { eventId: "Ev9", team, user: ownerId, expiresAt: start + 90_000, statusKey, threadKey, issuedAt: start - 1_000 };
+  const pairing = "pairing-one";
+  const ownToken = { eventId: "Ev1", team, user: ownerId, expiresAt: start + 60_000, statusKey, threadKey, seq: 4, pairing, issuedAt: start + 5_000 };
+  const newerToken = { eventId: "Ev9", team, user: ownerId, expiresAt: start + 90_000, statusKey, threadKey, seq: 5, pairing, issuedAt: start - 9_000 };
 
   test.each([
     ["denied without a message", { ok: false, code: "denied" } as Written, `the router refused it: the mark is older than 25 hours, the hub was paired again, or visible replies are off for you (${hint})`],
@@ -406,8 +423,12 @@ describe("a write with an older reply token of a Slack thread", () => {
 
   test.each([
     ["muted by owner", { ok: false, code: "denied", message: "muted by owner" } as Written, { [newer]: newerToken }],
+    ["a thread muted again after this unmute", { ok: false, code: "denied", message: mutedAgain } as Written, { [newer]: newerToken }],
+    ["a newer token of an earlier pairing", { ok: false, code: "denied" } as Written, { [newer]: { ...newerToken, pairing: "pairing-zero" } }],
+    ["a newer token from before tokens named their pairing", { ok: false, code: "denied" } as Written, { [newer]: { ...newerToken, pairing: undefined } }],
+    ["a newer token from before tokens had a sequence", { ok: false, code: "denied" } as Written, { [newer]: { ...newerToken, seq: undefined } }],
     ["a code other than denied or rate_limited", { ok: false, code: "unavailable" } as Written, { [newer]: newerToken }],
-    ["an older token of the same thread only", { ok: false, code: "denied" } as Written, { [newer]: { ...newerToken, issuedAt: start - 3_000 } }],
+    ["an older token of the same thread only, though its clock time is later", { ok: false, code: "denied" } as Written, { [newer]: { ...newerToken, seq: 3, issuedAt: start + 9_000 } }],
     ["a newer token of another thread", { ok: false, code: "denied" } as Written, { [newer]: { ...newerToken, threadKey: `${threadKey}0` } }],
     ["a newer token that expired", { ok: false, code: "denied" } as Written, { [newer]: { ...newerToken, expiresAt: start } }],
   ])("adds no hint for %s", async (_, answer, others) => {
@@ -416,9 +437,63 @@ describe("a write with an older reply token of a Slack thread", () => {
     expect(await rig.ask("reply", { token, text: "hi" })).toEqual([200, answer]);
   });
 
+  test("a token without a pairing never names a newer token", async () => {
+    const { pairing: _, ...unbound } = ownToken;
+    const rig = await agentRig({ answer: { ok: false, code: "denied" }, tokens: { [token]: unbound, [newer]: newerToken } });
+
+    expect(await rig.ask("reply", { token, text: "hi" })).toEqual([200, { ok: false, code: "denied" }]);
+  });
+
+  test("the router's mute-again message is the one the hub knows", () => {
+    expect(routerMutedAgain.message).toBe(mutedAgain);
+  });
+
   test("the newest token itself gets no hint", async () => {
     const rig = await agentRig({ answer: { ok: false, code: "denied" }, tokens: { [token]: ownToken, [newer]: newerToken } });
 
     expect(await rig.ask("reply", { token: newer, text: "hi" })).toEqual([200, { ok: false, code: "denied" }]);
+  });
+});
+
+describe("hedge slack-reply unmute from a node", () => {
+  const key = "c".repeat(32);
+  const settledNote = (made: string) => `hedge slack-reply unmute: outcome unknown. Check the Slack thread, and if you retry, pass --key ${made} (do not drop --key).`;
+
+  test("makes the key before SSH, sends it with --key in plain words, and names that key when SSH exits 255 or fails without an answer", () => {
+    const { args, noteFailure } = slackReplyHubArgs(["unmute", "--token", token]);
+    const made = args.at(-1)!;
+
+    expect([args.slice(0, 4), /^[a-f0-9]{32}$/.test(made)]).toEqual([["unmute", "--token", token, "--key"], true]);
+    expect(onHub("hub-1", ["slack-reply", ...args]).at(-1)!.endsWith(` slack-reply unmute --token ${token} --key ${made}`)).toBe(true);
+    expect(noteFailure!(255, "", "ssh: connect to host hub-1 port 22: Connection refused\n")).toBe(settledNote(made));
+    expect(noteFailure!(1, "", "")).toBe(settledNote(made));
+    expect(noteFailure!(143, "", "")).toBe(settledNote(made));
+    expect(JSON.stringify([noteFailure!(255, "", ""), noteFailure!(1, "", "")])).not.toContain(token);
+  });
+
+  test("keeps a key the agent gave, and names it on failure", () => {
+    const { args, noteFailure } = slackReplyHubArgs(["unmute", "--key", key, "--token", token]);
+
+    expect(args).toEqual(["unmute", "--key", key, "--token", token]);
+    expect(noteFailure!(255, "", "")).toBe(settledNote(key));
+  });
+
+  test.each([
+    ["the hub unmuted", 0, "Unmuted Hedge replies in the Slack thread.\n", ""],
+    ["the hub said Slack got nothing", 1, "Hedge did not unmute the Slack thread: visible replies are off for you.\n", ""],
+    ["the hub already named the key", 1, `hedge slack-reply unmute: outcome unknown. The router may have unmuted the thread already. Retry with --key ${key} (do not drop --key).\n`, ""],
+    ["the hub refused the words", 2, "Usage: hedge slack-reply unmute --token <token> [--key <key>]\n", ""],
+  ])("adds no note when %s", (_, code, stdout, stderr) => {
+    expect(slackReplyHubArgs(["unmute", "--token", token, "--key", key]).noteFailure!(code, stdout, stderr)).toBeUndefined();
+  });
+
+  test.each([[["--token", token]], [["status", "--token", token]], [["unmute", "--help"]], [["unmute", "--token", token, "--key", "bad"]]])("leaves %j as it is, with no note", (args) => {
+    expect(slackReplyHubArgs(args)).toEqual({ args });
+  });
+
+  test("the pack hands the same words to the CLI before SSH", async () => {
+    const prepared = await recordPack(slackPack).code.commands["slack-reply"]!.prepareHubArgs!(["unmute", "--token", token, "--key", key]);
+
+    expect(prepared.args).toEqual(["unmute", "--token", token, "--key", key]);
   });
 });

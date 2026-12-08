@@ -1,7 +1,8 @@
 import { lstatSync } from "node:fs";
 import { agentReactions, type AgentReaction } from "../../../slack-router/wire.ts";
-import { boundedText, holdsToken, isReplyToken, isUnmuteKey, newUnmuteKey, replyBodyLimit, replyProblem, replySocketPath, replyWaitMs, statusProblem, unknownOutcome, writeCauses, type SecretScan } from "./reply.ts";
+import { boundedText, holdsToken, isReplyToken, isUnmuteKey, newUnmuteKey, replyBodyLimit, replyProblem, replySocketPath, replyWaitMs, statusProblem, unknownOutcome, unmuteKeyShape, writeCauses, type SecretScan } from "./reply.ts";
 import { refuseLinks } from "./reply-socket.ts";
+import type { HubArgs } from "../../../src/sdk/index.ts";
 
 export type ReplyCommandDeps = {
   home: string;
@@ -41,9 +42,11 @@ The status goes on standard input only, never in an argument. Hedge refuses a st
 ${formatting}`;
 const unmuteHelp = `${unmuteUsage}
 
-Turns Hedge's posts in the Slack thread that started this T3 thread back on, after its owner chose Mute there. Run it only when the owner asks you to post in Slack again.
+Turns Hedge's posts in the Slack thread that started this T3 thread back on, after its owner chose Mute there.
+Unmutes only when the owner explicitly asked to unmute and resume Slack replies; a request to post a reply is not permission to unmute.
+It needs a live reply token, which works for 25 hours after the mark. After that, the owner mentions Hedge in the Slack thread again for a new token.
 Hedge makes a new unmute key when you leave out --key. When the outcome is unknown, the command prints the key: run it again with that --key, never without it, so the router does the unmute once.
-The key is 16 to 64 lowercase hexadecimal characters. It is not the reply token.`;
+The key is ${unmuteKeyShape}. It is not the reply token, nor any part of it.`;
 
 type Words = { failed: string; done: string; unknown: string; takes: string };
 
@@ -134,8 +137,21 @@ function unmuteArgsOf(args: string[]): UnmuteArgs | string {
   const key = flags.get("--key");
   if (token === undefined) return unmuteUsage;
   if (!isReplyToken(token)) return badToken(unmuteWords(""));
-  if (key !== undefined && !isUnmuteKey(key)) return `${unmuteWords("").failed}: the key is not 16 to 64 lowercase hexadecimal characters.`;
+  if (key !== undefined && !isUnmuteKey(key)) return `${unmuteWords("").failed}: the key is not ${unmuteKeyShape}.`;
+  if (key !== undefined && (key === token || token.includes(key))) return `${unmuteWords("").failed}: the key is part of the reply token. Leave out --key, and Hedge makes a new key.`;
   return key === undefined ? { token } : { token, key };
+}
+
+const settledAnswers = ["Hedge did not", "Retry with --key", "Usage:"];
+
+export function slackReplyHubArgs(args: string[]): HubArgs {
+  if (args[0] !== "unmute") return { args };
+  const parsed = unmuteArgsOf(args.slice(1));
+  if (typeof parsed === "string") return { args };
+  const key = parsed.key ?? newUnmuteKey();
+  const note = `hedge slack-reply unmute: outcome unknown. Check the Slack thread, and if you retry, pass --key ${key} (do not drop --key).`;
+  const settled = (stdout: string, stderr: string) => settledAnswers.some((said) => stdout.includes(said) || stderr.includes(said));
+  return { args: parsed.key ? args : [...args, "--key", key], noteFailure: (code, stdout, stderr) => (code === 0 || settled(stdout, stderr) ? undefined : note) };
 }
 
 function unmuteArgsProblem(args: string[]): string | undefined {

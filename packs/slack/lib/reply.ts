@@ -5,7 +5,7 @@ import { markLifetimeMs } from "../../../slack-router/store.ts";
 import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import type { Mark } from "./marker.ts";
 
-export type ReplyToken = { eventId: string; team: string; user: string; expiresAt: number; threadUrl?: string; threadTitle?: string; statusKey?: string; threadKey?: string; issuedAt?: number };
+export type ReplyToken = { eventId: string; team: string; user: string; expiresAt: number; threadUrl?: string; threadTitle?: string; statusKey?: string; threadKey?: string; seq?: number; pairing?: string };
 export type ReplyTokens = Record<string, ReplyToken>;
 export type ReplyGrant = { token: string; expiresAt: number; fresh: boolean };
 export const verbosities = ["quiet", "updates", "live"] as const;
@@ -21,6 +21,7 @@ export const replyWaitMs = 20_000;
 export const unknownOutcome = "outcome unknown — check the Slack thread before posting again";
 export const untitledThread = "Open thread";
 export const mutedByOwner = "muted by owner";
+export const mutedAgain = "thread was muted again after this unmute";
 export const newerTokenHint = "a newer reply token exists for this thread; use the token from the latest Slack follow-up prompt";
 export const writeCauses: Record<string, string> = {
   denied: "the router refused it: the mark is older than 25 hours, the hub was paired again, or visible replies are off for you",
@@ -32,6 +33,7 @@ export const writeCauses: Record<string, string> = {
 
 const tokenPattern = /^[0-9a-f]{64}$/;
 const statusKeyPattern = /^[a-f0-9]{16,64}$/;
+const unmuteKeyPattern = /^[a-f0-9]{32}$/;
 const controlCharacters = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
 const allControlCharacters = /[\x00-\x1f\x7f]/g;
 const anyControlCharacter = /[\x00-\x1f\x7f]/;
@@ -46,8 +48,9 @@ export const isReplyToken = (value: unknown): value is string => typeof value ==
 export const newReplyToken = () => randomBytes(32).toString("hex");
 export const isStatusKey = (value: unknown): value is string => typeof value === "string" && statusKeyPattern.test(value);
 export const newStatusKey = () => randomBytes(16).toString("hex");
-export const isUnmuteKey = isStatusKey;
-export const newUnmuteKey = newStatusKey;
+export const isUnmuteKey = (value: unknown): value is string => typeof value === "string" && unmuteKeyPattern.test(value);
+export const newUnmuteKey = () => randomBytes(16).toString("hex");
+export const unmuteKeyShape = "32 lowercase hexadecimal characters";
 export const replySocketPath = (stateDir: string) => join(stateDir, replySocketName);
 export const isVerbosity = (value: unknown): value is Verbosity => verbosities.some((verbosity) => verbosity === value);
 
@@ -70,15 +73,17 @@ function tokenOf(value: unknown): ReplyToken | undefined {
     ...(isText(value.threadTitle) ? { threadTitle: value.threadTitle } : {}),
     ...(isStatusKey(value.statusKey) ? { statusKey: value.statusKey } : {}),
     ...(isText(value.threadKey) ? { threadKey: value.threadKey } : {}),
-    ...(typeof value.issuedAt === "number" && Number.isFinite(value.issuedAt) ? { issuedAt: value.issuedAt } : {}),
+    ...(isTokenSeq(value.seq) ? { seq: value.seq } : {}),
+    ...(isText(value.pairing) ? { pairing: value.pairing } : {}),
   };
 }
 
-const issuedOf = (entry: ReplyToken) => entry.issuedAt ?? entry.expiresAt;
+export const isTokenSeq = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 
 export function newerToken(tokens: ReplyTokens, entry: ReplyToken, now: number): boolean {
-  if (!entry.threadKey) return false;
-  return Object.values(tokens).some((other) => other.threadKey === entry.threadKey && other.team === entry.team && other.user === entry.user && other.expiresAt > now && issuedOf(other) > issuedOf(entry));
+  const { threadKey, seq, pairing } = entry;
+  if (!threadKey || seq === undefined || !pairing) return false;
+  return Object.values(tokens).some((other) => other.threadKey === threadKey && other.pairing === pairing && other.team === entry.team && other.user === entry.user && other.expiresAt > now && other.seq !== undefined && other.seq > seq);
 }
 
 export const wellFormed = (text: string) => text.replace(loneSurrogates, "");

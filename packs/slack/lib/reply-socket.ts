@@ -1,7 +1,7 @@
 import { chmodSync, lstatSync, mkdirSync, unlinkSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { agentReactions, type AgentReaction, type RouterWriteAction, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
-import { boundedText, holdsSecret, holdsToken, isReplyToken, isStatusKey, isUnmuteKey, mutedByOwner, newerToken, newerTokenHint, replyBodyLimit, replyProblem, replySocketPath, statusProblem, threadLink, tokenEntry, verbosityAllows, writeCauses, type AgentWrite, type Owned, type ReplyToken, type ReplyTokens, type SecretScan, type Verbosity } from "./reply.ts";
+import { boundedText, holdsSecret, holdsToken, isReplyToken, isStatusKey, isUnmuteKey, mutedAgain, mutedByOwner, newerToken, newerTokenHint, replyBodyLimit, replyProblem, replySocketPath, statusProblem, threadLink, tokenEntry, unmuteKeyShape, verbosityAllows, writeCauses, type AgentWrite, type Owned, type ReplyToken, type ReplyTokens, type SecretScan, type Verbosity } from "./reply.ts";
 import { noThreadMute, type AgentRouterWrite } from "./router-source.ts";
 import { replyTokensOf } from "./trigger.ts";
 
@@ -69,6 +69,7 @@ const answered = "Hedge answers only POST /reply, /react, /status and /unmute";
 const doneWord: Record<Kind, string> = { reply: "posted", react: "added", status: "written", unmute: "unmuted" };
 const logName: Record<Kind, string> = { reply: "slack-reply", react: "slack-reply react", status: "slack-reply status", unmute: "slack-reply unmute" };
 const hintedCodes: WriteErrorCode[] = ["denied", "rate_limited"];
+const ownerChoices = [mutedByOwner, mutedAgain];
 const isAgentReaction = (value: string): value is AgentReaction => agentReactions.some((reaction) => reaction === value);
 const verbosityRefusal = (kind: AgentWrite, verbosity: Verbosity) =>
   kind === "react" ? `slack.verbosity is ${verbosity}, so T3 threads add no reactions in Slack; it must be updates or live` : `slack.verbosity is ${verbosity}, so T3 threads write no status message in Slack; it must be live`;
@@ -98,8 +99,9 @@ const mediaType = (request: Request) => (request.headers.get("content-type") ?? 
 
 function contentProblem(kind: Kind, { token, value }: Asked, deps: ReplyServerDeps): string | undefined {
   if (kind === "react") return isAgentReaction(value) ? undefined : `the emoji is not one of ${agentReactions.join(", ")}`;
-  if (kind === "unmute") return isUnmuteKey(value) ? undefined : "the unmuteKey is not 16 to 64 lowercase hexadecimal characters";
-  if (holdsToken(value, [token, ...Object.keys(replyTokensOf(deps.statePath))])) return "it holds a reply token";
+  const held = [token, ...Object.keys(replyTokensOf(deps.statePath))];
+  if (kind === "unmute") return !isUnmuteKey(value) ? `the unmuteKey is not ${unmuteKeyShape}` : held.some((one) => one.toLowerCase().includes(value)) ? "the unmuteKey is part of a reply token" : undefined;
+  if (holdsToken(value, held)) return "it holds a reply token";
   return kind === "status" ? statusProblem(value, deps.scan) : replyProblem(value, deps.scan);
 }
 
@@ -121,7 +123,7 @@ async function answer(request: Request, deps: ReplyServerDeps, stopping: () => b
 }
 
 function withHint(written: Written, held: ReplyTokens, entry: ReplyToken, now: number): Written {
-  if (written.ok || !hintedCodes.includes(written.code) || written.message === mutedByOwner || !newerToken(held, entry, now)) return written;
+  if (written.ok || !hintedCodes.includes(written.code) || ownerChoices.includes(written.message ?? "") || !newerToken(held, entry, now)) return written;
   return { ...written, message: `${written.message || writeCauses[written.code]} (${newerTokenHint})` };
 }
 

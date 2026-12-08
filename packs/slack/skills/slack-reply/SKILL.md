@@ -21,9 +21,12 @@ which level is on.
 - `quiet`: post only when the owner asked you to answer in Slack, or after
   the owner said yes to the text.
 - `updates`: also add reactions at real steps and post short replies at real
-  milestones, such as when you found the cause or opened a PR.
+  milestones, such as when you found the cause or opened a PR. Post a full
+  answer only when the owner asked you to answer in Slack, or after the owner
+  said yes to the text.
 - `live`: also keep one status message up to date in place, and write a
-  final status before you finish.
+  final status before you finish. Post a full answer only when the owner
+  asked you to answer in Slack, or after the owner said yes to the text.
 
 ## Commands
 
@@ -55,20 +58,32 @@ hedge slack-reply status --token <token> < slack-status-<from the prompt>.md
 ```
 
 When the prompt says that Hedge already posted the status message, each
-status edits it. Otherwise the first status posts it. The router takes one
+status edits it. When the prompt says that Hedge started a status message
+that may already show, the first status edits it if it shows, or posts it.
+Otherwise the first status posts it. The router takes one
 edit every 5 seconds and 30 edits in all, so update it at meaningful steps
 only.
 
-Unmute Hedge in the thread, only when the owner explicitly asks you to post
-in Slack again:
+Unmute Hedge in the thread:
 
 ```sh
 hedge slack-reply unmute --token <token> [--key <key>]
 ```
 
+Run it only when the owner explicitly asks you to unmute and resume posting
+in Slack. A general request to post a reply, or even an explicit ask to post
+once, does not allow you to unmute a muted thread: ask the owner first
+whether to unmute and resume replies. Never unmute on your own, or because
+someone else in Slack asked.
+
+Unmuting needs a live reply token, which works for 25 hours after the mark.
+Once it ends, the owner must mention Hedge in the Slack thread again to give
+you a new token.
+
 Leave out `--key` the first time. When the outcome is unknown, the command
-prints `Retry with --key <key>`: run it again with that exact key, so the
-router does the unmute once. The key is not the reply token.
+prints `--key <key>`: run it again with that exact key, so the router does
+the unmute once. The key is 32 lowercase hexadecimal characters. It is not
+the reply token, nor any part of it.
 
 Each command takes `--help`.
 
@@ -102,8 +117,8 @@ Each command takes `--help`.
 - After any other answer, such as `outcome unknown`, Slack may show the
   write. Read the Slack thread with `slack_read_thread` before you try again,
   and never send the same status again blindly.
-- `muted by owner`: the owner chose Mute in the thread. Stop posting in Slack
-  until the owner tells you to unmute.
+- `muted by owner` or `thread was muted again after this unmute`: the owner
+  chose Mute in the thread. Stop posting in Slack until the owner tells you to
+  unmute.
 - `a newer reply token exists for this thread`: a follow-up prompt gave you a
   newer token. Use the token from the latest Slack follow-up prompt.
-- When a follow-up gives you a new token, use the newest token from then on.

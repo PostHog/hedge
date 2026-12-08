@@ -127,7 +127,7 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     hub.later(1_000);
     await hub.admit(mention(second));
 
-    const state = hub.state() as State & { replyTokens: Record<string, { threadKey?: string; issuedAt?: number; statusKey?: string }> };
+    const state = hub.state() as State & { replyTokens: Record<string, { threadKey?: string; seq?: number; statusKey?: string }> };
     const [firstToken, newToken] = [tokenIn(hub.launches[0]!.prompt)!, tokenIn(hub.sent[0]!.text)!];
     const statusKey = state.threads![threadKey()]!.statusKey;
     expect(hub.written.filter((one) => one.action === "status")).toEqual([{ eventId: "Ev1", action: "status", statusKey, text: ":hourglass_flowing_sand: Working on it..." }]);
@@ -136,7 +136,7 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     expect(hub.sent[0]!.text).toContain("Each status you send edits the status message in this Slack thread in place, or posts it when there is none yet.");
     expect(hub.sent[0]!.text).not.toContain("Hedge already posted the status message");
     expect([state.replyTokens[firstToken]!.threadKey, state.replyTokens[newToken]!.threadKey]).toEqual([threadKey(), threadKey()]);
-    expect(state.replyTokens[newToken]!.issuedAt! > state.replyTokens[firstToken]!.issuedAt!).toBe(true);
+    expect([state.replyTokens[firstToken]!.seq, state.replyTokens[newToken]!.seq]).toEqual([1, 2]);
     expect(hub.written.filter((one) => one.action === "ephemeral").map((one) => "muteButton" in one && one.muteButton === true)).toEqual([true, false]);
   });
 

@@ -9,8 +9,8 @@ import type { AgentRouterWrite } from "./router-source.ts";
 import type { SlackApi } from "./slack.ts";
 import { ThreadTooLong, type ReadThread, type ThreadRead } from "./thread-read.ts";
 import { markLifetimeMs } from "../../../slack-router/store.ts";
-import { isStatusKey, keptTokens, newReplyToken, newStatusKey, readTokens, replyExpiry, wellFormed, type Owned, type ReplyGrant, type ReplyTokens, type Verbosity } from "./reply.ts";
-import { agentReactions, type Written } from "../../../slack-router/wire.ts";
+import { isStatusKey, isTokenSeq, keptTokens, newReplyToken, newStatusKey, readTokens, replyExpiry, wellFormed, type Owned, type ReplyGrant, type ReplyTokens, type Verbosity } from "./reply.ts";
+import { agentReactions, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
 import type { SteerState } from "../../../src/integrations/t3/index.ts";
 import { ToolRefusal } from "../../mcp-gateway/lib/route.ts";
 
@@ -37,7 +37,7 @@ type Target = { where: string; threadId: string; title: string; url?: string; st
 type SteeredThread = Target & { updatedAt: number; titleConfirmed?: true };
 type Pending = {
   trigger: Trigger; since: number; commandId: string; told?: true; claim?: Claim; refused?: true; reachedT3?: true; dispatched?: true; next?: Trigger; nextSince?: number; replyToken?: string; away?: true;
-  rootTs?: string; operation?: "launch" | "send"; where?: string; threadId?: string; title?: string; url?: string; statusKey?: string; upgrading?: true; initialStatus?: "tried" | "posted";
+  rootTs?: string; operation?: "launch" | "send"; where?: string; threadId?: string; title?: string; url?: string; statusKey?: string; upgrading?: true; initialStatusAttempted?: true; initialStatus?: InitialStatus;
 };
 type Followed = {
   channel: string; threadTs: string; latestTs: string; failures: number; wisprLookAt?: number; shared?: Route[]; marks?: string[]; markedBy: string;
@@ -50,7 +50,7 @@ export type PendingShortcut = {
   dispatched?: true; routeKind?: string; threadTitle?: string; threadUrl?: string;
 };
 type State = {
-  handled: Record<string, number>; pending: Record<string, Pending>; followed: Record<string, Followed>; saved?: Record<string, Saved>; next?: number; replyTokens?: ReplyTokens;
+  handled: Record<string, number>; pending: Record<string, Pending>; followed: Record<string, Followed>; saved?: Record<string, Saved>; next?: number; replyTokens?: ReplyTokens; tokenSeq?: number;
   upgraded?: Record<string, number>; threads?: Record<string, SteeredThread>; pendingShortcuts?: Record<string, PendingShortcut>;
 };
 export type Started = { threadId: string; url?: string; where: string };
@@ -192,8 +192,10 @@ async function launchTrigger(trigger: Trigger, deps: TriggerDeps): Promise<{ rep
     const outcome: Outcome = await start(trigger, key, pending, deps, locks).catch((error: Error): Outcome => ({ failed: error.message }));
     if ("deferred" in outcome) return void (outcome.deferred && deps.log(`${key}: ${outcome.deferred}`));
     if ("ended" in outcome) {
+      const ended = readState(deps.statePath).pending[key];
       await forget(key, deps, true, outcome.unused);
       deps.log(`${key}: ${outcome.ended}`);
+      await finishInitialStatus(key, ended, unconfirmedStatus, deps);
       return void (await reply(trigger, key, outcome.thread, deps, outcome.tell));
     }
     if ("gone" in outcome) {
@@ -397,6 +399,7 @@ export async function retryPending(deps: TriggerDeps): Promise<void> {
       const kept = !!mayHaveStarted(entry);
       await forget(key, deps, kept);
       deps.log(`${key}: gave up after a day without a confirmed start${kept ? "; T3 may have started it, so the same message starts nothing for 31 days" : ""}`);
+      await finishInitialStatus(key, entry, kept ? unconfirmedStatus : notStartedStatus, deps);
       if (entry.upgrading && entry.where) await reply(trigger, key, entry.rootTs, deps, [{ text: `Hedge gave up on this follow-up: ${entry.where} did not update to a Hedge that can take it within a day. Mention Hedge again once it has.` }]);
       continue;
     }
@@ -429,6 +432,9 @@ const markGone = async (trigger: Trigger, deps: TriggerDeps) => {
   const shown = await markShown(trigger, deps);
   return "gone" in shown ? shown.gone : undefined;
 };
+
+const stopping: Outcome = { deferred: "the hub is stopping, so the mark waits for the next start" };
+const stillMarked = (key: string, deps: TriggerDeps, launching: Trigger) => readState(deps.statePath).pending[key]?.trigger.seen === launching.seen;
 
 function markSent(key: string, deps: TriggerDeps, sent: boolean, launching?: Trigger): boolean {
   return updateState(deps.statePath, (state) => {
@@ -545,12 +551,14 @@ async function start(trigger: Trigger, key: string, pending: Pending, deps: Trig
   if (statusKey) place(key, deps);
   const launching = readState(deps.statePath).pending[key] ?? pending;
   const reply = await grantReply(key, trigger, deps, threadKey, statusKey);
-  if (!statusKey || !markSent(key, deps, true, trigger)) {
-    updateState(deps.statePath, (state) => dropFreshGrant(state, key, reply));
-    return { gone: "the owner marked a newer revision of the message" };
-  }
+  const newerRevision = () => (updateState(deps.statePath, (state) => dropFreshGrant(state, key, reply)), { gone: "the owner marked a newer revision of the message" });
+  if (!statusKey || !stillMarked(key, deps, trigger)) return newerRevision();
   const level = levelOf(deps);
-  const initialStatus = reply && level === "live" ? await postInitialStatus(key, trigger, statusKey, deps) : false;
+  const spinner = !!reply && level === "live";
+  if (spinner && deps.stop?.aborted) return stopping;
+  const initialStatus = spinner ? await postInitialStatus(key, trigger, statusKey, deps) : undefined;
+  if (spinner && deps.stop?.aborted) return stopping;
+  if (!markSent(key, deps, true, trigger)) return newerRevision();
   return launchWith(key, launching, deps, { name: title(message.text ?? "", deps.owner.emoji), text: prompt(deps.owner, trigger, message.text ?? "", permalink, read, reply, level, initialStatus), thread: message.thread_ts, incident: isIncident(message, deps.owner), threadKey, statusKey });
 }
 
@@ -681,7 +689,7 @@ async function grantReply(key: string, trigger: Trigger, deps: TriggerDeps, thre
     const heldToken = entry.replyToken;
     const held = heldToken ? state.replyTokens?.[heldToken] : undefined;
     if (expiresAt && heldToken && held && held.eventId === trigger.eventId) {
-      if ((statusKey && held.statusKey !== statusKey) || held.threadKey !== threadKey) state.replyTokens![heldToken] = { ...held, ...(statusKey ? { statusKey } : {}), threadKey, issuedAt: held.issuedAt ?? now };
+      if ((statusKey && held.statusKey !== statusKey) || held.threadKey !== threadKey) state.replyTokens![heldToken] = { ...held, ...(statusKey ? { statusKey } : {}), threadKey };
       return { token: heldToken, expiresAt: held.expiresAt, fresh: false };
     }
     if (heldToken && !mayHaveStarted(entry)) {
@@ -690,7 +698,10 @@ async function grantReply(key: string, trigger: Trigger, deps: TriggerDeps, thre
     }
     if (!expiresAt || !trigger.eventId) return undefined;
     const token = newReplyToken();
-    setTokens(state, keptTokens({ ...state.replyTokens, [token]: { eventId: trigger.eventId, team: trigger.mark.team, user: trigger.mark.user, expiresAt, ...(statusKey ? { statusKey } : {}), threadKey, issuedAt: now } }, owner, now));
+    const seq = Math.max(state.tokenSeq ?? 0, ...Object.values(state.replyTokens ?? {}).map((other) => other.seq ?? 0)) + 1;
+    state.tokenSeq = seq;
+    const issuedBy = deps.paired.fingerprint ? { pairing: deps.paired.fingerprint } : {};
+    setTokens(state, keptTokens({ ...state.replyTokens, [token]: { eventId: trigger.eventId, team: trigger.mark.team, user: trigger.mark.user, expiresAt, ...(statusKey ? { statusKey } : {}), threadKey, seq, ...issuedBy } }, owner, now));
     entry.replyToken = token;
     return { token, expiresAt, fresh: true };
   });
@@ -727,48 +738,71 @@ function place(key: string, deps: TriggerDeps) {
 export const initialStatusText = ":hourglass_flowing_sand: Working on it...";
 export const initialStatusWaitMs = 5_000;
 
-function settledWithin(work: Promise<Written | undefined>, deps: TriggerDeps): Promise<Written | "late" | "stopped" | Error | undefined> {
+function settledWithin(work: () => Promise<Written | undefined>, deps: TriggerDeps): Promise<Settled> {
   if (deps.stop?.aborted) return Promise.resolve("stopped");
   return new Promise((resolve) => {
     const stopped = () => finish("stopped");
     const limit = (deps.timer ?? realTimer)(() => finish("late"), initialStatusWaitMs);
-    const finish = (outcome: Written | "late" | "stopped" | Error | undefined) => {
+    const finish = (outcome: Settled) => {
       limit.cancel();
       deps.stop?.removeEventListener("abort", stopped);
       resolve(outcome);
     };
     deps.stop?.addEventListener("abort", stopped, { once: true });
-    work.then(finish, (error: unknown) => finish(error instanceof Error ? error : new Error(String(error))));
+    Promise.resolve().then(work).then(finish, () => finish("failed"));
   });
 }
 
-function initialStatusFailure(outcome: Written | "late" | "stopped" | Error | undefined): string {
-  if (outcome === undefined) return "the router takes no writes";
-  if (outcome === "late") return `the router gave no answer within ${initialStatusWaitMs / 1000} s`;
-  if (outcome === "stopped") return "the hub is stopping";
-  if (outcome instanceof Error) return outcome.message;
-  if (outcome.ok) return "";
-  return `${outcome.code}${outcome.unknown ? ", and Slack may show it" : ""}${outcome.message ? `: ${JSON.stringify(outcome.message)}` : ""}`;
+export type InitialStatus = "posted" | "pending" | "skipped";
+type Settled = Written | "late" | "stopped" | "failed" | undefined;
+const knownCodes: WriteErrorCode[] = ["denied", "rate_limited", "not_in_channel", "unavailable", "invalid"];
+
+function deliveryOf(outcome: Settled): InitialStatus {
+  if (outcome === "late" || outcome === "stopped") return "pending";
+  if (outcome === undefined || outcome === "failed") return "skipped";
+  return outcome.ok ? "posted" : outcome.unknown ? "pending" : "skipped";
 }
 
-async function postInitialStatus(key: string, trigger: Trigger, statusKey: string, deps: TriggerDeps): Promise<boolean> {
+function codeOf(outcome: Settled): string {
+  if (outcome === undefined) return "unavailable";
+  if (outcome === "late") return "timeout";
+  if (outcome === "stopped") return "stopped";
+  if (outcome === "failed") return "error";
+  if (outcome.ok) return "ok";
+  const code = knownCodes.includes(outcome.code) ? outcome.code : "error";
+  return outcome.unknown ? `${code}, unknown` : code;
+}
+
+const settledWrite = (eventId: string, action: Parameters<AgentRouterWrite>[1], deps: TriggerDeps) => settledWithin(() => deps.router.write(eventId, action), deps);
+
+async function postInitialStatus(key: string, trigger: Trigger, statusKey: string, deps: TriggerDeps): Promise<InitialStatus> {
   const eventId = trigger.eventId;
-  if (!eventId) return false;
+  if (!eventId) return "skipped";
   const before = updateState(deps.statePath, (state) => {
     const entry = state.pending[key];
-    if (!entry || entry.initialStatus) return entry?.initialStatus;
-    entry.initialStatus = "tried";
+    if (!entry) return "skipped";
+    if (entry.initialStatusAttempted) return entry.initialStatus ?? "pending";
+    entry.initialStatusAttempted = true;
     return "first" as const;
   });
-  if (before !== "first") return before === "posted";
-  const outcome = await settledWithin(Promise.resolve().then(() => deps.router.write(eventId, { action: "status", statusKey, text: initialStatusText })), deps);
-  const posted = typeof outcome === "object" && !(outcome instanceof Error) && outcome.ok;
-  if (!posted) {
-    deps.log(`${key}: the first status was not posted, so the T3 thread starts without it: ${initialStatusFailure(outcome)}`);
-    return false;
-  }
-  updateState(deps.statePath, (state) => void (state.pending[key] && (state.pending[key].initialStatus = "posted")));
-  return true;
+  if (before !== "first") return before;
+  const outcome = await settledWrite(eventId, { action: "status", statusKey, text: initialStatusText }, deps);
+  const delivery = deliveryOf(outcome);
+  updateState(deps.statePath, (state) => void (state.pending[key]?.initialStatusAttempted && (state.pending[key].initialStatus = delivery)));
+  if (delivery === "pending") deps.log(`${key}: the router did not confirm the first status (${codeOf(outcome)}), so Slack may show it, and the T3 thread starts anyway`);
+  if (delivery === "skipped") deps.log(`${key}: the first status was not posted (${codeOf(outcome)}), so the T3 thread starts without it`);
+  return delivery;
+}
+
+export const notStartedStatus = "Could not start a T3 thread. Mention Hedge again to retry.";
+export const unconfirmedStatus = "Could not confirm that a T3 thread started.";
+
+async function finishInitialStatus(key: string, entry: Pending | undefined, text: string, deps: TriggerDeps) {
+  const eventId = entry?.trigger.eventId;
+  if (!entry?.initialStatusAttempted || entry.initialStatus === "skipped" || !eventId || !isStatusKey(entry.statusKey)) return;
+  if (deps.stop?.aborted || deps.router.visibleReplies?.() !== true) return;
+  const outcome = await settledWrite(eventId, { action: "status", statusKey: entry.statusKey, text }, deps);
+  if (deliveryOf(outcome) !== "posted") deps.log(`${key}: could not finish the first status (${codeOf(outcome)})`);
 }
 
 async function saveToContext(trigger: Trigger, key: string, capture: Capture, deps: TriggerDeps): Promise<{ thread?: string; parts: Parts } | undefined> {
@@ -1019,22 +1053,23 @@ function title(text: string, emoji: string): string {
 }
 
 const askedOrApproved = (owner: Owner) => `${owner.name} asked you to answer in Slack, or after ${owner.name} said yes to the text`;
-const reactionSteps = "such as :mag: when you start to investigate, :wrench: when you start a fix, and :tada: or :rocket: when it is done";
+const reactionSteps = "such as mag when you start to investigate, wrench when you start a fix, and tada or rocket when it is done";
 const milestones = "such as when you found the cause or opened a PR";
 
-function liveStatus(initialStatus: boolean | undefined): string {
-  if (initialStatus === true) return "Hedge already posted the status message, which says it is working on it, so each status you send edits it in place.";
-  if (initialStatus === false) return "Your first status posts the status message, and each later one edits it in place.";
+function liveStatus(initialStatus: InitialStatus | undefined): string {
+  if (initialStatus === "posted") return "Hedge already posted the status message, which says it is working on it, so each status you send edits it in place.";
+  if (initialStatus === "pending") return "Hedge started a status message that may already show in this Slack thread. Your first status edits it if so, or posts it otherwise, and each later one edits it in place.";
+  if (initialStatus === "skipped") return "Your first status posts the status message, and each later one edits it in place.";
   return "Each status you send edits the status message in this Slack thread in place, or posts it when there is none yet.";
 }
 
-function howMuch(owner: Owner, level: Verbosity, initialStatus: boolean | undefined): string {
+function howMuch(owner: Owner, level: Verbosity, initialStatus: InitialStatus | undefined): string {
   if (level === "quiet") return `Investigate first and report what you found. Post in Slack only when ${askedOrApproved(owner)}.`;
   if (level === "updates") return `${owner.name} set slack.verbosity to updates, so show your progress in Slack without asking: add a reaction to the marked message at each real step of your work, ${reactionSteps}, and post a short reply at each real milestone, ${milestones}. Post a full answer only when ${askedOrApproved(owner)}.`;
-  return `${owner.name} set slack.verbosity to live, so show your work in this Slack thread as it happens, without asking. Keep one live status message up to date at each meaningful step. ${liveStatus(initialStatus)} Write a final status, such as what you found or shipped, before you finish. Add a reaction to the marked message right away at each real step, ${reactionSteps}, and post a short reply at each real milestone, ${milestones}. Post a full answer when ${askedOrApproved(owner)}.`;
+  return `${owner.name} set slack.verbosity to live, so show your work in this Slack thread as it happens, without asking. Keep one live status message up to date at each meaningful step. ${liveStatus(initialStatus)} Write a final status, such as what you found or shipped, before you finish. Add a reaction to the marked message right away at each real step, ${reactionSteps}, and post a short reply at each real milestone, ${milestones}. Post a full answer only when ${askedOrApproved(owner)}.`;
 }
 
-function replyHow(owner: Owner, { token, expiresAt }: ReplyGrant, level: Verbosity, initialStatus: boolean | undefined): string {
+function replyHow(owner: Owner, { token, expiresAt }: ReplyGrant, level: Verbosity, initialStatus: InitialStatus | undefined): string {
   const file = `slack-reply-${randomBytes(8).toString("hex")}.md`;
   const statusFile = `slack-status-${randomBytes(8).toString("hex")}.md`;
   const more = [
@@ -1081,7 +1116,7 @@ ${text.replaceAll("```", "'''")}
 \`\`\``;
 }
 
-export function prompt(owner: Owner, trigger: Trigger, text: string, permalink: string, thread: Read, reply?: ReplyGrant, level: Verbosity = "quiet", initialStatus = false): string {
+export function prompt(owner: Owner, trigger: Trigger, text: string, permalink: string, thread: Read, reply?: ReplyGrant, level: Verbosity = "quiet", initialStatus: InitialStatus = "skipped"): string {
   const ask = trigger.kind === "message"
     ? `${owner.name} wrote this Slack message to you. It is your task:\n\n> ${text.replaceAll("\n", "\n> ")}`
     : `${owner.name} reacted with :${owner.emoji}: to a Slack message. Look into the problem that message raises: find the cause, and propose the fix.${asData(owner, text)}`;
@@ -1096,7 +1131,7 @@ export function followUp(owner: Owner, trigger: Trigger, text: string, permalink
   return `${ask}${newest}${slackContext(owner, trigger, permalink, thread, reply, level, undefined)}`;
 }
 
-function slackContext(owner: Owner, trigger: Trigger, permalink: string, thread: Read, reply: ReplyGrant | undefined, level: Verbosity, initialStatus: boolean | undefined): string {
+function slackContext(owner: Owner, trigger: Trigger, permalink: string, thread: Read, reply: ReplyGrant | undefined, level: Verbosity, initialStatus: InitialStatus | undefined): string {
   return `
 
 Slack message: ${permalink} (message_ts ${trigger.ts})
@@ -1213,6 +1248,7 @@ function readState(path: string): State {
     ...(Object.keys(saved).length ? { saved } : {}),
     ...(typeof state.next === "number" ? { next: state.next } : {}),
     ...(replyTokens ? { replyTokens } : {}),
+    ...(isTokenSeq(state.tokenSeq) ? { tokenSeq: state.tokenSeq } : {}),
     ...(Object.keys(upgraded).length ? { upgraded } : {}),
     ...(Object.keys(threads).length ? { threads } : {}),
     ...(Object.keys(pendingShortcuts).length ? { pendingShortcuts } : {}),
