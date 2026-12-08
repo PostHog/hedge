@@ -187,6 +187,9 @@ type ApproveRequest = { type: "approve"; input: ApprovalInput; expectedEpoch: nu
 type RevokeRequest = { type: "revoke"; repoKey: string; reason?: string };
 type AppendRequest = ApproveRequest | RevokeRequest;
 
+const filesApproval = "approve-files";
+const onTheWire = (request: AppendRequest) => (request.type === "approve" && request.input.treeDigest !== undefined ? { ...request, type: filesApproval } : request);
+
 function approvalRow(input: ApprovalInput, epoch: number, approvedAt: string): ApprovalRow {
   const { repoKey, commitSha, auditDigest, capability, verdict, approvedBy, threadId, messageId, treeDigest } = input;
   const row: ApprovalRow = {
@@ -294,7 +297,7 @@ function readAnswer(host: string, request: AppendRequest, stdout: string): Appen
 async function appendOnHub(home: string, hub: HubLedgerOptions, request: AppendRequest, options: LedgerOptions): Promise<LedgerRow> {
   let answer: AppendAnswer | undefined;
   const newest = await underMirrorLock(home, hub.host, options, async (mirrored) => {
-    answer = readAnswer(hub.host, request, await callHub(hub, "append", JSON.stringify(request)));
+    answer = readAnswer(hub.host, request, await callHub(hub, "append", JSON.stringify(onTheWire(request))));
     return newerOf(hub.host, mirrored, answer.ledger);
   });
   if (!answer || newest === undefined) throw new HubLedgerError(`The hub ${hub.host} gave no answer to the approvals ledger append.`);
@@ -391,7 +394,7 @@ export async function appendRevoke(home: string, repoKey: string, options: Revok
 
 function readRequest(stdin: string): AppendRequest {
   const request: unknown = JSON.parse(stdin);
-  if (isRecord(request) && request.type === "approve" && isRecord(request.input) && isEpoch(request.expectedEpoch)) return request as ApproveRequest;
+  if (isRecord(request) && (request.type === "approve" || request.type === filesApproval) && isRecord(request.input) && isEpoch(request.expectedEpoch)) return { ...request, type: "approve" } as ApproveRequest;
   if (isRecord(request) && request.type === "revoke" && typeof request.repoKey === "string") return request as RevokeRequest;
   throw new Error("The approvals ledger append is not an approve or revoke request.");
 }

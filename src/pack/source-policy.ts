@@ -911,7 +911,7 @@ export async function readNoFollow(path: string, size?: number, maxBytes?: numbe
   }
 }
 
-export async function validateSourceDirectory(dir: string, options: InspectOptions = {}): Promise<StaticInspection> {
+export async function validateSourceDirectory(dir: string, options: InspectOptions & { inspectedOnly?: boolean } = {}): Promise<StaticInspection> {
   const found: Walked = { files: [], problems: [], visited: 0 };
   await walk(dir, "", 0, found);
   if (found.problems.length) return { outcome: "refused", reasons: found.problems };
@@ -919,5 +919,5 @@ export async function validateSourceDirectory(dir: string, options: InspectOptio
   if (treeProblems.length) return { outcome: "refused", reasons: treeProblems };
   const files: SourceFile[] = [];
   for (const file of found.files) files.push({ path: file.path, mode: file.mode as FileMode, bytes: await readNoFollow(file.full, file.size) });
-  return inspectStaticSource(files, options);
+  return inspectStaticSource(options.inspectedOnly ? inspectedEntries(files) : files, options);
 }

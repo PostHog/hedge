@@ -290,6 +290,16 @@ describe("the approvals ledger on a hub", () => {
     expect(readFileSync(join(node, hubMirrorPath("hub.example")), "utf8")).toBe(readFileSync(ledgerFile(hub.home), "utf8"));
   });
 
+  test("sends an approval with its files as a request an older hub refuses before it writes, and keeps the files on the hub", async () => {
+    const { hub, node, options } = setup();
+    const sent: string[] = [];
+    const run: LedgerRunner = async (argv, runOptions) => (sent.push(String(runOptions?.input ?? "")), options.hub!.run!(argv, runOptions));
+    const row = await appendApproval(node, input({ treeDigest: "d".repeat(64) }), 0, { ...options, hub: { host: "hub.example", run } });
+    expect(sent.map((stdin) => (stdin ? JSON.parse(stdin).type : undefined)).filter(Boolean)).toEqual(["approve-files"]);
+    expect(ledgerLines(hub.home)).toEqual([row]);
+    expect(row.treeDigest).toBe("d".repeat(64));
+  });
+
   test("a hub approve and a hub revoke each write the hub's answer to the mirror, so a hub outage right after still sees them", async () => {
     const { hub, node, options } = setup();
     const row = await appendApproval(node, input(), 0, options);
