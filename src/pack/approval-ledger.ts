@@ -33,6 +33,7 @@ export type ApprovalRow = {
   approvedBy: Approver;
   threadId?: string;
   messageId?: string;
+  treeDigest?: string;
 };
 export type RevokeRow = { type: "revoke"; repoKey: string; epoch: number; revokedAt: string; reason?: string };
 export type LedgerRow = ApprovalRow | RevokeRow;
@@ -85,7 +86,7 @@ function approverFits(value: Record<string, unknown>) {
 export function isApprovalRow(value: unknown): value is ApprovalRow {
   return isRecord(value) && value.type === "approve" && isFilled(value.repoKey) && isCommit(value.commitSha) && isFilled(value.auditDigest)
     && isOneOf(capabilities, value.capability) && isOneOf(verdicts, value.verdict) && isEpoch(value.epoch) && isTime(value.approvedAt)
-    && isOneOf(approvers, value.approvedBy) && isOptionalFilled(value.threadId) && isOptionalFilled(value.messageId) && approverFits(value);
+    && isOneOf(approvers, value.approvedBy) && isOptionalFilled(value.threadId) && isOptionalFilled(value.messageId) && isOptionalFilled(value.treeDigest) && approverFits(value);
 }
 
 export function isRevokeRow(value: unknown): value is RevokeRow {
@@ -187,10 +188,10 @@ type RevokeRequest = { type: "revoke"; repoKey: string; reason?: string };
 type AppendRequest = ApproveRequest | RevokeRequest;
 
 function approvalRow(input: ApprovalInput, epoch: number, approvedAt: string): ApprovalRow {
-  const { repoKey, commitSha, auditDigest, capability, verdict, approvedBy, threadId, messageId } = input;
+  const { repoKey, commitSha, auditDigest, capability, verdict, approvedBy, threadId, messageId, treeDigest } = input;
   const row: ApprovalRow = {
     type: "approve", repoKey, commitSha: String(commitSha).toLowerCase(), auditDigest, capability, verdict, epoch, approvedAt, approvedBy,
-    threadId, messageId,
+    threadId, messageId, ...(treeDigest === undefined ? {} : { treeDigest }),
   };
   if (!isApprovalRow(row) || row.verdict === "block") throw new Error(`This is not a valid approval for ${String(repoKey)}: check its commit, verdict, capability, digest, approver, and card.`);
   return row;

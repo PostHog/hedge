@@ -6,7 +6,7 @@ import { serveSource } from "../testing/served-source.ts";
 import { appendApproval, appendRevoke, approvalLedgerPath, hubMirrorPath, type ApprovalInput, type LedgerOptions } from "./approval-ledger.ts";
 import { gatedSource, pinnedTeamBranch, trustClassOf, vouchFor, type ExemptSources, type SourceGate } from "./source-gate.ts";
 import { fetchDestination, normalizeRepoKey } from "./source-policy.ts";
-import { verifiedSourceDir } from "./source-stage.ts";
+import { materializeVerifiedSource, treeDigest, verifiedSourceDir } from "./source-stage.ts";
 import { sourceCache } from "./sources.ts";
 import type { AvailableSource, FetchedSource, SourceRef } from "./types.ts";
 
@@ -132,6 +132,26 @@ describe("a third-party source", () => {
     rmSync(first.dir, { recursive: true });
     rmSync(`${first.dir}.manifest.json`);
     expect(loaded(await gatedSource(ref, cache, gate)).dir).toBe(first.dir);
+  });
+
+  test("loads only the files its approval names: a copy with other files is fetched again in place, and a commit whose files differ is held", async () => {
+    const skill = "---\nname: jot\ndescription: Jot a note.\n---\nJot it.\n";
+    const scoped = [{ path: "skills/jot/SKILL.md", mode: "100644" as const, bytes: new TextEncoder().encode(skill) }];
+    const whole = [...scoped, { path: "README.md", mode: "100644" as const, bytes: new TextEncoder().encode("# Tools\n") }];
+    const { home, gate, ref, cache, sha } = setup({ "skills/jot/SKILL.md": skill, "README.md": "# Tools\n" });
+    await materializeVerifiedSource(home, cache, repoKey, sha, whole);
+    await appendApproval(home, approval(sha, { treeDigest: treeDigest(scoped) }), 0, ledger);
+    const vouch = () => vouchFor(cache, gate, [])({ trustClass: "third-party", repoKey, commitSha: sha });
+    expect(await vouch()).toMatchObject({ ok: false, reason: expect.stringContaining("holds other files than the approved ones") });
+    expect(await gatedSource(ref, cache, { ...gate, fetch: false })).toMatchObject({ gated: { repoKey }, error: expect.stringContaining("holds other files than the approved ones") });
+    const source = loaded(await gatedSource(ref, cache, gate));
+    expect(readdirSync(source.dir, { recursive: true }).map(String).sort()).toEqual(["skills", "skills/jot", "skills/jot/SKILL.md"]);
+    expect(await vouch()).toEqual({ ok: true, dir: source.dir });
+
+    const other = setup({ "skills/jot/SKILL.md": skill, "README.md": "# Tools\n" });
+    await appendApproval(other.home, approval(other.sha, { treeDigest: treeDigest(whole) }), 0, ledger);
+    expect(await gatedSource(other.ref, other.cache, other.gate)).toMatchObject({ gated: { repoKey }, error: expect.stringContaining("differ from the ones that were approved") });
+    expect(existsSync(verifiedSourceDir(other.cache, repoKey, other.sha))).toBe(false);
   });
 
   test("is held once revoked", async () => {

@@ -5,7 +5,7 @@ import { withoutCredentials } from "../credentials.ts";
 import { approvalIn, knownLedger, type ApprovalRow, type HubLedgerOptions, type KnownLedger } from "./approval-ledger.ts";
 import { loadPacks } from "./manifest.ts";
 import { fetchDestination, fetchedAsNamed, isFullCommitSha, normalizeRepoKey, validateRemoteRepo, validateSourceDirectory } from "./source-policy.ts";
-import { materializeVerifiedSource, quarantinedFetch, verifiedSourceDir, verifyMaterializedSource } from "./source-stage.ts";
+import { materializeVerifiedSource, quarantinedFetch, treeDigest, verifiedSourceDir, verifyMaterializedSource, type Verified } from "./source-stage.ts";
 import { branchRef, cachedSource, commitOnBranch, fetchSource, loadedCommit, type Clock } from "./sources.ts";
 import type { FetchedSource, ProfileSource, SourceOrigin, SourceRef, TrustClass } from "./types.ts";
 
@@ -81,7 +81,7 @@ async function thirdParty(ref: SourceRef, cacheRoot: string, gate: SourceGate): 
   const approval = await approvalOf(gate, repoKey, commitSha);
   if (!approval.ok) return held(ref, repoKey, `Hedge holds ${ref.name}: ${approval.reason}`);
   if (!approval.row) return held(ref, repoKey, `Hedge holds ${ref.name}: nobody approved ${ref.repo} at ${commitSha.slice(0, 12)}${approval.mirror ? ", as far as this machine's copy of the hub's approvals shows" : ""}. Inspect it with hedge source inspect ${ref.name}, then approve it`);
-  const verified = await verifiedCopy(ref, repoKey, commitSha, cacheRoot, gate);
+  const verified = await verifiedCopy(ref, repoKey, commitSha, cacheRoot, gate, approval.row.treeDigest);
   if (!verified.ok) return "outage" in verified ? { ref, error: verified.reason } : held(ref, repoKey, `Hedge holds ${ref.name}: ${verified.reason}`);
   const inspection = await validateSourceDirectory(verified.dir);
   if (inspection.outcome === "refused") return held(ref, repoKey, `Hedge holds ${ref.name}: ${inspection.reasons.join("; ")}`);
@@ -113,17 +113,20 @@ async function approvalOf(gate: SourceGate, repoKey: string, commitSha: string):
 
 type Copy = { ok: true; dir: string } | { ok: false; reason: string; outage?: true };
 
-async function verifiedCopy(ref: SourceRef, repoKey: string, commitSha: string, cacheRoot: string, gate: SourceGate): Promise<Copy> {
+async function verifiedCopy(ref: SourceRef, repoKey: string, commitSha: string, cacheRoot: string, gate: SourceGate, approved: string | undefined): Promise<Copy> {
   const present = await verifyMaterializedSource(gate.home, cacheRoot, repoKey, commitSha);
-  if (present.ok) return present;
+  const fits = (copy: Verified) => copy.ok && (approved === undefined || copy.treeDigest === approved);
+  if (present.ok && fits(present)) return present;
   const dir = verifiedSourceDir(cacheRoot, repoKey, commitSha);
-  if (existsSync(dir)) return { ok: false, reason: `its verified copy at ${dir} does not match the approved commit: ${present.reason}. Hedge loads none of it and leaves the copy for you to inspect` };
-  if (!gate.fetch) return { ok: false, reason: `its verified copy does not check out: ${present.reason}. Run hedge apply to fetch it` };
+  if (!present.ok && existsSync(dir)) return { ok: false, reason: `its verified copy at ${dir} does not match the approved commit: ${present.reason}. Hedge loads none of it and leaves the copy for you to inspect` };
+  const stale = present.ok ? "its verified copy holds other files than the approved ones" : `its verified copy does not check out: ${present.reason}`;
+  if (!gate.fetch) return { ok: false, reason: `${stale}. Run hedge apply to fetch it` };
   const fetched = await quarantinedFetch(ref.repo, commitSha, gate.tempRoot ?? join(tmpdir(), `hedge-sources-${process.getuid?.() ?? "user"}`), gate.env ? { env: gate.env } : {});
   if (fetched.outcome === "failed") return { ok: false, reason: `could not fetch ${commitSha.slice(0, 12)} of ${ref.repo}: ${fetched.error}`, outage: true };
   if (fetched.outcome === "refused") return { ok: false, reason: fetched.reasons.join("; ") };
   try {
     if (fetched.repoKey !== repoKey || fetched.commitSha !== commitSha) return { ok: false, reason: `${ref.repo} answered with another commit` };
+    if (approved !== undefined && treeDigest(fetched.entries) !== approved) return { ok: false, reason: `the files of ${commitSha.slice(0, 12)} differ from the ones that were approved` };
     await materializeVerifiedSource(gate.home, cacheRoot, repoKey, commitSha, fetched.entries);
   } catch (error) {
     return { ok: false, reason: error instanceof Error ? error.message : String(error) };
@@ -131,7 +134,8 @@ async function verifiedCopy(ref: SourceRef, repoKey: string, commitSha: string, 
     await fetched.cleanup();
   }
   const written = await verifyMaterializedSource(gate.home, cacheRoot, repoKey, commitSha);
-  return written.ok ? written : { ok: false, reason: written.reason };
+  if (!written.ok) return { ok: false, reason: written.reason };
+  return fits(written) ? written : { ok: false, reason: "its verified copy holds other files than the approved ones" };
 }
 
 export function vouchFor(cacheRoot: string, gate: SourceGate, loaded: SourceOrigin[]): Vouch {
@@ -144,6 +148,7 @@ export function vouchFor(cacheRoot: string, gate: SourceGate, loaded: SourceOrig
     if (!approval.row) return { ok: false, reason: `nobody approved ${origin.repoKey} at ${origin.commitSha.slice(0, 12)}` };
     const verified = await verifyMaterializedSource(gate.home, cacheRoot, origin.repoKey, origin.commitSha);
     if (!verified.ok) return { ok: false, reason: verified.reason };
+    if (approval.row.treeDigest !== undefined && verified.treeDigest !== approval.row.treeDigest) return { ok: false, reason: "its verified copy holds other files than the approved ones" };
     const inspection = await validateSourceDirectory(verified.dir);
     if (inspection.outcome === "refused") return { ok: false, reason: inspection.reasons.join("; ") };
     if (inspection.card.capability !== approval.row.capability) return { ok: false, reason: `it was approved as ${approval.row.capability}, but its files are ${inspection.card.capability}` };

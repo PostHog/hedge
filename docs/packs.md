@@ -29,6 +29,12 @@ downloads the whole commit within its transfer limits, and
 that a skill or the setup guide reads under `skills/`. A repo that has a
 `packs/` folder is a pack repo, and the gate checks all of its files.
 
+An approval records a digest of the files that Hedge audited. Hedge loads a
+verified copy only when its files match that digest. When an older copy of
+the same commit holds other files, Hedge fetches the commit again and
+replaces the copy in place. When the fetched files do not match the digest,
+Hedge holds the source.
+
 A pack repo can hold more than one pack. Each pack lives in its own folder,
 and its `name` equals the folder name. A pack name can not be one that
 another source of the person already ships.

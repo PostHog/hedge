@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { checkParents } from "../files/install.ts";
@@ -6,6 +5,8 @@ import { writePrivateFile } from "../files/private.ts";
 import { capabilities, verdicts, type Capability, type Verdict } from "./approval-ledger.ts";
 import { findingCategories, type AuditFinding, type AuditRequest } from "./source-audit.ts";
 import { isFullCommitSha, readNoFollow, repoHash, type ImageFormat, type SourceFile, type StaticInspection } from "./source-policy.ts";
+
+export { treeDigest } from "./source-stage.ts";
 
 export const inspectionsFolder = ".local/state/hedge/source-inspections";
 export const approveOption = "Approve pack source";
@@ -28,12 +29,6 @@ export function approvalQuestion(inspection: Pick<Inspection, "repoKey" | "commi
 export const longestQuestion = (inspection: Pick<Inspection, "repoKey" | "commitSha" | "epoch" | "fromCommitSha">) =>
   Math.max(...capabilities.flatMap((capability) => verdicts.map((verdict) => approvalQuestion({ ...inspection, capability, verdict, auditDigest: "0".repeat(64) }).length)));
 
-const sha256 = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
-
-export function treeDigest(files: ReadonlyArray<SourceFile>) {
-  const rows = [...files].sort((one, other) => (one.path < other.path ? -1 : 1)).map((file) => [file.path, file.mode, sha256(file.bytes)]);
-  return sha256(JSON.stringify(rows));
-}
 
 export const skillFolders = (files: ReadonlyArray<SourceFile>) => files.map((file) => file.path.match(/^skills\/(.+)\/SKILL\.md$/)?.[1]).filter((path) => path !== undefined).sort();
 

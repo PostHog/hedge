@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { git, tempDirs } from "../testing/git.ts";
 import { serveSource, type ServeOptions } from "../testing/served-source.ts";
 import { inspectStaticSource, repoHash, type SourceFile } from "./source-policy.ts";
-import { diffSourceFiles, materializeVerifiedSource, quarantinedFetch, verifiedManifestPath, verifiedSourceDir, verifyMaterializedSource, type FetchClock, type QuarantinedSource, type QuarantineResult } from "./source-stage.ts";
+import { diffSourceFiles, materializeVerifiedSource, quarantinedFetch, treeDigest, verifiedManifestPath, verifiedSourceDir, verifyMaterializedSource, type FetchClock, type QuarantinedSource, type QuarantineResult } from "./source-stage.ts";
 
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
@@ -308,15 +308,20 @@ describe("verified commit directories", () => {
     expect(statSync(join(dir, "README.md")).mode & 0o777).toBe(0o644);
     expect(statSync(verifiedManifestPath(cache, repoKey, sha)).mode & 0o777).toBe(0o600);
     expect(readdirSync(dirname(dir)).sort()).toEqual([sha, `${sha}.manifest.json`]);
-    expect(await verifyMaterializedSource(home, cache, repoKey, sha)).toEqual({ ok: true, dir });
+    expect(await verifyMaterializedSource(home, cache, repoKey, sha)).toEqual({ ok: true, dir, treeDigest: treeDigest(tree) });
   });
 
-  test("an existing verified commit is kept as it is", async () => {
+  test("an existing verified commit is kept when it holds the same files, and replaced in place when it holds others", async () => {
     const { home, cache } = setup();
     const dir = await materializeVerifiedSource(home, cache, repoKey, sha, tree);
-    expect(await materializeVerifiedSource(home, cache, repoKey, sha, [file("README.md", "# Other\n")])).toBe(dir);
-    expect(readdirSync(join(dir, "skills/jot")).sort()).toEqual(["SKILL.md", "run.sh"]);
-    expect(readFileSync(join(dir, "README.md"), "utf8")).toBe("# Tools\n");
+    const kept = statSync(dir).ino;
+    expect(await materializeVerifiedSource(home, cache, repoKey, sha, tree)).toBe(dir);
+    expect(statSync(dir).ino).toBe(kept);
+    const scoped = tree.filter((entry) => entry.path.startsWith("skills/"));
+    expect(await materializeVerifiedSource(home, cache, repoKey, sha, scoped)).toBe(dir);
+    expect(readdirSync(dir, { recursive: true }).map(String).sort()).toEqual(["skills", "skills/jot", "skills/jot/SKILL.md", "skills/jot/run.sh"]);
+    expect(readdirSync(dirname(dir)).sort()).toEqual([sha, `${sha}.manifest.json`]);
+    expect(await verifyMaterializedSource(home, cache, repoKey, sha)).toEqual({ ok: true, dir, treeDigest: treeDigest(scoped) });
   });
 
   test("an unsafe tree or a linked parent folder is never written", async () => {

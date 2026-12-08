@@ -13,12 +13,16 @@ export type QuarantineResult = QuarantinedSource | { outcome: "refused"; reasons
 export type FetchClock = { after: (ms: number, fire: () => void) => () => void };
 export type FetchOptions = { env?: Record<string, string | undefined>; timeoutMs?: number; clock?: FetchClock };
 export type StageOptions = { sleep?: (ms: number) => Promise<void>; waitMs?: number };
-export type Verified = { ok: true; dir: string } | { ok: false; reason: string };
+export type Verified = { ok: true; dir: string; treeDigest: string } | { ok: false; reason: string };
 
 type ManifestFile = { path: string; mode: FileMode; size: number; sha256: string };
 type StageManifest = { version: 1; repoKey: string; commitSha: string; files: ManifestFile[] };
 
-const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+const sha256 = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
+const listedDigest = (files: ReadonlyArray<{ path: string; mode: string; sha256: string }>) =>
+  sha256(JSON.stringify([...files].sort((one, other) => (one.path < other.path ? -1 : 1)).map((file) => [file.path, file.mode, file.sha256])));
+
+export const treeDigest = (files: ReadonlyArray<SourceFile>) => listedDigest(files.map((file) => ({ path: file.path, mode: file.mode, sha256: sha256(file.bytes) })));
 
 export function verifiedSourceDir(cacheRoot: string, repoKey: string, commitSha: string) {
   return join(resolve(cacheRoot), ".verified", repoHash(repoKey), commitSha.toLowerCase());
@@ -417,6 +421,11 @@ export async function quarantinedFetch(repo: string, ref: string | undefined, te
 }
 
 const exists = async (path: string) => (await lstat(path).catch(() => undefined)) !== undefined;
+
+async function moveCopy(dir: string, to: string) {
+  await rename(dir, to);
+  await rename(`${dir}.manifest.json`, `${to}.manifest.json`);
+}
 const modeBits = (mode: FileMode) => (mode === "100755" ? 0o755 : 0o644);
 
 function homeRelative(home: string, path: string) {
@@ -445,10 +454,12 @@ export async function materializeVerifiedSource(home: string, cacheRoot: string,
   const lock = await waitLock(`${parent}.lock`, options.sleep ?? Bun.sleep, options.waitMs ?? 10 * 60_000);
   if (!lock) throw new Error(`another Hedge run kept ${parent}.lock for too long`);
   try {
+    let retired: string | undefined;
     if (await exists(dir)) {
       const verified = await verifyMaterializedSource(home, cacheRoot, repoKey, commitSha);
       if (!verified.ok) throw new Error(`the verified copy of ${commitSha} is damaged: ${verified.reason}`);
-      return dir;
+      if (verified.treeDigest === treeDigest(files)) return dir;
+      retired = join(parent, `.retired-${randomUUID()}`);
     }
     const staging = join(parent, `.staging-${randomUUID()}`);
     const manifestTemp = `${verifiedManifestPath(cacheRoot, repoKey, commitSha)}.${randomUUID()}.tmp`;
@@ -465,13 +476,16 @@ export async function materializeVerifiedSource(home: string, cacheRoot: string,
       }
       const manifest: StageManifest = { version: 1, repoKey, commitSha: commitSha.toLowerCase(), files: written };
       await writeExclusive(manifestTemp, new TextEncoder().encode(JSON.stringify(manifest, null, 2) + "\n"), 0o600);
+      if (retired) await moveCopy(dir, retired);
       await rename(manifestTemp, verifiedManifestPath(cacheRoot, repoKey, commitSha));
       await rename(staging, dir);
     } catch (error) {
       await rm(staging, { recursive: true, force: true });
       await rm(manifestTemp, { force: true });
+      if (retired && (await exists(retired)) && !(await exists(dir))) await moveCopy(retired, dir);
       throw error;
     }
+    if (retired) await Promise.all([rm(retired, { recursive: true, force: true }), rm(`${retired}.manifest.json`, { force: true })]);
     return dir;
   } finally {
     lock.release();
@@ -536,7 +550,7 @@ export async function verifyMaterializedSource(home: string, cacheRoot: string, 
       if ((actual.mode & 0o111) !== 0 !== (file.mode === "100755")) throw new Error(`${file.path} has the wrong executable bit`);
       if (actual.size !== file.size || sha256(await readNoFollow(join(dir, file.path), actual.size)) !== file.sha256) throw new Error(`${file.path} differs from the commit`);
     }
-    return { ok: true, dir };
+    return { ok: true, dir, treeDigest: listedDigest(manifest.files) };
   } catch (error) {
     return { ok: false, reason: error instanceof Error ? error.message : String(error) };
   }

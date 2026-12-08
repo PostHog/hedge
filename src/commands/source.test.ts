@@ -5,7 +5,7 @@ import { main } from "../cli.ts";
 import type { CommandRunner } from "../adapters/run.ts";
 import { answerHubLedgerCall, appendRevoke } from "../pack/approval-ledger.ts";
 import { repoHash } from "../pack/source-policy.ts";
-import { materializeVerifiedSource } from "../pack/source-stage.ts";
+import { materializeVerifiedSource, treeDigest } from "../pack/source-stage.ts";
 import { startT3Stub, type T3Stub } from "../integrations/t3/testing.ts";
 import type { TurnItem } from "../integrations/t3/threads.ts";
 import { repoRoot } from "../testing/cli.ts";
@@ -21,6 +21,7 @@ afterEach(async () => {
 });
 
 const repoKey = "github:example/tools";
+const wholeTree = (files: Record<string, string>) => Object.entries(files).map(([path, text]) => ({ path, mode: "100644" as const, bytes: new TextEncoder().encode(text) }));
 const thread = "mcp:00000000-0000-4000-8000-000000000001";
 const person = "0f38263e-3c0c-45c0-9c6c-1a73d6000001";
 const ledgerPath = ".local/state/hedge/approved-sources.jsonl";
@@ -253,6 +254,19 @@ describe("hedge source", () => {
     expect(updated.output).toContain("changed skills/jot/SKILL.md");
     expect(updated.output).toContain("capability executable -> content-only");
     expect(updated.output).not.toContain("README.md");
+  });
+
+  test("approve replaces an older engine's whole copy of the pin in place and records the files it audited", async () => {
+    const skill = "---\nname: jot\ndescription: Jot a note.\n---\nJot it.\n";
+    const tree = { "skills/jot/SKILL.md": skill, "README.md": "# Tools\n", "scripts/run.sh": "echo run\n" };
+    const box = await machine("safe", tree);
+    const sha = box.sha();
+    await materializeVerifiedSource(box.home, join(box.home, ".local/share/hedge/sources"), repoKey, sha, wholeTree(tree));
+    box.answer(questionOf((await box.hedge(["inspect", box.served.url])).output));
+
+    expect((await box.hedge(["approve", box.served.url, "--ref", sha, "--name", "tools", "--thread", thread])).code).toBe(0);
+    expect(readdirSync(verifiedDir(box.home, sha), { recursive: true }).map(String).sort()).toEqual(["skills", "skills/jot", "skills/jot/SKILL.md"]);
+    expect(box.ledger()).toEqual([expect.objectContaining({ type: "approve", capability: "content-only", treeDigest: treeDigest(wholeTree({ "skills/jot/SKILL.md": skill })) })]);
   });
 
   test("remove revokes the source, unpins it, and deletes its copies except one a step's undo still needs", async () => {

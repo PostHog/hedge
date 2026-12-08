@@ -412,9 +412,9 @@ async function approve(args: string[], ctx: SourceContext) {
   if (moved) return ctx.fail(`hedge source: Hedge approved nothing: ${moved}`), 1;
   const broken = await ctx.resolvesWith({ name, repo, ref: commitSha }, { repoKey, dir: verified.dir });
   if (broken) return ctx.fail(`hedge source: Hedge approved nothing and keeps your pin, because your profile would not resolve with ${name} at ${commitSha}:\n${showUntrusted("reason", broken)}`), 1;
-  const { capability, verdict, auditDigest } = inspection;
+  const { capability, verdict, auditDigest, treeDigest: digest } = inspection;
   try {
-    await appendApproval(ctx.home, { repoKey, commitSha, auditDigest, capability, verdict, ...by }, inspection.epoch, hub ? { hub } : {});
+    await appendApproval(ctx.home, { repoKey, commitSha, auditDigest, capability, verdict, treeDigest: digest, ...by }, inspection.epoch, hub ? { hub } : {});
   } catch (error) {
     if (error instanceof StaleEpochError) return ctx.fail(`hedge source: ${error.message}`), 1;
     throw error;
