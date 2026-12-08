@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { realTimer, titleWaitMs, type Claim, type Launch, type SendAnswer, type Timer } from "./launch.ts";
@@ -694,9 +694,10 @@ export function trustStoredTokens(statePath: string) {
 }
 
 export function replyTokensOf(statePath: string): ReplyTokens {
-  const tokens = readState(statePath).replyTokens ?? {};
+  const { state, readable } = readStateAndPlain(statePath);
+  const tokens = state.replyTokens ?? {};
   const issued = issuedAt(statePath);
-  for (const hash of issued.keys()) if (!Object.hasOwn(tokens, hash)) issued.delete(hash);
+  if (readable) for (const hash of issued.keys()) if (!Object.hasOwn(tokens, hash)) issued.delete(hash);
   return Object.fromEntries(Object.entries(tokens).filter(([hash]) => issued.has(hash)));
 }
 
@@ -1318,8 +1319,8 @@ function readState(path: string): State {
   return readStateAndPlain(path).state;
 }
 
-function readStateAndPlain(path: string): { state: State; plain: Map<string, string> } {
-  const { state } = savedState(path);
+function readStateAndPlain(path: string): { state: State; plain: Map<string, string>; readable: boolean } {
+  const { state, unreadable } = savedState(path);
   const pending = keptWhere<Pending>(recordsIn(state.pending), isMarked);
   const { replyTokens, plain } = hashedTokens(state, pending);
   const saved = recordsIn(state.saved) as Record<string, Saved>;
@@ -1339,7 +1340,7 @@ function readStateAndPlain(path: string): { state: State; plain: Map<string, str
     ...(Object.keys(pendingShortcuts).length ? { pendingShortcuts } : {}),
   };
   if (plain.size) writeState(path, read);
-  return { state: read, plain };
+  return { state: read, plain, readable: !unreadable && existsSync(path) };
 }
 
 export type Upgrade = { starts: string[]; uncertain: { key: string; box?: string }[]; follows: string[]; unreadable?: string };

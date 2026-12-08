@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { startT3Stub } from "../../src/integrations/t3/testing.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import type { RouterWriteAction } from "../../slack-router/wire.ts";
-import { tokenHash, type Verbosity } from "./lib/reply.ts";
+import { type Verbosity } from "./lib/reply.ts";
 import { slackTrigger, type SlackCommandDeps } from "./lib/command.ts";
 import { launchHere, launchOnNodes, type Launch, type LaunchRequest, type SendAnswer, type SendRequest } from "./lib/launch.ts";
 import { markSource } from "./lib/shared.ts";
@@ -14,6 +14,8 @@ import { toBase64Url } from "../../slack-router/wire.ts";
 import { slackApi } from "./lib/slack.ts";
 import { promptLimit } from "./lib/trigger.ts";
 import { startSlackStub, type Message } from "./testing.ts";
+
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
 const temp = tempDirs();
 const stops: Array<() => void | Promise<void>> = [];
@@ -115,8 +117,8 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     expect(statusKey).toMatch(/^[0-9a-f]{32}$/);
     expect(newToken).not.toBe(tokenIn(hub.launches[0]!.prompt));
     expect(state.threads![threadKey()]).toMatchObject({ threadId: "thread-1", statusKey, title: "Title of thread-1", url: urlOf("thread-1") });
-    expect(state.replyTokenHashes![tokenHash(newToken)]).toMatchObject({ threadUrl: urlOf("thread-1"), threadTitle: "Title of thread-1", statusKey });
-    expect(state.replyTokenHashes![tokenHash(tokenIn(hub.launches[0]!.prompt)!)]!.statusKey).toBe(statusKey);
+    expect(state.replyTokenHashes![sha256(newToken)]).toMatchObject({ threadUrl: urlOf("thread-1"), threadTitle: "Title of thread-1", statusKey });
+    expect(state.replyTokenHashes![sha256(tokenIn(hub.launches[0]!.prompt)!)]!.statusKey).toBe(statusKey);
     expect(state.pending).toEqual({});
     expect(hub.reacted()).toEqual(["eyes", "eyes"]);
     expect(hub.told().at(-1)).toBe(`Follow-up accepted in <${urlOf("thread-1")}|Title of thread-1>.`);
@@ -130,7 +132,7 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
 
     const state = hub.state() as State & { replyTokenHashes: Record<string, { threadKey?: string; seq?: number; statusKey?: string }> };
     const [firstToken, newToken] = [tokenIn(hub.launches[0]!.prompt)!, tokenIn(hub.sent[0]!.text)!];
-    const [firstHash, newHash] = [tokenHash(firstToken), tokenHash(newToken)];
+    const [firstHash, newHash] = [sha256(firstToken), sha256(newToken)];
     const statusKey = state.threads![threadKey()]!.statusKey;
     expect(hub.written.filter((one) => one.action === "status")).toEqual([{ eventId: "Ev1", action: "status", statusKey, text: ":hourglass_flowing_sand: Working on it..." }]);
     expect(hub.sent[0]!.text.split(newToken).length - 1).toBe(1);
@@ -236,7 +238,7 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
 
     expect(hub.state().pending).toEqual({});
     expect(hub.state().handled[`C1:${second}:message`]).toBeDefined();
-    expect(Object.keys(hub.state().replyTokenHashes!)).not.toContain(tokenIn(hub.sent[0]!.text));
+    expect(Object.keys(hub.state().replyTokenHashes!)).not.toContain(sha256(tokenIn(hub.sent[0]!.text)!));
     expect(hub.sent.map((request) => request.threadId)).toEqual(["thread-1", "thread-1"]);
     expect(hub.told()).toContain(`T3 refused the follow-up to <${urlOf("thread-1")}|Title of thread-1>: the hub log has the reason. Hedge does not send it again.`);
     expect(hub.told().at(-1)).toBe(`Follow-up accepted in <${urlOf("thread-1")}|Title of thread-1>.`);
@@ -1091,7 +1093,7 @@ describe("the saved T3 threads of Slack threads", () => {
       active = { team, user: "U0THIRD" };
       const saved = JSON.parse(readFileSync(hub.statePath, "utf8"));
       saved.pending[`C1:${second}:message`] = theirs;
-      saved.replyTokenHashes = { [tokenHash("b".repeat(64))]: theirToken };
+      saved.replyTokenHashes = { [sha256("b".repeat(64))]: theirToken };
       writeFileSync(hub.statePath, JSON.stringify(saved));
       return undefined;
     });
@@ -1100,7 +1102,7 @@ describe("the saved T3 threads of Slack threads", () => {
     await hub.source.retry();
 
     expect(hub.state().pending[`C1:${second}:message`]).toEqual(theirs as never);
-    expect(hub.state().replyTokenHashes).toEqual({ [tokenHash("b".repeat(64))]: theirToken } as never);
+    expect(hub.state().replyTokenHashes).toEqual({ [sha256("b".repeat(64))]: theirToken } as never);
   });
 
   test("prunes no saved thread and no live reply token of another person when the active pairing cannot be read", async () => {
@@ -1117,7 +1119,7 @@ describe("the saved T3 threads of Slack threads", () => {
     expect(started).toBe(501);
     expect(Object.keys(hub.state().threads!)).toHaveLength(501);
     expect(hub.state().threads![threadKey()]).toMatchObject({ threadId: "thread-1" });
-    expect(hub.state().replyTokenHashes![tokenHash("b".repeat(64))]).toEqual(theirToken as never);
+    expect(hub.state().replyTokenHashes![sha256("b".repeat(64))]).toEqual(theirToken as never);
   });
 
   test("a retry stops before another person's pending mark once the hub paired with that person during the retry", async () => {

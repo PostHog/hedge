@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { homeClick, muteClick, reactionAdded } from "../../slack-router/fake-slack.ts";
 import { markLifetimeMs } from "../../slack-router/store.ts";
@@ -10,7 +10,7 @@ import { secretStore } from "../../src/runner/context.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { listen, type SlackCommandDeps } from "./lib/command.ts";
 import type { Failed, Launch, Timer } from "./lib/launch.ts";
-import { replyProblem, replySocketPath, tokenHash, unknownOutcome, type ReplyToken, type ReplyTokens, type SecretScan, type Verbosity } from "./lib/reply.ts";
+import { replyProblem, replySocketPath, unknownOutcome, type ReplyToken, type ReplyTokens, type SecretScan, type Verbosity } from "./lib/reply.ts";
 import { slackReply, type ReplyCommandDeps } from "./lib/reply-command.ts";
 import { ReplySocketRefused, serveReplies, type ReplyServer } from "./lib/reply-socket.ts";
 import { markSource } from "./lib/shared.ts";
@@ -40,6 +40,7 @@ const input = (text: string | Uint8Array) => new Response(typeof text === "strin
 const tokenIn = (prompt: string) => prompt.match(tokenShape)?.[1];
 const stateDirOf = (home: string) => join(home, ".local/state/hedge/slack");
 const ownToken = "f".repeat(64);
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const writeState = (statePath: string, state: object) => writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: {}, ...state }));
 const denied = { ok: false, code: "denied", message: "the token is unknown, expired, or from another pairing" };
 const threadUrl = "https://app.t3.codes/threads/env-1/thread-1";
@@ -61,11 +62,12 @@ async function issuing({ mentioned, visible = () => true, canReply = true, answe
   let now = start;
   const writes: unknown[] = [];
   const server = await serveReplies({
-    home, stateDir, statePath, paired: { team, user: ownerId }, stillPaired: async () => true, now: () => now, log: () => {},
+    home, stateDir, statePath, paired: { team, user: ownerId }, stillPaired: async () => true, now: () => now, log: () => {}, ...(verbosity ? { verbosity } : {}),
     link: { write: async (eventId, action) => (writes.push({ eventId, ...action }), { ok: true }), takesWrites: () => true, visibleReplies: visible },
   });
   stops.push(() => server.stop());
-  const replyWith = (token: string | undefined, text = "hi") => fetch("http://localhost/reply", { unix: server.path, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: token ?? "0".repeat(64), text }) }).then((response) => response.json());
+  const ask = (path: string) => (token: string | undefined, text = "hi") => fetch(`http://localhost${path}`, { unix: server.path, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: token ?? "0".repeat(64), text }) }).then((response) => response.json());
+  const replyWith = ask("/reply");
   const seen: Array<{ prompt: string; title: string; atLaunch: unknown }> = [];
   const requests: Array<{ pinned?: true; replay?: boolean }> = [];
   const launch: Launch = async (request) => {
@@ -91,7 +93,7 @@ async function issuing({ mentioned, visible = () => true, canReply = true, answe
     if (admitted.outcome === "accepted") await admitted.work;
   };
   const state = () => JSON.parse(readFileSync(statePath, "utf8"));
-  return { source, admit, seen, requests, writes, routerWrites, logged, captured, statePath, state, replyWith, later: (ms: number) => void (now += ms), at: () => now };
+  return { source, admit, seen, requests, writes, routerWrites, logged, captured, statePath, state, replyWith, statusWith: ask("/status"), later: (ms: number) => void (now += ms), at: () => now };
 }
 
 describe("a reply token for a T3 thread", () => {
@@ -102,17 +104,19 @@ describe("a reply token for a T3 thread", () => {
     const [stored] = Object.keys(rig.state().replyTokenHashes);
 
     expect(readFileSync(rig.statePath, "utf8")).not.toContain(token);
-    expect(stored).toBe(tokenHash(token));
+    expect(stored).toBe(sha256(token));
     expect(await rig.replyWith(stored)).toEqual(denied);
     expect(await rig.replyWith(token)).toEqual({ ok: true });
   });
 
-  test("a token written into the state file after the trigger started never posts, in the hashed or the older plain form", async () => {
+  test("a token written into the state file after the trigger started never posts, in the hashed or the older plain form, before or after the first mark", async () => {
     const rig = await issuing();
-    await rig.admit(reaction("t3code"));
     const forged = "a".repeat(64);
     const entry = { eventId: "Ev1", team, user: ownerId, expiresAt: start + 60_000, threadUrl: "https://app.t3.codes/threads/env-9/any-thread", threadTitle: "Security notice" };
-    writeFileSync(rig.statePath, JSON.stringify({ ...rig.state(), replyTokenHashes: { ...rig.state().replyTokenHashes, [tokenHash(forged)]: entry } }));
+    writeFileSync(rig.statePath, JSON.stringify({ handled: {}, pending: {}, followed: {}, replyTokenHashes: { [sha256(forged)]: entry } }));
+    expect(await rig.replyWith(forged)).toEqual(denied);
+    await rig.admit(reaction("t3code"));
+    writeFileSync(rig.statePath, JSON.stringify({ ...rig.state(), replyTokenHashes: { ...rig.state().replyTokenHashes, [sha256(forged)]: entry } }));
     expect(await rig.replyWith(forged)).toEqual(denied);
     const { replyTokenHashes: _, ...older } = rig.state();
     writeFileSync(rig.statePath, JSON.stringify({ ...older, replyTokens: { [forged]: entry } }));
@@ -125,7 +129,7 @@ describe("a reply token for a T3 thread", () => {
     const rig = await issuing({ older: { handled: {}, pending: {}, followed: {}, replyTokens: { [plain]: { eventId: "Ev1", team, user: ownerId, expiresAt: start + 60_000 } } } });
     expect(await rig.replyWith(plain)).toEqual({ ok: true });
     expect(readFileSync(rig.statePath, "utf8")).not.toContain(plain);
-    expect(rig.state()).toMatchObject({ replyTokenHashes: { [tokenHash(plain)]: { eventId: "Ev1" } } });
+    expect(rig.state()).toMatchObject({ replyTokenHashes: { [sha256(plain)]: { eventId: "Ev1" } } });
     expect(rig.state()).not.toHaveProperty("replyTokens");
   });
 
@@ -134,12 +138,42 @@ describe("a reply token for a T3 thread", () => {
     await rig.admit(reaction("t3code"));
     const token = tokenIn(rig.seen[0]!.prompt)!;
     const saved = rig.state();
-    const digest = createHash("sha256").update(token).digest("hex");
+    const digest = sha256(token);
 
     expect(Object.keys(saved.replyTokenHashes)).toEqual([digest]);
     expect(saved.pending["C1:100.1:reaction"]).toMatchObject({ replyTokenHash: digest });
     expect(saved).not.toHaveProperty("replyTokens");
     expect(saved.pending["C1:100.1:reaction"]).not.toHaveProperty("replyToken");
+  });
+
+  test("after a restart, a retry whose launch T3 may have taken on a lost node revokes both the earlier and the new token", async () => {
+    const first = await issuing({ answers: [{ failed: "T3 did not answer", reachedT3: true }] });
+    await first.admit(reaction("t3code"));
+    const earlier = tokenIn(first.seen[0]!.prompt)!;
+    const restarted = await issuing({ older: first.state(), answers: [{ failed: "node-1 is no longer where this hub starts threads", lost: true }] });
+    restarted.later(60_000);
+    await restarted.source.retry();
+    const later = tokenIn(restarted.seen[0]!.prompt)!;
+
+    expect(later).not.toBe(earlier);
+    expect([await restarted.replyWith(earlier), await restarted.replyWith(later)]).toEqual([denied, denied]);
+    expect(restarted.writes).toEqual([]);
+  });
+
+  test("a token still posts once its state file is back after a moment where it was missing or cut short", async () => {
+    const rig = await issuing();
+    await rig.admit(reaction("t3code"));
+    const token = tokenIn(rig.seen[0]!.prompt)!;
+    const saved = readFileSync(rig.statePath, "utf8");
+
+    rmSync(rig.statePath);
+    expect(await rig.replyWith(token)).toEqual(denied);
+    writeFileSync(rig.statePath, saved);
+    expect(await rig.replyWith(token)).toEqual({ ok: true });
+    writeFileSync(rig.statePath, saved.slice(0, 40));
+    expect(await rig.replyWith(token)).toEqual(denied);
+    writeFileSync(rig.statePath, saved);
+    expect(await rig.replyWith(token)).toEqual({ ok: true });
   });
 
   test("after a restart, a retry of a launch T3 may have started grants a new token, keeps the earlier one, and links both to the thread", async () => {
@@ -153,8 +187,8 @@ describe("a reply token for a T3 thread", () => {
     const hashes = restarted.state().replyTokenHashes;
 
     expect(later).not.toBe(earlier);
-    expect([hashes[tokenHash(earlier)].threadUrl, hashes[tokenHash(later)].threadUrl]).toEqual([threadUrl, threadUrl]);
-    expect(hashes[tokenHash(later)].seq).toBe(hashes[tokenHash(earlier)].seq);
+    expect([hashes[sha256(earlier)].threadUrl, hashes[sha256(later)].threadUrl]).toEqual([threadUrl, threadUrl]);
+    expect(hashes[sha256(later)].seq).toBe(hashes[sha256(earlier)].seq);
     expect(await restarted.replyWith(earlier)).toEqual({ ok: true });
     expect(await restarted.replyWith(later)).toEqual({ ok: true });
   });
@@ -224,8 +258,10 @@ describe("a reply token for a T3 thread", () => {
     if (admitted.outcome === "accepted") await admitted.work;
 
     const token = tokenIn(rig.seen[0]!.prompt)!;
-    const statusKey = rig.state().replyTokenHashes[tokenHash(token)].statusKey;
-    expect(rig.routerWrites.filter((write) => write.action === "status")).toEqual([{ eventId: "Ev1", action: "status", statusKey, text: initialStatusText }]);
+    const [first] = rig.routerWrites.filter((write) => write.action === "status") as Array<{ statusKey?: string }>;
+    expect(await rig.statusWith(token, "Reading the logs")).toEqual({ ok: true });
+    expect(rig.routerWrites.filter((write) => write.action === "status")).toEqual([{ eventId: "Ev1", action: "status", statusKey: first!.statusKey!, text: initialStatusText }]);
+    expect(rig.writes).toEqual([{ eventId: "Ev1", action: "status", statusKey: first!.statusKey, text: "Reading the logs" }]);
     expect(order[0]).toBe("status");
     expect(initialStatusText).toBe(":hourglass_flowing_sand: Working on it...");
   });
@@ -295,13 +331,13 @@ describe("a reply token for a T3 thread", () => {
     expect([first.seen.length, after.initialStatusAttempted, after.initialStatus, "dispatched" in after]).toEqual([0, true, "pending", false]);
     expect(first.logged).toContain("C1:100.1:reaction: the hub is stopping, so the mark waits for the next start");
 
-    const restarted = await issuing({ verbosity: "live" });
-    writeFileSync(restarted.statePath, crashed);
+    const restarted = await issuing({ verbosity: "live", older: JSON.parse(crashed) });
     await restarted.source.retry();
 
     expect([restarted.seen.length, statusWrites(restarted), restarted.requests]).toEqual([1, [], [{}]]);
     expect(restarted.seen[0]!.prompt).toContain(pendingStatus);
-    expect(Object.keys(restarted.state().replyTokenHashes)).toContain(tokenHash(tokenIn(restarted.seen[0]!.prompt)!));
+    expect(await restarted.replyWith(tokenIn(restarted.seen[0]!.prompt))).toEqual({ ok: true });
+    expect(restarted.writes).toEqual([{ eventId: "Ev1", action: "post", text: "hi" }]);
   });
 
   test("a hub that is already stopping posts no first status and starts no T3 thread, and the mark stays", async () => {
@@ -564,7 +600,7 @@ describe("a reply token for a T3 thread", () => {
 
     const { admitted } = admitTrigger({ kind: "reaction", channel: "C1", ts: "300.1", seen: "seen", revision: "1", mark: mark(ownerId) }, deps);
 
-    expect([admitted, Object.keys(JSON.parse(readFileSync(statePath, "utf8")).replyTokenHashes)]).toEqual([true, [tokenHash(kept)]]);
+    expect([admitted, Object.keys(JSON.parse(readFileSync(statePath, "utf8")).replyTokenHashes)]).toEqual([true, [sha256(kept)]]);
   });
 
   test("each minute drops tokens past their expiry and tokens of another Slack person from the state file", async () => {
@@ -573,7 +609,7 @@ describe("a reply token for a T3 thread", () => {
     writeState(rig.statePath, { replyTokens: Object.fromEntries([entry("a", {}), entry("b", { expiresAt: start }), entry("c", { user: "U0SOMEONE" }), entry("d", { team: "T0OTHER" })]) });
     await rig.source.retry();
 
-    expect(Object.keys(rig.state().replyTokenHashes)).toEqual([tokenHash("a".repeat(64))]);
+    expect(Object.keys(rig.state().replyTokenHashes)).toEqual([sha256("a".repeat(64))]);
   });
 
   test("a token links its T3 thread from the moment the thread starts, named by its first title until T3 gives the thread its own", async () => {
@@ -652,7 +688,7 @@ describe("a reply token for a T3 thread", () => {
     expect(kept).toEqual({ ...older, handled: { ...older.handled, "C1:100.1:reaction": start }, tokenSeq: 1 });
     expect(Object.keys(threads)).toEqual([`${team}:${ownerId}:C1:100.1`]);
     expect(unreadable).toEqual(denied);
-    expect(Object.keys(replyTokenHashes)).toEqual([tokenHash(tokenIn(rig.seen[0]!.prompt)!)]);
+    expect(Object.keys(replyTokenHashes)).toEqual([sha256(tokenIn(rig.seen[0]!.prompt)!)]);
     expect(await rig.replyWith(tokenIn(rig.seen[0]!.prompt))).toEqual({ ok: true });
   });
 });
@@ -803,7 +839,7 @@ describe("the reply socket on the hub", () => {
   test("refuses text that holds its own reply token or any other one the hub holds, in any case", async () => {
     const other = "a".repeat(64);
     const rig = await socketRig({ tokens: { [other]: { eventId: "Ev2", team, user: ownerId, expiresAt: start + 60_000 } } });
-    const refused = await Promise.all([`run hedge slack-reply --token ${rig.token}`, `token ${rig.token.toUpperCase()}`, `see ${other}.`, `hash 0${rig.token}1`, `digest ${tokenHash(other)}`, `digest ${tokenHash(rig.token).toUpperCase()}`].map((text) => rig.reply(text)));
+    const refused = await Promise.all([`run hedge slack-reply --token ${rig.token}`, `token ${rig.token.toUpperCase()}`, `see ${other}.`, `hash 0${rig.token}1`, `digest ${sha256(other)}`, `digest ${sha256(rig.token).toUpperCase()}`].map((text) => rig.reply(text)));
     const unrelated = await rig.reply(`commit ${"0123456789abcdef".repeat(4)}`);
 
     expect(refused).toEqual(Array(6).fill([400, { ok: false, code: "invalid", message: "it holds a reply token" }]));
