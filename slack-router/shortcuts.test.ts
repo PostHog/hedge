@@ -725,6 +725,8 @@ describe("writes for a sent message", () => {
     expect(await (await second).json()).toEqual({ options: [] });
     expect(await (await one.slack.interact(threadSuggestion(team, person.user, nonce, "three"))).json()).toEqual({ options: [] });
     hub.send({ type: "threads-list", requestId: firstAsked.requestId, options: [] });
+    hub.send({ type: "claim", id: "barrier" });
+    await hub.nextOf("claimed");
     const fourth = await suggest(one, hub, person, nonce, "four", [{ value: "env-1/t4", label: "Four" }]);
     expect(fourth.query.query).toBe("four");
     expect(fourth.answer).toEqual({ options: [{ text: { type: "plain_text", text: "Four", emoji: true }, value: "env-1/t4" }] });
