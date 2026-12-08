@@ -406,6 +406,7 @@ async function approve(args: string[], ctx: SourceContext) {
   await materializeVerifiedSource(ctx.home, sourceCache(ctx.home), repoKey, commitSha, fetched.files);
   const verified = await verifyMaterializedSource(ctx.home, sourceCache(ctx.home), repoKey, commitSha);
   if (!verified.ok) return ctx.fail(`hedge source: the verified copy does not check out: ${verified.reason}`), 1;
+  if (verified.treeDigest !== inspection.treeDigest) return ctx.fail(`hedge source: Hedge approved nothing: this machine keeps a copy of ${commitSha} at ${verified.dir} that an older Hedge wrote, with other files than the ones Hedge audited. Hedge leaves that copy and its approval as they are. Pin a newer commit to approve this source.`), 1;
   const { profile, hub } = await ctx.reload();
   const sources = await readProfileSources(ctx);
   const moved = pinCheck(sources, name, repoKey, inspection, repo, commitSha);

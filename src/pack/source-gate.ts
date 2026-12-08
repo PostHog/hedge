@@ -83,7 +83,7 @@ async function thirdParty(ref: SourceRef, cacheRoot: string, gate: SourceGate): 
   if (!approval.row) return held(ref, repoKey, `Hedge holds ${ref.name}: nobody approved ${ref.repo} at ${commitSha.slice(0, 12)}${approval.mirror ? ", as far as this machine's copy of the hub's approvals shows" : ""}. Inspect it with hedge source inspect ${ref.name}, then approve it`);
   const verified = await verifiedCopy(ref, repoKey, commitSha, cacheRoot, gate, approval.row.treeDigest);
   if (!verified.ok) return "outage" in verified ? { ref, error: verified.reason } : held(ref, repoKey, `Hedge holds ${ref.name}: ${verified.reason}`);
-  const inspection = await validateSourceDirectory(verified.dir, { inspectedOnly: true });
+  const inspection = await validateSourceDirectory(verified.dir);
   if (inspection.outcome === "refused") return held(ref, repoKey, `Hedge holds ${ref.name}: ${inspection.reasons.join("; ")}`);
   if (inspection.card.capability !== approval.row.capability) return held(ref, repoKey, `Hedge holds ${ref.name}: it was approved as ${approval.row.capability}, but its files are ${inspection.card.capability}`);
   try {
@@ -137,7 +137,7 @@ async function verifiedCopy(ref: SourceRef, repoKey: string, commitSha: string, 
   return fitsApproval(written, approved) ? written : { ok: false, reason: otherFiles(written.dir) };
 }
 
-const fitsApproval = (copy: Extract<Verified, { ok: true }>, approved: string | undefined) => approved === undefined || copy.inspectedDigest === approved;
+const fitsApproval = (copy: Extract<Verified, { ok: true }>, approved: string | undefined) => approved === undefined || copy.treeDigest === approved;
 const otherFiles = (dir: string) => `its verified copy at ${dir} holds other files than the ones that were approved`;
 
 export function vouchFor(cacheRoot: string, gate: SourceGate, loaded: SourceOrigin[]): Vouch {
@@ -151,7 +151,7 @@ export function vouchFor(cacheRoot: string, gate: SourceGate, loaded: SourceOrig
     const verified = await verifyMaterializedSource(gate.home, cacheRoot, origin.repoKey, origin.commitSha);
     if (!verified.ok) return { ok: false, reason: verified.reason };
     if (!fitsApproval(verified, approval.row.treeDigest)) return { ok: false, reason: otherFiles(verified.dir) };
-    const inspection = await validateSourceDirectory(verified.dir, { inspectedOnly: true });
+    const inspection = await validateSourceDirectory(verified.dir);
     if (inspection.outcome === "refused") return { ok: false, reason: inspection.reasons.join("; ") };
     if (inspection.card.capability !== approval.row.capability) return { ok: false, reason: `it was approved as ${approval.row.capability}, but its files are ${inspection.card.capability}` };
     return { ok: true, dir: verified.dir };

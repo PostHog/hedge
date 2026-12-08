@@ -30,14 +30,15 @@ that a skill or the setup guide reads under `skills/`. A repo that has a
 `packs/` folder is a pack repo, and the gate checks all of its files.
 
 An approval that this version of Hedge records holds a digest of the files
-it audited. Hedge loads a verified copy of that commit only when the files
-the gate checks in the copy match the digest, and it judges the capability
-by those files alone. It never reads the other files of an older copy. It
-holds the source when another file could pass for the setup guide, such as
-`setup.md`, or when a fetch of the commit gives other files. An approval
-that an older version recorded has no digest and loads as before. The hub
-must run this version first: an older hub refuses an approval with a digest
-and writes nothing.
+it audited. Hedge loads a verified copy of that commit only when the copy
+holds exactly those files. A copy that an older version wrote holds every
+file of the commit, so Hedge holds the source on that machine and leaves
+the copy as it is, and `hedge source approve` approves nothing there. Pin
+a newer commit to approve the source on such a machine. Hedge also holds
+the source when a fetch of the commit gives other files. An approval that
+an older version recorded has no digest and loads as before. The hub must
+run this version first: an older hub refuses an approval with a digest and
+writes nothing.
 
 A pack repo can hold more than one pack. Each pack lives in its own folder,
 and its `name` equals the folder name. A pack name can not be one that

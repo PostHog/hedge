@@ -13,7 +13,7 @@ export type QuarantineResult = QuarantinedSource | { outcome: "refused"; reasons
 export type FetchClock = { after: (ms: number, fire: () => void) => () => void };
 export type FetchOptions = { env?: Record<string, string | undefined>; timeoutMs?: number; clock?: FetchClock };
 export type StageOptions = { sleep?: (ms: number) => Promise<void>; waitMs?: number };
-export type Verified = { ok: true; dir: string; inspectedDigest?: string } | { ok: false; reason: string };
+export type Verified = { ok: true; dir: string; treeDigest: string } | { ok: false; reason: string };
 
 type ManifestFile = { path: string; mode: FileMode; size: number; sha256: string };
 type StageManifest = { version: 1; repoKey: string; commitSha: string; files: ManifestFile[] };
@@ -23,12 +23,6 @@ const listedDigest = (files: ReadonlyArray<{ path: string; mode: string; sha256:
   sha256(JSON.stringify([...files].sort((one, other) => (one.path < other.path ? -1 : 1)).map((file) => [file.path, file.mode, file.sha256])));
 
 export const treeDigest = (files: ReadonlyArray<SourceFile>) => listedDigest(files.map((file) => ({ path: file.path, mode: file.mode, sha256: sha256(file.bytes) })));
-
-function inspectedDigest(files: ReadonlyArray<ManifestFile>) {
-  const inspected = inspectedEntries(files);
-  const shadowsGuide = files.some((file) => !inspected.includes(file) && file.path.toLowerCase() === "setup.md");
-  return shadowsGuide ? undefined : listedDigest(inspected);
-}
 
 export function verifiedSourceDir(cacheRoot: string, repoKey: string, commitSha: string) {
   return join(resolve(cacheRoot), ".verified", repoHash(repoKey), commitSha.toLowerCase());
@@ -546,8 +540,7 @@ export async function verifyMaterializedSource(home: string, cacheRoot: string, 
       if ((actual.mode & 0o111) !== 0 !== (file.mode === "100755")) throw new Error(`${file.path} has the wrong executable bit`);
       if (actual.size !== file.size || sha256(await readNoFollow(join(dir, file.path), actual.size)) !== file.sha256) throw new Error(`${file.path} differs from the commit`);
     }
-    const digest = inspectedDigest(manifest.files);
-    return { ok: true, dir, ...(digest === undefined ? {} : { inspectedDigest: digest }) };
+    return { ok: true, dir, treeDigest: listedDigest(manifest.files) };
   } catch (error) {
     return { ok: false, reason: error instanceof Error ? error.message : String(error) };
   }

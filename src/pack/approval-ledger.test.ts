@@ -91,6 +91,16 @@ describe("the local approvals ledger", () => {
     expect(ledgerLines(home)).toEqual([approveRow()]);
   });
 
+  test("the hub refuses an approval with files that names no file digest and keeps its ledger as it was", async () => {
+    const home = temp.make("home-");
+    writeLedger(home, [approveRow()]);
+    for (const treeDigest of [undefined, "", "D".repeat(64), "d".repeat(63)]) {
+      const reply = await answerHubLedgerCall(home, "append", JSON.stringify({ type: "approve-files", expectedEpoch: 0, input: input({ treeDigest }) }), local());
+      expect(reply).toMatchObject({ code: 1, stdout: "", stderr: expect.stringContaining("not an approve or revoke request") });
+    }
+    expect(ledgerLines(home)).toEqual([approveRow()]);
+  });
+
   test("reads an older terminal approval of a blocked commit, which approves nothing and clears an earlier approval of that commit", async () => {
     const home = temp.make("home-");
     const card = approveRow({ commitSha: otherSha });

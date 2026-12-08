@@ -188,6 +188,9 @@ type RevokeRequest = { type: "revoke"; repoKey: string; reason?: string };
 type AppendRequest = ApproveRequest | RevokeRequest;
 
 const filesApproval = "approve-files";
+const isDigest = (value: unknown) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+const isApproveRequest = (request: Record<string, unknown>) =>
+  isRecord(request.input) && isEpoch(request.expectedEpoch) && (request.type === "approve" || (request.type === filesApproval && isDigest(request.input.treeDigest)));
 const onTheWire = (request: AppendRequest) => (request.type === "approve" && request.input.treeDigest !== undefined ? { ...request, type: filesApproval } : request);
 
 function approvalRow(input: ApprovalInput, epoch: number, approvedAt: string): ApprovalRow {
@@ -394,7 +397,7 @@ export async function appendRevoke(home: string, repoKey: string, options: Revok
 
 function readRequest(stdin: string): AppendRequest {
   const request: unknown = JSON.parse(stdin);
-  if (isRecord(request) && (request.type === "approve" || request.type === filesApproval) && isRecord(request.input) && isEpoch(request.expectedEpoch)) return { ...request, type: "approve" } as ApproveRequest;
+  if (isRecord(request) && isApproveRequest(request)) return { ...request, type: "approve" } as ApproveRequest;
   if (isRecord(request) && request.type === "revoke" && typeof request.repoKey === "string") return request as RevokeRequest;
   throw new Error("The approvals ledger append is not an approve or revoke request.");
 }
