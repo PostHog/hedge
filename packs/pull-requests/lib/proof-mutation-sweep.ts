@@ -16,8 +16,10 @@ const verdicts = [["killed ", /^(\d+) by +\S/], ["equivalent ", /^(\d+) because 
 export async function requireMutationSweep(home: string, head: ProofIdentity, run: Run, body?: string) {
   const reason = sweepReason(gradeOf(body ?? readPullRequest(head, run).body));
   if (!reason) return;
-  const covered = await coveredLines(home, head);
-  const uncovered = changedHunks(head, run).filter((hunk) => !covered.some((line) => covers(hunk, line)));
+  const hunks = changedHunks(head, run);
+  const paths = [...new Set(hunks.map(({ path }) => path))].sort((a, b) => b.length - a.length);
+  const covered = (await evidenceLines(home, head)).flatMap((line) => paths.flatMap((path) => namedLine(path, line)).slice(0, 1));
+  const uncovered = hunks.filter(({ path, start, end }) => !covered.some((named) => named.path === path && named.line >= start && named.line <= end));
   if (!uncovered.length) return;
   throw new Error(`${head.repository}#${head.pr} is ${reason}, so its first final read needs mutation-sweep evidence at HEAD ${head.commit.slice(0, 7)}: in each changed production hunk, a mutant that a test killed. No killed mutant covers:
 ${uncovered.map(hunkName).map((name) => `- ${name}\n`).join("")}Mutate each hunk, run the tests that should catch it, and print one line per killed mutant: "killed <path>:<line> by <test>". For a hunk that no mutant can change, such as a comment, print "equivalent <path>:<line> because <why>". Save that output at HEAD with hedge proof run --kind ${mutationSweepKind} -- <your sweep command>, then run this command again. Only output that hedge proof run captured counts.`);
@@ -29,11 +31,11 @@ function sweepReason({ tier, oneWay }: Grade) {
   return critical ? "critical" : oneWay ? "a one-way door" : undefined;
 }
 
-function covers({ path, start, end }: Hunk, line: string) {
-  return verdicts.some(([verdict, rest]) => {
+function namedLine(path: string, line: string) {
+  return verdicts.flatMap(([verdict, rest]) => {
     const prefix = `${verdict}${path}:`;
     const named = line.startsWith(prefix) && rest.exec(line.slice(prefix.length));
-    return !!named && Number(named[1]) >= start && Number(named[1]) <= end;
+    return named ? [{ path, line: Number(named[1]) }] : [];
   });
 }
 
@@ -68,7 +70,7 @@ function blobHunks(path: string, before: string | undefined, after: string, run:
     const count = lines.at(-1) === "" ? lines.length - 1 : lines.length;
     return count > 0 ? [{ path, start: 1, end: count }] : [];
   }
-  return hunksOf(path, git(run, ["diff", "--unified=0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv", before, after]));
+  return hunksOf(path, git(run, ["diff", "--text", "--unified=0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv", before, after, "--"]));
 }
 
 function hunksOf(path: string, diff: string) {
@@ -81,7 +83,7 @@ function hunksOf(path: string, diff: string) {
   });
 }
 
-async function coveredLines(home: string, head: ProofIdentity) {
+async function evidenceLines(home: string, head: ProofIdentity) {
   const directory = join(proofDirectory(home, head), mutationSweepKind);
   const files = await readdir(directory).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return [] as string[]; throw error; });
   const captured = (await Promise.all(files.map(async (file) => await runRecordOf(join(directory, file)) ? join(directory, file) : undefined))).filter((file) => file !== undefined);
