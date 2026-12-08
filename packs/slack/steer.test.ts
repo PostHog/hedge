@@ -94,7 +94,7 @@ function rig(thread: Message[], { auth = ownerId, statePath = join(temp.make("st
   return { source, admit, state, told, reacted, written, logged, launches, sent, answers, statePath, launch, slack, untilLaunches, untilSends, later: (ms: number) => void (now += ms) };
 }
 
-const tokenIn = (text: string) => text.match(/Your reply token is ([0-9a-f]{64})\./)?.[1];
+const tokenIn = (text: string) => text.match(/--token ([0-9a-f]{64})/)?.[1];
 const threadKey = (ts = root, user = ownerId) => `${team}:${user}:C1:${ts}`;
 
 describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
