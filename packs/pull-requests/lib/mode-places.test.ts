@@ -8,7 +8,7 @@ import { fold, ledgerPath, localLedger, sameThread, type LedgerEvent, type ModeG
 import { modeCommand } from "./mode-cli.ts";
 import { modeQuestion, type Mode } from "./mode.ts";
 import type { ThreadWord } from "./proof-answers.ts";
-import { checkout, cleanFixtures, graded, heldText, layer, missingAt, settings, type Target } from "./proof-testing.ts";
+import { checkout, cleanFixtures, graded, heldText, layer, missingAt, settings, type Checkout, type Target } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -41,9 +41,50 @@ const agentGap = ({ repository, pr }: Target): LedgerEvent => ({
 });
 const onEndPass = ({ repository, pr }: Target, commit: string): LedgerEvent => ({ type: "gate", repository, pr, commit, passed: true, machine: "box", at, onEnd: true, agentGaps: [`d-agent-${pr}`], seenGaps: [`d-agent-${pr}`] });
 
-async function machine(given: Machine) {
+async function spendToCeiling(pr: Checkout, targets: Target[], commits: string[]) {
+  if (!targets.length) return;
+  pr.pullRequestState({ body: graded("non-critical", "low") });
+  pr.env.HEDGE_SETTINGS = JSON.stringify(settings);
+  pr.env.T3CODE_THREAD_ID = "seed";
+  mkdirSync(join(pr.home, ".local/state/hedge"), { recursive: true });
+  writeFileSync(ledgerPath(pr.home), `${JSON.stringify(grant("auto", "seed"))}\n`);
+  const cleanFile = join(pr.home, "clean.md");
+  const respFile = join(pr.home, "responses.md");
+  writeFileSync(cleanFile, "FINDINGS:\n(none)\nCOVERED: feature.txt\n");
+  writeFileSync(respFile, "1. fixed: updated line\n");
+  const remoteRef = (await pr.git("rev-parse", "refs/remotes/origin/main")).trim();
+  for (const target of targets) {
+    const extra = target.repository.toLowerCase() !== product.repository;
+    if (extra) {
+      await pr.git("remote", "add", "seed", `https://github.com/${target.repository}.git`);
+      await pr.git("update-ref", "refs/remotes/seed/main", remoteRef);
+    }
+    const named = ["--repo", target.repository, "--pr", String(target.pr)];
+    for (let round = 1; round <= 3; round++) {
+      const commit = commits[round - 1]!;
+      const findings = join(pr.home, `major-${round}.md`);
+      writeFileSync(findings, `FINDINGS:\n- feature.txt:1 | major | Correctness | missing detail | add detail | anchor: r${round}\nCOVERED: feature.txt\n`);
+      const scope = round === 1 ? ["--scope", "full"] : ["--scope", "fixes", "--base", commits[round - 2]!];
+      await pr.hedge("review-start", ...named, "--commit", commit, ...scope);
+      await pr.hedge("review-finish", ...named, "--commit", commit, "--round", String(round), "--reviewer", "gpt-6.2-sol", findings);
+      await pr.hedge("respond", ...named, "--commit", commit, "--round", String(round), respFile);
+    }
+    for (let read = 1; read <= 2; read++) {
+      const commit = commits[2 + read]!;
+      await pr.hedge("review-start", ...named, "--commit", commit, "--scope", "final", "--base", commits[1 + read]!, "--agent", `seed ${read}`);
+      await pr.hedge("review-finish", ...named, "--commit", commit, "--round", `final-${read}`, "--reviewer", "gpt-6.2-sol", cleanFile);
+    }
+    if (extra) await pr.git("remote", "remove", "seed");
+  }
+  rmSync(ledgerPath(pr.home), { force: true });
+}
+
+async function machine(given: Machine, reviewTargets: Target[] = []) {
   const pr = await checkout("hedge-mode-places-");
+  const commits: string[] = [];
+  if (reviewTargets.length) for (let step = 1; step <= 5; step++) commits.push(await pr.commit("feature.txt", `r${step}\n`));
   const head = await pr.commit("feature.txt", "new\n");
+  await spendToCeiling(pr, reviewTargets, commits);
   pr.pullRequestState({ body: graded("critical") });
   const session = given.session === "unset" ? undefined : { ...settings, ...given.session };
   if (session) pr.env.HEDGE_SETTINGS = JSON.stringify(session); else delete pr.env.HEDGE_SETTINGS;
@@ -65,7 +106,7 @@ async function machine(given: Machine) {
     return (given.cards ?? []).filter((one) => sameThread(one.thread, id));
   };
   pr.t3.threads = threads;
-  return { pr, head, threads, words, reads };
+  return { pr, head, lastRound: commits[2]!, threads, words, reads };
 }
 
 type At = Awaited<ReturnType<typeof machine>>;
@@ -97,8 +138,12 @@ async function showReads({ pr, threads, words }: At, ...args: string[]) {
 }
 
 const reason = "No production read access";
-const overrideRefused = "In mode full the user is not asked about review rounds, so --override counts nothing here. Decide the read yourself with --agent '<your reason>'. On a PR without a Tier line in its merge-risk callout, add the callout first";
-const overrideUnheard = `"run one more round" is not in a message of the user's in thread thread-1. Quote their whole answer, so a refusal such as "Do not accept the gap." never reads as an acceptance. Only their answer to a question tool in the T3 app counts`;
+const ceilingPrefix = "The review ceiling of 5 reads (3 base + 2 post-stage final reads) at review level low is spent.";
+const ceilingMode = (text: string) => !text.startsWith(ceilingPrefix) ? undefined
+  : text.includes("Mode full has 2 of 2 confirmation reads left:") ? "full"
+  : text.includes("Do not ask the user for another round.") ? "auto"
+  : text.includes("Stop here, or ask the user for one --override read") ? "supervised"
+  : undefined;
 const gapQuestion = ({ repository, pr }: Target) => `Accept the prod-shape gap? ${repository}#${pr}: ${reason}`;
 const decideGap = (target: Target) => `Decide the gap yourself: run hedge decision record --mark 🤖 --class proof-gap --kind prod-shape --pr ${target.repository}#${target.pr} --question '${gapQuestion(target)}' --answer 'Accept the gap' --rejected 'Keep the gap open' --reason '<your reason>'. Keep the gap open while the proof can still run. It lands in the ledger as a 🤖 proof-gap decision, and the user reads it in hedge decision report, under Decisions.`;
 const supervisedRefused = ({ repository, pr }: Target) => `${repository}#${pr}: the thread runs in mode supervised (hedge mode show), where an agent decides nothing alone. Ask the user with your question tool`;
@@ -106,22 +151,23 @@ const askGap = (target: Target) => `Ask the user with your question tool. Questi
 
 const recordedIn = async (home: string, target: Target) => fold(await localLedger(home).read()).some((decision) => !decision.voided && decision.mark === "🤖" && decision.effect === "accept" && decision.question === gapQuestion(target) && decision.scope.prs.includes(`${target.repository}#${target.pr}`) && decision.scope.kinds?.includes("prod-shape")) ? "recorded" : "exit 0 without an accepted gap in the ledger";
 
-async function commandsRead({ pr }: At, target = product) {
+async function commandsRead({ pr, lastRound }: At, target = product) {
   const named = ["--repo", target.repository, "--pr", String(target.pr)];
   const failed = (error: Error) => error.message;
-  const override = await pr.hedge("review-start", ...named, "--scope", "fixes", "--base", "HEAD", "--override", '2026-10-25 "Run one more round"', "--thread", "thread-1").then(() => "started", failed);
+  const ceiling = await pr.hedge("review-start", ...named, "--scope", "fixes", "--base", lastRound).then(() => "started", failed);
   const gap = await pr.hedge("gap", ...named, "--kind", "prod-shape", "--reason", reason).then(({ output }) => output.split("\n").at(-1)!, failed);
   const decision = await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", `${target.repository}#${target.pr}`, "--question", gapQuestion(target), "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows").then(({ code, output }) => code === 0 ? recordedIn(pr.home, target) : output, failed);
-  const mode = override === overrideRefused && gap === decideGap(target) ? "full"
-    : override === overrideUnheard && gap === decideGap(target) ? "auto"
-    : override === overrideUnheard && gap === askGap(target) ? "supervised"
+  const reviewMode = ceilingMode(ceiling);
+  const mode = reviewMode === "full" && gap === decideGap(target) ? "full"
+    : reviewMode === "auto" && gap === decideGap(target) ? "auto"
+    : reviewMode === "supervised" && gap === askGap(target) ? "supervised"
     : undefined;
-  if (mode === undefined) return override === gap && gap === decision ? override : `${override} | ${gap} | ${decision}`;
+  if (mode === undefined) return ceiling === gap && gap === decision ? ceiling : `${ceiling} | ${gap} | ${decision}`;
   return decision === (mode === "supervised" ? supervisedRefused(target) : "recorded") ? mode : `${mode} | ${decision}`;
 }
 
 async function threePlaces(given: Machine, target = product) {
-  const at = await machine(given);
+  const at = await machine(given, [target]);
   const hook = await hookReads(at, target);
   const show = await showReads(at, ...target === product ? [] : ["--repo", target.repository]);
   return { show, commands: await commandsRead(at, target), hook };
@@ -249,7 +295,7 @@ describe("an unread decision ledger in the merge hook", () => {
   });
 
   test("this machine's last read of a full grant gives show its mode while the ledger is down, and the hook and the commands still stop", async () => {
-    const place = await machine({ grants: [grant("full")] });
+    const place = await machine({ grants: [grant("full")] }, [product]);
     const printed: string[] = [];
     const show = () => modeCommand(["show", "--repo", product.repository], { home: place.pr.home, cwd: place.pr.repository, env: place.pr.env, print: (text) => printed.push(text), threads: place.threads, threadWords: place.words, now: () => new Date(at) });
     const shown = "Mode: Full\nfrom: granted 2026-10-25 in thread thread-1\nrepository: example/product\nlabel: mode:full";
@@ -275,7 +321,7 @@ describe("the proof and decision commands read the grant once a run, at the firs
   const grantLater = ({ pr }: At, mode: Mode) => appendFileSync(ledgerPath(pr.home), `${JSON.stringify(grant(mode, "thread-1", "thread-1", later))}\n`);
 
   test("each run of the proof and decision entry files reads the grant once: it inherits the parent's full grant through T3, keeps it when an own supervised grant lands after that read, takes one that landed before it, and the next run takes the new grant", async () => {
-    const at = await machine(heard("full", "thread-0"));
+    const at = await machine(heard("full", "thread-0"), [product]);
     const stub = await startT3Stub({ shell: { projects: [], threads: [thread("thread-0"), thread("thread-1", "thread-0")] }, turnItems: { "thread-1": [] } });
     try {
       mkdirSync(join(at.pr.home, ".t3/userdata"), { recursive: true });
@@ -293,14 +339,15 @@ describe("the proof and decision commands read the grant once a run, at the firs
       };
       const named = ["--repo", product.repository, "--pr", String(product.pr)];
       const calls: [string, ...string[]][] = [
-        ["proof.ts", "review-start", ...named, "--scope", "fixes", "--base", "HEAD", "--override", '2026-10-25 "Run one more round"', "--thread", "thread-1"],
+        ["proof.ts", "review-start", ...named, "--scope", "fixes", "--base", at.lastRound],
         ["proof.ts", "gap", ...named, "--kind", "prod-shape", "--reason", reason],
         ["decision.ts", "record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42", "--question", gapQuestion(product), "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows"],
       ];
       const run = async (path: string, [file, ...args]: [string, ...string[]]) => {
         const before = readFileSync(ledger, "utf8");
         rmSync(landed, { force: true });
-        const answer = await entry(path, file, ...args);
+        const raw = await entry(path, file, ...args);
+        const answer = args[0] === "review-start" && raw ? ceilingMode(raw) ?? raw : raw;
         const recorded = await recordedIn(at.pr.home, product);
         const grantLanded = existsSync(landed);
         writeFileSync(ledger, before);
@@ -311,15 +358,15 @@ describe("the proof and decision commands read the grant once a run, at the firs
         for (const call of calls) answers.push(await run(path, call));
         return answers;
       };
-      expect(await runs(at.pr.env.PATH!)).toEqual([{ grantLanded: false, answer: overrideRefused }, { grantLanded: false, answer: decideGap(product) }, { grantLanded: false, recorded: "recorded" }]);
-      expect(await runs(`${landing}:${at.pr.env.PATH}`)).toEqual([{ grantLanded: true, answer: overrideUnheard }, { grantLanded: true, answer: decideGap(product) }, { grantLanded: true, recorded: "recorded" }]);
+      expect(await runs(at.pr.env.PATH!)).toEqual([{ grantLanded: false, answer: "full" }, { grantLanded: false, answer: decideGap(product) }, { grantLanded: false, recorded: "recorded" }]);
+      expect(await runs(`${landing}:${at.pr.env.PATH}`)).toEqual([{ grantLanded: true, answer: "supervised" }, { grantLanded: true, answer: decideGap(product) }, { grantLanded: true, recorded: "recorded" }]);
       appendFileSync(ledger, readFileSync(join(landing, "grant.jsonl")));
-      expect(await runs(at.pr.env.PATH!)).toEqual([{ grantLanded: false, answer: overrideUnheard }, { grantLanded: false, answer: askGap(product) }, { grantLanded: false, recorded: "exit 0 without an accepted gap in the ledger" }]);
+      expect(await runs(at.pr.env.PATH!)).toEqual([{ grantLanded: false, answer: "supervised" }, { grantLanded: false, answer: askGap(product) }, { grantLanded: false, recorded: "exit 0 without an accepted gap in the ledger" }]);
     } finally { await stub.stop(); }
   });
 
   test("without a thread grant, one startup reads each call's repository grant", async () => {
-    const at = await machine({ events: [repoGrant("full", tools.repository)] });
+    const at = await machine({ events: [repoGrant("full", tools.repository)] }, [product, tools]);
     expect(await commandsRead(at, product)).toBe("supervised");
     expect(await commandsRead(at, tools)).toBe("full");
   });
@@ -332,7 +379,7 @@ describe("the proof and decision commands read the grant once a run, at the firs
   });
 
   test("with a thread grant, the startup grant wins over each call's repository grant", async () => {
-    const at = await machine({ events: [repoGrant("full", tools.repository)], ...heard("auto") });
+    const at = await machine({ events: [repoGrant("full", tools.repository)], ...heard("auto") }, [tools]);
     expect(await commandsRead(at, tools)).toBe("auto");
   });
 });

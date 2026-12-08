@@ -83,16 +83,13 @@ test.each([["low", "auto", "non-critical", 3], ["medium", "full", "non-critical"
   expect(refused).toContain(ceilingSpent(ceiling, cap, level));
   expect(refused).toContain(knownIssues);
   expect(refused).toContain(noRecreate);
-  if (mode === "full") {
-    expect(refused).toContain("Mode full has 2 of 2 confirmation reads left");
-    await expect(pr.hedge(...atCeiling, "--override", override)).rejects.toThrow("In mode full the user is not asked about review rounds");
-  } else {
-    expect(refused).toContain("Do not ask the user for another round.");
-    expect(refused).toContain(`Question: "Run one more review round? example/product#42:`);
-    pr.choose("Run one more round");
-    reviewer.answer(clean);
-    expect((await pr.hedge(...atCeiling, "--override", override)).code).toBe(0);
-  }
+  if (mode === "full") expect(refused).toContain("Mode full has 2 of 2 confirmation reads left");
+  expect(refused).toContain("Do not ask the user for another round.");
+  expect(refused).toContain("The user's --override runs one:");
+  expect(refused).toContain(`Question: "Run one more review round? example/product#42:`);
+  pr.choose("Run one more round");
+  reviewer.answer(clean);
+  expect((await pr.hedge(...atCeiling, "--override", override)).code).toBe(0);
 });
 
 test("in mode supervised, past the base cap the refusal asks the user's --override card, and --override runs the read", async () => {
@@ -297,7 +294,7 @@ test("past the budget at level medium the PR's first panel is refused without --
 });
 
 const confirmationsLeft = (left: number) => `Mode full has ${left} of 2 confirmation reads left`;
-const confirmationsSpent = "No further read runs in mode full: its 2 confirmation reads are spent.";
+const confirmationsSpent = "No further agent read runs in mode full: its 2 confirmation reads are spent.";
 const afterConfirmations = "After them, revert or cut the unread commit, and list a finding a finished read left open under Known issues.";
 const refusal = (run: Promise<unknown>) => run.then(() => "ran", (error: Error) => error.message);
 
@@ -523,4 +520,42 @@ test("in mode full with candidate gating on, a HEAD without its candidate mark g
   expect(await refusal(pr.hedge("review", "--scope", "final", "--base", base, "--agent", "confirm"))).toContain(confirmationsLeft(2));
   expect((await pr.hedge("candidate")).code).toBe(0);
   expect((await pr.hedge("review", "--scope", "final", "--base", base, "--agent", "confirm")).code).toBe(0);
+});
+
+test("in mode full, the user's --override runs before and after both confirmation reads without consuming them or switching modes", async () => {
+  const { pr, reviewer, base } = await atFullCeiling();
+  pr.say("Run one more round");
+  expect(await refusal(pr.hedge("review", "--scope", "final", "--base", base, "--override", override))).toContain("is a message the user typed");
+
+  pr.choose("Run one more round");
+  expect((await pr.hedge("review", "--scope", "final", "--base", base, "--override", override)).code).toBe(0);
+  const afterOverride = await pr.git("rev-parse", "HEAD");
+  await pr.commit("feature.ts", "greet after first override\n");
+
+  const first = await confirm(pr, afterOverride, "confirmed 1");
+  const second = await confirm(pr, first, "confirmed 2");
+
+  const refused = await refusal(pr.hedge("review", "--scope", "final", "--base", second, "--agent", "confirm 3"));
+  expect(refused).toContain(confirmationsSpent);
+  expect(refused).toContain("Do not ask the user for another round.");
+  expect(refused).toContain("The user's --override runs one:");
+  expect(refused).toContain(`Question: "Run one more review round? example/product#42:`);
+
+  pr.clock.now = new Date("2026-10-26T12:00:00Z");
+  pr.choose("Run one more round");
+  const asked = reviewer.prompts().length;
+  expect((await pr.hedge("review", "--scope", "final", "--base", second, "--override", `2026-10-26 "Run one more round"`)).code).toBe(0);
+  expect(reviewer.prompts().length).toBe(asked + 1);
+  expect((await pr.decide("list", "--class", "review")).output).toContain(`👤 **Run one more review round? example/product#42:`);
+});
+
+test("in mode full, --override on an unrecorded confirmation read is refused without replacing its decision or consuming the user's answer", async () => {
+  const { pr, ask, base } = await strandedConfirmation();
+  pr.choose("Run one more round");
+  const withOverride = ["review", "--scope", "final", "--base", base, "--override", override];
+  expect(await refusal(pr.hedge(...withOverride))).toContain("is an unrecorded confirmation read; retry it without --override");
+  expect(await refusal(pr.hedge(...ask))).toBe("ran");
+  await pr.commit("feature.ts", "greet after confirmation retry\n");
+  const head = await pr.git("rev-parse", "HEAD~1");
+  expect((await pr.hedge("review", "--scope", "final", "--base", head, "--override", override)).code).toBe(0);
 });

@@ -1478,6 +1478,26 @@ describe("the merge hook is the one authority for agent merges", () => {
     ]) expect(await hook({ ...own, command })).toBeUndefined();
   });
 
+  test("in mode full, a user gate-override merges a PR whose gate has not passed without a separate merge card", async () => {
+    const threads = async () => [{ id: "lane", title: "lane", projectId: "product", status: "idle", lineage: { parentThreadId: "conductor" } }, { id: "conductor", title: "conductor", projectId: "product", status: "idle" }];
+    const grant = (thread: string): LedgerEvent => ({ type: "mode", mode: "full", for: thread, words: '2026-11-16 "mode full"', thread, message: `m-${thread}`, machine: "hub", at: t1 });
+    const repoGrant = (mode: Mode, repo: string): LedgerEvent => ({ type: "mode", mode, repo, words: `2026-11-16 "mode ${mode}"`, thread: "conductor", message: `m-${repo}`, machine: "hub", at: t1 });
+    const run = async (events: LedgerEvent[], author = "robin-gh") => {
+      const home = homeIn({ "guards.person": "Robin" });
+      writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), events.map((event) => JSON.stringify(event)).join("\n") + "\n");
+      const bin = fakeGh({
+        "repos/example/product/pulls/9": { head: { sha: head, ref: "feature" }, base: { ref: "main", repo: { default_branch: "main" } }, state: "open", user: { login: author }, labels: [] },
+        user: { login: "robin-gh" },
+      });
+      return (await mergeGate({ tool_name: "Bash", tool_input: { command: merging(9, "example/product") }, cwd: "/" }, { home, env: { T3CODE_THREAD_ID: "lane", PATH: `${bin}:${process.env.PATH}` }, intent: { ...realIntentIO, ghRepo: undefined, aliases: () => ({}) }, threads }))?.hookSpecificOutput.permissionDecisionReason;
+    };
+    expect(await run([grant("lane")])).toContain("has not passed");
+    expect(await run([grant("lane"), override(head)], "someone")).toBeUndefined();
+    expect(await run([grant("conductor"), override(head)], "someone")).toBeUndefined();
+    expect(await run([repoGrant("auto", "*"), repoGrant("full", "example/product"), override(head)])).toBeUndefined();
+    expect(await run([repoGrant("full", "*"), override(head)])).toContain(askRobin);
+  });
+
   test("through the hook, with the repository grants a machine holds and every mode setting at full, own tooling holds only for the login's PR in a repository with its own full grant", async () => {
     const threads = async () => [{ id: "lane", title: "lane", projectId: "product", status: "idle" }];
     const repoGrant = (mode: Mode, repo: string): LedgerEvent => ({ type: "mode", mode, repo, words: `2026-11-16 "mode ${mode}"`, thread: "conductor", message: `m-${repo}`, machine: "hub", at: t1 });
