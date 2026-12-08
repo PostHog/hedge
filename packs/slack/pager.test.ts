@@ -1700,6 +1700,34 @@ test("a vote that says the recipient answered a mention that would not page anyw
   expect(run.log().find((entry) => entry.kind === "check")).toMatchObject({ votes: 0 });
 });
 
+test("a send counts toward the caps once per mention, also when it failed", async () => {
+  const run = await pagerAt(tuesday, { channels: named({ CA0: "team-a", CA1: "team-b", CA2: "team-c", CA3: "team-d" }) });
+  const first = run.slack.post("CA0", sam, `<@${ownerId}> checkout is down, please look`);
+  run.failPages(2);
+  run.haiku.answers(...Array<"page">(6).fill("page"));
+  await run.checkAt(first, 5);
+  await run.checkAt(first, 15);
+  const others = [dash, mallory, impostor].map((author, at) => run.slack.post(`CA${at + 1}`, author, `<@${ownerId}> checkout is down, please look`));
+  run.haiku.answers(...Array<"page">(9).fill("page"));
+  await run.checkAt(others[0]!, 5);
+  const keys = others.map((message) => `mention:${message.channel}:${message.ts}`);
+  expect(run.pages().map((event) => keys.includes(String(event.deduplication_key)))).toEqual([true, true]);
+  expect(run.log().filter((entry) => entry.kind === "suppressed").map((entry) => entry.by)).toEqual(["hour"]);
+});
+
+test("a page that an older version saved holds back the same author in that channel after the upgrade", async () => {
+  const run = await pagerAt(tuesday);
+  const first = await run.mention("C1");
+  mkdirSync(run.stateDir, { recursive: true });
+  writeFileSync(join(run.stateDir, "mention-pager.json"), JSON.stringify({ mentions: { [`C1:${first.ts}`]: { channel: "C1", ts: first.ts, user: sam, channelName: "team-checkout", done: [5], finished: true } }, lastPage: { C1: { at: tuesday + 5 * minute, ts: first.ts } } }));
+  run.clock.now = tuesday + 60 * minute;
+  const second = await run.mention("C1", `<@${ownerId}> still broken`);
+  run.haiku.answers("page", "page", "page");
+  await run.checkAt(second, 5);
+  expect(run.pages()).toEqual([]);
+  expect(run.log().filter((entry) => entry.kind === "suppressed")).toMatchObject([{ ts: second.ts, by: "author-in-channel", after: first.ts }]);
+});
+
 test("one member's mentions in many channels page once in an hour, also while the first page is still being sent, and the rest are logged as suppressed", async () => {
   const made = Object.fromEntries(Array.from({ length: 6 }, (_, at) => [`CA${at}`, `inc-2026-11-24-prod-database-deleted-${at}`]));
   const run = await pagerAt(tuesday, { channels: named(made) });
