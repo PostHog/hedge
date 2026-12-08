@@ -55,9 +55,19 @@ async function localBundles(home: string): Promise<Bundle[]> {
 const slackSecrets = (home: string) => join(valuesDir(home), "slack");
 const slackSecretsMount = `${secretHome}/.config/hedge/secrets/slack`;
 
+function appOf(env: unknown): unknown {
+  const served = (env as { HEDGE_APP?: unknown } | undefined)?.HEDGE_APP;
+  if (served === undefined) return slack.app;
+  try {
+    return typeof served === "string" ? (JSON.parse(served) as { app?: unknown }).app : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 async function bridgesSlack(home: string) {
-  const server = (await readSettings(home))?.mcpServers[slack.name] as { command?: unknown; args?: unknown; enabled?: unknown } | undefined;
-  return server?.enabled !== false && server?.command === "node" && Array.isArray(server.args) && server.args[0] === bridgeFile;
+  const server = (await readSettings(home))?.mcpServers[slack.name] as { command?: unknown; args?: unknown; enabled?: unknown; env?: unknown } | undefined;
+  return server?.enabled !== false && server?.command === "node" && Array.isArray(server.args) && server.args[0] === bridgeFile && appOf(server.env) === slack.app;
 }
 
 async function slackSecretsMounts(home: string): Promise<Mount[]> {

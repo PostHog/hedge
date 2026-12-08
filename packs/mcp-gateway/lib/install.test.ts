@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
+import { gmail } from "./apps.ts";
 import { bridgeBundle, buildImage, install, mcphubImage } from "./install.ts";
 import { dockerHost, environmentOf, fakeHub, fakeMcpHub, fakeRun, mcphubFetch, writeMachineFile, writeMcpHubSettings, type FakeContainer, type RunCall } from "./testing.ts";
 
@@ -117,6 +118,8 @@ test.each([
   ["a Slack bridge folder that a sign-in left without a registered bridge", (home: string) => mkdirSync(join(home, ".local/share/hedge-mcphub/data/slack-codex"), { recursive: true })],
   ["a Slack bridge that is turned off", (home: string) => bridgeSlack(home, { ...slackServer, enabled: false })],
   ["a server named slack that is not Hedge's bridge", (home: string) => bridgeSlack(home, { type: "streamable-http", url: "https://slack.example/mcp" })],
+  ["Hedge's bridge under the name slack serving another app", (home: string) => bridgeSlack(home, { ...slackServer, env: { HEDGE_APP: JSON.stringify(gmail) } })],
+  ["Hedge's bridge under the name slack with an unreadable app", (home: string) => bridgeSlack(home, { ...slackServer, env: { HEDGE_APP: "{" } })],
 ])("with %s, install mounts no Slack secrets", async (_, arrange) => {
   const home = hubHome();
   arrange(home);
