@@ -1,7 +1,7 @@
 import { closeSync, constants, fchmodSync, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { agentReactions, type AgentReaction } from "../../../slack-router/wire.ts";
-import { boundedText, holdsToken, isReplyToken, isUnmuteKey, newUnmuteKey, replyBodyLimit, replyProblem, replySocketPath, replyWaitMs, statusProblem, unknownOutcome, unmuteKeyShape, writeCauses, type SecretScan } from "./reply.ts";
+import { boundedText, holdsToken, isReplyToken, isUnmuteKey, newUnmuteKey, replyBodyLimit, replyProblem, replySocketPath, replyTokenFolder, replyWaitMs, statusProblem, unknownOutcome, unmuteKeyShape, writeCauses, type SecretScan } from "./reply.ts";
 import { refuseLinks } from "./reply-socket.ts";
 import { isSlackTs } from "./router-source.ts";
 import type { HubArgs, HubIo, HubRefusal } from "../../../src/sdk/index.ts";
@@ -130,7 +130,7 @@ const tooLong = (words: Words) => `${words.failed}: standard input holds more th
 type Action = { kind: "reply"; broadcast: boolean } | { kind: "edit"; ts: string } | { kind: "react"; emoji: AgentReaction } | { kind: "status" } | { kind: "unmute"; key?: string };
 type Parsed = { action: Action; tokenFile: string };
 type Refusal = HubRefusal;
-type Ready = { action: Action; token: string; text: string };
+type Ready = { action: Action; token: string; text: string; body: string };
 
 const takesText = (action: Action) => action.kind !== "react" && action.kind !== "unmute";
 
@@ -226,8 +226,9 @@ export function tokenFromFile(path: string): string | undefined {
     const bytes = Buffer.alloc(tokenLineLimit + 1);
     const size = readSync(file, bytes, 0, bytes.length, 0);
     if (size > tokenLineLimit) return undefined;
-    if (info.mode & 0o077) fchmodSync(file, 0o600);
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, size)).trim();
+    const token = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, size)).trim();
+    if (isReplyToken(token) && info.mode & 0o077) fchmodSync(file, 0o600);
+    return token;
   } catch {
     return undefined;
   } finally {
@@ -246,7 +247,7 @@ async function readStdin(stdin: ReadableStream<Uint8Array>, limit: number, words
 
 const withoutLastNewline = (text: string) => text.replace(/\r?\n$/, "");
 
-async function tokenAndText(parsed: Parsed, words: Words, home: string, stdin: ReadableStream<Uint8Array>): Promise<{ token: string; text: string } | Refusal> {
+async function tokenAndBody(parsed: Parsed, words: Words, home: string, stdin: ReadableStream<Uint8Array>): Promise<{ token: string; body: string } | Refusal> {
   const wantsText = takesText(parsed.action);
   if (parsed.tokenFile === "-") {
     const all = await readStdin(stdin, tokenLineLimit + 1 + (wantsText ? replyBodyLimit : 0), words);
@@ -255,16 +256,16 @@ async function tokenAndText(parsed: Parsed, words: Words, home: string, stdin: R
     const line = end === -1 ? all : all.slice(0, end);
     const token = line.trim();
     if (Buffer.byteLength(line) > tokenLineLimit || !isReplyToken(token)) return { refused: badToken(words), exit: 2 };
-    const text = end === -1 ? "" : all.slice(end + 1);
-    if (Buffer.byteLength(text) > replyBodyLimit) return { refused: tooLong(words), exit: 1 };
-    return { token, text: withoutLastNewline(text) };
+    const body = end === -1 ? "" : all.slice(end + 1);
+    if (Buffer.byteLength(body) > replyBodyLimit) return { refused: tooLong(words), exit: 1 };
+    return { token, body };
   }
   const token = tokenFromFile(homePath(parsed.tokenFile, home));
   if (token === undefined) return { refused: unreadableToken(words), exit: 1 };
   if (!isReplyToken(token)) return { refused: badToken(words), exit: 2 };
-  if (!wantsText) return { token, text: "" };
-  const text = await readStdin(stdin, replyBodyLimit, words);
-  return typeof text === "string" ? { token, text: withoutLastNewline(text) } : text;
+  if (!wantsText) return { token, body: "" };
+  const body = await readStdin(stdin, replyBodyLimit, words);
+  return typeof body === "string" ? { token, body } : body;
 }
 
 function contentProblem({ action, token, text }: Ready, scan: SecretScan | undefined): string | undefined {
@@ -279,9 +280,9 @@ async function readied(args: string[], home: string, stdin: ReadableStream<Uint8
   const parsed = parsedOf(args);
   if ("help" in parsed) return parsed;
   if ("usage" in parsed) return { refused: parsed.usage, exit: 2 };
-  const loaded = await tokenAndText(parsed, wordsOf(parsed.action), home, stdin);
+  const loaded = await tokenAndBody(parsed, wordsOf(parsed.action), home, stdin);
   if ("refused" in loaded) return loaded;
-  const ready = { action: parsed.action, ...loaded };
+  const ready = { action: parsed.action, ...loaded, text: withoutLastNewline(loaded.body) };
   const problem = contentProblem(ready, scan);
   if (!problem) return ready;
   return { refused: problem, exit: ready.action.kind === "unmute" ? 2 : 1 };
@@ -316,8 +317,8 @@ export async function slackReplyHubArgs(args: string[], io: HubIo): Promise<HubA
   const ready = await readied(args, io.home, io.stdin());
   if ("help" in ready) return { args };
   if ("refused" in ready) return ready;
-  const { action, token, text } = ready;
-  const stdin = `${token}\n${text}`;
+  const { action, token, body } = ready;
+  const stdin = `${token}\n${body}`;
   if (action.kind !== "unmute") return { args: hubWords(action, undefined), stdin };
   const generated = action.key === undefined ? newUnmuteKey() : undefined;
   return { args: hubWords(action, action.key ?? generated), stdin, noteFailure: unmuteNote(generated) };

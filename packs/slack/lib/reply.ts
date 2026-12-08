@@ -42,6 +42,7 @@ const tokenFreeLimits = [
   /^wait \d{1,6}(?:\.\d{1,3})? seconds between status edits$/,
 ];
 export const tokenFree = (message: string | undefined) => message !== undefined && (tokenFreeRefusals.includes(message) || tokenFreeLimits.some((limit) => limit.test(message)));
+export const replyTokenFolder = ".local/state/hedge/reply-tokens";
 export const newerTokenHint = "a newer reply token exists for this thread; use the token from the latest Slack follow-up prompt";
 export const writeCauses: Record<string, string> = {
   denied: "the router refused it: the mark is older than 25 hours, the hub was paired again, or visible replies are off for you",

@@ -12,7 +12,7 @@ import { ThreadTooLong, type ReadThread, type ThreadRead } from "./thread-read.t
 import { markLifetimeMs } from "../../../slack-router/store.ts";
 import { safeSlice } from "../../../slack-router/shortcuts.ts";
 import { shortcutEventPrefix } from "../../../slack-router/events.ts";
-import { isReplyToken, isStatusKey, isTokenSeq, keptTokens, newReplyToken, newStatusKey, readTokens, replyExpiry, tokenHash, wellFormed, type Owned, type ReplyGrant, type ReplyTokens, type Verbosity } from "./reply.ts";
+import { isReplyToken, isStatusKey, isTokenSeq, keptTokens, newReplyToken, newStatusKey, readTokens, replyExpiry, replyTokenFolder, tokenHash, wellFormed, type Owned, type ReplyGrant, type ReplyTokens, type Verbosity } from "./reply.ts";
 import { agentReactions, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
 import type { SteerState } from "../../../src/integrations/t3/index.ts";
 import { ToolRefusal } from "../../mcp-gateway/lib/route.ts";
@@ -1113,11 +1113,9 @@ function howMuch(owner: Owner, level: Verbosity, initialStatus: InitialStatus | 
   return `${owner.name} set slack.verbosity to live, so show your work in this Slack thread as it happens, without asking. Keep one live status message up to date at each meaningful step. ${liveStatus(initialStatus)} Write a final status, such as what you found or shipped, before you finish. Add a reaction to the marked message right away at each real step, ${reactionSteps}, and post a short reply at each real milestone, ${milestones}. Post a full answer only when ${askedOrApproved(owner)}.`;
 }
 
-const replyTokenFolder = "~/.local/state/hedge/reply-tokens";
-
 function replyHow(owner: Owner, { token, expiresAt }: ReplyGrant, level: Verbosity, initialStatus: InitialStatus | undefined): string {
   const file = `slack-reply-${randomBytes(8).toString("hex")}.md`;
-  const tokenFile = `${replyTokenFolder}/${randomBytes(8).toString("hex")}.txt`;
+  const tokenFile = `~/${replyTokenFolder}/${randomBytes(8).toString("hex")}.txt`;
   const statusFile = `slack-status-${randomBytes(8).toString("hex")}.md`;
   const more = [
     ...(level === "quiet" ? [] : [`hedge slack-reply react <emoji> --token-file ${tokenFile}`]),

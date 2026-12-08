@@ -687,9 +687,12 @@ the new file `~/.local/state/hedge/reply-tokens/<16 hexadecimal
 characters>.txt` that its prompt names, and passes that file with
 `--token-file`. The file is outside every checkout, so `git add` never picks
 it up. The command reads it with one open of a regular file, reads at most 80
-bytes, and refuses a link, a pipe, or a folder. When others can read the
-file, the command makes it readable by you only; until the first command, the
-file keeps the mode that the file tool gave it. Each file holds one token,
+bytes, and refuses a link, a pipe, or a folder. Each `hedge apply` sets
+`~/.local/state/hedge`, which holds that folder, to mode 700, so no other
+account on the machine can open a file in it, whatever mode the file tool
+gives the file. When the file holds a token and others could read it,
+the command also makes the file readable by you only. It changes the mode of
+no file that holds no token. Each file holds one token,
 which ends with its mark, and Hedge does not delete the file. The command
 refuses `--token` in an argument, where the process list shows it. When the
 file gives no token, the command stops where it runs, with a line that names

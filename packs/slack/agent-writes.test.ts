@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { CommandRunner } from "../../src/adapters/run.ts";
+import { spawnRunner, type CommandRunner } from "../../src/adapters/run.ts";
 import { main } from "../../src/cli.ts";
 import { spawnAsync } from "../../src/testing/spawn.ts";
 import { agentReactions, botReactions, parseHubFrame, type Written } from "../../slack-router/wire.ts";
@@ -85,14 +85,19 @@ function nodeRig(hub?: { home: string; stateDir: string }, answers: Answer[] = [
   mkdirSync(join(login, ".local/share/hedge/engine"), { recursive: true });
   writeFileSync(join(login, ".local/share/hedge/engine/hedge"), `printf '%s\\0' "$@"\n`);
   const calls: SshCall[] = [];
+  const fakeSsh = join(login, "ssh");
+  writeFileSync(fakeSsh, `#!/bin/sh\ncat > "$1"\n`, { mode: 0o755 });
   const ssh: CommandRunner = async (command, options = {}) => {
     const line = command.at(-1)!;
-    calls.push({ line, ...(options.input !== undefined ? { stdin: options.input } : {}) });
+    const saved = join(login, `stdin-${calls.length}`);
+    if (options.input !== undefined) await spawnRunner([fakeSsh, saved], options);
+    const stdin = existsSync(saved) ? readFileSync(saved, "utf8") : undefined;
+    calls.push({ line, ...(stdin !== undefined ? { stdin } : {}) });
     const words = (await spawnAsync(["sh", "-c", line], { cwd: login, env: { HOME: login, PATH: "/usr/bin:/bin" } })).stdout.split("\0").slice(0, -1);
     const scripted = answers.shift();
     if (scripted || !hub) return scripted ?? { code: 0, stdout: "", stderr: "" };
     const out: string[] = [];
-    const code = await slackReply(words.slice(1), { home: hub.home, stateDir: hub.stateDir, stdin: input(options.input ?? ""), print: (line) => out.push(line) });
+    const code = await slackReply(words.slice(1), { home: hub.home, stateDir: hub.stateDir, stdin: input(stdin ?? ""), print: (line) => out.push(line) });
     return { code, stdout: out.map((line) => `${line}\n`).join(""), stderr: "" };
   };
   const run = async (args: string[], text: string | Uint8Array = "") => {
@@ -420,7 +425,35 @@ describe("slack-reply on a node, checked before SSH", () => {
     expect(await node.run(["--token-file", "~/.local/state/hedge/reply-tokens/t.txt"], "Found it.")).toEqual([0, ["Posted the reply in the Slack thread."]]);
     expect(statSync(saved).mode & 0o777).toBe(0o600);
   });
+
+  test("leaves the mode of a file that holds no token as it is", async () => {
+    const node = nodeRig();
+    const script = join(node.home, "build.sh");
+    writeFileSync(script, "#!/bin/sh\necho build\n");
+    chmodSync(script, 0o755);
+    const shared = join(node.home, "shared.txt");
+    writeFileSync(shared, `${token}x\n`);
+    chmodSync(shared, 0o644);
+
+    expect((await node.run(["--token-file", script], "hi"))[0]).toBe(2);
+    expect((await node.run(["--token-file", shared], "hi"))[0]).toBe(2);
+    expect([statSync(script).mode & 0o777, statSync(shared).mode & 0o777]).toEqual([0o755, 0o644]);
+    expect(node.calls).toEqual([]);
+  });
+
+  test("a body that ends in blank lines reaches Slack the same from a node as on the hub", async () => {
+    const hub = await agentRig();
+    const node = nodeRig(hub);
+    const body = "Found it.\n\n";
+
+    expect(await node.run(["--token-file", tokenFile(token)], body)).toEqual([0, ["Posted the reply in the Slack thread."]]);
+    expect(await hub.cli(["--token-file", tokenFile(token)], body)).toEqual([0, ["Posted the reply in the Slack thread."]]);
+    const [fromNode, onHub] = hub.sent().map((frame) => frame.text);
+    expect(fromNode).toBe("Found it.\n");
+    expect(fromNode).toBe(onHub);
+  });
 });
+
 
 test.each([["a".repeat(16), true], ["0f".repeat(32), true], ["a".repeat(15), false], ["a".repeat(65), false], ["A".repeat(32), false], ["g".repeat(32), false]])("takes %s as a status key only when the router does too: %p", (key, taken) => {
   expect(isStatusKey(key)).toBe(taken);

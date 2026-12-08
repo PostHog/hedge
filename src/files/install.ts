@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { copyFile, lstat, mkdir, readFile, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, readFile, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { inLegacyPath } from "../legacy.ts";
 import { holdLock, stateLock } from "../lock.ts";
@@ -169,6 +169,7 @@ export async function install(home: string, files: DesiredFile[], group = "core"
   await checkParents(home, statePath);
   const stateDirectory = dirname(inside(home, statePath));
   await mkdir(stateDirectory, { recursive: true, mode: 0o700 });
+  await chmod(stateDirectory, 0o700);
   await checkParents(home, stateLock);
   const held = holdLock(inside(home, stateLock));
   try {

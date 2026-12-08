@@ -1331,7 +1331,7 @@ describe("a reply from a T3 thread through the real router", () => {
     const reply = command(rig.home, rig.stateDir, "hello");
 
     expect(planted).toBe(true);
-    expect([await reply.run(["--token", forged]), reply.printed]).toEqual([1, [`Hedge did not post the reply: ${denied.message}.`]]);
+    expect([await reply.run(["--token-file", tokenFile(forged)]), reply.printed]).toEqual([1, [`Hedge did not post the reply: ${denied.message}.`]]);
     expect(rig.router.slackApi.callsOf("chat.postMessage")).toEqual([]);
   });
 
@@ -1354,7 +1354,7 @@ describe("a reply from a T3 thread through the real router", () => {
 
     expect(swapped).toBe(true);
     expect(rig.lines.some((line) => line.includes("is a link"))).toBe(true);
-    expect([await reply.run(["--token", forged]), reply.printed]).toEqual([1, [`Hedge did not post the reply: ${denied.message}.`]]);
+    expect([await reply.run(["--token-file", tokenFile(forged)]), reply.printed]).toEqual([1, [`Hedge did not post the reply: ${denied.message}.`]]);
     expect(rig.router.slackApi.callsOf("chat.postMessage")).toEqual([]);
   });
 
