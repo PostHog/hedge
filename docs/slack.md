@@ -647,15 +647,18 @@ command and the time the token ends. The token works for that mark only, and
 ends 25 hours after your mark, as the mark does in the router. A thread that a
 capture or a box started gets no token. A thread gets no token
 either when the trigger could not open its reply socket; the hub log says
-why. A retry of the same start keeps its token, unless the trigger restarted
-since. The prompt is the only place that holds a token. The trigger saves only
-the SHA-256 of each token in `~/.local/state/hedge/slack/slack-trigger.json`,
-and drops each one once it ends, and every token of another Slack person. It
-reads the tokens from that file once, when it starts, and accepts only those
-and the tokens it makes after that: a token that something else writes into
-the file later posts nothing. A file from an earlier Hedge holds plain tokens.
+why. A retry of the same start keeps its token. After a restart, the trigger
+no longer knows the token, so a retry gets a new one, and the earlier token
+keeps working for the same thread. The trigger saves only the SHA-256 of each
+token, under `replyTokenHashes` in
+`~/.local/state/hedge/slack/slack-trigger.json`, and drops each one once it
+ends, and every token of another Slack person. It reads the hashes from that
+file once, when it starts, and accepts only those and the tokens it makes
+after that: a hash that something else writes into the file later posts
+nothing. A file from an earlier Hedge holds plain tokens under `replyTokens`.
 The trigger replaces each with its SHA-256 at the first read, and the tokens
-keep working.
+keep working. An earlier Hedge reads no `replyTokenHashes`, so after a
+rollback the threads of live marks cannot reply until you mark again.
 
 The prompt names the token once, with the exact command to reply. It points
 the thread to the `slack-reply` skill, which every machine with the Slack pack
@@ -897,8 +900,9 @@ The command makes a new unmute key when `--key` is left out. When the outcome
 is unknown, it prints `Retry with --key <key>`, so a retry with that key
 unmutes only once. The key is 32 lowercase hexadecimal characters, so a reply
 token, which has 64, never passes as a key. The command and the hub also
-refuse a key that is part of a reply token. No log names the key or the
-token. Unmute works at every `slack.verbosity`. A token ends 25 hours after
+refuse a key that is part of the request's own reply token. The hub sends the
+router only the first 32 characters of the key's SHA-256, so the router never
+stores part of a token. No log names the key or the token. Unmute works at every `slack.verbosity`. A token ends 25 hours after
 your mark: after that, mention Hedge in the Slack thread first, so the T3
 thread gets a new token to unmute with.
 
