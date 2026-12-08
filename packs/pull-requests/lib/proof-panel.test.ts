@@ -74,7 +74,7 @@ COVERED: feature.txt
   const answering = pr.env.HEDGE_PROOF_REVIEWER;
   pr.env.HEDGE_PROOF_REVIEWER = `${answering}; if [ "$(ls "${join(pr.home, "reviewer-prompts")}" | wc -l)" -ge ${pairLenses} ]; then rm -rf "${removed}"; fi`;
 
-  await expect(pr.hedgeIn(removed, "review", "--lens", "correctness")).rejects.toThrow("ENOENT");
+  await expect(pr.hedgeIn(removed, "review", "--lens", "correctness", "--repo", "example/product", "--pr", "42")).rejects.toThrow("ENOENT");
   expect(reviewer.prompts()).toHaveLength(pairLenses);
   expect(existsSync(removed)).toBe(false);
   expect(existsSync(join(pr.pullRequest, "reviews/1/findings.md"))).toBe(false);
