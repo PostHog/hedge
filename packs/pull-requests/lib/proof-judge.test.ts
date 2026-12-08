@@ -945,3 +945,35 @@ test("the judge prompt stays byte-identical when no known answer exists, and ins
   expect(prompt).toContain(`fail if the finding is a blocker, unlisted, or not accurately described by its Known issues item.`);
   expect(prompt).not.toContain("reverted, never known");
 });
+
+test("gate --preview-judge asks the judge before the gate's other checks pass, prints its verdict, and neither passes the gate nor spends the judge budget", async () => {
+  const pr = await checkout();
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 2 });
+  await pr.commit("feature.txt", "greet new members\n");
+  expect((await pr.hedge("gate", "--preview-judge")).output).toContain("judge preview: record the owed proofs first with hedge proof require");
+  await pr.hedge("require", "--none", "--reason", "Docs only");
+  const failing = fakeModel(pr, "JUDGE", verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: ["feature.txt"] } }));
+
+  const previewed = await pr.hedge("gate", "--preview-judge");
+  expect(previewed.code).toBe(1);
+  expect(previewed.output).toContain("judge owed: fail: feature.txt is code, not docs");
+  expect(previewed.output).toContain("review: no finished panel round on the PR");
+  expect(previewed.output.split("\n").at(-1)).toBe("judge preview: fail. This is no gate pass: hedge proof gate runs the judge again once its other checks pass.");
+  expect(failing.prompts()).toHaveLength(1);
+  await pr.commit("feature.txt", "greet new members by name\n");
+  expect((await pr.hedge("gate", "--preview-judge")).output).toContain("judge owed: fail");
+  expect(failing.prompts()).toHaveLength(2);
+  expect((await pr.hedge("gate")).code).toBe(1);
+
+  const passing = fakeModel(pr, "JUDGE", verdict());
+  await pr.commit("README.md", "Greets new members by name.\n");
+  const preview = await pr.hedge("gate", "--preview-judge");
+  expect(preview.code).toBe(0);
+  expect(passing.prompts()).toHaveLength(3);
+  expect(preview.output.split("\n").at(-1)).toBe("judge preview: pass. This is no gate pass: hedge proof gate runs the judge again once its other checks pass.");
+  await reviewHead(pr);
+  const gate = await pr.hedge("gate");
+  expect(gate.output).not.toContain("budget spent");
+  expect(gate.code).toBe(0);
+  expect(passing.prompts()).toHaveLength(4);
+});

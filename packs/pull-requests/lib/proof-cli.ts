@@ -24,7 +24,7 @@ import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
 import { quietCommitIn, sameTreeIn } from "./proof-delta.ts";
 import { baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
-import { finalGate, onlyHeadUnread, reviewLimit, type FinalGate } from "./proof-gate.ts";
+import { previewJudge, finalGate, onlyHeadUnread, reviewLimit, type FinalGate } from "./proof-gate.ts";
 import { githubApi, githubGateIO, mergeQuestionLines, type GateIO, type Pull } from "./merge-card-question.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
@@ -455,9 +455,12 @@ command instead, unless the PR is ungraded or the user keeps the gap owed.`,
     },
   },
   gate: {
-    usage: "gate [--landed] [--json] [--wait <minutes>]",
+    usage: "gate [--landed] [--json] [--wait <minutes>] | gate --preview-judge",
     summary: `Check the owed proofs, the review and the answers to its findings, and the CI of the commit on GitHub, then let
-the judge weigh them. Exit 0 only on a pass: 1 means the owed proofs are not recorded, a proof is missing, the commit
+the judge weigh them. With --preview-judge, it asks the judge now, whatever the other checks show, such as after review round 1,
+and prints their lines, the judge's lines, and a last line "judge preview: <pass|fail|unavailable>". It saves no gate
+result and shares nothing to the decision ledger. Its verdicts live apart from the gate's, so a failed preview spends no
+judge budget, and the gate asks the judge again. It exits 0 when the judge passes and 1 otherwise. Without it, exit 0 only on a pass: 1 means the owed proofs are not recorded, a proof is missing, the commit
 is not reviewed, a blocker or major finding has no answer, a "## Known issues" section of the PR body lists a blocker
 or misses a finding answered known, the PR body has neither a Decisions table (Question | Answer | Who | Where) nor
 the line "No load-bearing decisions." where the body renders as GitHub Markdown, not in code or a comment,
@@ -559,9 +562,15 @@ when the gate's own checks fail first, with its lines and its judge gap; the lap
 receipt link once one is recorded; reason, the check that held the gate, or "pass"; wait, when a failed read ended
 --wait; and ledger, how the result was shared in the decision ledger. An error prints only the
 code and the reason. The gate's lines and hedge decision report come from the same summary.`,
-    examples: ["hedge proof gate", "hedge proof gate --landed", "hedge proof gate --json", "hedge proof gate --wait 10"], flags: ["--landed", "--json"], options: ["--wait"],
+    examples: ["hedge proof gate", "hedge proof gate --landed", "hedge proof gate --json", "hedge proof gate --wait 10", "hedge proof gate --preview-judge"], flags: ["--landed", "--json", "--preview-judge"], options: ["--wait"],
     run: async ({ flags, options }, identity, context) => {
       const { print } = context;
+      if (flags.has("--preview-judge")) {
+        if (flags.size > 1 || options.size) throw new Error("--preview-judge takes no other option");
+        const preview = await previewJudge(identity(), context);
+        preview.lines.forEach((line) => print(line));
+        return preview.code;
+      }
       const wait = waitMinutes(options.get("--wait"));
       const head = identity();
       const landed = flags.has("--landed");
