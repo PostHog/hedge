@@ -259,7 +259,10 @@ test("the latest-word read stops paging back once a page holds a word it counts,
   const typed = (id: string, text: string) => item(id, { type: "user_message", createdBy: "user", creationSource: "web", messageId: id, text });
   const card = (id: string, answer: string) => item(id, { type: "user_input_request", requestId: `r-${id}`, questionAnswer: { questionTextById: { "0": "Next step?" }, answers: { "0": answer } } });
   const history = [[typed("m1", "Start the lane")], [typed("m2", "Run another round")], [card("q1", "Merge"), item("a1", { type: "assistant_message", text: "Round 2 is done." })]];
-  const resolutions = [{ thread: "mcp:thread-1", request: "r-q1", command: "mcp:5e8e5034-6aa6-412d-96d9-ccdff6d979e5" }, { thread: "mcp:thread-1", request: "r-q2", command: "0f38263e-3c0c-45c0-9c6c-1a73d6000020" }];
+  const resolutions = [
+    { thread: "mcp:thread-1", request: "r-q1", command: "mcp:5e8e5034-6aa6-412d-96d9-ccdff6d979e5", answers: { "0": "Merge" }, resolvedAt: "2026-10-25T07:02:00Z" },
+    { thread: "mcp:thread-1", request: "r-q2", command: "0f38263e-3c0c-45c0-9c6c-1a73d6000020", answers: { "0": "Stop here" }, resolvedAt: "2026-10-25T07:02:00Z" },
+  ];
   const path = "/api/orchestration/threads/mcp%3Athread-1";
   const read = async (latest: TurnItem[], latestOnly: boolean) => {
     const t3 = await stub({ shell: { projects: [], threads: [{ id: "mcp:thread-1", title: "Lane", projectId: "project", status: "idle" }] }, turnItems: { "mcp:thread-1": latest }, history: { "mcp:thread-1": history }, resolutions });
