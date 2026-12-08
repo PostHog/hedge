@@ -4,16 +4,14 @@
 
 ### `hedge decision gates` prints the gate rows of the decision ledger
 
-- `hedge decision gates [--since <ISO time>] [--repo <owner/repo>] [--json]`
-  prints each gate row of the decision ledger on one line: `at`,
-  `repository#pr`, `commit`, passed or failed, `landed`, and `machine`. It
-  reads the ledger on the hub, or on the machine without one, the same way
-  `hedge decision list` does, and writes nothing.
+- `hedge decision gates [--since <ISO time>] [--json]` prints each gate row
+  of the decision ledger on one line: `at`, `repository#pr`, `commit`,
+  passed or failed, `landed`, and `machine`. It reads the ledger on the hub,
+  or on the machine without one, the same way `hedge decision list` does,
+  and writes nothing.
 - `--since` keeps the rows whose `at` is at or after that UTC time, and
-  refuses a time it cannot compare exactly, without repeating it. `--repo`
-  keeps one `owner/repo`, compared in lower case, and fails when no gate row
-  in the ledger names it, so a misspelled repository never counts as zero. `--json` prints each row as one JSON line with every
-  field it holds. A row without `landed` still prints, as `landed=unset`:
+  refuses a time it cannot compare exactly, without repeating it. `--json`
+  prints each row as one JSON line with every field it holds. A row without `landed` still prints, as `landed=unset`:
   rows from older builds, and the failed rows that `hedge proof level set`
   writes to end a gate pass.
 - Count the `pull-requests.gateOnCandidate` trial with this command. The

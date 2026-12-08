@@ -5,7 +5,7 @@ import { readPullRequest, runIn } from "./pr-ci.ts";
 import { gapKind, refuseInstructionQuote, usedAnswer } from "./proof.ts";
 import { commandModes, t3Threads, type Modes, type ReadThreads } from "./mode.ts";
 import {
-  answerUse, isScope, sameThread, askClasses, gateOverride, keepOpenChoice, isMergeCard, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
+  answerUse, sameThread, askClasses, gateOverride, keepOpenChoice, isMergeCard, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
   type AnswerUse, type AskClass, type Decision, type DecisionState, type Env, type GateResult, type Ledger, type LedgerEvent, type PrRef, type Reversal, type Ssh, type UsersMark,
 } from "./decision-ledger.ts";
 
@@ -20,7 +20,7 @@ const usage = `Usage:
   hedge decision record --mark 👤|👍 --class <class> --pr <owner/repo#n>... [--kind <kind>...] [--thread <id>] [--message <id> | --words '<date> "<the user's words>"'] [--condition <text>] [--keep-owed]
   hedge decision record --mark 🤖 --class <class> --pr <owner/repo#n>... --question <q> --answer <a> --rejected <option> --reason <why> [--kind <kind>...] [--condition <text>] [--thread <id>] [--link <side-fix thread>]
   hedge decision list [--pr <owner/repo#n>] [--class <class>] [--live]
-  hedge decision gates [--since <ISO time>] [--repo <owner/repo>] [--json]
+  hedge decision gates [--since <ISO time>] [--json]
   hedge decision void <id> --reason <why its condition no longer holds>
   hedge decision reverse <id> --words '<date> "<the user's words>"' --thread <id> [--message <id>]
   hedge decision report --pr <owner/repo#n>... [--thread <id>] [--lane <key>]
@@ -59,8 +59,7 @@ gates prints the gate rows of the ledger, one per line: at, repository#pr, commi
 machine. landed is true, false, or unset where the row has no landed field: rows from older builds, and the failed rows
 that hedge proof level set writes to end a gate pass. It reads the ledger the way list does and writes nothing.
 --since keeps the rows whose at is at or after that UTC time, such as 2026-12-01T18:24Z, 2026-12-01T18:24:00Z or
-+00:00, with at most three digits after the seconds. --repo keeps one owner/repo, compared in lower case, and fails when no gate row
-in the ledger names it. --json prints each row as one JSON line with every field it holds. Use it to count the
++00:00, with at most three digits after the seconds. --json prints each row as one JSON line with every field it holds. Use it to count the
 pull-requests.gateOnCandidate trial: hedge proof candidate --help says how.
 void ends a decision whose condition HEAD no longer meets, such as when the judge fails it; then decide or ask again.
 It refuses the user's keep-owed: only their acceptance lifts it.
@@ -490,20 +489,10 @@ function sinceTime(value: string | undefined) {
   return time;
 }
 
-function repoFilter(value: string | undefined) {
-  if (value === undefined) return undefined;
-  if (!/^[\w.-]+\/[\w.-]+$/.test(value) || !isScope(value) || value.startsWith(".")) throw new Error("--repo takes owner/repo, such as PostHog/hedge. Run hedge decision --help");
-  return value.toLowerCase();
-}
-
 async function gates(parsed: Parsed, context: DecisionContext, ledger: Ledger) {
   if (parsed.positional.length) throw new Error(`Unexpected argument ${parsed.positional[0]}. Run hedge decision --help`);
   const since = sinceTime(parsed.options.get("--since"));
-  const repo = repoFilter(parsed.options.get("--repo"));
-  const rows = (await reachHub(() => ledger.read())).filter((event): event is GateResult =>
-    event.type === "gate" && (repo === undefined || event.repository.toLowerCase() === repo));
-  if (repo !== undefined && !rows.length) throw new Error(`No gate row in the ledger names ${parsed.options.get("--repo")}. Check the spelling of --repo`);
-  const shown = rows.filter((row) => Date.parse(row.at) >= since);
+  const shown = (await reachHub(() => ledger.read())).filter((event): event is GateResult => event.type === "gate" && Date.parse(event.at) >= since);
   if (!shown.length && !parsed.flags.has("--json")) context.print("No gate rows.");
   for (const row of shown) context.print(parsed.flags.has("--json") ? JSON.stringify(row) : gateLine(row));
   return 0;
@@ -519,7 +508,7 @@ export async function decisionCommand(args: string[], context: DecisionContext):
   const ledger = ledgerOf(context);
   if (name === "record") return record(parse(args, ["--mark", "--words", "--message", "--thread", "--class", "--condition", "--question", "--answer", "--rejected", "--reason", "--link"], ["--pr", "--kind"], ["--keep-owed"]), context, ledger);
   if (name === "list") return list(parse(args, ["--pr", "--class"], [], ["--live"]), context, ledger);
-  if (name === "gates") return gates(parse(args, ["--since", "--repo"], [], ["--json"]), context, ledger);
+  if (name === "gates") return gates(parse(args, ["--since"], [], ["--json"]), context, ledger);
   if (name === "void") return voidDecision(parse(args, ["--reason"], [], []), context, ledger);
   if (name === "reverse") return reverse(parse(args, ["--words", "--thread", "--message"], [], []), context, ledger);
   if (name === "report") return report(parse(args, ["--thread", "--lane"], ["--pr"], []), context, ledger);

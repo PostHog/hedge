@@ -55,18 +55,11 @@ test("--since keeps rows at or after the time, by at", async () => {
   expect((await gates(home, ["--since", "2026-12-01T18:24:00.001Z"])).lines.map((line) => line.split(" ")[0])).toEqual(["2026-12-03T09:00:00Z"]);
 });
 
-test("--json prints every field of each row, a row without landed included, and --repo matches in lower case", async () => {
+test("--json prints every field of each row, a row without landed included", async () => {
   const held = gate("2026-12-02T11:00:00Z", { repository: "Example/Product", onEnd: true, agentGaps: ["d-2"] } as Partial<LedgerEvent>);
-  const managed = gate("2026-12-04T09:00:00Z", { repository: "alice_acme/project" });
-  const home = homeWith([decide, held, unlanded, gate("2026-12-04T08:00:00Z", { repository: "example/other" }), managed]);
-  const { lines } = await gates(home, ["--json", "--repo", "example/product"]);
-  await expect(gates(home, ["--repo", "example/missing"])).rejects.toThrow("No gate row in the ledger names example/missing");
-  expect((await gates(home, ["--repo", "example/other", "--since", "2026-12-05T00:00:00Z"])).lines).toEqual(["No gate rows."]);
+  const home = homeWith([decide, held, unlanded]);
+  const { lines } = await gates(home, ["--json"]);
   expect(lines.map((line) => JSON.parse(line))).toEqual([held, unlanded]);
-  expect((await gates(home, ["--json", "--repo", "Alice_Acme/Project"])).lines.map((line) => JSON.parse(line))).toEqual([managed]);
-  for (const repo of ["", "product", "example/product#42", "example/*", "https://example.invalid/example/product", "../product", "./product"]) {
-    await expect(gates(home, ["--repo", repo])).rejects.toThrow(new Error("--repo takes owner/repo, such as PostHog/hedge. Run hedge decision --help"));
-  }
 });
 
 test("gates says when there is no gate row, and prints nothing in --json", async () => {
