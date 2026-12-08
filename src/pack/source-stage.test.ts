@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { git, tempDirs } from "../testing/git.ts";
 import { serveSource, type ServeOptions } from "../testing/served-source.ts";
 import { inspectStaticSource, repoHash, type SourceFile } from "./source-policy.ts";
-import { diffSourceFiles, materializeVerifiedSource, quarantinedFetch, verifiedManifestPath, verifiedSourceDir, verifyMaterializedSource, type FetchClock, type QuarantinedSource, type QuarantineResult } from "./source-stage.ts";
+import { diffSourceFiles, materializeVerifiedSource, quarantinedFetch, treeDigest, verifiedManifestPath, verifiedSourceDir, verifyMaterializedSource, type FetchClock, type QuarantinedSource, type QuarantineResult } from "./source-stage.ts";
 
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
@@ -32,7 +32,6 @@ describe("quarantined fetch", () => {
     expect(result.repoKey).toBe(repoKey);
     expect(statSync(result.bareDir).mode & 0o777).toBe(0o700);
     expect(result.entries.map((entry) => [entry.path, entry.mode, new TextDecoder().decode(entry.bytes)])).toEqual([
-      ["README.md", "100644", "# Tools\n"],
       ["skills/jot/SKILL.md", "100644", "---\nname: jot\ndescription: A skill.\n---\n"],
       ["skills/jot/run.sh", "100755", "echo hi\r\n"],
     ]);
@@ -55,6 +54,20 @@ describe("quarantined fetch", () => {
     const result = await quarantinedFetch(source.url, undefined, quarantine, { env: source.env });
     expect(result).toMatchObject({ outcome: "refused", reasons: [expect.stringContaining("120000")] });
     expect(readdirSync(quarantine)).toEqual([]);
+  });
+
+  test("a skills-only source is checked as its skills folder and setup guide alone, so other files cannot refuse it", async () => {
+    const docs = Object.fromEntries(Array.from({ length: 201 }, (_, index) => [`docs/d${index}.md`, "x\n"]));
+    const source = served({ ...docs, "skills/jot/SKILL.md": "x\n", "SETUP.md": "x\n", "CHANGELOG.md": "x".repeat(64 * 1024 + 1), "CLAUDE.md": "x\n" }, { links: { "AGENTS.md": "CLAUDE.md" } });
+    const result = fetched(await quarantinedFetch(source.url, undefined, temp.make(), { env: source.env }));
+    expect(result.entries.map((entry) => entry.path)).toEqual(["SETUP.md", "skills/jot/SKILL.md"]);
+    const lowercase = served({ "skills/jot/SKILL.md": "x\n", "setup.md": "x".repeat(64 * 1024 + 1) });
+    expect(fetched(await quarantinedFetch(lowercase.url, undefined, temp.make(), { env: lowercase.env })).entries.map((entry) => entry.path)).toEqual(["skills/jot/SKILL.md"]);
+  });
+
+  test("a pack source is still checked as a whole tree", async () => {
+    const source = served({ "packs/tools/pack.json": "{}\n", "CLAUDE.md": "x\n" }, { links: { "AGENTS.md": "CLAUDE.md" } });
+    expect(await quarantinedFetch(source.url, undefined, temp.make(), { env: source.env })).toMatchObject({ outcome: "refused", reasons: [expect.stringContaining("AGENTS.md has mode 120000")] });
   });
 
   test("file URLs, local paths, and option-shaped refs are refused without running git", async () => {
@@ -84,7 +97,7 @@ describe("quarantined fetch", () => {
   });
 
   test("a submodule is refused by its tree entry, not failed by a blob read", async () => {
-    const source = served({ "skills/jot/SKILL.md": "x\n" }, { gitlinks: ["vendor/lib"] });
+    const source = served({ "skills/jot/SKILL.md": "x\n" }, { gitlinks: ["skills/jot/vendor"] });
     expect(await quarantinedFetch(source.url, undefined, temp.make(), { env: source.env })).toMatchObject({ outcome: "refused", reasons: [expect.stringContaining("160000")] });
   });
 
@@ -266,7 +279,7 @@ console.log(JSON.stringify({ handled, result }));`;
   });
 
   test("a path that starts with a byte order mark keeps it and is refused", async () => {
-    const source = served({ "skills/jot/SKILL.md": "x\n", "\ufeffREADME.md": "x\n" });
+    const source = served({ "packs/tools/pack.json": "{}\n", "\ufeffREADME.md": "x\n" });
     expect(await quarantinedFetch(source.url, undefined, temp.make(), { env: source.env })).toMatchObject({ outcome: "refused", reasons: [expect.stringContaining("characters")] });
   });
 
@@ -295,7 +308,7 @@ describe("verified commit directories", () => {
     expect(statSync(join(dir, "README.md")).mode & 0o777).toBe(0o644);
     expect(statSync(verifiedManifestPath(cache, repoKey, sha)).mode & 0o777).toBe(0o600);
     expect(readdirSync(dirname(dir)).sort()).toEqual([sha, `${sha}.manifest.json`]);
-    expect(await verifyMaterializedSource(home, cache, repoKey, sha)).toEqual({ ok: true, dir });
+    expect(await verifyMaterializedSource(home, cache, repoKey, sha)).toEqual({ ok: true, dir, treeDigest: treeDigest(tree) });
   });
 
   test("an existing verified commit is kept as it is", async () => {

@@ -148,7 +148,7 @@ describe("the hub's connection to the router", () => {
     await running;
 
     expect(log.lines.filter((line) => line.includes("starts nothing")).map((line) => line.replace(/^\S+ /, ""))).toEqual(["C1:100.2: starts nothing: Slack does not show the owner's :t3code: there"]);
-    expect(launched).toEqual([expect.objectContaining({ title: "Slack: checkout is broken" })]);
+    expect(launched).toEqual([expect.objectContaining({ title: "Slack: reaction in C1" })]);
     expect(slack.notReads()).toEqual([]);
     expect(slack.method("reactions.get").slice(0, 2).map((call) => call.token)).toEqual([`Bearer ${saved.userToken}`, `Bearer ${saved.userToken}`]);
     const hub = await TestHub.connect(new URL(saved.router), await savedKeys(saved));
@@ -1391,6 +1391,33 @@ describe("the hub's connection to a router that misbehaves", () => {
       { ok: false, code: "denied", message: "channel posts are not allowed for this thread" },
       { ok: false, code: "rate_limited", message: "the router allows at most 120 reply edits per Slack mark" },
       { ok: false, code: "denied" },
+    ]);
+  });
+
+  test("the hub keeps the router's per-person status limit, its capped Slack wait and its mention cap as they arrive over the socket", async () => {
+    const replies = [
+      { ok: false, code: "rate_limited", message: "the router allows at most 12 status edits per minute per person" },
+      { ok: false, code: "rate_limited", message: "Slack rate-limited this write; wait 120 seconds before retrying" },
+      { ok: false, code: "rate_limited", message: "the router allows at most 10 people mentioned per Slack mark" },
+    ];
+    const router = scripted((frame, send) => {
+      challenge(frame, send);
+      if (frame.type === "proof") [{ type: "ready", claims: true, writes: true, status: true }, { type: "permissions", permissions: { visibleReplies: true } }].forEach(send);
+      if (frame.type === "write") send({ type: "written", requestId: frame.requestId, ...replies.shift() });
+    });
+    const link = routerLink();
+    const { deps, stop, log } = await followDeps(router.router, { link });
+    const following = followRouter(deps);
+    await log.until(connected);
+
+    const results = [await link.write("Ev1", { action: "status", statusKey: "0".repeat(32), text: "a" }), await link.write("Ev1", { action: "post", text: "b" }), await link.write("Ev1", { action: "post", text: "c <@U0000000002>" })];
+    stop.abort();
+    await following;
+
+    expect(results).toEqual([
+      { ok: false, code: "rate_limited", message: "the router allows at most 12 status edits per minute per person" },
+      { ok: false, code: "rate_limited", message: "Slack rate-limited this write; wait 120 seconds before retrying" },
+      { ok: false, code: "rate_limited", message: "the router allows at most 10 people mentioned per Slack mark" },
     ]);
   });
 

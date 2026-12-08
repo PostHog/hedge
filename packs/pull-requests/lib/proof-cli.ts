@@ -12,6 +12,7 @@ import { ciOf, readComment, readPullRequest, restJson, runIn, type PullRequest }
 import { isCommitSha } from "./proof-end-table.ts";
 import { askModel, family, isQuotaExhausted, otherFamily, modelLabel, quotaExitCode, readRubric, reviewerRow, sessionFamily, skillReferences, type Family } from "./proof-models.ts";
 import { runProof, type RunIO } from "./proof-run.ts";
+import { requireMutationSweep } from "./proof-mutation-sweep.ts";
 import { combinedLens, lensBrief, lensIdle, lensLog, panelLenses, panelLines, publishPanel, readPlan, recordWorker, requeueFailed, resolveLens, runLens, stagedPlan, stagePanel, waitForPanel, withRoundLock, lockNewRound, processStart, roundLock, RoundBusy, RoundGone, type Lens, type LockOwner, type PanelIO, type Plan, type RoundLock, type StartTime } from "./proof-panel.ts";
 import { attachProofs, githubRequest, publishProof, type GitHub } from "./proof-publish.ts";
 import { displayLine, recordCaption, recordLines } from "./proof-display.ts";
@@ -163,8 +164,10 @@ stopped it, 127 when it cannot start, and 1 when it printed nothing, printed a n
 changed. The judge marks runner files as captured by the Hedge runner. When every file of a kind has a run record of
 the commit the gate counts, the gate prints that capture and tells the judge its provenance is verified by code, so
 the judge asks only whether the evidence shows the changed behavior. --commit is not taken; ui-walk takes
-screenshots, so save them with hedge proof save.`,
-    examples: ["hedge proof run --kind live-run -- bun test src/send.test.ts", "hedge proof run --kind live-run -- sh -c 'curl -s localhost:8000/health | jq .status'"],
+screenshots, so save them with hedge proof save. A mutation-sweep run prints one line per killed mutant, "killed
+<path>:<line> by <test>", and "equivalent <path>:<line> because <why>" for a hunk that no mutant can change; the first
+final read of a critical or one-way-door PR reads these lines.`,
+    examples: ["hedge proof run --kind live-run -- bun test src/send.test.ts", "hedge proof run --kind mutation-sweep -- sh scripts/mutation-sweep.sh", "hedge proof run --kind live-run -- sh -c 'curl -s localhost:8000/health | jq .status'"],
     options: ["--kind"], takesCommand: true,
     run: async ({ options, command }, _, context) => {
       if (options.has("--commit")) throw usageError("run", "--commit is not taken: the runner reads HEAD from Git. After --, --commit belongs to the command");
@@ -316,6 +319,13 @@ lenses run as one combined lens. Each reviewer runs without the user's settings,
 hedge keeps its token use as usage in lenses/<name>.json, or in round.json for one reviewer.
 A final read, --scope final, reads every fix from the commit of the first panel round to HEAD with the Correctness
 lens (or only the delta from --base on a post-budget read).
+When the merge-risk callout marks the PR critical in its Tier line or a one-way door, its first final read needs
+mutation-sweep evidence at HEAD. Each changed production hunk from the merge base to HEAD, without the hunks that only
+delete lines, needs a line "killed <path>:<line> by <test>" whose line is in that hunk, or "equivalent <path>:<line>
+because <why>" for a hunk that no mutant can change. Only output that hedge proof run --kind mutation-sweep captured
+counts; a file saved with hedge proof save does not. Until then the read refuses, lists each hunk that nothing
+covers, and reserves nothing. Later final reads, and a PR that is neither critical nor a one-way door, need no sweep.
+mutation-sweep is no kind that hedge proof require owes.
 --wait waits up to 9 minutes for the panel of the unfinished round, the latest round, or --round, and prints each
 lens. Exit 0 when the round is finished, with its findings; 1 when a lens failed; 2 when lenses still run, so run
 --wait again; 4 when a lens stopped on spent quota. It restarts a lens whose worker died, and waits while another
@@ -809,7 +819,7 @@ async function reserveRound(options: Map<string, string>, head: ProofIdentity, c
   const now = context.now ?? (() => new Date());
   const dropUnanswered = (directory: string) => roundStep(directory, context, () => dropFinalRead(directory, head, now()));
   const emptyRange = (start: string) => rangeIsEmpty(context.run, start, head.commit, mergeBase(head, context.run));
-  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), sameTree: sameTreeIn(context.run), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
+  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), firstFinalRead: () => requireMutationSweep(context.home, head, context.run, pull?.body), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), sameTree: sameTreeIn(context.run), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
   return { ...reserved, scope, base, from: reserved.from ?? from, phase: options.get("--phase") };
 }
 
@@ -972,11 +982,11 @@ function pullHeadOf(pull: { pullHead?: PullHead } | undefined, head: ProofIdenti
 }
 
 function pullWithHeadOf(head: ProofIdentity, run: Run) {
-  type Raw = { body?: string | null; base?: { sha?: string }; head?: { ref?: string; repo?: { full_name?: string } | null } };
+  type Raw = { body?: string | null; base?: { sha?: string; ref?: string }; head?: { ref?: string; repo?: { full_name?: string } | null } };
   try {
     const raw = restJson<Raw>(`repos/${head.repository}/pulls/${head.pr}`, run);
     const repository = raw.head?.repo === null ? null : raw.head?.repo?.full_name || undefined;
-    const pullHead = raw.head?.ref && repository !== undefined ? { repository, branch: raw.head.ref } : undefined;
+    const pullHead = raw.head?.ref && repository !== undefined ? { repository, branch: raw.head.ref, ...raw.base?.ref ? { baseRef: raw.base.ref } : {} } : undefined;
     return { body: raw.body ?? "", baseSha: raw.base?.sha ?? "", ...pullHead ? { pullHead } : {} };
   } catch { return undefined; }
 }

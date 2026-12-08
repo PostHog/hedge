@@ -80,7 +80,7 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
   const mute = createMuteClicks({ team: options.team, key: muteKey, store, slack, counts, now: options.now, monotonic: options.monotonic, after: once(options.every), allowVisibleReplies, queueStatus: writes.queueStatus });
   const channelPosts = createChannelPosts({ team: options.team, muteKey, store, slack, counts, now: options.now, monotonic: options.monotonic, after: once(options.every), allowVisibleReplies, linkHosts });
   const shortcuts = createShortcuts({ signingSecret: options.signingSecret, team: options.team, store, slack, counts, routes, hubs: { shortcutHubOf: (person) => hubs.shortcutHubOf(person), bufferedHubOf: (person, generation) => hubs.bufferedHubOf(person, generation), listThreads: (person, query, generation) => hubs.listThreads(person, query, generation) }, home, mute: { handles: isMuteClick, click: mute.click }, channelPosts, registerPlace: events.registerPlace, now: options.now, monotonic: options.monotonic, after: once(options.every) });
-  const hubs = createHubConnections({ credentialKey: options.credentialKey, team: options.team, now: options.now, after: once(options.every), routes, pairing, store, placeDeliveredTo: events.placeDeliveredTo, writes, allowVisibleReplies });
+  const hubs = createHubConnections({ credentialKey: options.credentialKey, team: options.team, now: options.now, monotonic: options.monotonic, after: once(options.every), routes, pairing, store, placeDeliveredTo: events.placeDeliveredTo, writes, allowVisibleReplies });
   const server = Bun.serve<HubSocketData>({
     hostname: options.hostname ?? "127.0.0.1",
     port: options.port ?? 0,
@@ -88,15 +88,16 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
     fetch(request, server) {
       const { pathname } = new URL(request.url);
       const limited = limitedPathOf(pathname);
-      if (limited && !limit.allows(limited, sourceOf(request, server.requestIP(request)?.address, options.clientAddressHeader))) {
+      const source = sourceOf(request, server.requestIP(request)?.address, options.clientAddressHeader);
+      if (limited && !limit.allows(limited, source)) {
         counts.add("sourceLimited");
         return new Response("Too many requests from this address. Try again in a minute.\n", { status: 429, headers: { "retry-after": limit.retryAfterSeconds() } });
       }
       if (pathname === "/slack/events" && request.method === "POST") return events.fetch(request);
       if (pathname === "/slack/interactions" && request.method === "POST") return shortcuts.interact(request);
       if (pathname === "/slack/oauth/callback" && request.method === "GET") return pairing.callback(request);
-      if (pathname === "/hub" && !hubs.hasRoomForAnother()) return new Response(null, { status: 503 });
-      if (pathname === "/hub" && server.upgrade(request, { data: hubs.socketData() })) return undefined;
+      if (pathname === "/hub" && !hubs.hasRoomForAnother(source)) return new Response(null, { status: 503 });
+      if (pathname === "/hub" && server.upgrade(request, { data: hubs.socketData(source) })) return undefined;
       return new Response(null, { status: 404 });
     },
     websocket: { ...hubs.handlers, maxPayloadLength: hubFrameBytesLimit, backpressureLimit: 4 * 1024 * 1024, closeOnBackpressureLimit: true },

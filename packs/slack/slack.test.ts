@@ -1484,7 +1484,7 @@ describe("where the trigger runs", () => {
 });
 
 describe("the mention pager in the Slack trigger", () => {
-  const pager = { timeZone: "Europe/Berlin", from: 5, until: 21, ignoredUsers: [] as string[], ignoredChannels: ["github"], githubLogin: "", githubRepo: "" };
+  const pager = { timeZone: "Europe/Berlin", from: 5, until: 21, ignoredUsers: [] as string[], ignoredChannels: ["github"], alertChannels: [] as string[], githubLogin: "", githubRepo: "" };
   const pagerLog = (home: string) => join(home, ".local/state/hedge/slack/mention-pager.jsonl");
 
   const mentionedAt = 1795513920_001;
@@ -1492,7 +1492,7 @@ describe("the mention pager in the Slack trigger", () => {
 
   function gatewayWithMention() {
     const workspace = slackWorkspace();
-    workspace.channel("C1", { kind: "public", name: "team-checkout" });
+    workspace.channel("C1", { kind: "public", name: "team-checkout", members: [ownerId] });
     workspace.person("U0SAM", { name: "Sam Example" });
     workspace.person(ownerId, { name: "Nora Example" });
     workspace.signIn(ownerId);

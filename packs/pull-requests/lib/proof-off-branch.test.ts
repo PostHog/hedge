@@ -32,7 +32,7 @@ async function prWithStrayRead({ strayGreeting, body }: { strayGreeting?: string
   return { pr, reviewed, fixed, stray, head, reviewer };
 }
 
-const fourReads = { body: graded("critical (b)", "high") };
+const fourReads = { body: graded("non-critical", "high") };
 
 test("a final read continues from the latest review on HEAD's history, and the gate holds the read of another branch until it is answered", async () => {
   const { pr, fixed, head, reviewer } = await prWithStrayRead(fourReads);

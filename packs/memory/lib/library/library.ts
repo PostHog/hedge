@@ -81,24 +81,35 @@ export function parseDoc(path: string, text: string): Doc {
   };
 }
 
-function markSeries(docs: Doc[]): Doc[] {
+export const titleLimit = 120;
+export function oneLineTitle(title: string): string {
+  const characters = Array.from(title.replace(/\s+/g, " ").trim());
+  if (characters.length <= titleLimit) return characters.join("");
+  const words = characters.slice(0, titleLimit + 1).join("");
+  const lastSpace = words.lastIndexOf(" ");
+  return lastSpace > 0 ? words.slice(0, lastSpace).trim() : characters.slice(0, titleLimit).join("");
+}
+export const isoDay = (at = new Date()) => at.toISOString().slice(0, 10);
+
+function markSeries(docs: Doc[], today: string): Doc[] {
   const newest = new Map<string, string>();
-  for (const doc of docs) if (doc.series && (doc.date ?? "") > (newest.get(doc.series) ?? "")) newest.set(doc.series, doc.date ?? "");
+  for (const doc of docs) if (doc.series && (doc.date ?? "") <= today && (doc.date ?? "") > (newest.get(doc.series) ?? "")) newest.set(doc.series, doc.date ?? "");
   return docs.map((doc) => (doc.series && (doc.date ?? "") < (newest.get(doc.series) ?? "") ? { ...doc, status: "superseded" } : doc));
 }
 
-const parseAll = (root: string, files: string[]) => markSeries(files.map((file) => parseDoc(file, redactSecrets(readFileSync(join(root, file), "utf8")).slice(0, headLimit))));
+export const readDoc = (path: string, text: string) => parseDoc(path, redactSecrets(text).slice(0, headLimit));
+const parseAll = (root: string, files: string[], today: string) => markSeries(files.map((file) => readDoc(file, readFileSync(join(root, file), "utf8"))), today);
 
-export function readLibrary(root: string, cacheFile?: string): Doc[] {
+export function readLibrary(root: string, cacheFile?: string, today = isoDay()): Doc[] {
   if (!existsSync(root)) return [];
   const files = markdownFiles(root);
-  if (!cacheFile) return parseAll(root, files);
-  const signature = JSON.stringify([root, Math.max(0, ...files.map((file) => statSync(join(root, file)).mtimeMs)), files.toSorted()]);
+  if (!cacheFile) return parseAll(root, files, today);
+  const signature = JSON.stringify([root, today, Math.max(0, ...files.map((file) => statSync(join(root, file)).mtimeMs)), files.toSorted()]);
   try {
     const cached = JSON.parse(readFileSync(cacheFile, "utf8"));
     if (cached.signature === signature) return cached.docs;
   } catch {}
-  const docs = parseAll(root, files);
+  const docs = parseAll(root, files, today);
   try {
     mkdirSync(join(cacheFile, ".."), { recursive: true, mode: 0o700 });
     writeFileSync(cacheFile, JSON.stringify({ signature, docs }), { mode: 0o600 });

@@ -279,25 +279,18 @@ describe("the intro for a mention that reaches no hub", () => {
     expect([later?.thread_ts, one.slackApi.callsOf("chat.postEphemeral").length]).toEqual([undefined, 2]);
   });
 
-  test("keeps the day's mark after a rate limit or when Slack may have shown the intro, and tries again at once after another outright refusal", async () => {
-    const { one } = await setup();
+  test("keeps the day's mark after every answer from Slack, so a person whose intro fails takes no more of the router's intro budget that day", async () => {
+    const { one } = await setup({ introLimit: { people: 1_000, perMinute: 3, perHour: 10 } });
     const intros = () => one.slackApi.callsOf("chat.postEphemeral");
-    const mentionUntil = async (who: { user: string }, count: number) => {
-      for (let tries = 0; tries < 1_000 && intros().length < count; tries += 1) await one.slack.send(mentionIn(team, who.user));
-    };
+    const [first, second, third, fresh] = [person.user, other.user, "U0000000008", "U0000000007"];
     one.slackApi.answerBot("chat.postEphemeral", {}, 429, { "retry-after": "30" });
-    one.slackApi.answerBot("chat.postEphemeral", { ok: false, error: "channel_not_found" });
+    one.slackApi.answerBot("chat.postEphemeral", { ok: false, error: "user_not_in_channel" });
     one.slackApi.answerBot("chat.postEphemeral", {}, 500);
-    await introOf(one, mentionIn(team, person.user));
-    await openHome(one, stranger);
+    for (const user of [first, second, third]) expect((await introOf(one, mentionIn(team, user)))?.user).toBe(user);
     one.clock.advance(60_000);
-    await one.slack.send(mentionIn(team, person.user));
-    await mentionUntil(other, 2);
-    await mentionUntil(other, 3);
-    await one.slack.send(mentionIn(team, other.user));
-    await one.slack.send(mentionIn(team, person.user));
-    await openHome(one, stranger);
-    expect(intros().map((call) => call.args.user)).toEqual([person.user, other.user, other.user]);
+    for (const user of [first, second, third]) await one.slack.send(mentionIn(team, user));
+    expect((await introOf(one, mentionIn(team, fresh)))?.user).toBe(fresh);
+    expect(intros().map((call) => call.args.user)).toEqual([first, second, third, fresh]);
   });
 
   test("tells a paired person whose hub is gone past its grace that the hub is not connected, and says nothing while a hub or its grace takes the mention", async () => {

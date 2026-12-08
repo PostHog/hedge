@@ -6,6 +6,77 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### `scripts/proof-eval.ts` scores a review prompt on frozen cases
+
+- `bun scripts/proof-eval.ts --prompt final` builds the real final-read
+  prompt for each case in the folder `HEDGE_EVAL_FIXTURES` names, asks the
+  reviewer that `HEDGE_PROOF_REVIEWER_MODEL` names, and parses its answer
+  with the real findings parser.
+- It scores by file and line, with no grader model: the share of must-find
+  items a blocker or major finding hits, false blocks, the share of cases
+  meant to come back clean that do, and tokens, under one prompt hash.
+- It exits 1 when a read fails or misses a must-find item marked critical,
+  so a prompt change that drops a known critical catch does not pass. The
+  repository holds one synthetic case; real cases stay private.
+
+### Slack prompts name you by member ID, and Send to Hedge thread refuses a changed message
+
+- The prompt of a thread that a mark starts, and of a thread that Send to
+  Hedge thread targets, names your Slack member ID. Only a message from that
+  ID is yours, also when another person shows the same name.
+- Another person's message sits in a fence of backticks or tildes that is
+  longer than any run, within one line of the message, of characters other
+  than letters and digits. Only the other fence mark also ends a run. When
+  the fence would make a mark's prompt too long for T3, Hedge cuts the
+  message and says to read the rest with `slack_read_thread`.
+- A reaction on another person's message gives the new thread the first
+  title `Slack: reaction in <channel ID>`, never that person's words. The
+  thread link under a reply drops format characters, such as a
+  right-to-left override.
+- Send to Hedge thread sends nothing when the message changed after you
+  chose it, also while the hub reads its thread, and tells you so. It sends
+  nothing for a message it cannot check: one longer than the router keeps,
+  or one an older Hedge saved without a digest. The prompt no longer calls the router trusted,
+  and the message and its thread are only material for your instructions.
+
+### The push guard says when a push past the review budget will not carry the last read
+
+- Once a PR has spent its review budget, the shell guards run the gate's
+  carry walk on the commit a push sends to the PR's branch. When the walk
+  does not carry the last read, they refuse the push before CI runs, and
+  name each commit that breaks the carry and why: a non-test file, a test
+  that code imports and its importer, or a revert that is not exact.
+- The refusal names the ways out: drop the commit, revert it exactly, or
+  push anyway with `HEDGE_PUSH_UNREAD='<why>' git push …` on the push
+  itself. A push within the budget, and a push that the walk carries, pass
+  as before.
+- A push in the same command as any other Git command, such as
+  `git commit … && git push`, is refused while any PR of that repository is
+  past its budget and its last read has not landed: run the push in a
+  command of its own.
+- A push with a merge since the last read goes unchecked, and the gate
+  judges it, so the guard never remerges and runs no merge driver. It also
+  runs no signature verifier. The guard lets the push go when Git fails.
+- Each review round now records the PR's base branch. Rounds from an older
+  Hedge name no base branch, and the guard skips their PRs.
+
+### The first final read of a critical PR needs a mutation sweep
+
+- On a PR whose merge-risk callout marks it critical in its Tier line or a
+  one-way door, `hedge proof review --scope final` refuses the first final
+  read until the PR has `mutation-sweep` evidence at HEAD. The refusal lists
+  each changed production hunk that no killed mutant covers, and the command
+  that saves the sweep.
+- Save the sweep with `hedge proof run --kind mutation-sweep -- <command>`.
+  The command prints one line per killed mutant:
+  `killed <path>:<line> by <test>`, or `equivalent <path>:<line> because <why>`
+  for a hunk that no mutant can change. A line covers the hunk of the diff
+  from the merge base to HEAD that holds it. Only output that
+  `hedge proof run` captured counts.
+- Later final reads, and PRs that are neither critical nor a one-way door,
+  need no sweep. `mutation-sweep` is no kind that `hedge proof require` owes,
+  so the gate and its judge never ask for it.
+
 ### `hedge proof gate --preview-judge` reads the judge early
 
 - `hedge proof gate --preview-judge` asks the gate's judge about the PR's

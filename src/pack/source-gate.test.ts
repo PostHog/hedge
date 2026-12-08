@@ -2,11 +2,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { git, isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
-import { serveSource } from "../testing/served-source.ts";
+import { serveSource, type ServeOptions } from "../testing/served-source.ts";
 import { appendApproval, appendRevoke, approvalLedgerPath, hubMirrorPath, type ApprovalInput, type LedgerOptions } from "./approval-ledger.ts";
 import { gatedSource, pinnedTeamBranch, trustClassOf, vouchFor, type ExemptSources, type SourceGate } from "./source-gate.ts";
 import { fetchDestination, normalizeRepoKey } from "./source-policy.ts";
-import { verifiedSourceDir } from "./source-stage.ts";
+import { materializeVerifiedSource, treeDigest, verifiedSourceDir } from "./source-stage.ts";
 import { sourceCache } from "./sources.ts";
 import type { AvailableSource, FetchedSource, SourceRef } from "./types.ts";
 
@@ -36,9 +36,9 @@ const approval = (commitSha: string, overrides: Partial<ApprovalInput> = {}): Ap
 });
 const ledger: LedgerOptions = { sleep: async () => {} };
 
-function setup(files: Record<string, string> = toolsPack) {
+function setup(files: Record<string, string> = toolsPack, options: ServeOptions = {}) {
   const home = temp.make("home-");
-  const served = serveSource(temp.make("served-"), files);
+  const served = serveSource(temp.make("served-"), files, options);
   const sha = (Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: served.work }).stdout.toString().trim());
   const gate: SourceGate = { home, exempt, fetch: true, env: served.env, tempRoot: temp.make("quarantine-") };
   const ref: SourceRef = { name: "tools", repo: served.url, ref: sha };
@@ -132,6 +132,43 @@ describe("a third-party source", () => {
     rmSync(first.dir, { recursive: true });
     rmSync(`${first.dir}.manifest.json`);
     expect(loaded(await gatedSource(ref, cache, gate)).dir).toBe(first.dir);
+  });
+
+  test("loads a bound approval only from a copy that holds exactly its files, and holds an older whole copy or a commit whose files differ", async () => {
+    const skill = "---\nname: jot\ndescription: Jot a note.\n---\nJot it.\n";
+    const files = { "skills/jot/SKILL.md": skill, "README.md": "# Tools\n" };
+    const entry = (path: string) => ({ path, mode: "100644" as const, bytes: new TextEncoder().encode(files[path as keyof typeof files]) });
+    const scoped = [entry("skills/jot/SKILL.md")];
+    const vouch = (box: ReturnType<typeof setup>) => vouchFor(box.cache, box.gate, [])({ trustClass: "third-party", repoKey, commitSha: box.sha });
+
+    const fresh = setup(files);
+    await appendApproval(fresh.home, approval(fresh.sha, { treeDigest: treeDigest(scoped) }), 0, ledger);
+    const dir = loaded(await gatedSource(fresh.ref, fresh.cache, fresh.gate)).dir;
+    expect(readdirSync(dir)).toEqual(["skills"]);
+    expect(loaded(await gatedSource(fresh.ref, fresh.cache, { ...fresh.gate, fetch: false })).dir).toBe(dir);
+    expect(await vouch(fresh)).toEqual({ ok: true, dir });
+
+    const older = setup(files);
+    await materializeVerifiedSource(older.home, older.cache, repoKey, older.sha, Object.keys(files).map(entry));
+    await appendApproval(older.home, approval(older.sha, { treeDigest: treeDigest(scoped) }), 0, ledger);
+    expect(await gatedSource(older.ref, older.cache, older.gate)).toMatchObject({ gated: { repoKey }, error: expect.stringContaining("holds other files than the ones that were approved") });
+    expect(await vouch(older)).toMatchObject({ ok: false, reason: expect.stringContaining("holds other files than the ones that were approved") });
+    expect(readdirSync(verifiedSourceDir(older.cache, repoKey, older.sha)).sort()).toEqual(["README.md", "skills"]);
+
+    const other = setup(files);
+    await appendApproval(other.home, approval(other.sha, { treeDigest: treeDigest([...scoped, entry("README.md")]) }), 0, ledger);
+    expect(await gatedSource(other.ref, other.cache, other.gate)).toMatchObject({ gated: { repoKey }, error: expect.stringContaining("differ from the ones that were approved") });
+    expect(existsSync(verifiedSourceDir(other.cache, repoKey, other.sha))).toBe(false);
+  });
+
+  test("judges a copy under an approval without files by all its files, so an older copy with a root script keeps loading", async () => {
+    const skill = "---\nname: jot\ndescription: Jot a note.\n---\nJot it.\n";
+    const box = setup({ "skills/jot/SKILL.md": skill, "scripts/run.sh": "echo run\n" }, { executable: ["scripts/run.sh"] });
+    const whole = [{ path: "skills/jot/SKILL.md", mode: "100644" as const, bytes: new TextEncoder().encode(skill) }, { path: "scripts/run.sh", mode: "100755" as const, bytes: new TextEncoder().encode("echo run\n") }];
+    await materializeVerifiedSource(box.home, box.cache, repoKey, box.sha, whole);
+    await appendApproval(box.home, approval(box.sha, { capability: "executable" }), 0, ledger);
+    const dir = loaded(await gatedSource(box.ref, box.cache, { ...box.gate, fetch: false })).dir;
+    expect(await vouchFor(box.cache, box.gate, [])({ trustClass: "third-party", repoKey, commitSha: box.sha })).toEqual({ ok: true, dir });
   });
 
   test("is held once revoked", async () => {

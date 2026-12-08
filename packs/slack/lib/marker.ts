@@ -15,7 +15,7 @@ type Reaction = { name?: string; users?: string[]; count?: number };
 type Found = { user?: string; text?: string; thread_ts?: unknown; permalink?: unknown; edited?: { ts?: string }; reactions?: Reaction[] };
 
 const withoutSkinTone = (reaction: string) => reaction.split("::")[0];
-const seenOf = (text: string | undefined) => createHash("sha256").update(text ?? "").digest("hex");
+export const seenOf = (text: string | undefined) => createHash("sha256").update(text ?? "").digest("hex");
 const mentions = (text: string | undefined, botId: string) => (text ?? "").includes(`<@${botId}>`);
 
 const slackId = /^[A-Z0-9]{1,24}$/;
