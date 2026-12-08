@@ -5,6 +5,8 @@ import { defaultIntroLimit, type IntroLimit } from "./intro-limit.ts";
 import { createHubConnections, type HubSocketData } from "./hub-connection.ts";
 import { createPairing, type SlackAppConfig } from "./pairing.ts";
 import { createRoutes } from "./routes.ts";
+import { createShortcuts } from "./shortcuts.ts";
+import { hubFrameBytesLimit } from "./wire.ts";
 import { openStore } from "./store.ts";
 import { botTeamOf, slackBot } from "./slack-api.ts";
 import { defaultLinkHosts } from "./slack-text.ts";
@@ -47,11 +49,12 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
   const store = await openStore(options.databaseUrl, { now: options.now, after: once(options.every), counts });
   const routes = createRoutes(options.now, counts, store.highestGeneration);
   const allowVisibleReplies = options.allowVisibleReplies === true;
-  const home = createHome({ signingSecret: options.signingSecret, team: options.team, allowVisibleReplies, store, slack, counts, routes, now: options.now, monotonic: options.monotonic, after: once(options.every), permit: (person, choice) => hubs.permit(person, choice), introLimit: options.introLimit ?? defaultIntroLimit });
+  const home = createHome({ team: options.team, allowVisibleReplies, store, slack, counts, routes, monotonic: options.monotonic, after: once(options.every), permit: (person, choice) => hubs.permit(person, choice), introLimit: options.introLimit ?? defaultIntroLimit });
   const events = createSlackEvents({ signingSecret: options.signingSecret, team: options.team, now: options.now, monotonic: options.monotonic, counts, routes, home });
   const pairing = createPairing({ slackApp: options.slackApp, team: options.team, credentialKey: options.credentialKey, now: options.now, after: once(options.every), counts, issueGeneration: (person) => store.answered(store.issueGeneration(person, routes.nextGeneration())) });
   const limit = createSourceLimit(options.monotonic, options.limitPerMinute ?? defaultLimitPerMinute);
   const writes = createWrites({ store, slack, counts, routes, now: options.now, monotonic: options.monotonic, after: once(options.every), allowVisibleReplies, linkHosts: [...defaultLinkHosts, ...(options.linkHosts ?? [])], statusLimits: { ...statusLimits, ...options.statusLimits } });
+  const shortcuts = createShortcuts({ signingSecret: options.signingSecret, team: options.team, store, slack, counts, routes, hubs: { shortcutHubOf: (person) => hubs.shortcutHubOf(person), bufferedHubOf: (person, generation) => hubs.bufferedHubOf(person, generation), listThreads: (person, query, generation) => hubs.listThreads(person, query, generation) }, home, registerPlace: events.registerPlace, now: options.now, monotonic: options.monotonic, after: once(options.every) });
   const hubs = createHubConnections({ credentialKey: options.credentialKey, team: options.team, now: options.now, after: once(options.every), routes, pairing, store, placeDeliveredTo: events.placeDeliveredTo, writes, allowVisibleReplies });
   const server = Bun.serve<HubSocketData>({
     hostname: options.hostname ?? "127.0.0.1",
@@ -65,13 +68,13 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
         return new Response("Too many requests from this address. Try again in a minute.\n", { status: 429, headers: { "retry-after": limit.retryAfterSeconds() } });
       }
       if (pathname === "/slack/events" && request.method === "POST") return events.fetch(request);
-      if (pathname === "/slack/interactions" && request.method === "POST") return home.interact(request);
+      if (pathname === "/slack/interactions" && request.method === "POST") return shortcuts.interact(request);
       if (pathname === "/slack/oauth/callback" && request.method === "GET") return pairing.callback(request);
       if (pathname === "/hub" && !hubs.hasRoomForAnother()) return new Response(null, { status: 503 });
       if (pathname === "/hub" && server.upgrade(request, { data: hubs.socketData() })) return undefined;
       return new Response(null, { status: 404 });
     },
-    websocket: { ...hubs.handlers, maxPayloadLength: 64 * 1024, backpressureLimit: 4 * 1024 * 1024, closeOnBackpressureLimit: true },
+    websocket: { ...hubs.handlers, maxPayloadLength: hubFrameBytesLimit, backpressureLimit: 4 * 1024 * 1024, closeOnBackpressureLimit: true },
   });
   const stopPinging = options.every(pingIntervalMs, hubs.ping);
   const stopSweeping = options.every(sweepIntervalMs, () => {
@@ -80,6 +83,7 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
     pairing.sweep();
     events.sweep();
     home.sweep();
+    shortcuts.sweep();
     writes.sweep();
     counts.writeFinishedHours();
   });

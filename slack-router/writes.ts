@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Counts } from "./counts.ts";
+import { shortcutEventPrefix } from "./events.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import type { SlackAnswer, SlackCall } from "./slack-api.ts";
 import { renderEphemeral, renderPost, renderPostLink } from "./slack-text.ts";
@@ -74,8 +75,8 @@ function refusedEdit(row: StatusRow | undefined, limits: StatusLimits): Failure 
   return { ok: false, code: "rate_limited", message: `wait ${limits.editCooldownMs / 1000} seconds between status edits` };
 }
 
-const isSlackTs = (value: unknown): value is string => typeof value === "string" && /^\d{1,13}\.\d{6}$/.test(value);
-const notAfter = (earlier: string, later: string) => earlier.padStart(20, "0") <= later.padStart(20, "0");
+export const isSlackTs = (value: unknown): value is string => typeof value === "string" && /^\d{1,13}\.\d{6}$/.test(value);
+export const notAfter = (earlier: string, later: string) => earlier.padStart(20, "0") <= later.padStart(20, "0");
 
 function parentOf(answer: Extract<SlackAnswer, { ok: true }>, mark: WriteMark) {
   const message = answer.body.message;
@@ -321,6 +322,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
       };
       const prepared = prepare(frame.write);
       if (!prepared) return answer(frame.write?.action ?? "invalid", { ok: false, code: "invalid" });
+      if (frame.id.startsWith(shortcutEventPrefix) && prepared.action !== "ephemeral") return answer(prepared.action, denied);
       if (!isLive(socket, writer)) return answer(prepared.action, denied);
       const release = admit(socket, writer);
       if (!release) return answer(prepared.action, rateLimited);
