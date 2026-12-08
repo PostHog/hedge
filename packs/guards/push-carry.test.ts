@@ -26,9 +26,9 @@ async function finishWith(pr: Checkout, round: string, findings: string) {
   expect((await pr.hedge("review-finish", "--round", round, "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
 }
 
-async function spentBudget() {
+async function spentBudget(headRef?: string) {
   const pr = await checkout();
-  pr.pullRequestState({ body: graded("non-critical", "low") });
+  pr.pullRequestState({ body: graded("non-critical", "low"), headRef });
   await pr.commit("limits.test.ts", "export const most = 3;\n");
   await pr.commit("app.ts", "import { most } from \"./limits.test.ts\";\nexport const app = most;\n");
   await pr.commit("feature.txt", "greet\n");
@@ -158,16 +158,6 @@ describe("a push to a pull request past its review budget", () => {
     });
   });
 
-  test("keeps a secret-shaped branch name out of the refusal of a same-command push", async () => {
-    await fresh();
-    const name = ["gh", "p_", "b2".repeat(18)].join("");
-    await withRounds((round) => { round.pullHead.branch = name; }, async () => {
-      const denied = await refusal(pr, "git commit --allow-empty -qm 'Empty' && git push origin feature");
-      expect(denied).toContain("whether that commit carries the last read");
-      expect(denied).not.toContain(name);
-    });
-  });
-
   test("keeps a secret-shaped file name out of the refusal", async () => {
     await fresh();
     const name = ["gh", "p_", "a1".repeat(18)].join("");
@@ -262,6 +252,16 @@ describe("a push to a pull request past its review budget", () => {
     await inShell(pr, conflictMerge);
     expect(await refusal(pr, "git push origin feature")).toBeUndefined();
   });
+});
+
+test("a same-command push names no branch, since the pull request past its budget may live on a branch outside this checkout", async () => {
+  const branch = ["gh", "p_", "b2".repeat(18)].join("");
+  const { pr } = await spentBudget(branch);
+  const denied = await refusal(pr, "git commit --allow-empty -qm 'Empty' && git push origin feature");
+  expect(denied).toContain("example/product#42 has spent its review budget");
+  expect(denied).toContain("Run the push in a command of its own.");
+  expect(denied).not.toContain(branch);
+  expect(denied).not.toContain("redacted");
 });
 
 test("a push to a pull request within its review budget passes, whatever it changes and whatever else the command runs", async () => {
