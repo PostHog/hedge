@@ -1,6 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
-import { linkLabelLimit, postLengthLimit, renderPost, renderPostLink, type PostLink } from "../../../slack-router/slack-text.ts";
+import { inspectPost, linkLabelLimit, postLengthLimit, renderPost, renderPostLink, type PostLink } from "../../../slack-router/slack-text.ts";
 import { markLifetimeMs } from "../../../slack-router/store.ts";
 import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import type { Mark } from "./marker.ts";
@@ -144,7 +144,49 @@ export async function boundedText(stdin: ReadableStream<Uint8Array>): Promise<st
   return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
 }
 
-export const holdsToken = (text: string, tokens: string[]) => tokens.some((token) => text.toLowerCase().includes(token));
+const slackLabeledLink = /<https:\/\/[^<>|\s]+\|([^<>]*)>/gi;
+const slackBareUrl = /<(https:\/\/[^<>|\s]+)>/gi;
+const unescapeSlack = (value: string) => value.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+const visibleSlack = (mrkdwn: string, before = "", after = "") =>
+  unescapeSlack(mrkdwn.replace(slackLabeledLink, `${before}$1${after}`).replace(slackBareUrl, `${before}$1${after}`));
+
+function renderedVariants(text: string, base: string | undefined): string[] | undefined {
+  const variants = new Set<string>([text]);
+  if (base !== undefined) {
+    variants.add(base);
+    variants.add(visibleSlack(base));
+  }
+  const inspected = inspectPost(text);
+  if (inspected) {
+    variants.add(inspected.mrkdwn);
+    variants.add(visibleSlack(inspected.mrkdwn));
+    variants.add(visibleSlack(inspected.mrkdwn, " ", ""));
+    variants.add(visibleSlack(inspected.mrkdwn, "", " "));
+    for (const source of inspected.urls) {
+      const forms = percentDecoded(source, false);
+      if (!forms) return undefined;
+      for (const form of forms) {
+        variants.add(form);
+        if (form !== source) {
+          const normalized = URL.parse(form);
+          if (normalized) variants.add(normalized.href);
+        }
+      }
+    }
+  }
+  return [...variants];
+}
+
+const containsToken = (text: string, tokens: string[]) => {
+  const lower = text.toLowerCase();
+  return tokens.some((token) => lower.includes(token));
+};
+
+export function holdsToken(text: string, tokens: string[]) {
+  if (tokens.length === 0) return false;
+  const variants = renderedVariants(text, renderPost(text));
+  return !variants || variants.some((candidate) => containsToken(candidate, tokens));
+}
 
 function secretsIn(text: string, scan: SecretScan): string[] | undefined {
   try {
@@ -158,10 +200,17 @@ export const holdsSecret = (text: string, scan: SecretScan = secretKinds) => sec
 
 export function replyProblem(text: string, scan: SecretScan = secretKinds): string | undefined {
   if (controlCharacters.test(text)) return "it holds control characters";
-  if (!renderPost(text)) return `it is empty, or longer than ${postLengthLimit} characters once Slack's &, < and > are escaped`;
-  const kinds = secretsIn(text, scan);
-  if (!kinds) return "Hedge could not check it for secrets";
-  if (kinds.length) return `it looks like it holds a ${kinds.join(", ")}`;
+  const rendered = renderPost(text);
+  if (!rendered) return `it is empty, or longer than ${postLengthLimit} characters once rendered for Slack`;
+  const variants = renderedVariants(text, rendered);
+  if (!variants) return "Hedge could not check it for secrets";
+  const found = new Set<string>();
+  for (const candidate of variants) {
+    const kinds = secretsIn(candidate, scan);
+    if (!kinds) return "Hedge could not check it for secrets";
+    for (const kind of kinds) found.add(kind);
+  }
+  if (found.size) return `it looks like it holds a ${[...found].join(", ")}`;
   return undefined;
 }
 

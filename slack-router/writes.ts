@@ -12,12 +12,11 @@ export const statusLimits = { editsPerStatus: 30, editCooldownMs: 5_000, updates
 export type StatusLimits = typeof statusLimits;
 export const hedgeSite = "https://posthog.github.io/hedge/";
 export const siteLink = (path: "" | "slack/", content: "intro" | "home" | "reply") => `${hedgeSite}${path}?utm_source=slack&utm_content=${content}`;
-export const growYourOwn = `. Grow your own <${siteLink("slack/", "reply")}|Hedge>.`;
+export const hedgeLink = `<${siteLink("slack/", "reply").replaceAll("&", "&amp;")}|Hedge>`;
 export const inviteHint = "\n_Invite Hedge to that channel for in-channel feedback._";
 export const unknownDelivery: Failure = { ok: false, code: "unavailable", unknown: true, message: "Slack did not answer cleanly; check the thread before posting again" };
 export const statusUnknown: Failure = { ok: false, code: "unavailable", unknown: true, message: "Slack may hold this status message already, so the router does not post it again" };
 export const statusDeleted: Failure = { ok: false, code: "denied", message: "the status message is gone from Slack, so the router does not post it again" };
-const statusGrowYourOwn = growYourOwn.replaceAll("&", "&amp;");
 
 const minute = 60_000;
 const ok: Written = { ok: true };
@@ -113,7 +112,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
       const text = renderEphemeral(write.parts, linkHosts);
       return text === undefined ? undefined : { action: "ephemeral", text };
     }
-    const text = renderPost(write.text);
+    const text = renderPost(write.text, linkHosts);
     const link = write.link ? renderPostLink(write.link, linkHosts) : "";
     if (text === undefined || link === undefined || (write.action === "status" && controlInStatus.test(write.text))) return undefined;
     return write.action === "status" ? { action: "status", statusKey: write.statusKey, text, link } : { action: "post", text, link };
@@ -187,7 +186,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     if (typeof thread !== "string") return thread;
     const mark = await within(signal, store.answered(store.writeMark(writer, writer.generation, id)));
     if (!mark?.visibleReplies || !live(mark)) return denied;
-    const message = messageOf(text, `Sent from <@${writer.user}>'s Hedge${link ? ` · ${link}` : ""}${growYourOwn}`);
+    const message = messageOf(text, `Sent from <@${writer.user}>'s ${hedgeLink}${link ? ` · ${link}` : ""}`);
     return sentOrNot(await slack("chat.postMessage", { channel: mark.channel, thread_ts: thread || mark.ts, reply_broadcast: false, ...quiet, ...message }, signal));
   };
 
@@ -205,7 +204,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
   const statusMessage = (writer: Writer, { text, link }: Extract<Prepared, { action: "status" }>) => {
     const seconds = Math.floor(now() / 1000);
     const asOf = `<!date^${seconds}^{time}|${new Date(seconds * 1000).toISOString()}>`;
-    return messageOf(text, `Sent from <@${writer.user}>'s Hedge${link ? ` · ${link}` : ""} · as of ${asOf}${statusGrowYourOwn}`);
+    return messageOf(text, `Sent from <@${writer.user}>'s ${hedgeLink}${link ? ` · ${link}` : ""} · as of ${asOf}`);
   };
 
   const reread = (writer: Writer, id: string, signal: AbortSignal) => within(signal, store.answered(store.writeMark(writer, writer.generation, id)));

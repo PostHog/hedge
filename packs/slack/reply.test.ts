@@ -9,7 +9,7 @@ import { secretStore } from "../../src/runner/context.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { listen, type SlackCommandDeps } from "./lib/command.ts";
 import type { Failed, Launch } from "./lib/launch.ts";
-import { replySocketPath, unknownOutcome, type ReplyToken, type ReplyTokens, type SecretScan, type Verbosity } from "./lib/reply.ts";
+import { replyProblem, replySocketPath, unknownOutcome, type ReplyToken, type ReplyTokens, type SecretScan, type Verbosity } from "./lib/reply.ts";
 import { slackReply, type ReplyCommandDeps } from "./lib/reply-command.ts";
 import { ReplySocketRefused, serveReplies, type ReplyServer } from "./lib/reply-socket.ts";
 import { markSource } from "./lib/shared.ts";
@@ -492,6 +492,73 @@ describe("the reply socket on the hub", () => {
     expect(rig.writes).toHaveLength(1);
   });
 
+  test("refuses a secret or reply token that Markdown rendering would join across stripped heading markers", async () => {
+    const rig = await socketRig();
+    const splitSecret = `## **${slackShaped.slice(0, 6)}**${slackShaped.slice(6)}`;
+    const splitBoldToken = `## **${rig.token.slice(0, 32)}**${rig.token.slice(32)}`;
+    const splitStarToken = `## *${rig.token.slice(0, 32)}*${rig.token.slice(32)}`;
+    const secretResult = await rig.reply(splitSecret);
+    const boldTokenResult = await rig.reply(splitBoldToken);
+    const starTokenResult = await rig.reply(splitStarToken);
+
+    expect(secretResult).toEqual([400, { ok: false, code: "invalid", message: "it looks like it holds a Slack token" }]);
+    expect(boldTokenResult).toEqual([400, { ok: false, code: "invalid", message: "it holds a reply token" }]);
+    expect(starTokenResult).toEqual([400, { ok: false, code: "invalid", message: "it holds a reply token" }]);
+    expect(rig.writes).toHaveLength(0);
+  });
+
+  test("scans normalized custom-host URLs and rendered forms when checking secrets and tokens", async () => {
+    const joined = "https://custom.example/secret-token";
+    const rig = await socketRig({ scan: (text) => (text === joined ? ["custom token"] : []) });
+    const result = await rig.reply("see [doc](https://custom.example/drop/../secret-token)");
+    const adjacentResult = await rig.reply("(https://first.example/ok)(https://custom.example/drop/../secret-token)");
+    const unicodeResult = await rig.reply("\u0130 [doc](HTTPS://custom.example/drop/../secret-token)");
+    const labelRig = await socketRig({ scan: (text) => (text === "<https://custom.example/a|x ¦ y>" ? ["custom label"] : []) });
+    const labelResult = await labelRig.reply("[x | y](https://custom.example/a)");
+
+    expect(result).toEqual([400, { ok: false, code: "invalid", message: "it looks like it holds a custom token" }]);
+    expect(adjacentResult).toEqual([400, { ok: false, code: "invalid", message: "it looks like it holds a custom token" }]);
+    expect(unicodeResult).toEqual([400, { ok: false, code: "invalid", message: "it looks like it holds a custom token" }]);
+    expect(labelResult).toEqual([400, { ok: false, code: "invalid", message: "it looks like it holds a custom label" }]);
+    expect(rig.writes).toHaveLength(0);
+    expect(labelRig.writes).toHaveLength(0);
+  });
+
+  test("refuses secrets and reply tokens split across link syntax or stripped tabs on default and extra router hosts", async () => {
+    const rig = await socketRig();
+    const secretCases = [
+      `${slackShaped.slice(0, 5)}[${slackShaped.slice(5)}](https://github.com/a)`,
+      `${slackShaped.slice(0, 5)}[${slackShaped.slice(5)}](HTTPS://custom.example/a)`,
+      `[${slackShaped.slice(0, 5)}](https://github.com/a)[${slackShaped.slice(5)}](https://github.com/b)`,
+      `[${slackShaped.slice(0, 5)}\t${slackShaped.slice(5)}](https://custom.example/a)`,
+      `<https://custom.example/a|${slackShaped.slice(0, 5)}\t${slackShaped.slice(5)}>`,
+      `[doc](https://github.com/%${slackShaped.charCodeAt(0).toString(16)}${slackShaped.slice(1)})`,
+      `[doc](https://github.com/%25${slackShaped.charCodeAt(0).toString(16)}${slackShaped.slice(1)})`,
+      `[doc](https://custom.example/%${slackShaped.charCodeAt(0).toString(16)}${slackShaped.slice(1)}/../ok)`,
+      `[doc](https://github.com/'%${slackShaped.charCodeAt(0).toString(16)}${slackShaped.slice(1)})`,
+      `[doc](https://github.com/"%${slackShaped.charCodeAt(0).toString(16)}${slackShaped.slice(1)})`,
+      `<https://github.com/'%${slackShaped.charCodeAt(0).toString(16)}${slackShaped.slice(1)}|doc>`,
+      `[a](https://other.example/x)${slackShaped.slice(0, 5)}[${slackShaped.slice(5)}](https://custom.example/y)`,
+    ];
+    const tokenCases = [
+      `${rig.token.slice(0, 32)}[${rig.token.slice(32)}](https://github.com/a)`,
+      `[doc](https://github.com/%${rig.token.charCodeAt(0).toString(16)}${rig.token.slice(1)})`,
+      `[doc](https://github.com/'%${rig.token.charCodeAt(0).toString(16)}${rig.token.slice(1)})`,
+      `[doc](https://custom.example/%${rig.token.charCodeAt(0).toString(16)}${rig.token.slice(1)}/../ok)`,
+      `[doc](https://github.com/%252525252578)`,
+      `[doc](https://github.com/%ff)`,
+      `[doc](https://github.com/%ff%252525252578)`,
+      `[${rig.token.slice(0, 32)}](https://custom.example/a)[${rig.token.slice(32)}](https://custom.example/b)`,
+      `[${rig.token.slice(0, 32)}\t${rig.token.slice(32)}](https://custom.example/a)`,
+    ];
+    for (const body of secretCases) expect(await rig.reply(body)).toEqual([400, { ok: false, code: "invalid", message: "it looks like it holds a Slack token" }]);
+    for (const body of tokenCases) expect(await rig.reply(body)).toEqual([400, { ok: false, code: "invalid", message: "it holds a reply token" }]);
+    expect(replyProblem("[doc](https://github.com/%252525252578)")).toBe("Hedge could not check it for secrets");
+    expect(replyProblem("[doc](https://github.com/%ff)")).toBe("Hedge could not check it for secrets");
+    expect(replyProblem("[doc](https://github.com/%2525252578)")).toBeUndefined();
+    expect(rig.writes).toHaveLength(0);
+  });
+
   test("refuses the text when the secret check fails", async () => {
     const rig = await socketRig({ scan: () => { throw new Error("broken"); } });
 
@@ -706,9 +773,9 @@ describe("hedge slack-reply", () => {
   test.each([
     ["more than 16 KiB", "x".repeat(16 * 1024 + 1), undefined, "Hedge did not post the reply: standard input holds more than 16 KiB."],
     ["no UTF-8 text", new Uint8Array([0x68, 0xff, 0x69]), undefined, "Hedge did not post the reply: standard input is not UTF-8 text."],
-    ["only white space", " \n\n", undefined, "Hedge did not post the reply: it is empty, or longer than 3000 characters once Slack's &, < and > are escaped."],
+    ["only white space", " \n\n", undefined, "Hedge did not post the reply: it is empty, or longer than 3000 characters once rendered for Slack."],
     ["a vertical tab at its end", "hi\u000b\n", undefined, "Hedge did not post the reply: it holds control characters."],
-    ["more than 3,000 escaped characters", "<".repeat(751), undefined, "Hedge did not post the reply: it is empty, or longer than 3000 characters once Slack's &, < and > are escaped."],
+    ["more than 3,000 escaped characters", "<".repeat(751), undefined, "Hedge did not post the reply: it is empty, or longer than 3000 characters once rendered for Slack."],
     ["a secret", `use ${slackShaped} for now`, undefined, "Hedge did not post the reply: it looks like it holds a Slack token."],
     ["its own token", `hedge slack-reply --token ${"f".repeat(64)}`, undefined, "Hedge did not post the reply: it holds the reply token."],
     ["its own token in capitals", `token ${"F".repeat(64)}`, undefined, "Hedge did not post the reply: it holds the reply token."],
@@ -859,7 +926,7 @@ describe("a reply from a T3 thread through the real router", () => {
 
     expect(await posted.run(["--token", rig.token!])).toBe(0);
     const [post] = rig.router.slackApi.callsOf("chat.postMessage");
-    expect([post?.args.channel, post?.args.thread_ts, post?.args.text]).toEqual(["C1", "100.1", `Found it: the card form drops the CVC &amp; retries &lt;twice&gt;.\nSent from <@${person.user}>'s Hedge. Grow your own <https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=reply|Hedge>.`]);
+    expect([post?.args.channel, post?.args.thread_ts, post?.args.text]).toEqual(["C1", "100.1", `Found it: the card form drops the CVC &amp; retries &lt;twice&gt;.\nSent from <@${person.user}>'s <https://posthog.github.io/hedge/slack/?utm_source=slack&amp;utm_content=reply|Hedge>`]);
     await rig.stop();
     expect(existsSync(replySocketPath(rig.stateDir))).toBe(false);
     expect(rig.lines.join("\n")).not.toContain(rig.token!);
@@ -874,7 +941,7 @@ describe("a reply from a T3 thread through the real router", () => {
     named.resolve("Checkout breaks");
     await rig.stop();
     const [post] = rig.router.slackApi.callsOf("chat.postMessage");
-    expect(post?.args.text).toBe(`Found it, <@U0000000002>. &lt;!here&gt;\nSent from <@${person.user}>'s Hedge · <${threadUrl}|Slack: checkout is broken>. Grow your own <https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=reply|Hedge>.`);
+    expect(post?.args.text).toBe(`Found it, <@U0000000002>. &lt;!here&gt;\nSent from <@${person.user}>'s <https://posthog.github.io/hedge/slack/?utm_source=slack&amp;utm_content=reply|Hedge> · <${threadUrl}|Slack: checkout is broken>`);
   });
 
   test("a post that Slack holds past the router's wait, or past the command's own deadline, is called unknown", async () => {
