@@ -732,6 +732,28 @@ describe("writes for a sent message", () => {
     expect(fourth.answer).toEqual({ options: [{ text: { type: "plain_text", text: "Four", emoji: true }, value: "env-1/t4" }] });
     hub.send({ type: "threads-list", requestId: secondAsked.requestId, options: [] });
   });
+
+  test("releases abandoned timed-out search slots after 30 seconds and flags replacement even after the grace window", async () => {
+    const { one } = await setup();
+    const hub = await shortcutHub(one);
+    const { nonce } = await openShortcut(one);
+    const first = one.slack.interact(threadSuggestion(team, person.user, nonce, "one"));
+    const second = one.slack.interact(threadSuggestion(team, person.user, nonce, "two"));
+    await hub.nextOf("list-threads");
+    await hub.nextOf("list-threads");
+    one.clock.advance(2_200);
+    await first;
+    await second;
+    expect(await (await one.slack.interact(threadSuggestion(team, person.user, nonce, "blocked"))).json()).toEqual({ options: [] });
+    one.clock.advance(30_000);
+    const recovered = await suggest(one, hub, person, nonce, "after", [{ value: "env-1/ok", label: "Ok" }]);
+    expect(recovered.query.query).toBe("after");
+    const newer = await connectPairedHub(one, { ...person, generation: 2, writes: true, shortcuts: true });
+    await newer.hub.close();
+    one.clock.advance(graceMs + 1);
+    expect((await submit(one, person, nonce, { target: "" })).body).toEqual({ response_action: "update", view: infoView("Hub paired again", text.pairedAgain) });
+    expect((await submit(one, person, nonce, { target: "env-1/ok" })).body).toEqual({ response_action: "update", view: infoView("Expired", text.expired) });
+  });
 });
 
 describe("the interactivity endpoint", () => {

@@ -1,4 +1,5 @@
 import type { Counts } from "./counts.ts";
+import type { MarkPlace } from "./store.ts";
 import { sendFrame, type FrameSocket, type RouterToHub } from "./wire.ts";
 
 export const graceMs = 10 * 60_000;
@@ -7,7 +8,7 @@ export const bufferBytesLimit = 2 * 1024 * 1024;
 
 export type Person = { team: string; user: string };
 export type EventFrame = Extract<RouterToHub, { type: "event" }>;
-export type Delivery = { generation?: number; requireShortcuts?: true };
+export type Delivery = { generation?: number; requireShortcuts?: true; place?: MarkPlace };
 export type Capabilities = { shortcuts: boolean };
 
 type Outstanding = Delivery & { id: string; text: string; bytes: number; receivedAt: number };
@@ -132,11 +133,11 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
     },
     isActive: (person: Person, socket: FrameSocket) => routes.get(keyOf(person))?.socket === socket,
     isConnected: (person: Person) => routes.get(keyOf(person))?.socket !== undefined,
-    hasBuffered(person: Person, id: string) {
+    placeOf(person: Person, id: string, generation?: number): MarkPlace | undefined {
       const route = routes.get(keyOf(person));
-      if (!route) return false;
-      dropExpired(route);
-      return route.buffer.some((outstanding) => outstanding.id === id);
+      const found = route?.buffer.find((outstanding) => outstanding.id === id && isFresh(outstanding));
+      if (!found?.place || (found.generation !== undefined && found.generation !== generation)) return undefined;
+      return found.place;
     },
     takesEventsFor(person: Person) {
       const route = routes.get(keyOf(person));

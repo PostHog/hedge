@@ -10,8 +10,8 @@ const routedTypes = new Set([...slackEvents.bot, ...slackEvents.user]);
 const dedupeMs = 60 * 60_000;
 export const deliveredLimit = 10_000;
 
-type EventsOptions = { signingSecret: string; team: string; now: () => number; monotonic: () => number; counts: Counts; routes: Pick<ReturnType<typeof createRoutes>, "deliver"> & { hasBuffered?: (person: Person, id: string) => boolean }; home: Pick<ReturnType<typeof createHome>, "opened" | "mentioned"> };
-type Delivered = MarkPlace & { person: Person; id: string; generation?: number; receivedAt: number };
+type EventsOptions = { signingSecret: string; team: string; now: () => number; monotonic: () => number; counts: Counts; routes: Pick<ReturnType<typeof createRoutes>, "deliver"> & { placeOf?: (person: Person, id: string, generation?: number) => MarkPlace | undefined }; home: Pick<ReturnType<typeof createHome>, "opened" | "mentioned"> };
+type Delivered = MarkPlace & { generation?: number; receivedAt: number };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
@@ -50,13 +50,10 @@ export function createSlackEvents({ signingSecret, team: allowedTeam, now, monot
   const keepPlace = (person: Person, id: string, place: MarkPlace, generation?: number) => {
     const key = eventKey(person, id);
     delivered.delete(key);
-    delivered.set(key, { ...place, person, id, ...(generation === undefined ? {} : { generation }), receivedAt: monotonic() });
+    delivered.set(key, { ...place, ...(generation === undefined ? {} : { generation }), receivedAt: monotonic() });
     if (delivered.size <= deliveredLimit) return;
-    for (const [oldest, entry] of delivered) {
-      if (delivered.size <= deliveredLimit) break;
-      if (routes.hasBuffered?.(entry.person, entry.id)) continue;
-      delivered.delete(oldest);
-    }
+    const oldest = delivered.keys().next();
+    if (!oldest.done) delivered.delete(oldest.value);
   };
   const isDuplicate = (id: string) => {
     forgetOld();
@@ -74,7 +71,7 @@ export function createSlackEvents({ signingSecret, team: allowedTeam, now, monot
     if (!routedTypes.has(event.type) || !isText(event.user)) return;
     if (event.type === "app_mention" && isText(event.channel)) home.mentioned({ team: allowedTeam, user: event.user }, event.channel, isText(event.thread_ts) ? event.thread_ts : undefined, namesLocalActor(allowedTeam, envelope, event));
     const place = placeOf(event);
-    const kept = routes.deliver(event.user, { type: "event", id, team, event });
+    const kept = routes.deliver(event.user, { type: "event", id, team, event }, place ? { place } : undefined);
     if (kept && place) keepPlace({ team, user: event.user }, id, place);
   };
 
@@ -95,6 +92,8 @@ export function createSlackEvents({ signingSecret, team: allowedTeam, now, monot
     },
     placeDeliveredTo(person: Person, id: string, generation?: number): MarkPlace | undefined {
       forgetOld();
+      const buffered = routes.placeOf?.(person, id, generation);
+      if (buffered) return { channel: buffered.channel, ts: buffered.ts, threadTs: buffered.threadTs };
       const entry = delivered.get(eventKey(person, id));
       if (!entry || (entry.generation !== undefined && entry.generation !== generation)) return undefined;
       return { channel: entry.channel, ts: entry.ts, threadTs: entry.threadTs };

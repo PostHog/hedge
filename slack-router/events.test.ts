@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { createCounts } from "./counts.ts";
 import { createSlackEvents, deliveredLimit } from "./events.ts";
 import { appMention, reactionAdded, slackSignature } from "./fake-slack.ts";
+import { createRoutes } from "./routes.ts";
 import { startRouter } from "./router.ts";
 import { connectPairedHub, startTestRouter, testClock, type TestRouter } from "./test-hub.ts";
 
@@ -164,19 +165,16 @@ describe("routing Slack's events to hubs", () => {
     expect(events.placeDeliveredTo(person, `shortcut:V${deliveredLimit}`)).toEqual(place);
   });
 
-  test("keeps the place of a buffered event even past 10,000 later events, and binds shortcut places to their pairing generation", () => {
-    const buffered = new Set(["shortcut:V0"]);
-    const events = createSlackEvents({
-      signingSecret: "unused",
-      team: "T0000000001",
-      now: () => 0,
-      monotonic: () => 0,
-      counts: createCounts(() => 0, () => undefined),
-      routes: { deliver: () => true, hasBuffered: (_person, id) => buffered.has(id) },
-      home: { opened: () => undefined, mentioned: () => undefined },
-    });
+  test("keeps the place of a buffered event on a real route past 10,000 later events, and binds shortcut places to their pairing generation", () => {
+    const counts = createCounts(() => 0, () => undefined);
+    const routes = createRoutes(() => 0, counts, 0);
     const person = { team: "T0000000001", user: "U0000000001" };
+    const socket = { send: () => undefined, close: () => undefined };
+    routes.attach(person, 7, socket, () => undefined, { shortcuts: true });
+    routes.disconnect(person, socket);
+    const events = createSlackEvents({ signingSecret: "unused", team: "T0000000001", now: () => 0, monotonic: () => 0, counts, routes, home: { opened: () => undefined, mentioned: () => undefined } });
     const place = { channel: "C0000000001", ts: "1700000000.000100", threadTs: "" };
+    expect(routes.deliver(person.user, { type: "event", id: "shortcut:V0", team: person.team, event: { type: "hedge_route_to_thread" } }, { generation: 7, requireShortcuts: true, place })).toBe(true);
     events.registerPlace(person, "shortcut:V0", place, 7);
     for (let index = 1; index <= deliveredLimit + 5; index += 1) events.registerPlace(person, `Ev${index}`, place);
     expect(events.placeDeliveredTo(person, "shortcut:V0", 7)).toEqual(place);

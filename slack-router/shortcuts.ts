@@ -308,8 +308,9 @@ export function createShortcuts({ signingSecret, team, store, slack, counts, rou
       ...(instruction ? { instruction } : {}),
       submitted_at: Math.floor(now() / 1000),
     };
-    if (!routes.deliver(person.user, { type: "event", id, team, event }, { generation: entry.generation, requireShortcuts: true })) return replaced("Could not send", shortcutText.notSent);
-    registerPlace(person, id, { channel: entry.channel, ts: entry.ts, threadTs: entry.threadTs }, entry.generation);
+    const place = { channel: entry.channel, ts: entry.ts, threadTs: entry.threadTs };
+    if (!routes.deliver(person.user, { type: "event", id, team, event }, { generation: entry.generation, requireShortcuts: true, place })) return replaced("Could not send", shortcutText.notSent);
+    registerPlace(person, id, place, entry.generation);
     const oldest = submitted.keys().next();
     if (submitted.size >= shortcutLimits.submitted && !oldest.done) submitted.delete(oldest.value);
     submitted.set(submission, monotonic());

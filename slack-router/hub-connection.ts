@@ -11,6 +11,7 @@ import type { createWrites } from "./writes.ts";
 const proofDeadlineMs = 60_000;
 export const pendingSocketLimit = 100;
 export const threadQueryMs = 2_200;
+export const threadQueryAbandonMs = 30_000;
 export const threadQueryLimits = { perSocket: 2, app: 20 };
 
 type Purpose = { claims: CredentialClaims } | { registration: HubRegistration };
@@ -74,6 +75,7 @@ export function createHubConnections({ credentialKey, team: allowedTeam, now, af
     if (!query?.resolve) return;
     const { resolve } = query;
     query.resolve = undefined;
+    query.stop = after(threadQueryAbandonMs, () => threadQueries.delete(requestId));
     resolve([]);
   };
   const queriesOf = (socket: HubSocket) => [...threadQueries].filter(([, query]) => query.socket === socket).map(([requestId]) => requestId);
@@ -229,8 +231,9 @@ export function createHubConnections({ credentialKey, team: allowedTeam, now, af
       return socket.data.shortcuts ? { state: "ready", generation: socket.data.stage.claims.generation } : { state: "older" };
     },
     bufferedHubOf(person: Person, generation: number): BufferedHub {
+      const current = routes.generationOf(person);
+      if (current !== undefined && current !== generation) return "replaced";
       if (!routes.takesEventsFor(person)) return "offline";
-      if (routes.generationOf(person) !== generation) return "replaced";
       const last = shortcutsAt.get(eventKey(person, ""));
       return last?.generation === generation && last.shortcuts ? "ready" : "older";
     },
