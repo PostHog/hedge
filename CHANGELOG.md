@@ -13,6 +13,10 @@
 - A mention in a Slack Connect channel, or one Slack did not flag, that does
   not name the router's workspace as the sender's team gets no intro, and the
   router reads no settings for it.
+- Upgrade and offboarding note: removing `HEDGE_ROUTER_ALLOWED_USERS` removes
+  per-user reconnect revocation. Rotate `HEDGE_ROUTER_CREDENTIAL_KEY` before
+  upgrading any deployment that used the old list to revoke access, or when
+  offboarding someone whose hub must stop immediately.
 
 ### `hedge proof gate` prints the exact merge question
 

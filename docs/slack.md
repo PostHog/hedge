@@ -272,7 +272,8 @@ you privately, at most once a day, to pair your hub or that it is not
 connected. It does so only when Slack shows that you are a member of the
 router's workspace: the channel is not shared with another workspace, or the
 event names the router's workspace as your team. A mention in a Slack Connect
-channel, or one Slack did not flag, gets no answer.
+channel without your team in the event, or one Slack did not flag without your
+team, gets no answer.
 
 Set the router's address and the shared app's Slack member ID on the hub.
 Put your router's address in place of `https://router.example.com`. For the
@@ -361,8 +362,10 @@ credential for the router, and the hub's signing key in
 
 Pairing again replaces the hub's earlier pairing in this file. When the new
 pairing is with the same router, for the same Slack workspace and person, the
-router stops the old one once the new one connects. After a router restart,
-the old one can connect again until the new one has reconnected. A pairing with another
+router stops the old one once the new one connects. With a persistent database,
+that higher generation survives router restarts once the new hub has connected;
+only with an in-memory or lost database can the old one connect again after a
+restart until the new one has reconnected. A pairing with another
 router, or as another person, leaves the old one connected to its router.
 Removing your authorization of the shared app in Slack revokes the old token,
 but it leaves the old hub's credential for the router valid, and the router
@@ -370,7 +373,10 @@ renews it while the old hub stays connected. The router stops the old hub
 only when a new pairing of the same person connects, when the old hub
 connects after its credential expired while it was away, or when the router's
 operator replaces the router's credential key, `HEDGE_ROUTER_CREDENTIAL_KEY`.
-To end it at once, ask the operator to replace the key, as below; that ends
+Because the router has no per-user allowlist, rotate that key before upgrading
+a deployment that used `HEDGE_ROUTER_ALLOWED_USERS` to revoke someone's access,
+or when offboarding someone who cannot pair a replacement hub. To end an old
+credential at once, ask the operator to replace the key, as below; that ends
 every hub's credential.
 
 If you lose the hub, or its disk, remove your authorization of the shared app

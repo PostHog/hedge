@@ -12,9 +12,15 @@ const limitWith = (limit: { people: number; perMinute: number; perHour: number }
 const takes = (intros: ReturnType<typeof createIntroLimit>, keys: string[]) => keys.map((key) => intros.take(key));
 
 describe("the intro limit", () => {
-  test("keeps room for 1,000 people, 20 intros a minute, and 200 an hour, once a day each", () => {
-    expect(defaultIntroLimit).toEqual({ people: 1_000, perMinute: 20, perHour: 200 });
-    expect(introGapMs).toBe(24 * hour);
+  test("enforces the default intro budgets across a minute, hour, and day", () => {
+    let at = 0;
+    const intros = createIntroLimit(() => at, defaultIntroLimit);
+    expect(Array.from({ length: 21 }, (_, index) => intros.take(`u-${index}`)).filter(Boolean)).toHaveLength(20);
+    at += minute;
+    expect(intros.take("u-0")).toBe(false);
+    expect(intros.take("u-20")).toBe(true);
+    at += 24 * hour;
+    expect(intros.take("u-0")).toBe(true);
   });
 
   test("introduces each person once a day, and again once the day is over", () => {

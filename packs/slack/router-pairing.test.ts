@@ -1060,7 +1060,7 @@ describe("hedge slack-trigger pair --agent", () => {
     });
 
     expect(await run.done).toBe(1);
-    expect(run.steps.at(-1)).toEqual({ step: "failed", reason: "The Slack account you signed in with belongs to another Slack workspace than the shared Hedge app.", next: "Sign in with your account in the workspace that has the shared Hedge app. Run hedge slack-trigger pair again." });
+    expect(run.steps.at(-1)).toEqual({ step: "failed", reason: "The Slack account you signed in with may not use the shared Hedge app.", next: "Sign in with your account in the workspace that has the shared Hedge app, or ask the router's operator if the router restricts which accounts may use it. Run hedge slack-trigger pair again." });
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 

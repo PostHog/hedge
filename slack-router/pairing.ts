@@ -76,7 +76,8 @@ export function createPairing({ slackApp, team: allowedTeam, credentialKey, now,
   };
 
   type Refused = { outcome: SignInFailure; page: Response };
-  const refused = (outcome: SignInFailure, status: number): Refused => ({ outcome, page: failurePage(status, failureRefusal(outcome, pairAgain)) });
+  const wrongWorkspace = { cause: "The Slack account you signed in with belongs to another Slack workspace than the shared Hedge app.", next: `Sign in with your account in the workspace that has the shared Hedge app. ${pairAgain}` };
+  const refused = (outcome: SignInFailure, status: number): Refused => ({ outcome, page: failurePage(status, outcome === "notAllowed" ? wrongWorkspace : failureRefusal(outcome, pairAgain)) });
 
   const signedInWith = async (registration: Registration, code: string): Promise<SignedIn | Refused> => {
     const grant = await exchangeFor(registration, code);
