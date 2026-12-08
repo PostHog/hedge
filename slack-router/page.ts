@@ -35,9 +35,10 @@ export function codePage(label: string, code: string) {
     200,
     "Signed in to Slack",
     [
-      `<p>Hedge on <strong id="hub">${hub}</strong> asked for this sign-in. Copy this pairing code and paste it where it asked for it: into the card your agent opened, or at the <code>hedge slack-trigger pair</code> prompt in your terminal.</p>`,
+      `<p>A hub named "<strong id="hub">${hub}</strong>" asked for this sign-in. Hedge did not choose this name: whoever started the pairing did.</p>`,
+      `<p>Copy this pairing code and paste it where it asked for it: into the card your agent opened, or at the <code>hedge slack-trigger pair</code> prompt in your terminal.</p>`,
       `<p id="code">${Bun.escapeHTML(code)}</p>`,
-      `<p class="warn">If you did not start this pairing on <strong>${hub}</strong>, close this page. Never send this code to anyone: it pairs your Slack with that hub.</p>`,
+      `<p class="warn">If you did not start this pairing on your own hub, close this page. Never send this code to anyone: it pairs your Slack with that hub.</p>`,
       `<p class="next">If your hub asks for six words, run <code>hedge update</code> on it first, then pair again.</p>`,
     ].join(""),
   );

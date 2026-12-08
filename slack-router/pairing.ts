@@ -6,19 +6,22 @@ import { sealToken } from "./seal.ts";
 import { sendFrame, toBase64Url, type FrameSocket, type HubRegistration, type SealedToken, type SignInFailure, codeTries, failureRefusal } from "./wire.ts";
 import { isSameCode, pairingCode } from "./code.ts";
 import { codePage, failurePage, pairAgain, type Refusal } from "./page.ts";
+import type { Person } from "./routes.ts";
+import { registrationSourceOf } from "./source-limit.ts";
 
 const registrationMs = 10 * 60_000;
 const pendingLimit = 100;
+const registrationLimits = { perSource: 3, sparedMs: 2 * 60_000 };
 const exchangeTimeoutMs = 8_000;
 
 export type SlackAppConfig = { clientId: string; clientSecret: string; redirectUri: string; apiBase?: string };
 
 type SignedIn = { team: string; user: string; token: SealedToken; code: string };
-type Registration = HubRegistration & { socket: FrameSocket; expiresAt: number; triesLeft: number; exchange?: AbortController; signedIn?: SignedIn };
+type Registration = HubRegistration & { socket: FrameSocket; source: string; startedAt: number; expiresAt: number; triesLeft: number; exchange?: AbortController; signedIn?: SignedIn };
 type Grant = { team: string; user: string; token: string; scopes: unknown };
 type OAuthAccess = { ok?: boolean; team?: { id?: unknown }; authed_user?: { id?: unknown; scope?: unknown; access_token?: unknown; token_type?: unknown } };
 type After = (ms: number, run: () => void) => unknown;
-type PairingOptions = { slackApp: SlackAppConfig; team: string; credentialKey: string; now: () => number; after: After; counts: Counts; issueGeneration: (person: { team: string; user: string }) => Promise<number> };
+type PairingOptions = { slackApp: SlackAppConfig; team: string; credentialKey: string; now: () => number; monotonic: () => number; after: After; counts: Counts; issueGeneration: (person: Person) => Promise<number>; paired: (person: Person, label: string) => void };
 
 const isSameScopeSet = (granted: string, wanted: string[]) => {
   const scopes = new Set(granted.split(","));
@@ -29,7 +32,7 @@ const spentLink: Refusal = { cause: "This sign-in link is no longer valid: it wa
 
 const spentLinkPage = () => failurePage(400, spentLink);
 
-export function createPairing({ slackApp, team: allowedTeam, credentialKey, now, after, counts, issueGeneration }: PairingOptions) {
+export function createPairing({ slackApp, team: allowedTeam, credentialKey, now, monotonic, after, counts, issueGeneration, paired }: PairingOptions) {
   const finishing = new Set<string>();
   const registrations = new Map<string, Registration>();
 
@@ -45,12 +48,18 @@ export function createPairing({ slackApp, team: allowedTeam, credentialKey, now,
   const endExpired = () => {
     for (const [state, registration] of registrations) if (registration.expiresAt <= now()) end(state);
   };
-  const makeRoom = () => {
+  const isSpared = (registration: Registration) => registration.exchange !== undefined || monotonic() - registration.startedAt < registrationLimits.sparedMs;
+  const hasRoomFor = (source: string) => [...registrations.values()].filter((registration) => registration.source === source).length < registrationLimits.perSource;
+  const makeRoom = (source: string) => {
     endExpired();
+    if (!hasRoomFor(source)) return false;
     if (registrations.size < pendingLimit) return true;
-    const waiting = [...registrations].find(([, registration]) => !registration.signedIn && !registration.exchange);
+    const waiting = [...registrations].find(([, registration]) => !isSpared(registration));
     if (waiting) end(waiting[0]);
     return waiting !== undefined;
+  };
+  const endOtherSignIns = (state: string, { team, user }: SignedIn) => {
+    for (const [other, registration] of registrations) if (other !== state && registration.signedIn?.team === team && registration.signedIn.user === user) end(other);
   };
 
   const exchange = async (code: string, signal: AbortSignal): Promise<Grant | "busy" | "slow" | undefined> => {
@@ -92,15 +101,16 @@ export function createPairing({ slackApp, team: allowedTeam, credentialKey, now,
   };
 
   return {
-    register(socket: FrameSocket, hub: HubRegistration) {
-      if (!makeRoom()) {
+    register(socket: FrameSocket, hub: HubRegistration, address: string) {
+      const source = registrationSourceOf(address);
+      if (source === undefined || !makeRoom(source)) {
         sendFrame(socket, { type: "code-refused", triesLeft: 0 });
         socket.close(1000, "registration ended");
         return undefined;
       }
       const state = toBase64Url(randomBytes(32));
       const expiresAt = now() + registrationMs;
-      registrations.set(state, { ...hub, socket, expiresAt, triesLeft: codeTries });
+      registrations.set(state, { ...hub, socket, source, startedAt: monotonic(), expiresAt, triesLeft: codeTries });
       counts.add("pairingsStarted");
       const signInUrl = new URL("https://slack.com/oauth/v2/authorize");
       signInUrl.search = new URLSearchParams({ client_id: slackApp.clientId, user_scope: sharedUserScopes.join(","), redirect_uri: slackApp.redirectUri, state, team: allowedTeam }).toString();
@@ -120,6 +130,7 @@ export function createPairing({ slackApp, team: allowedTeam, credentialKey, now,
       if ("page" in outcome) return end(state, outcome.outcome), counts.signIn(outcome.outcome), outcome.page;
       counts.signIn("signedIn");
       registration.signedIn = outcome;
+      endOtherSignIns(state, outcome);
       return codePage(registration.label, outcome.code);
     },
     async code(state: string, pasted: string) {
@@ -143,6 +154,7 @@ export function createPairing({ slackApp, team: allowedTeam, credentialKey, now,
       counts.signIn("paired");
       sendFrame(socket, { type: "paired", team, user, token, credential });
       socket.close(1000, "paired");
+      paired({ team, user }, registration.label);
     },
     forget(state: string) {
       finishing.delete(state);
