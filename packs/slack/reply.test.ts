@@ -134,7 +134,7 @@ describe("a reply token for a T3 thread", () => {
     expect(rig.state()).not.toHaveProperty("replyTokens");
   });
 
-  test("the state file names hashes in fields an older Hedge does not read, so an older Hedge honors none of them", async () => {
+  test("the state file keeps hashes only under the new field names, and nothing under the fields an older Hedge reads as tokens", async () => {
     const rig = await issuing({ answers: [{ failed: "T3 did not answer", reachedT3: true }] });
     await rig.admit(reaction("t3code"));
     const token = tokenIn(rig.seen[0]!.prompt)!;
