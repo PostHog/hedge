@@ -470,6 +470,7 @@ ${player}`;
 
   const needNote = ({ need }: PageSetting) => {
     if (need.when === "on-add") return "Required when you add the pack";
+    if (need.when === "by-setup") return "Set automatically during setup";
     if (need.when === "with-pack") return `Required while the ${listedOr(need.packs ?? [])} pack is on`;
     if (need.when === "with-workflow") return `Required when you turn on ${listedOr(need.workflows ?? [])}`;
     if (need.when === "to-turn-on") return `${listedOr(need.workflows ?? [])} stays off until it is set`;
@@ -497,6 +498,7 @@ ${player}`;
     const turnOn = several(toTurnOn) ? `${optional ? "optional " : ""}workflows` : optional ? "an optional workflow" : "a workflow";
     const groups: Array<[number, string]> = [
       [of("on-add").length, "required when you add the pack"],
+      [of("by-setup").length, "set automatically during setup"],
       [withPack.length, distinct(withPack, (setting) => setting.need.packs) > 1 ? "required while another pack is on" : `required while the ${listedOr(packs)} pack is on`],
       [withWorkflow.length, several(withWorkflow) ? "required across optional workflows" : "required by an optional workflow"],
       [toTurnOn.length, `needed to turn on ${turnOn}`],
@@ -566,7 +568,7 @@ ${workflowsSection(pack)}
 <section class="band band-tight" aria-label="Cost and risk"><div class="wrap facts">
   ${pack.cost ? `<div class="fact"><p class="eyebrow">What it costs</p><p>${fmt(pack.cost)}</p></div>` : ""}
   ${pack.risk ? `<div class="fact warn"><p class="eyebrow">Know before you turn it on</p><p>${fmt(pack.risk)}</p></div>` : ""}
-  ${pack.settings.length ? `<details class="fact settings"><summary><span class="eyebrow">Settings</span><span>${settingsSummary(pack)}</span></summary><ul>${pack.settings.map(settingItem).join("")}</ul></details>` : ""}
+  ${pack.settings.length ? `<details class="fact settings"><summary><span class="eyebrow">Settings</span><span>${esc(settingsSummary(pack))}</span></summary><ul>${pack.settings.map(settingItem).join("")}</ul></details>` : ""}
 </div></section>
 ${add}
 ${pager}`;

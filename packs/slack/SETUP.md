@@ -10,27 +10,30 @@ through a router. With the context library of the Memory pack on, their own
 and the Wispr Flow meeting held with it to their context library, and sends
 its context to the open threads that need it.
 The trigger runs on the hub, so it runs while the Mac sleeps, and the
-pairing step below runs on the hub.
+pairing step below runs on the hub. When a Mac is alone in its profile with
+no hub, the trigger runs on that Mac while it is awake; run steps 3 and 4
+directly on that Mac instead of over SSH.
 
 1. The workflow starts on with the pack. To leave it off, add
    `--workflows slack-thread=off` to the setup command.
 2. Setup asks `slack.userId` as a `--set` line. Tell them where to find it:
    in Slack, open their profile, then **More**, then **Copy member ID**.
-3. Set the router's address and the shared app's Slack member ID on the hub,
-   with the values the router's operator gives:
+3. Set the router's address and the shared app's Slack member ID on the hub
+   (or directly on the Mac when there is no hub), with the values the router's
+   operator gives:
 
    ```sh
    ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge set slack.router=<router address> slack.sharedBotId=<member ID>'
    ```
 
-4. Setup then stops at the pairing step. Pair the hub in the chat, not in
-   Terminal: the `slack-pair` skill says how. The person signs in to Slack
-   with the button of a secret card, copies the pairing code that Slack's
-   page shows, and pastes it into that card.
+4. Setup then stops at the pairing step. Pair the hub (or the lone Mac) in the
+   chat, not in Terminal: the `slack-pair` skill says how. The person signs in
+   to Slack with the button of a secret card, copies the pairing code that
+   Slack's page shows, and pastes it into that card.
 
    Without a secret card, run `hedge slack-trigger pair` in a Terminal
-   window instead, as `ssh -t coder.<hub>`. It gives the link and asks for
-   the pairing code itself.
+   window instead (over `ssh -t coder.<hub>` when you have a hub, or directly
+   on a lone Mac). It gives the link and asks for the pairing code itself.
 
 [Start a thread from Slack](https://github.com/PostHog/hedge/blob/main/docs/slack.md)
 explains the rest.

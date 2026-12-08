@@ -395,8 +395,24 @@ describe("the site build", () => {
     expect(slack.slice(0, 2)).toEqual(["Settings 14 settings: 1 required when you add the pack, 1 needed to turn on an optional workflow, 12 optional", "Your agent sets up Slack with you and syncs it to every machine."]);
     expect(slack[2].find(([key]) => key === "slack.pagerTimeZone")).toEqual(["slack.pagerTimeZone", "Page you for an urgent Slack mention stays off until it is set"]);
     expect(shown("packs/guards/index.html").slice(0, 2)).toEqual(["Settings 6 optional settings", "Your agent sets up Guards with you and syncs it to every machine."]);
-    expect(shown("packs/memory/index.html")[2].find(([key]) => key === "memory.repo")).toEqual(["memory.repo", "Default: from your context repo"]);
+    const memory = shown("packs/memory/index.html");
+    expect(memory[0]).toBe("Settings 7 settings: 1 set automatically during setup, 1 needed to turn on a workflow, 5 optional");
+    expect(memory[2].find(([key]) => key === "memory.repo")).toEqual(["memory.repo", "Default: from your context repo | Set automatically during setup"]);
     expect(shown("packs/pull-requests/index.html")[0]).toBe("Settings 17 settings: 3 required across optional workflows, 14 optional");
+    const htmlTitle = await buildSite({
+      ...withLessons(),
+      audience: "posthog",
+      team: [
+        teamPack({ name: "base-x", title: "Base X", audience: undefined, settings: [{ key: "basex.key", question: "Key?", type: "string" }] }),
+        teamPack({ name: "evil", title: "<img src=x onerror=alert(1)>", audience: undefined, workflows: [{ id: "evil-on", name: "Evil", sentence: "Runs.", default: true, settings: ["basex.key"] }] }),
+      ],
+    });
+    const baseXHtml = page("packs/base-x/index.html", htmlTitle);
+    const baseXSummary = parsePage(baseXHtml, `${siteOrigin}/packs/base-x/index.html`).document.querySelector(".fact.settings summary")!;
+    expect(baseXSummary.querySelector("img")).toBeNull();
+    expect(readText(baseXSummary)).toContain("1 setting required while the <img src=x onerror=alert(1)> pack is on");
+    expect(baseXHtml).not.toContain("<img src=x onerror=alert(1)>");
+    expect(baseXHtml).toContain("&#60;img src=x onerror=alert(1)&#62;");
     for (const pack of data.packs) expect([pack.name, visibleText(page(`packs/${pack.name}/index.html`))]).not.toEqual([pack.name, expect.stringMatching(/asks no setting|that your agent asks about/)]);
   });
 

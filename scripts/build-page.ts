@@ -104,7 +104,8 @@ function settingNeed(setting: PackSetting, manifest: PackManifest, placed: Place
   const titleOf = (name: string) => packTitle(catalog.find((other) => other.name === name) ?? { name });
   const otherPacks = ({ workflow, pack }: PlacedWorkflow) => [...new Set([pack.name, ...(workflow.needs ?? []).flatMap((need) => needPacks[need] ?? [])])].filter((name) => name !== manifest.name).map(titleOf);
   const named = (item: PlacedWorkflow) => (item.pack.name === manifest.name ? item.workflow.name : `${item.workflow.name} in the ${packTitle(item.pack)} pack`);
-  if (asksAtSetup(setting) && !filledBySetup.has(setting.key)) {
+  if (asksAtSetup(setting)) {
+    if (filledBySetup.has(setting.key)) return { when: "by-setup" };
     const onAdd = asking.filter(({ workflow }) => workflow.default);
     if (!listing.length || onAdd.some((item) => !otherPacks(item).length)) return { when: "on-add" };
     if (onAdd.length) return { when: "with-pack", packs: [...new Set(onAdd.flatMap(otherPacks))] };
