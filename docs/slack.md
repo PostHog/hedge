@@ -200,9 +200,13 @@ the first search after the check passes looks back 15 minutes.
    `(other, <member ID>)` for everyone else's, since anyone can take your
    name. The last line says whether you posted after the mention. Each answer
    also says whether Haiku thinks you already answered, and whether it would
-   page if you had not. An answer that says both counts as a vote to page:
-   a post from your member ID after the mention stops the page before Haiku
-   judges, so the answer Haiku read is from before the mention or forged.
+   page if you had not. An answer that says both counts as a vote to page.
+   The pager reads Slack for your answer before Haiku judges and again right
+   before it pages, and a post from your member ID after the mention stops
+   the page at either read. So a vote can only page against an answer from
+   before the mention or a forged one. An answer you posted before the
+   mention, such as "on it, no need to page", does not stop a later
+   mention's page.
    When 2 of the 3 answers say page, it runs
    `hedge page` with the key `mention:<channel>:<ts>`. The title is
    "Mention in #<channel>". The description holds the author's name with
