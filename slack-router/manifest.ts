@@ -1,6 +1,6 @@
 import { slackEvents } from "./events.ts";
 import { sharedUserScopes } from "./scopes.ts";
-import { shortcutCallback } from "./shortcuts.ts";
+import { broadcastReplyCallback, shortcutCallback } from "./shortcuts.ts";
 
 function slackAppManifest(routerUrl: string) {
   const input = routerUrl.trim();
@@ -13,7 +13,10 @@ function slackAppManifest(routerUrl: string) {
     features: {
       bot_user: { display_name: "Hedge", always_online: false },
       app_home: { home_tab_enabled: true, messages_tab_enabled: true, messages_tab_read_only_enabled: true },
-      shortcuts: [{ name: "Send to Hedge thread", type: "message", callback_id: shortcutCallback, description: "Send this message and its thread to an open T3 Code thread." }],
+      shortcuts: [
+        { name: "Send to Hedge thread", type: "message", callback_id: shortcutCallback, description: "Send this message and its thread to an open T3 Code thread." },
+        { name: "Send reply to channel", type: "message", callback_id: broadcastReplyCallback, description: "Send a reply your Hedge posted in this thread to the channel too." },
+      ],
     },
     oauth_config: {
       redirect_urls: [`${base.origin}/slack/oauth/callback`],

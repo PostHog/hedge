@@ -354,7 +354,7 @@ describe("ephemeral replies", () => {
     one.slackApi.answerBot("chat.postEphemeral", { ok: false, error: "channel_is_archived" });
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "hi" }] })).toEqual({ ok: false, code: "unavailable" });
     one.slackApi.answerBot("chat.postEphemeral", { ok: false, error: "ratelimited" }, 429, { "retry-after": "3" });
-    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "hi" }] })).toEqual({ ok: false, code: "rate_limited", message: "Slack asked to wait 3 seconds" });
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "hi" }] })).toEqual({ ok: false, code: "rate_limited", message: "Slack rate-limited this write; wait 3 seconds before retrying" });
     expect(one.slackApi.callsOf("chat.postMessage")).toEqual([]);
   });
 
@@ -513,7 +513,9 @@ describe("limits and Slack's answers", () => {
     const { one, hub } = await setup();
     const id = await marked(one, hub);
     one.slackApi.answerBot("reactions.add", { ok: false, error: "ratelimited" }, 429, { "retry-after": "7" });
-    expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "Slack asked to wait 7 seconds" });
+    expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "Slack rate-limited this write; wait 7 seconds before retrying" });
+    one.slackApi.answerBot("reactions.add", { ok: false, error: "ratelimited" }, 429);
+    expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "Slack rate-limited this write; wait before retrying" });
     one.slackApi.answerBot("reactions.add", { ok: false, error: "not_in_channel" });
     expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "not_in_channel" });
     one.slackApi.answerBot("reactions.add", { ok: false, error: "invalid_auth" });
@@ -524,10 +526,10 @@ describe("limits and Slack's answers", () => {
     const { one, hub } = await setup();
     const first = await marked(one, hub);
     for (let index = 0; index < 10; index += 1) expect(await write(hub, first, { action: "react", emoji: "eyes" })).toEqual({ ok: true });
-    expect(await write(hub, first, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited" });
+    expect(await write(hub, first, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 10 feedback writes per Slack mark" });
     const second = await marked(one, hub);
     for (let index = 0; index < 9; index += 1) expect(await write(hub, second, { action: "react", emoji: "eyes" })).toEqual({ ok: true });
-    expect(await write(hub, second, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited" });
+    expect(await write(hub, second, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 20 writes per minute per person" });
     one.clock.advance(60_000);
     expect(await write(hub, second, { action: "react", emoji: "eyes" })).toEqual({ ok: true });
   });
@@ -543,7 +545,7 @@ describe("limits and Slack's answers", () => {
     expect(await hub.nextOf("claimed")).toMatchObject({ granted: true });
     for (let index = 0; index < 10; index += 1) expect(await write(hub, event.event_id, { action: "react", emoji: "eyes" })).toEqual({ ok: true });
     one.clock.advance(24 * 60 * 60_000 + 45 * 60_000);
-    expect(await write(hub, event.event_id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited" });
+    expect(await write(hub, event.event_id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 10 feedback writes per Slack mark" });
   });
 
   test("a wall clock that jumps two days ahead across a minute sweep and is then set back keeps the mark's used quota", async () => {
@@ -554,7 +556,7 @@ describe("limits and Slack's answers", () => {
     one.clock.time = before + 2 * 24 * 60 * 60_000;
     one.clock.advance(60_000);
     one.clock.time = before + 60_000;
-    expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited" });
+    expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 10 feedback writes per Slack mark" });
   });
 
   test("a wall clock set back two hours keeps the mark's used quota past a mark lifetime by the monotonic clock while the mark is still live", async () => {
@@ -563,15 +565,18 @@ describe("limits and Slack's answers", () => {
     for (let index = 0; index < 10; index += 1) expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: true });
     one.clock.time -= 2 * 60 * 60_000;
     one.clock.advance(25 * 60 * 60_000 + 30 * 60_000);
-    expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited" });
+    expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 10 feedback writes per Slack mark" });
   });
 
-  test("a mark takes 5 posts", async () => {
+  test("a mark takes 50 posts, written 20 a minute, and the 51st names the router's limit", async () => {
     const { one, hub, database } = await setup({ allowVisibleReplies: true });
     await database`UPDATE user_settings SET visible_replies = 1`;
     const id = await marked(one, hub, appMention(person.team, person.user));
-    for (let index = 0; index < 5; index += 1) expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: true });
-    expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: false, code: "rate_limited" });
+    for (let index = 0; index < 50; index += 1) {
+      if (index > 0 && index % 20 === 0) one.clock.advance(60_000);
+      expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: true });
+    }
+    expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 50 posts per Slack mark" });
   });
 
   test("a hub runs 5 writes at once; the sixth is rate_limited while they wait on Slack", async () => {
@@ -582,7 +587,7 @@ describe("limits and Slack's answers", () => {
     const waiting = ids.slice(0, 5).map((id) => send(hub, id, { action: "react", emoji: "eyes" }));
     await held.arrived(5);
     const sixth = send(hub, ids[5] ?? "", { action: "react", emoji: "eyes" });
-    expect(await hub.nextOf("written")).toEqual({ type: "written", requestId: sixth, ok: false, code: "rate_limited" });
+    expect(await hub.nextOf("written")).toEqual({ type: "written", requestId: sixth, ok: false, code: "rate_limited", message: "the router allows at most 5 writes at once per hub" });
     held.release();
     const answers = [];
     for (let index = 0; index < 5; index += 1) answers.push(await hub.nextOf("written"));
@@ -601,7 +606,7 @@ describe("limits and Slack's answers", () => {
     for (const index of [0, 1, 2, 3]) for (let count = 0; count < 5; count += 1) send(hubs[index] as TestHub, ids[index] ?? "", { action: "react", emoji: "eyes" });
     await held.arrived(20);
     const last = hubs[4] as TestHub;
-    expect(await write(last, ids[4] ?? "", { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited" });
+    expect(await write(last, ids[4] ?? "", { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "the router is at its 20 in-flight writes limit" });
     held.release();
     for (const index of [0, 1, 2, 3]) for (let count = 0; count < 5; count += 1) expect(await (hubs[index] as TestHub).nextOf("written")).toMatchObject({ ok: true });
     expect(await write(last, ids[4] ?? "", { action: "react", emoji: "eyes" })).toEqual({ ok: true });

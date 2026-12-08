@@ -35,4 +35,6 @@ export function readMute(key: Buffer, team: string, value: unknown): MuteButton 
   return given.length === expected.length && timingSafeEqual(given, expected) ? button : undefined;
 }
 
-export const muteActions = (key: Buffer, button: MuteButton) => ({ type: "actions", elements: [{ type: "button", action_id: muteAction, value: signMute(key, button), text: { type: "plain_text", text: "Mute" } }] });
+export const muteElement = (key: Buffer, button: MuteButton) => ({ type: "button", action_id: muteAction, value: signMute(key, button), text: { type: "plain_text", text: "Mute" } });
+
+export const muteActions = (key: Buffer, button: MuteButton) => ({ type: "actions", elements: [muteElement(key, button)] });

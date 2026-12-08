@@ -5,6 +5,7 @@ import { defaultIntroLimit, type IntroLimit } from "./intro-limit.ts";
 import { createHubConnections, type HubSocketData } from "./hub-connection.ts";
 import { createPairing, type SlackAppConfig } from "./pairing.ts";
 import { createRoutes } from "./routes.ts";
+import { createChannelPosts } from "./channel-posts.ts";
 import { createShortcuts } from "./shortcuts.ts";
 import { createMuteClicks, isMuteClick } from "./mute.ts";
 import { muteKeyOf } from "./mute-button.ts";
@@ -75,7 +76,8 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
   const limit = createSourceLimit(options.monotonic, options.limitPerMinute ?? defaultLimitPerMinute);
   const writes = createWrites({ store, slack, counts, routes, now: options.now, monotonic: options.monotonic, after: once(options.every), allowVisibleReplies, linkHosts: [...defaultLinkHosts, ...(options.linkHosts ?? [])], statusLimits: { ...statusLimits, ...options.statusLimits }, muteKey });
   const mute = createMuteClicks({ team: options.team, key: muteKey, store, slack, counts, now: options.now, monotonic: options.monotonic, after: once(options.every), allowVisibleReplies, queueStatus: writes.queueStatus });
-  const shortcuts = createShortcuts({ signingSecret: options.signingSecret, team: options.team, store, slack, counts, routes, hubs: { shortcutHubOf: (person) => hubs.shortcutHubOf(person), bufferedHubOf: (person, generation) => hubs.bufferedHubOf(person, generation), listThreads: (person, query, generation) => hubs.listThreads(person, query, generation) }, home, mute: { handles: isMuteClick, click: mute.click }, registerPlace: events.registerPlace, now: options.now, monotonic: options.monotonic, after: once(options.every) });
+  const channelPosts = createChannelPosts({ team: options.team, muteKey, store, slack, counts, now: options.now, monotonic: options.monotonic, after: once(options.every), allowVisibleReplies });
+  const shortcuts = createShortcuts({ signingSecret: options.signingSecret, team: options.team, store, slack, counts, routes, hubs: { shortcutHubOf: (person) => hubs.shortcutHubOf(person), bufferedHubOf: (person, generation) => hubs.bufferedHubOf(person, generation), listThreads: (person, query, generation) => hubs.listThreads(person, query, generation) }, home, mute: { handles: isMuteClick, click: mute.click }, channelPosts, registerPlace: events.registerPlace, now: options.now, monotonic: options.monotonic, after: once(options.every) });
   const hubs = createHubConnections({ credentialKey: options.credentialKey, team: options.team, now: options.now, after: once(options.every), routes, pairing, store, placeDeliveredTo: events.placeDeliveredTo, writes, allowVisibleReplies });
   const server = Bun.serve<HubSocketData>({
     hostname: options.hostname ?? "127.0.0.1",
@@ -106,6 +108,7 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
     home.sweep();
     shortcuts.sweep();
     mute.sweep();
+    channelPosts.sweep();
     writes.sweep();
     counts.writeFinishedHours();
   });

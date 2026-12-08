@@ -332,7 +332,7 @@ describe.each([
     const statusPlace = { ...place, statusKey: statusKey() };
     await store.reserveStatus(statusPlace, "token");
     await store.postedStatus(statusPlace, "token", statusTs);
-    expect(await store.liveStatusKeyOf(place, statusTs)).toEqual({ statusKey: statusKey(), muteChannel: "C0000000001" });
+    expect(await store.liveStatusKeyOf(place, statusTs)).toEqual({ statusKey: statusKey(), muteChannel: "C0000000001", channel: "C0000000001" });
     expect(await store.liveStatusKeyOf(place, "1700000009.000100")).toBeUndefined();
     expect(await store.hasLiveStatus(place)).toBe(true);
     expect(await store.hasLiveStatus({ ...place, rootTs: "1700000000.000500" })).toBe(false);
@@ -388,7 +388,7 @@ describe.each([
     expect(await store.muteOf(place)).toEqual({ muted: true, epoch: 0 });
     expect(await store.writeMark(person, 1, markId, root)).toMatchObject({ muted: true, epoch: 0 });
     expect(await store.reserveStatus({ ...statusPlace, statusKey: statusKey(2) }, "token")).toBe(false);
-    expect(await store.liveStatusKeyOf(oldPlace, statusTs)).toEqual({ statusKey: statusKey(), muteChannel: "C0000000001" });
+    expect(await store.liveStatusKeyOf(oldPlace, statusTs)).toEqual({ statusKey: statusKey(), muteChannel: "C0000000001", channel: "G0000000001" });
     expect(await store.strippable(oldPlace, statusTs, 0, 0)).toBe(true);
     expect(await store.unmuteThread(writer, oldPlace, hex(1))).toBe("unmuted");
     expect(await store.muteOf(place)).toEqual({ muted: false, epoch: start });
@@ -878,11 +878,14 @@ describe("visible writes on a muted thread", () => {
     expect(await write(hub, id, status("after"))).toEqual({ ok: true });
     expect((await database`SELECT edits FROM mark_status`)[0]).toEqual({ edits: 1 });
     expect(edited(one).blocks[2]).toEqual(muteBlock(buttonOf(key, start + 60_000, 1, place, issued + 60)));
-    for (let n = 0; n < 4; n += 1) expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: true });
-    expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: false, code: "rate_limited" });
+    for (let n = 0; n < 49; n += 1) {
+      if (n % 15 === 0) one.clock.advance(60_000);
+      expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: true });
+    }
+    expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 50 posts per Slack mark" });
     one.clock.advance(60_000);
     for (let n = 0; n < 10; n += 1) expect(await write(hub, id, { action: "agent-react", emoji: "rocket" })).toEqual({ ok: true });
-    expect(await write(hub, id, { action: "agent-react", emoji: "rocket" })).toEqual({ ok: false, code: "rate_limited" });
+    expect(await write(hub, id, { action: "agent-react", emoji: "rocket" })).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 10 agent reactions per Slack mark" });
   });
 });
 
@@ -971,7 +974,7 @@ describe("the unmute write", () => {
   test("counts toward the mark's 10 private feedback writes", async () => {
     const { hub, id } = await mutedThread();
     for (let n = 0; n < 10; n += 1) expect(await write(hub, id, unmute(n + 1))).toEqual({ ok: true });
-    expect(await write(hub, id, unmute(11))).toEqual({ ok: false, code: "rate_limited" });
+    expect(await write(hub, id, unmute(11))).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 10 feedback writes per Slack mark" });
   });
 });
 
@@ -1102,9 +1105,11 @@ describe("the gate before a visible write", () => {
     expect(await run({ action: "ephemeral", parts: [{ text: "hi" }] })).toEqual({ ok: true });
     hooks.gateFails = false;
     expect((await database`SELECT edits FROM mark_status`)[0]).toEqual({ edits: 0 });
-    advanceMonotonic(60_000);
-    for (let n = 0; n < 4; n += 1) expect(await run({ action: "post", text: "hi" })).toEqual({ ok: true });
-    expect(await run({ action: "post", text: "hi" })).toEqual({ ok: false, code: "rate_limited" });
+    for (let n = 0; n < 49; n += 1) {
+      if (n % 15 === 0) advanceMonotonic(60_000);
+      expect(await run({ action: "post", text: "hi" })).toEqual({ ok: true });
+    }
+    expect(await run({ action: "post", text: "hi" })).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 50 posts per Slack mark" });
     advanceMonotonic(60_000);
     for (let n = 0; n < 10; n += 1) expect(await run({ action: "agent-react", emoji: "rocket" })).toEqual({ ok: true });
   });
@@ -1174,7 +1179,7 @@ describe("the reads around a visible or muteable write", () => {
     expect(await run(unmute(2))).toEqual(unmuteUnknown);
     hooks.unmuteLost = false;
     for (let n = 3; n <= 10; n += 1) expect(await run(unmute(n))).toEqual({ ok: true });
-    expect(await run(unmute(11))).toEqual({ ok: false, code: "rate_limited" });
+    expect(await run(unmute(11))).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 10 feedback writes per Slack mark" });
   });
 
   test("an unmute waits in the thread's queue behind a Mute click's chat.update, so the update never lands after the unmute answered", async () => {
