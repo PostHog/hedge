@@ -14,10 +14,10 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   an anchored blocker blocks, and notes and unanchored blockers do not.
 - A verify answer that the real parser cannot read fails the read with the
   parser's cause.
-- An answer reads as a review only when each item has a location or a
-  severity, or when it lists nothing and says "No findings". A refusal under
-  a heading or under `TESTS:` now fails the read, so it does not count as a
-  clean case.
+- An answer reads as a review only when each finding has a severity and
+  each `TESTS:` item has a location, or when it lists nothing and says "No
+  findings". A refusal under a heading, a listed refusal, and a `TESTS:` item
+  with no location now fail the read, so they do not count as a clean case.
 
 ### `scripts/proof-eval.ts` scores a review prompt on frozen cases
 
