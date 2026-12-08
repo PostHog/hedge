@@ -1,0 +1,33 @@
+import { expect, test } from "bun:test";
+import { judgePrompt, type JudgeInput } from "./proof-judge.ts";
+import { lensBrief, panelLenses, type BriefInput } from "./proof-panel.ts";
+import { reviewPrompt, type ReviewInput } from "./proof-review.ts";
+import type { ModelRow } from "../../base/lib/models.ts";
+
+const review: ReviewInput = { scope: "full", from: "a", commit: "b", diff: "", diffFile: "diff.patch", crossFamily: true, title: "Greet members", body: "", rubric: "", references: [], reviewRules: "" };
+const brief: BriefInput = { title: "Greet members", body: "", base: "main", from: "a", commit: "b", diff: "", diffFile: "diff.patch", note: "", settled: "", owed: "none", rubric: "" };
+const judged: JudgeInput = { cwd: ".", from: "a", commit: "b", diff: "", crossFamily: true, ci: { state: "green", detail: "" }, owed: { kinds: [] }, ledger: [], evidence: [], reviews: [], rubric: "", references: [] };
+
+const reviewRow: ModelRow = { role: "review", work: "Review", provider: "codex", model: "review-model", effort: "high" };
+const lensPrompt = (name: string) => lensBrief({ ...panelLenses.get(name)!, name, row: reviewRow, security: false, knowledge: "" }, brief);
+
+test("a single reviewer grades a missing test minor, so it needs no answer", () => {
+  const prompt = reviewPrompt(review);
+
+  expect(prompt).toContain("A major is a broken repo review rule or wrong behavior with a workaround. A missing test for changed behavior is a minor.");
+  expect(prompt).not.toContain("a missing test for changed behavior, or wrong behavior");
+});
+
+test.each(["correctness", "design", "anti-overengineering"])("the %s lens grades a missing test minor and a major only for a bug or a contract break", (name) => {
+  const prompt = lensPrompt(name);
+
+  expect(prompt).toContain("A missing test is a **minor**.");
+  expect(prompt).not.toMatch(/is `major`/);
+});
+
+test("the judge needs no answer to a TESTS item after round 1, and never rates a missing test or a rubric breach high", async () => {
+  const { prompt } = await judgePrompt(judged);
+
+  expect(prompt).toContain("the items of a TESTS block of round 1 need one, and their fix is a test-only rewrite or delete; a TESTS item of a later round or a final read needs no answer.");
+  expect(prompt).toContain("high: a bug, data loss, or a security hole. medium: a missing test for changed behavior, a breach of the rubric, or a real design or test weakness. low: a nit. Never rate a missing test or a rubric breach high.");
+});

@@ -38,7 +38,7 @@ function openRound(directory: string, at: Pick<OpenRound, "repository" | "pr" | 
   if (findings === undefined) return { ...at, ...reserved, state: "unreadable", path: join(directory, "findings.md") };
   const responses = textOf(join(directory, "responses.md"));
   if (responses === undefined) return { ...at, ...reserved, state: "unreadable", path: join(directory, "responses.md") };
-  const open = unanswered(findings, responses ?? "");
+  const open = unanswered(findings, responses ?? "", at.round);
   return open.length ? { ...at, ...reserved, state: "unanswered", findings: open } : undefined;
 }
 

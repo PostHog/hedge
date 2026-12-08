@@ -45,6 +45,14 @@ describe("the Base pack", () => {
     for (const ai of plans) expect(plan(ai).models.map((row) => row.role)).toEqual(expect.arrayContaining(["lookup", "survey", "research", "implementation", "review"]));
   });
 
+  test("casts every Codex review row on gpt-6.1-sol and keeps deep security review on gpt-6.2-astra", () => {
+    for (const ai of ["codex", "both"] as const) {
+      const codexRows = plan(ai).models.filter((row) => row.provider === "codex");
+      expect(codexRows.filter((row) => row.role === "review").map((row) => row.model)).toEqual(["gpt-6.1-sol"]);
+      expect(codexRows.filter((row) => row.role === "security").map((row) => row.model)).toEqual(["gpt-6.2-astra"]);
+    }
+  });
+
   test("asks nothing at setup and declares the settings the Base commands read", () => {
     for (const ai of plans) {
       const result = plan(ai, devbox);

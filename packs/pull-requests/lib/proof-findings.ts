@@ -194,17 +194,17 @@ export function earlierAnswers(reads: FinishedRead[], cap: number) {
 const majorItem = /^\s*(?:[-*]|\d+[.)])\s+(?:[^|\n]*\|)?\s*\**major\**\s*\|/i;
 
 export const knownBlockers = (findings: string, responses: string) =>
-  answeredFindings(findings, responses).findings.flatMap((finding, index) => finding.answer?.verdict === "known" && !majorItem.test(finding.text) && !needsNoAnswer(finding) ? [index + 1] : []);
+  answeredFindings(findings, responses).findings.flatMap(({ text, note, test, answer }, index) => answer?.verdict === "known" && !test && !note && !majorItem.test(text) && !flooredItem(text) ? [index + 1] : []);
 
 const locations = (text: string) => [...text.matchAll(/(?<![\w./-])([\w./-]+:\d+)(?![\w:])/g)].map((match) => match[1]!);
 
 export const unlistedKnown = (findings: string, responses: string, listed: string[]) =>
-  answeredFindings(findings, responses).findings.flatMap(({ text, answer }, index) => {
+  answeredFindings(findings, responses).findings.flatMap(({ text, test, answer }, index) => {
     const location = locations(text)[0];
-    return answer?.verdict === "known" && !(location && listed.some((item) => locations(item).includes(location))) ? [index + 1] : [];
+    return answer?.verdict === "known" && !test && !(location && listed.some((item) => locations(item).includes(location))) ? [index + 1] : [];
   });
 
-const needsNoAnswer = ({ text, note, test }: { text: string; note?: boolean; test?: boolean }) => note || (!test && flooredItem(text));
+const needsNoAnswer = ({ text, note, test }: { text: string; note?: boolean; test?: boolean }, round: string) => note || (test ? round !== "1" : flooredItem(text));
 
-export const unanswered = (findings: string, responses: string) =>
-  answeredFindings(findings, responses).findings.flatMap((finding, index) => finding.answer || needsNoAnswer(finding) ? [] : [index + 1]);
+export const unanswered = (findings: string, responses: string, round: string) =>
+  answeredFindings(findings, responses).findings.flatMap((finding, index) => finding.answer || needsNoAnswer(finding, round) ? [] : [index + 1]);
