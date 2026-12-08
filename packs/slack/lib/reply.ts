@@ -31,7 +31,6 @@ export const tokenFreeRefusals = [
   "the message is gone from Slack",
   "the status message is gone from Slack, so the router does not post it again",
   "that status message is no longer live, so the router does not edit it",
-  "an edit may not mention anyone the mark's posts did not mention",
 ];
 const tokenFreeLimits = [
   /^Slack rate-limited /,

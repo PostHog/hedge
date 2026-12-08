@@ -11,8 +11,9 @@ export const postLinkLimit = 50;
 export type PostLink = { url: string; label: string };
 export type EphemeralPart = { text: string } | PostLink;
 
-const unshownInLabel = /[\x00-\x1f\x7f]|\p{Cf}/gu;
-const githubRepositoryPage = /^\/[^/]+\/[^/]+\/(?:pull|issues|commit|blob|tree|actions|compare)\/[^/]/;
+const controlCharacters = /[\x00-\x1f\x7f]/g;
+const formatCharacters = /\p{Cf}/gu;
+const githubRepositoryPage = /^\/[^/]+\/[^/]+\/(?:(?:issues|actions\/runs)\/\d|(?:pull|commit|blob|tree|compare)\/[^/])/;
 const unsafeInLink = /[\x00-\x1f\x7f<>|\s]/;
 const dnsLabel = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 const dnsName = new RegExp(`^(?:${dnsLabel}\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$`);
@@ -21,11 +22,11 @@ export const isDnsHostname = (value: string) => value.length <= 253 && dnsName.t
 
 export const slackText = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
-export const shownPartOf = (label: string) => label.replace(unshownInLabel, "");
+export const shownPartOf = (label: string) => label.replace(controlCharacters, "").replace(formatCharacters, " ");
 
 export function slackLinkLabel(label: string) {
   const plain = shownPartOf(label);
-  if (plain.length === 0 || plain.length > linkLabelLimit) return undefined;
+  if (plain.trim().length === 0 || plain.length > linkLabelLimit) return undefined;
   return slackText(plain).replaceAll("|", "¦");
 }
 
@@ -73,7 +74,6 @@ type PostState = { allowsLink: LinkCheck; links: number; linkLimit: number; ment
 
 const userMention = /^@[UW][A-Z0-9]{8,15}$/;
 export const isUserMention = (inner: string) => userMention.test(inner);
-export const mentionsIn = (rendered: string) => [...new Set(rendered.match(/<@[UW][A-Z0-9]{8,15}>/g) ?? [])];
 const httpsPrefix = /^https:\/\//i;
 const wordBeforeLink = /[A-Za-z0-9_[<]/;
 const whiteSpace = /\s/;
@@ -351,11 +351,14 @@ function formatPost(text: string, state: PostState) {
   return lines.join("\n");
 }
 
-export function renderPost(text: string, hosts: readonly string[] = defaultLinkHosts) {
+export function renderedPost(text: string, hosts: readonly string[] = defaultLinkHosts) {
   if (text.trim().length === 0) return undefined;
-  const rendered = formatPost(text, { allowsLink: allowsLinkTo(hosts), links: 0, linkLimit: postLinkLimit, mentions: new Set() });
-  return rendered.length <= postLengthLimit ? rendered : undefined;
+  const state: PostState = { allowsLink: allowsLinkTo(hosts), links: 0, linkLimit: postLinkLimit, mentions: new Set() };
+  const rendered = formatPost(text, state);
+  return rendered.length <= postLengthLimit ? { text: rendered, mentions: [...state.mentions] } : undefined;
 }
+
+export const renderPost = (text: string, hosts: readonly string[] = defaultLinkHosts) => renderedPost(text, hosts)?.text;
 
 export function inspectPost(text: string): { mrkdwn: string; urls: string[] } | undefined {
   if (text.trim().length === 0) return undefined;

@@ -211,9 +211,10 @@ describe("an edit of a reply", () => {
     expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: fence(12_000) })).toEqual({ ok: true, ts: replyTs(1) });
   });
 
-  test("a mark's posts and statuses mention at most 10 people in all, and an edit mentions only people its mark already mentioned", async () => {
+  test("a mark's posts, statuses and edits mention at most 10 people in all, and a newer mark in the thread edits an earlier reply that keeps its mentions", async () => {
     const { one, hub, id } = await replied();
     const pings = (from: number, count = 5) => Array.from({ length: count }, (_, at) => `<@U00000001${String(from + at).padStart(2, "0")}>`).join(" ");
+    expect(await write(hub, id, { action: "edit", ts: "1700000000.999999", text: `${pings(50)} ${pings(55)}` })).toEqual(notHedgePost);
     answerPost(one, replyTs(2));
     expect(await write(hub, id, { action: "post", text: `${pings(10)} please look` })).toEqual({ ok: true, ts: replyTs(2) });
     answerPost(one, replyTs(3));
@@ -224,10 +225,14 @@ describe("an edit of a reply", () => {
     answerPost(one, replyTs(4));
     expect(await write(hub, id, { action: "post", text: `${pings(10)} ${pings(20)} again` })).toEqual({ ok: true, ts: replyTs(4) });
     expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: `first, for ${pings(12, 1)}` })).toEqual({ ok: true, ts: replyTs(1) });
-    expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: `first, for ${pings(40, 1)}` })).toEqual({ ok: false, code: "denied", message: "an edit may not mention anyone the mark's posts did not mention" });
+    expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: `first, for ${pings(40, 1)}` })).toEqual(tooMany);
     const sent = [...one.slackApi.callsOf("chat.postMessage"), ...one.slackApi.callsOf("chat.update")].map((call) => call.args.text ?? "").join("\n");
     expect(sent).not.toContain(pings(30, 1));
     expect(sent).not.toContain(pings(40, 1));
+    const newer = await marked(one, hub, onMessage(person, root));
+    expect(await write(hub, newer, { action: "edit", ts: replyTs(2), text: `${pings(10)} done` })).toEqual({ ok: true, ts: replyTs(2) });
+    expect(await write(hub, newer, { action: "edit", ts: replyTs(3), text: `${pings(20)} done` })).toEqual({ ok: true, ts: replyTs(3) });
+    expect(await write(hub, newer, { action: "edit", ts: replyTs(1), text: `first, for ${pings(40, 1)}` })).toEqual(tooMany);
   });
 
   test("is refused, with no Slack call, on another person's reply, a reply in another thread, an unrecorded message, and a reply past its 32 days", async () => {
@@ -965,9 +970,11 @@ describe("Send reply to channel after the round 1 review", () => {
     expect(copiedMrkdwn("<<@U0123456789>> then <@U0123456789>", defaultLinkHosts)).toBe("&lt;&lt;@U0123456789&gt;&gt; then <@U0123456789>");
   });
 
-  test("drops format characters from a copied link label, as a fresh post does, and keeps a link whose label holds nothing else as plain text", () => {
-    expect(copiedMrkdwn("see <https://github.com/o/r/pull/1|Slack: \u202eSecurity\u200b notice>", defaultLinkHosts)).toBe("see <https://github.com/o/r/pull/1|Slack: Security notice>");
+  test("turns format characters in a copied link label into spaces, as a fresh post does, keeps a link whose label holds nothing else as plain text, and keeps an older footer link written again", () => {
+    expect(copiedMrkdwn("see <https://github.com/o/r/pull/1|Slack: \u202eSecurity\u200bnotice>", defaultLinkHosts)).toBe("see <https://github.com/o/r/pull/1|Slack:  Security notice>");
     expect(copiedMrkdwn("<https://github.com/o/r/pull/1|\u202e\u200b>", defaultLinkHosts)).toBe("&lt;https://github.com/o/r/pull/1|\u202e\u200b&gt;");
+    const footer = `Sent from <@${person.user}>'s ${hedgeLink}`;
+    expect(footerOf(person.user, `${footer} · <https://app.t3.codes/threads/env-1/thread-1|Checkout\u200bbreaks>`)).toBe(`${footer} · <https://app.t3.codes/threads/env-1/thread-1|Checkout breaks>`);
   });
 });
 

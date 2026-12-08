@@ -116,8 +116,8 @@ export function footerOf(owner: string, shown: string) {
   const base = `Sent from <@${owner}>'s ${hedgeLink}`;
   const found = shown.startsWith(base) ? footerLinkPattern.exec(shown.slice(base.length)) : null;
   const [, link, href, label] = found ?? [];
-  const valid = link !== undefined && href !== undefined && label !== undefined && renderPostLink({ url: href.replaceAll("&amp;", "&"), label: unescapeLabel(label) }, footerLinkHosts) === link;
-  return valid ? `${base} · ${link}` : base;
+  const rendered = link !== undefined && href !== undefined && label !== undefined ? renderPostLink({ url: href.replaceAll("&amp;", "&"), label: unescapeLabel(label) }, footerLinkHosts) : undefined;
+  return rendered?.startsWith(`<${href}|`) ? `${base} · ${rendered}` : base;
 }
 
 export function replyOf(blocks: unknown, owner: string, hosts: readonly string[]): Reply | undefined {

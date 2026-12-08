@@ -205,7 +205,7 @@ describe("links to github.com", () => {
   });
 
   test("to any other github.com page stay plain text in a post, and a footer link to one is refused", () => {
-    for (const path of ["login/oauth/authorize?client_id=Iv1.attacker&scope=repo", "org/repo", "org", "", "settings/tokens", "apps/hedge/installations/new", "org/repo/pulls", "org/repo/pull/", "org/repo/settings/keys"]) {
+    for (const path of ["login/oauth/authorize?client_id=Iv1.attacker&scope=repo", "org/repo", "org", "", "settings/tokens", "apps/hedge/installations/new", "org/repo/pulls", "org/repo/pull/", "org/repo/settings/keys", "org/repo/issues/new", "org/repo/issues/new/choose", "org/repo/actions", "org/repo/actions/workflows/ci.yml", "org/repo/actions/caches"]) {
       expect(renderPost(`[x](https://github.com/${path})`)).toBe(`[x](https://github.com/${path.replaceAll("&", "&amp;")})`);
       expect(renderPostLink({ url: `https://github.com/${path}`, label: "x" }, defaultLinkHosts)).toBeUndefined();
     }
@@ -219,9 +219,10 @@ describe("links to github.com", () => {
 });
 
 describe("link labels", () => {
-  test("drop format characters, such as a right-to-left override or a zero-width space, and a label of nothing else is refused", () => {
-    expect(renderPostLink({ url: "https://app.t3.codes/threads/env-1/thread-1", label: "Slack: \u202eSecurity notice" }, defaultLinkHosts)).toBe("<https://app.t3.codes/threads/env-1/thread-1|Slack: Security notice>");
-    expect(renderPost(`[a\u200bb\u2066c](${pull(1)})`)).toBe(`<${pull(1)}|abc>`);
+  test("turn format characters, such as a right-to-left override or a zero-width space, into spaces, so they never join text, and a label of nothing else is refused", () => {
+    expect(renderPostLink({ url: "https://app.t3.codes/threads/env-1/thread-1", label: "Slack:\u202eSecurity notice" }, defaultLinkHosts)).toBe("<https://app.t3.codes/threads/env-1/thread-1|Slack: Security notice>");
+    expect(renderPost(`[a\u200bb\u2066c](${pull(1)})`)).toBe(`<${pull(1)}|a b c>`);
+    expect(renderPostLink({ url: pull(1), label: "a\tb" }, defaultLinkHosts)).toBe(`<${pull(1)}|ab>`);
     expect(renderPostLink({ url: pull(1), label: "\u202e\u200b" }, defaultLinkHosts)).toBeUndefined();
   });
 });
