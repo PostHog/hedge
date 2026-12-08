@@ -119,7 +119,11 @@ function listedItems(reviewed: ReviewedLine[]): { items: ReviewedItem[]; recover
   for (const { text: line, note, headed } of reviewed) {
     const joins: boolean = items.length > 0 && (continued.test(line) || (open && lazyContinued.test(line)));
     if (findingItem.test(line)) items.push({ text: line.trim(), note, ...headed ? { headed } : {} });
-    else if (joins) items[items.length - 1]!.text += `\n${line.trim()}`;
+    else if (joins) {
+      const last = items[items.length - 1]!;
+      last.text += `\n${line.trim()}`;
+      if (!headed) delete last.headed;
+    }
     open = Boolean(line.trim()) && (findingItem.test(line) || joins);
   }
   const text = reviewed.flatMap(({ text: line, note }) => note || !line.trim() ? [] : [line.trim()]);

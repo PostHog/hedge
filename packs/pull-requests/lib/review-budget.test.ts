@@ -993,6 +993,22 @@ test("every item below a prose TESTS line of a later read still needs an answer,
   expect((await pr.hedge("gate")).output).toContain("review: final read 1 has unanswered findings 1, 2, 3;");
 });
 
+const blockerBelowProseTests = "TESTS:\n- feature.test.ts:3 checks a mock\n\nTESTS pass under Bun.\n  feature.txt:1 | blocker | drops a saved record\n";
+
+test("an indented line below a prose TESTS line that joins an item of a TESTS heading makes that item need an answer in a later read", async () => {
+  const pr = await fixesRoundWith(blockerBelowProseTests);
+
+  expect((await pr.hedge("gate")).output).toContain("review: final read 1 has unanswered findings 1;");
+});
+
+test("an item of a TESTS heading joined by a blocker below a prose TESTS line and answered known holds the merge as a known blocker", async () => {
+  const pr = await fixesRoundWith(blockerBelowProseTests);
+  pr.pullRequestState({ body: `${graded("non-critical", "low")}\n## Known issues\n\n- feature.test.ts:3 checks a mock, and feature.txt:1 drops a saved record\n` });
+  expect((await answerKnown(pr, "final-1", 1)).code).toBe(0);
+
+  expect((await pr.hedge("gate")).output).toContain("known issues: final read 1 answers findings 1 known, and an open blocker holds the merge");
+});
+
 test("a saved answer to a major below a prose TESTS line stays on the major when the review ends with an Anchor check note", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
