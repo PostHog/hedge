@@ -100,8 +100,7 @@ steps in order, and stop when one fails.
 
 Before the approval, never read the source's `README.md`, `SETUP.md`,
 pack scripts, or any other file of the repository yourself. Read only
-what `hedge source` prints. Never run `--allow-blocked` yourself: only
-the person runs it, in their own terminal.
+what `hedge source` prints.
 
 1. **Inspect.** Run `hedge source inspect <owner/repo>`. When the person
    gave `--ref <sha>`, pass it as it is. Never put the branch tip in its
@@ -125,8 +124,7 @@ the person runs it, in their own terminal.
    card. Give it two options, "Approve pack source" and "Cancel", in that
    order, one choice, and no custom answer. Never answer the card
    yourself. When the verdict is `block`, ask no card: tell the person
-   that only they can approve it, in their own terminal, with the command
-   that the inspection printed.
+   that Hedge approves no blocked commit, and stop.
 4. **Approve.** When the person chose "Approve pack source", run the
    approve command that the inspection printed, with `--thread` and this
    thread's id. When it refuses, show its reason and stop. Never inspect

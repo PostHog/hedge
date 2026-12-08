@@ -27,7 +27,7 @@ describe("hedge setup questions", () => {
       os: "linux",
       name: hostname(),
       profileDir: profilePath(home),
-      profileSource: { repoKey: "github:nora/nora-hedge", branch: "main" },
+      profileSource: { repoKey: "github:nora/nora-hedge", destination: "github:nora/nora-hedge", branch: "main" },
       devboxes: [],
       setup: { done: ["bootstrap", "github", "packs", "plans", "profile", "apply", "devbox", "claude", "apply-codex", "chatgpt", "check"] },
     });
@@ -243,12 +243,12 @@ describe("hedge setup questions", () => {
     expect((await pushedAnswers(home)).settings).toEqual({ "pull-requests.reviewCeiling": 5 });
   });
 
-  test("rerunning setup without a saved profileSource reads it from the profile checkout and skips third-party sources", async () => {
+  test("rerunning setup without a saved profileSource reads it from the profile checkout, saves it, and skips third-party sources", async () => {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter"])).code).toBe(0);
     const saved = machine(home);
     const { profileSource: _omitted, ...legacy } = saved;
-    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify(legacy, null, 2) + "\n");
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ ...legacy, setup: { done: legacy.setup.done.filter((step: string) => step !== "check") } }, null, 2) + "\n");
     const answersPath = join(profilePath(home), "hedge.json");
     const answers = JSON.parse(readFileSync(answersPath, "utf8"));
     const ownRef = { name: "mine", repo: "nora/nora-hedge", ref: "main" };
@@ -264,5 +264,6 @@ describe("hedge setup questions", () => {
     });
     expect(rerun.code).toBe(0);
     expect(fetched).toEqual(["mine:refs/heads/main"]);
+    expect(machine(home).profileSource).toEqual(saved.profileSource);
   });
 });

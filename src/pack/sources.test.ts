@@ -120,6 +120,23 @@ describe("fetchSource", () => {
     expect(await cachedSource(main, cache)).toMatchObject({ error: expect.stringContaining("the cached checkout is not main") });
   });
 
+  test("takes a cached checkout only when its receipt names the exact address asked for", async () => {
+    const repo = await packRepo("Team rules v1.");
+    const cache = temp.make("cache-");
+    const main = { name: "team", repo, ref: "refs/heads/main" };
+    await fetchSource(main, cache);
+    const receiptPath = join(cache, "team", ".git", "hedge-source.json");
+    const receipt = JSON.parse(readFileSync(receiptPath, "utf8"));
+    const named = { ...main, repo: "https://host.example/team/p.git" };
+    for (const other of [`${named.repo}#x`, "https://host.example:443/team/p.git", "https://HOST.example/team/p.git", "https://host.example/team/p"]) {
+      writeFileSync(receiptPath, JSON.stringify({ ...receipt, repo: other }) + "\n");
+      expect(await cachedSource(named, cache)).toMatchObject({ error: expect.any(String) });
+    }
+    writeFileSync(receiptPath, JSON.stringify(receipt) + "\n");
+    expect(await cachedSource(named, cache)).toMatchObject({ error: expect.any(String) });
+    expect(await cachedSource(main, cache)).toMatchObject({ dir: join(cache, "team"), packs: [expect.objectContaining({ manifest: expect.objectContaining({ name: "team", summary: "Team rules v1." }) })] });
+  });
+
   test("writes the branch it fetched into the receipt", async () => {
     const repo = await packRepo("Team rules v1.");
     const cache = temp.make("cache-");

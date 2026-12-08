@@ -131,7 +131,7 @@ async function loadClean(ref: SourceRef, dir: string, limitMs: number) {
 
 const trusted = (good: Good | undefined, ref: SourceRef, repo: string): good is Good =>
   good !== undefined &&
-  normalizeRepoKey(good.repo) === normalizeRepoKey(repo) &&
+  good.repo === repo &&
   gitHash.test(good.commit) &&
   (isCommitPin(ref.ref) ? good.ref.toLowerCase() === ref.ref.toLowerCase() && good.commit.toLowerCase() === ref.ref.toLowerCase() : good.ref === ref.ref) &&
   (!isBranchRef(ref.ref) || good.fetchedRef === ref.ref);

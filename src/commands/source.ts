@@ -20,7 +20,6 @@ import type { Plan, ProfileFile, SourceRef } from "../pack/types.ts";
 import { saveAnswers } from "../profile/profile.ts";
 import { readLedger, referencedThirdParty } from "../reconciler/ledger.ts";
 import { readOwners } from "../reconciler/quarantine.ts";
-import type { Terminal } from "../setup/terminal.ts";
 
 export type SourceIo = { print(line: string): void; fail(line: string): void; out(text: string): void | Promise<void>; stdin(): ReadableStream<Uint8Array>; home: string; isHub(): Promise<boolean> };
 export type LoadedSource = { name: string; dir?: string; packs?: string[] };
@@ -28,12 +27,12 @@ export type SourceContext = SourceIo & {
   profileDir: string; profile: ProfileFile; plan(): Promise<Plan>; packSkills(): Promise<Array<{ pack: string; skill: string }>>; loadedSources(): Promise<LoadedSource[]>;
   reload(): Promise<{ profile: ProfileFile; hub?: HubLedgerOptions }>; resolvesWith(candidate: SourceRef, origin: { repoKey: string; dir: string }): Promise<string | undefined>;
   exempt: ExemptSources; hub?: HubLedgerOptions; env: Record<string, string | undefined>; claudeSecurityRow?: { provider: "claude"; model: string; effort: string };
-  terminal: Terminal; interactive: boolean; now(): Date; tempRoot: string;
+  now(): Date; tempRoot: string;
 };
 
 export const sourceUsage = `Usage:
   hedge source inspect <owner/repo | name> [--ref <ref>] [--json]
-  hedge source approve <owner/repo> --ref <sha> --name <name> [--thread <id>] [--allow-blocked]
+  hedge source approve <owner/repo> --ref <sha> --name <name> [--thread <id>]
   hedge source update <name> [--ref <ref>] [--json]
   hedge source remove <name> [--reason <text>] [--revoke-only]
   hedge source list [--json]
@@ -262,10 +261,11 @@ function printNext(ctx: SourceContext, inspection: Inspection, target: Target, j
   if (json) {
     const { repoKey, commitSha, capability, verdict, auditDigest, epoch, summary, findings } = inspection;
     const untrusted = { summary: showUntrusted("audit-summary", summary), findings: untrustedFindings(findings) };
-    ctx.print(JSON.stringify({ repoKey, commitSha, capability, verdict, auditDigest, epoch, card: escapedStrings(details.card), ...details.changes ? { changes: escapedStrings(details.changes) } : {}, ...untrusted, question, options: [approveOption, cancelOption], approve: inspection.verdict === "block" ? `${command} --allow-blocked` : `${command} --thread <thread id>` }));
+    const next = inspection.verdict === "block" ? {} : { question, options: [approveOption, cancelOption], approve: `${command} --thread <thread id>` };
+    ctx.print(JSON.stringify({ repoKey, commitSha, capability, verdict, auditDigest, epoch, card: escapedStrings(details.card), ...details.changes ? { changes: escapedStrings(details.changes) } : {}, ...untrusted, ...next }));
   } else if (inspection.verdict === "block") {
     ctx.print(`Revoke epoch: ${inspection.epoch}`);
-    ctx.print(`The audit blocked this source. No question card can approve it. Only a person may approve it anyway, in their own terminal: ${command} --allow-blocked`);
+    ctx.print(blockedCommit(inspection.repoKey));
   } else {
     ctx.print(`Revoke epoch: ${inspection.epoch}`);
     ctx.print(`Ask the person this exact question on a T3 question card with the options "${approveOption}" and "${cancelOption}" and no custom answer:`);
@@ -335,22 +335,10 @@ async function update(args: string[], ctx: SourceContext) {
   return inspectTarget(ctx, { repo: ref.repo, name: ref.name, ...(flags.values["--ref"] ? { ref: flags.values["--ref"] } : {}) }, json, previous);
 }
 
-function printBlocked(ctx: SourceContext, inspection: Inspection) {
-  ctx.print(`Audit: block, digest ${inspection.auditDigest}`);
-  ctx.print(showUntrusted("audit-summary", inspection.summary));
-  for (const finding of inspection.findings) ctx.print(`- ${finding.severity} ${finding.category}\n${showUntrusted("audit-finding", `${finding.path}:${finding.line} ${finding.summary}`)}`);
-}
+const blockedCommit = (repoKey: string) => `The audit blocked ${repoKey} at this commit, and Hedge approves no blocked commit. Fix the source and pin a commit that passes the audit.`;
 
 async function approver(ctx: SourceContext, inspection: Inspection, flags: Flags): Promise<Pick<ApprovalInput, "approvedBy" | "threadId" | "messageId"> | string> {
   const command = `hedge source approve ${flags.positional[0]} --ref ${inspection.commitSha} --name ${flags.values["--name"]}`;
-  if (inspection.verdict === "block") {
-    if (!flags.switches.has("--allow-blocked")) return `To do: the audit blocked ${inspection.repoKey}, so no question card can approve it. Only a person may approve it anyway, in their own terminal: ${command} --allow-blocked`;
-    if (!ctx.interactive) return "To do: --allow-blocked needs a person at an interactive terminal. Ask them to run this command in their own terminal.";
-    printBlocked(ctx, inspection);
-    const typed = await ctx.terminal.ask(`The audit blocked this source. To approve it anyway, type ${inspection.repoKey}: `);
-    return typed === inspection.repoKey ? { approvedBy: "tty-allow-blocked" } : "You did not type the source, so Hedge approved nothing.";
-  }
-  if (flags.switches.has("--allow-blocked")) return `--allow-blocked approves only a blocked audit, and this audit is ${inspection.verdict}`;
   const thread = flags.values["--thread"] ?? ctx.env.T3CODE_THREAD_ID;
   if (!thread) return `To do: approval needs the person's answer on a T3 question card. Ask the question that hedge source inspect printed, then run ${command} --thread <thread id> on the machine that hosts the thread.`;
   const ask = { question: approvalQuestion(inspection), approve: approveOption, cancel: cancelOption, after: inspection.inspectedAt };
@@ -391,7 +379,7 @@ async function packConflict(ctx: SourceContext, name: string, packs: string[]): 
 }
 
 async function approve(args: string[], ctx: SourceContext) {
-  const flags = parse(args, ["--ref", "--name", "--thread"], ["--allow-blocked"]);
+  const flags = parse(args, ["--ref", "--name", "--thread"], []);
   const repo = one(flags, "repository");
   const commitSha = (flags.values["--ref"] ?? "").toLowerCase();
   const name = flags.values["--name"] ?? "";
@@ -404,6 +392,7 @@ async function approve(args: string[], ctx: SourceContext) {
   const teamBranch = pinnedTeamBranch({ name, repo, ref: commitSha }, ctx.exempt);
   if (teamBranch) return ctx.fail(`hedge source: ${teamCommit(repo, teamBranch)}`), 1;
   const inspection = await readInspection(ctx.home, repoKey, commitSha);
+  if (inspection?.verdict === "block") return ctx.fail(`hedge source: ${blockedCommit(repoKey)}`), 1;
   const first = pinCheck(await readProfileSources(ctx), name, repoKey, inspection, repo, commitSha);
   if (first !== undefined || inspection === undefined) return ctx.fail(`hedge source: ${first}`), 1;
   const conflict = await packConflict(ctx, name, inspection.packs);

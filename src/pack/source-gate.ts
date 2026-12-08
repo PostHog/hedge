@@ -1,10 +1,10 @@
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, normalize } from "node:path";
+import { join } from "node:path";
 import { withoutCredentials } from "../credentials.ts";
 import { approvalIn, knownLedger, type ApprovalRow, type HubLedgerOptions, type KnownLedger } from "./approval-ledger.ts";
 import { loadPacks } from "./manifest.ts";
-import { isFullCommitSha, normalizeRepoKey, validateRemoteRepo, validateSourceDirectory } from "./source-policy.ts";
+import { fetchDestination, fetchedAsNamed, isFullCommitSha, normalizeRepoKey, validateRemoteRepo, validateSourceDirectory } from "./source-policy.ts";
 import { materializeVerifiedSource, quarantinedFetch, verifiedSourceDir, verifyMaterializedSource } from "./source-stage.ts";
 import { branchRef, cachedSource, commitOnBranch, fetchSource, loadedCommit, type Clock } from "./sources.ts";
 import type { FetchedSource, ProfileSource, SourceOrigin, SourceRef, TrustClass } from "./types.ts";
@@ -14,16 +14,14 @@ export type SourceGate = { home: string; exempt: ExemptSources; hub?: HubLedgerO
 export type Vouch = (origin: SourceOrigin) => Promise<{ ok: true; dir?: string } | { ok: false; reason: string }>;
 
 const branchOf = (ref: string) => ref.replace(/^refs\/heads\//, "");
-const sameRepo = (first: string, second: string) => normalizeRepoKey(first) === normalizeRepoKey(second);
-
-const fetchedAsNamed = (repo: string) => validateRemoteRepo(repo).ok || (isAbsolute(repo) && !/\s/.test(repo) && normalize(repo) === repo);
+const sameRepo = (first: string, second: string) => normalizeRepoKey(first) === normalizeRepoKey(second) && fetchDestination(first) === fetchDestination(second);
 
 export function trustClassOf(ref: SourceRef, exempt: ExemptSources): Exclude<TrustClass, "engine"> {
   if (!fetchedAsNamed(ref.repo)) return "third-party";
   if (exempt.defaults.some((known) => sameRepo(known.repo, ref.repo) && known.ref.toLowerCase() === ref.ref.toLowerCase())) return "default";
   if (isFullCommitSha(ref.ref)) return "third-party";
   const branch = branchOf(ref.ref);
-  if (exempt.profile && normalizeRepoKey(ref.repo) === exempt.profile.repoKey && branch === exempt.profile.branch) return "profile";
+  if (exempt.profile?.destination && fetchDestination(ref.repo) === exempt.profile.destination && normalizeRepoKey(ref.repo) === exempt.profile.repoKey && branch === exempt.profile.branch) return "profile";
   if (exempt.teams.some((team) => sameRepo(team.repo, ref.repo) && branchOf(team.ref) === branch)) return "team";
   return "third-party";
 }

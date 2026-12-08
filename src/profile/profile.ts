@@ -322,7 +322,8 @@ export function checkMachine(file: Record<string, unknown>, path: string): Machi
   if (file.coder !== undefined && file.coder !== true) fail("coder must be true or left out");
   if (file.profileDir !== undefined && typeof file.profileDir !== "string") fail("profileDir must be a path");
   const source = file.profileSource;
-  if (source !== undefined && !(isRecord(source) && typeof source.repoKey === "string" && source.repoKey !== "" && typeof source.branch === "string" && source.branch !== "")) fail("profileSource needs the repoKey and branch of your profile");
+  const named = (value: unknown): value is string => typeof value === "string" && value !== "";
+  if (source !== undefined && !(isRecord(source) && named(source.repoKey) && named(source.branch) && (source.destination === undefined || named(source.destination)))) fail("profileSource needs the repoKey and branch of your profile, and a fetch address when it names one");
   if (file.devboxes !== undefined && !(Array.isArray(file.devboxes) && file.devboxes.every((host) => typeof host === "string"))) fail("devboxes must list SSH hosts");
   if (file.t3Environments !== undefined && !(isRecord(file.t3Environments) && Object.values(file.t3Environments).every((id) => typeof id === "string"))) fail("t3Environments must map SSH hosts to T3 environment ids");
   const setup = file.setup;
