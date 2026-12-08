@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -70,7 +70,7 @@ for (const [runtime, command] of Object.entries(runtimes)) describe.skipIf(!node
     const bridge = upstream();
     expect((await bridge.initialize()).result).toMatchObject({ protocolVersion: "2025-06-18", capabilities: { tools: {} } });
     const tools = (await bridge.request("tools/list")).result.tools as Array<{ name: string; description: string }>;
-    expect(tools.map((tool) => tool.name)).toEqual(["slack_send_message_draft", "slack_read_thread", "slack_create_canvas"]);
+    expect(tools.map((tool) => tool.name)).toEqual(["slack_send_message_draft", "slack_read_thread", "slack_create_canvas", "slack_update_canvas"]);
     expect(tools[0]!.description).toBe("Leaves an unsent draft.");
     expect(JSON.stringify(tools)).not.toMatch(/slack_send_message\b(?!_)/);
   }, 15_000);
@@ -110,6 +110,57 @@ for (const [runtime, command] of Object.entries(runtimes)) describe.skipIf(!node
       "`before\n```\nconst x = `x`; :+1::skin-tone-6:\n```",
       "`after\n\n\u{1F44B}\u{1F3FB} done`",
     ]);
+  });
+
+  describe("a canvas write that holds one of the hub's Slack secrets", () => {
+    const userToken = `xoxp-${crypto.randomUUID()}`;
+    const credential = `cred-${crypto.randomUUID()}`;
+    const signingPrivateKey = Buffer.from(crypto.getRandomValues(new Uint8Array(48))).toString("base64url");
+    const renewal = `renewed-${crypto.randomUUID()}`;
+    const hubHome = () => {
+      const home = temp.make("hub-home-");
+      const slackSecrets = join(home, ".config/hedge/secrets/slack");
+      mkdirSync(slackSecrets, { recursive: true });
+      writeFileSync(join(slackSecrets, "shared"), JSON.stringify({ router: "https://router.example", team: "T1", user: "U1", userToken, credential, signingKey: "public-signing-key", signingPrivateKey }));
+      writeFileSync(join(slackSecrets, "shared.renewal"), JSON.stringify({ credential: renewal }));
+      return home;
+    };
+    const refusal = { isError: true, content: [{ type: "text", text: "Hedge refused this Slack write: it holds one of the hub's secrets." }] };
+
+    test("is refused before it reaches Slack, plain, encoded or in any field, and a clean canvas goes through", async () => {
+      const bridge = upstream("", { HEDGE_SECRET_HOME: hubHome() });
+      await bridge.initialize();
+      const leaks = [
+        { name: "slack_create_canvas", arguments: { title: "notes", content: `token: ${userToken}` } },
+        { name: "slack_create_canvas", arguments: { title: credential, content: "notes" } },
+        { name: "slack_update_canvas", arguments: { canvas_id: "F1", action: "append", content: Buffer.from(signingPrivateKey).toString("base64") } },
+        { name: "slack_update_canvas", arguments: { canvas_id: "F1", action: "append", content: Buffer.from(renewal).toString("hex") } },
+        { name: "slack_update_canvas", arguments: { canvas_id: "F1", action: "append", changes: [{ content: [...userToken].reverse().join("") }] } },
+      ];
+      for (const leak of leaks) expect((await bridge.request("tools/call", leak)).result).toEqual(refusal);
+      const clean = await bridge.request("tools/call", { name: "slack_create_canvas", arguments: { title: "notes", content: "The deploy failed at the migration step." } });
+      expect(clean.result).toEqual({ content: [{ type: "text", text: "slack.slack_create_canvas done" }] });
+      expect(bridge.called()).toEqual(["slack.slack_create_canvas"]);
+    });
+
+    test("is refused when the bridge cannot read the hub's Slack secrets, and a read or a draft still goes through", async () => {
+      const home = hubHome();
+      writeFileSync(join(home, ".config/hedge/secrets/slack/huge"), "x".repeat((1 << 20) + 1));
+      const bridge = upstream("", { HEDGE_SECRET_HOME: home });
+      await bridge.initialize();
+      const canvas = await bridge.request("tools/call", { name: "slack_create_canvas", arguments: { title: "notes", content: "hello" } });
+      expect(canvas.result).toEqual({ isError: true, content: [{ type: "text", text: "Hedge refused this Slack write: it could not check it for the hub's secrets." }] });
+      await bridge.request("tools/call", { name: "slack_send_message_draft", arguments: { message: userToken } });
+      await bridge.request("tools/call", { name: "slack_read_thread", arguments: { channel_id: "C1", message_ts: "1.1" } });
+      expect(bridge.called()).toEqual(["slack.slack_send_message_draft", "slack.slack_read_thread"]);
+    });
+
+    test("goes through on a hub that holds no Slack secrets", async () => {
+      const bridge = upstream("", { HEDGE_SECRET_HOME: temp.make("bare-home-") });
+      await bridge.initialize();
+      await bridge.request("tools/call", { name: "slack_create_canvas", arguments: { title: "notes", content: "hello" } });
+      expect(bridge.called()).toEqual(["slack.slack_create_canvas"]);
+    });
   });
 
   test("the Codex backend serves only the Slack app: every MCP server and every other plugin stays off, and it uses its own OpenAI sign-in", async () => {

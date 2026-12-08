@@ -19,7 +19,10 @@ export type CodexApp = {
   renames?: Record<string, string>;
   account?: string;
   skinTones?: boolean;
+  secretCheckedTools?: string[];
 };
+
+export const secretHome = "/hedge-secrets";
 
 /**
  * A stdio MCP server that the gateway runs from a script on the hub. The gateway bundles the script for Node, and
@@ -40,6 +43,7 @@ export const slack: CodexApp = {
   refusal: "Hedge's Slack bridge only reads Slack, leaves unsent drafts, and writes canvases. Use slack_send_message_draft and let the person send it.",
   renames: { slack_send_message: "slack_send_message_draft" },
   skinTones: true,
+  secretCheckedTools: ["slack_create_canvas", "slack_update_canvas"],
 };
 
 export const gmail: CodexApp = {
@@ -126,6 +130,7 @@ function problem(value: Field): string | undefined {
   if (!text(value.refusal)) return "refusal must be a sentence";
   if (value.renames !== undefined && !(typeof value.renames === "object" && value.renames !== null && Object.values(value.renames).every(text))) return "renames must map tool names to tool names";
   if (value.skinTones !== undefined && typeof value.skinTones !== "boolean") return "skinTones must be true or false";
+  if (value.secretCheckedTools !== undefined && (!strings(value.secretCheckedTools) || !(value.secretCheckedTools as string[]).every((tool) => toolName.test(tool)))) return "secretCheckedTools must list exact tool names";
   if (value.account !== undefined && (typeof value.account !== "string" || !slug.test(value.account))) return "account must be lowercase letters, digits and dashes";
 }
 

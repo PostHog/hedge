@@ -2,7 +2,9 @@ import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { backendArguments, describe, parseUpstream, slack, toolAllowed, type CodexApp } from "./apps.ts";
+import { hubSecretValues } from "../../slack/lib/hub-secrets.ts";
+import { holdsValue } from "../../slack/lib/reply.ts";
+import { backendArguments, describe, parseUpstream, secretHome, slack, toolAllowed, type CodexApp } from "./apps.ts";
 import { lostCode, reAuthLine, signInLost } from "./sign-in-lost.ts";
 import { withUnicodeSkinTones } from "./skin-tones.ts";
 
@@ -99,8 +101,34 @@ async function discover() {
   return catalog = found;
 }
 
+const stringsIn = (value: unknown): string[] => {
+  if (typeof value === "string") return [value];
+  if (value && typeof value === "object") return Object.values(value).flatMap(stringsIn);
+  return [];
+};
+
+function hubSecretsOf(): string[] | undefined {
+  try {
+    return hubSecretValues(process.env.HEDGE_SECRET_HOME ?? secretHome);
+  } catch {
+    return undefined;
+  }
+}
+
+function secretProblem(name: string, args: Record<string, unknown>): string | undefined {
+  if (!app.secretCheckedTools?.includes(name)) return undefined;
+  const secrets = hubSecretsOf();
+  if (!secrets) return "it could not check it for the hub's secrets";
+  const texts = stringsIn(args);
+  return [...texts, texts.join("")].some((text) => holdsValue(text, secrets)) ? "it holds one of the hub's secrets" : undefined;
+}
+
+const refused = (text: string) => ({ isError: true, content: [{ type: "text", text }] });
+
 async function invoke(id: Id, params: { name: string; arguments?: Record<string, unknown> }) {
-  if (!toolAllowed(app, params.name)) return { isError: true, content: [{ type: "text", text: app.refusal }] };
+  if (!toolAllowed(app, params.name)) return refused(app.refusal);
+  const problem = secretProblem(params.name, params.arguments ?? {});
+  if (problem) return refused(`Hedge refused this ${app.title} write: ${problem}.`);
   if (!catalog.has(params.name) && !(await discover()).has(params.name)) throw new Error(`The ${app.title} app has no tool ${params.name}.`);
   if (cancelled.delete(id)) throw new Error(`The agent cancelled this ${app.title} call.`);
   active = id;

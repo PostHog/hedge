@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { LocalUpstream } from "./apps.ts";
+import { valuesDir } from "../../hub/lib/secret-store.ts";
+import { secretHome, type LocalUpstream } from "./apps.ts";
 import { browserGatewayUrl } from "./client.ts";
 import { declaredUpstreams } from "./declared.ts";
 import { container, dataDir, must, ownedContainer, prepareMcpHub, syncWhenReady, type Hub } from "./hub.ts";
@@ -51,9 +52,13 @@ async function localBundles(home: string): Promise<Bundle[]> {
   return bundles;
 }
 
-async function localMounts(home: string): Promise<Mount[]> {
+const slackSecrets = (home: string) => join(valuesDir(home), "slack");
+const slackSecretsMount = `${secretHome}/.config/hedge/secrets/slack`;
+
+async function hedgeMountsOf(home: string): Promise<Mount[]> {
   const upstreams = await localUpstreams(home);
-  const mounts: Mount[] = upstreams.length ? [{ Source: localDir(home), Destination: localMount }] : [];
+  const secrets = await realpath(slackSecrets(home)).catch(() => slackSecrets(home));
+  const mounts: Mount[] = [{ Source: secrets, Destination: slackSecretsMount }, ...(upstreams.length ? [{ Source: localDir(home), Destination: localMount }] : [])];
   for (const upstream of upstreams) mounts.push(...(await resolveMounts(upstream)).mounts);
   return mounts;
 }
@@ -85,8 +90,9 @@ export async function install(hub: Hub) {
   const environment = (await readFile(paths.environment, "utf8")).split("\n").filter(Boolean);
   const mounted = current?.Mounts?.some((mount) => mount.Destination === codexMount);
   await writeBundles(hub.home, await localBundles(hub.home));
-  const locals = await localMounts(hub.home);
-  if (current && (current.Image !== wanted || !mounted || !mountsCurrent(current.Mounts, locals) || !environment.every((line) => current!.Config.Env?.includes(line)))) {
+  await mkdir(slackSecrets(hub.home), { recursive: true, mode: 0o700 });
+  const mounts = await hedgeMountsOf(hub.home);
+  if (current && (current.Image !== wanted || !mounted || !mountsCurrent(current.Mounts, mounts) || !environment.every((line) => current!.Config.Env?.includes(line)))) {
     await must(hub, ["docker", "stop", container]);
     await must(hub, ["docker", "rm", container]);
     current = undefined;
@@ -97,7 +103,7 @@ export async function install(hub: Hub) {
     await must(hub, ["docker", "run", "-d", "--name", container, "--label", "org.hedge.service=mcphub", "--restart", "unless-stopped",
       "--user", `${hub.uid}:${hub.gid}`, "--security-opt", "no-new-privileges", "--cap-drop", "ALL", "--env-file", paths.environment,
       "-p", "127.0.0.1:3317:3000", "-v", `${directory}/data:/app/data`, "-v", `${directory}/logs:/app/logs`,
-      "-v", `${codexPackage(hub.home)}:${codexMount}:ro`, ...locals.flatMap((mount) => ["-v", `${mount.Source}:${mount.Destination}:ro`]), "--entrypoint", "node", image, "dist/index.js"]);
+      "-v", `${codexPackage(hub.home)}:${codexMount}:ro`, ...mounts.flatMap((mount) => ["-v", `${mount.Source}:${mount.Destination}:ro`]), "--entrypoint", "node", image, "dist/index.js"]);
   } else if (!current.State.Running) await must(hub, ["docker", "start", container]);
   await syncWhenReady(hub);
   hub.print(`MCPHub installed: ${baseUrl}/`);
@@ -124,8 +130,8 @@ export async function gatewayCurrent(hub: Hub) {
   const running = await ownedContainer(hub).catch(() => undefined);
   if (built.code || !running?.State.Running) return false;
   if (running.Image !== (JSON.parse(built.stdout) as Array<{ Id: string }>)[0]!.Id || !running.Mounts?.some((mount) => mount.Destination === codexMount)) return false;
-  const locals = await localMounts(hub.home).catch(() => undefined);
-  return Boolean(locals && mountsCurrent(running.Mounts, locals) && (await bundlesCurrent(await localBundles(hub.home))));
+  const mounts = await hedgeMountsOf(hub.home).catch(() => undefined);
+  return Boolean(mounts && mountsCurrent(running.Mounts, mounts) && (await bundlesCurrent(await localBundles(hub.home))));
 }
 
 export async function buildImage(hub: Hub, source = mcphubSource) {

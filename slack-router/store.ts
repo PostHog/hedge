@@ -2,10 +2,11 @@ import { SQL, type TransactionSQL } from "bun";
 import type { Counts } from "./counts.ts";
 import { shortcutEventPrefix } from "./events.ts";
 import type { Person } from "./routes.ts";
+import { markLifetimeMs } from "./wire.ts";
 
 export const storeDeadlineMs = 5_000;
 export const storeIdleInTransactionMs = 10_000;
-export const markLifetimeMs = 25 * 60 * 60_000;
+export { markLifetimeMs };
 export const unmarkedLifetimeMs = 30 * 24 * 60 * 60_000;
 export const unmarkedWriteMs = 500;
 export const statusLifetimeMs = 32 * 24 * 60 * 60_000;

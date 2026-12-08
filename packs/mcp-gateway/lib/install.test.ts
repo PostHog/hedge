@@ -28,8 +28,9 @@ function docker(container?: Record<string, unknown>) {
 const startCommand = (home: string, image: string) => ["docker", "run", "-d", "--name", "hedge-mcphub", "--label", "org.hedge.service=mcphub", "--restart", "unless-stopped",
   "--user", "1000:1000", "--security-opt", "no-new-privileges", "--cap-drop", "ALL", "--env-file", join(home, ".local/share/hedge-mcphub/runtime.env"),
   "-p", "127.0.0.1:3317:3000", "-v", `${join(home, ".local/share/hedge-mcphub")}/data:/app/data`, "-v", `${join(home, ".local/share/hedge-mcphub")}/logs:/app/logs`,
-  "-v", `${join(home, ".local/share/hedge/codex")}:/opt/hedge-codex:ro`, "--entrypoint", "node", image, "dist/index.js"];
-const codexMounted = [{ Destination: "/opt/hedge-codex" }];
+  "-v", `${join(home, ".local/share/hedge/codex")}:/opt/hedge-codex:ro`, "-v", `${join(home, ".config/hedge/secrets/slack")}:/hedge-secrets/.config/hedge/secrets/slack:ro`, "--entrypoint", "node", image, "dist/index.js"];
+const slackSecretsMounted = (home: string) => ({ Source: join(home, ".config/hedge/secrets/slack"), Destination: "/hedge-secrets/.config/hedge/secrets/slack" });
+const codexMounted = (home: string) => [{ Destination: "/opt/hedge-codex" }, slackSecretsMounted(home)];
 
 test("install runs only on Linux", async () => {
   await expect(install(fakeHub(hubHome(), { platform: "darwin" }))).rejects.toThrow("Install MCPHub on the Linux hub.");
@@ -58,7 +59,7 @@ test("install keeps a running container of the same image, starts a stopped one,
   const label = { "org.hedge.service": "mcphub" };
   const image = (calls: RunCall[]) => calls[0]!.command[3]!;
   const sameImage = (home: string, running: boolean) => {
-    const fake: ReturnType<typeof fakeRun> = fakeRun((call) => docker({ Config: { Labels: label, Env: environmentOf(home) }, Image: `sha256:${image(fake.calls)}`, State: { Running: running }, Mounts: codexMounted })(call));
+    const fake: ReturnType<typeof fakeRun> = fakeRun((call) => docker({ Config: { Labels: label, Env: environmentOf(home) }, Image: `sha256:${image(fake.calls)}`, State: { Running: running }, Mounts: codexMounted(home) })(call));
     return fake;
   };
   const keptHome = hubHome();
@@ -70,7 +71,7 @@ test("install keeps a running container of the same image, starts a stopped one,
   await install(fakeHub(stoppedHome, { run: stopped.run }));
   expect(stopped.calls.filter((call) => !call.command.includes("inspect")).map((call) => call.command)).toEqual([["docker", "start", "hedge-mcphub"]]);
   const home = hubHome();
-  const old = fakeRun(docker({ Config: { Labels: label }, Image: "sha256:older", State: { Running: true }, Mounts: codexMounted }));
+  const old = fakeRun(docker({ Config: { Labels: label }, Image: "sha256:older", State: { Running: true }, Mounts: codexMounted(home) }));
   await install(fakeHub(home, { run: old.run }));
   expect(old.calls.filter((call) => !call.command.includes("inspect")).map((call) => call.command)).toEqual([["docker", "stop", "hedge-mcphub"], ["docker", "rm", "hedge-mcphub"], startCommand(home, image(old.calls))]);
 });
@@ -80,6 +81,14 @@ test("install replaces a container of the same image that cannot reach the hub's
   const fake: ReturnType<typeof fakeRun> = fakeRun((call) => docker({ Config: { Labels: { "org.hedge.service": "mcphub" }, Env: environmentOf(home) }, Image: `sha256:${fake.calls[0]!.command[3]}`, State: { Running: true }, Mounts: [] })(call));
   await install(fakeHub(home, { run: fake.run }));
   expect(fake.calls.filter((call) => !call.command.includes("inspect")).map((call) => call.command)).toEqual([["docker", "stop", "hedge-mcphub"], ["docker", "rm", "hedge-mcphub"], startCommand(home, fake.calls[0]!.command[3]!)]);
+});
+
+test("install mounts the hub's Slack secrets folder read-only, so the Slack bridge can check canvas writes, and replaces a container without it", async () => {
+  const home = hubHome();
+  const fake: ReturnType<typeof fakeRun> = fakeRun((call) => docker({ Config: { Labels: { "org.hedge.service": "mcphub" }, Env: environmentOf(home) }, Image: `sha256:${fake.calls[0]!.command[3]}`, State: { Running: true }, Mounts: [{ Destination: "/opt/hedge-codex" }] })(call));
+  await install(fakeHub(home, { run: fake.run }));
+  expect(fake.calls.filter((call) => !call.command.includes("inspect")).map((call) => call.command)).toEqual([["docker", "stop", "hedge-mcphub"], ["docker", "rm", "hedge-mcphub"], startCommand(home, fake.calls[0]!.command[3]!)]);
+  expect(statSync(join(home, ".config/hedge/secrets/slack")).mode & 0o777).toBe(0o700);
 });
 
 test("installing again on a hub that an older Hedge installed at its HTTPS host moves MCPHub to loopback and keeps every secret", async () => {
