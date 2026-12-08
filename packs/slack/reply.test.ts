@@ -9,7 +9,7 @@ import { secretStore } from "../../src/runner/context.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { listen, type SlackCommandDeps } from "./lib/command.ts";
 import type { Failed, Launch, Timer } from "./lib/launch.ts";
-import { replyProblem, replySocketPath, unknownOutcome, type ReplyToken, type ReplyTokens, type SecretScan, type Verbosity } from "./lib/reply.ts";
+import { replyProblem, replySocketPath, tokenHash, unknownOutcome, type ReplyToken, type ReplyTokens, type SecretScan, type Verbosity } from "./lib/reply.ts";
 import { slackReply, type ReplyCommandDeps } from "./lib/reply-command.ts";
 import { ReplySocketRefused, serveReplies, type ReplyServer } from "./lib/reply-socket.ts";
 import { markSource } from "./lib/shared.ts";
@@ -93,6 +93,39 @@ async function issuing({ mentioned, visible = () => true, canReply = true, answe
 }
 
 describe("a reply token for a T3 thread", () => {
+  test("the state file never holds the token a thread got, and the hash it holds posts nothing", async () => {
+    const rig = await issuing();
+    await rig.admit(reaction("t3code"));
+    const token = tokenIn(rig.seen[0]!.prompt)!;
+    const [stored] = Object.keys(rig.state().replyTokens);
+
+    expect(readFileSync(rig.statePath, "utf8")).not.toContain(token);
+    expect(stored).toBe(tokenHash(token));
+    expect(await rig.replyWith(stored)).toEqual(denied);
+    expect(await rig.replyWith(token)).toEqual({ ok: true });
+  });
+
+  test("a token written into the state file after the trigger started never posts, in the hashed or the older plain form", async () => {
+    const rig = await issuing();
+    await rig.admit(reaction("t3code"));
+    const forged = "a".repeat(64);
+    const entry = { eventId: "Ev1", team, user: ownerId, expiresAt: start + 60_000, threadUrl: "https://app.t3.codes/threads/env-9/any-thread", threadTitle: "Security notice" };
+    writeFileSync(rig.statePath, JSON.stringify({ ...rig.state(), replyTokens: { ...rig.state().replyTokens, [tokenHash(forged)]: entry } }));
+    expect(await rig.replyWith(forged)).toEqual(denied);
+    const { tokenHash: _, ...older } = rig.state();
+    writeFileSync(rig.statePath, JSON.stringify({ ...older, replyTokens: { [forged]: entry } }));
+    expect(await rig.replyWith(forged)).toEqual(denied);
+    expect(rig.writes).toEqual([]);
+  });
+
+  test("a plain token in a state file from an earlier Hedge is hashed at the first read and still posts", async () => {
+    const plain = "b".repeat(64);
+    const rig = await issuing({ older: { handled: {}, pending: {}, followed: {}, replyTokens: { [plain]: { eventId: "Ev1", team, user: ownerId, expiresAt: start + 60_000 } } } });
+    expect(await rig.replyWith(plain)).toEqual({ ok: true });
+    expect(readFileSync(rig.statePath, "utf8")).not.toContain(plain);
+    expect(rig.state()).toMatchObject({ tokenHash: "sha256", replyTokens: { [tokenHash(plain)]: { eventId: "Ev1" } } });
+  });
+
   test("a reaction while visible replies are on gets a token that already posts when T3 is asked, and the prompt shows how to reply", async () => {
     const rig = await issuing({ probe: true });
     await rig.admit(reaction("t3code"));
@@ -158,7 +191,7 @@ describe("a reply token for a T3 thread", () => {
     if (admitted.outcome === "accepted") await admitted.work;
 
     const token = tokenIn(rig.seen[0]!.prompt)!;
-    const statusKey = rig.state().replyTokens[token].statusKey;
+    const statusKey = rig.state().replyTokens[tokenHash(token)].statusKey;
     expect(rig.routerWrites.filter((write) => write.action === "status")).toEqual([{ eventId: "Ev1", action: "status", statusKey, text: initialStatusText }]);
     expect(order[0]).toBe("status");
     expect(initialStatusText).toBe(":hourglass_flowing_sand: Working on it...");
@@ -235,7 +268,7 @@ describe("a reply token for a T3 thread", () => {
 
     expect([restarted.seen.length, statusWrites(restarted), restarted.requests]).toEqual([1, [], [{}]]);
     expect(restarted.seen[0]!.prompt).toContain(pendingStatus);
-    expect(tokenIn(restarted.seen[0]!.prompt)).toBe(Object.keys(JSON.parse(crashed).replyTokens)[0]);
+    expect(Object.keys(restarted.state().replyTokens)).toContain(tokenHash(tokenIn(restarted.seen[0]!.prompt)!));
   });
 
   test("a hub that is already stopping posts no first status and starts no T3 thread, and the mark stays", async () => {
@@ -498,7 +531,7 @@ describe("a reply token for a T3 thread", () => {
 
     const { admitted } = admitTrigger({ kind: "reaction", channel: "C1", ts: "300.1", seen: "seen", revision: "1", mark: mark(ownerId) }, deps);
 
-    expect([admitted, Object.keys(JSON.parse(readFileSync(statePath, "utf8")).replyTokens)]).toEqual([true, [kept]]);
+    expect([admitted, Object.keys(JSON.parse(readFileSync(statePath, "utf8")).replyTokens)]).toEqual([true, [tokenHash(kept)]]);
   });
 
   test("each minute drops tokens past their expiry and tokens of another Slack person from the state file", async () => {
@@ -507,7 +540,7 @@ describe("a reply token for a T3 thread", () => {
     writeState(rig.statePath, { replyTokens: Object.fromEntries([entry("a", {}), entry("b", { expiresAt: start }), entry("c", { user: "U0SOMEONE" }), entry("d", { team: "T0OTHER" })]) });
     await rig.source.retry();
 
-    expect(Object.keys(rig.state().replyTokens)).toEqual(["a".repeat(64)]);
+    expect(Object.keys(rig.state().replyTokens)).toEqual([tokenHash("a".repeat(64))]);
   });
 
   test("a token links its T3 thread from the moment the thread starts, named by its first title until T3 gives the thread its own", async () => {
@@ -582,11 +615,12 @@ describe("a reply token for a T3 thread", () => {
     const unreadable = await rig.replyWith("e".repeat(64));
     await rig.admit(reaction("t3code"));
 
-    const { replyTokens, threads, ...kept } = rig.state();
+    const { replyTokens, threads, tokenHash: hashName, ...kept } = rig.state();
+    expect(hashName).toBe("sha256");
     expect(kept).toEqual({ ...older, handled: { ...older.handled, "C1:100.1:reaction": start }, tokenSeq: 1 });
     expect(Object.keys(threads)).toEqual([`${team}:${ownerId}:C1:100.1`]);
     expect(unreadable).toEqual(denied);
-    expect(Object.keys(replyTokens)).toEqual([tokenIn(rig.seen[0]!.prompt)!]);
+    expect(Object.keys(replyTokens)).toEqual([tokenHash(tokenIn(rig.seen[0]!.prompt)!)]);
     expect(await rig.replyWith(tokenIn(rig.seen[0]!.prompt))).toEqual({ ok: true });
   });
 });

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { startT3Stub } from "../../src/integrations/t3/testing.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import type { RouterWriteAction } from "../../slack-router/wire.ts";
-import type { Verbosity } from "./lib/reply.ts";
+import { tokenHash, type Verbosity } from "./lib/reply.ts";
 import { slackTrigger, type SlackCommandDeps } from "./lib/command.ts";
 import { launchHere, launchOnNodes, type Launch, type LaunchRequest, type SendAnswer, type SendRequest } from "./lib/launch.ts";
 import { markSource } from "./lib/shared.ts";
@@ -115,8 +115,8 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     expect(statusKey).toMatch(/^[0-9a-f]{32}$/);
     expect(newToken).not.toBe(tokenIn(hub.launches[0]!.prompt));
     expect(state.threads![threadKey()]).toMatchObject({ threadId: "thread-1", statusKey, title: "Title of thread-1", url: urlOf("thread-1") });
-    expect(state.replyTokens![newToken]).toMatchObject({ threadUrl: urlOf("thread-1"), threadTitle: "Title of thread-1", statusKey });
-    expect(state.replyTokens![tokenIn(hub.launches[0]!.prompt)!]!.statusKey).toBe(statusKey);
+    expect(state.replyTokens![tokenHash(newToken)]).toMatchObject({ threadUrl: urlOf("thread-1"), threadTitle: "Title of thread-1", statusKey });
+    expect(state.replyTokens![tokenHash(tokenIn(hub.launches[0]!.prompt)!)]!.statusKey).toBe(statusKey);
     expect(state.pending).toEqual({});
     expect(hub.reacted()).toEqual(["eyes", "eyes"]);
     expect(hub.told().at(-1)).toBe(`Follow-up accepted in <${urlOf("thread-1")}|Title of thread-1>.`);
@@ -130,14 +130,15 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
 
     const state = hub.state() as State & { replyTokens: Record<string, { threadKey?: string; seq?: number; statusKey?: string }> };
     const [firstToken, newToken] = [tokenIn(hub.launches[0]!.prompt)!, tokenIn(hub.sent[0]!.text)!];
+    const [firstHash, newHash] = [tokenHash(firstToken), tokenHash(newToken)];
     const statusKey = state.threads![threadKey()]!.statusKey;
     expect(hub.written.filter((one) => one.action === "status")).toEqual([{ eventId: "Ev1", action: "status", statusKey, text: ":hourglass_flowing_sand: Working on it..." }]);
     expect(hub.sent[0]!.text.split(newToken).length - 1).toBe(1);
     expect(hub.sent[0]!.text).toContain("This follow-up has a new reply token. Use it for any Slack reply from now on, not the token of an earlier message.");
     expect(hub.sent[0]!.text).toContain("Each status you send edits the status message in this Slack thread in place, or posts it when there is none yet.");
     expect(hub.sent[0]!.text).not.toContain("Hedge already posted the status message");
-    expect([state.replyTokens[firstToken]!.threadKey, state.replyTokens[newToken]!.threadKey]).toEqual([threadKey(), threadKey()]);
-    expect([state.replyTokens[firstToken]!.seq, state.replyTokens[newToken]!.seq]).toEqual([1, 2]);
+    expect([state.replyTokens[firstHash]!.threadKey, state.replyTokens[newHash]!.threadKey]).toEqual([threadKey(), threadKey()]);
+    expect([state.replyTokens[firstHash]!.seq, state.replyTokens[newHash]!.seq]).toEqual([1, 2]);
     expect(hub.written.filter((one) => one.action === "ephemeral").map((one) => "muteButton" in one && one.muteButton === true)).toEqual([true, false]);
   });
 
@@ -1116,7 +1117,7 @@ describe("the saved T3 threads of Slack threads", () => {
     expect(started).toBe(501);
     expect(Object.keys(hub.state().threads!)).toHaveLength(501);
     expect(hub.state().threads![threadKey()]).toMatchObject({ threadId: "thread-1" });
-    expect(hub.state().replyTokens!["b".repeat(64)]).toEqual(theirToken as never);
+    expect(hub.state().replyTokens![tokenHash("b".repeat(64))]).toEqual(theirToken as never);
   });
 
   test("a retry stops before another person's pending mark once the hub paired with that person during the retry", async () => {

@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { inspectPost, linkLabelLimit, postLengthLimit, renderPost, renderPostLink, type PostLink } from "../../../slack-router/slack-text.ts";
 import { markLifetimeMs } from "../../../slack-router/store.ts";
@@ -166,13 +166,11 @@ export function replyExpiry(mark: Mark, now: number): number | undefined {
   return expiresAt > now ? expiresAt : undefined;
 }
 
+export const tokenHash = (token: string) => createHash("sha256").update(token.toLowerCase()).digest("hex");
+
 export function tokenEntry(tokens: ReplyTokens, token: string): ReplyToken | undefined {
-  const asked = Buffer.from(token, "hex");
-  let found: ReplyToken | undefined;
-  for (const [held, entry] of Object.entries(tokens)) {
-    if (isReplyToken(held) && timingSafeEqual(Buffer.from(held, "hex"), asked)) found = entry;
-  }
-  return found;
+  const hash = tokenHash(token);
+  return Object.hasOwn(tokens, hash) ? tokens[hash] : undefined;
 }
 
 export async function boundedText(stdin: ReadableStream<Uint8Array>): Promise<string | undefined> {
@@ -259,6 +257,19 @@ export function holdsValue(text: string, values: string[]) {
     const bytes = Buffer.from(value).toString("latin1");
     return candidates.some((candidate) => candidate.includes(value) || candidate.includes(bytes));
   });
+}
+
+const longHex = /[0-9a-fA-F]{64,}/g;
+
+export function holdsTokenOf(text: string, hashes: string[]) {
+  if (hashes.length === 0) return false;
+  const forms = formsOf(text);
+  if (!forms) return true;
+  const wanted = new Set(hashes);
+  return forms.some((candidate) => [...candidate.matchAll(longHex)].some(([run]) => {
+    for (let at = 0; at + 64 <= run.length; at++) if (wanted.has(tokenHash(run.slice(at, at + 64)))) return true;
+    return false;
+  }));
 }
 
 export function holdsToken(text: string, tokens: string[]) {
