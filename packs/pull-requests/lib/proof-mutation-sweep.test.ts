@@ -10,11 +10,14 @@ const oneWayDoor = `## Merge risk\n\n<!-- merge-risk -->\n**Merge risk: medium**
 async function reviewedPr(body: string) {
   const pr = await checkout();
   pr.pullRequestState({ body });
+  await pr.advanceBase("names.txt", "ada\ngrace\n");
+  await pr.git("merge", "-q", "--ff-only", "main");
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "the greeting has no runtime");
   const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "greet");
   await pr.commit("feature.txt", "greet\nwave\n");
   await pr.commit("shared.txt", "one\ntwo\n");
+  await pr.commit("names.txt", "ada\n");
   await pr.commit("greet.test.ts", "expect(greet()).toBe(\"hi\");\n");
   for (const file of ["findings.md", "responses.md"]) rmSync(join(pr.repository, file), { force: true });
   return { pr, reviewed };
