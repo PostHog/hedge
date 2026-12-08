@@ -15,7 +15,7 @@ export type EvalCase = {
 };
 type Place = { file: string; line: number };
 type Finding = { place?: Place; blocks: boolean };
-type Reviewer = { build: (evalCase: EvalCase, setting: { diffFile: string; home: string; rubric: string }) => string; findings: (answer: string) => Finding[] };
+type Reviewer = { build: (evalCase: EvalCase, setting: { diffFile: string; home: string; rubric: string }) => string; findings: (answer: string) => Finding[] | undefined };
 
 const lineWindow = 5;
 const readLimit = 30 * 60_000;
@@ -26,11 +26,15 @@ const finalRead: Reviewer = {
     title: evalCase.title, body: evalCase.body, rubric, references: skillReferences(home), reviewRules: evalCase.reviewRules ?? "",
     lens: panelLenses.get("correctness")!.text, deltaOnly: "quiet", answered: earlierAnswers(evalCase.reads, historyCap),
   }),
-  findings: (answer) => reviewedFindings(answer).map((text) => {
-    const fields = fieldsOutsideCode(text) ?? [text];
-    const severity = statedSeverity(fields);
-    return { place: placeIn(fields.join(" | ")), blocks: severity === "blocker" || severity === "major" };
-  }),
+  findings: (answer) => {
+    const items = reviewedFindings(answer);
+    if (items.some((text) => !fieldsOutsideCode(text))) return undefined;
+    return items.map((text) => {
+      const fields = fieldsOutsideCode(text)!;
+      const severity = statedSeverity(fields);
+      return { place: placeIn(fields.join(" | ")), blocks: severity === "blocker" || severity === "major" };
+    });
+  },
 };
 
 const reviewers: Record<string, Reviewer> = { final: finalRead };
@@ -38,7 +42,7 @@ const reviewers: Record<string, Reviewer> = { final: finalRead };
 class UsageError extends Error {}
 
 function placeIn(text: string): Place | undefined {
-  const match = /(?<![\w./@-])([\w./@-]+\.[\w]+):(\d+)/.exec(text);
+  const match = /(?<![\w./@-])([\w./@-]*[\w@-]):(\d+)/.exec(text);
   return match ? { file: match[1]!, line: Number(match[2]) } : undefined;
 }
 
@@ -85,7 +89,10 @@ async function loadCases(folder: string) {
   return Promise.all(files.map(async (file) => parsedCase(JSON.parse(await readFile(join(folder, file), "utf8")), join(folder, file))));
 }
 
-const probeCase: EvalCase = { id: "probe", kind: "probe", title: "", body: "", from: "", commit: "", diff: "", reads: [], mustFind: [], mustNotRaise: [], verdict: "clean" };
+const probeCase: EvalCase = {
+  id: "probe", kind: "probe", title: "Probe", body: "Probe", from: "0000000", commit: "1111111", diff: "+probe\n", reviewRules: "Probe",
+  reads: [{ name: "1", findings: "- major | probe.ts:1 | Probe | anchor: probe", responses: "1. fixed: probe" }], mustFind: [], mustNotRaise: [], verdict: "clean",
+};
 
 const hashOf = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 12);
 
@@ -96,6 +103,7 @@ function reviewerRow(model: string): ModelRow {
 async function readCase(evalCase: EvalCase, reviewer: Reviewer, row: ModelRow, home: string, rubric: string, env: Record<string, string | undefined>) {
   const scratch = await mkdtemp(join(tmpdir(), "hedge-proof-eval-"));
   try {
+    Bun.spawnSync(["git", "init", "-q", scratch]);
     const diffFile = join(scratch, "diff.patch");
     await writeFile(diffFile, evalCase.diff);
     const prompt = reviewer.build(evalCase, { diffFile, home, rubric });
@@ -133,8 +141,9 @@ export async function runEval(args: string[], env: Record<string, string | undef
   const row = reviewerRow(model);
   const scored = await Promise.all(cases.map(async (evalCase) => {
     const answer = await readCase(evalCase, reviewer, row, home, rubric, env);
-    const score = scoreRead(evalCase, answer.ok ? reviewer.findings(answer.text) : []);
-    return { id: evalCase.id, kind: evalCase.kind, expected: evalCase.verdict, ...score, tokens: answer.ok ? tokensOf(answer.usage) : 0, ...answer.ok ? { answer: answer.text } : { error: answer.cause } };
+    const findings = answer.ok ? reviewer.findings(answer.text) : undefined;
+    const error = answer.ok ? (findings ? undefined : "the answer lists no findings and does not say No findings.") : answer.cause;
+    return { id: evalCase.id, kind: evalCase.kind, expected: evalCase.verdict, ...scoreRead(evalCase, findings ?? []), tokens: answer.ok ? tokensOf(answer.usage) : 0, ...answer.ok ? { answer: answer.text } : {}, ...error ? { error } : {} };
   }));
   const summary = summaryOf(scored);
   const promptHash = hashOf(reviewer.build(probeCase, { diffFile: "diff.patch", home, rubric }));

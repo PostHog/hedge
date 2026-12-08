@@ -20,7 +20,9 @@ beforeEach(() => {
   writeFileSync(join(scratch, "home/.agents/guides/coding-standards.md"), "Keep it simple.\n");
   writeFileSync(join(bin, "codex"), `#!/bin/sh
 out=""
-while [ $# -gt 0 ]; do [ "$1" = "-o" ] && out="$2"; shift; done
+cwd=""
+while [ $# -gt 0 ]; do [ "$1" = "-o" ] && out="$2"; [ "$1" = "-C" ] && cwd="$2"; shift; done
+if ! git -C "$cwd" rev-parse --git-dir >/dev/null 2>&1; then echo "Not inside a trusted directory and --skip-git-repo-check was not specified." >&2; exit 1; fi
 prompt=$(cat)
 marker=$(printf '%s' "$prompt" | grep -o 'eval-case-[a-z-]*' | head -n 1)
 printf '%s' "$prompt" > "$PROMPTS/$marker.txt"
@@ -117,13 +119,25 @@ test("the reviewer gets the real final-read prompt: the case's diff, its fixed f
   expect(prompt).toContain("<pr-title>Fix prompt</pr-title>");
 });
 
-test("a read that fails is reported and fails the run", async () => {
+test("a read that fails, or answers in prose with no finding list, is reported and fails the run", async () => {
   evalCase("silent", { verdict: "clean" });
+  evalCase("refusal", { verdict: "clean" });
+  answer("refusal", "I cannot perform this review because the source files are unavailable.");
 
   const { code, report } = await evaluate();
 
   expect(code).toBe(1);
-  expect(report.summary.failed).toEqual(["silent: empty answer"]);
+  expect(report.summary.failed.sort()).toEqual(["refusal: the answer lists no findings and does not say No findings.", "silent: empty answer"]);
+});
+
+test("a location without a file extension is matched too", async () => {
+  evalCase("dockerfile", { verdict: "blocks", mustFind: [{ at: "Dockerfile:3", what: "The image lacks the credential file", critical: true }] });
+  answer("dockerfile", "- blocker | Dockerfile:3 | The final stage lacks the credential file | anchor: COPY . .");
+
+  const { code, report } = await evaluate();
+
+  expect(code).toBe(0);
+  expect(report.cases[0]).toMatchObject({ found: ["Dockerfile:3"], missed: [] });
 });
 
 test("the script refuses without a fixture folder, a known prompt, a reviewer model, or well-formed cases", async () => {
