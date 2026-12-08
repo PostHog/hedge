@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ModelRow } from "../packs/base/lib/models.ts";
 import { answeredFindings, earlierAnswers, fieldsOutsideCode, statedSeverity, type FinishedRead } from "../packs/pull-requests/lib/proof-findings.ts";
-import { askModel, readRubric, skillReferences, type Usage } from "../packs/pull-requests/lib/proof-models.ts";
+import { askModel, readRubric, skillReferences, type ModelAnswer, type Usage } from "../packs/pull-requests/lib/proof-models.ts";
 import { panelLenses } from "../packs/pull-requests/lib/proof-panel.ts";
 import { historyCap, reviewedDiff, reviewPrompt } from "../packs/pull-requests/lib/proof-review.ts";
 import { parseVerify, submittedFixes, verifiedFindings, verifyPrompt } from "../packs/pull-requests/lib/proof-verify.ts";
@@ -116,15 +116,23 @@ function reviewerRow(model: string): ModelRow {
   return { role: "review", work: "Review eval", provider: model.startsWith("claude") ? "claude" : "codex", model, effort: "high" };
 }
 
-async function readCase(evalCase: EvalCase, reviewer: Reviewer, row: ModelRow, home: string, rubric: string, env: Record<string, string | undefined>) {
+async function readCase(evalCase: EvalCase, reviewer: Reviewer, row: ModelRow, setting: { home: string; rubric: string; checkout?: string }, env: Record<string, string | undefined>): Promise<ModelAnswer> {
+  const { home, rubric, checkout } = setting;
   const scratch = await mkdtemp(join(tmpdir(), "hedge-proof-eval-"));
+  const folder = join(scratch, "checkout");
   try {
-    Bun.spawnSync(["git", "init", "-q", scratch]);
+    const ready = checkout
+      ? Bun.spawnSync(["git", "-C", checkout, "worktree", "add", "-q", "--detach", folder, evalCase.commit])
+      : Bun.spawnSync(["git", "init", "-q", folder]);
+    if (!ready.success) return { ok: false, cause: `git cannot check out ${evalCase.commit}: ${ready.stderr.toString().trim()}`, model: row.model };
     const diffFile = join(scratch, "diff.patch");
     await writeFile(diffFile, evalCase.diff);
     const prompt = reviewer.build(evalCase, { diffFile, home, rubric });
-    return await askModel("reviewer", row, { prompt, cwd: scratch, readable: [join(home, ".agents/skills")] }, env, readLimit);
-  } finally { await rm(scratch, { recursive: true, force: true }); }
+    return await askModel("reviewer", row, { prompt, cwd: folder, readable: [join(home, ".agents/skills"), scratch] }, env, readLimit);
+  } finally {
+    if (checkout) Bun.spawnSync(["git", "-C", checkout, "worktree", "remove", "--force", folder]);
+    await rm(scratch, { recursive: true, force: true });
+  }
 }
 
 function summaryOf(scored: (ReturnType<typeof scoreRead> & { id: string; expected: string; tokens: number; error?: string })[]) {
@@ -144,6 +152,12 @@ function summaryOf(scored: (ReturnType<typeof scoreRead> & { id: string; expecte
   };
 }
 
+function checkoutOf(folder: string | undefined) {
+  const top = folder ? Bun.spawnSync(["git", "-C", folder, "rev-parse", "--show-toplevel"]) : undefined;
+  if (!top?.success) throw new UsageError("--checkout takes a Git checkout of the cases' repository");
+  return top.stdout.toString().trim();
+}
+
 export async function runEval(args: string[], env: Record<string, string | undefined>) {
   const name = args[args.indexOf("--prompt") + 1] ?? "";
   const reviewer = args.includes("--prompt") ? reviewers[name] : undefined;
@@ -151,19 +165,20 @@ export async function runEval(args: string[], env: Record<string, string | undef
   if (!env.HEDGE_EVAL_FIXTURES) throw new UsageError("HEDGE_EVAL_FIXTURES names the folder of eval cases");
   const model = env.HEDGE_PROOF_REVIEWER_MODEL;
   if (!model) throw new UsageError("HEDGE_PROOF_REVIEWER_MODEL names the reviewer model, such as gpt-6.1-sol");
+  const checkout = args.includes("--checkout") ? checkoutOf(args[args.indexOf("--checkout") + 1]) : undefined;
   const cases = await loadCases(env.HEDGE_EVAL_FIXTURES);
   const home = env.HOME ?? homedir();
   const rubric = await readRubric(home);
   const row = reviewerRow(model);
   const scored = await Promise.all(cases.map(async (evalCase) => {
-    const answer = await readCase(evalCase, reviewer, row, home, rubric, env);
+    const answer = await readCase(evalCase, reviewer, row, { home, rubric, checkout }, env);
     const findings = answer.ok ? reviewer.findings(answer.text, evalCase) : answer.cause;
     const error = typeof findings === "string" ? findings : undefined;
     return { id: evalCase.id, kind: evalCase.kind, expected: evalCase.verdict, ...scoreRead(evalCase, error ? [] : findings as Finding[]), tokens: answer.ok ? tokensOf(answer.usage) : 0, ...answer.ok ? { answer: answer.text } : {}, ...error ? { error } : {} };
   }));
   const summary = summaryOf(scored);
   const promptHash = hashOf(reviewer.build(probeCase, { diffFile: "diff.patch", home, rubric }));
-  return { report: { prompt: name, promptHash, model, summary, cases: scored }, passed: !summary.failed.length && !summary.missedCritical.length };
+  return { report: { prompt: name, promptHash, model, ...checkout ? { checkout: true } : {}, summary, cases: scored }, passed: !summary.failed.length && !summary.missedCritical.length };
 }
 
 if (import.meta.main) {
