@@ -1306,6 +1306,7 @@ function hashedTokens(state: Record<string, unknown>, pending: Record<string, Pe
     delete entry.replyTokenHash;
     delete entry.earlierTokenHashes;
     delete entry.replyToken;
+    delete entry.earlierTokens;
     const current = isReplyToken(replyTokenHash) ? replyTokenHash : isReplyToken(replyToken) ? hashOf(replyToken) : undefined;
     if (current) entry.replyToken = current;
     const earlier = hashList(earlierTokenHashes);

@@ -16,7 +16,7 @@ import { ackEmoji, capturedEmoji, capturingEmoji, clockSkewMs } from "./marker.t
 import { authTest, slackApiBase, type Sleep } from "./slack.ts";
 import { Interrupted, secretReader, type ReadSecret, type SecretReader } from "./secret.ts";
 import { mentionPager, pagerSettingsProblem, type Page, type Pager, type PagerSettings } from "./pager.ts";
-import { upgradeOwnAppState, takeTurn, UnsafeTriggerState, type Capture, type Owner, type Share, type Shared, type Upgrade } from "./trigger.ts";
+import { upgradeOwnAppState, takeTurn, trustStoredTokens, UnsafeTriggerState, type Capture, type Owner, type Share, type Shared, type Upgrade } from "./trigger.ts";
 import { checkedPairing, liveGrant, sharedLink, sharedSecret, shownTeam, shownUser, type Deadline, type Link, type PairingSettings, type SharedLinkDeps } from "./shared-link.ts";
 import { pairAgain, pairWithRouter, PairingEnded, routerAddress, type Pairing as RouterGrant, type PairingEvent, type Refusal } from "./router-client.ts";
 import { codeFiles, type CodeFiles } from "./code-file.ts";
@@ -301,6 +301,7 @@ function tellOwnAppLeftovers(deps: SlackCommandDeps, { owner, now, log }: Logged
   let upgrade: Upgrade;
   try {
     upgrade = upgradeOwnAppState(statePath, now());
+    trustStoredTokens(statePath);
   } catch (error) {
     if (error instanceof UnsafeTriggerState) return log(error.message);
     throw error;
