@@ -67,15 +67,14 @@ Below the base budget, --agent also runs a read hedge would not start alone: a r
 final read of a HEAD the gate already carries. After three final reads in a row that each find a blocker or major the PR
 introduced, non-override reads wait for a scope decision that cuts the failing mechanism, whose question ends with the last of
 those reads and a digest of its commit and findings, as the refusal prints.
-In mode supervised and mode auto, the user's --override runs a read past the base budget or agent ceiling (and after a clean round):
+In every mode, the user's --override runs a read past the base budget or agent ceiling (and after a clean round):
 in mode supervised, when hedge proof asks for it, ask the question it prints with your question tool, with the options "Run one more round" and
-"Stop here"; in mode auto, never solicit that card and confirm it with your question tool only when the user asks for another round. Only their choice of "Run one more round" there counts, quoted with the date they gave it, for example
+"Stop here"; in mode auto and mode full, never solicit that card and confirm it with your question tool only when the user asks for another round, without switching modes. Use the question hedge proof prints when it prints one; otherwise start the question with "Run one more review round? <owner/repo>#<n>:" using plain owner/repo#n (not a Markdown link), with the same two options. In mode full, a human --override does not consume a confirmation read, and an unrecorded confirmation read refuses --override until it is retried without --override. Only their choice of "Run one more round" there counts, quoted with the date they gave it (quote the full label when it ends with " (Recommended)"), for example
 --override '2026-10-24 "Run one more round"'. --thread names the T3 thread where they answered and defaults to this
 one (T3CODE_THREAD_ID). A typed message, a refusal, or a general rule, such as "ship everything autonomously", does
 not answer a round. The question names the PR, and an answer to the question of another PR does not count. The
 answer lands in the decision ledger as a 👤 review decision; one answer records one decision and starts one round.
---agent lands in the ledger as a 🤖 review decision, refused in mode supervised; mode full refuses --override, since it
-asks the user nothing. --standing is its old name. The round keeps the decision. List decisions
+--agent lands in the ledger as a 🤖 review decision, refused in mode supervised. --standing is its old name. The round keeps the decision. List decisions
 with hedge decision list.
 A round starts only once its decision is in the ledger. A round that holds a decision stays reserved until the
 ledger holds another decision for the same answer. A round of another commit whose decision is still not in the
@@ -919,12 +918,14 @@ const roundStep = async <T>(directory: string, context: CommandContext, step: ()
 async function takeOverride(directory: string, options: Map<string, string>, head: ProofIdentity, context: CommandContext) {
   const reservation = await readReservation(directory);
   if (!options.has("--override") || !reservation?.decision || reservation.recorded || reservation.decision.mark !== "🤖") return;
+  if (reservation.confirmation) throw new Error(`${refText(head)}: ${basename(directory)} is an unrecorded confirmation read; retry it without --override so its saved decision stays intact`);
   const { decision } = await decisionOf(options, head, context);
   await writeJson(join(directory, "round.json"), { ...reservation, decision } satisfies Reservation);
 }
 
 async function refuseLapsedConfirmation(directory: string, head: ProofIdentity, context: CommandContext) {
-  if (!(await readReservation(directory))?.confirmation || await (await decisionOf(new Map(), head, context)).confirmable()) return;
+  if (!(await readReservation(directory))?.confirmation) return;
+  if ((await context.modes(head.repository)).mode === "full" && await onlyHeadUnread(head, context)) return;
   await recordFailure(directory, "HEAD no longer qualifies for a confirmation read");
   throw new Error(`${refText(head)}: ${basename(directory)} is a confirmation read with no findings, and HEAD no longer qualifies for one, so Hedge did not run its reviewer. The read still counts, and the push guard lets a new HEAD through. A confirmation read needs mode full and a hedge proof gate that fails only because HEAD is not reviewed; once HEAD qualifies again, run this command again`);
 }
@@ -1155,7 +1156,7 @@ function roundOption(options: Map<string, string>) {
   return round === undefined ? undefined : round === "final" ? "final" : roundId(round);
 }
 
-async function decisionOf(options: Map<string, string>, head: ProofIdentity, context: CommandContext): Promise<{ agentDecides: () => Promise<boolean>; allowsOverride: () => Promise<boolean>; confirmable: () => Promise<boolean>; scopeCut: ScopeCut; decision?: Decision }> {
+async function decisionOf(options: Map<string, string>, head: ProofIdentity, context: CommandContext): Promise<{ mode: () => Promise<Mode>; confirmable: () => Promise<boolean>; scopeCut: ScopeCut; decision?: Decision }> {
   let read: Promise<Mode> | undefined;
   const mode = () => read ??= context.modes(head.repository).then(({ mode }) => mode);
   const exactHumanCut = /^(?:\d{4}-\d{2}-\d{2}\s+)?"?\s*cut(?:\s+\(recommended\))?"?$/i;
@@ -1164,17 +1165,17 @@ async function decisionOf(options: Map<string, string>, head: ProofIdentity, con
     const agentCuts = await mode() !== "supervised";
     return fold(await ledgerOf(context).read()).filter((recorded) => live(recorded) && recorded.class === "scope" && !recorded.where.link && (recorded.mark === "🤖" ? agentCuts && exactAgentCut.test(recorded.answer.trim()) : exactHumanCut.test(recorded.answer.trim())) && covers(recorded, head)).map(({ question }) => question);
   };
-  const rest = { agentDecides: () => mode().then((known) => known !== "supervised"), allowsOverride: () => mode().then((known) => known !== "full"), confirmable: async () => await mode() === "full" && onlyHeadUnread(head, context), scopeCut };
+  const rest = { mode, confirmable: () => onlyHeadUnread(head, context), scopeCut };
   const words = options.get("--override");
   const reason = options.get("--agent") ?? options.get("--standing");
   if (options.has("--agent") && options.has("--standing")) throw new Error("Pass --agent, not --standing too: --standing is its old name");
   if (words !== undefined && reason !== undefined) throw new Error("Pass --override with the user's answer or --agent with your reason, not both");
-  if (words !== undefined && await mode() === "full") throw new Error("In mode full the user is not asked about review rounds, so --override counts nothing here. Decide the read yourself with --agent '<your reason>'. On a PR without a Tier line in its merge-risk callout, add the callout first");
   if (words === undefined && reason === undefined) return rest;
   const ask = { class: "review" as const, prs: [head] };
   const lead = `${roundQuestion} ${head.repository}#${head.pr}:`;
   if (reason !== undefined && !reason.trim()) throw new Error("--agent needs your reason for this review");
-  if (reason !== undefined && await mode() === "supervised") throw new Error(`${refText(head)}: the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints`);
+  const resolved = await mode();
+  if (reason !== undefined && resolved === "supervised") throw new Error(`${refText(head)}: the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints`);
   const ledger = ledgerOf(context);
   const decision = words !== undefined
     ? await hearUser({ ...ask, mark: "👤", words, thread: options.get("--thread"), fits: (heard) => requireChoice(heard, lead, [runOption, stopOption], "Stop the review loop") }, context, ledger)

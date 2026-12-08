@@ -322,7 +322,7 @@ const terminalOutput = (say: (line: string) => void): PairingOutput => ({
   report(event) {
     if (event.step === "retry") return say(`   ${event.reason}${event.signInUrl ? ` ${event.signInUrl}` : ""}`);
     say(`1. Open this link and sign in to Slack as yourself before ${event.expiresAt}: ${event.signInUrl}`);
-    say(`2. The page shows ${event.hub} and six words. Paste the words here.`);
+    say(`2. The page shows ${event.hub} and a pairing code. Copy the code and paste it here.`);
   },
   paired: (team, user) => say(`Paired with ${shownUser(user) ?? "your Slack account"} in ${shownTeam(team) ?? "your Slack workspace"}. Saved the shared app's token where only you can read it.`),
   failed: ({ cause, next }) => (say(`Pairing failed: ${cause}`), say(`Next: ${next}`)),
@@ -336,7 +336,7 @@ const agentOutput = (say: (line: string) => void, files?: CodeFiles): PairingOut
 });
 
 const unprepared = (error: NodeJS.ErrnoException): Refusal => ({ cause: `Hedge could not prepare the pairing's folder${error.code ? ` (${error.code})` : ""}.`, next: "Check that you can write to ~/.local/state/hedge/slack, then run hedge slack-trigger pair again." });
-const unreadHandOver = "Hedge could not read the words that were handed over. Paste them again.";
+const unreadHandOver = "Hedge could not read the code that was handed over. Paste it again.";
 const handOverRule = "Hedge reads only a regular file of your own user that you may read, with one link and at most 4 KiB, moved into place with one rename.";
 const stopped: Refusal = { cause: "Stopped before the pairing finished.", next: pairAgain };
 
@@ -376,7 +376,7 @@ async function pairSharedApp(deps: SlackCommandDeps, agent: boolean): Promise<nu
   if (files) process.on("SIGTERM", stop).on("SIGINT", stop);
   output.intro(`Hedge pairs this hub with the shared Slack app at ${router.origin}, so the app passes your Slack marks to it.`);
   try {
-    const paired = await pairWithRouter({ router, label: hostname(), report: output.report, readCode: () => reader.read("   The six words: ") });
+    const paired = await pairWithRouter({ router, label: hostname(), report: output.report, readCode: () => reader.read("   Pairing code: ") });
     const checked = await checkedWithSlack(paired, deps);
     if ("cause" in checked) return output.failed(checked), 1;
     saving = true;

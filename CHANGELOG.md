@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+### Slack pairing takes a pairing code to copy and paste
+
+- The Slack sign-in page shows one pairing code in place of six words:
+  `hsp_` and 32 base64url characters with 192 random bits. Copy it and paste
+  it into the secret card or the `hedge slack-trigger pair` prompt. The code
+  keeps its case, and Hedge removes spaces and line breaks around it.
+- The router compares the code in constant time. The hub sends the router
+  only text that has the shape of a pairing code, so a pasted key or token
+  without `hsp_` never leaves the hub.
+- Deploy the updated router first, then run `hedge update` on each hub. A
+  hub that is already paired stays connected. When a new hub gets six words
+  from an older router's page, it says to ask the router's operator to
+  update the router.
+- A hub with an older Hedge asks for six words and refuses the new code. Run
+  `hedge update` on the hub, then pair again. The pair prompt of the Home tab
+  and the `/slack/` page now asks the agent to do this first.
+
+### Mode full accepts user-confirmed overrides without switching modes
+
+- Mode full now accepts the user's confirmed review-round `--override` and
+  `gate-override` decisions once the user steps in on a stopped or parked
+  part, without switching modes or consuming a confirmation read. Autonomous
+  mode-full work still never solicits either override.
+
 ### Every member of the router's Slack workspace may pair with the shared Slack app
 
 - The Slack router no longer keeps a list of Slack users. Every member of
@@ -94,15 +118,15 @@
 ### An agent pairs your hub with the shared Slack app
 
 - `hedge slack-trigger pair --agent` pairs the hub without a terminal. It
-  writes one JSON line for each step, and reads the six words from a file it
-  names, so they never go into a command line, a log, or the chat. The Slack
-  pack's new `slack-pair` skill tells an agent how to run it with a T3
+  writes one JSON line for each step, and reads the pairing code from a file
+  it names, so it never goes into a command line, a log, or the chat. The
+  Slack pack's new `slack-pair` skill tells an agent how to run it with a T3
   secret card.
 - When the pairing fails, Hedge says the cause and the one next step. When
   the Slack sign-in fails, the router now names the cause to the hub as well,
   such as a Slack account that may not use the shared app.
 - The router's sign-in page looks like Hedge, and says where to paste the
-  words: into the card your agent opened, or at the terminal prompt.
+  pairing code: into the card your agent opened, or at the terminal prompt.
 - A `pack.ts` pack can ship skills, like a `pack.json` pack.
 
 ### A profile save stops when another machine changed what the command read

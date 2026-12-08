@@ -25,12 +25,12 @@ pairing step below runs on the hub.
 
 4. Setup then stops at the pairing step. Pair the hub in the chat, not in
    Terminal: the `slack-pair` skill says how. The person signs in to Slack
-   with the button of a secret card, and pastes the six words that Slack's
-   page shows into that card.
+   with the button of a secret card, copies the pairing code that Slack's
+   page shows, and pastes it into that card.
 
    Without a secret card, run `hedge slack-trigger pair` in a Terminal
    window instead, as `ssh -t coder.<hub>`. It gives the link and asks for
-   the six words itself.
+   the pairing code itself.
 
 [Start a thread from Slack](https://github.com/PostHog/hedge/blob/main/docs/slack.md)
 explains the rest.

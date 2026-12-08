@@ -197,7 +197,7 @@ describe("a status message from a T3 thread", () => {
     ["its own token", `see ${token}`, "it holds a reply token"],
     ["another held token", `see ${legacy}`, "it holds a reply token"],
     ["a secret", `use ${slackShaped}`, "it looks like it holds a Slack token"],
-    ["nothing but white space", " \n", "it is empty, or longer than 3000 characters once Slack's &, < and > are escaped"],
+    ["nothing but white space", " \n", "it is empty, or longer than 3000 characters once rendered for Slack"],
     ["a NUL", "a\u0000b", "it holds control characters"],
     ["a C1 next line", "a\u0085b", "it holds control characters"],
     ["the last C1 character", "a\u009fb", "it holds control characters"],

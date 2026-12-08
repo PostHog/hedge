@@ -679,7 +679,7 @@ ${pager}`;
       ["Private by default", "The bot reacts with `:eyes:`, and only you see its replies. No one else in the channel sees what your agent says."],
       ["Visible replies when you want them", "When the router allows visible replies, and once your hub is paired, open the Home tab of the Hedge app in Slack and turn on visible replies. Then your agent may post in the thread for everyone to see. Set `slack.verbosity` to `updates` for reactions and short replies at milestones, or to `live` for one status message that stays up to date."],
     ];
-    const steps = ["On your hub, run `hedge slack-trigger pair`.", "Open the link it shows, and sign in to Slack as yourself. The link lasts 10 minutes.", "The page shows six words. Paste them into the terminal.", "Run `hedge slack-trigger check` to check the pairing."];
+    const steps = ["On your hub, run `hedge slack-trigger pair`.", "Open the link it shows, and sign in to Slack as yourself. The link lasts 10 minutes.", "The page shows a pairing code. Copy it and paste it into the terminal.", "Run `hedge slack-trigger check` to check the pairing."];
     const body = `<section class="hero hero-small slack-hero"><div class="wrap hero-in">
   <div class="hero-text">
     <h1>Hedge in <mark>Slack</mark>.</h1>
@@ -693,7 +693,7 @@ ${pager}`;
   <ul class="contract contract-pairs">${marks.map(([title, text]) => `<li class="fact"><h3>${esc(title!)}</h3><p>${fmt(text!)}</p></li>`).join("")}</ul>
 </div></section>
 <section class="band band-pick band-tight" id="pair-hub" aria-labelledby="pair-h"><div class="wrap">
-  <header class="band-head"><p class="eyebrow">I use Hedge</p><h2 id="pair-h">Pair your hub</h2><p class="lead">Open the prompt in T3 Code, or paste it into a thread on a machine that runs Hedge. Your agent pairs your hub and asks you for the six words from Slack on a secret card. Your hub needs the Slack pack and its router settings first: <a href="${root}packs/slack/"${tracked("slack_pack_clicked", "slack")}>set up the Slack pack</a>.</p></header>
+  <header class="band-head"><p class="eyebrow">I use Hedge</p><h2 id="pair-h">Pair your hub</h2><p class="lead">Open the prompt in T3 Code, or paste it into a thread on a machine that runs Hedge. Your agent pairs your hub and asks you for the pairing code from Slack on a secret card. Your hub needs the Slack pack and its router settings first: <a href="${root}packs/slack/"${tracked("slack_pack_clicked", "slack")}>set up the Slack pack</a>.</p></header>
   <div class="add-grid">
     ${promptCard("pair", "Pair prompt", slackPairPrompt, undefined, false, false, tracked("slack_pair_opened", "slack"))}
     <aside class="add-aside" aria-labelledby="pair-steps-h">
