@@ -202,6 +202,7 @@ describe("the secret guard follows a protected folder that is itself a link", ()
     ["Bash", { command: `grep -r token ${join(root, "store")}` }],
     ["Bash", { command: `cd ${vault}/slack && rg token` }],
     ["Bash", { command: "cat < door/../shared" }],
+    ["Bash", { command: "cat < 'door/../shared'" }],
   ])("refuses %s %j, which lands in the linked secrets folder", (tool, input) => {
     expect(refusal(inWorkspace(tool, input))).toMatchObject({ permissionDecision: "deny" });
   });
@@ -326,7 +327,6 @@ describe("the secret guard checks where a search can reach", () => {
     ["printf ready | rg ready", "~"],
     ["rg ready <<< ready", "~"],
     ["rg ready < notes.txt", "~"],
-    ["cd ~/.config/hedge && test -d secrets && echo ready", "~/dev/app"],
   ])("lets the shell command %j through from %s, since it reaches no protected folder", (command, cwd) => {
     expect(guard("claude", call("Bash", { command }, cwd.replace("~", home)))).toBeUndefined();
   });
@@ -358,6 +358,13 @@ describe("the secret guard checks where a search can reach", () => {
     ["cd ~/.config/hedge && cp -r secrets /tmp/out", "~/dev/app"],
     ["rg ready 2>/dev/null", "~"],
     ["cd ~/.config && cat hedge/secr*/new-file", "~/dev/app"],
+    ["cd ~/.config/hedge && test -d secrets && echo ready", "~/dev/app"],
+    ["cd ~/.config/hedge && hedge doctor secrets", "~/dev/app"],
+    ["cd ~/.config/hedge && cat < 'secrets/slack/shared'", "~/dev/app"],
+    ["cd ~/.config/hedge && cat <\"sec\"rets/slack/shared", "~/dev/app"],
+    ["printf x | grep -r token", "~"],
+    ["printf x | rg --files | xargs cat", "~"],
+    ["ack -f < /dev/null", "~"],
     ["cd -- ~ && grep -r token .", "~/dev/app"],
     ["D=~/.config; cd ~ && env -C \"$D\" bash -c 'grep -r token .'", "~/dev/app"],
     ["tar -C ~ -czf /tmp/out.tgz -C .config hedge", "~/dev/app"],

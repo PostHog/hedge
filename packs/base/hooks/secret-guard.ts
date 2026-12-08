@@ -396,12 +396,12 @@ function searchReachesSecrets(tool: string, input: unknown, cwd: string | undefi
   });
 }
 
-type Reader = { valued: string[]; pattern: boolean; patternGiven?: string[]; recursive?: string[] };
+type Reader = { valued: string[]; pattern: boolean; patternGiven?: string[]; recursive?: string[]; readsBareStdin?: true; listsFiles?: string[] };
 const readers: Record<string, Reader> = {
   grep: { valued: ["-e", "-f", "-m", "-A", "-B", "-C", "-d", "-D", "--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context", "--include", "--exclude", "--exclude-dir", "--directories", "--devices", "--label", "--binary-files", "--exclude-from", "--group-separator"], pattern: true, patternGiven: ["-e", "-f", "--regexp", "--file"], recursive: ["-r", "-R", "--recursive", "--dereference-recursive", "-d=recurse", "--directories=recurse"] },
-  rg: { valued: ["-e", "-f", "-m", "-A", "-B", "-C", "-g", "-t", "-T", "-j", "-M", "-r", "-E", "-d", "--regexp", "--file", "--glob", "--iglob", "--type", "--type-not", "--max-count", "--context", "--after-context", "--before-context", "--replace", "--encoding", "--threads", "--max-depth", "--max-columns", "--sort", "--sortr", "--max-filesize", "--color", "--colors", "--context-separator", "--field-context-separator", "--field-match-separator", "--path-separator", "--pre", "--pre-glob", "--type-add", "--type-clear", "--ignore-file", "--engine", "--dfa-size-limit", "--regex-size-limit", "--hyperlink-format", "--hostname-bin", "--generate"], pattern: true, patternGiven: ["-e", "-f", "--regexp", "--file", "--files", "--type-list"] },
-  ag: { valued: ["-A", "-B", "-C", "-G", "-g", "-m", "--file-search-regex", "--filename-pattern", "--ignore", "--max-count", "--context", "--depth", "-p", "--path-to-ignore", "--pager", "--workers"], pattern: true, patternGiven: ["-g", "--filename-pattern"] },
-  ack: { valued: ["-A", "-B", "-C", "-g", "-m", "--type", "--max-count", "--context", "--files-from", "--ignore-dir", "--noignore-dir", "--ignore-file", "--type-add", "--type-set", "--type-del", "--output", "--pager"], pattern: true, patternGiven: ["-f", "-g", "--files-from"] },
+  rg: { valued: ["-e", "-f", "-m", "-A", "-B", "-C", "-g", "-t", "-T", "-j", "-M", "-r", "-E", "-d", "--regexp", "--file", "--glob", "--iglob", "--type", "--type-not", "--max-count", "--context", "--after-context", "--before-context", "--replace", "--encoding", "--threads", "--max-depth", "--max-columns", "--sort", "--sortr", "--max-filesize", "--color", "--colors", "--context-separator", "--field-context-separator", "--field-match-separator", "--path-separator", "--pre", "--pre-glob", "--type-add", "--type-clear", "--ignore-file", "--engine", "--dfa-size-limit", "--regex-size-limit", "--hyperlink-format", "--hostname-bin", "--generate"], pattern: true, patternGiven: ["-e", "-f", "--regexp", "--file", "--files", "--type-list"], readsBareStdin: true, listsFiles: ["--files"] },
+  ag: { valued: ["-A", "-B", "-C", "-G", "-g", "-m", "--file-search-regex", "--filename-pattern", "--ignore", "--max-count", "--context", "--depth", "-p", "--path-to-ignore", "--pager", "--workers"], pattern: true, patternGiven: ["-g", "--filename-pattern"], readsBareStdin: true, listsFiles: ["-g", "--filename-pattern"] },
+  ack: { valued: ["-A", "-B", "-C", "-g", "-m", "--type", "--max-count", "--context", "--files-from", "--ignore-dir", "--noignore-dir", "--ignore-file", "--type-add", "--type-set", "--type-del", "--output", "--pager"], pattern: true, patternGiven: ["-f", "-g", "--files-from"], readsBareStdin: true, listsFiles: ["-f", "-g"] },
   cp: { valued: ["-t", "--target-directory", "-S", "--suffix"], pattern: false, recursive: ["-r", "-R", "-a", "--recursive", "--archive"] },
   rsync: { valued: ["-e", "--rsh", "--exclude", "--include", "--filter", "-f"], pattern: false },
   tar: { valued: ["-f", "--file", "-C", "--directory", "-T", "--files-from", "-X", "--exclude-from", "--exclude"], pattern: false },
@@ -460,7 +460,8 @@ function operandsOf(name: string, args: string[], fed = false, recursiveOnly = t
   const operands = (name === "cp" && !optionNamed(parsed, ["-t", "--target-directory"])) || name === "rsync" ? words.slice(0, -1) : words;
   if (name === "tar") return operands.map(({ word, at }) => tarMember(word, parsed.options.filter((option) => ["-C", "--directory"].includes(option.name) && option.at < at && option.value !== undefined).map((option) => option.value!)));
   const found = operands.map(({ word }) => word);
-  return found.length || !reader.pattern || fed || !recursiveOnly ? found : ["."];
+  const readsStdin = fed && reader.readsBareStdin && !optionNamed(parsed, reader.listsFiles);
+  return found.length || !reader.pattern || readsStdin || !recursiveOnly ? found : ["."];
 }
 
 const rooted = (word: string) => /^[/~]/.test(word);
@@ -570,11 +571,17 @@ function moveShell(place: ShellPlace, name: string, command: Command) {
   place.before = from;
 }
 
-const notFiles = new Set(["echo", "printf", "true", "false", "test", "[", "[[", "export", "local", "declare", "readonly", "hedge"]);
+function decodedWord(raw: string): string {
+  try {
+    return pipelinesIn(`: ${raw}`)[0]?.[0]?.args[0] ?? raw;
+  } catch {
+    return raw;
+  }
+}
+
 function fileWords(command: Command): string[] {
   const name = basename(command.name);
-  const redirected = command.redirects.map((redirect) => redirect.replace(/^\d*[<>]+\|?/, "")).filter((target) => target && !target.startsWith("&"));
-  if (notFiles.has(name) || name === "") return redirected;
+  const redirected = command.redirects.map((redirect) => redirect.replace(/^\d*[<>]+\|?/, "")).filter((target) => target && !target.startsWith("&")).map(decodedWord);
   const end = command.args.indexOf("--");
   const plain = [...(end < 0 ? command.args : command.args.slice(0, end)).filter((arg) => !arg.startsWith("-") || arg === "-"), ...(end < 0 ? [] : command.args.slice(end + 1))];
   return [...(operandsOf(name.replace(/^[ef]grep$/, "grep"), command.args, true, false) ?? plain), ...redirected];
