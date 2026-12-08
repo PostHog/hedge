@@ -1,13 +1,13 @@
 import type { Counts } from "./counts.ts";
 import type { Person } from "./routes.ts";
 import type { SlackCall } from "./slack-api.ts";
-import { slackText } from "./slack-text.ts";
+import { shownLabel, slackText } from "./slack-text.ts";
 import { quiet, writeBudgetMs } from "./writes.ts";
 
 export const copyNoticeLimits = { replacements: 3, windowMs: 10 * 60_000, quietMs: 24 * 60 * 60_000 };
 
 const pairedText = (label: string) =>
-  `A hub named "${slackText(label)}" just paired with your Slack account in the shared Hedge app. Hedge did not choose this name: whoever started the pairing did. If you did not pair it, remove your authorization of the shared Hedge app on your workspace's Manage apps page, then pair your own hub again.`;
+  `A hub named "${slackText(shownLabel(label))}" just paired with your Slack account in the shared Hedge app. Hedge did not choose this name: whoever started the pairing did. If you did not pair it, remove your authorization of the shared Hedge app on your workspace's Manage apps page, then pair your own hub again.`;
 const copyText = "Two hubs keep taking turns on your Slack pairing with the shared Hedge app, so a copy of your hub's pairing may be in use somewhere else. If you did not make that copy, pair your hub again: the new pairing stops every copy of the old one.";
 
 type After = (ms: number, run: () => void) => () => void;

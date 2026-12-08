@@ -19,6 +19,7 @@ const dnsName = new RegExp(`^(?:${dnsLabel}\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])
 export const isDnsHostname = (value: string) => value.length <= 253 && dnsName.test(value);
 
 export const slackText = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+export const shownLabel = (label: string) => label.replace(/["\p{Cc}\p{Cf}\u2028\u2029]/gu, "?");
 
 export function slackLinkLabel(label: string) {
   const plain = label.replace(controlCharacters, "");

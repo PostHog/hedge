@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { shownLabel } from "./slack-text.ts";
 
 export const logoMark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Hedge"><rect x="1" y="1" width="30" height="30" rx="8" fill="#f1a82c" stroke="#151515" stroke-width="2"/><path fill="#151515" d="M16.5 9.5 27 16l-10.5 6.5 2.6-6.5-2.6-6.5ZM6 5.5 14.5 10 6 14.5l2-4.5-2-4.5ZM6 17.5 14.5 22 6 26.5l2-4.5-2-4.5Z"/></svg>`;
 
@@ -30,7 +31,7 @@ function page(status: number, title: string, body: string) {
 }
 
 export function codePage(label: string, code: string) {
-  const hub = Bun.escapeHTML(label);
+  const hub = Bun.escapeHTML(shownLabel(label));
   return page(
     200,
     "Signed in to Slack",

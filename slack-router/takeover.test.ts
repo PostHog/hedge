@@ -87,6 +87,28 @@ describe("a new pairing", () => {
     expect(shown.text).toContain(`Hedge did not choose this name: whoever started the pairing did.`);
     expect(shown.text).toContain(`If you did not start this pairing on your own hub, close this page.`);
   });
+
+  test("shows a label's quotes, control characters, and bidi and zero-width format characters as ? in the direct message and on the sign-in page", async () => {
+    const one = await router();
+    const label = 'a"b\nc‮d​e f\u0007g';
+    const shownLabel = "a?b?c?d?e?f?g";
+    const sent = one.slackApi.holdBot("chat.postMessage");
+    const hub = await TestHub.connect(one.router.url);
+    const registered = await hub.register(label);
+    if (registered.type !== "registered") throw new Error("not registered");
+    const page = await signIn(one, new URL(registered.signInUrl).searchParams.get("state") ?? "");
+    const window = new Window();
+    window.document.write(await page.text());
+    const shownOnPage = window.document.getElementById("hub")?.textContent;
+    const code = window.document.getElementById("code")?.textContent ?? "";
+    await window.happyDOM.close();
+    expect(shownOnPage).toBe(shownLabel);
+    hub.pasteCode(code);
+    await hub.nextOf("paired");
+    await sent.callArrived;
+    sent.release();
+    expect(directMessages(one)).toEqual([{ channel: person.user, text: pairedNotice(shownLabel), ...quiet }]);
+  });
 });
 
 describe("a copy of a pairing", () => {
