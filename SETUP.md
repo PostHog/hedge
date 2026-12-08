@@ -496,7 +496,7 @@ command only once step 7 has named the hub.
 | `integrations` | Claude Code and Codex get the official GitHub, Context7, and Convex plugins, and Claude can hand work to Codex. | Always | `packs/integrations/SETUP.md` |
 | `memory` | One private repo holds what your agents learn and what you save, and every box reads it. | Always | `packs/memory/SETUP.md` |
 | `guards` | Hooks stop an agent's shell commands from running network code, using GitHub outside your owners, or pushing past review. | Always | `packs/guards/SETUP.md` |
-| `slack` | Your own reaction or mention in Slack starts a T3 thread about it, through the shared Hedge Slack app. | Always | `packs/slack/SETUP.md` |
+| `slack` | Your own reaction or @Hedge mention in Slack starts a T3 thread about it, through the shared Hedge Slack app. Mention @Hedge again in that Slack thread to follow up. | Always | `packs/slack/SETUP.md` |
 | `incident-io` | An agent that watches a risky change pages you, and only you, through incident.io when it goes wrong. | Always | `packs/incident-io/SETUP.md` |
 | `hub` | The hub links your boxes, cleans their disks, and keeps your pack secrets. Turn on recovery, and threads go on after a usage limit. | Step 9 | `packs/hub/SETUP.md` |
 | `mcp-gateway` | The hub signs in to your MCP servers once, and agents on every machine reach them through it. | Step 9 | `packs/mcp-gateway/SETUP.md` |

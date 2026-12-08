@@ -3,7 +3,7 @@ import { packFlows } from "./flows.ts";
 import { brandIcons, packIcon, uiIcons } from "./icons.ts";
 import { clock, minutes, shelves, type BuiltLesson } from "./lessons.ts";
 import { logoMark } from "./logo.ts";
-import { firstStart, heldOnStart, installLine, installPrompt, promptData, startPacksOn, startPrompt, type PageData, type PagePack } from "./model.ts";
+import { firstStart, heldOnStart, installLine, installPrompt, promptData, startPacksOn, startPrompt, type PageData, type PagePack, type PageSetting, type SettingWhen } from "./model.ts";
 import { addPackTemplate, buildPackPrompt, engineFile, engineFolder, pagesUrl } from "./extend.ts";
 import { esc, fmt, promptHtml, promptToggleLabel, slackPairPrompt, t3Link } from "./prompt.ts";
 
@@ -466,8 +466,62 @@ ${player}`;
 </div></section>`;
   };
 
-  const settingItem = (setting: PagePack["settings"][number]) =>
-    `<li><code>${esc(setting.key)}</code><span>${fmt(setting.question)}</span>${setting.fromContext ? `<span class="muted">Default: from your context repo</span>` : setting.default === undefined || setting.default === "" ? "" : `<span class="muted">Default: <code>${esc(setting.default)}</code></span>`}</li>`;
+  const listedOr = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} or ${items.at(-1)}`);
+
+  const needNote = ({ need }: PageSetting) => {
+    if (need.when === "on-add") return "Required when you add the pack";
+    if (need.when === "by-setup") return "Set automatically during setup";
+    if (need.when === "with-pack") return `Required while the ${listedOr(need.packs ?? [])} pack is on`;
+    if (need.when === "with-workflow") return `Required when you turn on ${listedOr(need.workflows ?? [])}`;
+    if (need.when === "to-turn-on") return `${listedOr(need.workflows ?? [])} stays off until it is set`;
+    return "";
+  };
+
+  const defaultNote = (setting: PageSetting) =>
+    setting.fromContext ? "Default: from your context repo" : setting.default === undefined || setting.default === "" ? (setting.need.when === "optional" ? "Optional" : "") : `Default: <code>${esc(setting.default)}</code>`;
+
+  const settingItem = (setting: PageSetting) =>
+    `<li><code>${esc(setting.key)}</code><span>${fmt(setting.question)}</span>${[defaultNote(setting), esc(needNote(setting))].filter(Boolean).map((note) => `<span class="muted">${note}</span>`).join("")}</li>`;
+
+  const settingCount = (count: number) => (count === 1 ? "1 setting" : `${count} settings`);
+
+  const distinct = (settings: PageSetting[], key: (setting: PageSetting) => string[] | undefined) => new Set(settings.map((setting) => (key(setting) ?? []).join("|"))).size;
+
+  const needGroups = (pack: PagePack): Array<[number, string]> => {
+    const of = (when: SettingWhen) => pack.settings.filter((setting) => setting.need.when === when);
+    const withPack = of("with-pack");
+    const withWorkflow = of("with-workflow");
+    const toTurnOn = of("to-turn-on");
+    const packs = [...new Set(withPack.flatMap((setting) => setting.need.packs ?? []))];
+    const several = (settings: PageSetting[]) => distinct(settings, (setting) => setting.need.workflows) > 1;
+    const optional = toTurnOn.every((setting) => setting.need.optionalWorkflows);
+    const turnOn = several(toTurnOn) ? `${optional ? "optional " : ""}workflows` : optional ? "an optional workflow" : "a workflow";
+    const groups: Array<[number, string]> = [
+      [of("on-add").length, "required when you add the pack"],
+      [of("by-setup").length, "set automatically during setup"],
+      [withPack.length, distinct(withPack, (setting) => setting.need.packs) > 1 ? "required while another pack is on" : `required while the ${listedOr(packs)} pack is on`],
+      [withWorkflow.length, several(withWorkflow) ? "required across optional workflows" : "required by an optional workflow"],
+      [toTurnOn.length, `needed to turn on ${turnOn}`],
+      [of("optional").length, "optional"],
+    ];
+    return groups.filter(([count]) => count > 0);
+  };
+
+  const settingsSummary = (pack: PagePack) => {
+    const groups = needGroups(pack);
+    if (groups.length === 1) {
+      const [[count, phrase]] = groups as [[number, string]];
+      return phrase === "optional" ? `${count} optional ${count === 1 ? "setting" : "settings"}` : `${settingCount(count)} ${phrase}`;
+    }
+    return `${settingCount(pack.settings.length)}: ${groups.map(([count, phrase]) => `${count} ${phrase}`).join(", ")}`;
+  };
+
+  const addStep = (pack: PagePack) => {
+    const required = pack.settings.filter((setting) => setting.need.when === "on-add").length;
+    if (pack.setupNote) return `Your agent sets up ${esc(pack.title)} with you and syncs it to every machine.`;
+    if (required) return `Your agent asks for ${settingCount(required)} and syncs ${esc(pack.title)} to every machine.`;
+    return `Every machine in your Hedge gets ${esc(pack.title)}.`;
+  };
 
   const packPage = (pack: PagePack) => {
     const root = "../../";
@@ -477,9 +531,7 @@ ${player}`;
     const index = data.packs.indexOf(pack);
     const prev = data.packs[(index - 1 + data.packs.length) % data.packs.length]!;
     const next = data.packs[(index + 1) % data.packs.length]!;
-    const step3 = pack.settings.length
-      ? `Your agent asks ${pack.settings.length === 1 ? "1 setting" : `${pack.settings.length} settings`} and syncs ${esc(pack.title)} to every machine.`
-      : `Every machine in your Hedge gets ${esc(pack.title)}.`;
+    const step3 = addStep(pack);
     const pager = `<section class="band band-pager" aria-label="Browse more packs"><div class="wrap"><nav class="pack-pager" aria-label="Adjacent packs"><a class="pager-link pager-prev" href="../${esc(prev.name)}/"><span class="eyebrow">Previous pack</span><strong>${uiIcons.arrow}<span>${esc(prev.title)}</span></strong></a><a class="pager-all" href="../">All packs</a><a class="pager-link pager-next" href="../${esc(next.name)}/"><span class="eyebrow">Next pack</span><strong><span>${esc(next.title)}</span>${uiIcons.arrow}</strong></a></nav></div></section>`;
     const add = pack.name === "base"
       ? `<section class="band band-tight" id="add"><div class="wrap"><p class="note">Every Hedge has this pack. You add nothing.</p></div></section>`
@@ -506,7 +558,7 @@ ${player}`;
     <h1 class="pack-title">${icon(pack.name, "big")}<span>${esc(pack.title)}</span></h1>
     <p class="lead" id="pack-summary">${esc(pack.summary)}</p>
     <p class="tags">${packTags(pack, true)}</p>
-    ${pack.name === "base" ? "" : `<p class="cta"><a class="btn btn-yellow big" href="#add">Add to your Hedge</a></p>`}
+    ${pack.name === "base" ? "" : `<p class="cta"><a class="btn btn-yellow big" href="#add">Add to your Hedge</a>${pack.name === "slack" ? `<a class="btn btn-line big" href="${root}slack/">Pair your hub</a>` : ""}</p>`}
   </div>
   ${stage(root, role.art, role.tone, true)}
 </div></section>
@@ -516,7 +568,7 @@ ${workflowsSection(pack)}
 <section class="band band-tight" aria-label="Cost and risk"><div class="wrap facts">
   ${pack.cost ? `<div class="fact"><p class="eyebrow">What it costs</p><p>${fmt(pack.cost)}</p></div>` : ""}
   ${pack.risk ? `<div class="fact warn"><p class="eyebrow">Know before you turn it on</p><p>${fmt(pack.risk)}</p></div>` : ""}
-  ${pack.settings.length ? `<details class="fact settings"><summary><span class="eyebrow">Settings</span><span>${pack.settings.length === 1 ? "1 setting" : `${pack.settings.length} settings`} that your agent asks about</span></summary><ul>${pack.settings.map(settingItem).join("")}</ul></details>` : ""}
+  ${pack.settings.length ? `<details class="fact settings"><summary><span class="eyebrow">Settings</span><span>${esc(settingsSummary(pack))}</span></summary><ul>${pack.settings.map(settingItem).join("")}</ul></details>` : ""}
 </div></section>
 ${add}
 ${pager}`;
@@ -624,10 +676,10 @@ ${pager}`;
     const root = "../";
     const role = packCast.slack!;
     const marks = [
-      ["Start a thread", "Mention `@Hedge` in a message, or react to a message with your trigger emoji. Your hub starts a T3 Code thread on that message."],
+      ["Start a thread", "Mention `@Hedge` in a message, or react to a message with your trigger emoji. Your hub starts a T3 Code thread on that message. Mention `@Hedge` again in that Slack thread, and your hub sends your message to the same T3 Code thread while it still tracks it: for 31 days after its last message from Slack, and while the T3 Code thread exists. After that, a mention starts a new thread."],
       ["Save a thread", "With the context library of the Memory pack on, react with your capture emoji, `:brain:` by default. Your hub saves the Slack thread to the library."],
       ["Private by default", "The bot reacts with `:eyes:`, and only you see its replies. No one else in the channel sees what your agent says."],
-      ["Visible replies when you want them", "Open the Home tab of the Hedge app in Slack and turn on visible replies. Then your agent may post in the thread for everyone to see."],
+      ["Visible replies when you want them", "When the router allows visible replies, and once your hub is paired, open the Home tab of the Hedge app in Slack and turn on visible replies. Then your agent may post in the thread for everyone to see. Set `slack.verbosity` to `updates` for reactions and short replies at milestones, or to `live` for one status message that stays up to date."],
     ];
     const steps = ["On your hub, run `hedge slack-trigger pair`.", "Open the link it shows, and sign in to Slack as yourself. The link lasts 10 minutes.", "The page shows a pairing code. Copy it and paste it into the terminal.", "Run `hedge slack-trigger check` to check the pairing."];
     const body = `<section class="hero hero-small slack-hero"><div class="wrap hero-in">

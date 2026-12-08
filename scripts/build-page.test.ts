@@ -350,6 +350,72 @@ describe("the site build", () => {
     expect(base).not.toContain('id="install-text"');
   });
 
+  test("a pack's page says when each setting is needed: on add, with another pack, with an optional workflow, to turn a workflow on, or never", async () => {
+    const workflows = [
+      { id: "acme-core", name: "Acme core", sentence: "Core runs.", default: true, settings: ["acme.token"] },
+      { id: "acme-hubbed", name: "Acme on the hub", sentence: "Hub runs.", default: true, needs: ["hub" as const], settings: ["acme.relay"] },
+      { id: "acme-extra", name: "Acme extra", sentence: "Extra runs.", default: false, settings: ["acme.zone"] },
+      { id: "acme-deep", name: "Acme deep", sentence: "Deep runs.", default: false, settings: ["acme.depth"] },
+      { id: "acme-gated", name: "Acme gated", sentence: "Gated runs.", default: false, settings: ["acme.region"], offUntilSet: ["acme.region"] },
+    ];
+    const settings: PackManifest["settings"] = [
+      { key: "acme.token", question: "Which token?", type: "string" },
+      { key: "acme.relay", question: "Which relay?", type: "string" },
+      { key: "acme.zone", question: "Which zone?", type: "string" },
+      { key: "acme.depth", question: "Which depth?", type: "string" },
+      { key: "acme.region", question: "Which region?", type: "string" },
+      { key: "acme.color", question: "Which color?", type: "string", default: "blue" },
+      { key: "acme.host", question: "Which host?", type: "string", optional: true, ask: "never" },
+    ];
+    const built = await buildSite({ ...withLessons(), audience: "posthog", team: [teamPack({ name: "acme", title: "Acme", audience: undefined, workflows, settings })] });
+    const shown = (path: string, site = files) => {
+      const document = parsePage(page(path, site), `${siteOrigin}/${path}`).document;
+      const notes = [...document.querySelectorAll(".fact.settings li")].map((item) => [item.querySelector("code")!.textContent, [...item.querySelectorAll(".muted")].map((note) => note.textContent).join(" | ")]);
+      return [readText(document.querySelector(".fact.settings summary")!), readText(document.querySelectorAll(".add-steps li")[2]!), notes] as const;
+    };
+    expect(shown("packs/acme/index.html", built)).toEqual([
+      "Settings 7 settings: 1 required when you add the pack, 1 required while the Hub pack is on, 2 required across optional workflows, 1 needed to turn on an optional workflow, 2 optional",
+      "Your agent asks for 1 setting and syncs Acme to every machine.",
+      [
+        ["acme.token", "Required when you add the pack"],
+        ["acme.relay", "Required while the Hub pack is on"],
+        ["acme.zone", "Required when you turn on Acme extra"],
+        ["acme.depth", "Required when you turn on Acme deep"],
+        ["acme.region", "Acme gated stays off until it is set"],
+        ["acme.color", "Default: blue"],
+        ["acme.host", "Optional"],
+      ],
+    ]);
+    expect(shown("packs/coder/index.html")).toEqual([
+      "Settings 2 settings: 1 required while the Hub pack is on, 1 required by an optional workflow",
+      "Your agent sets up Coder with you and syncs it to every machine.",
+      [["hub.coderUrl", "Required while the Hub pack is on"], ["hub.boxTemplate", "Required when you turn on Boxes in the Hub pack"]],
+    ]);
+    const slack = shown("packs/slack/index.html");
+    expect(slack.slice(0, 2)).toEqual(["Settings 14 settings: 1 required when you add the pack, 1 needed to turn on an optional workflow, 12 optional", "Your agent sets up Slack with you and syncs it to every machine."]);
+    expect(slack[2].find(([key]) => key === "slack.pagerTimeZone")).toEqual(["slack.pagerTimeZone", "Page you for an urgent Slack mention stays off until it is set"]);
+    expect(shown("packs/guards/index.html").slice(0, 2)).toEqual(["Settings 6 optional settings", "Your agent sets up Guards with you and syncs it to every machine."]);
+    const memory = shown("packs/memory/index.html");
+    expect(memory[0]).toBe("Settings 7 settings: 1 set automatically during setup, 1 needed to turn on a workflow, 5 optional");
+    expect(memory[2].find(([key]) => key === "memory.repo")).toEqual(["memory.repo", "Default: from your context repo | Set automatically during setup"]);
+    expect(shown("packs/pull-requests/index.html")[0]).toBe("Settings 17 settings: 3 required across optional workflows, 14 optional");
+    const htmlTitle = await buildSite({
+      ...withLessons(),
+      audience: "posthog",
+      team: [
+        teamPack({ name: "base-x", title: "Base X", audience: undefined, settings: [{ key: "basex.key", question: "Key?", type: "string" }] }),
+        teamPack({ name: "evil", title: "<img src=x onerror=alert(1)>", audience: undefined, workflows: [{ id: "evil-on", name: "Evil", sentence: "Runs.", default: true, settings: ["basex.key"] }] }),
+      ],
+    });
+    const baseXHtml = page("packs/base-x/index.html", htmlTitle);
+    const baseXSummary = parsePage(baseXHtml, `${siteOrigin}/packs/base-x/index.html`).document.querySelector(".fact.settings summary")!;
+    expect(baseXSummary.querySelector("img")).toBeNull();
+    expect(readText(baseXSummary)).toContain("1 setting required while the <img src=x onerror=alert(1)> pack is on");
+    expect(baseXHtml).not.toContain("<img src=x onerror=alert(1)>");
+    expect(baseXHtml).toContain("&#60;img src=x onerror=alert(1)&#62;");
+    for (const pack of data.packs) expect([pack.name, visibleText(page(`packs/${pack.name}/index.html`))]).not.toEqual([pack.name, expect.stringMatching(/asks no setting|that your agent asks about/)]);
+  });
+
   test("each pack's page shows its workflows, its cost, its risk, and its settings", () => {
     for (const pack of data.packs) {
       const text = visibleText(page(`packs/${pack.name}/index.html`)).replaceAll("`", "");
@@ -413,7 +479,7 @@ describe("the site build", () => {
     expect(held.length).toBeGreaterThan(15);
   });
 
-  const videoPacks = ["hub", "pull-requests", "orchestration", "memory", "slack"];
+  const videoPacks = ["hub", "pull-requests", "orchestration", "memory"];
   const attributesOf = (tag: string): Record<string, string | true | undefined> => Object.fromEntries([...tag.matchAll(/\s([a-z-]+)(?:=(?:"([^"]*)"|'([^']*)'))?/g)].map((match) => [match[1]!, (match[2] ?? match[3]) === undefined || (match[2] ?? match[3]) === "" || (match[2] ?? match[3]) === match[1] ? true : match[2] ?? match[3]]));
   const describedBy = (html: string, tag: string) => String(attributesOf(tag)["aria-describedby"] ?? "").split(" ").map((id) => visibleText(html.match(new RegExp(`<(\\w+)[^>]* id="${id}"[^>]*>([\\s\\S]*?)</\\1>`))?.[2] ?? "").trim());
 
@@ -429,7 +495,6 @@ describe("the site build", () => {
       ["pull-requests", "Watch · 29 s"],
       ["orchestration", "Watch · 30 s"],
       ["memory", "Watch · 29 s"],
-      ["slack", "Watch · 20 s"],
       ["hub", "Watch · 29 s"],
     ]);
     expect(html.match(/<dialog\b/g)).toHaveLength(1);
@@ -569,7 +634,7 @@ describe("the site build", () => {
     expect(hubPage).toContain("Boxes Off until you turn it on Needs Coder");
     expect(hubPage).not.toContain("hub.coderUrl");
     expect(coderPage).toContain("Devbox Coder tokens On with the pack Needs the Hub pack");
-    expect(coderPage).toContain("2 settings that your agent asks about hub.coderUrl What is the address of your Coder deployment");
+    expect(coderPage).toContain("2 settings: 1 required while the Hub pack is on, 1 required by an optional workflow hub.coderUrl What is the address of your Coder deployment");
     expect(coderPage).toContain("hub.boxTemplate Which Coder template do new boxes start from?");
   });
 

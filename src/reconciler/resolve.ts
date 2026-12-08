@@ -233,7 +233,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
   const settings = machineDefaults(activeSettings(order, active, owners), machine);
   plan.settings = settingValues(settings, answersOf(profile, settings));
   plan.unanswered = settings.filter((setting) => plan.settings[setting.key] === undefined && !setting.optional && setting.ask !== "never");
-  plan.ask = askedOnce(settings.filter((setting) => setting.ask === "setup" || (setting.ask !== "never" && setting.default === undefined)), settings, answersOf(profile, settings)).map(({ pack: _, ...setting }) => setting);
+  plan.ask = askedOnce(settings.filter(asksAtSetup), settings, answersOf(profile, settings)).map(({ pack: _, ...setting }) => setting);
   for (const job of plan.models.length ? plan.jobs : []) {
     if (job.task && !plan.models.some((row) => row.role === job.task!.modelRole)) throw new ResolveError(`job ${job.id} asks for model role ${job.task.modelRole}, which the model table lacks`);
   }
@@ -609,6 +609,8 @@ function machineDefaults(settings: Array<PackSetting & { pack: string }>, machin
     .filter((setting) => last.get(setting.key) === setting)
     .map((setting) => (setting.key === signerSetting && setting.pack === "base" && machine.coder ? { ...setting, default: "coder" } : setting));
 }
+
+export const asksAtSetup = (setting: Pick<PackSetting, "ask" | "default">) => setting.ask === "setup" || (setting.ask !== "never" && setting.default === undefined);
 
 function askedOnce(asked: Array<PackSetting & { pack: string }>, settings: Array<PackSetting & { pack: string }>, answers: Record<string, SettingValue>) {
   const repos = asked.filter((setting) => setting.ask === "setup" && setting.fromContext?.value === "{repo}" && answers[setting.key] === undefined);
