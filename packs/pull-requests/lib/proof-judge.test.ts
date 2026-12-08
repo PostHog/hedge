@@ -1007,8 +1007,10 @@ test("failed previews spend no judge budget", async () => {
 test("gate --preview-judge takes --repo and --pr", async () => {
   const pr = await previewable();
   const judge = fakeModel(pr, "JUDGE", verdict());
-  const preview = await pr.hedge("gate", "--preview-judge", "--repo", "example/product", "--pr", "42");
-  expect(lastLine(preview.output)).toBe(`judge preview: pass. ${previewNote}`);
+  const other = await pr.hedge("gate", "--preview-judge", "--repo", "example/product", "--pr", "43");
+  expect(lastLine(other.output)).toBe("judge preview: unavailable: record the owed proofs first with hedge proof require, since the judge weighs them");
+  const named = await pr.hedge("gate", "--preview-judge", "--repo", "example/product", "--pr", "42");
+  expect(lastLine(named.output)).toBe(`judge preview: pass. ${previewNote}`);
   expect(judge.prompts()).toHaveLength(1);
 });
 
@@ -1178,6 +1180,25 @@ test("gate --preview-judge is unavailable, not stale, when the head moves and th
   expect(preview.code).toBe(1);
   expect(preview.output).toContain("head: the PR head moved to bbbbbbb while the judge ran; preview again");
   expect(lastLine(preview.output)).toBe(`judge preview: unavailable. ${previewNote}`);
+});
+
+test("gate --preview-judge is unavailable when GitHub gives no head commit after the judge", async () => {
+  const pr = await previewable();
+  pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; : > "${join(pr.repository, "../github/head")}"; echo '${verdict()}'`;
+  const preview = await pr.hedge("gate", "--preview-judge");
+  expect(preview.code).toBe(1);
+  expect(preview.output).toContain("head: cannot read the PR head on GitHub again after the judge (GitHub gave no head commit)");
+  expect(lastLine(preview.output)).toBe(`judge preview: unavailable. ${previewNote}`);
+});
+
+test("gate --preview-judge is unavailable when a proof record cannot be read", async () => {
+  const pr = await previewable();
+  const judge = fakeModel(pr, "JUDGE", verdict());
+  writeFileSync(join(pr.home, ".local/state/hedge/proof/example/product/42/required.json"), "{");
+  const preview = await pr.hedge("gate", "--preview-judge");
+  expect(preview.code).toBe(1);
+  expect(lastLine(preview.output)).toMatch(/^judge preview: unavailable: .*; preview again once that is fixed$/);
+  expect(judge.prompts()).toHaveLength(0);
 });
 
 test("gate --preview-judge is stale when the PR's head moves while the judge runs", async () => {
