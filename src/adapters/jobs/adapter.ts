@@ -381,11 +381,7 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
     let removed = false;
     for (const id of ids) {
       const present = (await read(unitTarget(id))) !== undefined;
-      if (untraced.has(id) && present) {
-        unreached(result, "service");
-        failed(result, finding(id, `Left ${unitTarget(id)} alone: it appeared after Hedge checked the ${id} job, so Hedge did not write it. Move it away, then run hedge apply.`, "human"));
-        continue;
-      }
+      if (untraced.has(id) && present) continue;
       const traced = present || (await read(copyTarget(id))) !== undefined;
       const problem = present ? notStopped(id, await systemctl("disable", "--now", unitName(id))) : await stopLoaded(id);
       if (problem) {

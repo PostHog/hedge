@@ -1071,7 +1071,11 @@ WantedBy=default.target
         const allowed: Record<string, string[]> = { show: ["--property=ActiveState,UnitFileState,NeedDaemonReload", "--property=ActiveState"], enable: [], disable: ["--now"], start: [], restart: [], stop: [] };
         if (!allowed[verb] || flags.some((option) => !allowed[verb].includes(option)) || flags.length > 1) return { code: 1, stdout: "", stderr: `unexpected command ${command.join(" ")}\n` };
         if (target[0] === "hedge-spare.service") {
-          if (verb === "show") return { code: 0, stdout: `ActiveState=${spare.active}\nUnitFileState=enabled\nNeedDaemonReload=no\nFragmentPath=\n` };
+          if (verb === "show") {
+            const asked = rest.find((arg) => arg.startsWith("--property="))?.slice("--property=".length).split(",") ?? [];
+            const values: Record<string, string> = { ActiveState: spare.active, UnitFileState: "enabled", NeedDaemonReload: "no" };
+            return { code: 0, stdout: asked.map((property) => `${property}=${values[property] ?? ""}\n`).join("") };
+          }
           if (verb === "enable" || verb === "disable") reload();
           spare.active = verb === "restart" || verb === "start" ? "active" : verb === "stop" || flags.includes("--now") ? "inactive" : spare.active;
           return { code: 0, stdout: "" };
@@ -1161,14 +1165,19 @@ WantedBy=default.target
     expect(owner()).toBe("tools");
   });
 
-  test("leaves a unit that appears while an approved commit moves a stopped untraced service to cron, and keeps its ownership", async () => {
-    const { unit, owner, timed, hooks, ours } = await heldService();
+  test("leaves a unit that appears while an approved commit moves a stopped untraced service to cron, and releases the service as main does, also on the next apply", async () => {
+    const { home, unit, timed, hooks, ours } = await heldService();
+    const runners = () => JSON.parse(readFileSync(join(home, ".local/state/hedge/source-owners.json"), "utf8")).jobRunners?.worker;
     unit.active = "inactive";
-    hooks.crontab = () => writeFileSync(ours, "[Service]\nExecStart=/bin/true\n");
-    const report = await timed();
-    expect(report.findings).toContainEqual(expect.objectContaining({ id: "job:worker", repair: "human", say: expect.stringContaining("it appeared after Hedge checked the worker job") }));
-    expect(readFileSync(ours, "utf8")).toBe("[Service]\nExecStart=/bin/true\n");
-    expect(owner()).toBe("tools");
+    hooks.crontab = () => (writeFileSync(ours, "[Service]\nExecStart=/bin/true\n"), (unit.active = "active"));
+    for (let run = 0; run < 2; run++) {
+      const report = await timed();
+      expect(report.findings.filter((item) => item.id.startsWith("job:"))).toEqual([]);
+      expect(report.ok).toBe(true);
+      expect(readFileSync(ours, "utf8")).toBe("[Service]\nExecStart=/bin/true\n");
+      expect(unit.active).toBe("active");
+      expect(runners()).toBe("cron");
+    }
   });
 
   test("releases a quarantined job without a recorded service runner as main does, without asking the person to stop it", async () => {
