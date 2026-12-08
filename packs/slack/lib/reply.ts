@@ -226,7 +226,7 @@ function renderedVariants(text: string, base: string | undefined): string[] | un
   return [...variants];
 }
 
-const formatCharacters = /\p{Cf}/gu;
+const everyFormatCharacter = /\p{Cf}/gu;
 const base64Run = /[A-Za-z0-9+/_-]{11,}/g;
 const hexRun = /[0-9a-fA-F]{16,}/g;
 const reversed = (text: string) => [...text].reverse().join("");
@@ -236,7 +236,7 @@ const decodedRuns = (text: string) => [
 ];
 
 function inspectedForms(text: string): string[] {
-  const visible = text.replace(formatCharacters, "");
+  const visible = text.replace(everyFormatCharacter, "");
   return [...new Set([text, visible, ...decodedRuns(visible), ...decodedRuns(visible.replace(/\s+/g, ""))])];
 }
 
