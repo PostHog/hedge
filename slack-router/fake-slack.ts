@@ -50,6 +50,10 @@ export function reactionAdded(team: string, user: string, overrides: Record<stri
   };
 }
 
+export function channelIdChanged(team: string, from: string, to: string, eventTs: string, overrides: Record<string, unknown> = {}) {
+  return reactionAdded(team, "", { event_time: Number(eventTs.split(".")[0]), event: { type: "channel_id_changed", old_channel_id: from, new_channel_id: to, event_ts: eventTs }, ...overrides });
+}
+
 export function appMention(team: string, user: string) {
   return reactionAdded(team, user, {
     event: { type: "app_mention", user, text: "<@U0000000BOT> look at this", ts: "1700000000.000300", channel: "C0000000001", event_ts: "1700000000.000300" },
@@ -72,6 +76,26 @@ export function homeClick(team: string, user: string, value: string, actionTs: s
     api_app_id: "A0000000001",
     view: { id: "V0000000001", type: "home", team_id: team },
     actions: [{ type: "button", action_id: "hedge_visible_replies", block_id: "b1", value, action_ts: actionTs, text: { type: "plain_text", text: "Turn on" } }],
+    ...overrides,
+  };
+}
+
+export function muteClick(team: string, user: string, value: string, actionTs: string, overrides: Record<string, unknown> = {}) {
+  return {
+    type: "block_actions",
+    team: { id: team, domain: "test-team" },
+    user: { id: user, username: "someone", name: "someone", team_id: team },
+    api_app_id: "A0000000001",
+    token: "verification-token-unused",
+    container: { type: "message", message_ts: "1700000001.000200", channel_id: "C0000000001", is_ephemeral: false, thread_ts: "1700000000.000100" },
+    trigger_id: "1000000000003.1000000000001.0123456789abcdef0123456789abcdef",
+    channel: { id: "C0000000001", name: "general" },
+    message: { type: "message", ts: "1700000001.000200", thread_ts: "1700000000.000100", text: "a status", blocks: [] },
+    state: { values: {} },
+    response_url: "https://hooks.slack.invalid/actions/T0000000001/1000000000003/unused",
+    actions: [{ type: "button", action_id: "hedge_mute_thread", block_id: "bM6pA", value, action_ts: actionTs, text: { type: "plain_text", text: "Mute", emoji: true } }],
+    is_enterprise_install: false,
+    enterprise: null,
     ...overrides,
   };
 }

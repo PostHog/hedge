@@ -55,7 +55,7 @@ async function listeningLine(container: string) {
   return text.split("\n")[0] ?? "";
 }
 
-const runtimeModules = ["code.ts", "counts.ts", "credential.ts", "events.ts", "home.ts", "hub-connection.ts", "intro-limit.ts", "main.ts", "page.ts", "pairing.ts", "router.ts", "routes.ts", "scopes.ts", "seal.ts", "shortcuts.ts", "slack-api.ts", "slack-signature.ts", "slack-text.ts", "source-limit.ts", "store.ts", "wire.ts", "writes.ts"];
+const runtimeModules = ["code.ts", "counts.ts", "credential.ts", "events.ts", "home.ts", "hub-connection.ts", "intro-limit.ts", "main.ts", "mute-button.ts", "mute.ts", "page.ts", "pairing.ts", "router.ts", "routes.ts", "scopes.ts", "seal.ts", "shortcuts.ts", "slack-api.ts", "slack-signature.ts", "slack-text.ts", "source-limit.ts", "store.ts", "wire.ts", "writes.ts"];
 
 const environment = Object.keys(settings).flatMap((name) => ["--env", name]);
 const container = await docker("run", "--detach", "--network", "host", ...environment, image);
@@ -74,7 +74,7 @@ try {
   const click = await slack.interactUnsigned({ type: "block_actions" });
   checks.push([`an unsigned click on /slack/interactions gets 401: ${click.status}`, click.status === 401]);
   const shipped = (await docker("exec", container, "find", "/app", "-mindepth", "1", "-printf", "%y %P\\n")).split("\n").sort();
-  checks.push([`the image holds the router's runtime modules as plain files and nothing else: ${shipped.join(", ")}`, JSON.stringify(shipped) === JSON.stringify(runtimeModules.map((name) => `f ${name}`))]);
+  checks.push([`the image holds the router's runtime modules as plain files and nothing else: ${shipped.join(", ")}`, JSON.stringify(shipped) === JSON.stringify(runtimeModules.map((name) => `f ${name}`).sort())]);
   const uid = (await docker("exec", container, "cat", "/proc/1/status")).match(/^Uid:\s+(\d+)/m)?.[1];
   checks.push([`the router's process runs as uid 1000: ${uid}`, uid === "1000"]);
   const imageUser = await docker("image", "inspect", "--format", "{{.Config.User}}", image);

@@ -35,7 +35,7 @@ const isText = (value: unknown): value is string => typeof value === "string" &&
 const section = (text: string) => ({ type: "section", text: { type: "mrkdwn", text, verbatim: true } });
 const answer = (status: number) => new Response(null, { status });
 
-function actionTsOf(value: unknown) {
+export function actionTsOf(value: unknown) {
   const match = typeof value === "string" ? /^(\d{1,10})\.(\d{1,6})$/.exec(value) : null;
   if (!match?.[1] || !match[2]) return undefined;
   const micros = Number(match[1]) * 1_000_000 + Number(match[2].padEnd(6, "0"));

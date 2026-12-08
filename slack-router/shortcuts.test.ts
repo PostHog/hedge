@@ -36,7 +36,7 @@ const gridRefusals: [string, Record<string, unknown>][] = [
 
 const text = {
   offline: "Your Hedge hub is offline. Start your hub and try again.",
-  older: "Update your Hedge hub first with `hedge update`, then try again.",
+  older: "Update your Hedge hub with `hedge update` and set `slack.shortcuts` to this router's address, then try again.",
   unpaired: `Your hub is not paired yet. Run \`hedge slack-trigger pair\` on your Hedge hub to pair it, or <${t3PairLink}|pair it from T3 Code> in one click.`,
   expired: "This dialog expired. Close it and choose Send to Hedge thread again.",
   pairedAgain: "Your Hedge hub was paired again. Close this dialog and choose Send to Hedge thread again.",
@@ -664,6 +664,13 @@ describe("writes for a sent message", () => {
     expect(one.slackApi.botCalls.filter((call) => !["auth.test", "views.open"].includes(call.method))).toEqual([]);
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "Sent to your thread" }] })).toEqual({ ok: true });
     expect(one.slackApi.callsOf("chat.postEphemeral").map((call) => call.args)).toEqual([{ channel: "C0000000001", user: person.user, text: "Sent to your thread", thread_ts: "1699999999.000100", unfurl_links: "false", unfurl_media: "false", link_names: "false", parse: "none" }]);
+  });
+
+  test("takes neither a Mute button on its private note nor an unmute, and asks Slack nothing for them", async () => {
+    const { one, hub, id } = await sent();
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "Sent to your thread" }], muteButton: true })).toEqual({ ok: false, code: "denied" });
+    expect(await write(hub, id, { action: "unmute", unmuteKey: "b".repeat(32) })).toEqual({ ok: false, code: "denied" });
+    expect(one.slackApi.botCalls.filter((call) => !["auth.test", "views.open"].includes(call.method))).toEqual([]);
   });
 
   test("falls back to a direct message when the bot is not in the channel", async () => {

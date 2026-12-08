@@ -20,7 +20,7 @@ function slackAppManifest(routerUrl: string) {
       scopes: { bot: ["app_mentions:read", "commands", "reactions:read", "reactions:write", "chat:write"], user: sharedUserScopes },
     },
     settings: {
-      event_subscriptions: { request_url: `${base.origin}/slack/events`, bot_events: [...slackEvents.bot, "app_home_opened"], user_events: slackEvents.user },
+      event_subscriptions: { request_url: `${base.origin}/slack/events`, bot_events: [...slackEvents.bot, "app_home_opened", "channel_id_changed"], user_events: slackEvents.user },
       interactivity: { is_enabled: true, request_url: `${base.origin}/slack/interactions`, message_menu_options_url: `${base.origin}/slack/interactions` },
       org_deploy_enabled: false,
       socket_mode_enabled: false,

@@ -1,11 +1,13 @@
 import { createCounts } from "./counts.ts";
-import { createSlackEvents } from "./events.ts";
+import { channelMoveDeadlineMs, createSlackEvents } from "./events.ts";
 import { createHome } from "./home.ts";
 import { defaultIntroLimit, type IntroLimit } from "./intro-limit.ts";
 import { createHubConnections, type HubSocketData } from "./hub-connection.ts";
 import { createPairing, type SlackAppConfig } from "./pairing.ts";
 import { createRoutes } from "./routes.ts";
 import { createShortcuts } from "./shortcuts.ts";
+import { createMuteClicks, isMuteClick } from "./mute.ts";
+import { muteKeyOf } from "./mute-button.ts";
 import { hubFrameBytesLimit } from "./wire.ts";
 import { openStore } from "./store.ts";
 import { botTeamOf, slackBot } from "./slack-api.ts";
@@ -50,11 +52,30 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
   const routes = createRoutes(options.now, counts, store.highestGeneration);
   const allowVisibleReplies = options.allowVisibleReplies === true;
   const home = createHome({ team: options.team, allowVisibleReplies, store, slack, counts, routes, monotonic: options.monotonic, after: once(options.every), permit: (person, choice) => hubs.permit(person, choice), introLimit: options.introLimit ?? defaultIntroLimit });
-  const events = createSlackEvents({ signingSecret: options.signingSecret, team: options.team, now: options.now, monotonic: options.monotonic, counts, routes, home });
+  const channelMoved = (team: string, from: string, to: string, order: number) => {
+    const moving = store.moveMutedChannel(team, from, to, order).then((move) => {
+      writes.moved(team, from, move.to);
+      return move;
+    });
+    moving.catch(() => undefined);
+    return store.answered(moving, channelMoveDeadlineMs).then(
+      () => {
+        counts.wrote("channelMove", "ok");
+        return true;
+      },
+      () => {
+        counts.wrote("channelMove", "failed");
+        return false;
+      },
+    );
+  };
+  const events = createSlackEvents({ signingSecret: options.signingSecret, team: options.team, now: options.now, monotonic: options.monotonic, counts, routes, home, channelMoved });
   const pairing = createPairing({ slackApp: options.slackApp, team: options.team, credentialKey: options.credentialKey, now: options.now, after: once(options.every), counts, issueGeneration: (person) => store.answered(store.issueGeneration(person, routes.nextGeneration())) });
+  const muteKey = muteKeyOf(options.credentialKey);
   const limit = createSourceLimit(options.monotonic, options.limitPerMinute ?? defaultLimitPerMinute);
-  const writes = createWrites({ store, slack, counts, routes, now: options.now, monotonic: options.monotonic, after: once(options.every), allowVisibleReplies, linkHosts: [...defaultLinkHosts, ...(options.linkHosts ?? [])], statusLimits: { ...statusLimits, ...options.statusLimits } });
-  const shortcuts = createShortcuts({ signingSecret: options.signingSecret, team: options.team, store, slack, counts, routes, hubs: { shortcutHubOf: (person) => hubs.shortcutHubOf(person), bufferedHubOf: (person, generation) => hubs.bufferedHubOf(person, generation), listThreads: (person, query, generation) => hubs.listThreads(person, query, generation) }, home, registerPlace: events.registerPlace, now: options.now, monotonic: options.monotonic, after: once(options.every) });
+  const writes = createWrites({ store, slack, counts, routes, now: options.now, monotonic: options.monotonic, after: once(options.every), allowVisibleReplies, linkHosts: [...defaultLinkHosts, ...(options.linkHosts ?? [])], statusLimits: { ...statusLimits, ...options.statusLimits }, muteKey });
+  const mute = createMuteClicks({ team: options.team, key: muteKey, store, slack, counts, now: options.now, monotonic: options.monotonic, after: once(options.every), allowVisibleReplies, queueStatus: writes.queueStatus });
+  const shortcuts = createShortcuts({ signingSecret: options.signingSecret, team: options.team, store, slack, counts, routes, hubs: { shortcutHubOf: (person) => hubs.shortcutHubOf(person), bufferedHubOf: (person, generation) => hubs.bufferedHubOf(person, generation), listThreads: (person, query, generation) => hubs.listThreads(person, query, generation) }, home, mute: { handles: isMuteClick, click: mute.click }, registerPlace: events.registerPlace, now: options.now, monotonic: options.monotonic, after: once(options.every) });
   const hubs = createHubConnections({ credentialKey: options.credentialKey, team: options.team, now: options.now, after: once(options.every), routes, pairing, store, placeDeliveredTo: events.placeDeliveredTo, writes, allowVisibleReplies });
   const server = Bun.serve<HubSocketData>({
     hostname: options.hostname ?? "127.0.0.1",
@@ -84,6 +105,7 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
     events.sweep();
     home.sweep();
     shortcuts.sweep();
+    mute.sweep();
     writes.sweep();
     counts.writeFinishedHours();
   });
