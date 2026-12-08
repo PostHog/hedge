@@ -706,9 +706,9 @@ describe("hedge slack-reply", () => {
   test.each([
     ["more than 16 KiB", "x".repeat(16 * 1024 + 1), undefined, "Hedge did not post the reply: standard input holds more than 16 KiB."],
     ["no UTF-8 text", new Uint8Array([0x68, 0xff, 0x69]), undefined, "Hedge did not post the reply: standard input is not UTF-8 text."],
-    ["only white space", " \n\n", undefined, "Hedge did not post the reply: it is empty, or longer than 3000 characters once Slack's &, < and > are escaped."],
+    ["only white space", " \n\n", undefined, "Hedge did not post the reply: it is empty, or longer than 3000 characters once rendered for Slack."],
     ["a vertical tab at its end", "hi\u000b\n", undefined, "Hedge did not post the reply: it holds control characters."],
-    ["more than 3,000 escaped characters", "<".repeat(751), undefined, "Hedge did not post the reply: it is empty, or longer than 3000 characters once Slack's &, < and > are escaped."],
+    ["more than 3,000 escaped characters", "<".repeat(751), undefined, "Hedge did not post the reply: it is empty, or longer than 3000 characters once rendered for Slack."],
     ["a secret", `use ${slackShaped} for now`, undefined, "Hedge did not post the reply: it looks like it holds a Slack token."],
     ["its own token", `hedge slack-reply --token ${"f".repeat(64)}`, undefined, "Hedge did not post the reply: it holds the reply token."],
     ["its own token in capitals", `token ${"F".repeat(64)}`, undefined, "Hedge did not post the reply: it holds the reply token."],
@@ -859,7 +859,7 @@ describe("a reply from a T3 thread through the real router", () => {
 
     expect(await posted.run(["--token", rig.token!])).toBe(0);
     const [post] = rig.router.slackApi.callsOf("chat.postMessage");
-    expect([post?.args.channel, post?.args.thread_ts, post?.args.text]).toEqual(["C1", "100.1", `Found it: the card form drops the CVC &amp; retries &lt;twice&gt;.\nSent from <@${person.user}>'s Hedge. Grow your own <https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=reply|Hedge>.`]);
+    expect([post?.args.channel, post?.args.thread_ts, post?.args.text]).toEqual(["C1", "100.1", `Found it: the card form drops the CVC &amp; retries &lt;twice&gt;.\nSent from <@${person.user}>'s <https://posthog.github.io/hedge/slack/?utm_source=slack&amp;utm_content=reply|Hedge>`]);
     await rig.stop();
     expect(existsSync(replySocketPath(rig.stateDir))).toBe(false);
     expect(rig.lines.join("\n")).not.toContain(rig.token!);
@@ -874,7 +874,7 @@ describe("a reply from a T3 thread through the real router", () => {
     named.resolve("Checkout breaks");
     await rig.stop();
     const [post] = rig.router.slackApi.callsOf("chat.postMessage");
-    expect(post?.args.text).toBe(`Found it, <@U0000000002>. &lt;!here&gt;\nSent from <@${person.user}>'s Hedge · <${threadUrl}|Slack: checkout is broken>. Grow your own <https://posthog.github.io/hedge/slack/?utm_source=slack&utm_content=reply|Hedge>.`);
+    expect(post?.args.text).toBe(`Found it, <@U0000000002>. &lt;!here&gt;\nSent from <@${person.user}>'s <https://posthog.github.io/hedge/slack/?utm_source=slack&amp;utm_content=reply|Hedge> · <${threadUrl}|Slack: checkout is broken>`);
   });
 
   test("a post that Slack holds past the router's wait, or past the command's own deadline, is called unknown", async () => {

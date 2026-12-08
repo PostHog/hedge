@@ -158,7 +158,7 @@ export const holdsSecret = (text: string, scan: SecretScan = secretKinds) => sec
 
 export function replyProblem(text: string, scan: SecretScan = secretKinds): string | undefined {
   if (controlCharacters.test(text)) return "it holds control characters";
-  if (!renderPost(text)) return `it is empty, or longer than ${postLengthLimit} characters once Slack's &, < and > are escaped`;
+  if (!renderPost(text)) return `it is empty, or longer than ${postLengthLimit} characters once rendered for Slack`;
   const kinds = secretsIn(text, scan);
   if (!kinds) return "Hedge could not check it for secrets";
   if (kinds.length) return `it looks like it holds a ${kinds.join(", ")}`;
