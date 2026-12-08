@@ -13,6 +13,29 @@ card for each highlight, with the pull requests behind it.
 
 The page links the full `CHANGELOG.md` on GitHub. It does not replace it.
 
+## The format of CHANGELOG.md
+
+`CHANGELOG.md` follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+newest first:
+
+- `## [Unreleased]` is at the top. Add each new entry there as a `### `
+  heading, the first under it.
+- Each release below it has a `## [YYYY-MM-DD]` heading, the date of its
+  `changelog/YYYY-MM-DD.json`. A release with a real tag has
+  `## [vX.Y.Z] - YYYY-MM-DD`. Never make a `v*` tag only for the changelog,
+  because `hedge update` follows `vX.Y.Z` tags.
+- Under each `### ` heading of a release, one line names the date, the pull
+  request, and the commit that merged it on `main`:
+  `_YYYY-MM-DD · [#N](<pull request URL>) · [<short SHA>](<commit URL>)_`.
+  `## [v0.1.0]` keeps its first text and has no such lines.
+- The reference links at the bottom compare each release with the one before
+  it. A window uses the `throughCommit` of its file. `[Unreleased]` compares
+  the newest release with `HEAD`.
+- Never change the text of a `### ` heading. `src/whats-new.ts` reads the
+  headings, and a changed heading counts as a new entry on every machine.
+
+`scripts/changelog-md.test.ts` checks this format.
+
 ## One file for each release
 
 Each release is one file, `changelog/YYYY-MM-DD.json`. The file name owns the
@@ -123,11 +146,13 @@ A recurring job, or a person, adds a release this way:
    open a second one.
 5. When nothing notable landed, do nothing: make no branch and no pull
    request, and keep the cursor where it is.
-6. Otherwise, write one new `changelog/YYYY-MM-DD.json` and open a pull
-   request.
+6. Otherwise, write one new `changelog/YYYY-MM-DD.json`.
+7. In `CHANGELOG.md`, move the entries of the range from `## [Unreleased]`
+   to a new `## [YYYY-MM-DD]` section, give each its date, pull request, and
+   commit line, and update the reference links. Then open a pull request.
 
-A release pull request changes data only. It adds files under `changelog/`
-and never edits `page/`, `scripts/`, or the styles. For a scene, reuse one of
+A release pull request changes data only. It adds files under `changelog/`,
+edits `CHANGELOG.md`, and never edits `page/`, `scripts/`, or the styles. For a scene, reuse one of
 the six `scene.kind` values, or leave `scene` out. Never add a new
 `scene.kind` in a release pull request. A change to the page goes in its own
 pull request.

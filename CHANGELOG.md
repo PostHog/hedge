@@ -1,8 +1,14 @@
 # Changelog
 
-## Unreleased
+Every notable change to Hedge. The [curated changelog](https://posthog.github.io/hedge/changelog/) shows the biggest ones.
+Entries follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), newest first: a `## [YYYY-MM-DD]` window for each curated release, and `## [vX.Y.Z] - YYYY-MM-DD` for each release tag.
+Under each `### ` heading of a release, a line gives the date, the pull request, and the commit that brought the heading to `main`.
+
+## [Unreleased]
 
 ### `hedge decision gates` prints the gate rows of the decision ledger
+
+_2026-12-08 · [#654](https://github.com/PostHog/hedge/pull/654) · [60da64a](https://github.com/PostHog/hedge/commit/60da64a850bc6a00460cc6ea71f18c770c580657)_
 
 - `hedge decision gates [--since <ISO time>] [--json]` prints each gate row
   of the decision ledger on one line: `at`, `repository#pr`, `commit`,
@@ -17,7 +23,13 @@
 - Count the `pull-requests.gateOnCandidate` trial with this command. The
   ledger guard still refuses an agent's own read of the ledger file over SSH.
 
+## [2026-12-08]
+
+Visual highlights: [posthog.github.io/hedge/changelog/#2026-12-08](https://posthog.github.io/hedge/changelog/#2026-12-08).
+
 ### Slack pairing takes a pairing code to copy and paste
+
+_2026-12-08 · [#648](https://github.com/PostHog/hedge/pull/648) · [6ff7f6b](https://github.com/PostHog/hedge/commit/6ff7f6bfc4d44a8ba4bbd5d90ba40b295ee5395c)_
 
 - The Slack sign-in page shows one pairing code in place of six words:
   `hsp_` and 32 base64url characters with 192 random bits. Copy it and paste
@@ -36,12 +48,16 @@
 
 ### Mode full accepts user-confirmed overrides without switching modes
 
+_2026-12-08 · [#647](https://github.com/PostHog/hedge/pull/647) · [d9138af](https://github.com/PostHog/hedge/commit/d9138af860345c1143c842ee438ddf307fa3982e)_
+
 - Mode full now accepts the user's confirmed review-round `--override` and
   `gate-override` decisions once the user steps in on a stopped or parked
   part, without switching modes or consuming a confirmation read. Autonomous
   mode-full work still never solicits either override.
 
 ### Every member of the router's Slack workspace may pair with the shared Slack app
+
+_2026-12-08 · [#645](https://github.com/PostHog/hedge/pull/645) · [42c88d0](https://github.com/PostHog/hedge/commit/42c88d086d8d0b5858306413c829f833d0d7a6ff)_
 
 - The Slack router no longer keeps a list of Slack users. Every member of
   `HEDGE_ROUTER_ALLOWED_TEAM` may pair, see the Home tab, and get the intro
@@ -58,6 +74,8 @@
   offboarding someone whose hub must stop immediately.
 
 ### `hedge proof gate` prints the exact merge question
+
+_2026-12-07 · [#621](https://github.com/PostHog/hedge/pull/621) · [0e32a4c](https://github.com/PostHog/hedge/commit/0e32a4cd349227b989bb87af7106aafd7c84958a)_
 
 - On a pass, `hedge proof gate` prints a `merge question (thread <id>):`
   line after the `merge card:` line. It holds the exact question that the
@@ -83,6 +101,8 @@
 
 ### `hedge proof gate` reads the PR once and says when GitHub's quota resets
 
+_2026-12-07 · [#620](https://github.com/PostHog/hedge/pull/620) · [42776c9](https://github.com/PostHog/hedge/commit/42776c9d75e5027d1da3cfc0c5554e780b7a5c50)_
+
 - A gate run reads the PR from GitHub once up front and shares that read
   with its carry checks, CI, and the judge. It still reads the PR again
   after CI and after the judge.
@@ -96,6 +116,8 @@
   outcome of a run that started later.
 
 ### The judge keeps its verdict when an optional check finishes passing
+
+_2026-12-07 · [#619](https://github.com/PostHog/hedge/pull/619) · [ed05595](https://github.com/PostHog/hedge/commit/ed0559506b1373b288d490b8acb80948c3df292b)_
 
 - The judge now reads CI without the count of optional checks that still
   run, and lists only the required checks, the optional checks that fail,
@@ -115,6 +137,8 @@
 
 ### A tripwire stops plain agent writes to Hedge's ledgers, also without the guards pack
 
+_2026-12-07 · [#605](https://github.com/PostHog/hedge/pull/605) · [e3ff56a](https://github.com/PostHog/hedge/commit/e3ff56a73652daf1d418656e0b7e964c192e9d3b)_
+
 - The Base pack refuses an agent's shell command or file edit that plainly
   writes the decision ledger, the saved mode reads, or the new approvals
   ledger of outside pack sources, also when the guards pack is off. Agents
@@ -132,6 +156,8 @@
 
 ### An agent pairs your hub with the shared Slack app
 
+_2026-12-06 · [#584](https://github.com/PostHog/hedge/pull/584) · [10bf18a](https://github.com/PostHog/hedge/commit/10bf18a5c2a8417f86e2171fdd676c6195db3ece)_
+
 - `hedge slack-trigger pair --agent` pairs the hub without a terminal. It
   writes one JSON line for each step, and reads the pairing code from a file
   it names, so it never goes into a command line, a log, or the chat. The
@@ -144,7 +170,27 @@
   pairing code: into the card your agent opened, or at the terminal prompt.
 - A `pack.ts` pack can ship skills, like a `pack.json` pack.
 
+### The hub reports cost per thread and per pull request
+
+_2026-12-06 · [#535](https://github.com/PostHog/hedge/pull/535) · [1c60fc1](https://github.com/PostHog/hedge/commit/1c60fc1233a1f902129bdb7314954427f60c542d)_
+
+- `hedge cost report [--day <UTC day>] [--json]` on the hub joins the day's
+  request rows with the session rows of the hub and its devboxes, and saves
+  `cost/daily/<day>.json`: tokens and pp per thread with its repository,
+  skills, parent and pull requests; the requests it could not join; join
+  coverage; drain gaps; and each subscription's rise, split by tokens weighted
+  at list prices (a heuristic). `--last <days>` does the same for each of the
+  days before today. A rebuild that gives a saved thread fewer tokens, or that
+  lacks a saved thread's parent and pull requests because a T3 did not answer,
+  keeps the saved report. A saved day is rebuilt only up to 2 days after it
+  ends.
+- `hedge cost prs [--since <UTC day>] [--json]` sums the daily thread rows per
+  pull request, with the newest thread-to-pull-request links.
+- With Own-account balancing on, the hub builds the day before each night.
+
 ### A profile save stops when another machine changed what the command read
+
+_2026-12-06 · [#574](https://github.com/PostHog/hedge/pull/574) · [c58e7ae](https://github.com/PostHog/hedge/commit/c58e7ae856479efca341431c5f8b570d6ef3b8dd)_
 
 - A command that saves the profile pulls first, and stops when the pull
   changed a key it saves. A command can now also name the profile it read
@@ -166,6 +212,8 @@
   `fleet.json` again.
 
 ### A Mac beside a hub uses the hub's model proxy, with no fallback
+
+_2026-12-06 · [#570](https://github.com/PostHog/hedge/pull/570) · [422ffe3](https://github.com/PostHog/hedge/commit/422ffe3d84e6e18b82ddfc96075686f35d85b7e7)_
 
 - While own-account balancing is on, Claude Code and Codex on a Mac member
   go through the hub's model proxy. A Mac member is a Mac that the profile
@@ -240,6 +288,8 @@
 
 ### A pack command with an engine command's name no longer stops Hedge
 
+_2026-12-05 · [#561](https://github.com/PostHog/hedge/pull/561) · [52ef3f8](https://github.com/PostHog/hedge/commit/52ef3f806b56109a25ef71bf3516e573cc8ce901)_
+
 - When a pack ships a command with the name of an engine command, such as
   `doctor` or `machine`, Hedge leaves out only that command. This is true for
   a file in `commands/` and for a command in `pack.ts`.
@@ -253,6 +303,8 @@
 
 ### A Mac beside a hub dials the hub over plain SSH
 
+_2026-12-05 · [#555](https://github.com/PostHog/hedge/pull/555) · [a916833](https://github.com/PostHog/hedge/commit/a916833031a607a84ff2e700fd4c84f2430073bf)_
+
 - The profile's `systems` records the system of each member, not only of
   the hub. A member without a record is Linux, so profiles from before
   work as they did.
@@ -265,6 +317,8 @@
   dream reads, and once-per-Hedge items leave out each Mac member.
 
 ### Mode full confirms its last fixes with up to 2 more reads
+
+_2026-12-05 · [#548](https://github.com/PostHog/hedge/pull/548) · [eb0f531](https://github.com/PostHog/hedge/commit/eb0f531548f2769e436db541cd369ae74211c977)_
 
 - At the agent ceiling, a thread in mode full may run up to 2 confirmation
   reads in all: `hedge proof review --scope final --agent` of a new HEAD that
@@ -289,6 +343,8 @@
 
 ### Agents check plans and pull requests for overengineering
 
+_2026-12-05 · [#543](https://github.com/PostHog/hedge/pull/543) · [7f12a4a](https://github.com/PostHog/hedge/commit/7f12a4a1630bf10d79c0b6f5d7b35de69c2e6084)_
+
 - The new setting `pull-requests.antiOverengineering`, on by default, runs
   the Anti-Overengineering lens at more points. The `build` skill runs the
   plan pass on an issue or a map before the shape round. The plan pass is
@@ -307,6 +363,8 @@
   decides that.
 
 ### get.sh installs Hedge on every Mac
+
+_2026-12-05 · [#532](https://github.com/PostHog/hedge/pull/532) · [9e440fb](https://github.com/PostHog/hedge/commit/9e440fb2c0220db253f2769e0a9bce482f79a4de)_
 
 - The macOS stop and its preview switch are gone. On a Mac,
   `curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh`
@@ -328,23 +386,9 @@
 - The setup guide's Mac path is no longer marked as a preview. Its Coder path
   no longer stops an earlier Fleet on the Mac: it leaves Fleet as it is.
 
-### The hub reports cost per thread and per pull request
-
-- `hedge cost report [--day <UTC day>] [--json]` on the hub joins the day's
-  request rows with the session rows of the hub and its devboxes, and saves
-  `cost/daily/<day>.json`: tokens and pp per thread with its repository,
-  skills, parent and pull requests; the requests it could not join; join
-  coverage; drain gaps; and each subscription's rise, split by tokens weighted
-  at list prices (a heuristic). `--last <days>` does the same for each of the
-  days before today. A rebuild that gives a saved thread fewer tokens, or that
-  lacks a saved thread's parent and pull requests because a T3 did not answer,
-  keeps the saved report. A saved day is rebuilt only up to 2 days after it
-  ends.
-- `hedge cost prs [--since <UTC day>] [--json]` sums the daily thread rows per
-  pull request, with the newest thread-to-pull-request links.
-- With Own-account balancing on, the hub builds the day before each night.
-
 ### Skills point at `hedge` help instead of copying its rules
+
+_2026-12-05 · [#536](https://github.com/PostHog/hedge/pull/536) · [1f0185a](https://github.com/PostHog/hedge/commit/1f0185a1f755d4159e4f3aafd6c451612a1863f6)_
 
 - `qa-swarm`, `pr-description`, the mode skills and the PR guide no longer
   copy the review levels, read budgets, lane casting or gate checks. They
@@ -358,6 +402,8 @@
   and the plan pass, the prune pass, and the edge-case triage rule arrive.
 
 ### Each machine maps its agent sessions to threads
+
+_2026-12-04 · [#531](https://github.com/PostHog/hedge/pull/531) · [0920d2e](https://github.com/PostHog/hedge/commit/0920d2e00b1f15b72e266c96e1286107cd0d7e3a)_
 
 - With Own-account balancing on, the hub and each devbox write one row for
   each Claude Code or Codex session start and prompt, and each skill
@@ -375,6 +421,8 @@
 
 ### The hub records what each request costs
 
+_2026-12-04 · [#528](https://github.com/PostHog/hedge/pull/528) · [e9b5cc6](https://github.com/PostHog/hedge/commit/e9b5cc62d593138d2dbe4cc37c07583641843131)_
+
 - With Own-account balancing on, the hub runs `hedge cost collect` every 5
   minutes. It keeps one row per usage record of a Claude or Codex request
   that went through the proxy: session, model, subscription, tokens, and
@@ -383,6 +431,8 @@
 - The proxy now keeps its usage records for one hour instead of one minute.
 
 ### Review budgets raise to 3, 4, and 5 reads with post-stage delta reads, the cut brake, and Known-issues judge rules
+
+_2026-12-04 · [#525](https://github.com/PostHog/hedge/pull/525) · [1be217c](https://github.com/PostHog/hedge/commit/1be217cfd1d28810b1e9a27d646eae5532ace231)_
 
 - Each review level's base read budget rises by one read: 3 at `low`, 4 at
   `medium`, and 5 at `high`.
@@ -405,6 +455,8 @@
 
 ### Ready PR: one phrase for each stop
 
+_2026-12-04 · [#521](https://github.com/PostHog/hedge/pull/521) · [fd2a6d6](https://github.com/PostHog/hedge/commit/fd2a6d63a2dba319dc4930320711d41b49e97307)_
+
 - Say "ready PR" to take one pull request to its Ready stop in any mode:
   the agent marks it ready, clears its checks, bots and gate, and asks you
   once to merge it. Mode full stops there too. "stamp it, ready PR" also
@@ -416,6 +468,8 @@
 
 ### `hedge proof` drops `dev-observed` and the judge's shape question
 
+_2026-12-04 · [#503](https://github.com/PostHog/hedge/pull/503) · [0a3ab49](https://github.com/PostHog/hedge/commit/0a3ab49c75b2a36ba621e152ec1e60be2757d71f)_
+
 - The proof kind `dev-observed` and `hedge proof require --after-dev` are
   gone. A PR whose owed proofs still name `dev-observed` records them again
   with `hedge proof require --kinds <kind>`.
@@ -425,10 +479,14 @@
 
 ### `hedge proof` drops `miss` and `eval`
 
+_2026-12-04 · [#502](https://github.com/PostHog/hedge/pull/502) · [6e6ede4](https://github.com/PostHog/hedge/commit/6e6ede459514cfad4994dc1406a19c43e59f70be)_
+
 - `hedge proof miss` and `hedge proof eval` are gone, and `hedge lessons` no
   longer reads `misses.jsonl`. An old `misses.jsonl` file stays where it is.
 
 ### The review bot says which commit it reviewed
+
+_2026-12-04 · [#518](https://github.com/PostHog/hedge/pull/518) · [28c5f69](https://github.com/PostHog/hedge/commit/28c5f69f9b24a0230ebbf6daa70bf2245ca25cd5)_
 
 - `hedge pr review` reads the PR's head commit before it asks the review
   bot, and asks nothing when GitHub names none. The review-bot handler
@@ -439,7 +497,30 @@
   push, `hedge pr review` says so and exits 1. A handler that writes no
   result keeps its exit code, and Hedge says no review of the head is known.
 
+### Each review level has a hard cap on reads
+
+_2026-12-04 · [#514](https://github.com/PostHog/hedge/pull/514) · [95df236](https://github.com/PostHog/hedge/commit/95df236bb3a087d922700c3d48aca8b4ca79bd95)_
+
+- A pull request gets 2 reads at review level low, 3 at medium, and 4 at
+  high. Medium no longer reads `pull-requests.reviewCeiling`; that setting
+  now limits only the judge.
+- No read runs past the cap: `hedge proof review` refuses it with
+  `--agent` and with the user's `--override`, in every mode, and also when
+  the user set the level. The refusal names the way out: revert the
+  production fixes no read checked, then list each open blocker or major
+  under `## Known issues`.
+- Every spelling of the repository, such as `--repo Owner/Name` and
+  `--repo owner/name`, reads and writes the same review records of a PR,
+  so reads under each spelling count in one budget. Reads that an older
+  engine kept under another spelling count in that budget too.
+- Past the cap, only these reads run: at review level low the PR's first
+  panel, a final read of a merge of the base that resolved a conflict, and
+  a final read of a HEAD whose commits since the last read are only clean
+  base merges and quiet commits.
+
 ### Ship it, draft PR and stamp it: one delivery path
+
+_2026-12-04 · [#504](https://github.com/PostHog/hedge/pull/504) · [078a6d4](https://github.com/PostHog/hedge/commit/078a6d4440df690e4df3fdd3e4924a5c97c55b6f)_
 
 - "ship it" is the one merge word, and "draft PR" the stop word. "full
   send", "ship it to production" and "full stop" no longer start a skill:
@@ -464,6 +545,8 @@
 
 ### A thread knows its mode while the hub is down
 
+_2026-12-04 · [#501](https://github.com/PostHog/hedge/pull/501) · [aeb89d7](https://github.com/PostHog/hedge/commit/aeb89d7fba6c1b2e45e76e8059d13e9b9b254c58)_
+
 - When the decision ledger cannot be read, such as while the hub is down,
   `hedge mode show` now prints the mode from the last read of the ledger on
   this machine, up to 24 hours old, when that read was of the same ledger:
@@ -484,26 +567,9 @@
   ledger can be read, because only the ledger shows a proof gap that an
   agent accepted.
 
-### Each review level has a hard cap on reads
-
-- A pull request gets 2 reads at review level low, 3 at medium, and 4 at
-  high. Medium no longer reads `pull-requests.reviewCeiling`; that setting
-  now limits only the judge.
-- No read runs past the cap: `hedge proof review` refuses it with
-  `--agent` and with the user's `--override`, in every mode, and also when
-  the user set the level. The refusal names the way out: revert the
-  production fixes no read checked, then list each open blocker or major
-  under `## Known issues`.
-- Every spelling of the repository, such as `--repo Owner/Name` and
-  `--repo owner/name`, reads and writes the same review records of a PR,
-  so reads under each spelling count in one budget. Reads that an older
-  engine kept under another spelling count in that budget too.
-- Past the cap, only these reads run: at review level low the PR's first
-  panel, a final read of a merge of the base that resolved a conflict, and
-  a final read of a HEAD whose commits since the last read are only clean
-  base merges and quiet commits.
-
 ### Hedge tells you what changed after an update
+
+_2026-12-04 · [#495](https://github.com/PostHog/hedge/pull/495) · [e57bddc](https://github.com/PostHog/hedge/commit/e57bddcb9cbc51f4f8833770351eeacb7d768da5)_
 
 - When `hedge update` moves the engine, it prints the heading of each
   changelog entry that the new engine adds, under "What changed in Hedge".
@@ -518,29 +584,9 @@
   nothing. A resumed or compacted session, and a reviewer or judge that
   `hedge proof` starts, leaves them for the next new one.
 
-### A merge card asks once
-
-- The merge hook now checks a merge card before the user sees it. When a
-  question offers the choices "Merge" and "Keep it open", and the merge hook
-  would not count the answer, Hedge refuses the question and gives the agent
-  the exact question and choices to ask. The user answers one
-  card per merge instead of a second card after a refused record.
-- The check uses the merge hook's own test and held decisions at the PR's
-  head on GitHub, so a card it lets through lifts the hold when the user
-  chooses "Merge". Before a gate pass at the head, it says to run
-  `hedge proof gate` first. On a stack, the card goes out only once each
-  lower layer that holds a gap has its own card asked and recorded, and a
-  lower layer the user kept open is named instead of asked again. A card names exactly one PR. A card for a closed PR is refused,
-  and an incident override card is not checked.
-- The merge hook and `hedge decision record` still check the exact card, as
-  before. When the hub or GitHub does not answer in time, or GitHub shows no
-  such PR to this machine, the card goes out unchecked, the merge hook still
-  holds the merge, and a line in `~/.local/state/hedge/logs/merge-card.log`
-  says so.
-- A card can still need a second ask when the head moves or a new gap is
-  held between the question and the record.
-
 ### A review level sets how far the review loop goes
+
+_2026-12-04 · [#488](https://github.com/PostHog/hedge/pull/488) · [8196f4d](https://github.com/PostHog/hedge/commit/8196f4d79671765710a0ca59414222ecbc639780)_
 
 - `hedge proof level` prints the review level of a pull request: low,
   medium or high, and where it comes from. Hedge derives it from the
@@ -570,7 +616,33 @@
   the Read, Pair and Panel tiers. A profile still pinned to the previous
   default of agent-skills follows the new pin.
 
+### A merge card asks once
+
+_2026-12-03 · [#492](https://github.com/PostHog/hedge/pull/492) · [37ec890](https://github.com/PostHog/hedge/commit/37ec890e57d4e6bdc0aef92f070aa6dd9c158527)_
+
+- The merge hook now checks a merge card before the user sees it. When a
+  question offers the choices "Merge" and "Keep it open", and the merge hook
+  would not count the answer, Hedge refuses the question and gives the agent
+  the exact question and choices to ask. The user answers one
+  card per merge instead of a second card after a refused record.
+- The check uses the merge hook's own test and held decisions at the PR's
+  head on GitHub, so a card it lets through lifts the hold when the user
+  chooses "Merge". Before a gate pass at the head, it says to run
+  `hedge proof gate` first. On a stack, the card goes out only once each
+  lower layer that holds a gap has its own card asked and recorded, and a
+  lower layer the user kept open is named instead of asked again. A card names exactly one PR. A card for a closed PR is refused,
+  and an incident override card is not checked.
+- The merge hook and `hedge decision record` still check the exact card, as
+  before. When the hub or GitHub does not answer in time, or GitHub shows no
+  such PR to this machine, the card goes out unchecked, the merge hook still
+  holds the merge, and a line in `~/.local/state/hedge/logs/merge-card.log`
+  says so.
+- A card can still need a second ask when the head moves or a new gap is
+  held between the question and the record.
+
 ### A push waits for its review round
+
+_2026-12-02 · [#483](https://github.com/PostHog/hedge/pull/483) · [590b351](https://github.com/PostHog/hedge/commit/590b351313625ce8f546df114d934700e145d4bf)_
 
 - With the shell guards on, Hedge refuses a `git push` of a branch while its
   pull request's `hedge proof` review round has no findings yet, or leaves a
@@ -586,6 +658,8 @@
 
 ### An unread PR body names why
 
+_2026-12-02 · [#479](https://github.com/PostHog/hedge/pull/479) · [ae33663](https://github.com/PostHog/hedge/commit/ae336633f831084f59e4ebae82cb8bbe761533d8)_
+
 - When GitHub does not return the PR body, such as at a rate limit, the
   refusal of `hedge proof review --agent` and of
   `hedge decision record --mark 🤖`, and the gate's lapsed 🤖 acceptance,
@@ -593,12 +667,16 @@
 
 ### A lost decision write says maybe
 
+_2026-12-02 · [#480](https://github.com/PostHog/hedge/pull/480) · [1f3a2db](https://github.com/PostHog/hedge/commit/1f3a2dbfae76a2567f1920817b5d0e41318c77fe)_
+
 - When the hub cannot be reached to read a decision back after a write,
   `hedge decision record` says "Maybe recorded" with the decision's id, not
   "Not recorded", and asks you to look for that id before you record it
   again.
 
 ### Three failing reads ask for a cut
+
+_2026-12-02 · [#478](https://github.com/PostHog/hedge/pull/478) · [280842b](https://github.com/PostHog/hedge/commit/280842b28eb647d1721bb195b6f2a15c8cf38451)_
 
 - After three final reads in a row that each find a blocker or major the PR
   introduced, `hedge proof review --agent` refuses the next read past the
@@ -609,6 +687,8 @@
 
 ### A revoked Codex sign-in is the sign-in step, not a Fix
 
+_2026-12-02 · [#477](https://github.com/PostHog/hedge/pull/477) · [bf47141](https://github.com/PostHog/hedge/commit/bf471417b696cba2eb9ff9c7753059833f445c6a)_
+
 - When ChatGPT has revoked Codex's sign-in, `codex login status` still says
   signed in, and the remote plugin catalog answers 401 `token_revoked`.
   `hedge doctor` and
@@ -618,11 +698,15 @@
 
 ### `hedge lessons` reads every ❌ line
 
+_2026-12-02 · [#476](https://github.com/PostHog/hedge/pull/476) · [f3a9b05](https://github.com/PostHog/hedge/commit/f3a9b0509c7345995073ca96e0e924b889987136)_
+
 - `hedge lessons` also collects a bare `❌ text` line and a `- ❌ text`
   bullet without a bold attempt, whole, as what was tried.
   `- ❌ **attempt** outcome` reads as before.
 
 ### Settings give no mode
+
+_2026-12-02 · [#465](https://github.com/PostHog/hedge/pull/465) · [d8207ca](https://github.com/PostHog/hedge/commit/d8207cad8000d4c9f0fd77b1c5a0fe136daa3947)_
 
 - `pull-requests.mode`, `pull-requests.repoModes` and `pull-requests.autonomy`
   are gone. A thread runs in the mode of its own grant, else the grant of the
@@ -643,6 +727,8 @@
   machines. Without one, a thread without a grant runs in mode supervised.
 
 ### `hedge triage` opens a public issue only when it can prove the report is safe
+
+_2026-12-02 · [#466](https://github.com/PostHog/hedge/pull/466) · [6ef5a73](https://github.com/PostHog/hedge/commit/6ef5a731e944529b5102017ad01ef38a27945983)_
 
 - `hedge triage` offers the public issue, with option 1 or `--send`, only
   when it proves that the report names no private pack source. The profile,
@@ -665,6 +751,8 @@
 
 ### The proof gate needs the Decisions table
 
+_2026-12-01 · [#462](https://github.com/PostHog/hedge/pull/462) · [4d132f5](https://github.com/PostHog/hedge/commit/4d132f5df1417589568b13110be9f0c05bf7bd3b)_
+
 - `hedge proof gate` fails a PR whose body has neither a Decisions table
   (`| Question | Answer | Who | Where |`) nor the line
   `No load-bearing decisions.`, as the body renders in GitHub Markdown. A
@@ -673,66 +761,9 @@
   `pr-description` skill, which writes the table. On a Bun older than
   1.3.8 the gate holds and says to run `bun upgrade`.
 
-### `hedge hub here` names only a first hub
-
-- `hedge hub here` names only a first hub. While the profile names a hub,
-  or the Hub pack's `hub.alias` names one and the profile names none, it
-  refuses and changes nothing else: moving an existing hub is not supported
-  yet. It runs again only on the machine whose own name the profile names
-  and whose machine file holds the hub role; when the role is missing, it
-  says to run `hedge apply` if this is that machine.
-- It refuses a profile branch without an upstream and names how to set
-  one, and it refuses while a profile file is untracked or not committed.
-  It pulls the profile first, checks the hub on what it pulled, and
-  refuses while the checkout holds commits its remote lacks, naming only
-  how to check and drop them. The hub is saved through the same pull,
-  commit and push as every profile change, and the machine takes the hub
-  role only after that push. When that push fails, it says the remote does
-  not name the hub yet, shows how to see the commit the remote lacks, and
-  says to run `hedge hub here` again.
-- `hedge machine remove` of the hub says that moving an existing hub is not
-  supported yet, instead of pointing at `hedge hub here`.
-
-### A grant for a repository
-
-- `hedge mode set <mode> --repo <scope>` records the user's answer to
-  "Which mode should repository `<scope>` run in?" as a repository grant.
-  The scope is `owner/name`, `owner/*` or `*`, and the command reads it
-  from the question, so an answer never reaches a wider scope.
-- The question also says that Full merges pull requests in every repository
-  of the scope on its own, also where a repository wants the user's
-  approval for each one. A Full grant for a repository is that approval,
-  so `hedge mode set full --repo` refuses an answer to a question without
-  that sentence.
-- A thread without a grant of its own or from a thread that started it
-  takes the most specific repository grant, the newest one of that scope,
-  before the settings. `hedge mode show` names the repository it read.
-- An engine without this change skips a repository grant row. Update
-  every machine before the first repository card.
-
-### A thread's grant sticks
-
-- A grant is the decision ledger row that `hedge mode set` writes right after
-  the user's card answer. Nothing reads the card answer from T3 again, so a
-  Full grant holds after T3 drops the answer's event.
-- While the decision ledger, or the T3 lineage of a thread without a grant of
-  its own, cannot be read, the thread has no mode. `hedge mode show`, the
-  proof and decision commands, and the merge hook stop and name the source,
-  in place of a lower mode.
-- The proof and decision commands read the mode at the first call that needs
-  one, and keep it for the run. `--help` and the commands that need no mode
-  run without it.
-- An agent decision runs only in the thread it decides for: without
-  `T3CODE_THREAD_ID`, or with a `--thread` that names another thread,
-  `hedge decision record --mark 🤖` and `hedge proof review --agent` refuse.
-- The shell guards refuse an agent's shell command that names a file called
-  `decisions.jsonl` as a write target or argument, and an agent's `hedge set`
-  of a `guards.` setting. The rule stops mistakes, not a hostile agent: a file
-  tool or a program that writes the file is not checked.
-- Without a thread's lineage, `hedge mode set` records an answer in that
-  thread only when it is newer than every grant in the ledger.
-
 ### Batch the fixes, then gate a candidate
+
+_2026-12-01 · [#458](https://github.com/PostHog/hedge/pull/458) · [55fcd74](https://github.com/PostHog/hedge/commit/55fcd74e6ee672e18afc79957fd5d6b656fd83c3)_
 
 - The setting `pull-requests.gateOnCandidate`, off by default, turns on the
   batch-then-gate trial. After a review round, the author fixes every finding,
@@ -766,7 +797,74 @@
 - The PR workflow guide waits for the final CI, asks the approval bot, and
   marks a pull request ready only on a candidate while the setting is on.
 
+### `hedge hub here` names only a first hub
+
+_2026-12-01 · [#455](https://github.com/PostHog/hedge/pull/455) · [a4e92ff](https://github.com/PostHog/hedge/commit/a4e92ff304ce7cffa884e0dbf61b8f5071211ca4)_
+
+- `hedge hub here` names only a first hub. While the profile names a hub,
+  or the Hub pack's `hub.alias` names one and the profile names none, it
+  refuses and changes nothing else: moving an existing hub is not supported
+  yet. It runs again only on the machine whose own name the profile names
+  and whose machine file holds the hub role; when the role is missing, it
+  says to run `hedge apply` if this is that machine.
+- It refuses a profile branch without an upstream and names how to set
+  one, and it refuses while a profile file is untracked or not committed.
+  It pulls the profile first, checks the hub on what it pulled, and
+  refuses while the checkout holds commits its remote lacks, naming only
+  how to check and drop them. The hub is saved through the same pull,
+  commit and push as every profile change, and the machine takes the hub
+  role only after that push. When that push fails, it says the remote does
+  not name the hub yet, shows how to see the commit the remote lacks, and
+  says to run `hedge hub here` again.
+- `hedge machine remove` of the hub says that moving an existing hub is not
+  supported yet, instead of pointing at `hedge hub here`.
+
+### A grant for a repository
+
+_2026-12-01 · [#451](https://github.com/PostHog/hedge/pull/451) · [88da25d](https://github.com/PostHog/hedge/commit/88da25d755ba4ce252b9779947a94a1bacb2649c)_
+
+- `hedge mode set <mode> --repo <scope>` records the user's answer to
+  "Which mode should repository `<scope>` run in?" as a repository grant.
+  The scope is `owner/name`, `owner/*` or `*`, and the command reads it
+  from the question, so an answer never reaches a wider scope.
+- The question also says that Full merges pull requests in every repository
+  of the scope on its own, also where a repository wants the user's
+  approval for each one. A Full grant for a repository is that approval,
+  so `hedge mode set full --repo` refuses an answer to a question without
+  that sentence.
+- A thread without a grant of its own or from a thread that started it
+  takes the most specific repository grant, the newest one of that scope,
+  before the settings. `hedge mode show` names the repository it read.
+- An engine without this change skips a repository grant row. Update
+  every machine before the first repository card.
+
+### A thread's grant sticks
+
+_2026-12-01 · [#446](https://github.com/PostHog/hedge/pull/446) · [bc76232](https://github.com/PostHog/hedge/commit/bc76232f80519465fe625c2b1cddcb9a3b441742)_
+
+- A grant is the decision ledger row that `hedge mode set` writes right after
+  the user's card answer. Nothing reads the card answer from T3 again, so a
+  Full grant holds after T3 drops the answer's event.
+- While the decision ledger, or the T3 lineage of a thread without a grant of
+  its own, cannot be read, the thread has no mode. `hedge mode show`, the
+  proof and decision commands, and the merge hook stop and name the source,
+  in place of a lower mode.
+- The proof and decision commands read the mode at the first call that needs
+  one, and keep it for the run. `--help` and the commands that need no mode
+  run without it.
+- An agent decision runs only in the thread it decides for: without
+  `T3CODE_THREAD_ID`, or with a `--thread` that names another thread,
+  `hedge decision record --mark 🤖` and `hedge proof review --agent` refuse.
+- The shell guards refuse an agent's shell command that names a file called
+  `decisions.jsonl` as a write target or argument, and an agent's `hedge set`
+  of a `guards.` setting. The rule stops mistakes, not a hostile agent: a file
+  tool or a program that writes the file is not checked.
+- Without a thread's lineage, `hedge mode set` records an answer in that
+  thread only when it is newer than every grant in the ledger.
+
 ### Add any Linux machine
+
+_2026-12-01 · [#448](https://github.com/PostHog/hedge/pull/448) · [b8a5205](https://github.com/PostHog/hedge/commit/b8a5205e34abc5474fb06eddebb0db21f41b7fec)_
 
 - `hedge machine add <ssh host>` adds a Linux machine as a node: a Coder
   workspace, or a plain Linux machine that the hub reaches over SSH.
@@ -775,12 +873,9 @@
   same commands and keep working.
 - Hedge's advice to run an add or a removal again names `hedge machine`.
 
-### An add redoes every step on the machine
-
-- `hedge devbox add` now redoes every step on the machine on each run, and
-  registers the machine only after its checks pass.
-
 ### Setup asks where a team profile goes
+
+_2026-12-01 · [#438](https://github.com/PostHog/hedge/pull/438) · [3dd1fed](https://github.com/PostHog/hedge/commit/3dd1fed86129c709a932a060017f39635ec3d3fc)_
 
 - When a team pack keeps profiles in its GitHub org and no profile exists
   yet, setup asks where the profile goes: in the org, recommended, or in
@@ -800,7 +895,28 @@
 - `hedge setup --chat` lists an optional setting that setup asks, such as a
   Slack member ID, as a question. `--set <pack.key>=` skips it.
 
+### An add redoes every step on the machine
+
+_2026-12-01 · [#430](https://github.com/PostHog/hedge/pull/430) · [8c31eaf](https://github.com/PostHog/hedge/commit/8c31eaf6613cb300fdd8cce7058a1044f7eef7a3)_
+
+- `hedge devbox add` now redoes every step on the machine on each run, and
+  registers the machine only after its checks pass.
+
+### On a Mac, the T3 Code app updates itself
+
+_2026-12-01 · [#416](https://github.com/PostHog/hedge/pull/416) · [8fae2e7](https://github.com/PostHog/hedge/commit/8fae2e7309c2737f88f7422ba577d2d596f99324)_
+
+- On a Mac, Hedge no longer sets the T3 Code app's update channel. The app
+  keeps the channel it has: a Mac that Hedge set to nightly stays on
+  nightly until you change it in the app.
+- The nightly update job skips `t3 update` on a Mac. On Linux it still
+  updates T3 Code every night.
+- `hedge apply --adopt .t3/userdata/desktop-settings.json` now says there
+  is nothing to adopt.
+
 ### Setup explains a secret Git name and email
+
+_2026-12-01 · [#453](https://github.com/PostHog/hedge/pull/453) · [bbef6cb](https://github.com/PostHog/hedge/commit/bbef6cb872829340f3eccb276b383c4fe84a427c)_
 
 - Step 5 of `SETUP.md` tells the person why the template parameter script
   marks a `git_name` or `git_email` secret: the word "author" in a Git
@@ -809,6 +925,8 @@
   agent never asks for it.
 
 ### The shell guards refuse encoded code
+
+_2026-12-01 · [#442](https://github.com/PostHog/hedge/pull/442) · [0e24469](https://github.com/PostHog/hedge/commit/0e24469ea3e4e77b457248ec1c18e919c032a0e8)_
 
 - The `shell-guards` workflow refuses a command that decodes base64, hex, or
   a similar encoding and runs the result with Python or a shell. Examples are
@@ -821,6 +939,8 @@
   the command after `hedge heavy --`.
 
 ### Antigravity in T3 Code on a Linux machine
+
+_2026-11-30 · [#439](https://github.com/PostHog/hedge/pull/439) · [02b4e0a](https://github.com/PostHog/hedge/commit/02b4e0a92898f443d8050b147b62da02f07f910f)_
 
 - The new workflow `antigravity` of the Integrations pack turns on T3 Code's
   `antigravity` provider instance on a Linux machine. It is off by default.
@@ -843,6 +963,8 @@
 
 ### The setup guide covers what a Coder setup needs
 
+_2026-11-30 · [#435](https://github.com/PostHog/hedge/pull/435) · [08cdaec](https://github.com/PostHog/hedge/commit/08cdaecaf96bf9e689a53a6c0e43d6e7858f4494)_
+
 - Step 7 of `SETUP.md` makes a Coder token for the hub only when the hub
   has `coder` and gets a `200` from Coder's health check over HTTPS.
   Otherwise it stops. It runs `coder config-ssh` from a copy in
@@ -856,7 +978,19 @@
 - The MCP gateway note says how a repo gets its own MCP account, and the
   glossary names T3 Connect.
 
+### See your subscription usage without the proxy panel
+
+_2026-11-30 · [#437](https://github.com/PostHog/hedge/pull/437) · [27d3933](https://github.com/PostHog/hedge/commit/27d39335465bd797dfbdd96d286a144056ad2af9)_
+
+- `hedge cli-proxy usage` on the hub prints each enabled subscription in the
+  own-account proxy, and each one the balancer paused, with its weekly and
+  five-hour windows, when they reset, and its priority. It leaves out a
+  subscription you turned off by hand. It changes nothing on the proxy, and
+  it needs no panel.
+
 ### The sanity pass and the bloat judge are gone
+
+_2026-11-30 · [#423](https://github.com/PostHog/hedge/pull/423) · [b6ae35c](https://github.com/PostHog/hedge/commit/b6ae35cad911b6ac88fadc71c4aca9fc9545423b)_
 
 - A review round no longer waits for a sanity pass when the production
   lines grow past 1.5 times those of the first review, and no bloat judge
@@ -867,15 +1001,9 @@
   Nothing reads what it holds, and the gate and the end table show what
   they would without it.
 
-### See your subscription usage without the proxy panel
-
-- `hedge cli-proxy usage` on the hub prints each enabled subscription in the
-  own-account proxy, and each one the balancer paused, with its weekly and
-  five-hour windows, when they reset, and its priority. It leaves out a
-  subscription you turned off by hand. It changes nothing on the proxy, and
-  it needs no panel.
-
 ### The review ceiling alone ends the review loop
+
+_2026-11-30 · [#422](https://github.com/PostHog/hedge/pull/422) · [015f2b4](https://github.com/PostHog/hedge/commit/015f2b4546e1a57d8d2906dcc72f57e82b071f4a)_
 
 - No model weighs a review round anymore. The review arbiter, the judge's
   retry arbiter, the three extra agent reads and the `--council` flag are
@@ -891,6 +1019,8 @@
   page still prints a judge escalation.
 
 ### get.sh installs Hedge on a Mac, as a preview
+
+_2026-11-30 · [#414](https://github.com/PostHog/hedge/pull/414) · [e0e40ba](https://github.com/PostHog/hedge/commit/e0e40ba492589d5ee8dbcb8cde12bcbddfaa7823)_
 
 - On a Mac, `get.sh` goes past its stop only with a preview switch, an
   environment variable set on the shell side of the pipe. It then installs Bun and the engine, puts `hedge` on the login shell's
@@ -919,17 +1049,9 @@
   commit, signed out and then signed in with a sandbox account, a rerun,
   a fresh login shell, and a real launchd job.
 
-### On a Mac, the T3 Code app updates itself
-
-- On a Mac, Hedge no longer sets the T3 Code app's update channel. The app
-  keeps the channel it has: a Mac that Hedge set to nightly stays on
-  nightly until you change it in the app.
-- The nightly update job skips `t3 update` on a Mac. On Linux it still
-  updates T3 Code every night.
-- `hedge apply --adopt .t3/userdata/desktop-settings.json` now says there
-  is nothing to adopt.
-
 ### A machine knows its system
+
+_2026-11-30 · [#429](https://github.com/PostHog/hedge/pull/429) · [8177ea0](https://github.com/PostHog/hedge/commit/8177ea078ded40261b32155893b6c6579c8e15c3)_
 
 - The machine file records the system Hedge runs on, `darwin` or `linux`,
   and `hedge apply` saves it. An old machine file gets it at its next apply.
@@ -963,6 +1085,8 @@
 
 ### Page you for an urgent Slack mention
 
+_2026-11-30 · [#410](https://github.com/PostHog/hedge/pull/410) · [93d4c58](https://github.com/PostHog/hedge/commit/93d4c5870a20e3a8daf06eba637b4394855ef8e1)_
+
 - The new workflow `mention-pager` of the Slack pack pages you through
   `hedge page` when a person @-mentions you about something urgent and you
   do not answer. Haiku judges the conversation at 5, 15, and 30 minutes, and
@@ -981,6 +1105,8 @@
 
 ### `impact` starts your request when you set no goals
 
+_2026-11-30 · [#412](https://github.com/PostHog/hedge/pull/412) · [181fd9a](https://github.com/PostHog/hedge/commit/181fd9aea4181d598c9955e1a66cfa739edbeb54)_
+
 - The pinned `impact` skill starts work you asked for when your
   instructions name no goals source. It says once that no goals are set
   and how to turn the checks on, and it parks or asks nothing for that
@@ -990,6 +1116,8 @@
   the new pin.
 
 ### The thread you write in conducts a map
+
+_2026-11-29 · [#397](https://github.com/PostHog/hedge/pull/397) · [04393f8](https://github.com/PostHog/hedge/commit/04393f817a47d483e5c155eb274197c58ce36bc8)_
 
 - The pinned `build` skill conducts a map itself, in the thread you wrote
   in. It prepares research and a prototype without asking, shapes the work
@@ -1022,6 +1150,8 @@
 
 ### Merge risk grades with Warp's five categories
 
+_2026-11-28 · [#395](https://github.com/PostHog/hedge/pull/395) · [a5fc288](https://github.com/PostHog/hedge/commit/a5fc288be85124f59bcda8d9a43fb2f38d474450)_
+
 - The pinned `merge-risk` skill is now a verbatim copy of the one in
   warpdotdev/common-skills: Alignment, Impact, Verification, Rollback cost
   and Error detection, weighted into low, medium or high.
@@ -1046,6 +1176,8 @@
   the new pin.
 
 ### Three autonomy modes replace the autonomy setting
+
+_2026-11-28 · [#389](https://github.com/PostHog/hedge/pull/389) · [8326d1b](https://github.com/PostHog/hedge/commit/8326d1b9ed11f961f430e9360f0f8fee8084f35b)_
 
 - A thread now runs in one of three modes: `supervised`, `auto`, or `full`.
   Each is a skill of the Pull requests pack: `mode-supervised`, `mode-auto`,
@@ -1073,16 +1205,9 @@
   head still waits for the user's merge card answer. A gate pass from while
   the mode decided alone counts only while it still does.
 
-### The merge gate says when it could not read a comment
-
-- A comment whose body the merge-gate hook cannot read, such as a piped body
-  or a file named by a shell variable (`--body-file $R`), still counts as a
-  `/trunk merge` enqueue. Its refusal now starts by saying so, and tells the
-  agent to give the body by its literal file path or as literal text.
-  Before, it read like a refusal of a merge: an end-of-run report that names
-  a pending merge looked like the cause, and the comment was not posted.
-
 ### The judge checks the PR description, and a sanity pass comes sooner
+
+_2026-11-27 · [#379](https://github.com/PostHog/hedge/pull/379) · [97b7768](https://github.com/PostHog/hedge/commit/97b77680419b588ed9b65c403a793b99a1a89836)_
 
 - The judge asks a new shape question about every PR description that
   holds a merge-risk callout, with or without the merge-risk skill. It
@@ -1111,15 +1236,9 @@
 - A sanity pass is due once the production lines at HEAD pass 1.5 times the
   lines at round 1, down from twice.
 
-### An override refused for an older answer also says why the newer one failed
-
-- When `hedge proof review --override '<date> "<words>"'` finds that an older
-  answer with those words is already used, the error now also gives the
-  reason it refused the newer answer.
-- When the user answered a card that names the PR as a Markdown link, the
-  error says to name the PR as plain owner/repo#n.
-
 ### A proxy that does not answer no longer takes Claude Code and Codex off it
+
+_2026-11-27 · [#378](https://github.com/PostHog/hedge/pull/378) · [39fb4ae](https://github.com/PostHog/hedge/commit/39fb4ae119341462d0e9dfb65a450fbce5cc1c85)_
 
 - While the hub's proxy does not answer, such as while the hub's tunnel to a
   devbox reconnects, `hedge cli-proxy check` passes for an agent whose
@@ -1131,7 +1250,30 @@
   open sessions kept the proxy address without its key and failed with
   "Invalid API key".
 
+### The merge gate says when it could not read a comment
+
+_2026-11-27 · [#377](https://github.com/PostHog/hedge/pull/377) · [a09d963](https://github.com/PostHog/hedge/commit/a09d9635c8eccef4a6fb1b621528d6cbdf2bdd5f)_
+
+- A comment whose body the merge-gate hook cannot read, such as a piped body
+  or a file named by a shell variable (`--body-file $R`), still counts as a
+  `/trunk merge` enqueue. Its refusal now starts by saying so, and tells the
+  agent to give the body by its literal file path or as literal text.
+  Before, it read like a refusal of a merge: an end-of-run report that names
+  a pending merge looked like the cause, and the comment was not posted.
+
+### An override refused for an older answer also says why the newer one failed
+
+_2026-11-26 · [#376](https://github.com/PostHog/hedge/pull/376) · [a392acc](https://github.com/PostHog/hedge/commit/a392acc71088258426174d1cb3ab887a5149a7be)_
+
+- When `hedge proof review --override '<date> "<words>"'` finds that an older
+  answer with those words is already used, the error now also gives the
+  reason it refused the newer answer.
+- When the user answered a card that names the PR as a Markdown link, the
+  error says to name the PR as plain owner/repo#n.
+
 ### A check that a person passes no longer turns into a ci gap
+
+_2026-11-25 · [#363](https://github.com/PostHog/hedge/pull/363) · [888043a](https://github.com/PostHog/hedge/commit/888043ab2898b16bb3d451a91048067552682b91)_
 
 - A new setting, `pull-requests.personChecks`, lists the required checks that
   a person passes on GitHub, as owner/name=check pairs, such as
@@ -1147,6 +1289,8 @@
 
 ### The merge card line names what the hold needs
 
+_2026-11-25 · [#364](https://github.com/PostHog/hedge/pull/364) · [d5b2205](https://github.com/PostHog/hedge/commit/d5b22058aa05bc16ea35fb38c2bf8c66f4d40911)_
+
 - When an agent accepted a gap, the `merge card:` line of `hedge proof gate`
   adds `held:` with each 🤖 decision as the merge-gate hook names it, such as `d-1a2b3c4d for live-run/prod-shape`.
   Copy those names into the merge card question: before, only the hook's
@@ -1154,6 +1298,8 @@
   has no `held:`, so copy the merge card from the gate's line.
 
 ### The merge card line, and a hold on gaps the agent accepted
+
+_2026-11-25 · [#358](https://github.com/PostHog/hedge/pull/358) · [b7b7230](https://github.com/PostHog/hedge/commit/b7b72306ab139c49b43a05e3e2b7281aefc248e5)_
 
 - A passing `hedge proof gate` prints one `merge card:` line, and
   `hedge proof receipt` prints it too: the merge-risk grade and door, with
@@ -1189,6 +1335,8 @@
 
 ### The landed gate survives a renamed required check, and the thread query costs less
 
+_2026-11-25 · [#361](https://github.com/PostHog/hedge/pull/361) · [a5ec2ee](https://github.com/PostHog/hedge/commit/a5ec2eeca7507bd7fd2013693182e1ac2e0f8102)_
+
 - `hedge proof gate --landed` no longer waits on a required check that never
   reported on a merged pull request when every ruleset that requires it
   changed after the merge. A renamed or new check in a ruleset opened a gap on
@@ -1201,6 +1349,8 @@
   about 100 on a pull request with few threads.
 
 ### Proof provenance is checked in code, and the judge asks less
+
+_2026-11-25 · [#360](https://github.com/PostHog/hedge/pull/360) · [324c5f1](https://github.com/PostHog/hedge/commit/324c5f10a35a6203c63758f77b9ae91b04adc4b1)_
 
 - `hedge proof run` now records the commit, exit 0, when the run started and
   finished, and the directory it ran in, beside the command. Records from
@@ -1222,6 +1372,8 @@
 
 ### A Waits guide, and a to-do for repeated guide headings
 
+_2026-11-24 · [#357](https://github.com/PostHog/hedge/pull/357) · [b637bbf](https://github.com/PostHog/hedge/commit/b637bbfcc054b376688113669e2432b17d4af8c0)_
+
 - The Orchestration pack writes a new guide, `~/.agents/guides/waits.md`. It
   says how a T3 thread waits on a pull request, a child task, another thread,
   a command, or its own schedule; who owns each open pull request and how to
@@ -1241,6 +1393,8 @@
 
 ### A wait needs something that wakes it
 
+_2026-11-24 · [#350](https://github.com/PostHog/hedge/pull/350) · [8a1900c](https://github.com/PostHog/hedge/commit/8a1900c712f7743ded76b401bd806f33883930d9)_
+
 - The question guard's Stop hook stops a top-level T3 thread once when its
   last line starts with ⏳ or 🔕 and nothing can wake it: no PR watch held
   until merge or on running checks, no running child task or thread wait, and
@@ -1251,6 +1405,8 @@
 
 ### A revoked app sign-in on the MCP gateway asks for a re-auth
 
+_2026-11-24 · [#343](https://github.com/PostHog/hedge/pull/343) · [caad152](https://github.com/PostHog/hedge/commit/caad152361e31f89b0d1ea069022603944c21517)_
+
 - When ChatGPT revokes the sign-in of a Codex app on the MCP gateway, such as
   the Slack bridge, a call that fails with `token_revoked`, `invalid_auth` or a
   like auth error now answers the agent with one line, such as `Slack needs
@@ -1260,6 +1416,8 @@
   retry, or when no tools were ever listed.
 
 ### A message steers a thread that waits on a question card
+
+_2026-11-24 · [#353](https://github.com/PostHog/hedge/pull/353) · [5b76436](https://github.com/PostHog/hedge/commit/5b7643661fb6b52805a1177a36da690d150ff07a)_
 
 - `hedge thread send` no longer turns `auto` into `queue` when the target
   thread waits on a question card or an approval, on this machine or a linked
@@ -1275,23 +1433,9 @@
   queued as it is, to queue a slash command and a card thread on another
   provider, and never to send `restart` to a thread that waits on a card.
 
-### The gate holds on an unanswered bot finding
-
-- `hedge proof gate` now reads the pull request's review threads on GitHub
-  and fails while a review bot's thread is unresolved and has no answer from
-  you: no reply of yours after the bot's last comment, and no 👍 of yours on
-  it. This covers PostHog Review, the security review bot, ParameterAI, Veria,
-  CodeQL and every other GitHub App. The refusal names each open thread by its
-  URL. Fix it and resolve it with
-  `hedge pr bot-threads --repo <owner/repo> --pr <number> --fixed <URL>`, or
-  reply with why it does not hold.
-- A person's thread does not hold the gate. `--landed` checks it too, so it
-  cannot pass an open pull request past a finding.
-- When GitHub cannot list the threads, the gate fails and says why.
-- `hedge pr bot-threads` and the gate share one reader, and both now know the
-  logins of these bots.
-
 ### On `end`, the agent decides every round and gap
+
+_2026-11-24 · [#352](https://github.com/PostHog/hedge/pull/352) · [017b9bd](https://github.com/PostHog/hedge/commit/017b9bdd7714036b4e7f2d7f3dd0ac9f593e4b08)_
 
 - With `pull-requests.autonomy` set to `end`, `hedge proof` tells the agent to
   decide every review round and every proof gap alone, as a 🤖 decision: panel
@@ -1315,7 +1459,27 @@
   it: run `hedge proof gate` again.
 - Otherwise, on `ask`, the default, nothing changes.
 
+### The gate holds on an unanswered bot finding
+
+_2026-11-24 · [#351](https://github.com/PostHog/hedge/pull/351) · [9cb444a](https://github.com/PostHog/hedge/commit/9cb444a5847430be79b80dab5f780729a53aaa3b)_
+
+- `hedge proof gate` now reads the pull request's review threads on GitHub
+  and fails while a review bot's thread is unresolved and has no answer from
+  you: no reply of yours after the bot's last comment, and no 👍 of yours on
+  it. This covers PostHog Review, the security review bot, ParameterAI, Veria,
+  CodeQL and every other GitHub App. The refusal names each open thread by its
+  URL. Fix it and resolve it with
+  `hedge pr bot-threads --repo <owner/repo> --pr <number> --fixed <URL>`, or
+  reply with why it does not hold.
+- A person's thread does not hold the gate. `--landed` checks it too, so it
+  cannot pass an open pull request past a finding.
+- When GitHub cannot list the threads, the gate fails and says why.
+- `hedge pr bot-threads` and the gate share one reader, and both now know the
+  logins of these bots.
+
 ### A hard read budget for treated pull requests
+
+_2026-11-23 · [#348](https://github.com/PostHog/hedge/pull/348) · [8e3fb5a](https://github.com/PostHog/hedge/commit/8e3fb5ad4de5ba748927c4e6a4fafeb68abfb9a3)_
 
 - With `pull-requests.triage` on or `split`, a treated pull request gets a
   hard read budget: two reads on the standard path, on every tier, and three
@@ -1332,6 +1496,8 @@
 - With the setting `off`, the default, nothing changes.
 
 ### Conductor-managed lanes default to T3 subthreads
+
+_2026-11-23 · [#341](https://github.com/PostHog/hedge/pull/341) · [2767a8f](https://github.com/PostHog/hedge/commit/2767a8fc7bf9472fa9c86eb8ab8ad45d890a4f77)_
 
 - The `base` T3 guide, `orchestration` pack rules and docs, and the pinned
   `agent-skills` ref now default conductor- and coordinator-managed lanes
@@ -1355,6 +1521,8 @@
 
 ### Antigravity rules, skills, and Markdown link formatting
 
+_2026-11-22 · [#335](https://github.com/PostHog/hedge/pull/335) · [7d0a15d](https://github.com/PostHog/hedge/commit/7d0a15dba3eee84795a884952ae72cd8eed2a0da)_
+
 - `hedge apply` and `hedge refresh` now write the global rules file to
   `~/.gemini/AGENTS.md` (alongside `.agents/AGENTS.md`, `.codex/AGENTS.md`, and
   `.claude/rules/hedge.md`) and link every pack skill under
@@ -1365,7 +1533,11 @@
   are never wrapped in backticks and that inline code is reserved for commands,
   flags, code symbols, and file paths.
 
+## [v1.0.0] - 2026-11-22
+
 ### Final reads and the judge stop at the review budget
+
+_2026-11-21 · [#322](https://github.com/PostHog/hedge/pull/322) · [c67800f](https://github.com/PostHog/hedge/commit/c67800f173a1238d7872108d678278da27773ca0)_
 
 - At the review ceiling, `hedge proof review --scope final` no longer reads
   a production fix that came after the last read. It says the budget is
@@ -1396,6 +1568,8 @@
 
 ### Closing-line auto-snooze removed
 
+_2026-11-21 · [#329](https://github.com/PostHog/hedge/pull/329) · [1738d7e](https://github.com/PostHog/hedge/commit/1738d7e1efc9c874069f4fed48e8949deebb29c2)_
+
 - Removed the `parking` workflow of the Orchestration pack, its six settings
   (`orchestration.waitMark`, `orchestration.snoozeMark`, `orchestration.checkMark`,
   `orchestration.doneMark`, `orchestration.waitSnoozeDays`, and
@@ -1411,6 +1585,8 @@
 
 ### A model row takes any T3 provider
 
+_2026-11-21 · [#325](https://github.com/PostHog/hedge/pull/325) · [1b00316](https://github.com/PostHog/hedge/commit/1b00316a24d60d387e10e052b11617e608598547)_
+
 - The `provider` of a model table row is the id of a T3 provider instance,
   such as `antigravity`. `claude` and `codex` still mean T3's `claudeAgent`
   and `codex` instances, and a row names Claude as `claude`, never as
@@ -1422,6 +1598,8 @@
   row, and counts as neither the Claude nor the GPT family.
 
 ### Packs and profiles turn on T3 provider instances
+
+_2026-11-21 · [#325](https://github.com/PostHog/hedge/pull/325) · [1b00316](https://github.com/PostHog/hedge/commit/1b00316a24d60d387e10e052b11617e608598547)_
 
 - A `t3` config entry whose key is `providerInstances.<id>` turns on one T3
   provider instance, such as `antigravity` or `muse`. Its value holds the
@@ -1460,6 +1638,8 @@
 
 ### A final read never reads nothing
 
+_2026-11-21 · [#321](https://github.com/PostHog/hedge/pull/321) · [4e409a8](https://github.com/PostHog/hedge/commit/4e409a8e4488e7aeb38774a366be0a0b52b051ee)_
+
 - `hedge proof review --scope final` refuses a final read when the commits
   since the last read change no file of the pull request, as after a clean
   merge of the base. It says whether `hedge proof gate` carries the review
@@ -1480,6 +1660,8 @@
 
 ### Threads that ask in prose
 
+_2026-11-21 · [#308](https://github.com/PostHog/hedge/pull/308) · [e809185](https://github.com/PostHog/hedge/commit/e809185d91958e96306a3cc6a4c0a1f86e82491d)_
+
 - The setting `orchestration.proseTitles` names title starts, such as `⚠️, 🚨`,
   of threads that a job queues messages into. Such a thread may end its turn
   with a decision in prose, and the question guard denies its question cards,
@@ -1487,6 +1669,8 @@
   or the guard's kill switch is on, cards pass as before.
 
 ### A fresh judge scores the growth
+
+_2026-11-20 · [#303](https://github.com/PostHog/hedge/pull/303) · [305b7f2](https://github.com/PostHog/hedge/commit/305b7f25215d4a72924954aeaf98067dfa67db99)_
 
 - When the production lines at HEAD pass twice the lines at round 1, a fresh
   bloat judge reads the Problem section of the pull request, the round-1 diff
@@ -1501,6 +1685,8 @@
 
 ### Decide alone, and show one table at the end
 
+_2026-11-20 · [#296](https://github.com/PostHog/hedge/pull/296) · [16e700a](https://github.com/PostHog/hedge/commit/16e700aa492e9fa42720936c170bdc04b8ca7cd6)_
+
 - The setting `pull-requests.autonomy` sets how often an agent asks about a
   review round or a proof gap. `ask`, the default, keeps the question. With
   `end`, `hedge proof` tells the agent to decide alone as a 🤖 decision, and
@@ -1509,6 +1695,8 @@
   a critical pull request still go to the user.
 
 ### The review loop stops on its own
+
+_2026-11-20 · [#295](https://github.com/PostHog/hedge/pull/295) · [26ff15a](https://github.com/PostHog/hedge/commit/26ff15a9a86c36a1d654df9f47788788f3ac5ea1)_
 
 - A review round runs after another review only when the latest review found
   a blocker or major in production code that the pull request introduced.
@@ -1526,6 +1714,8 @@
 
 ### One end table for the review and the skipped proofs
 
+_2026-11-20 · [#294](https://github.com/PostHog/hedge/pull/294) · [211283c](https://github.com/PostHog/hedge/commit/211283cb05931ab971099334342fa4980908f87a)_
+
 - The proof receipt and `hedge decision report` print one table: the review
   rounds and final reads, the production lines at round 1 and at HEAD with
   tests and docs apart, and each skipped proof with its reason and who
@@ -1535,12 +1725,16 @@
 
 ### The Security pack reads Wiz
 
+_2026-11-20 · [#297](https://github.com/PostHog/hedge/pull/297) · [349a97e](https://github.com/PostHog/hedge/commit/349a97e8908064748bd57ca18c0fbf92af03836a)_
+
 - The new **Security** pack has one workflow, `wiz`, off by default. Agents
   on every box read Wiz issues, threats, vulnerabilities and cloud inventory
   through the hub's MCP gateway. The hub signs in to Wiz once, with
   `hedge mcp-gateway sign-in wiz`, and asks for read access only.
 
 ### Setup never waits for proxy subscriptions
+
+_2026-11-20 · [#284](https://github.com/PostHog/hedge/pull/284) · [8ca58db](https://github.com/PostHog/hedge/commit/8ca58db9ddefd0bbddf36a17014cd8080749c84c)_
 
 - On a hub with own-account balancing, `hedge apply` and `hedge setup` no
   longer fail while the proxy holds fewer of your own Claude or Codex
@@ -1666,6 +1860,8 @@
 
 ### A smaller pack set
 
+_2026-11-20 · [#284](https://github.com/PostHog/hedge/pull/284) · [8ca58db](https://github.com/PostHog/hedge/commit/8ca58db9ddefd0bbddf36a17014cd8080749c84c)_
+
 - Base and Hub are in every Hedge. The site shows them first, without a
   switch, and then groups the picks: how your agents work, what they know,
   and what they reach.
@@ -1688,6 +1884,8 @@
   The Everything preset still has it.
 
 ### Hedge is cloud only
+
+_2026-11-20 · [#284](https://github.com/PostHog/hedge/pull/284) · [8ca58db](https://github.com/PostHog/hedge/commit/8ca58db9ddefd0bbddf36a17014cd8080749c84c)_
 
 - Hedge runs your agents on a hub and one or more nodes in the cloud. The
   Mac and the phone run only the T3 Code app. The "Mac only" setup is gone
@@ -1775,7 +1973,61 @@
   A step that Hedge repairs itself is a finding, never a step for the
   person.
 
+### The review budget
+
+_2026-11-20 · [#287](https://github.com/PostHog/hedge/pull/287) · [97ed670](https://github.com/PostHog/hedge/commit/97ed6707e8119799c16437a990059b6d02bcc19d)_
+
+- Only a review that leads to fixes spends the review budget. The budget
+  reads findings with the parser of `hedge proof gate` and
+  `hedge proof respond`, so a finished review spends exactly when the gate
+  asks for an answer to one of its findings. A review with only minor and nit
+  findings spends nothing. A blocker, a major, a finding without a severity,
+  and a `TESTS` item count, and an unfinished review counts. An item reads as
+  minor or nit in the form `- file:line | minor | ...` and in the forms
+  `1. minor, file:line: ...` and `1. nit: file:line ...`.
+- Every item under the `TESTS:` heading of a review or a panel lens needs an
+  answer and spends the review budget, even when it starts with `nit` or
+  `minor`. Only a finding above that heading can read as minor or nit. A line
+  that starts with `TESTS` opens the block, as before, so a nit below a prose
+  line such as `TESTS pass under Bun.` needs an answer too.
+- A prose finding that a review writes beside only the notes of its Anchor
+  check is a finding. It gets the number after all other items, so an answer
+  that an older hedge took still answers the same item.
+- The ceiling never refuses a final read of a HEAD that `hedge proof gate`
+  does not carry. It asks the gate's own question, from the same reviews,
+  whatever `--base` names. A blocker or major that the read finds still
+  counts, so the fixes rounds after it stop at the ceiling.
+- A final read without `--agent` stops with "HEAD needs no final read" only
+  when the gate carries HEAD across quiet commits, whatever `--base` names.
+  Its advice names only the retries that can run: `--agent` only while the
+  budget is left, and no retry while a review is unfinished.
+- `hedge proof respond` takes a "known" answer only when the finished reviews
+  that count reach the ceiling. A review counts when the gate asks for an
+  answer to one of its items: a blocker, a major, a finding without a
+  severity, or a TESTS item. An unfinished review does not count here, so a
+  review that later finishes clean never leaves a "known" answer below the
+  ceiling.
+- A new review reads the PR's reviews and reserves its round while it holds
+  a lock on the PR's reviews directory, and holds the lock only for these
+  file reads and writes. Git, GitHub, and the arbiter run outside the lock.
+  When another review started or ended meanwhile, it reserves nothing and
+  asks you to run it again. This holds also when a dropped review comes back
+  under the same name and phase: each reservation has its own id in
+  `round.json`. A reservation or findings file that hedge cannot read for
+  any reason other than a missing file stops the command with the read
+  error, so the budget is never counted short. A review that
+  finds the lock held stops and names the holder. This lock, a round lock,
+  and a panel slot follow one rule: hedge takes over the lock when the
+  process that holds it is gone. When ten takeovers of the budget lock or
+  a round lock in a row stopped before they ended, the command stops, names
+  the lock files, and gives the `rm` command that clears them. A stuck
+  panel slot counts as taken. A
+  final read takes the next free name in the reviews directory, so a
+  leftover directory without `round.json` never blocks it.
+
 ### Fleet is now Hedge
+
+_2026-11-20 · [#276](https://github.com/PostHog/hedge/pull/276) · [3f9855c](https://github.com/PostHog/hedge/commit/3f9855c0e0a127d61f7ebc699f873b2ad4f8baa5)_
 
 - The product and its command are now Hedge and `hedge`. `get.sh` points
   `fleet` at the same command, so the habit from before the rename keeps
@@ -1937,57 +2189,7 @@
   to the new one, so git, `get.sh` links and profiles that name
   `PostHog/fleet-engine` keep working. The old site address no longer works.
 
-### The review budget
-
-- Only a review that leads to fixes spends the review budget. The budget
-  reads findings with the parser of `hedge proof gate` and
-  `hedge proof respond`, so a finished review spends exactly when the gate
-  asks for an answer to one of its findings. A review with only minor and nit
-  findings spends nothing. A blocker, a major, a finding without a severity,
-  and a `TESTS` item count, and an unfinished review counts. An item reads as
-  minor or nit in the form `- file:line | minor | ...` and in the forms
-  `1. minor, file:line: ...` and `1. nit: file:line ...`.
-- Every item under the `TESTS:` heading of a review or a panel lens needs an
-  answer and spends the review budget, even when it starts with `nit` or
-  `minor`. Only a finding above that heading can read as minor or nit. A line
-  that starts with `TESTS` opens the block, as before, so a nit below a prose
-  line such as `TESTS pass under Bun.` needs an answer too.
-- A prose finding that a review writes beside only the notes of its Anchor
-  check is a finding. It gets the number after all other items, so an answer
-  that an older hedge took still answers the same item.
-- The ceiling never refuses a final read of a HEAD that `hedge proof gate`
-  does not carry. It asks the gate's own question, from the same reviews,
-  whatever `--base` names. A blocker or major that the read finds still
-  counts, so the fixes rounds after it stop at the ceiling.
-- A final read without `--agent` stops with "HEAD needs no final read" only
-  when the gate carries HEAD across quiet commits, whatever `--base` names.
-  Its advice names only the retries that can run: `--agent` only while the
-  budget is left, and no retry while a review is unfinished.
-- `hedge proof respond` takes a "known" answer only when the finished reviews
-  that count reach the ceiling. A review counts when the gate asks for an
-  answer to one of its items: a blocker, a major, a finding without a
-  severity, or a TESTS item. An unfinished review does not count here, so a
-  review that later finishes clean never leaves a "known" answer below the
-  ceiling.
-- A new review reads the PR's reviews and reserves its round while it holds
-  a lock on the PR's reviews directory, and holds the lock only for these
-  file reads and writes. Git, GitHub, and the arbiter run outside the lock.
-  When another review started or ended meanwhile, it reserves nothing and
-  asks you to run it again. This holds also when a dropped review comes back
-  under the same name and phase: each reservation has its own id in
-  `round.json`. A reservation or findings file that hedge cannot read for
-  any reason other than a missing file stops the command with the read
-  error, so the budget is never counted short. A review that
-  finds the lock held stops and names the holder. This lock, a round lock,
-  and a panel slot follow one rule: hedge takes over the lock when the
-  process that holds it is gone. When ten takeovers of the budget lock or
-  a round lock in a row stopped before they ended, the command stops, names
-  the lock files, and gives the `rm` command that clears them. A stuck
-  panel slot counts as taken. A
-  final read takes the next free name in the reviews directory, so a
-  leftover directory without `round.json` never blocks it.
-
-## v0.1.0
+## [v0.1.0] - 2026-11-04
 
 The first public release. Fleet sets up T3 Code, Claude Code, Codex, and a set
 of agent workflows on a Mac and on Linux devboxes. You pick the workflows as
@@ -2097,3 +2299,8 @@ open for either user.
 These paths are built but not yet proved end to end, because each needs a
 person's sign-in or machine: a run on a clean Mac user, real GitHub, Claude,
 and ChatGPT sign-ins, `t3 up --connect`, and a live Coder devbox.
+
+[Unreleased]: https://github.com/PostHog/hedge/compare/6e0377cf95b0f90717261643af54da817b9770ff...HEAD
+[2026-12-08]: https://github.com/PostHog/hedge/compare/v1.0.0...6e0377cf95b0f90717261643af54da817b9770ff
+[v1.0.0]: https://github.com/PostHog/hedge/compare/v0.1.0-engine-core...v1.0.0
+[v0.1.0]: https://github.com/PostHog/hedge/tree/v0.1.0-engine-core
