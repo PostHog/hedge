@@ -1,6 +1,6 @@
-import { realpathSync } from "node:fs";
+import { readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { type Hook, printing, runHook } from "../lib/hook.ts";
 import { editPathField, patchTargets, patchTools } from "../lib/ledger-guard.ts";
 
@@ -303,16 +303,22 @@ function reachesFromHedgeRoot(text: string) {
   const entered = cdIntoHedgeRoot.exec(text);
   return entered !== null && relativeFirstSegments(text.slice(entered.index + entered[0].length)).some((segment) => (/[*?[{]/.test(segment) ? reachesProtectedName(segment) : segment === "secrets" || segment === "slack"));
 }
+const homeForms = String.raw`(?:~|\$\{?HOME\}?|/home/[^/\s]+|/root|/Users/[^/\s]+)`;
+const hedgeParent = new RegExp(String.raw`(?:^|[\s=])(?:/|/home|/Users|${homeForms}(?:/\.config(?:/hedge)?|/\.local(?:/state(?:/hedge)?)?)?|\$\{?XDG_(?:CONFIG|STATE)_HOME\}?(?:/hedge)?)/?(?=$|[\s;|&)<>])`);
+const recursiveReader = /(?:^|[\s;|&(`])(?:rg|ag|ack|tar|zip|rsync|grep(?:\s+-\S+)*?\s+(?:-[a-zA-Z]*[rR][a-zA-Z]*|--(?:dereference-)?recursive)|cp(?:\s+-\S+)*?\s+-[a-zA-Z]*[rRa][a-zA-Z]*)(?=$|\s)|(?:^|[\s;|&(])find\s[^;&]*?(?:\s-(?:exec|execdir|ok|okdir)(?=\s)|\|\s*xargs(?=\s))/;
+const readsHedgeParent = (text: string) => recursiveReader.test(text) && hedgeParent.test(text);
 const askFirst = "Stop and ask the person who runs this machine.";
 const readReason = "Hedge refused this call: it names a file or folder that holds Hedge's secrets and the Slack trigger's state, under ~/.config/hedge/secrets/ or ~/.local/state/hedge/slack/. "
   + `Agents never read or change them, and never look for them another way; Hedge's own commands do, such as hedge secret and hedge slack-reply. ${askFirst}`;
+const searchReason = "Hedge refused this search: it can reach the folders that hold Hedge's secrets and the Slack trigger's state, ~/.config/hedge/secrets/ and ~/.local/state/hedge/slack/. "
+  + `Search a folder that does not hold them, or narrow the search with a glob that cannot match them. ${askFirst}`;
 const uncheckedReason = `Hedge refused this call: its secret guard could not check it. ${askFirst}`;
 
 const asPath = (text: string) => text.replace(/["'\\]/g, "").replace(/\/{2,}/g, "/").replace(/\/\.(?=\/)/g, "");
 const stateFileName = /(?:^|[/\s=])slack-trigger\.json(?![\w.-])/;
 function namesProtectedPath(text: string, target: boolean) {
   const path = asPath(text);
-  return protectedPaths.some((pattern) => pattern.test(path)) || globReachesSecrets(path) || (!target && (stateFileName.test(path) || reachesFromHedgeRoot(path)));
+  return protectedPaths.some((pattern) => pattern.test(path)) || globReachesSecrets(path) || (!target && (stateFileName.test(path) || reachesFromHedgeRoot(path) || readsHedgeParent(path)));
 }
 const stringsIn = (value: unknown) => [...jsonNodes(value)].filter((entry): entry is string => typeof entry === "string");
 const textOf = (value: unknown) => (typeof value === "string" && value ? value : undefined);
@@ -320,8 +326,10 @@ const fieldsOf = (input: unknown) => (input && typeof input === "object" && !Arr
 
 const pathFields: Record<string, string[]> = { Read: ["file_path"], Grep: ["path", "glob"], Glob: ["path", "pattern"], ...Object.fromEntries(Object.entries(editPathField).map(([tool, field]) => [tool, [field]])) };
 
+const home = () => process.env.HOME || homedir();
+
 function realTarget(path: string, cwd: string | undefined): string | undefined {
-  const full = path.replace(/^~(?=\/|$)/, homedir());
+  const full = path.replace(/^~(?=\/|$)/, home());
   const absolute = isAbsolute(full) ? full : cwd ? join(cwd, full) : undefined;
   if (!absolute) return undefined;
   const tail: string[] = [];
@@ -349,13 +357,54 @@ function pathsNamed(tool: string, input: unknown, cwd: string | undefined): stri
   return named.flatMap((path) => [path, realTarget(path, cwd) ?? path]);
 }
 
+const protectedFolders = () => [".config/hedge/secrets", ".local/state/hedge/slack"].map((folder) => join(home(), folder));
+const entryLimit = 2000;
+const below = (root: string, path: string) => {
+  const rel = relative(root, path);
+  return rel !== "" && rel !== ".." && !rel.startsWith("../") && !isAbsolute(rel) ? rel : undefined;
+};
+
+function entriesUnder(folder: string): string[] {
+  const found = [folder];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      found.push(join(dir, entry.name));
+      if (found.length > entryLimit) throw new Error("too many entries to check");
+      if (entry.isDirectory()) walk(join(dir, entry.name));
+    }
+  };
+  try {
+    walk(folder);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  return found;
+}
+
+function searchReachesSecrets(tool: string, input: unknown, cwd: string | undefined): boolean {
+  const fields = fieldsOf(input);
+  const root = realTarget(textOf(fields.path) ?? cwd ?? "/", cwd) ?? "/";
+  const filter = textOf(tool === "Glob" ? fields.pattern : fields.glob)?.replace(/^~(?=\/|$)/, home());
+  const glob = filter ? new Bun.Glob(filter.replace(bracketClass, "?")) : undefined;
+  return protectedFolders().some((folder) => {
+    const real = realTarget(folder, undefined) ?? folder;
+    if (!below(root, real) && !(filter && isAbsolute(filter))) return false;
+    if (!glob) return true;
+    return entriesUnder(real).some((entry) => {
+      const reached = below(root, entry);
+      return (reached !== undefined && glob.match(reached)) || glob.match(entry) || (tool === "Grep" && !filter!.includes("/") && glob.match(basename(entry)));
+    });
+  });
+}
+
 const deniedCall = (reason: string): HookDecision => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });
 
 function refusedCall(tool: string, input: unknown, cwd: string | undefined): HookDecision | undefined {
   const paths = pathsNamed(tool, input, cwd);
   if (!paths) return deniedCall(uncheckedReason);
   const target = patchTools.has(tool) || Object.hasOwn(pathFields, tool);
-  return paths.some((path) => namesProtectedPath(path, target)) ? deniedCall(readReason) : undefined;
+  if (paths.some((path) => namesProtectedPath(path, target))) return deniedCall(readReason);
+  return (tool === "Grep" || tool === "Glob") && searchReachesSecrets(tool, input, cwd) ? deniedCall(searchReason) : undefined;
 }
 
 export function guard(provider: Provider, event: HookEvent): HookDecision | undefined {

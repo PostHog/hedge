@@ -1,23 +1,28 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { credentialClaims, issueCredential } from "../../../slack-router/credential.ts";
+import { credentialClaims, fingerprintOf, issueCredential } from "../../../slack-router/credential.ts";
+import { isCredentialFor } from "../../slack/lib/router-client.ts";
+import { usablePairing } from "../../slack/lib/shared-link.ts";
 import { toBase64Url } from "../../../slack-router/wire.ts";
 import { guard, type HookEvent } from "./secret-guard.ts";
 
-const routerCredential = issueCredential(randomBytes(32).toString("hex"), credentialClaims({ team: "T0000000001", user: "U0000000001", fingerprint: toBase64Url(randomBytes(32)), generation: 3 }, Date.now()));
 const signing = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
 const pkcs8 = Buffer.from(await crypto.subtle.exportKey("pkcs8", signing.privateKey));
 const publicKey = toBase64Url(Buffer.from(await crypto.subtle.exportKey("spki", signing.publicKey)));
-const pairingFile = JSON.stringify({ router: "https://router.example.com", team: "T0000000001", user: "U0000000001", credential: routerCredential, signingPrivateKey: toBase64Url(pkcs8) }, null, 2);
+const routerCredential = issueCredential(randomBytes(32).toString("hex"), credentialClaims({ team: "T0000000001", user: "U0000000001", fingerprint: fingerprintOf(publicKey), generation: 3 }, Date.now()));
+const userToken = ["xoxp", "1234567890", "1234567890", "a1B2c3D4e5a1B2c3D4e5a1B2"].join("-");
+const pairingFile = JSON.stringify({ router: "https://router.example.com", team: "T0000000001", user: "U0000000001", userToken, credential: routerCredential, signingKey: publicKey, signingPrivateKey: toBase64Url(pkcs8) }, null, 2);
 
 const toolEvent = (tool_response: unknown): HookEvent => ({ hook_event_name: "PostToolUse", tool_response });
 const promptEvent = (prompt: string): HookEvent => ({ hook_event_name: "UserPromptSubmit", prompt });
-const toolCall = (tool_name: string, tool_input: Record<string, unknown>): HookEvent => ({ hook_event_name: "PreToolUse", tool_name, tool_input });
+const toolCall = (tool_name: string, tool_input: Record<string, unknown>) => ({ hook_event_name: "PreToolUse" as const, tool_name, tool_input });
 const shown = (event: HookEvent) => JSON.stringify(guard("claude", event)?.hookSpecificOutput);
-const refusal = (event: HookEvent) => guard("claude", event)?.hookSpecificOutput;
+const codexTools = new Set(["exec_command", "shell", "shell_command", "local_shell", "apply_patch"]);
+const providersFor = (tool: string) => (tool === "Bash" ? (["claude", "codex"] as const) : codexTools.has(tool) ? (["codex"] as const) : (["claude"] as const));
+const refusal = (event: HookEvent & { tool_name: string }) => providersFor(event.tool_name).map((provider) => guard(provider, event)?.hookSpecificOutput).find(Boolean);
 
 describe("the secret guard knows the Slack pairing's own secrets", () => {
   test.each([
@@ -34,6 +39,8 @@ describe("the secret guard knows the Slack pairing's own secrets", () => {
 
   test.each([
     ["the router credential", routerCredential],
+    ["the signing key as base64url", toBase64Url(pkcs8)],
+    ["the signing key as base64", pkcs8.toString("base64")],
     ["a GitHub token", ["ghp", "a1B2c3D4e5".repeat(4)].join("_")],
   ])("finds %s that starts a line of pasted JSON", (_, value) => {
     const pasted = JSON.stringify({ stdout: `first line\n${value}\n` });
@@ -41,8 +48,11 @@ describe("the secret guard knows the Slack pairing's own secrets", () => {
     expect(shown(toolEvent({ stdout: pasted }))).not.toContain(value.slice(8, 40));
   });
 
-  test("an agent that reads the pairing file sees neither the credential nor the private key", () => {
+  test("an agent that reads a pairing file that Hedge would use sees neither the credential, the private key, nor the user token", async () => {
+    expect(await usablePairing(pairingFile)).toMatchObject({ team: "T0000000001", user: "U0000000001" });
+    expect(isCredentialFor(routerCredential, "T0000000001", "U0000000001", publicKey)).toBe(true);
     const output = shown(toolEvent({ stdout: pairingFile }));
+    expect(output).not.toContain(userToken);
     expect(output).not.toContain(routerCredential.split(".")[1]);
     expect(output).not.toContain(toBase64Url(pkcs8).slice(40, 120));
     expect(output).toContain("https://router.example.com");
@@ -82,12 +92,12 @@ describe("the secret guard keeps agents out of Hedge's secrets and the Slack tri
     ["Glob", { pattern: "slack/*", path: "/home/someone/.local/state/hedge" }],
     ["Bash", { command: "cat ~/.config/*/secrets/slack/shared" }],
     ["Bash", { command: "cat $XDG_STATE_HOME/hedge/slack/slack-trigger.json" }],
-    ["exec_command", { cmd: ["bash", "-lc", "cat ~/.config/hedge/secrets/slack/shared"] }],
+    ["exec_command", { cmd: "cat ~/.config/hedge/secrets/slack/shared" }],
     ["Write", { file_path: "/home/someone/.local/state/hedge/slack/slack-trigger.json", content: "{}" }],
     ["Edit", { file_path: "/home/someone/.local/state/hedge/slack/slack-trigger.json", old_string: "a", new_string: "b" }],
     ["apply_patch", { command: "*** Begin Patch\n*** Update File: /home/someone/.local/state/hedge/slack/slack-trigger.json\n@@\n-a\n+b\n*** End Patch" }],
   ])("refuses %s %j", (tool, input) => {
-    for (const provider of ["claude", "codex"] as const) {
+    for (const provider of providersFor(tool)) {
       expect(guard(provider, toolCall(tool, input))?.hookSpecificOutput).toEqual({ hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: expect.stringContaining("Hedge's secrets and the Slack trigger's state") });
     }
   });
@@ -127,7 +137,7 @@ describe("the secret guard reads the target a structured call reaches", () => {
   mkdirSync(workspace);
   symlinkSync(join(secrets, "shared"), join(workspace, "pairing.json"));
   symlinkSync(secrets, join(workspace, "linked"));
-  const inWorkspace = (tool: string, input: Record<string, unknown>): HookEvent => ({ hook_event_name: "PreToolUse", tool_name: tool, tool_input: input, cwd: workspace });
+  const inWorkspace = (tool: string, input: Record<string, unknown>) => ({ hook_event_name: "PreToolUse" as const, tool_name: tool, tool_input: input, cwd: workspace });
 
   test.each([
     ["Read", { file_path: join(workspace, "pairing.json") }],
@@ -137,18 +147,84 @@ describe("the secret guard reads the target a structured call reaches", () => {
     ["Grep", { pattern: "credential", path: "linked" }],
     ["apply_patch", { command: "*** Begin Patch\n*** Update File: pairing.json\n@@\n-{}\n+[]\n*** End Patch" }],
   ])("refuses %s %j through a link to the pairing", (tool, input) => {
-    expect(guard("claude", inWorkspace(tool, input))?.hookSpecificOutput).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: expect.stringContaining("Hedge's secrets") });
+    expect(refusal(inWorkspace(tool, input))).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: expect.stringContaining("Hedge's secrets") });
   });
 
   test.each([
     ["Edit", { old_string: "a", new_string: "b" }],
     ["apply_patch", { command: "not a patch" }],
   ])("refuses %s %j when it cannot read the target", (tool, input) => {
-    expect(guard("claude", inWorkspace(tool, input))?.hookSpecificOutput).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: expect.stringContaining("could not check it") });
+    expect(refusal(inWorkspace(tool, input))).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: expect.stringContaining("could not check it") });
   });
 
   test("lets a call on a plain workspace file through", () => {
     writeFileSync(join(workspace, "notes.md"), "x");
-    expect(guard("claude", inWorkspace("Read", { file_path: "notes.md" }))).toBeUndefined();
+    expect(refusal(inWorkspace("Read", { file_path: "notes.md" }))).toBeUndefined();
+  });
+});
+
+describe("the secret guard checks where a search can reach", () => {
+  const home = mkdtempSync(join(tmpdir(), "hub-secrets-home-"));
+  const realHome = process.env.HOME;
+  beforeAll(() => void (process.env.HOME = home));
+  afterAll(() => {
+    process.env.HOME = realHome;
+    rmSync(home, { recursive: true, force: true });
+  });
+  mkdirSync(join(home, ".config/hedge/secrets/slack"), { recursive: true });
+  writeFileSync(join(home, ".config/hedge/secrets/slack/shared"), "{}");
+  mkdirSync(join(home, ".local/state/hedge/slack"), { recursive: true });
+  writeFileSync(join(home, ".local/state/hedge/slack/slack-trigger.json"), "{}");
+  writeFileSync(join(home, ".config/hedge/machine.json"), "{}");
+  mkdirSync(join(home, "dev/app"), { recursive: true });
+  const call = (tool: string, input: Record<string, unknown>, cwd = join(home, "dev/app")) => ({ hook_event_name: "PreToolUse" as const, tool_name: tool, tool_input: input, cwd });
+
+  test.each([
+    ["Grep", { pattern: ".", path: "~/.config/hedge" }, "~/dev/app"],
+    ["Grep", { pattern: "xoxp", path: "~" }, "~/dev/app"],
+    ["Grep", { pattern: "replyTokens", path: "~/.local", glob: "*.json" }, "~/dev/app"],
+    ["Grep", { pattern: "credential", path: "~/.config", glob: "!*.md" }, "~/dev/app"],
+    ["Glob", { pattern: "**/*", path: "~/.config" }, "~/dev/app"],
+    ["Glob", { pattern: "hedge/*/slack/*", path: "~/.config" }, "~/dev/app"],
+    ["Glob", { pattern: "~/.local/**/*.json" }, "~/dev/app"],
+    ["Grep", { pattern: "." }, "~"],
+    ["Grep", { pattern: ".", path: "dev/../.config" }, "~"],
+  ])("refuses %s %j, which reaches the folders from above", (tool, input, cwd) => {
+    expect(refusal(call(tool, input, cwd.replace("~", home)))).toEqual({ hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: expect.stringContaining("Hedge's secrets and the Slack trigger's state") });
+  });
+
+  test.each([
+    ["Grep", { pattern: "TODO", path: "~/dev" }],
+    ["Grep", { pattern: "posthog", path: "~/.config", glob: "*.md" }],
+    ["Glob", { pattern: "hedge/*.json", path: "~/.config" }],
+    ["Glob", { pattern: "**/*.ts" }],
+    ["Grep", { pattern: "TODO" }],
+  ])("lets %s %j through, which cannot reach them", (tool, input) => {
+    expect(refusal(call(tool, input))).toBeUndefined();
+  });
+
+  test.each([
+    "grep -r xoxp ~/.config/hedge",
+    "grep -n -R token ~/.config",
+    "rg replyTokens ~/.local/state",
+    "cd ~/.config/hedge && grep -rn credential .",
+    "find ~/.config/hedge -type f -exec cat {} +",
+    "find $HOME/.local/state/hedge -name '*.json' | xargs cat",
+    "tar czf /tmp/backup.tgz ~/.config",
+    "cp -r ~/.local/state/hedge /tmp/copy",
+    "grep -r token ~",
+  ])("refuses the shell command %j, which reads the folders from above", (command) => {
+    for (const provider of ["claude", "codex"] as const) expect(guard(provider, toolCall("Bash", { command }))?.hookSpecificOutput).toMatchObject({ permissionDecision: "deny" });
+  });
+
+  test.each([
+    "ls ~/.config/hedge && find ~/.local/state/hedge -maxdepth 2",
+    "grep -rn TODO packs",
+    "rg slack-trigger packs/slack",
+    "find . -name '*.ts' -exec wc -l {} +",
+    "cp -r ~/dev/a ~/dev/b",
+    "grep -rn posthog ~/.config/hedge/*.json",
+  ])("lets the shell command %j through", (command) => {
+    expect(guard("claude", toolCall("Bash", { command }))).toBeUndefined();
   });
 });
