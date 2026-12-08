@@ -10,12 +10,23 @@ const routedTypes = new Set([...slackEvents.bot, ...slackEvents.user]);
 const dedupeMs = 60 * 60_000;
 export const deliveredLimit = 10_000;
 
-type EventsOptions = { signingSecret: string; team: string; now: () => number; monotonic: () => number; counts: Counts; routes: Pick<ReturnType<typeof createRoutes>, "deliver"> & { placeOf?: (person: Person, id: string, generation?: number) => MarkPlace | undefined }; home: Pick<ReturnType<typeof createHome>, "opened" | "mentioned"> };
+type EventsOptions = {
+  signingSecret: string;
+  team: string;
+  now: () => number;
+  monotonic: () => number;
+  counts: Counts;
+  routes: Pick<ReturnType<typeof createRoutes>, "deliver"> & { placeOf?: (person: Person, id: string, generation?: number) => MarkPlace | undefined };
+  home: Pick<ReturnType<typeof createHome>, "opened" | "mentioned">;
+  channelMoved?: (team: string, from: string, to: string) => void;
+};
 type Delivered = MarkPlace & { generation?: number; receivedAt: number };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
 const isFromWorkspace = (team: string, event: Record<string, unknown>) => [event.team, event.user_team].every((actorTeam) => actorTeam === undefined || actorTeam === team);
+const movableChannel = /^[CG][A-Z0-9]{1,30}$/;
+const isMovableChannel = (value: unknown): value is string => typeof value === "string" && movableChannel.test(value);
 const namesLocalActor = (team: string, envelope: Record<string, unknown>, event: Record<string, unknown>) => envelope.is_ext_shared_channel === false || event.user_team === team;
 
 function placeOf(event: Record<string, unknown>): MarkPlace | undefined {
@@ -33,7 +44,7 @@ function parseJson(body: string): unknown {
   }
 }
 
-export function createSlackEvents({ signingSecret, team: allowedTeam, now, monotonic, counts, routes, home }: EventsOptions) {
+export function createSlackEvents({ signingSecret, team: allowedTeam, now, monotonic, counts, routes, home, channelMoved }: EventsOptions) {
   const seen = new Map<string, number>();
   const delivered = new Map<string, Delivered>();
   const isOld = (receivedAt: number) => monotonic() - receivedAt >= dedupeMs;
@@ -68,6 +79,7 @@ export function createSlackEvents({ signingSecret, team: allowedTeam, now, monot
     if (isDuplicate(id)) return counts.add("duplicates");
     counts.received(event.type);
     if (event.type === "app_home_opened" && event.tab === "home" && isText(event.user)) home.opened({ team: allowedTeam, user: event.user });
+    if (event.type === "channel_id_changed" && isMovableChannel(event.old_channel_id) && isMovableChannel(event.new_channel_id) && event.old_channel_id !== event.new_channel_id) channelMoved?.(allowedTeam, event.old_channel_id, event.new_channel_id);
     if (!routedTypes.has(event.type) || !isText(event.user)) return;
     if (event.type === "app_mention" && isText(event.channel)) home.mentioned({ team: allowedTeam, user: event.user }, event.channel, isText(event.thread_ts) ? event.thread_ts : undefined, namesLocalActor(allowedTeam, envelope, event));
     const place = placeOf(event);

@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { Counts } from "./counts.ts";
 import { shortcutEventPrefix } from "./events.ts";
-import { muteActions } from "./mute-button.ts";
+import { muteActions, type MuteButton } from "./mute-button.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import type { SlackAnswer, SlackCall } from "./slack-api.ts";
 import { renderEphemeral, renderPost, renderPostLink } from "./slack-text.ts";
-import { type After, markLifetimeMs, type StatusPlace, type StatusRow, type Store, type ThreadPlace, type WriteMark } from "./store.ts";
+import { type After, type ClaimedEdit, markLifetimeMs, type StatusPlace, type StatusRow, type Store, type ThreadPlace, type WriteMark } from "./store.ts";
 import type { AgentReaction, BotReaction, FrameSocket, RouterWriteAction, WriteFrame, Written } from "./wire.ts";
 
 export const writeBudgetMs = 12_000;
@@ -20,6 +20,7 @@ export const unknownDelivery: Failure = { ok: false, code: "unavailable", unknow
 export const statusUnknown: Failure = { ok: false, code: "unavailable", unknown: true, message: "Slack may hold this status message already, so the router does not post it again" };
 export const statusDeleted: Failure = { ok: false, code: "denied", message: "the status message is gone from Slack, so the router does not post it again" };
 export const mutedByOwner: Failure = { ok: false, code: "denied", message: "muted by owner" };
+export const mutedAgain: Failure = { ok: false, code: "denied", message: "thread was muted again after this unmute" };
 
 const minute = 60_000;
 const ok: Written = { ok: true };
@@ -31,6 +32,8 @@ const maybeSent = new Set(["ambiguous", "internal_error", "fatal_error"]);
 export const mayHaveSent = (answer: SlackAnswer) => answer.ok || maybeSent.has(answer.error);
 
 type Writer = Person & { generation: number };
+export type WriteFeatures = { threadMute: boolean };
+export type QueueStatus = <T>(place: StatusPlace, signal: AbortSignal, work: () => Promise<T>) => Promise<T>;
 type WriteOptions = { store: Store; slack: SlackCall; counts: Counts; routes: Pick<ReturnType<typeof createRoutes>, "isActive" | "isFenced">; now: () => number; monotonic: () => number; after: After; allowVisibleReplies: boolean; linkHosts: readonly string[]; statusLimits: StatusLimits; muteKey: Buffer };
 type Failure = Extract<Written, { ok: false }>;
 type Thread = string | Failure;
@@ -40,7 +43,7 @@ type Prepared =
   | { action: "ephemeral"; text: string; muteButton: boolean }
   | { action: "post"; text: string; link: string }
   | { action: "status"; statusKey: string; text: string; link: string }
-  | { action: "unmute" };
+  | { action: "unmute"; unmuteKey: string };
 type Live = (mark: WriteMark) => boolean;
 type Quota = "feedback" | "posts" | "agentReactions";
 type Used = Record<Quota, number> & { expiresAt: number; since: number; ended: boolean };
@@ -72,6 +75,7 @@ const messageOf = (text: string, footer: string, actions: Record<string, unknown
 });
 
 const threadPlaceOf = (writer: Person, mark: WriteMark, thread: string): ThreadPlace => ({ team: writer.team, user: writer.user, channel: mark.channel, rootTs: thread || mark.ts });
+const statusQueueKey = ({ team, user, channel, rootTs, statusKey }: StatusPlace) => JSON.stringify([team, user, channel, rootTs, statusKey]);
 
 function refusedEdit(row: StatusRow | undefined, limits: StatusLimits): Failure {
   if (!row) return unavailable;
@@ -175,16 +179,20 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     return within(signal, pending);
   };
 
-  const silenced = (place: ThreadPlace, signal: AbortSignal) => within(signal, store.answered(store.isMuted(place)));
+  const gateOf = (writer: Writer, id: string, rootTs: string, signal: AbortSignal) => within(signal, store.answered(store.writeMark(writer, writer.generation, id, rootTs)));
 
-  const withMute = (writer: Writer, mark: WriteMark, thread: Thread, muteButton: boolean) => (text: string) => {
-    if (!muteButton || !allowVisibleReplies || !mark.visibleReplies || typeof thread !== "string") return { text };
-    return { text, blocks: [{ type: "section", text: { type: "mrkdwn", text, verbatim: true } }, muteActions(muteKey, threadPlaceOf(writer, mark, thread))] };
+  const buttonOf = async (writer: Writer, id: string, mark: WriteMark, thread: Thread, signal: AbortSignal): Promise<MuteButton | undefined> => {
+    if (!allowVisibleReplies || typeof thread !== "string") return undefined;
+    const place = threadPlaceOf(writer, mark, thread);
+    const gate = await gateOf(writer, id, place.rootTs, signal).catch(() => undefined);
+    return gate?.visibleReplies && !gate.muted ? { place, epoch: gate.epoch } : undefined;
   };
+
+  const withMute = (button: MuteButton | undefined) => (text: string) => (button ? { text, blocks: [{ type: "section", text: { type: "mrkdwn", text, verbatim: true } }, muteActions(muteKey, button)] } : { text });
 
   const ephemeral = async (writer: Writer, id: string, mark: WriteMark, thread: Thread, { text, muteButton }: Extract<Prepared, { action: "ephemeral" }>, signal: AbortSignal, live: Live): Promise<Written> => {
     if (typeof thread !== "string" && thread.code !== "not_in_channel") return thread;
-    const content = withMute(writer, mark, thread, muteButton);
+    const content = withMute(muteButton ? await buttonOf(writer, id, mark, thread, signal) : undefined);
     if (typeof thread === "string") {
       const answer = await slack("chat.postEphemeral", { channel: mark.channel, user: writer.user, ...content(text), ...(thread ? { thread_ts: thread } : {}), ...quiet }, signal);
       if (answer.ok) return ok;
@@ -197,17 +205,24 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     return sent;
   };
 
-  const post = async (writer: Writer, id: string, thread: Thread, { text, link }: Extract<Prepared, { action: "post" }>, signal: AbortSignal, live: Live): Promise<Written> => {
-    if (typeof thread !== "string") return thread;
-    const mark = await within(signal, store.answered(store.writeMark(writer, writer.generation, id)));
-    if (!mark?.visibleReplies || !live(mark)) return denied;
-    if (await silenced(threadPlaceOf(writer, mark, thread), signal)) return mutedByOwner;
-    if (signal.aborted || !live(mark)) return denied;
-    const message = messageOf(text, `Sent from <@${writer.user}>'s ${hedgeLink}${link ? ` · ${link}` : ""}`);
-    return sentOrNot(await slack("chat.postMessage", { channel: mark.channel, thread_ts: thread || mark.ts, reply_broadcast: false, ...quiet, ...message }, signal));
+  const visibleGate = async (writer: Writer, id: string, mark: WriteMark, thread: string, signal: AbortSignal, live: Live): Promise<WriteMark | Failure> => {
+    const gate = await gateOf(writer, id, threadPlaceOf(writer, mark, thread).rootTs, signal);
+    if (!gate?.visibleReplies || !live(gate)) return denied;
+    if (gate.muted) return mutedByOwner;
+    return signal.aborted ? denied : gate;
   };
 
-  const inOrder = <T>(key: string, signal: AbortSignal, work: () => Promise<T>) => {
+  const post = async (writer: Writer, id: string, mark: WriteMark, thread: Thread, { text, link }: Extract<Prepared, { action: "post" }>, signal: AbortSignal, live: Live): Promise<Written> => {
+    if (typeof thread !== "string") return thread;
+    const gate = await visibleGate(writer, id, mark, thread, signal, live);
+    if ("ok" in gate) return gate;
+    if (!charge(writer, id, gate, "posts")) return rateLimited;
+    const message = messageOf(text, `Sent from <@${writer.user}>'s ${hedgeLink}${link ? ` · ${link}` : ""}`);
+    return sentOrNot(await slack("chat.postMessage", { channel: gate.channel, thread_ts: thread || gate.ts, reply_broadcast: false, ...quiet, ...message }, signal));
+  };
+
+  const inOrder: QueueStatus = <T>(place: StatusPlace, signal: AbortSignal, work: () => Promise<T>) => {
+    const key = statusQueueKey(place);
     const run = (statusQueues.get(key) ?? Promise.resolve()).then(() => (signal.aborted ? Promise.reject(new Error("the write ran out of time")) : work()));
     const settled = run.then(
       () => undefined,
@@ -218,17 +233,17 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     return within(signal, run);
   };
 
-  const statusMessage = (writer: Writer, { text, link }: Extract<Prepared, { action: "status" }>, place: StatusPlace) => {
+  const statusMessage = (writer: Writer, { text, link }: Extract<Prepared, { action: "status" }>, place: StatusPlace, button: MuteButton | undefined) => {
     const seconds = Math.floor(now() / 1000);
     const asOf = `<!date^${seconds}^{time}|${new Date(seconds * 1000).toISOString()}>`;
-    return messageOf(text, `Sent from <@${writer.user}>'s ${hedgeLink}${link ? ` · ${link}` : ""} · as of ${asOf}`, [muteActions(muteKey, place)]);
+    return messageOf(text, `Sent from <@${writer.user}>'s ${hedgeLink}${link ? ` · ${link}` : ""} · as of ${asOf}`, button ? [muteActions(muteKey, button)] : []);
   };
 
-  const reread = (writer: Writer, id: string, signal: AbortSignal) => within(signal, store.answered(store.writeMark(writer, writer.generation, id)));
+  const threadOfStatus = ({ team, user, channel, rootTs }: StatusPlace): ThreadPlace => ({ team, user, channel, rootTs });
 
   const mayWrite = (mark: WriteMark | undefined, signal: AbortSignal, live: Live): mark is WriteMark => mark !== undefined && mark.visibleReplies && !signal.aborted && live(mark);
 
-  const firstStatus = async (writer: Writer, id: string, place: StatusPlace, message: Message, signal: AbortSignal, live: Live, attempt: Attempt, mark: WriteMark): Promise<Written | undefined> => {
+  const firstStatus = async (writer: Writer, id: string, place: StatusPlace, compose: (button?: MuteButton) => Message, threadMute: boolean, signal: AbortSignal, live: Live, attempt: Attempt, mark: WriteMark): Promise<Written | undefined> => {
     if (!hasRoom(writer, id, mark, "posts")) return rateLimited;
     const token = randomUUID();
     const unreserve = () => store.answered(store.unreserveStatus(place, token)).then(
@@ -243,13 +258,12 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
       throw error;
     });
     if (!reserved) return undefined;
-    const again = await reread(writer, id, signal).catch(() => null);
+    const again = await gateOf(writer, id, place.rootTs, signal).catch(() => null);
     if (again === null) return refuse(unavailable);
-    const muted = again === undefined ? false : await silenced(place, signal).catch(() => null);
-    if (muted === null) return refuse(unavailable);
-    if (muted) return refuse(mutedByOwner);
+    if (again?.muted) return refuse(mutedByOwner);
     if (!mayWrite(again, signal, live)) return refuse(denied);
     if (!charge(writer, id, again, "posts")) return refuse(rateLimited);
+    const message = compose(threadMute ? { place: threadOfStatus(place), epoch: again.epoch, revision: 0 } : undefined);
     attempt.sent = statusUnknown;
     const answer = await slack("chat.postMessage", { channel: place.channel, thread_ts: place.rootTs, reply_broadcast: false, ...quiet, ...message }, signal);
     if (!answer.ok && !maybeSent.has(answer.error)) {
@@ -263,19 +277,22 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     return statusUnknown;
   };
 
-  const claimEdit = async (writer: Writer, id: string, place: StatusPlace, signal: AbortSignal): Promise<{ statusTs: string; mark: WriteMark | undefined; muted: boolean } | Failure> => {
-    const statusTs = await within(signal, store.answered(store.claimStatusEdit(place, limits.editsPerStatus, limits.editCooldownMs)));
-    if (statusTs === undefined) return refusedEdit(await within(signal, store.answered(store.statusOf(place))), limits);
-    return { statusTs, mark: await reread(writer, id, signal), muted: await silenced(place, signal) };
+  const claimEdit = async (writer: Writer, id: string, place: StatusPlace, signal: AbortSignal, live: Live): Promise<ClaimedEdit | Failure> => {
+    const claimed = await within(signal, store.answered(store.claimStatusEdit(place, limits.editsPerStatus, limits.editCooldownMs, { ...writer, id })));
+    if (claimed) return claimed;
+    const gate = await gateOf(writer, id, place.rootTs, signal);
+    if (!mayWrite(gate, signal, live)) return denied;
+    if (gate.muted) return mutedByOwner;
+    return refusedEdit(await within(signal, store.answered(store.statusOf(place))), limits);
   };
 
-  const editStatus = async (writer: Writer, id: string, place: StatusPlace, message: Message, signal: AbortSignal, live: Live, attempt: Attempt): Promise<Written> => {
+  const editStatus = async (writer: Writer, id: string, place: StatusPlace, compose: (button?: MuteButton) => Message, threadMute: boolean, signal: AbortSignal, live: Live, attempt: Attempt, mark: WriteMark): Promise<Written> => {
     statusUpdates = statusUpdates.filter((update) => monotonic() - update.at < minute);
     if (monotonic() < statusBlockedUntil || statusUpdates.length >= limits.updatesPerMinute) return rateLimited;
     const update = { at: monotonic() };
     statusUpdates.push(update);
     const giveBack = () => (statusUpdates = statusUpdates.filter((one) => one !== update));
-    const claimed = await claimEdit(writer, id, place, signal).catch((error: unknown) => {
+    const claimed = await claimEdit(writer, id, place, signal, live).catch((error: unknown) => {
       giveBack();
       throw error;
     });
@@ -283,11 +300,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
       giveBack();
       return claimed;
     }
-    if (claimed.muted) {
-      giveBack();
-      return mutedByOwner;
-    }
-    if (!mayWrite(claimed.mark, signal, live)) {
+    if (signal.aborted || !live(mark)) {
       giveBack();
       return denied;
     }
@@ -297,42 +310,44 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     }
     update.at = monotonic();
     attempt.sent = unknownDelivery;
+    const message = compose(threadMute ? { place: threadOfStatus(place), epoch: claimed.epoch, revision: claimed.edits } : undefined);
     const answer = await slack("chat.update", { channel: place.channel, ts: claimed.statusTs, link_names: false, parse: "none", ...message }, signal);
     if (!answer.ok && answer.error === "message_not_found") return store.answered(store.deletedStatus(place)).then(() => statusDeleted, () => unavailable);
     if (!answer.ok && answer.error === "ratelimited") statusBlockedUntil = Math.max(statusBlockedUntil, monotonic() + (Number(answer.retryAfter) || 5) * 1000);
     return sentOrNot(answer);
   };
 
-  const status = async (writer: Writer, id: string, mark: WriteMark, prepared: Extract<Prepared, { action: "status" }>, signal: AbortSignal, live: Live, attempt: Attempt): Promise<Written> => {
+  const status = async (writer: Writer, id: string, mark: WriteMark, prepared: Extract<Prepared, { action: "status" }>, threadMute: boolean, signal: AbortSignal, live: Live, attempt: Attempt): Promise<Written> => {
     if (!(allowVisibleReplies && mark.visibleReplies)) return denied;
     const thread = await threadOf(writer, id, mark, signal);
     if (typeof thread !== "string") return thread;
     if (!live(mark)) return denied;
     const place: StatusPlace = { team: writer.team, user: writer.user, channel: mark.channel, rootTs: thread || mark.ts, statusKey: prepared.statusKey };
-    return inOrder(JSON.stringify(place), signal, async () => {
-      const fresh = await reread(writer, id, signal);
+    return inOrder(place, signal, async () => {
+      const fresh = await gateOf(writer, id, place.rootTs, signal);
       if (!mayWrite(fresh, signal, live)) return denied;
-      const message = statusMessage(writer, prepared, place);
-      const first = (await within(signal, store.answered(store.statusOf(place)))) ? undefined : await firstStatus(writer, id, place, message, signal, live, attempt, fresh);
-      return first ?? editStatus(writer, id, place, message, signal, live, attempt);
+      if (fresh.muted) return mutedByOwner;
+      const compose = (button?: MuteButton) => statusMessage(writer, prepared, place, button);
+      const first = (await within(signal, store.answered(store.statusOf(place)))) ? undefined : await firstStatus(writer, id, place, compose, threadMute, signal, live, attempt, fresh);
+      return first ?? editStatus(writer, id, place, compose, threadMute, signal, live, attempt, fresh);
     });
   };
 
-  const perform = async (socket: FrameSocket, writer: Writer, id: string, prepared: Prepared, signal: AbortSignal, attempt: Attempt): Promise<Written> => {
+  const perform = async (socket: FrameSocket, writer: Writer, id: string, prepared: Prepared, threadMute: boolean, signal: AbortSignal, attempt: Attempt): Promise<Written> => {
     const live: Live = (mark) => isLive(socket, writer) && now() < mark.expiresAt && !perMark.get(eventKey(writer, id))?.ended;
     if (perMark.get(eventKey(writer, id))?.ended) return denied;
     const mark = await within(signal, store.answered(store.writeMark(writer, writer.generation, id)));
     if (!mark || !live(mark)) return denied;
-    if (prepared.action === "status") return status(writer, id, mark, prepared, signal, live, attempt);
-    if (prepared.action === "unmute") return unmute(writer, id, mark, signal, live);
+    if (prepared.action === "status") return status(writer, id, mark, prepared, threadMute, signal, live, attempt);
+    if (prepared.action === "unmute") return unmute(writer, id, mark, prepared.unmuteKey, signal, live);
     if (prepared.action === "agent-react") {
       if (!(allowVisibleReplies && mark.visibleReplies)) return denied;
       const thread = await threadOf(writer, id, mark, signal);
       if (typeof thread !== "string") return thread;
-      if (await silenced(threadPlaceOf(writer, mark, thread), signal)) return mutedByOwner;
-      if (signal.aborted || !live(mark)) return denied;
+      const gate = await visibleGate(writer, id, mark, thread, signal, live);
+      if ("ok" in gate) return gate;
     }
-    if (!charge(writer, id, mark, quotaOf(prepared))) return rateLimited;
+    if (prepared.action !== "post" && !charge(writer, id, mark, quotaOf(prepared))) return rateLimited;
     if ("emoji" in prepared) {
       const adds = prepared.action !== "unreact";
       const answer = await slack(adds ? "reactions.add" : "reactions.remove", { channel: mark.channel, timestamp: mark.ts, name: prepared.emoji }, signal);
@@ -341,21 +356,22 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     if (prepared.action === "post" && !(allowVisibleReplies && mark.visibleReplies)) return denied;
     const thread = await threadOf(writer, id, mark, signal);
     if (!live(mark)) return denied;
-    return prepared.action === "ephemeral" ? ephemeral(writer, id, mark, thread, prepared, signal, live) : post(writer, id, thread, prepared, signal, live);
+    return prepared.action === "ephemeral" ? ephemeral(writer, id, mark, thread, prepared, signal, live) : post(writer, id, mark, thread, prepared, signal, live);
   };
 
-  const unmute = async (writer: Writer, id: string, mark: WriteMark, signal: AbortSignal, live: Live): Promise<Written> => {
+  const unmute = async (writer: Writer, id: string, mark: WriteMark, unmuteKey: string, signal: AbortSignal, live: Live): Promise<Written> => {
     if (!(allowVisibleReplies && mark.visibleReplies)) return denied;
     if (!charge(writer, id, mark, "feedback")) return rateLimited;
     const thread = await threadOf(writer, id, mark, signal);
     if (typeof thread !== "string") return thread;
     if (!live(mark)) return denied;
-    await within(signal, store.answered(store.unmuteThread(threadPlaceOf(writer, mark, thread), now() * 1000)));
-    return ok;
+    const unmuted = await within(signal, store.answered(store.unmuteThread({ ...writer, id }, threadPlaceOf(writer, mark, thread), unmuteKey)));
+    return unmuted === "unmuted" ? ok : unmuted === "remuted" ? mutedAgain : denied;
   };
 
   return {
-    write(socket: FrameSocket, writer: Writer, frame: WriteFrame, reply: (written: Written) => void) {
+    queueStatus: inOrder,
+    write(socket: FrameSocket, writer: Writer, frame: WriteFrame, reply: (written: Written) => void, { threadMute }: WriteFeatures = { threadMute: false }) {
       const answer = (action: string, written: Written) => {
         counts.wrote(action, written.ok ? "ok" : written.unknown ? "unknown" : written.code);
         reply(written);
@@ -363,13 +379,14 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
       const prepared = prepare(frame.write);
       if (!prepared) return answer(frame.write?.action ?? "invalid", { ok: false, code: "invalid" });
       if (frame.id.startsWith(shortcutEventPrefix) && (prepared.action !== "ephemeral" || prepared.muteButton)) return answer(prepared.action, denied);
+      if (!threadMute && (prepared.action === "unmute" || (prepared.action === "ephemeral" && prepared.muteButton))) return answer(prepared.action, { ok: false, code: "invalid" });
       if (!isLive(socket, writer)) return answer(prepared.action, denied);
       const release = admit(socket, writer);
       if (!release) return answer(prepared.action, rateLimited);
       const budget = new AbortController();
       const stop = after(writeBudgetMs, () => budget.abort());
       const attempt: Attempt = {};
-      void perform(socket, writer, frame.id, prepared, budget.signal, attempt)
+      void perform(socket, writer, frame.id, prepared, threadMute, budget.signal, attempt)
         .catch(() => attempt.sent ?? unavailable)
         .then((written) => {
           stop();

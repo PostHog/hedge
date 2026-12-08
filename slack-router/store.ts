@@ -11,7 +11,7 @@ export const unmarkedWriteMs = 500;
 export const statusLifetimeMs = 32 * 24 * 60 * 60_000;
 
 export type MarkPlace = { channel: string; ts: string; threadTs: string | null };
-export type WriteMark = MarkPlace & { visibleReplies: boolean; expiresAt: number };
+export type WriteMark = MarkPlace & { visibleReplies: boolean; expiresAt: number; muted: boolean; epoch: number };
 export type After = (ms: number, run: () => void) => () => void;
 export type Choice = { visibleReplies: boolean; actionTs: number };
 export type Settings = Choice & { paired: boolean; issued: boolean };
@@ -21,7 +21,11 @@ export type StatusPlace = Person & { channel: string; rootTs: string; statusKey:
 export type StatusState = "posting" | "live" | "ambiguous" | "deleted";
 export type StatusRow = { state: StatusState; statusTs: string | null; edits: number; updatedAt: number };
 export type ThreadPlace = Person & { channel: string; rootTs: string };
-export type Muting = "muted" | "stale" | "unpaired";
+export type Muting = "muted" | "already" | "stale" | "unpaired";
+export type Unmuting = "unmuted" | "remuted" | "refused";
+export type Mute = { muted: boolean; epoch: number };
+export type ClaimedEdit = { statusTs: string; edits: number; epoch: number };
+type MarkGate = Person & { generation: number; id: string };
 
 const schema = [
   `CREATE TABLE IF NOT EXISTS user_settings (
@@ -83,7 +87,8 @@ const schema = [
     channel TEXT NOT NULL,
     thread_ts TEXT NOT NULL,
     muted INTEGER NOT NULL,
-    action_ts BIGINT NOT NULL,
+    epoch BIGINT NOT NULL DEFAULT 0,
+    last_unmute_key TEXT,
     updated_at BIGINT NOT NULL,
     PRIMARY KEY (team, user_id, channel, thread_ts)
   )`,
@@ -100,6 +105,17 @@ const threadWhere = (sql: SQL, { team, user, channel, rootTs }: ThreadPlace) => 
 
 const isShortcutMark = (id: string) => id.startsWith(shortcutEventPrefix);
 const markTableOf = (id: string) => (isShortcutMark(id) ? "shortcut_marks" : "marks");
+
+const mutedHere = (sql: SQL, { team, user, channel, rootTs }: ThreadPlace) => sql`SELECT 1 FROM muted_threads WHERE muted_threads.team = ${team} AND muted_threads.user_id = ${user} AND muted_threads.channel = ${channel} AND muted_threads.thread_ts = ${rootTs} AND muted_threads.muted = 1`;
+
+const consentedMark = (sql: SQL, { team, user, generation, id }: MarkGate, channel: string, now: number) => sql`
+  SELECT 1 FROM ${sql(markTableOf(id))} AS mark
+  JOIN user_settings ON user_settings.team = mark.team AND user_settings.user_id = mark.user_id
+  WHERE mark.id = ${id} AND mark.team = ${team} AND mark.user_id = ${user} AND mark.channel = ${channel}
+    AND mark.generation = CAST(${generation} AS BIGINT)
+    AND mark.expires_at > CAST(${now} AS BIGINT)
+    AND user_settings.min_generation <= CAST(${generation} AS BIGINT)
+    AND user_settings.visible_replies = 1`;
 
 const unanswered = () => new Error("the database at DATABASE_URL did not answer");
 
@@ -248,15 +264,16 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
       if (first) counts.add("firstMarks");
       return claim;
     },
-    async writeMark({ team, user }: Person, generation: number, id: string): Promise<WriteMark | undefined> {
-      const [mark] = await sql<{ channel: string; ts: string; thread_ts: string | null; visible_replies: unknown; expires_at: unknown }[]>`
-        SELECT mark.channel, mark.ts, mark.thread_ts, user_settings.visible_replies, mark.expires_at FROM ${sql(markTableOf(id))} AS mark
+    async writeMark({ team, user }: Person, generation: number, id: string, rootTs = ""): Promise<WriteMark | undefined> {
+      const [mark] = await sql<{ channel: string; ts: string; thread_ts: string | null; visible_replies: unknown; expires_at: unknown; muted: unknown; epoch: unknown }[]>`
+        SELECT mark.channel, mark.ts, mark.thread_ts, user_settings.visible_replies, mark.expires_at, muted_threads.muted, muted_threads.epoch FROM ${sql(markTableOf(id))} AS mark
         JOIN user_settings ON user_settings.team = mark.team AND user_settings.user_id = mark.user_id
+        LEFT JOIN muted_threads ON muted_threads.team = mark.team AND muted_threads.user_id = mark.user_id AND muted_threads.channel = mark.channel AND muted_threads.thread_ts = ${rootTs}
         WHERE mark.id = ${id} AND mark.team = ${team} AND mark.user_id = ${user}
           AND mark.generation = CAST(${generation} AS BIGINT)
           AND mark.expires_at > CAST(${now()} AS BIGINT)
           AND user_settings.min_generation <= CAST(${generation} AS BIGINT)`;
-      return mark && { channel: mark.channel, ts: mark.ts, threadTs: mark.thread_ts, visibleReplies: !isShortcutMark(id) && Number(mark.visible_replies) === 1, expiresAt: Number(mark.expires_at) };
+      return mark && { channel: mark.channel, ts: mark.ts, threadTs: mark.thread_ts, visibleReplies: !isShortcutMark(id) && Number(mark.visible_replies) === 1, expiresAt: Number(mark.expires_at), muted: Number(mark.muted ?? 0) === 1, epoch: Number(mark.epoch ?? 0) };
     },
     async resolveThread({ team, user }: Person, id: string, threadTs: string) {
       await sql`UPDATE ${sql(markTableOf(id))} SET thread_ts = ${threadTs} WHERE id = ${id} AND team = ${team} AND user_id = ${user} AND thread_ts IS NULL`;
@@ -272,7 +289,8 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
     async reserveStatus(place: StatusPlace, token: string) {
       const inserted = await sql`
         INSERT INTO mark_status (team, user_id, channel, root_ts, status_key, status_ts, state, claim_token, edits, updated_at, expires_at)
-        VALUES (${place.team}, ${place.user}, ${place.channel}, ${place.rootTs}, ${place.statusKey}, NULL, 'posting', ${token}, 0, CAST(${now()} AS BIGINT), CAST(${now() + statusLifetimeMs} AS BIGINT))
+        SELECT ${place.team}, ${place.user}, ${place.channel}, ${place.rootTs}, ${place.statusKey}, NULL, 'posting', ${token}, 0, CAST(${now()} AS BIGINT), CAST(${now() + statusLifetimeMs} AS BIGINT)
+        WHERE NOT EXISTS (${mutedHere(sql, place)})
         ON CONFLICT (team, user_id, channel, root_ts, status_key) DO NOTHING
         RETURNING status_key`;
       return inserted.length === 1;
@@ -289,45 +307,84 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
     async doubtStatus(place: StatusPlace, token: string) {
       await sql`UPDATE mark_status SET state = 'ambiguous', updated_at = CAST(${now()} AS BIGINT), expires_at = CAST(${now() + statusLifetimeMs} AS BIGINT) WHERE ${statusWhere(sql, place)} AND state = 'posting' AND claim_token = ${token}`;
     },
-    async claimStatusEdit(place: StatusPlace, editsPerStatus: number, cooldownMs: number) {
-      const [row] = await sql<{ status_ts: string }[]>`
+    async claimStatusEdit(place: StatusPlace, editsPerStatus: number, cooldownMs: number, writer?: MarkGate): Promise<ClaimedEdit | undefined> {
+      const consented = writer ? sql`AND EXISTS (${consentedMark(sql, writer, place.channel, now())})` : sql``;
+      const [row] = await sql<{ status_ts: string; edits: unknown; epoch: unknown }[]>`
         UPDATE mark_status SET edits = edits + 1, updated_at = CAST(${now()} AS BIGINT), expires_at = CAST(${now() + statusLifetimeMs} AS BIGINT)
         WHERE ${statusWhere(sql, place)} AND state = 'live' AND edits < ${editsPerStatus} AND updated_at <= CAST(${now() - cooldownMs} AS BIGINT)
-        RETURNING status_ts`;
-      return row?.status_ts;
+          AND NOT EXISTS (${mutedHere(sql, place)}) ${consented}
+        RETURNING status_ts, edits, (SELECT muted_threads.epoch FROM muted_threads WHERE muted_threads.team = ${place.team} AND muted_threads.user_id = ${place.user} AND muted_threads.channel = ${place.channel} AND muted_threads.thread_ts = ${place.rootTs}) AS epoch`;
+      return row && { statusTs: row.status_ts, edits: Number(row.edits), epoch: Number(row.epoch ?? 0) };
     },
     async deletedStatus(place: StatusPlace) {
       await sql`UPDATE mark_status SET state = 'deleted', updated_at = CAST(${now()} AS BIGINT), expires_at = CAST(${now() + statusLifetimeMs} AS BIGINT) WHERE ${statusWhere(sql, place)}`;
     },
-    isLiveStatus({ team, user, channel, rootTs }: ThreadPlace, statusTs: string) {
-      return sql`SELECT 1 AS live FROM mark_status WHERE team = ${team} AND user_id = ${user} AND channel = ${channel} AND root_ts = ${rootTs} AND status_ts = ${statusTs} AND state = 'live'`.then((rows: unknown[]) => rows.length > 0);
+    async liveStatusKeyOf({ team, user, channel, rootTs }: ThreadPlace, statusTs: string) {
+      const [row] = await sql<{ status_key: string }[]>`SELECT status_key FROM mark_status WHERE team = ${team} AND user_id = ${user} AND channel = ${channel} AND root_ts = ${rootTs} AND status_ts = ${statusTs} AND state = 'live'`;
+      return row?.status_key;
     },
-    async isMuted(place: ThreadPlace) {
-      const [row] = await sql<{ muted: unknown }[]>`SELECT muted FROM muted_threads WHERE ${threadWhere(sql, place)}`;
-      return Number(row?.muted ?? 0) === 1;
+    async hasLiveStatus({ team, user, channel, rootTs }: ThreadPlace) {
+      const rows = await sql`SELECT 1 AS live FROM mark_status WHERE team = ${team} AND user_id = ${user} AND channel = ${channel} AND root_ts = ${rootTs} AND state = 'live' LIMIT 1`;
+      return rows.length > 0;
     },
-    muteThread: (place: ThreadPlace, actionTs: number) =>
+    async strippable({ team, user, channel, rootTs }: ThreadPlace, statusTs: string, edits: number, epoch: number) {
+      const rows = await sql`
+        SELECT 1 AS strippable FROM mark_status
+        JOIN muted_threads ON muted_threads.team = mark_status.team AND muted_threads.user_id = mark_status.user_id AND muted_threads.channel = mark_status.channel AND muted_threads.thread_ts = mark_status.root_ts
+        WHERE mark_status.team = ${team} AND mark_status.user_id = ${user} AND mark_status.channel = ${channel} AND mark_status.root_ts = ${rootTs}
+          AND mark_status.status_ts = ${statusTs} AND mark_status.state = 'live' AND mark_status.edits = ${edits}
+          AND muted_threads.muted = 1 AND muted_threads.epoch = CAST(${epoch} AS BIGINT)`;
+      return rows.length > 0;
+    },
+    async muteOf(place: ThreadPlace): Promise<Mute> {
+      const [row] = await sql<{ muted: unknown; epoch: unknown }[]>`SELECT muted, epoch FROM muted_threads WHERE ${threadWhere(sql, place)}`;
+      return { muted: Number(row?.muted ?? 0) === 1, epoch: Number(row?.epoch ?? 0) };
+    },
+    muteThread: (place: ThreadPlace, epoch: number) =>
       begin(async (tx): Promise<Muting> => {
         const [paired] = await tx`SELECT 1 AS paired FROM user_settings WHERE team = ${place.team} AND user_id = ${place.user} AND min_generation > 0`;
         if (!paired) return "unpaired";
-        const applied = await tx`
-          INSERT INTO muted_threads (team, user_id, channel, thread_ts, muted, action_ts, updated_at)
-          VALUES (${place.team}, ${place.user}, ${place.channel}, ${place.rootTs}, 1, CAST(${actionTs} AS BIGINT), CAST(${now()} AS BIGINT))
-          ON CONFLICT (team, user_id, channel, thread_ts) DO UPDATE
-            SET muted = 1, action_ts = EXCLUDED.action_ts, updated_at = EXCLUDED.updated_at
-            WHERE muted_threads.action_ts < EXCLUDED.action_ts
-          RETURNING muted`;
-        return applied.length === 1 ? "muted" : "stale";
+        const updated = await tx`UPDATE muted_threads SET muted = 1, updated_at = CAST(${now()} AS BIGINT) WHERE ${threadWhere(tx, place)} AND muted = 0 AND epoch = CAST(${epoch} AS BIGINT) RETURNING muted`;
+        if (updated.length === 1) return "muted";
+        const inserted =
+          epoch === 0
+            ? await tx`
+                INSERT INTO muted_threads (team, user_id, channel, thread_ts, muted, epoch, last_unmute_key, updated_at)
+                VALUES (${place.team}, ${place.user}, ${place.channel}, ${place.rootTs}, 1, 0, NULL, CAST(${now()} AS BIGINT))
+                ON CONFLICT (team, user_id, channel, thread_ts) DO NOTHING
+                RETURNING muted`
+            : [];
+        if (inserted.length === 1) return "muted";
+        const [row] = await tx<{ muted: unknown; epoch: unknown }[]>`SELECT muted, epoch FROM muted_threads WHERE ${threadWhere(tx, place)}`;
+        return row && Number(row.muted) === 1 && Number(row.epoch) === epoch ? "already" : "stale";
       }),
-    async unmuteThread(place: ThreadPlace, actionTs: number) {
-      await sql`
-        INSERT INTO muted_threads (team, user_id, channel, thread_ts, muted, action_ts, updated_at)
-        VALUES (${place.team}, ${place.user}, ${place.channel}, ${place.rootTs}, 0, CAST(${actionTs} AS BIGINT), CAST(${now()} AS BIGINT))
+    async unmuteThread(writer: MarkGate, place: ThreadPlace, unmuteKey: string): Promise<Unmuting> {
+      const [row] = await sql<{ muted: unknown }[]>`
+        INSERT INTO muted_threads (team, user_id, channel, thread_ts, muted, epoch, last_unmute_key, updated_at)
+        SELECT ${place.team}, ${place.user}, ${place.channel}, ${place.rootTs}, 0, 0, ${unmuteKey}, CAST(${now()} AS BIGINT)
+        WHERE EXISTS (${consentedMark(sql, writer, place.channel, now())})
         ON CONFLICT (team, user_id, channel, thread_ts) DO UPDATE
-          SET muted = 0,
-            action_ts = CASE WHEN muted_threads.action_ts < EXCLUDED.action_ts THEN EXCLUDED.action_ts ELSE muted_threads.action_ts + 1 END,
-            updated_at = EXCLUDED.updated_at`;
+          SET muted = CASE WHEN muted_threads.last_unmute_key = EXCLUDED.last_unmute_key THEN muted_threads.muted ELSE 0 END,
+            epoch = CASE WHEN muted_threads.muted = 1 AND (muted_threads.last_unmute_key IS NULL OR muted_threads.last_unmute_key <> EXCLUDED.last_unmute_key) THEN muted_threads.epoch + 1 ELSE muted_threads.epoch END,
+            last_unmute_key = EXCLUDED.last_unmute_key,
+            updated_at = EXCLUDED.updated_at
+        RETURNING muted`;
+      if (!row) return "refused";
+      return Number(row.muted) === 1 ? "remuted" : "unmuted";
     },
+    moveMutedChannel: (team: string, from: string, to: string) =>
+      begin(async (tx) => {
+        await tx`
+          INSERT INTO muted_threads (team, user_id, channel, thread_ts, muted, epoch, last_unmute_key, updated_at)
+          SELECT team, user_id, ${to}, thread_ts, muted, epoch, last_unmute_key, updated_at FROM muted_threads WHERE team = ${team} AND channel = ${from}
+          ON CONFLICT (team, user_id, channel, thread_ts) DO UPDATE
+            SET muted = CASE WHEN muted_threads.muted = 1 OR EXCLUDED.muted = 1 THEN 1 ELSE 0 END,
+              epoch = CASE WHEN muted_threads.epoch >= EXCLUDED.epoch THEN muted_threads.epoch ELSE EXCLUDED.epoch END,
+              last_unmute_key = COALESCE(muted_threads.last_unmute_key, EXCLUDED.last_unmute_key),
+              updated_at = CASE WHEN muted_threads.updated_at >= EXCLUDED.updated_at THEN muted_threads.updated_at ELSE EXCLUDED.updated_at END`;
+        const moved = await tx`DELETE FROM muted_threads WHERE team = ${team} AND channel = ${from} RETURNING thread_ts`;
+        return moved.length;
+      }),
     sweep() {
       if (sweeping) return Promise.resolve();
       sweeping = true;

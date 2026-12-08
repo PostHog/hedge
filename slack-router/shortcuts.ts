@@ -78,7 +78,7 @@ function previewOf(text: string) {
   return flat.length <= shortcutLimits.preview ? flat : `${safeSlice(flat, shortcutLimits.preview - 3)}...`;
 }
 
-function retrySecondsOf(retryAfter: string | undefined) {
+export function retrySecondsOf(retryAfter: string | undefined) {
   if (retryAfter === undefined || !/^\d+$/.test(retryAfter)) return openRetrySeconds.fallback;
   const seconds = Number(retryAfter);
   if (!Number.isFinite(seconds)) return openRetrySeconds.max;

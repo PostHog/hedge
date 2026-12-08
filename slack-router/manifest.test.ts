@@ -15,9 +15,9 @@ describe("the Slack app manifest", () => {
     expect(manifest.oauth_config.redirect_urls).toEqual(["https://router.example/slack/oauth/callback"]);
   });
 
-  test("takes a mention and an App Home visit as bot events and a reaction as a user event, with the bot's write scopes, the user scopes a person grants and no socket mode", async () => {
+  test("takes a mention, an App Home visit and a channel ID change as bot events and a reaction as a user event, with the bot's write scopes, the user scopes a person grants and no socket mode", async () => {
     const { settings, oauth_config, features } = JSON.parse((await run("https://router.example")).stdout);
-    expect([settings.event_subscriptions.bot_events, settings.event_subscriptions.user_events]).toEqual([["app_mention", "app_home_opened"], ["reaction_added"]]);
+    expect([settings.event_subscriptions.bot_events, settings.event_subscriptions.user_events]).toEqual([["app_mention", "app_home_opened", "channel_id_changed"], ["reaction_added"]]);
     expect(oauth_config.scopes.bot).toEqual(["app_mentions:read", "commands", "reactions:read", "reactions:write", "chat:write"]);
     expect(features.app_home).toEqual({ home_tab_enabled: true, messages_tab_enabled: true, messages_tab_read_only_enabled: true });
     expect(settings.interactivity).toEqual({ is_enabled: true, request_url: "https://router.example/slack/interactions", message_menu_options_url: "https://router.example/slack/interactions" });

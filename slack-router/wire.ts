@@ -30,7 +30,7 @@ export type BotReaction = (typeof botReactions)[number];
 export const agentReactions = ["wave", "thinking_face", "mag", "wrench", "rocket", "tada", "sparkles", "bulb", "memo", "warning"] as const;
 export type AgentReaction = (typeof agentReactions)[number];
 export type WriteAction = { action: "react"; emoji: BotReaction } | { action: "unreact"; emoji: BotReaction } | { action: "ephemeral"; parts: EphemeralPart[]; muteButton?: true } | { action: "post"; text: string; link?: PostLink };
-export type AgentWriteAction = { action: "agent-react"; emoji: AgentReaction } | { action: "status"; statusKey: string; text: string; link?: PostLink } | { action: "unmute" };
+export type AgentWriteAction = { action: "agent-react"; emoji: AgentReaction } | { action: "status"; statusKey: string; text: string; link?: PostLink } | { action: "unmute"; unmuteKey: string };
 export type RouterWriteAction = WriteAction | AgentWriteAction;
 export type WriteErrorCode = "denied" | "not_in_channel" | "rate_limited" | "invalid" | "unavailable";
 export type WriteFrame = { type: "write"; requestId: string; id: string; write?: RouterWriteAction };
@@ -41,7 +41,7 @@ export const hubFrameBytesLimit = 160 * 1024;
 export type Written = { ok: true } | { ok: false; code: WriteErrorCode; message?: string; unknown?: true };
 
 export type HubToRouter =
-  | { type: "hello"; credential: string; signingKey: string; writes?: true; shortcuts?: true }
+  | { type: "hello"; credential: string; signingKey: string; writes?: true; shortcuts?: true; threadMute?: true }
   | { type: "hello"; register: HubRegistration }
   | { type: "proof"; signature: string }
   | { type: "code"; code: string }
@@ -89,7 +89,7 @@ export function parseHubFrame(text: string): HubToRouter | undefined {
     return undefined;
   }
   if (!isRecord(frame)) return undefined;
-  if (frame.type === "hello" && isText(frame.credential) && isText(frame.signingKey)) return { type: "hello", credential: frame.credential, signingKey: frame.signingKey, ...(frame.writes === true ? { writes: true } : {}), ...(frame.shortcuts === true ? { shortcuts: true } : {}) };
+  if (frame.type === "hello" && isText(frame.credential) && isText(frame.signingKey)) return { type: "hello", credential: frame.credential, signingKey: frame.signingKey, ...(frame.writes === true ? { writes: true } : {}), ...(frame.shortcuts === true ? { shortcuts: true } : {}), ...(frame.threadMute === true ? { threadMute: true } : {}) };
   if (frame.type === "hello" && isRecord(frame.register)) {
     const { signingKey, encryptionKey, label } = frame.register;
     if (isText(signingKey) && isText(encryptionKey) && isText(label, 100)) return { type: "hello", register: { signingKey, encryptionKey, label } };
@@ -122,7 +122,7 @@ function writeActionOf(frame: Record<string, unknown>): RouterWriteAction | unde
   if (frame.action === "status" && isStatusKey(frame.statusKey) && typeof frame.text === "string" && isPostLink(frame.link)) return { action: "status", statusKey: frame.statusKey, text: frame.text, link: frame.link };
   if (frame.action === "ephemeral" && Array.isArray(frame.parts) && frame.parts.every(isEphemeralPart) && frame.muteButton === undefined) return { action: "ephemeral", parts: frame.parts };
   if (frame.action === "ephemeral" && Array.isArray(frame.parts) && frame.parts.every(isEphemeralPart) && frame.muteButton === true) return { action: "ephemeral", parts: frame.parts, muteButton: true };
-  if (frame.action === "unmute") return { action: "unmute" };
+  if (frame.action === "unmute" && isStatusKey(frame.unmuteKey)) return { action: "unmute", unmuteKey: frame.unmuteKey };
   if (frame.action === "post" && typeof frame.text === "string" && frame.link === undefined) return { action: "post", text: frame.text };
   if (frame.action === "post" && typeof frame.text === "string" && isPostLink(frame.link)) return { action: "post", text: frame.text, link: frame.link };
   return undefined;

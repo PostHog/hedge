@@ -1,22 +1,23 @@
 import type { Counts } from "./counts.ts";
 import { actionTsOf, clickDeadlineMs } from "./home.ts";
-import { muteAction, readMute } from "./mute-button.ts";
+import { muteAction, readMute, type MuteButton } from "./mute-button.ts";
 import { eventKey, type Person } from "./routes.ts";
-import type { SlackCall } from "./slack-api.ts";
-import { actorOf } from "./shortcuts.ts";
+import type { SlackAnswer, SlackCall } from "./slack-api.ts";
+import { actorOf, retrySecondsOf } from "./shortcuts.ts";
 import type { After, Muting, Store, ThreadPlace } from "./store.ts";
-import { isSlackTs, quiet, writeBudgetMs } from "./writes.ts";
+import { isSlackTs, quiet, writeBudgetMs, type QueueStatus } from "./writes.ts";
 
 export const muteText = {
   notOwner: "Only the person who started this Hedge thread can mute it.",
-  muted: "Muted Hedge in this thread. To turn updates back on, run `hedge slack-reply unmute` from the T3 thread.",
+  muted: "Muted Hedge in this thread. To turn updates back on, run `hedge slack-reply unmute` from the T3 thread. After 25 hours, mention Hedge in this thread first, so the T3 thread gets a fresh mark to unmute with.",
+  stale: "That Mute button is from before you unmuted. Use Mute on the latest status message.",
 };
 export const mutedSuffix = " · Muted";
-export const muteClickLimits = { perClicker: 20, windowMs: 60_000, clickers: 10_000, section: 3_000, footer: 2_000 };
+export const muteClickLimits = { perClicker: 20, windowMs: 60_000, clickers: 10_000, section: 3_000, footer: 2_600, feedbackInFlight: 10 };
 
-type MuteOptions = { team: string; key: Buffer; store: Store; slack: SlackCall; counts: Counts; monotonic: () => number; after: After };
+type MuteOptions = { team: string; key: Buffer; store: Store; slack: SlackCall; counts: Counts; monotonic: () => number; after: After; allowVisibleReplies: boolean; queueStatus: QueueStatus };
 type Clicked = { ts: string; blocks: unknown };
-type Click = { clicker: Person; place: ThreadPlace; actionTs: number; where?: string; message?: Clicked };
+type Click = { clicker: Person; button: MuteButton; local: boolean; threaded: boolean; where?: string; message?: Clicked };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const channelPattern = /^[CDG][A-Z0-9]{1,30}$/;
@@ -30,20 +31,26 @@ function whereOf(payload: Record<string, unknown>) {
   return typeof id === "string" && channelPattern.test(id) ? { where: id } : undefined;
 }
 
+const isLocal = (payload: Record<string, unknown>, team: string) => {
+  const user = isRecord(payload.user) ? payload.user : {};
+  return user.team_id === team || (user.team_id === undefined && payload.is_ext_shared_channel === false);
+};
+
+const isThreaded = (payload: Record<string, unknown>) => [payload.container, payload.message].some((part) => isRecord(part) && isSlackTs(part.thread_ts));
+
 function clickOf(payload: Record<string, unknown>, team: string, key: Buffer): Click | undefined {
   const clicker = actorOf(payload, team);
   const { actions } = payload;
   const action: unknown = Array.isArray(actions) && actions.length === 1 ? actions[0] : undefined;
-  if (!clicker || !isRecord(action) || action.type !== "button" || action.action_id !== muteAction) return undefined;
-  const actionTs = actionTsOf(action.action_ts);
-  const place = readMute(key, team, action.value);
+  if (!clicker || !isRecord(action) || action.type !== "button" || action.action_id !== muteAction || actionTsOf(action.action_ts) === undefined) return undefined;
+  const button = readMute(key, team, action.value);
   const located = whereOf(payload);
-  if (actionTs === undefined || !place || !located) return undefined;
+  if (!button || !located) return undefined;
   const { where } = located;
-  if (where !== undefined && !where.startsWith("D") && where !== place.channel) return undefined;
+  if (where !== undefined && !where.startsWith("D") && where !== button.place.channel) return undefined;
   const ephemeral = isRecord(payload.container) && payload.container.is_ephemeral === true;
   const message = !ephemeral && isRecord(payload.message) && isSlackTs(payload.message.ts) ? { ts: payload.message.ts, blocks: payload.message.blocks } : undefined;
-  return { clicker, place, actionTs, ...(where ? { where } : {}), ...(message ? { message } : {}) };
+  return { clicker, button, local: isLocal(payload, team), threaded: isThreaded(payload), ...(where ? { where } : {}), ...(message ? { message } : {}) };
 }
 
 const mrkdwnOf = (value: unknown, limit: number) => (isRecord(value) && value.type === "mrkdwn" && typeof value.text === "string" && value.text !== "" && value.text.length <= limit ? value.text : undefined);
@@ -66,8 +73,10 @@ export function mutedMessageOf(blocks: unknown) {
   };
 }
 
-export function createMuteClicks({ team, key, store, slack, counts, monotonic, after }: MuteOptions) {
+export function createMuteClicks({ team, key, store, slack, counts, monotonic, after, allowVisibleReplies, queueStatus }: MuteOptions) {
   const clicks = new Map<string, number[]>();
+  let feedbackInFlight = 0;
+  let feedbackBlockedUntil = Number.NEGATIVE_INFINITY;
 
   const recentOf = (times: number[]) => times.filter((at) => monotonic() - at < muteClickLimits.windowMs);
 
@@ -92,25 +101,65 @@ export function createMuteClicks({ team, key, store, slack, counts, monotonic, a
     }
   };
 
-  const tell = async (where: string | undefined, user: string, place: ThreadPlace, text: string) => {
-    if (where === undefined) return;
-    await withBudget((signal) => slack("chat.postEphemeral", { channel: where, user, text, ...(where === place.channel ? { thread_ts: place.rootTs } : {}), ...quiet }, signal)).catch(() => undefined);
+  const feedback = async (method: string, args: Record<string, unknown>, signal: AbortSignal): Promise<SlackAnswer | undefined> => {
+    if (feedbackInFlight >= muteClickLimits.feedbackInFlight || monotonic() < feedbackBlockedUntil) return undefined;
+    feedbackInFlight += 1;
+    try {
+      const answered = await slack(method, args, signal);
+      if (!answered.ok && answered.error === "ratelimited") {
+        feedbackBlockedUntil = Math.max(feedbackBlockedUntil, monotonic() + retrySecondsOf(answered.retryAfter) * 1000);
+        counts.add("slackRateLimited");
+      }
+      return answered;
+    } catch {
+      return undefined;
+    } finally {
+      feedbackInFlight -= 1;
+    }
   };
 
-  const strip = async ({ place, message, where }: Click) => {
-    if (!message || where !== place.channel) return false;
-    const shown = mutedMessageOf(message.blocks);
-    const live = shown && (await store.answered(store.isLiveStatus(place, message.ts)).catch(() => false));
-    if (!shown || !live) return false;
-    const updated = await withBudget((signal) => slack("chat.update", { channel: place.channel, ts: message.ts, link_names: false, parse: "none", ...shown }, signal)).catch(() => undefined);
-    return updated?.ok === true;
+  const tell = (click: Click, user: string, text: string) =>
+    withBudget(async (signal) => {
+      const { where, button } = click;
+      if (where === undefined) return;
+      const place = button.place;
+      const threaded = where === place.channel && (click.threaded || (await store.answered(store.hasLiveStatus(place)).catch(() => false)));
+      await feedback("chat.postEphemeral", { channel: where, user, text, ...(threaded ? { thread_ts: place.rootTs } : {}), ...quiet }, signal);
+    }).catch(() => undefined);
+
+  const strip = (click: Click, signal: AbortSignal) => {
+    const { button, message, where } = click;
+    const { place, revision } = button;
+    const shown = message ? mutedMessageOf(message.blocks) : undefined;
+    if (!allowVisibleReplies || !message || !shown || revision === undefined || where !== place.channel) return Promise.resolve(false);
+    return store
+      .answered(store.liveStatusKeyOf(place, message.ts))
+      .then((statusKey) =>
+        statusKey === undefined
+          ? false
+          : queueStatus({ ...place, statusKey }, signal, async () => {
+              const current = await store.answered(store.strippable(place, message.ts, revision, button.epoch));
+              if (!current || signal.aborted) return false;
+              const updated = await feedback("chat.update", { channel: place.channel, ts: message.ts, link_names: false, parse: "none", ...shown }, signal);
+              return updated?.ok === true;
+            }),
+      )
+      .catch(() => false);
   };
 
-  const confirm = async (click: Click) => {
-    if (!(await strip(click))) await tell(click.where, click.place.user, click.place, muteText.muted);
+  const confirm = (click: Click) =>
+    withBudget(async (signal) => {
+      if (await strip(click, signal)) return;
+      const mute = await store.answered(store.muteOf(click.button.place)).catch(() => undefined);
+      if (mute?.muted) await tell(click, click.button.place.user, muteText.muted);
+    }).catch(() => undefined);
+
+  const settle = (click: Click, muting: Muting) => {
+    if (muting === "muted" || muting === "already") void confirm(click);
+    if (muting === "stale") void tell(click, click.button.place.user, muteText.stale);
   };
 
-  const outcomeOf = (muting: Muting) => (muting === "muted" ? "ok" : muting === "stale" ? "unchanged" : "denied");
+  const outcomeOf = (muting: Muting) => (muting === "muted" ? "ok" : muting === "unpaired" ? "denied" : "unchanged");
 
   return {
     async click(payload: Record<string, unknown>) {
@@ -120,12 +169,13 @@ export function createMuteClicks({ team, key, store, slack, counts, monotonic, a
         counts.wrote("mute", "limited");
         return answer(200);
       }
-      if (click.clicker.user !== click.place.user) {
+      const { place, epoch } = click.button;
+      if (click.clicker.user !== place.user) {
         counts.wrote("mute", "denied");
-        void tell(click.where, click.clicker.user, click.place, muteText.notOwner);
+        if (click.local) void tell(click, click.clicker.user, muteText.notOwner);
         return answer(200);
       }
-      const update = store.muteThread(click.place, click.actionTs);
+      const update = store.muteThread(place, epoch);
       const stored = await store.answered(update, clickDeadlineMs).then(
         (muting) => ({ muting }),
         () => undefined,
@@ -133,13 +183,13 @@ export function createMuteClicks({ team, key, store, slack, counts, monotonic, a
       if (!stored) {
         counts.wrote("mute", "failed");
         update.then(
-          (muting) => void (muting === "muted" && confirm(click)),
+          (muting) => settle(click, muting),
           () => undefined,
         );
         return answer(500);
       }
       counts.wrote("mute", outcomeOf(stored.muting));
-      if (stored.muting === "muted") void confirm(click);
+      settle(click, stored.muting);
       return answer(200);
     },
     sweep() {

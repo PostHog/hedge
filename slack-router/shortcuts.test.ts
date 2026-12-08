@@ -94,8 +94,8 @@ async function write(hub: TestHub, id: string, action: Record<string, unknown>) 
 describe("the hub's shortcut ability", () => {
   test("ready names shortcuts only for a hub that offered both writes and shortcuts", async () => {
     const { one } = await setup();
-    expect((await connectPairedHub(one, { ...person, writes: true, shortcuts: true })).first).toEqual({ type: "ready", claims: true, writes: true, agentReactions: true, status: true, threadMute: true, shortcuts: true });
-    expect((await connectPairedHub(one, { ...other, writes: true })).first).toEqual({ type: "ready", claims: true, writes: true, agentReactions: true, status: true, threadMute: true });
+    expect((await connectPairedHub(one, { ...person, writes: true, shortcuts: true })).first).toEqual({ type: "ready", claims: true, writes: true, agentReactions: true, status: true, shortcuts: true });
+    expect((await connectPairedHub(one, { ...other, writes: true })).first).toEqual({ type: "ready", claims: true, writes: true, agentReactions: true, status: true });
     expect((await connectPairedHub(one, { ...stranger, shortcuts: true })).first).toEqual({ type: "ready", claims: true, writes: true });
   });
 
@@ -669,7 +669,7 @@ describe("writes for a sent message", () => {
   test("takes neither a Mute button on its private note nor an unmute, and asks Slack nothing for them", async () => {
     const { one, hub, id } = await sent();
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "Sent to your thread" }], muteButton: true })).toEqual({ ok: false, code: "denied" });
-    expect(await write(hub, id, { action: "unmute" })).toEqual({ ok: false, code: "denied" });
+    expect(await write(hub, id, { action: "unmute", unmuteKey: "b".repeat(32) })).toEqual({ ok: false, code: "denied" });
     expect(one.slackApi.botCalls.filter((call) => !["auth.test", "views.open"].includes(call.method))).toEqual([]);
   });
 
