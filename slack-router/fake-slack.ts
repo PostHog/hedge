@@ -196,8 +196,10 @@ function botAnswerOf(method: string, args: Record<string, string>, team: string)
   return { ok: true };
 }
 
-export function startFakeSlackApi(app: SlackApp, bot: { token: string; team: string }) {
+export function startFakeSlackApi(app: SlackApp, bot: { token: string; team: string }, slackNow: () => number = Date.now) {
   const botCalls: BotCall[] = [];
+  const served: { method: string; status: number }[] = [];
+  const cooldowns = new Map<string, number>();
   const botAnswers = new Map<string, BotAnswer[]>();
   const botHolds = new Map<string, { arrive: () => void; released: Promise<void> }>();
   const threads = new Map<string, string>();
@@ -206,17 +208,26 @@ export function startFakeSlackApi(app: SlackApp, bot: { token: string; team: str
     const authorization = request.headers.get("authorization");
     botCalls.push({ method, args, authorization });
     if (authorization !== `Bearer ${bot.token}`) return Response.json({ ok: false, error: "invalid_auth" });
-    const queued = botAnswers.get(method)?.shift();
+    const arrivedAt = slackNow();
+    const coolingMs = (cooldowns.get(method) ?? arrivedAt) - arrivedAt;
+    const queued = coolingMs > 0 ? undefined : botAnswers.get(method)?.shift();
     const held = botHolds.get(method);
     if (held) {
       held.arrive();
       await held.released;
     }
-    if (queued) return Response.json(queued.body, { status: queued.status, headers: queued.headers });
+    const answer = (body: Record<string, unknown>, status = 200, headers?: Record<string, string>) => {
+      served.push({ method, status });
+      return Response.json(body, { status, headers });
+    };
+    if (coolingMs > 0) return answer({ ok: false, error: "ratelimited" }, 429, { "retry-after": String(Math.ceil(coolingMs / 1000)) });
+    const announced = queued?.status === 429 ? queued.headers?.["retry-after"] : undefined;
+    if (announced !== undefined && /^\d+$/.test(announced)) cooldowns.set(method, arrivedAt + Number(announced) * 1000);
+    if (queued) return answer(queued.body, queued.status, queued.headers);
     const body = botAnswerOf(method, args, bot.team);
     const parent = threads.get(args.timestamp ?? "");
     if (method === "reactions.get" && parent) Object.assign(body.message as Record<string, unknown>, { thread_ts: parent });
-    return Response.json(body);
+    return answer(body);
   };
   const grants = new Map<string, Grant>();
   let nextAnswer: { status: number; body?: Record<string, unknown> } | undefined;
@@ -271,6 +282,7 @@ export function startFakeSlackApi(app: SlackApp, bot: { token: string; team: str
     exchanged,
     botCalls,
     callsOf: (method: string) => botCalls.filter((call) => call.method === method),
+    statusesOf: (method: string) => served.filter((one) => one.method === method).map((one) => one.status),
     answerBot(method: string, body: Record<string, unknown>, status = 200, headers?: Record<string, string>) {
       botAnswers.set(method, [...(botAnswers.get(method) ?? []), { status, body, headers }]);
     },

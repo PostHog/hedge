@@ -6,6 +6,26 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### The Slack router tells a person about each new pairing
+
+- After each new pairing, the first one too, the bot sends the person a
+  direct message that names the hub's label in quotes, as a name Hedge did
+  not choose, and says how to undo a pairing they did not make. The sign-in
+  page shows the label the same way. The router refuses a label with a
+  quote, a control or format character, or a line or paragraph separator.
+- When two hubs keep taking turns on one person's pairing, the bot tells the
+  person once a day that a copy of their pairing may be in use, and to remove
+  the app's authorization before they pair their trusted hub again.
+- An operator revokes one person with `bun main.ts revoke <member ID>`: their
+  hubs stop within a minute while the router's database answers, and everyone
+  else's stay connected. Finish a
+  rolling deploy before you rely on it.
+- The router holds at most 3 registrations from one source, never ends a
+  registration younger than 2 minutes to make room, and ends a person's
+  other signed-in registrations when they finish a sign-in. It refuses a
+  registration from a source that is no IP address.
+- Deploy the router. Hubs need no update.
+
 ### The Slack router takes each signed Slack request once
 
 - The router takes each Slack signature once while its 5 minutes last, on
@@ -16,8 +36,7 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   real request. When the router
   answers 500 to an event on `/slack/events`, it forgets the signature, so
   Slack's retry is taken. A thread search whose signature the router already
-  took gets no options instead of 401, so the same search typed again within
-  its second still loads.
+  took gets an empty list of options instead of 401.
 - `/slack/interactions` reads the body only as a form with exactly one field,
   `payload`, and answers 400 to any other body, such as a Slack event.
 - Deploy the router. Hubs need no update.

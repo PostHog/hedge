@@ -234,7 +234,7 @@ export function createHubConnections({ credentialKey, team: allowedTeam, now, mo
   const proof = (socket: HubSocket, stage: Extract<Stage, { name: "challenged" }>, signature: string) => {
     if (!signs(stage.signingKey, stage.nonce, signature)) return refuse(socket);
     if ("claims" in stage.purpose) return void resume(socket, stage.purpose.claims);
-    const state = pairing.register(socket, stage.purpose.registration);
+    const state = pairing.register(socket, stage.purpose.registration, socket.data.source);
     if (state) socket.data.stage = { name: "registered", state };
   };
 
