@@ -28,7 +28,7 @@ const reserved = (pr: Checkout) => existsSync(join(pr.pullRequest, "reviews", "f
 test("the first final read of a critical PR names each changed production hunk that no killed mutant covers, and the command that saves the sweep", async () => {
   const { pr, reviewed } = await reviewedPr(graded("critical"));
   const reviewer = fakeModel(pr, "REVIEWER", "No findings.");
-  expect((await sweep(pr, "killed feature.txt:2 by greet.test.ts", "survived shared.txt:2", "killed shared.txt:1 by shared.test.ts")).code).toBe(0);
+  expect((await sweep(pr, "killed feature.txt:2 by greet.test.ts", "survived shared.txt:2 by shared.test.ts", "killed shared.txt:1 by shared.test.ts", "killed shared.txt:2")).code).toBe(0);
 
   const refusal = await refused(finalRead(pr, reviewed));
 
