@@ -690,6 +690,10 @@
       "target": ".config/hedge/hooks/PostToolUse/secret-guard.ts"
     },
     {
+      "path": "hooks/secret-guard.ts",
+      "target": ".config/hedge/hooks/PreToolUse/secret-guard.ts"
+    },
+    {
       "path": "hooks/ledger-guard.ts",
       "target": ".config/hedge/hooks/PreToolUse/ledger-guard.ts"
     },

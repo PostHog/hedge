@@ -98,6 +98,14 @@ describe("the Base pack's hook events", () => {
     addFixtureHook(home, event);
     expect(await fire(home, installedHook(home, provider, event), input)).toEqual({ code: 0, stdout: `${provider} saw ${JSON.stringify(input)}` });
   });
+
+  test.each(["claude", "codex"] as const)("an applied home refuses a %s read of the Slack pairing file before it runs", async (provider) => {
+    const { home, code } = await appliedHome();
+    expect(code).toBe(0);
+    const read = { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "cat ~/.config/hedge/secrets/slack/shared" } };
+    const answer = await fire(home, installedHook(home, provider, "PreToolUse"), read);
+    expect(JSON.parse(answer.stdout).hookSpecificOutput).toMatchObject({ hookEventName: "PreToolUse", permissionDecision: "deny" });
+  });
 });
 
 describe("the Linux session", () => {

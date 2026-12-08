@@ -3,12 +3,14 @@ import { type Hook, printing, runHook } from "../lib/hook.ts";
 export type Provider = "claude" | "codex";
 export type HookEvent =
   | { hook_event_name: "UserPromptSubmit"; prompt: string }
+  | { hook_event_name: "PreToolUse"; tool_name: string; tool_input: unknown }
   | { hook_event_name: "PostToolUse"; tool_response: unknown };
 export type HookDecision = {
   decision?: "block";
   reason?: string;
   hookSpecificOutput?:
     | { hookEventName: "UserPromptSubmit"; suppressOriginalPrompt: true }
+    | { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string }
     | { hookEventName: "PostToolUse"; updatedToolOutput: unknown; additionalContext: string };
 };
 
@@ -107,6 +109,16 @@ function* jsonNodes(value: unknown) {
   }
 }
 
+const routerCredentialShape = new RegExp(`${start}eyJ[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])`, "g");
+const pairingClaims = ["fingerprint", "generation"];
+
+function namesPairing(credential: string) {
+  const claims = parsedJson(Buffer.from(credential.split(".")[0]!, "base64url").toString("utf8"));
+  return claims.parsed && !!claims.value && typeof claims.value === "object" && pairingClaims.every((claim) => Object.hasOwn(claims.value as object, claim));
+}
+
+const routerCredentials = (text: string) => (text.match(routerCredentialShape) ?? []).filter(namesPairing);
+
 type Shape = { kind: string; pattern: RegExp } | { kind: string; values: (text: string) => string[] };
 const shapes: Shape[] = [
   { kind: "PostHog personal API key", pattern: new RegExp(`${start}phx_[A-Za-z0-9]{30,}`, "g") },
@@ -122,6 +134,8 @@ const shapes: Shape[] = [
   { kind: "Metabase session cookie", pattern: new RegExp(String.raw`(?<=(?<![\w.-])${metabaseCookie}${quote}(?:${gap}[=:]${gap}|\t+)${quote})${metabaseValue}`, "g") },
   { kind: "Metabase session cookie", values: cookieRecordValues },
   { kind: "text escaped too deeply to check", values: (text) => (unescaped(text) === undefined ? [text] : []) },
+  { kind: "Hedge router credential", values: routerCredentials },
+  { kind: "private key", pattern: new RegExp(`${start}MIGHAgEAMBMGByqGSM49AgEG[A-Za-z0-9+/_-]{100,}={0,2}`, "g") },
   { kind: "private key", pattern: new RegExp(`-----BEGIN [A-Z ]*PRIVATE KEY-----(?:${lineBreak}*[A-Za-z-]+:[^\\r\\n\\\\]*${lineEnd})*${lineBreak}*[A-Za-z0-9+/=]{20,}(?:[A-Za-z0-9+/=\\s]|\\\\[rn])*(?:-----END [A-Z ]*PRIVATE KEY-----)?`, "g") },
 ];
 
@@ -270,6 +284,33 @@ function toolOutputDecision(provider: Provider, kinds: string[], output: unknown
   return { hookSpecificOutput: { hookEventName: "PostToolUse", updatedToolOutput: redact(output), additionalContext: toolOutputReason(kinds, "redacted") } };
 }
 
+const protectedPaths = [
+  /hedge\/(?:secrets|slack)(?![\w.-])/,
+  /secrets\/slack(?![\w.-])/,
+  /slack-trigger\.json/,
+  /(?:\.config|\.local\/state)\/hedge(?:\/[^/\s]*[*?[{]|\/?(?=$|[\s;|&)<>]))/,
+  /[*?[{][^/\s]*\/(?:secrets|slack)(?![\w.-])/,
+];
+const editTools: Record<string, string[]> = { Write: ["file_path"], Edit: ["file_path"], MultiEdit: ["file_path"], NotebookEdit: ["notebook_path"] };
+const patchTools = new Set(["apply_patch", "applypatch"]);
+const patchHeader = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm;
+const askFirst = "Leave the path out of this call, or stop and ask the person who runs this machine.";
+const readReason = "Hedge refused this call: it names a file or folder that holds Hedge's secrets and the Slack trigger's state, under ~/.config/hedge/secrets/ or ~/.local/state/hedge/slack/. "
+  + `Agents never read or change them; Hedge's own commands do, such as hedge secret and hedge slack-reply. ${askFirst}`;
+
+const asPath = (text: string) => text.replace(/["'\\]/g, "").replace(/\/{2,}/g, "/").replace(/\/\.(?=\/)/g, "");
+const namesProtectedPath = (text: string) => protectedPaths.some((path) => path.test(asPath(text)));
+const stringsIn = (value: unknown) => [...jsonNodes(value)].filter((entry): entry is string => typeof entry === "string");
+
+function pathsNamed(tool: string, input: unknown): string[] {
+  const fields = editTools[tool];
+  if (fields) return fields.map((field) => (input as Record<string, unknown> | undefined)?.[field]).filter((entry): entry is string => typeof entry === "string");
+  if (patchTools.has(tool)) return stringsIn(input).flatMap((text) => Array.from(text.matchAll(patchHeader), ([, path]) => path!));
+  return stringsIn(input);
+}
+
+const deniedCall = (reason: string): HookDecision => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });
+
 export function guard(provider: Provider, event: HookEvent): HookDecision | undefined {
   try {
     return checkedGuard(provider, event);
@@ -280,12 +321,14 @@ export function guard(provider: Provider, event: HookEvent): HookDecision | unde
 
 function uncheckedGuard(provider: Provider, event: HookEvent): HookDecision {
   const kinds = ["value Hedge's secret guard could not check"];
+  if (event.hook_event_name === "PreToolUse") return deniedCall(`Hedge refused this call: its secret guard could not check it. ${askFirst}`);
   if (event.hook_event_name === "UserPromptSubmit") return promptDecision(provider, kinds);
   if (provider === "codex") return toolOutputDecision(provider, kinds, undefined);
   return { hookSpecificOutput: { hookEventName: "PostToolUse", updatedToolOutput: "[withheld: Hedge's secret guard could not check this output]", additionalContext: toolOutputReason(kinds, "withheld") } };
 }
 
 function checkedGuard(provider: Provider, event: HookEvent): HookDecision | undefined {
+  if (event.hook_event_name === "PreToolUse") return pathsNamed(event.tool_name, event.tool_input).some(namesProtectedPath) ? deniedCall(readReason) : undefined;
   if (event.hook_event_name === "UserPromptSubmit") {
     const kinds = secretKinds(event.prompt);
     return kinds.length ? promptDecision(provider, kinds) : undefined;
