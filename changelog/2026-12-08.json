@@ -11,14 +11,35 @@
       "summary": "No Slack app of your own. Your hub starts a T3 Code thread and can post *live updates* back.",
       "bullets": [
         "The shared `@Hedge` app routes your own mentions and reactions to your hub.",
-        "Tag `@Hedge` again in the same Slack thread, and the same T3 Code thread picks it up while Hedge still tracks it: for 31 days after its last Slack message, and while the thread exists.",
+        "Tag `@Hedge` again in the same Slack thread, and the same T3 Code thread picks it up while Hedge still tracks it: up to 31 days after Hedge started it or last sent it a follow-up from Slack, and while the thread exists. Other Slack messages do not renew it.",
         "Replies stay private by default with an `:eyes:` reaction. Visible replies need router support and opt-in in the app's Home tab.",
         "If you ran your own Slack app before, pair your hub once with a copy-paste pairing code."
       ],
       "hog": "phone-pair-hogs.png",
       "prs": [545, 596, 626, 640, 644, 648, 649],
       "link": { "label": "Pair your hub", "to": "slack/" },
-      "command": "/slack-pair"
+      "command": "/slack-pair",
+      "scene": {
+        "kind": "chat",
+        "channel": "team-web",
+        "views": [
+          {
+            "label": "Private (default)",
+            "note": "Everyone sees the :eyes: reaction. Only you see Hedge's reply with the link to its T3 Code thread.",
+            "messages": [{ "sender": "Sam", "avatar": "S", "text": "@Hedge CSV export breaks on Safari", "status": { "tone": "info", "text": "Hedge reacted with :eyes:" } }]
+          },
+          {
+            "label": "Visible replies",
+            "note": "Needs router support and opt-in in the app's Home tab.",
+            "messages": [
+              { "sender": "Sam", "avatar": "S", "text": "@Hedge CSV export breaks on Safari" },
+              { "sender": "Hedge", "badge": "APP", "avatar": "H", "tone": "bot", "text": "On it, working in a thread on your hub.", "status": { "tone": "warn", "text": "Working: Safari export" }, "reply": true },
+              { "sender": "Sam", "avatar": "S", "text": "@Hedge also check Firefox", "reply": true },
+              { "sender": "Hedge", "badge": "APP", "avatar": "H", "tone": "bot", "text": "Same thread, picked it up.", "status": { "tone": "ok", "text": "PR ready for review" }, "reply": true }
+            ]
+          }
+        ]
+      }
     },
     {
       "slug": "machines",
@@ -33,7 +54,16 @@
       "hog": "explorer-hog.png",
       "prs": [532, 448, 555, 599],
       "link": { "label": "Set up your Mac", "to": "start/" },
-      "command": "hedge machine add"
+      "command": "hedge machine add",
+      "scene": {
+        "kind": "nodes",
+        "center": { "title": "Your Mac", "sub": "Starts here" },
+        "targets": [
+          { "title": "Linux VM", "sub": "cloud VM", "detail": "Run `hedge machine add` on your Mac. Hedge sets it up over SSH." },
+          { "title": "Dev server", "sub": "or a Coder devbox", "detail": "A Coder devbox works with the public Coder pack." },
+          { "title": "Home server", "sub": "Linux over SSH", "detail": "Any Linux machine that you reach over SSH can join." }
+        ]
+      }
     },
     {
       "slug": "sliders",
@@ -42,11 +72,37 @@
       "summary": "*Mode* sets how much an agent decides alone. *Effort* sets the review level.",
       "bullets": [
         "Mode is `supervised`, `auto`, or `full`, granted on one question card per thread or per repository.",
-        "Effort sets the review level of a pull request to `low`, `medium`, or `high` with `hedge proof level`."
+        "Effort is the review level of a pull request: `low`, `medium`, or `high`. Run `hedge proof level set <level> --reason \"<why>\"` to change it before the first review."
       ],
       "hog": "robot-hog.png",
       "prs": [389, 451, 488],
-      "link": { "label": "Quality gates pack", "to": "packs/pull-requests/" }
+      "link": { "label": "Quality gates pack", "to": "packs/pull-requests/" },
+      "scene": {
+        "kind": "stops",
+        "mode": "sliders",
+        "tracks": [
+          {
+            "label": "Mode",
+            "hint": "how much it decides alone",
+            "defaultIndex": 1,
+            "stops": [
+              { "label": "Supervised", "detail": "Asks you on scope, plan, review, and proof." },
+              { "label": "Auto", "detail": "Decides routine steps and brings you one merge card." },
+              { "label": "Full", "detail": "Decides and merges on its own under your grant." }
+            ]
+          },
+          {
+            "label": "Effort",
+            "hint": "review level",
+            "defaultIndex": 1,
+            "stops": [
+              { "label": "Low", "detail": "One combined lens from the other model family. Base budget: 3 reads." },
+              { "label": "Medium", "detail": "Correctness, risk, and fresh-eyes lenses. Base budget: 4 reads." },
+              { "label": "High", "detail": "The full panel, security included. Base budget: 5 reads." }
+            ]
+          }
+        ]
+      }
     },
     {
       "slug": "reviews",
@@ -60,7 +116,20 @@
       ],
       "hog": "police-hog.png",
       "prs": [514, 525, 493, 543],
-      "link": { "label": "Quality gates pack", "to": "packs/pull-requests/" }
+      "link": { "label": "Quality gates pack", "to": "packs/pull-requests/" },
+      "scene": {
+        "kind": "stops",
+        "mode": "cap",
+        "steps": ["Read 1", "Read 2", "Read 3", "Read 4", "Read 5", "Read 6"],
+        "levels": [
+          { "label": "Low · 3", "cap": 3, "detail": "Base budget of 3 reads at `low`, before narrow follow-up exceptions." },
+          { "label": "Medium · 4", "cap": 4, "detail": "Base budget of 4 reads at `medium`, before narrow follow-up exceptions." },
+          { "label": "High · 5", "cap": 5, "detail": "Base budget of 5 reads at `high`, before narrow follow-up exceptions." }
+        ],
+        "defaultIndex": 0,
+        "doneLabel": "Done",
+        "checks": ["Every read sees earlier answers", "A prune pass cuts fixes nobody needed"]
+      }
     },
     {
       "slug": "build",
@@ -74,7 +143,24 @@
       "hog": "builder-hog-03.png",
       "prs": [397, 504, 521],
       "link": { "label": "Orchestration pack", "to": "packs/orchestration/" },
-      "command": "/build"
+      "command": "/build",
+      "scene": {
+        "kind": "list",
+        "prompt": { "prefix": "/build", "text": "add CSV export" },
+        "rows": [
+          { "title": "PR 1", "sub": "schema" },
+          { "title": "PR 2", "sub": "API" },
+          { "title": "PR 3", "sub": "UI" }
+        ],
+        "panelLabel": "Say where it stops",
+        "modes": [
+          { "label": "draft PR", "note": "Holds each PR at draft while agents work.", "states": [{ "tone": "muted", "text": "draft" }, { "tone": "muted", "text": "draft" }, { "tone": "muted", "text": "draft" }] },
+          { "label": "ready PR", "note": "Takes each PR to ready, with one merge question for you.", "states": [{ "tone": "warn", "text": "ready" }, { "tone": "warn", "text": "ready" }, { "tone": "warn", "text": "ready" }] },
+          { "label": "ship it", "note": "Merges each PR once it is approved, from the bottom of the stack up.", "states": [{ "tone": "ok", "text": "merged" }, { "tone": "warn", "text": "ready" }, { "tone": "muted", "text": "draft" }] },
+          { "label": "stamp it", "note": "Asks the approval bot for its stamp. Your mode decides the merge.", "states": [{ "tone": "info", "text": "stamped" }, { "tone": "info", "text": "stamped" }, { "tone": "info", "text": "stamped" }] }
+        ],
+        "defaultIndex": 2
+      }
     },
     {
       "slug": "cost",
@@ -89,7 +175,19 @@
       "hog": "burning-money-hog.png",
       "prs": [534, 535],
       "link": { "label": "Hub pack", "to": "packs/hub/" },
-      "command": "hedge cost prs"
+      "command": "hedge cost prs",
+      "scene": {
+        "kind": "bars",
+        "heading": "Cost per PR",
+        "caption": "Example shape · not real spend",
+        "rows": [
+          { "label": "add CSV export", "width": 82, "tone": "orange" },
+          { "label": "fix Safari export", "width": 26, "tone": "yellow" },
+          { "label": "new onboarding", "width": 58, "tone": "orange" },
+          { "label": "bump deps", "width": 10, "tone": "yellow" }
+        ],
+        "badge": "+ nightly report"
+      }
     },
     {
       "slug": "packs",
@@ -103,7 +201,14 @@
       "hog": "x-ray-hog.png",
       "prs": [616, 609, 617],
       "link": { "label": "Extend Hedge", "to": "extend/" },
-      "command": "/hedge add pack <owner/repo>"
+      "command": "/hedge add pack <owner/repo>",
+      "scene": {
+        "kind": "list",
+        "tiles": [{ "label": "Base" }, { "label": "Slack" }, { "label": "your-pack", "accent": true }],
+        "panelLabel": "Source gate",
+        "checks": ["Fetched without running code", "Capability card checked", "AI audit and approval card"],
+        "badge": { "tone": "ok", "text": "Approved" }
+      }
     },
     {
       "slug": "learn",
@@ -118,7 +223,18 @@
       "hog": "professor-hog.png",
       "prs": [581, 592, 509, 508, 507, 530],
       "link": { "label": "See how Hedge works", "to": "learn/", "fallbackTo": "start/#how-it-works" },
-      "command": "/learn-hedge"
+      "command": "/learn-hedge",
+      "scene": {
+        "kind": "preview",
+        "url": "posthog.github.io/hedge",
+        "headline": "Turn Claude Code and Codex into a team that ships.",
+        "cta": { "label": "Set up on your Mac", "to": "start/" },
+        "cards": [
+          { "eyebrow": "Lesson 1", "title": "What Hedge is", "link": { "to": "learn/what-hedge-is/", "fallbackTo": "start/#how-it-works" } },
+          { "eyebrow": "Lesson 2", "title": "Build your first feature", "link": { "to": "learn/build-your-first-feature/", "fallbackTo": "start/#how-it-works" } },
+          { "eyebrow": "Lesson 3", "title": "Ship it", "link": { "to": "learn/ship-it/", "fallbackTo": "start/#how-it-works" } }
+        ]
+      }
     }
   ],
   "fixes": [

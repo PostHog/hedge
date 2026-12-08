@@ -6,7 +6,8 @@ import { logoMark } from "./logo.ts";
 import { firstStart, heldOnStart, installLine, installPrompt, promptData, startPacksOn, startPrompt, type PageData, type PagePack, type PageSetting, type SettingWhen } from "./model.ts";
 import { addPackTemplate, buildPackPrompt, engineFile, engineFolder, pagesUrl } from "./extend.ts";
 import { esc, fmt, promptHtml, promptToggleLabel, slackPairPrompt, t3Link } from "./prompt.ts";
-import { cardId, changelogLinkTarget, fmtEmphasis, formatChangelogDate, resolveChangelogLink, type ChangelogEntry, type ChangelogHighlight } from "./changelog.ts";
+import { cardId, changelogLinkTarget, fmtEmphasis, formatChangelogDate, highlightLinks, resolveChangelogLink, type ChangelogEntry, type ChangelogHighlight, type ChangelogRoute } from "./changelog.ts";
+import { renderChangelogScene } from "./changelog-scenes.ts";
 
 export type ArtSizes = Record<string, { width: number; height: number }>;
 
@@ -755,17 +756,23 @@ ${slackEmojiBand(root)}
 
   const prLink = (pr: number) => `<a class="cl-chip" href="${repoUrl}/pull/${pr}">#${pr}</a>`;
 
+  const resolvedLink = (entry: ChangelogEntry, highlight: ChangelogHighlight, routePaths: ReadonlySet<string>) => (link: ChangelogRoute) =>
+    resolveChangelogLink(link, routePaths) ??
+    (() => {
+      throw new Error(`changelog/${entry.date}.json: the link of ${highlight.slug} leads to no page of the site: ${link.to}`);
+    })();
+
   const highlightCard = (root: string, routePaths: ReadonlySet<string>, entry: ChangelogEntry, highlight: ChangelogHighlight, index: number) => {
     const id = cardId(entry.date, highlight.slug);
-    const to = highlight.link ? resolveChangelogLink(highlight.link, routePaths) : undefined;
-    if (highlight.link && !to) throw new Error(`changelog/${entry.date}.json: the link of ${highlight.slug} leads to no page of the site: ${highlight.link.to}`);
-    const cta = highlight.link && to ? `<a class="link-arrow" href="${root}${to}">${esc(highlight.link.label)}${uiIcons.arrow}</a>` : "";
+    const resolve = resolvedLink(entry, highlight, routePaths);
+    const cta = highlight.link ? `<a class="link-arrow" href="${root}${resolve(highlight.link)}">${esc(highlight.link.label)}${uiIcons.arrow}</a>` : "";
     const command = highlight.command ? `<code class="cl-cmd">${esc(highlight.command)}</code>` : "";
     const bullets = highlight.bullets ? `<ul class="cl-bullets">${highlight.bullets.map((bullet) => `<li>${fmtEmphasis(bullet)}</li>`).join("")}</ul>` : "";
-    return `<section class="cl-card" id="${id}" aria-labelledby="cl-h-${id}">
+    const scene = highlight.scene ? `<div class="cl-scene">${renderChangelogScene(highlight.scene, `cl-sc-${id}`, (link) => `${root}${resolve(link)}`)}</div>` : "";
+    return `<section class="cl-card${scene ? " cl-card-scene" : ""}" id="${id}" aria-labelledby="cl-h-${id}">
     <div class="cl-head"><p class="cl-eyebrow"><span class="cl-pill"><b>${index + 1}</b>${esc(highlight.tag)}</span><a class="cl-anchor" href="#${id}" aria-label="Link to ${esc(highlight.title)}">#</a></p><h3 id="cl-h-${id}">${esc(highlight.title)}</h3></div>
     <div class="cl-art">${hog(root, highlight.hog, "cl-hog")}</div>
-    <div class="cl-body"><p class="cl-summary">${fmtEmphasis(highlight.summary)}</p>${bullets}${command || cta ? `<div class="cl-foot">${command}${cta}</div>` : ""}<details class="cl-prs"><summary>${highlight.prs.length === 1 ? "1 PR" : `${highlight.prs.length} PRs`}</summary><p>${highlight.prs.map(prLink).join("")}</p></details></div>
+    <div class="cl-body"><p class="cl-summary">${fmtEmphasis(highlight.summary)}</p>${bullets}${command || cta ? `<div class="cl-foot">${command}${cta}</div>` : ""}<details class="cl-prs"><summary>${highlight.prs.length === 1 ? "1 PR" : `${highlight.prs.length} PRs`}</summary><p>${highlight.prs.map(prLink).join("")}</p></details></div>${scene}
   </section>`;
   };
 
@@ -777,7 +784,7 @@ ${slackEmojiBand(root)}
       : "";
     return `<article class="cl-release" id="${entry.date}" aria-labelledby="cl-title-${entry.date}">
   <header class="cl-cover">
-    <div class="cl-cover-text"><p class="cl-pill"><time datetime="${entry.date}">${formatChangelogDate(entry.date)}</time><span aria-hidden="true">·</span>${count === 1 ? "1 highlight" : `${count} highlights`}</p><h2 id="cl-title-${entry.date}">${esc(entry.title)}</h2><p class="cl-lead">${fmtEmphasis(entry.summary)}</p>${hog(root, entry.hog, "cl-cover-hog")}</div>
+    <div class="cl-cover-text"><p class="cl-pill cl-release-pill">${entry.version ? `<b class="cl-version">${esc(entry.version)}</b>` : ""}<time datetime="${entry.date}">${entry.date}</time><span aria-hidden="true">·</span><span>${formatChangelogDate(entry.date)}</span><span aria-hidden="true">·</span><span>${count === 1 ? "1 highlight" : `${count} highlights`}</span></p><h2 id="cl-title-${entry.date}">${esc(entry.title)}</h2><p class="cl-lead">${fmtEmphasis(entry.summary)}</p>${hog(root, entry.hog, "cl-cover-hog")}</div>
     <nav class="cl-jump" aria-label="Highlights of ${formatChangelogDate(entry.date)}"><ol>${jumps}</ol></nav>
   </header>
   ${entry.highlights.map((highlight, index) => highlightCard(root, routePaths, entry, highlight, index)).join("\n  ")}
@@ -811,9 +818,10 @@ ${newestFirst.map((entry) => release(root, routePaths, entry)).join("\n")}
   const htmlOf = new Map(built.map((route) => [route.path, route.html]));
   for (const entry of changelog) {
     for (const highlight of entry.highlights) {
-      const to = highlight.link && resolveChangelogLink(highlight.link, routePaths);
-      const target = to ? changelogLinkTarget(to) : undefined;
-      if (target?.anchor && !htmlOf.get(target.file)?.includes(` id="${target.anchor}"`)) throw new Error(`changelog/${entry.date}.json: the link of ${highlight.slug} leads to no #${target.anchor} on ${target.file}`);
+      for (const link of highlightLinks(highlight)) {
+        const target = changelogLinkTarget(resolvedLink(entry, highlight, routePaths)(link));
+        if (target.anchor && !htmlOf.get(target.file)?.includes(` id="${target.anchor}"`)) throw new Error(`changelog/${entry.date}.json: the link of ${highlight.slug} leads to no #${target.anchor} on ${target.file}`);
+      }
     }
   }
   return built;
