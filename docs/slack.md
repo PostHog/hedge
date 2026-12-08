@@ -291,8 +291,10 @@ password, query or fragment.
 Then ask an agent on the hub to pair it: the Slack pack's `slack-pair` skill
 tells the agent how. The agent runs `hedge slack-trigger pair --agent` and
 opens a T3 secret card with the Slack sign-in link as its button. You sign in
-to Slack, and the page shows the hub's host name and six words. Paste the
-words into the card. Hedge pairs the hub and the agent tells you the result.
+to Slack, and the page shows the hub's host name and a pairing code. Copy
+the code and paste it into the card. Hedge pairs the hub and the agent tells
+you the result. A hub with an older Hedge asks for six words instead: run
+`hedge update` on it first, then pair again.
 
 You can also pair in a terminal on the hub. `pair` runs only on the hub,
 where the trigger runs, and refuses on any other machine:
@@ -303,9 +305,11 @@ hedge slack-trigger pair
 
 1. Open the link it shows, and sign in to Slack as yourself. The link lasts
    10 minutes.
-2. The page shows the hub's host name and six words. Paste the words in the
-   terminal. The terminal does not show what you type, and Hedge sends only
-   six words to the router. After five wrong tries, or when the sign-in fails
+2. The page shows the hub's host name and a pairing code. Copy the code and
+   paste it in the terminal. The terminal does not show what you paste, and
+   Hedge sends the router only text that has the shape of a pairing code: 32
+   letters, digits, `-` or `_`. Hedge removes spaces and line breaks around
+   it, and keeps the case of each letter. After five wrong tries, or when the sign-in fails
    or its time runs out, run `hedge slack-trigger pair` again. The prompt
    ends when the sign-in's time runs out, and never before the link's 10
    minutes.
@@ -324,17 +328,17 @@ standard output, and nothing else:
 
 - `{"step":"sign-in","signInUrl":…,"expiresAt":…,"hub":…,"codeFile":…}`: the
   Slack sign-in link, when it expires, the host name the page shows, and the
-  file to put the six words in.
-- `{"step":"retry","reason":…,"codeFile":…}`: the words did not pair. A new
-  `codeFile` takes the next words. `triesLeft` says how many tries the router
+  file to put the pairing code in.
+- `{"step":"retry","reason":…,"codeFile":…}`: the code did not pair. A new
+  `codeFile` takes the next code. `triesLeft` says how many tries the router
   has left, when it counted one. `signInUrl` comes back when the Slack
   sign-in has not finished. `handOver` names the rule a refused file broke:
-  the words were not at fault.
+  the code was not at fault.
 - `{"step":"paired","team":…,"user":…}`: the hub is paired. It exits 0.
 - `{"step":"failed","reason":…,"next":…}`: the cause and the one next step.
   It exits 1, or 130 when it was stopped.
 
-Put the words in `codeFile` with one rename in its folder, such as with
+Put the code in `codeFile` with one rename in its folder, such as with
 `test ! -e <codeFile> && cat <file> > <codeFile>.part && mv <codeFile>.part <codeFile>`, so Hedge
 never reads half a file. Hedge makes the folder for each pairing, readable
 only by you, under `~/.local/state/hedge/slack/`. It reads only a plain file of
@@ -342,7 +346,7 @@ yours that you may read, with one link and at most 4 KiB, never a symbolic
 link, and deletes it. When the pairing ends, Hedge deletes the files in the
 folder, then the folder once it is empty. It never deletes a folder it did
 not make, and nothing once a folder took the place of its own. A pairing
-that was killed leaves its folder. Words left in it no longer pair: the
+that was killed leaves its folder. A code left in it no longer pairs: the
 router drops a pairing when its hub's connection closes. SIGTERM and SIGINT stop
 the pairing and save nothing, unless they come while Hedge saves the
 pairing: then the save finishes, and Hedge reports what it saved.

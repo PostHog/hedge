@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Slack pairing takes a pairing code to copy and paste
+
+- The Slack sign-in page shows one pairing code in place of six words: 32
+  base64url characters with 192 random bits. Copy it and paste it into the
+  secret card or the `hedge slack-trigger pair` prompt. The code keeps its
+  case, and Hedge removes spaces and line breaks around it.
+- The router compares the code in constant time. The hub sends the router
+  only text that has the shape of a pairing code.
+- A hub with an older Hedge asks for six words and refuses the new code. Run
+  `hedge update` on the hub, then pair again. The pair prompt of the Home tab
+  and the `/slack/` page now asks the agent to do this first.
+
 ### Every member of the router's Slack workspace may pair with the shared Slack app
 
 - The Slack router no longer keeps a list of Slack users. Every member of

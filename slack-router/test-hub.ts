@@ -97,7 +97,7 @@ export class TestHub {
     return this.next();
   }
 
-  typeCode(code: string) {
+  pasteCode(code: string) {
     this.send({ type: "code", code });
   }
 
@@ -202,7 +202,7 @@ export async function pairThroughSlack(router: TestRouter, person: { team: strin
   window.document.write(page);
   const code = window.document.getElementById("code")?.textContent ?? "";
   await window.happyDOM.close();
-  hub.typeCode(code);
+  hub.pasteCode(code);
   const paired = await hub.nextOf("paired");
   return { keys: hub.keys, credential: paired.credential };
 }

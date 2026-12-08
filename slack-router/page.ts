@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 export const logoMark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Hedge"><rect x="1" y="1" width="30" height="30" rx="8" fill="#f1a82c" stroke="#151515" stroke-width="2"/><path fill="#151515" d="M16.5 9.5 27 16l-10.5 6.5 2.6-6.5-2.6-6.5ZM6 5.5 14.5 10 6 14.5l2-4.5-2-4.5ZM6 17.5 14.5 22 6 26.5l2-4.5-2-4.5Z"/></svg>`;
 
 const style = `
-:root { --bg: #eeefe9; --surface: #fdfdf8; --sunk: #e3e5dd; --fg: #151515; --muted: #5c5d56; --edge: #151515; --shadow: #151515; --yellow: #f9bd2b; --warn-bg: #fbebc8; --warn-fg: #6a4500; --f-body: "IBM Plex Sans", "Helvetica Neue", Arial, system-ui, sans-serif; --f-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace; color-scheme: light; }
+:root { --bg: #eeefe9; --surface: #fdfdf8; --sunk: #e3e5dd; --fg: #151515; --muted: #5c5d56; --edge: #151515; --shadow: #151515; --warn-bg: #fbebc8; --warn-fg: #6a4500; --f-body: "IBM Plex Sans", "Helvetica Neue", Arial, system-ui, sans-serif; --f-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace; color-scheme: light; }
 @media (prefers-color-scheme: dark) { :root { --bg: #151515; --surface: #212121; --sunk: #2c2c2c; --fg: #eeefe9; --muted: #a9aaa2; --edge: #eeefe9; --shadow: #000000; --warn-bg: #3a2c10; --warn-fg: #f5d69a; color-scheme: dark; } }
 * { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; background: var(--bg); color: var(--fg); font: 17px/1.55 var(--f-body); overflow-wrap: anywhere; }
@@ -15,8 +15,7 @@ header svg { display: block; width: 36px; height: 36px; flex: none; }
 h1 { font-size: clamp(1.8rem, 6vw, 2.4rem); line-height: 1.08; letter-spacing: -0.03em; }
 strong { font-weight: 700; }
 code { font-family: var(--f-mono); font-size: 0.88em; background: var(--sunk); padding: 0.05em 0.35em; border-radius: 4px; }
-#code { padding: 12px; word-spacing: 4px; background: var(--sunk); border-radius: 14px; font: 600 1.25rem/1.2 var(--f-mono); user-select: all; -webkit-user-select: all; }
-#code span { display: inline-block; margin: 4px 0; padding: 6px 10px; background: var(--yellow); color: #151515; border: 2px solid #151515; border-radius: 8px; }
+#code { padding: 14px 16px; background: var(--sunk); border: 2px solid var(--edge); border-radius: 14px; font: 600 1.1rem/1.4 var(--f-mono); letter-spacing: 0.04em; word-break: break-all; user-select: all; -webkit-user-select: all; }
 .warn { padding: 12px 14px; background: var(--warn-bg); color: var(--warn-fg); border-radius: 12px; font-size: 0.95rem; }
 .next { padding: 12px 14px; background: var(--sunk); border-radius: 12px; }
 `;
@@ -30,15 +29,16 @@ function page(status: number, title: string, body: string) {
   return new Response(html, { status, headers });
 }
 
-export function codePage(label: string, code: string[]) {
+export function codePage(label: string, code: string) {
   const hub = Bun.escapeHTML(label);
   return page(
     200,
     "Signed in to Slack",
     [
-      `<p>Hedge on <strong id="hub">${hub}</strong> asked for this sign-in. Paste these six words where it asked for them: into the card your agent opened, or at the <code>hedge slack-trigger pair</code> prompt in your terminal.</p>`,
-      `<p id="code">${code.map((word) => `<span>${word}</span>`).join(" ")}</p>`,
-      `<p class="warn">If you did not start this pairing on <strong>${hub}</strong>, close this page. Never send these words to anyone: they pair your Slack with that hub.</p>`,
+      `<p>Hedge on <strong id="hub">${hub}</strong> asked for this sign-in. Copy this pairing code and paste it where it asked for it: into the card your agent opened, or at the <code>hedge slack-trigger pair</code> prompt in your terminal.</p>`,
+      `<p id="code">${Bun.escapeHTML(code)}</p>`,
+      `<p class="warn">If you did not start this pairing on <strong>${hub}</strong>, close this page. Never send this code to anyone: it pairs your Slack with that hub.</p>`,
+      `<p class="next">If your hub asks for six words, run <code>hedge update</code> on it first, then pair again.</p>`,
     ].join(""),
   );
 }

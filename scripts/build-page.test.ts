@@ -645,14 +645,14 @@ describe("the site build", () => {
     const marks = readText(document.getElementById("marks")!);
     for (const words of ["Mention @Hedge in a message, or react to a message with your trigger emoji.", "With the context library of the Memory pack on, react with your capture emoji", "only you see its replies", "Home tab of the Hedge app in Slack and turn on visible replies"]) expect([words, marks.includes(words)]).toEqual([words, true]);
     const prompt = promptOn(html, "pair");
-    expect(prompt).toBe("Pair my Hedge hub with the shared @Hedge Slack app.\nFollow the Slack pack's slack-pair skill: run `hedge slack-trigger pair` on my hub, and ask me for the six words from Slack's page on a secret card.\nThen run `hedge slack-trigger check` on the hub, and tell me what it says.");
+    expect(prompt).toBe("Pair my Hedge hub with the shared @Hedge Slack app.\nFirst run `hedge update` on my hub, so it takes the pairing code that Slack's page shows.\nThen follow the Slack pack's slack-pair skill: run `hedge slack-trigger pair` on my hub, and ask me for the pairing code from Slack's page on a secret card.\nThen run `hedge slack-trigger check` on the hub, and tell me what it says.");
     const t3 = new URL(t3LinkOn(html, "pair"));
     expect([t3.origin + t3.pathname, t3.searchParams.get("prompt")]).toEqual(["https://app.t3.codes/new", prompt]);
     expect(document.querySelector('#pair button[data-copy="pair-text"]')?.textContent).toBe("Copy prompt");
     expect([...document.querySelectorAll("#pair-hub .pair-steps li")].map((step) => step.textContent.replace(/\s+/g, " ").trim())).toEqual([
       "On your hub, run hedge slack-trigger pair.",
       "Open the link it shows, and sign in to Slack as yourself. The link lasts 10 minutes.",
-      "The page shows six words. Paste them into the terminal.",
+      "The page shows a pairing code. Copy it and paste it into the terminal.",
       "Run hedge slack-trigger check to check the pairing.",
     ]);
     expect(linksOf("slack/index.html", document.querySelector("#pair-hub .band-head")!)).toEqual([["set up the Slack pack", "packs/slack/index.html"]]);

@@ -1,7 +1,7 @@
 import { fingerprintOf } from "../../../slack-router/credential.ts";
 import { openToken } from "../../../slack-router/seal.ts";
 import { fromBase64Url, toBase64Url, type HubToRouter, type RouterToHub, type SealedToken, codeTries, failureRefusal, isSignInFailure } from "../../../slack-router/wire.ts";
-import { couldBeCode, typedCode } from "../../../slack-router/words.ts";
+import { couldBeCode, trimmedCode } from "../../../slack-router/code.ts";
 import { isSharedUserScopeSet } from "../../../slack-router/scopes.ts";
 
 export type Pairing = { team: string; user: string; userToken: string; credential: string; signingKey: string; signingPrivateKey: string };
@@ -65,9 +65,9 @@ function readFrame(text: string): RouterToHub | PairingEnded {
 }
 
 const outOfOrder = "The router answered out of order.";
-const endedWithoutCause = () => new PairingEnded("The router ended the pairing before the six words came back. The Slack sign-in page says why.");
-const endedAfterWords = () => new PairingEnded("The router ended the pairing: five tries did not match the words on the page, or the sign-in's 10 minutes ran out.", "Run hedge slack-trigger pair again, and send the words from the newest sign-in page within 10 minutes.");
-const timeRanOutError = () => new PairingEnded("The sign-in's 10 minutes ran out before the six words came back.", "Run hedge slack-trigger pair again, and sign in within 10 minutes.");
+const endedWithoutCause = () => new PairingEnded("The router ended the pairing before the pairing code came back. The Slack sign-in page says why.");
+const endedAfterCodes = () => new PairingEnded("The router ended the pairing: five tries did not match the code on the page, or the sign-in's 10 minutes ran out.", "Run hedge slack-trigger pair again, and send the code from the newest sign-in page within 10 minutes.");
+const timeRanOutError = () => new PairingEnded("The sign-in's 10 minutes ran out before the pairing code came back.", "Run hedge slack-trigger pair again, and sign in within 10 minutes.");
 const routerEnded = (frame: RouterToHub | PairingEnded) => {
   if (frame instanceof PairingEnded || frame.type !== "code-refused") return new PairingEnded(outOfOrder);
   if (!isSignInFailure(frame.ended)) return endedWithoutCause();
@@ -183,9 +183,9 @@ export async function pairWithRouter({ router, label, report, readCode }: PairDe
     report({ step: "sign-in", signInUrl: link.href, expiresAt: expires.toISOString(), hub: label });
     let counted = codeTries;
     for (;;) {
-      const code = typedCode(await socket.quietly(readCode, deadline));
+      const code = trimmedCode(await socket.quietly(readCode, deadline));
       if (!couldBeCode(code)) {
-        report({ step: "retry", reason: "That was not the six words from the page, with a space between each." });
+        report({ step: "retry", reason: "That was not a pairing code from the page. Copy and paste the whole code without changes." });
         continue;
       }
       socket.send({ type: "code", code });
@@ -199,11 +199,11 @@ export async function pairWithRouter({ router, label, report, readCode }: PairDe
         return { team: answer.team, user: answer.user, userToken, credential: answer.credential, signingKey, signingPrivateKey };
       }
       if (answer.type !== "code-refused") throw new PairingEnded(outOfOrder);
-      if (answer.triesLeft <= 0) throw isSignInFailure(answer.ended) ? routerEnded(answer) : endedAfterWords();
+      if (answer.triesLeft <= 0) throw isSignInFailure(answer.ended) ? routerEnded(answer) : endedAfterCodes();
       const tries = `${answer.triesLeft} ${answer.triesLeft === 1 ? "try" : "tries"} left.`;
-      if (answer.pending === true) report({ step: "retry", reason: "The Slack sign-in has not finished. Finish it on Slack's page, then send the words from the page that follows.", signInUrl: link.href });
-      else if (answer.triesLeft < counted) report({ step: "retry", reason: `Those words do not match the page. ${tries}`, triesLeft: (counted = answer.triesLeft) });
-      else report({ step: "retry", reason: `Those words do not match the page, or the Slack sign-in has not finished. ${tries}`, signInUrl: link.href });
+      if (answer.pending === true) report({ step: "retry", reason: "The Slack sign-in has not finished. Finish it on Slack's page, then send the code from the page that follows.", signInUrl: link.href });
+      else if (answer.triesLeft < counted) report({ step: "retry", reason: `That code does not match the page. ${tries}`, triesLeft: (counted = answer.triesLeft) });
+      else report({ step: "retry", reason: `That code does not match the page, or the Slack sign-in has not finished. ${tries}`, signInUrl: link.href });
     }
   } finally {
     socket.close();

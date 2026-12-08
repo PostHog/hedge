@@ -6,14 +6,17 @@ description: Pair the person's hub with the shared Hedge Slack app for them. Use
 # Pair with the shared Slack app
 
 The person runs no command. You run the pairing on the hub. They sign in to
-Slack and paste the six words that Slack's page shows into a secret card.
-The words tie their sign-in to this hub, so they never go into a command
-line, a log, or the chat.
+Slack, copy the pairing code that Slack's page shows, and paste it into a
+secret card. The code ties their sign-in to this hub, so it never goes into
+a command line, a log, or the chat.
 
 ## 1. Start the pairing
 
 Run it on the hub: `hedge hub status` names this machine and the hub. On
 another machine, run each command below on the hub with `ssh -T <hub>`.
+
+First run `hedge update` on the hub. A hub with an older Hedge asks for six
+words, and refuses the code that Slack's page shows now.
 
 Start it in the background, in its own process group, with its output in a
 new private folder. The command prints the folder: write it in place of
@@ -42,7 +45,7 @@ lines until it ends, and report the last one as step 5 says. A stop before
 the save saves nothing and ends with `failed`. A stop during the save lets
 the save finish and ends with its result.
 
-## 2. `sign-in`: ask for the six words
+## 2. `sign-in`: ask for the pairing code
 
 The line has `signInUrl`, `expiresAt`, `hub` and `codeFile`. Use `codeFile`
 only when it starts with `/`, its folder's name starts with `pair-`, and it
@@ -51,16 +54,16 @@ holds none of `'`, `"`, `` ` ``, `$`, `\` or a line break. Every later
 the pairing, and tell the person. Open a T3 secret card with
 `request_secret`:
 
-- `label`: `The six words from Slack's page`
-- `reason`: `Sign in to Slack with the button. The page then shows <hub> and six words: paste them here.`
+- `label`: `Pairing code from Slack's page`
+- `reason`: `Sign in to Slack with the button. The page then shows <hub> and a pairing code: copy it and paste it here.`
 - `url`: the line's `signInUrl`
 - `delivery`: `file`
 - `timeoutMs`: the time left until `expiresAt`. When less than 10 seconds
   are left, open no card: stop the pairing instead.
 
-Put neither the link nor the words in the chat.
+Put neither the link nor the code in the chat.
 
-## 3. Hand the words over
+## 3. Hand the code over
 
 When the card gives you its file, move it into place in one rename, and
 only when nothing sits at `codeFile` yet. Delete the card's file only after
@@ -87,15 +90,18 @@ step 5 says. Otherwise stop the pairing and tell the person.
 
 ## 4. `retry`: ask again
 
-The words did not pair. The line has `reason`, a new `codeFile`, and
+The code did not pair. The line has `reason`, a new `codeFile`, and
 `triesLeft` when the router counted a try. Open a new card as in step 2,
 with `reason` from the line. Give it `url` only when the line has
 `signInUrl`: the person has not finished the sign-in yet. Otherwise the page
-with the words stays open. Then hand the words over as in step 3, to the new
+with the code stays open. Then hand the code over as in step 3, to the new
 `codeFile`.
 
-When the line has `handOver`, the words were not at fault: Hedge refused the
-file it found, for the rule that `handOver` names. Hand the next words over
+When `reason` asks for six words, the hub runs an older Hedge. Stop the
+pairing, run `hedge update` on the hub, and start again at step 1.
+
+When the line has `handOver`, the code was not at fault: Hedge refused the
+file it found, for the rule that `handOver` names. Hand the next code over
 exactly as step 3 says.
 
 ## 5. `paired` or `failed`: report
