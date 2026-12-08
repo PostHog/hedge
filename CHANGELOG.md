@@ -17,7 +17,8 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   person once a day that a copy of their pairing may be in use, and to remove
   the app's authorization before they pair their trusted hub again.
 - An operator revokes one person with `bun main.ts revoke <member ID>`: their
-  hubs stop within a minute, and everyone else's stay connected. Finish a
+  hubs stop within a minute while the router's database answers, and everyone
+  else's stay connected. Finish a
   rolling deploy before you rely on it.
 - The router holds at most 3 registrations from one source, never ends a
   registration younger than 2 minutes to make room, and ends a person's

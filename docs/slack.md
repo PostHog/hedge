@@ -436,7 +436,8 @@ in Slack: on your workspace's **Manage apps** page, open the shared Hedge app
 and remove your authorization. That revokes the token the hub held. The lost
 hub still holds its credential for the router, so ask the router's operator to
 revoke you with the router's revoke command. That ends your hubs' credentials
-within a minute and leaves everyone else's. Then pair a new hub.
+within a minute while the router's database answers, and leaves everyone
+else's. Then pair a new hub.
 
 `hedge doctor` lists the pairing as a To do until the hub holds a pairing for
 `slack.userId` with the router that `slack.router` names, whose token only

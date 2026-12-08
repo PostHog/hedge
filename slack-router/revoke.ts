@@ -23,7 +23,7 @@ export async function revoke(env: Env, given: string | undefined): Promise<Outco
     const sql = openSql(databaseUrl);
     const revoked = await withinDeadline(revokePerson(sql, { team, user }, Date.now())).finally(() => sql.close({ timeout: 0 }).catch(() => undefined));
     if (!revoked) return { exitCode: 1, line: `${user} has no pairing with this router` };
-    return { exitCode: 0, line: `revoked ${user}: their hub stops within a minute, and they pair again to come back` };
+    return { exitCode: 0, line: `revoked ${user}: recorded; their hub stops at the router's next database read that answers, within a minute, and they pair again to come back` };
   } catch {
     return { exitCode: 1, line: unanswered().message };
   }

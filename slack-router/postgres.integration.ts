@@ -880,7 +880,7 @@ describe("the revoke command on Postgres", () => {
         return { exitCode: await command.exited, stdout: await new Response(command.stdout).text() };
       },
     );
-    expect(revoked).toEqual({ exitCode: 0, stdout: `revoked ${person.user}: their hub stops within a minute, and they pair again to come back\n` });
+    expect(revoked).toEqual({ exitCode: 0, stdout: `revoked ${person.user}: recorded; their hub stops at the router's next database read that answers, within a minute, and they pair again to come back\n` });
   });
 
   test("a check whose answer stalls ends at the 5-second deadline and counts storeFailed, so the next check 30 seconds later cuts a hub revoked meanwhile", async () => {

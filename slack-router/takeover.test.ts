@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Window } from "happy-dom";
-import { reactionAdded } from "./fake-slack.ts";
+import { homeOpened, reactionAdded } from "./fake-slack.ts";
 import { arrivedAfter, connectPairedHub, createHubKeys, pairThroughSlack, startTestRouter, TestHub, testSourceHeader, type TestRouter } from "./test-hub.ts";
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-takeover-"));
@@ -224,7 +224,7 @@ describe("the revoke command", () => {
     expect(await probe.hub.next()).toEqual({ type: "superseded" });
 
     const revoked = await revokeWith(databaseUrl, person.user);
-    expect({ exitCode: revoked.exitCode, stdout: revoked.stdout }).toEqual({ exitCode: 0, stdout: `revoked ${person.user}: their hub stops within a minute, and they pair again to come back\n` });
+    expect({ exitCode: revoked.exitCode, stdout: revoked.stdout }).toEqual({ exitCode: 0, stdout: `revoked ${person.user}: recorded; their hub stops at the router's next database read that answers, within a minute, and they pair again to come back\n` });
     one.clock.advance(30_000);
     expect(await victim.hub.next()).toEqual({ type: "superseded" });
     for (const issued of [victim, spare]) {
@@ -241,6 +241,23 @@ describe("the revoke command", () => {
     const after = reactionAdded(team, person.user);
     await one.slack.send(after);
     expect(await back.hub.nextOf("event")).toMatchObject({ id: after.event_id });
+  });
+
+  test("leaves the person's Home without the visible-replies button, whether the revoked pairing ever connected or not", async () => {
+    const databaseUrl = `sqlite://${join(folder, `${(databases += 1)}.db`)}`;
+    const one = await router({ databaseUrl, allowVisibleReplies: true });
+    await pairThroughSlack(one, person);
+    const connected = await connectThroughSlack(one, other);
+    const home = async (who: { user: string }) => {
+      await arrivedAfter(one, () => one.slack.send(homeOpened(team, who.user)), "views.publish");
+      const view = JSON.parse(one.slackApi.callsOf("views.publish").at(-1)?.args.view ?? "{}") as { blocks: { text?: { text?: string }; accessory?: unknown }[] };
+      return { first: view.blocks[0]?.text?.text, button: view.blocks.some((block) => block.accessory !== undefined) };
+    };
+    expect(await home(other)).toEqual({ first: "Your hub is connected.", button: true });
+    for (const who of [person, other]) expect((await revokeWith(databaseUrl, who.user)).exitCode).toBe(0);
+    one.clock.advance(30_000);
+    expect(await connected.hub.next()).toEqual({ type: "superseded" });
+    for (const who of [person, other]) expect(await home(who)).toEqual({ first: "Your hub is paired, but it is not connected right now.", button: false });
   });
 
   test("a check whose read fails counts storeFailed, and once the table returns, the next check cuts a hub revoked meanwhile", async () => {
