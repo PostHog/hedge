@@ -79,7 +79,7 @@ export async function saveProof(home: string, identity: ProofIdentity, source: s
   if (!/^\.[a-z0-9]{1,10}$/.test(extension)) throw new Error("Proof files need a simple file extension");
   if (kind === "ui-walk" && !isScreenshot(source, bytes)) throw new Error(uiWalkRule);
   const name = proofName(source, bytes);
-  const directory = kind === undefined ? proofDirectory(home, identity) : join(proofDirectory(home, identity), proofKind(kind));
+  const directory = kind === undefined ? proofDirectory(home, identity) : join(proofDirectory(home, identity), evidenceKind(kind));
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const destination = join(directory, name);
   try { await writeFile(destination, bytes, { flag: "wx", mode: 0o600 }); }
@@ -313,7 +313,7 @@ export type DecisionMark = Pick<Decision, "mark" | "id">;
 export type DropRead = (directory: string) => Promise<boolean>;
 export type OnHistory = (commit: string) => boolean;
 export type ScopeCut = () => Promise<string[]>;
-export type ReviewRequest = { pullHead?: PullHead; panel?: boolean; dropUnanswered?: DropRead; onHistory?: OnHistory; mode?: () => Promise<Mode>; confirmable?: () => Promise<boolean>; scopeCut?: ScopeCut; opening?: () => Promise<boolean>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; limits: ReadLimits; pin?: Pin; pinNow?: () => Promise<Pin>; cleanBaseMerge?: CleanBaseMerge; baseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; sameTree?: SameTree; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: (start: string) => boolean };
+export type ReviewRequest = { pullHead?: PullHead; panel?: boolean; dropUnanswered?: DropRead; onHistory?: OnHistory; mode?: () => Promise<Mode>; confirmable?: () => Promise<boolean>; scopeCut?: ScopeCut; opening?: () => Promise<boolean>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; limits: ReadLimits; pin?: Pin; pinNow?: () => Promise<Pin>; cleanBaseMerge?: CleanBaseMerge; baseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; sameTree?: SameTree; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: (start: string) => boolean; firstFinalRead?: () => Promise<void> };
 export type Reserved = { round: number | "final"; id: string; directory: string; from?: string; pastBudget?: true; quietRead?: true };
 type Permit = { limits: ReadLimits; mode?: () => Promise<Mode>; confirmable?: () => Promise<boolean>; scopeCut?: ScopeCut };
 
@@ -322,7 +322,7 @@ async function reserveDecided(reviews: string, name: string, record: object, dec
 }
 
 type Stamping = { lock: LockRound | undefined; now: () => Date; pullHead?: PullHead; panel?: boolean; pin?: Pin; pinNow?: () => Promise<Pin> };
-type Reserving = Stamping & { lockBudget: LockBudget; dropUnanswered?: DropRead; emptyRange?: (start: string) => boolean; onHistory?: OnHistory; baseMerge?: CleanBaseMerge; sameTree?: SameTree };
+type Reserving = Stamping & { lockBudget: LockBudget; dropUnanswered?: DropRead; emptyRange?: (start: string) => boolean; onHistory?: OnHistory; baseMerge?: CleanBaseMerge; sameTree?: SameTree; firstFinalRead?: () => Promise<void> };
 
 async function droppableReads(reviews: string, identity: ProofIdentity, dropUnanswered: DropRead | undefined) {
   if (!dropUnanswered) return [];
@@ -331,7 +331,7 @@ async function droppableReads(reviews: string, identity: ProofIdentity, dropUnan
   return names.filter((_, index) => unanswered[index]);
 }
 
-async function startFinalRead(home: string, identity: ProofIdentity, base: string | undefined, decision: Decision | undefined, phase: FinalReadPhase, permit: Permit, cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit, capturedBy: CapturedBy, from: string | undefined, { lockBudget, dropUnanswered, emptyRange, onHistory, baseMerge = () => undefined, sameTree, ...stamping }: Reserving): Promise<Reserved> {
+async function startFinalRead(home: string, identity: ProofIdentity, base: string | undefined, decision: Decision | undefined, phase: FinalReadPhase, permit: Permit, cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit, capturedBy: CapturedBy, from: string | undefined, { lockBudget, dropUnanswered, emptyRange, onHistory, baseMerge = () => undefined, sameTree, firstFinalRead, ...stamping }: Reserving): Promise<Reserved> {
   if (base === undefined) throw new Error("A final read needs --base with the latest reviewed commit");
   if (base === identity.commit) throw new Error("HEAD is already reviewed. Skip the final read.");
   const reviews = join(pullRequestDirectory(home, identity), "reviews");
@@ -372,6 +372,7 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     if (!decision && carried) throw new Error(`${carriedNote}${await retry()}`);
     if (decision?.mark === "🤖" && carried && spent >= cap) throw new Error(`${carriedNote} Past the base budget of ${cap} reads at review level ${permit.limits.level}, --agent runs only on unread production changes.`);
     if (unfinished) throw new Error("A review is unfinished. Finish it before a final read.");
+    if (!finished.some(({ name }) => name.startsWith(finalReadPrefix))) await firstFinalRead?.();
     const quietRefresh = quiet && (readFrom === base || !quietMatch!.quiet.length);
     const stop = conflictRead || spent < cap ? undefined : carried ? budgetSpent(permit.limits) : quietRefresh ? undefined : fixesUnread(permit.limits, (latestOnHistory || latest).commit);
     return { ...await permitReview(home, identity, { spent, stop, finalRead: true, panel: Boolean(stamping.panel), counts: !conflictRead, bypassCut: conflictRead || (quietRead && readFrom === base), decision, permit, confirmations, mayConfirm: capturedBy === "hedge" && base === latest.commit && Boolean(onHistory?.(base)) }), ...conflictRead ? { conflictRead: true as const } : {}, ...quietRead && readFrom === base ? { quietRead: true as const } : {}, from: readFrom };
@@ -406,7 +407,7 @@ export async function startReview(home: string, identity: ProofIdentity, request
   if (base !== undefined && scope === "full") throw new Error("--scope full reads the diff from the merge base. Drop --base");
   const reviews = join(pullRequestDirectory(home, identity), "reviews");
   await mkdir(reviews, { recursive: true, mode: 0o700 });
-  if (scope === "final") return startFinalRead(home, identity, base, decision, finalReadPhase(phase ?? "review"), permit, cleanBaseMerge, quietCommit, capturedBy, from, { lock, lockBudget, now, pullHead: request.pullHead, panel: request.panel, pin: request.pin, pinNow: request.pinNow, dropUnanswered: request.dropUnanswered, emptyRange: request.emptyRange, onHistory: request.onHistory, baseMerge: request.baseMerge, sameTree: request.sameTree });
+  if (scope === "final") return startFinalRead(home, identity, base, decision, finalReadPhase(phase ?? "review"), permit, cleanBaseMerge, quietCommit, capturedBy, from, { lock, lockBudget, now, pullHead: request.pullHead, panel: request.panel, pin: request.pin, pinNow: request.pinNow, dropUnanswered: request.dropUnanswered, emptyRange: request.emptyRange, onHistory: request.onHistory, baseMerge: request.baseMerge, sameTree: request.sameTree, firstFinalRead: request.firstFinalRead });
   return startRound(home, identity, reviews, { scope, base, from, forkBase: request.forkBase, decision, permit, cleanBaseMerge, capturedBy, opening: request.opening ?? (async () => false), reserving: { lock, lockBudget, now, pullHead: request.pullHead, panel: request.panel, pin: request.pin, pinNow: request.pinNow } });
 }
 
@@ -725,12 +726,19 @@ export async function respondToReview(home: string, identity: ProofIdentity, rou
 
 export const proofKinds = ["live-run", "ui-walk", "prod-shape", "cross-version", "shadow-diff", "post-deploy-watch"] as const;
 export type ProofKind = (typeof proofKinds)[number];
+const evidenceKinds = [...proofKinds, "mutation-sweep"] as const;
+export type EvidenceKind = (typeof evidenceKinds)[number];
 const gapKinds = [...proofKinds, "ci", "judge", "panel"] as const;
 export type GapKind = (typeof gapKinds)[number];
 
 export function proofKind(value: string): ProofKind {
   if (!(proofKinds as readonly string[]).includes(value)) throw new Error(`Unknown proof kind ${value}. Use one of ${proofKinds.join(", ")}`);
   return value as ProofKind;
+}
+
+export function evidenceKind(value: string): EvidenceKind {
+  if (!(evidenceKinds as readonly string[]).includes(value)) throw new Error(`Unknown proof kind ${value}. Use one of ${evidenceKinds.join(", ")}`);
+  return value as EvidenceKind;
 }
 
 export function gapKind(value: string): GapKind {

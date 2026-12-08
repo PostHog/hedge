@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { checkParents } from "../files/install.ts";
 import { waitLock } from "../lock.ts";
 import { promptlessGitEnv } from "../repo-env.ts";
-import { isFullCommitSha, readNoFollow, repoHash, sourceLimits, validateRemoteRepo, validateTreeEntries, validateTreeLayout, type FileMode, type SourceFile, type TreeEntry } from "./source-policy.ts";
+import { inspectedEntries, isFullCommitSha, readNoFollow, repoHash, sourceLimits, validateRemoteRepo, validateTreeEntries, validateTreeLayout, type FileMode, type SourceFile, type TreeEntry } from "./source-policy.ts";
 
 export type FetchedFile = SourceFile & { sha256: string };
 export type QuarantinedSource = { outcome: "fetched"; bareDir: string; repoKey: string; url: string; commitSha: string; entries: FetchedFile[]; cleanup(): Promise<void> };
@@ -13,12 +13,16 @@ export type QuarantineResult = QuarantinedSource | { outcome: "refused"; reasons
 export type FetchClock = { after: (ms: number, fire: () => void) => () => void };
 export type FetchOptions = { env?: Record<string, string | undefined>; timeoutMs?: number; clock?: FetchClock };
 export type StageOptions = { sleep?: (ms: number) => Promise<void>; waitMs?: number };
-export type Verified = { ok: true; dir: string } | { ok: false; reason: string };
+export type Verified = { ok: true; dir: string; treeDigest: string } | { ok: false; reason: string };
 
 type ManifestFile = { path: string; mode: FileMode; size: number; sha256: string };
 type StageManifest = { version: 1; repoKey: string; commitSha: string; files: ManifestFile[] };
 
-const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+const sha256 = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
+const listedDigest = (files: ReadonlyArray<{ path: string; mode: string; sha256: string }>) =>
+  sha256(JSON.stringify([...files].sort((one, other) => (one.path < other.path ? -1 : 1)).map((file) => [file.path, file.mode, file.sha256])));
+
+export const treeDigest = (files: ReadonlyArray<SourceFile>) => listedDigest(files.map((file) => ({ path: file.path, mode: file.mode, sha256: sha256(file.bytes) })));
 
 export function verifiedSourceDir(cacheRoot: string, repoKey: string, commitSha: string) {
   return join(resolve(cacheRoot), ".verified", repoHash(repoKey), commitSha.toLowerCase());
@@ -327,6 +331,11 @@ function parseTree(bytes: Uint8Array): { entries: ListedEntry[]; problems: strin
   return { entries, problems };
 }
 
+function parseInspectedTree(bytes: Uint8Array) {
+  const tree = parseTree(bytes);
+  return { entries: inspectedEntries(tree.entries), problems: tree.problems };
+}
+
 const fetchFlags = ["fetch", "-q", "--depth", "1", "--no-tags"];
 
 async function boundedFetch(dir: string, ctx: RunContext, filter: string, url: string, commitSha: string, maxFileBytes: number, maxStoreBytes: number) {
@@ -357,14 +366,14 @@ async function fetchedBlobsOrRefusal(dir: string, ctx: RunContext, git: Git, url
   await boundedFetch(dir, ctx, "--filter=blob:none", url, commitSha, maxTreePackBytes, maxTreePackBytes);
   if (text(await git(["rev-parse", "--verify", `${commitSha}^{commit}`], maxControlBytes)).trim() !== commitSha) throw new Error(`${commitSha} is not a commit`);
   await checkMetadataSizes(git, commitSha);
-  const layout = parseTree(await git(["ls-tree", "-r", "-z", commitSha], maxListingBytes));
+  const layout = parseInspectedTree(await git(["ls-tree", "-r", "-z", commitSha], maxListingBytes));
   const layoutProblems = [...layout.problems, ...validateTreeLayout(layout.entries)];
   if (layoutProblems.length) return { refused: layoutProblems };
   await boundedFetch(dir, ctx, `--filter=blob:limit=${sourceLimits.imageBytes + 1}`, url, commitSha, maxBlobPackBytes, maxTreePackBytes + maxBlobPackBytes);
   const missing = new Set(text(await git(["rev-list", "--objects", "--missing=print", commitSha], maxListingBytes)).split("\n").filter((line) => line.startsWith("?")).map((line) => line.slice(1).trim()));
   const oversized = layout.entries.filter((entry) => missing.has(entry.oid)).map((entry) => `${entry.path} is over the 512 KB fetch limit`);
   if (oversized.length) return { refused: oversized };
-  const listed = parseTree(await git(["ls-tree", "-r", "-l", "-z", commitSha], maxListingBytes));
+  const listed = parseInspectedTree(await git(["ls-tree", "-r", "-l", "-z", commitSha], maxListingBytes));
   const problems = [...listed.problems, ...validateTreeEntries(listed.entries)];
   return problems.length ? { refused: problems } : { entries: listed.entries };
 }
@@ -531,7 +540,7 @@ export async function verifyMaterializedSource(home: string, cacheRoot: string, 
       if ((actual.mode & 0o111) !== 0 !== (file.mode === "100755")) throw new Error(`${file.path} has the wrong executable bit`);
       if (actual.size !== file.size || sha256(await readNoFollow(join(dir, file.path), actual.size)) !== file.sha256) throw new Error(`${file.path} differs from the commit`);
     }
-    return { ok: true, dir };
+    return { ok: true, dir, treeDigest: listedDigest(manifest.files) };
   } catch (error) {
     return { ok: false, reason: error instanceof Error ? error.message : String(error) };
   }

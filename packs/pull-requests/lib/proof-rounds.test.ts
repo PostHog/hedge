@@ -13,7 +13,7 @@ async function finishClean(pr: Checkout, round: string) {
 }
 
 async function cleanSecondRound(pr: Checkout) {
-  pr.pullRequestState({ body: graded("critical (b)", "high") });
+  pr.pullRequestState({ body: graded("non-critical", "high") });
   const head = await pr.commit("feature.txt", "new\n");
   await pr.hedge("review-start", "--scope", "full");
   await finishRound(pr, "1");

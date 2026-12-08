@@ -20,6 +20,27 @@ To start, copy [`examples/starter-pack/`](../examples/starter-pack/).
 | Pack repo | `packs/<name>/pack.json` and the files it names | `hedge packs --add <name>` |
 | **Skills-only repo** | `skills/<name>/SKILL.md` or `skills/<group>/<name>/SKILL.md`, and no `packs/` folder | Add `<source>:<path>` to `overrides.skills` in the profile's `hedge.json`, or name the skill in another skill's `metadata.requires` |
 
+For a skills-only repo, the source gate checks, audits, and writes only
+the `skills/` folder and a top-level `SETUP.md`. It ignores every other
+file, such as a README, a changelog, or a link at the top of the repo, and
+the hard limits below count only the files it keeps. Git still lists and
+downloads the whole commit within its transfer limits, and
+`hedge source validate` still checks the whole folder. Keep every file
+that a skill or the setup guide reads under `skills/`. A repo that has a
+`packs/` folder is a pack repo, and the gate checks all of its files.
+
+An approval that this version of Hedge records holds a digest of the files
+it audited. Hedge loads a verified copy of that commit only when the copy
+holds exactly those files. A copy of a skills-only repo that an older
+version wrote can hold files outside the audit. Hedge then holds the
+source on that machine and leaves the copy as it is, and
+`hedge source approve` approves nothing there. Pin a newer commit to
+approve the source on such a machine. Hedge also holds
+the source when a fetch of the commit gives other files. An approval that
+an older version recorded has no digest and loads as before. The hub must
+run this version first: an older hub refuses an approval with a digest and
+writes nothing.
+
 A pack repo can hold more than one pack. Each pack lives in its own folder,
 and its `name` equals the folder name. A pack name can not be one that
 another source of the person already ships.
