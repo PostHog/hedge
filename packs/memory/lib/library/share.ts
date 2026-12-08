@@ -97,7 +97,7 @@ ${message}`;
 }
 
 const takesAgentText = new Set(["approval-required", "auto-accept-edits", "auto"]);
-const markdownLink = /\[([^\]]*)\]\(\s*<?([^)\s>]*)>?(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/g;
+const markdownLink = /\[([^\]]*)\]\(\s*<?([^()\s<>]*)>?(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)/g;
 const linkToken = /\/\/|www\.|^[a-z][\w+.-]*:\S|^[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?:[/:?#]\S*)?$/i;
 const wrapping = /^[`("'<[]+|[`.,;:!?)\]}'">]+$/g;
 const codeBlock = /~~~|^(?: {4}|\t)\S/m;
@@ -112,7 +112,7 @@ function linksOf(text: string): Set<string> {
 function holdsOnlyNoteText(note: string, message: string): boolean {
   if (codeBlock.test(message) || message.replace(markdownLink, "").includes("](")) return false;
   const spans = message.split(/`+/);
-  if (spans.length % 2 === 0 || !spans.filter((_, at) => at % 2).every((span) => note.includes(span.trim()))) return false;
+  if (new Set(message.match(/`+/g)).size > 1 || spans.length % 2 === 0 || !spans.filter((_, at) => at % 2).every((span) => note.includes(span.trim()))) return false;
   const held = linksOf(note);
   return [...linksOf(message)].every((link) => held.has(link));
 }

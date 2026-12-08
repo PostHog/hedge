@@ -1033,7 +1033,7 @@ async function lookAgainForWispr(entry: Followed, capture: Capture, deps: Trigge
     const saved = await captureThread(entry.channel, entry.threadTs, capture, deps, "drop");
     if (hasWispr(saved)) return await tellWispr(entry, saved, deps);
     deps.log(`${key}: still no Wispr notes`);
-    if (saved.changed !== false) await tellUpdated(entry, saved, deps);
+    if (saved.changed !== false) await tellUpdated(entry, saved, deps, "while it looked for the meeting's Wispr notes");
   } catch (error) {
     if (deps.stop?.aborted) return void deps.log(`${key}: the hub stopped during the Wispr look, so it looks again once it starts again`);
     deps.log(`${key}: the Wispr look failed: ${(error as Error).message}`);
@@ -1047,9 +1047,9 @@ async function tellWispr(entry: Followed, saved: Captured, deps: TriggerDeps): P
   await followFeedback(key, entry, deps).tell(entry.threadTs, [{ text: `:${deps.owner.captureEmoji}: Added the meeting's Wispr notes to ` }, { url: saved.url, label: saved.title }, { text: `.${shared.length ? "\n" : ""}` }, ...shared]);
 }
 
-function tellUpdated(entry: Followed, saved: Captured, deps: TriggerDeps): Promise<void> {
+function tellUpdated(entry: Followed, saved: Captured, deps: TriggerDeps, when = "from new replies in this thread"): Promise<void> {
   const key = `${entry.channel}:${entry.threadTs}`;
-  return followFeedback(key, entry, deps).tell(entry.threadTs, [{ text: `:${deps.owner.captureEmoji}: Updated ` }, { url: saved.url, label: saved.title }, { text: " from new replies in this thread. Check what changed." }]);
+  return followFeedback(key, entry, deps).tell(entry.threadTs, [{ text: `:${deps.owner.captureEmoji}: Updated ` }, { url: saved.url, label: saved.title }, { text: ` ${when}. Check what changed.` }]);
 }
 
 function reply(trigger: Trigger, key: string, thread: string | undefined, deps: TriggerDeps, parts: Parts) {

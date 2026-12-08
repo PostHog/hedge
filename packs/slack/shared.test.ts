@@ -1233,7 +1233,7 @@ describe("a saved thread the hub follows through the router", () => {
     expect(again.told()).toEqual(["Added the meeting's Wispr notes to <https://github.com/example/notes/blob/main/notes/checkout.md|Checkout>."].map((text) => `:brain: ${text}`));
   });
 
-  test("a due Wispr look that finds no meeting notes but saves new replies tells the owner which note it changed", async () => {
+  test("a due Wispr look that finds no meeting notes but changes the note tells the owner which note it changed", async () => {
     const outcomes: string[][] = [];
     for (const changed of [true, false]) {
       const statePath = join(temp.make("state-"), "slack-trigger.json");
@@ -1247,7 +1247,7 @@ describe("a saved thread the hub follows through the router", () => {
       outcomes.push(told());
     }
 
-    expect(outcomes).toEqual([[":brain: Updated <https://github.com/example/notes/blob/main/notes/checkout.md|Checkout> from new replies in this thread. Check what changed."], []]);
+    expect(outcomes).toEqual([[":brain: Updated <https://github.com/example/notes/blob/main/notes/checkout.md|Checkout> while it looked for the meeting's Wispr notes. Check what changed."], []]);
   });
 
   test("stops following without a save when its 31 days end while a Wispr look reads the thread, and its mark saves nothing again", async () => {
