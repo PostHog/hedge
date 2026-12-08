@@ -627,12 +627,9 @@ function updatedBranches(push: Push, repo: Repo, remote: string | undefined): La
     .flatMap((spec) => spec === ":" ? matching() : tagDestinations(spec, repo, remoteBranch) ?? (updatesOnlyOtherRefs(spec, repo) ? remoteBranch(spec.slice(spec.indexOf(":") + 1)).map((branch) => ({ branch, source: spec.split(":")[0]! })) : targets({ ...push, refspecs: [spec] }, repo, remote).map(landingOf)));
 }
 
-const refMovers = new Set(["am", "checkout", "cherry-pick", "commit", "merge", "pull", "rebase", "reset", "revert", "switch", "update-ref"]);
-const pathForms = new Set(["checkout", "reset"]);
+const keepsBranches = new Set(["add", "blame", "cat-file", "config", "describe", "diff", "fetch", "for-each-ref", "grep", "help", "log", "ls-files", "ls-remote", "merge-base", "mv", "push", "remote", "restore", "rev-list", "rev-parse", "rm", "shortlog", "show", "show-ref", "status", "tag", "version"]);
 
-const branchMoves = (args: string[]) => args.some((arg) => /^-[a-zA-Z]*[fMmCc]/.test(arg) || ["--force", "--move", "--copy"].includes(arg));
-
-const movesRef = ({ sub = "", args }: GitCall) => (refMovers.has(sub) && !(pathForms.has(sub) && args.includes("--"))) || (sub === "branch" && branchMoves(args));
+const movesRef = ({ sub = "" }: GitCall) => !keepsBranches.has(sub);
 
 export const movesRefs = (command: string, cwd: string) => withDirectories(commandsIn(command), cwd)
   .some(([call, directory]) => call.name === "git" && movesRef(gitCall(call.args, directory, call.env)));

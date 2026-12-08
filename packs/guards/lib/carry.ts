@@ -14,7 +14,7 @@ const short = (commit: string) => commit.slice(0, 12);
 function gitIn({ dir, selectors }: Pushed): Run {
   return (command) => {
     const at = command.indexOf("git");
-    const withSelectors = at < 0 ? command : [...command.slice(0, at + 1), ...selectors, "-c", "core.fsmonitor=false", ...command.slice(at + 1)];
+    const withSelectors = at < 0 ? command : [...command.slice(0, at + 1), ...selectors, "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", ...command.slice(at + 1)];
     const result = Bun.spawnSync(withSelectors, { cwd: dir, env: { ...process.env, GIT_NO_LAZY_FETCH: "1" }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 10_000 });
     if (result.exitCode === null || result.exitCode >= 128) throw new Error(`${command.join(" ")} failed: ${result.stderr.toString().trim()}`);
     return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };

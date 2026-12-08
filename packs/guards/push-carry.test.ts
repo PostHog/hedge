@@ -99,7 +99,9 @@ describe("a push to a pull request past its review budget", () => {
     const moving = "this command also runs a Git command that moves a branch, so Hedge cannot tell which commit it pushes to feature or whether that commit carries the last read. Run the push in a command of its own.";
     expect(await refusal(pr, "git commit -qam 'Greet each member' && git push origin feature")).toContain(moving);
     expect(await refusal(pr, "git checkout -qb scratch && git commit -qam 'Greet each member' && git push origin scratch:feature")).toContain(moving);
-    expect(await refusal(pr, "git checkout -- feature.txt && git push origin feature")).toBeUndefined();
+    expect(await refusal(pr, "git restore feature.txt && git push origin feature")).toBeUndefined();
+    expect(await refusal(pr, "git reset --soft HEAD -- && git push origin feature")).toContain(moving);
+    expect(await refusal(pr, "git stash -q && git push origin feature")).toContain(moving);
     await pr.git("checkout", "-qf", "-B", "other", "main");
     expect(await refusal(pr, "git switch -q feature && git push origin HEAD")).toContain(moving);
     expect(await refusal(pr, "git branch -f feature main && git push origin feature")).toContain(moving);
@@ -110,6 +112,24 @@ describe("a push to a pull request past its review budget", () => {
     await pr.git("update-ref", "refs/remotes/origin/main", read);
     writeFileSync(join(pr.repository, "feature.txt"), "greet each member\n");
     expect(await refusal(pr, "git commit -qam 'Greet each member' && git push origin feature")).toBeUndefined();
+  });
+
+  test("runs no signature verifier the repository configures for git log", async () => {
+    await fresh();
+    const marker = join(pr.repository, "..", "verifier-ran");
+    const verifier = join(pr.repository, "..", "verifier.sh");
+    writeFileSync(verifier, `#!/bin/sh\ntouch ${marker}\nexit 1\n`, { mode: 0o755 });
+    await pr.commit("feature.txt", "greet each member\n");
+    const object = (await pr.git("cat-file", "commit", "HEAD")).replace(/\n\n/, "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n fake\n -----END PGP SIGNATURE-----\n\n");
+    writeFileSync(join(pr.repository, "..", "signed-commit"), `${object}\n`);
+    const signed = await pr.git("hash-object", "-t", "commit", "-w", join(pr.repository, "..", "signed-commit"));
+    await pr.git("update-ref", "refs/heads/feature", signed);
+    await pr.git("config", "log.showSignature", "true");
+    await pr.git("config", "gpg.program", verifier);
+    const denied = await refusal(pr, "git push origin feature");
+    await pr.git("config", "--unset", "log.showSignature");
+    await pr.git("config", "--unset", "gpg.program");
+    expect([denied?.includes(`- ${short(signed)}: a change to a non-test file: feature.txt`), existsSync(marker)]).toEqual([true, false]);
   });
 
   test("keeps a secret-shaped file name out of the refusal", async () => {

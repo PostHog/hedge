@@ -17,13 +17,14 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   push anyway with `HEDGE_PUSH_UNREAD='<why>' git push …` on the push
   itself. A push within the budget, and a push that the walk carries, pass
   as before.
-- A push in the same command as a Git command that moves a branch, such as
-  `git commit … && git push`, is refused while any PR of that repository is
-  past its budget and its last read has not landed: run the push in a
-  command of its own.
+- A push in the same command as another Git command that can move a branch,
+  such as `git commit … && git push`, is refused while any PR of that
+  repository is past its budget and its last read has not landed: run the
+  push in a command of its own. Only Git commands that keep branches, such
+  as `git add`, `git status` and `git restore`, may run with the push.
 - A push with a merge since the last read goes unchecked, and the gate
-  judges it, so the guard never remerges and runs no merge driver. The
-  guard also lets the push go when Git fails.
+  judges it, so the guard never remerges and runs no merge driver. It also
+  runs no signature verifier. The guard lets the push go when Git fails.
 - Each review round now records the PR's base branch. Rounds from an older
   Hedge name no base branch, and the guard skips their PRs.
 
