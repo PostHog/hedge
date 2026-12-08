@@ -395,13 +395,13 @@ describe("a sticky status", () => {
     expect(await write(hub, id, status("edit", 3))).toEqual({ ok: true });
   });
 
-  test("a Slack Retry-After past two minutes holds status edits for two minutes, not for Slack's whole wait", async () => {
+  test("a Slack Retry-After past two minutes holds status edits for two minutes, not for Slack's whole wait, and tells the hub two minutes", async () => {
     const { one, hub } = await setup();
     const id = await marked(one, hub);
     expect(await write(hub, id, status("start"))).toEqual({ ok: true });
     one.clock.advance(5_000);
     one.slackApi.answerBot("chat.update", { ok: false, error: "ratelimited" }, 429, { "retry-after": "86400" });
-    expect(await write(hub, id, status("edit"))).toMatchObject({ ok: false, code: "rate_limited" });
+    expect(await write(hub, id, status("edit"))).toEqual({ ok: false, code: "rate_limited", message: "Slack rate-limited this write; wait 120 seconds before retrying" });
     one.clock.advance(119_000);
     expect(await write(hub, id, status("edit"))).toEqual({ ok: false, code: "rate_limited", message: "Slack rate-limited status edits; wait before retrying" });
     one.clock.advance(1_000);

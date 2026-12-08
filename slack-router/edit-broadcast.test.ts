@@ -11,7 +11,7 @@ import { issuedAtOf, muteKeyOf, signMute } from "./mute-button.ts";
 import type { SlackAnswer, SlackCall } from "./slack-api.ts";
 import { openStore, statusLifetimeMs, type After, type BotPost, type Store, type ThreadPlace } from "./store.ts";
 import { connectPairedHub, startTestRouter, type TestHub, type TestRouter } from "./test-hub.ts";
-import { parseHubFrame } from "./wire.ts";
+import { parseHubFrame, writeTextLimit } from "./wire.ts";
 import { defaultLinkHosts } from "./slack-text.ts";
 import { broadcastEditDenied, channelPostsDenied, createWrites, hedgeLink, messageGone, mutedByOwner, notHedgePost, slackHeldEdits, slackHeldStatusEdits, slackRateLimited, statusLimits, unknownDelivery, writeBudgetMs } from "./writes.ts";
 import type { Written } from "./wire.ts";
@@ -199,6 +199,14 @@ describe("an edit of a reply", () => {
     expect(args).toEqual({ channel, ts: replyTs(1), link_names: "false", parse: "none" });
     expect([text, blocks]).toEqual([posted.text, posted.blocks]);
     expect(blocksOf(posted).map((block) => block.type)).toEqual(["section", "context"]);
+  });
+
+  test("an edit text over 12,000 characters is invalid before the router renders it, and one of 12,000 is sent", async () => {
+    const { one, hub, id } = await replied();
+    const fence = (length: number) => "`".repeat(length);
+    expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: fence(writeTextLimit + 1) })).toEqual({ ok: false, code: "invalid" });
+    expect(one.slackApi.callsOf("chat.update")).toEqual([]);
+    expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: fence(writeTextLimit) })).toEqual({ ok: true, ts: replyTs(1) });
   });
 
   test("is refused, with no Slack call, on another person's reply, a reply in another thread, an unrecorded message, and a reply past its 32 days", async () => {

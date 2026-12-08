@@ -566,14 +566,13 @@ describe("limits and Slack's answers", () => {
     expect(await hub.closed).toEqual({ code: 1008, reason: "too many refused writes" });
   });
 
-  test("a post, status or edit text over 12,000 characters is invalid before the router renders it", async () => {
+  test("a post or status text over 12,000 characters is invalid before the router renders it", async () => {
     const { one, hub, database } = await setup({ allowVisibleReplies: true });
     await allowPosts(database);
     const id = await marked(one, hub);
     const fence = (length: number) => "`".repeat(length);
     expect(await write(hub, id, { action: "post", text: fence(writeTextLimit + 1) })).toEqual({ ok: false, code: "invalid" });
     expect(await write(hub, id, { action: "status", statusKey: "0".repeat(32), text: fence(writeTextLimit + 1) })).toEqual({ ok: false, code: "invalid" });
-    expect(await write(hub, id, { action: "edit", ts: "1700000001.000200", text: fence(writeTextLimit + 1) })).toEqual({ ok: false, code: "invalid" });
     expect(slackWrites(one).filter((call) => call.method !== "reactions.get")).toEqual([]);
     expect((await write(hub, id, { action: "post", text: fence(writeTextLimit) })).ok).toBe(true);
   });

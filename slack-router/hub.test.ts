@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { credentialClaims, fingerprintOf, issueCredential } from "./credential.ts";
 import { reactionAdded } from "./fake-slack.ts";
-import { proofDeadlineMs } from "./hub-connection.ts";
 import { sweepIntervalMs } from "./router.ts";
 import { connectPairedHub, createHubKeys, credentialFor, signNonce, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
 
@@ -80,7 +79,7 @@ describe("a hub reconnects with its credential", () => {
     const late = await TestHub.connect(one.router.url, owner.keys);
     late.send({ type: "hello", credential, signingKey: owner.keys.signingKey });
     const challenge = await late.nextOf("challenge");
-    one.clock.advance(proofDeadlineMs);
+    one.clock.advance(10_000);
     late.send({ type: "proof", signature: await signNonce(owner.keys, challenge.nonce) });
     expect(late.next()).rejects.toThrow("1008");
     expect((await late.closed).code).toBe(1008);
@@ -139,7 +138,7 @@ describe("a hub reconnects with its credential", () => {
     const { credential, hub: owner } = await connectPairedHub(one, person);
     await owner.close();
     const late = await TestHub.connect(one.router.url, owner.keys);
-    one.clock.advance(proofDeadlineMs);
+    one.clock.advance(10_000);
     late.send({ type: "hello", credential, signingKey: owner.keys.signingKey });
     expect(late.next()).rejects.toThrow("1008");
     expect((await late.closed).code).toBe(1008);
@@ -150,7 +149,9 @@ describe("a hub reconnects with its credential", () => {
     one.clock.advance(1_000);
     const pending = await Promise.all(Array.from({ length: 5 }, () => TestHub.connect(one.router.url)));
     expect((await hubStatus(one)).status).toBe(503);
-    one.clock.advance(proofDeadlineMs);
+    one.clock.advance(9_999);
+    expect((await hubStatus(one)).status).toBe(503);
+    one.clock.advance(1);
     const fresh = await TestHub.connect(one.router.url);
     await Promise.all([fresh, ...pending].map((hub) => hub.close()));
   });

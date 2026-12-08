@@ -6,7 +6,7 @@ import { tempDirs } from "../../src/testing/git.ts";
 import { effectiveVerbosity, isStatusKey, replySocketPath, verbosityAllows, type AgentAbilities, type Verbosity } from "./lib/reply.ts";
 import { slackReply, slackReplyHubArgs, type ReplyCommandDeps } from "./lib/reply-command.ts";
 import { mutedAgain, tokenFree } from "./lib/reply.ts";
-import { broadcastEditDenied, channelPostsDenied, messageGone, mutedAgain as routerMutedAgain, mutedByOwner as routerMutedByOwner, notHedgePost, routerLimits, slackHeldEdits, slackHeldStatusEdits, slackRateLimited, statusEditsPerMinute, statusNotLive } from "../../slack-router/writes.ts";
+import { broadcastEditDenied, channelPostsDenied, messageGone, mutedAgain as routerMutedAgain, mutedByOwner as routerMutedByOwner, notHedgePost, routerLimits, slackHeldEdits, slackHeldStatusEdits, slackRateLimited, statusEditsPerMinute, statusEditsPerPersonPerMinute, statusNotLive } from "../../slack-router/writes.ts";
 import { onHub } from "../../src/hub/ssh.ts";
 import { serveReplies } from "./lib/reply-socket.ts";
 import { routerLink } from "./lib/router-source.ts";
@@ -765,6 +765,7 @@ describe("editing a reply and posting it to the channel", () => {
       slackRateLimited("7"),
       slackRateLimited(undefined),
       statusEditsPerMinute(30),
+      statusEditsPerPersonPerMinute(12),
     ];
     const hinted = [routerLimits.posts, routerLimits.edits, { ok: false, code: "denied" } as Written];
 

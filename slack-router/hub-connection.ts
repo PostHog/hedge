@@ -8,7 +8,7 @@ import { storeDeadlineMs, type After, type Choice, type MarkPlace, type Store } 
 import { fromBase64Url, parseHubFrame, sendFrame, toBase64Url, type HubRegistration, type HubToRouter, type ThreadOption, type WriteFrame } from "./wire.ts";
 import type { createWrites } from "./writes.ts";
 
-export const proofDeadlineMs = 10_000;
+const proofDeadlineMs = 10_000;
 export const pendingSocketLimit = 100;
 export const pendingSocketsPerSource = 5;
 export const refusedWritesPerMinute = 40;

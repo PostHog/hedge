@@ -44,7 +44,7 @@ export const statusEditsPerMinute = (perMinute: number) => limited(`the router a
 export const statusEditsPerPersonPerMinute = (perMinute: number) => limited(`the router allows at most ${perMinute} status edits per minute per person`);
 export const slackHeldStatusEdits = limited("Slack rate-limited status edits; wait before retrying");
 export const slackHeldEdits = limited("Slack rate-limited edits; wait before retrying");
-export const slackRateLimited = (retryAfter: string | undefined) => limited(retryAfter && /^\d+$/.test(retryAfter) ? `Slack rate-limited this write; wait ${retryAfter} seconds before retrying` : "Slack rate-limited this write; wait before retrying");
+export const slackRateLimited = (retryAfter: string | undefined) => limited(retryAfter && /^\d+$/.test(retryAfter) ? `Slack rate-limited this write; wait ${retrySecondsOf(retryAfter)} seconds before retrying` : "Slack rate-limited this write; wait before retrying");
 
 const minute = 60_000;
 const ok: Written = { ok: true };
