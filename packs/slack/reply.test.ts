@@ -9,7 +9,7 @@ import { secretStore } from "../../src/runner/context.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { listen, type SlackCommandDeps } from "./lib/command.ts";
 import type { Failed, Launch } from "./lib/launch.ts";
-import { replySocketPath, unknownOutcome, type ReplyToken, type ReplyTokens, type SecretScan, type Verbosity } from "./lib/reply.ts";
+import { replyProblem, replySocketPath, unknownOutcome, type ReplyToken, type ReplyTokens, type SecretScan, type Verbosity } from "./lib/reply.ts";
 import { slackReply, type ReplyCommandDeps } from "./lib/reply-command.ts";
 import { ReplySocketRefused, serveReplies, type ReplyServer } from "./lib/reply-socket.ts";
 import { markSource } from "./lib/shared.ts";
@@ -535,15 +535,21 @@ describe("the reply socket on the hub", () => {
       `[doc](https://github.com/%${slackShaped.charCodeAt(0).toString(16)}${slackShaped.slice(1)})`,
       `[doc](https://github.com/%ff%${slackShaped.charCodeAt(0).toString(16)}${slackShaped.slice(1)})`,
       `[doc](https://github.com/%25${slackShaped.charCodeAt(0).toString(16)}${slackShaped.slice(1)})`,
+      `[doc](https://custom.example/%${slackShaped.charCodeAt(0).toString(16)}${slackShaped.slice(1)}/../ok)`,
     ];
     const tokenCases = [
       `${rig.token.slice(0, 32)}[${rig.token.slice(32)}](https://github.com/a)`,
       `[doc](https://github.com/%${rig.token.charCodeAt(0).toString(16)}${rig.token.slice(1)})`,
+      `[doc](https://custom.example/%${rig.token.charCodeAt(0).toString(16)}${rig.token.slice(1)}/../ok)`,
+      `[doc](https://github.com/%252525252578)`,
+      `[doc](https://github.com/%ff%252525252578)`,
       `[${rig.token.slice(0, 32)}](https://custom.example/a)[${rig.token.slice(32)}](https://custom.example/b)`,
       `[${rig.token.slice(0, 32)}\t${rig.token.slice(32)}](https://custom.example/a)`,
     ];
     for (const body of secretCases) expect(await rig.reply(body)).toEqual([400, { ok: false, code: "invalid", message: "it looks like it holds a Slack token" }]);
     for (const body of tokenCases) expect(await rig.reply(body)).toEqual([400, { ok: false, code: "invalid", message: "it holds a reply token" }]);
+    expect(replyProblem("[doc](https://github.com/%252525252578)")).toBe("Hedge could not check it for secrets");
+    expect(replyProblem("[doc](https://github.com/%2525252578)")).toBeUndefined();
     expect(rig.writes).toHaveLength(0);
   });
 

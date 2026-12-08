@@ -158,23 +158,23 @@ const visibleMarkdown = (text: string) =>
       .replace(slackLabeledLink, (_, label: string) => label.replaceAll("\t", "")),
   );
 
-function decodedUrlForms(url: string): string[] {
+function decodedUrlForms(url: string): string[] | undefined {
   const full = percentDecoded(url, false);
   if (full) return full;
   const forms = [url];
-  for (let pass = 0; pass < decodePasses; pass += 1) {
+  for (let pass = 0; pass <= decodePasses; pass += 1) {
     const current = forms.at(-1)!;
     const next = current.replace(anyPercent, (_, hex: string) => {
       const byte = Number.parseInt(hex, 16);
       return byte < 0x80 ? String.fromCharCode(byte) : "\ufffd";
     });
-    if (next === current) break;
+    if (next === current) return forms;
     forms.push(next);
   }
-  return forms;
+  return undefined;
 }
 
-function renderedVariants(text: string, base: string | undefined): string[] {
+function renderedVariants(text: string, base: string | undefined): string[] | undefined {
   const variants = new Set<string>([text, visibleMarkdown(text)]);
   if (base !== undefined) {
     variants.add(base);
@@ -196,17 +196,21 @@ function renderedVariants(text: string, base: string | undefined): string[] {
         balance -= 1;
       }
     }
-    const parsed = URL.parse(text.slice(at, end).replaceAll("&amp;", "&"));
-    if (parsed) {
-      for (const form of decodedUrlForms(parsed.href)) {
+    const raw = text.slice(at, end).replaceAll("&amp;", "&");
+    const parsed = URL.parse(raw);
+    const sources = parsed && parsed.href !== raw ? [raw, parsed.href] : [raw];
+    for (const source of sources) {
+      const forms = decodedUrlForms(source);
+      if (!forms) return undefined;
+      for (const form of forms) {
         variants.add(form);
-        if (form !== parsed.href) {
+        if (form !== source) {
           const normalized = URL.parse(form);
           if (normalized) variants.add(normalized.href);
         }
       }
-      if (isDnsHostname(parsed.hostname)) hosts.add(parsed.hostname);
     }
+    if (parsed && isDnsHostname(parsed.hostname)) hosts.add(parsed.hostname);
     scheme.lastIndex = end;
   }
   if (hosts.size > defaultLinkHosts.length) {
@@ -226,7 +230,8 @@ const containsToken = (text: string, tokens: string[]) => {
 
 export function holdsToken(text: string, tokens: string[]) {
   if (tokens.length === 0) return false;
-  return renderedVariants(text, renderPost(text)).some((candidate) => containsToken(candidate, tokens));
+  const variants = renderedVariants(text, renderPost(text));
+  return !variants || variants.some((candidate) => containsToken(candidate, tokens));
 }
 
 function secretsIn(text: string, scan: SecretScan): string[] | undefined {
@@ -243,8 +248,10 @@ export function replyProblem(text: string, scan: SecretScan = secretKinds): stri
   if (controlCharacters.test(text)) return "it holds control characters";
   const rendered = renderPost(text);
   if (!rendered) return `it is empty, or longer than ${postLengthLimit} characters once rendered for Slack`;
+  const variants = renderedVariants(text, rendered);
+  if (!variants) return "Hedge could not check it for secrets";
   const found = new Set<string>();
-  for (const candidate of renderedVariants(text, rendered)) {
+  for (const candidate of variants) {
     const kinds = secretsIn(candidate, scan);
     if (!kinds) return "Hedge could not check it for secrets";
     for (const kind of kinds) found.add(kind);
