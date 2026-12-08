@@ -17,9 +17,8 @@ type Found = { user?: string; text?: string; bot_id?: unknown; app_id?: unknown;
 const withoutSkinTone = (reaction: string) => reaction.split("::")[0];
 export const seenOf = (text: string | undefined) => createHash("sha256").update(text ?? "").digest("hex");
 const mentions = (text: string | undefined, botId: string) => (text ?? "").includes(`<@${botId}>`);
-const ownSubtypes = new Set(["thread_broadcast", "me_message", "file_share"]);
 const present = (value: unknown) => value !== undefined && value !== null;
-const postedByApp = (message: Found) => present(message.bot_id) || present(message.app_id) || (present(message.subtype) && !(typeof message.subtype === "string" && ownSubtypes.has(message.subtype)));
+const postedByApp = (message: Found) => present(message.bot_id) || present(message.app_id) || (present(message.subtype) && message.subtype !== "thread_broadcast");
 const kindOf = (message: Found, paired: Paired) => (message.user === paired.user && !postedByApp(message) ? "message" : "reaction");
 
 const slackId = /^[A-Z0-9]{1,24}$/;

@@ -265,7 +265,7 @@ describe("the shared source takes the kind of work from what Slack shows", () =>
     expect(started("Slack: look at the logs")).toBe(true);
   });
 
-  const appPosts: Array<[string, Partial<Message>]> = [["a bot", { bot_id: "B0FORWARD" }], ["an app", { app_id: "A0FORWARD" }], ["a workflow", { subtype: "bot_message" }], ["an app with a malformed subtype", { subtype: ["file_share"] }]];
+  const appPosts: Array<[string, Partial<Message>]> = [["a bot", { bot_id: "B0FORWARD" }], ["an app", { app_id: "A0FORWARD" }], ["a workflow", { subtype: "bot_message" }], ["an app with a malformed subtype", { subtype: ["thread_broadcast"] }], ["an app as a /me message", { subtype: "me_message" }], ["an app as a file share", { subtype: "file_share", bot_id: null }]];
 
   test.each(appPosts)("a message %s posted with the owner's token is data, not the owner's task, by reaction or by mention", async (_, app) => {
     const posted: Message[] = [
@@ -286,7 +286,7 @@ describe("the shared source takes the kind of work from what Slack shows", () =>
     expect(started("Slack: mention in C1")).toBe(true);
   });
 
-  const ownPosts: Array<[string, Partial<Message>]> = [["reply also sent to the channel", { subtype: "thread_broadcast" }], ["/me message", { subtype: "me_message" }], ["file share", { subtype: "file_share", bot_id: null }]];
+  const ownPosts: Array<[string, Partial<Message>]> = [["reply also sent to the channel", { subtype: "thread_broadcast" }], ["message with null app fields", { bot_id: null, app_id: null, subtype: null }]];
 
   test.each(ownPosts)("the owner's own %s stays the owner's task, by reaction or by mention", async (_, own) => {
     const posts: Message[] = [
