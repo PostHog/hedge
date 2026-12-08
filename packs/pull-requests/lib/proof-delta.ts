@@ -82,13 +82,14 @@ export function testOnlyRange(reader: CommitReader, from: string, to: string) {
 
 export function revertsIn(reader: CommitReader, from: string, to: string) {
   const reverts: { revert: string; reverted: string }[] = [];
+  const undone = new Set<string>();
   let commit: string | undefined = to;
-  for (let steps = 0; commit && commit !== from && steps < walkLimit; steps++) {
+  for (let steps = 0; commit && steps < walkLimit && !reader.isAncestor(commit, from); steps++) {
     const parents = reader.parents(commit);
     const parent = parents?.length === 1 ? parents[0]! : undefined;
-    const changes = parent && revertedBy(reader, commit) ? reader.changes(parent, commit) : undefined;
+    const changes = parent && !undone.has(commit) && revertedBy(reader, commit) ? reader.changes(parent, commit) : undefined;
     const reverted = parent && changes?.length ? revertedPrCommit(reader, commit, parent, changes) : undefined;
-    if (reverted) reverts.unshift({ revert: commit, reverted: reverted.commit });
+    if (reverted) { reverts.unshift({ revert: commit, reverted: reverted.commit }); undone.add(reverted.commit); }
     commit = parents?.[0];
   }
   return reverts;

@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { judgePrompt, recordPasses, type JudgeInput, type JudgeRecord } from "./proof-judge.ts";
+import { judgePrompt, type JudgeInput } from "./proof-judge.ts";
+import { revertsIn, type CommitReader, type FileChange } from "./proof-delta.ts";
 import { checkout, cleanFixtures, fakeModel, graded, reviewHead, settings, verdict, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
@@ -79,21 +80,12 @@ test("a stored judge run that failed only on risk spends no judge budget, so the
   expect(judge.prompts()).toHaveLength(2);
 });
 
-test("a stored record is scored by its verdict under today's rule, and a record without a verdict keeps its stored result", () => {
-  const failed = (name: "proof" | "risk") => ({ ...JSON.parse(verdict({ [name]: { verdict: "fail", reason: "x", citations: [] } })) });
-  const record = (changes: Partial<JudgeRecord>) => ({ commit: "a", model: "m", judgedAt: "2026-12-09T00:00:00Z", passed: false, ...changes }) as JudgeRecord;
-
-  expect(recordPasses(record({ verdict: failed("risk") }))).toBe(true);
-  expect(recordPasses(record({ verdict: failed("proof"), passed: true }))).toBe(false);
-  expect(recordPasses(record({ verdict: undefined as unknown as JudgeRecord["verdict"], passed: true }))).toBe(true);
-});
-
 const input: JudgeInput = { cwd: ".", from: "a", commit: "b", diff: "", crossFamily: true, ci: { state: "green", detail: "" }, owed: { kinds: [] }, ledger: [], evidence: [], reviews: [], rubric: "", references: [] } as unknown as JudgeInput;
 
 test("the judge fails review only on an open blocker, a fixed answer the code does not hold, or findings that read as the author's notes", async () => {
   const { prompt } = await judgePrompt(input);
 
-  expect(prompt).toContain("Fail when a blocker is open: unanswered, answered known, or rejected for a reason that does not hold.");
+  expect(prompt).toContain("A finding without a severity counts as a blocker. Fail when a blocker is open: unanswered, answered known, or rejected for a reason that does not hold.");
   expect(prompt).toContain("Fail when an answer says fixed and the code at HEAD does not hold the fix.");
   expect(prompt).toContain("Read each finding by its newest answer.");
   expect(prompt).toContain("Any other finding fails nothing on its own");
@@ -121,7 +113,7 @@ test("the judge is told each exact revert of a PR commit as a fact", async () =>
 
   const { prompt } = await judgePrompt({ ...input, reverts });
 
-  expect(prompt).toContain(`Hedge checked in code that each commit below exactly reverts an earlier commit of this PR, file for file, so the reverted commit's changes are not at HEAD. A finding answered fixed in a reverted commit is not fixed.\n- ${"c".repeat(40)} reverts ${"d".repeat(40)}`);
+  expect(prompt).toContain(`Hedge checked in code that each commit below exactly reverts an earlier commit of this PR, file for file, and that no later commit reverts that revert. A finding answered fixed in a reverted commit is fixed only when the code at HEAD holds the fix, such as when a later commit applied it again.\n- ${"c".repeat(40)} reverts ${"d".repeat(40)}`);
   expect((await judgePrompt(input)).prompt).not.toContain("exactly reverts an earlier commit");
 });
 
@@ -135,4 +127,46 @@ test("the gate tells the judge about a fix the PR reverted", async () => {
   await pr.hedge("gate");
 
   expect(judge.prompts().at(-1)).toContain(`- ${revert} reverts ${fix}`);
+});
+
+test("a revert of a revert brings the fix back, so the judge is told only of the later revert", async () => {
+  const pr = await gradedPullRequest();
+  const judge = fakeModel(pr, "JUDGE", verdict());
+  const fix = await pr.commit("feature.txt", "greet the member\n");
+  await pr.git("revert", "--no-edit", fix);
+  const revert = await pr.git("rev-parse", "HEAD");
+  await pr.git("revert", "--no-edit", revert);
+  const again = await pr.git("rev-parse", "HEAD");
+
+  await pr.hedge("gate", "--preview-judge");
+
+  const prompt = judge.prompts().at(-1)!;
+  expect(prompt).toContain(`- ${again} reverts ${revert}`);
+  expect(prompt).not.toContain(`reverts ${fix}`);
+});
+
+test("the revert walk stops at the merge base, also when the PR merged its base", () => {
+  const change = (path: string, oldBlob: string, newBlob: string): FileChange => ({ status: "M", oldMode: "100644", newMode: "100644", oldBlob, newBlob, path });
+  const graph: Record<string, { parents: string[]; message?: string; changes?: FileChange[] }> = {
+    base0: { parents: [] }, base1: { parents: ["base0"], message: `This reverts commit ${"0".repeat(40)}.` }, base2: { parents: ["base1"] },
+    fix: { parents: ["base0"], changes: [change("feature.txt", "a", "b")] },
+    merge: { parents: ["fix", "base2"] },
+    undo: { parents: ["merge"], message: `This reverts commit ${"f".repeat(40)}.`, changes: [change("feature.txt", "b", "a")] },
+  };
+  const ids: Record<string, string> = { fix: "f".repeat(40) };
+  const id = (name: string) => ids[name] ?? name;
+  const named = (commit: string) => Object.keys(graph).find((name) => id(name) === commit) ?? commit;
+  const ancestors = (commit: string): string[] => [commit, ...(graph[commit]?.parents ?? []).flatMap(ancestors)];
+  const asked: string[] = [];
+  const reader: CommitReader = {
+    parents: (commit) => { asked.push(named(commit)); return graph[named(commit)]?.parents.map(id); },
+    changes: (_, to) => graph[named(to)]?.changes,
+    filesNaming: () => [],
+    message: (commit) => graph[named(commit)]?.message,
+    inBase: (commit) => ancestors("base2").includes(named(commit)),
+    isAncestor: (ancestor, commit) => ancestors(named(commit)).includes(named(ancestor)),
+  };
+
+  expect(revertsIn(reader, "base2", "undo")).toEqual([{ revert: "undo", reverted: id("fix") }]);
+  expect(asked).not.toContain("base0");
 });
