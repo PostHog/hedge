@@ -406,8 +406,6 @@ async function approve(args: string[], ctx: SourceContext) {
   await materializeVerifiedSource(ctx.home, sourceCache(ctx.home), repoKey, commitSha, fetched.files);
   const verified = await verifyMaterializedSource(ctx.home, sourceCache(ctx.home), repoKey, commitSha);
   if (!verified.ok) return ctx.fail(`hedge source: the verified copy does not check out: ${verified.reason}`), 1;
-  const staged = await verifiedFiles(ctx, repoKey, commitSha);
-  if (!staged || treeDigest(staged) !== inspection.treeDigest) return ctx.fail(`hedge source: Hedge approved nothing: the verified copy at ${verified.dir} holds other files than the ones Hedge inspected. Remove it, then approve again.`), 1;
   const { profile, hub } = await ctx.reload();
   const sources = await readProfileSources(ctx);
   const moved = pinCheck(sources, name, repoKey, inspection, repo, commitSha);
