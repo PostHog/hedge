@@ -117,6 +117,9 @@ const isFlag = (value: unknown): value is true | undefined => value === undefine
 const isOptionalLink = (link: unknown): link is PostLink | undefined => link === undefined || isPostLink(link);
 const isSlackTimestamp = (value: unknown): value is string => typeof value === "string" && /^\d{1,13}\.\d{6}$/.test(value);
 const editKeys = new Set(["type", "requestId", "id", "action", "ts", "text", "link"]);
+const postKeys = new Set(["type", "requestId", "id", "action", "text", "link", "broadcast"]);
+const ephemeralKeys = new Set(["type", "requestId", "id", "action", "parts", "muteButton", "broadcastButton"]);
+const hasOnly = (frame: Record<string, unknown>, keys: ReadonlySet<string>) => Object.keys(frame).every((key) => keys.has(key));
 const isEphemeralPart = (part: unknown): part is EphemeralPart => isRecord(part) && (Object.keys(part).length === 1 ? typeof part.text === "string" : isPostLink(part));
 
 function writeActionOf(frame: Record<string, unknown>): RouterWriteAction | undefined {
@@ -124,9 +127,9 @@ function writeActionOf(frame: Record<string, unknown>): RouterWriteAction | unde
   if (frame.action === "agent-react" && isAgentReaction(frame.emoji)) return { action: "agent-react", emoji: frame.emoji };
   if (frame.action === "status" && isStatusKey(frame.statusKey) && typeof frame.text === "string" && frame.link === undefined) return { action: "status", statusKey: frame.statusKey, text: frame.text };
   if (frame.action === "status" && isStatusKey(frame.statusKey) && typeof frame.text === "string" && isPostLink(frame.link)) return { action: "status", statusKey: frame.statusKey, text: frame.text, link: frame.link };
-  if (frame.action === "ephemeral" && Array.isArray(frame.parts) && frame.parts.every(isEphemeralPart) && isFlag(frame.muteButton) && isFlag(frame.broadcastButton)) return { action: "ephemeral", parts: frame.parts, ...(frame.muteButton ? { muteButton: true } : {}), ...(frame.broadcastButton ? { broadcastButton: true } : {}) };
+  if (frame.action === "ephemeral" && hasOnly(frame, ephemeralKeys) && Array.isArray(frame.parts) && frame.parts.every(isEphemeralPart) && isFlag(frame.muteButton) && isFlag(frame.broadcastButton)) return { action: "ephemeral", parts: frame.parts, ...(frame.muteButton ? { muteButton: true } : {}), ...(frame.broadcastButton ? { broadcastButton: true } : {}) };
   if (frame.action === "unmute" && isStatusKey(frame.unmuteKey)) return { action: "unmute", unmuteKey: frame.unmuteKey };
-  if (frame.action === "post" && typeof frame.text === "string" && isOptionalLink(frame.link) && isFlag(frame.broadcast)) return { action: "post", text: frame.text, ...(frame.link ? { link: frame.link } : {}), ...(frame.broadcast ? { broadcast: true } : {}) };
-  if (frame.action === "edit" && Object.keys(frame).every((key) => editKeys.has(key)) && isSlackTimestamp(frame.ts) && typeof frame.text === "string" && isOptionalLink(frame.link)) return { action: "edit", ts: frame.ts, text: frame.text, ...(frame.link ? { link: frame.link } : {}) };
+  if (frame.action === "post" && hasOnly(frame, postKeys) && typeof frame.text === "string" && isOptionalLink(frame.link) && isFlag(frame.broadcast)) return { action: "post", text: frame.text, ...(frame.link ? { link: frame.link } : {}), ...(frame.broadcast ? { broadcast: true } : {}) };
+  if (frame.action === "edit" && hasOnly(frame, editKeys) && isSlackTimestamp(frame.ts) && typeof frame.text === "string" && isOptionalLink(frame.link)) return { action: "edit", ts: frame.ts, text: frame.text, ...(frame.link ? { link: frame.link } : {}) };
   return undefined;
 }

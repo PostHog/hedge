@@ -227,6 +227,20 @@ describe("a sticky status", () => {
     expect(await rows(database)).toMatchObject([{ state: "live", edits: 1 }]);
   });
 
+  test("a status takes the default 120 edits, the 120th still edits and the 121st is refused with the cap in its message", async () => {
+    const { one, hub, database } = await setup();
+    const id = await marked(one, hub);
+    expect(await write(hub, id, status("start"))).toEqual({ ok: true });
+    for (let edit = 1; edit <= statusLimits.editsPerStatus; edit += 1) {
+      one.clock.advance(statusLimits.editCooldownMs);
+      expect(await write(hub, id, status(`edit ${edit}`))).toEqual({ ok: true });
+    }
+    one.clock.advance(statusLimits.editCooldownMs);
+    expect(await write(hub, id, status("one more"))).toEqual({ ok: false, code: "rate_limited", message: "the status took its 120 edits" });
+    expect(one.slackApi.callsOf("chat.update")).toHaveLength(120);
+    expect(await rows(database)).toMatchObject([{ state: "live", edits: 120 }]);
+  });
+
   test("a status takes its edit cap, here set to 30, shared by every mark of the same person in the same Slack thread", async () => {
     const { one, hub, database } = await setup({ statusLimits: { editsPerStatus: 30 } });
     const first = await marked(one, hub, onMessage("1700000000.000100"));

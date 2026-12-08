@@ -319,7 +319,7 @@ describe.each([
     expect(await store.claimStatusEdit(statusPlace, 30, 5_000)).toBeUndefined();
     expect(await store.statusOf(statusPlace)).toEqual(before);
     expect(await store.unmuteThread(writer, place, hex(1))).toBe("unmuted");
-    expect(await store.claimStatusEdit(statusPlace, 30, 5_000, writer)).toEqual({ statusTs, edits: 1, epoch: start + 5_000 });
+    expect(await store.claimStatusEdit(statusPlace, 30, 5_000, writer)).toMatchObject({ statusTs, edits: 1, epoch: start + 5_000 });
     advance(5_000);
     expect(await store.chooseVisibleReplies(person, false, 2)).toBeDefined();
     expect(await store.claimStatusEdit(statusPlace, 30, 5_000, writer)).toBeUndefined();
@@ -343,7 +343,7 @@ describe.each([
     expect(await store.strippable(place, statusTs, 0, 1)).toBe(false);
     expect(await store.unmuteThread(writer, place, hex(1))).toBe("unmuted");
     advance(5_000);
-    expect(await store.claimStatusEdit(statusPlace, 30, 5_000, writer)).toEqual({ statusTs, edits: 1, epoch: start });
+    expect(await store.claimStatusEdit(statusPlace, 30, 5_000, writer)).toMatchObject({ statusTs, edits: 1, epoch: start });
     expect(await store.muteThread(place, start)).toBe("muted");
     expect(await store.strippable(place, statusTs, 0, start)).toBe(false);
     expect(await store.strippable(place, statusTs, 1, start)).toBe(true);
@@ -392,7 +392,7 @@ describe.each([
     expect(await store.strippable(oldPlace, statusTs, 0, 0)).toBe(true);
     expect(await store.unmuteThread(writer, oldPlace, hex(1))).toBe("unmuted");
     expect(await store.muteOf(place)).toEqual({ muted: false, epoch: start });
-    expect(await store.claimStatusEdit(statusPlace, 30, 0, writer)).toEqual({ statusTs, edits: 1, epoch: start });
+    expect(await store.claimStatusEdit(statusPlace, 30, 0, writer)).toMatchObject({ statusTs, edits: 1, epoch: start });
   });
 
   test("a chained change G1 to C1 to C2 points every old ID straight at the newest, and a change back to an old ID drops its alias", async () => {

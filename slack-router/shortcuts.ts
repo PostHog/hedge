@@ -126,6 +126,13 @@ export function actorOf(payload: Record<string, unknown>, team: string): Person 
   return { team, user: user.id };
 }
 
+export function trustedActorOf(payload: Record<string, unknown>, team: string): Person | undefined {
+  const actor = actorOf(payload, team);
+  const { user } = payload;
+  if (!actor || !isRecord(user) || user.is_bot === true || user.bot_id !== undefined || payload.bot_id !== undefined) return undefined;
+  return payload.is_ext_shared_channel === false || user.team_id === team ? actor : undefined;
+}
+
 function selectedOf(payload: Record<string, unknown>): Selected | undefined {
   const { trigger_id: triggerId, channel, message } = payload;
   if (!isText(triggerId) || !isRecord(channel) || typeof channel.id !== "string" || !channelPattern.test(channel.id) || !isRecord(message) || !isSlackTs(message.ts)) return undefined;

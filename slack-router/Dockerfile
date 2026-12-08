@@ -1,6 +1,6 @@
 FROM oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4
 WORKDIR /app
-COPY main.ts router.ts channel-posts.ts channel-posts-button.ts code.ts counts.ts credential.ts events.ts home.ts hub-connection.ts intro-limit.ts mute.ts mute-button.ts page.ts pairing.ts routes.ts scopes.ts seal.ts shortcuts.ts slack-api.ts slack-signature.ts slack-text.ts source-limit.ts store.ts wire.ts writes.ts ./
+COPY main.ts router.ts channel-posts-button.ts channel-posts.ts code.ts counts.ts credential.ts events.ts home.ts hub-connection.ts intro-limit.ts mute-button.ts mute.ts page.ts pairing.ts routes.ts scopes.ts seal.ts shortcuts.ts slack-api.ts slack-signature.ts slack-text.ts source-limit.ts store.ts wire.ts writes.ts ./
 USER 1000
 ENV PORT=8080
 EXPOSE 8080

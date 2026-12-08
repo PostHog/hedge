@@ -179,10 +179,16 @@ describe("writes reach Slack only through a hub's own fresh mark", () => {
     expect(slackWrites(one).map((call) => call.method)).toEqual(["chat.postEphemeral"]);
   });
 
-  test("a write frame cannot choose the channel, message or person: the mark and the hub's credential do", async () => {
+  test("a write frame cannot choose the channel, message or person: a post or ephemeral naming any of them is invalid, and the mark and the hub's credential choose them", async () => {
     const { one, hub } = await setup();
     const id = await marked(one, hub);
-    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "hi" }], channel: "C0000000666", ts: "1.2", user: other.user, thread_ts: "1.1" })).toEqual({ ok: true });
+    for (const extra of [{ channel: "C0000000666" }, { ts: "1.2" }, { user: other.user }, { thread_ts: "1.1" }, { reply_broadcast: true }]) {
+      expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "hi" }], ...extra })).toEqual({ ok: false, code: "invalid" });
+      expect(await write(hub, id, { action: "post", text: "hi", ...extra })).toEqual({ ok: false, code: "invalid" });
+    }
+    expect(one.slackApi.callsOf("chat.postEphemeral")).toEqual([]);
+    expect(one.slackApi.callsOf("chat.postMessage")).toEqual([]);
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "hi" }] })).toEqual({ ok: true });
     expect(one.slackApi.callsOf("chat.postEphemeral")[0]?.args).toMatchObject({ channel: "C0000000001", user: person.user });
     expect(one.slackApi.callsOf("chat.postEphemeral")[0]?.args.thread_ts).toBeUndefined();
   });
