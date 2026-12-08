@@ -25,6 +25,7 @@ export async function signNonce(keys: HubKeys, nonce: string) {
 }
 
 export type HubClose = { code: number; reason: string };
+type BunWebSocket = new (url: string | URL, options?: Bun.WebSocketOptions) => WebSocket;
 
 export class TestHub {
   private readonly frames: RouterToHub[] = [];
@@ -52,7 +53,7 @@ export class TestHub {
   static async connect(routerUrl: URL, keys?: HubKeys, source?: string) {
     const url = new URL("/hub", routerUrl);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-    const socket = source === undefined ? new WebSocket(url) : new WebSocket(url, { headers: { [testSourceHeader]: source } } as unknown as string[]);
+    const socket = new (WebSocket as BunWebSocket)(url, source === undefined ? undefined : { headers: { [testSourceHeader]: source } });
     await new Promise<void>((resolve, reject) => {
       socket.onopen = () => resolve();
       socket.onerror = () => reject(new Error("the router refused the hub socket"));
