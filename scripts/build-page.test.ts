@@ -350,30 +350,54 @@ describe("the site build", () => {
     expect(base).not.toContain('id="install-text"');
   });
 
-  test("a pack's page counts only the settings setup asks: on add, with an optional workflow, or never", async () => {
+  test("a pack's page says when each setting is needed: on add, with another pack, with an optional workflow, to turn a workflow on, or never", async () => {
     const workflows = [
       { id: "acme-core", name: "Acme core", sentence: "Core runs.", default: true, settings: ["acme.token"] },
+      { id: "acme-hubbed", name: "Acme on the hub", sentence: "Hub runs.", default: true, needs: ["hub" as const], settings: ["acme.relay"] },
       { id: "acme-extra", name: "Acme extra", sentence: "Extra runs.", default: false, settings: ["acme.zone"] },
+      { id: "acme-deep", name: "Acme deep", sentence: "Deep runs.", default: false, settings: ["acme.depth"] },
+      { id: "acme-gated", name: "Acme gated", sentence: "Gated runs.", default: false, settings: ["acme.region"], offUntilSet: ["acme.region"] },
     ];
     const settings: PackManifest["settings"] = [
       { key: "acme.token", question: "Which token?", type: "string" },
+      { key: "acme.relay", question: "Which relay?", type: "string" },
       { key: "acme.zone", question: "Which zone?", type: "string" },
+      { key: "acme.depth", question: "Which depth?", type: "string" },
+      { key: "acme.region", question: "Which region?", type: "string" },
       { key: "acme.color", question: "Which color?", type: "string", default: "blue" },
       { key: "acme.host", question: "Which host?", type: "string", optional: true, ask: "never" },
     ];
     const built = await buildSite({ ...withLessons(), audience: "posthog", team: [teamPack({ name: "acme", title: "Acme", audience: undefined, workflows, settings })] });
-    const asked = (path: string, site = files) => {
+    const shown = (path: string, site = files) => {
       const document = parsePage(page(path, site), `${siteOrigin}/${path}`).document;
       const notes = [...document.querySelectorAll(".fact.settings li")].map((item) => [item.querySelector("code")!.textContent, [...item.querySelectorAll(".muted")].map((note) => note.textContent).join(" | ")]);
       return [readText(document.querySelector(".fact.settings summary")!), readText(document.querySelectorAll(".add-steps li")[2]!), notes] as const;
     };
-    expect(asked("packs/acme/index.html", built)).toEqual([
-      "Settings 4 settings: your agent asks 1 when you add the pack, and 1 when you turn on an optional workflow",
-      "Your agent asks 1 setting and syncs Acme to every machine.",
-      [["acme.token", ""], ["acme.zone", "Asked when you turn on its workflow"], ["acme.color", "Default: blue | Not asked during setup"], ["acme.host", "Not asked during setup"]],
+    expect(shown("packs/acme/index.html", built)).toEqual([
+      "Settings 7 settings: 1 required when you add the pack, 1 required while the Hub pack is on, 2 required across optional workflows, 1 needed to turn on an optional workflow, 2 optional",
+      "Your agent asks for 1 setting and syncs Acme to every machine.",
+      [
+        ["acme.token", "Required when you add the pack"],
+        ["acme.relay", "Required while the Hub pack is on"],
+        ["acme.zone", "Required when you turn on Acme extra"],
+        ["acme.depth", "Required when you turn on Acme deep"],
+        ["acme.region", "Acme gated stays off until it is set"],
+        ["acme.color", "Default: blue"],
+        ["acme.host", "Optional"],
+      ],
     ]);
-    expect(asked("packs/coder/index.html").slice(0, 2)).toEqual(["Settings 2 settings that your agent asks about", "Your agent asks 2 settings and syncs Coder to every machine."]);
-    expect(asked("packs/orchestration/index.html")[1]).toBe("Your agent asks no setting and syncs Orchestration to every machine.");
+    expect(shown("packs/coder/index.html")).toEqual([
+      "Settings 2 settings: 1 required while the Hub pack is on, 1 required by an optional workflow",
+      "Your agent sets up Coder with you and syncs it to every machine.",
+      [["hub.coderUrl", "Required while the Hub pack is on"], ["hub.boxTemplate", "Required when you turn on Boxes in the Hub pack"]],
+    ]);
+    const slack = shown("packs/slack/index.html");
+    expect(slack.slice(0, 2)).toEqual(["Settings 14 settings: 1 required when you add the pack, 1 needed to turn on an optional workflow, 12 optional", "Your agent sets up Slack with you and syncs it to every machine."]);
+    expect(slack[2].find(([key]) => key === "slack.pagerTimeZone")).toEqual(["slack.pagerTimeZone", "Page you for an urgent Slack mention stays off until it is set"]);
+    expect(shown("packs/guards/index.html").slice(0, 2)).toEqual(["Settings 6 optional settings", "Your agent sets up Guards with you and syncs it to every machine."]);
+    expect(shown("packs/memory/index.html")[2].find(([key]) => key === "memory.repo")).toEqual(["memory.repo", "Default: from your context repo"]);
+    expect(shown("packs/pull-requests/index.html")[0]).toBe("Settings 17 settings: 3 required across optional workflows, 14 optional");
+    for (const pack of data.packs) expect([pack.name, visibleText(page(`packs/${pack.name}/index.html`))]).not.toEqual([pack.name, expect.stringMatching(/asks no setting|that your agent asks about/)]);
   });
 
   test("each pack's page shows its workflows, its cost, its risk, and its settings", () => {
@@ -594,7 +618,7 @@ describe("the site build", () => {
     expect(hubPage).toContain("Boxes Off until you turn it on Needs Coder");
     expect(hubPage).not.toContain("hub.coderUrl");
     expect(coderPage).toContain("Devbox Coder tokens On with the pack Needs the Hub pack");
-    expect(coderPage).toContain("2 settings that your agent asks about hub.coderUrl What is the address of your Coder deployment");
+    expect(coderPage).toContain("2 settings: 1 required while the Hub pack is on, 1 required by an optional workflow hub.coderUrl What is the address of your Coder deployment");
     expect(coderPage).toContain("hub.boxTemplate Which Coder template do new boxes start from?");
   });
 

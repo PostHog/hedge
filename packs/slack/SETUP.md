@@ -41,4 +41,5 @@ A teammate reports a bug in a Slack thread. You react with your trigger
 emoji. While `slack-thread` is on, a T3 thread starts, with the Slack
 thread as its context. The shared Hedge Slack app passes your reaction to
 your hub. It runs on your hub, which stays on, so it answers while your
-Mac sleeps.
+Mac sleeps. Hedge runs it on a Mac only when that Mac is alone in its
+profile, with no hub, and then it answers only while the Mac is awake.

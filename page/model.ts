@@ -2,7 +2,11 @@ import type { Need, PackSetting } from "../src/pack/types.ts";
 
 export type PageWorkflow = { id: string; name: string; sentence: string; needs: Need[]; default: boolean; risk?: string };
 
-export type PageSetting = PackSetting & { asked?: "with-pack" | "with-workflow" };
+export type SettingWhen = "on-add" | "with-pack" | "with-workflow" | "to-turn-on" | "optional";
+
+export type SettingNeed = { when: SettingWhen; packs?: string[]; workflows?: string[]; optionalWorkflows?: boolean };
+
+export type PageSetting = PackSetting & { need: SettingNeed };
 
 export type PromptPack = { name: string; title: string; requires: string[]; always: boolean; setupNote?: string };
 

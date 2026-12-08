@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { artFiles, packGroups, videoFiles } from "../page/cast.ts";
 import { captions, isBuilt, type BuiltLesson } from "../page/lessons.ts";
-import type { PageData, PagePack, PageSetting } from "../page/model.ts";
+import type { PageData, PagePack, PageSetting, SettingNeed } from "../page/model.ts";
 import { knownNames, lessonProblems, loadLessons, loadVoice } from "./lessons.ts";
 import { site, type ArtSizes } from "../page/views.ts";
 import { engineSettings, loadPacks } from "../src/pack/manifest.ts";
@@ -11,7 +11,7 @@ import type { Audience, LoadedPack, Need, PackManifest, PackSetting, Preset, Wor
 import { engineRepo, needsHubPacks } from "../src/setup/defaults.ts";
 import { packNamed } from "../src/pack/aliases.ts";
 import { asksAtSetup } from "../src/reconciler/resolve.ts";
-import { catalogAliases, choosablePacks, defaultPreset, packTitle, type Catalog } from "../src/setup/questions.ts";
+import { catalogAliases, choosablePacks, defaultPreset, filledBySetup, packTitle, type Catalog } from "../src/setup/questions.ts";
 
 const engineRoot = join(import.meta.dir, "..");
 const artDir = join(engineRoot, "page/art");
@@ -58,7 +58,7 @@ export async function pageData({ audience, team = [] }: PageOptions): Promise<Pa
   const setupNotes: Record<string, string> = Object.fromEntries([...noteOn(engine, "~/.local/share/hedge/engine"), ...noteOn(team, "~/.local/share/hedge/sources/<source>")]);
   const grouped = packGroups.flatMap((group) => group.packs);
   const rank = (name: string) => (name === "base" ? -1 : grouped.includes(name) ? grouped.indexOf(name) : grouped.length);
-  const packs = manifests.toSorted((left, right) => rank(left.name) - rank(right.name)).map((manifest) => pagePack(manifest, holds, [...needed(manifest.requires ?? [])].filter((name) => name !== manifest.name), manifest.name === "base", setupNotes[manifest.name]));
+  const packs = manifests.toSorted((left, right) => rank(left.name) - rank(right.name)).map((manifest) => pagePack(manifest, holds, [...needed(manifest.requires ?? [])].filter((name) => name !== manifest.name), manifest.name === "base", setupNotes[manifest.name], [...loaded.values()].filter(shown)));
   const used = new Set(packs.flatMap((pack) => pack.workflows.flatMap((workflow) => workflow.needs)));
   const start = presets.find((preset) => preset.id === defaultPreset)!;
   const shownNames = (list: string[]) => list.filter((name) => names.has(name));
@@ -73,10 +73,14 @@ export async function pageData({ audience, team = [] }: PageOptions): Promise<Pa
   };
 }
 
-function pagePack(manifest: PackManifest, holds: (need: Need) => boolean, requires: string[], always: boolean, setupNote?: string): PagePack {
+function pagePack(manifest: PackManifest, holds: (need: Need) => boolean, requires: string[], always: boolean, setupNote: string | undefined, catalog: PackManifest[]): PagePack {
   const workflows = manifest.workflows ?? [];
   const shownWorkflows = workflows.filter((workflow) => (workflow.needs ?? []).every(holds));
   const listedOnlyByHidden = (key: string) => workflows.some((workflow) => workflow.settings?.includes(key)) && !shownWorkflows.some((workflow) => workflow.settings?.includes(key));
+  const placed = [
+    ...shownWorkflows.map((workflow) => ({ workflow, pack: manifest })),
+    ...catalog.filter((other) => other.name !== manifest.name).flatMap((other) => (other.workflows ?? []).filter((workflow) => (workflow.needs ?? []).every(holds)).map((workflow) => ({ workflow, pack: other }))),
+  ];
   return {
     name: manifest.name,
     title: packTitle(manifest),
@@ -87,14 +91,27 @@ function pagePack(manifest: PackManifest, holds: (need: Need) => boolean, requir
     always,
     ...(setupNote ? { setupNote } : {}),
     workflows: shownWorkflows.map(({ id, name, sentence, needs = [], risk, ...workflow }) => ({ id, name, sentence, needs: needs.filter((need) => needPacks[need] !== manifest.name), default: workflow.default, ...(risk ? { risk } : {}) })),
-    settings: (manifest.settings ?? []).filter((setting) => !engineSettings.includes(setting.key) && !listedOnlyByHidden(setting.key)).map((setting) => withAsked(setting, shownWorkflows)),
+    settings: (manifest.settings ?? []).filter((setting) => !engineSettings.includes(setting.key) && !listedOnlyByHidden(setting.key)).map((setting): PageSetting => ({ ...setting, need: settingNeed(setting, manifest, placed, catalog) })),
   };
 }
 
-function withAsked(setting: PackSetting, workflows: Workflow[]): PageSetting {
-  if (!asksAtSetup(setting)) return setting;
-  const listing = workflows.filter((workflow) => workflow.settings?.includes(setting.key));
-  return { ...setting, asked: !listing.length || listing.some((workflow) => workflow.default) ? "with-pack" : "with-workflow" };
+type PlacedWorkflow = { workflow: Workflow; pack: PackManifest };
+
+function settingNeed(setting: PackSetting, manifest: PackManifest, placed: PlacedWorkflow[], catalog: PackManifest[]): SettingNeed {
+  const listing = placed.filter(({ workflow }) => workflow.settings?.includes(setting.key));
+  const gating = listing.filter(({ workflow }) => workflow.offUntilSet?.includes(setting.key));
+  const asking = listing.filter((item) => !gating.includes(item));
+  const titleOf = (name: string) => packTitle(catalog.find((other) => other.name === name) ?? { name });
+  const otherPacks = ({ workflow, pack }: PlacedWorkflow) => [...new Set([pack.name, ...(workflow.needs ?? []).flatMap((need) => needPacks[need] ?? [])])].filter((name) => name !== manifest.name).map(titleOf);
+  const named = (item: PlacedWorkflow) => (item.pack.name === manifest.name ? item.workflow.name : `${item.workflow.name} in the ${packTitle(item.pack)} pack`);
+  if (asksAtSetup(setting) && !filledBySetup.has(setting.key)) {
+    const onAdd = asking.filter(({ workflow }) => workflow.default);
+    if (!listing.length || onAdd.some((item) => !otherPacks(item).length)) return { when: "on-add" };
+    if (onAdd.length) return { when: "with-pack", packs: [...new Set(onAdd.flatMap(otherPacks))] };
+    if (asking.length) return { when: "with-workflow", workflows: asking.map(named) };
+  }
+  if (gating.length) return { when: "to-turn-on", workflows: gating.map(named), optionalWorkflows: gating.every(({ workflow }) => !workflow.default) };
+  return { when: "optional" };
 }
 
 function pngSize(bytes: Uint8Array) {
