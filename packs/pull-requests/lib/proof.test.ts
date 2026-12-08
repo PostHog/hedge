@@ -134,6 +134,7 @@ test("a JS test carries when only a fixture data file names it, and not when a m
     ["src/app.tsx", "import \"../feature.test.ts\";\n"],
     ["build.xml", "<project><target name=\"release\"><exec executable=\"bun\"><arg value=\"feature.test.ts\"/></exec></target></project>\n"],
     ["config/build.json", "{ \"compilerOptions\": { \"paths\": { \"greet\": [\"../feature.test.ts\"] } } }\n"],
+    ["testdata/build.json", "{ \"compilerOptions\": { \"paths\": { \"greet\": [\"../feature.test.ts\"] } } }\n"],
     ["bunfig.toml", "preload = [\"./feature.test.ts\"]\n"],
     [".github/workflows/release.yml", "jobs:\n  release:\n    steps:\n      - run: bun ./feature.test.ts\n"],
     ["bin/check", "#!/usr/bin/env bun\nimport \"../feature.test.ts\";\n"],
