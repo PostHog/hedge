@@ -265,7 +265,7 @@ describe("the shared source takes the kind of work from what Slack shows", () =>
     expect(started("Slack: look at the logs")).toBe(true);
   });
 
-  const appPosts: Array<[string, Partial<Message>]> = [["a bot", { bot_id: "B0FORWARD" }], ["an app", { app_id: "A0FORWARD" }], ["a workflow", { subtype: "bot_message" }]];
+  const appPosts: Array<[string, Partial<Message>]> = [["a bot", { bot_id: "B0FORWARD" }], ["an app", { app_id: "A0FORWARD" }], ["a workflow", { subtype: "bot_message" }], ["an app with a malformed subtype", { subtype: ["file_share"] }]];
 
   test.each(appPosts)("a message %s posted with the owner's token is data, not the owner's task, by reaction or by mention", async (_, app) => {
     const posted: Message[] = [
