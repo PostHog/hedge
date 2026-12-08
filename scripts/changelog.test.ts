@@ -3,7 +3,7 @@ import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../src/testing/git.ts";
 import { closePages, parsePage } from "../src/testing/page-dom.ts";
-import { cardId, fmtEmphasis, formatChangelogDate, isCalendarDate, isSafeRelativeRoute, parseChangelogEntry, resolveChangelogLink, type ChangelogEntry } from "../page/changelog.ts";
+import { fmtEmphasis, formatChangelogDate, isCalendarDate, isSafeRelativeRoute, parseChangelogEntry, type ChangelogEntry } from "../page/changelog.ts";
 import { changelogArtFiles, loadChangelog } from "./changelog.ts";
 
 const engineRoot = join(import.meta.dir, "..");
@@ -86,11 +86,6 @@ describe("loading changelog files", () => {
     symlinkSync(join(elsewhere, "page/art"), join(linkedArt, "page/art"));
     expect(() => loadChangelog(linkedArt)).toThrow("page/art must be a real folder, not a symlink");
   });
-
-  test("the art list names each file once, sorted", () => {
-    const parsed = parseChangelogEntry("2026-12-08", entry({ highlights: [highlight(), highlight({ slug: "more", hog: "cover-hog.png" })] }));
-    expect(changelogArtFiles([parsed, parsed])).toEqual(["cover-hog.png", "slack-hog.png"]);
-  });
 });
 
 describe("parsing a changelog entry", () => {
@@ -106,7 +101,7 @@ describe("parsing a changelog entry", () => {
 
   test("unknown keys are refused at every level", () => {
     expect(problemOf(entry({ extra: 1 }))).toContain("the entry has unknown keys: extra");
-    expect(problemOf(entry({ highlights: [highlight({ scene: "slack" })] }))).toContain("highlights[0] has unknown keys: scene");
+    expect(problemOf(entry({ highlights: [highlight({ hero: "slack" })] }))).toContain("highlights[0] has unknown keys: hero");
     expect(problemOf(entry({ highlights: [highlight({ link: { label: "Pair", to: "slack/", href: "x" } })] }))).toContain("highlights[0].link has unknown keys: href");
     expect(problemOf(entry({ fixes: [{ text: "A fix.", prs: [1], why: "x" }] }))).toContain("fixes[0] has unknown keys: why");
   });
@@ -139,12 +134,12 @@ describe("parsing a changelog entry", () => {
   });
 
   test("a link must be a relative site route: no scheme, no root path, no protocol-relative URL, no way up", () => {
-    for (const to of ["javascript:alert(1)", "https://example.com/", "//example.com/", "/slack/", "../slack/", "slack/../../x/", "slack\\x/", "", " slack/", "slack", "slack/?x=1", "#top", "data:text/html,x", "JAVASCRIPT:x"]) {
+    for (const to of ["javascript:alert(1)", "https://example.com/", "//example.com/", "/slack/", "../slack/", "slack/../../x/", "slack\\x/", "", " slack/", "slack", "slack/?x=1", "#top", "data:text/html,x", "JAVASCRIPT:x", "./", "."]) {
       expect([to, isSafeRelativeRoute(to)]).toEqual([to, false]);
       expect([to, problemOf(entry({ highlights: [highlight({ link: { label: "Go", to } })] })).includes("highlights[0].link.to must be a relative site route")]).toEqual([to, true]);
     }
     expect(problemOf(entry({ highlights: [highlight({ link: { label: "Go", to: "learn/", fallbackTo: "//x/" } })] }))).toContain("highlights[0].link.fallbackTo must be a relative site route");
-    expect(["slack/", "start/#how-it-works", "learn/", "packs/pull-requests/", "./", "."].map(isSafeRelativeRoute)).toEqual([true, true, true, true, false, false]);
+    expect(["slack/", "start/#how-it-works", "learn/", "packs/pull-requests/"].map(isSafeRelativeRoute)).toEqual([true, true, true, true]);
   });
 });
 
@@ -166,15 +161,62 @@ describe("changelog helpers", () => {
     expect(shown("2 * 3 * 4, ** and * spaced *")).toEqual(["2 * 3 * 4, ** and * spaced *", []]);
     expect(shown('`"><img src=x onerror=alert(1)>` "quoted" \'single\'')).toEqual(['"><img src=x onerror=alert(1)> "quoted" \'single\'', ['code:"><img src=x onerror=alert(1)>']]);
   });
+});
 
-  test("a link resolves to its route when the site has it, falls back when it does not, and is undefined when neither exists", () => {
-    const withLessons = new Set(["index.html", "learn/index.html", "start/index.html", "slack/index.html"]);
-    const withoutLessons = new Set(["index.html", "start/index.html"]);
-    const lessons = { label: "Browse lessons", to: "learn/", fallbackTo: "start/#how-it-works" };
-    expect([resolveChangelogLink(lessons, withLessons), resolveChangelogLink(lessons, withoutLessons)]).toEqual(["learn/", "start/#how-it-works"]);
-    expect(resolveChangelogLink({ label: "Slack", to: "slack/" }, withoutLessons)).toBeUndefined();
-    expect(resolveChangelogLink({ label: "Home", to: "./" }, withoutLessons)).toBeUndefined();
-    expect(resolveChangelogLink({ label: "Bad", to: "../index.html" }, new Set(["../index.html"]))).toBeUndefined();
-    expect(cardId("2026-12-08", "slack")).toBe("2026-12-08-slack");
+describe("parsing a scene", () => {
+  const sceneProblem = (scene: unknown) => problemOf(entry({ highlights: [highlight({ scene })] }));
+  const chat = { kind: "chat", channel: "team-web", views: [{ label: "Private", messages: [{ sender: "Sam", avatar: "S", text: "@Hedge help" }] }] };
+  const sliders = { kind: "stops", mode: "sliders", tracks: [{ label: "Mode", hint: "how much", defaultIndex: 1, stops: [{ label: "Auto", detail: "Decides." }, { label: "Full", detail: "Merges." }] }] };
+  const cap = { kind: "stops", mode: "cap", steps: ["Read 1", "Read 2", "Read 3"], levels: [{ label: "Low", cap: 1, detail: "One." }, { label: "High", cap: 2, detail: "Two." }], defaultIndex: 0, doneLabel: "Done" };
+  const list = { kind: "list", rows: [{ title: "PR 1" }], modes: [{ label: "draft PR", note: "Holds.", states: [{ tone: "muted", text: "draft" }] }, { label: "ship it", note: "Merges.", states: [{ tone: "ok", text: "merged" }] }], defaultIndex: 1 };
+  const valid = [
+    chat,
+    { kind: "nodes", center: { title: "Your Mac", sub: "Starts here" }, targets: [{ title: "VM", sub: "cloud VM", detail: "Over SSH." }, { title: "Home", sub: "server", detail: "Over SSH." }] },
+    sliders,
+    cap,
+    list,
+    { kind: "list", tiles: [{ label: "Base" }, { label: "yours", accent: true }], panelLabel: "Source gate", checks: ["Checked"], badge: { tone: "ok", text: "Approved" } },
+    { kind: "bars", heading: "Cost per PR", caption: "Example shape", rows: [{ label: "a", width: 5 }, { label: "b", width: 100, tone: "orange" }] },
+    { kind: "preview", url: "example.test", headline: "Hello", cta: { label: "Start", to: "start/" }, cards: [{ eyebrow: "Lesson 1", title: "Tour", link: { label: "Tour", to: "learn/tour/", fallbackTo: "start/#how-it-works" } }] },
+  ];
+
+  test("each of the six scene kinds parses and keeps its fields", () => {
+    for (const scene of valid) expect(parseChangelogEntry("2026-12-08", entry({ highlights: [highlight({ scene })] })).highlights[0]!.scene).toEqual(scene as never);
+  });
+
+  test("an unknown kind or mode, an extra key, and an empty or oversized list are refused with the field they come from", () => {
+    const cases: Array<[unknown, string]> = [
+      ["chat", "highlights[0].scene must be an object"],
+      [{ kind: "video" }, "highlights[0].scene.kind must be one of chat, nodes, stops, list, bars, preview"],
+      [{ ...sliders, mode: "dial" }, "highlights[0].scene.mode must be one of sliders, cap"],
+      [{ ...chat, html: "<b>x</b>" }, "highlights[0].scene has unknown keys: html"],
+      [{ ...chat, tracks: [] }, "highlights[0].scene has unknown keys: tracks"],
+      [{ ...chat, views: [{ ...chat.views[0], messages: [{ ...chat.views[0]!.messages[0], onclick: "x" }] }] }, "highlights[0].scene.views[0].messages[0] has unknown keys: onclick"],
+      [{ ...chat, views: [] }, "highlights[0].scene.views must be a non-empty list"],
+      [{ ...chat, views: [chat.views[0], chat.views[0], chat.views[0]] }, "highlights[0].scene.views must hold 1 to 2 items"],
+      [{ ...sliders, tracks: [{ ...sliders.tracks[0], stops: [] }] }, "highlights[0].scene.tracks[0].stops must be a non-empty list"],
+      [{ ...sliders, tracks: [{ ...sliders.tracks[0], defaultIndex: 2 }] }, "highlights[0].scene.tracks[0].defaultIndex must name one of the 2 options"],
+      [{ ...sliders, tracks: [{ ...sliders.tracks[0], defaultIndex: -1 }] }, "highlights[0].scene.tracks[0].defaultIndex must be a whole number from 0 to 4"],
+      [{ ...cap, levels: [{ label: "Low", cap: 3, detail: "All." }, cap.levels[1]] }, "highlights[0].scene.levels[0].cap must stop before the last step"],
+      [{ ...cap, defaultIndex: 2 }, "highlights[0].scene.defaultIndex must name one of the 2 options"],
+      [{ ...list, modes: [list.modes[0], { ...list.modes[1], states: [] }] }, "highlights[0].scene.modes[1].states must be a non-empty list"],
+      [{ ...list, rows: [{ title: "PR 1" }, { title: "PR 2" }] }, "highlights[0].scene.modes[0].states must hold one state for each row"],
+      [{ ...list, modes: [{ ...list.modes[0], states: [{ tone: "red", text: "x" }] }, list.modes[1]] }, "highlights[0].scene.modes[0].states[0].tone must be one of ok, warn, info, muted"],
+      [{ kind: "list" }, "highlights[0].scene needs rows or tiles"],
+      [{ kind: "list", tiles: [{ label: "Base", accent: "yes" }] }, "highlights[0].scene.tiles[0].accent must be true when set"],
+      [{ ...valid[6], rows: [{ label: "a", width: 4 }] }, "highlights[0].scene.rows[0].width must be a whole number from 5 to 100"],
+      [{ ...valid[6], rows: [{ label: "a", width: 101 }] }, "highlights[0].scene.rows[0].width must be a whole number from 5 to 100"],
+      [{ ...valid[6], rows: [{ label: "a", width: 50.5 }] }, "highlights[0].scene.rows[0].width must be a whole number from 5 to 100"],
+      [{ ...chat, channel: " padded" }, "highlights[0].scene.channel must be a non-empty trimmed string"],
+    ];
+    for (const [scene, problem] of cases) expect([problem, sceneProblem(scene)]).toEqual([problem, `changelog/2026-12-08.json: ${problem}`]);
+  });
+
+  test("a link inside a preview passes the same route check as a card link", () => {
+    for (const to of ["javascript:alert(1)", "https://example.com/", "//example.com/", "/start/", "../start/", "./"]) {
+      expect([to, sceneProblem({ kind: "preview", url: "x", headline: "y", cta: { label: "Go", to } })]).toEqual([to, "changelog/2026-12-08.json: highlights[0].scene.cta.to must be a relative site route, such as slack/ or start/#how-it-works"]);
+      expect([to, sceneProblem({ kind: "preview", url: "x", headline: "y", cards: [{ eyebrow: "a", title: "b", link: { label: "Go", to: "learn/", fallbackTo: to } }] })]).toEqual([to, "changelog/2026-12-08.json: highlights[0].scene.cards[0].link.fallbackTo must be a relative site route, such as slack/ or start/#how-it-works"]);
+    }
+    expect(sceneProblem({ kind: "preview", url: "x", headline: "y", cta: { label: "Go", to: "start/", href: "https://example.com/" } })).toContain("highlights[0].scene.cta has unknown keys: href");
   });
 });

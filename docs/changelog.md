@@ -63,7 +63,42 @@ and shows the releases newest first.
   button.
 - In `summary`, `bullets`, and `fixes`, `` `code` `` shows as code and
   `*words*` shows as emphasis. The page escapes all other HTML.
+- `scene` is optional. It adds a small picture to the right of the card
+  text. See [Scenes](#scenes).
 - The build refuses an unknown key at any level.
+
+## Scenes
+
+A highlight can have one `scene`. The page draws it next to the card text on
+a wide screen, and under the text on a narrow screen. A card without a scene
+keeps the plain layout.
+
+Each scene is data. It holds no HTML: the page escapes all text, and
+`` `code` `` and `*words*` work as in `summary`. The controls in a scene are
+native radio buttons and `<details>` elements. They work without JavaScript,
+with the keyboard and with touch, and they send no analytics events. They
+change nothing outside the page.
+
+There are six kinds. Pick one with `scene.kind`:
+
+| `kind` | Shows | Keys |
+| --- | --- | --- |
+| `chat` | A chat thread, such as a Slack channel. With two views, radio buttons switch between them. | `channel`, `views` (1 to 2): `label`, `note?`, `messages` (1 to 6): `sender`, `avatar`, `text`, `badge?`, `tone?` (`user` or `bot`), `status?`, `reply?` (`true` indents the message as a thread reply) |
+| `nodes` | One machine in the middle, joined by dashed lines to 2 to 4 others. Each other machine opens to show its `detail`. | `center`: `title`, `sub`; `targets` (2 to 4): `title`, `sub`, `detail` |
+| `stops` with `mode: "sliders"` | 1 to 3 sliders. Each stop shows its `detail` under the slider. | `tracks`: `label`, `hint`, `defaultIndex`, `stops` (2 to 5): `label`, `detail` |
+| `stops` with `mode: "cap"` | A row of steps with a stop wall. The chosen level moves the wall to after step `cap`, and strikes out the steps after it. | `steps` (2 to 8), `levels` (2 to 5): `label`, `cap`, `detail`; `defaultIndex`, `doneLabel`, `checks?` |
+| `list` | Rows with a status pill each, tiles over a checked panel, or both. `modes` adds radio buttons that change every row's pill. | `prompt?`: `prefix`, `text`; `rows?` (1 to 5): `title`, `sub?`; `modes?` (2 to 5): `label`, `note`, `states` (one for each row); `defaultIndex?`; `tiles?` (1 to 4): `label`, `accent?`; `panelLabel?`; `checks?`; `badge?` |
+| `bars` | Bars of different lengths, with no numbers. | `heading`, `caption`, `rows` (1 to 6): `label`, `width` (5 to 100), `tone?` (`yellow`, `orange`, `blue`, or `ok`); `badge?` |
+| `preview` | A small browser window with a headline, a button, and up to three cards. | `url`, `headline`, `cta?`, `cards?` (1 to 3): `eyebrow`, `title`, `link?` |
+
+- A `status` or `badge` with a tone is `{ "tone": "ok", "text": "merged" }`.
+  The tone is `ok`, `warn`, `info`, or `muted`.
+- `checks` holds 1 to 4 short lines, each with a check mark.
+- `defaultIndex` counts from 0 and names the option that shows first.
+- `cta` and each card `link` in a `preview` are links like `link`: the same
+  route check, the same `fallbackTo`, and the same `#anchor` check.
+- `bars` shows a shape, never real spend. Use made-up rows, and say so in
+  `caption`.
 
 ## Add a release
 
@@ -82,8 +117,10 @@ A recurring job, or a person, adds a release this way:
    request.
 
 A release pull request changes data only. It adds files under `changelog/`
-and never edits `page/`, `scripts/`, or the styles. A change to the page
-goes in its own pull request.
+and never edits `page/`, `scripts/`, or the styles. For a scene, reuse one of
+the six `scene.kind` values, or leave `scene` out. Never add a new
+`scene.kind` in a release pull request. A change to the page goes in its own
+pull request.
 
 ## Check each release before you open the pull request
 

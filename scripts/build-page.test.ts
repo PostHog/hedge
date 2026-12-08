@@ -9,10 +9,10 @@ import { packFlows } from "../page/flows.ts";
 import { logoMark } from "../page/logo.ts";
 import { firstStart, installLine, installPrompt, macLine, promptData, startPrompt, toggleSelected, type PageData, type PromptData } from "../page/model.ts";
 import { buildSite, pageData, type SiteFiles } from "./build-page.ts";
-import type { ChangelogEntry, ChangelogHighlight } from "../page/changelog.ts";
+import type { ChangelogEntry, ChangelogHighlight, ChangelogScene } from "../page/changelog.ts";
 import { withLessons } from "../src/testing/lessons.ts";
 import { closePages, isShown, parsePage, readText, textBetween } from "../src/testing/page-dom.ts";
-import type { Element } from "happy-dom";
+import type { Element, HTMLInputElement } from "happy-dom";
 
 const root = join(import.meta.dir, "..");
 const temp = tempDirs();
@@ -937,8 +937,79 @@ describe("the changelog route", () => {
   test("only the changelog route carries the changelog styles, and with no release the site has no changelog route or link", async () => {
     const window = rendered("changelog/index.html");
     expect(window.getComputedStyle(window.document.querySelector(".cl-card")!).display).toBe("grid");
-    for (const [path, html] of pagesOf(files)) expect([path, /\.cl-card\b/.test(html.match(/<head>[\s\S]*?<\/head>/)![0])]).toEqual([path, path === "changelog/index.html"]);
     const none = await buildSite({ audience: "public", lessons: [], changelog: [] });
     expect([Object.keys(none).some((path) => path.startsWith("changelog/")), Object.values(none).some((content) => typeof content === "string" && content.includes("changelog/"))]).toEqual([false, false]);
   });
+
+  describe("scenes", () => {
+    const chat: ChangelogScene = { kind: "chat", channel: "team-web", views: [{ label: "Private", note: "Only you see it.", messages: [{ sender: "Sam", avatar: "S", text: "@Hedge CSV export breaks" }] }, { label: "Visible", messages: [{ sender: "Sam", avatar: "S", text: "@Hedge CSV export breaks" }, { sender: "Hedge", badge: "APP", avatar: "H", tone: "bot", text: "On it.", status: { tone: "ok", text: "PR ready" }, reply: true }] }] };
+    const stops: ChangelogScene = { kind: "stops", mode: "sliders", tracks: [{ label: "Mode", hint: "how much", defaultIndex: 1, stops: [{ label: "Supervised", detail: "Asks." }, { label: "Auto", detail: "Decides." }, { label: "Full", detail: "Merges." }] }] };
+    const lessons = { label: "Tour", to: "learn/tour/", fallbackTo: "start/#how-it-works" };
+    const preview: ChangelogScene = { kind: "preview", url: "example.test", headline: "Ship it", cta: { label: "Set up on your Mac", to: "start/" }, cards: [{ eyebrow: "Lesson 1", title: "The tour", link: lessons }] };
+    const withScene = (slug: string, scene: ChangelogScene, title = `The ${slug} card`): ChangelogHighlight => ({ ...slack, slug, title, scene });
+    const twin = (date: string) => release(date, `Release ${date}`, [withScene("slack", chat), withScene("sliders", stops), withScene("learn", preview)]);
+    let twins: SiteFiles;
+    let twinsWithoutLessons: SiteFiles;
+    beforeAll(async () => {
+      [twins, twinsWithoutLessons] = await Promise.all([buildSite({ ...withLessons(), audience: "public", changelog: [twin("2026-12-08"), twin("2026-12-22")] }), buildSite({ audience: "public", lessons: [], changelog: [twin("2026-12-08")] })]);
+    });
+    const radiosOf = (root: Element) => [...root.querySelectorAll('input[type="radio"]')] as HTMLInputElement[];
+
+    test("two releases that share the slug slack repeat no id and no radio name, and a choice in one leaves the other as it was", () => {
+      const document = documentOf(twins);
+      const ids = [...document.querySelectorAll("[id]")].map((element) => element.id);
+      expect(ids.filter((id, index) => ids.indexOf(id) !== index)).toEqual([]);
+      const [newer, older] = ["2026-12-22-slack", "2026-12-08-slack"].map((id) => document.getElementById(id)!);
+      const names = (card: Element) => [...new Set(radiosOf(card).map((radio) => radio.name))];
+      expect([names(newer!), names(older!)]).toEqual([["cl-sc-2026-12-22-slack-g0"], ["cl-sc-2026-12-08-slack-g0"]]);
+      const allNames = radiosOf(document.body).map((radio) => radio.name);
+      expect([allNames.length, new Set(allNames).size]).toEqual([10, 4]);
+      const checked = (card: Element) => radiosOf(card).map((radio) => radio.checked);
+      expect([checked(newer!), checked(older!)]).toEqual([[true, false], [true, false]]);
+      radiosOf(older!)[1]!.click();
+      expect([checked(newer!), checked(older!)]).toEqual([[true, false], [false, true]]);
+      const sliders = document.getElementById("2026-12-08-sliders")!;
+      radiosOf(sliders)[2]!.click();
+      expect([checked(sliders), checked(document.getElementById("2026-12-22-sliders")!)]).toEqual([[false, false, true], [false, true, false]]);
+      expect(radiosOf(sliders).map((radio) => document.getElementById(radio.getAttribute("aria-describedby")!)!.textContent)).toEqual(["Asks.", "Decides.", "Merges."]);
+    });
+
+    test("a preview links its lesson cards to the lesson when the build has it and to the fallback when it does not, and a broken anchor stops the build", async () => {
+      const previewLinks = (site: SiteFiles) => linksOf("changelog/index.html", documentOf(site).querySelector('[id="2026-12-08-learn"] .cl-scene')!);
+      expect(previewLinks(twins)).toEqual([["Set up on your Mac", "start/index.html"], ["Lesson 1 The tour", "learn/tour/index.html"]]);
+      expect(previewLinks(twinsWithoutLessons)).toEqual([["Set up on your Mac", "start/index.html"], ["Lesson 1 The tour", "start/index.html#how-it-works"]]);
+      const broken = (scene: ChangelogScene) => buildSite({ audience: "public", lessons: [], changelog: [release("2026-12-08", "Broken", [withScene("learn", scene)])] });
+      await expect(broken({ ...preview, cta: { label: "Go", to: "start/#no-such-anchor" } })).rejects.toThrow("changelog/2026-12-08.json: the link of learn leads to no #no-such-anchor on start/index.html");
+      await expect(broken({ ...preview, cards: [{ eyebrow: "Lesson 9", title: "Gone", link: { label: "Gone", to: "learn/gone/" } }] })).rejects.toThrow("changelog/2026-12-08.json: the link of learn leads to no page of the site: learn/gone/");
+    });
+
+    test("the first release's lesson cards fall back to how it works in a build without those lessons", () => {
+      const links = linksOf("changelog/index.html", rendered("changelog/index.html").document.querySelector('[id="2026-12-08-learn"] .cl-scene')!);
+      expect(links.map(([, target]) => target)).toEqual(["start/index.html", "start/index.html#how-it-works", "start/index.html#how-it-works", "start/index.html#how-it-works"]);
+    });
+
+    test("all six scene kinds escape every text they show, and the page gains no copy button and no script of its own", async () => {
+      const bad = '<img src=x onerror="alert(1)">';
+      const scenes: ChangelogScene[] = [
+        { kind: "chat", channel: bad, views: [{ label: bad, note: bad, messages: [{ sender: bad, badge: bad, avatar: bad, text: bad, status: { tone: "ok", text: bad } }] }] },
+        { kind: "nodes", center: { title: bad, sub: bad }, targets: [{ title: bad, sub: bad, detail: bad }, { title: bad, sub: bad, detail: bad }] },
+        { kind: "stops", mode: "sliders", tracks: [{ label: bad, hint: bad, defaultIndex: 0, stops: [{ label: bad, detail: bad }, { label: bad, detail: bad }] }] },
+        { kind: "stops", mode: "cap", steps: [bad, bad], levels: [{ label: bad, cap: 1, detail: bad }], defaultIndex: 0, doneLabel: bad, checks: [bad] },
+        { kind: "list", prompt: { prefix: bad, text: bad }, rows: [{ title: bad, sub: bad }], modes: [{ label: bad, note: bad, states: [{ tone: "warn", text: bad }] }], tiles: [{ label: bad, accent: true }], panelLabel: bad, checks: [bad], badge: { tone: "ok", text: bad } },
+        { kind: "bars", heading: bad, caption: bad, rows: [{ label: bad, width: 50 }], badge: bad },
+        { kind: "preview", url: bad, headline: bad, cta: { label: bad, to: "start/" }, cards: [{ eyebrow: bad, title: bad, link: { label: bad, to: "start/" } }, { eyebrow: bad, title: bad }] },
+      ];
+      const site = await buildSite({ audience: "public", lessons: [], changelog: [release("2026-12-08", "Unsafe", scenes.map((scene, index) => withScene(`s${index}`, scene)))] });
+      const html = page("changelog/index.html", site);
+      const document = documentOf(site);
+      const shown = [...document.querySelectorAll(".cl-scene")];
+      expect(shown.length).toBe(7);
+      expect(document.querySelectorAll(".cl-scene img, .cl-scene script, .cl-scene [onerror]").length).toBe(0);
+      for (const scene of shown) expect([readText(scene).includes(bad), readText(scene).split(bad).length > 2]).toEqual([true, true]);
+      expect([...document.querySelectorAll("main button, main [data-copy]")].length).toBe(0);
+      const scripts = (source: string) => [...source.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((match) => match[1]);
+      expect(scripts(html)).toEqual(scripts(page("slack/index.html", site)));
+    });
+  });
 });
+

@@ -4,7 +4,24 @@ export type ChangelogLink = { label: string; to: string; fallbackTo?: string };
 
 export type ChangelogFix = { text: string; prs: number[] };
 
-export type ChangelogHighlight = { slug: string; tag: string; title: string; summary: string; bullets?: string[]; hog: string; prs: number[]; link?: ChangelogLink; command?: string };
+export type SceneTone = "ok" | "warn" | "info" | "muted";
+
+export type SceneStatus = { tone: SceneTone; text: string };
+
+export type ChatMessage = { sender: string; badge?: string; avatar: string; tone?: "user" | "bot"; text: string; status?: SceneStatus; reply?: boolean };
+
+export type SliderTrack = { label: string; hint: string; defaultIndex: number; stops: { label: string; detail: string }[] };
+
+export type ChangelogScene =
+  | { kind: "chat"; channel: string; views: { label: string; note?: string; messages: ChatMessage[] }[] }
+  | { kind: "nodes"; center: { title: string; sub: string }; targets: { title: string; sub: string; detail: string }[] }
+  | { kind: "stops"; mode: "sliders"; tracks: SliderTrack[] }
+  | { kind: "stops"; mode: "cap"; steps: string[]; levels: { label: string; cap: number; detail: string }[]; defaultIndex: number; doneLabel: string; checks?: string[] }
+  | { kind: "list"; prompt?: { prefix: string; text: string }; rows?: { title: string; sub?: string }[]; modes?: { label: string; note: string; states: SceneStatus[] }[]; defaultIndex?: number; tiles?: { label: string; accent?: boolean }[]; panelLabel?: string; checks?: string[]; badge?: SceneStatus }
+  | { kind: "bars"; heading: string; caption: string; rows: { label: string; width: number; tone?: "yellow" | "orange" | "blue" | "ok" }[]; badge?: string }
+  | { kind: "preview"; url: string; headline: string; cta?: ChangelogLink; cards?: { eyebrow: string; title: string; link?: ChangelogLink }[] };
+
+export type ChangelogHighlight = { slug: string; tag: string; title: string; summary: string; bullets?: string[]; hog: string; prs: number[]; link?: ChangelogLink; command?: string; scene?: ChangelogScene };
 
 export type ChangelogEntry = { date: string; throughCommit: string; title: string; summary: string; hog: string; highlights: ChangelogHighlight[]; fixes?: ChangelogFix[] };
 
@@ -43,6 +60,11 @@ export const changelogLinkTarget = (to: string) => {
   return { file: `${path}index.html`, anchor };
 };
 
+export const sceneLinks = (scene: ChangelogScene | undefined): ChangelogLink[] =>
+  scene?.kind === "preview" ? [...(scene.cta ? [scene.cta] : []), ...(scene.cards ?? []).flatMap((card) => (card.link ? [card.link] : []))] : [];
+
+export const highlightLinks = (highlight: ChangelogHighlight) => [...(highlight.link ? [highlight.link] : []), ...sceneLinks(highlight.scene)];
+
 export const resolveChangelogLink = (link: ChangelogLink, routePaths: ReadonlySet<string>) =>
   [link.to, link.fallbackTo].find((to): to is string => to !== undefined && isSafeRelativeRoute(to) && routePaths.has(changelogLinkTarget(to).file));
 
@@ -70,8 +92,53 @@ export function parseChangelogEntry(date: string, raw: unknown): ChangelogEntry 
     const raw = record(value, where, ["label", "to"], ["fallbackTo"]);
     return { label: text(raw.label, `${where}.label`), to: route(raw.to, `${where}.to`), ...("fallbackTo" in raw ? { fallbackTo: route(raw.fallbackTo, `${where}.fallbackTo`) } : {}) };
   };
+  const between = (low: number, high: number) => (value: unknown, where: string) => (Number.isSafeInteger(value) && (value as number) >= low && (value as number) <= high ? (value as number) : fail(where, `must be a whole number from ${low} to ${high}`));
+  const sized = <T>(low: number, high: number, item: (value: unknown, where: string) => T) => (value: unknown, where: string) => {
+    const items = list(value, where, item);
+    return items.length >= low && items.length <= high ? items : fail(where, `must hold ${low} to ${high} items`);
+  };
+  const oneOf = <T extends string>(...choices: T[]) => (value: unknown, where: string) => (choices.includes(value as T) ? (value as T) : fail(where, `must be one of ${choices.join(", ")}`));
+  const flag = (value: unknown, where: string) => (value === true ? true : fail(where, "must be true when set"));
+  const shape = <T>(required: Record<string, (value: unknown, where: string) => unknown>, optionalKeys: Record<string, (value: unknown, where: string) => unknown> = {}) => (value: unknown, where: string) => {
+    const raw = record(value, where, Object.keys(required), Object.keys(optionalKeys));
+    return Object.fromEntries(Object.entries({ ...required, ...optionalKeys }).flatMap(([key, read]) => (key in raw ? [[key, read(raw[key], `${where}.${key}`)]] : []))) as T;
+  };
+  const status = shape<SceneStatus>({ tone: oneOf("ok", "warn", "info", "muted"), text });
+  const pick = (count: number, index: number | undefined, where: string) => (index === undefined || index < count ? index : fail(where, `must name one of the ${count} options`));
+  const scene = (value: unknown, where: string): ChangelogScene => {
+    const kind = record(value, where, ["kind"], ["channel", "views", "center", "targets", "mode", "tracks", "steps", "levels", "defaultIndex", "doneLabel", "checks", "prompt", "rows", "modes", "tiles", "panelLabel", "badge", "heading", "caption", "url", "headline", "cta", "cards"]).kind;
+    const checks = sized(1, 4, text);
+    if (kind === "chat") {
+      const message = shape<ChatMessage>({ sender: text, avatar: text, text }, { badge: text, tone: oneOf("user", "bot"), status, reply: flag });
+      return shape<ChangelogScene>({ kind: text, channel: text, views: sized(1, 2, shape({ label: text, messages: sized(1, 6, message) }, { note: text })) })(value, where);
+    }
+    if (kind === "nodes") return shape<ChangelogScene>({ kind: text, center: shape({ title: text, sub: text }), targets: sized(2, 4, shape({ title: text, sub: text, detail: text })) })(value, where);
+    if (kind === "stops" && (value as Raw).mode === "sliders") {
+      const parsed = shape<Extract<ChangelogScene, { mode: "sliders" }>>({ kind: text, mode: text, tracks: sized(1, 3, shape<SliderTrack>({ label: text, hint: text, defaultIndex: between(0, 4), stops: sized(2, 5, shape({ label: text, detail: text })) })) })(value, where);
+      parsed.tracks.forEach((track, index) => pick(track.stops.length, track.defaultIndex, `${where}.tracks[${index}].defaultIndex`));
+      return parsed;
+    }
+    if (kind === "stops" && (value as Raw).mode === "cap") {
+      const parsed = shape<Extract<ChangelogScene, { mode: "cap" }>>({ kind: text, mode: text, steps: sized(2, 8, text), levels: sized(2, 5, shape({ label: text, cap: between(1, 8), detail: text })), defaultIndex: between(0, 4), doneLabel: text }, { checks })(value, where);
+      parsed.levels.forEach((level, index) => (level.cap < parsed.steps.length ? level : fail(`${where}.levels[${index}].cap`, "must stop before the last step")));
+      pick(parsed.levels.length, parsed.defaultIndex, `${where}.defaultIndex`);
+      return parsed;
+    }
+    if (kind === "stops") return fail(`${where}.mode`, "must be one of sliders, cap");
+    if (kind === "list") {
+      const parsed = shape<Extract<ChangelogScene, { kind: "list" }>>({ kind: text }, { prompt: shape({ prefix: text, text }), rows: sized(1, 5, shape({ title: text }, { sub: text })), modes: sized(2, 5, shape({ label: text, note: text, states: (states, at) => list(states, at, status) })), defaultIndex: between(0, 4), tiles: sized(1, 4, shape({ label: text }, { accent: flag })), panelLabel: text, checks, badge: status })(value, where);
+      if (!parsed.rows && !parsed.tiles) fail(where, "needs rows or tiles");
+      if (parsed.modes && !parsed.rows) fail(`${where}.modes`, "need rows");
+      parsed.modes?.forEach((mode, index) => mode.states.length === parsed.rows!.length || fail(`${where}.modes[${index}].states`, "must hold one state for each row"));
+      pick(parsed.modes ? parsed.modes.length : 0, parsed.defaultIndex, `${where}.defaultIndex`);
+      return parsed;
+    }
+    if (kind === "bars") return shape<ChangelogScene>({ kind: text, heading: text, caption: text, rows: sized(1, 6, shape({ label: text, width: between(5, 100) }, { tone: oneOf("yellow", "orange", "blue", "ok") })) }, { badge: text })(value, where);
+    if (kind === "preview") return shape<ChangelogScene>({ kind: text, url: text, headline: text }, { cta: link, cards: sized(1, 3, shape({ eyebrow: text, title: text }, { link })) })(value, where);
+    return fail(`${where}.kind`, "must be one of chat, nodes, stops, list, bars, preview");
+  };
   const highlight = (value: unknown, where: string): ChangelogHighlight => {
-    const raw = record(value, where, ["slug", "tag", "title", "summary", "hog", "prs"], ["bullets", "link", "command"]);
+    const raw = record(value, where, ["slug", "tag", "title", "summary", "hog", "prs"], ["bullets", "link", "command", "scene"]);
     return {
       slug: shaped(raw.slug, `${where}.slug`, slugShape, "kebab-case"),
       tag: text(raw.tag, `${where}.tag`),
@@ -82,6 +149,7 @@ export function parseChangelogEntry(date: string, raw: unknown): ChangelogEntry 
       prs: list(raw.prs, `${where}.prs`, pr),
       ...("link" in raw ? { link: link(raw.link, `${where}.link`) } : {}),
       ...("command" in raw ? { command: text(raw.command, `${where}.command`) } : {}),
+      ...("scene" in raw ? { scene: scene(raw.scene, `${where}.scene`) } : {}),
     };
   };
   const fix = (value: unknown, where: string): ChangelogFix => {
