@@ -978,7 +978,8 @@ describe("a Send to Hedge thread request that reaches the hub", () => {
     expect(await rig.send("shortcut:V0000000002")).toBe("accepted");
     expect(dispatched).toBe(false);
     expect(rig.writes).toEqual([]);
-    expect(rig.state().pendingShortcuts?.["shortcut:V0000000002"]?.dispatched).toBeUndefined();
+    expect(rig.state().pendingShortcuts).toHaveProperty(["shortcut:V0000000002"]);
+    expect(rig.state().pendingShortcuts!["shortcut:V0000000002"]!.dispatched).toBeUndefined();
     expect(rig.state().handled).not.toHaveProperty(["shortcut:V0000000002"]);
   });
 
@@ -1248,6 +1249,9 @@ describe("the slack.shortcuts setting", () => {
     ["a backslash", "https://router.example.com\\", "off", "slack.shortcuts is not off or the exact https:// address of your router, such as https://router.example.com"],
     ["a fragment", "https://router.example.com#x", "off", "slack.shortcuts is not off or the exact https:// address of your router, such as https://router.example.com"],
     ["a trailing nul byte", "https://router.example.com\0", "off", "slack.shortcuts is not off or the exact https:// address of your router, such as https://router.example.com"],
+    ["a trailing tab", "https://router.example.com\t", "off", "slack.shortcuts is not off or the exact https:// address of your router, such as https://router.example.com"],
+    ["a trailing newline", "https://router.example.com\n", "off", "slack.shortcuts is not off or the exact https:// address of your router, such as https://router.example.com"],
+    ["a trailing carriage return", "https://router.example.com\r", "off", "slack.shortcuts is not off or the exact https:// address of your router, such as https://router.example.com"],
     ["a control character", "https://router.example.com\u0007", "off", "slack.shortcuts is not off or the exact https:// address of your router, such as https://router.example.com"],
     ["a loopback router of a test", "http://127.0.0.1:8080", "off", "slack.shortcuts names http://127.0.0.1:8080, not the router this hub is paired with, so it does not trust this router yet"],
   ])("%s turns Send to Hedge thread %s", (_case, value, state, why) => {
@@ -1256,7 +1260,7 @@ describe("the slack.shortcuts setting", () => {
   });
 });
 
-async function linkRig({ shortcuts, pending, holdSearch, holdSend, withProfile, sleep, extra, prepare }: { shortcuts?: string; pending?: PendingShortcut[]; holdSearch?: Promise<void>; holdSend?: Promise<void>; withProfile?: boolean; sleep?: () => Promise<void>; extra?: Record<string, unknown>; prepare?: (slack: ReturnType<typeof startSlackStub>) => void } = {}) {
+async function linkRig({ shortcuts, pending, holdSearch, holdSend, withProfile, routerFromDefault, sleep, extra, prepare }: { shortcuts?: string; pending?: PendingShortcut[]; holdSearch?: Promise<void>; holdSend?: Promise<void>; withProfile?: boolean; routerFromDefault?: boolean; sleep?: () => Promise<void>; extra?: Record<string, unknown>; prepare?: (slack: ReturnType<typeof startSlackStub>) => void } = {}) {
   const home = temp.make("link-");
   const secrets = secretStore(home, "slack");
   const keys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
@@ -1285,7 +1289,8 @@ async function linkRig({ shortcuts, pending, holdSearch, holdSend, withProfile, 
   const profilePath = profileDir ? join(profileDir, "hedge.json") : undefined;
   if (profileDir && profilePath) {
     mkdirSync(profileDir, { recursive: true });
-    writeFileSync(profilePath, `${JSON.stringify({ schema: 1, settings: initialSettings }, null, 2)}\n`);
+    const savedSettings = routerFromDefault ? Object.fromEntries(Object.entries(initialSettings).filter(([key]) => key !== "slack.router")) : initialSettings;
+    writeFileSync(profilePath, `${JSON.stringify({ schema: 1, settings: savedSettings }, null, 2)}\n`);
   }
   const env: Record<string, string | undefined> = { HEDGE_SETTINGS: JSON.stringify(initialSettings), ...(profileDir ? { HEDGE_PROFILE_DIR: profileDir } : {}) };
   prepare?.(slack);
@@ -1475,6 +1480,7 @@ describe("the hub's consent and pairing checks around Send to Hedge thread", () 
   test.each([
     ["turning slack.shortcuts off in hedge.json", (origin: string) => JSON.stringify({ schema: 1, settings: { "slack.router": origin, "slack.shortcuts": "off" } })],
     ["pointing slack.router at another router in hedge.json", (origin: string) => JSON.stringify({ schema: 1, settings: { "slack.router": "https://other.example.com", "slack.shortcuts": origin } })],
+    ["removing slack.router from hedge.json", (origin: string) => JSON.stringify({ schema: 1, settings: { "slack.shortcuts": origin } })],
     ["an unreadable hedge.json", () => "{not json"],
   ])("%s stops dispatch without restarting or changing HEDGE_SETTINGS", async (_case, nextProfile) => {
     const gate = deferred<void>();
@@ -1491,6 +1497,19 @@ describe("the hub's consent and pairing checks around Send to Hedge thread", () 
     expect(rig.sent).toEqual([]);
     expect(rig.state().pendingShortcuts).toBeUndefined();
     expect(rig.state().handled).toHaveProperty(["shortcut:V0000000002"]);
+  });
+
+  test("keeps Send to Hedge thread on when slack.router comes from a team pack default and hedge.json names slack.shortcuts", async () => {
+    const rig = await linkRig({ shortcuts: "(router)", withProfile: true, routerFromDefault: true });
+    await rig.log.until((lines) => lines.some((line) => line.includes("connected to the shared Slack app")));
+    expect(rig.router.heard.find((frame) => frame.type === "hello")).toMatchObject({ shortcuts: true });
+    rig.router.push(rig.shortcutEvent("shortcut:V0000000002"));
+    await rig.log.until((lines) => lines.some((line) => line.includes("sent: accepted")));
+    expect(rig.sent).toHaveLength(1);
+    writeFileSync(rig.profilePath!, JSON.stringify({ schema: 1, settings: { "slack.router": "https://other.example.com", "slack.shortcuts": rig.origin } }));
+    rig.router.push(rig.shortcutEvent("shortcut:V0000000003"));
+    await rig.log.until((lines) => lines.some((line) => line.includes("shortcut:V0000000003: sends nothing")));
+    expect(rig.sent).toHaveLength(1);
   });
 
   test("a Slack token revocation on reconnect stops an already-verified delivery before dispatch", async () => {
