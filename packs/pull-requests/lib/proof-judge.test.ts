@@ -1006,6 +1006,16 @@ test("gate --preview-judge previews only the PR's head on GitHub, weighs the acc
   expect(gateRows()).toBe(rowsBefore);
   expect(readdirSync(proofTree, { recursive: true }).sort()).toEqual(treeBefore);
   expect(readdirSync(join(pr.home, ".local/state/hedge/proof-preview/example/product/42"))).toHaveLength(1);
+  await pr.commit("README.md", "Greets new members.\n");
+  const moved = "b".repeat(40);
+  const fakeJudge = pr.env.HEDGE_PROOF_JUDGE;
+  pr.env.HEDGE_PROOF_JUDGE = `cat >/dev/null; echo ${moved} > "${join(pr.repository, "../github/head")}"; echo '${verdict()}'`;
+  const raced = await pr.hedge("gate", "--preview-judge");
+  expect(raced.code).toBe(1);
+  expect(raced.output).toContain("head: the PR head moved to bbbbbbb while the judge ran");
+  expect(raced.output.split("\n").at(-1)).toBe("judge preview: stale. This is no gate pass: hedge proof gate runs the judge again once its other checks pass.");
+  pr.env.HEDGE_PROOF_JUDGE = fakeJudge;
+  pr.githubHead(undefined);
   await reviewHead(pr);
   expect((await pr.hedge("gate")).code).toBe(0);
   expect(gateRows()).toBeGreaterThan(rowsBefore);

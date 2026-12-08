@@ -113,7 +113,10 @@ export async function previewJudge(head: ProofIdentity, context: JudgingContext)
   const { known, row, riskRubric } = await judgeInput(head, checked, context, initial, weighedGap?.condition ? [weighedGap.condition] : []);
   const outcome = await judgeDiff(head, known, row, context, initial, previewDirectory(context.home, head), Infinity);
   const unasked = "missing" in riskRubric ? [`judge risk: not asked; ${riskRubric.missing} is not installed`] : [];
-  return { code: outcome.state === "pass" ? 0 : 1, lines: [...checked.lines, ...outcome.lines, ...unasked, `judge preview: ${outcome.state}. ${previewNote}`] };
+  const reread = pushedHeadOf(freshPull(head, context.run))();
+  const moved = "error" in reread ? { line: `head: cannot read the PR head on GitHub again after the judge (${reread.error}); preview again` } : movedStatus(head, pushedHeadOf(initial)(), reread, "while the judge ran");
+  const state = moved ? "stale" : outcome.state;
+  return { code: state === "pass" ? 0 : 1, lines: [...checked.lines, ...outcome.lines, ...unasked, ...moved ? [moved.line] : [], `judge preview: ${state}. ${previewNote}`] };
 }
 
 export async function onlyHeadUnread(head: ProofIdentity, context: GateContext) {
