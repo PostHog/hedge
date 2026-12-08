@@ -1,4 +1,5 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { SQL } from "bun";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,6 +59,8 @@ async function afterNoticesSoFar(one: TestRouter) {
   await pairThroughSlack(one, other, "barrier");
   expect(await eventually(() => directMessages(one).filter((message) => message.channel === other.user).length === seen + 1)).toBe(true);
 }
+
+const revokeWith = (databaseUrl: string, user: string) => Bun.spawnSync(["bun", join(import.meta.dir, "main.ts"), "revoke", user], { env: { ...process.env, DATABASE_URL: databaseUrl, HEDGE_ROUTER_ALLOWED_TEAM: team } });
 
 async function registerFrom(one: TestRouter, source: string) {
   const hub = await TestHub.connect(one.router.url, undefined, source);
@@ -148,7 +151,7 @@ describe("the revoke command", () => {
     const victim = await connectPairedHub(one, { ...person, keys });
     const bystander = await connectPairedHub(one, other);
     one.clock.advance(pingIntervalMs);
-    const revoked = Bun.spawnSync(["bun", join(import.meta.dir, "main.ts"), "revoke", person.user], { env: { ...process.env, DATABASE_URL: databaseUrl, HEDGE_ROUTER_ALLOWED_TEAM: team } });
+    const revoked = revokeWith(databaseUrl, person.user);
     expect({ exitCode: revoked.exitCode, stdout: revoked.stdout.toString() }).toEqual({ exitCode: 0, stdout: `revoked ${person.user}: their hub stops within a minute, and they pair again to come back\n` });
 
     one.clock.advance(pingIntervalMs);
@@ -168,8 +171,22 @@ describe("the revoke command", () => {
   test("names a person it does not know and exits 1", async () => {
     const databaseUrl = `sqlite://${join(folder, `${(databases += 1)}.db`)}`;
     await router({ databaseUrl });
-    const revoked = Bun.spawnSync(["bun", join(import.meta.dir, "main.ts"), "revoke", "U0000000404"], { env: { ...process.env, DATABASE_URL: databaseUrl, HEDGE_ROUTER_ALLOWED_TEAM: team } });
+    const revoked = revokeWith(databaseUrl, "U0000000404");
     expect({ exitCode: revoked.exitCode, stderr: revoked.stderr.toString() }).toEqual({ exitCode: 1, stderr: "slack-router: U0000000404 has no pairing with this router\n" });
+  });
+
+  test("refuses DATABASE_URL=:memory:, since revoking needs the router's persistent database", () => {
+    const revoked = revokeWith(":memory:", person.user);
+    expect({ exitCode: revoked.exitCode, stderr: revoked.stderr.toString() }).toEqual({ exitCode: 1, stderr: "slack-router: revoke needs the router's persistent database: with DATABASE_URL=:memory:, the router keeps its pairings in its own memory, so rotate HEDGE_ROUTER_CREDENTIAL_KEY instead\n" });
+  });
+
+  test("runs only its update, so on a database where no router started it makes no table and exits 1", async () => {
+    const path = join(folder, `${(databases += 1)}.db`);
+    const revoked = revokeWith(`sqlite://${path}`, person.user);
+    expect({ exitCode: revoked.exitCode, stderr: revoked.stderr.toString() }).toEqual({ exitCode: 1, stderr: "slack-router: the database at DATABASE_URL did not answer, or holds no router tables yet\n" });
+    const database = new SQL(`sqlite://${path}`);
+    expect(await database`SELECT name FROM sqlite_master`).toEqual([]);
+    await database.close();
   });
 });
 
