@@ -121,7 +121,8 @@ describe("the Slack callback", () => {
     expect(page.status).toBe(200);
     expect(page.headers.get("cache-control")).toBe("no-store");
     expect(shown.label).toBe("work laptop");
-    expect(shown.text).toContain('A hub named "work laptop" asked for this sign-in. Hedge did not choose this name: whoever started the pairing did.Copy this pairing code and paste it where it asked for it: into the card your agent opened, or at the hedge slack-trigger pair prompt in your terminal.');
+    expect(shown.text).toContain('A hub named "work laptop" asked for this sign-in.');
+    expect(shown.text).toContain("Copy this pairing code and paste it where it asked for it: into the card your agent opened, or at the hedge slack-trigger pair prompt in your terminal.");
     expect(shown.text).toContain("If you did not start this pairing on your own hub, close this page. Never send this code to anyone: it pairs your Slack with that hub.");
     expect(shown.next).toBe("If your hub asks for six words, run hedge update on it first, then pair again.");
     expect([shown.codeParts, code]).toEqual([0, expect.stringMatching(/^hsp_[A-Za-z0-9_-]{32}$/)]);
@@ -737,6 +738,8 @@ describe("a pool of finished sign-ins", () => {
       const registered = await registeredHub(one);
       pool.push({ ...registered, code: (await signIn(one, registered.state, memberNumber(index))).code });
     }
+    expect(pool.every(({ code }) => code.startsWith("hsp_"))).toBe(true);
+    one.clock.advance(registrationSparedMs);
     const late = await TestHub.connect(one.router.url);
     expect(await late.register("late")).toEqual({ type: "code-refused", triesLeft: 0 });
     const first = pool[0];

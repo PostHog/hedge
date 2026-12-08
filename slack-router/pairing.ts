@@ -47,7 +47,7 @@ export function createPairing({ slackApp, team: allowedTeam, credentialKey, now,
   const endExpired = () => {
     for (const [state, registration] of registrations) if (registration.expiresAt <= now()) end(state);
   };
-  const isSpared = (registration: Registration) => registration.signedIn !== undefined || registration.exchange !== undefined || now() - registration.startedAt < registrationLimits.sparedMs;
+  const isSpared = (registration: Registration) => registration.exchange !== undefined || now() - registration.startedAt < registrationLimits.sparedMs;
   const hasRoomFor = (source: string) => [...registrations.values()].filter((registration) => registration.source === source).length < registrationLimits.perSource;
   const makeRoom = (source: string) => {
     endExpired();

@@ -193,9 +193,9 @@ export async function connectPairedHub(router: TestRouter, person: { team: strin
   return { hub, credential, first, permissions };
 }
 
-export async function pairThroughSlack(router: TestRouter, person: { team: string; user: string }) {
+export async function pairThroughSlack(router: TestRouter, person: { team: string; user: string }, label = "laptop") {
   const hub = await TestHub.connect(router.router.url);
-  const registered = await hub.register("laptop");
+  const registered = await hub.register(label);
   if (registered.type !== "registered") throw new Error(`expected registered, got ${JSON.stringify(registered)}`);
   const state = new URL(registered.signInUrl).searchParams.get("state") ?? "";
   const approval = router.slackApi.approve(person.team, person.user);

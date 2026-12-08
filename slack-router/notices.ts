@@ -23,7 +23,7 @@ export function createNotices({ slack, counts, monotonic, after }: NoticeOptions
   const send = (person: Person, kind: string, text: string) => {
     const budget = new AbortController();
     const stop = after(writeBudgetMs, () => budget.abort());
-    void slack("chat.postMessage", { channel: person.user, text, ...quiet }, budget.signal)
+    void slack("chat.postMessage", { channel: person.user, text, mrkdwn: "false", ...quiet }, budget.signal)
       .then((answer) => counts.wrote(kind, answer.ok ? "ok" : "failed"), () => counts.wrote(kind, "failed"))
       .finally(stop);
   };

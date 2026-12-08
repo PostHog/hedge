@@ -118,10 +118,12 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
     },
     websocket: { ...hubs.handlers, maxPayloadLength: hubFrameBytesLimit, backpressureLimit: 4 * 1024 * 1024, closeOnBackpressureLimit: true },
   });
-  const stopPinging = options.every(pingIntervalMs, hubs.ping);
+  const stopPinging = options.every(pingIntervalMs, () => {
+    hubs.ping();
+    revokeMarked();
+  });
   const stopSweeping = options.every(sweepIntervalMs, () => {
     routes.sweep();
-    revokeMarked();
     notices.sweep();
     hubs.sweep();
     pairing.sweep();

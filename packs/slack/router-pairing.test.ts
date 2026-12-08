@@ -640,9 +640,11 @@ describe("hedge slack-trigger pair", () => {
       const registered = await hub.register("another hub");
       if (registered.type !== "registered") throw new Error(`expected registered, got ${JSON.stringify(registered)}`);
       const approval = router.slackApi.approve(person.team, `U${String(index + 1).padStart(10, "0")}`);
-      await (await fetch(new URL(`/slack/oauth/callback?${new URLSearchParams({ code: approval.code, state: new URL(registered.signInUrl).searchParams.get("state") ?? "" })}`, router.router.url))).text();
+      const page = await fetch(new URL(`/slack/oauth/callback?${new URLSearchParams({ code: approval.code, state: new URL(registered.signInUrl).searchParams.get("state") ?? "" })}`, router.router.url));
+      expect([page.status, (await page.text()).includes("hsp_")]).toEqual([200, true]);
       return hub;
     }));
+    router.clock.advance(2 * 60_000);
     stops.push(() => void hubs.forEach((hub) => hub.close()));
     const home = temp.make("home-");
     const printed: string[] = [];

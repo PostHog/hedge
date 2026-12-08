@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Window } from "happy-dom";
 import { reactionAdded } from "./fake-slack.ts";
-import { connectPairedHub, createHubKeys, startTestRouter, TestHub, testSourceHeader, type TestRouter } from "./test-hub.ts";
+import { pingIntervalMs } from "./router.ts";
+import { connectPairedHub, createHubKeys, pairThroughSlack, startTestRouter, TestHub, testSourceHeader, type TestRouter } from "./test-hub.ts";
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-takeover-"));
 let databases = 0;
@@ -19,7 +20,7 @@ const team = "T0000000001";
 const person = { team, user: "U0000000001" };
 const other = { team, user: "U0000000002" };
 const minute = 60_000;
-const quiet = { unfurl_links: "false", unfurl_media: "false", link_names: "false", parse: "none" };
+const quiet = { mrkdwn: "false", unfurl_links: "false", unfurl_media: "false", link_names: "false", parse: "none" };
 
 const pairedNotice = (label: string) =>
   `A hub named "${label}" just paired with your Slack account in the shared Hedge app. Hedge did not choose this name: whoever started the pairing did. If you did not pair it, remove your authorization of the shared Hedge app on your workspace's Manage apps page, then pair your own hub again.`;
@@ -44,21 +45,18 @@ const signIn = (one: TestRouter, state: string, who = person, headers: Record<st
   return fetch(new URL(`/slack/oauth/callback?${new URLSearchParams({ code: approval.code, state })}`, one.router.url), { headers });
 };
 
-async function pairWithLabel(one: TestRouter, label: string, who = person) {
-  const hub = await TestHub.connect(one.router.url);
-  const registered = await hub.register(label);
-  if (registered.type !== "registered") throw new Error(`expected registered, got ${JSON.stringify(registered)}`);
-  const { code } = await codeOn(await signIn(one, new URL(registered.signInUrl).searchParams.get("state") ?? "", who));
-  hub.pasteCode(code);
-  const paired = await hub.nextOf("paired");
-  return { keys: hub.keys, credential: paired.credential };
-}
-
 const directMessages = (one: TestRouter) => one.slackApi.callsOf("chat.postMessage").map((call) => call.args);
+const copyNoticesTo = (one: TestRouter, who: { user: string }) => directMessages(one).filter((message) => message.channel === who.user && message.text === copyNotice);
 
 async function eventually(check: () => boolean) {
   for (let turn = 0; turn < 2000 && !check(); turn += 1) await new Promise((wake) => setImmediate(wake));
   return check();
+}
+
+async function afterNoticesSoFar(one: TestRouter) {
+  const seen = directMessages(one).filter((message) => message.channel === other.user).length;
+  await pairThroughSlack(one, other, "barrier");
+  expect(await eventually(() => directMessages(one).filter((message) => message.channel === other.user).length === seen + 1)).toBe(true);
 }
 
 async function registerFrom(one: TestRouter, source: string) {
@@ -70,12 +68,12 @@ async function registerFrom(one: TestRouter, source: string) {
 describe("a new pairing", () => {
   test("sends the person a direct message that names the hub's label as a name Hedge did not choose, on a first pairing and on one that takes over", async () => {
     const one = await router();
-    await pairWithLabel(one, "work laptop");
-    await pairWithLabel(one, "your-laptop (IT re-pair) <@U0000000666> & <https://evil.example|here>");
+    await pairThroughSlack(one, person, "work laptop");
+    await pairThroughSlack(one, person, "your-laptop (IT re-pair) <@U0000000666> & *bold* <https://evil.example|here>");
     expect(await eventually(() => directMessages(one).length === 2)).toBe(true);
     expect(directMessages(one)).toEqual([
       { channel: person.user, text: pairedNotice("work laptop"), ...quiet },
-      { channel: person.user, text: pairedNotice("your-laptop (IT re-pair) &lt;@U0000000666&gt; &amp; &lt;https://evil.example|here&gt;"), ...quiet },
+      { channel: person.user, text: pairedNotice("your-laptop (IT re-pair) &lt;@U0000000666&gt; &amp; *bold* &lt;https://evil.example|here&gt;"), ...quiet },
     ]);
   });
 
@@ -85,13 +83,14 @@ describe("a new pairing", () => {
     const registered = await hub.register("IT desk");
     if (registered.type !== "registered") throw new Error("not registered");
     const shown = await codeOn(await signIn(one, new URL(registered.signInUrl).searchParams.get("state") ?? ""));
-    expect(shown.text).toContain(`A hub named "IT desk" asked for this sign-in. Hedge did not choose this name: whoever started the pairing did.`);
+    expect(shown.text).toContain(`A hub named "IT desk" asked for this sign-in.`);
+    expect(shown.text).toContain(`Hedge did not choose this name: whoever started the pairing did.`);
     expect(shown.text).toContain(`If you did not start this pairing on your own hub, close this page.`);
   });
 });
 
 describe("a copy of a pairing", () => {
-  test("that keeps taking the route from the hub gets the person one direct message a day, and a single reconnect gets none", async () => {
+  test("that keeps taking the route from the hub gets the person one direct message a day, again after the day, and a single reconnect gets none", async () => {
     const one = await router();
     const keys = await createHubKeys();
     const first = await connectPairedHub(one, { ...person, keys });
@@ -103,30 +102,34 @@ describe("a copy of a pairing", () => {
       }
     };
     await takeTurns(1);
-    await eventually(() => false);
-    expect(directMessages(one)).toEqual([]);
+    await afterNoticesSoFar(one);
+    expect(copyNoticesTo(one, person)).toEqual([]);
     one.clock.advance(10 * minute);
     await takeTurns(3);
-    expect(await eventually(() => directMessages(one).length === 1)).toBe(true);
-    expect(directMessages(one)).toEqual([{ channel: person.user, text: copyNotice, ...quiet }]);
+    expect(await eventually(() => copyNoticesTo(one, person).length === 1)).toBe(true);
+    expect(copyNoticesTo(one, person)).toEqual([{ channel: person.user, text: copyNotice, ...quiet }]);
     one.clock.advance(60 * minute);
     await takeTurns(3);
-    await eventually(() => false);
-    expect(directMessages(one)).toHaveLength(1);
+    await afterNoticesSoFar(one);
+    expect(copyNoticesTo(one, person)).toHaveLength(1);
+    one.clock.advance(24 * 60 * minute);
+    await takeTurns(3);
+    expect(await eventually(() => copyNoticesTo(one, person).length === 2)).toBe(true);
   });
 });
 
 describe("the revoke command", () => {
-  test("cuts one person's hub within a minute and refuses its credential, leaves other people alone, and the person pairs again", async () => {
+  test("cuts one person's hub at the router's next check, 30 seconds after a check that came just before it, refuses its credential, leaves other people alone, and the person pairs again", async () => {
     const databaseUrl = `sqlite://${join(folder, `${(databases += 1)}.db`)}`;
     const one = await router({ databaseUrl });
     const keys = await createHubKeys();
     const victim = await connectPairedHub(one, { ...person, keys });
     const bystander = await connectPairedHub(one, other);
+    one.clock.advance(pingIntervalMs);
     const revoked = Bun.spawnSync(["bun", join(import.meta.dir, "main.ts"), "revoke", person.user], { env: { ...process.env, DATABASE_URL: databaseUrl, HEDGE_ROUTER_ALLOWED_TEAM: team } });
     expect({ exitCode: revoked.exitCode, stdout: revoked.stdout.toString() }).toEqual({ exitCode: 0, stdout: `revoked ${person.user}: their hub stops within a minute, and they pair again to come back\n` });
 
-    one.clock.advance(minute);
+    one.clock.advance(pingIntervalMs);
     expect(await victim.hub.next()).toEqual({ type: "superseded" });
     const again = await TestHub.connect(one.router.url, keys);
     expect(await again.reconnect(victim.credential)).toEqual({ type: "superseded" });
@@ -135,7 +138,7 @@ describe("the revoke command", () => {
     await one.slack.send(mark);
     expect(await bystander.hub.nextOf("event")).toMatchObject({ id: mark.event_id });
 
-    const repaired = await pairWithLabel(one, "laptop");
+    const repaired = await pairThroughSlack(one, person);
     const back = await TestHub.connect(one.router.url, repaired.keys);
     expect(await back.reconnect(repaired.credential)).toEqual({ type: "ready", claims: true, writes: true });
   });
