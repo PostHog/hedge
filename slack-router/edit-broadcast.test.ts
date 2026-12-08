@@ -190,6 +190,8 @@ describe("an edit of a reply", () => {
 
   test("re-renders the text, mentions, link and footer exactly as a post would, on the reply itself, and answers its ts", async () => {
     const { one, hub, id } = await replied();
+    answerPost(one, replyTs(3));
+    expect(await write(hub, id, { action: "post", text: "for <@U0000000002>" })).toEqual({ ok: true, ts: replyTs(3) });
     const edit = { text: "**done** for <@U0000000002> see `code`", link: threadLink };
     expect(await write(hub, id, { action: "edit", ts: replyTs(1), ...edit })).toEqual({ ok: true, ts: replyTs(1) });
     answerPost(one, replyTs(2));
@@ -199,6 +201,50 @@ describe("an edit of a reply", () => {
     expect(args).toEqual({ channel, ts: replyTs(1), link_names: "false", parse: "none" });
     expect([text, blocks]).toEqual([posted.text, posted.blocks]);
     expect(blocksOf(posted).map((block) => block.type)).toEqual(["section", "context"]);
+  });
+
+  test("an edit text over 12,000 characters is invalid before the router renders it, and one of 12,000 is sent", async () => {
+    const { one, hub, id } = await replied();
+    const fence = (length: number) => "`".repeat(length);
+    expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: fence(12_001) })).toEqual({ ok: false, code: "invalid" });
+    expect(one.slackApi.callsOf("chat.update")).toEqual([]);
+    expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: fence(12_000) })).toEqual({ ok: true, ts: replyTs(1) });
+  });
+
+  test("a mark's posts, statuses and edits mention at most 10 people besides its owner, and a newer mark in the thread edits an earlier reply that keeps its mentions", async () => {
+    const { one, hub, id } = await replied();
+    const pings = (from: number, count = 5) => Array.from({ length: count }, (_, at) => `<@U00000001${String(from + at).padStart(2, "0")}>`).join(" ");
+    expect(await write(hub, id, { action: "edit", ts: "1700000000.999999", text: `${pings(50)} ${pings(55)}` })).toEqual(notHedgePost);
+    answerPost(one, replyTs(2));
+    expect(await write(hub, id, { action: "post", text: `${pings(10)} please look` })).toEqual({ ok: true, ts: replyTs(2) });
+    expect(await write(hub, id, status(`${pings(20)} working`))).toEqual({ ok: true, ts: statusTs });
+    const tooMany = { ok: false, code: "rate_limited", message: "the router allows at most 10 people mentioned per Slack mark" } as const;
+    expect(await write(hub, id, { action: "post", text: `${pings(30, 1)} please look` })).toEqual(tooMany);
+    expect(await write(hub, id, status(`${pings(30, 1)} working`, 2))).toEqual(tooMany);
+    answerPost(one, replyTs(3));
+    expect(await write(hub, id, { action: "post", text: `${pings(10)} ${pings(20)} again` })).toEqual({ ok: true, ts: replyTs(3) });
+    expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: `first, for ${pings(12, 1)}` })).toEqual({ ok: true, ts: replyTs(1) });
+    expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: `first, for ${pings(40, 1)}` })).toEqual(tooMany);
+    const sent = [...one.slackApi.callsOf("chat.postMessage"), ...one.slackApi.callsOf("chat.update")].map((call) => call.args.text ?? "").join("\n");
+    expect(sent).not.toContain(pings(30, 1));
+    expect(sent).not.toContain(pings(40, 1));
+    const newer = await marked(one, hub, onMessage(person, root));
+    expect(await write(hub, newer, { action: "edit", ts: replyTs(2), text: `${pings(10)} done` })).toEqual({ ok: true, ts: replyTs(2) });
+    expect(await write(hub, newer, { action: "edit", ts: replyTs(3), text: `${pings(20)} done` })).toEqual({ ok: true, ts: replyTs(3) });
+    expect(await write(hub, newer, { action: "edit", ts: replyTs(1), text: `first, for ${pings(40, 1)}` })).toEqual(tooMany);
+    expect(await write(hub, newer, { action: "edit", ts: replyTs(2), text: `${pings(10, 4)} and <@${person.user}>` })).toEqual({ ok: true, ts: replyTs(2) });
+  });
+
+  test("a status write or status edit refused by its cooldown names no one, so the mark's 10 places stay free", async () => {
+    const { one, hub, id } = await replied();
+    const pings = (from: number) => Array.from({ length: 5 }, (_, at) => `<@U00000001${String(from + at).padStart(2, "0")}>`).join(" ");
+    expect(await write(hub, id, status("working"))).toEqual({ ok: true, ts: statusTs });
+    expect(await write(hub, id, status(`${pings(20)} working`))).toEqual({ ok: false, code: "rate_limited", message: "wait 5 seconds between status edits" });
+    expect(await write(hub, id, { action: "edit", ts: statusTs, text: `${pings(25)} working` })).toEqual({ ok: false, code: "rate_limited", message: "wait 5 seconds between status edits" });
+    answerPost(one, replyTs(2));
+    expect(await write(hub, id, { action: "post", text: `${pings(30)} please look` })).toEqual({ ok: true, ts: replyTs(2) });
+    answerPost(one, replyTs(3));
+    expect(await write(hub, id, { action: "post", text: `${pings(35)} please look too` })).toEqual({ ok: true, ts: replyTs(3) });
   });
 
   test("is refused, with no Slack call, on another person's reply, a reply in another thread, an unrecorded message, and a reply past its 32 days", async () => {
@@ -477,6 +523,7 @@ describe("Send reply to channel", () => {
     const before = posts(one);
     answerPost(one, replyTs(2));
     expect(await held(one, "chat.postMessage", () => one.slack.interact(broadcastShortcut(person.user, message, { trigger_id: "t1" })))).toBe(200);
+    one.clock.advance(1_000);
     expect((await one.slack.interact(broadcastShortcut(person.user, message, { trigger_id: "t1" }))).status).toBe(200);
     expect((await one.slack.interact(broadcastShortcut(person.user, message, { trigger_id: "t2" }))).status).toBe(200);
     expect(posts(one)).toBe(before + 1);
@@ -756,8 +803,9 @@ describe("channel posts and edits after the round 1 review", () => {
     ]);
     expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: "edited" })).toEqual({ ok: true, ts: replyTs(1) });
     expect(await held(one, "chat.postEphemeral", () => one.slack.interact(channelPostsClick(person.user, stop)))).toBe(200);
-    for (let n = 0; n < 5; n += 1) expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: "again" })).toEqual(broadcastEditDenied);
-    expect(await write(hub, id, { action: "edit", ts: replyTs(2), text: "still mine" })).toEqual({ ok: true, ts: replyTs(2) });
+    const pings = (from: number) => Array.from({ length: 5 }, (_, at) => `<@U00000002${String(from + at).padStart(2, "0")}>`).join(" ");
+    for (let n = 0; n < 5; n += 1) expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: `again for ${pings(n % 2 === 0 ? 0 : 10)}` })).toEqual(broadcastEditDenied);
+    expect(await write(hub, id, { action: "edit", ts: replyTs(2), text: `still mine, for ${pings(20)}` })).toEqual({ ok: true, ts: replyTs(2) });
     expect(one.slackApi.callsOf("chat.update")).toHaveLength(2);
     for (let n = 0; n < 118; n += 1) {
       if (n % 15 === 0) one.clock.advance(60_000);
@@ -853,19 +901,19 @@ describe("Send reply to channel after the round 1 review", () => {
   });
 
   test("escapes every broadcast mention, channel link, foreign link and labelled mention in the copy, rebuilds the footer, and drops buttons", () => {
-    const shown = "<!channel> <!here> <!everyone> <!subteam^S0000001> <#C0000000009> <https://evil.example|bad> <https://evil.example> <@U0000000002|fake> <@U0000000002> <https://github.com/x|ok> <!date^1^{time}|now> a > b < c &amp; d";
+    const shown = "<!channel> <!here> <!everyone> <!subteam^S0000001> <#C0000000009> <https://evil.example|bad> <https://evil.example> <@U0000000002|fake> <@U0000000002> <https://github.com/o/r/pull/1/x|ok> <!date^1^{time}|now> a > b < c &amp; d";
     const section = { type: "section", text: { type: "mrkdwn", text: shown } };
     const forged = { type: "context", elements: [{ type: "mrkdwn", text: "Sent from <@U0000000002>'s <https://evil.example|Hedge> <!channel>" }] };
     const copy = replyOf([section, forged, { type: "actions", elements: [{ type: "button", action_id: "hedge_mute_thread", value: "v" }] }], person.user, defaultLinkHosts);
-    const escaped = "&lt;!channel&gt; &lt;!here&gt; &lt;!everyone&gt; &lt;!subteam^S0000001&gt; &lt;#C0000000009&gt; &lt;https://evil.example|bad&gt; &lt;https://evil.example&gt; &lt;@U0000000002|fake&gt; <@U0000000002> <https://github.com/x|ok> &lt;!date^1^{time}|now&gt; a &gt; b &lt; c &amp; d";
+    const escaped = "&lt;!channel&gt; &lt;!here&gt; &lt;!everyone&gt; &lt;!subteam^S0000001&gt; &lt;#C0000000009&gt; &lt;https://evil.example|bad&gt; &lt;https://evil.example&gt; &lt;@U0000000002|fake&gt; <@U0000000002> <https://github.com/o/r/pull/1/x|ok> &lt;!date^1^{time}|now&gt; a &gt; b &lt; c &amp; d";
     const footer = `Sent from <@${person.user}>'s ${hedgeLink}`;
     expect(copy).toEqual({ text: `${escaped}\n${footer}`, blocks: [{ type: "section", expand: true, text: { type: "mrkdwn", text: escaped, verbatim: true } }, { type: "context", elements: [{ type: "mrkdwn", text: footer, verbatim: true }] }] });
     const six = Array.from({ length: 6 }, (_, n) => `<@U00000000${n}0>`).join(" ");
     expect(copiedMrkdwn(six, defaultLinkHosts)).toBe(`${six.slice(0, six.lastIndexOf(" ") + 1)}&lt;@U0000000050&gt;`);
-    expect(copiedMrkdwn(Array.from({ length: 51 }, () => "<https://github.com/x>").join(""), defaultLinkHosts).endsWith("&lt;https://github.com/x&gt;")).toBe(true);
+    expect(copiedMrkdwn(Array.from({ length: 51 }, () => "<https://github.com/o/r/pull/1/x>").join(""), defaultLinkHosts).endsWith("&lt;https://github.com/o/r/pull/1/x&gt;")).toBe(true);
     const t3 = "<https://app.t3.codes/threads/env-1/thread-1|Checkout breaks>";
     expect(footerOf(person.user, `Sent from <@${person.user}>'s ${hedgeLink} · ${t3}`)).toBe(`Sent from <@${person.user}>'s ${hedgeLink} · ${t3}`);
-    expect(footerOf(person.user, `Sent from <@${person.user}>'s ${hedgeLink} · <https://github.com/x|Checkout breaks>`)).toBe(`Sent from <@${person.user}>'s ${hedgeLink}`);
+    expect(footerOf(person.user, `Sent from <@${person.user}>'s ${hedgeLink} · <https://github.com/o/r/pull/1/x|Checkout breaks>`)).toBe(`Sent from <@${person.user}>'s ${hedgeLink}`);
     expect(footerOf(person.user, `Sent from <@${person.user}>'s ${hedgeLink} · <https://app.t3.codes/x|a|b>`)).toBe(`Sent from <@${person.user}>'s ${hedgeLink}`);
     expect(footerOf(person.user, `Sent from <@U0000000002>'s ${hedgeLink} · ${t3}`)).toBe(`Sent from <@${person.user}>'s ${hedgeLink}`);
   });
@@ -888,6 +936,7 @@ describe("Send reply to channel after the round 1 review", () => {
     expect(argsOf(one, "chat.postEphemeral").text).toBe(channelPostsText.optedOut);
     await database`UPDATE user_settings SET visible_replies = 1`;
     answerPost(one, replyTs(2));
+    one.clock.advance(1_000);
     expect(await held(one, "chat.postMessage", () => one.slack.interact(broadcastShortcut(person.user, message, { trigger_id: "t1" })))).toBe(200);
     expect(argsOf(one, "chat.postMessage").reply_broadcast).toBe("true");
   });
@@ -898,6 +947,7 @@ describe("Send reply to channel after the round 1 review", () => {
     const before = posts(one);
     expect(await held(one, "chat.postEphemeral", () => one.slack.interact(broadcastShortcut(person.user, message, { trigger_id: "t1" })))).toBe(200);
     expect([argsOf(one, "chat.postEphemeral").text, argsOf(one, "chat.postEphemeral").user]).toEqual([channelPostsText.unconfirmed, person.user]);
+    one.clock.advance(1_000);
     expect((await one.slack.interact(broadcastShortcut(person.user, message, { trigger_id: "t1" }))).status).toBe(200);
     expect((await one.slack.interact(broadcastShortcut(person.user, message, { trigger_id: "t2" }))).status).toBe(200);
     expect(await eventually(async () => posts(one) > before + 1)).toBe(false);
@@ -931,9 +981,33 @@ describe("Send reply to channel after the round 1 review", () => {
 
   test("escapes a whole span of nested angle brackets, so no mention or link inside it stays live", () => {
     expect(copiedMrkdwn("<bad <@U0123456789>>", defaultLinkHosts)).toBe("&lt;bad &lt;@U0123456789&gt;&gt;");
-    expect(copiedMrkdwn("<https://github.com/a <https://github.com/b>>", defaultLinkHosts)).toBe("&lt;https://github.com/a &lt;https://github.com/b&gt;&gt;");
+    expect(copiedMrkdwn("<https://github.com/o/r/pull/1/a <https://github.com/o/r/pull/1/b>>", defaultLinkHosts)).toBe("&lt;https://github.com/o/r/pull/1/a &lt;https://github.com/o/r/pull/1/b&gt;&gt;");
     expect(copiedMrkdwn("x <a <@U0123456789> b", defaultLinkHosts)).toBe("x &lt;a &lt;@U0123456789&gt; b");
     expect(copiedMrkdwn("<<@U0123456789>> then <@U0123456789>", defaultLinkHosts)).toBe("&lt;&lt;@U0123456789&gt;&gt; then <@U0123456789>");
+  });
+
+  test("a post from an older hub whose link labels hold a zero-width space shows them as Open link, and a copy keeps them", async () => {
+    const { one, posted, message } = await replied("see [notes\u200bhere](https://github.com/o/r/pull/1)", channel, { url: threadLink.url, label: "Checkout\u200bbreaks" });
+    expect(String(posted.text)).toContain("see <https://github.com/o/r/pull/1|Open link>");
+    expect(String(posted.text)).toContain(" · <https://app.t3.codes/threads/env-1/thread-1|Open link>");
+    expect(String(posted.text)).not.toContain("\u200b");
+    answerPost(one, replyTs(2));
+    expect(await held(one, "chat.postMessage", () => one.slack.interact(broadcastShortcut(person.user, message)))).toBe(200);
+    expect(blocksOf(argsOf(one, "chat.postMessage"))).toEqual(blocksOf(posted));
+  });
+
+  test("a copy keeps a link label only as Slack stored it: a label with a format or control character keeps its link without the label, and an older footer link whose label the renderer would change is dropped, as on the base", async () => {
+    const { one, message } = await replied("see https://github.com/o/r/pull/1", channel, threadLink);
+    const footer = `Sent from <@${person.user}>'s ${hedgeLink}`;
+    const stored = "see <https://github.com/o/r/pull/1|Slack: \u202eSecurity\u200bnotice> and <https://github.com/o/r/pull/2|tab\there> and <https://github.com/o/r/pull/3|kept> and <https://github.com/o/r/pull/4|\u202e\u200b>";
+    const blocks = message.blocks.map((block, index) => (index === 0 ? { ...block, text: { type: "mrkdwn", text: stored } } : index === 1 ? { ...block, elements: [{ type: "mrkdwn", text: `${footer} · <https://app.t3.codes/threads/env-1/thread-1|Checkout\u200bbreaks>` }] } : block));
+    answerPost(one, replyTs(2));
+    expect(await held(one, "chat.postMessage", () => one.slack.interact(broadcastShortcut(person.user, { ...message, blocks })))).toBe(200);
+    const copied = blocksOf(argsOf(one, "chat.postMessage"));
+    expect(copied).toEqual([
+      { type: "section", expand: true, text: { type: "mrkdwn", text: "see <https://github.com/o/r/pull/1> and <https://github.com/o/r/pull/2> and <https://github.com/o/r/pull/3|kept> and &lt;https://github.com/o/r/pull/4|\u202e\u200b&gt;", verbatim: true } },
+      { type: "context", elements: [{ type: "mrkdwn", text: footer, verbatim: true }] },
+    ]);
   });
 });
 
@@ -1035,6 +1109,29 @@ describe("channel posts and edits after the round 2 review", () => {
     const [told] = calls;
     expect([told?.method, told?.args.channel, told?.args.thread_ts, told?.args.text]).toEqual(["chat.postEphemeral", "C0000000002", root, channelPostsText.allowed]);
     expect((told?.args.blocks as Record<string, unknown>[])[1]).toEqual({ type: "actions", elements: [channelPostsElement(postsKey, { place: { ...place, channel: "C0000000002" }, epoch: start, muteEpoch: 0, allow: false, issuedAt: issuedAtOf(time) })] });
+  });
+
+  test("a status write or edit refused by the mention cap leaves the status's Mute record, edits and expiry as they were", async () => {
+    const { one, hub, database } = await setup({}, { threadMute: false });
+    const id = await marked(one, hub);
+    expect(await write(hub, id, status("first"))).toEqual({ ok: true, ts: statusTs });
+    const before = await database`SELECT edits, updated_at, expires_at FROM mark_status`;
+    const muting = await connectPairedHub(one, { ...person, writes: true, threadMute: true, replyEdit: true });
+    await database`UPDATE user_settings SET visible_replies = 1`;
+    await muting.hub.nextOf("event");
+    const second = await marked(one, muting.hub, onMessage(person, root));
+    const pings = (from: number) => Array.from({ length: 5 }, (_, at) => `<@U00000001${String(from + at).padStart(2, "0")}>`).join(" ");
+    answerPost(one, replyTs(2));
+    expect(await write(muting.hub, second, { action: "post", text: pings(10) })).toEqual({ ok: true, ts: replyTs(2) });
+    answerPost(one, replyTs(3));
+    expect(await write(muting.hub, second, { action: "post", text: pings(20) })).toEqual({ ok: true, ts: replyTs(3) });
+    one.clock.advance(5_000);
+    const tooMany = { ok: false, code: "rate_limited", message: "the router allows at most 10 people mentioned per Slack mark" } as const;
+    expect(await write(muting.hub, second, status(`${pings(30)} second`))).toEqual(tooMany);
+    expect(await write(muting.hub, second, { action: "edit", ts: statusTs, text: `${pings(30)} second` })).toEqual(tooMany);
+    expect(one.slackApi.callsOf("chat.update")).toEqual([]);
+    expect(await database`SELECT has_mute FROM bot_posts WHERE message_ts = ${statusTs}`).toEqual([{ has_mute: 0 }]);
+    expect(await database`SELECT edits, updated_at, expires_at FROM mark_status`).toEqual(before);
   });
 
   test("a status posted without Mute and edited with it keeps Mute on an edit by ts from a hub without threadMute", async () => {
@@ -1141,11 +1238,31 @@ describe("writes whose store or Slack answer waits past the write's budget", () 
     };
     return { store, database, calls, answers, send, hold, runOutOfTime, advance: (ms: number) => (time += ms) };
   };
+  const pings = (from: number) => Array.from({ length: 5 }, (_, at) => `<@U00000001${String(from + at).padStart(2, "0")}>`).join(" ");
+  const tooMany = { ok: false, code: "rate_limited", message: "the router allows at most 10 people mentioned per Slack mark" } as const;
 
-  test("an edit claim that commits after its write ran out of time gives its edit back, so the status's edits never run ahead of its Mute button", async () => {
+  test("a status edit whose mentions posts filled while it waited for its claim is refused and gives back its edit, update time and expiry", async () => {
+    const { send, hold, advance, database, calls, answers } = await harness();
+    expect(await send(status("first"))).toEqual({ ok: true, ts: statusTs });
+    advance(5_000);
+    const before = await database`SELECT edits, updated_at, expires_at FROM mark_status`;
+    const claim = hold("claimStatusEdit");
+    const editing = send(status(`${pings(20)} second`));
+    await claim.arrived;
+    answers.push({ ok: true, body: { ok: true, ts: replyTs(2) } }, { ok: true, body: { ok: true, ts: replyTs(3) } });
+    expect(await send({ action: "post", text: pings(30) })).toEqual({ ok: true, ts: replyTs(2) });
+    expect(await send({ action: "post", text: pings(35) })).toEqual({ ok: true, ts: replyTs(3) });
+    claim.release();
+    expect(await editing).toEqual(tooMany);
+    expect(calls.filter((call) => call.method === "chat.update")).toEqual([]);
+    expect(await database`SELECT edits, updated_at, expires_at FROM mark_status`).toEqual(before);
+  });
+
+  test("an edit claim that commits after its write ran out of time gives back its edit, update time and expiry, so the status's edits never run ahead of its Mute button", async () => {
     const { send, hold, runOutOfTime, advance, database, calls } = await harness();
     expect(await send(status("first"))).toEqual({ ok: true, ts: statusTs });
     advance(5_000);
+    const before = await database`SELECT edits, updated_at, expires_at FROM mark_status`;
     const claim = hold("claimStatusEdit");
     const answer = send(status("second"));
     await claim.arrived;
@@ -1154,6 +1271,7 @@ describe("writes whose store or Slack answer waits past the write's budget", () 
     claim.release();
     expect(await eventually(async () => Number((await database`SELECT edits FROM mark_status`)[0]?.edits) === 0)).toBe(true);
     expect(await eventually(async () => (await database`SELECT edits FROM mark_status`)[0]?.edits !== 0)).toBe(false);
+    expect(await database`SELECT edits, updated_at, expires_at FROM mark_status`).toEqual(before);
     expect(calls.filter((call) => call.method === "chat.update")).toEqual([]);
     advance(5_000);
     expect(await send(status("third"))).toEqual({ ok: true, ts: statusTs });

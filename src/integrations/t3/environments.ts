@@ -13,7 +13,7 @@ export type LinkedPullRequest = { host: string; repository: string; number: numb
 export type LinkedThread = {
   threadId: string; projectId: string; title: string; status: string; model: string;
   parentThreadId: string | null; relationshipToParent?: "fork" | "subagent" | null; settled: boolean; pinned?: boolean; snoozedUntil: string | null;
-  pullRequests?: LinkedPullRequest[]; itemCount: number; createdAt: string; updatedAt: string; providerInstanceId?: string;
+  pullRequests?: LinkedPullRequest[]; itemCount: number; createdAt: string; updatedAt: string; providerInstanceId?: string; runtimeMode?: string;
 };
 
 export type LinkedThreadDetail = LinkedThread & {

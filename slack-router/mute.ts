@@ -2,8 +2,8 @@ import type { Counts } from "./counts.ts";
 import { actionTsOf, clickDeadlineMs } from "./home.ts";
 import { muteAction, readMute, type MuteButton } from "./mute-button.ts";
 import { eventKey, type Person } from "./routes.ts";
-import type { SlackAnswer, SlackCall } from "./slack-api.ts";
-import { actorOf, retrySecondsOf } from "./shortcuts.ts";
+import { retrySecondsOf, type SlackAnswer, type SlackCall } from "./slack-api.ts";
+import { actorOf } from "./shortcuts.ts";
 import type { After, Muting, Store, ThreadPlace } from "./store.ts";
 import { isSlackTs, quiet, writeBudgetMs, type QueueStatus } from "./writes.ts";
 
