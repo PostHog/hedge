@@ -47,9 +47,10 @@ test("--since keeps rows at or after the time, by at", async () => {
   const home = homeWith([gate("2026-11-30T23:59:59Z"), gate("2026-12-01T18:24:00Z", { commit: commit("c") }), unlanded]);
   const { lines } = await gates(home, ["--since", "2026-12-01T18:24:00Z"]);
   expect(lines.map((line) => line.split(" ")[0])).toEqual(["2026-12-01T18:24:00Z", "2026-12-03T09:00:00Z"]);
-  for (const since of ["last week", "2026-02-30T00:00:00Z", "2026-12-01T18:24:00.000001Z", "2026-12-01T18:24:00+01:00"]) {
-    await expect(gates(home, ["--since", since])).rejects.toThrow("--since takes a UTC time");
+  for (const since of ["last week", "2026-02-30T00:00:00Z", "2026-12-01T18:24:00.000001Z", "2026-12-01T18:24:00+01:00", "2026-12-01T18Z"]) {
+    await expect(gates(home, ["--since", since])).rejects.toThrow(new Error("--since takes a UTC time with at most three digits after the seconds, such as 2026-12-01T18:24:00Z. Run hedge decision --help"));
   }
+  expect((await gates(home, ["--since", "2026-12-01T18:24Z"])).lines.map((line) => line.split(" ")[0])).toEqual(["2026-12-01T18:24:00Z", "2026-12-03T09:00:00Z"]);
   expect((await gates(home, ["--since", "2026-12-01T18:24:00+00:00"])).lines.map((line) => line.split(" ")[0])).toEqual(["2026-12-01T18:24:00Z", "2026-12-03T09:00:00Z"]);
   expect((await gates(home, ["--since", "2026-12-01T18:24:00.001Z"])).lines.map((line) => line.split(" ")[0])).toEqual(["2026-12-03T09:00:00Z"]);
 });
@@ -58,8 +59,9 @@ test("--json prints every field of each row, a row without landed included, and 
   const held = gate("2026-12-02T11:00:00Z", { repository: "Example/Product", onEnd: true, agentGaps: ["d-2"] } as Partial<LedgerEvent>);
   const home = homeWith([decide, held, unlanded, gate("2026-12-04T08:00:00Z", { repository: "example/other" })]);
   const { lines } = await gates(home, ["--json", "--repo", "example/product"]);
+  expect((await gates(home, ["--repo", `${"a".repeat(39)}/product`])).lines).toEqual(["No gate rows."]);
   expect(lines.map((line) => JSON.parse(line))).toEqual([held, unlanded]);
-  for (const repo of ["", "product", "example/product#42", "../product", "example/*", "https://example.invalid/example/product"]) {
+  for (const repo of ["", "product", "example/product#42", "../product", "example/*", "https://example.invalid/example/product", `${"a".repeat(40)}/product`, "-example/product", "example-/product"]) {
     await expect(gates(home, ["--repo", repo])).rejects.toThrow(new Error("--repo takes owner/repo, such as PostHog/hedge. Run hedge decision --help"));
   }
 });

@@ -58,8 +58,8 @@ list prints the decisions as decision lines with their ids. Run it before you as
 gates prints the gate rows of the ledger, one per line: at, repository#pr, commit, passed or failed, landed, and
 machine. landed is true, false, or unset where the row has no landed field: rows from older builds, and the failed rows
 that hedge proof level set writes to end a gate pass. It reads the ledger the way list does and writes nothing.
---since keeps the rows whose at is at or after that UTC time, such as 2026-12-01T18:24:00Z or +00:00, with at most
-three digits after the seconds. --repo keeps one owner/repo, compared in lower case. --json prints each row as one JSON line with every field it holds. Use it to count the
+--since keeps the rows whose at is at or after that UTC time, such as 2026-12-01T18:24Z, 2026-12-01T18:24:00Z or
++00:00, with at most three digits after the seconds. --repo keeps one owner/repo with a GitHub owner name, compared in lower case. --json prints each row as one JSON line with every field it holds. Use it to count the
 pull-requests.gateOnCandidate trial: hedge proof candidate --help says how.
 void ends a decision whose condition HEAD no longer meets, such as when the judge fails it; then decide or ask again.
 It refuses the user's keep-owed: only their acceptance lifts it.
@@ -484,14 +484,14 @@ const gateLine = ({ at, repository, pr, commit, passed, landed, machine }: GateR
 function sinceTime(value: string | undefined) {
   if (value === undefined) return -Infinity;
   const time = Date.parse(value);
-  const exact = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d{1,3})?(?:Z|\+00:00)$/.exec(value);
-  if (!exact || Number.isNaN(time) || !new Date(time).toISOString().startsWith(exact[1]!)) throw new Error(`--since takes a UTC time with at most three digits after the seconds, such as 2026-12-01T18:24:00Z, not ${value}. Run hedge decision --help`);
+  const exact = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(?::\d{2}(?:\.\d{1,3})?)?(?:Z|\+00:00)$/.exec(value);
+  if (!exact || Number.isNaN(time) || !new Date(time).toISOString().startsWith(exact[1]!)) throw new Error("--since takes a UTC time with at most three digits after the seconds, such as 2026-12-01T18:24:00Z. Run hedge decision --help");
   return time;
 }
 
 function repoFilter(value: string | undefined) {
   if (value === undefined) return undefined;
-  if (!isScope(value) || value.includes("*")) throw new Error("--repo takes owner/repo, such as PostHog/hedge. Run hedge decision --help");
+  if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/[\w.-]{1,100}$/.test(value) || !isScope(value)) throw new Error("--repo takes owner/repo, such as PostHog/hedge. Run hedge decision --help");
   return value.toLowerCase();
 }
 
