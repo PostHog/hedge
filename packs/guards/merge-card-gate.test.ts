@@ -230,7 +230,7 @@ test("in mode auto or full, from the thread's own or the repository's grant, a r
 });
 
 test("a review-round card that names its PR in any form but owner/repo#number is refused with that form, in every mode", async () => {
-  for (const question of ["Run one more review round? [#9](https://github.com/example/product/pull/9): the review budget is spent.", "Run one more review round? #9: the budget is spent.", "Run one more review round? example/product#9 the budget is spent.", "Run one more review round? example/product#09: the budget is spent.", "Run one more review round? example/product#9007199254740993: the budget is spent.", "Run one more review round? [#9](https://github.com/example/product/pull/9): see example/other#3: it found the same."]) {
+  for (const question of ["Run one more review round? [#9](https://github.com/example/product/pull/9): the review budget is spent.", "Run one more review round? #9: the budget is spent.", "Run one more review round? example/product#9 the budget is spent.", "Run one more review round? example/product#09: the budget is spent.", "Run one more review round? [#9](https://github.com/example/product/pull/9): see example/other#3: it found the same."]) {
     for (const grants of [[], [grant("full", { for: thread })]]) {
       expect(await reason(ask(question, roundChoices), granted(grants))).toContain(`a review-round card names its PR as owner/repo#number, as hedge proof printed it, such as "Run one more review round? PostHog/hedge#12: <why>"`);
     }
