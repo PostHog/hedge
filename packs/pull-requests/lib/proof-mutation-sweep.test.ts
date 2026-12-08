@@ -77,7 +77,7 @@ test("the first final read of a critical PR names each changed production hunk t
   const refusal = await refused(finalRead(pr, reviewed));
 
   expect(refusal).toContain("example/product#42 is critical, so its first final read needs mutation-sweep evidence");
-  expect(refusal).toContain("No killed mutant covers:\n- lineup.txt:2\n- policy:1\n- shared.txt:2\nMutate each hunk");
+  expect(refusal).toContain(`No killed mutant covers:\n- lineup.txt:2\n- policy:1\n- ${colon}:1\n- shared.txt:2\nMutate each hunk`);
   expect(refusal).toContain("hedge proof run --kind mutation-sweep -- <your sweep command>");
   expect(reviewer.prompts().length).toBe(asked);
 });
@@ -96,7 +96,7 @@ test("a sweep that covers every changed production hunk lets the first final rea
   const { pr, reviewed, odd } = await reviewedPr(graded("critical"));
   expect((await sweep(pr, "killed feature.txt:1 by greet.test.ts")).code).toBe(0);
   expect(await refused(finalRead(pr, reviewed))).toContain("\n- names.txt:3\n");
-  expect((await sweep(pr, "killed shared.txt:2 by shared.test.ts", "killed names.txt:3 by names.test.ts", `killed ${quoted}:1 by send.test.ts`, `killed ${spaced}:1 by lead.test.ts`, "killed lineup.txt:2 by roster.test.ts", "killed lineup.txt:5 by roster.test.ts", "killed crlf.txt:1 by crlf.test.ts", "killed palette.txt:3 by colors.test.ts", "killed link.txt:1 by link.test.ts", "killed wire.txt:2 by wire.test.ts", `killed ${colon}:1 by policy.test.ts`, "killed policy:1 by policy.test.ts", `killed ${odd}:1 by odd.test.ts`)).code).toBe(0);
+  expect((await sweep(pr, "killed shared.txt:2 by shared.test.ts", "killed names.txt:3 by names.test.ts", `killed ${quoted}:1 by send.test.ts`, `killed ${spaced}:1 by lead.test.ts`, "killed lineup.txt:2 by roster.test.ts", "killed lineup.txt:5 by roster.test.ts", "killed crlf.txt:1 by crlf.test.ts", "killed palette.txt:3 by colors.test.ts", "killed link.txt:1 by link.test.ts", "killed wire.txt:2 by wire.test.ts", `equivalent ${colon}:1 because the policy is only shown`, "killed policy:1 by policy.test.ts", `killed ${odd}:1 by odd.test.ts`)).code).toBe(0);
 
   const first = await finalRead(pr, reviewed);
   const firstRead = await pr.git("rev-parse", "HEAD");

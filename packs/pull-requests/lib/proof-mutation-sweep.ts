@@ -17,8 +17,11 @@ export async function requireMutationSweep(home: string, head: ProofIdentity, ru
   const reason = sweepReason(gradeOf(body ?? readPullRequest(head, run).body));
   if (!reason) return;
   const hunks = changedHunks(head, run);
-  const paths = [...new Set(hunks.map(({ path }) => path))].sort((a, b) => b.length - a.length);
-  const covered = (await evidenceLines(home, head)).flatMap((line) => paths.flatMap((path) => namedLine(path, line)).slice(0, 1));
+  const paths = [...new Set(hunks.map(({ path }) => path))];
+  const covered = (await evidenceLines(home, head)).flatMap((line) => {
+    const named = paths.flatMap((path) => namedLine(path, line));
+    return named.length === 1 ? named : [];
+  });
   const uncovered = hunks.filter(({ path, start, end }) => !covered.some((named) => named.path === path && named.line >= start && named.line <= end));
   if (!uncovered.length) return;
   throw new Error(`${head.repository}#${head.pr} is ${reason}, so its first final read needs mutation-sweep evidence at HEAD ${head.commit.slice(0, 7)}: in each changed production hunk, a mutant that a test killed. No killed mutant covers:
