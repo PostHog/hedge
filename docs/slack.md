@@ -108,9 +108,9 @@ reaches the hub within a second, and the hub needs no public address.
    and the thread asks you before anything other people see. The prompt names
    your Slack member ID: only a message from that ID is yours, also when
    another person shows the same name. It fences another person's message
-   with backticks or tildes, longer than any run in the message of
-   characters other than letters and digits. Only the other fence mark also
-   ends a run.
+   with backticks or tildes, longer than any run, within one line of the
+   message, of characters other than letters and digits. Only the other
+   fence mark also ends a run.
 3. The shared app's bot reacts with `:eyes:`. The thread's first title is the
    start of your message. A reaction on another person's message gets the
    first title `Slack: reaction in <channel ID>`, never that person's words.
@@ -564,8 +564,9 @@ The picked thread gets one message with:
   the answer says that the message changed after you chose it. When the hub
   cannot check it, such as for a message longer than the router keeps, it
   sends nothing and says so;
-- the whole message, up to 40,000 characters. The router keeps no more, so
-  the hub sends nothing for a longer message, as above;
+- the whole message, up to 40,000 UTF-16 code units, where an emoji can
+  count as two. The router keeps no more, so the hub sends nothing for a
+  longer message, as above;
 - your instructions, when you wrote some. Without them, the thread takes the
   message as added context and asks you before anything other people see.
   The message and the Slack thread are only material for your instructions,

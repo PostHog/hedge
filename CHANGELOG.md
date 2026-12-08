@@ -12,8 +12,8 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   Hedge thread targets, names your Slack member ID. Only a message from that
   ID is yours, also when another person shows the same name.
 - Another person's message sits in a fence of backticks or tildes that is
-  longer than any run in the message of characters other than letters and
-  digits. Only the other fence mark also ends a run.
+  longer than any run, within one line of the message, of characters other
+  than letters and digits. Only the other fence mark also ends a run.
 - A reaction on another person's message gives the new thread the first
   title `Slack: reaction in <channel ID>`, never that person's words. The
   thread link under a reply drops format characters, such as a

@@ -1,11 +1,11 @@
-const letterOrDigit = /[\p{Lu}\p{Ll}\p{Lt}\p{Lo}\p{N}]/u;
+const letterOrDigit = /[\p{Lu}\p{Ll}\p{Lt}\p{Lo}\p{Nd}]/u;
 const ignorable = /\p{Default_Ignorable_Code_Point}/u;
 
 function longestRun(text: string, other: string) {
   let longest = 0;
   let run = 0;
   for (const character of text) {
-    run = character === other || (letterOrDigit.test(character) && !ignorable.test(character)) ? 0 : run + 1;
+    run = character === other || character === "\n" || (letterOrDigit.test(character) && !ignorable.test(character)) ? 0 : run + 1;
     if (run > longest) longest = run;
   }
   return longest;
