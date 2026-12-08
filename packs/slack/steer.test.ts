@@ -95,7 +95,7 @@ function rig(thread: Message[], { auth = ownerId, statePath = join(temp.make("st
   return { source, admit, state, told, reacted, written, logged, launches, sent, answers, statePath, launch, slack, untilLaunches, untilSends, later: (ms: number) => void (now += ms) };
 }
 
-const tokenIn = (text: string) => text.match(/--token ([0-9a-f]{64})/)?.[1];
+const tokenIn = (text: string) => text.match(/Your reply token is ([0-9a-f]{64})\./)?.[1];
 const hubStatePath = () => {
   const home = temp.make("home-");
   mkdirSync(join(home, ".local/state/hedge/slack"), { recursive: true, mode: 0o700 });
