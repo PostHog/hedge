@@ -324,6 +324,14 @@ describe("pairing registrations", () => {
     expect(await registerFrom(one, "2001:db8:1:3::a")).toMatchObject({ state: expect.any(String) });
   });
 
+  test("the 3 registrations of a source count the key the socket limit uses: the header's last entry, an IPv6 address by its /64 in any spelling, and an IPv4 address an IPv6 address carries", async () => {
+    const one = await router({ clientAddressHeader: testSourceHeader });
+    for (const source of ["2001:db8:1:2::a", "2001:DB8:1:2:0:0:0:b", "203.0.113.1, 2001:db8:1:2:ffff::c"]) expect(await registerFrom(one, source)).toMatchObject({ state: expect.any(String) });
+    expect(await registerFrom(one, "2001:0db8:0001:0002::d")).toEqual({ type: "code-refused", triesLeft: 0 });
+    for (const source of ["198.51.100.9", "::ffff:198.51.100.9", "2001:db8:9::1, 198.51.100.9"]) expect(await registerFrom(one, source)).toMatchObject({ state: expect.any(String) });
+    expect(await registerFrom(one, "::FFFF:c633:6409")).toEqual({ type: "code-refused", triesLeft: 0 });
+  });
+
   test("a registration from a source that is no bare IP address is refused and closed, so copies of one address with ports, brackets or zones get no buckets of their own", async () => {
     const one = await router({ clientAddressHeader: testSourceHeader });
     for (const source of ['"198.51.100.7"', "198.51.100.7:1111", "198.51.100.7:2222", "unknown", "[2001:db8::1]", "[2001:db8::1]:443", "2001:db8::1%eth0", '2001:db8::1%bad"tail', "[2001:db8::1:123456]", "2001:db8::a:b:c:d:10000"]) {
