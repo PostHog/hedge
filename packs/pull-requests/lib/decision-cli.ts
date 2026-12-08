@@ -55,10 +55,11 @@ ungraded PR, nor one over CI that ran for a ci gap, nor one under the user's kee
 that lapsed on a kind that stays open. When the hub cannot be reached to read the ledger back after the write, record
 prints "Maybe recorded" with the decision's id: look for that id with list before you record it again.
 list prints the decisions as decision lines with their ids. Run it before you ask.
-gates prints the gate rows of the ledger, one per line: at, repository#pr, commit, passed or failed, landed (true,
-false, or unset for a row from an older build), and machine. It reads the ledger the way list does and writes nothing.
---since keeps the rows whose at is at or after that time, such as 2026-12-01T18:24:00Z. --repo keeps one repository,
-compared in lower case. --json prints each row as one JSON line with every field it holds. Use it to count the
+gates prints the gate rows of the ledger, one per line: at, repository#pr, commit, passed or failed, landed, and
+machine. landed is true, false, or unset where the row has no landed field: rows from older builds, and the failed rows
+that hedge proof level set writes to end a gate pass. It reads the ledger the way list does and writes nothing.
+--since keeps the rows whose at is at or after that UTC time, such as 2026-12-01T18:24:00Z, with at most three digits
+after the seconds. --repo keeps one owner/repo, compared in lower case. --json prints each row as one JSON line with every field it holds. Use it to count the
 pull-requests.gateOnCandidate trial: hedge proof candidate --help says how.
 void ends a decision whose condition HEAD no longer meets, such as when the judge fails it; then decide or ask again.
 It refuses the user's keep-owed: only their acceptance lifts it.
@@ -483,16 +484,23 @@ const gateLine = ({ at, repository, pr, commit, passed, landed, machine }: GateR
 function sinceTime(value: string | undefined) {
   if (value === undefined) return -Infinity;
   const time = Date.parse(value);
-  if (!/^\d{4}-\d{2}-\d{2}T/.test(value) || Number.isNaN(time)) throw new Error(`--since takes an ISO time, such as 2026-12-01T18:24:00Z, not ${value}. Run hedge decision --help`);
+  const exact = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d{1,3})?Z$/.exec(value);
+  if (!exact || Number.isNaN(time) || !new Date(time).toISOString().startsWith(exact[1]!)) throw new Error(`--since takes a UTC time with at most three digits after the seconds, such as 2026-12-01T18:24:00Z, not ${value}. Run hedge decision --help`);
   return time;
+}
+
+function repoFilter(value: string | undefined) {
+  if (value === undefined) return undefined;
+  if (!/^[\w.-]+\/[\w.-]+$/.test(value)) throw new Error(`--repo takes owner/repo, such as PostHog/hedge, not "${value}". Run hedge decision --help`);
+  return value.toLowerCase();
 }
 
 async function gates(parsed: Parsed, context: DecisionContext, ledger: Ledger) {
   if (parsed.positional.length) throw new Error(`Unexpected argument ${parsed.positional[0]}. Run hedge decision --help`);
   const since = sinceTime(parsed.options.get("--since"));
-  const repo = parsed.options.get("--repo")?.toLowerCase();
+  const repo = repoFilter(parsed.options.get("--repo"));
   const shown = (await reachHub(() => ledger.read())).filter((event): event is GateResult =>
-    event.type === "gate" && Date.parse(event.at) >= since && (!repo || event.repository.toLowerCase() === repo));
+    event.type === "gate" && Date.parse(event.at) >= since && (repo === undefined || event.repository.toLowerCase() === repo));
   if (!shown.length && !parsed.flags.has("--json")) context.print("No gate rows.");
   for (const row of shown) context.print(parsed.flags.has("--json") ? JSON.stringify(row) : gateLine(row));
   return 0;

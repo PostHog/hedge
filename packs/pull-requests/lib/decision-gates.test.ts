@@ -47,7 +47,10 @@ test("--since keeps rows at or after the time, by at", async () => {
   const home = homeWith([gate("2026-11-30T23:59:59Z"), gate("2026-12-01T18:24:00Z", { commit: commit("c") }), unlanded]);
   const { lines } = await gates(home, ["--since", "2026-12-01T18:24:00Z"]);
   expect(lines.map((line) => line.split(" ")[0])).toEqual(["2026-12-01T18:24:00Z", "2026-12-03T09:00:00Z"]);
-  await expect(gates(home, ["--since", "last week"])).rejects.toThrow("--since takes an ISO time");
+  for (const since of ["last week", "2026-02-30T00:00:00Z", "2026-12-01T18:24:00.000001Z", "2026-12-01T18:24:00+01:00"]) {
+    await expect(gates(home, ["--since", since])).rejects.toThrow("--since takes a UTC time");
+  }
+  expect((await gates(home, ["--since", "2026-12-01T18:24:00.001Z"])).lines.map((line) => line.split(" ")[0])).toEqual(["2026-12-03T09:00:00Z"]);
 });
 
 test("--json prints every field of each row, a row without landed included, and --repo matches in lower case", async () => {
@@ -55,6 +58,7 @@ test("--json prints every field of each row, a row without landed included, and 
   const home = homeWith([decide, held, unlanded, gate("2026-12-04T08:00:00Z", { repository: "example/other" })]);
   const { lines } = await gates(home, ["--json", "--repo", "example/product"]);
   expect(lines.map((line) => JSON.parse(line))).toEqual([held, unlanded]);
+  for (const repo of ["", "product", "example/product#42"]) await expect(gates(home, ["--repo", repo])).rejects.toThrow("--repo takes owner/repo");
 });
 
 test("gates says when there is no gate row, and prints nothing in --json", async () => {
@@ -63,15 +67,20 @@ test("gates says when there is no gate row, and prints nothing in --json", async
   expect((await gates(home, ["--json"])).lines).toEqual([]);
 });
 
-test("gates reads the hub's ledger over SSH and writes nothing", async () => {
+test("gates reads the hub's ledger over SSH and leaves it as it was", async () => {
   const home = homeWith([]);
-  const commands: string[] = [];
-  const ssh = async (_host: string, command: string, stdin?: string) => {
-    commands.push(command);
-    return stdin === undefined ? { code: 0, stdout: ledgerText([decide, unlanded]), stderr: "" } : { code: 1, stdout: "", stderr: "no writes" };
+  const hub = homeWith([decide, unlanded]);
+  const before = readFileSync(join(hub, ".local/state/hedge/decisions.jsonl"), "utf8");
+  const hosts: string[] = [];
+  const ssh = async (host: string, command: string, stdin?: string) => {
+    hosts.push(host);
+    const child = Bun.spawn(["bash", "-c", command], { env: { HOME: hub, PATH: process.env.PATH }, stdin: stdin === undefined ? "ignore" : new Blob([stdin]), stdout: "pipe", stderr: "pipe" });
+    const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    return { code, stdout, stderr };
   };
   const { lines } = await gates(home, [], { HEDGE_SETTINGS: JSON.stringify({ "hub.alias": "hedge-hub" }) }, ssh);
   expect(lines).toEqual([`2026-12-03T09:00:00Z example/product#7 ${commit("b")} failed landed=unset node-2`]);
-  expect(commands).toHaveLength(1);
+  expect(hosts).toEqual(["hedge-hub"]);
+  expect(readFileSync(join(hub, ".local/state/hedge/decisions.jsonl"), "utf8")).toBe(before);
   expect(readFileSync(join(home, ".local/state/hedge/decisions.jsonl"), "utf8")).toBe("\n");
 });

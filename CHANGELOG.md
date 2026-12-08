@@ -9,10 +9,12 @@
   `repository#pr`, `commit`, passed or failed, `landed`, and `machine`. It
   reads the ledger on the hub, or on the machine without one, the same way
   `hedge decision list` does, and writes nothing.
-- `--since` keeps the rows whose `at` is at or after that time. `--repo`
-  keeps one repository, compared in lower case. `--json` prints each row as
-  one JSON line with every field it holds. A row from an older build without
-  `landed` still prints, as `landed=unset`.
+- `--since` keeps the rows whose `at` is at or after that UTC time, and
+  refuses a time it cannot compare exactly. `--repo` keeps one `owner/repo`,
+  compared in lower case. `--json` prints each row as one JSON line with every
+  field it holds. A row without `landed` still prints, as `landed=unset`:
+  rows from older builds, and the failed rows that `hedge proof level set`
+  writes to end a gate pass.
 - Count the `pull-requests.gateOnCandidate` trial with this command. The
   ledger guard still refuses an agent's own read of the ledger file over SSH.
 
