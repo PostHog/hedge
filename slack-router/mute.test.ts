@@ -722,7 +722,7 @@ describe("a click on Mute", () => {
   });
 
   test("on a status whose footer holds a 2,000 character link still marks the footer as muted", async () => {
-    const link = { url: `https://github.com/${"a".repeat(1_950)}`, label: "PR" };
+    const link = { url: `https://github.com/o/r/pull/1/${"a".repeat(1_938)}`, label: "PR" };
     const { one, value, message } = await muted({}, link);
     const shown = (message.blocks[1]?.elements as { text: string }[])[0]?.text ?? "";
     expect(shown.length).toBeGreaterThan(2_000);

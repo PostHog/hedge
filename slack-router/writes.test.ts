@@ -207,8 +207,8 @@ describe("ephemeral replies", () => {
   test("a top-level mention gets its reply in the channel without a thread, escaped, with Slack's own parsing off and only its checked link", async () => {
     const { one, hub } = await setup();
     const id = await marked(one, hub, appMention(person.team, person.user));
-    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "<!channel> & <@U0000000002> @here https://evil.example " }, { url: "https://github.com/a?b=1&c=2", label: "the PR | <now>\n" }] })).toEqual({ ok: true });
-    expect(one.slackApi.callsOf("chat.postEphemeral")[0]?.args).toEqual({ channel: "C0000000001", user: person.user, text: "&lt;!channel&gt; &amp; &lt;@U0000000002&gt; @here https://evil.example <https://github.com/a?b=1&amp;c=2|the PR ¦ &lt;now&gt;>", ...quiet });
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "<!channel> & <@U0000000002> @here https://evil.example " }, { url: "https://github.com/o/r/pull/1/a?b=1&c=2", label: "the PR | <now>\n" }] })).toEqual({ ok: true });
+    expect(one.slackApi.callsOf("chat.postEphemeral")[0]?.args).toEqual({ channel: "C0000000001", user: person.user, text: "&lt;!channel&gt; &amp; &lt;@U0000000002&gt; @here https://evil.example <https://github.com/o/r/pull/1/a?b=1&amp;c=2|the PR ¦ &lt;now&gt;>", ...quiet });
     expect(one.slackApi.callsOf("reactions.get")).toEqual([]);
   });
 
@@ -279,15 +279,15 @@ describe("ephemeral replies", () => {
   test("links go only to allowed https hosts without credentials, keep their canonical form, and the parts stay within 50, 2,000 characters and 3,900 UTF-8 bytes", async () => {
     const { one, hub } = await setup({ linkHosts: ["hedge.example"] });
     const id = await marked(one, hub, appMention(person.team, person.user));
-    for (const url of ["http://github.com/a", "https://evil.example/a", "https://user:pass@github.com/a", "https://github.com.evil.example/", "javascript:alert(1)", "https://github.com/a|<https://evil.example|x>"]) expect(await write(hub, id, { action: "ephemeral", parts: [{ url, label: "a" }] })).toEqual({ ok: false, code: "invalid" });
-    for (const label of ["", "\n\u0000", "x".repeat(201)]) expect(await write(hub, id, { action: "ephemeral", parts: [{ url: "https://github.com/a", label }] })).toEqual({ ok: false, code: "invalid" });
+    for (const url of ["http://github.com/o/r/pull/1/a", "https://evil.example/a", "https://user:pass@github.com/o/r/pull/1/a", "https://github.com.evil.example/", "javascript:alert(1)", "https://github.com/o/r/pull/1/a|<https://evil.example|x>"]) expect(await write(hub, id, { action: "ephemeral", parts: [{ url, label: "a" }] })).toEqual({ ok: false, code: "invalid" });
+    for (const label of ["", "\n\u0000", "x".repeat(201)]) expect(await write(hub, id, { action: "ephemeral", parts: [{ url: "https://github.com/o/r/pull/1/a", label }] })).toEqual({ ok: false, code: "invalid" });
     expect(await write(hub, id, { action: "ephemeral", parts: Array.from({ length: 51 }, () => ({ text: "a" })) })).toEqual({ ok: false, code: "invalid" });
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "&".repeat(401) }] })).toEqual({ ok: false, code: "invalid" });
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "&".repeat(400) }] })).toEqual({ ok: true });
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "界".repeat(1_301) }] })).toEqual({ ok: false, code: "invalid" });
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "界".repeat(1_300) }] })).toEqual({ ok: true });
-    expect(await write(hub, id, { action: "ephemeral", parts: [{ url: "https://hedge.example/x", label: "ok" }, { url: "https://GitHub.com/a b", label: "x".repeat(200) }] })).toEqual({ ok: true });
-    expect(one.slackApi.callsOf("chat.postEphemeral").map((call) => call.args.text)).toEqual(["&amp;".repeat(400), "界".repeat(1_300), `<https://hedge.example/x|ok><https://github.com/a%20b|${"x".repeat(200)}>`]);
+    expect(await write(hub, id, { action: "ephemeral", parts: [{ url: "https://hedge.example/x", label: "ok" }, { url: "https://GitHub.com/o/r/pull/1/a b", label: "x".repeat(200) }] })).toEqual({ ok: true });
+    expect(one.slackApi.callsOf("chat.postEphemeral").map((call) => call.args.text)).toEqual(["&amp;".repeat(400), "界".repeat(1_300), `<https://hedge.example/x|ok><https://github.com/o/r/pull/1/a%20b|${"x".repeat(200)}>`]);
   });
 
   test("a channel the bot is not in gets the reply as a direct message with an invite hint, and a direct message channel gets it without one", async () => {
@@ -553,6 +553,83 @@ describe("limits and Slack's answers", () => {
     expect(await write(hub, second, { action: "react", emoji: "eyes" })).toEqual({ ok: true });
   });
 
+  test("an invalid write counts toward the person's 20 writes a minute, so the router stops reading what it would refuse", async () => {
+    const { one, hub } = await setup();
+    const id = await marked(one, hub);
+    const answers: string[] = [];
+    for (let index = 0; index < 21; index += 1) {
+      const answer = await write(hub, id, { action: "post", text: " " });
+      answers.push(answer.ok ? "ok" : answer.code);
+    }
+    expect(answers).toEqual([...Array.from({ length: 20 }, () => "invalid"), "rate_limited"]);
+    one.clock.advance(60_000);
+    expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: true });
+  });
+
+  test("a hub whose writes the router refuses 40 times in a minute is closed, and a hub under that keeps its socket", async () => {
+    const { one, hub } = await setup();
+    const id = await marked(one, hub);
+    for (let index = 0; index < 39; index += 1) expect((await write(hub, id, { action: "post", text: " " })).ok).toBe(false);
+    one.clock.time -= 3_600_000;
+    one.clock.advance(60_000);
+    for (let index = 0; index < 39; index += 1) expect((await write(hub, id, { action: "post", text: " " })).ok).toBe(false);
+    expect((await write(hub, id, { action: "post", text: " " })).ok).toBe(false);
+    expect(await hub.closed).toEqual({ code: 1008, reason: "too many refused writes" });
+  });
+
+  test("refusals from Slack's waits and the router's shared status limit do not count toward the 40, and the person's status share does", async () => {
+    const perPerson = { ok: false, code: "rate_limited", message: "the router allows at most 20 writes per minute per person" } as const;
+    const status = { action: "status", statusKey: "0".repeat(32), text: "working" };
+    const closesAtForty = async (hub: Awaited<ReturnType<typeof setup>>["hub"], id: string) => {
+      for (let index = 0; index < 39; index += 1) expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual(perPerson);
+      expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual(perPerson);
+      expect(await hub.closed).toEqual({ code: 1008, reason: "too many refused writes" });
+    };
+
+    const held = await setup({ allowVisibleReplies: true });
+    await allowPosts(held.database);
+    const heldId = await marked(held.one, held.hub);
+    expect((await write(held.hub, heldId, status)).ok).toBe(true);
+    held.one.clock.advance(5_000);
+    held.one.slackApi.answerBot("chat.update", { ok: false, error: "ratelimited" }, 429, { "retry-after": "20" });
+    expect(await write(held.hub, heldId, status)).toMatchObject({ ok: false, code: "rate_limited" });
+    for (let index = 0; index < 9; index += 1) expect(await write(held.hub, heldId, status)).toEqual({ ok: false, code: "rate_limited", message: "Slack rate-limited status edits; wait before retrying" });
+    for (let index = 0; index < 9; index += 1) {
+      held.one.slackApi.answerBot("reactions.add", { ok: false, error: "ratelimited" }, 429, { "retry-after": "7" });
+      expect(await write(held.hub, heldId, { action: "react", emoji: "eyes" })).toMatchObject({ ok: false, code: "rate_limited" });
+    }
+    await closesAtForty(held.hub, heldId);
+
+    const shared = await setup({ allowVisibleReplies: true, statusLimits: { updatesPerMinute: 0 } });
+    await allowPosts(shared.database);
+    const sharedId = await marked(shared.one, shared.hub);
+    expect((await write(shared.hub, sharedId, status)).ok).toBe(true);
+    for (let index = 0; index < 19; index += 1) expect(await write(shared.hub, sharedId, status)).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 0 status edits per minute" });
+    await closesAtForty(shared.hub, sharedId);
+
+    const own = await setup({ allowVisibleReplies: true, statusLimits: { updatesPerPersonPerMinute: 0.5 } });
+    await allowPosts(own.database);
+    const ownId = await marked(own.one, own.hub);
+    expect((await write(own.hub, ownId, status)).ok).toBe(true);
+    own.one.clock.advance(5_000);
+    expect((await write(own.hub, ownId, status)).ok).toBe(true);
+    for (let index = 0; index < 18; index += 1) expect(await write(own.hub, ownId, status)).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 0.5 status edits per minute per person" });
+    for (let index = 0; index < 21; index += 1) expect(await write(own.hub, ownId, status)).toEqual(perPerson);
+    expect(await write(own.hub, ownId, status)).toEqual(perPerson);
+    expect(await own.hub.closed).toEqual({ code: 1008, reason: "too many refused writes" });
+  });
+
+  test("a post or status text over 12,000 characters is invalid before the router renders it", async () => {
+    const { one, hub, database } = await setup({ allowVisibleReplies: true });
+    await allowPosts(database);
+    const id = await marked(one, hub);
+    const fence = (length: number) => "`".repeat(length);
+    expect(await write(hub, id, { action: "post", text: fence(12_001) })).toEqual({ ok: false, code: "invalid" });
+    expect(await write(hub, id, { action: "status", statusKey: "0".repeat(32), text: fence(12_001) })).toEqual({ ok: false, code: "invalid" });
+    expect(slackWrites(one).filter((call) => call.method !== "reactions.get")).toEqual([]);
+    expect((await write(hub, id, { action: "post", text: fence(12_000) })).ok).toBe(true);
+  });
+
   test("a mark's quota starts when the mark is claimed, so writes refused before the claim neither use it nor end it early", async () => {
     const { one, hub } = await setup();
     const event = reactionAdded(person.team, person.user);
@@ -614,6 +691,33 @@ describe("limits and Slack's answers", () => {
     expect(await write(hub, ids[5] ?? "", { action: "react", emoji: "eyes" })).toEqual({ ok: true });
   });
 
+  test("a per-mark refusal after 39 counted refusals leaves the hub open, and the next counted refusal closes it", async () => {
+    const { one, hub } = await setup();
+    const first = await marked(one, hub);
+    const second = await marked(one, hub);
+    const held = one.slackApi.holdBot("reactions.add");
+    for (let index = 0; index < 5; index += 1) send(hub, second, { action: "react", emoji: "eyes" });
+    await held.arrived(5);
+    for (let index = 0; index < 39; index += 1) expect(await write(hub, first, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 5 writes at once per hub" });
+    held.release();
+    for (let index = 0; index < 5; index += 1) expect(await hub.nextOf("written")).toMatchObject({ ok: true });
+    for (let index = 0; index < 10; index += 1) expect(await write(hub, first, { action: "react", emoji: "eyes" })).toEqual({ ok: true });
+    expect(await write(hub, first, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 10 feedback writes per Slack mark" });
+    expect(await write(hub, first, { action: "post", text: " " })).toEqual({ ok: false, code: "invalid" });
+    expect(await hub.closed).toEqual({ code: 1008, reason: "too many refused writes" });
+  });
+
+  test("a hub refused 40 times at its 5 writes at once is closed", async () => {
+    const { one, hub } = await setup();
+    const id = await marked(one, hub);
+    const held = one.slackApi.holdBot("reactions.add");
+    for (let index = 0; index < 5; index += 1) send(hub, id, { action: "react", emoji: "eyes" });
+    await held.arrived(5);
+    for (let index = 0; index < 40; index += 1) expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 5 writes at once per hub" });
+    expect(await hub.closed).toEqual({ code: 1008, reason: "too many refused writes" });
+    held.release();
+  });
+
   test("the router runs 20 writes at once across all hubs; the next hub's write is rate_limited until one ends", async () => {
     const people = [1, 3, 4, 5, 6].map((index) => ({ team: person.team, user: `U000000000${index}` }));
     const { one, hub } = await setup();
@@ -625,7 +729,7 @@ describe("limits and Slack's answers", () => {
     for (const index of [0, 1, 2, 3]) for (let count = 0; count < 5; count += 1) send(hubs[index] as TestHub, ids[index] ?? "", { action: "react", emoji: "eyes" });
     await held.arrived(20);
     const last = hubs[4] as TestHub;
-    expect(await write(last, ids[4] ?? "", { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "the router is at its 20 in-flight writes limit" });
+    for (let index = 0; index < 40; index += 1) expect(await write(last, ids[4] ?? "", { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "the router is at its 20 in-flight writes limit" });
     held.release();
     for (const index of [0, 1, 2, 3]) for (let count = 0; count < 5; count += 1) expect(await (hubs[index] as TestHub).nextOf("written")).toMatchObject({ ok: true });
     expect(await write(last, ids[4] ?? "", { action: "react", emoji: "eyes" })).toEqual({ ok: true });

@@ -24,7 +24,7 @@ export type ThreadPlace = Person & { channel: string; rootTs: string };
 export type Muting = "muted" | "already" | "stale" | "unpaired";
 export type Unmuting = "unmuted" | "remuted" | "refused";
 export type Mute = { muted: boolean; epoch: number };
-export type ClaimedEdit = { statusTs: string; edits: number; epoch: number; previousUpdatedAt: number; hasMute: boolean };
+export type ClaimedEdit = { statusTs: string; edits: number; epoch: number; previousUpdatedAt: number; previousExpiresAt: number; hasMute: boolean };
 export type ChannelMove = { moved: number; to: string };
 export type BotPostKind = "post" | "status";
 export type BotPost = { team: string; channel: string; messageTs: string; user: string; rootTs: string; kind: BotPostKind; statusKey: string | null; broadcast: boolean; hasMute: boolean };
@@ -452,7 +452,7 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
         }
         const mute = await muteLocked(tx, place);
         if (mute.muted) return undefined;
-        const [before] = await tx<{ updated_at: unknown }[]>`SELECT updated_at FROM mark_status WHERE ${statusWhere(tx, place)} ${isPostgres ? tx`FOR UPDATE` : tx``}`;
+        const [before] = await tx<{ updated_at: unknown; expires_at: unknown }[]>`SELECT updated_at, expires_at FROM mark_status WHERE ${statusWhere(tx, place)} ${isPostgres ? tx`FOR UPDATE` : tx``}`;
         if (!before) return undefined;
         const [row] = await tx<{ status_ts: string; edits: unknown }[]>`
           UPDATE mark_status SET edits = edits + 1, updated_at = CAST(${at} AS BIGINT), expires_at = CAST(${at + statusLifetimeMs} AS BIGINT)
@@ -460,10 +460,10 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
           RETURNING status_ts, edits`;
         if (!row) return undefined;
         const [post] = await tx<{ has_mute: unknown }[]>`SELECT has_mute FROM bot_posts WHERE team = ${place.team} AND message_ts = ${row.status_ts} AND ${sameCanonical(tx, place.team, tx`bot_posts.channel`, place.channel)} LIMIT 1`;
-        return { statusTs: row.status_ts, edits: Number(row.edits), epoch: mute.epoch, previousUpdatedAt: Number(before.updated_at), hasMute: post === undefined ? true : Number(post.has_mute) === 1 };
+        return { statusTs: row.status_ts, edits: Number(row.edits), epoch: mute.epoch, previousUpdatedAt: Number(before.updated_at), previousExpiresAt: Number(before.expires_at), hasMute: post === undefined ? true : Number(post.has_mute) === 1 };
       }),
-    async releaseStatusEdit(place: StatusPlace, edits: number, previousUpdatedAt: number) {
-      await sql`UPDATE mark_status SET edits = edits - 1, updated_at = CAST(${previousUpdatedAt} AS BIGINT) WHERE ${statusWhere(sql, place)} AND state = 'live' AND edits = ${edits}`;
+    async releaseStatusEdit(place: StatusPlace, { edits, previousUpdatedAt, previousExpiresAt }: Pick<ClaimedEdit, "edits" | "previousUpdatedAt" | "previousExpiresAt">) {
+      await sql`UPDATE mark_status SET edits = edits - 1, updated_at = CAST(${previousUpdatedAt} AS BIGINT), expires_at = CAST(${previousExpiresAt} AS BIGINT) WHERE ${statusWhere(sql, place)} AND state = 'live' AND edits = ${edits}`;
     },
     async deletedStatus(place: StatusPlace) {
       await sql`UPDATE mark_status SET state = 'deleted', updated_at = CAST(${now()} AS BIGINT), expires_at = CAST(${now() + statusLifetimeMs} AS BIGINT) WHERE ${statusWhere(sql, place)}`;

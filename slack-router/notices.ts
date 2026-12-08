@@ -1,7 +1,6 @@
 import type { Counts } from "./counts.ts";
 import { keyOf, type Person } from "./routes.ts";
-import type { SlackAnswer, SlackCall } from "./slack-api.ts";
-import { openRetrySeconds } from "./shortcuts.ts";
+import { slackRetrySeconds, type SlackAnswer, type SlackCall } from "./slack-api.ts";
 import { slackText } from "./slack-text.ts";
 import { mayHaveSent, quiet, writeBudgetMs } from "./writes.ts";
 
@@ -9,9 +8,9 @@ const copyNoticeLimits = { replacements: 3, windowMs: 10 * 60_000, quietMs: 24 *
 const retrySecondsLimit = 3600;
 
 const retryMsOf = (retryAfter: string | undefined) => {
-  if (retryAfter === undefined || !/^\d+$/.test(retryAfter)) return openRetrySeconds.fallback * 1000;
+  if (retryAfter === undefined || !/^\d+$/.test(retryAfter)) return slackRetrySeconds.fallback * 1000;
   const seconds = Number(retryAfter);
-  return seconds > retrySecondsLimit ? undefined : Math.max(openRetrySeconds.min, seconds) * 1000;
+  return seconds > retrySecondsLimit ? undefined : Math.max(slackRetrySeconds.min, seconds) * 1000;
 };
 
 const pairedText = (label: string) =>

@@ -68,7 +68,7 @@ describe("name a model", () => {
     const result = await nameAModel("claude", agentCall({}), homeWith(agentsMd));
     expect(result.stderr).toContain("| Lookups: find files \\| logs and more | `claude-haiku-5-5` | medium |");
     expect(result.stderr).toContain("| Build | `gpt-6.2-sol` | high, fast priority tier |");
-    expect(result.stderr).toContain("| Review of code Claude wrote | `gpt-6.2-sol` | high |");
+    expect(result.stderr).toContain("| Review of code Claude wrote | `gpt-6.1-sol` | high |");
   });
 
   test("names the table's place when the instructions or their table are missing", async () => {

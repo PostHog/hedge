@@ -8,6 +8,8 @@ import type { LimitPerMinute } from "./source-limit.ts";
 import { writeBudgetMs, type StatusLimits } from "./writes.ts";
 import { fromBase64Url, toBase64Url, type HubToRouter, type RouterToHub, type SealedToken } from "./wire.ts";
 
+const BunWebSocket = WebSocket as unknown as new (url: URL, options: Bun.WebSocketOptions) => WebSocket;
+
 export type HubKeys = { signing: CryptoKeyPair; signingKey: string; encryption: CryptoKeyPair; encryptionKey: string };
 
 export async function createHubKeys(): Promise<HubKeys> {
@@ -25,7 +27,6 @@ export async function signNonce(keys: HubKeys, nonce: string) {
 }
 
 export type HubClose = { code: number; reason: string };
-type BunWebSocket = new (url: string | URL, options?: Bun.WebSocketOptions) => WebSocket;
 
 export class TestHub {
   private readonly frames: RouterToHub[] = [];
@@ -50,10 +51,10 @@ export class TestHub {
     });
   }
 
-  static async connect(routerUrl: URL, keys?: HubKeys, source?: string) {
+  static async connect(routerUrl: URL, keys?: HubKeys, source?: string | Record<string, string>) {
     const url = new URL("/hub", routerUrl);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-    const socket = new (WebSocket as BunWebSocket)(url, source === undefined ? undefined : { headers: { [testSourceHeader]: source } });
+    const socket = new BunWebSocket(url, { headers: typeof source === "string" ? { [testSourceHeader]: source } : source });
     await new Promise<void>((resolve, reject) => {
       socket.onopen = () => resolve();
       socket.onerror = () => reject(new Error("the router refused the hub socket"));

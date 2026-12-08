@@ -28,7 +28,8 @@ style.
 Give each finding a severity. A **blocker** breaks behavior users or callers
 rely on, loses or corrupts data, or opens a security hole on a path a real
 input takes. A **major** is a real bug or a contract break with a narrower
-reach. A **minor** or a **nit** is noted and needs no answer. Report a test
+reach. A missing test is a **minor**. A **minor** or a **nit** is noted and
+needs no answer. Report a test
 that breaks the outside-in test rule in the `TESTS:` block, without a
 severity: its fix is to rewrite or delete it.
 
