@@ -110,7 +110,9 @@ reaches the hub within a second, and the hub needs no public address.
    another person shows the same name. It fences another person's message
    with backticks or tildes, longer than any run, within one line of the
    message, of characters other than letters and digits. Only the other
-   fence mark also ends a run.
+   fence mark also ends a run. When the fence would make the prompt too
+   long for T3, Hedge cuts the message and says to read the rest with
+   `slack_read_thread`.
 3. The shared app's bot reacts with `:eyes:`. The thread's first title is the
    start of your message. A reaction on another person's message gets the
    first title `Slack: reaction in <channel ID>`, never that person's words.

@@ -16,7 +16,7 @@ import type { RouterWrite } from "./router-source.ts";
 import type { Admission } from "./shared.ts";
 import { SlackRefusal, type SlackApi } from "./slack.ts";
 import { replyCountOf, ThreadTooLong, UnreadableThread, type ReadThread, type ThreadRead } from "./thread-read.ts";
-import { checkTriggerState, finishShortcut, holdShortcut, markShortcutDispatched, ownerById, pendingShortcutsOf, replyTokensOf, UnsafeTriggerState, wasHandled, type Owner, type PendingShortcut } from "./trigger.ts";
+import { checkTriggerState, finishShortcut, holdShortcut, markShortcutDispatched, ownerById, pendingShortcutsOf, promptLimit, replyTokensOf, UnsafeTriggerState, wasHandled, type Owner, type PendingShortcut } from "./trigger.ts";
 
 export type ThreadRoute = { kind: "local" } | { kind: "node"; node: string } | { kind: "linked"; environmentId: string };
 export type OpenThread = { host: string; route: ThreadRoute; threadId: string; title: string; project: string; status: string; pullRequests: string[]; updatedAt: string; url?: string };
@@ -72,7 +72,7 @@ export function routeOf(environmentId: string | undefined, nodeOf: (environmentI
 
 export const catalogLimits = { freshMs: 20_000, staleMs: 120_000, searchMs: 1_800, machineMs: 15_000, recentMs: 30 * 60_000, recent: 2_000 };
 export const threadContextLimit = 60_000;
-export const promptLimit = 115_000;
+export { promptLimit };
 export const shortcutLimits = { running: 4, listing: 2, query: 200 };
 const eventLimits = { messageText: 40_000, instruction: 3_000, permalink: 2_000, owner: 100 };
 const verifyMs = 15_000;
