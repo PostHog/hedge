@@ -94,7 +94,7 @@ export const notAfter = (earlier: string, later: string) => earlier.padStart(20,
 
 function parentOf(answer: Extract<SlackAnswer, { ok: true }>, mark: WriteMark) {
   const message = answer.body.message;
-  if (answer.body.channel !== mark.channel || !isRecord(message) || message.ts !== mark.ts) return undefined;
+  if (answer.body.channel !== mark.muteChannel || !isRecord(message) || message.ts !== mark.ts) return undefined;
   if (message.thread_ts === undefined || message.thread_ts === mark.ts) return "";
   return isSlackTs(message.thread_ts) && notAfter(message.thread_ts, mark.ts) ? message.thread_ts : undefined;
 }
@@ -174,7 +174,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
   };
 
   const lookUpThread = async (writer: Writer, id: string, mark: WriteMark, signal: AbortSignal): Promise<Thread> => {
-    const answer = await slack("reactions.get", { channel: mark.channel, timestamp: mark.ts }, signal);
+    const answer = await slack("reactions.get", { channel: mark.muteChannel, timestamp: mark.ts }, signal);
     if (!answer.ok) return failureOf(answer);
     const parent = parentOf(answer, mark);
     if (parent === undefined) return unavailable;
@@ -380,17 +380,19 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     if (!mark || !live(mark)) return denied;
     if (prepared.action === "status") return status(writer, id, mark, prepared, threadMute, signal, live, attempt);
     if (prepared.action === "unmute") return unmute(writer, id, mark, prepared.unmuteKey, signal, live, attempt);
+    let reactionChannel = mark.muteChannel;
     if (prepared.action === "agent-react") {
       if (!(allowVisibleReplies && mark.visibleReplies)) return denied;
       const thread = await threadOf(writer, id, mark, signal);
       if (typeof thread !== "string") return thread;
       const gate = await visibleGate(writer, id, mark, thread, signal, live);
       if ("ok" in gate) return gate;
+      reactionChannel = gate.muteChannel;
     }
     if (prepared.action !== "post" && !charge(writer, id, mark, quotaOf(prepared))) return rateLimited;
     if ("emoji" in prepared) {
       const adds = prepared.action !== "unreact";
-      const answer = await slack(adds ? "reactions.add" : "reactions.remove", { channel: mark.channel, timestamp: mark.ts, name: prepared.emoji }, signal);
+      const answer = await slack(adds ? "reactions.add" : "reactions.remove", { channel: reactionChannel, timestamp: mark.ts, name: prepared.emoji }, signal);
       return answer.ok || answer.error === (adds ? "already_reacted" : "no_reaction") ? ok : failureOf(answer);
     }
     if (prepared.action === "post" && !(allowVisibleReplies && mark.visibleReplies)) return denied;

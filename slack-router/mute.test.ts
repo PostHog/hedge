@@ -564,6 +564,15 @@ describe("channel ID changes that Slack sends late or again", () => {
     for (const channel of [G1, C1, C2]) expect(await store.muteOf(at(channel))).toEqual({ muted: true, epoch: 0 });
   });
 
+  test("same-second chained moves A to B then B to C both advance to C", async () => {
+    const { store, at, aliases, rowsAt } = await movedStore();
+    expect(await store.moveMutedChannel(team, G1, C1, 100)).toEqual({ moved: 1, to: C1 });
+    expect(await store.moveMutedChannel(team, C1, C2, 100)).toEqual({ moved: 1, to: C2 });
+    expect(await aliases()).toEqual([[C1, C2, 100], [G1, C2, 100]]);
+    expect(await rowsAt()).toEqual([C2]);
+    for (const channel of [G1, C1, C2]) expect(await store.muteOf(at(channel))).toEqual({ muted: true, epoch: 0 });
+  });
+
   test("the alias table refuses a channel that points at itself", async () => {
     const url = databaseFile();
     const store = await openStore(url, { now: () => start, after: () => () => undefined, counts: createCounts(() => start, () => undefined) });
@@ -1523,6 +1532,17 @@ describe("a channel ID change on the router", () => {
     expect(await database`SELECT channel, muted FROM muted_threads`).toEqual([{ channel: "C0000000001", muted: 1 }]);
     expect(await database`SELECT channel, state FROM mark_status`).toEqual([{ channel: "G0000000001", state: "live" }]);
     expect(await write(hub, id, { action: "post", text: "hi" })).toEqual(mutedByOwner);
+  });
+
+  test("a reaction mark whose first write arrives after a rename resolves its thread and writes on the new channel ID", async () => {
+    const { one, hub } = await setup();
+    const id = await marked(one, hub, reactionAdded(team, person.user, { event: { type: "reaction_added", user: person.user, reaction: "eyes", item_user: "U0000000099", item: { type: "message", channel: "G0000000001", ts: root }, event_ts: "1700000000.000600" } }));
+    expect((await one.slack.send(channelIdChanged(team, "G0000000001", "C0000000001", "1700000000.000700"))).status).toBe(200);
+    expect(await write(hub, id, { action: "agent-react", emoji: "mag" })).toEqual({ ok: true });
+    expect(one.slackApi.callsOf("reactions.get").at(-1)?.args.channel).toBe("C0000000001");
+    expect(one.slackApi.callsOf("reactions.add").at(-1)?.args.channel).toBe("C0000000001");
+    expect(await write(hub, id, { action: "post", text: "after rename" })).toEqual({ ok: true });
+    expect(one.slackApi.callsOf("chat.postMessage").at(-1)?.args.channel).toBe("C0000000001");
   });
 
   test("lets a mark on the old ID see a mute on the new ID, mutes the new ID from an old button in the direct-message fallback, and unmutes it from the old mark", async () => {

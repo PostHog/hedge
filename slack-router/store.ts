@@ -420,7 +420,7 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
         const fromAlias = await aliasOf(from);
         if (from === to || (fromAlias && fromAlias.order >= order)) return { moved: 0, to: fromAlias?.to ?? from };
         const [incoming] = await tx<{ max_order: unknown }[]>`SELECT MAX(event_order) AS max_order FROM channel_aliases WHERE team = ${team} AND new_channel = ${from}`;
-        if (incoming?.max_order !== null && incoming?.max_order !== undefined && Number(incoming.max_order) >= order) return { moved: 0, to: from };
+        if (incoming?.max_order !== null && incoming?.max_order !== undefined && Number(incoming.max_order) > order) return { moved: 0, to: from };
         const toAlias = await aliasOf(to);
         const later = toAlias !== undefined && toAlias.order >= order;
         const target = later ? toAlias.to : to;
