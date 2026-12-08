@@ -224,26 +224,26 @@ describe("the Own-account balancing workflow", () => {
     expect(plan({ packs: ["hub"] }, hub).settings["hub.proxyAccounts"]).toBeUndefined();
   });
 
-  test("with it on, the hub gets the proxy, its balancer, its cost collector and report, and the route; a devbox gets only the route; the Mac gets nothing", () => {
+  test("with it on, the hub gets the proxy, its balancer, its cost collector and report, and the route; a devbox gets only the route and T3's security models; the Mac gets nothing", () => {
     const route = { checks: ["cli-proxy-client", "cli-proxy-codex"], config: ["claude:env.ANTHROPIC_BASE_URL", "claude:apiKeyHelper", "claude:env.ANTHROPIC_DEFAULT_HAIKU_MODEL", ...codexRoute] };
-    expect(proxyItems(plan(balancing, hub))).toEqual({ jobs: ["cli-proxy-balance: hedge cli-proxy-balance every 5m", "cost-collect: hedge cost collect every 5m", "cost-report: hedge cost report --last 1 every 1d"], steps: ["cli-proxy"], ...route, checks: ["cli-proxy-accounts", ...route.checks] });
-    expect(proxyItems(plan(balancing, devbox))).toEqual({ jobs: [], steps: [], ...route });
+    expect(proxyItems(plan(balancing, hub))).toEqual({ jobs: ["cli-proxy-balance: hedge cli-proxy-balance every 5m", "cost-collect: hedge cost collect every 5m", "cost-report: hedge cost report --last 1 every 1d"], steps: ["cli-proxy", "security-models"], ...route, checks: ["cli-proxy-accounts", ...route.checks] });
+    expect(proxyItems(plan(balancing, devbox))).toEqual({ jobs: [], steps: ["security-models"], ...route });
     expect(proxyItems(plan(balancing, mac))).toEqual(nothing);
     expect(plan(balancing, hub).settings["hub.proxyAccounts"]).toBe(2);
   });
 
-  test("each plan routes its own agents: Claude on the Claude plan, Codex on the Codex plan, both on both", () => {
-    const routed = { jobs: [], steps: [] };
+  test("each plan routes its own agents: Claude on the Claude plan, Codex on the Codex plan, both on both; T3's Claude offers the security models where Claude is routed", () => {
+    const routed = { jobs: [], steps: ["security-models"] };
     expect(proxyItems(plan({ ...balancing, plan: "both" }, devbox))).toEqual({ ...routed, checks: ["cli-proxy-client", "cli-proxy-codex"], config: ["claude:env.ANTHROPIC_BASE_URL", "claude:apiKeyHelper", "claude:env.ANTHROPIC_DEFAULT_HAIKU_MODEL", ...codexRoute] });
     expect(proxyItems(plan({ ...balancing, plan: "claude" }, devbox))).toEqual({ ...routed, checks: ["cli-proxy-client"], config: ["claude:env.ANTHROPIC_BASE_URL", "claude:apiKeyHelper", "claude:env.ANTHROPIC_DEFAULT_HAIKU_MODEL"] });
-    expect(proxyItems(plan({ ...balancing, plan: "codex" }, devbox))).toEqual({ ...routed, checks: ["cli-proxy-codex"], config: codexRoute });
+    expect(proxyItems(plan({ ...balancing, plan: "codex" }, devbox))).toEqual({ jobs: [], steps: [], checks: ["cli-proxy-codex"], config: codexRoute });
     for (const ai of ["claude", "codex", "both"] as const) expect(proxyItems(plan({ ...balancing, plan: ai }, mac))).toEqual(nothing);
   });
 
   test("the hub runs the proxy, its balancer, and its cost collector and report on every plan, the Codex plan included", () => {
     for (const ai of ["claude", "codex", "both"] as const) {
       const items = proxyItems(plan({ ...balancing, plan: ai }, hub));
-      expect([items.steps, items.jobs]).toEqual([["cli-proxy"], ["cli-proxy-balance: hedge cli-proxy-balance every 5m", "cost-collect: hedge cost collect every 5m", "cost-report: hedge cost report --last 1 every 1d"]]);
+      expect([items.steps, items.jobs]).toEqual([ai === "codex" ? ["cli-proxy"] : ["cli-proxy", "security-models"], ["cli-proxy-balance: hedge cli-proxy-balance every 5m", "cost-collect: hedge cost collect every 5m", "cost-report: hedge cost report --last 1 every 1d"]]);
     }
   });
 
