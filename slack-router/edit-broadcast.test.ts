@@ -201,6 +201,14 @@ describe("an edit of a reply", () => {
     expect(blocksOf(posted).map((block) => block.type)).toEqual(["section", "context"]);
   });
 
+  test("an edit text over 12,000 characters is invalid before the router renders it, and one of 12,000 is sent", async () => {
+    const { one, hub, id } = await replied();
+    const fence = (length: number) => "`".repeat(length);
+    expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: fence(12_001) })).toEqual({ ok: false, code: "invalid" });
+    expect(one.slackApi.callsOf("chat.update")).toEqual([]);
+    expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: fence(12_000) })).toEqual({ ok: true, ts: replyTs(1) });
+  });
+
   test("is refused, with no Slack call, on another person's reply, a reply in another thread, an unrecorded message, and a reply past its 32 days", async () => {
     const { one, hub, id, database } = await replied();
     const theirs = await connectPairedHub(one, { ...teammate, writes: true, replyEdit: true });

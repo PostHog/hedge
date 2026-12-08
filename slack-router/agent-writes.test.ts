@@ -103,11 +103,15 @@ describe("agent reactions", () => {
   test("a lifecycle reaction, any other emoji, and an agent unreact are invalid and reach no Slack call", async () => {
     const { one, hub } = await setup();
     const id = await marked(one, hub);
-    for (const emoji of [...botReactions, "white_check_mark", "+1", "custom-party", "skin-tone-2", "WAVE", "wave::skin-tone-2", "", 7]) expect(await write(hub, id, { action: "agent-react", emoji })).toEqual({ ok: false, code: "invalid" });
+    const writeInItsOwnMinute = (action: Record<string, unknown>) => {
+      one.clock.advance(60_000);
+      return write(hub, id, action);
+    };
+    for (const emoji of [...botReactions, "white_check_mark", "+1", "custom-party", "skin-tone-2", "WAVE", "wave::skin-tone-2", "", 7]) expect(await writeInItsOwnMinute({ action: "agent-react", emoji })).toEqual({ ok: false, code: "invalid" });
     for (const emoji of agentReactions) {
-      expect(await write(hub, id, { action: "agent-unreact", emoji })).toEqual({ ok: false, code: "invalid" });
-      expect(await write(hub, id, { action: "react", emoji })).toEqual({ ok: false, code: "invalid" });
-      expect(await write(hub, id, { action: "unreact", emoji })).toEqual({ ok: false, code: "invalid" });
+      expect(await writeInItsOwnMinute({ action: "agent-unreact", emoji })).toEqual({ ok: false, code: "invalid" });
+      expect(await writeInItsOwnMinute({ action: "react", emoji })).toEqual({ ok: false, code: "invalid" });
+      expect(await writeInItsOwnMinute({ action: "unreact", emoji })).toEqual({ ok: false, code: "invalid" });
     }
     expect(slackWrites(one)).toEqual([]);
   });
@@ -374,6 +378,51 @@ describe("a sticky status", () => {
     expect(one.slackApi.callsOf("chat.update")).toHaveLength(4);
   });
 
+  test("one person takes at most their share of the router's status edits a minute, so another person's edit still goes through", async () => {
+    const { one, hub, database } = await setup({ statusLimits: { updatesPerMinute: 4, updatesPerPersonPerMinute: 2 } });
+    const { hub: otherHub } = await connectPairedHub(one, { ...other, writes: true });
+    await database`UPDATE user_settings SET visible_replies = 1`;
+    const id = await marked(one, hub);
+    const otherId = await marked(one, otherHub, reactionAdded(other.team, other.user));
+    for (const n of [1, 2, 3]) expect(await write(hub, id, status("start", n))).toEqual({ ok: true });
+    expect(await write(otherHub, otherId, status("start"))).toEqual({ ok: true });
+    one.clock.advance(5_000);
+    expect(await write(hub, id, status("edit", 1))).toEqual({ ok: true });
+    expect(await write(hub, id, status("edit", 2))).toEqual({ ok: true });
+    expect(await write(hub, id, status("edit", 3))).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 2 status edits per minute per person" });
+    expect(await write(otherHub, otherId, status("edit"))).toEqual({ ok: true });
+    one.clock.advance(60_000);
+    expect(await write(hub, id, status("edit", 3))).toEqual({ ok: true });
+  });
+
+  test("with the default limits, one person's 13th status edit in a minute is refused, while another person's edit goes through", async () => {
+    const { one, hub, database } = await setup();
+    const { hub: otherHub } = await connectPairedHub(one, { ...other, writes: true });
+    await database`UPDATE user_settings SET visible_replies = 1`;
+    const id = await marked(one, hub);
+    const otherId = await marked(one, otherHub, reactionAdded(other.team, other.user));
+    const keys = Array.from({ length: 13 }, (_, at) => at + 1);
+    for (const n of keys) expect(await write(hub, id, status("start", n))).toEqual({ ok: true });
+    expect(await write(otherHub, otherId, status("start"))).toEqual({ ok: true });
+    one.clock.advance(60_000);
+    for (const n of keys.slice(0, 12)) expect(await write(hub, id, status("edit", n))).toEqual({ ok: true });
+    expect(await write(hub, id, status("edit", 13))).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 12 status edits per minute per person" });
+    expect(await write(otherHub, otherId, status("edit"))).toEqual({ ok: true });
+  });
+
+  test("a Slack Retry-After past two minutes holds status edits for two minutes, not for Slack's whole wait, and tells the hub two minutes", async () => {
+    const { one, hub } = await setup();
+    const id = await marked(one, hub);
+    expect(await write(hub, id, status("start"))).toEqual({ ok: true });
+    one.clock.advance(5_000);
+    one.slackApi.answerBot("chat.update", { ok: false, error: "ratelimited" }, 429, { "retry-after": "86400" });
+    expect(await write(hub, id, status("edit"))).toEqual({ ok: false, code: "rate_limited", message: "Slack rate-limited this write; wait 120 seconds before retrying" });
+    one.clock.advance(119_000);
+    expect(await write(hub, id, status("edit"))).toEqual({ ok: false, code: "rate_limited", message: "Slack rate-limited status edits; wait before retrying" });
+    one.clock.advance(1_000);
+    expect(await write(hub, id, status("edit"))).toEqual({ ok: true });
+  });
+
   test("the router's minute budget refuses the edit past it, and an edit the database refuses gives its slot back", async () => {
     const { one, hub } = await setup({ statusLimits: { updatesPerMinute: 2 } });
     const id = await marked(one, hub);
@@ -461,8 +510,8 @@ describe("a sticky status", () => {
     expect(one.slackApi.callsOf("chat.update")).toHaveLength(1);
   });
 
-  test("the default limits are 50 posts, 120 reply edits, 10 feedback writes and 10 agent reactions a mark, and 120 edits, a 5 second cooldown, and 30 edits a minute for the router per status", () => {
-    expect(statusLimits).toEqual({ editsPerStatus: 120, editCooldownMs: 5_000, updatesPerMinute: 30 });
+  test("the default limits are 50 posts, 120 reply edits, 10 feedback writes and 10 agent reactions a mark, and 120 edits, a 5 second cooldown, and 30 edits a minute for the router, 12 of them for one person, per status", () => {
+    expect(statusLimits).toEqual({ editsPerStatus: 120, editCooldownMs: 5_000, updatesPerMinute: 30, updatesPerPersonPerMinute: 12 });
     expect(writeLimits).toEqual({ perSocket: 5, app: 20, perPersonPerMinute: 20, feedbackPerMark: 10, postsPerMark: 50, editsPerMark: 120, agentReactionsPerMark: 10 });
   });
 
@@ -573,6 +622,15 @@ describe("the status write checks the route in the same turn that calls Slack", 
     };
     return { run, route, calls, database, storeFailed, advance: (ms: number) => (time += ms) };
   };
+
+  test("writes from a fenced hub are denied without using the person's 20 writes a minute", async () => {
+    const { run, route, calls } = await direct();
+    route.fenced = true;
+    for (let index = 0; index < 25; index += 1) expect(await run("hi")).toEqual({ ok: false, code: "denied" });
+    route.fenced = false;
+    expect(await run("hi")).toEqual({ ok: true });
+    expect(calls).toEqual([{ method: "chat.postMessage", fenced: false }]);
+  });
 
   test("a first post goes to Slack only while the route was live in that same turn", async () => {
     const { run, route, calls } = await direct();
