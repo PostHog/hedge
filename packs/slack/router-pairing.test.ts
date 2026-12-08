@@ -9,7 +9,6 @@ import { sealToken } from "../../slack-router/seal.ts";
 import { toBase64Url, type HubToRouter } from "../../slack-router/wire.ts";
 import { sharedUserScopes } from "../../slack-router/scopes.ts";
 import { tempDirs } from "../../src/testing/git.ts";
-import { pairingInbox } from "./lib/code-file.ts";
 import { slackTrigger } from "./lib/command.ts";
 import { pairDeps, savedKeys, signIn as signInAs } from "./router-testing.ts";
 import { secretReader } from "./lib/secret.ts";
@@ -923,7 +922,7 @@ describe("hedge slack-trigger pair --agent", () => {
     expect(run.steps[1]).toEqual({ step: "paired", team: person.team, user: person.user });
     expect(run.printed.join("\n")).not.toContain(shownCode);
     expect(run.printed.join("\n")).not.toContain(token);
-    expect(dirname(dirname(run.steps[0]!.codeFile!))).toBe(pairingInbox(join(home, "state")));
+    expect(dirname(dirname(run.steps[0]!.codeFile!))).toBe(join(home, "slack-pair"));
     expect(existsSync(dirname(run.steps[0]!.codeFile!))).toBe(false);
     expect(JSON.parse(readFileSync(sharedSecretPath(home), "utf8")).userToken).toBe(token);
   });
@@ -1123,7 +1122,7 @@ describe("hedge slack-trigger pair --agent", () => {
 
   test("leaves alone a pair- folder that it did not make in this run", async () => {
     const home = temp.make("home-");
-    const inbox = pairingInbox(join(home, "state"));
+    const inbox = join(home, "slack-pair");
     const named = join(inbox, "pair-notes");
     const opened = join(inbox, "pair-ABCdef");
     for (const folder of [named, opened]) mkdirSync(folder, { recursive: true });

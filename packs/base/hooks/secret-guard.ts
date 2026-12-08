@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { type Hook, printing, runHook } from "../lib/hook.ts";
 import { editPathField, patchTargets, patchTools } from "../lib/ledger-guard.ts";
+import { type Command, pipelinesIn, shellCommand, shellRefusal, shellTools } from "../lib/shell-words.ts";
 
 export type Provider = "claude" | "codex";
 export type HookEvent =
@@ -303,24 +304,6 @@ function reachesFromHedgeRoot(text: string) {
   const entered = cdIntoHedgeRoot.exec(text);
   return entered !== null && relativeFirstSegments(text.slice(entered.index + entered[0].length)).some((segment) => (/[*?[{]/.test(segment) ? reachesProtectedName(segment) : segment === "secrets" || segment === "slack"));
 }
-const homeForms = String.raw`(?:~|\$\{?HOME\}?|/home/[^/\s]+|/root|/Users/[^/\s]+)`;
-const parentFolder = (roots: string) => new RegExp(String.raw`(?:^|[\s=])(["']?)(?:${roots})/?\1(?=$|[\s;|&)<>])`);
-const homeParent = parentFolder(String.raw`${homeForms}(?:/\.config(?:/hedge)?|/\.local(?:/state(?:/hedge)?)?)?|\$\{?XDG_(?:CONFIG|STATE)_HOME\}?(?:/hedge)?`);
-const rootParent = parentFolder("/|/home|/Users");
-const recursiveReader = /(?:^|[\s;|&(`])(?:rg|ag|ack|tar|zip|rsync|grep(?:\s+-\S+)*?\s+(?:-[a-zA-Z]*[rR][a-zA-Z]*|--(?:dereference-)?recursive)|cp(?:\s+-\S+)*?\s+-[a-zA-Z]*[rRa][a-zA-Z]*)(?=$|\s)|(?:^|[\s;|&(])find\s[^;&]*?(?:\s-(?:exec|execdir|ok|okdir)(?=\s)|\|\s*xargs(?=\s))/;
-const readsFromWhereItIs = (command: string) => !/\s["']?[/~$]/.test(command) || /\s["']?(?:\.{1,2}(?:\/\S*)?|\*\S*)["']?(?=$|\s)/.test(command);
-const quoted = /(["'])(?:(?!\1)[^\n])*\1/g;
-const commandsOf = (text: string, head: RegExp) => [...text.matchAll(new RegExp(String.raw`(?:${head.source})(?:'[^'\n]*'|"[^"\n]*"|[^;&|\n'"])*`, "g"))];
-const cdCommand = /(?:^|[\s;|&(])cd\s/;
-function readsParentFolder(text: string, parent: RegExp, normal: (command: string) => string) {
-  const into = new RegExp(String.raw`(?:^|[\s;|&(])cd${parent.source}`);
-  const entered = commandsOf(text, cdCommand).find((cd) => into.test(normal(cd[0])));
-  return commandsOf(text, recursiveReader).some((reader) => parent.test(normal(reader[0])) || (entered !== undefined && entered.index < reader.index && readsFromWhereItIs(normal(reader[0]))));
-}
-function readsHedgeParent(raw: string) {
-  const text = raw.replace(/\\/g, "").replace(quoted, (text) => (/\s/.test(text) ? "Q" : text));
-  return readsParentFolder(text, homeParent, asPath) || readsParentFolder(text, rootParent, (command) => command.replace(/\/{2,}/g, "/"));
-}
 const askFirst = "Stop and ask the person who runs this machine.";
 const readReason = "Hedge refused this call: it names a file or folder that holds Hedge's secrets and the Slack trigger's state, under ~/.config/hedge/secrets/ or ~/.local/state/hedge/slack/. "
   + `Agents never read or change them, and never look for them another way; Hedge's own commands do, such as hedge secret and hedge slack-reply. ${askFirst}`;
@@ -332,7 +315,7 @@ const asPath = (text: string) => text.replace(/["'\\]/g, "").replace(/\/{2,}/g, 
 const stateFileName = /(?:^|[/\s=])slack-trigger\.json(?![\w.-])/;
 function namesProtectedPath(text: string, target: boolean) {
   const path = asPath(text);
-  return protectedPaths.some((pattern) => pattern.test(path)) || globReachesSecrets(path) || (!target && (stateFileName.test(path) || reachesFromHedgeRoot(path) || readsHedgeParent(text)));
+  return protectedPaths.some((pattern) => pattern.test(path)) || globReachesSecrets(path) || (!target && (stateFileName.test(path) || reachesFromHedgeRoot(path)));
 }
 const stringsIn = (value: unknown) => [...jsonNodes(value)].filter((entry): entry is string => typeof entry === "string");
 const textOf = (value: unknown) => (typeof value === "string" && value ? value : undefined);
@@ -342,19 +325,25 @@ const pathFields: Record<string, string[]> = { Read: ["file_path"], Grep: ["path
 
 const home = () => process.env.HOME || homedir();
 
+const realOrNot = (path: string) => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return undefined;
+  }
+};
+
 function realTarget(path: string, cwd: string | undefined): string | undefined {
   const full = path.replace(/^~(?=\/|$)/, home());
-  const absolute = isAbsolute(full) ? full : cwd ? join(cwd, full) : undefined;
-  if (!absolute) return undefined;
-  const tail: string[] = [];
-  for (let at = absolute; ; at = dirname(at)) {
-    try {
-      return join(realpathSync(at), ...tail.reverse());
-    } catch {
-      if (dirname(at) === at) return absolute;
-      tail.push(basename(at));
-    }
+  const start = isAbsolute(full) ? "/" : cwd;
+  if (start === undefined) return undefined;
+  let at = realOrNot(start) ?? start;
+  for (const part of full.split("/")) {
+    if (part === "" || part === ".") continue;
+    const next = part === ".." ? dirname(at) : join(at, part);
+    at = realOrNot(next) ?? next;
   }
+  return at;
 }
 
 function pathsNamed(tool: string, input: unknown, cwd: string | undefined): string[] | undefined {
@@ -411,14 +400,120 @@ function searchReachesSecrets(tool: string, input: unknown, cwd: string | undefi
   });
 }
 
+const readerOptions: Record<string, { valued: string[]; pattern: boolean; recursive: (args: string[]) => boolean }> = {
+  grep: { valued: ["-e", "-f", "-m", "-A", "-B", "-C", "-d", "-D", "--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context", "--include", "--exclude", "--exclude-dir", "--directories", "--devices", "--label", "--binary-files"], pattern: true, recursive: (args) => args.some((arg) => /^-[a-zA-Z]*[rR]/.test(arg) || /^--(?:dereference-)?recursive$|^--directories=recurse$/.test(arg)) || args.join(" ").includes("-d recurse") },
+  rg: { valued: ["-e", "-f", "-m", "-A", "-B", "-C", "-g", "-t", "-T", "-j", "-M", "-r", "-E", "-d", "--regexp", "--file", "--glob", "--iglob", "--type", "--type-not", "--max-count", "--context", "--after-context", "--before-context", "--replace", "--encoding", "--threads", "--max-depth", "--max-columns"], pattern: true, recursive: () => true },
+  ag: { valued: ["-A", "-B", "-C", "-G", "-m", "--file-search-regex", "--ignore", "--max-count", "--context", "--depth"], pattern: true, recursive: () => true },
+  ack: { valued: ["-A", "-B", "-C", "-m", "--type", "--max-count", "--context"], pattern: true, recursive: () => true },
+  cp: { valued: ["-t", "--target-directory", "-S", "--suffix"], pattern: false, recursive: (args) => args.some((arg) => /^-[a-zA-Z]*[rRa]/.test(arg) || /^--(?:recursive|archive)$/.test(arg)) },
+  rsync: { valued: ["-e", "--rsh", "--exclude", "--include", "--filter", "-f"], pattern: false, recursive: () => true },
+  tar: { valued: ["-f", "--file", "-C", "--directory", "-T", "--files-from", "-X", "--exclude-from", "--exclude"], pattern: false, recursive: () => true },
+  zip: { valued: ["-x", "-i", "-b", "-n", "-t", "-tt"], pattern: false, recursive: (args) => args.some((arg) => /^-[a-zA-Z]*r/.test(arg)) },
+};
+const findReads = (args: string[]) => args.some((arg) => /^-(?:exec|execdir|ok|okdir)$/.test(arg));
+
+function operandsOf(name: string, args: string[]): string[] | undefined {
+  if (name === "find") {
+    const roots = args.slice(0, Math.max(0, args.findIndex((arg) => /^[-(!]/.test(arg)))).filter(Boolean);
+    const all = args.findIndex((arg) => /^[-(!]/.test(arg)) < 0 ? args : roots;
+    return all.length ? all : ["."];
+  }
+  const options = readerOptions[name];
+  if (!options) return undefined;
+  const words: string[] = [];
+  let explicitPattern = false;
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]!;
+    if (arg === "--") {
+      words.push(...args.slice(index + 1));
+      break;
+    }
+    if (/^-(?:e|f)$|^--(?:regexp|file)(?:=|$)|^-[ef]./.test(arg)) explicitPattern = true;
+    if (arg.startsWith("-") && arg !== "-") {
+      if (options.valued.includes(arg)) index++;
+      continue;
+    }
+    words.push(arg);
+  }
+  const operands = options.pattern && !explicitPattern ? words.slice(1) : words;
+  if (name === "cp" || name === "rsync") return operands.slice(0, -1);
+  return operands.length || !options.pattern ? operands : ["."];
+}
+
+const knownVariables = (env: ReadonlyMap<string, string>) => new Map([["HOME", home()], ["XDG_CONFIG_HOME", process.env.XDG_CONFIG_HOME || join(home(), ".config")], ["XDG_STATE_HOME", process.env.XDG_STATE_HOME || join(home(), ".local/state")], ...env]);
+function expandedWord(word: string, env: ReadonlyMap<string, string>, depth = 0): string | undefined {
+  const variables = knownVariables(env);
+  const expanded = word.replace(/\$\{(\w+)\}|\$(\w+)/g, (whole, braced: string | undefined, bare: string | undefined) => variables.get(braced ?? bare ?? "") ?? whole).replace(/^~(?=\/|$)/, home());
+  if (!expanded.includes("$")) return expanded;
+  return depth < 3 && expanded !== word ? expandedWord(expanded, env, depth + 1) : undefined;
+}
+
+const globChars = /[*?[{]/;
+function operandReaches(operand: string, cwd: string): boolean {
+  const absolute = isAbsolute(operand) ? operand : `${cwd}/${operand}`;
+  return protectedFolders().some((spelled) => {
+    const folder = realOrNot(spelled) ?? spelled;
+    if (!globChars.test(absolute)) {
+      const real = realTarget(absolute, cwd) ?? absolute;
+      return [folder, spelled].some((protectedFolder) => real === protectedFolder || below(real, protectedFolder) !== undefined || below(protectedFolder, real) !== undefined);
+    }
+    const base = absolute.slice(0, absolute.search(globChars)).replace(/[^/]*$/, "") || "/";
+    const root = realTarget(base, cwd) ?? base;
+    const reachable = below(root, folder) ?? (root === folder ? "" : undefined);
+    if (reachable === undefined && below(folder, root) === undefined && root !== folder) return false;
+    const glob = new Bun.Glob(join(root, absolute.slice(base.length)).replace(bracketClass, "?"));
+    const ancestors = (reachable ?? "").split("/").filter(Boolean).map((_, at, parts) => join(root, ...parts.slice(0, at + 1)));
+    return [...ancestors, ...entriesUnder(folder)].some((path) => glob.match(path));
+  });
+}
+
+function shellReachesSecrets(program: string, cwd: string | undefined): boolean {
+  let at = cwd;
+  for (const pipeline of pipelinesIn(program)) {
+    for (const [index, command] of pipeline.entries()) {
+      if (command.name === "cd" || command.name === "pushd") {
+        const target = command.args.find((arg) => !arg.startsWith("-")) ?? "~";
+        const expanded = expandedWord(target, command.env);
+        at = expanded === undefined ? undefined : isAbsolute(expanded) ? expanded : at === undefined ? undefined : join(at, expanded);
+        continue;
+      }
+      if (readsFrom(command, pipeline.slice(index + 1)).some((operand) => {
+        const expanded = expandedWord(operand, command.env);
+        if (expanded === undefined) return false;
+        if (!isAbsolute(expanded) && at === undefined) return false;
+        return operandReaches(expanded, at ?? "/");
+      })) return true;
+    }
+  }
+  return false;
+}
+
+function readsFrom(command: Command, rest: Command[]): string[] {
+  const name = basename(command.name);
+  if (name === "find") return findReads(command.args) || rest.some((next) => ["xargs", "parallel"].includes(basename(next.name))) ? operandsOf(name, command.args) ?? [] : [];
+  const options = readerOptions[name.replace(/^[ef]grep$/, "grep")];
+  if (!options || !options.recursive(command.args)) return [];
+  return operandsOf(name.replace(/^[ef]grep$/, "grep"), command.args) ?? [];
+}
+
+const reachesProtectedFolder = (path: string) => protectedFolders().some((spelled) => {
+  const folder = realOrNot(spelled) ?? spelled;
+  return [folder, spelled].some((protectedFolder) => path === protectedFolder || below(protectedFolder, path) !== undefined);
+});
+
 const deniedCall = (reason: string): HookDecision => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });
 
 function refusedCall(tool: string, input: unknown, cwd: string | undefined): HookDecision | undefined {
   const paths = pathsNamed(tool, input, cwd);
   if (!paths) return deniedCall(uncheckedReason);
   const target = patchTools.has(tool) || Object.hasOwn(pathFields, tool);
-  if (paths.some((path) => namesProtectedPath(path, target))) return deniedCall(readReason);
-  return (tool === "Grep" || tool === "Glob") && searchReachesSecrets(tool, input, cwd) ? deniedCall(searchReason) : undefined;
+  if (paths.some((path) => namesProtectedPath(path, target) || (target && isAbsolute(path) && reachesProtectedFolder(path)))) return deniedCall(readReason);
+  if ((tool === "Grep" || tool === "Glob") && searchReachesSecrets(tool, input, cwd)) return deniedCall(searchReason);
+  if (!shellTools.has(tool)) return undefined;
+  const program = shellCommand(fieldsOf(input));
+  const unreadable = shellRefusal(program);
+  if (unreadable) return deniedCall(unreadable);
+  return shellReachesSecrets(program, cwd) ? deniedCall(searchReason) : undefined;
 }
 
 export function guard(provider: Provider, event: HookEvent): HookDecision | undefined {

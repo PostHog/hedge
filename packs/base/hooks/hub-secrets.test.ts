@@ -164,6 +164,48 @@ describe("the secret guard reads the target a structured call reaches", () => {
   });
 });
 
+describe("the secret guard follows a protected folder that is itself a link", () => {
+  const root = mkdtempSync(join(tmpdir(), "hub-secrets-vault-"));
+  const home = join(root, "home");
+  const vault = join(root, "vault");
+  const workspace = join(root, "work");
+  const realHome = process.env.HOME;
+  beforeAll(() => void (process.env.HOME = home));
+  afterAll(() => {
+    process.env.HOME = realHome;
+    rmSync(root, { recursive: true, force: true });
+  });
+  mkdirSync(join(vault, "slack/child"), { recursive: true });
+  writeFileSync(join(vault, "slack/shared"), "{}");
+  mkdirSync(join(home, ".config/hedge"), { recursive: true });
+  symlinkSync(vault, join(home, ".config/hedge/secrets"));
+  mkdirSync(workspace);
+  symlinkSync(join(vault, "slack/shared"), join(workspace, "pairing.json"));
+  symlinkSync(join(home, ".config/hedge/secrets/slack/child"), join(workspace, "door"));
+  writeFileSync(join(workspace, "notes.md"), "x");
+  const inWorkspace = (tool: string, input: Record<string, unknown>) => ({ hook_event_name: "PreToolUse" as const, tool_name: tool, tool_input: input, cwd: workspace });
+
+  test.each([
+    ["Read", { file_path: join(workspace, "pairing.json") }],
+    ["Read", { file_path: "pairing.json" }],
+    ["Edit", { file_path: join(workspace, "pairing.json"), old_string: "{", new_string: "[" }],
+    ["Read", { file_path: join(vault, "slack/shared") }],
+    ["Edit", { file_path: "door/../shared", old_string: "{", new_string: "[" }],
+    ["Read", { file_path: `${workspace}/door/../shared` }],
+    ["Grep", { pattern: "credential", path: vault }],
+    ["Bash", { command: `grep -r token ${root}` }],
+    ["Bash", { command: `grep -r token ${vault}` }],
+    ["Bash", { command: `rg token ${vault}/slack` }],
+    ["Bash", { command: "rg token door/.." }],
+  ])("refuses %s %j, which lands in the linked secrets folder", (tool, input) => {
+    expect(refusal(inWorkspace(tool, input))).toMatchObject({ permissionDecision: "deny" });
+  });
+
+  test("lets a call on a plain workspace file through", () => {
+    expect(refusal(inWorkspace("Read", { file_path: "notes.md" }))).toBeUndefined();
+  });
+});
+
 describe("the secret guard checks where a search can reach", () => {
   const home = mkdtempSync(join(tmpdir(), "hub-secrets-home-"));
   const realHome = process.env.HOME;
@@ -242,5 +284,43 @@ describe("the secret guard checks where a search can reach", () => {
     "grep -rn share src\npython3 - <<'EOF'\nshare = part // whole\nEOF",
   ])("lets the shell command %j through", (command) => {
     expect(guard("claude", toolCall("Bash", { command }))).toBeUndefined();
+  });
+
+  test.each([
+    ["rg / src", "~/dev/app"],
+    ['grep -rn "/" src', "~/dev/app"],
+    ["cd ~ && rg TODO dev/app", "~/dev/app"],
+    ["cd ~ && cd dev/app && rg TODO .", "~/dev/app"],
+    ["grep -rn TODO .", "~/dev/app"],
+    ["rg -e /home -g '*.ts' src", "~/dev/app"],
+    ["rg -m 5 / src", "~/dev/app"],
+    ["rg -e / src", "~/dev/app"],
+    ["find / -name liblz4.so.1 2>/dev/null | head -3", "~/dev/app"],
+    ["find ~ -maxdepth 5 -path '*skills/*' -name SKILL.md | grep review", "~/dev/app"],
+  ])("lets the shell command %j through from %s, since it searches only below the checkout", (command, cwd) => {
+    expect(guard("claude", call("Bash", { command }, cwd.replace("~", home)))).toBeUndefined();
+  });
+
+  test.each([
+    ["grep -rn token .", "~"],
+    ["cd && grep -rn token .", "~/dev/app"],
+    ["grep -r -e token ~/.config", "~/dev/app"],
+    ["rg -m 5 token ~/.local", "~/dev/app"],
+    ["rg token ..", "~/dev"],
+    ["cd .. && cd .. && rg token", "~/dev/app"],
+    ["S=~/.local; grep -r token $S", "~/dev/app"],
+    ["timeout 60 grep -r token \"$HOME\"/.config", "~/dev/app"],
+    ["bash -c 'rg token ~/.config'", "~/dev/app"],
+    ["grep -r token ~/.local/*", "~/dev/app"],
+    ["find ~/.config -type f | xargs cat", "~/dev/app"],
+  ])("refuses the shell command %j from %s, which reads the folders from above", (command, cwd) => {
+    expect(guard("claude", call("Bash", { command }, cwd.replace("~", home)))?.hookSpecificOutput).toMatchObject({ permissionDecision: "deny" });
+  });
+
+  test.each([
+    ["grep -c $'\\u2014' notes.md", "a `$'…'` quote"],
+    ["echo 'open", "could not check it"],
+  ])("refuses the shell command %j, which the shell parser cannot read, and says why", (command, reason) => {
+    expect(guard("claude", call("Bash", { command }))?.hookSpecificOutput).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: expect.stringContaining(reason) });
   });
 });
