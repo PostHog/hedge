@@ -214,6 +214,14 @@ describe("the secret guard checks where a search can reach", () => {
     "tar czf /tmp/backup.tgz ~/.config",
     "cp -r ~/.local/state/hedge /tmp/copy",
     "grep -r token ~",
+    "grep -rn x /",
+    'grep -rn x "/"',
+    'grep -r x "$HOME"/.config',
+    "cd ~ && grep -rn token .",
+    "cd ~/.local/state && rg token",
+    "cd ~/.config && grep -r token /tmp .",
+    "cd / && rg token",
+    "grep -rn x />/tmp/found",
   ])("refuses the shell command %j, which reads the folders from above", (command) => {
     for (const provider of ["claude", "codex"] as const) expect(guard(provider, toolCall("Bash", { command }))?.hookSpecificOutput).toMatchObject({ permissionDecision: "deny" });
   });
@@ -225,6 +233,13 @@ describe("the secret guard checks where a search can reach", () => {
     "find . -name '*.ts' -exec wc -l {} +",
     "cp -r ~/dev/a ~/dev/b",
     "grep -rn posthog ~/.config/hedge/*.json",
+    "cat > a.tsx <<'EOF'\nreturn <Panel {...props} />\nEOF\ngrep -rn Panel src",
+    "python3 - <<'EOF'\nshare = part / whole\n// note\nEOF\ngrep -rn share .",
+    'grep -rn "// pinned:" products --include=*.ts',
+    'grep -rn "Internal / Test users" --include=*.py posthog',
+    "cd ~ && grep -rl -iE 'connect|publish' ~/.agents/memory",
+    "cd src && grep -rn TODO .",
+    "grep -rn share src\npython3 - <<'EOF'\nshare = part // whole\nEOF",
   ])("lets the shell command %j through", (command) => {
     expect(guard("claude", toolCall("Bash", { command }))).toBeUndefined();
   });

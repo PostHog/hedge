@@ -304,9 +304,23 @@ function reachesFromHedgeRoot(text: string) {
   return entered !== null && relativeFirstSegments(text.slice(entered.index + entered[0].length)).some((segment) => (/[*?[{]/.test(segment) ? reachesProtectedName(segment) : segment === "secrets" || segment === "slack"));
 }
 const homeForms = String.raw`(?:~|\$\{?HOME\}?|/home/[^/\s]+|/root|/Users/[^/\s]+)`;
-const hedgeParent = new RegExp(String.raw`(?:^|[\s=])(?:/|/home|/Users|${homeForms}(?:/\.config(?:/hedge)?|/\.local(?:/state(?:/hedge)?)?)?|\$\{?XDG_(?:CONFIG|STATE)_HOME\}?(?:/hedge)?)/?(?=$|[\s;|&)<>])`);
+const parentFolder = (roots: string) => new RegExp(String.raw`(?:^|[\s=])(["']?)(?:${roots})/?\1(?=$|[\s;|&)<>])`);
+const homeParent = parentFolder(String.raw`${homeForms}(?:/\.config(?:/hedge)?|/\.local(?:/state(?:/hedge)?)?)?|\$\{?XDG_(?:CONFIG|STATE)_HOME\}?(?:/hedge)?`);
+const rootParent = parentFolder("/|/home|/Users");
 const recursiveReader = /(?:^|[\s;|&(`])(?:rg|ag|ack|tar|zip|rsync|grep(?:\s+-\S+)*?\s+(?:-[a-zA-Z]*[rR][a-zA-Z]*|--(?:dereference-)?recursive)|cp(?:\s+-\S+)*?\s+-[a-zA-Z]*[rRa][a-zA-Z]*)(?=$|\s)|(?:^|[\s;|&(])find\s[^;&]*?(?:\s-(?:exec|execdir|ok|okdir)(?=\s)|\|\s*xargs(?=\s))/;
-const readsHedgeParent = (text: string) => recursiveReader.test(text) && hedgeParent.test(text);
+const readsFromWhereItIs = (command: string) => !/\s["']?[/~$]/.test(command) || /\s["']?(?:\.{1,2}(?:\/\S*)?|\*\S*)["']?(?=$|\s)/.test(command);
+const quoted = /(["'])(?:(?!\1)[^\n])*\1/g;
+const commandsOf = (text: string, head: RegExp) => [...text.matchAll(new RegExp(String.raw`(?:${head.source})(?:'[^'\n]*'|"[^"\n]*"|[^;&|\n'"])*`, "g"))];
+const cdCommand = /(?:^|[\s;|&(])cd\s/;
+function readsParentFolder(text: string, parent: RegExp, normal: (command: string) => string) {
+  const into = new RegExp(String.raw`(?:^|[\s;|&(])cd${parent.source}`);
+  const entered = commandsOf(text, cdCommand).find((cd) => into.test(normal(cd[0])));
+  return commandsOf(text, recursiveReader).some((reader) => parent.test(normal(reader[0])) || (entered !== undefined && entered.index < reader.index && readsFromWhereItIs(normal(reader[0]))));
+}
+function readsHedgeParent(raw: string) {
+  const text = raw.replace(/\\/g, "").replace(quoted, (text) => (/\s/.test(text) ? "Q" : text));
+  return readsParentFolder(text, homeParent, asPath) || readsParentFolder(text, rootParent, (command) => command.replace(/\/{2,}/g, "/"));
+}
 const askFirst = "Stop and ask the person who runs this machine.";
 const readReason = "Hedge refused this call: it names a file or folder that holds Hedge's secrets and the Slack trigger's state, under ~/.config/hedge/secrets/ or ~/.local/state/hedge/slack/. "
   + `Agents never read or change them, and never look for them another way; Hedge's own commands do, such as hedge secret and hedge slack-reply. ${askFirst}`;
@@ -318,7 +332,7 @@ const asPath = (text: string) => text.replace(/["'\\]/g, "").replace(/\/{2,}/g, 
 const stateFileName = /(?:^|[/\s=])slack-trigger\.json(?![\w.-])/;
 function namesProtectedPath(text: string, target: boolean) {
   const path = asPath(text);
-  return protectedPaths.some((pattern) => pattern.test(path)) || globReachesSecrets(path) || (!target && (stateFileName.test(path) || reachesFromHedgeRoot(path) || readsHedgeParent(path)));
+  return protectedPaths.some((pattern) => pattern.test(path)) || globReachesSecrets(path) || (!target && (stateFileName.test(path) || reachesFromHedgeRoot(path) || readsHedgeParent(text)));
 }
 const stringsIn = (value: unknown) => [...jsonNodes(value)].filter((entry): entry is string => typeof entry === "string");
 const textOf = (value: unknown) => (typeof value === "string" && value ? value : undefined);
