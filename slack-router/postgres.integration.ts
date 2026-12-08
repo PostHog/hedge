@@ -1,9 +1,10 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { SQL, type Socket } from "bun";
-import { appMention, homeClick, homeOpened, messageShortcut, reactionAdded, viewSubmission } from "./fake-slack.ts";
+import { appMention, homeClick, homeOpened, messageShortcut, muteClick, reactionAdded, viewSubmission } from "./fake-slack.ts";
+import { muteKeyOf, signMute } from "./mute-button.ts";
 import { markSweepIntervalMs } from "./router.ts";
 import { createCounts } from "./counts.ts";
-import { markLifetimeMs, openStore, statusLifetimeMs, type StatusPlace } from "./store.ts";
+import { markLifetimeMs, openStore, statusLifetimeMs, type StatusPlace, type ThreadPlace } from "./store.ts";
 import type { StatusLimits } from "./writes.ts";
 import { connectPairedHub, createHubKeys, credentialFor as credentialOf, pairThroughSlack, startTestRouter, TestHub, type HubKeys, type TestRouter } from "./test-hub.ts";
 
@@ -24,7 +25,7 @@ const restart = (one: TestRouter) => {
   return router(one.clock.now());
 };
 beforeEach(async () => {
-  await admin`DROP TABLE IF EXISTS marks, shortcut_marks, user_settings, unmarked_pairings, mark_status`;
+  await admin`DROP TABLE IF EXISTS marks, shortcut_marks, user_settings, unmarked_pairings, mark_status, muted_threads`;
   await admin`DROP FUNCTION IF EXISTS hold_mark(), note_timeout(), refuse_generation_two(), refuse_unmarked(), note_status_change() CASCADE`;
   await admin`DROP TABLE IF EXISTS timeouts_seen, status_changes`;
 });
@@ -1291,7 +1292,7 @@ describe("the App Home on Postgres", () => {
     published.release();
     await until(async () => !(await dropper.isArmed()));
     dropper.releaseAnswers("INSERT 0 1");
-    expect(await ready).toEqual({ type: "ready", claims: true, writes: true, agentReactions: true, status: true });
+    expect(await ready).toEqual({ type: "ready", claims: true, writes: true, agentReactions: true, status: true, threadMute: true });
     expect(await newer.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: false } });
   });
 
@@ -1314,7 +1315,7 @@ describe("the App Home on Postgres", () => {
     dropper.releaseFirstAnswerOf("INSERT 0 1");
     expect(await olderAnswer).toBe("the router closed the hub socket (1011 store)");
     dropper.releaseAnswers("INSERT 0 1");
-    expect(await ready).toEqual({ type: "ready", claims: true, writes: true, agentReactions: true, status: true });
+    expect(await ready).toEqual({ type: "ready", claims: true, writes: true, agentReactions: true, status: true, threadMute: true });
   });
 
   test("a click while a newer pairing's reconnect waits on the database tells the hub it replaces nothing, and the newer hub hears the click once it attaches", async () => {
@@ -1329,7 +1330,7 @@ describe("the App Home on Postgres", () => {
     await until(dropper.holdsAnAnswer);
     expect((await click(one, "on", "1700000001.000001")).status).toBe(200);
     dropper.releaseAnswers();
-    expect(await ready).toEqual({ type: "ready", claims: true, writes: true, agentReactions: true, status: true });
+    expect(await ready).toEqual({ type: "ready", claims: true, writes: true, agentReactions: true, status: true, threadMute: true });
     expect(await newer.nextOf("permissions")).toEqual({ type: "permissions", permissions: { visibleReplies: true } });
     expect(await older.hub.next().then((frame) => frame.type, () => "closed")).toBe("superseded");
   });
@@ -1397,6 +1398,74 @@ describe("marks of messages sent from the shortcut on Postgres", () => {
     await sweeper.sweep();
     await sweeper.close();
     expect(await admin`SELECT id FROM shortcut_marks`).toEqual([]);
+  });
+});
+
+describe("muted threads on Postgres", () => {
+  const place: ThreadPlace = { ...person, channel: "C0000000001", rootTs: "1700000000.000100" };
+  const openMuteStore = async () => {
+    let time = Date.parse("2026-12-05T10:00:00Z");
+    const store = await openStore(databaseUrl, { now: () => time, after: () => () => undefined, counts: createCounts(() => time, () => undefined) });
+    droppers.push({ stop: () => void store.close() });
+    await store.resume(person, 1);
+    return { store, advance: (ms: number) => (time += ms), micros: () => time * 1000 };
+  };
+
+  test("of many clicks and an unmute at once, the newest action wins whatever order they commit in", async () => {
+    const { store, micros } = await openMuteStore();
+    const times = Array.from({ length: 10 }, (_, n) => 1_700_000_000_000_000 + n);
+    const outcomes = await Promise.all([...times].reverse().map((at) => store.muteThread(place, at)));
+    expect(outcomes.filter((outcome) => outcome === "muted").length).toBeGreaterThanOrEqual(1);
+    expect(Number((await admin`SELECT action_ts FROM muted_threads`)[0]?.action_ts)).toBe(1_700_000_000_000_009);
+    await Promise.all([store.unmuteThread(place, micros()), store.muteThread(place, 1_700_000_000_000_005)]);
+    expect(await store.isMuted(place)).toBe(false);
+    expect(await store.muteThread(place, micros() + 1)).toBe("muted");
+    expect(await store.isMuted(place)).toBe(true);
+    expect(await store.isMuted({ ...place, rootTs: "1700000000.000500" })).toBe(false);
+  });
+
+  test("a mute row outlives the 25 hour mark sweep and goes 32 days after its last change", async () => {
+    const { store, advance } = await openMuteStore();
+    expect(await store.muteThread(place, 100)).toBe("muted");
+    advance(26 * 60 * 60_000);
+    await store.sweep();
+    expect(await store.isMuted(place)).toBe(true);
+    advance(statusLifetimeMs - 26 * 60 * 60_000);
+    await store.sweep();
+    expect(await admin`SELECT * FROM muted_threads`).toEqual([]);
+  });
+
+  test("an owner's click on a status mutes the thread for every visible write, and a click that waits 2.5 seconds on a lock answers 500 and still mutes once it commits", async () => {
+    const one = await startTestRouter({ databaseUrl, allowVisibleReplies: true });
+    started.push(one);
+    const { hub } = await connectPairedHub(one, { ...person, writes: true });
+    await admin`UPDATE user_settings SET visible_replies = 1`;
+    const event = reactionAdded(person.team, person.user);
+    await one.slack.send(event);
+    await hub.nextOf("event");
+    hub.claim(event.event_id);
+    expect(await hub.nextOf("claimed")).toMatchObject({ granted: true });
+    const written = async (requestId: string, action: Record<string, unknown>) => {
+      hub.send({ type: "write", requestId, id: event.event_id, ...action });
+      const { type: _type, requestId: answered, ...answer } = await hub.nextOf("written");
+      expect(answered).toBe(requestId);
+      return answer;
+    };
+    expect(await written("status", { action: "status", statusKey: "a".repeat(32), text: "working" })).toEqual({ ok: true });
+    const value = signMute(muteKeyOf(one.credentialKey), place);
+    const confirmed = one.slackApi.holdBot("chat.postEphemeral");
+    await lockedRow((sql) => sql`LOCK TABLE muted_threads IN ACCESS EXCLUSIVE MODE`, async () => {
+      const answer = one.slack.interact(muteClick(person.team, person.user, value, "1700000002.000100", { container: { type: "message", is_ephemeral: true }, message: undefined }));
+      await waitForLock();
+      one.clock.advance(2_500);
+      expect((await answer).status).toBe(500);
+    });
+    await confirmed.callArrived;
+    confirmed.release();
+    expect(await written("post", { action: "post", text: "hi" })).toEqual({ ok: false, code: "denied", message: "muted by owner" });
+    expect(await written("react", { action: "agent-react", emoji: "rocket" })).toEqual({ ok: false, code: "denied", message: "muted by owner" });
+    expect(await written("unmute", { action: "unmute" })).toEqual({ ok: true });
+    expect(await written("again", { action: "post", text: "hi" })).toEqual({ ok: true });
   });
 });
 

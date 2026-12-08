@@ -29,8 +29,8 @@ export const botReactions = ["eyes", "hourglass_flowing_sand", "white_check_mark
 export type BotReaction = (typeof botReactions)[number];
 export const agentReactions = ["wave", "thinking_face", "mag", "wrench", "rocket", "tada", "sparkles", "bulb", "memo", "warning"] as const;
 export type AgentReaction = (typeof agentReactions)[number];
-export type WriteAction = { action: "react"; emoji: BotReaction } | { action: "unreact"; emoji: BotReaction } | { action: "ephemeral"; parts: EphemeralPart[] } | { action: "post"; text: string; link?: PostLink };
-export type AgentWriteAction = { action: "agent-react"; emoji: AgentReaction } | { action: "status"; statusKey: string; text: string; link?: PostLink };
+export type WriteAction = { action: "react"; emoji: BotReaction } | { action: "unreact"; emoji: BotReaction } | { action: "ephemeral"; parts: EphemeralPart[]; muteButton?: true } | { action: "post"; text: string; link?: PostLink };
+export type AgentWriteAction = { action: "agent-react"; emoji: AgentReaction } | { action: "status"; statusKey: string; text: string; link?: PostLink } | { action: "unmute" };
 export type RouterWriteAction = WriteAction | AgentWriteAction;
 export type WriteErrorCode = "denied" | "not_in_channel" | "rate_limited" | "invalid" | "unavailable";
 export type WriteFrame = { type: "write"; requestId: string; id: string; write?: RouterWriteAction };
@@ -55,7 +55,7 @@ export type RouterToHub =
   | { type: "registered"; signInUrl: string; expiresAt: string }
   | { type: "code-refused"; triesLeft: number; ended?: SignInFailure; pending?: true }
   | { type: "paired"; team: string; user: string; token: SealedToken; credential: string }
-  | { type: "ready"; claims?: true; writes?: true; agentReactions?: true; status?: true; shortcuts?: true }
+  | { type: "ready"; claims?: true; writes?: true; agentReactions?: true; status?: true; threadMute?: true; shortcuts?: true }
   | { type: "renewed"; credential: string }
   | { type: "event"; id: string; team: string; event: Record<string, unknown> }
   | { type: "claimed"; id: string; granted: boolean; retryable?: true }
@@ -120,7 +120,9 @@ function writeActionOf(frame: Record<string, unknown>): RouterWriteAction | unde
   if (frame.action === "agent-react" && isAgentReaction(frame.emoji)) return { action: "agent-react", emoji: frame.emoji };
   if (frame.action === "status" && isStatusKey(frame.statusKey) && typeof frame.text === "string" && frame.link === undefined) return { action: "status", statusKey: frame.statusKey, text: frame.text };
   if (frame.action === "status" && isStatusKey(frame.statusKey) && typeof frame.text === "string" && isPostLink(frame.link)) return { action: "status", statusKey: frame.statusKey, text: frame.text, link: frame.link };
-  if (frame.action === "ephemeral" && Array.isArray(frame.parts) && frame.parts.every(isEphemeralPart)) return { action: "ephemeral", parts: frame.parts };
+  if (frame.action === "ephemeral" && Array.isArray(frame.parts) && frame.parts.every(isEphemeralPart) && frame.muteButton === undefined) return { action: "ephemeral", parts: frame.parts };
+  if (frame.action === "ephemeral" && Array.isArray(frame.parts) && frame.parts.every(isEphemeralPart) && frame.muteButton === true) return { action: "ephemeral", parts: frame.parts, muteButton: true };
+  if (frame.action === "unmute") return { action: "unmute" };
   if (frame.action === "post" && typeof frame.text === "string" && frame.link === undefined) return { action: "post", text: frame.text };
   if (frame.action === "post" && typeof frame.text === "string" && isPostLink(frame.link)) return { action: "post", text: frame.text, link: frame.link };
   return undefined;

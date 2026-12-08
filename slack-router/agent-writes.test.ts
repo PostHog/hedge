@@ -9,6 +9,7 @@ import { openStore, statusLifetimeMs, type StatusPlace, type Store } from "./sto
 import { connectPairedHub, startTestRouter, type TestHub, type TestRouter } from "./test-hub.ts";
 import { agentReactions, botReactions } from "./wire.ts";
 import type { SlackCall } from "./slack-api.ts";
+import { muteKeyOf, signMute } from "./mute-button.ts";
 import { createWrites, statusDeleted, statusLimits, statusUnknown } from "./writes.ts";
 import type { Written } from "./wire.ts";
 
@@ -77,7 +78,7 @@ describe("a hub learns the new write actions on ready, and the permissions frame
   test("a hub that offers writes hears agentReactions and status on ready, a hub that does not hears neither, and permissions name only visibleReplies", async () => {
     const { one, hub } = await setup({}, false);
     const again = await connectPairedHub(one, { ...other, writes: true });
-    expect(again.first).toEqual({ type: "ready", claims: true, writes: true, agentReactions: true, status: true });
+    expect(again.first).toEqual({ type: "ready", claims: true, writes: true, agentReactions: true, status: true, threadMute: true });
     expect(again.permissions).toEqual({ visibleReplies: false });
     const legacy = await connectPairedHub(one, { team: other.team, user: other.user, generation: 2 });
     expect(legacy.first).toEqual({ type: "ready", claims: true, writes: true });
@@ -205,6 +206,7 @@ describe("a sticky status", () => {
     expect(JSON.parse(blocks ?? "[]")).toEqual([
       { type: "section", expand: true, text: { type: "mrkdwn", text: "working &amp; &lt;!here&gt;", verbatim: true } },
       { type: "context", elements: [{ type: "mrkdwn", text: footer, verbatim: true }] },
+      { type: "actions", block_id: "hedge_status_actions", elements: [{ type: "button", action_id: "hedge_mute_thread", value: signMute(muteKeyOf(one.credentialKey), { ...person, channel: "C0000000001", rootTs: "1700000000.000100" }), text: { type: "plain_text", text: "Mute" } }] },
     ]);
     expect(await rows(database)).toEqual([{ channel: "C0000000001", root_ts: "1700000000.000100", status_key: statusKey(), status_ts: "1700000001.000200", state: "live", edits: 0 }]);
   });
@@ -541,7 +543,7 @@ describe("the status write checks the route in the same turn that calls Slack", 
         return route.fenced;
       },
     };
-    const writes = createWrites({ store: watched, slack, counts, routes, now: () => time, monotonic: () => time, after: () => () => undefined, allowVisibleReplies: true, linkHosts: [], statusLimits });
+    const writes = createWrites({ store: watched, slack, counts, routes, now: () => time, monotonic: () => time, after: () => () => undefined, allowVisibleReplies: true, linkHosts: [], statusLimits, muteKey: muteKeyOf("test-mute-key") });
     const run = (text: string) => new Promise<Written>((resolve) => writes.write(socket, writer, { type: "write", requestId: "request", id: markId, write: { action: "status", statusKey: statusKey(), text } }, resolve));
     const storeFailed = () => {
       counts.writeAllHours();

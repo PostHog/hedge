@@ -76,6 +76,25 @@ export function homeClick(team: string, user: string, value: string, actionTs: s
   };
 }
 
+export function muteClick(team: string, user: string, value: string, actionTs: string, overrides: Record<string, unknown> = {}) {
+  return {
+    type: "block_actions",
+    team: { id: team, domain: "test-team" },
+    user: { id: user, username: "someone", name: "someone", team_id: team },
+    api_app_id: "A0000000001",
+    token: "verification-token-unused",
+    container: { type: "message", message_ts: "1700000001.000200", channel_id: "C0000000001", is_ephemeral: false },
+    trigger_id: "1000000000003.1000000000001.0123456789abcdef0123456789abcdef",
+    channel: { id: "C0000000001", name: "general" },
+    message: { type: "message", ts: "1700000001.000200", text: "a status", blocks: [] },
+    response_url: "https://hooks.slack.invalid/actions/T0000000001/1000000000003/unused",
+    actions: [{ type: "button", action_id: "hedge_mute_thread", block_id: "hedge_status_actions", value, action_ts: actionTs, text: { type: "plain_text", text: "Mute", emoji: true } }],
+    is_enterprise_install: false,
+    enterprise: null,
+    ...overrides,
+  };
+}
+
 export function messageShortcut(team: string, user: string, message: Record<string, unknown> = {}, overrides: Record<string, unknown> = {}) {
   return {
     type: "message_action",

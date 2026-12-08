@@ -167,7 +167,7 @@ export function createHubConnections({ credentialKey, team: allowedTeam, now, af
     if (!resumed) return end(socket, "superseded");
     const greet = () => {
       socket.data.stage = { name: "ready", claims };
-      sendFrame(socket, { type: "ready", claims: true, writes: true, ...(socket.data.writes ? { agentReactions: true, status: true } : {}), ...(socket.data.shortcuts ? { shortcuts: true } : {}) });
+      sendFrame(socket, { type: "ready", claims: true, writes: true, ...(socket.data.writes ? { agentReactions: true, status: true, threadMute: true } : {}), ...(socket.data.shortcuts ? { shortcuts: true } : {}) });
       shortcutsAt.set(eventKey(claims, ""), { generation: claims.generation, shortcuts: socket.data.shortcuts });
       if (socket.data.writes) tell(socket, newest(claims, resumed));
       renewIfDue(socket);

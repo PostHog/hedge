@@ -20,6 +20,8 @@ type Claim = "inserted" | "held" | "refused";
 export type StatusPlace = Person & { channel: string; rootTs: string; statusKey: string };
 export type StatusState = "posting" | "live" | "ambiguous" | "deleted";
 export type StatusRow = { state: StatusState; statusTs: string | null; edits: number; updatedAt: number };
+export type ThreadPlace = Person & { channel: string; rootTs: string };
+export type Muting = "muted" | "stale" | "unpaired";
 
 const schema = [
   `CREATE TABLE IF NOT EXISTS user_settings (
@@ -75,6 +77,16 @@ const schema = [
     expires_at BIGINT NOT NULL,
     PRIMARY KEY (team, user_id, channel, root_ts, status_key)
   )`,
+  `CREATE TABLE IF NOT EXISTS muted_threads (
+    team TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    thread_ts TEXT NOT NULL,
+    muted INTEGER NOT NULL,
+    action_ts BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL,
+    PRIMARY KEY (team, user_id, channel, thread_ts)
+  )`,
 ];
 
 export const isDatabaseUrl = (url: string) => url === ":memory:" || /^(postgres|postgresql|sqlite):\/\/./.test(url);
@@ -83,6 +95,8 @@ type ChoiceRow = { visible_replies: unknown; visible_replies_action_ts: unknown 
 const choiceOf = (row: ChoiceRow): Choice => ({ visibleReplies: Number(row.visible_replies) === 1, actionTs: Number(row.visible_replies_action_ts) });
 
 const statusWhere = (sql: SQL, { team, user, channel, rootTs, statusKey }: StatusPlace) => sql`team = ${team} AND user_id = ${user} AND channel = ${channel} AND root_ts = ${rootTs} AND status_key = ${statusKey}`;
+
+const threadWhere = (sql: SQL, { team, user, channel, rootTs }: ThreadPlace) => sql`team = ${team} AND user_id = ${user} AND channel = ${channel} AND thread_ts = ${rootTs}`;
 
 const isShortcutMark = (id: string) => id.startsWith(shortcutEventPrefix);
 const markTableOf = (id: string) => (isShortcutMark(id) ? "shortcut_marks" : "marks");
@@ -285,6 +299,35 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
     async deletedStatus(place: StatusPlace) {
       await sql`UPDATE mark_status SET state = 'deleted', updated_at = CAST(${now()} AS BIGINT), expires_at = CAST(${now() + statusLifetimeMs} AS BIGINT) WHERE ${statusWhere(sql, place)}`;
     },
+    isLiveStatus({ team, user, channel, rootTs }: ThreadPlace, statusTs: string) {
+      return sql`SELECT 1 AS live FROM mark_status WHERE team = ${team} AND user_id = ${user} AND channel = ${channel} AND root_ts = ${rootTs} AND status_ts = ${statusTs} AND state = 'live'`.then((rows: unknown[]) => rows.length > 0);
+    },
+    async isMuted(place: ThreadPlace) {
+      const [row] = await sql<{ muted: unknown }[]>`SELECT muted FROM muted_threads WHERE ${threadWhere(sql, place)}`;
+      return Number(row?.muted ?? 0) === 1;
+    },
+    muteThread: (place: ThreadPlace, actionTs: number) =>
+      begin(async (tx): Promise<Muting> => {
+        const [paired] = await tx`SELECT 1 AS paired FROM user_settings WHERE team = ${place.team} AND user_id = ${place.user} AND min_generation > 0`;
+        if (!paired) return "unpaired";
+        const applied = await tx`
+          INSERT INTO muted_threads (team, user_id, channel, thread_ts, muted, action_ts, updated_at)
+          VALUES (${place.team}, ${place.user}, ${place.channel}, ${place.rootTs}, 1, CAST(${actionTs} AS BIGINT), CAST(${now()} AS BIGINT))
+          ON CONFLICT (team, user_id, channel, thread_ts) DO UPDATE
+            SET muted = 1, action_ts = EXCLUDED.action_ts, updated_at = EXCLUDED.updated_at
+            WHERE muted_threads.action_ts < EXCLUDED.action_ts
+          RETURNING muted`;
+        return applied.length === 1 ? "muted" : "stale";
+      }),
+    async unmuteThread(place: ThreadPlace, actionTs: number) {
+      await sql`
+        INSERT INTO muted_threads (team, user_id, channel, thread_ts, muted, action_ts, updated_at)
+        VALUES (${place.team}, ${place.user}, ${place.channel}, ${place.rootTs}, 0, CAST(${actionTs} AS BIGINT), CAST(${now()} AS BIGINT))
+        ON CONFLICT (team, user_id, channel, thread_ts) DO UPDATE
+          SET muted = 0,
+            action_ts = CASE WHEN muted_threads.action_ts < EXCLUDED.action_ts THEN EXCLUDED.action_ts ELSE muted_threads.action_ts + 1 END,
+            updated_at = EXCLUDED.updated_at`;
+    },
     sweep() {
       if (sweeping) return Promise.resolve();
       sweeping = true;
@@ -292,6 +335,7 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
         .then(() => failOpen(sql`DELETE FROM shortcut_marks WHERE claimed_at <= CAST(${now() - markLifetimeMs} AS BIGINT)`, []))
         .then(() => failOpen(sql`DELETE FROM unmarked_pairings WHERE paired_at <= CAST(${now() - unmarkedLifetimeMs} AS BIGINT)`, []))
         .then(() => failOpen(sql`DELETE FROM mark_status WHERE expires_at <= CAST(${now()} AS BIGINT)`, []))
+        .then(() => failOpen(sql`DELETE FROM muted_threads WHERE updated_at <= CAST(${now() - statusLifetimeMs} AS BIGINT)`, []))
         .then(() => undefined)
         .finally(() => (sweeping = false));
     },

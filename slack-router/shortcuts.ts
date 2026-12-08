@@ -3,6 +3,7 @@ import type { Counts } from "./counts.ts";
 import { shortcutEventPrefix } from "./events.ts";
 import { clickDeadlineMs, homeText, type createHome } from "./home.ts";
 import type { BufferedHub, ShortcutHub } from "./hub-connection.ts";
+import type { createMuteClicks } from "./mute.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import type { SlackCall } from "./slack-api.ts";
 import { isSignedBySlack } from "./slack-signature.ts";
@@ -16,7 +17,7 @@ const shortcutLimits = { pendingMs: 30 * 60_000, pendingPerPerson: 10, pending: 
 export const openRetrySeconds = { fallback: 5, min: 1, max: 120 };
 const shortcutText = {
   offline: "Your Hedge hub is offline. Start your hub and try again.",
-  older: "Update your Hedge hub first with `hedge update`, then try again.",
+  older: "Update your Hedge hub with `hedge update` and set `slack.shortcuts` to this router's address, then try again.",
   unchecked: "Hedge could not check your hub right now. Try again in a minute.",
   expired: "This dialog expired. Close it and choose Send to Hedge thread again.",
   notSent: "Your Hedge hub could not receive this request right now. Check that it is running and try again.",
@@ -38,6 +39,7 @@ type ShortcutOptions = {
   routes: Pick<ReturnType<typeof createRoutes>, "deliver">;
   hubs: Hubs;
   home: Pick<ReturnType<typeof createHome>, "click">;
+  mute: Pick<ReturnType<typeof createMuteClicks>, "click"> & { handles: (payload: Record<string, unknown>) => boolean };
   registerPlace: (person: Person, id: string, place: MarkPlace, generation?: number) => void;
   now: () => number;
   monotonic: () => number;
@@ -115,7 +117,7 @@ function isLocalMember(userTeam: unknown, from: Record<string, unknown>, enterpr
   return userTeam === undefined || userTeam === team || (typeof userTeam === "string" && userTeam === enterpriseOf(from, enterprise));
 }
 
-function actorOf(payload: Record<string, unknown>, team: string): Person | undefined {
+export function actorOf(payload: Record<string, unknown>, team: string): Person | undefined {
   const { team: from, user, enterprise } = payload;
   if (!isRecord(from) || from.id !== team || payload.is_enterprise_install === true || !isRecord(user) || !isText(user.id) || !isLocalMember(user.team_id, from, enterprise, team)) return undefined;
   return { team, user: user.id };
@@ -161,7 +163,7 @@ function instructionOf(view: Record<string, unknown>) {
 
 const isShortcutView = (view: unknown): view is Record<string, unknown> => isRecord(view) && view.type === "modal" && view.callback_id === shortcutCallback;
 
-export function createShortcuts({ signingSecret, team, store, slack, counts, routes, hubs, home, registerPlace, now, monotonic, after }: ShortcutOptions) {
+export function createShortcuts({ signingSecret, team, store, slack, counts, routes, hubs, home, mute, registerPlace, now, monotonic, after }: ShortcutOptions) {
   const pending = new Map<string, Pending>();
   const submitted = new Map<string, number>();
   const opens = new Map<string, number[]>();
@@ -331,6 +333,7 @@ export function createShortcuts({ signingSecret, team, store, slack, counts, rou
       }
       if (payload.type === "block_suggestion") return suggest(payload);
       if (payload.type === "view_submission") return submit(payload);
+      if (mute.handles(payload)) return mute.click(payload);
       return home.click(payload);
     },
     sweep: forgetOld,
