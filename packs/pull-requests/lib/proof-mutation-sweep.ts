@@ -35,28 +35,28 @@ const covers = (hunk: Hunk, line: Covered) => line.path === hunk.path && line.li
 const hunkName = ({ path, start, end }: Hunk) => `${path}:${start === end ? start : `${start}-${end}`}`;
 
 function git(run: Run, args: string[]) {
-  const result = run(["git", "-c", "core.quotePath=false", ...args]);
+  const result = run(["env", "-u", "GIT_DIFF_OPTS", "git", "-c", "core.quotePath=false", ...args]);
   if (result.code !== 0) throw new Error(`Cannot read the changed hunks here: git ${args[0]} failed (${result.stderr.trim().split("\n")[0] ?? ""})`);
   return result.stdout;
 }
 
 function changedHunks(head: ProofIdentity, run: Run) {
-  const fields = git(run, ["diff", "--raw", "-z", "--no-abbrev", "--find-renames", "--no-relative", mergeBase(head, run), head.commit]).split("\0");
+  const fields = git(run, ["diff", "--raw", "-z", "--no-abbrev", "--find-renames", "-l0", "--no-relative", mergeBase(head, run), head.commit]).split("\0");
   const hunks: Hunk[] = [];
   for (let index = 0; index + 1 < fields.length;) {
-    const [, mode, before, after, status] = fields[index]!.split(" ");
+    const [oldMode, mode, before, after, status] = fields[index]!.split(" ");
     const paired = /^[RC]/.test(status ?? "");
     const path = fields[index + (paired ? 2 : 1)]!;
     index += paired ? 3 : 2;
-    if (mode?.startsWith("100") && isProductionFile(path)) hunks.push(...blobHunks(path, before!, after!, run));
+    if (regular(mode) && isProductionFile(path)) hunks.push(...blobHunks(path, regular(oldMode) ? before : undefined, after!, run));
   }
   return hunks;
 }
 
-const absent = /^0+$/;
+const regular = (mode = "") => /^:?100/.test(mode);
 
-function blobHunks(path: string, before: string, after: string, run: Run): Hunk[] {
-  if (absent.test(before)) {
+function blobHunks(path: string, before: string | undefined, after: string, run: Run): Hunk[] {
+  if (!before) {
     const lines = git(run, ["cat-file", "blob", after]).split("\n");
     const count = lines.at(-1) === "" ? lines.length - 1 : lines.length;
     return count > 0 ? [{ path, start: 1, end: count }] : [];
