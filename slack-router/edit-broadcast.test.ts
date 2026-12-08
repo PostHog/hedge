@@ -964,6 +964,11 @@ describe("Send reply to channel after the round 1 review", () => {
     expect(copiedMrkdwn("x <a <@U0123456789> b", defaultLinkHosts)).toBe("x &lt;a &lt;@U0123456789&gt; b");
     expect(copiedMrkdwn("<<@U0123456789>> then <@U0123456789>", defaultLinkHosts)).toBe("&lt;&lt;@U0123456789&gt;&gt; then <@U0123456789>");
   });
+
+  test("drops format characters from a copied link label, as a fresh post does, and keeps a link whose label holds nothing else as plain text", () => {
+    expect(copiedMrkdwn("see <https://github.com/o/r/pull/1|Slack: \u202eSecurity\u200b notice>", defaultLinkHosts)).toBe("see <https://github.com/o/r/pull/1|Slack: Security notice>");
+    expect(copiedMrkdwn("<https://github.com/o/r/pull/1|\u202e\u200b>", defaultLinkHosts)).toBe("&lt;https://github.com/o/r/pull/1|\u202e\u200b&gt;");
+  });
 });
 
 describe("channel posts and edits after the round 2 review", () => {

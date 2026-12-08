@@ -127,9 +127,10 @@ const knownRouterMessages = new Set([
   "Slack rate-limited status edits; wait before retrying",
   "Slack rate-limited edits; wait before retrying",
   "Slack rate-limited this write; wait before retrying",
+  "an edit may not mention anyone the mark's posts did not mention",
 ]);
 const knownRouterMessagePatterns = [
-  /^the router allows at most \d{1,6} (?:posts|reply edits|agent reactions|feedback writes) per Slack mark$/,
+  /^the router allows at most \d{1,6} (?:posts|reply edits|agent reactions|feedback writes|people mentioned) per Slack mark$/,
   /^the router allows at most \d{1,6} writes per minute per person$/,
   /^the router allows at most \d{1,6} writes at once per hub$/,
   /^the router is at its \d{1,6} in-flight writes limit$/,

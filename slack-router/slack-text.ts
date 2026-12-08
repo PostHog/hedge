@@ -21,8 +21,10 @@ export const isDnsHostname = (value: string) => value.length <= 253 && dnsName.t
 
 export const slackText = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
+export const shownPartOf = (label: string) => label.replace(unshownInLabel, "");
+
 export function slackLinkLabel(label: string) {
-  const plain = label.replace(unshownInLabel, "");
+  const plain = shownPartOf(label);
   if (plain.length === 0 || plain.length > linkLabelLimit) return undefined;
   return slackText(plain).replaceAll("|", "¦");
 }

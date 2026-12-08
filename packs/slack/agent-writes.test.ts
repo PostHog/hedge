@@ -6,7 +6,7 @@ import { tempDirs } from "../../src/testing/git.ts";
 import { effectiveVerbosity, isStatusKey, replySocketPath, verbosityAllows, type AgentAbilities, type Verbosity } from "./lib/reply.ts";
 import { slackReply, slackReplyHubArgs, type ReplyCommandDeps } from "./lib/reply-command.ts";
 import { mutedAgain, tokenFree } from "./lib/reply.ts";
-import { broadcastEditDenied, channelPostsDenied, messageGone, mutedAgain as routerMutedAgain, mutedByOwner as routerMutedByOwner, notHedgePost, routerLimits, slackHeldEdits, slackHeldStatusEdits, slackRateLimited, statusEditsPerMinute, statusEditsPerPersonPerMinute, statusNotLive } from "../../slack-router/writes.ts";
+import { broadcastEditDenied, channelPostsDenied, mentionAddedByEdit, messageGone, mutedAgain as routerMutedAgain, mutedByOwner as routerMutedByOwner, notHedgePost, routerLimits, slackHeldEdits, slackHeldStatusEdits, slackRateLimited, statusEditsPerMinute, statusEditsPerPersonPerMinute, statusNotLive } from "../../slack-router/writes.ts";
 import { onHub } from "../../src/hub/ssh.ts";
 import { serveReplies } from "./lib/reply-socket.ts";
 import { routerLink } from "./lib/router-source.ts";
@@ -754,6 +754,7 @@ describe("editing a reply and posting it to the channel", () => {
       notHedgePost,
       messageGone,
       statusNotLive,
+      mentionAddedByEdit,
       { ok: false, code: "denied", message: "the status message is gone from Slack, so the router does not post it again" },
       { ok: false, code: "rate_limited", message: "the status took its 120 edits" },
       { ok: false, code: "rate_limited", message: "wait 5 seconds between status edits" },
@@ -767,7 +768,7 @@ describe("editing a reply and posting it to the channel", () => {
       statusEditsPerMinute(30),
       statusEditsPerPersonPerMinute(12),
     ];
-    const hinted = [routerLimits.posts, routerLimits.edits, { ok: false, code: "denied" } as Written];
+    const hinted = [routerLimits.posts, routerLimits.edits, routerLimits.mentions, { ok: false, code: "denied" } as Written];
 
     expect(fixed.map((refusal) => !refusal.ok && tokenFree(refusal.message))).toEqual(fixed.map(() => true));
     expect(hinted.map((refusal) => !refusal.ok && tokenFree(refusal.message))).toEqual(hinted.map(() => false));
@@ -777,6 +778,8 @@ describe("editing a reply and posting it to the channel", () => {
     }
     const limited = await agentRig({ answer: routerLimits.edits, tokens: { [token]: own, ["9".repeat(64)]: newer } });
     expect(await limited.ask("edit", { token, text: "hi", ts })).toEqual([200, { ...routerLimits.edits, message: `${routerLimits.edits.message} (a newer reply token exists for this thread; use the token from the latest Slack follow-up prompt)` }]);
+    const mentioned = await agentRig({ answer: routerLimits.mentions, tokens: { [token]: own } });
+    expect(await mentioned.ask("edit", { token, text: "hi", ts })).toEqual([200, routerLimits.mentions]);
   });
 
   test("the reply socket itself refuses an edit or a channel reply when its link does not name replyEdit or broadcast", async () => {
