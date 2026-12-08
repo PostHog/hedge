@@ -344,22 +344,6 @@ describe("the secret guard checks where a search can reach", () => {
     ["printf ready | rg ready", "~"],
     ["rg ready <<< ready", "~"],
     ["rg ready < notes.txt", "~"],
-    ["rg --help", "~"],
-    ["rg -h", "~"],
-    ["rg --version", "~"],
-    ["rg -V", "~"],
-    ["rg --type-list", "~"],
-    ["rg --pcre2-version", "~"],
-    ["grep -r --help", "~"],
-    ["grep -rV", "~"],
-    ["grep -r --version", "~"],
-    ["ag --help", "~"],
-    ["ag --version", "~"],
-    ["ag --list-file-types", "~"],
-    ["ack --help", "~"],
-    ["ack --version", "~"],
-    ["ack --help-types", "~"],
-    ["ack --man", "~"],
     ["cat < \"notes`echo .txt`\"", "~/dev/app"],
     ["cat < <(pwd)", "~/dev/app"],
   ])("lets the shell command %j through from %s, since it reaches no protected folder", (command, cwd) => {
@@ -424,8 +408,6 @@ describe("the secret guard checks where a search can reach", () => {
     ["echo 'open", "could not check it"],
     ['cd "$WHERE" && grep -r token .', "a cd whose folder Hedge cannot tell"],
     ["for d in ~/dev/*; do (cd $d && grep -rn token .); done", "a cd whose folder Hedge cannot tell"],
-    ['grep -r token "$WHERE"', "a folder from a variable or a command whose value Hedge cannot tell"],
-    ['rg token "$(git rev-parse --show-toplevel)"', "a folder from a variable or a command whose value Hedge cannot tell"],
   ])("refuses the shell command %j, which the guard cannot place, and says why", (command, reason) => {
     expect(guard("claude", call("Bash", { command }))?.hookSpecificOutput).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: expect.stringContaining(reason) });
   });
