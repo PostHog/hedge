@@ -394,7 +394,7 @@ export function verdict(changes: { proof?: Question; owed?: Question; review?: Q
 }
 
 const verifyingReviewer = `prompt="$1/$(date +%s%N).txt"; cat > "$prompt"
-if ! grep -qx '<fixes>' "$prompt" || ! grep -q '[^[:space:]]' "$2" || grep -qE '^(VERIFY|BLOCKERS|NOTES):' "$2"; then cat "$2"; exit 0; fi
+if ! grep -qx '<fixes>' "$prompt" || ! grep -q '[^[:space:]]' "$2" || grep -qE '^(VERIFY|BLOCKERS|NOTES):' "$2" || { grep -qx '(none)' "$prompt" && grep -qx 'No findings.' "$2"; }; then cat "$2"; exit 0; fi
 echo VERIFY:
 sed -n '/^<fixes>$/,/^<\\/fixes>$/p' "$prompt" | sed -n 's/^\\([^ <(][^ ]*\\): .*/- closed \\1/p'
 items=$(awk '/^[[:space:]]*(#+[[:space:]]*)?[*]*TESTS/ { exit } /^[[:space:]]*([-*]|[0-9]+[.)])[[:space:]]+[^[:space:]]/ { print; item = 1; next } item && /^[[:space:]]+[^[:space:]]/ { print; next } { item = 0 }' "$2")

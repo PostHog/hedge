@@ -22,8 +22,8 @@ const noFindings = /^no findings\.?$/i;
 const fixCap = 2_000;
 
 export const submittedFixes = (reads: FinishedRead[]): SubmittedFix[] => reads.flatMap(({ name, findings, responses }) =>
-  answeredFindings(findings, responses ?? "").findings.flatMap(({ text, test, answer }, index) =>
-    answer?.verdict === "fixed" ? [{ id: `${name}.${index + 1}`, finding: text, answer: answer.text, test: Boolean(test) }] : []));
+  answeredFindings(findings, responses ?? "").findings.flatMap(({ text, headed, answer }, index) =>
+    answer?.verdict === "fixed" ? [{ id: `${name}.${index + 1}`, finding: text, answer: answer.text, test: Boolean(headed) }] : []));
 
 const cutMark = " [cut]";
 

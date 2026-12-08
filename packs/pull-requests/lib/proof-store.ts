@@ -21,18 +21,18 @@ function textOf(path: string): string | null | undefined {
   try { return readFileSync(path, "utf8"); } catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : undefined; }
 }
 
-function reservationOf(path: string): { commit: string; pullHead: PullHead; panel: boolean; confirmation: boolean; failed: boolean; startedAt: string; base?: string; phase?: string } | undefined {
+function reservationOf(path: string): { commit: string; pullHead: PullHead; panel: boolean; confirmation: boolean; failed: boolean; unreadable: boolean; startedAt: string; base?: string; phase?: string } | undefined {
   try {
-    const { commit, pullHead, panel, confirmation, lastFailure, base, phase, startedAt } = JSON.parse(textOf(path) ?? "") as { commit?: unknown; pullHead?: { repository?: unknown; branch?: unknown; baseRef?: unknown }; panel?: unknown; confirmation?: unknown; lastFailure?: unknown; base?: unknown; phase?: unknown; startedAt?: unknown };
+    const { commit, pullHead, panel, confirmation, lastFailure, unreadable, base, phase, startedAt } = JSON.parse(textOf(path) ?? "") as { commit?: unknown; pullHead?: { repository?: unknown; branch?: unknown; baseRef?: unknown }; panel?: unknown; confirmation?: unknown; lastFailure?: unknown; unreadable?: unknown; base?: unknown; phase?: unknown; startedAt?: unknown };
     const { repository, branch, baseRef } = pullHead ?? {};
     if (typeof commit !== "string" || !/^[0-9a-f]{40}$/.test(commit) || (typeof repository !== "string" && repository !== null) || typeof branch !== "string") return undefined;
-    return { commit, pullHead: { repository, branch, ...typeof baseRef === "string" && baseRef ? { baseRef } : {} }, panel: panel === true, confirmation: confirmation === true, failed: typeof lastFailure === "string" && lastFailure !== "", startedAt: typeof startedAt === "string" ? startedAt : "", ...typeof base === "string" && /^[0-9a-f]{40}$/.test(base) ? { base } : {}, ...phase === "babysit" ? { phase } : {} };
+    return { commit, pullHead: { repository, branch, ...typeof baseRef === "string" && baseRef ? { baseRef } : {} }, panel: panel === true, confirmation: confirmation === true, failed: typeof lastFailure === "string" && lastFailure !== "", unreadable: unreadable === true, startedAt: typeof startedAt === "string" ? startedAt : "", ...typeof base === "string" && /^[0-9a-f]{40}$/.test(base) ? { base } : {}, ...phase === "babysit" ? { phase } : {} };
   } catch { return undefined; }
 }
 
 function openRound(directory: string, at: Pick<OpenRound, "repository" | "pr" | "round">, holds: (head: PullHead) => boolean): OpenRound | undefined {
   const reserved = reservationOf(join(directory, "round.json"));
-  if (!reserved || !holds(reserved.pullHead)) return undefined;
+  if (!reserved || reserved.unreadable || !holds(reserved.pullHead)) return undefined;
   const findings = textOf(join(directory, "findings.md"));
   if (findings === null) return reserved.confirmation && reserved.failed ? undefined : { ...at, ...reserved, state: "unfinished" };
   if (findings === undefined) return { ...at, ...reserved, state: "unreadable", path: join(directory, "findings.md") };

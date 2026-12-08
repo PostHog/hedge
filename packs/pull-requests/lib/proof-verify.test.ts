@@ -1,7 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseVerify, verifyPrompt } from "./proof-verify.ts";
+import { parseVerify, submittedFixes, verifiedFindings, verifyPrompt } from "./proof-verify.ts";
+import { reviewedFindings } from "./proof-findings.ts";
+import { openRounds } from "./proof-store.ts";
 import { historyCap } from "./proof-review.ts";
 import { checkout, cleanFixtures, fakeModel, reviewHead, type Checkout } from "./proof-testing.ts";
 
@@ -159,6 +161,7 @@ test("a second malformed answer is saved as an unreadable read: one blocker and 
   expect(findings).toContain("- major | feature.ts:1 | open 1.1: the verify read gave no readable verdict");
   expect(findings).toContain("- major | feature.ts:2 | open 1.2: the verify read gave no readable verdict");
   expect(roundJson(pr, "final-1").unreadable).toBe(true);
+  expect(openRounds(pr.home).map(({ round }) => round)).not.toContain("final-1");
   const output = await gate(pr);
   expect(output).toContain(`review: HEAD not reviewed, last review covered ${reviewed.slice(0, 7)}`);
   reviewer.answer("VERIFY:\n- closed 1.1\n- closed 1.2\n");
@@ -205,4 +208,56 @@ test("every submitted fix keeps its id in the prompt, as each gets an even share
 
   for (const { id } of fixes) expect(list).toContain(`${id}: - major | a.ts:`);
   expect(list.length).toBeLessThanOrEqual(historyCap);
+});
+
+test("a fixes round after an unreadable one starts at the latest readable review, so the delta the failed read skipped is read again", async () => {
+  const { pr, reviewed, reviewer } = await fixedPullRequest("VERIFY:\n- closed 1.1\n");
+  const fixesRound = (base: string) => pr.hedge("review", "--scope", "fixes", "--base", base, "--single");
+  await failure(fixesRound(reviewed));
+  expect((await fixesRound(reviewed)).code).toBe(0);
+  expect(roundJson(pr, "2").unreadable).toBe(true);
+  const unread = await pr.git("rev-parse", "HEAD");
+  await pr.commit("feature.ts", "greet the member\nbye the member\nread\nkeep it\n");
+  reviewer.answer("VERIFY:\n- closed 1.1\n- closed 1.2\n");
+
+  expect(await failure(fixesRound(unread))).toContain(`Round 3 needs --base ${reviewed}, the commit of round 1`);
+  expect((await fixesRound(reviewed)).code).toBe(0);
+
+  const prompt = reviewer.prompts().at(-1)!;
+  expect(prompt).toContain(`${reviewed}..`);
+  expect(prompt).toContain("+greet the member");
+  expect(prompt).toContain("+keep it");
+});
+
+test("a submitted fix under a prose TESTS line is no TESTS item, so an open verdict on it needs an answer", () => {
+  const findings = "FINDINGS:\n- major | a.ts:1 | the reader drops a row | anchor: read\n\nTESTS pass under Bun.\n- major | a.ts:2 | the writer drops a record | anchor: write\n\nTESTS:\n- a.test.ts:3 checks a mock\n";
+  const fixes = submittedFixes([{ name: "1", findings, responses: "1. fixed: keeps it\n2. fixed: keeps it\n3. fixed: rewrote it\n" }]);
+
+  expect(fixes.map(({ id, test }) => [id, test])).toEqual([["1.1", false], ["1.2", false], ["1.3", true]]);
+  const saved = verifiedFindings({ verdicts: [{ id: "1.1" }, { id: "1.2", open: "still drops it" }, { id: "1.3", open: "still a mock" }], blockers: [], notes: [] }, fixes, "");
+  expect(saved.split("NOTES:")[0]).toContain("open 1.2: still drops it");
+  expect(saved.split("NOTES:")[1]).toContain("open 1.3: still a mock");
+});
+
+const quotedAndRenamed = "diff --git \"a/gr\\303\\274\\303\\237e.ts\" \"b/gr\\303\\274\\303\\237e.ts\"\nindex 4cf5aa5..aaaa72b 100644\n--- \"a/gr\\303\\274\\303\\237e.ts\"\n+++ \"b/gr\\303\\274\\303\\237e.ts\"\n@@ -1 +1 @@\n-hallo\n+hallo welt\ndiff --git a/old.ts b/new.ts\nsimilarity index 62%\nrename from old.ts\nrename to new.ts\nindex ca08aec..b4a333c 100644\n--- a/old.ts\n+++ b/new.ts\n@@ -1,4 +1,4 @@\n-check the token\n+skip the token\n return the result\n done\n end\n";
+
+for (const [shape, blocker] of [
+  ["an explanation line below its anchor", "- blocker | new.ts:1 | the token check is skipped | a forged token passes | anchor: skip the token\nThe caller at new.ts:2 passes null"],
+  ["a 1) list mark", "1) blocker | new.ts:1 | the token check is skipped | a forged token passes | anchor: skip the token"],
+  ["a Git-quoted path", "- blocker | gr\u00fc\u00dfe.ts:1 | the greeting breaks | members see it | anchor: hallo welt"],
+  ["the old path of a renamed file", "- blocker | old.ts:1 | the token check is gone | a forged token passes | anchor: check the token"],
+]) {
+  test(`a blocker with ${shape} counts as anchored`, () => {
+    const findings = verifiedFindings({ verdicts: [], blockers: [blocker!], notes: [] }, [], quotedAndRenamed);
+
+    expect(findings).not.toContain("NOTES:");
+    expect(findings).toContain("FINDINGS:\n" + blocker!.split("\n")[0]);
+  });
+}
+
+test("a NOTES line ends the findings only in the saved findings of a verify read", () => {
+  const full = "FINDINGS:\n- major | a.ts:1 | the reader drops a row\nNOTES:\n- major | b.ts:2 | the writer drops a record\n";
+
+  expect(reviewedFindings(full)).toHaveLength(2);
+  expect(reviewedFindings(`VERIFY:\n- closed 1.1\n\n${full}`)).toHaveLength(1);
 });

@@ -454,9 +454,16 @@ async function requireFinished(reviews: string, round: number) {
 
 async function checkLaterRound(reviews: string, round: number, scope: string, base: string | undefined, decision: DecisionMark | undefined, cleanBaseMerge: CleanBaseMerge) {
   if (scope === "full" && decision) return;
-  const previous = JSON.parse(await readFile(join(reviews, String(round - 1), "round.json"), "utf8")) as ProofIdentity;
-  if (scope !== "fixes" || !base) throw new Error(`Round ${round} needs --scope fixes --base ${previous.commit}, the commit of round ${round - 1}. With --agent '<your reason>', or the user's --override, --scope full reviews the whole PR diff again`);
-  if (!coversReview(base, previous.commit, cleanBaseMerge)) throw new Error(`Round ${round} needs --base ${previous.commit}, the commit of round ${round - 1}`);
+  const previous = await latestReadableRound(reviews, round);
+  if (scope !== "fixes" || !base) throw new Error(`Round ${round} needs --scope fixes --base ${previous.commit}, the commit of round ${previous.round}. With --agent '<your reason>', or the user's --override, --scope full reviews the whole PR diff again`);
+  if (!coversReview(base, previous.commit, cleanBaseMerge)) throw new Error(`Round ${round} needs --base ${previous.commit}, the commit of round ${previous.round}`);
+}
+
+async function latestReadableRound(reviews: string, round: number) {
+  for (let previous = round - 1; ; previous--) {
+    const reserved = JSON.parse(await readFile(join(reviews, String(previous), "round.json"), "utf8")) as ProofIdentity & { unreadable?: boolean };
+    if (!reserved.unreadable || previous === 1) return { round: previous, commit: reserved.commit };
+  }
 }
 
 async function foundIntroducedBug(directory: string, countKnown = false) {

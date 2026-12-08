@@ -75,6 +75,7 @@ function reviewedLines(findings: string) {
   const lines = findings.replace(/\r\n?/g, "\n").split("\n");
   const notes = anchorCheckLines(lines);
   const lensAnswer = lines.some((line) => findingsBlock.test(line));
+  const blockEnd = lines[0]?.trim() === "VERIFY:" ? /^(?:COVERED\b|NOTES:|VERIFY:)/ : /^COVERED\b/;
   let inside = !lensAnswer;
   let tests = false;
   let headed = false;
@@ -84,7 +85,7 @@ function reviewedLines(findings: string) {
     const note = notes.has(index);
     if (testsBlock.test(line)) { tests = true; headed = testsHeading.test(line); inside = false; return; }
     if (findingsBlock.test(line)) { tests = false; inside = true; kept.push({ text: line.replace(findingsBlock, ""), note }); return; }
-    if (/^(?:COVERED\b|NOTES:|VERIFY:)/.test(line)) { tests = false; inside = false; }
+    if (blockEnd.test(line)) { tests = false; inside = false; }
     else if (/^#/.test(line)) { tests = false; if (!lensAnswer) inside = true; }
     if (tests) tested.push({ text: line, note, headed });
     else if (inside) kept.push({ text: line, note });
