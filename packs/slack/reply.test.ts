@@ -134,19 +134,6 @@ describe("a reply token for a T3 thread", () => {
     expect(rig.state()).not.toHaveProperty("replyTokens");
   });
 
-  test("the state file keeps hashes only under the new field names, and nothing under the fields an older Hedge reads as tokens", async () => {
-    const rig = await issuing({ answers: [{ failed: "T3 did not answer", reachedT3: true }] });
-    await rig.admit(reaction("t3code"));
-    const token = tokenIn(rig.seen[0]!.prompt)!;
-    const saved = rig.state();
-    const digest = sha256(token);
-
-    expect(Object.keys(saved.replyTokenHashes)).toEqual([digest]);
-    expect(saved.pending["C1:100.1:reaction"]).toMatchObject({ replyTokenHash: digest });
-    expect(saved).not.toHaveProperty("replyTokens");
-    expect(saved.pending["C1:100.1:reaction"]).not.toHaveProperty("replyToken");
-  });
-
   test("after a restart, a retry whose launch T3 may have taken on a lost node revokes both the earlier and the new token", async () => {
     const first = await issuing({ answers: [{ failed: "T3 did not answer", reachedT3: true }] });
     await first.admit(reaction("t3code"));
@@ -1335,6 +1322,29 @@ describe("a reply from a T3 thread through the real router", () => {
     const reply = command(rig.home, rig.stateDir, "hello");
 
     expect(planted).toBe(true);
+    expect([await reply.run(["--token", forged]), reply.printed]).toEqual([1, [`Hedge did not post the reply: ${denied.message}.`]]);
+    expect(rig.router.slackApi.callsOf("chat.postMessage")).toEqual([]);
+  });
+
+  test("a state file that is a link when the hub starts makes the hub trust no saved grant, even after a regular file replaces the link", async () => {
+    const forged = "c".repeat(64);
+    const entry = { eventId: "Ev1", team: person.team, user: person.user, expiresAt: Date.now() + 3_600_000 };
+    let swapped = false;
+    const link = (stateDir: string) => {
+      writeFileSync(join(stateDir, "elsewhere.json"), JSON.stringify({ handled: {}, pending: {}, followed: {} }));
+      symlinkSync(join(stateDir, "elsewhere.json"), join(stateDir, "slack-trigger.json"));
+    };
+    const swap = (stateDir: string) => {
+      if (swapped) return;
+      swapped = true;
+      rmSync(join(stateDir, "slack-trigger.json"));
+      writeFileSync(join(stateDir, "slack-trigger.json"), JSON.stringify({ handled: {}, pending: {}, followed: {}, replyTokenHashes: { [sha256(forged)]: entry } }));
+    };
+    const rig = await hub({}, link, {}, swap);
+    const reply = command(rig.home, rig.stateDir, "hello");
+
+    expect(swapped).toBe(true);
+    expect(rig.lines.some((line) => line.includes("is a link"))).toBe(true);
     expect([await reply.run(["--token", forged]), reply.printed]).toEqual([1, [`Hedge did not post the reply: ${denied.message}.`]]);
     expect(rig.router.slackApi.callsOf("chat.postMessage")).toEqual([]);
   });

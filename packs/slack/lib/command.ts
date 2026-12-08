@@ -300,8 +300,8 @@ function tellOwnAppLeftovers(deps: SlackCommandDeps, { owner, now, log }: Logged
   if (existsSync(join(deps.home, oldAppSecret))) log(`Your old per-user Slack app secret is no longer used. Uninstall your ${appName(owner.name)} app in Slack to revoke its token, then delete ~/${oldAppSecret}.`);
   let upgrade: Upgrade;
   try {
-    upgrade = upgradeOwnAppState(statePath, now());
     trustStoredTokens(statePath);
+    upgrade = upgradeOwnAppState(statePath, now());
   } catch (error) {
     if (error instanceof UnsafeTriggerState) return log(error.message);
     throw error;
