@@ -93,7 +93,8 @@ test("a lens of a round whose worktree was removed does not run in a caller's ch
 
   const waited = await pr.hedge("review", "--wait", "--round", "1");
   expect(waited.code).toBe(1);
-  expect(waited.output).toContain(`is not at ${reviewed.slice(0, 7)}`);
+  expect(waited.output).toContain(`is not at ${reviewed.slice(0, 7)}; rerun the lens from a checkout at that commit`);
+  expect(waited.output).toContain("Run the same hedge proof review --lens command to rerun the failed lenses.");
   expect(existsSync(join(pr.pullRequest, "reviews/1/findings.md"))).toBe(false);
 });
 
