@@ -97,7 +97,7 @@ ${message}`;
 }
 
 const takesAgentText = new Set(["approval-required", "auto-accept-edits", "auto"]);
-const plainProse = (message: string) => !/(?:^|\n) | {2}/.test(message) && /^[\p{L}\p{N} \n,;'"()?!\u2019\u201C\u201D-]*$/u.test(message.replace(/\.(?=\s|$)/g, ""));
+const plainProse = (message: string) => /^[\p{L}\p{N} ,;'"()?!\u2019\u201C\u201D-]*$/u.test(message.replace(/\.(?= |$)/g, ""));
 
 export async function share(note: SharedNote, deps: ShareDeps, sentBefore: Route[] = [], dryRun = false): Promise<Shared> {
   const candidates = await deps.openThreads();
@@ -105,7 +105,9 @@ export async function share(note: SharedNote, deps: ShareDeps, sentBefore: Route
   const routes = parseRoutes(await deps.route(routerPrompt(deps.owner, note, candidates, sentBefore)), candidates);
   const result: Shared = { sent: [], failed: [] };
   const modeNow = new Map((routes.length ? await deps.openThreads().catch(() => []) : []).map((open) => [`${open.host}:${open.id}`, open.runtimeMode]));
-  for (const { thread, message } of routes) {
+  for (const picked of routes) {
+    const { thread } = picked;
+    const message = picked.message.replace(/\s+/g, " ").trim();
     const routed = takesAgentText.has(modeNow.get(`${thread.host}:${thread.id}`) ?? "") && plainProse(message);
     const route: Route = { host: thread.host, id: thread.id, title: thread.title, message: routed ? message : readTheNote };
     try {
