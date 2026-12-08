@@ -12,6 +12,8 @@ export type PostLink = { url: string; label: string };
 export type EphemeralPart = { text: string } | PostLink;
 
 const controlCharacters = /[\x00-\x1f\x7f]/g;
+const formatCharacters = /\p{Cf}/gu;
+const githubRepositoryPage = /^\/[^/]+\/[^/]+\/(?:(?:issues|pull|actions\/runs)\/\d+(?:\/|$)|(?:commit|blob|tree|compare)\/[^/])/;
 const unsafeInLink = /[\x00-\x1f\x7f<>|\s]/;
 const dnsLabel = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 const dnsName = new RegExp(`^(?:${dnsLabel}\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$`);
@@ -20,33 +22,44 @@ export const isDnsHostname = (value: string) => value.length <= 253 && dnsName.t
 
 export const slackText = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
+export const shownPartOf = (label: string) => label.replace(controlCharacters, "").replace(formatCharacters, " ");
+
+const formatCharacter = /\p{Cf}/u;
+export const fixedLinkLabel = "Open link";
+
 export function slackLinkLabel(label: string) {
   const plain = label.replace(controlCharacters, "");
-  if (plain.length === 0 || plain.length > linkLabelLimit) return undefined;
+  if (plain.length > linkLabelLimit) return undefined;
+  if (formatCharacter.test(plain)) return fixedLinkLabel;
+  if (plain.trim().length === 0) return undefined;
   return slackText(plain).replaceAll("|", "¦");
 }
 
-type HostCheck = (host: string) => boolean;
+type LinkCheck = (url: URL) => boolean;
 
-export function checkedHref(url: string, allowsHost: HostCheck) {
+export function allowsLinkTo(hosts: Iterable<string>): LinkCheck {
+  const allowed = new Set(hosts);
+  return (url) => allowed.has(url.hostname) && (url.hostname !== "github.com" || githubRepositoryPage.test(url.pathname));
+}
+
+export function checkedHref(url: string, allowsLink: LinkCheck) {
   const parsed = URL.parse(url);
-  if (!parsed || parsed.protocol !== "https:" || parsed.username || parsed.password || !allowsHost(parsed.hostname) || unsafeInLink.test(parsed.href)) return undefined;
+  if (!parsed || parsed.protocol !== "https:" || parsed.username || parsed.password || !allowsLink(parsed) || unsafeInLink.test(parsed.href)) return undefined;
   return parsed.href.replaceAll("&", "&amp;");
 }
 
-function slackLink(url: string, label: string, allowsHost: HostCheck) {
-  const href = checkedHref(url, allowsHost);
+function slackLink(url: string, label: string, allowsLink: LinkCheck) {
+  const href = checkedHref(url, allowsLink);
   const text = slackLinkLabel(label);
   return href && text ? `<${href}|${text}>` : undefined;
 }
 
 export function renderEphemeral(parts: readonly EphemeralPart[], hosts: readonly string[]) {
   if (parts.length === 0 || parts.length > ephemeralPartsLimit) return undefined;
-  const allowed = new Set(hosts);
-  const allowsHost = (host: string) => allowed.has(host);
+  const allowsLink = allowsLinkTo(hosts);
   let rendered = "";
   for (const part of parts) {
-    const piece = "url" in part ? slackLink(part.url, part.label, allowsHost) : slackText(part.text);
+    const piece = "url" in part ? slackLink(part.url, part.label, allowsLink) : slackText(part.text);
     if (piece === undefined) return undefined;
     rendered += piece;
   }
@@ -54,8 +67,7 @@ export function renderEphemeral(parts: readonly EphemeralPart[], hosts: readonly
 }
 
 export function renderPostLink({ url, label }: PostLink, hosts: readonly string[]) {
-  const allowed = new Set(hosts);
-  const rendered = slackLink(url, label, (host) => allowed.has(host));
+  const rendered = slackLink(url, label, allowsLinkTo(hosts));
   return rendered !== undefined && rendered.length <= postLinkLengthLimit ? rendered : undefined;
 }
 
@@ -63,7 +75,7 @@ type Delimiter = "*" | "~";
 type Swap = { width: 1 | 2; swap: string };
 type Token = { kind: "text"; text: string; at: number } | { kind: "plain"; text: string } | { kind: "slack"; text: string };
 type Found = { token: Token; end: number };
-type PostState = { allowsHost: HostCheck; links: number; linkLimit: number; mentions: Set<string>; onLink?: (raw: string, href: string) => void };
+type PostState = { allowsLink: LinkCheck; links: number; linkLimit: number; mentions: Set<string>; onLink?: (raw: string, href: string) => void };
 
 const userMention = /^@[UW][A-Z0-9]{8,15}$/;
 export const isUserMention = (inner: string) => userMention.test(inner);
@@ -81,7 +93,7 @@ const breakInnerFences = (line: string) => line.replace(/``(?=`)/g, "``\u200b");
 
 function countedLink(state: PostState, url: string, label: string | undefined, source: string): Token {
   if (state.links >= state.linkLimit) return { kind: "plain", text: source };
-  const href = checkedHref(url, state.allowsHost);
+  const href = checkedHref(url, state.allowsLink);
   if (href === undefined) return { kind: "plain", text: source };
   const text = label === undefined ? undefined : slackLinkLabel(label);
   if (label !== undefined && text === undefined) return { kind: "plain", text: source };
@@ -344,18 +356,20 @@ function formatPost(text: string, state: PostState) {
   return lines.join("\n");
 }
 
-export function renderPost(text: string, hosts: readonly string[] = defaultLinkHosts) {
+export function renderedPost(text: string, hosts: readonly string[] = defaultLinkHosts) {
   if (text.trim().length === 0) return undefined;
-  const allowed = new Set(hosts);
-  const rendered = formatPost(text, { allowsHost: (host) => allowed.has(host), links: 0, linkLimit: postLinkLimit, mentions: new Set() });
-  return rendered.length <= postLengthLimit ? rendered : undefined;
+  const state: PostState = { allowsLink: allowsLinkTo(hosts), links: 0, linkLimit: postLinkLimit, mentions: new Set() };
+  const rendered = formatPost(text, state);
+  return rendered.length <= postLengthLimit ? { text: rendered, mentions: [...state.mentions] } : undefined;
 }
+
+export const renderPost = (text: string, hosts: readonly string[] = defaultLinkHosts) => renderedPost(text, hosts)?.text;
 
 export function inspectPost(text: string): { mrkdwn: string; urls: string[] } | undefined {
   if (text.trim().length === 0) return undefined;
   const urls: string[] = [];
   const mrkdwn = formatPost(text, {
-    allowsHost: () => true,
+    allowsLink: () => true,
     links: 0,
     linkLimit: Number.POSITIVE_INFINITY,
     mentions: new Set(),

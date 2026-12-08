@@ -111,7 +111,7 @@
         "role": "review",
         "work": "Review, in a fresh session that did not write the code",
         "provider": "codex",
-        "model": "gpt-6.2-sol",
+        "model": "gpt-6.1-sol",
         "effort": "high"
       },
       {
@@ -163,7 +163,7 @@
         "role": "review",
         "work": "Review of code Claude wrote",
         "provider": "codex",
-        "model": "gpt-6.2-sol",
+        "model": "gpt-6.1-sol",
         "effort": "high"
       },
       {

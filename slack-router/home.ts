@@ -3,7 +3,7 @@ import { createIntroLimit, type IntroLimit } from "./intro-limit.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import type { SlackCall } from "./slack-api.ts";
 import type { After, Choice, Store } from "./store.ts";
-import { mayHaveSent, quiet, siteLink, writeBudgetMs } from "./writes.ts";
+import { quiet, siteLink, writeBudgetMs } from "./writes.ts";
 
 export const slackPairPrompt = [
   "Pair my Hedge hub with the shared @Hedge Slack app.",
@@ -112,7 +112,6 @@ export function createHome({ team, allowVisibleReplies, store, slack, counts, ro
     if (!settings) return intros.forget(eventKey(person, ""));
     const text = settings.paired || settings.issued ? introText.offline : introText.unpaired;
     const sent = await withBudget((signal) => slack("chat.postEphemeral", { channel, user: person.user, text, ...(threadTs ? { thread_ts: threadTs } : {}), ...quiet }, signal));
-    if (!sent.ok && sent.error !== "ratelimited" && !mayHaveSent(sent)) intros.forget(eventKey(person, ""));
     counts.wrote("intro", sent.ok ? "ok" : "failed");
   };
 

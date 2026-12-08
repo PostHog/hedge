@@ -8,6 +8,15 @@ app, in two ways:
   message, the message is the task. On another person's message, the thread
   finds the cause of the problem in that message and proposes the fix.
 
+A message that an app, a bot or a workflow posted in your name is not your
+own message: Slack shows a `bot_id`, an `app_id` or a `subtype` on it. The
+thread then treats it as another person's message, as data, also when it
+mentions the shared app; the prompt then says that an app posted it and that
+you took no action on it. Such a message never picks the incident row. Your
+own reply that you also sent to the channel stays your own message. A `/me`
+message or a file share carries a subtype too, and an app can post either
+with your token, so Hedge treats both as data.
+
 A message with the trigger emoji in its text starts nothing. An engine before
 this one used a Slack app of your own: see
 [Upgrade from the old per-user app](#upgrade-from-the-old-per-user-app).
@@ -180,8 +189,8 @@ the first search after the check passes looks back 15 minutes.
 
 1. Every 2 minutes on weekdays within your paging hours, and in the 15
    minutes before them, the pager searches Slack for messages that mention
-   your member ID: first in public channels, then in private channels,
-   direct messages, and group messages. Each search starts 5 minutes before
+   your member ID: first in the public channels you are a member of, then
+   in private channels, direct messages, and group messages. Each search starts 5 minutes before
    the end of the last search that worked, or 15 minutes back the first
    time, and never more than 3 days back. So the first search of a day finds
    the mentions from the night and the weekend. A message from a bot, from
@@ -204,20 +213,37 @@ the first search after the check passes looks back 15 minutes.
    on another read is still said.
 3. Otherwise it gives Haiku (`claude-haiku-5-5`, high effort) the
    conversation around the mention three times, with the prompt in
-   `packs/slack/lib/pager-gate.md`. When 2 of the 3 answers say page, it runs
-   `hedge page` with the key `mention:<channel>:<ts>`. The title names the
-   author and the channel. The description holds the message, Haiku's reason,
-   the minutes without an answer, and the link to the message, which is also
-   the source URL. For a private mention, the title says "a private
-   conversation" and still names the author, and the description holds only
-   the minutes and the link. So the page leaves out the channel name, the
-   message, and Haiku's reason. Haiku still sees the conversation around the mention, and
+   `packs/slack/lib/pager-gate.md`. Haiku sees each message on one line,
+   tagged from the author's member ID: `(recipient)` for yours and
+   `(other, <member ID>)` for everyone else's, since anyone can take your
+   name. The last line says whether you posted after the mention. Each answer
+   also says whether Haiku thinks you already answered, and whether it would
+   page if you had not. An answer that says both counts as a vote to page.
+   The pager reads Slack for your answer before Haiku judges and again right
+   before it pages, and a post from your member ID after the mention stops
+   the page at either read. So a vote can only page against an answer from
+   before the mention or a forged one. An answer you posted before the
+   mention, such as "on it, no need to page", does not stop a later
+   mention's page.
+   When 2 of the 3 answers say page, it runs
+   `hedge page` with the key `mention:<channel>:<ts>`. The title is
+   "Mention in #<channel>". The description holds the author's name with
+   their member ID, the message, Haiku's reason, the minutes without an
+   answer, and the link to the message, which is also the source URL. For a
+   private mention, the title says "a private conversation", and the
+   description holds only the author, the minutes, and the link. So the page
+   leaves out the channel name, the message, and Haiku's reason. Haiku still sees the conversation around the mention, and
    the reason of each answer is in `mention-pager.jsonl` on the machine. It
    then stops judging that mention. A call that fails is tried once more.
-4. It pages each channel at most once in 3 hours. It pages only Monday to
+4. It pages at most 3 times in an hour, at most once in an hour for each
+   author, and at most once in 3 hours for each author in a channel. Another
+   author's mention in the same channel still pages. A send counts once per
+   mention, also when it failed, since a lost answer can hide a page that
+   went out. It pages only Monday to
    Friday, from `slack.pagerFrom` (default 5) to `slack.pagerUntil` (default
-   21) o'clock in `slack.pagerTimeZone`. Outside those hours, and inside the
-   3 hours, it only logs, and the next checkpoint judges again.
+   21) o'clock in `slack.pagerTimeZone`. Outside those hours, and past
+   those limits, it only logs (`quiet` or `suppressed`), and the next
+   checkpoint judges again.
 5. After a page, also one whose send failed, it reads Slack for your answer
    every 2 minutes, at any hour, for 3 days. Right before it pages, it reads
    Slack once more. When you answer, it runs `hedge page --resolve` with the
@@ -268,12 +294,13 @@ Haiku sees more in two cases:
   check. It tells Haiku that none of them are yours only when it could read
   every one.
 
-When fewer than 2 calls of a check answer in an alert channel, it pages
+When fewer than 2 calls of a check answer in a channel of
+`slack.pagerAlertChannels` (names or IDs, empty by default; an ID still
+matches after the channel is renamed), it pages
 "Pager could not judge a mention in #<channel>", with the same limits. That
-page names the author and links the message, without its text. An alert
-channel has a name that starts with `inc-`, or that has one of the words
-`alert`, `alerts`, `security`, `incident`, or `incidents`. In other channels it
-only logs the failure and judges again at the next checkpoint.
+page names the author with their member ID and links the message, without
+its text. In other channels it only logs the failure and judges again at the
+next checkpoint.
 
 When a pager setting is wrong, such as an unknown time zone, the Slack trigger
 runs without the pager and logs `mention pager off:` with the reason.
@@ -353,6 +380,28 @@ the hub why, and the sign-in page shows the same cause.
 
 Only one pairing runs on a hub at a time.
 
+The sign-in page shows the hub's host name in quotes. Whoever started the
+pairing chose that name, and Hedge did not: when you did not start the
+pairing on your own hub, close the page, and never send the code to anyone.
+After each new pairing, the first one too, the shared app's bot sends you a
+direct message that names the hub in the same way. When you did not pair
+it, remove your authorization of the shared app on your workspace's
+**Manage apps** page, then pair your own hub again. When two hubs keep
+taking turns on your pairing, 3 times within 10 minutes, the bot sends you
+a direct message once a day: a copy of your hub's pairing may be in use
+somewhere else. A copy also holds a Slack token, so when you did not make
+it, first remove your authorization of the shared app on your workspace's
+**Manage apps** page, then pair your trusted hub again: the new pairing
+stops every copy of the old one.
+
+The router holds at most 3 pairings under way from one address, and a
+pairing younger than 2 minutes is never ended to make room for another.
+It counts an IPv4 address as it is, and an IPv6 address by its first 64
+bits. It refuses a pairing whose source is not one bare IP address, such
+as an address with a port.
+When you finish a sign-in, the router ends your other pairings whose
+sign-in already finished.
+
 ### Pair from an agent
 
 `hedge slack-trigger pair --agent` writes one JSON object per line to
@@ -412,21 +461,25 @@ router, or as another person, leaves the old one connected to its router.
 Removing your authorization of the shared app in Slack revokes the old token,
 but it leaves the old hub's credential for the router valid, and the router
 renews it while the old hub stays connected. The router stops the old hub
-only when a new pairing of the same person connects, when the old hub
-connects after its credential expired while it was away, or when the router's
-operator replaces the router's credential key, `HEDGE_ROUTER_CREDENTIAL_KEY`.
+when a new pairing of the same person connects, when the old hub connects
+after its credential expired while it was away, when the router's operator
+revokes the person with the router's revoke command, or when the operator
+replaces the router's credential key, `HEDGE_ROUTER_CREDENTIAL_KEY`.
 Because the router has no per-user allowlist, rotate that key before upgrading
-a deployment that used `HEDGE_ROUTER_ALLOWED_USERS` to revoke someone's access,
-or when offboarding someone who cannot pair a replacement hub. To end an old
-credential at once, ask the operator to replace the key, as below; that ends
-every hub's credential.
+a deployment that used `HEDGE_ROUTER_ALLOWED_USERS` to revoke someone's access.
+To end an old credential, or to offboard someone, ask the operator to
+revoke that one person: their hubs stop within a minute while the router's
+database answers, everyone else's stay connected, and the person can pair
+again later. The slack-router README names
+the command.
 
 If you lose the hub, or its disk, remove your authorization of the shared app
 in Slack: on your workspace's **Manage apps** page, open the shared Hedge app
 and remove your authorization. That revokes the token the hub held. The lost
 hub still holds its credential for the router, so ask the router's operator to
-replace the router's credential key and restart it. That ends every hub's
-credential, and each person pairs their hub again. Then pair a new hub.
+revoke you with the router's revoke command. That ends your hubs' credentials
+within a minute while the router's database answers, and leaves everyone
+else's. Then pair a new hub.
 
 `hedge doctor` lists the pairing as a To do until the hub holds a pairing for
 `slack.userId` with the router that `slack.router` names, whose token only

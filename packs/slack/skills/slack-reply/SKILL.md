@@ -128,7 +128,8 @@ Each command takes `--help`.
 ## Limits
 
 The router takes, per mark, 50 replies and first status posts, 120 reply
-edits, and 10 reactions. Past a per-mark limit, such as `the router allows at
+edits, and 10 reactions, and its replies, statuses and edits mention at most 10
+people in all. Past a per-mark limit, such as `the router allows at
 most 120 reply edits per Slack mark`, a newer token from a follow-up prompt has
 its own count. It also takes 120 edits per status message, one every 5 seconds;
 those limits belong to the status message, so a newer token does not reset
@@ -144,14 +145,16 @@ rate-limited`: wait before you try again, as a newer token does not help.
   `#1234`, and never put a link in backticks. Slack shows a Markdown link,
   `<https://...|label>`, or a bare `https://` URL as a link when its host is
   `github.com`, `app.t3.codes`, or a host the router's operator allows in
-  `HEDGE_ROUTER_ALLOWED_LINK_HOSTS`. Other links show as plain text.
+  `HEDGE_ROUTER_ALLOWED_LINK_HOSTS`. On `github.com`, only a pull request,
+  an issue, a commit, a file or folder, an Actions run, or a compare shows as a
+  link. Other links show as plain text.
 - Mentions: to notify a person, write `<@U...>` or `<@W...>` with their Slack
   member ID. `slack_read_thread` shows it in lines such as
   `From: Name (U...)`, and `slack_search_users` finds it. A plain `Name` or
   `@Name` notifies no one, because the router posts with
   `link_names: false` and `parse: "none"`. Never add a label, as in
   `<@U...|Name>`: Slack shows it as plain text. Name at most 5 people in one
-  post. `<!channel>`, `<!here>`, `<!everyone>`, and group handles such as
+  post, and at most 10 under one token. `<!channel>`, `<!here>`, `<!everyone>`, and group handles such as
   `<!subteam^...>` show as plain text.
 - Markdown: `**bold**`, `~~struck~~`, `#` headings, and `-` bullets become
   Slack formatting.
