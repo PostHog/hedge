@@ -132,8 +132,9 @@ describe("fetchSource", () => {
       writeFileSync(receiptPath, JSON.stringify({ ...receipt, repo: other }) + "\n");
       expect(await cachedSource(named, cache)).toMatchObject({ error: expect.any(String) });
     }
-    writeFileSync(receiptPath, JSON.stringify({ ...receipt, repo: named.repo }) + "\n");
-    expect(await cachedSource(named, cache)).not.toHaveProperty("error");
+    writeFileSync(receiptPath, JSON.stringify(receipt) + "\n");
+    expect(await cachedSource(named, cache)).toMatchObject({ error: expect.any(String) });
+    expect(await cachedSource(main, cache)).toMatchObject({ dir: join(cache, "team"), packs: [expect.objectContaining({ manifest: expect.objectContaining({ name: "team", summary: "Team rules v1." }) })] });
   });
 
   test("writes the branch it fetched into the receipt", async () => {

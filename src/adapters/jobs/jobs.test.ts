@@ -1057,13 +1057,14 @@ WantedBy=default.target
       if (unit.startsOnReload) unit.active = "active";
     };
     const cron = crontab(undefined);
+    const hooks: { crontab?: () => void } = {};
     const sys = jobsAdapter({
       run: async (command, options) => {
-        if (command[0] === "crontab") return cron.run(command, options);
+        if (command[0] === "crontab") return hooks.crontab?.(), cron.run(command, options);
         if (unit.broken) return { code: unit.broken.code, stdout: unit.broken.stdout ?? "", stderr: unit.broken.stderr };
         const [binary, scope, verb, ...rest] = command;
         if (binary !== "systemctl" || scope !== "--user") return { code: 1, stdout: "", stderr: `unexpected command ${command.join(" ")}\n` };
-        if (verb === "daemon-reload") return reload(), { code: 0, stdout: "" };
+        if (verb === "daemon-reload") return rest.length ? { code: 1, stdout: "", stderr: `unexpected command ${command.join(" ")}\n` } : (reload(), { code: 0, stdout: "" });
         const target = rest.filter((arg) => !arg.startsWith("--"));
         if (target.length !== 1) return { code: 1, stdout: "", stderr: `${verb} takes one unit\n` };
         const flags = rest.filter((arg) => arg.startsWith("--"));
@@ -1109,7 +1110,7 @@ WantedBy=default.target
     const replaced = () => apply(replacedPlan, { home, adapters: [sys], vouch: async (given) => (given.commitSha === next.commitSha ? { ok: true } : { ok: false, reason: "revoked" }) });
     const timedPlan: Plan = { ...replacedPlan, jobs: [{ id: "worker", command: ["hedge", "worker"], schedule: { every: "1h" }, pack: "tools" }] };
     const timed = () => apply(timedPlan, { home, adapters: [sys], vouch: async (given) => (given.commitSha === next.commitSha ? { ok: true } : { ok: false, reason: "revoked" }) });
-    return { home, unit, spare, owner, held, preview, replaced, timed, cron: cron.state };
+    return { home, unit, spare, owner, held, preview, replaced, timed, cron: cron.state, hooks, ours };
   }
 
   test("keeps ownership of a quarantined service that still runs after its unit file and saved copy are gone, and asks the person to stop it", async () => {
@@ -1158,6 +1159,30 @@ WantedBy=default.target
     expect(report.findings).toContainEqual(expect.objectContaining({ id: "job:worker", repair: "human" }));
     expect(unit.active).toBe("active");
     expect(owner()).toBe("tools");
+  });
+
+  test("leaves a unit that appears while an approved commit moves a stopped untraced service to cron, and keeps its ownership", async () => {
+    const { unit, owner, timed, hooks, ours } = await heldService();
+    unit.active = "inactive";
+    hooks.crontab = () => writeFileSync(ours, "[Service]\nExecStart=/bin/true\n");
+    const report = await timed();
+    expect(report.findings).toContainEqual(expect.objectContaining({ id: "job:worker", repair: "human", say: expect.stringContaining("it appeared after Hedge checked the worker job") }));
+    expect(readFileSync(ours, "utf8")).toBe("[Service]\nExecStart=/bin/true\n");
+    expect(owner()).toBe("tools");
+  });
+
+  test("releases a quarantined job without a recorded service runner as main does, without asking the person to stop it", async () => {
+    for (const runners of [undefined, {}]) {
+      const { home, unit, owner, held } = await heldService();
+      const path = join(home, ".local/state/hedge/source-owners.json");
+      const { jobRunners: _, ...rest } = JSON.parse(readFileSync(path, "utf8"));
+      writeFileSync(path, JSON.stringify(runners ? { ...rest, jobRunners: runners } : rest));
+      const report = await held();
+      expect(report.findings.filter((item) => item.id.startsWith("job:"))).toEqual([]);
+      expect(report.ok).toBe(true);
+      expect(unit.active).toBe("active");
+      expect(owner()).toBeUndefined();
+    }
   });
 
   test("keeps ownership when systemd's answer misses, repeats, or garbles the state", async () => {

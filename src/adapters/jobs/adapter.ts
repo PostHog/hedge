@@ -72,7 +72,7 @@ export function jobsAdapter(options: JobsOptions = {}): Adapter {
         gated: new Set([...plan.dropped.filter((entry) => entry.check && entry.item.startsWith("job ")).map((entry) => entry.item.slice("job ".length)), ...(plan.quarantine?.jobs ?? [])]),
         quarantined: cronHeld.length > 0,
         quarantinedIds: new Set(plan.quarantine?.jobs ?? []),
-        quarantinedServices: new Set(plan.quarantine ? (plan.quarantine.serviceJobs ?? plan.quarantine.jobs) : []),
+        quarantinedServices: new Set(plan.quarantine?.serviceJobs ?? []),
       };
       const reconcile = async () => {
         const path = [`${home}/.local/bin`, `${home}/.bun/bin`, ...(plan.os === "darwin" ? ["/opt/homebrew/bin"] : []), "/usr/local/bin", "/usr/bin", "/bin"].join(":");
@@ -349,6 +349,7 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
   }
   const leaving: string[] = [];
   const later: string[] = [];
+  const untraced = new Set<string>();
   for (const id of gone) {
     const [current, copy] = [await read(unitTarget(id)), await read(copyTarget(id))];
     if (current === null || copy === null || (current !== undefined && current !== copy)) {
@@ -359,7 +360,10 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
         failed(result, { ...finding(id, `Left ${unitTarget(id)} alone: Hedge did not write it, or it changed since. Move it away, then run hedge apply.`, "human"), todo: true });
       } else foreign(id);
     }
-    else if (!dryRun) (moving.has(id) ? later : leaving).push(id);
+    else if (!dryRun) {
+      if (current === undefined && copy === undefined) untraced.add(id);
+      (moving.has(id) ? later : leaving).push(id);
+    }
     else if (current !== undefined || copy !== undefined) result.findings.push(needs(id, "removed"));
     else {
       const running = await stillRuns(id);
@@ -377,6 +381,11 @@ async function reconcileSystemd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
     let removed = false;
     for (const id of ids) {
       const present = (await read(unitTarget(id))) !== undefined;
+      if (untraced.has(id) && present) {
+        unreached(result, "service");
+        failed(result, finding(id, `Left ${unitTarget(id)} alone: it appeared after Hedge checked the ${id} job, so Hedge did not write it. Move it away, then run hedge apply.`, "human"));
+        continue;
+      }
       const traced = present || (await read(copyTarget(id))) !== undefined;
       const problem = present ? notStopped(id, await systemctl("disable", "--now", unitName(id))) : await stopLoaded(id);
       if (problem) {
