@@ -80,8 +80,11 @@ const failure = (printed: string[]) => printed.slice(-2).join("\n");
 
 const credentialFor = (who: { team: string; user: string }, signingKey = "") => issueCredential(["test", "credential", "key", "of", "enough", "length"].join("-"), credentialClaims({ team: who.team, user: who.user, fingerprint: signingKey && fingerprintOf(signingKey), generation: 1 }, Date.now()));
 
+const wellShapedCode = "hsp_AbCd_EfGh-IjKl0123456789MnOpQrSt";
+const wrongCode = `hsp_${"A".repeat(32)}`;
+
 const neverAsked = async (): Promise<string> => {
-  throw new Error("pair asked for the six words");
+  throw new Error("pair asked for the pairing code");
 };
 
 const challenge = () => JSON.stringify({ type: "challenge", nonce: toBase64Url(crypto.getRandomValues(new Uint8Array(32))) });
@@ -92,7 +95,7 @@ function keyboardAtPrompt(atPrompt: () => void) {
   const rawModes: boolean[] = [];
   const keys = Object.assign(new PassThrough(), { isTTY: true, setRawMode: (on: boolean) => void rawModes.push(on) });
   const screen = new PassThrough();
-  screen.on("data", (chunk) => String(chunk).includes("The six words") && atPrompt());
+  screen.on("data", (chunk) => String(chunk).includes("Pairing code: ") && atPrompt());
   return { rawModes, keys, terminal: () => secretReader(keys as unknown as NodeJS.ReadStream, screen, () => {}) };
 }
 
@@ -108,7 +111,7 @@ function pressesCtrlC() {
 }
 
 describe("hedge slack-trigger pair", () => {
-  test("pairs the hub through the router's Slack sign-in and six words, and saves a token, credential and key that reconnect", async () => {
+  test("pairs the hub through the router's Slack sign-in and pairing code, and saves a token, credential and key that reconnect", async () => {
     const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
@@ -148,7 +151,7 @@ describe("hedge slack-trigger pair", () => {
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 
-  test("asks for the words again after a wrong code, and pairs with the right one", async () => {
+  test("asks for the code again after a wrong code, and pairs with the right one", async () => {
     const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
@@ -161,18 +164,18 @@ describe("hedge slack-trigger pair", () => {
         if (!typed.length) {
           const signedIn = await signIn(router, printed);
           token = signedIn.token;
-          typed.push("acid acid acid acid acid acid", signedIn.code);
+          typed.push(wrongCode, signedIn.code);
         }
         return typed.shift()!;
       },
     }));
 
     expect(code).toBe(0);
-    expect(printed.join("\n")).toContain("Those words do not match the page. 4 tries left.");
+    expect(printed.join("\n")).toContain("That code does not match the page. 4 tries left.");
     expect(JSON.parse(readFileSync(sharedSecretPath(home), "utf8")).userToken).toBe(token);
   });
 
-  test("words typed before the sign-in cost no try, and the words after it pair", async () => {
+  test("a code sent before the sign-in costs no try, and the code after it pairs", async () => {
     const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
@@ -182,7 +185,7 @@ describe("hedge slack-trigger pair", () => {
     const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, {
       print: (line) => printed.push(line),
       readSecret: async () => {
-        if (asked++ === 0) return "acorn acorn acorn acorn acorn acorn";
+        if (asked++ === 0) return `hsp_${"B".repeat(32)}`;
         const signedIn = await signIn(router, printed);
         token = signedIn.token;
         return signedIn.code;
@@ -190,7 +193,7 @@ describe("hedge slack-trigger pair", () => {
     }));
 
     expect(code).toBe(0);
-    expect(printed.join("\n")).toContain("The Slack sign-in has not finished. Finish it on Slack's page, then send the words from the page that follows.");
+    expect(printed.join("\n")).toContain("The Slack sign-in has not finished. Finish it on Slack's page, then send the code from the page that follows.");
     expect(JSON.parse(readFileSync(sharedSecretPath(home), "utf8")).userToken).toBe(token);
   });
 
@@ -320,15 +323,22 @@ describe("hedge slack-trigger pair", () => {
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 
-  test("never sends six words the router cannot have issued, asks again, and sends the words from the page", async () => {
+  test("never sends text the router cannot have issued, asks again, and sends the pasted code without the spaces around it and in its own case", async () => {
     const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
     const heard: unknown[] = [];
     const router = scriptedRouter([challenge(), registered(slackLink), async (frame) => (heard.push(frame), JSON.stringify({ type: "code-refused", triesLeft: 0 }))]);
-    const typed = ["correct horse battery staple dragon lemon", "acid acorn actor adapt agent alarm"];
+    const pastedCode = wellShapedCode;
+    const random = pastedCode.slice(4);
+    const notCodes = ["0123456789abcdef0123456789abcdef", random, `HSP_${random}`, `abc_${random}`, `${pastedCode.slice(0, 20)} ${pastedCode.slice(20)}`, `${pastedCode.slice(0, 35)}=`];
+    const typed = ["acid acorn actor adapt agent alarm", ...notCodes, ` \t${pastedCode}\r\n`];
     const printed: string[] = [];
     const code = await slackTrigger(["pair"], pairDeps(temp.make("home-"), router, slack.base, { print: (line) => printed.push(line), readSecret: async () => typed.shift() ?? neverAsked() }));
 
-    expect([code, heard, printed.filter((line) => line.includes("not the six words from the page"))]).toEqual([1, [{ type: "code", code: "acid acorn actor adapt agent alarm" }], ["   That was not the six words from the page, with a space between each."]]);
+    expect([code, heard]).toEqual([1, [{ type: "code", code: pastedCode }]]);
+    expect(printed.filter((line) => line.includes("starting with hsp_"))).toEqual([
+      "   That looks like six words instead of a pairing code starting with hsp_. If Slack's page showed six words, cancel pairing and ask the router's operator to update the router. Otherwise paste the code starting with hsp_ from the page.",
+      ...notCodes.map(() => "   That was not a pairing code starting with hsp_. Copy and paste the whole code from the page without changes."),
+    ]);
   });
 
   test("saves nothing and says why when Slack refuses the sealed token", async () => {
@@ -356,12 +366,12 @@ describe("hedge slack-trigger pair", () => {
       print: (line) => printed.push(line),
       readSecret: async () => {
         if (!signedIn) await signIn(router, printed), (signedIn = true);
-        return "acid acid acid acid acid acid";
+        return wrongCode;
       },
     }));
 
     expect(code).toBe(1);
-    expect(printed.join("\n")).toContain("Pairing failed: The router ended the pairing: five tries did not match the words on the page, or the sign-in's 10 minutes ran out.\nNext: Run hedge slack-trigger pair again, and send the words from the newest sign-in page within 10 minutes.");
+    expect(printed.join("\n")).toContain("Pairing failed: The router ended the pairing: five tries did not match the code on the page, or the sign-in's 10 minutes ran out.\nNext: Run hedge slack-trigger pair again, and send the code from the newest sign-in page within 10 minutes.");
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 
@@ -393,7 +403,7 @@ describe("hedge slack-trigger pair", () => {
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 
-  test("never sends a token pasted at the six-word prompt to the router, and asks for the words again", async () => {
+  test("never sends a token pasted at the pairing code prompt to the router, and asks for the code again", async () => {
     const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
@@ -406,19 +416,19 @@ describe("hedge slack-trigger pair", () => {
         if (!typed.length) {
           const signedIn = await signIn(router, printed);
           token = signedIn.token;
-          typed.push(["xapp", "1", "A0SECRET", "1234", "pasted"].join("-"), "x".repeat(300), Array(6).fill("w".repeat(40)).join(" "), signedIn.code);
+          typed.push(["xapp", "1", "A0SECRET", "1234", "pasted"].join("-"), "x".repeat(300), ["xoxp", "1234", "pasted", "token", "of", "slack"].join("-"), signedIn.code);
         }
         return typed.shift()!;
       },
     }));
 
     expect(code).toBe(0);
-    expect(printed.filter((line) => line === "   That was not the six words from the page, with a space between each.")).toHaveLength(3);
+    expect(printed.filter((line) => line === "   That was not a pairing code starting with hsp_. Copy and paste the whole code from the page without changes.")).toHaveLength(3);
     expect(printed.join("\n")).not.toContain("tries left");
     expect(JSON.parse(readFileSync(sharedSecretPath(home), "utf8")).userToken).toBe(token);
   });
 
-  test("stops waiting for the six words when the router ends the pairing, gives the terminal back, names the router's cause, and saves nothing", async () => {
+  test("stops waiting for the pairing code when the router ends the pairing, gives the terminal back, names the router's cause, and saves nothing", async () => {
     const router = await routerUnderTest();
     const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
@@ -536,7 +546,7 @@ describe("hedge slack-trigger pair", () => {
         registered(slackLink),
         async () => JSON.stringify({ type: "paired", ...named, credential: credentialFor(named), token: await sealToken(encryptionKey, token) }),
       ]);
-      const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, { print: (line) => printed.push(line), readSecret: async () => "acid acorn actor adapt agent alarm" }));
+      const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, { print: (line) => printed.push(line), readSecret: async () => wellShapedCode }));
 
       expect([code, failure(printed), printed.filter((line) => unprintable.test(line) || line.includes(named.user) || line.includes(named.team))]).toEqual([1, "Pairing failed: The router named a Slack team or person that is not a Slack ID.\nNext: Run hedge slack-trigger pair again.", []]);
       expect(existsSync(sharedSecretPath(home))).toBe(false);
@@ -576,7 +586,7 @@ describe("hedge slack-trigger pair", () => {
         registered(slackLink),
         async () => JSON.stringify({ type: "paired", ...person, credential, token: await sealToken(encryptionKey, token) }),
       ]);
-      const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, { print: (line) => printed.push(line), readSecret: async () => "acid acorn actor adapt agent alarm" }));
+      const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, { print: (line) => printed.push(line), readSecret: async () => wellShapedCode }));
 
       expect([credential, code, failure(printed)]).toEqual([credential, 1, "Pairing failed: The router sent a credential that is not for this hub and the person it named.\nNext: Run hedge slack-trigger pair again."]);
       expect(existsSync(sharedSecretPath(home))).toBe(false);
@@ -596,14 +606,14 @@ describe("hedge slack-trigger pair", () => {
     ] as const) {
       const home = temp.make("home-");
       const printed: string[] = [];
-      const code = await slackTrigger(["pair"], pairDeps(home, scriptedRouter([...replies]), slack.base, { print: (line) => printed.push(line), readSecret: async () => "acid acorn actor adapt agent alarm" }));
+      const code = await slackTrigger(["pair"], pairDeps(home, scriptedRouter([...replies]), slack.base, { print: (line) => printed.push(line), readSecret: async () => wellShapedCode }));
 
       expect([code, failure(printed)]).toEqual([1, `Pairing failed: ${said}\nNext: Run hedge slack-trigger pair again.`]);
       expect(existsSync(sharedSecretPath(home))).toBe(false);
     }
   });
 
-  test("ends the pairing as soon as the router sends any message while the six words are asked, and gives the terminal back", async () => {
+  test("ends the pairing as soon as the router sends any message while the pairing code is asked, and gives the terminal back", async () => {
     const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
     for (const [frame, said] of [
       ["not json", "The router sent a message Hedge cannot read."],
@@ -636,7 +646,7 @@ describe("hedge slack-trigger pair", () => {
     stops.push(() => void hubs.forEach((hub) => hub.close()));
     const home = temp.make("home-");
     const printed: string[] = [];
-    const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, { print: (line) => printed.push(line), readSecret: async () => { throw new Error("pair asked for the words on a full router"); } }));
+    const code = await slackTrigger(["pair"], pairDeps(home, router, slack.base, { print: (line) => printed.push(line), readSecret: async () => { throw new Error("pair asked for the code on a full router"); } }));
 
     expect([code, failure(printed)]).toEqual([1, "Pairing failed: The router has too many pairings under way.\nNext: Wait a few minutes, then run hedge slack-trigger pair again."]);
     expect(existsSync(sharedSecretPath(home))).toBe(false);
@@ -660,7 +670,7 @@ describe("hedge slack-trigger pair", () => {
     const home = temp.make("home-");
     const printed: string[] = [];
     const keyboard = keyboardAtPrompt(() => {});
-    keyboard.keys.write("acid acorn actor adapt agent alarm\n");
+    keyboard.keys.write(`${wellShapedCode}\n`);
     const code = await slackTrigger(["pair"], pairDeps(home, scriptedRouter([challenge(), [registered(slackLink), JSON.stringify({ type: "ready" })], []]), slack.base, { print: (line) => printed.push(line), terminal: keyboard.terminal }));
 
     expect([code, failure(printed)]).toEqual([1, "Pairing failed: The router answered out of order.\nNext: Run hedge slack-trigger pair again."]);
@@ -668,7 +678,7 @@ describe("hedge slack-trigger pair", () => {
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 
-  test("asks for the words for the link's 10 minutes even when this machine's clock is past the sign-in's expiry", async () => {
+  test("asks for the code for the link's 10 minutes even when this machine's clock is past the sign-in's expiry", async () => {
     const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
     let atPrompt = () => {};
     const prompted = new Promise<void>((resolve) => (atPrompt = resolve));
@@ -684,10 +694,10 @@ describe("hedge slack-trigger pair", () => {
     expect(exit).toBeUndefined();
     jest.advanceTimersByTime(1_000);
 
-    expect([await pairing, failure(printed)]).toEqual([1, "Pairing failed: The sign-in's 10 minutes ran out before the six words came back.\nNext: Run hedge slack-trigger pair again, and sign in within 10 minutes."]);
+    expect([await pairing, failure(printed)]).toEqual([1, "Pairing failed: The sign-in's 10 minutes ran out before the pairing code came back.\nNext: Run hedge slack-trigger pair again, and sign in within 10 minutes."]);
   });
 
-  test("asks for the words for at most an hour when the sign-in's expiry is far past this machine's clock", async () => {
+  test("asks for the code for at most an hour when the sign-in's expiry is far past this machine's clock", async () => {
     const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
     let atPrompt = () => {};
     const prompted = new Promise<void>((resolve) => (atPrompt = resolve));
@@ -703,10 +713,10 @@ describe("hedge slack-trigger pair", () => {
     expect(exit).toBeUndefined();
     jest.advanceTimersByTime(1_000);
 
-    expect([await pairing, failure(printed)]).toEqual([1, "Pairing failed: The sign-in's 10 minutes ran out before the six words came back.\nNext: Run hedge slack-trigger pair again, and sign in within 10 minutes."]);
+    expect([await pairing, failure(printed)]).toEqual([1, "Pairing failed: The sign-in's 10 minutes ran out before the pairing code came back.\nNext: Run hedge slack-trigger pair again, and sign in within 10 minutes."]);
   });
 
-  test("keeps one deadline across prompts, so words that are not the six words add no time", async () => {
+  test("keeps one deadline across prompts, so text that is not a pairing code adds no time", async () => {
     const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
     const answers: Array<(text: string) => void> = [];
     const waiting: Array<() => void> = [];
@@ -721,17 +731,17 @@ describe("hedge slack-trigger pair", () => {
     await first;
     jest.advanceTimersByTime(500_000);
     const second = prompt();
-    answers[0]!("not the words");
+    answers[0]!("not the code");
     await second;
     jest.advanceTimersByTime(99_000);
     for (let turn = 0; turn < 10; turn++) await Promise.resolve();
     expect(exit).toBeUndefined();
     jest.advanceTimersByTime(1_000);
 
-    expect([await pairing, failure(printed)]).toEqual([1, "Pairing failed: The sign-in's 10 minutes ran out before the six words came back.\nNext: Run hedge slack-trigger pair again, and sign in within 10 minutes."]);
+    expect([await pairing, failure(printed)]).toEqual([1, "Pairing failed: The sign-in's 10 minutes ran out before the pairing code came back.\nNext: Run hedge slack-trigger pair again, and sign in within 10 minutes."]);
   });
 
-  test("sends no words typed after the sign-in's time ran out, even before its timer fires", async () => {
+  test("sends no code pasted after the sign-in's time ran out, even before its timer fires", async () => {
     const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
     const heard: HubToRouter[] = [];
     const printed: string[] = [];
@@ -742,17 +752,17 @@ describe("hedge slack-trigger pair", () => {
     await prompted.promise;
     stops.push(() => setSystemTime());
     setSystemTime(new Date(Date.now() + 61 * 60_000));
-    answer("acid acorn actor adapt agent alarm");
+    answer(wellShapedCode);
 
-    expect([await pairing, failure(printed), heard]).toEqual([1, "Pairing failed: The sign-in's 10 minutes ran out before the six words came back.\nNext: Run hedge slack-trigger pair again, and sign in within 10 minutes.", []]);
+    expect([await pairing, failure(printed), heard]).toEqual([1, "Pairing failed: The sign-in's 10 minutes ran out before the pairing code came back.\nNext: Run hedge slack-trigger pair again, and sign in within 10 minutes.", []]);
   });
 
-  test("sends no words when a router message came in the same write as the sign-in link", async () => {
+  test("sends no code when a router message came in the same write as the sign-in link", async () => {
     const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
     const heard: HubToRouter[] = [];
     const printed: string[] = [];
     const router = scriptedRouter([challenge(), [registered(slackLink), JSON.stringify({ type: "code-refused", triesLeft: 3 })], async (frame) => (heard.push(frame), JSON.stringify({ type: "code-refused", triesLeft: 0 }))]);
-    const code = await slackTrigger(["pair"], pairDeps(temp.make("home-"), router, slack.base, { print: (line) => printed.push(line), readSecret: async () => "acid acorn actor adapt agent alarm" }));
+    const code = await slackTrigger(["pair"], pairDeps(temp.make("home-"), router, slack.base, { print: (line) => printed.push(line), readSecret: async () => wellShapedCode }));
 
     expect([code, failure(printed), heard]).toEqual([1, "Pairing failed: The router answered out of order.\nNext: Run hedge slack-trigger pair again.", []]);
   });
@@ -776,7 +786,7 @@ describe("hedge slack-trigger pair", () => {
     jest.advanceTimersByTime(1_000);
 
     expect(await pairing).toBe(1);
-    expect(failure(printed)).toBe("Pairing failed: The sign-in's 10 minutes ran out before the six words came back.\nNext: Run hedge slack-trigger pair again, and sign in within 10 minutes.");
+    expect(failure(printed)).toBe("Pairing failed: The sign-in's 10 minutes ran out before the pairing code came back.\nNext: Run hedge slack-trigger pair again, and sign in within 10 minutes.");
     expect(existsSync(sharedSecretPath(home))).toBe(false);
   });
 
@@ -817,7 +827,7 @@ describe("hedge slack-trigger pair", () => {
     stops.push(() => waiting.forEach((socket) => socket.close()));
     const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
     const printed: string[] = [];
-    const code = await slackTrigger(["pair"], pairDeps(temp.make("home-"), router, slack.base, { print: (line) => printed.push(line), readSecret: async () => { throw new Error("pair asked for the words on a full router"); } }));
+    const code = await slackTrigger(["pair"], pairDeps(temp.make("home-"), router, slack.base, { print: (line) => printed.push(line), readSecret: async () => { throw new Error("pair asked for the code on a full router"); } }));
 
     expect([code, failure(printed)]).toEqual([1, `Pairing failed: Hedge could not connect to the router at ${router.router.url.origin}.\nNext: Check slack.router in hedge settings, or wait a few minutes if the router is busy. Then run hedge slack-trigger pair again.`]);
   });
@@ -833,7 +843,7 @@ describe("hedge slack-trigger pair", () => {
     jest.useFakeTimers();
     stops.push(() => jest.useRealTimers());
     let exit: number | undefined;
-    const pairing = slackTrigger(["pair"], pairDeps(home, `http://127.0.0.1:${silent.port}/`, slack.base, { print: (line) => printed.push(line), readSecret: async () => { throw new Error("pair asked for the words of a silent router"); } })).then((code) => (exit = code));
+    const pairing = slackTrigger(["pair"], pairDeps(home, `http://127.0.0.1:${silent.port}/`, slack.base, { print: (line) => printed.push(line), readSecret: async () => { throw new Error("pair asked for the code of a silent router"); } })).then((code) => (exit = code));
     await hello;
     jest.advanceTimersByTime(29_999);
     for (let turn = 0; turn < 10; turn++) await Promise.resolve();
@@ -874,79 +884,93 @@ describe("hedge slack-trigger pair --agent", () => {
     return { printed, steps, done: slackTrigger(["pair", "--agent"], deps) };
   }
 
-  const handOver = (codeFile: string, words: string) => {
-    writeFileSync(`${codeFile}.part`, words, { mode: 0o600 });
+  const handOver = (codeFile: string, code: string) => {
+    writeFileSync(`${codeFile}.part`, code, { mode: 0o600 });
     renameSync(`${codeFile}.part`, codeFile);
   };
 
-  test("prints only JSON lines, takes the six words from the file it names, and pairs", async () => {
+  test("tells the person to ask for a router update when they paste six words from an older router's page, and sends no words to the router", async () => {
+    const heard: unknown[] = [];
+    const router = scriptedRouter([challenge(), registered(slackLink), async (frame) => (heard.push(frame), JSON.stringify({ type: "code-refused", triesLeft: 0 }))]);
+    const pasted = ["acid acorn actor adapt agent alarm", "Acid  Acorn\tactor adapt agent alarm\n", wellShapedCode];
+    const run = agentRun(temp.make("home-"), router, "http://127.0.0.1:9/api", (step) => {
+      if (step.step !== "failed") handOver(step.codeFile ?? "", pasted.shift() ?? "");
+    });
+    const sixWords = "That looks like six words instead of a pairing code starting with hsp_. If Slack's page showed six words, cancel pairing and ask the router's operator to update the router. Otherwise paste the code starting with hsp_ from the page.";
+
+    expect(await run.done).toBe(1);
+    expect(run.steps.map((step) => [step.step, step.reason])).toEqual([["sign-in", undefined], ["retry", sixWords], ["retry", sixWords], ["failed", expect.stringContaining("five tries did not match")]]);
+    expect(heard).toEqual([{ type: "code", code: wellShapedCode }]);
+  });
+
+  test("prints only JSON lines, takes the pairing code from the file it names, and pairs", async () => {
     const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
-    let words = "";
+    let shownCode = "";
     const run = agentRun(home, router, slack.base, async (step) => {
       if (step.step !== "sign-in") return;
       const signedIn = await signIn(router, [step.signInUrl ?? ""]);
-      [token, words] = [signedIn.token, signedIn.code];
-      handOver(step.codeFile ?? "", `${words}\n`);
+      [token, shownCode] = [signedIn.token, signedIn.code];
+      handOver(step.codeFile ?? "", `${shownCode}\n`);
     });
 
     expect(await run.done).toBe(0);
     expect(run.steps.map((step) => step.step)).toEqual(["sign-in", "paired"]);
     expect(run.steps[0]).toMatchObject({ hub: hostname() });
     expect(run.steps[1]).toEqual({ step: "paired", team: person.team, user: person.user });
-    expect(run.printed.join("\n")).not.toContain(words);
+    expect(run.printed.join("\n")).not.toContain(shownCode);
     expect(run.printed.join("\n")).not.toContain(token);
     expect(existsSync(dirname(run.steps[0]!.codeFile!))).toBe(false);
     expect(JSON.parse(readFileSync(sharedSecretPath(home), "utf8")).userToken).toBe(token);
   });
 
-  test("asks for wrong words again at a new file, and pairs with the right ones", async () => {
+  test("asks for a wrong code again at a new file, and pairs with the right one", async () => {
     const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
-    let words = "";
+    let shownCode = "";
     const run = agentRun(home, router, slack.base, async (step) => {
       if (step.step === "sign-in") {
         const signedIn = await signIn(router, [step.signInUrl ?? ""]);
-        [token, words] = [signedIn.token, signedIn.code];
-        handOver(step.codeFile ?? "", "acid acid acid acid acid acid");
+        [token, shownCode] = [signedIn.token, signedIn.code];
+        handOver(step.codeFile ?? "", wrongCode);
       }
-      if (step.step === "retry") handOver(step.codeFile ?? "", words);
+      if (step.step === "retry") handOver(step.codeFile ?? "", shownCode);
     });
 
     expect(await run.done).toBe(0);
     expect(run.steps.map((step) => step.step)).toEqual(["sign-in", "retry", "paired"]);
-    expect(run.steps[1]).toMatchObject({ reason: "Those words do not match the page. 4 tries left.", triesLeft: 4 });
+    expect(run.steps[1]).toMatchObject({ reason: "That code does not match the page. 4 tries left.", triesLeft: 4 });
     expect(run.steps[1]!.codeFile).not.toBe(run.steps[0]!.codeFile);
   });
 
-  const unreadHandOver = { reason: "Hedge could not read the words that were handed over. Paste them again.", handOver: "Hedge reads only a regular file of your own user that you may read, with one link and at most 4 KiB, moved into place with one rename." };
+  const unreadHandOver = { reason: "Hedge could not read the code that was handed over. Paste it again.", handOver: "Hedge reads only a regular file of your own user that you may read, with one link and at most 4 KiB, moved into place with one rename." };
 
   test("never follows a link at the code file, says the hand-over broke a rule, asks again at a new file, and leaves the linked file alone", async () => {
     const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
-    const elsewhere = join(temp.make("elsewhere-"), "words");
-    let words = "";
+    const elsewhere = join(temp.make("elsewhere-"), "code");
+    let shownCode = "";
     const run = agentRun(home, router, slack.base, async (step) => {
       if (step.step === "sign-in") {
         const signedIn = await signIn(router, [step.signInUrl ?? ""]);
-        [token, words] = [signedIn.token, signedIn.code];
-        writeFileSync(elsewhere, words);
+        [token, shownCode] = [signedIn.token, signedIn.code];
+        writeFileSync(elsewhere, shownCode);
         symlinkSync(elsewhere, step.codeFile ?? "");
       }
-      if (step.step === "retry") handOver(step.codeFile ?? "", words);
+      if (step.step === "retry") handOver(step.codeFile ?? "", shownCode);
     });
 
     expect(await run.done).toBe(0);
     expect(run.steps.map((step) => step.step)).toEqual(["sign-in", "retry", "paired"]);
     expect(run.steps[1]).toEqual({ step: "retry", ...unreadHandOver, codeFile: expect.any(String) });
     expect(run.steps[1]!.codeFile).not.toBe(run.steps[0]!.codeFile);
-    expect(readFileSync(elsewhere, "utf8")).toBe(words);
+    expect(readFileSync(elsewhere, "utf8")).toBe(shownCode);
   });
 
   test("takes a folder at the code file as a broken hand-over, keeps it and what it holds, and asks again", async () => {
@@ -954,14 +978,14 @@ describe("hedge slack-trigger pair --agent", () => {
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
-    let words = "";
+    let shownCode = "";
     const run = agentRun(home, router, slack.base, async (step) => {
       if (step.step === "sign-in") {
         const signedIn = await signIn(router, [step.signInUrl ?? ""]);
-        [token, words] = [signedIn.token, signedIn.code];
+        [token, shownCode] = [signedIn.token, signedIn.code];
         mkdirSync(join(step.codeFile ?? "", "inside"), { recursive: true });
       }
-      if (step.step === "retry") handOver(step.codeFile ?? "", words);
+      if (step.step === "retry") handOver(step.codeFile ?? "", shownCode);
     });
 
     expect(await run.done).toBe(0);
@@ -970,14 +994,14 @@ describe("hedge slack-trigger pair --agent", () => {
     expect(existsSync(join(run.steps[0]!.codeFile!, "inside"))).toBe(true);
   });
 
-  test("gives the sign-in link back when the words came before the Slack sign-in, and counts no try", async () => {
+  test("gives the sign-in link back when the code came before the Slack sign-in, and counts no try", async () => {
     const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     const home = temp.make("home-");
     let link = "";
     const run = agentRun(home, router, slack.base, async (step) => {
-      if (step.step === "sign-in") (link = step.signInUrl ?? ""), handOver(step.codeFile ?? "", "acid acid acid acid acid acid");
+      if (step.step === "sign-in") (link = step.signInUrl ?? ""), handOver(step.codeFile ?? "", wrongCode);
       if (step.step === "retry") {
         const signedIn = await signIn(router, [link]);
         token = signedIn.token;
@@ -987,20 +1011,20 @@ describe("hedge slack-trigger pair --agent", () => {
 
     expect(await run.done).toBe(0);
     expect(run.steps.map((step) => step.step)).toEqual(["sign-in", "retry", "paired"]);
-    expect(run.steps[1]).toEqual({ step: "retry", reason: "The Slack sign-in has not finished. Finish it on Slack's page, then send the words from the page that follows.", signInUrl: link, codeFile: expect.any(String) });
+    expect(run.steps[1]).toEqual({ step: "retry", reason: "The Slack sign-in has not finished. Finish it on Slack's page, then send the code from the page that follows.", signInUrl: link, codeFile: expect.any(String) });
   });
 
-  test("keeps both causes, and the link, when an older router answers early words without saying the sign-in is pending", async () => {
+  test("keeps both causes, and the link, when an older router answers an early code without saying the sign-in is pending", async () => {
     const home = temp.make("home-");
     const router = scriptedRouter([challenge(), registered(slackLink), JSON.stringify({ type: "code-refused", triesLeft: 5 }), JSON.stringify({ type: "code-refused", triesLeft: 4 }), JSON.stringify({ type: "code-refused", triesLeft: 0 })]);
     const run = agentRun(home, router, "http://127.0.0.1:9/api", (step) => {
-      if (step.step !== "failed") handOver(step.codeFile ?? "", "acid acid acid acid acid acid");
+      if (step.step !== "failed") handOver(step.codeFile ?? "", wrongCode);
     });
 
     expect(await run.done).toBe(1);
     expect(run.steps.slice(1, 3)).toEqual([
-      { step: "retry", reason: "Those words do not match the page, or the Slack sign-in has not finished. 5 tries left.", signInUrl: slackLink, codeFile: expect.any(String) },
-      { step: "retry", reason: "Those words do not match the page. 4 tries left.", triesLeft: 4, codeFile: expect.any(String) },
+      { step: "retry", reason: "That code does not match the page, or the Slack sign-in has not finished. 5 tries left.", signInUrl: slackLink, codeFile: expect.any(String) },
+      { step: "retry", reason: "That code does not match the page. 4 tries left.", triesLeft: 4, codeFile: expect.any(String) },
     ]);
   });
 
@@ -1029,7 +1053,7 @@ describe("hedge slack-trigger pair --agent", () => {
     expect(JSON.parse(readFileSync(sharedSecretPath(home), "utf8")).userToken).toBe(token);
   });
 
-  test("stops on SIGTERM while it waits for the words, says so as one JSON line, and exits 130, even when it cannot remove its folder", async () => {
+  test("stops on SIGTERM while it waits for the code, says so as one JSON line, and exits 130, even when it cannot remove its folder", async () => {
     const router = await routerUnderTest();
     const home = temp.make("home-");
     const exits: number[] = [];
@@ -1070,10 +1094,10 @@ describe("hedge slack-trigger pair --agent", () => {
     const run = agentRun(home, router, "http://127.0.0.1:9/api");
 
     expect(await run.done).toBe(1);
-    expect(run.steps.at(-1)).toEqual({ step: "failed", reason: "The router ended the pairing before the six words came back. The Slack sign-in page says why.", next: "Run hedge slack-trigger pair again." });
+    expect(run.steps.at(-1)).toEqual({ step: "failed", reason: "The router ended the pairing before the pairing code came back. The Slack sign-in page says why.", next: "Run hedge slack-trigger pair again." });
   });
 
-  test("refuses a second pairing as a JSON line while the first waits for the words, and lets the first finish", async () => {
+  test("refuses a second pairing as a JSON line while the first waits for the code, and lets the first finish", async () => {
     const router = await routerUnderTest();
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
@@ -1146,7 +1170,7 @@ describe("hedge slack-trigger pair --agent", () => {
       token = `xoxp-${approval.tokenParts[0]}-${approval.tokenParts[1]}`;
       pages.push(await (await fetch(new URL(`/slack/oauth/callback?${new URLSearchParams({ code: approval.code, state })}`, router.router.url))).text());
       pages.push(await (await fetch(new URL(`/slack/oauth/callback?${new URLSearchParams({ code: approval.code, state })}`, router.router.url))).text());
-      handOver(step.codeFile ?? "", [...(pages[0]!.match(/<p id="code">(.*?)<\/p>/)?.[1] ?? "").matchAll(/<span>([a-z]+)<\/span>/g)].map((match) => match[1]).join(" "));
+      handOver(step.codeFile ?? "", pages[0]!.match(/<p id="code">(hsp_[A-Za-z0-9_-]{32})<\/p>/)?.[1] ?? "");
     });
 
     expect(await run.done).toBe(0);
@@ -1188,13 +1212,13 @@ describe("hedge slack-trigger pair --agent", () => {
       if (step.step !== "sign-in") return;
       folder = dirname(step.codeFile ?? "");
       rmSync(folder, { recursive: true });
-      writeFileSync(folder, "acid acid acid acid acid acid");
+      writeFileSync(folder, "A".repeat(32));
     });
 
     expect(await run.done).toBe(1);
     expect(run.steps.map((step) => step.step)).toEqual(["sign-in", "failed"]);
     expect(run.steps[1]!.reason).toBe("Hedge stopped on an unexpected error (ENOTDIR).");
-    expect(readFileSync(folder, "utf8")).toBe("acid acid acid acid acid acid");
+    expect(readFileSync(folder, "utf8")).toBe("A".repeat(32));
   });
 
   test("leaves alone a folder that took the place of its attempt folder", async () => {
@@ -1222,13 +1246,13 @@ describe("hedge slack-trigger pair --agent", () => {
     let token = "";
     const slack = slackFor((sent) => (sent === token ? { ok: true, team_id: person.team, user_id: person.user } : { ok: false, error: "invalid_auth" }));
     let clock = 0;
-    let words = "";
+    let shownCode = "";
     const steps: Step[] = [];
     const askedAt: number[] = [];
     const handOverLink = (codeFile: string) => symlinkSync(join(dirname(codeFile), "elsewhere"), codeFile);
     const signInThenHandOverLink = async (step: Step) => {
       const signedIn = await signIn(router, [step.signInUrl ?? ""]);
-      [token, words] = [signedIn.token, signedIn.code];
+      [token, shownCode] = [signedIn.token, signedIn.code];
       handOverLink(step.codeFile ?? "");
     };
     const code = await slackTrigger(["pair", "--agent"], pairDeps(temp.make("home-"), router, slack.base, {
@@ -1243,7 +1267,7 @@ describe("hedge slack-trigger pair --agent", () => {
         if (step.step !== "retry") return;
         askedAt.push(clock);
         if (askedAt.length < 3) handOverLink(step.codeFile ?? "");
-        else handOver(step.codeFile ?? "", words);
+        else handOver(step.codeFile ?? "", shownCode);
       },
     }));
 

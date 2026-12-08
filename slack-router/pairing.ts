@@ -4,7 +4,7 @@ import { credentialClaims, fingerprintOf, issueCredential } from "./credential.t
 import { sharedUserScopes } from "./scopes.ts";
 import { sealToken } from "./seal.ts";
 import { sendFrame, toBase64Url, type FrameSocket, type HubRegistration, type SealedToken, type SignInFailure, codeTries, failureRefusal } from "./wire.ts";
-import { isSameCode, pairingCode } from "./words.ts";
+import { isSameCode, pairingCode } from "./code.ts";
 import { codePage, failurePage, pairAgain, type Refusal } from "./page.ts";
 
 const registrationMs = 10 * 60_000;
@@ -13,7 +13,7 @@ const exchangeTimeoutMs = 8_000;
 
 export type SlackAppConfig = { clientId: string; clientSecret: string; redirectUri: string; apiBase?: string };
 
-type SignedIn = { team: string; user: string; token: SealedToken; code: string[] };
+type SignedIn = { team: string; user: string; token: SealedToken; code: string };
 type Registration = HubRegistration & { socket: FrameSocket; expiresAt: number; triesLeft: number; exchange?: AbortController; signedIn?: SignedIn };
 type Grant = { team: string; user: string; token: string; scopes: unknown };
 type OAuthAccess = { ok?: boolean; team?: { id?: unknown }; authed_user?: { id?: unknown; scope?: unknown; access_token?: unknown; token_type?: unknown } };
@@ -122,13 +122,13 @@ export function createPairing({ slackApp, team: allowedTeam, credentialKey, now,
       registration.signedIn = outcome;
       return codePage(registration.label, outcome.code);
     },
-    async code(state: string, typed: string) {
+    async code(state: string, pasted: string) {
       const registration = registrations.get(state);
       if (!registration) return;
       if (!isLive(state, registration)) return end(state);
       const { signedIn, socket } = registration;
       if (!signedIn) return sendFrame(socket, { type: "code-refused", triesLeft: registration.triesLeft, pending: true });
-      if (!isSameCode(signedIn.code, typed)) {
+      if (!isSameCode(signedIn.code, pasted)) {
         registration.triesLeft -= 1;
         if (registration.triesLeft === 0) return end(state);
         return sendFrame(socket, { type: "code-refused", triesLeft: registration.triesLeft });
