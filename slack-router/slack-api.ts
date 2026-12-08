@@ -28,3 +28,12 @@ export async function botTeamOf(slack: SlackCall, signal: AbortSignal) {
   const answer = await slack("auth.test", {}, signal);
   return answer.ok && typeof answer.body.team_id === "string" ? answer.body.team_id : undefined;
 }
+
+export const slackRetrySeconds = { fallback: 5, min: 1, max: 120 };
+
+export function retrySecondsOf(retryAfter: string | undefined) {
+  if (retryAfter === undefined || !/^\d+$/.test(retryAfter)) return slackRetrySeconds.fallback;
+  const seconds = Number(retryAfter);
+  if (!Number.isFinite(seconds)) return slackRetrySeconds.max;
+  return Math.min(slackRetrySeconds.max, Math.max(slackRetrySeconds.min, seconds));
+}

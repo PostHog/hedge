@@ -1,3 +1,5 @@
+import { isIPv4, isIPv6 } from "node:net";
+
 const windowMs = 60_000;
 
 export type LimitedPath = "hub" | "callback";
@@ -35,7 +37,42 @@ export function createSourceLimit(monotonic: () => number, limitPerMinute: Limit
   };
 }
 
+const ipv4Mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/;
+
+const groupsOf = (part: string) => (part === "" ? [] : part.split(":"));
+
+const canonicalIPv6 = (address: string) => URL.parse(`http://[${address}]`)?.hostname.slice(1, -1);
+
+function ipv6Prefix(address: string) {
+  const [head = "", tail] = address.split("::");
+  const front = groupsOf(head);
+  const back = tail === undefined ? [] : groupsOf(tail);
+  const groups = [...front, ...Array.from({ length: 8 - front.length - back.length }, () => "0"), ...back];
+  return `${groups
+    .slice(0, 4)
+    .map((group) => parseInt(group, 16).toString(16))
+    .join(":")}::/64`;
+}
+
+function ipv4Of(high: string, low: string) {
+  const [first, second] = [parseInt(high, 16), parseInt(low, 16)];
+  return [first >> 8, first & 255, second >> 8, second & 255].join(".");
+}
+
+function networkOf(address: string) {
+  if (address.includes("%")) return "unknown";
+  if (!isIPv6(address)) return address;
+  const canonical = canonicalIPv6(address);
+  if (canonical === undefined) return "unknown";
+  const [, high, low] = ipv4Mapped.exec(canonical) ?? [];
+  return high !== undefined && low !== undefined ? ipv4Of(high, low) : ipv6Prefix(canonical);
+}
+
 export function sourceOf(request: Request, peerAddress: string | undefined, header: string | undefined) {
   const forwarded = header ? request.headers.get(header)?.split(",").at(-1)?.trim() : undefined;
-  return forwarded || peerAddress || "unknown";
+  return networkOf(forwarded || peerAddress || "unknown");
+}
+
+export function registrationSourceOf(source: string) {
+  return isIPv4(source) || /^[0-9a-f]{1,4}(:[0-9a-f]{1,4}){3}::\/64$/.test(source) ? source : undefined;
 }

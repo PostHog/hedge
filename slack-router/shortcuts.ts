@@ -6,8 +6,8 @@ import type { BufferedHub, ShortcutHub } from "./hub-connection.ts";
 import type { createChannelPosts } from "./channel-posts.ts";
 import type { createMuteClicks } from "./mute.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
-import type { SlackCall } from "./slack-api.ts";
-import { isSignedBySlack } from "./slack-signature.ts";
+import { retrySecondsOf, type SlackCall } from "./slack-api.ts";
+import type { SlackSignatures } from "./slack-signature.ts";
 import type { After, MarkPlace, Store } from "./store.ts";
 import { threadOptionLimits, type ThreadOption } from "./wire.ts";
 import { isSlackTs, mayHaveSent, notAfter } from "./writes.ts";
@@ -16,7 +16,6 @@ export const shortcutCallback = "hedge_route_to_thread";
 export const broadcastReplyCallback = "hedge_broadcast_reply";
 const shortcutFields = { targetBlock: "hedge_target_block", targetAction: "hedge_target_thread", instructionBlock: "hedge_instruction_block", instructionAction: "hedge_instruction" };
 const shortcutLimits = { pendingMs: 30 * 60_000, pendingPerPerson: 10, pending: 500, pendingChars: 4_000_000, submittedMs: 60 * 60_000, submitted: 5_000, messageText: 40_000, instruction: 3_000, query: 200, preview: 140, settingsMs: 1_000, opensPerPerson: 12, opensWindowMs: 60_000 };
-export const openRetrySeconds = { fallback: 5, min: 1, max: 120 };
 const shortcutText = {
   offline: "Your Hedge hub is offline. Start your hub and try again.",
   older: "Update your Hedge hub with `hedge update` and set `slack.shortcuts` to this router's address, then try again.",
@@ -33,7 +32,7 @@ type Pending = Person & { channel: string; ts: string; threadTs: string; message
 type Selected = Omit<Pending, keyof Person | "generation" | "createdAt"> & { triggerId: string };
 type Hubs = { shortcutHubOf: (person: Person) => ShortcutHub; bufferedHubOf: (person: Person, generation: number) => BufferedHub; listThreads: (person: Person, query: string, generation: number) => Promise<ThreadOption[]> };
 type ShortcutOptions = {
-  signingSecret: string;
+  signatures: SlackSignatures;
   team: string;
   store: Store;
   slack: SlackCall;
@@ -72,6 +71,11 @@ function parseJson(text: string): unknown {
   }
 }
 
+function payloadOf(body: string): unknown {
+  const form = new URLSearchParams(body);
+  return body.startsWith("payload=") && form.size === 1 ? parseJson(form.get("payload") ?? "") : undefined;
+}
+
 const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
 export const safeSlice = (text: string, max: number) => (text.length <= max ? text : text.slice(0, isHighSurrogate(text.charCodeAt(max - 1)) ? max - 1 : max));
 
@@ -79,13 +83,6 @@ function previewOf(text: string) {
   const flat = text.replace(controlCharacters, " ").replace(/\s+/g, " ").trim();
   if (flat === "") return shortcutText.noText;
   return flat.length <= shortcutLimits.preview ? flat : `${safeSlice(flat, shortcutLimits.preview - 3)}...`;
-}
-
-export function retrySecondsOf(retryAfter: string | undefined) {
-  if (retryAfter === undefined || !/^\d+$/.test(retryAfter)) return openRetrySeconds.fallback;
-  const seconds = Number(retryAfter);
-  if (!Number.isFinite(seconds)) return openRetrySeconds.max;
-  return Math.min(openRetrySeconds.max, Math.max(openRetrySeconds.min, seconds));
 }
 
 const pickerModal = (nonce: string, messageText: string) => ({
@@ -173,7 +170,7 @@ function instructionOf(view: Record<string, unknown>) {
 
 const isShortcutView = (view: unknown): view is Record<string, unknown> => isRecord(view) && view.type === "modal" && view.callback_id === shortcutCallback;
 
-export function createShortcuts({ signingSecret, team, store, slack, counts, routes, hubs, home, mute, channelPosts, registerPlace, now, monotonic, after }: ShortcutOptions) {
+export function createShortcuts({ signatures, team, store, slack, counts, routes, hubs, home, mute, channelPosts, registerPlace, now, monotonic, after }: ShortcutOptions) {
   const pending = new Map<string, Pending>();
   const submitted = new Map<string, number>();
   const opens = new Map<string, number[]>();
@@ -333,9 +330,10 @@ export function createShortcuts({ signingSecret, team, store, slack, counts, rou
   return {
     async interact(request: Request) {
       const body = await request.text();
-      if (!isSignedBySlack(request.headers, body, signingSecret, now())) return answer(401);
-      const payload = parseJson(new URLSearchParams(body).get("payload") ?? "");
+      if (!signatures.isSigned(request.headers, body)) return answer(401);
+      const payload = payloadOf(body);
       if (!isRecord(payload)) return answer(400);
+      if (!signatures.takeOnce(request.headers)) return payload.type === "block_suggestion" ? noOptions() : answer(401);
       if (payload.type === "message_action" && payload.callback_id === broadcastReplyCallback) return channelPosts.shortcut(payload);
       if (payload.type === "message_action" && payload.callback_id === shortcutCallback) {
         const person = actorOf(payload, team);

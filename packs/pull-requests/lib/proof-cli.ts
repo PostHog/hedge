@@ -530,7 +530,7 @@ when GitHub does not answer for the rulesets or branch protection. A clean merge
 its other parent forward. The review needs a finished --lens panel round on the PR, and HEAD read by a panel round or
 by a review that finished after one, such as a final read; single-reviewer rounds alone never count. The first round
 at review level low, its combined lens, counts as the panel. Only blocker and major findings, findings without a severity, and the items of
-a TESTS block need an answer: minor and nit findings are noted. An accepted
+a TESTS block of round 1 need an answer: minor and nit findings, and TESTS items of later reads, are noted. An accepted
 panel gap (gap --kind panel) stands in for the panel. The review also carries across quiet commits: a git revert of
 an earlier commit of the PR, and single-parent commits that only change, add, or delete test files, named *.test.*, *.spec.*, *_test.go, *_test.py or test_*.py, or snapshots in __snapshots__, as regular
 files with an unchanged mode. A mode change, a symlink, a comment, a file in a test folder, or a test
