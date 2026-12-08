@@ -92,14 +92,28 @@ describe("a new pairing", () => {
     ]);
   });
 
-  test("that Slack refuses with 429 goes again once, after Slack's Retry-After held to at most 60 seconds", async () => {
+  test.each([
+    ["120", 120_000],
+    ["3600", 3_600_000],
+    ["0", 1_000],
+  ])("that Slack refuses with 429 and Retry-After %s goes again once, after %i ms, and Slack takes it", async (retryAfter, waitMs) => {
     const one = await router();
-    one.slackApi.answerBot("chat.postMessage", rateLimited, 429, { "retry-after": "120" });
-    const retry = one.clock.scheduled(60_000);
+    one.slackApi.answerBot("chat.postMessage", rateLimited, 429, { "retry-after": retryAfter });
+    const retry = one.clock.scheduled(waitMs);
     await arrivedAfter(one, () => pairThroughSlack(one, person));
     await retry;
-    await arrivedAfter(one, async () => one.clock.advance(60_000));
+    await arrivedAfter(one, async () => one.clock.advance(waitMs));
     expect(directMessages(one)).toEqual([0, 1].map(() => ({ channel: person.user, text: pairedNotice("laptop"), ...quiet })));
+    expect(one.slackApi.statusesOf("chat.postMessage")).toEqual([429, 200]);
+  });
+
+  test("that Slack refuses with 429 and a Retry-After over an hour does not go again, and counts the refusal and the failed notice", async () => {
+    const one = await router();
+    one.slackApi.answerBot("chat.postMessage", rateLimited, 429, { "retry-after": "3601" });
+    await arrivedAfter(one, () => pairThroughSlack(one, person));
+    one.clock.advance(60 * minute);
+    expect(one.logs.map((line) => JSON.parse(line))).toMatchObject([{ writes: { "pairingNotice failed": 1 }, slackRateLimited: 1 }]);
+    expect(one.slackApi.statusesOf("chat.postMessage")).toEqual([429]);
   });
 
   test("shows a label's quotes, control characters, and bidi and zero-width format characters as ? in the direct message and on the sign-in page", async () => {

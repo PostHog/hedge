@@ -183,7 +183,7 @@ export async function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z
   const logs: string[] = [];
   const credentialKey = ["test", "credential", "key", "of", "enough", "length"].join("-");
   const app = { clientId: "1234.5678", clientSecret: ["test", "client", "secret"].join("-"), redirectUri: "https://router.example/slack/oauth/callback" };
-  const slackApi = startFakeSlackApi(app, { token: testBotToken, team: botTeam ?? team });
+  const slackApi = startFakeSlackApi(app, { token: testBotToken, team: botTeam ?? team }, clock.monotonic);
   const slackApp = { ...app, apiBase: slackApi.apiBase.href };
   const router = await startRouter({ signingSecret, credentialKey, slackApp, botToken: testBotToken, slackBotApi: slackApi.apiBase.href, allowVisibleReplies, linkHosts, team, databaseUrl, now: clock.now, monotonic: clock.monotonic, every: clock.every, log: log ?? ((line) => void logs.push(line)), clientAddressHeader, limitPerMinute, introLimit, statusLimits }).catch((error: unknown) => {
     slackApi.stop();

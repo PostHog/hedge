@@ -520,6 +520,7 @@ describe("limits and Slack's answers", () => {
     const id = await marked(one, hub);
     one.slackApi.answerBot("reactions.add", { ok: false, error: "ratelimited" }, 429, { "retry-after": "7" });
     expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "Slack rate-limited this write; wait 7 seconds before retrying" });
+    one.clock.advance(7_000);
     one.slackApi.answerBot("reactions.add", { ok: false, error: "ratelimited" }, 429);
     expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "Slack rate-limited this write; wait before retrying" });
     one.slackApi.answerBot("reactions.add", { ok: false, error: "not_in_channel" });

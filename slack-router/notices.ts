@@ -1,12 +1,18 @@
 import type { Counts } from "./counts.ts";
 import { keyOf, type Person } from "./routes.ts";
 import type { SlackAnswer, SlackCall } from "./slack-api.ts";
-import { retrySecondsOf } from "./shortcuts.ts";
+import { openRetrySeconds } from "./shortcuts.ts";
 import { shownLabel, slackText } from "./slack-text.ts";
 import { mayHaveSent, quiet, writeBudgetMs } from "./writes.ts";
 
 const copyNoticeLimits = { replacements: 3, windowMs: 10 * 60_000, quietMs: 24 * 60 * 60_000 };
-const retrySecondsLimit = 60;
+const retrySecondsLimit = 3600;
+
+const retryMsOf = (retryAfter: string | undefined) => {
+  if (retryAfter === undefined || !/^\d+$/.test(retryAfter)) return openRetrySeconds.fallback * 1000;
+  const seconds = Number(retryAfter);
+  return seconds > retrySecondsLimit ? undefined : Math.max(openRetrySeconds.min, seconds) * 1000;
+};
 
 const pairedText = (label: string) =>
   `A hub named "${slackText(shownLabel(label))}" just paired with your Slack account in the shared Hedge app. Hedge did not choose this name: whoever started the pairing did. If you did not pair it, remove your authorization of the shared Hedge app on your workspace's Manage apps page, then pair your own hub again.`;
@@ -37,7 +43,9 @@ export function createNotices({ slack, counts, monotonic, after }: NoticeOptions
     void post(person, text).then((answer) => {
       if (answer.ok || answer.error !== "ratelimited") return finish(answer);
       counts.add("slackRateLimited");
-      after(Math.min(retrySecondsLimit, retrySecondsOf(answer.retryAfter)) * 1000, () => void post(person, text).then(finish));
+      const retryMs = retryMsOf(answer.retryAfter);
+      if (retryMs === undefined) return finish(answer);
+      after(retryMs, () => void post(person, text).then(finish));
     });
   };
 
