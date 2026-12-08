@@ -3,12 +3,11 @@ import { join } from "node:path";
 import { builtInApps, type CodexApp, type Upstream } from "./apps.ts";
 import { declaredUpstreams } from "./declared.ts";
 import { browserGatewayUrl } from "./client.ts";
-import { dataDir, managementApi, syncGatewayGroup, type Api, type Hub } from "./hub.ts";
+import { account, appHome, dataDir, managementApi, syncGatewayGroup, type Api, type Hub } from "./hub.ts";
 import { bridgeFile, codexMount, codexPackage, gatewayCurrent, install, legacyBridgeFile, localEntry, missingMount, waitingNote } from "./install.ts";
 import { handCallback, loopbackClientOf, registerLoopbackClient } from "./loopback.ts";
 
-const account = (app: CodexApp) => `${app.account ?? app.name}-codex`;
-export const appHome = (home: string, app: CodexApp) => join(dataDir(home), "data", account(app));
+export { appHome };
 export const hubCodex = (home: string) => join(codexPackage(home), "current/bin/codex");
 
 type Config = Record<string, unknown>;
@@ -73,13 +72,13 @@ export async function registerUpstream(hub: Hub, upstream: Upstream) {
   if (upstream.kind === "local" && waitsFor) return hub.print(waitingNote(upstream, waitsFor));
   const call = await managementApi(hub);
   refuseTheirs(await current(call, upstream.name), upstream);
-  if (upstream.kind !== "oauth") await install(hub);
-  const config = await current(call, upstream.name);
-  refuseTheirs(config, upstream);
   if (upstream.kind === "codex-app") {
     await mkdir(appHome(hub.home, upstream), { recursive: true, mode: 0o700 });
     await chmod(appHome(hub.home, upstream), 0o700);
   }
+  if (upstream.kind !== "oauth") await install(hub);
+  const config = await current(call, upstream.name);
+  refuseTheirs(config, upstream);
   const want = wanted(upstream, hub);
   const path = `servers/${encodeURIComponent(upstream.name)}`;
   const newClient = upstream.kind === "oauth" && upstream.loopback && !loopbackClientOf(config);

@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { valuesDir } from "../../hub/lib/secret-store.ts";
-import { secretHome, type LocalUpstream } from "./apps.ts";
-import { browserGatewayUrl } from "./client.ts";
+import { secretHome, slack, type LocalUpstream } from "./apps.ts";
+import { browserGatewayUrl, refuseLinks } from "./client.ts";
 import { declaredUpstreams } from "./declared.ts";
-import { container, dataDir, must, ownedContainer, prepareMcpHub, syncWhenReady, type Hub } from "./hub.ts";
+import { appHome, container, dataDir, must, ownedContainer, prepareMcpHub, syncWhenReady, type Hub } from "./hub.ts";
 
 export const mcphubImage = "samanhappy/mcphub@sha256:68228dabac98e22ce3d82e83b6f4f45d1b2b2c2d76342c61dc809b44329b2a58";
 export const mcphubSource = {
@@ -21,7 +21,7 @@ export const localMount = "/hedge-local";
 export const localDir = (home: string) => join(dataDir(home), "local");
 export const localEntry = (upstream: Pick<LocalUpstream, "name">) => `${localMount}/${upstream.name}.mjs`;
 
-type Mount = { Source?: string; Destination: string };
+type Mount = { Source?: string; Destination: string; RW?: boolean };
 type Bundle = { path: string; bytes: Buffer };
 
 async function resolveMounts(upstream: LocalUpstream): Promise<{ mounts: Mount[]; missing?: string }> {
@@ -55,17 +55,24 @@ async function localBundles(home: string): Promise<Bundle[]> {
 const slackSecrets = (home: string) => join(valuesDir(home), "slack");
 const slackSecretsMount = `${secretHome}/.config/hedge/secrets/slack`;
 
+const bridgesSlack = (home: string) => stat(appHome(home, slack)).then(() => true, () => false);
+
+async function slackSecretsMounts(home: string): Promise<Mount[]> {
+  if (!(await bridgesSlack(home))) return [];
+  await refuseLinks(home, slackSecrets(home), "Slack secrets folder");
+  return [{ Source: await realpath(slackSecrets(home)), Destination: slackSecretsMount }];
+}
+
 async function hedgeMountsOf(home: string): Promise<Mount[]> {
   const upstreams = await localUpstreams(home);
-  const secrets = await realpath(slackSecrets(home)).catch(() => slackSecrets(home));
-  const mounts: Mount[] = [{ Source: secrets, Destination: slackSecretsMount }, ...(upstreams.length ? [{ Source: localDir(home), Destination: localMount }] : [])];
+  const mounts: Mount[] = [...(await slackSecretsMounts(home)), ...(upstreams.length ? [{ Source: localDir(home), Destination: localMount }] : [])];
   for (const upstream of upstreams) mounts.push(...(await resolveMounts(upstream)).mounts);
   return mounts;
 }
 
-const mountKey = (mount: Mount) => `${mount.Source}:${mount.Destination}`;
+const mountKey = (mount: Mount) => `${mount.Source}:${mount.Destination}:${mount.RW === false ? "ro" : "rw"}`;
 const hedgeMounts = (mounts: Mount[] = []) => mounts.filter((mount) => mount.Destination.startsWith("/hedge-")).map(mountKey).sort();
-const mountsCurrent = (current: Mount[] | undefined, wanted: Mount[]) => Bun.deepEquals(hedgeMounts(current), wanted.map(mountKey).sort());
+const mountsCurrent = (current: Mount[] | undefined, wanted: Mount[]) => Bun.deepEquals(hedgeMounts(current), wanted.map((mount) => mountKey({ ...mount, RW: false })).sort());
 
 async function bundlesCurrent(bundles: Bundle[]) {
   for (const bundle of bundles) if (!(await readFile(bundle.path).then((bytes) => bytes.equals(bundle.bytes), () => false))) return false;
@@ -90,7 +97,7 @@ export async function install(hub: Hub) {
   const environment = (await readFile(paths.environment, "utf8")).split("\n").filter(Boolean);
   const mounted = current?.Mounts?.some((mount) => mount.Destination === codexMount);
   await writeBundles(hub.home, await localBundles(hub.home));
-  await mkdir(slackSecrets(hub.home), { recursive: true, mode: 0o700 });
+  if (await bridgesSlack(hub.home)) await mkdir(slackSecrets(hub.home), { recursive: true, mode: 0o700 });
   const mounts = await hedgeMountsOf(hub.home);
   if (current && (current.Image !== wanted || !mounted || !mountsCurrent(current.Mounts, mounts) || !environment.every((line) => current!.Config.Env?.includes(line)))) {
     await must(hub, ["docker", "stop", container]);

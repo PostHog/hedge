@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
+import { lstatSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { valuesDir } from "../../hub/lib/secret-store.ts";
 import { hubSecretValues } from "../../slack/lib/hub-secrets.ts";
 import { holdsValue } from "../../slack/lib/reply.ts";
 import { backendArguments, describe, parseUpstream, secretHome, slack, toolAllowed, type CodexApp } from "./apps.ts";
@@ -101,26 +103,34 @@ async function discover() {
   return catalog = found;
 }
 
-const stringsIn = (value: unknown): string[] => {
+const secretCheckedTools = new Set(["slack_create_canvas", "slack_update_canvas"]);
+
+const valuesIn = (value: unknown): string[] => {
   if (typeof value === "string") return [value];
-  if (value && typeof value === "object") return Object.values(value).flatMap(stringsIn);
+  if (value && typeof value === "object") return Object.values(value).flatMap(valuesIn);
   return [];
 };
 
+const keysIn = (value: unknown): string[] => {
+  if (!value || typeof value !== "object") return [];
+  return Object.entries(value).flatMap(([key, inner]) => [...(Array.isArray(value) ? [] : [key]), ...keysIn(inner)]);
+};
+
 function hubSecretsOf(): string[] | undefined {
+  const home = process.env.HEDGE_SECRET_HOME ?? secretHome;
   try {
-    return hubSecretValues(process.env.HEDGE_SECRET_HOME ?? secretHome);
+    return lstatSync(join(valuesDir(home), "slack")).isDirectory() ? hubSecretValues(home) : undefined;
   } catch {
     return undefined;
   }
 }
 
 function secretProblem(name: string, args: Record<string, unknown>): string | undefined {
-  if (!app.secretCheckedTools?.includes(name)) return undefined;
+  if (!secretCheckedTools.has(name)) return undefined;
   const secrets = hubSecretsOf();
   if (!secrets) return "it could not check it for the hub's secrets";
-  const texts = stringsIn(args);
-  return [...texts, texts.join("")].some((text) => holdsValue(text, secrets)) ? "it holds one of the hub's secrets" : undefined;
+  const values = valuesIn(args);
+  return [...values, ...keysIn(args), values.join("")].some((text) => holdsValue(text, secrets)) ? "it holds one of the hub's secrets" : undefined;
 }
 
 const refused = (text: string) => ({ isError: true, content: [{ type: "text", text }] });
