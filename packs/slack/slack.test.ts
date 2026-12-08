@@ -1387,7 +1387,7 @@ describe("hedge slack-trigger check and launch", () => {
     for (const subcommand of ["setup", "manifest"]) {
       const deps = commandDeps(temp.make("home-"), { run: processes().run });
       expect(await slackTrigger([subcommand], deps)).toBe(2);
-      expect(deps.printed).toEqual(["Usage: hedge slack-trigger pair [--agent] | check | launch | title | send"]);
+      expect(deps.printed).toEqual(["Usage: hedge slack-trigger pair [--agent] | check | launch | title | send [--open-only]"]);
     }
   });
 

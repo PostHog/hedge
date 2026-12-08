@@ -1,6 +1,6 @@
 export {
-  discoverT3Server, parseDarwinCommand, runT3Cli, t3AuthHeaders, t3CliFailure, t3CliRunner, t3StatePath, t3UserData, t3WsUrl,
-  type RunT3Cli, type SpawnT3Cli, type T3CliResult, type T3Server, type T3ServerCommand,
+  discoverT3Server, parseDarwinCommand, runT3Cli, runT3CliAsync, t3AuthHeaders, t3CliExit, t3CliFailure, t3CliRunner, t3CliRunnerAsync, t3StatePath, t3UserData, t3WsUrl,
+  type CliTimer, type RunT3Cli, type RunT3CliSync, type SpawnT3Cli, type SpawnT3CliAsync, type T3CliResult, type T3Server, type T3ServerCommand,
 } from "./server.ts";
 export { T3ToolError } from "./mcp.ts";
 export { readT3Settings, refusalKind, T3Refusal, withT3Session, type RefusalKind, type T3Client, type T3Deadline, type T3HttpClient, type T3SessionOptions } from "./session.ts";

@@ -1162,7 +1162,7 @@ describe("sending a follow-up to a node", () => {
 
   test("waits for a node whose older Hedge prints the usage of hedge slack-trigger", async () => {
     const node = nodeRun({ code: 2, stdout: "Usage: hedge slack-trigger pair [--agent] | check | launch | title\n", stderr: "" });
-    expect(await launchOnNodes(["devbox-1"], node.run, () => 0).send!(request)).toEqual({ failed: "devbox-1 runs a Hedge without hedge slack-trigger send", upgrading: true });
+    expect(await launchOnNodes(["devbox-1"], node.run, () => 0).send!(request)).toEqual({ failed: "devbox-1 runs a Hedge without hedge slack-trigger send", upgrading: true, notSent: true });
   });
 
   test.each([

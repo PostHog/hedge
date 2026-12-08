@@ -40,6 +40,8 @@ function saidIn(messages: string): Said[] {
   return said;
 }
 
+export const replyCountOf = (material: string) => material.split("\n").filter((line) => opensReply.test(line)).length;
+
 export class ThreadTooLong extends Error {
   constructor() {
     super(`the thread has more than ${threadLimit} messages, more than Hedge saves`);

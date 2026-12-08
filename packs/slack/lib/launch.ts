@@ -12,7 +12,7 @@ export type Failed = { failed: string; claim?: Claim; reachedT3?: true; unanswer
 export type Timer = (fire: () => void, ms: number) => { cancel(): void };
 export type LaunchRequest = { title: string; prompt: string; commandId: string; claim?: Claim; replay?: boolean; pinned?: true; modelRole?: string };
 export type SendRequest = SteerRequest & { where: string };
-export type SendAnswer = Steered | { failed: string; upgrading?: true };
+export type SendAnswer = Steered | { failed: string; upgrading?: true; notSent?: true; unknown?: true };
 export type Send = (request: SteerRequest) => Promise<SendAnswer>;
 export type Launch = ((request: LaunchRequest) => Promise<Started | Failed>) & {
   release?: (claim: Claim) => Promise<void>;
@@ -119,13 +119,17 @@ export function launchOnNodes(nodes: string[], run: Run, turn: () => number): La
     return { failed, claim: { box: node }, ...(answer.reachedT3 || answer.failed === undefined ? { reachedT3: true as const } : {}) };
   };
   launch.place = () => ({ box: nodes[turn() % nodes.length]! });
-  launch.send = async ({ where, ...request }) => {
+  launch.send = async ({ where, beforeDispatch, ...request }) => {
     if (!isNodeName(where) || !nodes.includes(where)) return { gone: `${where} is not one of slack.nodes` };
-    const ran = await run(onHost(where, ["slack-trigger", "send"], keepAlive), JSON.stringify(request), { timeoutMs: nodeLaunchLimitMs });
-    if (ran.code === 2 && `${ran.stdout}\n${ran.stderr}`.includes(usagePrefix)) return { failed: `${where} runs a Hedge without hedge slack-trigger send`, upgrading: true };
+    if (beforeDispatch && !(await beforeDispatch())) return { revoked: "the sender withdrew the message before it was sent" };
+    const command = ["slack-trigger", "send", ...(request.openOnly ? [openOnlyFlag] : [])];
+    const ran = await run(onHost(where, command, keepAlive), JSON.stringify(request), { timeoutMs: nodeLaunchLimitMs });
+    if (ran.code === 2 && `${ran.stdout}\n${ran.stderr}`.includes(usagePrefix)) return { failed: `${where} runs a Hedge without hedge slack-trigger ${command.slice(1).join(" ")}`, upgrading: true, notSent: true };
     const answer = sendAnswerOf(lastLine(ran.stdout));
     if (answer && !("failed" in answer) && ran.code === 0) return answer;
-    return { failed: `hedge slack-trigger send on ${where}: ${answer && "failed" in answer ? answer.failed : why(ran)}` };
+    const failed = `hedge slack-trigger send on ${where}: ${answer && "failed" in answer ? answer.failed : why(ran)}`;
+    if (answer && "failed" in answer) return { failed, ...(answer.notSent ? { notSent: true as const } : { unknown: true as const }) };
+    return answer ? { failed, unknown: true } : { failed, ...(notConnected.test(ran.stderr) ? { notSent: true as const } : { unknown: true as const }) };
   };
   launch.title = async ({ threadId, where }) => {
     if (!nodes.includes(where)) throw new Error(`${where} is not one of slack.nodes`);
@@ -136,17 +140,18 @@ export function launchOnNodes(nodes: string[], run: Run, turn: () => number): La
 }
 
 export const usagePrefix = "Usage: hedge slack-trigger";
+export const openOnlyFlag = "--open-only";
 const steerStates: SteerState[] = ["accepted", "queued", "held", "reopened", "closed"];
 const isSteerState = (value: unknown): value is SteerState => steerStates.includes(value as SteerState);
 
 function sendAnswerOf(line: string): SendAnswer | undefined {
   try {
-    const value = JSON.parse(line) as { sent?: unknown; title?: unknown; gone?: unknown; refused?: unknown; retry?: unknown; failed?: unknown };
+    const value = JSON.parse(line) as { sent?: unknown; title?: unknown; gone?: unknown; refused?: unknown; retry?: unknown; failed?: unknown; notSent?: unknown };
     if (isSteerState(value.sent)) return { sent: value.sent, ...(typeof value.title === "string" && value.title.trim() ? { title: value.title } : {}) };
     if (typeof value.gone === "string") return { gone: value.gone };
     if (typeof value.refused === "string") return { refused: value.refused };
     if (typeof value.retry === "string") return { retry: value.retry };
-    return typeof value.failed === "string" ? { failed: value.failed } : undefined;
+    return typeof value.failed === "string" ? { failed: value.failed, ...(value.notSent === true ? { notSent: true as const } : {}) } : undefined;
   } catch {
     return undefined;
   }
