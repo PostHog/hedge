@@ -350,6 +350,32 @@ describe("the site build", () => {
     expect(base).not.toContain('id="install-text"');
   });
 
+  test("a pack's page counts only the settings setup asks: on add, with an optional workflow, or never", async () => {
+    const workflows = [
+      { id: "acme-core", name: "Acme core", sentence: "Core runs.", default: true, settings: ["acme.token"] },
+      { id: "acme-extra", name: "Acme extra", sentence: "Extra runs.", default: false, settings: ["acme.zone"] },
+    ];
+    const settings: PackManifest["settings"] = [
+      { key: "acme.token", question: "Which token?", type: "string" },
+      { key: "acme.zone", question: "Which zone?", type: "string" },
+      { key: "acme.color", question: "Which color?", type: "string", default: "blue" },
+      { key: "acme.host", question: "Which host?", type: "string", optional: true, ask: "never" },
+    ];
+    const built = await buildSite({ ...withLessons(), audience: "posthog", team: [teamPack({ name: "acme", title: "Acme", audience: undefined, workflows, settings })] });
+    const asked = (path: string, site = files) => {
+      const document = parsePage(page(path, site), `${siteOrigin}/${path}`).document;
+      const notes = [...document.querySelectorAll(".fact.settings li")].map((item) => [item.querySelector("code")!.textContent, [...item.querySelectorAll(".muted")].map((note) => note.textContent).join(" | ")]);
+      return [readText(document.querySelector(".fact.settings summary")!), readText(document.querySelectorAll(".add-steps li")[2]!), notes] as const;
+    };
+    expect(asked("packs/acme/index.html", built)).toEqual([
+      "Settings 4 settings: your agent asks 1 when you add the pack, and 1 when you turn on an optional workflow",
+      "Your agent asks 1 setting and syncs Acme to every machine.",
+      [["acme.token", ""], ["acme.zone", "Asked when you turn on its workflow"], ["acme.color", "Default: blue | Not asked during setup"], ["acme.host", "Not asked during setup"]],
+    ]);
+    expect(asked("packs/coder/index.html").slice(0, 2)).toEqual(["Settings 2 settings that your agent asks about", "Your agent asks 2 settings and syncs Coder to every machine."]);
+    expect(asked("packs/orchestration/index.html")[1]).toBe("Your agent asks no setting and syncs Orchestration to every machine.");
+  });
+
   test("each pack's page shows its workflows, its cost, its risk, and its settings", () => {
     for (const pack of data.packs) {
       const text = visibleText(page(`packs/${pack.name}/index.html`)).replaceAll("`", "");
@@ -413,7 +439,7 @@ describe("the site build", () => {
     expect(held.length).toBeGreaterThan(15);
   });
 
-  const videoPacks = ["hub", "pull-requests", "orchestration", "memory", "slack"];
+  const videoPacks = ["hub", "pull-requests", "orchestration", "memory"];
   const attributesOf = (tag: string): Record<string, string | true | undefined> => Object.fromEntries([...tag.matchAll(/\s([a-z-]+)(?:=(?:"([^"]*)"|'([^']*)'))?/g)].map((match) => [match[1]!, (match[2] ?? match[3]) === undefined || (match[2] ?? match[3]) === "" || (match[2] ?? match[3]) === match[1] ? true : match[2] ?? match[3]]));
   const describedBy = (html: string, tag: string) => String(attributesOf(tag)["aria-describedby"] ?? "").split(" ").map((id) => visibleText(html.match(new RegExp(`<(\\w+)[^>]* id="${id}"[^>]*>([\\s\\S]*?)</\\1>`))?.[2] ?? "").trim());
 
@@ -429,7 +455,6 @@ describe("the site build", () => {
       ["pull-requests", "Watch · 29 s"],
       ["orchestration", "Watch · 30 s"],
       ["memory", "Watch · 29 s"],
-      ["slack", "Watch · 20 s"],
       ["hub", "Watch · 29 s"],
     ]);
     expect(html.match(/<dialog\b/g)).toHaveLength(1);

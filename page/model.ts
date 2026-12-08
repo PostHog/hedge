@@ -2,9 +2,11 @@ import type { Need, PackSetting } from "../src/pack/types.ts";
 
 export type PageWorkflow = { id: string; name: string; sentence: string; needs: Need[]; default: boolean; risk?: string };
 
+export type PageSetting = PackSetting & { asked?: "with-pack" | "with-workflow" };
+
 export type PromptPack = { name: string; title: string; requires: string[]; always: boolean; setupNote?: string };
 
-export type PagePack = PromptPack & { summary: string; cost?: string; risk?: string; workflows: PageWorkflow[]; settings: PackSetting[] };
+export type PagePack = PromptPack & { summary: string; cost?: string; risk?: string; workflows: PageWorkflow[]; settings: PageSetting[] };
 
 export type PromptData<Pack extends PromptPack = PromptPack> = {
   engineRepo: string;

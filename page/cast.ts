@@ -30,7 +30,6 @@ export const packVideos: Record<string, Video> = {
   orchestration: clip("orchestration", 30),
   memory: clip("memory", 29),
   hub: clip("hub", 28.5),
-  slack: clip("slack", 20),
 };
 
 export const videoFiles = () => Object.values(packVideos).flatMap((video) => [video.file, video.poster]);

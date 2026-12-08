@@ -3,13 +3,14 @@ import { mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { artFiles, packGroups, videoFiles } from "../page/cast.ts";
 import { captions, isBuilt, type BuiltLesson } from "../page/lessons.ts";
-import type { PageData, PagePack } from "../page/model.ts";
+import type { PageData, PagePack, PageSetting } from "../page/model.ts";
 import { knownNames, lessonProblems, loadLessons, loadVoice } from "./lessons.ts";
 import { site, type ArtSizes } from "../page/views.ts";
 import { engineSettings, loadPacks } from "../src/pack/manifest.ts";
-import type { Audience, LoadedPack, Need, PackManifest, Preset } from "../src/pack/types.ts";
+import type { Audience, LoadedPack, Need, PackManifest, PackSetting, Preset, Workflow } from "../src/pack/types.ts";
 import { engineRepo, needsHubPacks } from "../src/setup/defaults.ts";
 import { packNamed } from "../src/pack/aliases.ts";
+import { asksAtSetup } from "../src/reconciler/resolve.ts";
 import { catalogAliases, choosablePacks, defaultPreset, packTitle, type Catalog } from "../src/setup/questions.ts";
 
 const engineRoot = join(import.meta.dir, "..");
@@ -86,8 +87,14 @@ function pagePack(manifest: PackManifest, holds: (need: Need) => boolean, requir
     always,
     ...(setupNote ? { setupNote } : {}),
     workflows: shownWorkflows.map(({ id, name, sentence, needs = [], risk, ...workflow }) => ({ id, name, sentence, needs: needs.filter((need) => needPacks[need] !== manifest.name), default: workflow.default, ...(risk ? { risk } : {}) })),
-    settings: (manifest.settings ?? []).filter((setting) => !engineSettings.includes(setting.key) && !listedOnlyByHidden(setting.key)),
+    settings: (manifest.settings ?? []).filter((setting) => !engineSettings.includes(setting.key) && !listedOnlyByHidden(setting.key)).map((setting) => withAsked(setting, shownWorkflows)),
   };
+}
+
+function withAsked(setting: PackSetting, workflows: Workflow[]): PageSetting {
+  if (!asksAtSetup(setting)) return setting;
+  const listing = workflows.filter((workflow) => workflow.settings?.includes(setting.key));
+  return { ...setting, asked: !listing.length || listing.some((workflow) => workflow.default) ? "with-pack" : "with-workflow" };
 }
 
 function pngSize(bytes: Uint8Array) {

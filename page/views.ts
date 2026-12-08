@@ -466,8 +466,26 @@ ${player}`;
 </div></section>`;
   };
 
+  const askedNote = (setting: PagePack["settings"][number]) =>
+    setting.asked === "with-pack" ? "" : `<span class="muted">${setting.asked === "with-workflow" ? "Asked when you turn on its workflow" : "Not asked during setup"}</span>`;
+
   const settingItem = (setting: PagePack["settings"][number]) =>
-    `<li><code>${esc(setting.key)}</code><span>${fmt(setting.question)}</span>${setting.fromContext ? `<span class="muted">Default: from your context repo</span>` : setting.default === undefined || setting.default === "" ? "" : `<span class="muted">Default: <code>${esc(setting.default)}</code></span>`}</li>`;
+    `<li><code>${esc(setting.key)}</code><span>${fmt(setting.question)}</span>${setting.fromContext ? `<span class="muted">Default: from your context repo</span>` : setting.default === undefined || setting.default === "" ? "" : `<span class="muted">Default: <code>${esc(setting.default)}</code></span>`}${askedNote(setting)}</li>`;
+
+  const settingCount = (count: number) => (count === 1 ? "1 setting" : `${count} settings`);
+
+  const askedCounts = (pack: PagePack) => ({
+    withPack: pack.settings.filter((setting) => setting.asked === "with-pack").length,
+    withWorkflow: pack.settings.filter((setting) => setting.asked === "with-workflow").length,
+  });
+
+  const settingsSummary = (pack: PagePack) => {
+    const { withPack, withWorkflow } = askedCounts(pack);
+    const total = pack.settings.length;
+    if (withPack === total) return `${settingCount(total)} that your agent asks about`;
+    const later = withWorkflow ? `, and ${withWorkflow} when you turn on an optional workflow` : "";
+    return `${settingCount(total)}: your agent asks ${withPack || "none"} when you add the pack${later}`;
+  };
 
   const packPage = (pack: PagePack) => {
     const root = "../../";
@@ -477,8 +495,9 @@ ${player}`;
     const index = data.packs.indexOf(pack);
     const prev = data.packs[(index - 1 + data.packs.length) % data.packs.length]!;
     const next = data.packs[(index + 1) % data.packs.length]!;
+    const { withPack } = askedCounts(pack);
     const step3 = pack.settings.length
-      ? `Your agent asks ${pack.settings.length === 1 ? "1 setting" : `${pack.settings.length} settings`} and syncs ${esc(pack.title)} to every machine.`
+      ? `Your agent asks ${withPack ? settingCount(withPack) : "no setting"} and syncs ${esc(pack.title)} to every machine.`
       : `Every machine in your Hedge gets ${esc(pack.title)}.`;
     const pager = `<section class="band band-pager" aria-label="Browse more packs"><div class="wrap"><nav class="pack-pager" aria-label="Adjacent packs"><a class="pager-link pager-prev" href="../${esc(prev.name)}/"><span class="eyebrow">Previous pack</span><strong>${uiIcons.arrow}<span>${esc(prev.title)}</span></strong></a><a class="pager-all" href="../">All packs</a><a class="pager-link pager-next" href="../${esc(next.name)}/"><span class="eyebrow">Next pack</span><strong><span>${esc(next.title)}</span>${uiIcons.arrow}</strong></a></nav></div></section>`;
     const add = pack.name === "base"
@@ -506,7 +525,7 @@ ${player}`;
     <h1 class="pack-title">${icon(pack.name, "big")}<span>${esc(pack.title)}</span></h1>
     <p class="lead" id="pack-summary">${esc(pack.summary)}</p>
     <p class="tags">${packTags(pack, true)}</p>
-    ${pack.name === "base" ? "" : `<p class="cta"><a class="btn btn-yellow big" href="#add">Add to your Hedge</a></p>`}
+    ${pack.name === "base" ? "" : `<p class="cta"><a class="btn btn-yellow big" href="#add">Add to your Hedge</a>${pack.name === "slack" ? `<a class="btn btn-line big" href="${root}slack/">Pair your hub</a>` : ""}</p>`}
   </div>
   ${stage(root, role.art, role.tone, true)}
 </div></section>
@@ -516,7 +535,7 @@ ${workflowsSection(pack)}
 <section class="band band-tight" aria-label="Cost and risk"><div class="wrap facts">
   ${pack.cost ? `<div class="fact"><p class="eyebrow">What it costs</p><p>${fmt(pack.cost)}</p></div>` : ""}
   ${pack.risk ? `<div class="fact warn"><p class="eyebrow">Know before you turn it on</p><p>${fmt(pack.risk)}</p></div>` : ""}
-  ${pack.settings.length ? `<details class="fact settings"><summary><span class="eyebrow">Settings</span><span>${pack.settings.length === 1 ? "1 setting" : `${pack.settings.length} settings`} that your agent asks about</span></summary><ul>${pack.settings.map(settingItem).join("")}</ul></details>` : ""}
+  ${pack.settings.length ? `<details class="fact settings"><summary><span class="eyebrow">Settings</span><span>${settingsSummary(pack)}</span></summary><ul>${pack.settings.map(settingItem).join("")}</ul></details>` : ""}
 </div></section>
 ${add}
 ${pager}`;
@@ -624,10 +643,10 @@ ${pager}`;
     const root = "../";
     const role = packCast.slack!;
     const marks = [
-      ["Start a thread", "Mention `@Hedge` in a message, or react to a message with your trigger emoji. Your hub starts a T3 Code thread on that message."],
+      ["Start a thread", "Mention `@Hedge` in a message, or react to a message with your trigger emoji. Your hub starts a T3 Code thread on that message. Mention `@Hedge` again in that Slack thread, and your hub sends your message to the same T3 Code thread."],
       ["Save a thread", "With the context library of the Memory pack on, react with your capture emoji, `:brain:` by default. Your hub saves the Slack thread to the library."],
       ["Private by default", "The bot reacts with `:eyes:`, and only you see its replies. No one else in the channel sees what your agent says."],
-      ["Visible replies when you want them", "Open the Home tab of the Hedge app in Slack and turn on visible replies. Then your agent may post in the thread for everyone to see."],
+      ["Visible replies when you want them", "Open the Home tab of the Hedge app in Slack and turn on visible replies. Then your agent may post in the thread for everyone to see. Set `slack.verbosity` to `updates` for reactions and short replies at milestones, or to `live` for one status message that stays up to date."],
     ];
     const steps = ["On your hub, run `hedge slack-trigger pair`.", "Open the link it shows, and sign in to Slack as yourself. The link lasts 10 minutes.", "The page shows six words. Paste them into the terminal.", "Run `hedge slack-trigger check` to check the pairing."];
     const body = `<section class="hero hero-small slack-hero"><div class="wrap hero-in">
