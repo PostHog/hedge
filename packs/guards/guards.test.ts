@@ -693,6 +693,27 @@ describe("the gh guard", () => {
   });
 
   test.each([
+    ["gh issue edit 603 --repo acme/app --body-file map.md", "jq -n --rawfile body map.md '{body: $body}' > issue-body.json", "gh api -X PATCH repos/acme/app/issues/603 --input issue-body.json"],
+    ["gh issue edit 603 -R acme/app -F map.md", "jq -n --rawfile body map.md '{body: $body}' > issue-body.json", "gh api -X PATCH repos/acme/app/issues/603 --input issue-body.json"],
+    ["gh issue edit https://github.com/acme/app/issues/7 --body=Done", "jq -n --arg body <the new body> '{body: $body}' > issue-body.json", "gh api -X PATCH repos/acme/app/issues/7 --input issue-body.json"],
+    ["gh -R acme/app issue edit 9 -b Done --title Map", "jq -n --arg body <the new body> '{body: $body}' > issue-body.json", "gh api -X PATCH repos/acme/app/issues/9 --input issue-body.json"],
+    ["gh issue edit 12 --body-file -", "jq -n --rawfile body <the body file> '{body: $body}' > issue-body.json", "gh api -X PATCH repos/<owner>/<repo>/issues/12 --input issue-body.json"],
+  ])("refuses a gh issue edit of the body and names the REST form: %s", (command, payload, patch) => {
+    const reason = refusal(command);
+    expect(reason).toContain("GraphQL");
+    expect(reason).toContain(payload);
+    expect(reason).toContain(patch);
+  });
+
+  test.each([
+    "gh issue edit 603 --repo acme/app --title Map --add-label map",
+    "gh issue edit 603 --repo acme/app --body-file map.md --help",
+    "gh api -X PATCH repos/acme/app/issues/603 --input issue-body.json",
+  ])("lets an issue edit that keeps the body, and the REST form, through: %s", (command) => {
+    expect(refusal(command)).toBeUndefined();
+  });
+
+  test.each([
     "echo $((1 << 2\n)); gh auth token",
     'echo "$(echo \\ #)"; gh auth token',
     "echo \"$(echo ${x:-'}'})\"; gh auth token",

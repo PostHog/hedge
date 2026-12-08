@@ -178,6 +178,27 @@ function exposure(gh: Gh, person: string): string | undefined {
   return undefined;
 }
 
+const issueUrl = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([^/]+\/[^/]+)\/issues\/(\d+)/;
+
+function restIssueEdit(gh: Gh, inheritedRepo: string | undefined) {
+  const [target = ""] = gh.operands;
+  const fromUrl = target.match(issueUrl);
+  const repository = fromUrl?.[1] ?? values(gh, "-R", "--repo").at(-1) ?? inheritedRepo ?? "<owner>/<repo>";
+  const issue = fromUrl?.[2] ?? (/^\d+$/.test(target) ? target : "<number>");
+  const file = values(gh, "-F", "--body-file").at(-1);
+  const payload = file === undefined ? "--arg body <the new body>" : `--rawfile body ${file === "-" ? "<the body file>" : file}`;
+  return { payload: `jq -n ${payload} '{body: $body}' > issue-body.json`, patch: `gh api -X PATCH repos/${repository}/issues/${issue} --input issue-body.json` };
+}
+
+const issueBodyReason = ({ payload, patch }: { payload: string; patch: string }) => "Hedge blocked this command: gh issue edit changes the body over GitHub's GraphQL API, "
+  + "whose quota every agent on this account shares, and a map or ticket edit fails when it runs out. Edit the body over REST instead, in two calls. "
+  + `First write the payload: \`${payload}\`. Then send it: \`${patch}\`. Edit the title, labels and assignees with gh issue edit as before.`;
+
+function graphqlRisk(gh: Gh, inheritedRepo: string | undefined): string | undefined {
+  if (gh.group !== "issue" || gh.action !== "edit" || !gh.flags.has("-b") && !gh.flags.has("--body") && !gh.flags.has("-F") && !gh.flags.has("--body-file")) return undefined;
+  return issueBodyReason(restIssueEdit(gh, inheritedRepo));
+}
+
 const destinationFields = new Set(["owner", "new_owner", "organization", "org"]);
 const placeholders = new Set(["{owner}", ":owner"]);
 const plainName = /^[A-Za-z0-9._-]+$/;
@@ -372,7 +393,7 @@ export function ghRisk(command: string, allowed: ReadonlySet<string> | null, per
     const narrowed = allowRuleRisk(ghArgs, writes, allowRules, person);
     if (narrowed) return narrowed;
     if (values(gh, "--help").some((value) => !/^(?:0|f|false)$/i.test(value))) continue;
-    const risk = exposure(gh, person);
+    const risk = exposure(gh, person) ?? graphqlRisk(gh, env.get("GH_REPO") ?? inheritedRepo);
     if (risk) return risk;
     if (!allowed) continue;
     for (const owner of owners(gh, env.get("GH_REPO") ?? inheritedRepo)) {
