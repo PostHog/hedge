@@ -118,7 +118,7 @@ describe("a reaction from a T3 thread", () => {
     expect(answers).toEqual(agentReactions.map(() => [200, { ok: true }]));
     expect(rig.sent()).toEqual(agentReactions.map((emoji) => ({ type: "write", id: "Ev1", action: "agent-react", emoji })));
     expect(rig.frames.map((frame) => parseHubFrame(frame))).toEqual(rig.frames.map((frame) => JSON.parse(frame)).map(({ type, requestId, id, ...write }) => ({ type, requestId, id, write })));
-    expect(rig.logged).toEqual(Array(10).fill("slack-reply react: added, for T3 thread https://app.t3.codes/threads/env-1/thread-1"));
+    expect(rig.logged).toEqual(Array(10).fill("slack-reply react: added, for Slack event Ev1"));
   });
 
   test.each([...botReactions, "t3code", "custom-party", ":rocket:", "rocket::skin-tone-2", "Rocket", ""])("refuses the emoji %j and sends nothing", async (emoji) => {
@@ -308,7 +308,7 @@ describe("hedge slack-reply unmute", () => {
     const [sent] = rig.sent();
     expect([sent?.type, sent?.id, sent?.action, /^[a-f0-9]{32}$/.test(String(sent?.unmuteKey))]).toEqual(["write", "Ev1", "unmute", true]);
     expect(rig.frames.map((frame) => parseHubFrame(frame)?.type)).toEqual(["write"]);
-    expect(rig.logged).toEqual(["slack-reply unmute: unmuted, for T3 thread https://app.t3.codes/threads/env-1/thread-1"]);
+    expect(rig.logged).toEqual(["slack-reply unmute: unmuted, for Slack event Ev1"]);
     expect(rig.logged.join("\n")).not.toContain(String(sent?.unmuteKey));
   });
 

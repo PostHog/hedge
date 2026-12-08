@@ -72,19 +72,21 @@ async function hub(withSecrets: (home: string) => void = () => {}) {
   const threadUrl = "https://app.t3.codes/threads/env-1/thread-1";
   const statePath = join(stateDir, "slack-trigger.json");
   const start = Date.now();
-  writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: {}, replyTokens: { [token]: { eventId: "Ev1", team: person.team, user: person.user, expiresAt: start + 600_000, threadKey, threadUrl, threadTitle: "Checkout breaks" } } }));
+  writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: {}, replyTokens: { [token]: { eventId: "Ev1", team: person.team, user: person.user, expiresAt: start + 600_000, threadKey, threadUrl, threadTitle: "Checkout breaks", statusKey: "a".repeat(32) } } }));
   const writes: unknown[] = [];
   const logged: string[] = [];
   let visible = true;
   const server = await serveReplies({
     home, stateDir, statePath, paired: { team: person.team, user: person.user }, stillPaired: async () => true, now: () => start, log: (line) => logged.push(line), verbosity: "live",
-    link: { write: async (_, action) => (writes.push(action), { ok: true, ts: "1700000001.000100" }) as Written, takesWrites: () => true, visibleReplies: () => visible },
+    link: { write: async (_, action) => (writes.push(action), { ok: true, ts: "1700000001.000100" }) as Written, takesWrites: () => true, visibleReplies: () => visible, replyEdit: () => true },
   });
   stops.push(() => server.stop());
   const call = (path: string, body: object) => fetch(`http://localhost${path}`, { unix: server.path, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token, ...body }) }).then(async (response) => [response.status, await response.json()]);
   const reply = (text: string) => call("/reply", { text });
   const react = (emoji: string) => call("/react", { emoji });
-  return { home, pairing, reply, react, writes, logged, threadKey, threadUrl, hideReplies: () => void (visible = false) };
+  const status = (text: string) => call("/status", { text });
+  const edit = (text: string) => call("/edit", { ts: "1700000001.000100", text });
+  return { home, pairing, reply, react, status, edit, writes, logged, threadKey, threadUrl, hideReplies: () => void (visible = false) };
 }
 
 function locked(path: string, mode: number) {
@@ -102,7 +104,28 @@ describe("the reply socket refuses the hub's own secrets by value", () => {
       expect(await rig.reply(`credential ${form}`)).toEqual(heldSecret);
     }
     expect(await rig.reply(`key ${rig.pairing.signingPrivateKey}`)).toEqual(heldSecret);
+    expect(await rig.status(`credential ${rig.pairing.credential}`)).toEqual(heldSecret);
+    expect(await rig.edit(`credential ${base64(rig.pairing.credential)}`)).toEqual(heldSecret);
     expect(rig.writes).toEqual([]);
+  });
+
+  test.each([
+    ["an 8-character value", "s3cr3t-8"],
+    ["a value with letters outside ASCII", "pässwörd-ünïcode"],
+    ["a value whose literal quotes are part of it", '"abc123"'],
+  ])("%s from a secret file is refused plain and encoded", async (_, value) => {
+    const rig = await hub((home) => writeFileSync(join(home, ".config/hedge/secrets/ci/short"), `SHORT=${value}\n`, { mode: 0o600 }));
+    for (const form of [value, base64(value), Buffer.from(value).toString("base64url"), hex(value)]) expect(await rig.reply(`value ${form} end`)).toEqual(heldSecret);
+    expect(rig.writes).toEqual([]);
+  });
+
+  test("the pairing's scopes go out, but a signingKey in another pack's file is refused", async () => {
+    const rig = await hub((home) => {
+      mkdirSync(join(home, ".config/hedge/secrets/other"), { mode: 0o700 });
+      writeFileSync(join(home, ".config/hedge/secrets/other/keys.json"), JSON.stringify({ signingKey: "other-pack-signing-key-1" }), { mode: 0o600 });
+    });
+    expect(await rig.reply("The app has reactions:read and chat:write.")).toEqual([200, { ok: true, ts: "1700000001.000100" }]);
+    expect(await rig.reply("key other-pack-signing-key-1")).toEqual(heldSecret);
   });
 
   test.each([
@@ -137,7 +160,7 @@ describe("the reply socket refuses the hub's own secrets by value", () => {
   });
 
   test.each([
-    ["a pipe with no writer", (home: string) => void Bun.spawnSync(["mkfifo", join(home, ".config/hedge/secrets/ci/pipe")])],
+    ["a pipe with no writer", (home: string) => expect(Bun.spawnSync(["mkfifo", join(home, ".config/hedge/secrets/ci/pipe")]).exitCode).toBe(0)],
     ["a link out of the folder", (home: string) => (writeFileSync(join(home, "outside"), "outside-value-1234567890"), symlinkSync(join(home, "outside"), join(home, ".config/hedge/secrets/ci/link")))],
     ["a dangling link", (home: string) => symlinkSync(join(home, "gone"), join(home, ".config/hedge/secrets/ci/dangling"))],
   ])("%s in the secrets folder is skipped, never opened", async (_, add) => {
@@ -148,7 +171,9 @@ describe("the reply socket refuses the hub's own secrets by value", () => {
   test("once visible replies are off, a held value gets the same answer as any other text", async () => {
     const rig = await hub();
     rig.hideReplies();
-    expect(await rig.reply(`credential ${rig.pairing.credential}`)).toEqual(await rig.reply("Found the cause."));
+    const off = [200, { ok: false, code: "denied", message: "visible replies are off for you" }];
+    expect([await rig.reply(`credential ${rig.pairing.credential}`), await rig.reply("Found the cause.")]).toEqual([off, off]);
+    expect(rig.writes).toEqual([]);
   });
 
   test("a reply that names the router or the owner still goes out", async () => {

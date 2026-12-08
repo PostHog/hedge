@@ -190,7 +190,7 @@ async function posted(kind: Kind, { token, value, ts, broadcast }: Asked, ended:
   const carriesNoText = (kind === "react" && isAgentReaction(value)) || kind === "unmute";
   const hubSecrets = carriesNoText ? [] : hubSecretsOf(deps.home);
   if (!hubSecrets) return { rejected: "Hedge could not check it for secrets" };
-  const link = threadLink(entry, (shown) => clean(shown) && !holdsValue(shown, hubSecrets));
+  const link = carriesNoText ? undefined : threadLink(entry, (shown) => clean(shown) && !holdsValue(shown, hubSecrets));
   found({ entry, ...(link ? { link } : {}) });
   if (kind === "react" && isAgentReaction(value)) return write({ action: "agent-react", emoji: value });
   if (kind === "unmute") return write({ action: "unmute", unmuteKey: value });

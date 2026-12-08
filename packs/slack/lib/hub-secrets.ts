@@ -2,28 +2,42 @@ import { closeSync, constants, fstatSync, openSync, readdirSync, readFileSync } 
 import { join } from "node:path";
 import { minimumLength, parseEnvFile, valuesDir } from "../../hub/lib/secret-store.ts";
 
-const publicFields = new Set(["router", "team", "user", "signingKey"]);
+const pairingPublicFields = new Set(["router", "team", "user", "signingKey", "scopes"]);
 const largestSecretFile = 1 << 20;
 
-function leaves(value: unknown, field?: string): string[] {
-  if (typeof value === "string") return field && publicFields.has(field) ? [] : [value];
-  if (value && typeof value === "object") return Object.entries(value).flatMap(([key, entry]) => leaves(entry, Array.isArray(value) ? field : key));
+function leaves(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (value && typeof value === "object") return Object.values(value).flatMap(leaves);
   return [];
+}
+
+const isPairingFile = (home: string, path: string) => path === join(valuesDir(home), "slack", "shared");
+
+function jsonValues(parsed: object, pairing: boolean): string[] {
+  if (!pairing || Array.isArray(parsed)) return leaves(parsed);
+  return Object.entries(parsed).flatMap(([field, value]) => (pairingPublicFields.has(field) ? [] : leaves(value)));
 }
 
 function urlPassword(value: string): string[] {
   const password = URL.parse(value)?.password;
-  return password ? [decodeURIComponent(password)] : [];
+  if (!password) return [];
+  try {
+    return [password, decodeURIComponent(password)];
+  } catch {
+    return [password];
+  }
 }
 
-function valuesIn(text: string): string[] {
+const assignedValues = (text: string) => text.split("\n").filter((line) => line.includes("=")).map((line) => line.slice(line.indexOf("=") + 1));
+
+function valuesIn(text: string, pairing: boolean): string[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
     parsed = undefined;
   }
-  const values = parsed && typeof parsed === "object" ? leaves(parsed) : [text.trim(), ...Object.values(parseEnvFile(text))];
+  const values = parsed && typeof parsed === "object" ? jsonValues(parsed, pairing) : [text.trim(), ...assignedValues(text), ...Object.values(parseEnvFile(text))];
   return values.flatMap((value) => [value, ...urlPassword(value)]);
 }
 
@@ -56,8 +70,9 @@ export function hubSecretValues(home: string): string[] {
     throw error;
   }
   const values = entries.filter((entry) => !entry.isDirectory()).flatMap((entry) => {
-    const text = regularFileText(join(entry.parentPath, entry.name));
-    return text === undefined ? [] : valuesIn(text);
+    const path = join(entry.parentPath, entry.name);
+    const text = regularFileText(path);
+    return text === undefined ? [] : valuesIn(text, isPairingFile(home, path));
   });
   return [...new Set(values.filter((value) => value.length >= minimumLength))];
 }

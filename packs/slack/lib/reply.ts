@@ -227,8 +227,8 @@ function renderedVariants(text: string, base: string | undefined): string[] | un
 }
 
 const formatCharacters = /\p{Cf}/gu;
-const base64Run = /[A-Za-z0-9+/_-]{24,}/g;
-const hexRun = /[0-9a-fA-F]{24,}/g;
+const base64Run = /[A-Za-z0-9+/_-]{11,}/g;
+const hexRun = /[0-9a-fA-F]{16,}/g;
 const reversed = (text: string) => [...text].reverse().join("");
 const decodedRuns = (text: string) => [
   ...[...text.matchAll(base64Run)].flatMap(([run]) => [0, 1, 2, 3].map((shift) => Buffer.from(run.slice(shift), "base64").toString("latin1"))),
@@ -255,7 +255,10 @@ export function holdsValue(text: string, values: string[]) {
   const forms = formsOf(text);
   if (!forms) return true;
   const candidates = [...forms, ...forms.map((form) => reversed(form))];
-  return values.some((value) => candidates.some((candidate) => candidate.includes(value)));
+  return values.some((value) => {
+    const bytes = Buffer.from(value).toString("latin1");
+    return candidates.some((candidate) => candidate.includes(value) || candidate.includes(bytes));
+  });
 }
 
 export function holdsToken(text: string, tokens: string[]) {
