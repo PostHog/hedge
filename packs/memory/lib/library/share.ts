@@ -52,7 +52,7 @@ A thread needs the note when the note changes or informs what that thread is bui
 
 A conductor (its title says conductor) relays to its lanes, such as "implement #N" or "stack" threads. Send to the conductor, and to one of its lanes only when a fact touches that lane's own code or PRs so directly that the lane must act on it.
 
-Each message holds only the few facts from the note that this thread needs, not a recap of the note, in plain sentences with owners, and ends with one sentence on why it matters to this thread. Never invent facts or tasks. Name people as the note does. Write internal numbers, such as usage, revenue or customer names, only when the thread needs them.
+Each message holds only the few facts from the note that this thread needs, not a recap of the note, in plain sentences with owners, and ends with one sentence on why it matters to this thread. Write no link, web address, file path or code, and no Markdown: the message already carries the note's link, and a message with any of them is not sent. Never invent facts or tasks. Name people as the note does. Write internal numbers, such as usage, revenue or customer names, only when the thread needs them.
 ${before}
 Answer with only a JSON array and nothing else: [{"thread": <number>, "message": "<text>"}]. Answer [] when no thread needs it.
 
@@ -97,25 +97,12 @@ ${message}`;
 }
 
 const takesAgentText = new Set(["approval-required", "auto-accept-edits", "auto"]);
-const markdownLink = /\[([^\]]*)\]\(\s*<?([^()\s<>]*)>?(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)/g;
 const linkToken = /\/\/|www\.|^[a-z][\w+.-]*:\S|^[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?:[/:?#]\S*)?$/i;
-const wrapping = /^[`("'<[]+|[`.,;:!?)\]}'">]+$/g;
-const codeBlock = /~~~|^(?: {4}|\t)\S/m;
-const notHeld = "the routing agent's message holds a link or code that the note does not hold";
+const wrapping = /^[("'<[*_]+|[.,;:!?)\]}'">*_]+$/g;
+const codeOrMarkup = /[`<>]|~~~|\]\(|^(?: {4}|\t)\S/m;
+const notProse = "the routing agent's message holds a link or code";
 
-function linksOf(text: string): Set<string> {
-  const destinations = [...text.matchAll(markdownLink)].map((link) => link[2]!);
-  const tokens = text.replace(markdownLink, " $1 ").split(/\s+/).map((token) => token.replace(wrapping, "")).filter((token) => linkToken.test(token));
-  return new Set([...destinations, ...tokens]);
-}
-
-function holdsOnlyNoteText(note: string, message: string): boolean {
-  if (codeBlock.test(message) || message.replace(markdownLink, "").includes("](")) return false;
-  const spans = message.split(/`+/);
-  if (new Set(message.match(/`+/g)).size > 1 || spans.length % 2 === 0 || !spans.filter((_, at) => at % 2).every((span) => note.includes(span.trim()))) return false;
-  const held = linksOf(note);
-  return [...linksOf(message)].every((link) => held.has(link));
-}
+const plainProse = (message: string) => !codeOrMarkup.test(message) && !message.split(/\s+/).some((token) => linkToken.test(token.replace(wrapping, "")));
 
 export async function share(note: SharedNote, deps: ShareDeps, sentBefore: Route[] = [], dryRun = false): Promise<Shared> {
   const candidates = await deps.openThreads();
@@ -126,8 +113,8 @@ export async function share(note: SharedNote, deps: ShareDeps, sentBefore: Route
   for (const { thread, message } of routes) {
     const agentText = takesAgentText.has(modeNow.get(`${thread.host}:${thread.id}`) ?? "");
     const route: Route = { host: thread.host, id: thread.id, title: thread.title, message: agentText ? message : readTheNote };
-    if (agentText && !holdsOnlyNoteText(note.text, message)) {
-      result.failed.push({ route, error: notHeld });
+    if (agentText && !plainProse(message)) {
+      result.failed.push({ route, error: notProse });
       continue;
     }
     try {
