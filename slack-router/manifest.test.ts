@@ -15,14 +15,29 @@ describe("the Slack app manifest", () => {
     expect(manifest.oauth_config.redirect_urls).toEqual(["https://router.example/slack/oauth/callback"]);
   });
 
-  test("takes a mention and an App Home visit as bot events and a reaction as a user event, with the bot's write scopes, the user scopes a person grants and no socket mode", async () => {
+  test("takes a mention, an App Home visit and a channel ID change as bot events and a reaction as a user event, with the bot's write scopes, the user scopes a person grants and no socket mode", async () => {
     const { settings, oauth_config, features } = JSON.parse((await run("https://router.example")).stdout);
-    expect([settings.event_subscriptions.bot_events, settings.event_subscriptions.user_events]).toEqual([["app_mention", "app_home_opened"], ["reaction_added"]]);
-    expect(oauth_config.scopes.bot).toEqual(["app_mentions:read", "reactions:read", "reactions:write", "chat:write"]);
+    expect([settings.event_subscriptions.bot_events, settings.event_subscriptions.user_events]).toEqual([["app_mention", "app_home_opened", "channel_id_changed"], ["reaction_added"]]);
+    expect(oauth_config.scopes.bot).toEqual(["app_mentions:read", "commands", "reactions:read", "reactions:write", "chat:write"]);
     expect(features.app_home).toEqual({ home_tab_enabled: true, messages_tab_enabled: true, messages_tab_read_only_enabled: true });
-    expect(settings.interactivity).toEqual({ is_enabled: true, request_url: "https://router.example/slack/interactions" });
+    expect(settings.interactivity).toEqual({ is_enabled: true, request_url: "https://router.example/slack/interactions", message_menu_options_url: "https://router.example/slack/interactions" });
     expect(oauth_config.scopes.user).toEqual(["reactions:read"]);
     expect(settings.socket_mode_enabled).toBe(false);
+  });
+
+  test("offers two message shortcuts and no slash command, within Slack's name, description and callback limits, and asks for no new bot scope", async () => {
+    const { features, oauth_config } = JSON.parse((await run("https://router.example")).stdout);
+    expect(features.shortcuts).toEqual([
+      { name: "Send to Hedge thread", type: "message", callback_id: "hedge_route_to_thread", description: "Send this message and its thread to an open T3 Code thread." },
+      { name: "Send reply to channel", type: "message", callback_id: "hedge_broadcast_reply", description: "Send a reply your Hedge posted in this thread to the channel too." },
+    ]);
+    expect(features.slash_commands).toBeUndefined();
+    for (const shortcut of features.shortcuts as { name: string; description: string; callback_id: string }[]) {
+      expect(shortcut.name.length).toBeLessThanOrEqual(24);
+      expect(shortcut.description.length).toBeLessThanOrEqual(150);
+      expect(shortcut.callback_id.length).toBeLessThanOrEqual(255);
+    }
+    expect(oauth_config.scopes.bot).toEqual(["app_mentions:read", "commands", "reactions:read", "reactions:write", "chat:write"]);
   });
 
   test.each([["https://ROUTER.example"], ["https://router.example:443"], ["https://router.example:443/"], ["https://xn--router-9ya.example"], [`https://${"a".repeat(63)}.example`], [`https://${[63, 63, 63, 53].map((length) => "a".repeat(length)).join(".")}.example`]])("takes %p as its origin", async (url) => {

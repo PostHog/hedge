@@ -1,4 +1,5 @@
 import type { Counts } from "./counts.ts";
+import type { MarkPlace } from "./store.ts";
 import { sendFrame, type FrameSocket, type RouterToHub } from "./wire.ts";
 
 export const graceMs = 10 * 60_000;
@@ -7,9 +8,11 @@ export const bufferBytesLimit = 2 * 1024 * 1024;
 
 export type Person = { team: string; user: string };
 export type EventFrame = Extract<RouterToHub, { type: "event" }>;
+export type Delivery = { generation?: number; requireShortcuts?: true; place?: MarkPlace };
+export type Capabilities = { shortcuts: boolean };
 
-type Outstanding = { id: string; text: string; bytes: number; receivedAt: number };
-type Route = { generation: number; doubts: Set<{ generation: number }>; fences: Set<{ generation: number }>; socket?: FrameSocket; disconnectedAt: number; buffer: Outstanding[] };
+type Outstanding = Delivery & { id: string; text: string; bytes: number; receivedAt: number };
+type Route = { generation: number; doubts: Set<{ generation: number }>; fences: Set<{ generation: number }>; socket?: FrameSocket; shortcuts: boolean; disconnectedAt: number; buffer: Outstanding[] };
 
 const keyOf = ({ team, user }: Person) => JSON.stringify([team, user]);
 export const eventKey = ({ team, user }: Person, id: string) => JSON.stringify([team, user, id]);
@@ -27,9 +30,16 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
     route.buffer = fresh;
   };
 
+  const dropOtherPairings = (route: Route) => {
+    const kept = route.buffer.filter((outstanding) => outstanding.generation === undefined || outstanding.generation === route.generation);
+    counts.add("dropped", route.buffer.length - kept.length);
+    route.buffer = kept;
+  };
+  const takes = (route: Route, outstanding: Outstanding) => outstanding.requireShortcuts !== true || route.shortcuts;
+
   const routeOf = (person: Person) => {
     const key = keyOf(person);
-    const route = routes.get(key) ?? { generation: 0, doubts: new Set(), fences: new Set(), disconnectedAt: Number.NEGATIVE_INFINITY, buffer: [] };
+    const route = routes.get(key) ?? { generation: 0, doubts: new Set(), fences: new Set(), shortcuts: false, disconnectedAt: Number.NEGATIVE_INFINITY, buffer: [] };
     routes.set(key, route);
     return route;
   };
@@ -38,6 +48,7 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
   const detach = (route: Route) => {
     const previous = route.socket;
     route.socket = undefined;
+    route.shortcuts = false;
     route.disconnectedAt = now();
     return previous;
   };
@@ -46,6 +57,7 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
     highestGeneration = Math.max(highestGeneration, generation);
     if (generation <= route.generation) return;
     route.generation = generation;
+    dropOtherPairings(route);
     const previous = route.socket && detach(route);
     if (!previous) return;
     sendFrame(previous, { type: "superseded" });
@@ -53,19 +65,21 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
   };
 
   return {
-    attach(person: Person, generation: number, socket: FrameSocket, greet: () => void): "attached" | "superseded" | "doubted" {
+    attach(person: Person, generation: number, socket: FrameSocket, greet: () => void, capabilities: Capabilities = { shortcuts: false }): "attached" | "superseded" | "doubted" {
       const route = routeOf(person);
       if (generation < route.generation) return "superseded";
       if ([...route.doubts, ...route.fences].some((newer) => generation < newer.generation)) return "doubted";
       raise(route, generation);
       const previous = route.socket;
       route.socket = socket;
+      route.shortcuts = capabilities.shortcuts;
       if (previous && previous !== socket) previous.close(4000, "replaced");
       greet();
       dropExpired(route);
+      dropOtherPairings(route);
       if (isFenced(route)) return "attached";
       for (const outstanding of route.buffer) {
-        if (!isFresh(outstanding)) continue;
+        if (!isFresh(outstanding) || !takes(route, outstanding)) continue;
         socket.send(outstanding.text);
         counts.add("replayed");
       }
@@ -97,15 +111,16 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
       const route = routes.get(keyOf(person));
       if (route?.socket === socket) detach(route);
     },
-    deliver(user: string, frame: EventFrame): boolean {
+    generationOf: (person: Person) => routes.get(keyOf(person))?.generation,
+    deliver(user: string, frame: EventFrame, delivery: Delivery = {}): boolean {
       const route = routes.get(keyOf({ team: frame.team, user }));
-      if (!route || !takesEvents(route)) {
+      if (!route || !takesEvents(route) || (delivery.generation !== undefined && delivery.generation !== route.generation)) {
         counts.add("dropped");
         return false;
       }
       dropExpired(route);
       const text = JSON.stringify(frame);
-      const outstanding = { id: frame.id, text, bytes: Buffer.byteLength(text), receivedAt: now() };
+      const outstanding: Outstanding = { ...delivery, id: frame.id, text, bytes: Buffer.byteLength(text), receivedAt: now() };
       route.buffer.push(outstanding);
       while (route.buffer.length > bufferLimit || bytesOf(route.buffer) > bufferBytesLimit) {
         route.buffer.shift();
@@ -113,11 +128,17 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
       }
       if (route.buffer.at(-1) !== outstanding) return false;
       counts.add("routed");
-      if (!isFenced(route)) route.socket?.send(outstanding.text);
+      if (!isFenced(route) && takes(route, outstanding)) route.socket?.send(outstanding.text);
       return true;
     },
     isActive: (person: Person, socket: FrameSocket) => routes.get(keyOf(person))?.socket === socket,
     isConnected: (person: Person) => routes.get(keyOf(person))?.socket !== undefined,
+    placeOf(person: Person, id: string, generation?: number): MarkPlace | undefined {
+      const route = routes.get(keyOf(person));
+      const found = route?.buffer.find((outstanding) => outstanding.id === id && isFresh(outstanding));
+      if (!found?.place || (found.generation !== undefined && found.generation !== generation)) return undefined;
+      return found.place;
+    },
     takesEventsFor(person: Person) {
       const route = routes.get(keyOf(person));
       return route !== undefined && takesEvents(route);
@@ -125,7 +146,7 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
     ack(person: Person, socket: FrameSocket, id: string) {
       const route = routes.get(keyOf(person));
       if (route?.socket !== socket || isFenced(route)) return;
-      route.buffer = route.buffer.filter((outstanding) => outstanding.id !== id);
+      route.buffer = route.buffer.filter((outstanding) => outstanding.id !== id || !takes(route, outstanding));
     },
     sweep() {
       for (const route of routes.values()) dropExpired(route);

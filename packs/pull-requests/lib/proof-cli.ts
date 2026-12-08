@@ -24,7 +24,7 @@ import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
 import { quietCommitIn, sameTreeIn } from "./proof-delta.ts";
 import { baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
-import { finalGate, onlyHeadUnread, reviewLimit, type FinalGate } from "./proof-gate.ts";
+import { previewJudge, finalGate, onlyHeadUnread, reviewLimit, type FinalGate } from "./proof-gate.ts";
 import { githubApi, githubGateIO, mergeQuestionLines, type GateIO, type Pull } from "./merge-card-question.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
@@ -455,9 +455,17 @@ command instead, unless the PR is ungraded or the user keeps the gap owed.`,
     },
   },
   gate: {
-    usage: "gate [--landed] [--json] [--wait <minutes>]",
+    usage: "gate [--landed] [--json] [--wait <minutes>] | gate --preview-judge",
     summary: `Check the owed proofs, the review and the answers to its findings, and the CI of the commit on GitHub, then let
-the judge weigh them. Exit 0 only on a pass: 1 means the owed proofs are not recorded, a proof is missing, the commit
+the judge weigh them. With --preview-judge, it asks the judge now, whatever the other checks show, such as after review round 1,
+and prints their lines, the judge's lines, and a last line "judge preview: <pass|fail|stale|unavailable>". It is
+unavailable until hedge proof require records the owed proofs, while HEAD is not the PR's head on GitHub (push it
+first), while GitHub cannot show the head or the decision ledger cannot be read, when the judge cannot run here, and
+when the judge gives no verdict. It is stale when the PR's head moved while the judge ran, unless it is unavailable
+too. Preview again after either. When the command cannot find the PR at all, it prints the usual "gate: fail" line
+instead. It takes no other gate option. It saves no gate result and shares nothing to the decision ledger. Its
+verdicts live apart from the gate's, so a failed preview spends no judge budget, and the gate asks the judge again.
+It exits 0 when the judge passes, or when an accepted judge gap covers its failing verdict, and 1 otherwise. Without it, exit 0 only on a pass: 1 means the owed proofs are not recorded, a proof is missing, the commit
 is not reviewed, a blocker or major finding has no answer, a "## Known issues" section of the PR body lists a blocker
 or misses a finding answered known, the PR body has neither a Decisions table (Question | Answer | Who | Where) nor
 the line "No load-bearing decisions." where the body renders as GitHub Markdown, not in code or a comment,
@@ -559,9 +567,15 @@ when the gate's own checks fail first, with its lines and its judge gap; the lap
 receipt link once one is recorded; reason, the check that held the gate, or "pass"; wait, when a failed read ended
 --wait; and ledger, how the result was shared in the decision ledger. An error prints only the
 code and the reason. The gate's lines and hedge decision report come from the same summary.`,
-    examples: ["hedge proof gate", "hedge proof gate --landed", "hedge proof gate --json", "hedge proof gate --wait 10"], flags: ["--landed", "--json"], options: ["--wait"],
+    examples: ["hedge proof gate", "hedge proof gate --landed", "hedge proof gate --json", "hedge proof gate --wait 10", "hedge proof gate --preview-judge"], flags: ["--landed", "--json", "--preview-judge"], options: ["--wait"],
     run: async ({ flags, options }, identity, context) => {
       const { print } = context;
+      if (flags.has("--preview-judge")) {
+        if (flags.size > 1 || options.has("--wait")) throw new Error("--preview-judge takes no other gate option, such as --landed, --json or --wait");
+        const preview = await previewJudge(identity(), context);
+        preview.lines.forEach((line) => print(line));
+        return preview.code;
+      }
       const wait = waitMinutes(options.get("--wait"));
       const head = identity();
       const landed = flags.has("--landed");
@@ -614,9 +628,9 @@ setting ${candidateSetting} on, hedge proof gate and its judge run only on a hea
 other head with exit 1 and a line that names this command, the first gate of a PR too. hedge proof gate --landed is
 outside the trial and never refused. HEAD must be the PR's head on GitHub. Wait for the final CI and ask the approval
 bot only on a candidate. Each mark is one file, ${candidateMarks}, holding the time of the mark; it is written to a
-temporary name and renamed into place. To count the heads that a gate checked after the first review, read the rows with type "gate"
-in the decision ledger that every gate run shares, on the hub or on this machine without one, by repository, pr, commit,
-passed, at (when the gate checked the head; --wait checks at pending CI and again at the end) and landed, join at with the PR's review rounds, count only the rows with landed false, as a --landed gate
+temporary name and renamed into place. To count the heads that a gate checked after the first review, print the gate rows
+of the decision ledger that every gate run shares with hedge decision gates --since <start> --json, which reads them on the hub or on this machine
+without one. Read them by repository, pr, commit, passed, at (when the gate checked the head; --wait checks at pending CI and again at the end) and landed, join at with the PR's review rounds, count only the rows with landed false, as a --landed gate
 writes true and older builds write none, and count each commit once: a gate that waits with --wait can share two rows
 for one head. Compare repository in lower case, start from every reviewed PR, so one with no counted head counts as
 zero, and start both samples once every machine that gates writes landed. A refused gate writes no row.

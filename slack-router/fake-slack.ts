@@ -50,6 +50,10 @@ export function reactionAdded(team: string, user: string, overrides: Record<stri
   };
 }
 
+export function channelIdChanged(team: string, from: string, to: string, eventTs: string, overrides: Record<string, unknown> = {}) {
+  return reactionAdded(team, "", { event_time: Number(eventTs.split(".")[0]), event: { type: "channel_id_changed", old_channel_id: from, new_channel_id: to, event_ts: eventTs }, ...overrides });
+}
+
 export function appMention(team: string, user: string) {
   return reactionAdded(team, user, {
     event: { type: "app_mention", user, text: "<@U0000000BOT> look at this", ts: "1700000000.000300", channel: "C0000000001", event_ts: "1700000000.000300" },
@@ -76,6 +80,96 @@ export function homeClick(team: string, user: string, value: string, actionTs: s
   };
 }
 
+export function muteClick(team: string, user: string, value: string, actionTs: string, overrides: Record<string, unknown> = {}) {
+  return {
+    type: "block_actions",
+    team: { id: team, domain: "test-team" },
+    user: { id: user, username: "someone", name: "someone", team_id: team },
+    api_app_id: "A0000000001",
+    token: "verification-token-unused",
+    container: { type: "message", message_ts: "1700000001.000200", channel_id: "C0000000001", is_ephemeral: false, thread_ts: "1700000000.000100" },
+    trigger_id: "1000000000003.1000000000001.0123456789abcdef0123456789abcdef",
+    channel: { id: "C0000000001", name: "general" },
+    message: { type: "message", ts: "1700000001.000200", thread_ts: "1700000000.000100", text: "a status", blocks: [] },
+    state: { values: {} },
+    response_url: "https://hooks.slack.invalid/actions/T0000000001/1000000000003/unused",
+    actions: [{ type: "button", action_id: "hedge_mute_thread", block_id: "bM6pA", value, action_ts: actionTs, text: { type: "plain_text", text: "Mute", emoji: true } }],
+    is_enterprise_install: false,
+    enterprise: null,
+    ...overrides,
+  };
+}
+
+export function messageShortcut(team: string, user: string, message: Record<string, unknown> = {}, overrides: Record<string, unknown> = {}) {
+  return {
+    type: "message_action",
+    token: "verification-token-unused",
+    action_ts: "1700000002.000100",
+    team: { id: team, domain: "test-team" },
+    user: { id: user, username: "someone", name: "someone", team_id: team },
+    channel: { id: "C0000000001", name: "general" },
+    is_enterprise_install: false,
+    enterprise: null,
+    callback_id: "hedge_route_to_thread",
+    trigger_id: "1000000000001.1000000000001.0123456789abcdef0123456789abcdef",
+    response_url: "https://hooks.slack.invalid/app/T0000000001/1000000000001/unused",
+    message_ts: "1700000000.000100",
+    message: { type: "message", user: "U0000000099", text: "The build fails on main", ts: "1700000000.000100", team, ...message },
+    ...overrides,
+  };
+}
+
+const shortcutView = (team: string, nonce: string, viewId: string, values: Record<string, unknown> = {}) => ({
+  id: viewId,
+  team_id: team,
+  type: "modal",
+  callback_id: "hedge_route_to_thread",
+  private_metadata: nonce,
+  hash: "1700000002.abcdefgh",
+  title: { type: "plain_text", text: "Send to Hedge thread", emoji: true },
+  state: { values },
+  app_id: "A0000000001",
+  bot_id: "B0000000BOT",
+});
+
+export function threadSuggestion(team: string, user: string, nonce: string, value: string, overrides: Record<string, unknown> = {}) {
+  return {
+    type: "block_suggestion",
+    user: { id: user, username: "someone", name: "someone", team_id: team },
+    container: { type: "view", view_id: "V0000000002" },
+    api_app_id: "A0000000001",
+    token: "verification-token-unused",
+    action_id: "hedge_target_thread",
+    block_id: "hedge_target_block",
+    value,
+    team: { id: team, domain: "test-team" },
+    enterprise: null,
+    is_enterprise_install: false,
+    view: shortcutView(team, nonce, "V0000000002"),
+    ...overrides,
+  };
+}
+
+export function viewSubmission(team: string, user: string, nonce: string, { viewId = "V0000000002", target = "env-1/thread-1" as string | null, instruction = null as string | null } = {}, overrides: Record<string, unknown> = {}) {
+  const values = {
+    hedge_target_block: { hedge_target_thread: { type: "external_select", selected_option: target === null ? null : { text: { type: "plain_text", text: "Fix the build", emoji: true }, value: target } } },
+    hedge_instruction_block: { hedge_instruction: { type: "plain_text_input", value: instruction } },
+  };
+  return {
+    type: "view_submission",
+    team: { id: team, domain: "test-team" },
+    user: { id: user, username: "someone", name: "someone", team_id: team },
+    api_app_id: "A0000000001",
+    token: "verification-token-unused",
+    trigger_id: "1000000000002.1000000000001.0123456789abcdef0123456789abcdef",
+    view: shortcutView(team, nonce, viewId, values),
+    response_urls: [],
+    is_enterprise_install: false,
+    enterprise: null,
+    ...overrides,
+  };
+}
+
 export type SlackApp = { clientId: string; clientSecret: string; redirectUri: string };
 type Grant = { team: string; user: string; scopes: string[]; tokenParts: [string, string] };
 
@@ -83,12 +177,13 @@ export const grantedScopes = sharedUserScopes;
 
 export type BotCall = { method: string; args: Record<string, string>; authorization: string | null };
 type BotAnswer = { status: number; body: Record<string, unknown>; headers?: Record<string, string> };
-export const botMethods = ["auth.test", "reactions.get", "reactions.add", "reactions.remove", "chat.postEphemeral", "chat.postMessage", "chat.update", "views.publish"];
+export const botMethods = ["auth.test", "reactions.get", "reactions.add", "reactions.remove", "chat.postEphemeral", "chat.postMessage", "chat.update", "views.publish", "views.open"];
 
 function botAnswerOf(method: string, args: Record<string, string>, team: string): Record<string, unknown> {
   if (method === "auth.test") return { ok: true, url: "https://test-team.slack.com/", team: "Test team", user: "hedge", team_id: team, user_id: "U0000000BOT", bot_id: "B0000000BOT", is_enterprise_install: false };
   if (method === "reactions.get") return { ok: true, type: "message", channel: args.channel, message: { type: "message", user: "U0000000099", text: "a marked message", ts: args.timestamp, team, reactions: [{ name: "eyes", users: ["U0000000001"], count: 1 }] } };
   if (method === "views.publish") return { ok: true, view: { id: "V0000000001", type: "home" } };
+  if (method === "views.open") return { ok: true, view: { id: "V0000000002", type: "modal" } };
   if (method === "chat.postEphemeral") return { ok: true, message_ts: "1700000001.000100" };
   if (method === "chat.postMessage") return { ok: true, channel: args.channel, ts: "1700000001.000200", message: { type: "message", text: args.text, ts: "1700000001.000200" } };
   if (method === "chat.update") return { ok: true, channel: args.channel, ts: args.ts, text: args.text, message: { type: "message", text: args.text, ts: args.ts } };

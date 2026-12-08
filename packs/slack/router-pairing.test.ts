@@ -1278,7 +1278,7 @@ describe("hedge slack-trigger pair --agent", () => {
   test("takes no other word after pair", async () => {
     const printed: string[] = [];
     expect(await slackTrigger(["pair", "--json"], pairDeps(temp.make("home-"), "http://127.0.0.1:9/", "http://127.0.0.1:9/api", { print: (line) => printed.push(line) }))).toBe(2);
-    expect(printed).toEqual(["Usage: hedge slack-trigger pair [--agent] | check | launch | title | send"]);
+    expect(printed).toEqual(["Usage: hedge slack-trigger pair [--agent] | check | launch | title | send [--open-only]"]);
   });
 });
 

@@ -111,6 +111,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   const forwarded = path === "api-call" ? \` \${JSON.parse(String(init?.body)).method}\` : "";
   appendFileSync(${JSON.stringify(log)}, \`\${init?.method ?? "GET"} \${url.pathname}\${forwarded}\\n\`);
   if (path === "routing/strategy") return Response.json({ strategy: "fill-first" });
+  if (path === "force-model-prefix") return Response.json({ "force-model-prefix": true });
   if (path === "auth-files") return Response.json({ files: [{ name: "a.json", provider: "claude", auth_index: "1", priority: 1 }] });
   if (path === "api-call") {
     const forward = JSON.parse(String(init?.body));

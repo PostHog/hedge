@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { SlackTrouble } from "./slack.ts";
-import { fromBase64Url, toBase64Url, type HubToRouter, type RouterWriteAction, type UserPermissions, type WriteAction, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
+import { safeSlice } from "../../../slack-router/shortcuts.ts";
+import { fromBase64Url, threadOptionLimits, toBase64Url, type HubToRouter, type RouterWriteAction, type ThreadOption, type UserPermissions, type WriteAction, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
 import type { AgentAbilities } from "./reply.ts";
 
 export type RouterPairing = { router: string; team: string; credential: string; signingKey: string; signingPrivateKey: string };
@@ -8,6 +9,10 @@ export type RouterFollow = {
   pairing: RouterPairing;
   admit: (event: Record<string, unknown>, ended: AbortSignal, claim: () => Promise<boolean>, eventId: string) => Promise<(() => void) | void>;
   link?: RouterLink;
+  listThreads?: (query: string) => Promise<ThreadOption[] | undefined>;
+  listAllowed?: () => Promise<boolean>;
+  ready?: () => void;
+  onTerminalEnd?: (reason: "superseded" | "re-pair") => void;
   renew: (credential: string) => Promise<boolean>;
   grant?: () => Promise<"ok" | "retry" | "refused">;
   log: (line: string) => void;
@@ -29,11 +34,27 @@ const notConnected: Written = { ok: false, code: "unavailable", message: "the hu
 const writeErrors: WriteErrorCode[] = ["denied", "not_in_channel", "rate_limited", "invalid", "unavailable"];
 const noAbilities: AgentAbilities = { agentReactions: false, status: false };
 const tooOld = (what: string): Written => ({ ok: false, code: "unavailable", message: `the router is too old to take ${what}, so Hedge sent nothing; its operator must update it` });
+export const noThreadMute: Written = { ok: false, code: "denied", message: "the router does not support unmuting threads yet" };
+export const noReplyEdit: Written = { ok: false, code: "denied", message: "the router does not support editing replies yet" };
+export const noBroadcast: Written = { ok: false, code: "denied", message: "the router does not support channel posts yet" };
+export type RouterFeatures = { threadMute: boolean; replyEdit: boolean; broadcast: boolean };
+const noFeatures: RouterFeatures = { threadMute: false, replyEdit: false, broadcast: false };
+export const isSlackTs = (value: unknown): value is string => typeof value === "string" && /^\d{1,13}\.\d{6}$/.test(value);
 
-function unsupported(action: RouterWriteAction, can: AgentAbilities): Written | undefined {
+function unsupported(action: RouterWriteAction, can: AgentAbilities, features: RouterFeatures): Written | undefined {
   if (action.action === "agent-react" && !can.agentReactions) return tooOld("reactions from T3 threads");
   if (action.action === "status" && !can.status) return tooOld("status messages");
+  if (action.action === "unmute" && !features.threadMute) return noThreadMute;
+  if (action.action === "edit" && !features.replyEdit) return noReplyEdit;
+  if (action.action === "post" && action.broadcast === true && !features.broadcast) return noBroadcast;
+  if (action.action === "ephemeral" && action.broadcastButton === true && !features.broadcast) return noBroadcast;
   return undefined;
+}
+
+function wireAction(action: RouterWriteAction, features: RouterFeatures): RouterWriteAction {
+  if (action.action === "post") return { action: "post", text: action.text, ...(action.link ? { link: action.link } : {}), ...(action.broadcast === true ? { broadcast: true } : {}) };
+  if (action.action === "ephemeral") return { action: "ephemeral", parts: action.parts, ...(action.muteButton === true && features.threadMute ? { muteButton: true } : {}), ...(action.broadcastButton === true ? { broadcastButton: true } : {}) };
+  return action;
 }
 
 export function routerLink() {
@@ -42,6 +63,7 @@ export function routerLink() {
   let visibleReplies = false;
   let toldOld = false;
   let abilities = noAbilities;
+  let features = noFeatures;
   const waiting = new Map<string, { resolve: (written: Written) => void; limit: ReturnType<typeof setTimeout> }>();
   const settle = (requestId: string, written: Written) => {
     const waiter = waiting.get(requestId);
@@ -54,12 +76,13 @@ export function routerLink() {
     if (send && !takesWrites) return Promise.resolve(undefined);
     const sending = send;
     if (!sending) return Promise.resolve(notConnected);
-    const refused = unsupported(action, abilities);
+    const refused = unsupported(action, abilities, features);
     if (refused) return Promise.resolve(refused);
+    const sent = wireAction(action, features);
     const requestId = randomUUID();
     return new Promise((resolve) => {
       waiting.set(requestId, { resolve, limit: setTimeout(() => settle(requestId, unknownOutcome), writeWaitMs) });
-      if (!sending(JSON.stringify({ type: "write", requestId, id: eventId, ...action }))) settle(requestId, notConnected);
+      if (!sending(JSON.stringify({ type: "write", requestId, id: eventId, ...sent }))) settle(requestId, notConnected);
     });
   };
   return {
@@ -67,30 +90,63 @@ export function routerLink() {
     takesWrites: () => takesWrites,
     visibleReplies: () => takesWrites && visibleReplies,
     abilities: (): AgentAbilities => abilities,
+    threadMute: () => takesWrites && features.threadMute,
+    replyEdit: () => takesWrites && features.replyEdit,
+    broadcast: () => takesWrites && features.broadcast,
     permitted(permissions: UserPermissions) {
       const changed = visibleReplies !== permissions.visibleReplies;
       visibleReplies = permissions.visibleReplies;
       return changed;
     },
-    opened(sender: (frame: string) => boolean, writes: boolean, can: AgentAbilities = noAbilities) {
-      [send, takesWrites, visibleReplies, abilities] = [sender, writes, false, writes ? can : noAbilities];
+    opened(sender: (frame: string) => boolean, writes: boolean, can: AgentAbilities = noAbilities, offered: Partial<RouterFeatures> = {}) {
+      [send, takesWrites, visibleReplies, abilities, features] = [sender, writes, false, writes ? can : noAbilities, writes ? { ...noFeatures, ...offered } : noFeatures];
       const tell = !writes && !toldOld;
       toldOld ||= !writes;
       return tell;
     },
     closed() {
-      [send, takesWrites, abilities] = [undefined, false, noAbilities];
+      [send, takesWrites, abilities, features] = [undefined, false, noAbilities, noFeatures];
       for (const requestId of [...waiting.keys()]) settle(requestId, unknownOutcome);
     },
-    answered: (requestId: string, written: Written) => settle(requestId, written),
+    answered: (requestId: string, written: Written) => settle(requestId, written.ok && !features.replyEdit ? { ok: true } : written),
   };
 }
 
+const knownRouterMessages = new Set([
+  "Slack did not answer cleanly; check the thread before posting again",
+  "Slack may hold this status message already, so the router does not post it again",
+  "the status message is gone from Slack, so the router does not post it again",
+  "muted by owner",
+  "thread was muted again after this unmute",
+  "the router did not get the database answer for unmute; retry with the same unmuteKey",
+  "that message was not posted by Hedge in this thread (or is older than 32 days)",
+  "the message is gone from Slack",
+  "that status message is no longer live, so the router does not edit it",
+  "channel posts are not allowed for this thread",
+  "channel posts are not allowed for this thread, so this channel-shared reply cannot be edited",
+  "Slack rate-limited status edits; wait before retrying",
+  "Slack rate-limited edits; wait before retrying",
+  "Slack rate-limited this write; wait before retrying",
+]);
+const knownRouterMessagePatterns = [
+  /^the router allows at most \d{1,6} (?:posts|reply edits|agent reactions|feedback writes) per Slack mark$/,
+  /^the router allows at most \d{1,6} writes per minute per person$/,
+  /^the router allows at most \d{1,6} writes at once per hub$/,
+  /^the router is at its \d{1,6} in-flight writes limit$/,
+  /^the router allows at most \d{1,6} status edits per minute$/,
+  /^the status took its \d{1,6} edits$/,
+  /^wait \d{1,6}(?:\.\d{1,3})? seconds between status edits$/,
+  /^Slack rate-limited this write; wait \d{1,6} seconds before retrying$/,
+];
+const knownRouterMessage = (value: unknown): string | undefined =>
+  typeof value === "string" && (knownRouterMessages.has(value) || knownRouterMessagePatterns.some((pattern) => pattern.test(value))) ? value : undefined;
+
 function writtenOf(frame: Record<string, unknown>): Written {
-  if (frame.ok === true && frame.unknown !== true) return { ok: true };
+  if (frame.ok === true && frame.unknown !== true) return isSlackTs(frame.ts) ? { ok: true, ts: frame.ts } : { ok: true };
   const code = writeErrors.find((known) => known === frame.code);
   if (frame.ok !== false || !code) return unknownOutcome;
-  return { ok: false, code, ...(typeof frame.message === "string" ? { message: frame.message } : {}), ...(frame.unknown === true ? { unknown: true } : {}) };
+  const message = knownRouterMessage(frame.message);
+  return { ok: false, code, ...(message ? { message } : {}), ...(frame.unknown === true ? { unknown: true } : {}) };
 }
 
 const quietLimitMs = 120_000;
@@ -107,6 +163,22 @@ const terminal = {
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === "string" && value.length > 0;
+
+const requestIdPattern = /^[A-Za-z0-9_.:-]{1,64}$/;
+export const threadListLimits = { running: 2, query: 200 };
+const controlCharacters = /[\u0000-\u001f\u007f-\u009f]/g;
+const optionText = (value: unknown, max: number, gap: string) => (typeof value === "string" ? safeSlice(value.replace(controlCharacters, gap).toWellFormed(), max).trim() : "");
+
+export function sanitizedOptions(options: unknown): ThreadOption[] {
+  const kept = new Map<string, ThreadOption>();
+  for (const option of Array.isArray(options) ? options : []) {
+    if (kept.size >= threadOptionLimits.options) break;
+    const value = isRecord(option) ? optionText(option.value, threadOptionLimits.value, "") : "";
+    const label = isRecord(option) ? optionText(option.label, threadOptionLimits.label, " ") : "";
+    if (value && label && !kept.has(value)) kept.set(value, { value, label });
+  }
+  return [...kept.values()];
+}
 
 function readFrame(text: string): Record<string, unknown> | undefined {
   try {
@@ -134,6 +206,9 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   let queue = Promise.resolve();
   let claiming: { id: string; answer: (granted: boolean) => void; refuse: (error: Error) => void } | undefined;
   let fenced = false;
+  let serverShortcuts = false;
+  let listing = 0;
+  let refusing = 0;
   const answerClaim = (granted: boolean | Error) => {
     const held = claiming;
     claiming = undefined;
@@ -188,6 +263,37 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
     afterAck?.();
     if (fenced) end();
   };
+  const listThreads = deps.link ? deps.listThreads : undefined;
+  const refuseList = async (requestId: string) => {
+    if (refusing >= threadListLimits.running) return;
+    refusing += 1;
+    try {
+      const allowed = !ended.signal.aborted && (await Promise.resolve().then(() => deps.listAllowed?.() ?? true).catch(() => false));
+      if (allowed && !ended.signal.aborted) send({ type: "threads-list", requestId, options: [] });
+    } finally {
+      refusing -= 1;
+    }
+  };
+  const warm = async (list: (query: string) => Promise<ThreadOption[] | undefined>) => {
+    if (listing >= threadListLimits.running) return;
+    listing += 1;
+    try {
+      await list("");
+    } catch {
+    } finally {
+      listing -= 1;
+    }
+  };
+  const answerThreads = async (requestId: string, query: string, list: (query: string) => Promise<ThreadOption[] | undefined>) => {
+    if (listing >= threadListLimits.running || query.length > threadListLimits.query) return refuseList(requestId);
+    listing += 1;
+    try {
+      const options = await Promise.resolve().then(() => list(query)).then((listed) => (listed === undefined ? undefined : sanitizedOptions(listed)), () => []);
+      if (options !== undefined && !ended.signal.aborted) send({ type: "threads-list", requestId, options });
+    } finally {
+      listing -= 1;
+    }
+  };
   const onRenewed = async (frame: Record<string, unknown>) => {
     if (isText(frame.credential) && (await deps.renew(frame.credential))) return renewed(frame.credential);
     log("shared Slack app: the router sent a renewed credential that is not for this hub, so the hub keeps the one it has");
@@ -199,8 +305,8 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
     settle();
   };
   const stopWatching = deps.every(watch, 30_000);
-  const opened = (writes: boolean, can: AgentAbilities) => {
-    if (deps.link?.opened((frame) => socket.readyState === WebSocket.OPEN && (socket.send(frame), true), writes, can)) log("shared Slack app: the router is too old to send Hedge's feedback, so this hub takes its marks without :eyes: or replies until the router is updated");
+  const opened = (writes: boolean, can: AgentAbilities, offered: RouterFeatures) => {
+    if (deps.link?.opened((frame) => socket.readyState === WebSocket.OPEN && (socket.send(frame), true), writes, can, offered)) log("shared Slack app: the router is too old to send Hedge's feedback, so this hub takes its marks without :eyes: or replies until the router is updated");
   };
   const stopped = () => {
     fenced = true;
@@ -211,14 +317,14 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   };
   deps.stop.addEventListener("abort", stopped);
   socket.addEventListener("ping" as keyof WebSocketEventMap, () => void (heard = now()));
-  socket.onopen = () => send({ type: "hello", credential: credential(), signingKey: pairing.signingKey, ...(deps.link ? { writes: true as const } : {}) });
+  socket.onopen = () => send({ type: "hello", credential: credential(), signingKey: pairing.signingKey, ...(deps.link ? { writes: true as const, threadMute: true as const, replyEdit: true as const, broadcast: true as const } : {}), ...(listThreads ? { shortcuts: true as const } : {}) });
   socket.onmessage = (message) => {
     heard = now();
     const text = String(message.data);
     const bytes = Buffer.byteLength(text);
     const frame = readFrame(text);
     if (!frame) return drop("the router sent a message Hedge cannot read");
-    if (frame.type === "re-pair" || frame.type === "superseded") return void ((session.end = frame.type), end());
+    if (frame.type === "re-pair" || frame.type === "superseded") return void ((session.end = frame.type), deps.onTerminalEnd?.(frame.type), end());
     if (frame.type === "challenge" && !challenged && isText(frame.nonce)) {
       const nonce = frame.nonce;
       challenged = true;
@@ -228,11 +334,20 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
       }, bytes);
     }
     if (frame.type === "ready" && proved && !session.ready && frame.claims !== true) return void ((session.end = "no-claims"), end());
-    if (frame.type === "ready" && proved && !session.ready) return void ((session.ready = true), (readyAt = now()), log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`), opened(frame.writes === true, { agentReactions: frame.agentReactions === true, status: frame.status === true }));
+    if (frame.type === "ready" && proved && !session.ready) {
+      session.ready = true;
+      readyAt = now();
+      serverShortcuts = frame.shortcuts === true && !!listThreads;
+      log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`);
+      opened(frame.writes === true, { agentReactions: frame.agentReactions === true, status: frame.status === true }, { threadMute: frame.threadMute === true, replyEdit: frame.replyEdit === true, broadcast: frame.broadcast === true });
+      if (serverShortcuts && listThreads) void warm(listThreads);
+      return void deps.ready?.();
+    }
     if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && frame.granted === false && frame.retryable === true) return answerClaim(new Error("the router could not record the mark's claim, so it hands the mark over again"));
     if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && typeof frame.granted === "boolean") return answerClaim(frame.granted);
     if (frame.type === "written" && session.ready && isText(frame.requestId)) return deps.link?.answered(frame.requestId, writtenOf(frame));
     if (frame.type === "permissions" && session.ready && !!deps.link?.takesWrites() && isPermissions(frame.permissions)) return void (deps.link?.permitted(frame.permissions) && log(`shared Slack app: replies from T3 threads in Slack are ${frame.permissions.visibleReplies ? "on" : "off"}`));
+    if (frame.type === "list-threads" && session.ready && listThreads && serverShortcuts) return void (typeof frame.requestId === "string" && requestIdPattern.test(frame.requestId) && typeof frame.query === "string" && answerThreads(frame.requestId, frame.query, listThreads));
     if (frame.type === "event" && session.ready) return inOrder(() => onEvent(frame), bytes);
     if (frame.type === "renewed" && session.ready) return inOrder(() => onRenewed(frame), bytes);
     drop("the router answered out of order");

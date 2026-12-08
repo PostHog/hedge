@@ -2,7 +2,6 @@ import type { Counts } from "./counts.ts";
 import { createIntroLimit, type IntroLimit } from "./intro-limit.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import type { SlackCall } from "./slack-api.ts";
-import { isSignedBySlack } from "./slack-signature.ts";
 import type { After, Choice, Store } from "./store.ts";
 import { mayHaveSent, quiet, siteLink, writeBudgetMs } from "./writes.ts";
 
@@ -28,7 +27,7 @@ export const introText = {
   offline: "Your Hedge hub is not connected, so it did not get this mention. Check that your hub is running.",
 };
 
-type HomeOptions = { signingSecret: string; team: string; allowVisibleReplies: boolean; store: Store; slack: SlackCall; counts: Counts; routes: ReturnType<typeof createRoutes>; now: () => number; monotonic: () => number; after: After; permit: (person: Person, choice: Choice) => void; introLimit: IntroLimit };
+type HomeOptions = { team: string; allowVisibleReplies: boolean; store: Store; slack: SlackCall; counts: Counts; routes: ReturnType<typeof createRoutes>; monotonic: () => number; after: After; permit: (person: Person, choice: Choice) => void; introLimit: IntroLimit };
 type Click = Person & { on: boolean; actionTs: number };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -36,15 +35,7 @@ const isText = (value: unknown): value is string => typeof value === "string" &&
 const section = (text: string) => ({ type: "section", text: { type: "mrkdwn", text, verbatim: true } });
 const answer = (status: number) => new Response(null, { status });
 
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-}
-
-function actionTsOf(value: unknown) {
+export function actionTsOf(value: unknown) {
   const match = typeof value === "string" ? /^(\d{1,10})\.(\d{1,6})$/.exec(value) : null;
   if (!match?.[1] || !match[2]) return undefined;
   const micros = Number(match[1]) * 1_000_000 + Number(match[2].padEnd(6, "0"));
@@ -61,7 +52,7 @@ function clickOf(payload: unknown, team: string): Click | undefined {
   return actionTs === undefined ? undefined : { team, user: user.id, on: action.value === "on", actionTs };
 }
 
-export function createHome({ signingSecret, team, allowVisibleReplies, store, slack, counts, routes, now, monotonic, after, permit, introLimit }: HomeOptions) {
+export function createHome({ team, allowVisibleReplies, store, slack, counts, routes, monotonic, after, permit, introLimit }: HomeOptions) {
   const intros = createIntroLimit(monotonic, introLimit);
   const publishing = new Map<string, { again: boolean }>();
 
@@ -133,10 +124,8 @@ export function createHome({ signingSecret, team, allowVisibleReplies, store, sl
       if (!fromLocalActor || routes.takesEventsFor(person) || !intros.take(eventKey(person, ""))) return;
       void introduce(person, channel, threadTs);
     },
-    async interact(request: Request) {
-      const body = await request.text();
-      if (!isSignedBySlack(request.headers, body, signingSecret, now())) return answer(401);
-      const click = clickOf(parseJson(new URLSearchParams(body).get("payload") ?? ""), team);
+    async click(payload: unknown) {
+      const click = clickOf(payload, team);
       if (!click) return answer(400);
       if (!allowVisibleReplies) return answer(403);
       const person = { team: click.team, user: click.user };

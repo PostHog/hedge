@@ -28,7 +28,7 @@ export function slackLinkLabel(label: string) {
 
 type HostCheck = (host: string) => boolean;
 
-function checkedHref(url: string, allowsHost: HostCheck) {
+export function checkedHref(url: string, allowsHost: HostCheck) {
   const parsed = URL.parse(url);
   if (!parsed || parsed.protocol !== "https:" || parsed.username || parsed.password || !allowsHost(parsed.hostname) || unsafeInLink.test(parsed.href)) return undefined;
   return parsed.href.replaceAll("&", "&amp;");
@@ -66,6 +66,7 @@ type Found = { token: Token; end: number };
 type PostState = { allowsHost: HostCheck; links: number; linkLimit: number; mentions: Set<string>; onLink?: (raw: string, href: string) => void };
 
 const userMention = /^@[UW][A-Z0-9]{8,15}$/;
+export const isUserMention = (inner: string) => userMention.test(inner);
 const httpsPrefix = /^https:\/\//i;
 const wordBeforeLink = /[A-Za-z0-9_[<]/;
 const whiteSpace = /\s/;

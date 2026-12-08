@@ -26,8 +26,17 @@ test("the image copies exactly the files main.ts reaches into its work folder, n
   const copies = read("Dockerfile").split("\n").filter((line) => /^\s*COPY\b/i.test(line));
   expect(copies).toHaveLength(1);
   const copy = copies[0]?.trim().split(/\s+/).slice(1) ?? [];
-  const smokeList = /const runtimeModules = (\[[^\]]*\]);/.exec(read("smoke.ts"))?.[1] ?? "[]";
+  const smokeList = JSON.parse(/const runtimeModules = (\[[^\]]*\]);/.exec(read("smoke.ts"))?.[1] ?? "[]") as string[];
   expect(copy.at(-1)).toBe("./");
   expect(reachableFrom("main.ts")).toEqual({ reached: copy.slice(0, -1).sort(), outside: [] });
-  expect((JSON.parse(smokeList) as string[]).sort()).toEqual(copy.slice(0, -1).sort());
+  expect(smokeList).toEqual(copy.slice(0, -1).sort());
+});
+
+test("the Dockerfile names main.ts and router.ts first and every other module in sorted order, and the smoke test lists its modules in sorted order", () => {
+  const copied = read("Dockerfile").split("\n").find((line) => /^\s*COPY\b/i.test(line))?.trim().split(/\s+/).slice(1, -1) ?? [];
+  const rest = copied.slice(2);
+  const smokeList = JSON.parse(/const runtimeModules = (\[[^\]]*\]);/.exec(read("smoke.ts"))?.[1] ?? "[]") as string[];
+  expect(copied.slice(0, 2)).toEqual(["main.ts", "router.ts"]);
+  expect(rest).toEqual(rest.toSorted());
+  expect(smokeList).toEqual(smokeList.toSorted());
 });

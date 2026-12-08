@@ -199,7 +199,7 @@ export type PackCode = {
   serviceId(handle: unknown): string;
   workflowId(handle: unknown): string;
   repairs: Record<string, (ctx: Context) => Promise<void>>;
-  commands: Record<string, { run(args: string[], ctx: Context): Promise<number>; checkArgs?(args: string[]): Promise<string | undefined>; on?: "hub"; workflow?: string; subcommands?: string[] }>;
+  commands: Record<string, { run(args: string[], ctx: Context): Promise<number>; checkArgs?(args: string[]): Promise<string | undefined>; prepareHubArgs?(args: string[]): Promise<HubArgs>; on?: "hub"; workflow?: string; subcommands?: string[] }>;
   services: Record<string, (ctx: Context) => Promise<void>>;
   credentials: Record<string, (ctx: Context, node: string) => Promise<string>>;
   checks: Record<string, (ctx: Context) => Promise<boolean>>;
@@ -239,7 +239,7 @@ export type MachineFile = { schema: 1; role: MachineRole; os?: Os; name?: string
 export type KnownMachine = MachineFile & { os: Os };
 
 import type { Action, DesiredFile } from "../files/install.ts";
-import type { Context } from "../sdk/index.ts";
+import type { Context, HubArgs } from "../sdk/index.ts";
 
 export type { Action, DesiredFile };
 
@@ -249,7 +249,7 @@ export type ResolvedPack = { name: string; source: string; ref: string; availabl
 
 export type GatedSource = { source: string; repoKey: string; reason: string };
 
-export type Quarantine = { packs: string[]; retiredPacks?: string[]; sources?: string[]; retired?: string[]; dirs: string[]; repoDirs?: string[]; keepDirs?: string[]; targets?: string[]; composite?: string[]; upstreams?: string[]; jobs: string[]; cronJobs?: string[]; taskJobs?: string[]; scripts: string[]; pruneOnly?: true };
+export type Quarantine = { packs: string[]; retiredPacks?: string[]; sources?: string[]; retired?: string[]; dirs: string[]; repoDirs?: string[]; keepDirs?: string[]; targets?: string[]; composite?: string[]; upstreams?: string[]; jobs: string[]; cronJobs?: string[]; serviceJobs?: string[]; taskJobs?: string[]; scripts: string[]; pruneOnly?: true };
 
 export type ThirdPartySource = { source: string; dir: string; origin: SourceOrigin; destination?: string; skillsOnly?: true };
 

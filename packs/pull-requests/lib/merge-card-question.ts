@@ -1,3 +1,4 @@
+import type { ThreadWord } from "./proof-answers.ts";
 import { fold, gateOverride, isMergeCard, keepOpenChoice, keptOpenSince, live, mergeCardChoice, mergeCardCondition, mergeCardQuestion, namesId, prRef, sameThread, type DecisionState, type Env, type LedgerEvent, type PrRef } from "./decision-ledger.ts";
 import { isTextList, latestGateResult, type GateResult } from "./proof.ts";
 import { grantFor, grantOf, noGrant, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "./mode.ts";
@@ -14,6 +15,7 @@ export type GateIO = {
   mode?: (repository: string, events: LedgerEvent[]) => Promise<Mode>;
   grants?: (repository: string, events: LedgerEvent[]) => Promise<Grants>;
   login?: () => Promise<string | undefined>;
+  words?: () => Promise<ThreadWord[]>;
   thread?: string;
 };
 

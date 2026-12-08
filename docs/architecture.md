@@ -436,7 +436,14 @@ runs `ssh <hub> hedge box ...` with this terminal and returns the hub's exit
 code. A command can also carry `checkArgs`. The node runs it before SSH:
 when it returns a message, the node prints the message, exits 2, and sends
 nothing to the hub. `slack-reply` uses it so that a status typed as an
-argument never reaches an SSH command line. Any other machine is told to run it on the hub. Resolve collects every command
+argument never reaches an SSH command line. A command can also carry
+`prepareHubArgs`, which the node runs after `checkArgs`. It returns the words
+to send, and a `noteFailure` that the node prints when the hub call fails.
+When `noteFailure` is set, the node captures stdout and stderr instead of
+inheriting the terminal so it can print the hub output and inspect it before
+deciding whether to append the note.
+`slack-reply unmute` uses it to make its unmute key before SSH, so a failed
+SSH call can still name the key to retry with. Any other machine is told to run it on the hub. Resolve collects every command
 before it filters items for the local machine, as `packCommands` does today
 (`resolve.ts:360`), so every node knows the name. `on` only selects where
 the command runs. Pack code no longer calls `requireHub` or builds

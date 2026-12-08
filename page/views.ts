@@ -3,17 +3,19 @@ import { packFlows } from "./flows.ts";
 import { brandIcons, packIcon, uiIcons } from "./icons.ts";
 import { clock, minutes, shelves, type BuiltLesson } from "./lessons.ts";
 import { logoMark } from "./logo.ts";
-import { firstStart, heldOnStart, installLine, installPrompt, promptData, startPacksOn, startPrompt, type PageData, type PagePack } from "./model.ts";
+import { firstStart, heldOnStart, installLine, installPrompt, promptData, startPacksOn, startPrompt, type PageData, type PagePack, type PageSetting, type SettingWhen } from "./model.ts";
 import { addPackTemplate, buildPackPrompt, engineFile, engineFolder, pagesUrl } from "./extend.ts";
 import { esc, fmt, promptHtml, promptToggleLabel, slackPairPrompt, t3Link } from "./prompt.ts";
+import { cardId, changelogLinkTarget, fmtEmphasis, formatChangelogDate, highlightLinks, resolveChangelogLink, type ChangelogEntry, type ChangelogHighlight, type ChangelogRoute } from "./changelog.ts";
+import { renderChangelogScene } from "./changelog-scenes.ts";
 
 export type ArtSizes = Record<string, { width: number; height: number }>;
 
 export type Route = { path: string; html: string };
 
-export type Assets = { script: string; styles: string };
+export type Assets = { script: string; styles: string; changelogStyles?: string };
 
-type Frame = { root: string; title: string; description: string; current?: "packs" | "learn" | "start" | "extend"; body: string; data?: unknown };
+type Frame = { root: string; title: string; description: string; current?: "packs" | "learn" | "start" | "extend" | "changelog"; body: string; data?: unknown; extraStyles?: string };
 
 type Place = { title: string; line: string; href: string; art: Art; tone: Tone; more?: string };
 
@@ -46,7 +48,7 @@ const splitSummary = (text: string): [string, string] => {
   return [text, ""];
 };
 
-export function site(data: PageData, sizes: ArtSizes, assets: Assets, lessons: BuiltLesson[] = []): Route[] {
+export function site(data: PageData, sizes: ArtSizes, assets: Assets, lessons: BuiltLesson[] = [], changelog: ChangelogEntry[] = []): Route[] {
   const repoUrl = `https://github.com/${data.engineRepo}`;
   const packOf = (name: string) => data.packs.find((pack) => pack.name === name)!;
   const roleOf = (pack: PagePack): Role => packCast[pack.name] ?? teamRole(pack.summary);
@@ -64,7 +66,9 @@ export function site(data: PageData, sizes: ArtSizes, assets: Assets, lessons: B
   const posthogLogo = (root: string) =>
     `<span class="posthog-lockup"><img class="posthog posthog-light" src="${root}assets/art/${logos.light}" width="160" height="28" alt="PostHog"><img class="posthog posthog-dark" src="${root}assets/art/${logos.dark}" width="160" height="28" alt="PostHog"></span>`;
 
-  const frame = ({ root, title, description, current, body, data: pageJson }: Frame) => `<!doctype html>
+  const inlineStyle = (css: string) => `<style>${css.replace(/<\/style/gi, "<\\/style")}</style>`;
+
+  const frame = ({ root, title, description, current, body, data: pageJson, extraStyles }: Frame) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -77,21 +81,21 @@ export function site(data: PageData, sizes: ArtSizes, assets: Assets, lessons: B
 <link rel="stylesheet" href="https://brand.posthog.com/fonts/roundhog.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
 <script>${themeInit}</script>
-<style>${assets.styles.replace(/<\/style/gi, "<\\/style")}</style>
+${inlineStyle(assets.styles)}${extraStyles ? inlineStyle(extraStyles) : ""}
 </head>
 <body>
 <a class="skip" href="#main">Skip to the content</a>
 <header class="top"><div class="wrap top-in">
   <a class="brand" href="${root}"><span class="mark" aria-hidden="true">${logoMark}</span><span>Hedge</span></a>
   <span class="byline"><span>a side project at</span>${posthogLogo(root)}</span>
-  <nav aria-label="Site">${lessons.length ? `<a href="${root}learn/"${current === "learn" ? ' aria-current="page"' : ""}>Learn</a>` : ""}<a href="${root}packs/"${current === "packs" ? ' aria-current="page"' : ""}>Packs</a><a href="${root}extend/"${current === "extend" ? ' aria-current="page"' : ""}>Extend</a><a href="${repoUrl}">GitHub</a><button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch color theme" title="Switch color theme"><span class="theme-moon">${uiIcons.moon}</span><span class="theme-sun">${uiIcons.sun}</span></button><a class="btn btn-yellow small" href="${root}start/"${tracked("get_started_clicked", "header")}${current === "start" ? ' aria-current="page"' : ""}>Get started</a></nav>
+  <nav aria-label="Site">${lessons.length ? `<a href="${root}learn/"${current === "learn" ? ' aria-current="page"' : ""}>Learn</a>` : ""}<a href="${root}packs/"${current === "packs" ? ' aria-current="page"' : ""}>Packs</a><a href="${root}extend/"${current === "extend" ? ' aria-current="page"' : ""}>Extend</a>${changelog.length ? `<a href="${root}changelog/"${current === "changelog" ? ' aria-current="page"' : ""}>Changelog</a>` : ""}<a href="${repoUrl}">GitHub</a><button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch color theme" title="Switch color theme"><span class="theme-moon">${uiIcons.moon}</span><span class="theme-sun">${uiIcons.sun}</span></button><a class="btn btn-yellow small" href="${root}start/"${tracked("get_started_clicked", "header")}${current === "start" ? ' aria-current="page"' : ""}>Get started</a></nav>
 </div></header>
 <main id="main" tabindex="-1">
 ${body}
 </main>
 <footer class="foot"><div class="wrap foot-in">
   <div class="foot-brand"><a class="brand" href="${root}"><span class="mark" aria-hidden="true">${logoMark}</span><span>Hedge</span></a><p>${tagline}</p></div>
-  <nav aria-label="More"><a href="${root}start/"${tracked("get_started_clicked", "footer")}>Get started</a>${lessons.length ? `<a href="${root}learn/">Learn</a>` : ""}<a href="${root}packs/">Packs</a><a href="${root}extend/">Extend</a><a href="${repoUrl}">GitHub</a><a href="${repoUrl}#set-it-up-by-hand">Set it up by hand</a></nav>
+  <nav aria-label="More"><a href="${root}start/"${tracked("get_started_clicked", "footer")}>Get started</a>${lessons.length ? `<a href="${root}learn/">Learn</a>` : ""}<a href="${root}packs/">Packs</a><a href="${root}extend/">Extend</a>${changelog.length ? `<a href="${root}changelog/">Changelog</a>` : ""}<a href="${repoUrl}">GitHub</a><a href="${repoUrl}#set-it-up-by-hand">Set it up by hand</a></nav>
   <p class="foot-note"><span>A side project at</span>${posthogLogo(root)}<span>The hedgehogs and the PostHog logo belong to PostHog.</span><a href="${repoUrl}/tree/main/page/art">Credits</a><a href="${repoUrl}/blob/main/docs/usage-data.md">Usage data</a></p>
 </div></footer>
 ${pageJson ? `<script id="hedge-data" type="application/json">${JSON.stringify(pageJson).replaceAll("<", "\\u003c")}</script>\n` : ""}<script>${assets.script.replace(/<\/script/gi, "<\\/script")}</script>
@@ -466,8 +470,91 @@ ${player}`;
 </div></section>`;
   };
 
-  const settingItem = (setting: PagePack["settings"][number]) =>
-    `<li><code>${esc(setting.key)}</code><span>${fmt(setting.question)}</span>${setting.fromContext ? `<span class="muted">Default: from your context repo</span>` : setting.default === undefined || setting.default === "" ? "" : `<span class="muted">Default: <code>${esc(setting.default)}</code></span>`}</li>`;
+  const listedOr = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} or ${items.at(-1)}`);
+
+  const needNote = ({ need }: PageSetting) => {
+    if (need.when === "on-add") return "Required when you add the pack";
+    if (need.when === "by-setup") return "Set automatically during setup";
+    if (need.when === "with-pack") return `Required while the ${listedOr(need.packs ?? [])} pack is on`;
+    if (need.when === "with-workflow") return `Required when you turn on ${listedOr(need.workflows ?? [])}`;
+    if (need.when === "to-turn-on") return `${listedOr(need.workflows ?? [])} stays off until it is set`;
+    return "";
+  };
+
+  const defaultNote = (setting: PageSetting) =>
+    setting.fromContext ? "Default: from your context repo" : setting.default === undefined || setting.default === "" ? (setting.need.when === "optional" ? "Optional" : "") : `Default: <code>${esc(setting.default)}</code>`;
+
+  const settingItem = (setting: PageSetting) =>
+    `<li><code>${esc(setting.key)}</code><span>${fmt(setting.question)}</span>${[defaultNote(setting), esc(needNote(setting))].filter(Boolean).map((note) => `<span class="muted">${note}</span>`).join("")}</li>`;
+
+  const settingCount = (count: number) => (count === 1 ? "1 setting" : `${count} settings`);
+
+  const distinct = (settings: PageSetting[], key: (setting: PageSetting) => string[] | undefined) => new Set(settings.map((setting) => (key(setting) ?? []).join("|"))).size;
+
+  const needGroups = (pack: PagePack): Array<[number, string]> => {
+    const of = (when: SettingWhen) => pack.settings.filter((setting) => setting.need.when === when);
+    const withPack = of("with-pack");
+    const withWorkflow = of("with-workflow");
+    const toTurnOn = of("to-turn-on");
+    const packs = [...new Set(withPack.flatMap((setting) => setting.need.packs ?? []))];
+    const several = (settings: PageSetting[]) => distinct(settings, (setting) => setting.need.workflows) > 1;
+    const optional = toTurnOn.every((setting) => setting.need.optionalWorkflows);
+    const turnOn = several(toTurnOn) ? `${optional ? "optional " : ""}workflows` : optional ? "an optional workflow" : "a workflow";
+    const groups: Array<[number, string]> = [
+      [of("on-add").length, "required when you add the pack"],
+      [of("by-setup").length, "set automatically during setup"],
+      [withPack.length, distinct(withPack, (setting) => setting.need.packs) > 1 ? "required while another pack is on" : `required while the ${listedOr(packs)} pack is on`],
+      [withWorkflow.length, several(withWorkflow) ? "required across optional workflows" : "required by an optional workflow"],
+      [toTurnOn.length, `needed to turn on ${turnOn}`],
+      [of("optional").length, "optional"],
+    ];
+    return groups.filter(([count]) => count > 0);
+  };
+
+  const settingsSummary = (pack: PagePack) => {
+    const groups = needGroups(pack);
+    if (groups.length === 1) {
+      const [[count, phrase]] = groups as [[number, string]];
+      return phrase === "optional" ? `${count} optional ${count === 1 ? "setting" : "settings"}` : `${settingCount(count)} ${phrase}`;
+    }
+    return `${settingCount(pack.settings.length)}: ${groups.map(([count, phrase]) => `${count} ${phrase}`).join(", ")}`;
+  };
+
+  const addStep = (pack: PagePack) => {
+    const required = pack.settings.filter((setting) => setting.need.when === "on-add").length;
+    if (pack.setupNote) return `Your agent sets up ${esc(pack.title)} with you and syncs it to every machine.`;
+    if (required) return `Your agent asks for ${settingCount(required)} and syncs ${esc(pack.title)} to every machine.`;
+    return `Every machine in your Hedge gets ${esc(pack.title)}.`;
+  };
+
+  const slackEmojiBand = (root: string) => {
+    const href = `${root}assets/emoji/hedge.png`;
+    const steps = [
+      "Download <code>hedge.png</code>.",
+      "In Slack desktop, click the emoji icon in any message box and choose <strong>Add Emoji</strong>. You can also open your workspace name, then <strong>Tools &amp; settings</strong>, <strong>Customize workspace</strong>, <strong>Emoji</strong>, and <strong>Add Custom Emoji</strong>. If you do not see the option, ask a workspace owner or admin to upload it.",
+      "Choose <strong>Upload Image</strong>, select <code>hedge.png</code>, name it <code>hedge</code>, and click <strong>Save</strong>.",
+      "Run <code>hedge set slack.emoji=hedge</code> on your hub (or on a lone Mac with no hub). Skip this if your team pack already sets it, or use any other emoji name you prefer.",
+    ];
+    return `<section class="band band-tight" id="emoji" aria-labelledby="emoji-h"><div class="wrap">
+  <header class="band-head"><p class="eyebrow">Workspace emoji · once per workspace</p><h2 id="emoji-h">Add the <code>:hedge:</code> emoji to Slack</h2><p class="lead">Slack does not let a standard app upload custom emoji on its own. One person adds it once for the whole workspace. The default trigger emoji is <code>:t3code:</code>, so skip the upload if your workspace already has <code>:hedge:</code> and run step 4.</p></header>
+  <div class="emoji-grid">
+    <div class="fact emoji-card">
+      <div class="emoji-card-head">
+        <img class="emoji-preview" src="${href}" width="64" height="64" alt="Hedge Slack emoji" loading="lazy" decoding="async">
+        <div class="emoji-meta">
+          <p class="emoji-name"><code>:hedge:</code></p>
+          <p>128 × 128 PNG, transparent corners</p>
+        </div>
+      </div>
+      <a class="btn btn-yellow" href="${href}" download="hedge.png">Download hedge.png</a>
+    </div>
+    <aside class="add-aside" aria-labelledby="emoji-steps-h">
+      <p class="eyebrow" id="emoji-steps-h">Upload to Slack</p>
+      <ol class="emoji-steps">${steps.map((step) => `<li><span>${step}</span></li>`).join("")}</ol>
+    </aside>
+  </div>
+</div></section>`;
+  };
 
   const packPage = (pack: PagePack) => {
     const root = "../../";
@@ -477,9 +564,7 @@ ${player}`;
     const index = data.packs.indexOf(pack);
     const prev = data.packs[(index - 1 + data.packs.length) % data.packs.length]!;
     const next = data.packs[(index + 1) % data.packs.length]!;
-    const step3 = pack.settings.length
-      ? `Your agent asks ${pack.settings.length === 1 ? "1 setting" : `${pack.settings.length} settings`} and syncs ${esc(pack.title)} to every machine.`
-      : `Every machine in your Hedge gets ${esc(pack.title)}.`;
+    const step3 = addStep(pack);
     const pager = `<section class="band band-pager" aria-label="Browse more packs"><div class="wrap"><nav class="pack-pager" aria-label="Adjacent packs"><a class="pager-link pager-prev" href="../${esc(prev.name)}/"><span class="eyebrow">Previous pack</span><strong>${uiIcons.arrow}<span>${esc(prev.title)}</span></strong></a><a class="pager-all" href="../">All packs</a><a class="pager-link pager-next" href="../${esc(next.name)}/"><span class="eyebrow">Next pack</span><strong><span>${esc(next.title)}</span>${uiIcons.arrow}</strong></a></nav></div></section>`;
     const add = pack.name === "base"
       ? `<section class="band band-tight" id="add"><div class="wrap"><p class="note">Every Hedge has this pack. You add nothing.</p></div></section>`
@@ -506,7 +591,7 @@ ${player}`;
     <h1 class="pack-title">${icon(pack.name, "big")}<span>${esc(pack.title)}</span></h1>
     <p class="lead" id="pack-summary">${esc(pack.summary)}</p>
     <p class="tags">${packTags(pack, true)}</p>
-    ${pack.name === "base" ? "" : `<p class="cta"><a class="btn btn-yellow big" href="#add">Add to your Hedge</a></p>`}
+    ${pack.name === "base" ? "" : `<p class="cta"><a class="btn btn-yellow big" href="#add">Add to your Hedge</a>${pack.name === "slack" ? `<a class="btn btn-line big" href="${root}slack/">Pair your hub</a>` : ""}</p>`}
   </div>
   ${stage(root, role.art, role.tone, true)}
 </div></section>
@@ -516,8 +601,9 @@ ${workflowsSection(pack)}
 <section class="band band-tight" aria-label="Cost and risk"><div class="wrap facts">
   ${pack.cost ? `<div class="fact"><p class="eyebrow">What it costs</p><p>${fmt(pack.cost)}</p></div>` : ""}
   ${pack.risk ? `<div class="fact warn"><p class="eyebrow">Know before you turn it on</p><p>${fmt(pack.risk)}</p></div>` : ""}
-  ${pack.settings.length ? `<details class="fact settings"><summary><span class="eyebrow">Settings</span><span>${pack.settings.length === 1 ? "1 setting" : `${pack.settings.length} settings`} that your agent asks about</span></summary><ul>${pack.settings.map(settingItem).join("")}</ul></details>` : ""}
+  ${pack.settings.length ? `<details class="fact settings"><summary><span class="eyebrow">Settings</span><span>${esc(settingsSummary(pack))}</span></summary><ul>${pack.settings.map(settingItem).join("")}</ul></details>` : ""}
 </div></section>
+${pack.name === "slack" ? slackEmojiBand(root) : ""}
 ${add}
 ${pager}`;
     return frame({ root, current: "packs", title: `${pack.title}: a Hedge pack`, description: pack.summary, body });
@@ -624,10 +710,10 @@ ${pager}`;
     const root = "../";
     const role = packCast.slack!;
     const marks = [
-      ["Start a thread", "Mention `@Hedge` in a message, or react to a message with your trigger emoji. Your hub starts a T3 Code thread on that message."],
+      ["Start a thread", "Mention `@Hedge` in a message, or react to a message with your trigger emoji. Your hub starts a T3 Code thread on that message. Mention `@Hedge` again in that Slack thread, and your hub sends your message to the same T3 Code thread while it still tracks it: for 31 days after its last message from Slack, and while the T3 Code thread exists. After that, a mention starts a new thread. To send a message and its thread to a T3 Code thread that is already open, choose Send to Hedge thread in the message's More actions menu. It is off by default: set `slack.shortcuts` to your router's address to turn it on. Then the router's operator can read the titles of your open threads, and can send instructions to any open thread, including one that runs with full access."],
       ["Save a thread", "With the context library of the Memory pack on, react with your capture emoji, `:brain:` by default. Your hub saves the Slack thread to the library."],
       ["Private by default", "The bot reacts with `:eyes:`, and only you see its replies. No one else in the channel sees what your agent says."],
-      ["Visible replies when you want them", "Open the Home tab of the Hedge app in Slack and turn on visible replies. Then your agent may post in the thread for everyone to see."],
+      ["Visible replies when you want them", "When the router allows visible replies, and once your hub is paired, open the Home tab of the Hedge app in Slack and turn on visible replies. Then your agent may post in the thread for everyone to see. Set `slack.verbosity` to `updates` for reactions and short replies at milestones, or to `live` for one status message that stays up to date."],
     ];
     const steps = ["On your hub, run `hedge slack-trigger pair`.", "Open the link it shows, and sign in to Slack as yourself. The link lasts 10 minutes.", "The page shows a pairing code. Copy it and paste it into the terminal.", "Run `hedge slack-trigger check` to check the pairing."];
     const body = `<section class="hero hero-small slack-hero"><div class="wrap hero-in">
@@ -642,6 +728,7 @@ ${pager}`;
   <header class="band-head"><h2 id="marks-h">What the Hedge app does</h2><p class="lead">Only your own marks count. A mention or reaction by anyone else starts nothing on your hub.</p></header>
   <ul class="contract contract-pairs">${marks.map(([title, text]) => `<li class="fact"><h3>${esc(title!)}</h3><p>${fmt(text!)}</p></li>`).join("")}</ul>
 </div></section>
+${slackEmojiBand(root)}
 <section class="band band-pick band-tight" id="pair-hub" aria-labelledby="pair-h"><div class="wrap">
   <header class="band-head"><p class="eyebrow">I use Hedge</p><h2 id="pair-h">Pair your hub</h2><p class="lead">Open the prompt in T3 Code, or paste it into a thread on a machine that runs Hedge. Your agent pairs your hub and asks you for the pairing code from Slack on a secret card. Your hub needs the Slack pack and its router settings first: <a href="${root}packs/slack/"${tracked("slack_pack_clicked", "slack")}>set up the Slack pack</a>.</p></header>
   <div class="add-grid">
@@ -661,6 +748,81 @@ ${pager}`;
     return frame({ root, title: "Hedge in Slack: pair your hub with the Hedge app", description: "Mention @Hedge or react to a message in Slack, and your own Hedge hub starts a T3 Code thread, or saves the Slack thread to your context library. Pair your hub with one prompt.", body });
   };
 
+  const hog = (root: string, file: string, className: string) => {
+    const size = sizes[file];
+    if (!size) throw new Error(`the changelog art ${file} was not loaded`);
+    return `<img class="${className}" src="${root}assets/art/${file}" width="${size.width}" height="${size.height}" alt=""${size.width / size.height > 1.25 ? ' data-wide="true"' : ""} loading="lazy" decoding="async">`;
+  };
+
+  const prLink = (pr: number) => `<a class="cl-chip" href="${repoUrl}/pull/${pr}">#${pr}</a>`;
+
+  const resolvedLink = (entry: ChangelogEntry, highlight: ChangelogHighlight, routePaths: ReadonlySet<string>) => (link: ChangelogRoute) =>
+    resolveChangelogLink(link, routePaths) ??
+    (() => {
+      throw new Error(`changelog/${entry.date}.json: the link of ${highlight.slug} leads to no page of the site: ${link.to}`);
+    })();
+
+  const highlightCard = (root: string, routePaths: ReadonlySet<string>, entry: ChangelogEntry, highlight: ChangelogHighlight, index: number) => {
+    const id = cardId(entry.date, highlight.slug);
+    const resolve = resolvedLink(entry, highlight, routePaths);
+    const cta = highlight.link ? `<a class="link-arrow" href="${root}${resolve(highlight.link)}">${esc(highlight.link.label)}${uiIcons.arrow}</a>` : "";
+    const command = highlight.command ? `<code class="cl-cmd">${esc(highlight.command)}</code>` : "";
+    const bullets = highlight.bullets ? `<ul class="cl-bullets">${highlight.bullets.map((bullet) => `<li>${fmtEmphasis(bullet)}</li>`).join("")}</ul>` : "";
+    const scene = highlight.scene ? `<div class="cl-scene">${renderChangelogScene(highlight.scene, `cl-sc-${id}`, (link) => `${root}${resolve(link)}`)}</div>` : "";
+    return `<section class="cl-card${scene ? " cl-card-scene" : ""}" id="${id}" aria-labelledby="cl-h-${id}">
+    <div class="cl-head"><p class="cl-eyebrow"><span class="cl-pill"><b>${index + 1}</b>${esc(highlight.tag)}</span><a class="cl-anchor" href="#${id}" aria-label="Link to ${esc(highlight.title)}">#</a></p><h3 id="cl-h-${id}">${esc(highlight.title)}</h3></div>
+    <div class="cl-art">${hog(root, highlight.hog, "cl-hog")}</div>
+    <div class="cl-body"><p class="cl-summary">${fmtEmphasis(highlight.summary)}</p>${bullets}${command || cta ? `<div class="cl-foot">${command}${cta}</div>` : ""}<details class="cl-prs"><summary>${highlight.prs.length === 1 ? "1 PR" : `${highlight.prs.length} PRs`}</summary><p>${highlight.prs.map(prLink).join("")}</p></details></div>${scene}
+  </section>`;
+  };
+
+  const release = (root: string, routePaths: ReadonlySet<string>, entry: ChangelogEntry) => {
+    const count = entry.highlights.length;
+    const jumps = entry.highlights.map((highlight, index) => `<li><a href="#${cardId(entry.date, highlight.slug)}"><span class="cl-num">${index + 1}</span><span>${esc(highlight.title)}</span></a></li>`).join("");
+    const fixes = entry.fixes?.length
+      ? `<section class="cl-fixes" id="cl-fixes-${entry.date}" aria-labelledby="cl-fixes-h-${entry.date}"><h3 id="cl-fixes-h-${entry.date}">Notable fixes</h3><ul>${entry.fixes.map((fix) => `<li><span>${fmtEmphasis(fix.text)}</span><span class="cl-chips">${fix.prs.map(prLink).join("")}</span></li>`).join("")}</ul></section>`
+      : "";
+    return `<article class="cl-release" id="${entry.date}" aria-labelledby="cl-title-${entry.date}">
+  <header class="cl-cover">
+    <div class="cl-cover-text"><p class="cl-pill cl-release-pill">${entry.version ? `<b class="cl-version">${esc(entry.version)}</b>` : ""}<time datetime="${entry.date}">${entry.date}</time><span aria-hidden="true">·</span><span>${formatChangelogDate(entry.date)}</span><span aria-hidden="true">·</span><span>${count === 1 ? "1 highlight" : `${count} highlights`}</span></p><h2 id="cl-title-${entry.date}">${esc(entry.title)}</h2><p class="cl-lead">${fmtEmphasis(entry.summary)}</p>${hog(root, entry.hog, "cl-cover-hog")}</div>
+    <nav class="cl-jump" aria-label="Highlights of ${formatChangelogDate(entry.date)}"><ol>${jumps}</ol></nav>
+  </header>
+  ${entry.highlights.map((highlight, index) => highlightCard(root, routePaths, entry, highlight, index)).join("\n  ")}
+  ${fixes}
+</article>`;
+  };
+
+  const changelogPage = (routePaths: ReadonlySet<string>) => {
+    const root = "../";
+    const newestFirst = changelog.toSorted((left, right) => right.date.localeCompare(left.date));
+    const releases = changelog.length > 1 ? `<nav class="cl-releases" aria-label="Releases">${newestFirst.map((entry) => `<a href="#${entry.date}">${formatChangelogDate(entry.date)}</a>`).join("")}</nav>` : "";
+    const body = `<section class="hero hero-small cl-hero"><div class="wrap">
+  <div class="hero-text">
+    <h1>What's new in <mark>Hedge</mark>.</h1>
+    <p class="lead">The biggest changes to Hedge, one card each. Every card links the pull requests behind it.</p>
+    <p class="cta"><a class="link-arrow" href="${repoUrl}/blob/main/CHANGELOG.md">Every change in CHANGELOG.md${uiIcons.arrow}</a></p>
+    ${releases}
+  </div>
+</div></section>
+<section class="band band-tight"><div class="wrap cl-list">
+${newestFirst.map((entry) => release(root, routePaths, entry)).join("\n")}
+</div></section>`;
+    return frame({ root, current: "changelog", title: "PostHog Hedge changelog: major updates and fixes", description: "The biggest changes to PostHog Hedge, one card each, with the pull requests behind them and the notable fixes of each release.", body, extraStyles: assets.changelogStyles });
+  };
+
   const learn = lessons.length ? [{ path: "learn/index.html", html: library() }, ...lessons.map((lesson) => ({ path: `learn/${lesson.id}/index.html`, html: lessonPage(lesson) }))] : [];
-  return [{ path: "index.html", html: landing() }, { path: "start/index.html", html: startRoute() }, { path: "packs/index.html", html: packs() }, ...data.packs.map((pack) => ({ path: `packs/${pack.name}/index.html`, html: packPage(pack) })), { path: "extend/index.html", html: extend() }, { path: "slack/index.html", html: slackPage() }, ...learn];
+  const routes = [{ path: "index.html", html: landing() }, { path: "start/index.html", html: startRoute() }, { path: "packs/index.html", html: packs() }, ...data.packs.map((pack) => ({ path: `packs/${pack.name}/index.html`, html: packPage(pack) })), { path: "extend/index.html", html: extend() }, { path: "slack/index.html", html: slackPage() }];
+  if (!changelog.length) return [...routes, ...learn];
+  const routePaths = new Set([...routes, ...learn].map((route) => route.path).concat("changelog/index.html"));
+  const built = [...routes, { path: "changelog/index.html", html: changelogPage(routePaths) }, ...learn];
+  const htmlOf = new Map(built.map((route) => [route.path, route.html]));
+  for (const entry of changelog) {
+    for (const highlight of entry.highlights) {
+      for (const link of highlightLinks(highlight)) {
+        const target = changelogLinkTarget(resolvedLink(entry, highlight, routePaths)(link));
+        if (target.anchor && !htmlOf.get(target.file)?.includes(` id="${target.anchor}"`)) throw new Error(`changelog/${entry.date}.json: the link of ${highlight.slug} leads to no #${target.anchor} on ${target.file}`);
+      }
+    }
+  }
+  return built;
 }

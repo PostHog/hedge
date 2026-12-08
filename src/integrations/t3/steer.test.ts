@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { refusalKind, steerScopes, steerThread, withT3Session, type Steered } from "./index.ts";
+import { refusalKind, steerScopes, steerThread, withT3Session, type Steered, type SteerRequest } from "./index.ts";
 import { startT3Stub, type T3Stub } from "./testing.ts";
 
 type Exit = { _tag: string; value?: { thread?: Record<string, unknown>; runtimeRequests?: unknown[] }; cause?: unknown };
@@ -32,7 +32,7 @@ afterEach(async () => {
   for (const stub of stubs.splice(0)) await stub.stop();
 });
 
-async function steerWith(answers: { projection?: Exit; after?: Exit; dispatch?: Exit[]; failRevoke?: true }, request = { threadId, commandId: "command-1", text: "Also check the cart." }, revokeFailed?: (failure: string) => void): Promise<{ steered: Steered | Error; stub: T3Stub }> {
+async function steerWith(answers: { projection?: Exit; after?: Exit; dispatch?: Exit[]; failRevoke?: true }, request: SteerRequest = { threadId, commandId: "command-1", text: "Also check the cart." }, revokeFailed?: (failure: string) => void): Promise<{ steered: Steered | Error; stub: T3Stub }> {
   const dispatches = [...(answers.dispatch ?? [exitOf("dispatchAccepted")])];
   let reads = 0;
   const projectionNow = () => ((reads += 1) > 1 && answers.after ? answers.after : answers.projection ?? live());
@@ -125,6 +125,34 @@ describe("a follow-up into an existing T3 thread", () => {
     expect(steered).toEqual({ sent: "accepted", title: "probe" });
     expect(reported).toEqual([expect.stringMatching(/^T3 auth session revoke failed: shell-session /)]);
     expect((await steerWith({ failRevoke: true })).steered).toBeInstanceOf(Error);
+  });
+
+  test("keeps the first error of a failed send when T3 cannot revoke the session either, and reports the revoke apart, without a session ID in the error", async () => {
+    const reported: string[] = [];
+    const { steered } = await steerWith({ failRevoke: true, dispatch: [{ _tag: "Failure", cause: [{ _tag: "Die", defect: "boom" }] }] }, undefined, (failure) => void reported.push(failure));
+    expect(steered).toBeInstanceOf(Error);
+    expect((steered as Error).message).not.toContain("revoke");
+    expect((steered as Error).message).not.toContain("session");
+    expect(reported).toEqual([expect.stringMatching(/^T3 auth session revoke failed: /)]);
+  });
+
+  test.each([
+    ["T3 settled it by hand", (thread: Record<string, unknown>) => Object.assign(thread, { settledOverride: "settled" })],
+    ["T3 settled it on its own", (thread: Record<string, unknown>) => Object.assign(thread, { settledOverride: null })],
+  ])("sends nothing to open threads only when %s", async (_, change) => {
+    const { steered, stub } = await steerWith({ projection: projection(change) }, { threadId, commandId: "command-1", text: "x", openOnly: true });
+    expect(steered).toEqual({ gone: `thread ${threadId} was settled` });
+    expect(dispatched(stub)).toEqual([]);
+  });
+
+  test("sends nothing when the sender withdraws the message right before the dispatch, after it read the thread", async () => {
+    const order: string[] = [];
+    const { steered, stub } = await steerWith({}, { threadId, commandId: "command-1", text: "x", beforeDispatch: async () => (order.push("checked"), false) });
+    expect(steered).toEqual({ revoked: expect.any(String) });
+    expect(order).toEqual(["checked"]);
+    expect(stub.rpcCalls.map((call) => call.tag)).toEqual(["orchestration.getThreadProjection"]);
+    const going = await steerWith({}, { threadId, commandId: "command-1", text: "x", beforeDispatch: async () => true });
+    expect(going.steered).toEqual({ sent: "accepted", title: "probe" });
   });
 
   test("names the thread by its title after the send, when T3 has renamed it", async () => {

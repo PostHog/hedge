@@ -1,7 +1,9 @@
 import { lstatSync } from "node:fs";
 import { agentReactions, type AgentReaction } from "../../../slack-router/wire.ts";
-import { boundedText, holdsToken, isReplyToken, replyBodyLimit, replyProblem, replySocketPath, replyWaitMs, statusProblem, unknownOutcome, type SecretScan } from "./reply.ts";
+import { boundedText, holdsToken, isReplyToken, isUnmuteKey, newUnmuteKey, replyBodyLimit, replyProblem, replySocketPath, replyWaitMs, statusProblem, unknownOutcome, unmuteKeyShape, writeCauses, type SecretScan } from "./reply.ts";
 import { refuseLinks } from "./reply-socket.ts";
+import { isSlackTs } from "./router-source.ts";
+import type { HubArgs } from "../../../src/sdk/index.ts";
 
 export type ReplyCommandDeps = {
   home: string;
@@ -13,18 +15,28 @@ export type ReplyCommandDeps = {
   scan?: SecretScan;
 };
 
-export const replyUsage = "Usage: hedge slack-reply --token <token>, with the reply on standard input";
+export const replyUsage = "Usage: hedge slack-reply --token <token> [--broadcast], with the reply on standard input";
+export const editUsage = "Usage: hedge slack-reply edit <message_ts> --token <token>";
+const formatting = `Write pull requests, issues, and other links as plain Markdown links, such as [#1234](https://github.com/org/repo/pull/1234), never as a bare #1234 or in backticks.
+To notify a person, write <@U...> with their Slack member ID, from slack_read_thread (From: Name (U...)) or slack_search_users. A plain name or @Name notifies no one. Never add a |Name label, and name at most 5 people in one post.`;
 const help = `${replyUsage}
 
 Posts the reply in the Slack thread that started this T3 thread, visible to everyone in the channel, sent by Hedge for you.
 The prompt of the thread names the token and how long it works. Hedge refuses a reply that looks like it holds a secret or a reply token.
-"Posted the reply in the Slack thread." confirms the post, and a line that starts with "Hedge did not post the reply" means Slack got nothing. After any other answer, Slack may show the reply, so read the Slack thread before you post again.`;
+${formatting}
+A line that starts with "Posted the reply in the Slack thread" confirms the post, and a line that starts with "Hedge did not post the reply" means Slack got nothing. After any other answer, Slack may show the reply, so read the Slack thread before you post again.
+Keep the ts: to fix a reply or update a progress reply later, edit it with hedge slack-reply edit <ts> instead of posting a new one (Slack notifies no one on an edit, so post a new reply for a final answer or a question someone must see). An older router prints no ts.
+--broadcast also shows the reply in the channel. Use it only when the owner chose Allow channel posts in Slack and explicitly asked for a copy in the channel.
+The router takes 50 replies and 120 reply edits per mark. The slack-reply skill has every command and its limits. hedge slack-reply react, status, edit and unmute take --help too.`;
 const replyWords: Words = { failed: "Hedge did not post the reply", done: "Posted the reply in the Slack thread.", unknown: `hedge slack-reply: ${unknownOutcome}.`, takes: "replies" };
+const broadcastWords: Words = { ...replyWords, done: "Posted the reply in the Slack thread and channel." };
+const editWords: Words = { failed: "Hedge did not edit the reply in the Slack thread", done: "Edited the reply in the Slack thread.", unknown: "hedge slack-reply edit: outcome unknown. Slack may show the edit already, so read the Slack thread before you edit again.", takes: "edits" };
 const reactWords: Words = { failed: "Hedge did not add the reaction", done: "Added the reaction to the marked Slack message.", unknown: "hedge slack-reply react: outcome unknown. Slack may show the reaction already, so look at the marked message before you add it again.", takes: "reactions" };
 const statusWords: Words = { failed: "Hedge did not write the status", done: "Wrote the status message in the Slack thread.", unknown: "hedge slack-reply status: outcome unknown. Slack may already show this status or its update, so read the Slack thread first, and never send the same status again blindly.", takes: "status messages" };
 
 export const reactUsage = "Usage: hedge slack-reply react <emoji> --token <token>";
 export const statusUsage = "Usage: hedge slack-reply status --token <token>, with the status on standard input";
+export const unmuteUsage = "Usage: hedge slack-reply unmute --token <token> [--key <key>]";
 const reactHelp = `${reactUsage}
 
 Adds the shared app's reaction to the Slack message that started this T3 thread, to show your progress. It works while slack.verbosity is updates or live and visible replies are on.
@@ -32,17 +44,34 @@ The emoji is one of ${agentReactions.join(", ")}. Hedge cannot remove a reaction
 const statusHelp = `${statusUsage}
 
 Keeps one status message in the Slack thread that started this T3 thread up to date: the first status posts it, and each later one edits it. It works while slack.verbosity is live and visible replies are on.
-The status goes on standard input only, never in an argument. Hedge refuses a status that looks like it holds a secret or a reply token, or holds control characters. The router takes one edit every 5 seconds and 30 edits in all.`;
+The status goes on standard input only, never in an argument. Hedge refuses a status that looks like it holds a secret or a reply token, or holds control characters. The router takes one edit every 5 seconds and 120 edits per status message.
+The answer names the ts of the status message when the router gives it.
+${formatting}`;
+const editHelp = `${editUsage}
+
+Edits a reply or a live status message that Hedge posted for you in the Slack thread that started this T3 thread, in the last 32 days (with a live 25-hour token). Hedge sets the T3 thread link under it to this thread, and keeps the Mute button of a status message.
+<message_ts> is the ts that hedge slack-reply printed for that reply, such as 1700000000.123456. The new text goes on standard input only, never in an argument. Hedge refuses text that looks like it holds a secret or a reply token.
+It works while visible replies are on. To edit a reply that also shows in the channel, channel posts must still be allowed for the thread. The router takes 120 reply edits per mark and 120 edits per status message.
+A line that starts with "Edited the reply in the Slack thread" confirms the edit, and a line that starts with "Hedge did not edit the reply" means Slack changed nothing. After any other answer, read the Slack thread before you edit again.
+${formatting}`;
+const unmuteHelp = `${unmuteUsage}
+
+Turns Hedge's posts in the Slack thread that started this T3 thread back on, after its owner chose Mute there.
+Run only when the owner explicitly asked to unmute and resume Slack replies; a request to post a reply is not permission to unmute.
+It needs a live reply token, which works for 25 hours after the mark. After that, the owner mentions Hedge in the Slack thread again for a new token.
+Hedge makes a new unmute key when you leave out --key. When the outcome is unknown, the command prints the key: run it again with that --key, never without it, so the router does the unmute once.
+The key is ${unmuteKeyShape}. It is not the reply token, nor any part of it.`;
 
 type Words = { failed: string; done: string; unknown: string; takes: string };
 
-const said: Record<string, string> = {
-  denied: "the router refused it: the mark is older than 25 hours, the hub was paired again, or visible replies are off for you",
-  not_in_channel: "Hedge's Slack app is not in that channel. Invite Hedge to the channel first",
-  rate_limited: "Slack or the router limits how often Hedge posts. Read the Slack thread before you try again",
-  invalid: "the router found it not valid",
-  unavailable: "the router could not reach Slack",
-};
+const said = writeCauses;
+const unmuteUnknownSupplied = "hedge slack-reply unmute: outcome unknown. The router may have unmuted the thread already. Retry with the same --key value you supplied (do not drop --key).";
+const unmuteWords = (generated?: string): Words => ({
+  failed: "Hedge did not unmute the Slack thread",
+  done: "Unmuted Hedge replies in the Slack thread.",
+  unknown: generated ? `hedge slack-reply unmute: outcome unknown. The router may have unmuted the thread already. Retry with --key ${generated} (do not drop --key).` : unmuteUnknownSupplied,
+  takes: "unmutes",
+});
 
 const notServing = (words: Words) => `${words.failed}: the Slack trigger on the hub takes no ${words.takes} right now. Check that the Slack trigger runs on the hub and the hub is paired with the shared Slack app.`;
 
@@ -54,7 +83,12 @@ function outcomeOf(status: number, answer: unknown, words: Words): string | unde
   return `${words.failed}: ${typeof message === "string" && message ? message : said[code]}.`;
 }
 
-async function sendToHub(route: string, body: Record<string, string>, words: Words, deps: ReplyCommandDeps): Promise<number> {
+const doneWith = (done: string, answer: unknown) => {
+  const ts = typeof answer === "object" && answer !== null ? (answer as Record<string, unknown>).ts : undefined;
+  return isSlackTs(ts) ? `${done.slice(0, -1)} (ts ${ts}).` : done;
+};
+
+async function sendToHub(route: string, body: Record<string, string | true>, words: Words, deps: ReplyCommandDeps): Promise<number> {
   const path = replySocketPath(deps.stateDir);
   try {
     refuseLinks(deps.home, path);
@@ -78,7 +112,7 @@ async function sendToHub(route: string, body: Record<string, string>, words: Wor
   }
   const outcome = outcomeOf(response.status, answer, words);
   if (outcome) return deps.print(outcome), 1;
-  deps.print(words.done);
+  deps.print(doneWith(words.done, answer));
   return 0;
 }
 
@@ -109,15 +143,91 @@ function statusArgsProblem(args: string[]): string | undefined {
   if (!isReplyToken(args[1]!)) return badToken(statusWords);
 }
 
+type UnmuteArgs = { token: string; key?: string };
+
+function unmuteArgsOf(args: string[]): UnmuteArgs | string {
+  if (args.length !== 2 && args.length !== 4) return unmuteUsage;
+  const flags = new Map<string, string>();
+  for (let at = 0; at < args.length; at += 2) {
+    const [flag, value] = [args[at]!, args[at + 1]!];
+    if ((flag !== "--token" && flag !== "--key") || flags.has(flag)) return unmuteUsage;
+    flags.set(flag, value);
+  }
+  const token = flags.get("--token");
+  const key = flags.get("--key");
+  if (token === undefined) return unmuteUsage;
+  if (!isReplyToken(token)) return badToken(unmuteWords(""));
+  if (key !== undefined && !isUnmuteKey(key)) return `${unmuteWords("").failed}: the key is not ${unmuteKeyShape}.`;
+  if (key !== undefined && (key === token || token.includes(key))) return `${unmuteWords("").failed}: the key is part of the reply token. Leave out --key, and Hedge makes a new key.`;
+  return key === undefined ? { token } : { token, key };
+}
+
+const completeRefusalLine = /^Hedge did not unmute the Slack thread(?:\.|: .+\.)$/;
+
+const hasSettledStdout = (stdout: string, generated?: string) => {
+  const parts = stdout.replace(/\r\n/g, "\n").split("\n");
+  parts.pop();
+  const expectedUnknown = unmuteWords(generated).unknown;
+  return parts.some((line) => completeRefusalLine.test(line) || line === unmuteUsage || line === expectedUnknown);
+};
+
+export function slackReplyHubArgs(args: string[]): HubArgs {
+  if (args[0] !== "unmute") return { args };
+  const parsed = unmuteArgsOf(args.slice(1));
+  if (typeof parsed === "string") return { args };
+  const generated = parsed.key === undefined ? newUnmuteKey() : undefined;
+  const note = generated
+    ? `hedge slack-reply unmute: outcome unknown. Check the Slack thread, and if you retry, pass --key ${generated} (do not drop --key).`
+    : "hedge slack-reply unmute: outcome unknown. Check the Slack thread, and if you retry, pass the same --key value you supplied (do not drop --key).";
+  return { args: generated ? [...args, "--key", generated] : args, noteFailure: (code, stdout) => (code === 0 || hasSettledStdout(stdout, generated) ? undefined : note) };
+}
+
+function unmuteArgsProblem(args: string[]): string | undefined {
+  const parsed = unmuteArgsOf(args);
+  return typeof parsed === "string" ? parsed : undefined;
+}
+
+type ReplyArgs = { token: string; broadcast: boolean };
+
+function replyArgsOf(args: string[]): ReplyArgs | string {
+  const broadcasts = args.filter((arg) => arg === "--broadcast").length;
+  const rest = args.filter((arg) => arg !== "--broadcast");
+  if (broadcasts > 1 || rest.length !== 2 || rest[0] !== "--token") return replyUsage;
+  if (args.indexOf("--broadcast") === 1) return replyUsage;
+  if (!isReplyToken(rest[1]!)) return badToken(replyWords);
+  return { token: rest[1]!, broadcast: broadcasts === 1 };
+}
+
 function replyArgsProblem(args: string[]): string | undefined {
-  if (args.length !== 2 || args[0] !== "--token") return replyUsage;
-  if (!isReplyToken(args[1]!)) return badToken(replyWords);
+  const parsed = replyArgsOf(args);
+  return typeof parsed === "string" ? parsed : undefined;
+}
+
+type EditArgs = { token: string; ts: string };
+
+function editArgsOf(args: string[]): EditArgs | string {
+  if (args.length !== 3) return editUsage;
+  const at = args.indexOf("--token");
+  if (at === -1 || at === 2 || args.lastIndexOf("--token") !== at) return editUsage;
+  const token = args[at + 1]!;
+  const ts = args.find((_, index) => index !== at && index !== at + 1)!;
+  if (ts.startsWith("-")) return editUsage;
+  if (!isReplyToken(token)) return badToken(editWords);
+  if (!isSlackTs(ts)) return `${editWords.failed}: the message_ts is not a Slack message timestamp, such as 1700000000.123456. Use the ts that hedge slack-reply printed.`;
+  return { token, ts };
+}
+
+function editArgsProblem(args: string[]): string | undefined {
+  const parsed = editArgsOf(args);
+  return typeof parsed === "string" ? parsed : undefined;
 }
 
 export function slackReplyArgsProblem(args: string[]): string | undefined {
   const [first, ...rest] = args;
   if (first === "react") return wantsHelp(rest) ? undefined : reactArgsProblem(rest);
   if (first === "status") return wantsHelp(rest) ? undefined : statusArgsProblem(rest);
+  if (first === "unmute") return wantsHelp(rest) ? undefined : unmuteArgsProblem(rest);
+  if (first === "edit") return wantsHelp(rest) ? undefined : editArgsProblem(rest);
   return wantsHelp(args) ? undefined : replyArgsProblem(args);
 }
 
@@ -141,16 +251,38 @@ async function status(args: string[], deps: ReplyCommandDeps): Promise<number> {
   return sendToHub("/status", { token, text }, statusWords, deps);
 }
 
+async function unmute(args: string[], deps: ReplyCommandDeps): Promise<number> {
+  if (wantsHelp(args)) return deps.print(unmuteHelp), 0;
+  const parsed = unmuteArgsOf(args);
+  if (typeof parsed === "string") return deps.print(parsed), 2;
+  const generated = parsed.key === undefined ? newUnmuteKey() : undefined;
+  return sendToHub("/unmute", { token: parsed.token, unmuteKey: parsed.key ?? generated! }, unmuteWords(generated), deps);
+}
+
+async function edit(args: string[], deps: ReplyCommandDeps): Promise<number> {
+  if (wantsHelp(args)) return deps.print(editHelp), 0;
+  const parsed = editArgsOf(args);
+  if (typeof parsed === "string") return deps.print(parsed), 2;
+  const text = await stdinText(editWords, deps);
+  if (typeof text === "number") return text;
+  const problem = holdsToken(text, [parsed.token]) ? "it holds the reply token" : statusProblem(text, deps.scan);
+  if (problem) return deps.print(`${editWords.failed}: ${problem}.`), 1;
+  return sendToHub("/edit", { token: parsed.token, ts: parsed.ts, text }, editWords, deps);
+}
+
 export async function slackReply(args: string[], deps: ReplyCommandDeps): Promise<number> {
   if (args[0] === "react") return react(args.slice(1), deps);
   if (args[0] === "status") return status(args.slice(1), deps);
+  if (args[0] === "unmute") return unmute(args.slice(1), deps);
+  if (args[0] === "edit") return edit(args.slice(1), deps);
   if (wantsHelp(args)) return deps.print(help), 0;
-  const refused = replyArgsProblem(args);
-  if (refused) return deps.print(refused), 2;
-  const token = args[1]!;
-  const reply = await stdinText(replyWords, deps);
+  const parsed = replyArgsOf(args);
+  if (typeof parsed === "string") return deps.print(parsed), 2;
+  const { token, broadcast } = parsed;
+  const words = broadcast ? broadcastWords : replyWords;
+  const reply = await stdinText(words, deps);
   if (typeof reply === "number") return reply;
   const problem = holdsToken(reply, [token]) ? "it holds the reply token" : replyProblem(reply, deps.scan);
-  if (problem) return deps.print(`${replyWords.failed}: ${problem}.`), 1;
-  return sendToHub("/reply", { token, text: reply }, replyWords, deps);
+  if (problem) return deps.print(`${words.failed}: ${problem}.`), 1;
+  return sendToHub("/reply", { token, text: reply, ...(broadcast ? { broadcast: true as const } : {}) }, words, deps);
 }

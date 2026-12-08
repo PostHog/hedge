@@ -181,8 +181,8 @@
         "hub.relayPort",
         "hub.proxyAccounts"
       ],
-      "sentence": "The hub holds your own Claude or Codex subscriptions in a local proxy, and Claude Code and Codex on the hub, your devboxes, boxes, and Macs go through it, putting the subscription whose quota resets first on top, with paid Codex plans ahead of free ones.",
-      "risk": "On the Claude and both plans, the hub keeps your Claude sign-ins in CLIProxyAPI, and every machine in the workflow sends Claude Code through it. On the Codex and both plans, it keeps your ChatGPT sign-ins there, and every machine sends Codex through it. A Mac beside the hub has no fallback to its own sign-in: while it cannot reach the hub's proxy, Claude Code and Codex there stop and say so. The balancer ranks Claude subscriptions by weekly reset date and Codex subscriptions with paid plans ahead of free ones by reset date. Read Anthropic's terms first, and OpenAI's terms for your plan too. As read on 2026-11-05: the Anthropic Usage Policy, effective Nov 12, 2026, section \"Do Not Abuse Our Platform\" (https://www.anthropic.com/legal/aup), lists: \"Resell, proxy, or otherwise provide access to Claude through unauthorized means, including services that route requests through consumer subscriptions or misrepresent the product or client being used\". The Anthropic Consumer Terms, effective Oct 8, 2025, section 2 (https://www.anthropic.com/legal/consumer-terms), say: \"You may not share your Account login information, Anthropic API key, or Account credentials with anyone else. You also may not make your Account available to anyone else.\" Section 3, item 7 of the same terms lists: \"Except when you are accessing our Services via an Anthropic API Key or where we otherwise explicitly permit it, to access the Services through automated or non-human means, whether through a bot, script, or otherwise.\" Balancing is only for your own subscriptions, never for someone else's."
+      "sentence": "The hub holds your own Claude or Codex subscriptions in a local proxy, and Claude Code and Codex on the hub, your devboxes, boxes, and Macs go through it, putting the subscription whose quota resets first on top, with paid Codex plans ahead of free ones. Team-plan subscriptions serve only models asked for as security/<model>, such as security/claude-opus-5-5, so their budget stays for security work. T3 offers these models in its Claude and Codex pickers.",
+      "risk": "On the Claude and both plans, the hub keeps your Claude sign-ins in CLIProxyAPI, and every machine in the workflow sends Claude Code through it. On the Codex and both plans, it keeps your ChatGPT sign-ins there, and every machine sends Codex through it. A Mac beside the hub has no fallback to its own sign-in: while it cannot reach the hub's proxy, Claude Code and Codex there stop and say so. The balancer ranks Claude subscriptions by weekly reset date and Codex subscriptions with paid plans ahead of free ones by reset date. It reserves every Claude or Codex subscription on a team plan for security/ models: when only team plans have quota left, the other models stop until a personal subscription resets. Read Anthropic's terms first, and OpenAI's terms for your plan too. As read on 2026-11-05: the Anthropic Usage Policy, effective Nov 12, 2026, section \"Do Not Abuse Our Platform\" (https://www.anthropic.com/legal/aup), lists: \"Resell, proxy, or otherwise provide access to Claude through unauthorized means, including services that route requests through consumer subscriptions or misrepresent the product or client being used\". The Anthropic Consumer Terms, effective Oct 8, 2025, section 2 (https://www.anthropic.com/legal/consumer-terms), say: \"You may not share your Account login information, Anthropic API key, or Account credentials with anyone else. You also may not make your Account available to anyone else.\" Section 3, item 7 of the same terms lists: \"Except when you are accessing our Services via an Anthropic API Key or where we otherwise explicitly permit it, to access the Services through automated or non-human means, whether through a bot, script, or otherwise.\" Balancing is only for your own subscriptions, never for someone else's."
     },
     {
       "id": "proxy-panel",
@@ -809,6 +809,28 @@
         "hub",
         "devbox"
       ]
+    },
+    {
+      "id": "security-models",
+      "run": [
+        "hedge",
+        "security-models",
+        "bind"
+      ],
+      "check": [
+        "hedge",
+        "security-models",
+        "check"
+      ],
+      "workflow": "own-account-balancing",
+      "plans": [
+        "claude",
+        "both"
+      ],
+      "roles": [
+        "hub",
+        "devbox"
+      ]
     }
   ],
   "checks": [
@@ -966,6 +988,10 @@
       "help"
     ],
     "claude-wrapper": [
+      "bind",
+      "check"
+    ],
+    "security-models": [
       "bind",
       "check"
     ],

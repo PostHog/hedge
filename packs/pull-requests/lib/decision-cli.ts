@@ -2,11 +2,11 @@ import { normalized, t3ThreadWords, type HeardAnswer, type ThreadWord, type Thre
 import { renderReport } from "./decision-report.ts";
 import { laneSecretLines } from "../../hub/lib/secret-lane-source.ts";
 import { readPullRequest, runIn } from "./pr-ci.ts";
-import { gapKind, refuseInstructionQuote, usedAnswer } from "./proof.ts";
+import { gapKind, refuseInstructionQuote, roundQuestion, runOption, stopOption, usedAnswer } from "./proof.ts";
 import { commandModes, t3Threads, type Modes, type ReadThreads } from "./mode.ts";
 import {
   answerUse, sameThread, askClasses, gateOverride, keepOpenChoice, isMergeCard, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
-  type AnswerUse, type AskClass, type Decision, type DecisionState, type Env, type Ledger, type LedgerEvent, type PrRef, type Reversal, type Ssh, type UsersMark,
+  type AnswerUse, type AskClass, type Decision, type DecisionState, type Env, type GateResult, type Ledger, type LedgerEvent, type PrRef, type Reversal, type Ssh, type UsersMark,
 } from "./decision-ledger.ts";
 
 export type DecisionContext = {
@@ -20,6 +20,7 @@ const usage = `Usage:
   hedge decision record --mark 👤|👍 --class <class> --pr <owner/repo#n>... [--kind <kind>...] [--thread <id>] [--message <id> | --words '<date> "<the user's words>"'] [--condition <text>] [--keep-owed]
   hedge decision record --mark 🤖 --class <class> --pr <owner/repo#n>... --question <q> --answer <a> --rejected <option> --reason <why> [--kind <kind>...] [--condition <text>] [--thread <id>] [--link <side-fix thread>]
   hedge decision list [--pr <owner/repo#n>] [--class <class>] [--live]
+  hedge decision gates [--since <ISO time>] [--json]
   hedge decision void <id> --reason <why its condition no longer holds>
   hedge decision reverse <id> --words '<date> "<the user's words>"' --thread <id> [--message <id>]
   hedge decision report --pr <owner/repo#n>... [--thread <id>] [--lane <key>]
@@ -54,6 +55,12 @@ ungraded PR, nor one over CI that ran for a ci gap, nor one under the user's kee
 that lapsed on a kind that stays open. When the hub cannot be reached to read the ledger back after the write, record
 prints "Maybe recorded" with the decision's id: look for that id with list before you record it again.
 list prints the decisions as decision lines with their ids. Run it before you ask.
+gates prints the gate rows of the ledger, one per line: at, repository#pr, commit, passed or failed, landed, and
+machine. landed is true, false, or unset where the row has no landed field: rows from older builds, and the failed rows
+that hedge proof level set writes to end a gate pass. It reads the ledger the way list does and writes nothing.
+--since keeps the rows whose at is at or after that UTC time, such as 2026-12-01T18:24Z, 2026-12-01T18:24:00Z or
++00:00, with at most three digits after the seconds. --json prints each row as one JSON line with every field it holds. Use it to count the
+pull-requests.gateOnCandidate trial: hedge proof candidate --help says how.
 void ends a decision whose condition HEAD no longer meets, such as when the judge fails it; then decide or ask again.
 It refuses the user's keep-owed: only their acceptance lifts it.
 reverse records the user's reversal of a decision: their dated, quoted words in a message they typed in the T3 app,
@@ -177,6 +184,23 @@ function fitsMergeCard(scope: Scope): ((heard: HeardAnswer) => void) | undefined
     if (scope.prs.length !== 1 || !ref) throw new Error("A merge card names exactly one PR: record each PR's card on its own with its own --pr");
     if (!isMergeCard(heard.answered, ref, head)) throw new Error(`The question the user answered is not the merge card. A merge card asks exactly "${mergeCardQuestion(ref, head)}", and only to lift an agent's proof gaps it adds " An agent accepted <each held decision as the merge hook names it, such as d-1a2b3c4d for live-run/prod-shape>, joined by commas."; ask them again with that question. The question: ${heard.answered}`);
     if (!cardChoices.map(normalized).includes(normalized(heard.words))) throw new Error(`The user chose "${heard.words}", not "${mergeCardChoice}" or "${keepOpenChoice}". The merge stays held`);
+  };
+}
+
+function refusingRoundAnswer(inner: ((heard: HeardAnswer) => void) | undefined): (heard: HeardAnswer) => void {
+  return (heard) => {
+    if (heard.source === "question" && normalized(heard.answered).startsWith(normalized(roundQuestion))) {
+      const [, repository = "<owner/repo>", pr = "<n>"] = /([\w.-]+\/[\w.-]+)#(\d+)/.exec(heard.answered) ?? [];
+      const card = `The user's "${heard.words}" answers a review-round card, and hedge decision record keeps no review round. `;
+      const chose = (option: string) => [option, `${option} (Recommended)`].map(normalized).includes(normalized(heard.words));
+      if (chose(runOption)) {
+        throw new Error(`${card}Pass it to the read instead: hedge proof review --repo ${repository} --pr ${pr} --override '${heard.at.slice(0, 10)} "${heard.words}"' --thread ${heard.thread}, with the --scope and --base that hedge proof printed. `
+          + "Ask any design question that came with it as its own question");
+      }
+      if (chose(stopOption)) throw new Error(`${card}They declined another round of ${repository}#${pr}: run no read, and do what the hedge proof refusal that led to the card says for a stop`);
+      throw new Error(`${card}Only "${runOption}" runs a read, through hedge proof review --override. Act on their words, and ask any decision in them as its own question`);
+    }
+    inner?.(heard);
   };
 }
 
@@ -365,7 +389,7 @@ async function record(parsed: Parsed, context: DecisionContext, ledger: Ledger) 
     decision = await decideAlone({ ...scope, question: required(parsed, "--question"), answer: required(parsed, "--answer"), rejected: required(parsed, "--rejected"), reason: required(parsed, "--reason"), thread: parsed.options.get("--thread"), link: parsed.options.get("--link") }, { ...context, modes: modesOf(context) }, ledger);
   } else if (mark === "👤" || mark === "👍") {
     for (const option of ["--question", "--answer", "--rejected", "--reason", "--link"]) if (parsed.options.has(option)) throw new Error(`${option} belongs to the agent's own decision. The user's decision takes its question and answer from T3`);
-    decision = await hearUser({ ...scope, mark, keepOwed, thread: parsed.options.get("--thread"), words: parsed.options.get("--words"), message: parsed.options.get("--message"), fits: fitsOverride(scope) ?? fitsMergeCard(scope) }, context, ledger);
+    decision = await hearUser({ ...scope, mark, keepOwed, thread: parsed.options.get("--thread"), words: parsed.options.get("--words"), message: parsed.options.get("--message"), fits: refusingRoundAnswer(fitsOverride(scope) ?? fitsMergeCard(scope)) }, context, ledger);
   } else throw new Error("--mark takes 👤 (the user's own answer), 👍 (they accepted the recommended default) or 🤖 (the agent's own decision)");
   const decisions = await appendDecision(ledger, decision);
   context.print(decisionLine(decision));
@@ -471,6 +495,26 @@ async function list(parsed: Parsed, context: DecisionContext, ledger: Ledger) {
   return 0;
 }
 
+const gateLine = ({ at, repository, pr, commit, passed, landed, machine }: GateResult) =>
+  `${at} ${repository}#${pr} ${commit} ${passed ? "passed" : "failed"} landed=${landed ?? "unset"} ${machine}`;
+
+function sinceTime(value: string | undefined) {
+  if (value === undefined) return -Infinity;
+  const time = Date.parse(value);
+  const exact = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(?::\d{2}(?:\.\d{1,3})?)?(?:Z|\+00:00)$/.exec(value);
+  if (!exact || Number.isNaN(time) || !new Date(time).toISOString().startsWith(exact[1]!)) throw new Error("--since takes a UTC time with at most three digits after the seconds, such as 2026-12-01T18:24:00Z. Run hedge decision --help");
+  return time;
+}
+
+async function gates(parsed: Parsed, context: DecisionContext, ledger: Ledger) {
+  if (parsed.positional.length) throw new Error(`Unexpected argument ${parsed.positional[0]}. Run hedge decision --help`);
+  const since = sinceTime(parsed.options.get("--since"));
+  const shown = (await reachHub(() => ledger.read())).filter((event): event is GateResult => event.type === "gate" && Date.parse(event.at) >= since);
+  if (!shown.length && !parsed.flags.has("--json")) context.print("No gate rows.");
+  for (const row of shown) context.print(parsed.flags.has("--json") ? JSON.stringify(row) : gateLine(row));
+  return 0;
+}
+
 export const ledgerOf = (context: Pick<DecisionContext, "home" | "env" | "ssh">) => hubLedger(context.home, context.env, context.ssh);
 
 const pullBody = async (ref: PrRef, { cwd, env }: DecisionContext) => readPullRequest({ ...ref, commit: "" }, runIn(cwd, env)).body;
@@ -481,6 +525,7 @@ export async function decisionCommand(args: string[], context: DecisionContext):
   const ledger = ledgerOf(context);
   if (name === "record") return record(parse(args, ["--mark", "--words", "--message", "--thread", "--class", "--condition", "--question", "--answer", "--rejected", "--reason", "--link"], ["--pr", "--kind"], ["--keep-owed"]), context, ledger);
   if (name === "list") return list(parse(args, ["--pr", "--class"], [], ["--live"]), context, ledger);
+  if (name === "gates") return gates(parse(args, ["--since"], [], ["--json"]), context, ledger);
   if (name === "void") return voidDecision(parse(args, ["--reason"], [], []), context, ledger);
   if (name === "reverse") return reverse(parse(args, ["--words", "--thread", "--message"], [], []), context, ledger);
   if (name === "report") return report(parse(args, ["--thread", "--lane"], ["--pr"], []), context, ledger);

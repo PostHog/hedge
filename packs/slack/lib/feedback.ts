@@ -4,7 +4,8 @@ import type { RouterWrite } from "./router-source.ts";
 
 export type Parts = EphemeralPart[];
 export type Spot = { channel: string; ts: string; eventId?: string };
-export type Feedback = { react(emoji: BotReaction): Promise<void>; unreact(emoji: BotReaction): Promise<void>; tell(thread: string | undefined, parts: Parts): Promise<void> };
+export type TellOptions = { muteButton?: boolean; broadcastButton?: boolean };
+export type Feedback = { react(emoji: BotReaction): Promise<void>; unreact(emoji: BotReaction): Promise<void>; tell(thread: string | undefined, parts: Parts, options?: TellOptions): Promise<void> };
 type FeedbackDeps = { log: (line: string) => void; router: { write: RouterWrite } };
 
 const plainOf = (part: EphemeralPart) => ("url" in part ? part.label : part.text);
@@ -48,11 +49,11 @@ export function feedbackFor({ eventId }: Spot, key: string, { log, router }: Fee
   const send = async (what: string, action: WriteAction) => {
     if (!eventId) return log(`${key}: ${what} not sent: the shared Slack app's bot writes only on a mark it handed over in the last 25 hours`);
     const written = await router.write(eventId, action);
-    if (written && !written.ok) log(`${key}: ${what} failed: ${written.code}${written.unknown ? ", and Slack may have shown it" : ""}${written.message ? `: ${JSON.stringify(written.message)}` : ""}`);
+    if (written && !written.ok) log(`${key}: ${what} failed: ${written.code}${written.unknown ? ", and Slack may have shown it" : ""}`);
   };
   return {
     react: (emoji) => send(`:${emoji}:`, { action: "react", emoji }),
     unreact: (emoji) => send(`removing :${emoji}:`, { action: "unreact", emoji }),
-    tell: (_thread, parts) => send("the ephemeral reply", { action: "ephemeral", parts: routerParts(parts) }),
+    tell: (_thread, parts, options) => send("the ephemeral reply", { action: "ephemeral", parts: routerParts(parts), ...(options?.muteButton ? { muteButton: true as const } : {}), ...(options?.broadcastButton ? { broadcastButton: true as const } : {}) }),
   };
 }

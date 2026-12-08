@@ -1,5 +1,8 @@
+import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { optionalStringSetting, resolvedSettings } from "../../base/lib/settings.ts";
+import { profileFile } from "../../../src/legacy.ts";
 import { fromBase64Url } from "../../../slack-router/wire.ts";
+import { fingerprintOf } from "../../../slack-router/credential.ts";
 import type { Secrets } from "../../../src/sdk/index.ts";
 import { isReadOnlyUserGrant } from "../../../slack-router/scopes.ts";
 import { isCredentialFor, routerAddress } from "./router-client.ts";
@@ -7,6 +10,8 @@ import { serveReplies } from "./reply-socket.ts";
 import { effectiveVerbosity, isVerbosity, type Verbosity } from "./reply.ts";
 import { followRouter, routerLink, type RouterPairing } from "./router-source.ts";
 import { markSource } from "./shared.ts";
+import { dropPendingShortcuts, shortcutAdmission, type ShortcutDeps } from "./shortcut.ts";
+import { shortcutCallback } from "../../../slack-router/shortcuts.ts";
 import { authTest, slackApi, slackApiBase, wait, type Sleep } from "./slack.ts";
 import { mcpThreads, type OpenSlack } from "./thread-read.ts";
 import { followMinutes, type TriggerDeps } from "./trigger.ts";
@@ -30,6 +35,7 @@ export type SharedLinkDeps = {
   track: (work: Promise<void>, failed: (error: unknown) => void) => void;
   stop: AbortSignal;
   slackMcp: OpenSlack;
+  shortcuts?: ShortcutDeps;
   repaired?: () => void;
   slackDeadline?: Deadline;
   halt?: AbortSignal;
@@ -153,6 +159,72 @@ class StalePairing extends Error {
   }
 }
 
+export type ShortcutConsent = { on: true } | { off: string | undefined };
+
+const originControl = /[\u0000-\u001f\u007f-\u009f]/;
+const exactOrigin = /^https:\/\/[^/\s@?#\\]+\/?$/;
+const loopbackOrigin = /^http:\/\/127\.0\.0\.1(?::\d{1,5})?\/?$/;
+
+export function shortcutConsent(value: string | undefined, pairedRouter: string): ShortcutConsent {
+  const raw = value?.replace(/^ +| +$/g, "") ?? "";
+  if (raw === "" || raw === "off") return { off: undefined };
+  const parsed = !originControl.test(raw) && (exactOrigin.test(raw) || loopbackOrigin.test(raw)) ? URL.parse(raw) : undefined;
+  const origin = routerAddress(raw)?.origin;
+  if (!parsed || !origin || parsed.pathname !== "/") return { off: "slack.shortcuts is not off or the exact https:// address of your router, such as https://router.example.com" };
+  if (origin !== routerAddress(pairedRouter)?.origin) return { off: `slack.shortcuts names ${origin}, not the router this hub is paired with, so it does not trust this router yet` };
+  return { on: true };
+}
+
+function readProfileSettings(dir: string): Record<string, unknown> | undefined {
+  let fd: number;
+  try {
+    fd = openSync(profileFile(dir), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    return undefined;
+  }
+  try {
+    if (!fstatSync(fd).isFile()) return undefined;
+    const parsed: unknown = JSON.parse(readFileSync(fd, "utf8"));
+    return isRecord(parsed) && isRecord(parsed.settings) ? parsed.settings : isRecord(parsed) && parsed.settings === undefined ? {} : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+const explicitRouter = new WeakMap<object, boolean>();
+
+function hasExplicitRouter(env: Record<string, string | undefined>, dir: string): boolean {
+  const known = explicitRouter.get(env);
+  if (known !== undefined) return known;
+  const initial = readProfileSettings(dir);
+  const explicit = initial === undefined || Object.hasOwn(initial, "slack.router");
+  explicitRouter.set(env, explicit);
+  return explicit;
+}
+
+function shortcutSettingsReader(env: Record<string, string | undefined>): () => { router?: string; shortcuts?: string } | undefined {
+  const dir = env.HEDGE_PROFILE_DIR;
+  if (!dir) return () => ({ router: optionalStringSetting("slack.router", env), shortcuts: optionalStringSetting("slack.shortcuts", env) });
+  const routerInProfile = hasExplicitRouter(env, dir);
+  return () => {
+    const settings = readProfileSettings(dir);
+    if (!settings) return undefined;
+    const router = Object.hasOwn(settings, "slack.router")
+      ? (typeof settings["slack.router"] === "string" ? settings["slack.router"] : undefined)
+      : routerInProfile ? undefined : optionalStringSetting("slack.router", env);
+    const shortcuts = typeof settings["slack.shortcuts"] === "string" ? settings["slack.shortcuts"] : undefined;
+    return { router, shortcuts };
+  };
+}
+
+function consentFrom(live: { router?: string; shortcuts?: string } | undefined, pairedRouter: string): ShortcutConsent {
+  if (!live) return { off: "the profile settings file could not be read" };
+  if (routerAddress(live.router ?? "")?.origin !== pairedRouter) return { off: "slack.router no longer names the router this hub is paired with" };
+  return shortcutConsent(live.shortcuts, pairedRouter);
+}
+
 export function verbosityOf(env: Record<string, string | undefined>, log: (line: string) => void): Verbosity {
   const value = resolvedSettings(env)["slack.verbosity"];
   if (value === undefined) return "quiet";
@@ -171,6 +243,8 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
   const renewals = renewalWatch(() => readRenewal(deps.secrets), renewal);
   const changed = async () => (await readSaved(deps.secrets)) !== saved || (await renewals.changed());
   const dormant = (retry = false): Link => ({ changed, retry, minute: () => {}, done: Promise.resolve() });
+  const readShortcutSettings = shortcutSettingsReader(deps.env);
+  if (deps.shortcuts && !(await shortcutsTrusted(readShortcutSettings, saved))) dropPendingShortcuts(trigger.statePath, trigger.now, log, "Send to Hedge thread is off on this hub");
   const checked = await checkedPairing(saved, { router: optionalStringSetting("slack.router", deps.env), userId: trigger.owner.slackUserId, botId: optionalStringSetting("slack.sharedBotId", deps.env) }, renewal);
   if ("problem" in checked) return log(`the shared Slack app passes no marks to this hub, because ${checked.problem}`), dormant();
   const { pairing, botId } = checked;
@@ -179,21 +253,31 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
   if ("unreachable" in grant) return retrying || log(unreachableSlack), dormant(true);
   if ("refused" in grant) return log(`the shared Slack app passes no marks to this hub, because ${grant.refused}: ${pairHere}`), dormant();
   const stale = new AbortController();
+  const revoked = new AbortController();
   const stop = AbortSignal.any([deps.stop, stale.signal]);
   const link = routerLink();
   const verbosity = verbosityOf(deps.env, log);
   const slack = slackApi(pairing.userToken, deps.slackBase, deps.sleep);
   let serving = false;
   const activePairing = () => pairingOwner(() => deps.secrets.read(sharedSecret), saved, pairing);
-  const live = markSource({ ...trigger, slack, router: { write: link.write, readThread: mcpThreads(deps.slackMcp, pairing.user), visibleReplies: () => serving && link.visibleReplies(), verbosity: () => effectiveVerbosity(verbosity, link.abilities()) }, paired: { team: pairing.team, user: pairing.user, botId }, activePairing });
+  const readThread = mcpThreads(deps.slackMcp, pairing.user);
+  const live = markSource({ ...trigger, slack, router: { write: link.write, readThread, visibleReplies: () => serving && link.visibleReplies(), verbosity: () => effectiveVerbosity(verbosity, link.abilities()), threadMute: () => link.threadMute(), broadcast: () => link.broadcast() }, paired: { team: pairing.team, user: pairing.user, botId, fingerprint: fingerprintOf(pairing.signingKey) }, activePairing });
+  const pairedRouter = routerAddress(pairing.router)!.origin;
+  const consentNow = () => consentFrom(readShortcutSettings(), pairedRouter);
+  const consent: ShortcutConsent = deps.shortcuts ? consentNow() : { off: undefined };
+  if ("off" in consent && consent.off) log(`shared Slack app: Send to Hedge thread stays off, because ${consent.off}`);
+  const consented = async () => !revoked.signal.aborted && !(await changed()) && "on" in consentNow();
+  const shortcut = deps.shortcuts && "on" in consent ? shortcutAdmission(deps.shortcuts, { paired: { team: pairing.team, user: pairing.user, botId }, router: pairedRouter, signingKey: pairing.signingKey, write: link.write, readThread, slack, signal: stop, revoked: revoked.signal, consented, deadline: deps.slackDeadline ?? slackCheckDeadline }) : undefined;
   const leaveStale = () => {
     if (!stale.signal.aborted) {
       log("shared Slack app: this hub was paired again, so the old connection takes no more marks and leaves them to the new pairing");
+      revoked.abort();
       stale.abort();
       deps.repaired?.();
     }
     return new StalePairing();
   };
+  const onTerminalEnd = () => revoked.abort();
   const admit = async (event: Record<string, unknown>, _signal: AbortSignal, claim: () => Promise<boolean>, eventId: string) => {
     let granted = false;
     const claimWhilePaired = async () => {
@@ -201,7 +285,8 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
       granted = await claim();
       return granted;
     };
-    const admitted = await live.admit(event, claimWhilePaired, eventId);
+    if (event.type === shortcutCallback && !shortcut) return log(`${/^shortcut:[A-Za-z0-9_-]{1,64}$/.test(eventId) ? eventId : "(invalid shortcut id)"}: sends nothing: Send to Hedge thread is off on this hub`);
+    const admitted = shortcut && event.type === shortcutCallback ? await shortcut(event, claimWhilePaired, eventId) : await live.admit(event, claimWhilePaired, eventId);
     if (admitted.outcome === "accepted") track(admitted.work, (error) => log(`shared Slack app: failed: ${error}`));
     if (granted) return () => void changed().then((moved) => moved && leaveStale(), () => {});
     if (await changed()) throw leaveStale();
@@ -217,16 +302,28 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
   const regrant = async () => {
     const again = await liveGrant(pairing, deps.slackBase, deps.sleep, stop, deps.slackDeadline);
     if ("ok" in again) return (toldUnreachable = false), "ok" as const;
-    if ("refused" in again) return log(`shared Slack app: the shared Slack app passes no marks to this hub, because ${again.refused}: ${pairHere}`), "refused" as const;
+    if ("refused" in again) return revoked.abort(), log(`shared Slack app: the shared Slack app passes no marks to this hub, because ${again.refused}: ${pairHere}`), "refused" as const;
     if (!toldUnreachable && !stop.aborted) log(`shared Slack app: ${unreachableSlack}`);
     toldUnreachable = true;
     return "retry" as const;
   };
   const replies = stop.aborted
     ? undefined
-    : await serveReplies({ home: deps.home, stateDir: deps.stateDir, statePath: trigger.statePath, paired: { team: pairing.team, user: pairing.user }, stillPaired: async () => !(await changed()), link, now: trigger.now, log, verbosity }).catch((error: Error) => void log(`shared Slack app: T3 threads cannot reply in Slack: ${error.message}`));
+    : await serveReplies({ home: deps.home, stateDir: deps.stateDir, statePath: trigger.statePath, paired: { team: pairing.team, user: pairing.user, fingerprint: fingerprintOf(pairing.signingKey) }, stillPaired: async () => !(await changed()), link, now: trigger.now, log, verbosity }).catch((error: Error) => void log(`shared Slack app: T3 threads cannot reply in Slack: ${error.message}`));
   serving = replies !== undefined;
-  const done = followRouter({ pairing, admit, link, renew, grant: regrant, log, now: trigger.now, every: deps.every, sleep: deps.sleep ?? wait, stop, halt: deps.halt })
+  const allowed = async () => {
+    if (stop.aborted) return false;
+    if (await changed()) return leaveStale(), false;
+    return "on" in consentNow();
+  };
+  const catalog = deps.shortcuts?.catalog;
+  const listThreads = async (query: string) => {
+    if (!catalog || !(await allowed())) return undefined;
+    const options = await catalog.search(query);
+    return (await allowed()) ? options : undefined;
+  };
+  const resume = () => shortcut && track(shortcut.resume(), (error) => log(`shared Slack app: Send to Hedge thread could not resume its requests: ${error}`));
+  const done = followRouter({ pairing, admit, link, ...(shortcut ? { listThreads, listAllowed: allowed, ready: resume } : {}), renew, grant: regrant, log, now: trigger.now, every: deps.every, sleep: deps.sleep ?? wait, stop, halt: deps.halt, onTerminalEnd })
     .then(() => {})
     .catch(() => log("shared Slack app: the connection to the router stopped on an unexpected error"))
     .finally(() => replies?.stop());
@@ -235,10 +332,18 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
     retry: false,
     minute(count: number) {
       track(live.retry(), (error) => log(`shared Slack app: retry failed: ${error}`));
+      if (link.takesWrites()) resume();
       if (count % followMinutes === 0) track(live.sync(), (error) => log(`shared Slack app: saved thread sync failed: ${error}`));
     },
     done,
   };
+}
+
+async function shortcutsTrusted(readSettings: () => { router?: string; shortcuts?: string } | undefined, saved: string | undefined): Promise<boolean> {
+  const live = readSettings();
+  const paired = saved === undefined ? undefined : await usablePairing(saved);
+  const pairedRouter = paired ? routerAddress(paired.router)?.origin : undefined;
+  return pairedRouter !== undefined && "on" in consentFrom(live, pairedRouter);
 }
 
 const unreachableSlack = "the shared Slack app passes no marks to this hub yet, because Hedge could not reach Slack to check the pairing's token: it tries again every minute";

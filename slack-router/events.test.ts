@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { createCounts } from "./counts.ts";
+import { createSlackEvents, deliveredLimit } from "./events.ts";
 import { appMention, reactionAdded, slackSignature } from "./fake-slack.ts";
+import { createRoutes } from "./routes.ts";
 import { startRouter } from "./router.ts";
 import { connectPairedHub, startTestRouter, testClock, type TestRouter } from "./test-hub.ts";
 
@@ -141,6 +144,43 @@ describe("routing Slack's events to hubs", () => {
     const own = reactionAdded("T0000000001", "U0000000001");
     await one.slack.send(own);
     expect(await hub.next()).toMatchObject({ type: "event", id: own.event_id });
+  });
+
+  test("an event whose id takes the shortcut prefix reaches no hub, so an Events API id never names a sent message", async () => {
+    const one = await router();
+    const { hub } = await connectPairedHub(one, { team: "T0000000001", user: "U0000000001" });
+    expect((await one.slack.send(reactionAdded("T0000000001", "U0000000001", { event_id: "shortcut:V0000000002" }))).status).toBe(200);
+    const own = reactionAdded("T0000000001", "U0000000001");
+    await one.slack.send(own);
+    expect(await hub.next()).toMatchObject({ type: "event", id: own.event_id });
+  });
+
+  test("keeps the places of at most 10,000 delivered events, and forgets the oldest past that", () => {
+    const events = createSlackEvents({ signingSecret: "unused", team: "T0000000001", now: () => 0, monotonic: () => 0, counts: createCounts(() => 0, () => undefined), routes: { deliver: () => true }, home: { opened: () => undefined, mentioned: () => undefined } });
+    const person = { team: "T0000000001", user: "U0000000001" };
+    const place = { channel: "C0000000001", ts: "1700000000.000100", threadTs: null };
+    for (let index = 0; index <= deliveredLimit; index += 1) events.registerPlace(person, `shortcut:V${index}`, place);
+    expect(events.placeDeliveredTo(person, "shortcut:V0")).toBeUndefined();
+    expect(events.placeDeliveredTo(person, "shortcut:V1")).toEqual(place);
+    expect(events.placeDeliveredTo(person, `shortcut:V${deliveredLimit}`)).toEqual(place);
+  });
+
+  test("keeps the place of a buffered event on a real route past 10,000 later events, and binds shortcut places to their pairing generation", () => {
+    const counts = createCounts(() => 0, () => undefined);
+    const routes = createRoutes(() => 0, counts, 0);
+    const person = { team: "T0000000001", user: "U0000000001" };
+    const socket = { send: () => undefined, close: () => undefined };
+    routes.attach(person, 7, socket, () => undefined, { shortcuts: true });
+    routes.disconnect(person, socket);
+    const events = createSlackEvents({ signingSecret: "unused", team: "T0000000001", now: () => 0, monotonic: () => 0, counts, routes, home: { opened: () => undefined, mentioned: () => undefined } });
+    const place = { channel: "C0000000001", ts: "1700000000.000100", threadTs: "" };
+    expect(routes.deliver(person.user, { type: "event", id: "shortcut:V0", team: person.team, event: { type: "hedge_route_to_thread" } }, { generation: 7, requireShortcuts: true, place })).toBe(true);
+    events.registerPlace(person, "shortcut:V0", place, 7);
+    for (let index = 1; index <= deliveredLimit + 5; index += 1) events.registerPlace(person, `Ev${index}`, place);
+    expect(events.placeDeliveredTo(person, "shortcut:V0", 7)).toEqual(place);
+    expect(events.placeDeliveredTo(person, "shortcut:V0", 8)).toBeUndefined();
+    expect(events.placeDeliveredTo(person, "Ev1")).toBeUndefined();
+    expect(events.placeDeliveredTo(person, `Ev${deliveredLimit + 5}`)).toEqual(place);
   });
 
   test("Slack's rate-limit notice gets 200", async () => {

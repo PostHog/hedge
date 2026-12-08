@@ -10,7 +10,7 @@ import type { Threads } from "../../src/sdk/index.ts";
 import { secretStore } from "../../src/runner/context.ts";
 import { reactionAdded } from "../../slack-router/fake-slack.ts";
 import { startTestRouter } from "../../slack-router/test-hub.ts";
-import type { WriteAction } from "../../slack-router/wire.ts";
+import type { RouterWriteAction } from "../../slack-router/wire.ts";
 import { launcher, listen, listenUntilSignalled, ownerOf, slackTrigger, type SlackCommandDeps } from "./lib/command.ts";
 import { replySocketPath } from "./lib/reply.ts";
 import { credentialClaims, fingerprintOf, issueCredential } from "../../slack-router/credential.ts";
@@ -123,9 +123,9 @@ async function runUnpaired(home: string, extra: Partial<SlackCommandDeps> = {}) 
 }
 
 type Said = { user: string; ts: string; text: string; thread_ts?: string };
-type MarkedRig = { said?: (ts: string) => Said | undefined; written?: (line: string) => Promise<void> | void; refuses?: (action: WriteAction) => boolean; readThread?: ReadThread };
-const partsText = (action: WriteAction) => (action.action === "ephemeral" ? action.parts.map((part) => ("url" in part ? `<${part.url}|${part.label}>` : part.text)).join("") : "");
-const shownWrite = (eventId: string, action: WriteAction) => (action.action === "ephemeral" ? `reply ${partsText(action)}` : action.action === "react" ? `:${action.emoji}: on ${eventId}` : action.action === "unreact" ? `removed :${action.emoji}: on ${eventId}` : `post ${action.text}`);
+type MarkedRig = { said?: (ts: string) => Said | undefined; written?: (line: string) => Promise<void> | void; refuses?: (action: RouterWriteAction) => boolean; readThread?: ReadThread };
+const partsText = (action: RouterWriteAction) => (action.action === "ephemeral" ? action.parts.map((part) => ("url" in part ? `<${part.url}|${part.label}>` : part.text)).join("") : "");
+const shownWrite = (eventId: string, action: RouterWriteAction) => (action.action === "ephemeral" ? `reply ${partsText(action)}` : action.action === "react" || action.action === "agent-react" ? `:${action.emoji}: on ${eventId}` : action.action === "unreact" ? `removed :${action.emoji}: on ${eventId}` : action.action === "unmute" ? `unmute on ${eventId}` : `${action.action} ${action.text}`);
 
 function marked(base: Omit<TriggerDeps, "slack" | "router" | "paired">, rig: MarkedRig = {}) {
   const said = rig.said ?? ((ts: string) => ({ user: ownerId, ts, text: "why? :t3code:" }));
@@ -137,7 +137,7 @@ function marked(base: Omit<TriggerDeps, "slack" | "router" | "paired">, rig: Mar
     return { type: "message", message: { ...message, reactions: [{ name: deps.owner.emoji, users: [ownerId] }, { name: deps.owner.captureEmoji ?? "brain", users: [ownerId] }] } };
   };
   const router = {
-    write: async (eventId: string, action: WriteAction) => {
+    write: async (eventId: string, action: RouterWriteAction) => {
       if (rig.refuses?.(action)) return { ok: false as const, code: "denied" as const };
       await rig.written?.(shownWrite(eventId, action));
       return { ok: true as const };
@@ -1387,7 +1387,7 @@ describe("hedge slack-trigger check and launch", () => {
     for (const subcommand of ["setup", "manifest"]) {
       const deps = commandDeps(temp.make("home-"), { run: processes().run });
       expect(await slackTrigger([subcommand], deps)).toBe(2);
-      expect(deps.printed).toEqual(["Usage: hedge slack-trigger pair [--agent] | check | launch | title | send"]);
+      expect(deps.printed).toEqual(["Usage: hedge slack-trigger pair [--agent] | check | launch | title | send [--open-only]"]);
     }
   });
 

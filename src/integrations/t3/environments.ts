@@ -91,9 +91,9 @@ export async function readLinkedMessages(client: Pick<T3HttpClient, "callTool">,
 
 export type LinkedSend = { threadId: string; messageId: string; delivery: "started" | "queued" | "steered" | "restarted" };
 
-export async function sendLinkedMessage(client: Pick<T3HttpClient, "callTool">, environmentId: string, threadId: string, message: string, mode: SendMode = "auto"): Promise<LinkedSend> {
+export async function sendLinkedMessage(client: Pick<T3HttpClient, "callTool">, environmentId: string, threadId: string, message: string, mode: SendMode = "auto", clientRequestId = `hedge-thread-send:${randomUUID()}`): Promise<LinkedSend> {
   const queues = mode === "auto" && queuesBehindCard(mode, message, await linkedTarget(client, environmentId, threadId));
-  const sent = await client.callTool<LinkedSend>("t3_thread_send", { environmentId, threadId, message, mode: queues ? "queue" : mode, clientRequestId: `hedge-thread-send:${randomUUID()}` });
+  const sent = await client.callTool<LinkedSend>("t3_thread_send", { environmentId, threadId, message, mode: queues ? "queue" : mode, clientRequestId });
   return { threadId: sent.threadId, messageId: sent.messageId, delivery: sent.delivery };
 }
 
