@@ -115,9 +115,10 @@ export function createSlackEvents({ signatures, team: allowedTeam, monotonic, co
   return {
     async fetch(request: Request) {
       const body = await request.text();
-      if (signatures.take(request.headers, body) !== "new") return new Response(null, { status: 401 });
+      if (!signatures.isSigned(request.headers, body)) return new Response(null, { status: 401 });
       const envelope = parseJson(body);
       if (!isRecord(envelope)) return new Response(null, { status: 400 });
+      if (!signatures.takeOnce(request.headers)) return new Response(null, { status: 401 });
       if (envelope.type === "url_verification" && typeof envelope.challenge === "string") return Response.json({ challenge: envelope.challenge });
       if (envelope.type === "event_callback" && !(await receive(envelope, /^[1-9]\d*$/.test(request.headers.get("x-slack-retry-num") ?? "")))) return signatures.giveBack(request.headers), new Response(null, { status: 500 });
       if (envelope.type === "app_rate_limited") counts.add("slackRateLimited");

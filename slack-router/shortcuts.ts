@@ -338,11 +338,10 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
   return {
     async interact(request: Request) {
       const body = await request.text();
-      const signed = signatures.take(request.headers, body);
-      if (signed === "unsigned") return answer(401);
+      if (!signatures.isSigned(request.headers, body)) return answer(401);
       const payload = payloadOf(body);
-      if (signed === "again") return isRecord(payload) && payload.type === "block_suggestion" ? noOptions() : answer(401);
       if (!isRecord(payload)) return answer(400);
+      if (!signatures.takeOnce(request.headers)) return payload.type === "block_suggestion" ? noOptions() : answer(401);
       if (payload.type === "message_action" && payload.callback_id === broadcastReplyCallback) return channelPosts.shortcut(payload);
       if (payload.type === "message_action" && payload.callback_id === shortcutCallback) {
         const person = actorOf(payload, team);

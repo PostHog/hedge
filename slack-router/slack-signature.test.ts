@@ -90,12 +90,37 @@ describe("an interaction body", () => {
 });
 
 describe("a signed request sent again", () => {
-  test("from Slack's events endpoint to the interactions endpoint gets 401 and changes nothing", async () => {
+  test("from Slack's events endpoint to the interactions endpoint gets 400 and changes nothing", async () => {
     const { one, database } = await setup();
     const signed = signedNow(one, JSON.stringify(mentionThatHoldsAForm(homeClick(team, person.user, "on", "1700000300.000001"))));
     expect((await postTo(one, "/slack/events", signed)).status).toBe(200);
-    expect((await postTo(one, "/slack/interactions", signed)).status).toBe(401);
+    expect((await postTo(one, "/slack/interactions", signed)).status).toBe(400);
     expect(await visibleRepliesOf(database)).toEqual([{ visible_replies: 0 }]);
+  });
+
+  test("to the other endpoint first does not use up its signature, so a copy that races ahead cannot block the person's click or Slack's event", async () => {
+    const { one, hub, database } = await setup();
+    const click = signedNow(one, formOf(homeClick(team, person.user, "on", "1700000300.000001")));
+    expect((await postTo(one, "/slack/events", click)).status).toBe(400);
+    expect((await postTo(one, "/slack/interactions", click)).status).toBe(200);
+    expect(await visibleRepliesOf(database)).toEqual([{ visible_replies: 1 }]);
+    expect(await hub.nextOf("permissions")).toMatchObject({ permissions: { visibleReplies: true } });
+
+    const mark = reactionAdded(team, person.user);
+    const event = signedNow(one, JSON.stringify(mark));
+    expect((await postTo(one, "/slack/interactions", event)).status).toBe(400);
+    expect((await postTo(one, "/slack/events", event)).status).toBe(200);
+    expect(await hub.nextOf("event")).toMatchObject({ id: mark.event_id });
+  });
+
+  test("after its 5 minutes stays refused when the router's wall clock moves back, so a forgotten signature never runs again", async () => {
+    const { one } = await setup();
+    const click = signedNow(one, formOf(homeClick(team, person.user, "on", "1700000300.000001")));
+    expect((await postTo(one, "/slack/interactions", click)).status).toBe(200);
+    one.clock.advance(6 * 60_000);
+    expect((await postTo(one, "/slack/interactions", click)).status).toBe(401);
+    one.clock.time -= 6 * 60_000;
+    expect((await postTo(one, "/slack/interactions", click)).status).toBe(401);
   });
 
   test("to the interactions endpoint within 5 minutes gets 401, so a captured Stop channel posts click cannot stop a later Allow", async () => {

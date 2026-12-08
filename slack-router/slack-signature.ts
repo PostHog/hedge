@@ -17,19 +17,23 @@ function isSignedBySlack(headers: Headers, body: string, signingSecret: string, 
 
 export function createSlackSignatures(signingSecret: string, now: () => number) {
   const taken = new Map<string, number>();
+  let forgottenBefore = 0;
   const isStale = (timestamp: number) => now() / 1000 - timestamp > maxSkewSeconds;
   return {
-    take(headers: Headers, body: string): "new" | "again" | "unsigned" {
-      if (!isSignedBySlack(headers, body, signingSecret, now())) return "unsigned";
+    isSigned(headers: Headers, body: string) {
+      return Number(timestampOf(headers)) >= forgottenBefore && isSignedBySlack(headers, body, signingSecret, now());
+    },
+    takeOnce(headers: Headers) {
       const signature = signatureOf(headers);
-      if (taken.has(signature)) return "again";
+      if (taken.has(signature)) return false;
       taken.set(signature, Number(timestampOf(headers)));
-      return "new";
+      return true;
     },
     giveBack(headers: Headers) {
       taken.delete(signatureOf(headers));
     },
     sweep() {
+      forgottenBefore = Math.max(forgottenBefore, now() / 1000 - maxSkewSeconds);
       for (const [signature, timestamp] of taken) if (isStale(timestamp)) taken.delete(signature);
     },
   };
