@@ -253,41 +253,22 @@ test("only the user's own messages and question answers in T3 count as their wor
   expect(new Set(words.map((word) => word.at))).toEqual(new Set(["2026-10-25T07:02:00Z"]));
 });
 
-test("the latest-word read stops paging back once a page holds a word of the user's, and a full read pages to the start", async () => {
-  const item = (id: string, fields: Record<string, unknown>) => ({ item: { id, startedAt: "2026-10-25T07:00:00Z", updatedAt: `2026-10-25T07:0${id.length}:00Z`, ...fields } });
+test("the latest-word read stops paging back once a page holds a word it counts, past a card an agent answered, and a full read pages to the start", async () => {
+  const item = (id: string, fields: Record<string, unknown>) => ({ item: { id, startedAt: "2026-10-25T07:00:00Z", updatedAt: "2026-10-25T07:02:00Z", ...fields } });
   const typed = (id: string, text: string) => item(id, { type: "user_message", createdBy: "user", creationSource: "web", messageId: id, text });
-  const pages: Record<string, { items: unknown[]; next?: string }> = {
-    c1: { items: [typed("m2", "Run another round")], next: "c2" },
-    c2: { items: [typed("m1", "Start the lane")] },
+  const card = (id: string, answer: string) => item(id, { type: "user_input_request", requestId: `r-${id}`, questionAnswer: { questionTextById: { "0": "Next step?" }, answers: { "0": answer } } });
+  const history = [[typed("m1", "Start the lane")], [typed("m2", "Run another round")], [card("q1", "Merge"), item("a1", { type: "assistant_message", text: "Round 2 is done." })]];
+  const resolutions = [{ thread: "mcp:thread-1", request: "r-q1", command: "mcp:5e8e5034-6aa6-412d-96d9-ccdff6d979e5" }, { thread: "mcp:thread-1", request: "r-q2", command: "0f38263e-3c0c-45c0-9c6c-1a73d6000020" }];
+  const path = "/api/orchestration/threads/mcp%3Athread-1";
+  const read = async (latest: unknown[], latestOnly: boolean) => {
+    const t3 = await stub({ shell: { projects: [], threads: [{ id: "mcp:thread-1", title: "Lane", projectId: "project", status: "idle" }] }, turnItems: { "mcp:thread-1": latest }, history: { "mcp:thread-1": history }, resolutions });
+    const words = await withT3Session((client) => readThreadWords(client, "thread-1", join(t3.home, ".t3", "userdata", "statev2.sqlite"), latestOnly), { home: t3.home });
+    return { texts: words.map((word) => word.text), reads: t3.httpReads };
   };
-  const client = (latest: unknown[]) => {
-    const asked: string[] = [];
-    return { asked, client: {
-      getShell: async () => ({ projects: [], threads: [{ id: "mcp:thread-1" }] }),
-      call: async () => ({ projects: [], threads: [] }),
-      get: async (path: string) => {
-        asked.push(path);
-        const cursor = new URL(path, "http://t3").searchParams.get("cursor");
-        if (!cursor) return { projection: { visibleTurnItems: latest }, historyCursor: "c1", hasMoreHistory: true };
-        const page = pages[cursor]!;
-        return { items: page.items, nextCursor: page.next ?? null, hasMoreHistory: Boolean(page.next) };
-      },
-    } };
-  };
-  const events = t3EventStore([]);
-  const texts = (words: { text: string }[]) => words.map((word) => word.text);
 
-  const quiet = client([item("a1", { type: "assistant_message", text: "Round 2 is done." })]);
-  expect(texts(await readThreadWords(quiet.client as never, "thread-1", events, true))).toEqual(["Run another round"]);
-  expect(quiet.asked).toHaveLength(2);
-
-  const spoke = client([typed("m3", "Stop here")]);
-  expect(texts(await readThreadWords(spoke.client as never, "thread-1", events, true))).toEqual(["Stop here"]);
-  expect(spoke.asked).toHaveLength(1);
-
-  const full = client([typed("m3", "Stop here")]);
-  expect(texts(await readThreadWords(full.client as never, "thread-1", events))).toEqual(["Start the lane", "Run another round", "Stop here"]);
-  expect(full.asked).toHaveLength(3);
+  expect(await read([item("a2", { type: "assistant_message", text: "Shall I stop?" })], true)).toEqual({ texts: ["Run another round"], reads: [`${path}/bounded`, `${path}/history?cursor=page-2`, `${path}/history?cursor=page-1`] });
+  expect(await read([card("q2", "Stop here")], true)).toEqual({ texts: ["Stop here"], reads: [`${path}/bounded`] });
+  expect(await read([typed("m3", "Stop here")], false)).toEqual({ texts: ["Start the lane", "Run another round", "Stop here"], reads: [`${path}/bounded`, `${path}/history?cursor=page-2`, `${path}/history?cursor=page-1`, `${path}/history?cursor=page-0`] });
 });
 
 test("question answers stored as option values resolve to their option labels while preserving free-text and label-only answers", async () => {

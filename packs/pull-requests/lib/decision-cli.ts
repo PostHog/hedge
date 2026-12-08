@@ -192,13 +192,12 @@ function refusingRoundAnswer(inner: ((heard: HeardAnswer) => void) | undefined):
     if (heard.source === "question" && normalized(heard.answered).startsWith(normalized(roundQuestion))) {
       const [, repository = "<owner/repo>", pr = "<n>"] = /([\w.-]+\/[\w.-]+)#(\d+)/.exec(heard.answered) ?? [];
       const card = `The user's "${heard.words}" answers a review-round card, and hedge decision record keeps no review round. `;
-      if (normalized(heard.words).startsWith(normalized(runOption))) {
+      const chose = (option: string) => [option, `${option} (Recommended)`].map(normalized).includes(normalized(heard.words));
+      if (chose(runOption)) {
         throw new Error(`${card}Pass it to the read instead: hedge proof review --repo ${repository} --pr ${pr} --override '${heard.at.slice(0, 10)} "${heard.words}"' --thread ${heard.thread}, with the --scope and --base that hedge proof printed. `
           + "Ask any design question that came with it as its own question");
       }
-      if (normalized(heard.words).startsWith(normalized(stopOption))) {
-        throw new Error(`${card}They declined another round of ${repository}#${pr}: run no read, revert or cut the unread commit, list its finding under Known issues, and report it`);
-      }
+      if (chose(stopOption)) throw new Error(`${card}They declined another round of ${repository}#${pr}: run no read, and do what the hedge proof refusal that led to the card says for a stop`);
       throw new Error(`${card}Only "${runOption}" runs a read, through hedge proof review --override. Act on their words, and ask any decision in them as its own question`);
     }
     inner?.(heard);

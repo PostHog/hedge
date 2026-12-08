@@ -123,18 +123,18 @@ function resolveAnswerText(questions: Question[] | undefined, questionId: string
   return [answer].flat().map(labelOf).join(", ");
 }
 
-const userWordAt = ({ item }: TurnItem) => (typedByUser(item) && Boolean(item.text)) || (item.type === "user_input_request" && item.questionAnswer !== undefined);
-
 export async function readThreadWords(client: T3HttpClient, value: string, statePath = t3StatePath(t3UserData(homedir())), latestOnly = false): Promise<ThreadWord[]> {
   const threadId = await resolveThreadId(client, value);
-  const items = await readTurnItems(client, threadId, (_oldest, _page, read) => !latestOnly || !read.some(userWordAt));
   const answeredInClient = questionsAnsweredInClient(statePath, threadId);
+  const answerOf = (item: TurnItem["item"]) => item.type === "user_input_request" && answeredInClient().has(item.requestId ?? "") ? item.questionAnswer : undefined;
+  const userWordAt = ({ item }: TurnItem) => (typedByUser(item) && Boolean(item.text)) || Object.keys(answerOf(item)?.answers ?? {}).length > 0;
+  const items = await readTurnItems(client, threadId, (_oldest, _page, read) => !latestOnly || !read.some(userWordAt));
   const words: ThreadWord[] = [];
   let lastAssistant = "";
   for (const { item } of items) {
     if (item.type === "assistant_message" && item.text) lastAssistant = item.text;
     if (typedByUser(item) && item.text) words.push({ thread: threadId, id: item.messageId ?? item.id ?? "", text: item.text, answered: lastAssistant.slice(0, answeredCap), at: item.updatedAt ?? item.startedAt, source: "typed" });
-    const answer = item.type === "user_input_request" && answeredInClient().has(item.requestId ?? "") ? item.questionAnswer : undefined;
+    const answer = answerOf(item);
     Object.entries(answer?.answers ?? {}).forEach(([question, text], index) => words.push({
       thread: threadId, id: `${item.id}:${index}`, text: resolveAnswerText(item.questions, question, text), answered: (answer!.questionTextById[question] ?? question).slice(0, answeredCap), at: item.updatedAt ?? item.startedAt, source: "question",
     }));

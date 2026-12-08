@@ -230,14 +230,15 @@ test("in mode auto or full, from the thread's own or the repository's grant, a r
 });
 
 test("a review-round card that names its PR in any form but owner/repo#number is refused with that form, in every mode", async () => {
-  for (const question of ["Run one more review round? [#9](https://github.com/example/product/pull/9): the review budget is spent.", "Run one more review round? #9: the budget is spent."]) {
+  for (const question of ["Run one more review round? [#9](https://github.com/example/product/pull/9): the review budget is spent.", "Run one more review round? #9: the budget is spent.", "Run one more review round? example/product#9 the budget is spent.", "Run one more review round? [#9](https://github.com/example/product/pull/9): see example/other#3: it found the same."]) {
     for (const grants of [[], [grant("full", { for: thread })]]) {
       expect(await reason(ask(question, roundChoices), granted(grants))).toContain(`a review-round card names its PR as owner/repo#number, as hedge proof printed it, such as "Run one more review round? PostHog/hedge#12: <why>"`);
     }
   }
 });
 
-test("a review-round card goes out unchecked, and the log says so, when the mode cannot be read", async () => {
+test("a review-round card goes out unchecked, and the log says so, when the mode cannot be read, but its form is checked first", async () => {
+  expect(await reason(ask("Run one more review round? #9: the budget is spent.", roundChoices), { hubDown: true })).toContain("a review-round card names its PR as owner/repo#number");
   const at = where({ hubDown: true });
   expect(await reason(ask(roundCard, roundChoices), at)).toBeUndefined();
   expect(readFileSync(join(at.home, cardLog), "utf8")).toContain("the review-round card could not be checked");

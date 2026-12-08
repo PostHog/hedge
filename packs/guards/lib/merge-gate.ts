@@ -573,7 +573,10 @@ async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: str
 }
 
 const isRoundCard = (ask: CardAsk) => normalized(ask.question).startsWith(normalized(roundQuestion));
-const roundRepository = (ask: CardAsk) => /([\w.-]+\/[\w.-]+)#\d+/.exec(ask.question)?.[1];
+function roundRepository(ask: CardAsk): string | undefined {
+  const [, repository, pr] = /^\s*\S+(?:\s+\S+){4}\s+([\w.-]+\/[\w.-]+)#(\d+):/.exec(ask.question) ?? [];
+  return repository && normalized(ask.question).startsWith(normalized(`${roundQuestion} ${repository}#${pr}:`)) ? repository : undefined;
+}
 const roundCardReason = (repository: string, mode: Mode, person: string) => `Hedge blocked this card: this thread runs ${repository} in mode ${mode}, where you decide each review round within the caps that hedge proof review --help prints, and ${person} sees no round card. `
   + "Run the read with --agent '<your reason>' while the caps allow one. A refusal at the ceiling is a stop, not a card: revert or cut the unread commit, list its finding under Known issues, and report it. "
   + `Ask this card only right after ${person} asks for another round in a message they type in this thread.`;
@@ -583,10 +586,10 @@ const roundCardForm = `Hedge blocked this card: a review-round card names its PR
 async function roundCardCheck(asks: CardAsk[], io: GateIO, person: string): Promise<CardCheck> {
   const rounds = asks.filter(isRoundCard);
   if (!rounds.length) return {};
+  if (rounds.some((ask) => !roundRepository(ask))) return { refusal: roundCardForm };
   const events = await io.ledger();
   for (const ask of rounds) {
-    const repository = roundRepository(ask);
-    if (!repository) return { refusal: roundCardForm };
+    const repository = roundRepository(ask)!;
     const mode = io.mode ? await io.mode(repository, events) : "supervised";
     if (mode === "supervised") continue;
     const latest = (await io.words?.() ?? []).at(-1);
