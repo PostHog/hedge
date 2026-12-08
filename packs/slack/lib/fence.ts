@@ -1,19 +1,20 @@
-const backtickLike = new Set(["`", "ˋ", "ˎ", "˴", "`", "‵", "｀"]);
-const tildeLike = new Set(["~", "˜", "˷", "⁓", "∼", "〜", "～"]);
+const invisible = /[\p{Cf}\p{Mn}\p{Me}]/u;
+const plain = /[\p{Lu}\p{Ll}\p{Lt}\p{Lo}\p{N}\s\p{Extended_Pictographic}\x20-\x7e]/u;
 
-function longestRun(text: string, marks: Set<string>) {
+function longestRun(text: string, mark: string) {
   let longest = 0;
   let run = 0;
   for (const character of text) {
-    run = marks.has(character) ? run + 1 : 0;
+    if (invisible.test(character)) continue;
+    run = character === mark || !plain.test(character) ? run + 1 : 0;
     if (run > longest) longest = run;
   }
   return longest;
 }
 
-export function fenceFor(text: string) {
-  const ticks = longestRun(text, backtickLike);
-  const tildes = longestRun(text, tildeLike);
+function fenceFor(text: string) {
+  const ticks = longestRun(text, "`");
+  const tildes = longestRun(text, "~");
   return ticks <= tildes ? "`".repeat(Math.max(3, ticks + 1)) : "~".repeat(Math.max(3, tildes + 1));
 }
 

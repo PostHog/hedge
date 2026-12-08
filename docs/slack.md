@@ -107,9 +107,9 @@ reaches the hub within a second, and the hub needs no public address.
    The prompt quotes the Slack thread as data. Only your message is the task,
    and the thread asks you before anything other people see. The prompt names
    your Slack member ID: only a message from that ID is yours, also when
-   another person shows the same name. It fences another person's message so
-   that no run of backticks or tildes in it, look-alike characters included,
-   can end the fence.
+   another person shows the same name. It fences another person's message
+   with a fence longer than any run of backticks, tildes or non-ASCII
+   symbols in it. Invisible characters do not break a run.
 3. The shared app's bot reacts with `:eyes:`. The thread's first title is the
    start of your message. A reaction on another person's message gets the
    first title `Slack: reaction in <channel ID>`, never that person's words.
@@ -558,8 +558,11 @@ The picked thread gets one message with:
   Slack, nothing is sent, and the answer says why;
 - a note when Slack shows that the message was edited. The hub sends the
   text only when it is the same text that the router saved when you chose
-  the message. When the message changed after you chose it, the hub sends
-  nothing, and the answer says that the message changed after you chose it;
+  the message. It checks this before and after it reads the Slack thread.
+  When the message changed after you chose it, the hub sends nothing, and
+  the answer says that the message changed after you chose it. When the hub
+  cannot check it, such as for a message longer than the router keeps, it
+  sends nothing and says so;
 - at most 40,000 characters of the message. A longer message is cut, with a
   note to open it in Slack for the original;
 - your instructions, when you wrote some. Without them, the thread takes the
@@ -693,7 +696,8 @@ has no link. The link uses the thread's first title until T3 gives the thread
 its own; the trigger waits up to 60 seconds for that title. A title that
 looks like it holds a secret or a reply token shows as "Open thread", and a
 link whose URL does is left out. The link drops invisible format
-characters from the title, such as a right-to-left override. A thread whose link is not on
+characters from the title, such as a right-to-left override, and keeps
+joiners. A thread whose link is not on
 `app.t3.codes` gets no link. The reply posts in each case.
 
 Hedge tries each post once. A line that starts with `Posted the reply in the

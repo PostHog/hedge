@@ -538,6 +538,7 @@ describe("a reply token for a T3 thread", () => {
     ["a title split inside an emoji at 200 characters keeps no half of it", threadUrl, `${"x".repeat(198)}\u{1F994}${"y".repeat(10)}`, { url: threadUrl, label: `${"x".repeat(198)}…` }],
     ["a title with a lone half of an emoji drops that half", threadUrl, "Checkout \uD83E", { url: threadUrl, label: "Checkout" }],
     ["a title with a right-to-left override or another format character drops it", threadUrl, "Slack: ‮Security notice​: sign in⁦ again", { url: threadUrl, label: "Slack: Security notice: sign in again" }],
+    ["a title with a joined emoji keeps the joiner", threadUrl, "Fix the \u{1F469}\u200D\u{1F4BB} build", { url: threadUrl, label: "Fix the \u{1F469}\u200D\u{1F4BB} build" }],
   ])("%s, and the reply still posts", async (_, url, title, link) => {
     const rig = await issuing({ answers: [{ threadId: "thread-1", where: "this machine", ...(url ? { url } : {}) }], title: async () => title });
     await rig.admit(reaction("t3code"));

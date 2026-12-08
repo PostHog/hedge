@@ -48,7 +48,7 @@ type Followed = {
 type WisprLook = "plan" | "keep" | "drop";
 type Saved = { team: string; user: string; at: number };
 export type PendingShortcut = {
-  eventId: string; team: string; user: string; router: string; signingKey: string; channel: string; ts: string; target: string; messageHash: string; instruction?: string; since: number;
+  eventId: string; team: string; user: string; router: string; signingKey: string; channel: string; ts: string; target: string; messageHash?: string; instruction?: string; since: number;
   dispatched?: true; routeKind?: string; threadTitle?: string; threadUrl?: string;
 };
 type State = {
@@ -561,7 +561,7 @@ async function start(trigger: Trigger, key: string, pending: Pending, deps: Trig
   const initialStatus = spinner ? await postInitialStatus(key, trigger, statusKey, deps) : undefined;
   if (spinner && deps.stop?.aborted) return stopping;
   if (!markSent(key, deps, true, trigger)) return newerRevision();
-  return launchWith(key, launching, deps, { name: titleOf(trigger, message.text ?? "", deps.owner.emoji), text: prompt(deps.owner, trigger, message.text ?? "", permalink, read, reply, level, initialStatus), thread: message.thread_ts, incident: isIncident(message, deps.owner), threadKey, statusKey });
+  return launchWith(key, launching, deps, { name: title(trigger, message.text ?? "", deps.owner.emoji), text: prompt(deps.owner, trigger, message.text ?? "", permalink, read, reply, level, initialStatus), thread: message.thread_ts, incident: isIncident(message, deps.owner), threadKey, statusKey });
 }
 
 type Sending = { message: MarkedMessage; permalink: string; read: Read; threadKey: string; target: Target };
@@ -1050,11 +1050,8 @@ function reply(trigger: Trigger, key: string, thread: string | undefined, deps: 
   return feedbackFor(trigger, key, deps).tell(thread, parts);
 }
 
-function titleOf(trigger: Trigger, text: string, emoji: string): string {
-  return trigger.kind === "reaction" ? `Slack: reaction in ${trigger.channel}` : title(text, emoji);
-}
-
-function title(text: string, emoji: string): string {
+function title(trigger: Trigger, text: string, emoji: string): string {
+  if (trigger.kind === "reaction") return `Slack: reaction in ${trigger.channel}`;
   const words = text.replaceAll(`:${emoji}:`, "").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
   return `Slack: ${wellFormed(words.slice(0, 60)) || "look at this"}`;
 }
@@ -1234,9 +1231,9 @@ const isSteered = (entry: Record<string, unknown>) =>
   && (entry.titleConfirmed === undefined || entry.titleConfirmed === true);
 const optionalText = (value: unknown) => value === undefined || typeof value === "string";
 const isPendingShortcut = (entry: Record<string, unknown>) =>
-  ["eventId", "team", "user", "router", "signingKey", "channel", "ts", "target", "messageHash"].every((field) => typeof entry[field] === "string" && !!entry[field])
+  ["eventId", "team", "user", "router", "signingKey", "channel", "ts", "target"].every((field) => typeof entry[field] === "string" && !!entry[field])
   && typeof entry.since === "number" && Number.isFinite(entry.since) && (entry.dispatched === undefined || entry.dispatched === true)
-  && optionalText(entry.instruction) && optionalText(entry.routeKind) && optionalText(entry.threadTitle) && optionalText(entry.threadUrl);
+  && optionalText(entry.messageHash) && optionalText(entry.instruction) && optionalText(entry.routeKind) && optionalText(entry.threadTitle) && optionalText(entry.threadUrl);
 const isOwned = (entry: Record<string, unknown>) => !!(entry.markedBy && entry.markedTeam && entry.startedAt && entry.source && entry.capturedHash);
 const keptWhere = <T>(entries: Record<string, Record<string, unknown>>, keep: (entry: Record<string, unknown>) => boolean) => Object.fromEntries(Object.entries(entries).filter(([, entry]) => keep(entry))) as Record<string, T>;
 const droppedWhere = (entries: Record<string, Record<string, unknown>>, keep: (entry: Record<string, unknown>) => boolean) => Object.keys(entries).filter((key) => !keep(entries[key]!));
