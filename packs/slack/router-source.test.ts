@@ -148,7 +148,7 @@ describe("the hub's connection to the router", () => {
     await running;
 
     expect(log.lines.filter((line) => line.includes("starts nothing")).map((line) => line.replace(/^\S+ /, ""))).toEqual(["C1:100.2: starts nothing: Slack does not show the owner's :t3code: there"]);
-    expect(launched).toEqual([expect.objectContaining({ title: "Slack: checkout is broken" })]);
+    expect(launched).toEqual([expect.objectContaining({ title: "Slack: reaction in C1" })]);
     expect(slack.notReads()).toEqual([]);
     expect(slack.method("reactions.get").slice(0, 2).map((call) => call.token)).toEqual([`Bearer ${saved.userToken}`, `Bearer ${saved.userToken}`]);
     const hub = await TestHub.connect(new URL(saved.router), await savedKeys(saved));

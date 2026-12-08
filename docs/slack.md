@@ -105,9 +105,18 @@ reaches the hub within a second, and the hub needs no public address.
    - otherwise, in a scratch folder on this machine's T3 Code.
 
    The prompt quotes the Slack thread as data. Only your message is the task,
-   and the thread asks you before anything other people see.
-3. The shared app's bot reacts with `:eyes:`. T3 writes the thread's title from its
-   first message. When that title is set, or after 60 seconds, the trigger
+   and the thread asks you before anything other people see. The prompt names
+   your Slack member ID: only a message from that ID is yours, also when
+   another person shows the same name. It fences another person's message
+   with backticks or tildes, longer than any run, within one line of the
+   message, of characters other than letters and digits. Only the other
+   fence mark also ends a run. When the fence would make the prompt too
+   long for T3, Hedge cuts the message and says to read the rest with
+   `slack_read_thread`.
+3. The shared app's bot reacts with `:eyes:`. The thread's first title is the
+   start of your message. A reaction on another person's message gets the
+   first title `Slack: reaction in <channel ID>`, never that person's words.
+   T3 writes the thread's title from its first message. When that title is set, or after 60 seconds, the trigger
    posts an ephemeral reply, which only you see, with the thread's link on
    `app.t3.codes` and its title. On a node or a box, it reads the title there
    with `hedge slack-trigger title`. When it cannot read the title, the reply
@@ -171,8 +180,8 @@ the first search after the check passes looks back 15 minutes.
 
 1. Every 2 minutes on weekdays within your paging hours, and in the 15
    minutes before them, the pager searches Slack for messages that mention
-   your member ID: first in public channels, then in private channels,
-   direct messages, and group messages. Each search starts 5 minutes before
+   your member ID: first in the public channels you are a member of, then
+   in private channels, direct messages, and group messages. Each search starts 5 minutes before
    the end of the last search that worked, or 15 minutes back the first
    time, and never more than 3 days back. So the first search of a day finds
    the mentions from the night and the weekend. A message from a bot, from
@@ -195,20 +204,37 @@ the first search after the check passes looks back 15 minutes.
    on another read is still said.
 3. Otherwise it gives Haiku (`claude-haiku-5-5`, high effort) the
    conversation around the mention three times, with the prompt in
-   `packs/slack/lib/pager-gate.md`. When 2 of the 3 answers say page, it runs
-   `hedge page` with the key `mention:<channel>:<ts>`. The title names the
-   author and the channel. The description holds the message, Haiku's reason,
-   the minutes without an answer, and the link to the message, which is also
-   the source URL. For a private mention, the title says "a private
-   conversation" and still names the author, and the description holds only
-   the minutes and the link. So the page leaves out the channel name, the
-   message, and Haiku's reason. Haiku still sees the conversation around the mention, and
+   `packs/slack/lib/pager-gate.md`. Haiku sees each message on one line,
+   tagged from the author's member ID: `(recipient)` for yours and
+   `(other, <member ID>)` for everyone else's, since anyone can take your
+   name. The last line says whether you posted after the mention. Each answer
+   also says whether Haiku thinks you already answered, and whether it would
+   page if you had not. An answer that says both counts as a vote to page.
+   The pager reads Slack for your answer before Haiku judges and again right
+   before it pages, and a post from your member ID after the mention stops
+   the page at either read. So a vote can only page against an answer from
+   before the mention or a forged one. An answer you posted before the
+   mention, such as "on it, no need to page", does not stop a later
+   mention's page.
+   When 2 of the 3 answers say page, it runs
+   `hedge page` with the key `mention:<channel>:<ts>`. The title is
+   "Mention in #<channel>". The description holds the author's name with
+   their member ID, the message, Haiku's reason, the minutes without an
+   answer, and the link to the message, which is also the source URL. For a
+   private mention, the title says "a private conversation", and the
+   description holds only the author, the minutes, and the link. So the page
+   leaves out the channel name, the message, and Haiku's reason. Haiku still sees the conversation around the mention, and
    the reason of each answer is in `mention-pager.jsonl` on the machine. It
    then stops judging that mention. A call that fails is tried once more.
-4. It pages each channel at most once in 3 hours. It pages only Monday to
+4. It pages at most 3 times in an hour, at most once in an hour for each
+   author, and at most once in 3 hours for each author in a channel. Another
+   author's mention in the same channel still pages. A send counts once per
+   mention, also when it failed, since a lost answer can hide a page that
+   went out. It pages only Monday to
    Friday, from `slack.pagerFrom` (default 5) to `slack.pagerUntil` (default
-   21) o'clock in `slack.pagerTimeZone`. Outside those hours, and inside the
-   3 hours, it only logs, and the next checkpoint judges again.
+   21) o'clock in `slack.pagerTimeZone`. Outside those hours, and past
+   those limits, it only logs (`quiet` or `suppressed`), and the next
+   checkpoint judges again.
 5. After a page, also one whose send failed, it reads Slack for your answer
    every 2 minutes, at any hour, for 3 days. Right before it pages, it reads
    Slack once more. When you answer, it runs `hedge page --resolve` with the
@@ -259,12 +285,13 @@ Haiku sees more in two cases:
   check. It tells Haiku that none of them are yours only when it could read
   every one.
 
-When fewer than 2 calls of a check answer in an alert channel, it pages
+When fewer than 2 calls of a check answer in a channel of
+`slack.pagerAlertChannels` (names or IDs, empty by default; an ID still
+matches after the channel is renamed), it pages
 "Pager could not judge a mention in #<channel>", with the same limits. That
-page names the author and links the message, without its text. An alert
-channel has a name that starts with `inc-`, or that has one of the words
-`alert`, `alerts`, `security`, `incident`, or `incidents`. In other channels it
-only logs the failure and judges again at the next checkpoint.
+page names the author with their member ID and links the message, without
+its text. In other channels it only logs the failure and judges again at the
+next checkpoint.
 
 When a pager setting is wrong, such as an unknown time zone, the Slack trigger
 runs without the pager and logs `mention pager off:` with the reason.
@@ -550,12 +577,21 @@ The picked thread gets one message with:
   takes the author, the edit mark, the Slack thread, and the link from Slack
   too. When Slack does not confirm the message, or the hub cannot reach
   Slack, nothing is sent, and the answer says why;
-- a note when Slack shows that the message was edited. The thread gets the
-  current text;
-- at most 40,000 characters of the message. A longer message is cut, with a
-  note to open it in Slack for the original;
+- a note when Slack shows that the message was edited. The hub sends the
+  text only when it is the same text that the router saved when you chose
+  the message. It checks this before and after it reads the Slack thread.
+  When the message changed after you chose it, the hub sends nothing, and
+  the answer says that the message changed after you chose it. When the hub
+  cannot check it, such as for a message longer than the router keeps, it
+  sends nothing and says so;
+- the whole message, up to 40,000 UTF-16 code units, where an emoji can
+  count as two. The router keeps no more, so the hub sends nothing for a
+  longer message, as above;
 - your instructions, when you wrote some. Without them, the thread takes the
-  message as added context and asks you before anything other people see;
+  message as added context and asks you before anything other people see.
+  The message and the Slack thread are only material for your instructions,
+  and the prompt names your Slack member ID, so a person who shows your name
+  is not taken for you;
 - the whole Slack thread, when the Slack MCP can read it. The hub cuts a
   transcript at 60,000 characters, and cuts it further so that the whole
   message stays within 115,000 characters. When the read fails, the message
@@ -681,7 +717,9 @@ The trigger adds it once T3 answers the start, so a reply sent before that
 has no link. The link uses the thread's first title until T3 gives the thread
 its own; the trigger waits up to 60 seconds for that title. A title that
 looks like it holds a secret or a reply token shows as "Open thread", and a
-link whose URL does is left out. A thread whose link is not on
+link whose URL does is left out. The link drops invisible format
+characters from the title, such as a right-to-left override, and keeps
+joiners. A thread whose link is not on
 `app.t3.codes` gets no link. The reply posts in each case.
 
 Hedge tries each post once. A line that starts with `Posted the reply in the

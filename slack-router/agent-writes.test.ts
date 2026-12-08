@@ -395,6 +395,21 @@ describe("a sticky status", () => {
     expect(await write(hub, id, status("edit", 3))).toEqual({ ok: true });
   });
 
+  test("with the default limits, one person's 13th status edit in a minute is refused, while another person's edit goes through", async () => {
+    const { one, hub, database } = await setup();
+    const { hub: otherHub } = await connectPairedHub(one, { ...other, writes: true });
+    await database`UPDATE user_settings SET visible_replies = 1`;
+    const id = await marked(one, hub);
+    const otherId = await marked(one, otherHub, reactionAdded(other.team, other.user));
+    const keys = Array.from({ length: 13 }, (_, at) => at + 1);
+    for (const n of keys) expect(await write(hub, id, status("start", n))).toEqual({ ok: true });
+    expect(await write(otherHub, otherId, status("start"))).toEqual({ ok: true });
+    one.clock.advance(60_000);
+    for (const n of keys.slice(0, 12)) expect(await write(hub, id, status("edit", n))).toEqual({ ok: true });
+    expect(await write(hub, id, status("edit", 13))).toEqual({ ok: false, code: "rate_limited", message: "the router allows at most 12 status edits per minute per person" });
+    expect(await write(otherHub, otherId, status("edit"))).toEqual({ ok: true });
+  });
+
   test("a Slack Retry-After past two minutes holds status edits for two minutes, not for Slack's whole wait, and tells the hub two minutes", async () => {
     const { one, hub } = await setup();
     const id = await marked(one, hub);
