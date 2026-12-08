@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 const maxSkewSeconds = 5 * 60;
+const keptMs = 2 * maxSkewSeconds * 1000;
 
 export type SlackSignatures = ReturnType<typeof createSlackSignatures>;
 
@@ -15,17 +16,16 @@ function isSignedBySlack(headers: Headers, body: string, signingSecret: string, 
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
-export function createSlackSignatures(signingSecret: string, now: () => number) {
-  const taken = new Map<string, number>();
-  let forgottenThrough = 0;
+export function createSlackSignatures(signingSecret: string, now: () => number, monotonic: () => number) {
+  const taken = new Map<string, { timestamp: number; takenAt: number }>();
   return {
     isSigned(headers: Headers, body: string) {
-      return Number(timestampOf(headers)) > forgottenThrough && isSignedBySlack(headers, body, signingSecret, now());
+      return isSignedBySlack(headers, body, signingSecret, now());
     },
     takeOnce(headers: Headers) {
       const signature = signatureOf(headers);
       if (taken.has(signature)) return false;
-      taken.set(signature, Number(timestampOf(headers)));
+      taken.set(signature, { timestamp: Number(timestampOf(headers)), takenAt: monotonic() });
       return true;
     },
     giveBack(headers: Headers) {
@@ -33,11 +33,8 @@ export function createSlackSignatures(signingSecret: string, now: () => number) 
     },
     sweep() {
       const staleBefore = now() / 1000 - maxSkewSeconds;
-      for (const [signature, timestamp] of taken) {
-        if (timestamp >= staleBefore) continue;
-        taken.delete(signature);
-        forgottenThrough = Math.max(forgottenThrough, timestamp);
-      }
+      const takenBefore = monotonic() - keptMs;
+      for (const [signature, { timestamp, takenAt }] of taken) if (timestamp < staleBefore && takenAt < takenBefore) taken.delete(signature);
     },
   };
 }

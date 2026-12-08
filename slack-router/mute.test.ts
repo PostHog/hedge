@@ -1463,7 +1463,7 @@ describe("a channel ID change from Slack", () => {
   const signingSecret = "test-signing-secret";
   const received = (now: number, results: boolean[] = []) => {
     const moved: [string, string, string, number][] = [];
-    const events = createSlackEvents({ signatures: createSlackSignatures(signingSecret, () => now), team, monotonic: () => 0, counts: createCounts(() => 0, () => undefined), routes: { deliver: () => true }, home: { opened: () => undefined, mentioned: () => undefined }, channelMoved: async (...args) => Boolean(moved.push(args)) && (results.shift() ?? true) });
+    const events = createSlackEvents({ signatures: createSlackSignatures(signingSecret, () => now, () => 0), team, monotonic: () => 0, counts: createCounts(() => 0, () => undefined), routes: { deliver: () => true }, home: { opened: () => undefined, mentioned: () => undefined }, channelMoved: async (...args) => Boolean(moved.push(args)) && (results.shift() ?? true) });
     let n = 0;
     const send = (event: Record<string, unknown>, envelope: Record<string, unknown> = {}) => {
       const body = JSON.stringify({ type: "event_callback", team_id: team, event_id: `Ev${(n += 1)}`, event, ...envelope });

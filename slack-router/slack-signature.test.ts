@@ -115,7 +115,7 @@ describe("a signed request sent again", () => {
     expect(await hub.nextOf("event")).toMatchObject({ id: mark.event_id });
   });
 
-  test("after its 5 minutes stays refused when the router's wall clock moves back, so a forgotten signature never runs again", async () => {
+  test("after its 5 minutes stays refused when the router's wall clock moves back within 10 minutes of taking it", async () => {
     const { one } = await setup();
     const click = signedNow(one, formOf(homeClick(team, person.user, "on", "1700000300.000001")));
     expect((await postTo(one, "/slack/interactions", click)).status).toBe(200);
@@ -127,12 +127,20 @@ describe("a signed request sent again", () => {
     expect((await postTo(one, "/slack/interactions", click)).status).toBe(401);
   });
 
+  test("stays refused while its timestamp is still fresh on a wall clock that moved back, however long ago the router took it", async () => {
+    const { one } = await setup();
+    const click = signedNow(one, formOf(homeClick(team, person.user, "on", "1700000300.000001")));
+    expect((await postTo(one, "/slack/interactions", click)).status).toBe(200);
+    one.clock.time -= 10 * 60_000;
+    one.clock.advance(11 * 60_000);
+    expect((await postTo(one, "/slack/interactions", click)).status).toBe(401);
+  });
+
   test("never refuses a fresh click after the router's wall clock jumped ahead and came back", async () => {
     const { one, database } = await setup();
     expect((await postTo(one, "/slack/interactions", signedNow(one, formOf(homeClick(team, person.user, "on", "1700000300.000001"))))).status).toBe(200);
     one.clock.advance(6 * 60_000);
     one.clock.time -= 6 * 60_000;
-    one.clock.advance(1_000);
     expect((await postTo(one, "/slack/interactions", signedNow(one, formOf(homeClick(team, person.user, "off", "1700000301.000001"))))).status).toBe(200);
     expect(await visibleRepliesOf(database)).toEqual([{ visible_replies: 0 }]);
   });
