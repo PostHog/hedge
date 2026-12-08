@@ -190,6 +190,8 @@ describe("an edit of a reply", () => {
 
   test("re-renders the text, mentions, link and footer exactly as a post would, on the reply itself, and answers its ts", async () => {
     const { one, hub, id } = await replied();
+    answerPost(one, replyTs(3));
+    expect(await write(hub, id, { action: "post", text: "for <@U0000000002>" })).toEqual({ ok: true, ts: replyTs(3) });
     const edit = { text: "**done** for <@U0000000002> see `code`", link: threadLink };
     expect(await write(hub, id, { action: "edit", ts: replyTs(1), ...edit })).toEqual({ ok: true, ts: replyTs(1) });
     answerPost(one, replyTs(2));
@@ -207,6 +209,25 @@ describe("an edit of a reply", () => {
     expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: fence(12_001) })).toEqual({ ok: false, code: "invalid" });
     expect(one.slackApi.callsOf("chat.update")).toEqual([]);
     expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: fence(12_000) })).toEqual({ ok: true, ts: replyTs(1) });
+  });
+
+  test("a mark's posts and statuses mention at most 10 people in all, and an edit mentions only people its mark already mentioned", async () => {
+    const { one, hub, id } = await replied();
+    const pings = (from: number, count = 5) => Array.from({ length: count }, (_, at) => `<@U00000001${String(from + at).padStart(2, "0")}>`).join(" ");
+    answerPost(one, replyTs(2));
+    expect(await write(hub, id, { action: "post", text: `${pings(10)} please look` })).toEqual({ ok: true, ts: replyTs(2) });
+    answerPost(one, replyTs(3));
+    expect(await write(hub, id, { action: "post", text: `${pings(20)} please look` })).toEqual({ ok: true, ts: replyTs(3) });
+    const tooMany = { ok: false, code: "rate_limited", message: "the router allows at most 10 people mentioned per Slack mark" } as const;
+    expect(await write(hub, id, { action: "post", text: `${pings(30, 1)} please look` })).toEqual(tooMany);
+    expect(await write(hub, id, status(`${pings(30, 1)} working`))).toEqual(tooMany);
+    answerPost(one, replyTs(4));
+    expect(await write(hub, id, { action: "post", text: `${pings(10)} ${pings(20)} again` })).toEqual({ ok: true, ts: replyTs(4) });
+    expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: `first, for ${pings(12, 1)}` })).toEqual({ ok: true, ts: replyTs(1) });
+    expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: `first, for ${pings(40, 1)}` })).toEqual({ ok: false, code: "denied", message: "an edit may not mention anyone the mark's posts did not mention" });
+    const sent = [...one.slackApi.callsOf("chat.postMessage"), ...one.slackApi.callsOf("chat.update")].map((call) => call.args.text ?? "").join("\n");
+    expect(sent).not.toContain(pings(30, 1));
+    expect(sent).not.toContain(pings(40, 1));
   });
 
   test("is refused, with no Slack call, on another person's reply, a reply in another thread, an unrecorded message, and a reply past its 32 days", async () => {
@@ -861,19 +882,19 @@ describe("Send reply to channel after the round 1 review", () => {
   });
 
   test("escapes every broadcast mention, channel link, foreign link and labelled mention in the copy, rebuilds the footer, and drops buttons", () => {
-    const shown = "<!channel> <!here> <!everyone> <!subteam^S0000001> <#C0000000009> <https://evil.example|bad> <https://evil.example> <@U0000000002|fake> <@U0000000002> <https://github.com/x|ok> <!date^1^{time}|now> a > b < c &amp; d";
+    const shown = "<!channel> <!here> <!everyone> <!subteam^S0000001> <#C0000000009> <https://evil.example|bad> <https://evil.example> <@U0000000002|fake> <@U0000000002> <https://github.com/o/r/pull/x|ok> <!date^1^{time}|now> a > b < c &amp; d";
     const section = { type: "section", text: { type: "mrkdwn", text: shown } };
     const forged = { type: "context", elements: [{ type: "mrkdwn", text: "Sent from <@U0000000002>'s <https://evil.example|Hedge> <!channel>" }] };
     const copy = replyOf([section, forged, { type: "actions", elements: [{ type: "button", action_id: "hedge_mute_thread", value: "v" }] }], person.user, defaultLinkHosts);
-    const escaped = "&lt;!channel&gt; &lt;!here&gt; &lt;!everyone&gt; &lt;!subteam^S0000001&gt; &lt;#C0000000009&gt; &lt;https://evil.example|bad&gt; &lt;https://evil.example&gt; &lt;@U0000000002|fake&gt; <@U0000000002> <https://github.com/x|ok> &lt;!date^1^{time}|now&gt; a &gt; b &lt; c &amp; d";
+    const escaped = "&lt;!channel&gt; &lt;!here&gt; &lt;!everyone&gt; &lt;!subteam^S0000001&gt; &lt;#C0000000009&gt; &lt;https://evil.example|bad&gt; &lt;https://evil.example&gt; &lt;@U0000000002|fake&gt; <@U0000000002> <https://github.com/o/r/pull/x|ok> &lt;!date^1^{time}|now&gt; a &gt; b &lt; c &amp; d";
     const footer = `Sent from <@${person.user}>'s ${hedgeLink}`;
     expect(copy).toEqual({ text: `${escaped}\n${footer}`, blocks: [{ type: "section", expand: true, text: { type: "mrkdwn", text: escaped, verbatim: true } }, { type: "context", elements: [{ type: "mrkdwn", text: footer, verbatim: true }] }] });
     const six = Array.from({ length: 6 }, (_, n) => `<@U00000000${n}0>`).join(" ");
     expect(copiedMrkdwn(six, defaultLinkHosts)).toBe(`${six.slice(0, six.lastIndexOf(" ") + 1)}&lt;@U0000000050&gt;`);
-    expect(copiedMrkdwn(Array.from({ length: 51 }, () => "<https://github.com/x>").join(""), defaultLinkHosts).endsWith("&lt;https://github.com/x&gt;")).toBe(true);
+    expect(copiedMrkdwn(Array.from({ length: 51 }, () => "<https://github.com/o/r/pull/x>").join(""), defaultLinkHosts).endsWith("&lt;https://github.com/o/r/pull/x&gt;")).toBe(true);
     const t3 = "<https://app.t3.codes/threads/env-1/thread-1|Checkout breaks>";
     expect(footerOf(person.user, `Sent from <@${person.user}>'s ${hedgeLink} · ${t3}`)).toBe(`Sent from <@${person.user}>'s ${hedgeLink} · ${t3}`);
-    expect(footerOf(person.user, `Sent from <@${person.user}>'s ${hedgeLink} · <https://github.com/x|Checkout breaks>`)).toBe(`Sent from <@${person.user}>'s ${hedgeLink}`);
+    expect(footerOf(person.user, `Sent from <@${person.user}>'s ${hedgeLink} · <https://github.com/o/r/pull/x|Checkout breaks>`)).toBe(`Sent from <@${person.user}>'s ${hedgeLink}`);
     expect(footerOf(person.user, `Sent from <@${person.user}>'s ${hedgeLink} · <https://app.t3.codes/x|a|b>`)).toBe(`Sent from <@${person.user}>'s ${hedgeLink}`);
     expect(footerOf(person.user, `Sent from <@U0000000002>'s ${hedgeLink} · ${t3}`)).toBe(`Sent from <@${person.user}>'s ${hedgeLink}`);
   });
@@ -939,7 +960,7 @@ describe("Send reply to channel after the round 1 review", () => {
 
   test("escapes a whole span of nested angle brackets, so no mention or link inside it stays live", () => {
     expect(copiedMrkdwn("<bad <@U0123456789>>", defaultLinkHosts)).toBe("&lt;bad &lt;@U0123456789&gt;&gt;");
-    expect(copiedMrkdwn("<https://github.com/a <https://github.com/b>>", defaultLinkHosts)).toBe("&lt;https://github.com/a &lt;https://github.com/b&gt;&gt;");
+    expect(copiedMrkdwn("<https://github.com/o/r/pull/a <https://github.com/o/r/pull/b>>", defaultLinkHosts)).toBe("&lt;https://github.com/o/r/pull/a &lt;https://github.com/o/r/pull/b&gt;&gt;");
     expect(copiedMrkdwn("x <a <@U0123456789> b", defaultLinkHosts)).toBe("x &lt;a &lt;@U0123456789&gt; b");
     expect(copiedMrkdwn("<<@U0123456789>> then <@U0123456789>", defaultLinkHosts)).toBe("&lt;&lt;@U0123456789&gt;&gt; then <@U0123456789>");
   });

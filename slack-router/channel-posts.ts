@@ -4,7 +4,7 @@ import { actionTsOf, clickDeadlineMs } from "./home.ts";
 import { isLocal, isThreaded, mrkdwnOf, muteButtonLifetimeMs, muteButtonSkewMs, muteClickLimits, whereOf } from "./mute.ts";
 import { eventKey, type Person } from "./routes.ts";
 import { retrySecondsOf, type SlackAnswer, type SlackCall } from "./slack-api.ts";
-import { checkedHref, isUserMention, postLengthLimit, postLinkLimit, postMentionLimit, renderPostLink } from "./slack-text.ts";
+import { allowsLinkTo, checkedHref, isUserMention, postLengthLimit, postLinkLimit, postMentionLimit, renderPostLink } from "./slack-text.ts";
 import { trustedActorOf } from "./shortcuts.ts";
 import type { After, ChannelPostsToggle, Store } from "./store.ts";
 import { hedgeLink, isSlackTs, mayHaveSent, quiet, writeBudgetMs } from "./writes.ts";
@@ -57,7 +57,7 @@ function pickedOf(payload: Record<string, unknown>): Picked | undefined {
   return { channel: channel.id, ts: message.ts, ...(isSlackTs(message.thread_ts) ? { threadTs: message.thread_ts } : {}), blocks: message.blocks, once };
 }
 
-function keptTag(inner: string, hosts: ReadonlySet<string>, seen: { mentions: Set<string>; links: number }) {
+function keptTag(inner: string, allowsLink: Parameters<typeof checkedHref>[1], seen: { mentions: Set<string>; links: number }) {
   if (isUserMention(inner)) {
     const user = inner.slice(1);
     if (!seen.mentions.has(user) && seen.mentions.size >= postMentionLimit) return undefined;
@@ -69,13 +69,13 @@ function keptTag(inner: string, hosts: ReadonlySet<string>, seen: { mentions: Se
   const href = bar === -1 ? inner : inner.slice(0, bar);
   const label = bar === -1 ? undefined : inner.slice(bar + 1);
   if (label !== undefined && (label.trim() === "" || label.includes("|"))) return undefined;
-  if (seen.links >= postLinkLimit || checkedHref(href.replaceAll("&amp;", "&"), (host) => hosts.has(host)) !== href) return undefined;
+  if (seen.links >= postLinkLimit || checkedHref(href.replaceAll("&amp;", "&"), allowsLink) !== href) return undefined;
   seen.links += 1;
   return `<${inner}>`;
 }
 
 export function copiedMrkdwn(text: string, hosts: readonly string[]) {
-  const allowed = new Set(hosts);
+  const allowsLink = allowsLinkTo(hosts);
   const seen = { mentions: new Set<string>(), links: 0 };
   let copied = "";
   let at = 0;
@@ -103,7 +103,7 @@ export function copiedMrkdwn(text: string, hosts: readonly string[]) {
     }
     close -= 1;
     const inner = text.slice(at + 1, close);
-    copied += keptTag(inner, allowed, seen) ?? `&lt;${inner}&gt;`;
+    copied += keptTag(inner, allowsLink, seen) ?? `&lt;${inner}&gt;`;
     at = close + 1;
   }
   return copied;

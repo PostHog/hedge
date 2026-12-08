@@ -5,13 +5,13 @@ import { channelPostsElement, channelPostsKeyOf } from "./channel-posts-button.t
 import { issuedAtOf, muteActions, muteElement, type MuteButton } from "./mute-button.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import { retrySecondsOf, type SlackAnswer, type SlackCall } from "./slack-api.ts";
-import { renderEphemeral, renderPost, renderPostLink } from "./slack-text.ts";
+import { mentionsIn, renderEphemeral, renderPost, renderPostLink } from "./slack-text.ts";
 import { type After, type BotPost, type ClaimedEdit, markLifetimeMs, type RecordedBotPost, statusLifetimeMs, type StatusPlace, type StatusRow, type Store, type ThreadPlace, type WriteMark } from "./store.ts";
 import type { AgentReaction, BotReaction, FrameSocket, RouterWriteAction, WriteFrame, Written } from "./wire.ts";
 
 export const writeBudgetMs = 12_000;
 export const movedChannelsLimit = 10_000;
-export const writeLimits = { perSocket: 5, app: 20, perPersonPerMinute: 20, feedbackPerMark: 10, postsPerMark: 50, editsPerMark: 120, agentReactionsPerMark: 10 };
+export const writeLimits = { perSocket: 5, app: 20, perPersonPerMinute: 20, feedbackPerMark: 10, postsPerMark: 50, editsPerMark: 120, agentReactionsPerMark: 10, mentionsPerMark: 10 };
 export const statusLimits = { editsPerStatus: 120, editCooldownMs: 5_000, updatesPerMinute: 30, updatesPerPersonPerMinute: 12 };
 export type StatusLimits = typeof statusLimits;
 export const hedgeSite = "https://posthog.github.io/hedge/";
@@ -28,6 +28,7 @@ export const notHedgePost: Failure = { ok: false, code: "denied", message: "that
 export const messageGone: Failure = { ok: false, code: "denied", message: "the message is gone from Slack" };
 export const statusNotLive: Failure = { ok: false, code: "denied", message: "that status message is no longer live, so the router does not edit it" };
 export const channelPostsDenied: Failure = { ok: false, code: "denied", message: "channel posts are not allowed for this thread" };
+export const mentionAddedByEdit: Failure = { ok: false, code: "denied", message: "an edit may not mention anyone the mark's posts did not mention" };
 export const broadcastEditDenied: Failure = { ok: false, code: "denied", message: "channel posts are not allowed for this thread, so this channel-shared reply cannot be edited" };
 export const rememberCapMs = 2_000;
 const limited = (message: string): Failure => ({ ok: false, code: "rate_limited", message });
@@ -41,6 +42,7 @@ export const routerLimits = {
   edits: limited(`the router allows at most ${writeLimits.editsPerMark} reply edits per Slack mark`),
   agentReactions: limited(`the router allows at most ${writeLimits.agentReactionsPerMark} agent reactions per Slack mark`),
   feedback: limited(`the router allows at most ${writeLimits.feedbackPerMark} feedback writes per Slack mark`),
+  mentions: limited(`the router allows at most ${writeLimits.mentionsPerMark} people mentioned per Slack mark`),
   perPersonPerMinute: own(limited(`the router allows at most ${writeLimits.perPersonPerMinute} writes per minute per person`)),
   perSocket: own(limited(`the router allows at most ${writeLimits.perSocket} writes at once per hub`)),
   app: limited(`the router is at its ${writeLimits.app} in-flight writes limit`),
@@ -70,13 +72,13 @@ type Prepared =
   | { action: "react" | "unreact"; emoji: BotReaction }
   | { action: "agent-react"; emoji: AgentReaction }
   | { action: "ephemeral"; text: string; muteButton: boolean; broadcastButton: boolean }
-  | { action: "post"; text: string; link: string; broadcast: boolean }
-  | { action: "status"; statusKey: string; text: string; link: string }
-  | { action: "edit"; ts: string; text: string; link: string }
+  | { action: "post"; text: string; link: string; broadcast: boolean; mentions: string[] }
+  | { action: "status"; statusKey: string; text: string; link: string; mentions: string[] }
+  | { action: "edit"; ts: string; text: string; link: string; mentions: string[] }
   | { action: "unmute"; unmuteKey: string };
 type Live = (mark: WriteMark) => boolean;
 type Quota = "feedback" | "posts" | "edits" | "agentReactions";
-type Used = Record<Quota, number> & { expiresAt: number; since: number; ended: boolean };
+type Used = Record<Quota, number> & { mentioned: ReadonlySet<string>; expiresAt: number; since: number; ended: boolean };
 type Message = { text: string; blocks: Record<string, unknown>[] };
 type Attempt = { sent?: Written };
 type EditTarget = { ts: string; markChannel: string; hasMute: boolean; createdAt: number };
@@ -163,9 +165,10 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     const text = renderPost(write.text, linkHosts);
     const link = write.link ? renderPostLink(write.link, linkHosts) : "";
     if (text === undefined || link === undefined || (write.action === "status" && controlInStatus.test(write.text))) return undefined;
-    if (write.action === "status") return { action: "status", statusKey: write.statusKey, text, link };
-    if (write.action === "edit") return { action: "edit", ts: write.ts, text, link };
-    return { action: "post", text, link, broadcast: write.broadcast === true };
+    const mentions = mentionsIn(text);
+    if (write.action === "status") return { action: "status", statusKey: write.statusKey, text, link, mentions };
+    if (write.action === "edit") return { action: "edit", ts: write.ts, text, link, mentions };
+    return { action: "post", text, link, broadcast: write.broadcast === true, mentions };
   };
 
   const admit = (socket: FrameSocket, writer: Writer) => {
@@ -185,7 +188,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     };
   };
 
-  const unused = (mark: WriteMark): Used => ({ feedback: 0, posts: 0, edits: 0, agentReactions: 0, expiresAt: mark.expiresAt, since: monotonic(), ended: false });
+  const unused = (mark: WriteMark): Used => ({ feedback: 0, posts: 0, edits: 0, agentReactions: 0, mentioned: new Set(), expiresAt: mark.expiresAt, since: monotonic(), ended: false });
 
   const hasRoom = (writer: Writer, id: string, mark: WriteMark, quota: Quota) => (perMark.get(eventKey(writer, id)) ?? unused(mark))[quota] < quotas[quota];
 
@@ -195,6 +198,18 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     if (!hasRoom(writer, id, mark, quota)) return false;
     perMark.set(key, { ...used, [quota]: used[quota] + 1 });
     return true;
+  };
+
+  const refusedMentions = (writer: Writer, id: string, mark: WriteMark, prepared: Prepared): Failure | undefined => {
+    if (!("mentions" in prepared)) return undefined;
+    const key = eventKey(writer, id);
+    const used = perMark.get(key) ?? unused(mark);
+    const added = prepared.mentions.filter((mention) => !used.mentioned.has(mention));
+    if (added.length === 0) return undefined;
+    if (prepared.action === "edit") return mentionAddedByEdit;
+    if (used.mentioned.size + added.length > writeLimits.mentionsPerMark) return routerLimits.mentions;
+    perMark.set(key, { ...used, mentioned: new Set([...used.mentioned, ...added]) });
+    return undefined;
   };
 
   const refund = (writer: Writer, id: string, quota: Quota) => {
@@ -542,6 +557,8 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     if (perMark.get(eventKey(writer, id))?.ended) return denied;
     const mark = await within(signal, store.answered(store.writeMark(writer, writer.generation, id)));
     if (!mark || !live(mark)) return denied;
+    const mentionRefusal = refusedMentions(writer, id, mark, prepared);
+    if (mentionRefusal) return mentionRefusal;
     if (prepared.action === "status") return status(writer, id, mark, prepared, features, signal, live, attempt);
     if (prepared.action === "edit") return edit(writer, id, mark, prepared, features, signal, live, attempt);
     if (prepared.action === "unmute") return unmute(writer, id, mark, prepared.unmuteKey, signal, live, attempt);

@@ -495,9 +495,9 @@ describe("a sticky status", () => {
     expect(one.slackApi.callsOf("chat.update")).toHaveLength(1);
   });
 
-  test("the default limits are 50 posts, 120 reply edits, 10 feedback writes and 10 agent reactions a mark, and 120 edits, a 5 second cooldown, and 30 edits a minute for the router, 12 of them for one person, per status", () => {
+  test("the default limits are 50 posts, 120 reply edits, 10 feedback writes, 10 agent reactions and 10 people mentioned a mark, and 120 edits, a 5 second cooldown, and 30 edits a minute for the router, 12 of them for one person, per status", () => {
     expect(statusLimits).toEqual({ editsPerStatus: 120, editCooldownMs: 5_000, updatesPerMinute: 30, updatesPerPersonPerMinute: 12 });
-    expect(writeLimits).toEqual({ perSocket: 5, app: 20, perPersonPerMinute: 20, feedbackPerMark: 10, postsPerMark: 50, editsPerMark: 120, agentReactionsPerMark: 10 });
+    expect(writeLimits).toEqual({ perSocket: 5, app: 20, perPersonPerMinute: 20, feedbackPerMark: 10, postsPerMark: 50, editsPerMark: 120, agentReactionsPerMark: 10, mentionsPerMark: 10 });
   });
 
   test("an opt-out after the status is posted stops its next edit before Slack gets it", async () => {
