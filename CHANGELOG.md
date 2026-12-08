@@ -14,14 +14,14 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   the user's latest word in the thread is a message they typed, which is
   when they ask for another round. Mode supervised is unchanged. The hook
   reads the thread back only to the user's latest word.
-- In every mode, the hook refuses a round card that names its PR in another
-  form than `owner/repo#number`, which `hedge proof review --override`
-  cannot read.
+- In every mode, the hook refuses a round card that does not start
+  `Run one more review round? owner/repo#number:`, the form
+  `hedge proof review --override` reads, before it reads the ledger.
 - `hedge decision record` refuses the user's answer to a review-round
   card. For "Run one more round", it prints the
   `hedge proof review --override` command that takes the answer. For
-  "Stop here", it says to run no read and to list the open finding under
-  Known issues.
+  "Stop here", it says to run no read and to do what the refusal that led
+  to the card says. Other words go back to the agent to act on.
 
 ### `hedge decision gates` prints the gate rows of the decision ledger
 
