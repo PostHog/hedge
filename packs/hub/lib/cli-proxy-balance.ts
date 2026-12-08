@@ -11,9 +11,9 @@ export { proxyUrl };
 
 export type UsageWindow = { id?: string; utilization: number; resetsAt?: number };
 /** `extraUsage` is true when the account keeps answering past its windows and bills the overage. */
-export type Usage = { fiveHour?: UsageWindow; sevenDay?: UsageWindow; scoped: UsageWindow[]; extraUsage?: boolean; freePlan?: boolean };
+export type Usage = { fiveHour?: UsageWindow; sevenDay?: UsageWindow; scoped: UsageWindow[]; extraUsage?: boolean; plan?: string };
 export type Provider = "claude" | "codex";
-export type Credential = { name: string; authIndex: string; provider: Provider; priority: number; usage?: Usage; quotaCooldown: boolean; blocked: string | false; loginExpired?: true; paused?: true };
+export type Credential = { name: string; authIndex: string; provider: Provider; priority: number; usage?: Usage; quotaCooldown: boolean; blocked: string | false; loginExpired?: true; paused?: true; teamPlan?: boolean; reserved?: boolean };
 /** `pausedPath` lists the subscriptions the balancer turned off, so it turns on only those again. */
 export type Balance = { fetch: Fetch; managementKey: string; now: number; dryRun: boolean; ledger?: boolean; pausedPath?: string; allowExtraUsage?: ReadonlySet<string>; log(line: string): void };
 export type LedgerSample = { at: number; auth: string; provider: Provider; window: string; remaining: number; resets_at?: number };
@@ -31,6 +31,9 @@ export const codexCatalogPath = (home: string) => join(proxyDir(home), "codex-ca
 export const modelRegistryPath = (home: string) => join(proxyDir(home), "models-catalog.json");
 export const managementPattern = /^MANAGEMENT_PASSWORD=([0-9a-f]{64})\n$/;
 const usageUrl = "https://api.anthropic.com/api/oauth/usage";
+const profileUrl = "https://api.anthropic.com/api/oauth/profile";
+export const securityPool = "security";
+const teamPlan = /team|business|enterprise/;
 const codexUsageUrl = "https://chatgpt.com/backend-api/wham/usage";
 const providerNames: Record<Provider, string> = { claude: "Claude", codex: "Codex" };
 const signInBlocks = ["invalid_grant", "unauthorized", "authentication_error", "permission_error"];
@@ -60,7 +63,7 @@ export function shortId(file: { name?: string; auth_index?: string }): string {
 
 const label = ({ name, authIndex, provider }: Credential) => `${providerNames[provider]} subscription ${shortId({ name, auth_index: authIndex })}`;
 const hasCapacity = (credential: Credential) => quotaStatus(credential) === "available";
-const planTier = ({ usage }: Credential) => (usage?.freePlan ? 1 : 0);
+const planTier = ({ usage }: Credential) => (usage?.plan === "free" ? 1 : 0);
 const monthlyWindow = (usage?: Usage) => usage?.scoped.find((window) => window.id === "monthly");
 const resetTime = ({ provider, usage }: Credential) =>
   provider === "codex"
@@ -105,14 +108,23 @@ export async function balance(options: Balance): Promise<void> {
     options.log(`routing strategy ${current || "unset"} -> ${strategy}`);
     if (!options.dryRun) await call("routing/strategy", { method: "PUT", body: JSON.stringify({ value: strategy }) });
   }
+  if (((await call("force-model-prefix")) as { "force-model-prefix"?: boolean })["force-model-prefix"] !== true) {
+    options.log(`force-model-prefix -> true, so only ${securityPool}/ models reach the ${securityPool} pool`);
+    if (!options.dryRun) await call("force-model-prefix", { method: "PUT", body: JSON.stringify({ value: true }) });
+  }
   const { files } = (await call("auth-files")) as { files: AuthFile[] };
   const pausedBefore = readStringSet(options.pausedPath);
   const enabled = files.filter((file) => (file.provider === "claude" || file.provider === "codex") && file.auth_index && (!file.disabled || (file.provider === "claude" && pausedBefore.has(file.name))));
   const all = await Promise.all(enabled.map(async (file): Promise<Credential> => {
     const provider = file.provider as Provider;
-    const usage = provider === "codex" ? await readCodexUsage(call, file.auth_index!, codexAccount(file)) : await readUsage(call, file.auth_index!);
-    return { name: file.name, authIndex: file.auth_index!, provider, priority: file.priority ?? 0, quotaCooldown: quotaCooldown(file), blocked: blocked(file), usage, ...(loginExpired(file) ? { loginExpired: true as const } : {}), ...(file.disabled ? { paused: true as const } : {}) };
+    const { usage, plan } = provider === "codex" ? await readCodexUsage(call, file.auth_index!, codexAccount(file)) : { usage: await readUsage(call, file.auth_index!), plan: await readClaudePlan(call, file.auth_index!) };
+    const reserved = await readReserved(call, file.name);
+    return {
+      name: file.name, authIndex: file.auth_index!, provider, priority: file.priority ?? 0, quotaCooldown: quotaCooldown(file), blocked: blocked(file), usage,
+      ...(loginExpired(file) ? { loginExpired: true as const } : {}), ...(file.disabled ? { paused: true as const } : {}), ...(plan === undefined ? {} : { teamPlan: teamPlan.test(plan) }), ...(reserved === undefined ? {} : { reserved }),
+    };
   }));
+  await reservePool(all, options, call);
   const { pause, resume } = options.pausedPath ? pauseChanges(all, options.allowExtraUsage) : { pause: [], resume: [] };
   for (const credential of pause) options.log(`${label(credential)}: paused, a window is full and it bills extra usage past it`);
   for (const credential of resume) {
@@ -155,6 +167,41 @@ export async function balance(options: Balance): Promise<void> {
   }
   const samples = options.ledger ? ledgerSamples(all, options.now) : [];
   if (samples.length) await call("quota-ledger/samples", { method: "POST", body: JSON.stringify({ samples }) }).catch((error: Error) => options.log(`quota history not recorded: ${error.message}`));
+}
+
+export function poolChanges(credentials: Credential[]): Array<{ credential: Credential; reserve: boolean }> {
+  return credentials.filter((credential) => credential.teamPlan !== undefined && credential.reserved !== undefined && credential.teamPlan !== credential.reserved).map((credential) => ({ credential, reserve: credential.teamPlan! }));
+}
+
+async function reservePool(credentials: Credential[], options: Balance, call: Call): Promise<void> {
+  for (const { credential, reserve } of poolChanges(credentials)) {
+    const write = options.dryRun ? Promise.resolve() : call("auth-files/fields", { method: "PATCH", body: JSON.stringify({ name: credential.name, prefix: reserve ? securityPool : "" }) });
+    const failed = await write.then(() => undefined, (error: Error) => error.message);
+    if (failed) {
+      options.log(`${label(credential)}: could not change its pool: ${failed}`);
+      continue;
+    }
+    options.log(reserve ? `${label(credential)}: reserved for ${securityPool}/ models, since it is on a team plan` : `${label(credential)}: back in the shared pool, since it left its team plan`);
+    credential.reserved = reserve;
+  }
+}
+
+async function readReserved(call: Call, name: string): Promise<boolean | undefined> {
+  try {
+    const { models } = (await call(`auth-files/models?name=${encodeURIComponent(name)}`)) as { models?: Array<{ id?: unknown }> };
+    if (!Array.isArray(models) || !models.length) return undefined;
+    return models.some((model) => typeof model.id === "string" && model.id.startsWith(`${securityPool}/`));
+  } catch { return undefined; }
+}
+
+async function readClaudePlan(call: Call, authIndex: string): Promise<string | undefined> {
+  try {
+    const header = { Authorization: "Bearer $TOKEN$", "anthropic-beta": "oauth-2025-04-20" };
+    const response = (await call("api-call", { method: "POST", body: JSON.stringify({ auth_index: authIndex, method: "GET", url: profileUrl, header }) })) as { status_code: number; body: string };
+    if (response.status_code !== 200) return undefined;
+    const type = (JSON.parse(response.body) as { organization?: { organization_type?: unknown } }).organization?.organization_type;
+    return typeof type === "string" ? type : undefined;
+  } catch { return undefined; }
 }
 
 export function ledgerSamples(credentials: Credential[], now: number): LedgerSample[] {
@@ -206,29 +253,34 @@ function codexAccount(file: AuthFile): string | undefined {
   return typeof account === "string" && accountPattern.test(account) ? account : undefined;
 }
 
-async function readCodexUsage(call: Call, authIndex: string, account: string | undefined): Promise<Usage | undefined> {
+async function readCodexUsage(call: Call, authIndex: string, account: string | undefined): Promise<{ usage?: Usage; plan?: string }> {
   try {
     const header = { Authorization: "Bearer $TOKEN$", ...(account ? { "Chatgpt-Account-Id": account } : {}) };
     const response = (await call("api-call", { method: "POST", body: JSON.stringify({ auth_index: authIndex, method: "GET", url: codexUsageUrl, header }) })) as { status_code: number; body: string };
-    if (response.status_code !== 200) return undefined;
+    if (response.status_code !== 200) return {};
     const raw = JSON.parse(response.body) as { plan_type?: unknown; rate_limit?: CodexLimit; additional_rate_limits?: { rate_limit?: CodexLimit }[] };
-    const usage: Usage = { scoped: [], ...(typeof raw.plan_type === "string" && raw.plan_type.trim().toLowerCase() === "free" ? { freePlan: true } : {}) };
-    for (const [index, limit] of [raw.rate_limit, ...(raw.additional_rate_limits ?? []).map((item) => item?.rate_limit)].entries()) {
-      if (typeof limit?.allowed !== "boolean" || typeof limit.limit_reached !== "boolean" || !limit.primary_window) return undefined;
-      for (const value of [limit.primary_window, limit.secondary_window]) {
-        if (value == null) continue;
-        const read = codexWindow(value);
-        if (!read) return undefined;
-        const id = index === 0 ? codexWindowId(value.limit_window_seconds) : undefined;
-        const window = id ? { ...read, id } : read;
-        if (index === 0 && value.limit_window_seconds === 18_000 && !usage.fiveHour) usage.fiveHour = window;
-        else if (index === 0 && value.limit_window_seconds === 604_800 && !usage.sevenDay) usage.sevenDay = window;
-        else usage.scoped.push(window);
-      }
-      if (!limit.allowed || limit.limit_reached) usage.scoped.push({ utilization: 100 });
+    const plan = typeof raw.plan_type === "string" ? raw.plan_type.trim().toLowerCase() : undefined;
+    return { usage: codexWindows(raw, plan), ...(plan === undefined ? {} : { plan }) };
+  } catch { return {}; }
+}
+
+function codexWindows(raw: { rate_limit?: CodexLimit; additional_rate_limits?: { rate_limit?: CodexLimit }[] }, plan: string | undefined): Usage | undefined {
+  const usage: Usage = { scoped: [], ...(plan === undefined ? {} : { plan }) };
+  for (const [index, limit] of [raw.rate_limit, ...(raw.additional_rate_limits ?? []).map((item) => item?.rate_limit)].entries()) {
+    if (typeof limit?.allowed !== "boolean" || typeof limit.limit_reached !== "boolean" || !limit.primary_window) return undefined;
+    for (const value of [limit.primary_window, limit.secondary_window]) {
+      if (value == null) continue;
+      const read = codexWindow(value);
+      if (!read) return undefined;
+      const id = index === 0 ? codexWindowId(value.limit_window_seconds) : undefined;
+      const window = id ? { ...read, id } : read;
+      if (index === 0 && value.limit_window_seconds === 18_000 && !usage.fiveHour) usage.fiveHour = window;
+      else if (index === 0 && value.limit_window_seconds === 604_800 && !usage.sevenDay) usage.sevenDay = window;
+      else usage.scoped.push(window);
     }
-    return usage;
-  } catch { return undefined; }
+    if (!limit.allowed || limit.limit_reached) usage.scoped.push({ utilization: 100 });
+  }
+  return usage;
 }
 
 function codexWindow(raw: NonNullable<CodexWindow>): UsageWindow | undefined {
@@ -266,7 +318,7 @@ function describe(credential: Credential, priority: number | undefined, now: num
   const window = (span: string, value?: UsageWindow) => (value ? `${span} ${value.utilization}% resets in ${value.resetsAt === undefined ? "unknown" : duration(value.resetsAt - now)}` : `${span} unknown`);
   const monthly = monthlyWindow(credential.usage);
   const longWindow = credential.usage.sevenDay || !monthly ? window("7d", credential.usage.sevenDay) : window("30d", monthly);
-  return `${label(credential)}: ${change}, ${longWindow}, ${window("5h", credential.usage.fiveHour)}`;
+  return `${label(credential)}${credential.reserved ? ` (${securityPool} pool)` : ""}: ${change}, ${longWindow}, ${window("5h", credential.usage.fiveHour)}`;
 }
 
 function duration(milliseconds: number): string {
