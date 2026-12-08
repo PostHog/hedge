@@ -17,6 +17,10 @@ describe("renderPost formats Markdown as Slack mrkdwn", () => {
     ["###### Six", "*Six*"],
     ["## **Title**", "*Title*"],
     ["## *Title*", "*Title*"],
+    ["## Title with *part* bold", "*Title with part bold*"],
+    ["## *a* and *b*", "*a and b*"],
+    ["## **a** and *b*", "*a and b*"],
+    ["## 2 * 3", "*2 * 3*"],
     ["### Hello **world** and ~~gone~~", "*Hello world and ~gone~*"],
     [`## See [#42](${pull(42)})`, `*See <${pull(42)}|#42>*`],
     ["####### seven", "####### seven"],
@@ -57,14 +61,23 @@ describe("renderPost formats Markdown as Slack mrkdwn", () => {
     const fenced = ["before **bold**", "```ts", "const a = <@U0123456789>; // <!here>", `- [#42](${pull(42)}) **b** ~~c~~`, "## not a heading", "```", "after **bold**"].join("\n");
     expect(renderPost(fenced)).toBe(["before *bold*", "```", "const a = &lt;@U0123456789&gt;; // &lt;!here&gt;", `- [#42](${pull(42)}) **b** ~~c~~`, "## not a heading", "```", "after *bold*"].join("\n"));
     expect(renderPost("```\nunclosed <@U0123456789> https://github.com/a")).toBe("```\nunclosed &lt;@U0123456789&gt; https://github.com/a\n```");
-    expect(renderPost("````md\n```\nstill code\n````\nout")).toBe("```\n```\nstill code\n```\nout");
+    expect(renderPost("````md\n```\nstill code\n````\nout")).toBe("```\n``\u200b`\nstill code\n```\nout");
+    expect(renderPost("`````\n````\n`````")).toBe("```\n``\u200b``\n```");
     expect(renderPost("run ```ls``` now")).toBe("run ```ls``` now");
   });
 
-  test("an inline code span stays literal: no mention, link, bold or strikethrough inside it", () => {
+  test("an inline code span stays literal across single and multi-backtick runs: no mention, link, bold or strikethrough inside it", () => {
     expect(renderPost(`\`<@U0123456789>\` \`[#1](${pull(1)})\` \`**bold** ~~x~~\` \`https://github.com/a\``)).toBe(`\`&lt;@U0123456789&gt;\` \`[#1](${pull(1)})\` \`**bold** ~~x~~\` \`https://github.com/a\``);
+    expect(renderPost("`` `inner` <@U0123456789> **bold** https://github.com/a ``")).toBe("`` `inner` &lt;@U0123456789&gt; **bold** https://github.com/a ``");
+    expect(renderPost("`` unmatched **bold** `` still")).toBe("`` unmatched **bold** `` still");
+    expect(renderPost("`` unmatched **bold**")).toBe("`` unmatched *bold*");
     expect(renderPost("**a `b**` c**")).toBe("*a `b**` c*");
     expect(renderPost("an ` unmatched backtick <@U0123456789>")).toBe("an ` unmatched backtick <@U0123456789>");
+  });
+
+  test("CRLF line endings normalize cleanly to LF across headings and body lines", () => {
+    expect(renderPost("## Title\r\n- **one**\r\ntwo\r\n")).toBe("*Title*\n• *one*\ntwo\n");
+    expect(renderPost(`${"a".repeat(2999)}\r\n`)).toBe(`${"a".repeat(2999)}\n`);
   });
 });
 
@@ -73,14 +86,17 @@ describe("renderPost links only to allowed hosts", () => {
     expect(renderPost("[doc](https://github.com/org/repo/blob/main/a_(b).md)")).toBe("<https://github.com/org/repo/blob/main/a_(b).md|doc>");
     expect(renderPost("[q](https://github.com/a?b=1&c=2)")).toBe("<https://github.com/a?b=1&amp;c=2|q>");
     expect(renderPost("[case](https://GitHub.com/a)")).toBe("<https://github.com/a|case>");
-    expect(renderPost("![alt](https://github.com/a.png)")).toBe("!<https://github.com/a.png|alt>");
+    expect(renderPost("![alt](https://github.com/a.png)")).toBe("![alt](https://github.com/a.png)");
+    expect(renderPost("[](https://github.com/a)")).toBe("[](https://github.com/a)");
+    expect(renderPost("[x](https://github.com/a|b)")).toBe("[x](https://github.com/a|b)");
     expect(renderPost("[t3](https://app.t3.codes/threads/a)")).toBe("<https://app.t3.codes/threads/a|t3>");
   });
 
   test("a link label escapes &, <, > and | and never turns into a mention or a broadcast", () => {
     expect(renderPost("[a & b <c> | d](https://github.com/org/repo)")).toBe("<https://github.com/org/repo|a &amp; b &lt;c&gt; ¦ d>");
     expect(renderPost("[<@U0123456789> <!here>](https://github.com/a)")).toBe("<https://github.com/a|&lt;@U0123456789&gt; &lt;!here&gt;>");
-    expect(renderPost("<https://github.com/a|<@U0123456789>>")).toBe("&lt;https://github.com/a|<@U0123456789>&gt;");
+    expect(renderPost("<https://github.com/a|<@U0123456789>>")).toBe("&lt;https://github.com/a|&lt;@U0123456789&gt;&gt;");
+    expect(renderPost("<https://github.com/a|<@U0123456789>")).toBe("&lt;https://github.com/a|&lt;@U0123456789&gt;");
     expect(renderPost(`[${"x".repeat(201)}](https://github.com/a)`)).toBe(`[${"x".repeat(201)}](https://github.com/a)`);
   });
 
@@ -102,6 +118,8 @@ describe("renderPost links only to allowed hosts", () => {
 
   test("Slack's own link forms render for allowed hosts", () => {
     expect(renderPost("<https://github.com/a|label> <https://github.com/b>")).toBe("<https://github.com/a|label> <https://github.com/b>");
+    expect(renderPost("<https://github.com/a?b=1&amp;c=2|x &amp; y>")).toBe("<https://github.com/a?b=1&amp;c=2|x &amp; y>");
+    expect(renderPost("<https://github.com/a?b=1&amp;c=2>")).toBe("<https://github.com/a?b=1&amp;c=2>");
     expect(renderPost("<https://github.com/a b|label>")).toBe("&lt;https://github.com/a b|label&gt;");
     expect(renderPost("<https://github.com/a|>")).toBe("&lt;https://github.com/a|&gt;");
   });
@@ -160,7 +178,7 @@ describe("renderPost keeps Slack syntax plain", () => {
   });
 
   test("hostile input renders in linear time", () => {
-    for (const piece of ["[", "[a](b", "[a](https://github.com/(", "<", "<https://", "` ", "https://", "**", "~~", "** ", "[a]("]) {
+    for (const piece of ["[", "[a](b", "[a](https://github.com/(", "<", "<https://", "<https://a|<", "` ", "`` ", "``` ", "https://", "**", "~~", "** ", "[a](", "![a](https://github.com/a)", "[](https://github.com/a)"]) {
       expect(renderPost(piece.repeat(50_000))).toBeUndefined();
     }
   });

@@ -60,6 +60,7 @@ export function renderPostLink({ url, label }: PostLink, hosts: readonly string[
 }
 
 type Delimiter = "*" | "~";
+type Swap = { width: 1 | 2; swap: string };
 type Token = { kind: "text"; text: string; at: number } | { kind: "plain"; text: string } | { kind: "slack"; text: string };
 type Found = { token: Token; end: number };
 type PostState = { hosts: readonly string[]; links: number; mentions: Set<string> };
@@ -69,9 +70,12 @@ const wordBeforeLink = /[A-Za-z0-9_[<]/;
 const whiteSpace = /\s/;
 const onlyBackticks = /^`+$/;
 const stopsLink = new Set(["<", ">", "|", "[", "]", "`"]);
+const stopsMarkdownUrl = new Set(["<", ">", "[", "]", "`"]);
 const trailingPunctuation = new Set([".", ",", ";", ":", "!", "?", "*", "~", '"', "'"]);
 const isSpace = (char: string | undefined) => char === undefined || whiteSpace.test(char);
 const endsLink = (char: string | undefined) => char === undefined || whiteSpace.test(char) || stopsLink.has(char);
+const unescapeSlackAmp = (value: string) => value.replaceAll("&amp;", "&");
+const breakInnerFences = (line: string) => line.replace(/``(?=`)/g, "``\u200b");
 
 function counted(state: PostState, rendered: string | undefined, source: string): Token {
   if (rendered === undefined || state.links >= postLinkLimit) return { kind: "plain", text: source };
@@ -79,22 +83,43 @@ function counted(state: PostState, rendered: string | undefined, source: string)
   return { kind: "slack", text: rendered };
 }
 
-function codeSpanAt(line: string, at: number): Found | undefined {
+function backtickRun(line: string, at: number) {
+  let end = at;
+  while (line[end] === "`") end += 1;
+  return end - at;
+}
+
+function codeSpanAt(line: string, at: number, unmatched: Set<number>): Found | undefined {
   if (line[at] !== "`") return undefined;
-  const close = line.indexOf("`", at + 1);
-  return close === -1 ? undefined : { token: { kind: "plain", text: line.slice(at, close + 1) }, end: close + 1 };
+  const run = backtickRun(line, at);
+  const afterOpen = at + run;
+  if (unmatched.has(run)) return { token: { kind: "plain", text: line.slice(at, afterOpen) }, end: afterOpen };
+  let scan = afterOpen;
+  while (scan < line.length) {
+    if (line[scan] !== "`") {
+      scan += 1;
+      continue;
+    }
+    const found = backtickRun(line, scan);
+    if (found === run) return { token: { kind: "plain", text: line.slice(at, scan + found) }, end: scan + found };
+    scan += found;
+  }
+  unmatched.add(run);
+  return { token: { kind: "plain", text: line.slice(at, afterOpen) }, end: afterOpen };
 }
 
 function markdownLinkAt(line: string, at: number, state: PostState): Found | undefined {
-  if (line[at] !== "[") return undefined;
-  let close = at + 1;
+  const image = line[at] === "!" && line[at + 1] === "[";
+  const open = image ? at + 1 : at;
+  if (line[open] !== "[") return undefined;
+  let close = open + 1;
   while (close < line.length && line[close] !== "[" && line[close] !== "]") close += 1;
-  if (line[close] !== "]" || close === at + 1 || line[close + 1] !== "(") return undefined;
+  if (line[close] !== "]" || line[close + 1] !== "(") return undefined;
   let end = close + 2;
   let nested = false;
   for (; ; end += 1) {
     const char = line[end];
-    if (endsLink(char)) return undefined;
+    if (char === undefined || whiteSpace.test(char) || stopsMarkdownUrl.has(char)) return undefined;
     if (char === "(") {
       if (nested) return undefined;
       nested = true;
@@ -103,31 +128,47 @@ function markdownLinkAt(line: string, at: number, state: PostState): Found | und
       nested = false;
     }
   }
-  if (end === close + 2) return undefined;
   const source = line.slice(at, end + 1);
-  return { token: counted(state, slackLink(line.slice(close + 2, end), line.slice(at + 1, close), state.hosts), source), end: end + 1 };
+  const label = line.slice(open + 1, close);
+  const url = line.slice(close + 2, end);
+  if (image || label.length === 0 || url.length === 0) return { token: { kind: "plain", text: source }, end: end + 1 };
+  return { token: counted(state, slackLink(url, label, state.hosts), source), end: end + 1 };
 }
 
 function angleAt(line: string, at: number, state: PostState): Found | undefined {
   if (line[at] !== "<") return undefined;
+  if (line.startsWith("<https://", at)) {
+    let end = at + 1;
+    let depth = 1;
+    let nested = false;
+    while (end < line.length && depth > 0) {
+      if (line[end] === "<") {
+        depth += 1;
+        nested = true;
+      } else if (line[end] === ">") depth -= 1;
+      end += 1;
+    }
+    if (depth !== 0) return nested ? { token: { kind: "plain", text: line.slice(at, end) }, end } : undefined;
+    const source = line.slice(at, end);
+    if (nested) return { token: { kind: "plain", text: source }, end };
+    const inner = line.slice(at + 1, end - 1);
+    const bar = inner.indexOf("|");
+    const url = unescapeSlackAmp(bar === -1 ? inner : inner.slice(0, bar));
+    if ([...url].some((char) => isSpace(char))) return { token: { kind: "plain", text: source }, end };
+    const rendered = bar === -1 ? slackBareLink(url, state.hosts) : slackLink(url, unescapeSlackAmp(inner.slice(bar + 1)), state.hosts);
+    return { token: counted(state, rendered, source), end };
+  }
   let close = at + 1;
   while (close < line.length && line[close] !== "<" && line[close] !== ">") close += 1;
   if (line[close] !== ">") return undefined;
   const inner = line.slice(at + 1, close);
+  if (!userMention.test(inner)) return undefined;
   const source = line.slice(at, close + 1);
   const end = close + 1;
-  if (userMention.test(inner)) {
-    const user = inner.slice(1);
-    if (!state.mentions.has(user) && state.mentions.size >= postMentionLimit) return { token: { kind: "plain", text: source }, end };
-    state.mentions.add(user);
-    return { token: { kind: "slack", text: source }, end };
-  }
-  if (!inner.startsWith("https://")) return undefined;
-  const bar = inner.indexOf("|");
-  const url = bar === -1 ? inner : inner.slice(0, bar);
-  if ([...url].some((char) => isSpace(char))) return { token: { kind: "plain", text: source }, end };
-  const rendered = bar === -1 ? slackBareLink(url, state.hosts) : slackLink(url, inner.slice(bar + 1), state.hosts);
-  return { token: counted(state, rendered, source), end };
+  const user = inner.slice(1);
+  if (!state.mentions.has(user) && state.mentions.size >= postMentionLimit) return { token: { kind: "plain", text: source }, end };
+  state.mentions.add(user);
+  return { token: { kind: "slack", text: source }, end };
 }
 
 function bareLinkAt(line: string, at: number, state: PostState): Found | undefined {
@@ -151,10 +192,11 @@ function bareLinkAt(line: string, at: number, state: PostState): Found | undefin
 
 function inlineTokens(line: string, state: PostState) {
   const tokens: Token[] = [];
+  const unmatchedTicks = new Set<number>();
   let textStart = 0;
   let at = 0;
   while (at < line.length) {
-    const found = codeSpanAt(line, at) ?? markdownLinkAt(line, at, state) ?? angleAt(line, at, state) ?? bareLinkAt(line, at, state);
+    const found = codeSpanAt(line, at, unmatchedTicks) ?? markdownLinkAt(line, at, state) ?? angleAt(line, at, state) ?? bareLinkAt(line, at, state);
     if (!found) {
       at += 1;
       continue;
@@ -168,18 +210,26 @@ function inlineTokens(line: string, state: PostState) {
 }
 
 function pairedDelimiters(tokens: readonly Token[], line: string, bold: string) {
-  const swaps = new Map<number, string>();
+  const swaps = new Map<number, Swap>();
   const open: Record<Delimiter, number | undefined> = { "*": undefined, "~": undefined };
+  let singleStar: number | undefined;
   for (const token of tokens) {
     if (token.kind !== "text") continue;
     for (let offset = 0; offset < token.text.length; offset += 1) {
       const at = token.at + offset;
       const char = line[at];
+      if (bold === "" && char === "*" && line[at - 1] !== "*" && line[at + 1] !== "*") {
+        if (singleStar !== undefined && !isSpace(line[at - 1])) {
+          swaps.set(singleStar, { width: 1, swap: "" }).set(at, { width: 1, swap: "" });
+          singleStar = undefined;
+        } else if (!isSpace(line[at + 1])) singleStar = at;
+        continue;
+      }
       if ((char !== "*" && char !== "~") || line[at + 1] !== char || line[at - 1] === char || line[at + 2] === char) continue;
       const pending = open[char];
       if (pending !== undefined && !isSpace(line[at - 1])) {
         const swap = char === "*" ? bold : "~";
-        swaps.set(pending, swap).set(at, swap);
+        swaps.set(pending, { width: 2, swap }).set(at, { width: 2, swap });
         open[char] = undefined;
       } else if (!isSpace(line[at + 2])) open[char] = at;
       offset += 1;
@@ -200,8 +250,8 @@ function renderInline(line: string, state: PostState, bold: string) {
       for (let offset = 0; offset < token.text.length; offset += 1) {
         const swap = swaps.get(token.at + offset);
         if (swap === undefined) continue;
-        rendered += slackText(token.text.slice(chunkStart, offset)) + swap;
-        offset += 1;
+        rendered += slackText(token.text.slice(chunkStart, offset)) + swap.swap;
+        offset += swap.width - 1;
         chunkStart = offset + 1;
       }
       rendered += slackText(token.text.slice(chunkStart));
@@ -215,10 +265,7 @@ function headingOf(line: string) {
   while (line[level] === "#") level += 1;
   if (level === 0 || level > 6 || (line[level] !== " " && line[level] !== "\t")) return undefined;
   const body = line.slice(level).trim();
-  if (body.length === 0) return undefined;
-  const inner = body.slice(1, -1);
-  const starred = body.length > 2 && body.startsWith("*") && body.endsWith("*") && !inner.includes("*") && !isSpace(inner[0]) && !isSpace(inner.at(-1));
-  return starred ? inner : body;
+  return body.length === 0 ? undefined : body;
 }
 
 function bulletOf(line: string) {
@@ -254,10 +301,10 @@ export function renderPost(text: string, hosts: readonly string[] = defaultLinkH
   const state: PostState = { hosts, links: 0, mentions: new Set() };
   const lines: string[] = [];
   let fence = 0;
-  for (const line of text.split("\n")) {
+  for (const line of text.replaceAll("\r\n", "\n").split("\n")) {
     if (fence > 0) {
       const closed = closesFence(line, fence);
-      lines.push(closed ? "```" : slackText(line));
+      lines.push(closed ? "```" : slackText(breakInnerFences(line)));
       if (closed) fence = 0;
       continue;
     }

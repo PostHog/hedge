@@ -144,7 +144,17 @@ export async function boundedText(stdin: ReadableStream<Uint8Array>): Promise<st
   return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
 }
 
-export const holdsToken = (text: string, tokens: string[]) => tokens.some((token) => text.toLowerCase().includes(token));
+const containsToken = (text: string, tokens: string[]) => {
+  const lower = text.toLowerCase();
+  return tokens.some((token) => lower.includes(token));
+};
+
+export function holdsToken(text: string, tokens: string[]) {
+  if (tokens.length === 0) return false;
+  if (containsToken(text, tokens)) return true;
+  const rendered = renderPost(text);
+  return rendered !== undefined && containsToken(rendered, tokens);
+}
 
 function secretsIn(text: string, scan: SecretScan): string[] | undefined {
   try {
@@ -158,10 +168,13 @@ export const holdsSecret = (text: string, scan: SecretScan = secretKinds) => sec
 
 export function replyProblem(text: string, scan: SecretScan = secretKinds): string | undefined {
   if (controlCharacters.test(text)) return "it holds control characters";
-  if (!renderPost(text)) return `it is empty, or longer than ${postLengthLimit} characters once rendered for Slack`;
+  const rendered = renderPost(text);
+  if (!rendered) return `it is empty, or longer than ${postLengthLimit} characters once rendered for Slack`;
   const kinds = secretsIn(text, scan);
-  if (!kinds) return "Hedge could not check it for secrets";
-  if (kinds.length) return `it looks like it holds a ${kinds.join(", ")}`;
+  const renderedKinds = secretsIn(rendered, scan);
+  if (!kinds || !renderedKinds) return "Hedge could not check it for secrets";
+  const found = [...new Set([...kinds, ...renderedKinds])];
+  if (found.length) return `it looks like it holds a ${found.join(", ")}`;
   return undefined;
 }
 

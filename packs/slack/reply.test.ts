@@ -492,6 +492,21 @@ describe("the reply socket on the hub", () => {
     expect(rig.writes).toHaveLength(1);
   });
 
+  test("refuses a secret or reply token that Markdown rendering would join across stripped heading markers", async () => {
+    const rig = await socketRig();
+    const splitSecret = `## **${slackShaped.slice(0, 6)}**${slackShaped.slice(6)}`;
+    const splitBoldToken = `## **${rig.token.slice(0, 32)}**${rig.token.slice(32)}`;
+    const splitStarToken = `## *${rig.token.slice(0, 32)}*${rig.token.slice(32)}`;
+    const secretResult = await rig.reply(splitSecret);
+    const boldTokenResult = await rig.reply(splitBoldToken);
+    const starTokenResult = await rig.reply(splitStarToken);
+
+    expect(secretResult).toEqual([400, { ok: false, code: "invalid", message: "it looks like it holds a Slack token" }]);
+    expect(boldTokenResult).toEqual([400, { ok: false, code: "invalid", message: "it holds a reply token" }]);
+    expect(starTokenResult).toEqual([400, { ok: false, code: "invalid", message: "it holds a reply token" }]);
+    expect(rig.writes).toHaveLength(0);
+  });
+
   test("refuses the text when the secret check fails", async () => {
     const rig = await socketRig({ scan: () => { throw new Error("broken"); } });
 
