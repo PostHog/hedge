@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### `hedge decision gates` prints the gate rows of the decision ledger
+
+- `hedge decision gates [--since <ISO time>] [--json]` prints each gate row
+  of the decision ledger on one line: `at`, `repository#pr`, `commit`,
+  passed or failed, `landed`, and `machine`. It reads the ledger on the hub,
+  or on the machine without one, the same way `hedge decision list` does,
+  and writes nothing.
+- `--since` keeps the rows whose `at` is at or after that UTC time, and
+  refuses a time it cannot compare exactly, without repeating it. `--json`
+  prints each row as one JSON line with every field it holds. A row without `landed` still prints, as `landed=unset`:
+  rows from older builds, and the failed rows that `hedge proof level set`
+  writes to end a gate pass.
+- Count the `pull-requests.gateOnCandidate` trial with this command. The
+  ledger guard still refuses an agent's own read of the ledger file over SSH.
+
 ### Slack pairing takes a pairing code to copy and paste
 
 - The Slack sign-in page shows one pairing code in place of six words:
@@ -735,8 +750,8 @@
   directory, so the gate's proof fingerprint never reads it.
 - To check the trial, count the heads that a gate checked after the first
   review and recorded a result for, from the decision ledger that every gate
-  already shares, `~/.local/state/hedge/decisions.jsonl` on the hub, or on the
-  machine without one: the rows with `type` `gate`, read by `repository`,
+  already shares, on the hub, or on the machine without one. Print its gate
+  rows with `hedge decision gates --since <start> --json` and read them by `repository`,
   `pr`, `commit`, `passed`, `at`, and `landed`, joined with the review rounds;
   `at` is the time the gate checked the head, and a gate that waits with
   `--wait` checks it when it sees CI pending and again when the wait ends.
