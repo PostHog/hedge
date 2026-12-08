@@ -627,12 +627,8 @@ function updatedBranches(push: Push, repo: Repo, remote: string | undefined): La
     .flatMap((spec) => spec === ":" ? matching() : tagDestinations(spec, repo, remoteBranch) ?? (updatesOnlyOtherRefs(spec, repo) ? remoteBranch(spec.slice(spec.indexOf(":") + 1)).map((branch) => ({ branch, source: spec.split(":")[0]! })) : targets({ ...push, refspecs: [spec] }, repo, remote).map(landingOf)));
 }
 
-const keepsBranches = new Set(["add", "blame", "cat-file", "describe", "diff", "for-each-ref", "grep", "help", "log", "ls-files", "ls-remote", "merge-base", "mv", "push", "restore", "rev-list", "rev-parse", "rm", "shortlog", "show", "show-ref", "status", "tag", "version"]);
-
-const movesRef = ({ sub = "" }: GitCall) => !keepsBranches.has(sub);
-
-export const movesRefs = (command: string, cwd: string) => withDirectories(commandsIn(command), cwd)
-  .some(([call, directory]) => call.name === "git" && movesRef(gitCall(call.args, directory, call.env)));
+export const runsGitBesidesPush = (command: string, cwd: string) => withDirectories(commandsIn(command), cwd)
+  .some(([call, directory]) => call.name === "git" && gitCall(call.args, directory, call.env).sub !== "push");
 
 export function pushesIn(command: string, cwd: string): Pushed[] {
   const pushes: Pushed[] = [];

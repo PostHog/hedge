@@ -4,7 +4,7 @@ import { carryLimits, pushCarry, reviewBudget, type ReviewBudget } from "../../p
 import { remotesOf } from "../../pull-requests/lib/proof-checkout.ts";
 import { carryBreaks, gitCommitReader, quietStep, sameTreeIn, type CarryBreak } from "../../pull-requests/lib/proof-delta.ts";
 import { reviewedPulls, type ReviewedPull } from "../../pull-requests/lib/proof-store.ts";
-import { movesRefs, pushesIn, type Landing, type Pushed } from "./git.ts";
+import { runsGitBesidesPush, pushesIn, type Landing, type Pushed } from "./git.ts";
 import { pushesTo, updates } from "./round.ts";
 
 export const unreadPushVariable = "HEDGE_PUSH_UNREAD";
@@ -61,7 +61,7 @@ const spent = ({ pull, budget }: Unread) => `Hedge blocked this push: ${pull.rep
 
 function refusal(unread: Unread) {
   const { pull, branch = "", commit = "", from = "", breaks = [] } = unread;
-  if (unread.moving) return redactSecrets(`${spent(unread)}and this command also runs a Git command that can move a branch or change where a push goes, so Hedge cannot tell which commit it pushes to ${pull.pullHead.branch} or whether that commit carries the last read. Run the push in a command of its own.`);
+  if (unread.moving) return redactSecrets(`${spent(unread)}and this command also runs another Git command, which can move a branch or change where the push goes, so Hedge cannot tell which commit it pushes to ${pull.pullHead.branch} or whether that commit carries the last read. Run the push in a command of its own.`);
   const lead = `${spent(unread)}and pushing ${short(commit)} to ${branch} does not carry the last read of ${short(from)}, so hedge proof gate will hold the PR with "HEAD not reviewed".`;
   const named = breaks.length
     ? `The commits that break the carry:\n${breaks.map(({ commit: at, why }) => `- ${short(at)}: ${why}`).join("\n")}`
@@ -72,7 +72,7 @@ function refusal(unread: Unread) {
 }
 
 export async function carryRisk(command: string, cwd: string, home: string): Promise<string | undefined> {
-  const moving = movesRefs(command, cwd);
+  const moving = runsGitBesidesPush(command, cwd);
   for (const pushed of pushesIn(command, cwd)) {
     if (optedOut(pushed)) continue;
     const pulls = reviewedPulls(home, moving ? pushesTo(pushed) : updates(pushed));
