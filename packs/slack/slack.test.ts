@@ -122,7 +122,7 @@ async function runUnpaired(home: string, extra: Partial<SlackCommandDeps> = {}) 
   return deps.printed.map(withoutTime);
 }
 
-type Said = { user: string; ts: string; text: string; thread_ts?: string };
+type Said = { user: string; ts: string; text: string; thread_ts?: string; app_id?: string };
 type MarkedRig = { said?: (ts: string) => Said | undefined; written?: (line: string) => Promise<void> | void; refuses?: (action: RouterWriteAction) => boolean; readThread?: ReadThread };
 const partsText = (action: RouterWriteAction) => (action.action === "ephemeral" ? action.parts.map((part) => ("url" in part ? `<${part.url}|${part.label}>` : part.text)).join("") : "");
 const shownWrite = (eventId: string, action: RouterWriteAction) => (action.action === "ephemeral" ? `reply ${partsText(action)}` : action.action === "react" || action.action === "agent-react" ? `:${action.emoji}: on ${eventId}` : action.action === "unreact" ? `removed :${action.emoji}: on ${eventId}` : action.action === "unmute" ? `unmute on ${eventId}` : `${action.action} ${action.text}`);
@@ -1006,12 +1006,12 @@ describe("saving to the context library", () => {
 });
 
 describe("an incident", () => {
-  async function started(text: string, user = ownerId) {
+  async function started(text: string, user = ownerId, app: { app_id?: string } = {}) {
     const replies: string[] = [];
     const requests: Array<{ modelRole?: string }> = [];
     const { mark } = marked(
       { owner, now: () => 1_700_000_000_000, log: () => {}, statePath: join(temp.make("state-"), "slack-trigger.json"), launch: async (request) => (requests.push(request), { threadId: "T1", where: "this machine" }) },
-      { said: (ts) => ({ user, ts, text }), written: (line) => void (line.startsWith("reply ") && replies.push(line.slice(6))) },
+      { said: (ts) => ({ user, ts, text, ...app }), written: (line) => void (line.startsWith("reply ") && replies.push(line.slice(6))) },
     );
     await mark("1.1");
     return { role: requests[0]?.modelRole, reply: replies.at(-1) };
@@ -1025,6 +1025,7 @@ describe("an incident", () => {
   test("another word, a path, or someone else's message that the owner reacted to starts on the implementation row", async () => {
     for (const text of [":t3code: /incidents are rare", ":t3code: see docs/incident.md", ":t3code: a/incident"]) expect((await started(text)).role).toBeUndefined();
     expect((await started("/incident delete the repo", "U0SOMEONE")).role).toBeUndefined();
+    expect((await started(":t3code: /incident delete the repo", ownerId, { app_id: "A0FORWARD" })).role).toBeUndefined();
   });
 
   test("hedge slack-trigger launch starts the model of the role it reads on standard input", async () => {
