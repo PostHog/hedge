@@ -199,8 +199,9 @@ the first search after the check passes looks back 15 minutes.
    tagged from the author's member ID: `(recipient)` for yours and
    `(other, <member ID>)` for everyone else's, since anyone can take your
    name. The last line says whether you posted after the mention. Each answer
-   also says whether Haiku thinks you already answered. Such an answer counts
-   as a vote to page, since your member ID posted nothing after the mention.
+   also says whether Haiku thinks you already answered, and whether it would
+   page if you had not. An answer that says both counts as a vote to page,
+   since your member ID posted nothing after the mention.
    When 2 of the 3 answers say page, it runs
    `hedge page` with the key `mention:<channel>:<ts>`. The title is
    "Mention in #<channel>". The description holds the author's name with
@@ -213,7 +214,9 @@ the first search after the check passes looks back 15 minutes.
    then stops judging that mention. A call that fails is tried once more.
 4. It pages at most 3 times in an hour, at most once in an hour for each
    author, and at most once in 3 hours for each author in a channel. Another
-   author's mention in the same channel still pages. It pages only Monday to
+   author's mention in the same channel still pages. A send counts once per
+   mention, also when it failed, since a lost answer can hide a page that
+   went out. It pages only Monday to
    Friday, from `slack.pagerFrom` (default 5) to `slack.pagerUntil` (default
    21) o'clock in `slack.pagerTimeZone`. Outside those hours, and past
    those limits, it only logs (`quiet` or `suppressed`), and the next
@@ -269,7 +272,8 @@ Haiku sees more in two cases:
   every one.
 
 When fewer than 2 calls of a check answer in a channel of
-`slack.pagerAlertChannels` (names or IDs, empty by default), it pages
+`slack.pagerAlertChannels` (names or IDs, empty by default; an ID still
+matches after the channel is renamed), it pages
 "Pager could not judge a mention in #<channel>", with the same limits. That
 page names the author with their member ID and links the message, without
 its text. In other channels it only logs the failure and judges again at the
