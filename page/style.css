@@ -889,10 +889,20 @@ details > summary::-webkit-details-marker { display: none; }
   .top nav a:not(.btn) { padding: 6px 5px; font-size: 0.8rem; }
   .top nav .btn.small { padding: 6px 8px; font-size: 0.78rem; }
 }
-@media (max-width: 29em) {
+@media (max-width: 60em) {
+  .byline { display: none; }
+}
+@media (max-width: 46em) {
+  .top nav a[href^="https://github.com"] { display: none; }
+}
+@media (max-width: 36em) {
   html { scroll-padding-top: 120px; }
   .top-in { flex-wrap: wrap; row-gap: 4px; }
-  .top nav { width: 100%; justify-content: space-between; margin-left: 0; }
+  .top nav { width: 100%; flex-wrap: wrap; row-gap: 4px; margin-left: 0; }
+  .top nav .btn.small { margin-left: auto; }
+}
+@media (max-width: 24em) {
+  html { scroll-padding-top: 170px; }
 }
 @media (max-width: 21.5em) {
   .pack-grid > .pack-card.fixed .pack-line { -webkit-line-clamp: 3; }

@@ -6,14 +6,15 @@ import { logoMark } from "./logo.ts";
 import { firstStart, heldOnStart, installLine, installPrompt, promptData, startPacksOn, startPrompt, type PageData, type PagePack, type PageSetting, type SettingWhen } from "./model.ts";
 import { addPackTemplate, buildPackPrompt, engineFile, engineFolder, pagesUrl } from "./extend.ts";
 import { esc, fmt, promptHtml, promptToggleLabel, slackPairPrompt, t3Link } from "./prompt.ts";
+import { cardId, changelogLinkTarget, fmtEmphasis, formatChangelogDate, resolveChangelogLink, type ChangelogEntry, type ChangelogHighlight } from "./changelog.ts";
 
 export type ArtSizes = Record<string, { width: number; height: number }>;
 
 export type Route = { path: string; html: string };
 
-export type Assets = { script: string; styles: string };
+export type Assets = { script: string; styles: string; changelogStyles?: string };
 
-type Frame = { root: string; title: string; description: string; current?: "packs" | "learn" | "start" | "extend"; body: string; data?: unknown };
+type Frame = { root: string; title: string; description: string; current?: "packs" | "learn" | "start" | "extend" | "changelog"; body: string; data?: unknown; extraStyles?: string };
 
 type Place = { title: string; line: string; href: string; art: Art; tone: Tone; more?: string };
 
@@ -46,7 +47,7 @@ const splitSummary = (text: string): [string, string] => {
   return [text, ""];
 };
 
-export function site(data: PageData, sizes: ArtSizes, assets: Assets, lessons: BuiltLesson[] = []): Route[] {
+export function site(data: PageData, sizes: ArtSizes, assets: Assets, lessons: BuiltLesson[] = [], changelog: ChangelogEntry[] = []): Route[] {
   const repoUrl = `https://github.com/${data.engineRepo}`;
   const packOf = (name: string) => data.packs.find((pack) => pack.name === name)!;
   const roleOf = (pack: PagePack): Role => packCast[pack.name] ?? teamRole(pack.summary);
@@ -64,7 +65,9 @@ export function site(data: PageData, sizes: ArtSizes, assets: Assets, lessons: B
   const posthogLogo = (root: string) =>
     `<span class="posthog-lockup"><img class="posthog posthog-light" src="${root}assets/art/${logos.light}" width="160" height="28" alt="PostHog"><img class="posthog posthog-dark" src="${root}assets/art/${logos.dark}" width="160" height="28" alt="PostHog"></span>`;
 
-  const frame = ({ root, title, description, current, body, data: pageJson }: Frame) => `<!doctype html>
+  const inlineStyle = (css: string) => `<style>${css.replace(/<\/style/gi, "<\\/style")}</style>`;
+
+  const frame = ({ root, title, description, current, body, data: pageJson, extraStyles }: Frame) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -77,21 +80,21 @@ export function site(data: PageData, sizes: ArtSizes, assets: Assets, lessons: B
 <link rel="stylesheet" href="https://brand.posthog.com/fonts/roundhog.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
 <script>${themeInit}</script>
-<style>${assets.styles.replace(/<\/style/gi, "<\\/style")}</style>
+${inlineStyle(assets.styles)}${extraStyles ? inlineStyle(extraStyles) : ""}
 </head>
 <body>
 <a class="skip" href="#main">Skip to the content</a>
 <header class="top"><div class="wrap top-in">
   <a class="brand" href="${root}"><span class="mark" aria-hidden="true">${logoMark}</span><span>Hedge</span></a>
   <span class="byline"><span>a side project at</span>${posthogLogo(root)}</span>
-  <nav aria-label="Site">${lessons.length ? `<a href="${root}learn/"${current === "learn" ? ' aria-current="page"' : ""}>Learn</a>` : ""}<a href="${root}packs/"${current === "packs" ? ' aria-current="page"' : ""}>Packs</a><a href="${root}extend/"${current === "extend" ? ' aria-current="page"' : ""}>Extend</a><a href="${repoUrl}">GitHub</a><button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch color theme" title="Switch color theme"><span class="theme-moon">${uiIcons.moon}</span><span class="theme-sun">${uiIcons.sun}</span></button><a class="btn btn-yellow small" href="${root}start/"${tracked("get_started_clicked", "header")}${current === "start" ? ' aria-current="page"' : ""}>Get started</a></nav>
+  <nav aria-label="Site">${lessons.length ? `<a href="${root}learn/"${current === "learn" ? ' aria-current="page"' : ""}>Learn</a>` : ""}<a href="${root}packs/"${current === "packs" ? ' aria-current="page"' : ""}>Packs</a><a href="${root}extend/"${current === "extend" ? ' aria-current="page"' : ""}>Extend</a>${changelog.length ? `<a href="${root}changelog/"${current === "changelog" ? ' aria-current="page"' : ""}>Changelog</a>` : ""}<a href="${repoUrl}">GitHub</a><button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch color theme" title="Switch color theme"><span class="theme-moon">${uiIcons.moon}</span><span class="theme-sun">${uiIcons.sun}</span></button><a class="btn btn-yellow small" href="${root}start/"${tracked("get_started_clicked", "header")}${current === "start" ? ' aria-current="page"' : ""}>Get started</a></nav>
 </div></header>
 <main id="main" tabindex="-1">
 ${body}
 </main>
 <footer class="foot"><div class="wrap foot-in">
   <div class="foot-brand"><a class="brand" href="${root}"><span class="mark" aria-hidden="true">${logoMark}</span><span>Hedge</span></a><p>${tagline}</p></div>
-  <nav aria-label="More"><a href="${root}start/"${tracked("get_started_clicked", "footer")}>Get started</a>${lessons.length ? `<a href="${root}learn/">Learn</a>` : ""}<a href="${root}packs/">Packs</a><a href="${root}extend/">Extend</a><a href="${repoUrl}">GitHub</a><a href="${repoUrl}#set-it-up-by-hand">Set it up by hand</a></nav>
+  <nav aria-label="More"><a href="${root}start/"${tracked("get_started_clicked", "footer")}>Get started</a>${lessons.length ? `<a href="${root}learn/">Learn</a>` : ""}<a href="${root}packs/">Packs</a><a href="${root}extend/">Extend</a>${changelog.length ? `<a href="${root}changelog/">Changelog</a>` : ""}<a href="${repoUrl}">GitHub</a><a href="${repoUrl}#set-it-up-by-hand">Set it up by hand</a></nav>
   <p class="foot-note"><span>A side project at</span>${posthogLogo(root)}<span>The hedgehogs and the PostHog logo belong to PostHog.</span><a href="${repoUrl}/tree/main/page/art">Credits</a><a href="${repoUrl}/blob/main/docs/usage-data.md">Usage data</a></p>
 </div></footer>
 ${pageJson ? `<script id="hedge-data" type="application/json">${JSON.stringify(pageJson).replaceAll("<", "\\u003c")}</script>\n` : ""}<script>${assets.script.replace(/<\/script/gi, "<\\/script")}</script>
@@ -744,6 +747,74 @@ ${slackEmojiBand(root)}
     return frame({ root, title: "Hedge in Slack: pair your hub with the Hedge app", description: "Mention @Hedge or react to a message in Slack, and your own Hedge hub starts a T3 Code thread, or saves the Slack thread to your context library. Pair your hub with one prompt.", body });
   };
 
+  const hog = (root: string, file: string, className: string) => {
+    const size = sizes[file];
+    if (!size) throw new Error(`the changelog art ${file} was not loaded`);
+    return `<img class="${className}" src="${root}assets/art/${file}" width="${size.width}" height="${size.height}" alt=""${size.width / size.height > 1.25 ? ' data-wide="true"' : ""} loading="lazy" decoding="async">`;
+  };
+
+  const prLink = (pr: number) => `<a class="cl-chip" href="${repoUrl}/pull/${pr}">#${pr}</a>`;
+
+  const highlightCard = (root: string, routePaths: ReadonlySet<string>, entry: ChangelogEntry, highlight: ChangelogHighlight, index: number) => {
+    const id = cardId(entry.date, highlight.slug);
+    const to = highlight.link ? resolveChangelogLink(highlight.link, routePaths) : undefined;
+    if (highlight.link && !to) throw new Error(`changelog/${entry.date}.json: the link of ${highlight.slug} leads to no page of the site: ${highlight.link.to}`);
+    const cta = highlight.link && to ? `<a class="link-arrow" href="${root}${to}">${esc(highlight.link.label)}${uiIcons.arrow}</a>` : "";
+    const command = highlight.command ? `<code class="cl-cmd">${esc(highlight.command)}</code>` : "";
+    const bullets = highlight.bullets ? `<ul class="cl-bullets">${highlight.bullets.map((bullet) => `<li>${fmtEmphasis(bullet)}</li>`).join("")}</ul>` : "";
+    return `<section class="cl-card" id="${id}" aria-labelledby="cl-h-${id}">
+    <div class="cl-head"><p class="cl-eyebrow"><span class="cl-pill"><b>${index + 1}</b>${esc(highlight.tag)}</span><a class="cl-anchor" href="#${id}" aria-label="Link to ${esc(highlight.title)}">#</a></p><h3 id="cl-h-${id}">${esc(highlight.title)}</h3></div>
+    <div class="cl-art">${hog(root, highlight.hog, "cl-hog")}</div>
+    <div class="cl-body"><p class="cl-summary">${fmtEmphasis(highlight.summary)}</p>${bullets}${command || cta ? `<div class="cl-foot">${command}${cta}</div>` : ""}<details class="cl-prs"><summary>${highlight.prs.length === 1 ? "1 PR" : `${highlight.prs.length} PRs`}</summary><p>${highlight.prs.map(prLink).join("")}</p></details></div>
+  </section>`;
+  };
+
+  const release = (root: string, routePaths: ReadonlySet<string>, entry: ChangelogEntry) => {
+    const count = entry.highlights.length;
+    const jumps = entry.highlights.map((highlight, index) => `<li><a href="#${cardId(entry.date, highlight.slug)}"><span class="cl-num">${index + 1}</span><span>${esc(highlight.title)}</span></a></li>`).join("");
+    const fixes = entry.fixes?.length
+      ? `<section class="cl-fixes" id="cl-fixes-${entry.date}" aria-labelledby="cl-fixes-h-${entry.date}"><h3 id="cl-fixes-h-${entry.date}">Notable fixes</h3><ul>${entry.fixes.map((fix) => `<li><span>${fmtEmphasis(fix.text)}</span><span class="cl-chips">${fix.prs.map(prLink).join("")}</span></li>`).join("")}</ul></section>`
+      : "";
+    return `<article class="cl-release" id="${entry.date}" aria-labelledby="cl-title-${entry.date}">
+  <header class="cl-cover">
+    <div class="cl-cover-text"><p class="cl-pill"><time datetime="${entry.date}">${formatChangelogDate(entry.date)}</time><span aria-hidden="true">·</span>${count === 1 ? "1 highlight" : `${count} highlights`}</p><h2 id="cl-title-${entry.date}">${esc(entry.title)}</h2><p class="cl-lead">${fmtEmphasis(entry.summary)}</p>${hog(root, entry.hog, "cl-cover-hog")}</div>
+    <nav class="cl-jump" aria-label="Highlights of ${formatChangelogDate(entry.date)}"><ol>${jumps}</ol></nav>
+  </header>
+  ${entry.highlights.map((highlight, index) => highlightCard(root, routePaths, entry, highlight, index)).join("\n  ")}
+  ${fixes}
+</article>`;
+  };
+
+  const changelogPage = (routePaths: ReadonlySet<string>) => {
+    const root = "../";
+    const newestFirst = changelog.toSorted((left, right) => right.date.localeCompare(left.date));
+    const releases = changelog.length > 1 ? `<nav class="cl-releases" aria-label="Releases">${newestFirst.map((entry) => `<a href="#${entry.date}">${formatChangelogDate(entry.date)}</a>`).join("")}</nav>` : "";
+    const body = `<section class="hero hero-small cl-hero"><div class="wrap">
+  <div class="hero-text">
+    <h1>What's new in <mark>Hedge</mark>.</h1>
+    <p class="lead">The biggest changes to Hedge, one card each. Every card links the pull requests behind it.</p>
+    <p class="cta"><a class="link-arrow" href="${repoUrl}/blob/main/CHANGELOG.md">Every change in CHANGELOG.md${uiIcons.arrow}</a></p>
+    ${releases}
+  </div>
+</div></section>
+<section class="band band-tight"><div class="wrap cl-list">
+${newestFirst.map((entry) => release(root, routePaths, entry)).join("\n")}
+</div></section>`;
+    return frame({ root, current: "changelog", title: "PostHog Hedge changelog: major updates and fixes", description: "The biggest changes to PostHog Hedge, one card each, with the pull requests behind them and the notable fixes of each release.", body, extraStyles: assets.changelogStyles });
+  };
+
   const learn = lessons.length ? [{ path: "learn/index.html", html: library() }, ...lessons.map((lesson) => ({ path: `learn/${lesson.id}/index.html`, html: lessonPage(lesson) }))] : [];
-  return [{ path: "index.html", html: landing() }, { path: "start/index.html", html: startRoute() }, { path: "packs/index.html", html: packs() }, ...data.packs.map((pack) => ({ path: `packs/${pack.name}/index.html`, html: packPage(pack) })), { path: "extend/index.html", html: extend() }, { path: "slack/index.html", html: slackPage() }, ...learn];
+  const routes = [{ path: "index.html", html: landing() }, { path: "start/index.html", html: startRoute() }, { path: "packs/index.html", html: packs() }, ...data.packs.map((pack) => ({ path: `packs/${pack.name}/index.html`, html: packPage(pack) })), { path: "extend/index.html", html: extend() }, { path: "slack/index.html", html: slackPage() }];
+  if (!changelog.length) return [...routes, ...learn];
+  const routePaths = new Set([...routes, ...learn].map((route) => route.path).concat("changelog/index.html"));
+  const built = [...routes, { path: "changelog/index.html", html: changelogPage(routePaths) }, ...learn];
+  const htmlOf = new Map(built.map((route) => [route.path, route.html]));
+  for (const entry of changelog) {
+    for (const highlight of entry.highlights) {
+      const to = highlight.link && resolveChangelogLink(highlight.link, routePaths);
+      const target = to ? changelogLinkTarget(to) : undefined;
+      if (target?.anchor && !htmlOf.get(target.file)?.includes(` id="${target.anchor}"`)) throw new Error(`changelog/${entry.date}.json: the link of ${highlight.slug} leads to no #${target.anchor} on ${target.file}`);
+    }
+  }
+  return built;
 }

@@ -1,0 +1,130 @@
+{
+  "throughCommit": "6e0377cf95b0f90717261643af54da817b9770ff",
+  "title": "Slack, Mac setup, and tighter review loops",
+  "summary": "Eight highlights from Nov 24 to Dec 8, 2026, plus four notable fixes.",
+  "hog": "desk-hog.png",
+  "highlights": [
+    {
+      "slug": "slack",
+      "tag": "Slack",
+      "title": "Tag @Hedge in Slack",
+      "summary": "No Slack app of your own. Your hub starts a T3 Code thread and can post *live updates* back.",
+      "bullets": [
+        "The shared `@Hedge` app routes your own mentions and reactions to your hub.",
+        "Tag `@Hedge` again in the same Slack thread, and the same T3 Code thread picks it up while Hedge still tracks it: for 31 days after its last Slack message, and while the thread exists.",
+        "Replies stay private by default with an `:eyes:` reaction. Visible replies need router support and opt-in in the app's Home tab.",
+        "If you ran your own Slack app before, pair your hub once with a copy-paste pairing code."
+      ],
+      "hog": "phone-pair-hogs.png",
+      "prs": [545, 596, 626, 640, 644, 648, 649],
+      "link": { "label": "Pair your hub", "to": "slack/" },
+      "command": "/slack-pair"
+    },
+    {
+      "slug": "machines",
+      "tag": "Machines",
+      "title": "Starts on your Mac. Grows over SSH.",
+      "summary": "Install Hedge on any Mac, then add any Linux machine you reach over SSH.",
+      "bullets": [
+        "`get.sh` installs Hedge on every Mac.",
+        "`hedge machine add` connects a cloud VM, a dev server, or a home Linux machine over SSH.",
+        "Coder devboxes work with the public Coder pack and no private team pack."
+      ],
+      "hog": "explorer-hog.png",
+      "prs": [532, 448, 555, 599],
+      "link": { "label": "Set up your Mac", "to": "start/" },
+      "command": "hedge machine add"
+    },
+    {
+      "slug": "sliders",
+      "tag": "Control",
+      "title": "Two controls. You set the pace.",
+      "summary": "*Mode* sets how much an agent decides alone. *Effort* sets the review level.",
+      "bullets": [
+        "Mode is `supervised`, `auto`, or `full`, granted on one question card per thread or per repository.",
+        "Effort sets the review level of a pull request to `low`, `medium`, or `high` with `hedge proof level`."
+      ],
+      "hog": "robot-hog.png",
+      "prs": [389, 451, 488],
+      "link": { "label": "Quality gates pack", "to": "packs/pull-requests/" }
+    },
+    {
+      "slug": "reviews",
+      "tag": "Reviews",
+      "title": "Review rounds end",
+      "summary": "Each review level has a *base read budget*, so rounds stop looping and settle faster.",
+      "bullets": [
+        "The base read budget is 3 reads at `low`, 4 at `medium`, and 5 at `high`, with narrow follow-up exceptions in the glossary.",
+        "Every read sees earlier findings and your answers, so reviewers stop repeating old asks.",
+        "A prune pass trims review fixes that nobody needed."
+      ],
+      "hog": "police-hog.png",
+      "prs": [514, 525, 493, 543],
+      "link": { "label": "Quality gates pack", "to": "packs/pull-requests/" }
+    },
+    {
+      "slug": "build",
+      "tag": "Workflow",
+      "title": "One thread. A whole stack of PRs.",
+      "summary": "`/build` plans the work, runs the stack, and stops where you say.",
+      "bullets": [
+        "Small changes go straight to one PR. Larger work becomes a stack managed from the one thread you talk to.",
+        "The delivery phrases `draft PR`, `ready PR`, `ship it`, and `stamp it` now share one path in every mode."
+      ],
+      "hog": "builder-hog-03.png",
+      "prs": [397, 504, 521],
+      "link": { "label": "Orchestration pack", "to": "packs/orchestration/" },
+      "command": "/build"
+    },
+    {
+      "slug": "cost",
+      "tag": "Cost",
+      "title": "See what each PR costs",
+      "summary": "Your hub estimates cost per thread and per pull request, with a nightly report. It needs the hub's *Own-account balancing* workflow.",
+      "bullets": [
+        "Run `hedge cost prs` to inspect estimated spend per pull request.",
+        "A nightly hub job writes a daily cost report with `hedge cost report`.",
+        "Every number is an estimate from the proxy's request records and your session records."
+      ],
+      "hog": "burning-money-hog.png",
+      "prs": [534, 535],
+      "link": { "label": "Hub pack", "to": "packs/hub/" },
+      "command": "hedge cost prs"
+    },
+    {
+      "slug": "packs",
+      "tag": "Packs",
+      "title": "Bring your own packs",
+      "summary": "Publish a pack repo or a skills-only repo. Every third-party pack source passes the *source gate* first.",
+      "bullets": [
+        "Added the `pack.json` schema, author guide, starter pack, and the Extend page.",
+        "Before loading anything, the source gate fetches one commit without running code, builds a capability card, runs an AI audit, and asks you to approve that exact commit on a question card."
+      ],
+      "hog": "x-ray-hog.png",
+      "prs": [616, 609, 617],
+      "link": { "label": "Extend Hedge", "to": "extend/" },
+      "command": "/hedge add pack <owner/repo>"
+    },
+    {
+      "slug": "learn",
+      "tag": "Learn",
+      "title": "New homepage. Better lessons.",
+      "summary": "A simpler homepage for Mac-first setup, plus three rewritten lessons.",
+      "bullets": [
+        "Rebuilt the landing page around the four-step shipping loop.",
+        "Rewrote Lessons 1 to 3 (`What Hedge is`, `Build your first feature`, `Ship it`) for Mac-first setup.",
+        "Run `/learn-hedge` or `/hedge` in any thread to learn as you go."
+      ],
+      "hog": "professor-hog.png",
+      "prs": [581, 592, 509, 508, 507, 530],
+      "link": { "label": "See how Hedge works", "to": "learn/", "fallbackTo": "start/#how-it-works" },
+      "command": "/learn-hedge"
+    }
+  ],
+  "fixes": [
+    { "text": "Threads resume automatically after dropped proxy or network connections.", "prs": [386, 387] },
+    { "text": "`hedge update` shows what changed and keeps the machine's own SSH command when fetching your profile.", "prs": [495, 611] },
+    { "text": "A profile save stops instead of overwriting a change pushed from another machine.", "prs": [574] },
+    { "text": "Slack replies render Markdown cleanly as Slack mrkdwn.", "prs": [646] }
+  ]
+}

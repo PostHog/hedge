@@ -9,6 +9,7 @@ import { packFlows } from "../page/flows.ts";
 import { logoMark } from "../page/logo.ts";
 import { firstStart, installLine, installPrompt, macLine, promptData, startPrompt, toggleSelected, type PageData, type PromptData } from "../page/model.ts";
 import { buildSite, pageData, type SiteFiles } from "./build-page.ts";
+import type { ChangelogEntry, ChangelogHighlight } from "../page/changelog.ts";
 import { withLessons } from "../src/testing/lessons.ts";
 import { closePages, isShown, parsePage, readText, textBetween } from "../src/testing/page-dom.ts";
 import type { Element } from "happy-dom";
@@ -75,8 +76,8 @@ function localTargets(path: string, html: string) {
 }
 
 describe("the site build", () => {
-  test("writes one page for the landing, one for the start route, one for the packs, one for every pack, one for extending, one for Slack, one for the lessons, and one for every lesson", () => {
-    expect(pagesOf(files).map(([path]) => path)).toEqual(["index.html", "start/index.html", "packs/index.html", ...data.packs.map((pack) => `packs/${pack.name}/index.html`), "extend/index.html", "slack/index.html", "learn/index.html", "learn/tour/index.html"]);
+  test("writes one page for the landing, one for the start route, one for the packs, one for every pack, one for extending, one for Slack, one for the changelog, one for the lessons, and one for every lesson", () => {
+    expect(pagesOf(files).map(([path]) => path)).toEqual(["index.html", "start/index.html", "packs/index.html", ...data.packs.map((pack) => `packs/${pack.name}/index.html`), "extend/index.html", "slack/index.html", "changelog/index.html", "learn/index.html", "learn/tour/index.html"]);
     expect(data.packs.map((pack) => pack.name)).toEqual(["base", "pull-requests", "orchestration", "communication", "guards", "memory", "slack", "incident-io", "mcp-gateway", "security", "hub", "coder"]);
   });
 
@@ -470,7 +471,7 @@ describe("the site build", () => {
 
   test("the credits name the source of every picture in the art folder, and the folder holds no picture that no build shows but the ones kept for a later page", async () => {
     const artDir = join(root, "page/art");
-    const keptUnshown = ["hospital-hog.png", "robot-hog.png"];
+    const keptUnshown = ["hospital-hog.png"];
     const held = readdirSync(artDir).filter((name) => !name.endsWith(".md") && name !== "LICENSE");
     const credits = readFileSync(join(artDir, "README.md"), "utf8");
     expect(held.filter((name) => !new RegExp(`^\\| \`${name}\` \\| \`[^\`]+/${name}\` \\| \`[0-9a-f]{40}\` \\|$`, "m").test(credits))).toEqual([]);
@@ -723,20 +724,20 @@ describe("the site build", () => {
     expect(readFileSync(join(root, "README.md"), "utf8")).toContain(`alt="${description}"`);
   });
 
-  test("every page's top bar names Learn, Packs, Extend, GitHub, and Get started in that order, and marks only the page it is on", async () => {
+  test("every page's top bar names Learn, Packs, Extend, Changelog, GitHub, and Get started in that order, and marks only the page it is on", async () => {
     const plain = await buildSite({ audience: "public", lessons: [] });
     const navOf = (site: SiteFiles, path: string) => {
       const nav = parsePage(page(path, site), `${siteOrigin}/${path}`).document.querySelector('header nav[aria-label="Site"]')!;
       return [linksOf(path, nav), [...nav.querySelectorAll('[aria-current="page"]')].map(readText)];
     };
-    const marked: Record<string, string[]> = { "extend/index.html": ["Extend"], "packs/index.html": ["Packs"], "packs/memory/index.html": ["Packs"], "start/index.html": ["Get started"], "learn/index.html": ["Learn"], "index.html": [], "slack/index.html": [] };
+    const marked: Record<string, string[]> = { "extend/index.html": ["Extend"], "packs/index.html": ["Packs"], "packs/memory/index.html": ["Packs"], "start/index.html": ["Get started"], "learn/index.html": ["Learn"], "index.html": [], "slack/index.html": [], "changelog/index.html": ["Changelog"] };
     for (const [path] of pagesOf(files)) {
       const [links, current] = navOf(files, path);
-      expect([path, links]).toEqual([path, [["Learn", "learn/index.html"], ["Packs", "packs/index.html"], ["Extend", "extend/index.html"], ["GitHub", `https://github.com/${data.engineRepo}`], ["Get started", "start/index.html"]]]);
+      expect([path, links]).toEqual([path, [["Learn", "learn/index.html"], ["Packs", "packs/index.html"], ["Extend", "extend/index.html"], ["Changelog", "changelog/index.html"], ["GitHub", `https://github.com/${data.engineRepo}`], ["Get started", "start/index.html"]]]);
       if (marked[path]) expect([path, current]).toEqual([path, marked[path]]);
     }
-    expect(navOf(plain, "extend/index.html")[0]!.map(([label]) => label)).toEqual(["Packs", "Extend", "GitHub", "Get started"]);
-    for (const [path, html] of pagesOf(files)) expect([path, linksOf(path, rendered(path).document.querySelector("footer nav")!).map(([label]) => label)]).toEqual([path, ["Get started", "Learn", "Packs", "Extend", "GitHub", "Set it up by hand"]]);
+    expect(navOf(plain, "extend/index.html")[0]!.map(([label]) => label)).toEqual(["Packs", "Extend", "Changelog", "GitHub", "Get started"]);
+    for (const [path, html] of pagesOf(files)) expect([path, linksOf(path, rendered(path).document.querySelector("footer nav")!).map(([label]) => label)]).toEqual([path, ["Get started", "Learn", "Packs", "Extend", "Changelog", "GitHub", "Set it up by hand"]]);
   });
 
   test("the packs page leads to the extend route from its first screen and from its last band", () => {
@@ -852,4 +853,92 @@ describe("the site build", () => {
     expect([single.exitCode, single.stderr.trim()]).toEqual([2, "build-page: --out takes a directory. The site has one HTML file for each route"]);
   });
 
+});
+
+describe("the changelog route", () => {
+  const release = (date: string, title: string, highlights: ChangelogHighlight[], fixes?: ChangelogEntry["fixes"]): ChangelogEntry => ({ date, throughCommit: "0123456789abcdef0123456789abcdef01234567", title, summary: "A short summary.", hog: "desk-hog.png", highlights, ...(fixes ? { fixes } : {}) });
+  const slack: ChangelogHighlight = { slug: "slack", tag: "Slack", title: "Tag @Hedge in Slack", summary: "Your hub posts *live updates* back.", bullets: ["Run `hedge slack-trigger check`."], hog: "phone-pair-hogs.png", prs: [12, 34], link: { label: "Pair your hub", to: "slack/" }, command: "/slack-pair" };
+  const sliders: ChangelogHighlight = { slug: "sliders", tag: "Control", title: "Two controls", summary: "Mode and effort.", hog: "robot-hog.png", prs: [56], link: { label: "See how Hedge works", to: "learn/", fallbackTo: "start/#how-it-works" } };
+  const named = (slug: string): ChangelogHighlight => ({ ...slack, slug, title: `The ${slug} card` });
+  const older = release("2026-12-08", "The older release", [slack, sliders]);
+  const edges = release("2026-11-24", "Slugs that look like other ids", [named("h"), named("fixes"), named("slack"), named("slack-h")], [{ text: "A fix.", prs: [78] }]);
+  const fixture = [older, release("2026-12-22", "The newer release", [{ ...slack, title: "Slack again" }]), edges];
+  let threeReleases: SiteFiles;
+  let oneRelease: SiteFiles;
+  beforeAll(async () => {
+    [threeReleases, oneRelease] = await Promise.all([buildSite({ ...withLessons(), audience: "public", changelog: fixture }), buildSite({ audience: "public", lessons: [], changelog: [older] })]);
+  });
+  const documentOf = (site: SiteFiles) => parsePage(page("changelog/index.html", site), `${siteOrigin}/changelog/index.html`).document;
+
+  test("the route says what is new in Hedge, links the full CHANGELOG.md on GitHub, and shows each curated highlight of the first release", () => {
+    const document = rendered("changelog/index.html").document;
+    expect(document.title).toBe("PostHog Hedge changelog: major updates and fixes");
+    expect(document.querySelector("h1")!.textContent.replace(/\s+/g, " ").trim()).toBe("What's new in Hedge.");
+    expect(linksOf("changelog/index.html", document.querySelector(".cl-hero .cta")!)).toEqual([["Every change in CHANGELOG.md", `https://github.com/${data.engineRepo}/blob/main/CHANGELOG.md`]]);
+    const first = document.getElementById("2026-12-08")!;
+    expect(readText(first.querySelector(".cl-cover .cl-pill")!)).toBe("Dec 8, 2026 · 8 highlights");
+    expect([...first.querySelectorAll(".cl-card h3")].map(readText)).toEqual(["Tag @Hedge in Slack", "Starts on your Mac. Grows over SSH.", "Two controls. You set the pace.", "Review rounds end", "One thread. A whole stack of PRs.", "See what each PR costs", "Bring your own packs", "New homepage. Better lessons."]);
+    expect(linksOf("changelog/index.html", first.querySelector(".cl-cover nav")!).map(([, target]) => target)).toEqual([...first.querySelectorAll(".cl-card")].map((card) => `changelog/index.html#${card.id}`));
+    expect(linksOf("changelog/index.html", document.getElementById("2026-12-08-learn")!).find(([label]) => label === "See how Hedge works")).toEqual(["See how Hedge works", "learn/index.html"]);
+    expect([...first.querySelectorAll(".cl-fixes li")].map((fix) => [...fix.querySelectorAll("a")].map(readText))).toEqual([["#386", "#387"], ["#495", "#611"], ["#574"], ["#646"]]);
+  });
+
+  test("one release shows no release bar", () => {
+    const document = documentOf(oneRelease);
+    expect([[...document.querySelectorAll("article.cl-release")].map((article) => article.id), document.querySelector('nav[aria-label="Releases"]')]).toEqual([["2026-12-08"], null]);
+  });
+
+  test("releases show newest first behind a release bar, and the same slug in two releases gets a date-prefixed anchor of its own", () => {
+    const document = documentOf(threeReleases);
+    expect([...document.querySelectorAll("article.cl-release")].map((article) => article.id)).toEqual(["2026-12-22", "2026-12-08", "2026-11-24"]);
+    expect(linksOf("changelog/index.html", document.querySelector('nav[aria-label="Releases"]')!)).toEqual([["Dec 22, 2026", "changelog/index.html#2026-12-22"], ["Dec 8, 2026", "changelog/index.html#2026-12-08"], ["Nov 24, 2026", "changelog/index.html#2026-11-24"]]);
+    const cards = [...document.querySelectorAll(".cl-card")].filter((card) => !card.id.startsWith("2026-11-24"));
+    expect(cards.map((card) => card.id)).toEqual(["2026-12-22-slack", "2026-12-08-slack", "2026-12-08-sliders"]);
+    expect(cards.map((card) => [card.querySelector(".cl-anchor")!.getAttribute("href"), card.querySelector(".cl-anchor")!.getAttribute("aria-label")])).toEqual([["#2026-12-22-slack", "Link to Slack again"], ["#2026-12-08-slack", "Link to Tag @Hedge in Slack"], ["#2026-12-08-sliders", "Link to Two controls"]]);
+    expect(localTargets("changelog/index.html", page("changelog/index.html", threeReleases)).filter((target) => !(target in threeReleases))).toEqual([]);
+  });
+
+  test("slugs that look like the ids of headings and fixes repeat no id, and each card keeps its public anchor", () => {
+    const document = documentOf(threeReleases);
+    const ids = [...document.querySelectorAll("[id]")].map((element) => element.id);
+    expect(ids.filter((id, index) => ids.indexOf(id) !== index)).toEqual([]);
+    expect(["2026-11-24-h", "2026-11-24-fixes", "2026-11-24-slack", "2026-11-24-slack-h"].map((id) => readText(document.getElementById(id)!.querySelector("h3")!))).toEqual(["The h card", "The fixes card", "The slack card", "The slack-h card"]);
+    expect(readText(document.getElementById("2026-11-24")!.querySelector(".cl-fixes h3")!)).toBe("Notable fixes");
+  });
+
+  test("a card shows its command as plain code with no copy button, its emphasis, and its pull requests behind a disclosure", () => {
+    const document = documentOf(threeReleases);
+    const card = document.getElementById("2026-12-08-slack")!;
+    expect([...document.querySelectorAll("main button")].map(readText)).toEqual([]);
+    expect(readText(card.querySelector("code.cl-cmd")!)).toBe("/slack-pair");
+    expect(card.querySelector(".cl-summary em")!.textContent).toBe("live updates");
+    expect(card.querySelector(".cl-bullets code")!.textContent).toBe("hedge slack-trigger check");
+    expect(readText(card.querySelector("details.cl-prs summary")!)).toBe("2 PRs");
+    expect(linksOf("changelog/index.html", card.querySelector("details.cl-prs")!)).toEqual([["#12", `https://github.com/${data.engineRepo}/pull/12`], ["#34", `https://github.com/${data.engineRepo}/pull/34`]]);
+  });
+
+  test("changelog art that no other page uses is copied into assets/art", () => {
+    expect(["assets/art/robot-hog.png" in threeReleases, "assets/art/robot-hog.png" in files]).toEqual([true, true]);
+    expect(page("changelog/index.html", threeReleases)).toContain('src="../assets/art/robot-hog.png"');
+  });
+
+  test("a link to the lessons falls back to its second route when the build has no lessons", () => {
+    const linkOf = (site: SiteFiles) => linksOf("changelog/index.html", documentOf(site).getElementById("2026-12-08-sliders")!).find(([label]) => label === "See how Hedge works");
+    expect([linkOf(threeReleases), linkOf(oneRelease)]).toEqual([["See how Hedge works", "learn/index.html"], ["See how Hedge works", "start/index.html#how-it-works"]]);
+    expect(rendered("start/index.html").document.getElementById("how-it-works")).not.toBeNull();
+  });
+
+  test("a link to a page or an anchor the site does not have stops the build", async () => {
+    const broken = (to: string) => buildSite({ audience: "public", lessons: [], changelog: [release("2026-12-08", "Broken", [{ ...slack, link: { label: "Nowhere", to } }])] });
+    await expect(broken("nowhere/")).rejects.toThrow("changelog/2026-12-08.json: the link of slack leads to no page of the site: nowhere/");
+    await expect(broken("start/#no-such-anchor")).rejects.toThrow("changelog/2026-12-08.json: the link of slack leads to no #no-such-anchor on start/index.html");
+  });
+
+  test("only the changelog route carries the changelog styles, and with no release the site has no changelog route or link", async () => {
+    const window = rendered("changelog/index.html");
+    expect(window.getComputedStyle(window.document.querySelector(".cl-card")!).display).toBe("grid");
+    for (const [path, html] of pagesOf(files)) expect([path, /\.cl-card\b/.test(html.match(/<head>[\s\S]*?<\/head>/)![0])]).toEqual([path, path === "changelog/index.html"]);
+    const none = await buildSite({ audience: "public", lessons: [], changelog: [] });
+    expect([Object.keys(none).some((path) => path.startsWith("changelog/")), Object.values(none).some((content) => typeof content === "string" && content.includes("changelog/"))]).toEqual([false, false]);
+  });
 });
