@@ -2,10 +2,12 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ledgerPath, localLedger, mergeCardQuestion, type LedgerEvent } from "../pull-requests/lib/decision-ledger.ts";
+import { githubGateIO } from "../pull-requests/lib/merge-card-question.ts";
 import type { Mode } from "../pull-requests/lib/mode.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { cardLog, hook, mergeCardGate, mergeGate } from "./hooks/merge-gate.ts";
 import type { GateIO, IntentIO, Pull } from "./lib/merge-gate.ts";
+import type { ThreadWord } from "../pull-requests/lib/proof-answers.ts";
 
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
@@ -21,7 +23,7 @@ const gap = (id = "d-agent", pr = 9): LedgerEvent => ({ type: "decide", decision
 const pass = (id = "d-agent", pr = 9, commit = head): LedgerEvent => ({ type: "gate", repository: "example/product", pr, commit, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: [id], seenGaps: [id] });
 const card = (question: string, answer = "Merge"): LedgerEvent => ({ type: "decide", decision: { id: "c-card", at: "2026-11-16T10:00:00Z", class: "merge", mark: "👤", question, answer, scope: { prs: ["example/product#9"], condition: `${head}: merge card` }, where: { thread, message: "m-card", machine: "hub" } } });
 
-type Setup = { ledger?: LedgerEvent[]; pulls?: Record<number, Pull>; mode?: Mode; hubDown?: boolean; hang?: boolean; exempt?: string };
+type Setup = { ledger?: LedgerEvent[]; pulls?: Record<number, Pull>; mode?: Mode; hubDown?: boolean; hang?: boolean; exempt?: string; words?: ThreadWord[] };
 const top: Pull = { head, base: "main", defaultBranch: "main", open: true };
 
 function where(setup: Setup = {}) {
@@ -38,6 +40,7 @@ function where(setup: Setup = {}) {
     isIssue: async () => false,
     ledger: async () => { if (setup.hubDown) throw new Error("the hub did not answer"); const read = await localLedger(home).read(); expect(read).toEqual(written); return read; },
     mode: async () => setup.mode ?? "auto",
+    words: async () => setup.words ?? [],
     thread,
   };
   return { home, env: { T3CODE_THREAD_ID: thread }, gate, deadline: setup.hang ? Promise.resolve() : undefined };
@@ -200,4 +203,43 @@ test("a card of exactly T3's 1,000-character cap goes out, and one character mor
   const over = sized(1001);
   expect(over.question.length).toBe(1001);
   expect(await reason(ask(over.question), { ledger: over.ledger })).toContain("is 1001 characters, and T3 keeps 1000");
+});
+
+const roundCard = "Run one more review round? example/product#9: the review budget is spent.";
+const roundChoices = [{ label: "Run one more round", description: "x" }, { label: "Stop here", description: "y" }];
+const word = (source: ThreadWord["source"], text: string): ThreadWord => ({ thread, id: `w-${text}`, text, answered: "earlier", at: "2026-11-16T10:00:00Z", source });
+
+const grant = (mode: Mode, place: { for: string } | { repo: string }) => ({ type: "mode", mode, ...place, words: `2026-11-16 "mode ${mode}"`, thread, message: `m-${mode}`, machine: "hub", at: "2026-11-16T08:00:00.000Z" }) as LedgerEvent;
+function granted(grants: LedgerEvent[], words: ThreadWord[] = []) {
+  const at = where({ ledger: grants });
+  return { ...at, gate: { ...githubGateIO(at.env, async () => [{ id: thread, title: thread, projectId: "product", status: "idle" }], async () => undefined, at.gate.ledger), words: async () => words } };
+}
+
+test("in mode auto or full, from the thread's own or the repository's grant, a review-round card is refused until the user's latest word in the thread is a message they typed", async () => {
+  for (const [mode, grants] of [["auto", [grant("auto", { repo: "example/product" })]], ["full", [grant("full", { for: thread })]]] as const) {
+    for (const words of [[], [word("question", "Merge")], [word("typed", "Run another round"), word("question", "Run one more round")]]) {
+      const refused = await reason(ask(roundCard, roundChoices), granted([...grants], words));
+      expect(refused).toContain(`Hedge blocked this card: this thread runs example/product in mode ${mode}, where you decide each review round within the caps that hedge proof review --help prints`);
+      expect(refused).toContain("A refusal at the ceiling is a stop, not a card");
+    }
+    expect(await reason(ask(roundCard, roundChoices), granted([...grants], [word("question", "Merge"), word("typed", "Run another round on #9")]))).toBeUndefined();
+    expect(await reason(ask("Which color?", roundChoices), granted([...grants]))).toBeUndefined();
+  }
+  expect(await reason(ask(roundCard, roundChoices), granted([]))).toBeUndefined();
+  expect(await reason(ask(roundCard, roundChoices), granted([grant("supervised", { for: thread })]))).toBeUndefined();
+});
+
+test("a review-round card that names its PR in any form but owner/repo#number is refused with that form, in every mode", async () => {
+  for (const question of ["Run one more review round? [#9](https://github.com/example/product/pull/9): the review budget is spent.", "Run one more review round? #9: the budget is spent.", "Run one more review round? example/product#9 the budget is spent.", "Run one more review round? example/product#09: the budget is spent.", "Run one more review round? [#9](https://github.com/example/product/pull/9): see example/other#3: it found the same."]) {
+    for (const grants of [[], [grant("full", { for: thread })]]) {
+      expect(await reason(ask(question, roundChoices), granted(grants))).toContain(`a review-round card names its PR as owner/repo#number, as hedge proof printed it, such as "Run one more review round? PostHog/hedge#12: <why>"`);
+    }
+  }
+});
+
+test("a review-round card goes out unchecked, and the log says so, when the mode cannot be read, but its form is checked first", async () => {
+  expect(await reason(ask("Run one more review round? #9: the budget is spent.", roundChoices), { hubDown: true })).toContain("a review-round card names its PR as owner/repo#number");
+  const at = where({ hubDown: true });
+  expect(await reason(ask(roundCard, roundChoices), at)).toBeUndefined();
+  expect(readFileSync(join(at.home, cardLog), "utf8")).toContain("the review-round card could not be checked");
 });

@@ -2,9 +2,9 @@ import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } f
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { fold, keepOpenChoice, isMergeCard, mergeCardChoice, mergeCardQuestion, overrideChoice, gateOverride, hubLedger, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
-import { type GateResult } from "../../pull-requests/lib/proof.ts";
+import { roundQuestion, type GateResult } from "../../pull-requests/lib/proof.ts";
 import { NoMode, t3Threads, type Mode, type ReadThreads } from "../../pull-requests/lib/mode.ts";
-import { normalized } from "../../pull-requests/lib/proof-answers.ts";
+import { normalized, t3ThreadWords } from "../../pull-requests/lib/proof-answers.ts";
 import { answeredCap } from "../../base/lib/t3/index.ts";
 import { agentGap, cardLayers, cardNames, directNeed, exactQuestion, fits, gateCommand, githubApi, githubGateIO, isExempt, heldGaps, heldName, inRepository, keptOpen, latestPassed, layersOf, overrideIn, sharedResults, tooLongLayer, type GateIO, type HeldLayer, type Layer, type Pull } from "../../pull-requests/lib/merge-card-question.ts";
 import { endpointOf, fieldName, ghGroups, inOrder, parseGh, values, type Gh } from "./gh.ts";
@@ -572,6 +572,38 @@ async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: str
   return {};
 }
 
+const isRoundCard = (ask: CardAsk) => normalized(ask.question).startsWith(normalized(roundQuestion));
+function roundRepository(ask: CardAsk): string | undefined {
+  const [, repository, pr] = /^\s*\S+(?:\s+\S+){4}\s+([\w.-]+\/[\w.-]+)#([1-9]\d*):/.exec(ask.question) ?? [];
+  return repository && normalized(ask.question).startsWith(normalized(`${roundQuestion} ${repository}#${pr}:`)) ? repository : undefined;
+}
+const roundCardReason = (repository: string, mode: Mode, person: string) => `Hedge blocked this card: this thread runs ${repository} in mode ${mode}, where you decide each review round within the caps that hedge proof review --help prints, and ${person} sees no round card. `
+  + "Run the read with --agent '<your reason>' while the caps allow one. A refusal at the ceiling is a stop, not a card: revert or cut the unread commit, list its finding under Known issues, and report it. "
+  + `Ask this card only right after ${person} asks for another round in a message they type in this thread.`;
+
+const roundCardForm = `Hedge blocked this card: a review-round card names its PR as owner/repo#number, as hedge proof printed it, such as "${roundQuestion} PostHog/hedge#12: <why>", so hedge proof review --override can read the answer. Ask it again in that form.`;
+
+async function roundCardCheck(asks: CardAsk[], io: GateIO, person: string): Promise<CardCheck> {
+  const rounds = asks.filter(isRoundCard);
+  if (!rounds.length) return {};
+  if (rounds.some((ask) => !roundRepository(ask))) return { refusal: roundCardForm };
+  const events = await io.ledger();
+  for (const ask of rounds) {
+    const repository = roundRepository(ask)!;
+    const mode = io.mode ? await io.mode(repository, events) : "supervised";
+    if (mode === "supervised") continue;
+    const latest = (await io.words?.() ?? []).at(-1);
+    if (latest?.source !== "typed") return { refusal: roundCardReason(repository, mode, person) };
+  }
+  return {};
+}
+
+export async function roundCardRisk(asks: CardAsk[], io: GateIO, person: string, deadline: Promise<void> = after(cardDeadlineMs)): Promise<CardCheck> {
+  const unchecked = { unchecked: "the review-round card could not be checked" };
+  const checked = roundCardCheck(asks, io, person).catch(() => unchecked);
+  return await Promise.race([checked, deadline.then(() => unchecked)]);
+}
+
 const cardDeadlineMs = 8_000;
 
 export async function mergeCardRisk(asks: CardAsk[], given: GateIO, exempt: string[], person: string, deadline: Promise<void> = after(cardDeadlineMs)): Promise<CardCheck> {
@@ -616,5 +648,6 @@ export async function beforeDeadline(check: () => Promise<string | undefined>, d
 }
 
 export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Threads(home)): GateIO {
-  return githubGateIO(env, threads, githubApi(env), () => hubLedger(home, env).read());
+  const thread = env.T3CODE_THREAD_ID;
+  return { ...githubGateIO(env, threads, githubApi(env), () => hubLedger(home, env).read()), words: async () => thread ? t3ThreadWords(home, true)(thread) : [] };
 }

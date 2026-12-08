@@ -21,6 +21,23 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   `proof-preview/`, beside the proof tree, so no Hedge version reads them as
   proof. `hedge proof gate` runs the judge again once its other checks pass.
 
+### Review-round cards stay with `hedge proof review`
+
+- In modes auto and full, the question hook refuses a
+  `Run one more review round?` card, since the agent decides each round
+  within the caps of `hedge proof review --help`. The card goes out once
+  the user's latest word in the thread is a message they typed, which is
+  when they ask for another round. Mode supervised is unchanged. The hook
+  reads the thread back only to the user's latest word.
+- In every mode, the hook refuses a round card that does not start
+  `Run one more review round? owner/repo#number:`, the form
+  `hedge proof review --override` reads, before it reads the ledger.
+- `hedge decision record` refuses the user's answer to a review-round
+  card. For "Run one more round", it prints the
+  `hedge proof review --override` command that takes the answer. For
+  "Stop here", it says to run no read and to do what the refusal that led
+  to the card says. Other words go back to the agent to act on.
+
 ### The gh guard sends issue body edits over REST
 
 - `gh issue edit` with `--body` or `--body-file` changes the body over

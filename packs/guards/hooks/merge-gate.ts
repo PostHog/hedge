@@ -4,7 +4,7 @@ import { type Hook, printing, runHook } from "../../base/lib/hook.ts";
 import { shellCommand } from "../../base/lib/shell-words.ts";
 import type { Env } from "../../pull-requests/lib/decision-ledger.ts";
 import type { ReadThreads } from "../../pull-requests/lib/mode.ts";
-import { beforeDeadline, exemptList, mergeCardRisk, mergeGateRisk, mergeIntent, realGateIO, realIntentIO, unreadBody, unreadBodyNote, type CardAsk, type GateIO, type IntentIO, type ToolCall } from "../lib/merge-gate.ts";
+import { beforeDeadline, exemptList, mergeCardRisk, roundCardRisk, mergeGateRisk, mergeIntent, realGateIO, realIntentIO, unreadBody, unreadBodyNote, type CardAsk, type GateIO, type IntentIO, type ToolCall } from "../lib/merge-gate.ts";
 import { settingsIn } from "../../pull-requests/lib/merge-card-question.ts";
 
 export type Denial = { hookSpecificOutput: { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string } };
@@ -51,6 +51,9 @@ export async function mergeCardGate(call: ToolCall, where: Where): Promise<Denia
   catch { logUnchecked(where.home, "the guard settings could not be read"); return undefined; }
   const env = { ...where.env, HEDGE_SETTINGS: where.env.HEDGE_SETTINGS ?? settings.text };
   const io = where.gate ?? { ...realGateIO(where.home, env, where.threads), ...where.github };
+  const round = await roundCardRisk(asks, io, settings.person, where.deadline);
+  if (round.refusal) return deny(round.refusal);
+  if (round.unchecked) logUnchecked(where.home, round.unchecked);
   const check = await mergeCardRisk(asks, io, settings.exempt, settings.person, where.deadline);
   if (check.refusal) return deny(check.refusal);
   if (check.unchecked) logUnchecked(where.home, check.unchecked);
