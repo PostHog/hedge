@@ -171,7 +171,8 @@ function guarded(text: string, path: string, existing: Existing | undefined, inp
   if (field(text, "type") === "hub" && was("type") !== "hub") throw new Error(`${path} makes itself a hub; nothing was saved`);
   const drafted = field(text, "series");
   const series = existing ? was("series") : namedByOwner(drafted, input.note) ? drafted : undefined;
-  const kept = series === drafted ? text : withField(text, "series", series);
+  const withStatus = status === was("status") ? text : withField(text, "status", was("status"));
+  const kept = series === drafted ? withStatus : withField(withStatus, "series", series);
   const title = parseDoc(path, kept).title;
   return title === oneLineTitle(title) ? kept : withField(kept, "title", oneLineTitle(title));
 }
@@ -221,12 +222,9 @@ export async function capture(input: CaptureInput, deps: CaptureDeps): Promise<C
       if (!pushed.code) break;
       if (attempt === 2) throw new Error(`the push to main kept failing; nothing was saved: ${(pushed.stderr || pushed.stdout).trim().split("\n").slice(-3).join(" ")}`);
       await must(git, ["fetch", "--quiet", "origin", "main"], worktree);
-      if ((await git(["rebase", "--quiet", "origin/main"], worktree)).code) {
-        await git(["rebase", "--abort"], worktree);
-        if ((await noteAt(base)) !== (await noteAt("origin/main"))) throw new Error(`${path} changed on main while the capture ran; nothing was saved. Add the link again to fold both in`);
-        await must(git, ["reset", "--quiet", "--hard", "origin/main"], worktree);
-        await commit();
-      }
+      if ((await noteAt(base)) !== (await noteAt("origin/main"))) throw new Error(`${path} changed on main while the capture ran; nothing was saved. Add the link again to fold both in`);
+      await must(git, ["reset", "--quiet", "--hard", "origin/main"], worktree);
+      await commit();
       base = (await must(git, ["rev-parse", "origin/main"], worktree)).trim();
     }
     await git(["pull", "--quiet", "--ff-only"], root);
