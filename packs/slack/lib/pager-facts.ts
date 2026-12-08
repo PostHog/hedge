@@ -95,7 +95,7 @@ export function prFactLines(facts: PrFacts, cutTs: number): string[] {
   const owned = facts.refs.flatMap((ref) => {
     const pr = facts.prs[ref];
     const merged = pr ? Date.parse(pr.mergedAt) / 1000 : Infinity;
-    return pr && merged <= cutTs ? [`Fact: PR ${ref} ("${pr.title}") was written by the recipient and merged ${((cutTs - merged) / 86_400).toFixed(1)} days ago.`] : [];
+    return pr && merged <= cutTs ? [`Fact: PR ${ref} was written by the recipient and merged ${((cutTs - merged) / 86_400).toFixed(1)} days ago.`] : [];
   });
   return facts.refs.length && !Object.keys(facts.prs).length && facts.vouched ? ["Fact: none of the PRs referenced above were written and merged by the recipient."] : owned;
 }
