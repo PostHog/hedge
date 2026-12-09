@@ -16,9 +16,9 @@ import { listen, type SlackCommandDeps } from "./lib/command.ts";
 import { slackReply } from "./lib/reply-command.ts";
 import { serveReplies } from "./lib/reply-socket.ts";
 import { newerToken, tokenFree, tokenHash, type ReplyToken } from "./lib/reply.ts";
-import { followRouter, noAllowTargets, routerLink, type RouterFollow } from "./lib/router-source.ts";
+import { followRouter, noAllowTargets, notConnected, routerLink, type RouterFollow } from "./lib/router-source.ts";
 import { sharedLink, type SharedLinkDeps } from "./lib/shared-link.ts";
-import { optionValueOf, parseAllow, permalinkOf, shortcutAdmission, threadCatalog, type CatalogRead, type CatalogReader, type Delivery, type OpenThread, type ShortcutDeps } from "./lib/shortcut.ts";
+import { optionValueOf, parseAllow, permalinkOf, shortcutAdmission, shortcutLimits, threadCatalog, type CatalogRead, type CatalogReader, type Delivery, type OpenThread, type ShortcutDeps } from "./lib/shortcut.ts";
 import { holdShortcut, markAllowDispatched, pendingShortcutsOf, replyGrantsOf, revokeAllowTokenHash, trustStoredTokens, type PendingShortcut } from "./lib/trigger.ts";
 import { pairHome } from "./router-testing.ts";
 import { startSlackStub } from "./testing.ts";
@@ -278,8 +278,9 @@ describe("a grant the hub delivers", () => {
     let releaseFirst!: () => void;
     const firstBlocked = new Promise<void>((resolve) => (releaseFirst = resolve));
     const answers: Array<() => Promise<Written | undefined>> = [
-      async () => ({ ok: false, code: "unavailable", message: "the hub is not connected to the router" }),
-      async () => ({ ok: false, code: "rate_limited" }),
+      async () => notConnected,
+      async () => noAllowTargets,
+      async () => ({ ok: false, code: "rate_limited", message: "the router allows at most 60 writes per minute per person" }),
       async () => (await firstBlocked, { ok: true }),
     ];
     const rig = allowRig({ writeAnswer: () => (answers.shift() ?? (async () => ({ ok: true })))() });
@@ -289,8 +290,9 @@ describe("a grant the hub delivers", () => {
     expect(rig.disk().pendingShortcuts?.["allow:V0000000023"]?.receipt).toBe("granted");
 
     await rig.admit.resume();
+    await rig.admit.resume();
     expect(rig.sent).toHaveLength(1);
-    expect(rig.writes).toHaveLength(2);
+    expect(rig.writes).toHaveLength(3);
     expect(rig.disk().pendingShortcuts?.["allow:V0000000023"]?.receipt).toBe("granted");
 
     const overlapA = rig.admit.resume();
@@ -298,21 +300,111 @@ describe("a grant the hub delivers", () => {
     releaseFirst();
     await Promise.all([overlapA, overlapB]);
     expect(rig.sent).toHaveLength(1);
-    expect(rig.writes).toHaveLength(3);
+    expect(rig.writes).toHaveLength(4);
     expect(rig.writes.every((write) => write.revokeButton === true)).toBe(true);
-    expect(ephemeralText(rig.writes[2]!)).toContain("Granted [Fix the build] access to reply in this Slack thread");
+    expect(ephemeralText(rig.writes[3]!)).toContain("Granted [Fix the build] access to reply in this Slack thread");
     expect(rig.disk().pendingShortcuts).toBeUndefined();
 
-    const uncertain = allowRig({ writeAnswer: async () => ({ ok: false, code: "unavailable", unknown: true }) });
-    expect(await uncertain.send("allow:V0000000024")).toBe("accepted");
-    expect(uncertain.disk().pendingShortcuts).toBeUndefined();
+    for (const [id, finalAnswer] of [
+      ["allow:V0000000024", { ok: false, code: "unavailable", unknown: true }],
+      ["allow:V0000000026", { ok: false, code: "unavailable" }],
+      ["allow:V0000000027", { ok: false, code: "rate_limited", message: "the router allows at most 10 feedback writes per Slack mark" }],
+      ["allow:V0000000028", { ok: false, code: "rate_limited" }],
+    ] as Array<[string, Written]>) {
+      const done = allowRig({ writeAnswer: async () => finalAnswer });
+      expect(await done.send(id)).toBe("accepted");
+      expect(done.disk().pendingShortcuts).toBeUndefined();
+    }
   });
 
-  test("retries a restarted allow recovery receipt when the router answers unavailable", async () => {
+  test("keeps a grant receipt pending when allowTargets disappears mid-send and delivers it once the capability returns", async () => {
+    let capableNow = true;
+    const rig = allowRig({
+      allowTargets: () => capableNow,
+      answer: async (message) => {
+        expect(await message.beforeDispatch?.()).toBe(true);
+        capableNow = false;
+        return { sent: "queued" };
+      },
+    });
+    expect(await rig.send("allow:V0000000029")).toBe("accepted");
+    expect(rig.writes).toEqual([]);
+    expect(rig.disk().pendingShortcuts?.["allow:V0000000029"]?.receipt).toBe("granted_queued");
+    await rig.admit.resume();
+    expect(rig.writes).toEqual([]);
+    capableNow = true;
+    await rig.admit.resume();
+    expect(rig.writes).toHaveLength(1);
+    expect(rig.writes[0]!.revokeButton).toBe(true);
+    expect(ephemeralText(rig.writes[0]!)).toContain("(queued behind an active turn or question)");
+    expect(rig.disk().pendingShortcuts).toBeUndefined();
+  });
+
+  test("bounds concurrent receipt retries to shortcutLimits.running", async () => {
+    const total = shortcutLimits.running + 2;
+    const statePath = join(temp.make("state-"), "slack-trigger.json");
+    for (let index = 0; index < total; index += 1) {
+      holdShortcut(statePath, allowEntry({ eventId: `allow:V000000003${index}`, dispatched: true, receipt: "granted", threadTitle: "Fix the build" }));
+    }
+    let inFlight = 0;
+    let peak = 0;
+    let started = 0;
+    const gates: Array<() => void> = [];
+    let notify: (() => void) | undefined;
+    const signal = () => (notify?.(), (notify = undefined));
+    const nextEvent = () => new Promise<void>((resolve) => (notify = resolve));
+    const rig = allowRig({
+      statePath,
+      writeAnswer: () => {
+        started += 1;
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        return new Promise<Written>((resolve) => {
+          gates.push(() => ((inFlight -= 1), resolve({ ok: true })));
+          signal();
+        });
+      },
+    });
+    const resuming = rig.admit.resume();
+    while (gates.length < shortcutLimits.running) await nextEvent();
+    await Promise.resolve();
+    expect(peak).toBe(shortcutLimits.running);
+    expect(inFlight).toBe(shortcutLimits.running);
+    while (started < total || gates.length > 0) {
+      if (gates.length > 0) gates.shift()!();
+      else await nextEvent();
+    }
+    await resuming;
+    expect(peak).toBe(shortcutLimits.running);
+    expect(rig.writes).toHaveLength(total);
+    expect(rig.disk().pendingShortcuts).toBeUndefined();
+  });
+
+  test("rejects an issued allow token whose bound metadata was altered on disk", async () => {
+    for (const patch of [
+      { eventId: "Ev999" },
+      { team: "TOTHER" },
+      { user: "UOTHER" },
+      { pairing: "other-fingerprint" },
+      { expiresAt: expiresAt + 60_000 },
+    ]) {
+      const rig = allowRig();
+      expect(await rig.send("allow:V0000000040")).toBe("accepted");
+      const hash = tokenHash(tokenOf(rig.sent[0]!.text));
+      const raw = JSON.parse(readFileSync(rig.statePath, "utf8")) as { replyTokenHashes: Record<string, ReplyToken> };
+      raw.replyTokenHashes[hash] = { ...raw.replyTokenHashes[hash]!, ...patch };
+      writeFileSync(rig.statePath, `${JSON.stringify(raw)}\n`);
+      const grants = replyGrantsOf(rig.statePath);
+      expect(grants.trusted[hash]).toBeUndefined();
+      expect(grants.stored).toContain(hash);
+    }
+  });
+
+  test("retries a restarted allow recovery receipt when the hub is disconnected", async () => {
     let attempts = 0;
     const statePath = join(temp.make("state-"), "slack-trigger.json");
     holdShortcut(statePath, allowEntry({ eventId: "allow:V0000000025", dispatched: true, threadTitle: "Fix the build" }));
-    const rig = allowRig({ statePath, writeAnswer: async () => (++attempts === 1 ? { ok: false, code: "unavailable" } : { ok: true }) });
+    const rig = allowRig({ statePath, writeAnswer: async () => (++attempts === 1 ? notConnected : { ok: true }) });
     await rig.admit.resume();
     expect(rig.disk().pendingShortcuts?.["allow:V0000000025"]?.dispatched).toBe(true);
     await rig.admit.resume();
@@ -418,6 +510,14 @@ describe("the saved state of a grant", () => {
     ["a thread grant inside a thread", { threadTs: "1699999999.000100" }, true],
     ["a channel grant", { mode: "channel" }, true],
     ["a grant with its token hash", { tokenHash: "b".repeat(64) }, true],
+    ["a dispatched grant with a closed receipt state", { dispatched: true, receipt: "granted_queued" }, true],
+    ["a grant with a receipt before dispatch", { receipt: "granted" }, false],
+    ["a dispatched grant with an unknown receipt", { dispatched: true, receipt: "spoofed" as never }, false],
+    ["a dispatched grant with free-text receiptDetail", { dispatched: true, receipt: "granted", receiptDetail: "spoofed" }, false],
+    ["a grant with a malformed channel", { channel: "../evil" }, false],
+    ["a grant with a DM channel", { channel: "D0000000001" }, false],
+    ["a grant with a malformed message ts", { ts: "not-a-ts" }, false],
+    ["a grant with a malformed target", { target: "short" }, false],
     ["a grant with a message digest", { messageHash: "b".repeat(64) }, false],
     ["a grant with instructions", { instruction: "post" }, false],
     ["a channel grant with a thread ts", { mode: "channel", threadTs: "1699999999.000100" }, false],

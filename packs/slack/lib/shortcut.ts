@@ -10,11 +10,11 @@ import { fenced } from "./fence.ts";
 import { realTimer, type Timer } from "./launch.ts";
 import { seenOf, type Paired } from "./marker.ts";
 import { cleanText, holdsSecret, holdsToken, holdsTokenOf, newReplyToken, replyTokenFolder, threadLink, tokenHash, untitledThread } from "./reply.ts";
-import { isSlackTs, notAfter, type RouterWrite } from "./router-source.ts";
+import { isSlackTs, noAllowTargets, notAfter, notConnected, type RouterWrite } from "./router-source.ts";
 import type { Admission } from "./shared.ts";
 import { SlackRefusal, type SlackApi } from "./slack.ts";
 import { replyCountOf, ThreadTooLong, UnreadableThread, type ReadThread, type ThreadRead } from "./thread-read.ts";
-import { checkTriggerState, finishShortcut, holdShortcut, markAllowDispatched, markAllowReceipt, markShortcutDispatched, ownerById, pendingShortcutsOf, promptLimit, revokeAllowTokenHash, storedTokenHashesOf, UnsafeTriggerState, wasHandled, type Owner, type PendingShortcut } from "./trigger.ts";
+import { checkTriggerState, finishShortcut, holdShortcut, markAllowDispatched, markAllowReceipt, markShortcutDispatched, ownerById, pendingShortcutsOf, promptLimit, revokeAllowTokenHash, storedTokenHashesOf, UnsafeTriggerState, wasHandled, type AllowReceipt, type Owner, type PendingShortcut } from "./trigger.ts";
 
 export type ThreadRoute = { kind: "local" } | { kind: "node"; node: string } | { kind: "linked"; environmentId: string };
 export type OpenThread = { host: string; route: ThreadRoute; threadId: string; title: string; project: string; status: string; pullRequests: string[]; updatedAt: string; url?: string };
@@ -446,6 +446,20 @@ const failures = {
   full: "Could not send: too many Send to Hedge thread requests wait on this hub, so nothing was sent. Try again in a minute.",
 };
 
+const allowReceiptDetails: Record<Exclude<AllowReceipt, "uncertain">, string> = {
+  granted: "",
+  granted_closed: " (the thread closed right after T3 accepted the message)",
+  granted_queued: " (queued behind an active turn or question)",
+  granted_reopened: ". The machine that runs it has an older Hedge, which reopened the settled thread. Run hedge update there",
+};
+
+const allowReceiptOf = (delivered: Exclude<Delivery, { revoked: string }>): AllowReceipt =>
+  !("sent" in delivered) ? "uncertain"
+    : delivered.sent === "closed" ? "granted_closed"
+      : delivered.sent === "queued" || delivered.sent === "held" ? "granted_queued"
+        : delivered.sent === "reopened" ? "granted_reopened"
+          : "granted";
+
 type Outcome = { kind: string; detail?: string; failure?: string; uncertain?: true };
 
 function outcomeOf(delivered: Exclude<Delivery, { revoked: string }>, copy: Pick<typeof failures, "closed" | "refused" | "retry" | "upgrading" | "approval" | "failed" | "uncertain"> = failures): Outcome {
@@ -504,7 +518,13 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
     if (written && !written.ok) log(`${eventId}: the private confirmation failed: ${written.code}`);
     return written;
   };
-  const retryableReceipt = (written: Written | undefined) => written === undefined || (!written.ok && (written.code === "unavailable" || written.code === "rate_limited") && !written.unknown);
+  const retryableReceipt = (written: Written | undefined) =>
+    written === undefined
+    || (!written.ok && !written.unknown && (
+      (written.code === "unavailable" && written.message === notConnected.message)
+      || (written.code === "denied" && written.message === noAllowTargets.message)
+      || (written.code === "rate_limited" && typeof written.message === "string" && !written.message.endsWith(" per Slack mark"))
+    ));
   const standing = async (): Promise<"ok" | "stopped" | "revoked"> => {
     if (link.revoked.aborted || !(await link.consented().catch(() => false)) || link.revoked.aborted) return "revoked";
     return link.signal.aborted ? "stopped" : "ok";
@@ -592,11 +612,11 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
   };
   const allowReceiptParts = (entry: PendingShortcut): EphemeralPart[] => {
     const shown = shownThread(entry.threadTitle ?? "", entry.threadUrl, clean());
-    if (entry.receipt === "granted") {
+    if (entry.receipt && entry.receipt !== "uncertain") {
       const mode: AllowMode = entry.mode === "channel" ? "channel" : "thread";
       const expiresAt = entry.expiresAt ?? entry.since + markLifetimeMs;
       const granted = mode === "thread" ? "access to reply in this Slack thread" : "access to post top-level messages in this channel";
-      return [{ text: "Granted " }, partOf(shown), { text: ` ${granted} until ${utcOf(expiresAt)}${entry.receiptDetail ?? ""}. Choose Revoke access to end it sooner.` }];
+      return [{ text: "Granted " }, partOf(shown), { text: ` ${granted} until ${utcOf(expiresAt)}${allowReceiptDetails[entry.receipt]}. Choose Revoke access to end it sooner.` }];
     }
     if (entry.receipt === "uncertain") return [{ text: allowFailures.uncertain }];
     return [{ text: "Hedge restarted while sending access to post here, so it cannot confirm whether " }, partOf(shown), { text: " received it. Check the thread, or choose Revoke access to cancel it." }];
@@ -609,19 +629,26 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
     }
   };
   const sendAllowReceipt = async (entry: PendingShortcut) => {
-    if (allowExpired(entry)) return doneReceipt(entry.eventId);
+    if (allowExpired(entry) || link.revoked.aborted) return doneReceipt(entry.eventId);
+    if (!allowReady()) return log(`${entry.eventId}: waits until the router takes additional destinations before sending the private confirmation`);
     const written = await tell(entry.eventId, allowReceiptParts(entry), { revokeButton: true });
     if (retryableReceipt(written) && !link.revoked.aborted) return log(`${entry.eventId}: will retry the private confirmation when the router answers`);
     doneReceipt(entry.eventId);
   };
-  const trackReceipt = (entry: PendingShortcut) => {
-    running.add(entry.eventId);
-    active.add(entry.eventId);
-    return sendAllowReceipt(entry).finally(() => {
-      active.delete(entry.eventId);
-      running.delete(entry.eventId);
-    });
+  const enqueue = (eventId: string, work: () => Promise<void>) => {
+    running.add(eventId);
+    return (async () => {
+      await acquire();
+      active.add(eventId);
+      try {
+        await work();
+      } finally {
+        active.delete(eventId);
+        release();
+      }
+    })().finally(() => running.delete(eventId));
   };
+  const trackReceipt = (entry: PendingShortcut) => enqueue(entry.eventId, () => sendAllowReceipt(entry));
   const grantAllow = async (entry: PendingShortcut) => {
     const { eventId } = entry;
     const at = `${eventId}: channel ${entry.channel}, ${entry.mode ?? "thread"}, target ${entry.target.slice(0, 6)}`;
@@ -700,11 +727,10 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
       }
       const outcome = outcomeOf(delivered, allowFailures);
       if (outcome.failure && !outcome.uncertain) return dropRegistered(), await end(`granted nothing: ${outcome.kind}`, [{ text: outcome.failure }]);
-      const receipt = outcome.failure ? "uncertain" : "granted";
-      const receiptDetail = !outcome.failure && outcome.detail ? outcome.detail : undefined;
-      const recorded: PendingShortcut = { ...entry, dispatched: true, routeKind: thread.route.kind, threadTitle: shown.title, ...(shown.url ? { threadUrl: shown.url } : {}), receipt, ...(receiptDetail ? { receiptDetail } : {}) };
+      const receipt = allowReceiptOf(delivered);
+      const recorded: PendingShortcut = { ...entry, dispatched: true, routeKind: thread.route.kind, threadTitle: shown.title, ...(shown.url ? { threadUrl: shown.url } : {}), receipt };
       log(`${at}: ${outcome.failure ? `outcome unknown: ${outcome.kind}` : `granted: ${outcome.kind}`}`);
-      if (!markAllowReceipt(statePath, eventId, receipt, receiptDetail)) return;
+      if (!markAllowReceipt(statePath, eventId, receipt)) return;
       receiptSaved = true;
       return await sendAllowReceipt(recorded);
     } catch {
@@ -728,19 +754,7 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
       await tell(eventId, [{ text: allowFailures.unexpected }]);
     }
   };
-  const run = (entry: PendingShortcut) => {
-    running.add(entry.eventId);
-    return (async () => {
-      await acquire();
-      active.add(entry.eventId);
-      try {
-        await (entry.kind === "allow" ? grantAllow(entry) : deliver(entry));
-      } finally {
-        active.delete(entry.eventId);
-        release();
-      }
-    })().finally(() => running.delete(entry.eventId));
-  };
+  const run = (entry: PendingShortcut) => enqueue(entry.eventId, () => (entry.kind === "allow" ? grantAllow(entry) : deliver(entry)));
   const restarted = (entry: PendingShortcut): Promise<void> => {
     if (entry.kind === "allow") {
       if (!entry.receipt) log(`${entry.eventId}: outcome unknown: Hedge restarted while it sent the request, so it does not send it again`);

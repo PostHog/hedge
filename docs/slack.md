@@ -989,10 +989,11 @@ hub again, which ends every earlier grant.
   **Revoke access** button. The router also sends you a direct message with
   the same button. When the bot is not in the channel yet, the confirmation
   comes by direct message, and the thread can post only after you invite
-  Hedge to the channel. When the router is disconnected or rate-limited while
-  sending the confirmation, the hub keeps it pending and retries once the
-  router answers (without sending the grant a second time), until it finishes
-  or expires. Both messages are still best effort. When Slack does not show
+  Hedge to the channel. When the router is disconnected, does not offer
+  additional destinations yet, or is temporarily rate-limited while sending
+  the confirmation, the hub keeps it pending and retries once the router
+  answers (without sending the grant a second time), until it finishes or
+  expires. Both messages are still best effort. When Slack does not show
   them, turn off visible replies to stop the writes.
 - When the hub is away, the router keeps the grant in memory for up to 10
   minutes, and a router restart loses it. When the hub cannot confirm that
