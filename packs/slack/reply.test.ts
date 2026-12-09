@@ -381,6 +381,19 @@ describe("a reply token for a T3 thread", () => {
     expect(rig.state().pending["C1:100.1:reaction"].initialStatusAttempted).toBeUndefined();
   });
 
+  test("a grant the periodic prune drops as expired stays refused when the same hash is written back into the state file", async () => {
+    const rig = await issuing();
+    await rig.admit(reaction("t3code"));
+    const token = tokenIn(rig.seen[0]!.prompt)!;
+    const [[hash, grant]] = Object.entries(rig.state().replyTokenHashes) as [[string, { expiresAt: number }]];
+    rig.later(grant.expiresAt - start + 1);
+    await rig.source.retry();
+    expect(rig.state().replyTokenHashes ?? {}).toEqual({});
+
+    writeFileSync(rig.statePath, JSON.stringify({ ...rig.state(), replyTokenHashes: { [hash]: { ...grant, expiresAt: grant.expiresAt + 3 * day } } }));
+    expect(await rig.replyWith(token)).toEqual(denied);
+  });
+
   test("a start given up after a day edits the first status once when T3 never started the thread", async () => {
     const rig = await issuing({ verbosity: "live", answers: [{ failed: "T3 is down" }] });
     await rig.admit(reaction("t3code"));
