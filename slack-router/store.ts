@@ -539,6 +539,11 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
         await muteLock(tx, team);
         await tx`UPDATE bot_posts SET has_mute = 1 WHERE team = ${team} AND message_ts = ${messageTs} AND ${sameCanonical(tx, team, tx`bot_posts.channel`, channel)}`;
       }),
+    markBotPostBroadcast: (team: string, channel: string, messageTs: string) =>
+      begin(async (tx) => {
+        await muteLock(tx, team);
+        await tx`UPDATE bot_posts SET broadcast = 1 WHERE team = ${team} AND message_ts = ${messageTs} AND ${sameCanonical(tx, team, tx`bot_posts.channel`, channel)}`;
+      }),
     async botPostOf(team: string, channel: string, messageTs: string): Promise<RecordedBotPost | undefined> {
       const [row] = await sql<{ channel: string; user_id: string; root_ts: string; kind: BotPostKind; status_key: string | null; broadcast: unknown; has_mute: unknown; created_at: unknown }[]>`
         SELECT ${canonicalOf(sql, team, sql`bot_posts.channel`)} AS channel, user_id, root_ts, kind, status_key, broadcast, has_mute, created_at FROM bot_posts
