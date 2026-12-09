@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { parse, stringify } from "smol-toml";
 import type { ModelRow } from "../packs/base/lib/models.ts";
 import { answeredFindings, earlierAnswers, fieldsOutsideCode, statedSeverity, type FinishedRead } from "../packs/pull-requests/lib/proof-findings.ts";
@@ -124,7 +124,7 @@ function reviewerRow(model: string): ModelRow {
 type Env = Record<string, string | undefined>;
 
 const keptHedgeVariable = /^HEDGE_PROOF_(REVIEWER|RETRY_DELAY_MS|QUOTA_GRACE_MS)/;
-const hostVariable = (key: string) => key.startsWith("HEDGE_") ? !keptHedgeVariable.test(key) : key.startsWith("XDG_") || key.startsWith("GIT_CONFIG");
+const hostVariable = (key: string) => key.startsWith("HEDGE_") ? !keptHedgeVariable.test(key) : key.startsWith("XDG_") || key.startsWith("GIT_");
 
 function withHome(value: unknown, home: string): unknown {
   if (typeof value === "string") return value.replaceAll("${HOME}", home).replaceAll("$HOME", home);
@@ -145,7 +145,8 @@ async function isolatedEnv(scratch: string, env: Env): Promise<Env> {
   await Promise.all([mkdir(readerHome), mkdir(codexHome), writeFile(gitConfig, "")]);
   await writeFile(join(codexHome, "config.toml"), await providerConfig(env, home));
   const kept = Object.fromEntries(Object.entries(env).filter(([key]) => !hostVariable(key)));
-  return { ...kept, HOME: readerHome, CODEX_HOME: codexHome, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: "1" };
+  const claudeConfig = env.CLAUDE_CONFIG_DIR && isAbsolute(env.CLAUDE_CONFIG_DIR) ? env.CLAUDE_CONFIG_DIR : join(home, ".claude");
+  return { ...kept, HOME: readerHome, CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: claudeConfig, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: "1" };
 }
 
 function installCause(folder: string, readerEnv: Env, env: Env) {

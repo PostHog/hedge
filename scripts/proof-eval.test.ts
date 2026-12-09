@@ -28,10 +28,10 @@ marker=$(printf '%s' "$prompt" | grep -o 'eval-case-[a-z-]*' | head -n 1)
 printf '%s' "$prompt" > "$PROMPTS/$marker.txt"
 printf '%s' "$cwd" > "$PROMPTS/$marker.cwd"
 [ -f "$cwd/src/parse.ts" ] && cp "$cwd/src/parse.ts" "$PROMPTS/$marker.checkout"
-printf '%s|%s|%s' "$HOME" "\${HEDGE_HANDLERS:-}" "\${XDG_CONFIG_HOME:-}" > "$PROMPTS/$marker.env"
+printf '%s|%s|%s|%s' "$HOME" "\${HEDGE_HANDLERS:-}" "\${XDG_CONFIG_HOME:-}" "\${GIT_DIR:-}" > "$PROMPTS/$marker.env"
 cat "\${CODEX_HOME:-$HOME/.codex}/config.toml" > "$PROMPTS/$marker.codex" 2>/dev/null
 git config --global --get alias.hosted > "$PROMPTS/$marker.git"
-[ -f "$cwd/node_modules/.installed" ] && cp "$cwd/node_modules/.installed" "$PROMPTS/$marker.installed"
+[ -f "$cwd/node_modules/dep/index.js" ] && cp "$cwd/node_modules/dep/index.js" "$PROMPTS/$marker.installed"
 cat "$ANSWERS/$marker.md" > "$out"
 printf '%s\\n' '{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":200,"output_tokens":50}}'
 `, { mode: 0o755 });
@@ -248,21 +248,26 @@ function hostSetup() {
     "[[hooks.PreToolUse]]", 'command = "sh $HOME/hooks/run.sh"', "",
   ].join("\n"));
   writeFileSync(join(scratch, "host.gitconfig"), "[alias]\n\thosted = status\n");
-  const installer = join(scratch, "installer");
-  mkdirSync(installer);
-  writeFileSync(join(installer, "bun"), `#!/bin/sh
-[ "$*" = "install --frozen-lockfile" ] || exit 9
-grep -q broken bun.lock && { echo "lockfile had changes, but lockfile is frozen" >&2; exit 1; }
-mkdir -p node_modules && printf '%s' "$HOME" > node_modules/.installed
-`, { mode: 0o755 });
-  return { HEDGE_HANDLERS: "host-handlers", XDG_CONFIG_HOME: join(scratch, "home/.config"), GIT_CONFIG_GLOBAL: join(scratch, "host.gitconfig"), PATH: `${installer}:${bin}:${process.env.PATH}` };
+  return { HEDGE_HANDLERS: "host-handlers", XDG_CONFIG_HOME: join(scratch, "home/.config"), GIT_CONFIG_GLOBAL: join(scratch, "host.gitconfig"), GIT_DIR: join(scratch, "host.git") };
 }
 
 test("--checkout installs the case's dependencies and runs the reader with no host hooks, Hedge variables, Git config, or home", async () => {
   const host = hostSetup();
   const { repo, git } = repository();
-  const lockedCommit = (text: string) => { writeFileSync(join(repo, "bun.lock"), text); git("add", "."); git("commit", "-q", "-m", text); return git("rev-parse", "HEAD"); };
-  const [locked, broken] = [lockedCommit("{}\n"), lockedCommit("broken\n")];
+  mkdirSync(join(repo, "lib/dep"), { recursive: true });
+  writeFileSync(join(repo, "lib/dep/package.json"), JSON.stringify({ name: "dep", version: "1.0.0" }));
+  writeFileSync(join(repo, "lib/dep/index.js"), "export const dep = 1;\n");
+  writeFileSync(join(repo, ".gitignore"), "node_modules\n");
+  const packaged = (dependencies: Record<string, string>) => {
+    writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "case", dependencies }));
+    git("add", ".");
+    git("commit", "-q", "-m", "dependencies");
+    return git("rev-parse", "HEAD");
+  };
+  packaged({ dep: "file:./lib/dep" });
+  expect(Bun.spawnSync(["bun", "install"], { cwd: repo, env: { ...process.env, BUN_INSTALL_CACHE_DIR: join(scratch, "bun-cache") } }).success).toBe(true);
+  const locked = packaged({ dep: "file:./lib/dep" });
+  const broken = packaged({ dep: "file:./lib/dep", other: "file:./lib/dep" });
   evalCase("isolated", { verdict: "clean" });
   atCommit("isolated", locked);
   answer("isolated", "No findings.");
@@ -273,17 +278,37 @@ test("--checkout installs the case's dependencies and runs the reader with no ho
   const { code, report } = await evaluate(host, "final", ["--checkout", repo]);
 
   expect(code).toBe(1);
-  expect(report.summary.failed).toEqual([expect.stringMatching(/^install-fails: .*bun install.*lockfile is frozen/)]);
-  const [readerHome, handlers, xdg] = readFileSync(join(prompts, "eval-case-isolated.env"), "utf8").split("|");
-  expect([handlers, xdg]).toEqual(["", ""]);
+  expect(report.summary.failed).toEqual([expect.stringMatching(/^install-fails: bun install --frozen-lockfile fails: .*lockfile/)]);
+  const [readerHome, handlers, xdg, gitDir] = readFileSync(join(prompts, "eval-case-isolated.env"), "utf8").split("|");
+  expect([handlers, xdg, gitDir]).toEqual(["", "", ""]);
   expect(readerHome).not.toBe(join(scratch, "home"));
-  expect(readFileSync(join(prompts, "eval-case-isolated.installed"), "utf8")).toBe(readerHome);
+  expect(readFileSync(join(prompts, "eval-case-isolated.installed"), "utf8")).toBe("export const dep = 1;\n");
   expect(readFileSync(join(prompts, "eval-case-isolated.git"), "utf8")).toBe("");
   const config = readFileSync(join(prompts, "eval-case-isolated.codex"), "utf8");
   expect(config).toContain('model_provider = "proxy"');
   expect(config).toContain(`cat \\"${join(scratch, "home")}/.config/proxy.key\\"`);
   expect(config).not.toMatch(/hooks|mcp_servers|notify|\$HOME/);
   expect(existsSync(join(prompts, "eval-case-install-fails.txt"))).toBe(false);
+});
+
+test("a Claude reader keeps the host's Claude key helper and provider settings in its throwaway home", async () => {
+  mkdirSync(join(scratch, "home/.claude"), { recursive: true });
+  writeFileSync(join(scratch, "home/.claude/settings.json"), JSON.stringify({ apiKeyHelper: "host-key-helper", env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:9" } }));
+  writeFileSync(join(bin, "claude"), `#!/bin/sh
+cat > /dev/null
+printf '%s\\n' "$*" > "$PROMPTS/claude.args"
+printf '%s|%s' "$HOME" "\${ANTHROPIC_BASE_URL:-}" > "$PROMPTS/claude.env"
+printf '%s' '{"type":"result","result":"No findings.","usage":{"input_tokens":10,"output_tokens":5}}'
+`, { mode: 0o755 });
+  evalCase("claude-read", { verdict: "clean" });
+
+  const { code } = await evaluate({ HEDGE_PROOF_REVIEWER_MODEL: "claude-opus-5-5" });
+
+  expect(code).toBe(0);
+  expect(readFileSync(join(prompts, "claude.args"), "utf8")).toContain('{"apiKeyHelper":"host-key-helper"}');
+  const [readerHome, baseUrl] = readFileSync(join(prompts, "claude.env"), "utf8").split("|");
+  expect(readerHome).not.toBe(join(scratch, "home"));
+  expect(baseUrl).toBe("http://127.0.0.1:9");
 });
 
 test("--checkout refuses a case whose earlier read answers with a commit made after the case's commit, not one from an older line a rebase left", async () => {

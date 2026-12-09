@@ -12,8 +12,10 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   its own `CODEX_HOME`. That `config.toml` keeps only the host's model
   provider, with `$HOME` set to the real home. It has no hooks, no MCP
   servers, and no `notify`. The reader gets no `HEDGE_` variable except the
-  proof read's own retry and reviewer settings, and no `XDG_` or
-  `GIT_CONFIG` variable.
+  proof read's own retry and reviewer settings, and no `XDG_` or `GIT_`
+  variable. A Claude reader keeps the host's Claude config folder, so its
+  key helper and provider settings still apply; it already runs with no
+  setting sources, no MCP servers, and read-only tools.
 - When the case's commit has a Bun lockfile, the runner runs
   `bun install --frozen-lockfile` in the worktree before the read. It uses
   the host's Bun cache. A failed install fails the read and gives its cause.
