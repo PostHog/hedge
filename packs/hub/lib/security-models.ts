@@ -3,7 +3,7 @@ import { securityPool } from "./cli-proxy-balance.ts";
 
 export type SecurityModelsContext = { print: (line: string) => void; session?: T3SessionOptions };
 
-export const securityClaudeModels = ["claude-opus-5-5", "claude-fable-5-2"].map((model) => `${securityPool}/${model}`);
+export const securityClaudeModels = ["claude-opus-5-5", "claude-fable-5-2", "claude-mythos-5-2"].map((model) => `${securityPool}/${model}`);
 
 export async function securityModelsCommand(args: string[], context: SecurityModelsContext): Promise<number> {
   const [mode] = args;
