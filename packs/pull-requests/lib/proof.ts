@@ -208,7 +208,7 @@ async function pinOf(directory: string) {
 
 async function requireSamePin(identity: ProofIdentity, pin: Pin | undefined, pinNow: (() => Promise<Pin>) | undefined) {
   const now = pin && await pinNow?.();
-  if (now && (now.level !== pin!.level || (now.user === true) !== (pin!.user === true) || (now.danger === true) !== (pin!.danger === true))) throw new Error(`The review level of ${identity.repository}#${identity.pr} is ${now.level}${now.user ? ", set by the user," : ""} now: another command set or pinned it while this one resolved ${pin!.level}${pin!.user ? ", set by the user" : ""}. Run this command again`);
+  if (now && (now.level !== pin!.level || (now.user === true) !== (pin!.user === true) || (now.danger === true) !== (pin!.danger === true))) throw new Error(`The review level of ${identity.repository}#${identity.pr} is ${now.level}${now.danger ? " with a danger read" : ""}${now.user ? ", set by the user," : ""} now: another command set or pinned it while this one resolved ${pin!.level}${pin!.danger ? " with a danger read" : ""}${pin!.user ? ", set by the user" : ""}. Run this command again`);
 }
 
 const budgetState = (weighed: unknown) => JSON.stringify(weighed, (_, value) => typeof value === "bigint" ? String(value) : value);

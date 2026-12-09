@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { checkout, cleanFixtures, fakeModel, graded, inMode, reviewJson, settings, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, fakeModel, graded, hubAt, inMode, reviewJson, settings, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -158,4 +158,23 @@ test("a danger pin stays when a later commit takes the danger file out of the PR
   await pr.git("rm", "-q", "src/auth/token.ts");
   await pr.commit("feature.ts", "plain\n");
   expect(await level(pr)).toStartWith("Review level: medium with a danger read (");
+});
+
+test("a danger read that another command pins while a review resolves the level fails the review and names the danger read", async () => {
+  const { pr } = await pullRequestChanging("src/feature/greeting.ts");
+  const hub = hubAt(pr);
+  inMode(pr, "full");
+  hub.state.afterRead = () => {
+    const round = join(pr.pullRequest, "reviews/final-1");
+    mkdirSync(round, { recursive: true });
+    writeFileSync(join(round, "round.json"), JSON.stringify({ startedAt: "2026-10-25T11:00:00.000Z", pin: { level: "medium", source: "derived: merge-risk grade medium, Tier non-critical", danger: true } }));
+    hub.state.afterRead = undefined;
+  };
+  expect(await refusal(pr.hedge("review"))).toStartWith("The review level of example/product#42 is medium with a danger read now: another command set or pinned it while this one resolved medium. Run this command again");
+  expect(existsSync(join(pr.pullRequest, "reviews/1"))).toBe(false);
+});
+
+test("the criticalPathFiles question says a listed file makes a danger PR", () => {
+  const pack = JSON.parse(readFileSync(join(import.meta.dir, "../pack.json"), "utf8")) as { settings: { key: string; question: string }[] };
+  expect(pack.settings.find(({ key }) => key === "pull-requests.criticalPathFiles")!.question).toContain("A changed file that matches a glob in a fenced block of the file makes the PR a danger PR, with one more review read and the high panel.");
 });
