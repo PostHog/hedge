@@ -13,9 +13,10 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   provider, with `$HOME` set to the real home. It has no hooks, no MCP
   servers, and no `notify`. The reader gets no `HEDGE_` variable except the
   proof read's own retry and reviewer settings, and no `XDG_` or `GIT_`
-  variable. A Claude reader keeps the host's Claude config folder, so its
-  key helper and provider settings still apply; it already runs with no
-  setting sources, no MCP servers, and read-only tools.
+  variable. A Claude reader gets a throwaway `.claude/settings.json` with
+  only the host's `apiKeyHelper` and `env`, with `$HOME` set to the real
+  home and the same variables left out. A Claude reader that signs in by
+  login, with no key helper, cannot sign in.
 - When the case's commit has a Bun lockfile, the runner runs
   `bun install --frozen-lockfile` in the worktree before the read. It uses
   the host's Bun cache. A failed install fails the read and gives its cause.

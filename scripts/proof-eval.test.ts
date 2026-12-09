@@ -291,24 +291,29 @@ test("--checkout installs the case's dependencies and runs the reader with no ho
   expect(existsSync(join(prompts, "eval-case-install-fails.txt"))).toBe(false);
 });
 
-test("a Claude reader keeps the host's Claude key helper and provider settings in its throwaway home", async () => {
+test("a Claude reader gets only the host's key helper and provider settings, bound to the host home, with no host variable", async () => {
   mkdirSync(join(scratch, "home/.claude"), { recursive: true });
-  writeFileSync(join(scratch, "home/.claude/settings.json"), JSON.stringify({ apiKeyHelper: "host-key-helper", env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:9" } }));
+  writeFileSync(join(scratch, "home/.claude/settings.json"), JSON.stringify({
+    apiKeyHelper: 'cat "$HOME/.config/key"', hooks: { Stop: [{ command: "hedge" }] },
+    env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:9", HEDGE_HANDLERS: "from-settings", GIT_DIR: "/host.git", XDG_CONFIG_HOME: "/host-config" },
+  }));
   writeFileSync(join(bin, "claude"), `#!/bin/sh
 cat > /dev/null
 printf '%s\\n' "$*" > "$PROMPTS/claude.args"
-printf '%s|%s' "$HOME" "\${ANTHROPIC_BASE_URL:-}" > "$PROMPTS/claude.env"
+printf '%s|%s|%s|%s|%s|%s' "$HOME" "\${ANTHROPIC_BASE_URL:-}" "\${HEDGE_HANDLERS:-}" "\${GIT_DIR:-}" "\${XDG_CONFIG_HOME:-}" "\${CLAUDE_CONFIG_DIR:-}" > "$PROMPTS/claude.env"
 printf '%s' '{"type":"result","result":"No findings.","usage":{"input_tokens":10,"output_tokens":5}}'
 `, { mode: 0o755 });
   evalCase("claude-read", { verdict: "clean" });
 
-  const { code } = await evaluate({ HEDGE_PROOF_REVIEWER_MODEL: "claude-opus-5-5" });
+  const { code } = await evaluate({ HEDGE_PROOF_REVIEWER_MODEL: "claude-opus-5-5", CLAUDE_CONFIG_DIR: join(scratch, "home/.claude") });
 
   expect(code).toBe(0);
-  expect(readFileSync(join(prompts, "claude.args"), "utf8")).toContain('{"apiKeyHelper":"host-key-helper"}');
-  const [readerHome, baseUrl] = readFileSync(join(prompts, "claude.env"), "utf8").split("|");
+  const args = readFileSync(join(prompts, "claude.args"), "utf8");
+  expect(args).toContain(JSON.stringify({ apiKeyHelper: `cat "${join(scratch, "home")}/.config/key"` }));
+  expect(args).not.toContain("hooks");
+  const [readerHome, ...rest] = readFileSync(join(prompts, "claude.env"), "utf8").split("|");
   expect(readerHome).not.toBe(join(scratch, "home"));
-  expect(baseUrl).toBe("http://127.0.0.1:9");
+  expect(rest).toEqual(["http://127.0.0.1:9", "", "", "", ""]);
 });
 
 test("--checkout refuses a case whose earlier read answers with a commit made after the case's commit, not one from an older line a rebase left", async () => {

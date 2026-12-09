@@ -124,7 +124,8 @@ function reviewerRow(model: string): ModelRow {
 type Env = Record<string, string | undefined>;
 
 const keptHedgeVariable = /^HEDGE_PROOF_(REVIEWER|RETRY_DELAY_MS|QUOTA_GRACE_MS)/;
-const hostVariable = (key: string) => key.startsWith("HEDGE_") ? !keptHedgeVariable.test(key) : key.startsWith("XDG_") || key.startsWith("GIT_");
+const hostVariable = (key: string) => key.startsWith("HEDGE_") ? !keptHedgeVariable.test(key) : key.startsWith("XDG_") || key.startsWith("GIT_") || key === "CLAUDE_CONFIG_DIR";
+const withoutHostVariables = (env: Env) => Object.fromEntries(Object.entries(env).filter(([key]) => !hostVariable(key)));
 
 function withHome(value: unknown, home: string): unknown {
   if (typeof value === "string") return value.replaceAll("${HOME}", home).replaceAll("$HOME", home);
@@ -139,14 +140,22 @@ async function providerConfig(env: Env, home: string) {
   return stringify(withHome({ ...model_provider === undefined ? {} : { model_provider }, ...model_providers === undefined ? {} : { model_providers } }, home) as Record<string, unknown>);
 }
 
+async function claudeSettings(env: Env, home: string) {
+  const configured = env.CLAUDE_CONFIG_DIR && isAbsolute(env.CLAUDE_CONFIG_DIR) ? env.CLAUDE_CONFIG_DIR : join(home, ".claude");
+  const settings = JSON.parse(await readFile(join(configured, "settings.json"), "utf8").catch(() => "{}")) as { apiKeyHelper?: unknown; env?: Env };
+  const kept = { ...typeof settings.apiKeyHelper === "string" ? { apiKeyHelper: settings.apiKeyHelper } : {}, ...settings.env ? { env: withoutHostVariables(settings.env) } : {} };
+  return JSON.stringify(withHome(kept, home));
+}
+
 async function isolatedEnv(scratch: string, env: Env): Promise<Env> {
   const home = env.HOME ?? homedir();
   const [readerHome, codexHome, gitConfig] = ["home", "codex", "gitconfig"].map((name) => join(scratch, name)) as [string, string, string];
-  await Promise.all([mkdir(readerHome), mkdir(codexHome), writeFile(gitConfig, "")]);
-  await writeFile(join(codexHome, "config.toml"), await providerConfig(env, home));
-  const kept = Object.fromEntries(Object.entries(env).filter(([key]) => !hostVariable(key)));
-  const claudeConfig = env.CLAUDE_CONFIG_DIR && isAbsolute(env.CLAUDE_CONFIG_DIR) ? env.CLAUDE_CONFIG_DIR : join(home, ".claude");
-  return { ...kept, HOME: readerHome, CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: claudeConfig, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: "1" };
+  await Promise.all([mkdir(join(readerHome, ".claude"), { recursive: true }), mkdir(codexHome), writeFile(gitConfig, "")]);
+  await Promise.all([
+    writeFile(join(codexHome, "config.toml"), await providerConfig(env, home)),
+    writeFile(join(readerHome, ".claude/settings.json"), await claudeSettings(env, home)),
+  ]);
+  return { ...withoutHostVariables(env), HOME: readerHome, CODEX_HOME: codexHome, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: "1" };
 }
 
 function installCause(folder: string, readerEnv: Env, env: Env) {
