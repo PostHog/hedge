@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
+import { parse, stringify } from "smol-toml";
 import type { ModelRow } from "../packs/base/lib/models.ts";
 import { answeredFindings, earlierAnswers, fieldsOutsideCode, statedSeverity, type FinishedRead } from "../packs/pull-requests/lib/proof-findings.ts";
 import { askModel, readRubric, skillReferences, type ModelAnswer, type Usage } from "../packs/pull-requests/lib/proof-models.ts";
@@ -119,7 +121,51 @@ function reviewerRow(model: string): ModelRow {
   return { role: "review", work: "Review eval", provider: model.startsWith("claude") ? "claude" : "codex", model, effort: "high" };
 }
 
-async function readCase(evalCase: EvalCase, reviewer: Reviewer, row: ModelRow, setting: { home: string; rubric: string; checkout?: string }, env: Record<string, string | undefined>): Promise<ModelAnswer> {
+type Env = Record<string, string | undefined>;
+
+const keptHedgeVariable = /^HEDGE_PROOF_(REVIEWER|RETRY_DELAY_MS|QUOTA_GRACE_MS)/;
+const hostVariable = (key: string) => key.startsWith("HEDGE_") ? !keptHedgeVariable.test(key) : key.startsWith("XDG_") || key.startsWith("GIT_") || key === "CLAUDE_CONFIG_DIR";
+const withoutHostVariables = (env: Env) => Object.fromEntries(Object.entries(env).filter(([key]) => !hostVariable(key)));
+
+function withHome(value: unknown, home: string): unknown {
+  if (typeof value === "string") return value.replaceAll("${HOME}", home).replaceAll("$HOME", home);
+  if (Array.isArray(value)) return value.map((item) => withHome(item, home));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withHome(item, home)]));
+  return value;
+}
+
+async function providerConfig(env: Env, home: string) {
+  const text = await readFile(join(env.CODEX_HOME ?? join(home, ".codex"), "config.toml"), "utf8").catch(() => "");
+  const { model_provider, model_providers } = parse(text);
+  return stringify(withHome({ ...model_provider === undefined ? {} : { model_provider }, ...model_providers === undefined ? {} : { model_providers } }, home) as Record<string, unknown>);
+}
+
+async function claudeSettings(env: Env, home: string) {
+  const configured = env.CLAUDE_CONFIG_DIR && isAbsolute(env.CLAUDE_CONFIG_DIR) ? env.CLAUDE_CONFIG_DIR : join(home, ".claude");
+  const settings = JSON.parse(await readFile(join(configured, "settings.json"), "utf8").catch(() => "{}")) as { apiKeyHelper?: unknown; env?: Env };
+  const kept = { ...typeof settings.apiKeyHelper === "string" ? { apiKeyHelper: settings.apiKeyHelper } : {}, ...settings.env ? { env: withoutHostVariables(settings.env) } : {} };
+  return JSON.stringify(withHome(kept, home));
+}
+
+async function isolatedEnv(scratch: string, env: Env): Promise<Env> {
+  const home = env.HOME ?? homedir();
+  const [readerHome, codexHome, gitConfig] = ["home", "codex", "gitconfig"].map((name) => join(scratch, name)) as [string, string, string];
+  await Promise.all([mkdir(join(readerHome, ".claude"), { recursive: true }), mkdir(codexHome), writeFile(gitConfig, "")]);
+  await Promise.all([
+    writeFile(join(codexHome, "config.toml"), await providerConfig(env, home)),
+    writeFile(join(readerHome, ".claude/settings.json"), await claudeSettings(env, home)),
+  ]);
+  return { ...withoutHostVariables(env), HOME: readerHome, CODEX_HOME: codexHome, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: "1" };
+}
+
+function installCause(folder: string, readerEnv: Env, env: Env) {
+  if (!["bun.lock", "bun.lockb"].some((name) => existsSync(join(folder, name)))) return undefined;
+  const cache = env.BUN_INSTALL_CACHE_DIR ?? join(env.HOME ?? homedir(), ".bun/install/cache");
+  const install = Bun.spawnSync(["bun", "install", "--frozen-lockfile"], { cwd: folder, env: { ...readerEnv, BUN_INSTALL_CACHE_DIR: cache } });
+  return install.success ? undefined : `bun install --frozen-lockfile fails: ${install.stderr.toString().trim()}`;
+}
+
+async function readCase(evalCase: EvalCase, reviewer: Reviewer, row: ModelRow, setting: { home: string; rubric: string; checkout?: string }, env: Env): Promise<ModelAnswer> {
   const { home, rubric, checkout } = setting;
   const scratch = await mkdtemp(join(tmpdir(), "hedge-proof-eval-"));
   const folder = join(scratch, "checkout");
@@ -128,14 +174,29 @@ async function readCase(evalCase: EvalCase, reviewer: Reviewer, row: ModelRow, s
       ? Bun.spawnSync(["git", "-C", checkout, "worktree", "add", "-q", "--detach", folder, evalCase.commit])
       : Bun.spawnSync(["git", "init", "-q", folder]);
     if (!ready.success) return { ok: false, cause: `git cannot check out ${evalCase.commit}: ${ready.stderr.toString().trim()}`, model: row.model };
+    const readerEnv = await isolatedEnv(scratch, env);
+    const installFailed = installCause(folder, readerEnv, env);
+    if (installFailed) return { ok: false, cause: installFailed, model: row.model };
     const diffFile = join(scratch, "diff.patch");
     await writeFile(diffFile, evalCase.diff);
     const prompt = reviewer.build(evalCase, { diffFile, home, rubric });
-    return await askModel("reviewer", row, { prompt, cwd: folder, readable: [join(home, ".agents/skills"), scratch] }, env, readLimit);
+    return await askModel("reviewer", row, { prompt, cwd: folder, readable: [join(home, ".agents/skills"), scratch] }, readerEnv, readLimit);
   } finally {
     if (checkout) Bun.spawnSync(["git", "-C", checkout, "worktree", "remove", "--force", folder]);
     await rm(scratch, { recursive: true, force: true });
   }
+}
+
+function laterAnswers(checkout: string, evalCase: EvalCase) {
+  const answers = evalCase.reads.flatMap(({ findings, responses }) => [findings, responses ?? ""]).join("\n");
+  const commits = new Set(answers.match(/\b[0-9a-f]{7,40}\b/g) ?? []);
+  const committedAt = (commit: string) => Number(Bun.spawnSync(["git", "-C", checkout, "log", "-1", "--format=%ct", `${commit}^{commit}`, "--"]).stdout.toString().trim()) || undefined;
+  const reviewedAt = committedAt(evalCase.commit);
+  return [...commits].filter((commit) => {
+    const at = committedAt(commit);
+    return reviewedAt !== undefined && at !== undefined && at > reviewedAt
+      && Bun.spawnSync(["git", "-C", checkout, "merge-base", "--is-ancestor", commit, evalCase.commit]).exitCode === 1;
+  });
 }
 
 function summaryOf(scored: (ReturnType<typeof scoreRead> & { id: string; expected: string; tokens: number; error?: string })[]) {
@@ -161,7 +222,7 @@ function checkoutOf(folder: string | undefined) {
   return top.stdout.toString().trim();
 }
 
-export async function runEval(args: string[], env: Record<string, string | undefined>) {
+export async function runEval(args: string[], env: Env) {
   const name = args[args.indexOf("--prompt") + 1] ?? "";
   const reviewer = args.includes("--prompt") ? reviewers[name] : undefined;
   if (!reviewer) throw new UsageError(`--prompt takes ${Object.keys(reviewers).join(", ")}`);
@@ -170,6 +231,8 @@ export async function runEval(args: string[], env: Record<string, string | undef
   if (!model) throw new UsageError("HEDGE_PROOF_REVIEWER_MODEL names the reviewer model, such as gpt-6.1-sol");
   const checkout = args.includes("--checkout") ? checkoutOf(args[args.indexOf("--checkout") + 1]) : undefined;
   const cases = await loadCases(env.HEDGE_EVAL_FIXTURES);
+  const later = checkout ? cases.flatMap((evalCase) => laterAnswers(checkout, evalCase).map((commit) => `${evalCase.id} answers with ${commit}, a commit made after ${evalCase.commit}`)) : [];
+  if (later.length) throw new UsageError(`a case holds an answer from after its read: ${later.join("; ")}`);
   const home = env.HOME ?? homedir();
   const rubric = await readRubric(home);
   const row = reviewerRow(model);

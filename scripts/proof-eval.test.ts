@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runEval } from "./proof-eval.ts";
@@ -28,6 +28,10 @@ marker=$(printf '%s' "$prompt" | grep -o 'eval-case-[a-z-]*' | head -n 1)
 printf '%s' "$prompt" > "$PROMPTS/$marker.txt"
 printf '%s' "$cwd" > "$PROMPTS/$marker.cwd"
 [ -f "$cwd/src/parse.ts" ] && cp "$cwd/src/parse.ts" "$PROMPTS/$marker.checkout"
+printf '%s|%s|%s|%s' "$HOME" "\${HEDGE_HANDLERS:-}" "\${XDG_CONFIG_HOME:-}" "\${GIT_DIR:-}" > "$PROMPTS/$marker.env"
+cat "\${CODEX_HOME:-$HOME/.codex}/config.toml" > "$PROMPTS/$marker.codex" 2>/dev/null
+git config --global --get alias.hosted > "$PROMPTS/$marker.git"
+[ -f "$cwd/node_modules/dep/index.js" ] && cp "$cwd/node_modules/dep/index.js" "$PROMPTS/$marker.installed"
 cat "$ANSWERS/$marker.md" > "$out"
 printf '%s\\n' '{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":200,"output_tokens":50}}'
 `, { mode: 0o755 });
@@ -201,7 +205,8 @@ test("a verify answer the real parser cannot read fails the read with its cause"
 function repository() {
   const repo = join(scratch, "repo");
   mkdirSync(join(repo, "src"), { recursive: true });
-  const git = (...args: string[]) => Bun.spawnSync(["git", "-C", repo, "-c", "user.name=eval", "-c", "user.email=eval", "-c", "commit.gpgsign=false", ...args]).stdout.toString().trim();
+  let tick = 1_767_000_000;
+  const git = (...args: string[]) => Bun.spawnSync(["git", "-C", repo, "-c", "user.name=eval", "-c", "user.email=eval", "-c", "commit.gpgsign=false", ...args], { env: { ...process.env, GIT_COMMITTER_DATE: `${tick++} +0000` } }).stdout.toString().trim();
   git("init", "-q");
   const commit = (text: string) => { writeFileSync(join(repo, "src/parse.ts"), text); git("add", "."); git("commit", "-q", "-m", text); return git("rev-parse", "HEAD"); };
   return { repo, git, commits: [commit("at the read's commit\n"), commit("later\n")] };
@@ -231,6 +236,106 @@ test("--checkout runs each reader in a throwaway worktree at the case's commit a
   expect(git("worktree", "list").split("\n")).toHaveLength(1);
   expect(existsSync(readFileSync(join(prompts, "eval-case-reader-fails.cwd"), "utf8"))).toBe(false);
   expect(report.summary.failed.sort()).toEqual(["reader-fails: empty answer", expect.stringMatching(/^unknown-commit: .*c{40}/)]);
+});
+
+function hostSetup() {
+  mkdirSync(join(scratch, "home/.codex"), { recursive: true });
+  writeFileSync(join(scratch, "home/.codex/config.toml"), [
+    'model_provider = "proxy"', 'notify = ["hedge", "notify"]', "",
+    "[model_providers.proxy]", 'base_url = "http://127.0.0.1:9/v1"', "",
+    "[model_providers.proxy.auth]", 'command = "/bin/sh"', 'args = ["-c", "cat \\"$HOME/.config/proxy.key\\""]', "",
+    "[mcp_servers.hub]", 'command = "hub"', "",
+    "[[hooks.PreToolUse]]", 'command = "sh $HOME/hooks/run.sh"', "",
+  ].join("\n"));
+  writeFileSync(join(scratch, "host.gitconfig"), "[alias]\n\thosted = status\n");
+  return { HEDGE_HANDLERS: "host-handlers", XDG_CONFIG_HOME: join(scratch, "home/.config"), GIT_CONFIG_GLOBAL: join(scratch, "host.gitconfig"), GIT_DIR: join(scratch, "host.git") };
+}
+
+test("--checkout installs the case's dependencies and runs the reader with no host hooks, Hedge variables, Git config, or home", async () => {
+  const host = hostSetup();
+  const { repo, git } = repository();
+  mkdirSync(join(repo, "lib/dep"), { recursive: true });
+  writeFileSync(join(repo, "lib/dep/package.json"), JSON.stringify({ name: "dep", version: "1.0.0" }));
+  writeFileSync(join(repo, "lib/dep/index.js"), "export const dep = 1;\n");
+  writeFileSync(join(repo, ".gitignore"), "node_modules\n");
+  const packaged = (dependencies: Record<string, string>) => {
+    writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "case", dependencies }));
+    git("add", ".");
+    git("commit", "-q", "-m", "dependencies");
+    return git("rev-parse", "HEAD");
+  };
+  packaged({ dep: "file:./lib/dep" });
+  expect(Bun.spawnSync(["bun", "install"], { cwd: repo, env: { ...process.env, BUN_INSTALL_CACHE_DIR: join(scratch, "bun-cache") } }).success).toBe(true);
+  const locked = packaged({ dep: "file:./lib/dep" });
+  const broken = packaged({ dep: "file:./lib/dep", other: "file:./lib/dep" });
+  evalCase("isolated", { verdict: "clean" });
+  atCommit("isolated", locked);
+  answer("isolated", "No findings.");
+  evalCase("install-fails", { verdict: "clean" });
+  atCommit("install-fails", broken);
+  answer("install-fails", "No findings.");
+
+  const { code, report } = await evaluate(host, "final", ["--checkout", repo]);
+
+  expect(code).toBe(1);
+  expect(report.summary.failed).toEqual([expect.stringMatching(/^install-fails: bun install --frozen-lockfile fails: .*lockfile/)]);
+  const [readerHome, handlers, xdg, gitDir] = readFileSync(join(prompts, "eval-case-isolated.env"), "utf8").split("|");
+  expect([handlers, xdg, gitDir]).toEqual(["", "", ""]);
+  expect(readerHome).not.toBe(join(scratch, "home"));
+  expect(readFileSync(join(prompts, "eval-case-isolated.installed"), "utf8")).toBe("export const dep = 1;\n");
+  expect(readFileSync(join(prompts, "eval-case-isolated.git"), "utf8")).toBe("");
+  const config = readFileSync(join(prompts, "eval-case-isolated.codex"), "utf8");
+  expect(config).toContain('model_provider = "proxy"');
+  expect(config).toContain(`cat \\"${join(scratch, "home")}/.config/proxy.key\\"`);
+  expect(config).not.toMatch(/hooks|mcp_servers|notify|\$HOME/);
+  expect(existsSync(join(prompts, "eval-case-install-fails.txt"))).toBe(false);
+});
+
+test("a Claude reader gets only the host's key helper and provider settings, bound to the host home, with no host variable", async () => {
+  mkdirSync(join(scratch, "home/.claude"), { recursive: true });
+  writeFileSync(join(scratch, "home/.claude/settings.json"), JSON.stringify({
+    apiKeyHelper: 'cat "$HOME/.config/key"', hooks: { Stop: [{ command: "hedge" }] },
+    env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:9", HEDGE_HANDLERS: "from-settings", GIT_DIR: "/host.git", XDG_CONFIG_HOME: "/host-config" },
+  }));
+  writeFileSync(join(bin, "claude"), `#!/bin/sh
+cat > /dev/null
+printf '%s\\n' "$*" > "$PROMPTS/claude.args"
+printf '%s|%s|%s|%s|%s|%s' "$HOME" "\${ANTHROPIC_BASE_URL:-}" "\${HEDGE_HANDLERS:-}" "\${GIT_DIR:-}" "\${XDG_CONFIG_HOME:-}" "\${CLAUDE_CONFIG_DIR:-}" > "$PROMPTS/claude.env"
+printf '%s' '{"type":"result","result":"No findings.","usage":{"input_tokens":10,"output_tokens":5}}'
+`, { mode: 0o755 });
+  evalCase("claude-read", { verdict: "clean" });
+
+  const { code } = await evaluate({ HEDGE_PROOF_REVIEWER_MODEL: "claude-opus-5-5", CLAUDE_CONFIG_DIR: join(scratch, "home/.claude") });
+
+  expect(code).toBe(0);
+  const args = readFileSync(join(prompts, "claude.args"), "utf8");
+  expect(args).toContain(JSON.stringify({ apiKeyHelper: `cat "${join(scratch, "home")}/.config/key"` }));
+  expect(args).not.toContain("hooks");
+  const [readerHome, ...rest] = readFileSync(join(prompts, "claude.env"), "utf8").split("|");
+  expect(readerHome).not.toBe(join(scratch, "home"));
+  expect(rest).toEqual(["http://127.0.0.1:9", "", "", "", ""]);
+});
+
+test("--checkout refuses a case whose earlier read answers with a commit made after the case's commit, not one from an older line a rebase left", async () => {
+  const { repo, git, commits } = repository();
+  git("checkout", "-q", "-b", "rebased-away", commits[0]!);
+  writeFileSync(join(repo, "src/parse.ts"), "before a rebase\n");
+  Bun.spawnSync(["git", "-C", repo, "-c", "user.name=eval", "-c", "user.email=eval", "-c", "commit.gpgsign=false", "commit", "-q", "-am", "before a rebase"], { env: { ...process.env, GIT_COMMITTER_DATE: "1700000000 +0000" } });
+  const earlierLine = git("rev-parse", "HEAD");
+  evalCase("from-the-future", { verdict: "clean" });
+  const file = join(fixtures, "from-the-future.json");
+  const fixture = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify({ ...fixture, commit: commits[0], reads: [{ ...fixture.reads[0], responses: `1. fixed in ${commits[1]!.slice(0, 8)}: parts are trimmed now` }] }));
+  evalCase("from-the-past", { verdict: "clean" });
+  const past = JSON.parse(readFileSync(join(fixtures, "from-the-past.json"), "utf8"));
+  writeFileSync(join(fixtures, "from-the-past.json"), JSON.stringify({ ...past, commit: commits[1], reads: [{ ...past.reads[0], responses: `1. fixed in ${commits[0]!.slice(0, 8)}, ${earlierLine.slice(0, 8)} and cafe123: trimmed` }] }));
+
+  const refused = await runScript(["--prompt", "final", "--checkout", repo]);
+
+  expect(refused.code).toBe(2);
+  expect(refused.stderr).toContain(`from-the-future answers with ${commits[1]!.slice(0, 8)}, a commit made after ${commits[0]}`);
+  expect(refused.stderr).not.toMatch(new RegExp(`from-the-past|cafe123|${earlierLine.slice(0, 8)}`));
+  expect(readdirSync(prompts)).toEqual([]);
 });
 
 test("a location without a file extension is matched too", async () => {
