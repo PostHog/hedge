@@ -7,8 +7,9 @@ type FileLines = { added: Side; removed: Side };
 export const anchorHeading = "## Anchor check";
 
 const anchorMarker = /\|\s*anchor:\s*/;
-const location = /([^\s|`(]+):(\d+)(?:-(\d+))?/g;
-const hasLocation = /[^\s|`(]+:\d+/;
+const location = /([^\s|`(\[]+):(\d+)(?:-(\d+))?/g;
+const hasLocation = /[^\s|`(\[]+:\d+/;
+const citationStart = /(?:^|[\s|`(\[])(?:[ab.]\/)?$/;
 const shortestQuote = 10;
 
 export function anchorCheck(findings: string, diff: string, earlier: EarlierFindings[]) {
@@ -49,7 +50,7 @@ function anchoredFindings(findings: string, lines: Map<string, FileLines>): Find
 function diffPathIn(cited: string, lines: Map<string, FileLines>) {
   return [...lines.keys()].flatMap((path) => {
     const at = cited.indexOf(`${path}:`);
-    const range = at < 0 || (at > 0 && !/[\s|`(]/.test(cited[at - 1]!)) ? null : /^(\d+)(?:-(\d+))?/.exec(cited.slice(at + path.length + 1));
+    const range = at < 0 || !citationStart.test(cited.slice(0, at)) ? null : /^(\d+)(?:-(\d+))?/.exec(cited.slice(at + path.length + 1));
     return range ? [{ at, match: [`${path}:${range[0]}`, path, range[1]!, range[2]] as const }] : [];
   }).sort((left, right) => left.at - right.at || right.match[1].length - left.match[1].length)[0]?.match;
 }
