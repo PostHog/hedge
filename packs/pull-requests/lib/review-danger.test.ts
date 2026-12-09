@@ -21,6 +21,11 @@ Adjacent to the critical set. A change there can still alter what the critical c
 
 - \`nodejs/src/cdp/templates/_destinations/** (other leaf destinations)\`
 - \`products/cdp/backend/internal_events.py\`
+
+Older notes, kept out of the list:
+
+nodejs/src/cdp/templates/registry.ts
+products/cdp/backend/internal_events.py
 `;
 
 const clean = (path: string) => `FINDINGS:\n(none)\nCOVERED: ${path}\n`;
