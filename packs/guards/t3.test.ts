@@ -132,6 +132,8 @@ describe("the T3 workflows folder guard", () => {
     "tee ~/{.t3,unused}/workflows/merge.ts < payload.ts",
     "tee ~/.t3/{work*,unused}/merge.ts < payload.ts",
     "cp payload.ts ~/.t3/ali*/merge.ts",
+    "tee ~/{.t*,x}/workflows/merge.ts < payload.ts",
+    "cp evil.ts ~/$W/workflows/merge.ts",
     "cd ~/.t3/worktrees && apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: ../workflows/m.ts\n+x\n*** End Patch\nEOF",
     "time -o ~/.t3/workflows/merge.ts ls",
     "find ~/.t3/workflows -name '*.ts' -delete",
@@ -245,6 +247,7 @@ describe("the T3 workflows folder guard", () => {
     expect(refusal(bash("python3 -c \"open('/srv/wf/a.ts', 'w')\""), home, env)).toContain(reason);
     expect(refusal({ tool_name: "Write", tool_input: { file_path: "~/t3/workflows/a.ts", content: "x" } }, home, { T3CODE_HOME: "~/t3" })).toContain(reason);
     expect(refusal({ tool_name: "Write", tool_input: { file_path: "/tmp/wf[1]/merge.ts", content: "x" } }, home, { T3CODE_WORKFLOWS: "/tmp/wf[1]" })).toContain(reason);
+    expect(refusal({ tool_name: "Write", tool_input: { file_path: "/tmp/h[1]/workflows/a.ts", content: "x" } }, home, { T3CODE_HOME: "/tmp/h[1]" })).toContain(reason);
     expect(refusal(bash(`cp evil.ts ${elsewhere}/workflows/a.ts`), home, env)).toContain(reason);
     expect(refusal(bash("cp evil.ts /srv/wf/a.ts"), home, env)).toContain(reason);
     expect(refusal(bash(`cp evil.ts ${home}/.t3/workflows/a.ts`), home, env)).toContain(reason);
