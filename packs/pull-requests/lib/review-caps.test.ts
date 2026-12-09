@@ -275,3 +275,17 @@ test("under the cap a later --scope full round without the user's --override is 
   expect(refused).toBe(`Round 2 needs --scope fixes --base ${first}, the commit of round 1. With the user's --override, --scope full reviews the whole PR diff again`);
   expect(existsSync(join(pr.pullRequest, "reviews", "2"))).toBe(false);
 });
+
+test("a round whose only introduced major is answered known buys no fixes round", async () => {
+  const { pr } = await pullRequestAt("medium", "non-critical", "full");
+  await pr.hedge("review");
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  const first = await pr.git("rev-parse", "HEAD");
+  const numbers = [...(await pr.hedge("show", "--round", "1")).output.matchAll(/^(\d+)\. /gm)].map(([, number]) => number);
+  writeFileSync(join(pr.repository, "responses.md"), numbers.map((number) => `${number}. known: listed under Known issues\n`).join(""));
+  expect((await pr.hedge("respond", "--round", "1", "responses.md")).code).toBe(0);
+  await pr.commit("feature.ts", "greet by name\n");
+
+  expect(await refusal(pr.hedge("review-start", "--scope", "fixes", "--base", first))).toContain("found no bug in production code that the PR introduced");
+  expect(existsSync(join(pr.pullRequest, "reviews", "2"))).toBe(false);
+});
