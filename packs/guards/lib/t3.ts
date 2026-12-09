@@ -83,12 +83,8 @@ function reaches(path: string[], folder: string[]): boolean {
 function landsIn(word: string, directory: string | undefined, home: string, folders: string[]): boolean {
   const path = expandHome(word, home);
   if (!isAbsolute(path) && (directory === undefined || unknown.test(path.split("/")[0]!))) return false;
-  const segments = path.split("/");
-  const cut = segments.findIndex((segment) => globChars.test(segment));
-  const literal = segments.slice(0, cut < 0 ? undefined : cut).join("/") || "/";
-  const rest = cut < 0 ? [] : segments.slice(cut);
-  return formsOf(isAbsolute(path) ? literal : `${directory}/${literal}`).some((form) =>
-    folders.some((folder) => reaches([...(form === "/" ? [""] : form.split("/")), ...rest], folder.split("/"))));
+  return formsOf(isAbsolute(path) ? path : `${directory}/${path}`).some((form) =>
+    folders.some((folder) => reaches(form === "/" ? [""] : form.split("/"), folder.split("/"))));
 }
 
 function writesFolder(command: Command, directory: string | undefined, home: string, folders: string[]): boolean {

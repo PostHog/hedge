@@ -164,6 +164,7 @@ describe("the T3 workflows folder guard", () => {
     "cd \"$(git rev-parse --show-toplevel)\" && bun test",
     "cp notes.txt \"$out\"",
     "rm *.log",
+    "cp * /tmp/backup/",
   ])("lets everyday commands in the home folder through: %s", (command) => {
     const home = temp.make("home-");
     expect(refusal(bash(command, home), home)).toBeUndefined();
@@ -219,6 +220,7 @@ describe("the T3 workflows folder guard", () => {
     const call = (workdir: string): ToolCall => ({ tool_name: "exec_command", tool_input: { cmd: "touch merge.ts", workdir }, cwd: "/tmp" });
     expect(refusal(call(join(home, ".t3/workflows")), home)).toContain(reason);
     expect(refusal(call(join(home, "repo")), home)).toBeUndefined();
+    expect(refusal({ ...call(".t3/workflows"), cwd: home }, home)).toContain(reason);
     mkdirSync(join(home, ".t3/workflows/lib"), { recursive: true });
     const link = join(temp.make("links-"), "alias");
     symlinkSync(join(home, ".t3/workflows/lib"), link);
