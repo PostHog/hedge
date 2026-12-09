@@ -480,12 +480,13 @@ describe("Send reply to channel", () => {
   const broadcastOf = async (database: SQL, ts = replyTs(1)) => (await database`SELECT broadcast FROM bot_posts WHERE message_ts = ${ts}`).map((row: { broadcast: number }) => row.broadcast);
 
   test("by the owner shows the same reply in the channel with chat.update and only channel, ts and reply_broadcast, posts no copy, and marks the reply as sent to the channel", async () => {
-    const { one, database } = await replied();
+    const { one, hub, id, database } = await replied();
     const before = posts(one);
     expect(await held(one, "chat.update", () => one.slack.interact(broadcastShortcut(person.user, { ts: replyTs(1) })))).toBe(200);
     expect(one.slackApi.callsOf("chat.update").map((call) => call.args)).toEqual([{ channel, ts: replyTs(1), reply_broadcast: "true" }]);
     expect(posts(one)).toBe(before);
     expect(await eventually(async () => (await broadcastOf(database)).includes(1))).toBe(true);
+    expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: "after" })).toEqual(broadcastEditDenied);
     expect(await database`SELECT message_ts, user_id, root_ts, kind, broadcast FROM bot_posts`).toEqual([{ message_ts: replyTs(1), user_id: person.user, root_ts: root, kind: "post", broadcast: 1 }]);
     await new Promise((wake) => setImmediate(wake));
     expect(logged(one)).toMatchObject({ "broadcastReply ok": 1 });
@@ -559,11 +560,12 @@ describe("Send reply to channel", () => {
   });
 
   test("after a channel ID change updates the reply on the new ID from the old one, and marks the row a click on the new ID finds", async () => {
-    const { one, message, database } = await replied({}, "G0000000001");
+    const { one, hub, id, message, database } = await replied({}, "G0000000001");
     expect((await one.slack.send(channelIdChanged(team, "G0000000001", channel, "1700000000.000700"))).status).toBe(200);
     expect(await held(one, "chat.update", () => one.slack.interact(broadcastShortcut(person.user, message, { trigger_id: "t1", channel: { id: "G0000000001", name: "old" } })))).toBe(200);
     expect(argsOf(one, "chat.update")).toEqual({ channel, ts: replyTs(1), reply_broadcast: "true" });
     expect(await eventually(async () => (await broadcastOf(database)).includes(1))).toBe(true);
+    expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: "edited" })).toEqual(broadcastEditDenied);
     one.clock.advance(60_000);
     expect(await held(one, "chat.postEphemeral", () => one.slack.interact(broadcastShortcut(person.user, message, { trigger_id: "t2" })))).toBe(200);
     expect(argsOf(one, "chat.postEphemeral").text).toBe(channelPostsText.alreadyBroadcast);
@@ -933,8 +935,8 @@ describe("Send reply to channel after the round 1 review", () => {
     expect(argsOf(one, "chat.update").reply_broadcast).toBe("true");
   });
 
-  test("an update Slack may or may not have made tells the owner to check the channel, keeps the click and the cooldown, and leaves the row unmarked", async () => {
-    const { one, message, database } = await replied();
+  test("an update Slack may or may not have made tells the owner to check the channel, keeps the click and the cooldown, and keeps the row fenced for edits", async () => {
+    const { one, hub, id, message, database } = await replied();
     one.slackApi.answerBot("chat.update", { ok: false, error: "ambiguous" }, 503);
     expect(await held(one, "chat.postEphemeral", () => one.slack.interact(broadcastShortcut(person.user, message, { trigger_id: "t1" })))).toBe(200);
     expect([argsOf(one, "chat.postEphemeral").text, argsOf(one, "chat.postEphemeral").user]).toEqual([channelPostsText.unconfirmed, person.user]);
@@ -942,22 +944,31 @@ describe("Send reply to channel after the round 1 review", () => {
     expect((await one.slack.interact(broadcastShortcut(person.user, message, { trigger_id: "t1" }))).status).toBe(200);
     expect((await one.slack.interact(broadcastShortcut(person.user, message, { trigger_id: "t2" }))).status).toBe(200);
     expect(await eventually(async () => updates(one) > 1)).toBe(false);
-    expect(await rowsOf(database)).toEqual([{ message_ts: replyTs(1), broadcast: 0 }]);
+    expect(await rowsOf(database)).toEqual([{ message_ts: replyTs(1), broadcast: 1 }]);
+    expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: "edited after ambiguous" })).toEqual({ ok: false, code: "denied", message: "channel posts are not allowed for this thread, so this channel-shared reply cannot be edited" });
     expect(logged(one)).toMatchObject({ "broadcastReply unknown": 1, "broadcastReply duplicate": 2 });
   });
 
-  test("Slack's cant_broadcast_message tells the owner privately, leaves the row unmarked, and forgets the click and the cooldown", async () => {
-    const { one, message, database } = await replied();
+  test("Slack's cant_broadcast_message tells the owner privately and keeps the row fenced for edits", async () => {
+    const { one, hub, id, message, database } = await replied();
     one.slackApi.answerBot("chat.update", { ok: false, error: "cant_broadcast_message" });
     expect(await held(one, "chat.postEphemeral", () => one.slack.interact(broadcastShortcut(person.user, message, { trigger_id: "t1" })))).toBe(200);
     expect([argsOf(one, "chat.postEphemeral").text, argsOf(one, "chat.postEphemeral").user]).toEqual([channelPostsText.cantBroadcast, person.user]);
+    expect(await rowsOf(database)).toEqual([{ message_ts: replyTs(1), broadcast: 1 }]);
+    expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: "edited after refusal" })).toEqual({ ok: false, code: "denied", message: "channel posts are not allowed for this thread, so this channel-shared reply cannot be edited" });
+    expect(logged(one)).toMatchObject({ "broadcastReply denied": 1 });
+  });
+
+  test("a definite Slack failure other than cant_broadcast_message clears the broadcast fence so edits and retries still work", async () => {
+    const { one, hub, id, message, database } = await replied();
+    one.slackApi.answerBot("chat.update", { ok: false, error: "channel_not_found" });
+    expect(await held(one, "chat.postEphemeral", () => one.slack.interact(broadcastShortcut(person.user, message, { trigger_id: "t1" })))).toBe(200);
     expect(await rowsOf(database)).toEqual([{ message_ts: replyTs(1), broadcast: 0 }]);
+    expect(await write(hub, id, { action: "edit", ts: replyTs(1), text: "still editable" })).toEqual({ ok: true, ts: replyTs(1) });
+    one.slackApi.answerBot("chat.update", { ok: true });
     one.clock.advance(1_000);
     expect(await held(one, "chat.update", () => one.slack.interact(broadcastShortcut(person.user, message, { trigger_id: "t1" })))).toBe(200);
-    expect(updates(one)).toBe(2);
-    expect(await eventually(async () => (await rowsOf(database)).some((row: { broadcast: number }) => row.broadcast === 1))).toBe(true);
-    await new Promise((wake) => setImmediate(wake));
-    expect(logged(one)).toMatchObject({ "broadcastReply denied": 1, "broadcastReply ok": 1 });
+    expect(await rowsOf(database)).toEqual([{ message_ts: replyTs(1), broadcast: 1 }]);
   });
 
   test("Slack's message_not_found deletes the row, tells the owner the reply is gone, and forgets the click and the cooldown", async () => {
@@ -1482,7 +1493,7 @@ describe("channel posts and edits after the round 3 review", () => {
     await store.recordBotPost({ team, channel: oldChannel, messageTs: replyTs(1), user: person.user, rootTs: root, kind: "post", statusKey: null, broadcast: false, hasMute: false });
     await store.recordBotPost({ team, channel: firstOld, messageTs: replyTs(2), user: person.user, rootTs: root, kind: "post", statusKey: null, broadcast: false, hasMute: false });
     await store.recordBotPost({ team, channel: secondOld, messageTs: replyTs(2), user: person.user, rootTs: root, kind: "post", statusKey: null, broadcast: false, hasMute: false });
-    const unmarked: Store = { ...store, markBotPostBroadcast: () => Promise.reject(new Error("the database is down")) };
+    const unmarked: Store = { ...store, markBotPostBroadcast: async () => "marked", clearBotPostBroadcast: async () => undefined };
     let releaseFail = () => undefined as void;
     let failArrived = () => undefined as void;
     const failing = new Promise<void>((wake) => (failArrived = wake));
@@ -1548,7 +1559,7 @@ describe("channel posts and edits after the round 3 review", () => {
     expect(await eventually(async () => calls.includes("chat.update"))).toBe(true);
   });
 
-  test("Send reply to channel waits behind a write in the thread's queue, keeps a confirmed update when its time runs out while the row is marked, and is unknown when its time runs out while Slack holds the update", async () => {
+  test("Send reply to channel waits behind a write in the thread's queue, clears a late broadcast fence when its time runs out before Slack is called, and keeps the row fenced when Slack times out", async () => {
     const url = databaseFile();
     const time = start;
     const lines: string[] = [];
@@ -1567,11 +1578,15 @@ describe("channel posts and edits after the round 3 review", () => {
     let markArrived = () => undefined as void;
     const marking = new Promise<void>((wake) => (markArrived = wake));
     const markGate = new Promise<void>((wake) => (releaseMark = wake));
+    let markCount = 0;
     const held: Store = {
       ...store,
       markBotPostBroadcast: async (...args) => {
-        markArrived();
-        await markGate;
+        markCount += 1;
+        if (markCount === 1) {
+          markArrived();
+          await markGate;
+        }
         return store.markBotPostBroadcast(...args);
       },
     };
@@ -1593,23 +1608,93 @@ describe("channel posts and edits after the round 3 review", () => {
     const editing = writes.queueStatus(place, new AbortController().signal, () => new Promise<void>((wake) => (releaseEdit = wake)));
     const posts = createChannelPosts({ team, muteKey: muteKeyOf("k".repeat(32)), store: held, slack, counts, now: () => time, monotonic: () => time, after, allowVisibleReplies: true, queueStatus: writes.queueStatus });
     expect((await posts.shortcut(broadcastShortcut(person.user, { ts: replyTs(1) }, { trigger_id: "q1" }))).status).toBe(200);
-    expect(await eventually(async () => calls.some((call) => call.method === "chat.update"))).toBe(false);
+    expect(await eventually(async () => markCount > 0)).toBe(false);
     releaseEdit();
     await editing;
     await marking;
-    expect(calls.map((call) => call.method)).toEqual(["chat.update"]);
+    expect(calls.filter((call) => call.method === "chat.update")).toEqual([]);
     budgets.shift()?.();
+    expect(await eventually(async () => calls.some((call) => call.method === "chat.postEphemeral" && call.args.text === channelPostsText.failed))).toBe(true);
     releaseMark();
-    expect(await eventually(async () => (await store.botPostOf(team, channel, replyTs(1)))?.broadcast === true)).toBe(true);
+    await new Promise((wake) => setImmediate(wake));
+    expect(await eventually(async () => (await store.botPostOf(team, channel, replyTs(1)))?.broadcast === false)).toBe(true);
+    expect(calls.filter((call) => call.method === "chat.update")).toEqual([]);
     expect((await posts.shortcut(broadcastShortcut(person.user, { ts: replyTs(2) }, { trigger_id: "q2" }))).status).toBe(200);
     await updating;
-    budgets.shift()?.();
-    expect(await eventually(async () => calls.some((call) => call.method === "chat.postEphemeral"))).toBe(true);
-    expect(calls.filter((call) => call.method === "chat.postEphemeral").map((call) => call.args.text)).toEqual([channelPostsText.unconfirmed]);
+    expect((await store.botPostOf(team, channel, replyTs(2)))?.broadcast).toBe(true);
+    budgets.pop()?.();
+    expect(await eventually(async () => calls.some((call) => call.method === "chat.postEphemeral" && call.args.text === channelPostsText.unconfirmed))).toBe(true);
     releaseUpdate();
     counts.writeAllHours();
     const written = lines.map((line) => JSON.parse(line) as { writes: Record<string, number> }).reduce<Record<string, number>>((all, hour) => ({ ...all, ...hour.writes }), {});
-    expect(written).toMatchObject({ "broadcastReply ok": 1, "broadcastReply unknown": 1 });
+    expect(written).toMatchObject({ "broadcastReply failed": 1, "broadcastReply unknown": 1 });
+    expect((await store.botPostOf(team, channel, replyTs(2)))?.broadcast).toBe(true);
+  });
+
+  test("a queued shortcut rechecks the chat.update rate limit hold, picks up a channel move, skips Slack when the pre-send fence rejects, and reports already or missing from the fence", async () => {
+    const url = databaseFile();
+    const time = start;
+    const lines: string[] = [];
+    const counts = createCounts(() => time, (line) => lines.push(line));
+    const store = await openStore(url, { now: () => time, after: () => () => undefined, counts });
+    closers.push(store.close);
+    await store.resume(person, 1);
+    await store.chooseVisibleReplies(person, true, 1);
+    for (const n of [1, 2, 3]) await store.recordBotPost({ team, channel, messageTs: replyTs(n), user: person.user, rootTs: root, kind: "post", statusKey: null, broadcast: false, hasMute: false });
+    let releaseFirst = () => undefined as void;
+    let firstArrived = () => undefined as void;
+    const first = new Promise<void>((wake) => (firstArrived = wake));
+    const firstGate = new Promise<void>((wake) => (releaseFirst = wake));
+    const updatesSeen: Record<string, unknown>[] = [];
+    const notes: unknown[] = [];
+    const slack: SlackCall = async (method, args) => {
+      if (method === "chat.postEphemeral") {
+        notes.push(args.text);
+        return { ok: true, body: { ok: true } };
+      }
+      updatesSeen.push(args);
+      if (args.ts === replyTs(1)) {
+        firstArrived();
+        await firstGate;
+        return { ok: false, error: "ratelimited", retryAfter: "60" };
+      }
+      return { ok: true, body: { ok: true } };
+    };
+    const writes = createWrites({ store, slack, counts, routes: { isActive: () => true, isFenced: () => false }, now: () => time, monotonic: () => time, after: () => () => undefined, allowVisibleReplies: true, linkHosts: defaultLinkHosts, statusLimits, muteKey: muteKeyOf("k".repeat(32)) });
+    const posts = createChannelPosts({ team, muteKey: muteKeyOf("k".repeat(32)), store, slack, counts, now: () => time, monotonic: () => time, after: () => () => undefined, allowVisibleReplies: true, queueStatus: writes.queueStatus });
+    expect((await posts.shortcut(broadcastShortcut(person.user, { ts: replyTs(1) }, { trigger_id: "rl1" }))).status).toBe(200);
+    await first;
+    expect((await posts.shortcut(broadcastShortcut(person.user, { ts: replyTs(2) }, { trigger_id: "rl2" }))).status).toBe(200);
+    await new Promise((wake) => setImmediate(wake));
+    releaseFirst();
+    expect(await eventually(async () => notes.length === 2)).toBe(true);
+    expect(updatesSeen).toEqual([{ channel, ts: replyTs(1), reply_broadcast: true }]);
+    expect((await store.botPostOf(team, channel, replyTs(1)))?.broadcast).toBe(false);
     expect((await store.botPostOf(team, channel, replyTs(2)))?.broadcast).toBe(false);
+    const brokenPosts = createChannelPosts({ team, muteKey: muteKeyOf("k".repeat(32)), store: { ...store, markBotPostBroadcast: () => Promise.reject(new Error("down")) }, slack, counts, now: () => time, monotonic: () => time + 120_000, after: () => () => undefined, allowVisibleReplies: true, queueStatus: unqueued });
+    expect((await brokenPosts.shortcut(broadcastShortcut(person.user, { ts: replyTs(3) }, { trigger_id: "b1" }))).status).toBe(200);
+    expect(await eventually(async () => notes.length === 3)).toBe(true);
+    expect(updatesSeen.length).toBe(1);
+    const racedPosts = createChannelPosts({ team, muteKey: muteKeyOf("k".repeat(32)), store: { ...store, markBotPostBroadcast: async () => "already" }, slack, counts, now: () => time, monotonic: () => time + 120_000, after: () => () => undefined, allowVisibleReplies: true, queueStatus: unqueued });
+    expect((await racedPosts.shortcut(broadcastShortcut(person.user, { ts: replyTs(3) }, { trigger_id: "b2" }))).status).toBe(200);
+    expect(await eventually(async () => notes.includes(channelPostsText.alreadyBroadcast))).toBe(true);
+    const missingPosts = createChannelPosts({ team, muteKey: muteKeyOf("k".repeat(32)), store: { ...store, markBotPostBroadcast: async () => "missing" }, slack, counts, now: () => time, monotonic: () => time + 120_000, after: () => () => undefined, allowVisibleReplies: true, queueStatus: unqueued });
+    expect((await missingPosts.shortcut(broadcastShortcut(person.user, { ts: replyTs(3) }, { trigger_id: "b3" }))).status).toBe(200);
+    expect(await eventually(async () => notes.includes(channelPostsText.gone))).toBe(true);
+    expect(updatesSeen.length).toBe(1);
+    const movedPosts = createChannelPosts({ team, muteKey: muteKeyOf("k".repeat(32)), store, slack, counts, now: () => time, monotonic: () => time + 120_000, after: () => () => undefined, allowVisibleReplies: true, queueStatus: writes.queueStatus });
+    let releaseHold = () => undefined as void;
+    const hold = writes.queueStatus(place, new AbortController().signal, () => new Promise<void>((wake) => (releaseHold = wake)));
+    expect((await movedPosts.shortcut(broadcastShortcut(person.user, { ts: replyTs(3) }, { trigger_id: "m1" }))).status).toBe(200);
+    await new Promise((wake) => setImmediate(wake));
+    await store.moveMutedChannel(team, channel, "C0000000099", 500);
+    movedPosts.moved(team, channel, "C0000000099");
+    releaseHold();
+    await hold;
+    expect(await eventually(async () => updatesSeen.length === 2)).toBe(true);
+    expect(updatesSeen[1]).toEqual({ channel: "C0000000099", ts: replyTs(3), reply_broadcast: true });
+    counts.writeAllHours();
+    const written = lines.map((line) => JSON.parse(line) as { writes: Record<string, number> }).reduce<Record<string, number>>((all, hour) => ({ ...all, ...hour.writes }), {});
+    expect(written).toMatchObject({ "broadcastReply failed": 2, "broadcastReply limited": 1, "broadcastReply already": 1, "broadcastReply gone": 1, "broadcastReply ok": 1 });
   });
 });

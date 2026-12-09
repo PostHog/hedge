@@ -6,7 +6,7 @@ import { eventKey, type Person } from "./routes.ts";
 import { retrySecondsOf, type SlackAnswer, type SlackCall } from "./slack-api.ts";
 import { trustedActorOf } from "./shortcuts.ts";
 import type { After, ChannelPostsToggle, Store } from "./store.ts";
-import { isSlackTs, mayHaveSent, quiet, writeBudgetMs, type QueueStatus } from "./writes.ts";
+import { isSlackTs, mayHaveSent, quiet, within, writeBudgetMs, type QueueStatus } from "./writes.ts";
 
 export const channelPostsText = {
   notOwner: "Only the person who started this Hedge thread can allow or stop its channel posts.",
@@ -211,24 +211,67 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
     if (row.broadcast) return refuse(channelPostsText.alreadyBroadcast, "already", row.channel);
     if (monotonic() < updateBlockedUntil) return refuse(channelPostsText.failed, "limited", row.channel);
     const sendChannel = currentChannel(row.channel);
+    let activeChannel = sendChannel;
     let sent: SlackAnswer | undefined;
+    let state: "already" | "missing" | "limited" | undefined;
     const promote = async () => {
+      activeChannel = currentChannel(row.channel);
+      if (monotonic() < updateBlockedUntil) {
+        state = "limited";
+        return;
+      }
+      if (signal.aborted) return;
+      let abandoned = false;
+      let released = false;
+      const releaseFence = () => {
+        if (released) return;
+        released = true;
+        return store.answered(store.clearBotPostBroadcast(team, currentChannel(activeChannel), picked.ts)).catch(() => counts.wrote("botPost", "failed"));
+      };
+      const claiming = store.markBotPostBroadcast(team, activeChannel, picked.ts);
+      void claiming.then(
+        (result) => {
+          if (result === "marked" && abandoned) void releaseFence();
+        },
+        () => undefined,
+      );
+      const claimed = await within(signal, store.answered(claiming)).catch(() => {
+        abandoned = true;
+        return undefined;
+      });
+      if (claimed !== "marked") {
+        if (claimed === "already" || claimed === "missing") state = claimed;
+        return;
+      }
+      if (signal.aborted) {
+        abandoned = true;
+        await releaseFence();
+        return;
+      }
+      activeChannel = currentChannel(row.channel);
       sent = { ok: false, error: "ambiguous" };
-      sent = await slack("chat.update", { channel: sendChannel, ts: picked.ts, reply_broadcast: true }, signal).catch((): SlackAnswer => ({ ok: false, error: "ambiguous" }));
+      sent = await slack("chat.update", { channel: activeChannel, ts: picked.ts, reply_broadcast: true }, signal).catch((): SlackAnswer => ({ ok: false, error: "ambiguous" }));
       noteLimit("update", sent);
-      if (sent.ok) await store.answered(store.markBotPostBroadcast(team, currentChannel(sendChannel), picked.ts)).catch(() => counts.wrote("botPost", "failed"));
-      if (!sent.ok && sent.error === "message_not_found") await store.answered(store.deleteBotPost(team, currentChannel(sendChannel), picked.ts)).catch(() => undefined);
+      if (sent.ok || mayHaveSent(sent) || sent.error === "cant_broadcast_message") return;
+      if (sent.error === "message_not_found") {
+        await store.answered(store.deleteBotPost(team, currentChannel(activeChannel), picked.ts)).catch(() => undefined);
+        return;
+      }
+      await releaseFence();
     };
     await queueStatus({ team, user: actor.user, channel: sendChannel, rootTs: row.rootTs }, signal, promote).catch(() => undefined);
+    if (state === "already") return refuse(channelPostsText.alreadyBroadcast, "already", activeChannel);
+    if (state === "missing") return refuse(channelPostsText.gone, "gone", activeChannel);
+    if (state === "limited") return refuse(channelPostsText.failed, "limited", activeChannel);
     const answered: SlackAnswer = sent ?? { ok: false, error: "not_sent" };
     if (answered.ok) return "ok";
     if (mayHaveSent(answered)) {
-      privately(currentChannel(sendChannel), actor.user, row.rootTs, channelPostsText.unconfirmed);
+      privately(currentChannel(activeChannel), actor.user, row.rootTs, channelPostsText.unconfirmed);
       return "unknown";
     }
-    if (answered.error === "message_not_found") return refuse(channelPostsText.gone, "gone", sendChannel);
-    if (answered.error === "cant_broadcast_message") return refuse(channelPostsText.cantBroadcast, "denied", sendChannel);
-    return refuse(channelPostsText.failed, "failed", sendChannel);
+    if (answered.error === "message_not_found") return refuse(channelPostsText.gone, "gone", activeChannel);
+    if (answered.error === "cant_broadcast_message") return refuse(channelPostsText.cantBroadcast, "denied", activeChannel);
+    return refuse(channelPostsText.failed, "failed", activeChannel);
   };
 
   const forgetOld = () => {
