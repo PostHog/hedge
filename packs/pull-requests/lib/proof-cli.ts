@@ -1,11 +1,11 @@
 import { closeSync, existsSync, openSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { askGap, clearFailure, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, recordMalformed, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity } from "./proof.ts";
+import { askGap, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, recordMalformed, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity } from "./proof.ts";
 import { answerNumbers, earlierAnswers, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
-import { HubUnreachable, covers, fold, keptOwed, live, refText, usersAcceptance, thisMachine, type Decision, type LedgerEvent, type Ssh } from "./decision-ledger.ts";
+import { HubUnreachable, fold, keptOwed, refText, usersAcceptance, thisMachine, type Decision, type LedgerEvent, type Ssh } from "./decision-ledger.ts";
 import { autonomyOf, gradeOf, type Grade } from "./proof-autonomy.ts";
 import { NoMode, t3Threads, type Mode, type Modes, type ReadThreads } from "./mode.ts";
 import { ciOf, readComment, readPullRequest, restJson, runIn, type PullRequest } from "./pr-ci.ts";

@@ -57,7 +57,7 @@ test("a final read after a conflicting base merge that keeps the PR's side is re
 
   const refused = await pr.hedge("review", "--scope", "final", "--base", reviewed).then(() => "", (error: Error) => error.message);
 
-  expect(refused).toBe(`HEAD needs no final read: the commits since ${reviewed.slice(0, 7)} change no file of the PR, so the read would see nothing. hedge proof gate does not carry the review to HEAD: run a full round, which reads the whole PR`);
+  expect(refused).toBe(`HEAD needs no final read: the commits since ${reviewed.slice(0, 7)} change no file of the PR, so the read would see nothing. hedge proof gate does not carry the review to HEAD: only a later --scope full round with the user's --override reads the whole PR again`);
   expect(reviewer.prompts()).toEqual([]);
 });
 

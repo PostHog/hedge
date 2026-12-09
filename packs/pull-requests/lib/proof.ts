@@ -320,7 +320,7 @@ const nothingToRead = (from: string, carried: ReturnType<typeof reviewedThrough>
   ? carried.quiet.length
     ? `hedge proof gate counts the carry: final read carried from ${short(carried.from)}: ${quietReason(carried.kinds)}`
     : `hedge proof gate carries the review of ${short(carried.from)} across ${carried.merges.length} clean merge(s) of the base`
-  : "hedge proof gate does not carry the review to HEAD: run a full round, which reads the whole PR"}`;
+  : "hedge proof gate does not carry the review to HEAD: only a later --scope full round with the user's --override reads the whole PR again"}`;
 
 const coversReview = (base: string, reviewed: string, cleanBaseMerge: CleanBaseMerge) => reviewedThroughMerges(base, new Set([reviewed]), cleanBaseMerge) !== undefined;
 

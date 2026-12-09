@@ -1232,7 +1232,7 @@ test("a final read of 21 clean base merges that the gate does not carry is refus
   const first = await merge21BaseCommits(pr, fix);
 
   expect((await pr.hedge("gate")).output).toContain(`review: HEAD not reviewed, last review covered ${fix.slice(0, 7)}`);
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", first)).rejects.toThrow(`HEAD needs no final read: the commits since ${first.slice(0, 7)} change no file of the PR, so the read would see nothing. hedge proof gate does not carry the review to HEAD: run a full round, which reads the whole PR`);
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", first)).rejects.toThrow(`HEAD needs no final read: the commits since ${first.slice(0, 7)} change no file of the PR, so the read would see nothing. hedge proof gate does not carry the review to HEAD: only a later --scope full round with the user's --override reads the whole PR again`);
 });
 
 test("at the budget, a test-only commit after 21 clean base merges gets no read, though the gate does not carry HEAD", async () => {
