@@ -50,6 +50,8 @@ describe("the t3 auth guard", () => {
     "pnpm exec t3 pair",
     'node "$entry" "$top" session issue',
     'echo pair | xargs "$entry"',
+    'printf x | xargs -I CMD "$entry" pair',
+    'deno run "$entry" pair',
     "find . -maxdepth 0 -exec t3 pair \\;",
     "./renamed-cli auth pairing create",
     "ssh box 't3 auth session issue'",
@@ -198,6 +200,7 @@ describe("the T3 workflows folder guard", () => {
     symlinkSync(join(home, ".t3/workflows/lib"), join(home, "deep"));
     expect(refusal(bash('env -C "$HOME/deep/.." cp /tmp/payload.ts merge.ts'), home)).toContain(reason);
     expect(refusal(bash("cd ~/deep/.. && cp /tmp/payload.ts merge.ts"), home)).toBeUndefined();
+    expect(refusal(bash("cd -P ~/deep/.. && cp /tmp/payload.ts merge.ts"), home)).toContain(reason);
     symlinkSync(temp.make("outside-"), join(home, ".t3/workflows/escape"));
     expect(refusal(bash("cd ~/.t3/workflows/escape/.. && cp /tmp/payload.ts merge.ts"), home)).toContain(reason);
   });

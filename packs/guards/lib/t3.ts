@@ -18,6 +18,8 @@ const isRead = ({ name, args, argExpands }: Command) => readers.has(basename(nam
 
 const t3Entry = /^(?:t3(?:@.*)?|bin\.mjs)$/;
 const launchers = new Set(["npx", "bunx", "pnpx", "node", "bun", "deno", "xargs", "parallel"]);
+const launcherValued = new Set(["-I", "-L", "-n", "-P", "-s", "-d", "-E", "-a"]);
+const launcherVerbs = new Set(["run", "x", "exec"]);
 const feeders = new Set(["xargs", "parallel"]);
 const globalValued = new Set(["--base-dir", "--log-level", "--port", "--host", "--mode", "--dev-url", "--bootstrap-fd", "--tailscale-serve-port"]);
 const authGroups = new Set(["session", "pairing", "connect-device"]);
@@ -32,7 +34,7 @@ function mints({ name, args, argExpands }: Command): boolean {
   const action = positions[auth + 2];
   if ((auth >= 0 && action !== undefined && words[action] !== "list") || words.includes("--wizard") || words[positions[1] ?? -1] === "pair") return true;
   const literal = words.findIndex((word) => t3Entry.test(basename(word)));
-  const program = positions[1] ?? -1;
+  const program = words.findIndex((word, at) => at > 0 && !word.startsWith("-") && !launcherValued.has(words[at - 1]!) && !launcherVerbs.has(word));
   const entry = literal >= 0 ? literal : expands[0] ? 0 : launchers.has(basename(name)) && expands[program] ? program : -1;
   if (entry < 0) return false;
   const [top, group, verb] = after(entry);
@@ -103,7 +105,10 @@ function writesFolder(command: Command, directory: string | undefined, home: str
 export function t3WorkflowsShellRisk(command: string, cwd: string, home: string, env: Env, person: string): string | undefined {
   const folders = t3WorkflowFolders(home, env);
   const physical = (word: string) => (isAbsolute(word) ? resolvedPath(word, newResolveState()) : word);
-  const commands = commandsIn(command).map((each) => ({ ...each, args: each.args.map((arg) => expandHome(arg, home)), chdir: each.chdir && physical(expandHome(each.chdir, home)) }));
+  const physicalMove = (each: Command) => ["cd", "pushd"].includes(basename(each.name)) && each.args.includes("-P");
+  const commands = commandsIn(command).map((each) => ({ ...each,
+    args: each.args.map((arg) => (physicalMove(each) ? physical(expandHome(arg, home)) : expandHome(arg, home))),
+    chdir: each.chdir && physical(expandHome(each.chdir, home)) }));
   let entered = false;
   for (const [each, directory] of withDirectories(commands, cwd)) {
     const into = directory !== undefined && formsOf(directory).some((form) => folders.some((folder) => inside(folder, form) || form === dirname(folder)));
