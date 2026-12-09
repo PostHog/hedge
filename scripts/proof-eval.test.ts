@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runEval } from "./proof-eval.ts";
@@ -26,6 +26,8 @@ if ! git -C "$cwd" rev-parse --git-dir >/dev/null 2>&1; then echo "Not inside a 
 prompt=$(cat)
 marker=$(printf '%s' "$prompt" | grep -o 'eval-case-[a-z-]*' | head -n 1)
 printf '%s' "$prompt" > "$PROMPTS/$marker.txt"
+printf '%s' "$cwd" > "$PROMPTS/$marker.cwd"
+[ -f "$cwd/src/parse.ts" ] && cp "$cwd/src/parse.ts" "$PROMPTS/$marker.checkout"
 cat "$ANSWERS/$marker.md" > "$out"
 printf '%s\\n' '{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":200,"output_tokens":50}}'
 `, { mode: 0o755 });
@@ -48,8 +50,8 @@ const answer = (id: string, text: string) => writeFileSync(join(answers, `eval-c
 
 const testEnv = (env: Record<string, string>) => ({ PATH: `${bin}:${process.env.PATH}`, HOME: join(scratch, "home"), HEDGE_EVAL_FIXTURES: fixtures, HEDGE_PROOF_REVIEWER_MODEL: "gpt-6.1-sol", HEDGE_PROOF_RETRY_DELAY_MS: "0", ANSWERS: answers, PROMPTS: prompts, ...env });
 
-async function evaluate(env: Record<string, string> = {}, prompt = "final") {
-  const { report, passed } = await runEval(["--prompt", prompt], testEnv(env));
+async function evaluate(env: Record<string, string> = {}, prompt = "final", options: string[] = []) {
+  const { report, passed } = await runEval(["--prompt", prompt, ...options], testEnv(env));
   return { code: passed ? 0 : 1, report: JSON.parse(JSON.stringify(report)) };
 }
 
@@ -162,12 +164,16 @@ test("--prompt verify sends the real verify prompt with the fixes of the case's 
   expect(report).toMatchObject({ prompt: "verify", summary: { cleanRate: 1, falseBlocks: 0 } });
 });
 
-test("a verify read blocks on a reopened fix at its finding's line and on an anchored blocker, never on notes or an unanchored blocker", async () => {
+test("a verify read blocks on a reopened fix at its finding's line or a line its evidence names, and on an anchored blocker, never on notes or an unanchored blocker", async () => {
   const added = 'return input.split(",").map((part) => part.trim());';
   evalCase("reopened", { verdict: "blocks", mustFind: [{ at: "src/parse.ts:11", what: "Tabs stay", critical: true }] });
   answer("reopened", "VERIFY:\n- open 3.1 | tabs stay at src/parse.ts:11\nNOTES:\n- src/parse.ts:40 | naming");
   evalCase("induced", { verdict: "blocks", mustFind: [{ at: "src/parse.ts:12", what: "Empty parts stay" }] });
   answer("induced", `VERIFY:\n- closed 3.1\nBLOCKERS:\n- blocker | src/parse.ts:12 | Empty parts stay | data loss | anchor: ${added}`);
+  evalCase("reopened-elsewhere", { verdict: "blocks", mustFind: [{ at: "src/caller.ts:80", what: "Tabs stay at the caller", critical: true }] });
+  answer("reopened-elsewhere", "VERIFY:\n- open 3.1 | src/parse.ts:30 still passes tabs through to the caller at src/caller.ts:80");
+  evalCase("reopened-clean", { verdict: "clean" });
+  answer("reopened-clean", "VERIFY:\n- open 3.1 | tabs stay at src/parse.ts:30");
   evalCase("unanchored", { verdict: "clean" });
   answer("unanchored", "VERIFY:\n- closed 3.1\nBLOCKERS:\n- blocker | src/parse.ts:30 | Old code | why | anchor: const untouched = 1;");
 
@@ -178,6 +184,8 @@ test("a verify read blocks on a reopened fix at its finding's line and on an anc
   expect(byId.reopened).toMatchObject({ verdict: "blocks", found: ["src/parse.ts:11"], falseBlocks: 0 });
   expect(byId.induced).toMatchObject({ verdict: "blocks", found: ["src/parse.ts:12"] });
   expect(byId.unanchored).toMatchObject({ verdict: "clean", falseBlocks: 0 });
+  expect(byId["reopened-elsewhere"]).toMatchObject({ verdict: "blocks", found: ["src/caller.ts:80"] });
+  expect(byId["reopened-clean"]).toMatchObject({ verdict: "blocks", falseBlocks: 1 });
 });
 
 test("a verify answer the real parser cannot read fails the read with its cause", async () => {
@@ -188,6 +196,41 @@ test("a verify answer the real parser cannot read fails the read with its cause"
 
   expect(code).toBe(1);
   expect(report.summary.failed).toEqual(["no-verdict: the verify read gave no readable verdict (no verdict for 3.1)"]);
+});
+
+function repository() {
+  const repo = join(scratch, "repo");
+  mkdirSync(join(repo, "src"), { recursive: true });
+  const git = (...args: string[]) => Bun.spawnSync(["git", "-C", repo, "-c", "user.name=eval", "-c", "user.email=eval", "-c", "commit.gpgsign=false", ...args]).stdout.toString().trim();
+  git("init", "-q");
+  const commit = (text: string) => { writeFileSync(join(repo, "src/parse.ts"), text); git("add", "."); git("commit", "-q", "-m", text); return git("rev-parse", "HEAD"); };
+  return { repo, git, commits: [commit("at the read's commit\n"), commit("later\n")] };
+}
+
+function atCommit(id: string, commit: string) {
+  const file = join(fixtures, `${id}.json`);
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), commit }));
+}
+
+test("--checkout runs each reader in a throwaway worktree at the case's commit and removes it after", async () => {
+  const { repo, git, commits } = repository();
+  evalCase("checked-out", { verdict: "clean" });
+  atCommit("checked-out", commits[0]!);
+  answer("checked-out", "No findings.");
+  evalCase("unknown-commit", { verdict: "clean" });
+  atCommit("unknown-commit", "c".repeat(40));
+  answer("unknown-commit", "No findings.");
+  evalCase("reader-fails", { verdict: "clean" });
+  atCommit("reader-fails", commits[0]!);
+
+  const { code, report } = await evaluate({}, "final", ["--checkout", repo]);
+
+  expect(code).toBe(1);
+  expect(readFileSync(join(prompts, "eval-case-checked-out.checkout"), "utf8")).toBe("at the read's commit\n");
+  expect(existsSync(readFileSync(join(prompts, "eval-case-checked-out.cwd"), "utf8"))).toBe(false);
+  expect(git("worktree", "list").split("\n")).toHaveLength(1);
+  expect(existsSync(readFileSync(join(prompts, "eval-case-reader-fails.cwd"), "utf8"))).toBe(false);
+  expect(report.summary.failed.sort()).toEqual(["reader-fails: empty answer", expect.stringMatching(/^unknown-commit: .*c{40}/)]);
 });
 
 test("a location without a file extension is matched too", async () => {
@@ -204,6 +247,7 @@ test("the script refuses without a fixture folder, a known prompt, a reviewer mo
   expect(await runScript(["--prompt", "final"], { HEDGE_EVAL_FIXTURES: "" })).toMatchObject({ code: 2, stderr: expect.stringContaining("HEDGE_EVAL_FIXTURES") });
   expect(await runScript(["--prompt", "hunt"])).toMatchObject({ code: 2, stderr: expect.stringContaining("--prompt takes final, verify") });
   expect(await runScript(["--prompt", "final"], { HEDGE_PROOF_REVIEWER_MODEL: "" })).toMatchObject({ code: 2, stderr: expect.stringContaining("HEDGE_PROOF_REVIEWER_MODEL") });
+  expect(await runScript(["--prompt", "final", "--checkout", join(scratch, "nowhere")])).toMatchObject({ code: 2, stderr: expect.stringContaining("--checkout") });
   writeFileSync(join(fixtures, "broken.json"), JSON.stringify({ id: "broken", diff: "x" }));
   expect(await runScript(["--prompt", "final"])).toMatchObject({ code: 2, stderr: expect.stringContaining("broken.json") });
 });
