@@ -159,23 +159,24 @@ async function gitWorkOfRevertWalk(baseCommits: number) {
   await pr.git("merge", "--no-edit", "trunk");
   await pr.git("revert", "--no-edit", fix);
   const undo = await pr.git("rev-parse", "HEAD");
-  let runs = 0;
+  const trace = join(pr.home, "git-trace.json");
   const run: Run = (command) => {
-    runs++;
-    const result = Bun.spawnSync(command, { cwd: pr.repository, stdout: "pipe", stderr: "pipe" });
+    const result = Bun.spawnSync(command, { cwd: pr.repository, env: { ...process.env, GIT_TRACE2_EVENT: trace }, stdout: "pipe", stderr: "pipe" });
     return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
   };
   const reverts = revertsIn(gitCommitReader(run, () => ["refs/heads/trunk"]), trunk, undo);
-  return { reverts, expected: [{ revert: undo, reverted: fix }], runs };
+  const gitCommands = readFileSync(trace, "utf8").split("\n").filter((line) => line.includes('"event":"start"')).length;
+  return { reverts, expected: [{ revert: undo, reverted: fix }], gitCommands };
 }
 
-test("the revert walk stops at the merge base, also when the PR merged its base, so a longer base history costs no more git work", async () => {
+test("the revert walk stops at the merge base, also when the PR merged its base, so a longer base history makes git run no more commands", async () => {
   const short = await gitWorkOfRevertWalk(1);
   const long = await gitWorkOfRevertWalk(12);
 
   expect(short.reverts).toEqual(short.expected);
   expect(long.reverts).toEqual(long.expected);
-  expect(long.runs).toBe(short.runs);
+  expect(short.gitCommands).toBeGreaterThan(0);
+  expect(long.gitCommands).toBe(short.gitCommands);
 });
 
 test("respond's help, the review help and the missing-answer error say a known answer works at any read and a blocker is never known", async () => {
