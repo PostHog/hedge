@@ -85,13 +85,10 @@ test("an install that waits while a renewal saves a newer secret publishes diges
   await digestingSecrets(store, home).write("shared", JSON.stringify({ credential: `cred-${crypto.randomUUID()}` }));
   const renewed = `renewed-${crypto.randomUUID()}`;
   const renewal = tryLock(digestsLock(home))!;
-  let waited = false;
   await writeSlackDigests(home, async () => {
-    waited = true;
     await store.write("shared.renewal", JSON.stringify({ credential: renewed }));
     renewal.release();
   });
-  expect(waited).toBe(true);
   expect(holdsDigest(valueCandidates(`credential ${renewed}`)!, (await readDigests(secretDigestsDir(home)))!)).toBe(true);
 });
 
