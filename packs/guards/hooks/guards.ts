@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { type Hook, printing, runHook } from "../../base/lib/hook.ts";
 import { installedOwners } from "../lib/allowlist.ts";
 import { downloadRisk } from "../lib/download.ts";
@@ -45,7 +45,7 @@ const unreadableReason = (problem: string, person: string) => `Hedge blocked thi
 const uncheckedReason = (error: unknown, person: string) => `Hedge blocked this call: the shell guards could not check it (${error instanceof Error ? error.message : String(error)}). `
   + `Split it into simpler commands, or stop and ask ${person}.`;
 
-const workdirOf = ({ tool_input }: ToolCall, cwd: string) => (typeof tool_input?.workdir === "string" ? resolve(cwd, tool_input.workdir) : cwd);
+const workdirOf = ({ tool_input }: ToolCall, cwd: string) => (typeof tool_input?.workdir !== "string" ? cwd : isAbsolute(tool_input.workdir) ? tool_input.workdir : `${cwd}/${tool_input.workdir}`);
 
 function check(call: ToolCall, home: string, { person, owners, mainPushRepos, allowRules, unreadable }: Settings, env: NodeJS.ProcessEnv): string | undefined {
   const cwd = call.cwd ?? "/";

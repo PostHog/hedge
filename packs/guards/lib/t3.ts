@@ -13,10 +13,12 @@ export const t3WorkflowsReason = (person: string) => "Hedge blocked this call: T
   + `outside every Hedge hook, so only ${person} writes there. You may read the folder. Otherwise stop and ask ${person}.`;
 
 const readers = new Set(["echo", "printf", "cat", "head", "tail", "grep", "wc", "diff", "stat", "ls", "readlink", "realpath", "jq", "du", "find", "cd", "pushd", "popd"]);
-const isRead = ({ name, args }: Command) => readers.has(basename(name)) && !(basename(name) === "find" && args.some((arg) => findActions.test(arg)));
+const isRead = ({ name, args, argExpands }: Command) => readers.has(basename(name))
+  && !(basename(name) === "find" && args.some((arg, at) => findActions.test(arg) || argExpands[at]));
 
 const t3Entry = /^(?:t3(?:@.*)?|bin\.mjs)$/;
-const launchers = new Set(["npx", "bunx", "pnpx", "node", "bun", "deno", "xargs"]);
+const launchers = new Set(["npx", "bunx", "pnpx", "node", "bun", "deno"]);
+const feeders = new Set(["xargs", "parallel"]);
 const globalValued = new Set(["--base-dir", "--log-level", "--port", "--host", "--mode", "--dev-url", "--bootstrap-fd", "--tailscale-serve-port"]);
 const authGroups = new Set(["session", "pairing", "connect-device"]);
 const mintText = /\bt3\s+(?:pair\b|auth\s+(?:session|pairing|connect-device)\s+(?!list\b)\S)/;
@@ -28,24 +30,25 @@ function mints({ name, args, argExpands }: Command): boolean {
   const positions = after(-1);
   const auth = positions.findIndex((at, index) => words[at] === "auth" && authGroups.has(words[positions[index + 1] ?? -1] ?? ""));
   const action = positions[auth + 2];
-  if (auth >= 0 && action !== undefined && words[action] !== "list") return true;
-  const entry = t3Entry.test(basename(name)) || expands[0] ? 0 : launchers.has(basename(name)) ? words.findIndex((word, at) => at > 0 && (t3Entry.test(basename(word)) || expands[at])) : -1;
+  if ((auth >= 0 && action !== undefined && words[action] !== "list") || words.includes("--wizard") || words[positions[1] ?? -1] === "pair") return true;
+  const literal = words.findIndex((word) => t3Entry.test(basename(word)));
+  const entry = literal >= 0 ? literal : expands[0] ? 0 : launchers.has(basename(name)) ? expands.indexOf(true) : -1;
   if (entry < 0) return false;
-  if (words.slice(entry).includes("--wizard")) return true;
   const [top, group, verb] = after(entry);
-  if (top === undefined) return entry > 0;
-  if (expands[top] || words[top] === "pair") return true;
+  if (top === undefined) return feeders.has(basename(name));
+  if ((literal >= 0 && expands[top]) || words[top] === "pair") return true;
   return words[top] === "auth" && group !== undefined && (expands[group] || words[verb ?? -1] !== "list");
 }
 
 export function t3AuthRisk(command: string, person: string): string | undefined {
-  const spelled = (each: Command) => [...each.args, each.stdin?.body ?? ""].some((text) => mintText.test(text));
-  return commandsIn(command).some((each) => !isRead(each) && (mints(each) || spelled(each))) ? t3AuthReason(person) : undefined;
+  const spelled = (each: Command) => basename(each.name) !== "grep" && [each.args.join(" "), ...each.args, each.stdin?.body ?? ""].some((text) => mintText.test(text));
+  return commandsIn(command).some((each) => (!isRead(each) && mints(each)) || spelled(each)) ? t3AuthReason(person) : undefined;
 }
 
-const folderText = /\.t3\/workflows\b/;
-const t3Variable = /\$\{?T3CODE_(?:WORKFLOWS|HOME)/;
+const folderText = /\.t3\/+(?:\.\/+)*workflows\b/;
+const t3Variable = /\$\{?T3CODE_(?:WORKFLOWS|HOME)|\bT3CODE_(?:WORKFLOWS|HOME)=/;
 const globChars = /[*?[{$`]/;
+const unknown = /[$`]/;
 
 const inside = (folder: string, path: string) => {
   const rest = relative(folder, path);
@@ -61,15 +64,31 @@ function t3WorkflowFolders(home: string, env: Env): string[] {
 
 const formsOf = (path: string) => [resolve(path), resolvedPath(path, newResolveState())];
 
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function segmentMatches(pattern: string, segment: string): boolean {
+  const source = pattern.replace(/\[[^\]]*\]|\{[^}]*\}|[*?]|[^*?[{]+|./g, (part) => part === "*" ? "[^/]*" : part === "?" || /^\[./.test(part) ? "."
+    : /^\{./.test(part) ? `(?:${part.slice(1, -1).split(",").map(escaped).join("|")})` : escaped(part));
+  return new RegExp(`^${globChars.test(pattern[0]!) ? "(?!\\.)" : ""}${source}$`).test(segment);
+}
+
+function reaches(path: string[], folder: string[]): boolean {
+  for (const [at, pattern] of path.slice(0, folder.length).entries()) {
+    if (unknown.test(pattern)) return true;
+    if (!segmentMatches(pattern, folder[at]!)) return false;
+  }
+  return true;
+}
+
 function landsIn(word: string, directory: string | undefined, home: string, folders: string[]): boolean {
-  return word.split(":").filter(Boolean).some((part) => {
-    const path = expandHome(part, home);
-    if (!isAbsolute(path) && directory === undefined) return false;
-    const cut = path.search(globChars);
-    if (cut >= 0 && !path.slice(0, cut).includes("/")) return false;
-    const literal = cut < 0 ? path : dirname(`${path.slice(0, cut)}x`);
-    return formsOf(isAbsolute(literal) ? literal : `${directory}/${literal}`).some((form) => folders.some((folder) => inside(folder, form) || inside(form, folder)));
-  });
+  const path = expandHome(word, home);
+  if (!isAbsolute(path) && (directory === undefined || unknown.test(path.split("/")[0]!))) return false;
+  const segments = path.split("/");
+  const cut = segments.findIndex((segment) => globChars.test(segment));
+  const literal = segments.slice(0, cut < 0 ? undefined : cut).join("/") || "/";
+  const rest = cut < 0 ? [] : segments.slice(cut);
+  return formsOf(isAbsolute(path) ? literal : `${directory}/${literal}`).some((form) =>
+    folders.some((folder) => reaches([...(form === "/" ? [""] : form.split("/")), ...rest], folder.split("/"))));
 }
 
 function writesFolder(command: Command, directory: string | undefined, home: string, folders: string[]): boolean {
@@ -79,12 +98,12 @@ function writesFolder(command: Command, directory: string | undefined, home: str
   const words = read ? always : [...always, command.name, ...command.args, ...patches];
   const texts = read ? always : [...words, command.stdin?.body ?? ""];
   if (texts.some((text) => folderText.test(text) || t3Variable.test(text) || folders.some((folder) => text.includes(folder)))) return true;
-  return words.flatMap((word) => [word, word.slice(word.indexOf("=") + 1)]).some((word) => landsIn(word, directory, home, folders));
+  return words.flatMap((word) => [word, ...word.slice(word.indexOf("=") + 1).split(":")]).some((word) => word !== "" && landsIn(word, directory, home, folders));
 }
 
 export function t3WorkflowsShellRisk(command: string, cwd: string, home: string, env: Env, person: string): string | undefined {
   const folders = t3WorkflowFolders(home, env);
-  const commands = commandsIn(command).map((each) => ({ ...each, args: each.args.map((arg) => expandHome(arg, home)) }));
+  const commands = commandsIn(command).map((each) => ({ ...each, args: each.args.map((arg) => expandHome(arg, home)), chdir: each.chdir && expandHome(each.chdir, home) }));
   let entered = false;
   for (const [each, directory] of withDirectories(commands, cwd)) {
     const into = directory !== undefined && formsOf(directory).some((form) => folders.some((folder) => inside(folder, form) || form === dirname(folder)));
@@ -98,5 +117,5 @@ export function t3WorkflowsEditRisk(tool: string, input: Record<string, unknown>
   const field = editPathField[tool];
   const paths = field ? [String(input[field] ?? "")] : patchTargets(String(input.command ?? "")) ?? [];
   const folders = t3WorkflowFolders(home, env);
-  return paths.some((path) => folderText.test(path) || landsIn(path, cwd, home, folders)) ? t3WorkflowsReason(person) : undefined;
+  return paths.some((path) => path !== "" && (folderText.test(path) || landsIn(path, cwd, home, folders))) ? t3WorkflowsReason(person) : undefined;
 }
