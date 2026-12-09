@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } from "./proof-testing.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
+import { readCaps } from "./review-level.ts";
 
 afterEach(cleanFixtures);
 
@@ -262,7 +263,29 @@ test("the help of review and review-start names the cap of each level and no age
     expect(help).toContain("Only the user's --override runs a read past the cap");
     expect(help).not.toContain("--agent");
     expect(help).not.toContain("confirmation read");
+    expect(help).toContain("The round keeps the decision. List decisions with hedge decision list.");
+    expect(help).toContain("Never close and recreate a PR or split a small fix into a stack to reset a spent read budget.");
   }
+  const review = (await pr.hedge("review", "--help")).output.replace(/\s+/g, " ");
+  expect(review).toContain("Every full read by one reviewer gets the earlier findings with their answers");
+  expect(review).toContain("hedge builds the prompt of a full read from the diff");
+  expect(review).toContain("A final read, --scope final, is a verify read: it reads the delta from --base to HEAD and the findings answered fixed since");
+  const start = (await pr.hedge("review-start", "--help")).output.replace(/\s+/g, " ");
+  expect(start).toContain("across quiet commits is refused, unless the user's --override asks for it. A later round with the user's --override may be --scope full");
+  const standing = (await pr.hedge("standing", "--help")).output.replace(/\s+/g, " ");
+  expect(standing).toContain("Kinds review, judge and post-deploy-watch are retired: a review round past the cap needs the user's --override");
+});
+
+test("review and review-start refuse --agent", async () => {
+  const { pr } = await pullRequestAt("medium", "non-critical", "full");
+  for (const command of ["review", "review-start"]) {
+    expect(await refusal(pr.hedge(command, "--scope", "full", "--agent", "one more read"))).toStartWith("Unknown option --agent");
+  }
+});
+
+test("the pack's review ceiling question names the cap of each level", () => {
+  const question = readFileSync(join(import.meta.dir, "../pack.json"), "utf8");
+  expect(question).toContain(`Review reads have a cap for each review level: ${readCaps.low} at low, ${readCaps.medium} at medium, and ${readCaps.high} at high.`);
 });
 
 test("under the cap a later --scope full round without the user's --override is refused and names the fixes round to run", async () => {
