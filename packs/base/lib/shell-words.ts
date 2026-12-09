@@ -15,6 +15,7 @@ export type Command = {
   outputs: string[];
   writes: string[];
   redirects: string[];
+  redirectTargets: string[];
   bare: string[];
   rawName: string;
   rawArgs: string[];
@@ -487,6 +488,7 @@ function withoutRedirects(words: Word[]) {
   const outputs: string[] = [];
   const fileWrites: string[] = [];
   const redirects: string[] = [];
+  const redirectTargets: string[] = [];
   for (let index = 0; index < words.length; index++) {
     const match = words[index].raw.match(redirect);
     if (!match) {
@@ -496,12 +498,15 @@ function withoutRedirects(words: Word[]) {
     const [operator, descriptor = "", direction] = match;
     const attached = words[index].text.slice(operator.length);
     redirects.push(attached ? words[index].raw : `${words[index].raw}${words[index + 1]?.raw ?? ""}`);
+    const targetWord = attached ? words[index] : words[index + 1];
     const target = attached || words[++index]?.text || "";
+    const duplicates = (direction === "<&" || direction === ">&") && /^(?:\d+-?|-)$/.test(target);
+    if (target && !duplicates && !targetWord?.processes.length) redirectTargets.push(target);
     const writes = direction !== "<" && direction !== "<&" && direction !== ">&" && (descriptor === "" || descriptor === "1" || descriptor === "&");
     if (writes) outputs.push(target);
     if (/^(?:>>|>\||<>|>)$/.test(direction) || (direction === ">&" && !/^(?:\d+-?|-)$/.test(target))) fileWrites.push(target);
   }
-  return { kept, outputs, writes: fileWrites, redirects };
+  return { kept, outputs, writes: fileWrites, redirects, redirectTargets };
 }
 
 function wrapperOption(texts: string[], index: number, valued: string[]): { width: number; name: string; value?: string } {
@@ -561,7 +566,7 @@ export function parse(program: string, context: Context = { env: new Map(), inLo
       if (group && after) Object.assign(group, { after, afterAt });
       return;
     }
-    const { kept, outputs, writes, redirects } = withoutRedirects(words);
+    const { kept, outputs, writes, redirects, redirectTargets } = withoutRedirects(words);
     const texts = kept.map((word) => word.text);
     const commandEnv = new Map(env);
     const assigned = new Map<string, string>();
@@ -612,7 +617,7 @@ export function parse(program: string, context: Context = { env: new Map(), inLo
     const rawArgs = kept.slice(index + 1).map((word) => word.raw);
     const rawPrefix = kept.slice(0, index).map((word) => word.raw);
     const prefix = kept.slice(0, index).map((word) => basename(word.text));
-    pipeline.push({ name, args, env: commandEnv, substitutions, leadingSubstitutions, argSubstitutions, argExpands, fromExpansion: context.expands === true, stdin, outputs, writes, redirects, bare, rawName, rawArgs, rawPrefix, prefix, ...(wrapperNames.length > 0 && { wrappers: wrapperNames }), keywords: stripped, processSubstitutions: words.flatMap((word) => word.processes), inLoop, tested, ...(after && { after, afterAt }), scope, chdir, ...(heavy && { heavy: true as const }) });
+    pipeline.push({ name, args, env: commandEnv, substitutions, leadingSubstitutions, argSubstitutions, argExpands, fromExpansion: context.expands === true, stdin, outputs, writes, redirects, redirectTargets, bare, rawName, rawArgs, rawPrefix, prefix, ...(wrapperNames.length > 0 && { wrappers: wrapperNames }), keywords: stripped, processSubstitutions: words.flatMap((word) => word.processes), inLoop, tested, ...(after && { after, afterAt }), scope, chdir, ...(heavy && { heavy: true as const }) });
     words = [];
     stdin = undefined;
   };
