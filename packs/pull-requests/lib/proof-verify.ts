@@ -126,7 +126,7 @@ export function parseVerify(text: string, ids: string[]): VerifyAnswer | { malfo
   return { verdicts, blockers, notes: itemsOf(blocks.get("NOTES") ?? [], false) ?? [] };
 }
 
-const wholeLocation = /^\S[^|]*:\d+$/;
+const wholeLocation = /^(`?)\S[^|]*:\d+(?:-\d+)?\1$/;
 
 const flat = (text: string) => text.replace(/\s*\n\s*/g, " ").trim();
 

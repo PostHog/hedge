@@ -30,6 +30,27 @@ test("an anchor counts only at the file and line the finding names, on either si
   expect(anchorCheck(finding("greeting.ts:4", `const greeting = "Welcome";`), diff, [])).toContain("Not in the diff");
 });
 
+test("an anchor counts only at the diff's own path, so any other way of citing it gets a note to check", () => {
+  for (const location of ["greeting.ts:2", "`greeting.ts:2`", "(greeting.ts:2)", "greeting.ts:1-3"]) expect(anchorCheck(finding(location, `const greeting = "Welcome";`), diff, [])).toBe("");
+  for (const location of ["[greeting.ts:2](greeting.ts)", "**greeting.ts:2**", "a/greeting.ts:2", "b/greeting.ts:2", "./greeting.ts:2", "/work/repo/greeting.ts:2", "lib/[greeting.ts:2"]) expect(anchorCheck(finding(location, `const greeting = "Welcome";`), diff, [])).toContain("Not in the diff");
+});
+
+test("a bracket in a path stays part of it", () => {
+  const routes = diff + "diff --git a/app/[id]/page.tsx b/app/[id]/page.tsx\nindex 4444444..5555555 100644\n--- a/app/[id]/page.tsx\n+++ b/app/[id]/page.tsx\n@@ -1 +1 @@\n-page\n+page with route\n";
+
+  expect(anchorCheck(finding("app/[id]/page.tsx:1", "page with route"), routes, [])).toBe("");
+  expect(anchorCheck(finding("[id]/page.tsx:1", "page with route"), routes, [])).toContain("Not in the diff");
+  const earlier = [{ label: "review 1", findings: finding("lib/[id]/other.tsx:3", "a quoted line of the other file") }];
+  expect(anchorCheck(finding("lib/[id]/other.tsx:3", "a quoted line of the other file"), routes, earlier)).toContain("Seen before in review 1: lib/[id]/other.tsx:");
+});
+
+test("a blank context line that git writes without its leading space still counts as a line", () => {
+  const blank = "diff --git a/list.ts b/list.ts\nindex 6666666..7777777 100644\n--- a/list.ts\n+++ b/list.ts\n@@ -1,3 +1,3 @@\n first\n\n-const last = 2;\n+const last = 3;\n";
+
+  expect(anchorCheck(finding("list.ts:3", "const last = 3;"), blank, [])).toBe("");
+  expect(anchorCheck(finding("list.ts:3", "const last = 2;"), blank, [])).toBe("");
+});
+
 test("an anchor in a deleted file counts at its old line", () => {
   expect(anchorCheck(finding("legacy.ts:1", `export const legacyGreeting = "Hello there";`), diff, [])).toBe("");
   expect(anchorCheck(finding("legacy.ts:2", `export const legacyGreeting = "Hello there";`), diff, [])).toContain("Not in the diff");
