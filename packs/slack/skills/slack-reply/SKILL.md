@@ -219,3 +219,6 @@ rate-limited`: wait before you try again, as a newer token does not help.
 - `the router does not support additional destinations yet`: the router or
   the hub is older, so the token for the additional destination does not
   work.
+- `Send to Hedge thread is off on this hub`: `slack.shortcuts` is off on
+  the hub, so tokens for additional destinations are refused until it is on
+  again.

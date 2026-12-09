@@ -2,7 +2,6 @@ import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { inspectPost, linkLabelLimit, postLengthLimit, renderPost, renderPostLink, type PostLink } from "../../../slack-router/slack-text.ts";
 import { markLifetimeMs } from "../../../slack-router/wire.ts";
-import { allowActionDeniedMessage, allowNotOwnedPostMessage, revokedByOwnerMessage } from "../../../slack-router/writes.ts";
 import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import type { Mark } from "./marker.ts";
 
@@ -32,9 +31,9 @@ export const tokenFreeRefusals = [
   "the message is gone from Slack",
   "the status message is gone from Slack, so the router does not post it again",
   "that status message is no longer live, so the router does not edit it",
-  revokedByOwnerMessage,
-  allowActionDeniedMessage,
-  allowNotOwnedPostMessage,
+  "access revoked by owner",
+  "this grant only allows posting and editing replies",
+  "that message was not posted by this Hedge thread under a grant here (or is older than 32 days)",
 ];
 const tokenFreeLimits = [
   /^Slack rate-limited /,

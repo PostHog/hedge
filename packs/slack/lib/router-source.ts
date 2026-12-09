@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { SlackTrouble } from "./slack.ts";
 import { safeSlice } from "../../../slack-router/shortcuts.ts";
 import { fromBase64Url, threadOptionLimits, toBase64Url, type HubToRouter, type RouterWriteAction, type ThreadOption, type UserPermissions, type WriteAction, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
-import { allowActionDeniedMessage, allowNotOwnedPostMessage, revokedByOwnerMessage } from "../../../slack-router/writes.ts";
 import type { AgentAbilities } from "./reply.ts";
 
 export type RouterPairing = { router: string; team: string; credential: string; signingKey: string; signingPrivateKey: string };
@@ -44,6 +43,7 @@ export const noAllowTargets: Written = { ok: false, code: "denied", message: "th
 export type RouterFeatures = { threadMute: boolean; replyEdit: boolean; broadcast: boolean; allowTargets: boolean };
 const noFeatures: RouterFeatures = { threadMute: false, replyEdit: false, broadcast: false, allowTargets: false };
 export const isSlackTs = (value: unknown): value is string => typeof value === "string" && /^\d{1,13}\.\d{6}$/.test(value);
+export const notAfter = (earlier: string, later: string) => earlier.padStart(20, "0") <= later.padStart(20, "0");
 
 function unsupported(action: RouterWriteAction, can: AgentAbilities, features: RouterFeatures): Written | undefined {
   if (action.action === "agent-react" && !can.agentReactions) return tooOld("reactions from T3 threads");
@@ -136,9 +136,9 @@ const knownRouterMessages = new Set([
   "Slack rate-limited status edits; wait before retrying",
   "Slack rate-limited edits; wait before retrying",
   "Slack rate-limited this write; wait before retrying",
-  revokedByOwnerMessage,
-  allowActionDeniedMessage,
-  allowNotOwnedPostMessage,
+  "access revoked by owner",
+  "this grant only allows posting and editing replies",
+  "that message was not posted by this Hedge thread under a grant here (or is older than 32 days)",
 ]);
 const knownRouterMessagePatterns = [
   /^the router allows at most \d{1,6} (?:posts|reply edits|agent reactions|feedback writes|people mentioned) per Slack mark$/,
@@ -363,7 +363,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
     if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && typeof frame.granted === "boolean") return answerClaim(frame.granted);
     if (frame.type === "written" && session.ready && isText(frame.requestId)) return deps.link?.answered(frame.requestId, writtenOf(frame));
     if (frame.type === "permissions" && session.ready && !!deps.link?.takesWrites() && isPermissions(frame.permissions)) return permitted(frame.permissions);
-    if (frame.type === "list-threads" && session.ready && listThreads && serverShortcuts && (frame.replyableOnly === undefined || frame.replyableOnly === true)) return void (typeof frame.requestId === "string" && requestIdPattern.test(frame.requestId) && typeof frame.query === "string" && answerThreads(frame.requestId, frame.query, frame.replyableOnly === true && Boolean(deps.link?.allowTargets()), listThreads));
+    if (frame.type === "list-threads" && session.ready && listThreads && serverShortcuts && (frame.replyableOnly === undefined || (frame.replyableOnly === true && Boolean(deps.link?.allowTargets())))) return void (typeof frame.requestId === "string" && requestIdPattern.test(frame.requestId) && typeof frame.query === "string" && answerThreads(frame.requestId, frame.query, frame.replyableOnly === true, listThreads));
     if (frame.type === "event" && session.ready) return inOrder(() => onEvent(frame), bytes);
     if (frame.type === "renewed" && session.ready) return inOrder(() => onRenewed(frame), bytes);
     drop("the router answered out of order");

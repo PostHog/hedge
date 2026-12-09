@@ -9,12 +9,11 @@ import { ackEmoji, capturedEmoji, capturingEmoji, clockSkewMs, lookUpMark, type 
 import type { AgentRouterWrite } from "./router-source.ts";
 import type { SlackApi } from "./slack.ts";
 import { ThreadTooLong, type ReadThread, type ThreadRead } from "./thread-read.ts";
-import { markLifetimeMs } from "../../../slack-router/store.ts";
 import { safeSlice } from "../../../slack-router/shortcuts.ts";
-import { allowEventPrefix, shortcutEventPrefix } from "../../../slack-router/events.ts";
-import { isSlackTs, notAfter } from "../../../slack-router/writes.ts";
+import { shortcutEventPrefix } from "../../../slack-router/events.ts";
+import { isSlackTs, notAfter } from "./router-source.ts";
 import { isReplyToken, isStatusKey, isTokenSeq, keptTokens, newReplyToken, newStatusKey, readTokens, replyExpiry, replyTokenFolder, tokenHash, wellFormed, type Owned, type ReplyGrant, type ReplyToken, type ReplyTokens, type Verbosity } from "./reply.ts";
-import { agentReactions, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
+import { agentReactions, markLifetimeMs, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
 import type { SteerState } from "../../../src/integrations/t3/index.ts";
 import { ToolRefusal } from "../../mcp-gateway/lib/route.ts";
 
@@ -52,7 +51,7 @@ type Saved = { team: string; user: string; at: number };
 export type PendingShortcut = {
   eventId: string; team: string; user: string; router: string; signingKey: string; channel: string; ts: string; target: string; messageHash?: string; instruction?: string; since: number;
   dispatched?: true; routeKind?: string; threadTitle?: string; threadUrl?: string;
-  kind?: "allow"; mode?: "thread" | "channel"; threadTs?: string; expiresAt?: number; tokenHash?: string;
+  kind?: "allow"; mode?: "thread" | "channel"; threadTs?: string; expiresAt?: number; tokenHash?: string; receipt?: "granted" | "uncertain"; receiptDetail?: string;
 };
 type State = {
   handled: Record<string, number>; pending: Record<string, Pending>; followed: Record<string, Followed>; saved?: Record<string, Saved>; next?: number; replyTokens?: ReplyTokens; tokenSeq?: number;
@@ -385,7 +384,9 @@ export function markAllowDispatched(path: string, eventId: string, fields: Pick<
     if (!held || held.kind !== "allow" || held.dispatched) return undefined;
     const prior = held.tokenHash && held.tokenHash !== grant.hash ? held.tokenHash : undefined;
     if (prior) dropToken(state, prior);
-    setTokens(state, { ...state.replyTokens, [grant.hash]: grant.entry });
+    const seq = Math.max(state.tokenSeq ?? 0, ...Object.values(state.replyTokens ?? {}).map((other) => other.seq ?? 0)) + 1;
+    state.tokenSeq = Math.max(state.tokenSeq ?? 0, seq);
+    setTokens(state, { ...state.replyTokens, [grant.hash]: { ...grant.entry, seq } });
     state.pendingShortcuts![eventId] = { ...held, ...fields, dispatched: true, tokenHash: grant.hash };
     return prior ? { prior } : {};
   });
@@ -394,6 +395,16 @@ export function markAllowDispatched(path: string, eventId: string, fields: Pick<
   if (replaced.prior) issued.delete(replaced.prior);
   issued.set(grant.hash, grant.plain);
   return true;
+}
+
+export function markAllowReceipt(path: string, eventId: string, receipt: "granted" | "uncertain", receiptDetail?: string): boolean {
+  return updateState(path, (state) => {
+    const held = state.pendingShortcuts?.[eventId];
+    if (!held || held.kind !== "allow" || !held.dispatched) return false;
+    const { receiptDetail: _, ...base } = held;
+    state.pendingShortcuts![eventId] = { ...base, receipt, ...(receiptDetail ? { receiptDetail } : {}) };
+    return true;
+  });
 }
 
 export function revokeAllowTokenHash(path: string, hash: string) {
@@ -1324,12 +1335,14 @@ const isSteered = (entry: Record<string, unknown>) =>
   && (entry.url === undefined || typeof entry.url === "string") && isStatusKey(entry.statusKey) && typeof entry.updatedAt === "number"
   && (entry.titleConfirmed === undefined || entry.titleConfirmed === true);
 const optionalText = (value: unknown) => value === undefined || typeof value === "string";
-const allowFields = ["mode", "threadTs", "expiresAt", "tokenHash"] as const;
+const allowFields = ["mode", "threadTs", "expiresAt", "tokenHash", "receipt", "receiptDetail"] as const;
+const allowEventIdPattern = /^allow:[A-Za-z0-9_-]{1,64}$/;
 const isAllowShortcut = (entry: Record<string, unknown>) =>
-  typeof entry.eventId === "string" && entry.eventId.startsWith(allowEventPrefix) && (entry.mode === "thread" || entry.mode === "channel")
+  typeof entry.eventId === "string" && allowEventIdPattern.test(entry.eventId) && (entry.mode === "thread" || entry.mode === "channel")
   && (entry.mode === "channel" ? entry.threadTs === undefined : entry.threadTs === undefined || (isSlackTs(entry.threadTs) && isSlackTs(entry.ts) && notAfter(entry.threadTs, entry.ts) && entry.threadTs !== entry.ts))
   && typeof entry.expiresAt === "number" && Number.isSafeInteger(entry.expiresAt) && entry.expiresAt > 0
-  && entry.messageHash === undefined && entry.instruction === undefined && (entry.tokenHash === undefined || (typeof entry.tokenHash === "string" && /^[0-9a-f]{64}$/.test(entry.tokenHash)));
+  && entry.messageHash === undefined && entry.instruction === undefined && (entry.tokenHash === undefined || (typeof entry.tokenHash === "string" && /^[0-9a-f]{64}$/.test(entry.tokenHash)))
+  && (entry.receipt === undefined ? entry.receiptDetail === undefined : entry.dispatched === true && (entry.receipt === "granted" || entry.receipt === "uncertain") && optionalText(entry.receiptDetail));
 const isPendingShortcut = (entry: Record<string, unknown>) =>
   ["eventId", "team", "user", "router", "signingKey", "channel", "ts", "target"].every((field) => typeof entry[field] === "string" && !!entry[field])
   && typeof entry.since === "number" && Number.isFinite(entry.since) && (entry.dispatched === undefined || entry.dispatched === true)

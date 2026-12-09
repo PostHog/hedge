@@ -943,11 +943,15 @@ messages needs one starter message first. Direct messages are not supported.
 ### Before you start
 
 - `slack.shortcuts` must be on for the hub, as for **Send to Hedge thread**.
+  Turning `slack.shortcuts` off stops existing grants right away.
 - Visible replies must be on in the Home tab of the Hedge app, and the
   router's operator must allow them.
-- Only threads on the hub or on a linked Hedge node show in the list. A
-  thread on a machine that T3 links to directly cannot get a token, so the
-  hub refuses it.
+- For **This Slack thread**, the thread must not be muted. If it is muted,
+  the router refuses the grant until you unmute the thread, or until you
+  choose **Top-level posts in this channel**. Muting the thread later stops
+  thread grants there, but does not stop top-level channel grants.
+- Only threads on the hub or on a Hedge node show in the list. A thread on
+  a T3 linked environment cannot get a token, so the hub refuses it.
 
 ### What the thread gets
 
@@ -962,11 +966,14 @@ Everyone in the channel sees what the thread posts.
 
 The token takes only two commands: `hedge slack-reply` without `--broadcast`,
 and `hedge slack-reply edit` for an ordinary message that the same T3 thread
-posted under a grant in that destination in the last 32 days. Edits stay
-apart from the edits of any other grant and of the thread's own Slack thread,
-also when you give the access again later. Reactions, status messages, and
-unmute are refused. A top-level post prints the same `Posted the reply in the
-Slack thread` line as a reply.
+posted under a grant in that destination in the last 32 days. A new grant
+for the same T3 thread and destination can still edit messages that the
+thread posted there under an earlier grant in the last 32 days; only the
+per-mark post and edit counts start fresh. Edits of Hedge's own replies from
+reaction or mention marks, of messages posted by other T3 threads, and of
+messages posted in another destination or mode are refused. Reactions,
+status messages, and unmute are refused. A top-level post prints the same
+`Posted the reply in the Slack thread` line as a reply.
 
 ### How long it lasts
 
@@ -982,8 +989,11 @@ hub again, which ends every earlier grant.
   **Revoke access** button. The router also sends you a direct message with
   the same button. When the bot is not in the channel yet, the confirmation
   comes by direct message, and the thread can post only after you invite
-  Hedge to the channel. Both messages are best effort. When Slack does not
-  show them, turn off visible replies to stop the writes.
+  Hedge to the channel. When the router is disconnected or rate-limited while
+  sending the confirmation, the hub keeps it pending and retries once the
+  router answers (without sending the grant a second time), until it finishes
+  or expires. Both messages are still best effort. When Slack does not show
+  them, turn off visible replies to stop the writes.
 - When the hub is away, the router keeps the grant in memory for up to 10
   minutes, and a router restart loses it. When the hub cannot confirm that
   the thread got the prompt, the confirmation says so and still shows
