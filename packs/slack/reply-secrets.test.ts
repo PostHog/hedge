@@ -73,7 +73,8 @@ async function hub(withSecrets: (home: string) => void = () => {}) {
   const threadUrl = "https://app.t3.codes/threads/env-1/thread-1";
   const statePath = join(stateDir, "slack-trigger.json");
   const start = Date.now();
-  writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: {}, replyTokens: { [token]: { eventId: "Ev1", team: person.team, user: person.user, expiresAt: start + 600_000, threadKey, threadUrl, threadTitle: "Checkout breaks", statusKey: "a".repeat(32) } } }));
+  const expiresAt = start + 600_000;
+  writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: {}, replyTokens: { [token]: { eventId: "Ev1", team: person.team, user: person.user, expiresAt, threadKey, threadUrl, threadTitle: "Checkout breaks", statusKey: "a".repeat(32) } } }));
   const writes: unknown[] = [];
   const logged: string[] = [];
   let visible = true;
@@ -87,7 +88,7 @@ async function hub(withSecrets: (home: string) => void = () => {}) {
   const react = (emoji: string) => call("/react", { emoji });
   const status = (text: string) => call("/status", { text });
   const edit = (text: string) => call("/edit", { ts: "1700000001.000100", text });
-  return { home, pairing, reply, react, status, edit, writes, logged, threadKey, threadUrl, hideReplies: () => void (visible = false) };
+  return { home, pairing, reply, react, status, edit, writes, logged, threadKey, threadUrl, expiresAt, hideReplies: () => void (visible = false) };
 }
 
 function locked(path: string, mode: number) {
@@ -236,7 +237,7 @@ describe("the hub log of a write", () => {
     const rig = await hub();
     rmSync(join(rig.home, ".local/state/hedge/slack/slack-trigger.json"));
     const unsafe = `https://app.t3.codes/threads/env-1/${token}`;
-    writeFileSync(join(rig.home, ".local/state/hedge/slack/slack-trigger.json"), JSON.stringify({ handled: {}, pending: {}, followed: {}, replyTokens: { [token]: { eventId: "Ev1", team: person.team, user: person.user, expiresAt: Date.now() + 600_000, threadKey: rig.threadKey, threadUrl: unsafe } } }));
+    writeFileSync(join(rig.home, ".local/state/hedge/slack/slack-trigger.json"), JSON.stringify({ handled: {}, pending: {}, followed: {}, replyTokens: { [token]: { eventId: "Ev1", team: person.team, user: person.user, expiresAt: rig.expiresAt, threadKey: rig.threadKey, threadUrl: unsafe } } }));
     await rig.reply("Found the cause.");
     expect(rig.logged).toEqual([`slack-reply: posted, for Slack thread ${rig.threadKey}`]);
     expect(rig.logged.join("\n")).not.toContain(token);
