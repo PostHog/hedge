@@ -11,7 +11,7 @@ const testsBlock = /^\s*(?:#+\s*)?\**TESTS\b/;
 const testsHeading = /^\s*(?:#+\s*)?\**TESTS\**:?\**\s*$/;
 const listItem = /^\s*(?:[-*]|\d+[.)])\s+(.*)/;
 const severityField = /^\**(blocker|major|minor|nit)\**$/i;
-const severityShorthand = /^\**(?:minor|nit)(?:[,:]\**|\**[,:])\s/i;
+const severityShorthand = /^\**(minor|nit)(?:[,:]\**|\**[,:])\s/i;
 
 function closingRun(line: string, size: number, from: number) {
   let at = from;
@@ -44,6 +44,8 @@ export const fieldsOutsideCode = (text: string) => {
 
 const itemFields = (text: string) => listItem.exec(text.split("\n")[0]!)?.[1]?.split("|").map((field) => field.trim());
 
+export const shorthandSeverity = (fields: string[]) => severityShorthand.exec(fields.join("|"))?.[1]?.toLowerCase();
+
 export const statedSeverity = (fields: string[]) => fields.slice(0, Math.min(2, fields.length - 1)).map((field) => severityField.exec(field)?.[1]?.toLowerCase()).find(Boolean);
 
 function flooredItem(text: string) {
@@ -75,6 +77,7 @@ function reviewedLines(findings: string) {
   const lines = findings.replace(/\r\n?/g, "\n").split("\n");
   const notes = anchorCheckLines(lines);
   const lensAnswer = lines.some((line) => findingsBlock.test(line));
+  const blockEnd = lines[0]?.trim() === "VERIFY:" ? /^(?:COVERED\b|NOTES:|VERIFY:)/ : /^COVERED\b/;
   let inside = !lensAnswer;
   let tests = false;
   let headed = false;
@@ -84,7 +87,7 @@ function reviewedLines(findings: string) {
     const note = notes.has(index);
     if (testsBlock.test(line)) { tests = true; headed = testsHeading.test(line); inside = false; return; }
     if (findingsBlock.test(line)) { tests = false; inside = true; kept.push({ text: line.replace(findingsBlock, ""), note }); return; }
-    if (/^COVERED\b/.test(line)) { tests = false; inside = false; }
+    if (blockEnd.test(line)) { tests = false; inside = false; }
     else if (/^#/.test(line)) { tests = false; if (!lensAnswer) inside = true; }
     if (tests) tested.push({ text: line, note, headed });
     else if (inside) kept.push({ text: line, note });
@@ -202,7 +205,7 @@ const majorItem = /^\s*(?:[-*]|\d+[.)])\s+(?:[^|\n]*\|)?\s*\**major\**\s*\|/i;
 export const knownBlockers = (findings: string, responses: string) =>
   answeredFindings(findings, responses).findings.flatMap((finding, index) => finding.answer?.verdict === "known" && !finding.headed && !majorItem.test(finding.text) && !answerFree(finding) ? [index + 1] : []);
 
-const locations = (text: string) => [...text.matchAll(/(?<![\w./-])([\w./-]+:\d+)(?![\w:])/g)].map((match) => match[1]!);
+export const locations = (text: string) => [...text.matchAll(/(?<![\w./-])([\w./-]+:\d+)(?![\w:])/g)].map((match) => match[1]!);
 
 export const unlistedKnown = (findings: string, responses: string, listed: string[]) =>
   answeredFindings(findings, responses).findings.flatMap(({ text, headed, answer }, index) => {
