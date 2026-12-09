@@ -170,12 +170,12 @@ export async function balance(options: Balance): Promise<void> {
 }
 
 export function poolChanges(credentials: Credential[]): Array<{ credential: Credential; reserve: boolean }> {
-  const signedIn = (provider: Provider, teamPlan: boolean | undefined) => credentials.some((credential) => credential.provider === provider && credential.teamPlan === teamPlan && !credential.loginExpired);
+  const personal = (provider: Provider) => credentials.some((credential) => credential.provider === provider && credential.teamPlan === false && !credential.loginExpired);
+  const planUnknown = (provider: Provider) => credentials.some((credential) => credential.provider === provider && credential.teamPlan === undefined && !credential.loginExpired && !credential.blocked);
   return credentials.flatMap((credential) => {
     if (credential.teamPlan === undefined || credential.reserved === undefined) return [];
-    const personal = signedIn(credential.provider, false);
-    if (credential.teamPlan && !personal && signedIn(credential.provider, undefined)) return [];
-    const reserve = credential.teamPlan && personal;
+    if (credential.teamPlan && !personal(credential.provider) && planUnknown(credential.provider)) return [];
+    const reserve = credential.teamPlan && personal(credential.provider);
     return reserve === credential.reserved ? [] : [{ credential, reserve }];
   });
 }

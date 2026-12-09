@@ -212,6 +212,20 @@ test("a team plan keeps its pool while the plan of a signed-in subscription of i
   expect(lines.filter((line) => line.includes("shared pool"))).toEqual([]);
 });
 
+test("a revoked subscription with an unknown plan does not hold a team plan in the security pool", async () => {
+  const revoked = { status: "error", unavailable: true, status_message: JSON.stringify({ error: { type: "authentication_error", message: "unauthorized" } }) };
+  const files = [
+    { name: "codex-team.json", provider: "codex", auth_index: "5", priority: 0, prefix: "security" },
+    { name: "codex-revoked.json", provider: "codex", auth_index: "6", priority: 0, ...revoked },
+  ];
+  const codexUsage = { "5": { plan_type: "team", rate_limit: codexLimit(10, 10) } };
+  const api = managementApi({ strategy: "fill-first", files, codexUsage });
+  const lines: string[] = [];
+  await balance({ fetch: api.fetch, managementKey, now, dryRun: false, log: (line) => lines.push(line) });
+  expect(await api.storedPrefixes()).toEqual({ "codex-team.json": "", "codex-revoked.json": "" });
+  expect(lines).toContain("Codex subscription 5: back in the shared pool, since no personal Codex subscription works to serve the other models");
+});
+
 test("a paused subscription keeps its pool, because the proxy lists no models for it, and one failed pool change does not stop the run", async () => {
   const files = [
     { name: "paused-team.json", provider: "claude", auth_index: "1", priority: 0, disabled: true },
