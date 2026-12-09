@@ -258,17 +258,17 @@ for (const severity of ["minor", "nit"]) {
   });
 }
 
-for (const [written, location] of [
-  ["src/member name.ts:7", "src/member name.ts:7"],
-  ["app/(group)/page.tsx:9", "app/(group)/page.tsx:9"],
-  ["`src/member name.ts:7`", "src/member name.ts:7"],
-  ["`feature.ts:7`", "feature.ts:7"],
-  ["[src/member name.ts:7](src/member name.ts)", "src/member name.ts:7"],
-  ["[feature.ts:7](feature.ts#L7)", "feature.ts:7"],
-  ["**src/member name.ts:7**", "src/member name.ts:7"],
+for (const location of [
+  "src/member name.ts:7",
+  "app/(group)/page.tsx:9",
+  "`src/member name.ts:7`",
+  "`feature.ts:7`",
+  "[src/member name.ts:7](src/member name.ts)",
+  "**src/member name.ts:7**",
+  "feature.ts:7-9",
 ]) {
-  test(`a reopened finding at ${written} keeps its whole location`, () => {
-    const fixes = submittedFixes([{ name: "1", findings: `FINDINGS:\n- major | ${written} | the greeting leaks | anchor: hello member\n`, responses: "1. fixed: keeps it\n" }]);
+  test(`a reopened finding at ${location} keeps its location field as written`, () => {
+    const fixes = submittedFixes([{ name: "1", findings: `FINDINGS:\n- major | ${location} | the greeting leaks | anchor: hello member\n`, responses: "1. fixed: keeps it\n" }]);
     const saved = verifiedFindings({ verdicts: [{ id: "1.1", open: "still leaks" }], blockers: [], notes: [] }, fixes, "");
 
     expect(saved).toContain(`- major | ${location} | open 1.1: still leaks | the finding: the greeting leaks\n`);

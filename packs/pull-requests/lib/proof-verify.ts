@@ -126,17 +126,15 @@ export function parseVerify(text: string, ids: string[]): VerifyAnswer | { malfo
   return { verdicts, blockers, notes: itemsOf(blocks.get("NOTES") ?? [], false) ?? [] };
 }
 
-const wholeLocation = /^\S[^|]*:\d+$/;
+const locationField = (field: string) => /^\S[^|]*:\d+/.test(field) && !shorthandSeverity([field]);
 
 const flat = (text: string) => text.replace(/\s*\n\s*/g, " ").trim();
-
-const citation = (field: string) => field.replace(/^`([^`]+)`$/, "$1").replace(/^\*\*(.+)\*\*$/, "$1").replace(/^\[([^\]]+)\]\([^)]*\)$/, "$1");
 
 function reopened({ id, finding }: SubmittedFix, evidence: string) {
   const fields = fieldsOutsideCode(finding) ?? [flat(finding)];
   const severity = statedSeverity(fields) ?? shorthandSeverity(fields) ?? "blocker";
-  const location = fields.slice(0, 2).map(citation).find((field) => wholeLocation.test(field)) ?? locations(finding)[0];
-  const rest = fields.filter((field) => field.toLowerCase().replace(/\*/g, "") !== severity && citation(field) !== location && !/^anchor:/i.test(field));
+  const location = fields.slice(0, 2).find(locationField) ?? locations(finding)[0];
+  const rest = fields.filter((field) => field.toLowerCase().replace(/\*/g, "") !== severity && field !== location && !/^anchor:/i.test(field));
   return `- ${severity} | ${location ?? "-"} | open ${id}: ${flat(evidence)} | the finding: ${rest.join(" | ")}`;
 }
 

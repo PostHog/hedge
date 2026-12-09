@@ -30,19 +30,18 @@ test("an anchor counts only at the file and line the finding names, on either si
   expect(anchorCheck(finding("greeting.ts:4", `const greeting = "Welcome";`), diff, [])).toContain("Not in the diff");
 });
 
-test("an anchor counts at a file cited as a Markdown link, in bold or under the diff's prefixes, and not at an absolute path or another file", () => {
-  for (const location of ["[greeting.ts:2](greeting.ts)", "**greeting.ts:2**", "[**greeting.ts:2**](greeting.ts)", "a/greeting.ts:2", "b/greeting.ts:2", "./greeting.ts:2"]) expect(anchorCheck(finding(location, `const greeting = "Welcome";`), diff, [])).toBe("");
-  for (const location of ["/work/repo/greeting.ts:2", "lib/[greeting.ts:2", "lib/**greeting.ts:2"]) expect(anchorCheck(finding(location, `const greeting = "Welcome";`), diff, [])).toContain("Not in the diff");
+test("an anchor counts only at the diff's own path, so any other way of citing it gets a note to check", () => {
+  for (const location of ["greeting.ts:2", "`greeting.ts:2`", "(greeting.ts:2)", "greeting.ts:1-3"]) expect(anchorCheck(finding(location, `const greeting = "Welcome";`), diff, [])).toBe("");
+  for (const location of ["[greeting.ts:2](greeting.ts)", "**greeting.ts:2**", "a/greeting.ts:2", "b/greeting.ts:2", "./greeting.ts:2", "/work/repo/greeting.ts:2", "lib/[greeting.ts:2"]) expect(anchorCheck(finding(location, `const greeting = "Welcome";`), diff, [])).toContain("Not in the diff");
 });
 
-test("a bracket in a path stays part of it, and a Markdown link around a file outside the diff names the file", () => {
+test("a bracket in a path stays part of it", () => {
   const routes = diff + "diff --git a/app/[id]/page.tsx b/app/[id]/page.tsx\nindex 4444444..5555555 100644\n--- a/app/[id]/page.tsx\n+++ b/app/[id]/page.tsx\n@@ -1 +1 @@\n-page\n+page with route\n";
 
   expect(anchorCheck(finding("app/[id]/page.tsx:1", "page with route"), routes, [])).toBe("");
   expect(anchorCheck(finding("[id]/page.tsx:1", "page with route"), routes, [])).toContain("Not in the diff");
   const earlier = [{ label: "review 1", findings: finding("lib/[id]/other.tsx:3", "a quoted line of the other file") }];
   expect(anchorCheck(finding("lib/[id]/other.tsx:3", "a quoted line of the other file"), routes, earlier)).toContain("Seen before in review 1: lib/[id]/other.tsx:");
-  expect(anchorCheck(finding("[other.ts:3](other.ts)", "a quoted line of the other file"), routes, [{ label: "review 1", findings: finding("other.ts:3", "a quoted line of the other file") }])).toContain("Seen before in review 1: other.ts:");
 });
 
 test("a blank context line that git writes without its leading space still counts as a line", () => {
