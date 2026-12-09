@@ -85,10 +85,12 @@ function nodeRig(hub?: { home: string; stateDir: string }, answers: Answer[] = [
   mkdirSync(join(login, ".local/share/hedge/engine"), { recursive: true });
   writeFileSync(join(login, ".local/share/hedge/engine/hedge"), `printf '%s\\0' "$@"\n`);
   const calls: SshCall[] = [];
+  const forwarded: boolean[] = [];
   const fakeSsh = join(login, "ssh");
   writeFileSync(fakeSsh, `#!/bin/sh\ncat > "$1"\n`, { mode: 0o755 });
   const ssh: CommandRunner = async (command, options = {}) => {
     const line = command.at(-1)!;
+    forwarded.push(!!(options.forward || options.inherit));
     const saved = join(login, `stdin-${calls.length}`);
     if (options.input !== undefined) await spawnRunner([fakeSsh, saved], options);
     const stdin = existsSync(saved) ? readFileSync(saved, "utf8") : undefined;
@@ -105,7 +107,7 @@ function nodeRig(hub?: { home: string; stateDir: string }, answers: Answer[] = [
     const code = await main(["slack-reply", ...args], { home, engineRoot, platform: "linux", env: {}, print: (line) => printed.push(line), hostname: () => "node-2", capture: ssh, stdin: () => input(text) });
     return [code, printed] as const;
   };
-  return { run, calls, home };
+  return { run, calls, home, forwarded };
 }
 
 const quietReact = { ok: false, code: "denied", message: "slack.verbosity is quiet, so T3 threads add no reactions in Slack; it must be updates or live" };
@@ -752,6 +754,7 @@ describe("a write from a node", () => {
     expect(await node.run([...before, "--token-file", tokenFile(token)], body)).toEqual([0, [said]]);
     expect(node.calls).toEqual([{ line: expect.stringMatching(new RegExp(` slack-reply ${[...before, "--token-file", "-"].join(" ")}$`)), stdin: `${token}\n${body}` }]);
     expect(node.calls[0]!.line).not.toContain(token);
+    expect(node.forwarded).toEqual([true]);
     expect(hub.sent()).toEqual([{ type: "write", id: "Ev1", ...write }]);
   });
 });

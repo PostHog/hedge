@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, copyFile, lstat, mkdir, readFile, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { inLegacyPath } from "../legacy.ts";
 import { holdLock, stateLock } from "../lock.ts";
 
@@ -162,6 +162,14 @@ export async function plan(home: string, files: DesiredFile[], group = "core", {
   return actions;
 }
 
+async function privateTokenFolder(stateDirectory: string) {
+  const folder = join(stateDirectory, "reply-tokens");
+  const found = await lstat(folder).catch(() => undefined);
+  if (found && (!found.isDirectory() || found.uid !== process.getuid?.())) await rename(folder, `${folder}.moved-${randomUUID()}`);
+  await mkdir(folder, { recursive: true, mode: 0o700 });
+  await chmod(folder, 0o700);
+}
+
 export async function install(home: string, files: DesiredFile[], group = "core", choices: Choices = {}) {
   const { hold = [], release = [] } = choices;
   home = resolve(home);
@@ -170,6 +178,7 @@ export async function install(home: string, files: DesiredFile[], group = "core"
   const stateDirectory = dirname(inside(home, statePath));
   await mkdir(stateDirectory, { recursive: true, mode: 0o700 });
   await chmod(stateDirectory, 0o700);
+  await privateTokenFolder(stateDirectory);
   await checkParents(home, stateLock);
   const held = holdLock(inside(home, stateLock));
   try {

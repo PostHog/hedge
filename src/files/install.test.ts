@@ -39,6 +39,28 @@ test("installation leaves Hedge's state folder open to its owner only, also when
   expect((await stat(state)).mode & 0o777).toBe(0o700);
 });
 
+test("installation replaces a reply-tokens link in Hedge's state folder with a private folder, and leaves the link's target alone", async () => {
+  const { root, home } = await fixture();
+  const state = join(home, ".local/state/hedge");
+  const elsewhere = join(root, "elsewhere");
+  await mkdir(elsewhere);
+  await writeFile(join(elsewhere, "kept"), "theirs");
+  await mkdir(state, { recursive: true });
+  await symlink(elsewhere, join(state, "reply-tokens"));
+  await install(home, []);
+  const tokens = await lstat(join(state, "reply-tokens"));
+  expect([tokens.isDirectory(), tokens.mode & 0o777, await readFile(join(elsewhere, "kept"), "utf8")]).toEqual([true, 0o700, "theirs"]);
+});
+
+test("installation makes an existing reply-tokens folder private", async () => {
+  const { home } = await fixture();
+  const tokens = join(home, ".local/state/hedge/reply-tokens");
+  await mkdir(tokens, { recursive: true, mode: 0o775 });
+  await chmod(tokens, 0o775);
+  await install(home, []);
+  expect((await stat(tokens)).mode & 0o777).toBe(0o700);
+});
+
 test("one unmanaged conflict stops every target change", async () => {
   const { home } = await fixture();
   await writeFile(join(home, "existing"), "personal");
