@@ -194,8 +194,7 @@ test("post-budget --scope final reads diff only from the validated --base even w
   reviewer.answer("No findings.\n");
   expect((await pr.hedge("review", "--scope", "final", "--base", latest)).code).toBe(0);
   const prompt = reviewer.prompts().at(-1)!;
-  expect(prompt).toContain(`Review the change ${latest}..${head}`);
-  expect(prompt).toContain("This is a post-budget narrow final read: the diff holds only the fixes since the latest reviewed commit.");
+  expect(prompt).toContain(`The diff ${latest}..${head} holds only the changes since the latest reviewed commit.`);
   expect(prompt).toContain("-greet 2\n+greet");
   expect(prompt).not.toContain("+greet 1");
 });
@@ -248,7 +247,7 @@ done`;
   }
 
   expect((await spawnAsync(["sh", "-ec", churnCmd], { cwd: pr.repository, env: pr.env })).exitCode).toBe(0);
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", latest)).rejects.toThrow("The review ceiling of 5 reads (3 base + 2 post-stage final reads) at review level low is spent.");
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", latest)).rejects.toThrow(`the commits since ${latest.slice(0, 7)} change no file of the PR`);
 });
 
 test("a medium-level PR without a full-scope panel cannot use a post-budget --lens final read as its required panel", async () => {
@@ -323,8 +322,7 @@ test("in mode full at the ceiling, when the gate fails only because HEAD is not 
   pr.githubHead(undefined);
 
   const first = await confirm(pr, base, "confirmed 1");
-  expect(reviewer.prompts().at(-1)).toContain("This is a post-budget narrow final read: the diff holds only the fixes since the latest reviewed commit.");
-  expect(reviewer.prompts().at(-1)).toContain(`Review the change ${base}..${first}`);
+  expect(reviewer.prompts().at(-1)).toContain(`The diff ${base}..${first} holds only the changes since the latest reviewed commit.`);
   const second = await confirm(pr, first, "confirmed 2");
 
   const refused = await refusal(pr.hedge("review", "--scope", "final", "--base", second, "--agent", "confirm 3"));
@@ -408,7 +406,7 @@ test("in mode full the three-failing-reads cut holds a confirmation read too", a
   let base = await panel(pr);
   for (const read of [1, 2, 3, 4]) base = await finalRead(pr, reviewer, base, read, read > 2 ? major(`greet ${read}`) : clean, ...read > 2 ? ["--agent", `post-stage fix ${read}`] : []);
   await pr.commit("feature.ts", "greet past 5\n");
-  reviewer.answer(major("greet 5"));
+  reviewer.answer(major("greet past 5"));
   const first = await confirm(pr, base, "confirmed 1");
   await answer(pr, "final-5");
 

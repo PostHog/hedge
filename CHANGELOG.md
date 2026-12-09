@@ -15,6 +15,18 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 - Its answer has three blocks: `VERIFY`, with one `closed` or `open` line per
   fix, `BLOCKERS`, and `NOTES`, which need no answer. A malformed answer is
   asked again once, then saved as `unreadable` with every fix open.
+- A blocker needs an answer when its anchor quotes a line the delta adds or
+  removes, however it cites its file. hedge reads every diff with `a/` and
+  `b/` prefixes and no color, so `diff.noprefix` and `color.ui` in a
+  checkout change nothing it reads.
+
+### A change to the root CHANGELOG.md keeps the review
+
+- A commit that changes only test files or the root `CHANGELOG.md` carries
+  the last review, and the gate names it `changelog-only delta`. An exact
+  revert of such a commit carries too, also when the last read covered it.
+- A revert of a covered commit that changed any other file still breaks the
+  carry. Other Markdown, such as a pack's skills, is not quiet.
 
 ### The Slack bridge refuses a canvas write that holds a hub secret
 

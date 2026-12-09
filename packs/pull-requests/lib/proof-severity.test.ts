@@ -32,3 +32,9 @@ test("the judge needs no answer to a TESTS item after round 1, and never rates a
   expect(prompt).toContain("A TESTS item answered known needs no item under Known issues.");
   expect(prompt).toContain("high: a bug, data loss, or a security hole on a changed line that a normal user's input, or hostile input at a security boundary, reaches. medium: a missing test for changed behavior, a breach of the rubric, a real design or test weakness, or a bug that no such input reaches. low: a nit. Never rate a missing test or a rubric breach high.");
 });
+
+test("the judge reads NOTES items and closed lines of a verify read as needing no answer and no open blocker", async () => {
+  const { prompt } = await judgePrompt(judged);
+
+  expect(prompt).toContain("In a verify read, whose findings open with VERIFY:, NOTES items and `closed` lines need no answer and are no open blocker.");
+});
