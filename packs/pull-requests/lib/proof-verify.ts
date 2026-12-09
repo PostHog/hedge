@@ -126,14 +126,14 @@ export function parseVerify(text: string, ids: string[]): VerifyAnswer | { malfo
   return { verdicts, blockers, notes: itemsOf(blocks.get("NOTES") ?? [], false) ?? [] };
 }
 
-const locationField = (field: string) => /^\S[^|]*:\d+/.test(field) && !shorthandSeverity([field]);
+const wholeLocation = /^(`?)\S[^|]*:\d+(?:-\d+)?\1$/;
 
 const flat = (text: string) => text.replace(/\s*\n\s*/g, " ").trim();
 
 function reopened({ id, finding }: SubmittedFix, evidence: string) {
   const fields = fieldsOutsideCode(finding) ?? [flat(finding)];
   const severity = statedSeverity(fields) ?? shorthandSeverity(fields) ?? "blocker";
-  const location = fields.slice(0, 2).find(locationField) ?? locations(finding)[0];
+  const location = fields.slice(0, 2).find((field) => wholeLocation.test(field)) ?? locations(finding)[0];
   const rest = fields.filter((field) => field.toLowerCase().replace(/\*/g, "") !== severity && field !== location && !/^anchor:/i.test(field));
   return `- ${severity} | ${location ?? "-"} | open ${id}: ${flat(evidence)} | the finding: ${rest.join(" | ")}`;
 }

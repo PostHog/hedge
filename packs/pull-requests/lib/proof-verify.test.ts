@@ -263,8 +263,6 @@ for (const location of [
   "app/(group)/page.tsx:9",
   "`src/member name.ts:7`",
   "`feature.ts:7`",
-  "[src/member name.ts:7](src/member name.ts)",
-  "**src/member name.ts:7**",
   "feature.ts:7-9",
 ]) {
   test(`a reopened finding at ${location} keeps its location field as written`, () => {
@@ -274,6 +272,23 @@ for (const location of [
     expect(saved).toContain(`- major | ${location} | open 1.1: still leaks | the finding: the greeting leaks\n`);
   });
 }
+
+for (const citation of ["[src/member name.ts:7](src/member name.ts)", "**src/member name.ts:7**"]) {
+  test(`a reopened finding cited as ${citation} keeps the citation as written in its text`, () => {
+    const fixes = submittedFixes([{ name: "1", findings: `FINDINGS:\n- major | ${citation} | the greeting leaks | anchor: hello member\n`, responses: "1. fixed: keeps it\n" }]);
+    const saved = verifiedFindings({ verdicts: [{ id: "1.1", open: "still leaks" }], blockers: [], notes: [] }, fixes, "");
+
+    expect(saved).toContain(`- major | `);
+    expect(saved).toContain(`| open 1.1: still leaks | the finding: ${citation} | the greeting leaks\n`);
+  });
+}
+
+test("a reopened finding whose only field opens with a location and goes on in prose keeps that prose in its text", () => {
+  const fixes = submittedFixes([{ name: "1", findings: "FINDINGS:\n- feature.test.ts:37 Reads the token through the database\n", responses: "1. fixed: reads it through the API\n" }]);
+  const saved = verifiedFindings({ verdicts: [{ id: "1.1", open: "still reads the database" }], blockers: [], notes: [] }, fixes, "");
+
+  expect(saved).toContain("- blocker | feature.test.ts:37 | open 1.1: still reads the database | the finding: feature.test.ts:37 Reads the token through the database\n");
+});
 
 const spacedAndGrouped = "diff --git a/app/(group)/page.tsx b/app/(group)/page.tsx\nindex f522bd4..52b738c 100644\n--- a/app/(group)/page.tsx\n+++ b/app/(group)/page.tsx\n@@ -1 +1 @@\n-page\n+page with route\ndiff --git a/src/member name.ts b/src/member name.ts\nindex ce01362..6bdd332 100644\n--- a/src/member name.ts\t\n+++ b/src/member name.ts\t\n@@ -1 +1 @@\n-hello\n+hello member\n";
 
