@@ -1,5 +1,7 @@
 import type { EphemeralPart, PostLink } from "./slack-text.ts";
 
+export const markLifetimeMs = 25 * 60 * 60_000;
+
 export type SignInFailure = "declined" | "slackBusy" | "slackSlow" | "slackUnconfirmed" | "notAllowed" | "otherScopes" | "unsealable";
 
 export const codeTries = 5;

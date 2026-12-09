@@ -6,6 +6,14 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### The Slack bridge refuses a canvas write that holds a hub secret
+
+- `slack_create_canvas` and `slack_update_canvas` are refused when the
+  call holds a value of the hub's Slack pairing, plain or encoded. On a hub
+  with the Slack bridge, the MCP gateway's container reads only salted
+  digests of those values, from `~/.local/share/hedge/secret-digests/`,
+  read-only. No secret value enters the container.
+
 ### The proof judge fails only what holds a merge, and risk is a report on the merge card
 
 - The judge's risk answer no longer fails the gate. The gate prints it as
