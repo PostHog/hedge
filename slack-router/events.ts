@@ -6,6 +6,7 @@ import type { MarkPlace } from "./store.ts";
 
 export const slackEvents = { bot: ["app_mention"], user: ["reaction_added"] };
 export const shortcutEventPrefix = "shortcut:";
+export const allowEventPrefix = "allow:";
 const routedTypes = new Set([...slackEvents.bot, ...slackEvents.user]);
 const dedupeMs = 60 * 60_000;
 export const deliveredLimit = 10_000;
@@ -73,7 +74,7 @@ export function createSlackEvents({ signatures, team: allowedTeam, monotonic, co
   const keepPlace = (person: Person, id: string, place: MarkPlace, generation?: number) => {
     const key = eventKey(person, id);
     delivered.delete(key);
-    delivered.set(key, { ...place, ...(generation === undefined ? {} : { generation }), receivedAt: monotonic() });
+    delivered.set(key, { channel: place.channel, ts: place.ts, threadTs: place.threadTs, ...(place.allow ? { allow: place.allow } : {}), ...(generation === undefined ? {} : { generation }), receivedAt: monotonic() });
     if (delivered.size <= deliveredLimit) return;
     const oldest = delivered.keys().next();
     if (!oldest.done) delivered.delete(oldest.value);
@@ -96,7 +97,7 @@ export function createSlackEvents({ signatures, team: allowedTeam, monotonic, co
   };
   const receive = async (envelope: Record<string, unknown>, isRetry: boolean) => {
     const { event_id: id, team_id: team, event } = envelope;
-    if (typeof id !== "string" || id.startsWith(shortcutEventPrefix) || team !== allowedTeam || !isRecord(event) || typeof event.type !== "string" || !isFromWorkspace(allowedTeam, event) || event.bot_id !== undefined) return true;
+    if (typeof id !== "string" || id.startsWith(shortcutEventPrefix) || id.startsWith(allowEventPrefix) || team !== allowedTeam || !isRecord(event) || typeof event.type !== "string" || !isFromWorkspace(allowedTeam, event) || event.bot_id !== undefined) return true;
     if (isRetry) counts.add("retried");
     if (isDuplicate(id)) return true;
     if (!(await moved(envelope, event))) return false;
@@ -131,10 +132,10 @@ export function createSlackEvents({ signatures, team: allowedTeam, monotonic, co
     placeDeliveredTo(person: Person, id: string, generation?: number): MarkPlace | undefined {
       forgetOld();
       const buffered = routes.placeOf?.(person, id, generation);
-      if (buffered) return { channel: buffered.channel, ts: buffered.ts, threadTs: buffered.threadTs };
+      if (buffered) return { channel: buffered.channel, ts: buffered.ts, threadTs: buffered.threadTs, ...(buffered.allow ? { allow: buffered.allow } : {}) };
       const entry = delivered.get(eventKey(person, id));
       if (!entry || (entry.generation !== undefined && entry.generation !== generation)) return undefined;
-      return { channel: entry.channel, ts: entry.ts, threadTs: entry.threadTs };
+      return { channel: entry.channel, ts: entry.ts, threadTs: entry.threadTs, ...(entry.allow ? { allow: entry.allow } : {}) };
     },
     sweep: forgetOld,
   };
