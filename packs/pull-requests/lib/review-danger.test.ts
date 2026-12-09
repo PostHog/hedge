@@ -1,0 +1,124 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { checkout, cleanFixtures, fakeModel, graded, inMode, reviewJson, settings, type Checkout } from "./proof-testing.ts";
+
+afterEach(cleanFixtures);
+
+const criticalPaths = `## Critical path prefixes
+
+Glob-style, relative to the repo root. These are the paths where a bug can drop, duplicate, misroute or stop messages or events.
+
+\`\`\`
+nodejs/src/cdp/consumers/**
+nodejs/src/cdp/services/hog-executor.service*.ts
+nodejs/src/cdp/services/hogflows/**
+nodejs/src/cdp/utils.ts
+products/workflows/backend/services/**
+\`\`\`
+
+Adjacent to the critical set. A change there can still alter what the critical code does:
+
+- \`nodejs/src/cdp/templates/_destinations/** (other leaf destinations)\`
+- \`products/cdp/backend/internal_events.py\`
+`;
+
+const clean = (path: string) => `FINDINGS:\n(none)\nCOVERED: ${path}\n`;
+const refusal = (run: Promise<unknown>) => run.then(() => "ran", (error: Error) => error.message);
+
+async function pullRequestChanging(path: string, { tier = "non-critical", grade = "medium", list = true } = {}) {
+  const pr = await checkout();
+  inMode(pr, "full");
+  if (list) {
+    writeFileSync(join(pr.home, "critical-paths.md"), criticalPaths);
+    pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.criticalPathFiles": "example/product=critical-paths.md" });
+  }
+  pr.pullRequestState({ body: graded(tier, grade) });
+  mkdirSync(join(pr.repository, dirname(path)), { recursive: true });
+  await pr.commit(path, "send\n");
+  await pr.hedge("require", "--none", "--reason", "fixture");
+  return { pr, reviewer: fakeModel(pr, "REVIEWER", clean(path)) };
+}
+
+async function readTo(pr: Checkout, path: string, reads: number) {
+  await pr.hedge("review");
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  let base = await pr.git("rev-parse", "HEAD");
+  for (let read = 1; read < reads; read++) {
+    await pr.commit(path, `send ${read}\n`);
+    expect((await pr.hedge("review", "--scope", "final", "--base", base)).code).toBe(0);
+    base = await pr.git("rev-parse", "HEAD");
+  }
+  await pr.commit(path, "send past the cap\n");
+  return ["review", "--scope", "final", "--base", base];
+}
+
+const highPanel = ["fresh-eyes", "correctness", "risk", "design", "anti-overengineering", "security"];
+const bypassLine = "For a changed guard, scrubber or parser, list its bypass classes. Report each class the code lets through, with the input.";
+const lensesOf = (output: string) => reviewJson(output).lenses.map(({ name }: { name: string }) => name);
+const level = async (pr: Checkout) => (await pr.hedge("level")).output.split("\n")[0]!;
+
+test.each([
+  ["a glob in the fenced block of the critical-path list", "nodejs/src/cdp/consumers/event-consumer.ts"],
+  ["a starred file glob of the list", "nodejs/src/cdp/services/hog-executor.service.ts"],
+  ["a production path segment that names a guard", "packs/guards/lib/merge.ts"],
+  ["a production file name that names a token", "src/auth/refresh.ts"],
+])("%s makes the PR a danger PR: one more read than its level and the high panel", async (_, path) => {
+  const { pr } = await pullRequestChanging(path);
+  expect(await level(pr)).toStartWith("Review level: medium with a danger read (");
+
+  expect(lensesOf((await pr.hedge("review")).output)).toEqual(highPanel);
+});
+
+test.each([
+  ["a path the list names only in its prose", "products/cdp/backend/internal_events.py"],
+  ["a prose path with a note after it", "nodejs/src/cdp/templates/_destinations/slack.ts"],
+  ["a test file whose name holds a danger word", "src/feature/token.test.ts"],
+  ["a path outside the list with no danger word", "nodejs/src/cdp/templates/registry.ts"],
+])("%s leaves the PR at its level", async (_, path) => {
+  const { pr } = await pullRequestChanging(path);
+  expect(await level(pr)).toStartWith("Review level: medium (");
+  expect(lensesOf((await pr.hedge("review")).output)).toEqual(["correctness", "risk", "fresh-eyes"]);
+});
+
+test("a PR at Tier critical is a danger PR, also when its level is set lower", async () => {
+  const { pr } = await pullRequestChanging("src/feature/greeting.ts", { tier: "critical", list: false });
+  expect((await pr.hedge("level", "set", "medium", "--reason", "the intake sets medium")).code).toBe(0);
+  expect(await level(pr)).toStartWith("Review level: medium with a danger read (");
+});
+
+test("a danger PR gets one more read than its level, and the refusal past it names the danger read", async () => {
+  const path = "nodejs/src/cdp/consumers/event-consumer.ts";
+  const { pr } = await pullRequestChanging(path);
+  const next = await readTo(pr, path, 4);
+  const refused = await refusal(pr.hedge(...next));
+  expect(refused).toStartWith("The review budget of 4 reads at review level medium with a danger read is spent");
+});
+
+test("the pin keeps the danger the first read found, and a later commit cannot add or drop it", async () => {
+  const { pr } = await pullRequestChanging("src/feature/greeting.ts");
+  await readTo(pr, "src/feature/greeting.ts", 1);
+  mkdirSync(join(pr.repository, "src/auth"), { recursive: true });
+  await pr.commit("src/auth/token.ts", "token\n");
+  expect(await level(pr)).toStartWith("Review level: medium (");
+  expect(await level(pr)).toContain("pinned at the PR's first read");
+
+  const danger = await pullRequestChanging("src/auth/token.ts");
+  await readTo(danger.pr, "src/auth/token.ts", 1);
+  expect(await level(danger.pr)).toStartWith("Review level: medium with a danger read (");
+});
+
+test("a list the setting names but that cannot be read stops the read and names the file", async () => {
+  const { pr } = await pullRequestChanging("src/feature/greeting.ts");
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.criticalPathFiles": "example/product=missing.md" });
+  expect(await refusal(pr.hedge("review"))).toContain("Cannot read the critical-path file");
+});
+
+test("the correctness and security lenses ask for each bypass class the code lets through", async () => {
+  const { pr, reviewer } = await pullRequestChanging("packs/guards/lib/merge.ts");
+  expect((await pr.hedge("review")).code).toBe(0);
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  const asked = reviewer.prompts().filter((prompt) => prompt.replace(/\s+/g, " ").includes(bypassLine));
+  expect(asked.length).toBe(2);
+  expect(asked.every((prompt) => /Can an attacker turn this change|correctness/i.test(prompt))).toBe(true);
+});
