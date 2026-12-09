@@ -6,6 +6,19 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### `scripts/proof-eval.ts` scores the verify read, and fails more refusals
+
+- `bun scripts/proof-eval.ts --prompt verify` builds the real verify prompt
+  from the fixes answered in each case's last read. It scores what the
+  verify read would store: a reopened fix blocks at the line of its finding,
+  an anchored blocker blocks, and notes and unanchored blockers do not.
+- A verify answer that the real parser cannot read fails the read with the
+  parser's cause.
+- An answer reads as a review only when each finding has a severity and
+  each `TESTS:` item has a location, or when it lists nothing and says "No
+  findings". A refusal under a heading, a listed refusal, and a `TESTS:` item
+  with no location now fail the read, so they do not count as a clean case.
+
 ### Every read after round 1 is a verify read
 
 - A read after round 1 gets the delta since the latest reviewed commit and the
