@@ -6,6 +6,26 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### `scripts/proof-eval.ts` grades each blocking item with a model
+
+- A grader model, named by `HEDGE_EVAL_GRADER_MODEL`, now scores each read.
+  It gets the case's labels and the read's blocking items. It grades each
+  item `hit <must-find id>`, `false <must-not-raise id>`, `false clean`, or
+  `other <defect>`. A must-find item is found when an item is graded a hit on
+  it, whatever line the item cites. Each false grade is a false block, and
+  each `other` grade is listed under the case's `other`.
+- The grader is blind. Each item reaches it in one form, with no severity,
+  anchor, prompt name, or verify answer format. A reopened fix reads "An
+  earlier fix does not hold". It runs with the reader's isolation, and its
+  tokens count apart, as `graderTokens`.
+- Only blocking items are graded, as the verify flow stores them: a reopened
+  minor or test fix and a minor, nit or `TESTS:` item are never graded. A
+  read with no blocking item asks no grader.
+- A grade that skips an item or names an unknown label fails the read.
+- `--rescore <report>` grades the answers of a saved report again, with no
+  new read. It keeps the saved report's failed reads.
+- `--scorer window` keeps the file and line window scorer for one release.
+
 ### `scripts/proof-eval.ts` scores a label at any of its places
 
 - A `mustFind` or `mustNotRaise` label may list `places`, each a `file:line`.
