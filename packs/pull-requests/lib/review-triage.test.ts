@@ -5,12 +5,12 @@ afterEach(cleanFixtures);
 
 const rule = [
   "Triage each finding by this rule:",
-  "1. Fix only a blocker or major whose trigger a normal user meets, such as at a security boundary or on hostile input the code reaches. Name the trigger.",
-  "2. Reject every other finding in one line that says why its trigger does not hold. No fix, no test.",
-  "3. After read 2, add no new mechanism for a finding: revert the fix, cut the scope, or answer known.",
-  "4. Fix everything from one read, get CI green on it, then run one verify read.",
-  "5. NOTES, minors, nits, and TESTS items after round 1 need no answer.",
-  "6. At the cap, revert the failed fix or list the major under Known issues; an open blocker is one question to the user. After a revert, answer the original finding again.",
+  "- Fix only a blocker or major whose trigger a normal user meets, such as at a security boundary or on hostile input the code reaches. Name the trigger.",
+  "- Reject every other finding in one line that says why its trigger does not hold. No fix, no test.",
+  "- After read 2, add no new mechanism for a finding: revert the fix, cut the scope, or answer known.",
+  "- Fix everything from one read, get CI green on it, then run one verify read.",
+  "- NOTES, minors, nits, and TESTS items after round 1 need no answer.",
+  "- At the cap, revert the failed fix or list the major under Known issues; an open blocker is one question to the user. After a revert, answer the original finding again.",
 ];
 
 test("the respond help prints the triage rule", async () => {
