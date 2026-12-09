@@ -38,7 +38,7 @@ type MarkGate = Person & { generation: number; id: string; channel?: string };
 export type AllowPost = { team: string; channel: string; messageTs: string; user: string; mode: AllowMode; rootTs: string; target: string };
 export type RecordedAllowPost = AllowPost & { createdAt: number };
 export type AllowOpenState = { paired: boolean; issued: boolean; visibleReplies: boolean; generationAllowed: boolean; muted: boolean };
-export type AllowRevoke = "revoked" | "already";
+export type AllowRevoke = "revoked" | "already_revoked" | "expired";
 
 const schema = [
   `CREATE TABLE IF NOT EXISTS user_settings (
@@ -516,7 +516,9 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
     revokeAllowMark: ({ team, user }: Person, id: string) =>
       begin(async (tx): Promise<AllowRevoke> => {
         const rows = await tx`UPDATE allow_marks SET revoked = 1, expires_at = 0 WHERE id = ${id} AND team = ${team} AND user_id = ${user} AND revoked = 0 AND expires_at > CAST(${now()} AS BIGINT) RETURNING id`;
-        return rows.length === 1 ? "revoked" : "already";
+        if (rows.length === 1) return "revoked";
+        const [existing] = await tx<{ revoked: unknown }[]>`SELECT revoked FROM allow_marks WHERE id = ${id} AND team = ${team} AND user_id = ${user}`;
+        return Number(existing?.revoked ?? 0) === 1 ? "already_revoked" : "expired";
       }),
     async allowOpenState({ team, user }: Person, generation: number, thread?: { channel: string; rootTs: string }): Promise<AllowOpenState> {
       const muted = thread ? sql`CASE WHEN EXISTS (${mutedHere(sql, { team, user, channel: thread.channel, rootTs: thread.rootTs })}) THEN 1 ELSE 0 END` : sql`0`;

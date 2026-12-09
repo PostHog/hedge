@@ -697,7 +697,7 @@ describe("revoke clicks against a slow store", () => {
     const answered = click();
     await settle();
     advance(clickDeadlineMs);
-    expect((await answered).status).toBe(200);
+    expect((await answered).status).toBe(500);
     await settle();
     expect(calls.map((call) => call.args.text)).toEqual([allowRevokeText.failed]);
     expect(ended).toEqual([]);
@@ -706,16 +706,24 @@ describe("revoke clicks against a slow store", () => {
     expect(ended).toEqual([[person.user, "allow:V0000000001", true]]);
   });
 
-  test("a failed revoke ends nothing", async () => {
-    const { ended, calls, click } = harness(() => Promise.reject(new Error("down")));
+  test("clicking revoke on an already-expired grant ends it locally without marking it owner-revoked", async () => {
+    const { ended, calls, click } = harness(async () => "expired");
     expect((await click()).status).toBe(200);
+    await settle();
+    expect(ended).toEqual([[person.user, "allow:V0000000001", false]]);
+    expect(calls.map((call) => call.args.text)).toEqual([allowRevokeText.already]);
+  });
+
+  test("a failed revoke returns 500 and ends nothing", async () => {
+    const { ended, calls, click } = harness(() => Promise.reject(new Error("down")));
+    expect((await click()).status).toBe(500);
     await settle();
     expect(ended).toEqual([]);
     expect(calls.map((call) => call.args.text)).toEqual([allowRevokeText.failed]);
   });
 
   test("an owner over the click limit still revokes but gets no more notes until the window passes", async () => {
-    const { advance, ended, calls, click, revokes } = harness(async () => "already");
+    const { advance, ended, calls, click, revokes } = harness(async () => "already_revoked");
     for (let index = 0; index <= allowRevokeLimits.perPerson; index += 1) {
       expect((await click()).status).toBe(200);
       await settle();

@@ -100,7 +100,7 @@ export function createAllowRevokes({ team, muteKey, store, slack, counts, now, m
     return { failed: false as const, canonical: canonical ?? button.channel, matches: here === undefined || here === canonical };
   };
 
-  const textOf = (outcome: AllowRevoke | undefined) => (outcome === "revoked" ? allowRevokeText.revoked : outcome === "already" ? allowRevokeText.already : allowRevokeText.failed);
+  const textOf = (outcome: AllowRevoke | undefined) => (outcome === "revoked" ? allowRevokeText.revoked : outcome === "already_revoked" || outcome === "expired" ? allowRevokeText.already : allowRevokeText.failed);
 
   return {
     handles: isAllowRevokeClick,
@@ -131,14 +131,14 @@ export function createAllowRevokes({ team, muteKey, store, slack, counts, now, m
       const update = store.revokeAllowMark(owner, id);
       void update.then(
         (outcome) => {
-          if (outcome === "revoked" || outcome === "already") endLocal(owner, id, true);
+          endLocal(owner, id, outcome === "revoked" || outcome === "already_revoked");
         },
         () => undefined,
       );
       const outcome = await store.answered(update, Math.max(1, clickDeadlineMs - (monotonic() - startedAt))).catch(() => undefined);
-      counts.wrote("allowRevoke", outcome === "revoked" ? "ok" : (outcome ?? "failed"));
+      counts.wrote("allowRevoke", outcome === "revoked" ? "ok" : outcome === undefined ? "failed" : "already");
       if (mayAct(owner)) tell(click, canonical, owner.user, textOf(outcome), true);
-      return answer(200);
+      return answer(outcome === undefined ? 500 : 200);
     },
     sweep() {
       for (const [id, times] of acts) {

@@ -230,9 +230,9 @@ const allowModal = (nonce: string, selected: AllowSelected) => ({
         verbatim: true,
         text: [
           `*Where:* <#${selected.channel}>`,
-          selected.threadTs ? `*Thread:* the thread of message ${selected.threadTs}` : `*Message:* ${selected.ts}`,
+          selected.threadTs ? `*Thread:* the whole thread of message ${selected.threadTs}` : `*Message:* ${selected.ts}`,
           "*For:* 25 hours",
-          "Top-level posts are visible to everyone in this channel.",
+          "Anything Hedge posts there is visible to everyone in this channel.",
           "Hedge does not send the text of the clicked message to your hub.",
         ].join("\n"),
       },
@@ -344,6 +344,9 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
     if (!state.paired) return state.issued ? { kind: "offline", view: infoModal("Hedge", shortcutText.offline) } : { kind: "unpaired", view: infoModal("Hedge", homeText.unpaired) };
     if (!state.generationAllowed) return { kind: "pairedAgain", view: infoModal("Hedge", allowText.pairedAgain) };
     if (!state.visibleReplies) return { kind: "optedOut", view: infoModal("Hedge", channelPostsText.optedOut) };
+    const again = hubs.allowHubOf(person);
+    if (again.state !== "ready") return again.state === "older" ? { kind: "older", view: infoModal("Hedge", allowText.older) } : { kind: "offline", view: infoModal("Hedge", shortcutText.offline) };
+    if (again.generation !== hub.generation) return { kind: "pairedAgain", view: infoModal("Hedge", allowText.pairedAgain) };
     const nonce = remember(person, hub.generation, "allow", { triggerId: selected.triggerId, channel: selected.channel, ts: selected.ts, threadTs: selected.threadTs, messageText: "", messageTruncated: false });
     return { kind: "picker", view: allowModal(nonce, selected), nonce };
   };
@@ -476,9 +479,6 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
     entry.inFlight = true;
     try {
       const state = await store.answered(store.allowOpenState(person, entry.generation, mode === "thread" ? { channel: entry.channel, rootTs: entry.threadTs || entry.ts } : undefined), shortcutLimits.settingsMs).catch(() => undefined);
-      entry.inFlight = false;
-      drop(nonce);
-      forgetOld();
       if (!allowVisibleReplies) return replaced("Hedge", channelPostsText.notAllowed);
       if (!state) return replaced("Hedge", shortcutText.unchecked);
       if (!state.paired) return replaced("Hedge", state.issued ? shortcutText.offline : homeText.unpaired);
@@ -499,6 +499,9 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
       counts.received(allowCallback);
       return answer(200);
     } finally {
+      entry.inFlight = false;
+      drop(nonce);
+      forgetOld();
       inFlightSubmits.delete(submission);
     }
   };

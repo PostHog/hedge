@@ -60,9 +60,9 @@ export function allowStoreCases(name: string, open: () => Promise<AllowStoreHarn
       const harness = await open();
       const expiresAt = await paired(harness);
       await harness.store.claim(person, generation, "allow:V1", channelPlace(expiresAt));
-      expect(await harness.store.revokeAllowMark(other, "allow:V1")).toBe("already");
+      expect(await harness.store.revokeAllowMark(other, "allow:V1")).toBe("expired");
       expect(await harness.store.revokeAllowMark(person, "allow:V1")).toBe("revoked");
-      expect(await harness.store.revokeAllowMark(person, "allow:V1")).toBe("already");
+      expect(await harness.store.revokeAllowMark(person, "allow:V1")).toBe("already_revoked");
       expect(await harness.store.claim(person, generation, "allow:V1", channelPlace(expiresAt + hour))).toBe("refused");
       const [row] = await harness.sql`SELECT revoked, expires_at FROM allow_marks WHERE id = 'allow:V1'`;
       expect([Number(row.revoked), Number(row.expires_at)]).toEqual([1, 0]);
@@ -83,7 +83,7 @@ export function allowStoreCases(name: string, open: () => Promise<AllowStoreHarn
       expect([Number(row.revoked), Number(row.expires_at)]).toEqual([0, 0]);
       expect(await harness.store.writeMark(person, generation, "allow:V1")).toBeUndefined();
       expect(await harness.store.isRevokedAllowMark(person, generation, "allow:V1")).toBe(false);
-      expect(await harness.store.revokeAllowMark(person, "allow:V1")).toBe("already");
+      expect(await harness.store.revokeAllowMark(person, "allow:V1")).toBe("expired");
     });
 
     test("a write gate names the grant, follows a thread mute only for a thread grant, and never reads a channel post grant", async () => {
