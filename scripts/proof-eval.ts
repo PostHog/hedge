@@ -133,6 +133,7 @@ function graderPrompt(evalCase: EvalCase, items: string[], diffFile: string) {
 }
 
 const gradeLine = /^\s*(\d+)\.\s+(hit|false|other):?\s+(.+?)\s*$/i;
+const numberedLine = /^\s*\d+\./;
 const firstName = (text: string) => /^(\S+?)[:.,]?(?:\s|$)/.exec(text)?.[1] ?? text;
 
 function gradesOf(answer: string, count: number, evalCase: EvalCase): Grade[] | string {
@@ -140,7 +141,10 @@ function gradesOf(answer: string, count: number, evalCase: EvalCase): Grade[] | 
   for (const line of answer.replace(/[`*]/g, "").split("\n")) {
     const match = gradeLine.exec(line);
     const item = Number(match?.[1]);
-    if (!match) continue;
+    if (!match) {
+      if (numberedLine.test(line)) return `line ${line.trim()} is no grade`;
+      continue;
+    }
     if (item < 1 || item > count) return `item ${item} is no blocking item`;
     if (grades.has(item)) return `item ${item} is graded twice`;
     const kind = match[2]!.toLowerCase() as Grade["kind"];
@@ -385,7 +389,7 @@ export async function runEval(args: string[], env: Env) {
   const promptHash = saved?.promptHash ?? hashOf(reviewer.build(probeCase, { diffFile: "diff.patch", home, rubric }));
   const grading = graderModel ? { graderModel, graderHash: hashOf(graderPrompt(probeCase, ["probe.ts:1 | Probe"], "diff.patch")) } : {};
   return {
-    report: { prompt: name, promptHash, model, scorer, ...grading, ...checkout || saved?.checkout ? { checkout: true } : {}, ...saved ? { rescored: true } : {}, summary, cases: scoredCases },
+    report: { prompt: name, promptHash, model, scorer, ...grading, ...(saved ? saved.checkout : checkout) ? { checkout: true } : {}, ...saved ? { rescored: true } : {}, summary, cases: scoredCases },
     passed: !summary.failed.length && !summary.missedCritical.length,
   };
 }

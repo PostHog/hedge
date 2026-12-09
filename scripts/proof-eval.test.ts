@@ -313,6 +313,8 @@ test("a read with no blocking item asks no grader, an unreadable grade is asked 
   unreadableTwice("graded-twice", "1. hit tabs\n1. false naming");
   unreadableTwice("extra-item", "1. hit tabs\n2. hit empty-parts");
   unreadableTwice("clean-on-block", "1. false clean");
+  unreadableTwice("bare-false", "1. hit tabs\n1. false");
+  unreadableTwice("unknown-kind", "1. hit tabs\n2. nonsense naming");
   evalCase("no-grade", { verdict: "blocks", ...labelled });
   answer("no-grade", "- major | src/parse.ts:11 | Tabs stay | anchor: x");
 
@@ -324,11 +326,13 @@ test("a read with no blocking item asks no grader, an unreadable grade is asked 
   expect(report.cases.find(({ id }: { id: string }) => id === "retried")).toMatchObject({ found: ["tabs"], graderTokens: 2100, grade: "1. hit tabs" });
   expect(report.cases.find(({ id }: { id: string }) => id === "short-grade")).toMatchObject({ grade: "1. hit tabs" });
   expect(report.summary.failed.sort()).toEqual([
+    "bare-false: the grader gave no readable grade (line 1. false is no grade)",
     "clean-on-block: the grader gave no readable grade (item 1 grades false clean on a case that should block)",
     "extra-item: the grader gave no readable grade (item 2 is no blocking item)",
     "graded-twice: the grader gave no readable grade (item 1 is graded twice)",
     "no-grade: the grader gave no grade (empty answer)",
     "short-grade: the grader gave no readable grade (no grade for item 2)",
+    "unknown-kind: the grader gave no readable grade (line 2. nonsense naming is no grade)",
     "unknown-label: the grader gave no readable grade (item 1 names no must-find item nowhere)",
   ]);
   expect(report.summary.missedCritical).toEqual(["quiet: tabs Tabs stay in each part"]);
@@ -360,6 +364,10 @@ test("--rescore grades the answers of a saved report with no new read, and keeps
   expect(report).toMatchObject({ prompt: "final", promptHash: "0123456789ab", model: "gpt-6.1-sol", checkout: true, rescored: true });
   expect(report.cases.find(({ id }: { id: string }) => id === "saved")).toMatchObject({ found: ["tabs"], answer: "- major | src/parse.ts:11 | Tabs stay | anchor: x" });
   expect(report.summary.failed).toEqual(["failed-before: empty answer"]);
+  writeFileSync(saved, JSON.stringify({ prompt: "final", model: "gpt-6.1-sol", cases: [{ id: "saved", answer: "No findings." }] }));
+  const { report: diffOnly } = await evaluate({}, "final", ["--rescore", saved, "--checkout", root]);
+  expect(diffOnly).toMatchObject({ rescored: true });
+  expect(diffOnly).not.toHaveProperty("checkout");
   await expect(runEval(["--prompt", "verify", "--rescore", saved], testEnv({}))).rejects.toThrow("holds reads of --prompt final");
 });
 
