@@ -928,14 +928,10 @@ test("the judge prompt stays byte-identical when no known answer exists, and ins
   expect(baselinePrompt).toContain(`An answer "known" holds once the review budget is spent: the gate holds a blocker the PR lists as a known issue, and the user's merge word accepts a major. A blocker or major that a fix since the panel brought in is reverted, never known. An answer "known" needs an item under Known issues in the PR description that names the finding's file:line.`);
   expect(baselinePrompt).not.toContain("accurately lists that specific finding");
 
-  const second = await pr.commit("feature.txt", "greet member\n");
+  await pr.commit("feature.txt", "greet member\n");
   expect((await pr.hedge("review-start", "--scope", "final", "--base", panel)).code).toBe(0);
   writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
   expect((await pr.hedge("review-finish", "--round", "final-1", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
-  await pr.commit("feature.txt", "greet every member\n");
-  expect((await pr.hedge("review-start", "--scope", "final", "--base", second)).code).toBe(0);
-  writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
-  expect((await pr.hedge("review-finish", "--round", "final-2", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
   writeFileSync(join(pr.repository, "responses.md"), "1. known: listed under Known issues.\n");
   expect((await pr.hedge("respond", "--round", "1", "responses.md")).code).toBe(0);
 

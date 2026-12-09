@@ -93,7 +93,9 @@ test("commits that change only test files carry the final read, and a final read
   const helperOnly = await pr.commit("helpers.test.ts", "export const names = [\"a\", \"b\", \"c\"];\n");
   expect((await pr.hedge("gate")).output).toContain(`review: final read carried from ${reviewed.slice(0, 7)}: test-only delta`);
   expect(JSON.parse(readFileSync(join(pr.pullRequest, "carried", `${helperOnly}.json`), "utf8"))).toMatchObject({ commit: helperOnly, from: reviewed });
-  expect((await pr.hedge("review-start", "--scope", "final", "--base", reviewed, "--standing", "The test pins a rule the code must keep.")).code).toBe(0);
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", reviewed, "--standing", "The test pins a rule the code must keep.")).rejects.toThrow("--standing");
+  pr.choose("Run one more round");
+  expect((await pr.hedge("review-start", "--scope", "final", "--base", reviewed, "--override", `2026-10-25 "Run one more round"`)).code).toBe(0);
 });
 
 test("a test carries when code names it only inside a longer word, in another language, or in docs, and not when code or a script imports it", async () => {
@@ -317,7 +319,7 @@ test("a standing rule from the user's guides accepts its kind's gaps until its d
   await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
 
   await expect(pr.hedge("standing", "--kind", "prod-shape", "--until", "2026-11-02", "--rule", "The user accepts every gap of every kind forever")).rejects.toThrow("word for word");
-  await expect(pr.hedge("standing", "--kind", "prod-shape,review,judge", "--until", "2026-11-02", "--rule", rule)).rejects.toThrow("A standing rule no longer takes review. Decide a review round with --agent");
+  await expect(pr.hedge("standing", "--kind", "prod-shape,review,judge", "--until", "2026-11-02", "--rule", rule)).rejects.toThrow("A standing rule no longer takes review. A review round past the cap needs the user's --override");
   await expect(pr.hedge("standing", "--kind", "prod-shape", "--until", "2099-01-01", "--rule", rule)).rejects.toThrow("word for word");
   await expect(acceptGap(pr, "prod-shape", "--words", `2026-10-25 The guide says: "${rule}"`)).rejects.toThrow("quotes the user's instructions");
   await expect(acceptGap(pr, "prod-shape", "--words", `2026-10-25 "Per my skill settings, sandbox: it has no test user yet, so record its walk as a gap"`)).rejects.toThrow("quotes the user's instructions");
@@ -336,7 +338,7 @@ test("a standing rule from the user's guides accepts its kind's gaps until its d
   expect(await standingFor(pr.home, "prod-shape", new Date("2026-11-01T23:00:00Z"), "example/product")).toBeUndefined();
 });
 
-test("in mode auto below the review budget an agent runs one more round on its own reason with --agent on a graded PR, and the round keeps its 🤖 decision", async () => {
+test("an ungraded PR runs no review round, and a standing rule takes no review", async () => {
   const pr = await checkout();
   inMode(pr, "auto");
   const head = await pr.commit("feature.txt", "new\n");
@@ -345,25 +347,15 @@ test("in mode auto below the review budget an agent runs one more round on its o
     await finishRound(pr, round);
   }
   const third = ["review-start", "--scope", "fixes", "--base", head];
-  const reason = "Round 1 asked for the rename as a nit; keep the reverted name and review the fix.";
   pr.pullRequestState({ body: ungradedBody });
 
-  await expect(pr.hedge(...third, "--agent", reason)).rejects.toThrow("example/product#42 is ungraded: its merge-risk callout has no Tier line at HEAD");
   await expect(pr.hedge("standing", "--kind", "review", "--until", "2026-11-26", "--rule", "Decide review rounds yourself until the date.")).rejects.toThrow("A standing rule no longer takes review");
   await expect(pr.hedge(...third)).rejects.toThrow("Review level: ungraded: the PR body has no merge-risk callout");
   expect(existsSync(join(pr.pullRequest, "reviews/3"))).toBe(false);
   expect(ledgerDecisions(pr)).toEqual([]);
-
-  pr.pullRequestState({ body: graded("non-critical", "medium") });
-  expect((await pr.hedge(...third, "--agent", reason)).code).toBe(0);
-  const round = JSON.parse(readFileSync(join(pr.pullRequest, "reviews/3/round.json"), "utf8"));
-  expect(round).toMatchObject({ decision: { mark: "🤖" } });
-  expect((await pr.decide("list", "--class", "review")).output).toBe(`- 🤖 **Run another review round of example/product#42 at ${head.slice(0, 7)}?** Run it: ${reason} Rejected: Ask the user. (agent, review, thread thread-1) [${round.decision.id}]`);
-  await finishRound(pr, "3");
-  expect((await pr.hedge("show", "--round", "3")).output).toContain(`decided by 🤖 decision ${round.decision.id}`);
 });
 
-test("at the review budget a supervised thread refuses --agent and asks for the user's --override, which runs the round", async () => {
+test("at the review budget a supervised thread asks for the user's --override, which runs the round", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
   const reviewed = await pr.commit("feature.txt", "new\n");
@@ -376,30 +368,26 @@ test("at the review budget a supervised thread refuses --agent and asks for the 
   await pr.hedge("review-start", "--scope", "final", "--base", fixes);
   await finishRound(pr, "final-1");
   await pr.commit("feature.txt", "fix 3\n");
-  await pr.hedge("review-start", "--scope", "final", "--base", second);
-  await finishRound(pr, "final-2");
-  await pr.commit("feature.txt", "fix 4\n");
   const fifth = ["review-start", "--scope", "fixes", "--base", fixes];
-  const stop = /The review budget of 4 reads at review level medium is spent\. Stop here, or ask the user for one --override read instead of closing and recreating the PR/;
+  const stop = /The review budget of 3 reads at review level medium is spent\. Stop here, or ask the user for one --override read instead of closing and recreating the PR/;
 
   await expect(pr.hedge(...fifth)).rejects.toThrow(stop);
-  await expect(pr.hedge(...fifth, "--agent", "One more read checks the last fix.")).rejects.toThrow("the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints");
   expect(ledgerDecisions(pr)).toEqual([]);
   await expect(pr.hedge("show", "--round", "3")).rejects.toThrow("reviews/3 has no reservation");
   pr.choose("Run one more round");
   expect((await pr.hedge(...fifth, "--override", `2026-11-14 "Run one more round"`, "--thread", "thread-1")).code).toBe(0);
 });
 
-test("the review budget sets where the loop stops without --agent or --override", async () => {
+test("the review budget sets where the loop stops without the user's --override", async () => {
   const pr = await checkout();
   const head = await pr.commit("feature.txt", "new\n");
-  for (const round of ["1", "2", "3", "4"]) {
+  for (const round of ["1", "2", "3"]) {
     await pr.hedge("review-start", ...(round === "1" ? ["--scope", "full"] : ["--scope", "fixes", "--base", head]));
     await finishRound(pr, round);
   }
-  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", head)).rejects.toThrow("The review budget of 4 reads at review level medium is spent");
+  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", head)).rejects.toThrow("The review budget of 3 reads at review level medium is spent");
   await pr.commit("feature.txt", "fixed\n");
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", head)).rejects.toThrow("The review budget of 4 reads at review level medium is spent");
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", head)).rejects.toThrow("The review budget of 3 reads at review level medium is spent");
 });
 
 test("an answer recorded on one round or PR cannot be reused on another", async () => {

@@ -10,7 +10,7 @@ const decideAtEnd = (pr: Checkout) => inMode(pr, "auto");
 
 const oneWayDoor = () => graded("critical", "medium").replace("**Rollback cost:** low ✅", "**Rollback cost:** high ⚠️\n- one-way door: the stored senders change shape");
 
-for (const mode of ["auto", "full"] as const) test(`in mode ${mode}, a round the agent asks for with --agent runs on its own reason, no model weighs it, and no fixes round runs past the base budget`, async () => {
+for (const mode of ["auto", "full"] as const) test(`in mode ${mode}, the agent runs each read under the cap on its own, no model weighs it, and none past it`, async () => {
   const pr = await checkout();
   inMode(pr, mode);
   pr.pullRequestState({ body: graded("non-critical", "medium") });
@@ -18,19 +18,19 @@ for (const mode of ["auto", "full"] as const) test(`in mode ${mode}, a round the
   let reviewed = await pr.commit("feature.txt", "new\n");
   await pr.hedge("review-start", "--scope", "full");
   await finishRound(pr, "1");
-  for (const round of [2, 3, 4]) {
+  for (const round of [2, 3]) {
     const head = await pr.commit("feature.txt", `fix ${round}\n`);
-    expect((await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed, ...(round === 3 ? ["--agent", "The last fix changed the greeting."] : []))).code).toBe(0);
+    expect((await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).code).toBe(0);
     await finishRound(pr, String(round));
     reviewed = head;
   }
-  await pr.commit("feature.txt", "fix 5\n");
-  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed, "--agent", "The last fix changed the greeting.")).rejects.toThrow("Past the base budget of 4 reads at review level medium, --agent runs only narrow --scope final reads");
+  await pr.commit("feature.txt", "fix 4\n");
+  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).rejects.toThrow(`The review budget of 3 reads at review level medium is spent. No agent read runs past the cap in mode ${mode} (hedge mode show).`);
 
   expect(existsSync(join(pr.home, "claude-calls"))).toBe(false);
-  expect((await pr.decide("list", "--class", "review")).output.match(/🤖 /g)).toHaveLength(1);
+  expect((await pr.decide("list", "--class", "review")).output).not.toContain("🤖 ");
   await pr.hedge("gate");
-  expect((await pr.decide("report", "--pr", "example/product#42")).output).toContain("| example/product#42 | 4 rounds |");
+  expect((await pr.decide("report", "--pr", "example/product#42")).output).toContain("| example/product#42 | 3 rounds |");
 });
 
 test("hedge proof review and review-start refuse --council as an unknown option", async () => {
@@ -39,37 +39,6 @@ test("hedge proof review and review-start refuse --council as an unknown option"
   await pr.commit("feature.txt", "new\n");
 
   for (const command of ["review", "review-start"]) await expect(pr.hedge(command, "--scope", "full", "--council", "9, 9, 9: run it")).rejects.toThrow("Unknown option --council");
-});
-
-async function afterTwoRounds(mode: Mode) {
-  const pr = await checkout();
-  inMode(pr, mode);
-  const first = await pr.commit("feature.txt", "new\n");
-  await pr.hedge("review-start", "--scope", "full");
-  await finishRound(pr, "1");
-  const second = await pr.commit("feature.txt", "fix 2\n");
-  await pr.hedge("review-start", "--scope", "fixes", "--base", first);
-  await finishRound(pr, "2");
-  await pr.commit("feature.txt", "fix 3\n");
-  return { pr, second };
-}
-
-for (const mode of ["auto", "full"] as const) test(`in mode ${mode}, an --agent round on a PR whose callout lost its Tier line is refused as ungraded until it is graded, and the user is not asked`, async () => {
-  const { pr, second } = await afterTwoRounds(mode);
-  pr.pullRequestState({ body: "## Problem\n\nThe greeting drops the name.\n" });
-
-  const refused = await pr.hedge("review-start", "--scope", "fixes", "--base", second, "--agent", "The fix changed the greeting.").then(() => "", (error: Error) => error.message);
-  expect(refused).toBe("example/product#42 is ungraded: its merge-risk callout has no Tier line at HEAD. An agent never decides alone on an ungraded PR; grade it with merge-risk, or ask the user");
-  pr.pullRequestState({ body: graded("non-critical", "medium") });
-  expect((await pr.hedge("review-start", "--scope", "fixes", "--base", second, "--agent", "The fix changed the greeting.")).code).toBe(0);
-});
-
-test("in mode full, an --agent round on a PR whose body GitHub does not return is told why and to run again, not to add a Tier line", async () => {
-  const { pr, second } = await afterTwoRounds("full");
-  pr.pullRequestState({ unreadable: "gh: API rate limit exceeded for user ID 1. (HTTP 403)" });
-
-  const unread = await pr.hedge("review-start", "--scope", "fixes", "--base", second, "--agent", "The fix changed the greeting.").then(() => "", (error: Error) => error.message);
-  expect(unread).toBe("example/product#42: hedge cannot read the PR body from GitHub (gh api repos/example/product/pulls/42 failed (gh: API rate limit exceeded for user ID 1. (HTTP 403))), so it cannot tell its Tier line. Run this command again once gh reads the PR");
 });
 
 test("on end, a gap prints the agent's own decision, and the ledger takes it", async () => {

@@ -41,7 +41,8 @@ test("a final read after a clean merge of a base that landed the PR's own edit a
   expect((await pr.hedge("gate")).output).toContain(`review: HEAD carried forward from the review of ${reviewed.slice(0, 7)} across 1 clean merge(s) of the base`);
 
   pr.pullRequestState({ body: graded("non-critical") });
-  expect((await pr.hedge("review", "--scope", "final", "--base", reviewed, "--agent", "Read the base's heading anyway.")).code).toBe(0);
+  pr.choose("Run one more round");
+  expect((await pr.hedge("review", "--scope", "final", "--base", reviewed, "--override", `2026-10-25 "Run one more round"`)).code).toBe(0);
   expect(reviewer.prompts().at(-1)).toContain("+the base adds a heading");
 });
 

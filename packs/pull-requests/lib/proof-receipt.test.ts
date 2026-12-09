@@ -51,7 +51,8 @@ async function provedPr(review: (pr: Checkout) => Promise<unknown> = reviewHead)
 const short = (commit: string) => commit.slice(0, 7);
 
 async function reviewAgain(pr: Checkout, round: number, reviewer = "gpt-6.1-sol", findings = "No findings.\n") {
-  expect((await pr.hedge("review-start", "--scope", "full", "--agent", "the test reviews each new head")).code).toBe(0);
+  pr.choose("Run one more round");
+  expect((await pr.hedge("review-start", "--scope", "full", "--override", `2026-10-25 "Run one more round"`)).code).toBe(0);
   writeFileSync(join(pr.repository, "findings.md"), findings);
   expect((await pr.hedge("review-finish", "--round", String(round), "--reviewer", reviewer, "findings.md")).code).toBe(0);
 }
