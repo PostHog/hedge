@@ -5,7 +5,7 @@ import { isLocal, isThreaded, muteButtonLifetimeMs, muteButtonSkewMs, muteClickL
 import { eventKey, type Person } from "./routes.ts";
 import { retrySecondsOf, type SlackAnswer, type SlackCall } from "./slack-api.ts";
 import { trustedActorOf } from "./shortcuts.ts";
-import type { After, ChannelPostsToggle, Store } from "./store.ts";
+import type { After, BotPostKind, ChannelPostsToggle, RepliesTable, Store } from "./store.ts";
 import { isSlackTs, mayHaveSent, quiet, within, writeBudgetMs, type QueueStatus } from "./writes.ts";
 
 export const channelPostsText = {
@@ -30,6 +30,7 @@ export const channelPostsLimits = { perPerson: 20, windowMs: 60_000, people: 10_
 type ChannelPostsOptions = { team: string; muteKey: Buffer; store: Store; slack: SlackCall; counts: Counts; now: () => number; monotonic: () => number; after: After; allowVisibleReplies: boolean; queueStatus: QueueStatus };
 type Click = { clicker: Person; button: ChannelPostsButton; local: boolean; threaded: boolean; where?: string };
 type Picked = { channel: string; ts: string; threadTs?: string; once: string };
+type Reply = { channel: string; user: string; rootTs: string; kind: BotPostKind; broadcast: boolean; table: RepliesTable };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const channelPattern = /^[CDG][A-Z0-9]{1,30}$/;
@@ -187,6 +188,13 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
     return { failed: false as const, canonical: canonical ?? button.place.channel, matches: here === undefined || here === canonical };
   };
 
+  const replyOf = async ({ channel, ts }: Picked): Promise<Reply | undefined> => {
+    const post = await store.botPostOf(team, channel, ts);
+    if (post) return { ...post, table: "bot_posts" };
+    const grantPost = await store.allowPostOf(team, channel, ts);
+    return grantPost?.mode === "thread" ? { ...grantPost, kind: "post", table: "allow_posts" } : undefined;
+  };
+
   const broadcast = async (actor: Person, picked: Picked, once: string, signal: AbortSignal) => {
     let cooldown: CooldownSlot | undefined;
     const refuse = (text: string, outcome: string, channel = picked.channel) => {
@@ -196,7 +204,7 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
       return outcome;
     };
     if (!allowVisibleReplies) return refuse(channelPostsText.notAllowed, "denied");
-    const row = await store.answered(store.botPostOf(team, picked.channel, picked.ts)).catch(() => null);
+    const row = await store.answered(replyOf(picked)).catch(() => null);
     if (row === null) return refuse(channelPostsText.failed, "failed");
     if (!row || row.user !== actor.user || !isSlackTs(row.rootTs) || picked.ts === row.rootTs || (picked.threadTs !== undefined && picked.threadTs !== row.rootTs)) return refuse(channelPostsText.notOwnReply, "denied");
     const targetChannel = currentChannel(row.channel);
@@ -226,9 +234,9 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
       const releaseFence = () => {
         if (released) return;
         released = true;
-        return store.answered(store.clearBotPostBroadcast(team, currentChannel(activeChannel), picked.ts)).catch(() => counts.wrote("botPost", "failed"));
+        return store.answered(store.clearReplyBroadcast(team, currentChannel(activeChannel), picked.ts, row.table)).catch(() => counts.wrote("botPost", "failed"));
       };
-      const claiming = store.markBotPostBroadcast(team, activeChannel, picked.ts);
+      const claiming = store.markReplyBroadcast(team, activeChannel, picked.ts, row.table);
       void claiming.then(
         (result) => {
           if (result === "marked" && abandoned) void releaseFence();
@@ -254,7 +262,8 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
       noteLimit("update", sent);
       if (sent.ok || mayHaveSent(sent) || sent.error === "cant_broadcast_message") return;
       if (sent.error === "message_not_found") {
-        await store.answered(store.deleteBotPost(team, currentChannel(activeChannel), picked.ts)).catch(() => undefined);
+        const forget = row.table === "allow_posts" ? store.deleteAllowPost : store.deleteBotPost;
+        await store.answered(forget(team, currentChannel(activeChannel), picked.ts)).catch(() => undefined);
         return;
       }
       await releaseFence();

@@ -971,9 +971,12 @@ for the same T3 thread and destination can still edit messages that the
 thread posted there under an earlier grant in the last 32 days; only the
 per-mark post and edit counts start fresh. Edits of Hedge's own replies from
 reaction or mention marks, of messages posted by other T3 threads, and of
-messages posted in another destination or mode are refused. Reactions,
-status messages, and unmute are refused. A top-level post prints the same
-`Posted the reply in the Slack thread` line as a reply.
+messages posted in another destination or mode are refused. You can show a
+reply that the thread posted in a Slack thread under a grant in the channel
+too, with the **Send reply to channel** shortcut. A grant has no
+**Allow channel posts** choice, so the thread can no longer edit that reply
+after that. Reactions, status messages, and unmute are refused. A top-level
+post prints the same `Posted the reply in the Slack thread` line as a reply.
 
 ### How long it lasts
 

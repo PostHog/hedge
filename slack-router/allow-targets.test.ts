@@ -15,7 +15,7 @@ import { allowCallback, allowText } from "./shortcuts.ts";
 import type { SlackAnswer } from "./slack-api.ts";
 import { markLifetimeMs, type AllowRevoke, type Store } from "./store.ts";
 import { connectPairedHub, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
-import { allowActionDeniedMessage, allowNotOwnedPostMessage, allowReceiptMs, revokedByOwnerMessage } from "./writes.ts";
+import { allowActionDeniedMessage, allowNotOwnedPostMessage, allowReceiptMs, broadcastEditDenied, revokedByOwnerMessage } from "./writes.ts";
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-allow-"));
 let databases = 0;
@@ -37,9 +37,11 @@ const beside = (url: string) => {
   return sql;
 };
 
-allowStoreCases("SQLite", async () => {
+allowStoreCases("SQLite", async (before) => {
   const url = databaseFile();
-  const harness = await openAllowStore(url, beside(url));
+  const sql = beside(url);
+  await before?.(sql);
+  const harness = await openAllowStore(url, sql);
   closers.push(harness.store.close);
   return harness;
 });
@@ -504,6 +506,54 @@ describe("writing under a grant", () => {
 });
 
 describe("sending a reply to the channel", () => {
+  const sendToChannel = (who: { user: string }, ts: string) => messageShortcut(team, who.user, { bot_id: "B0000000BOT", ts, thread_ts: rootTs, user: undefined }, { callback_id: "hedge_broadcast_reply", trigger_id: freshTrigger() });
+  const grantPostBroadcast = async (database: SQL) => (await database`SELECT broadcast FROM allow_posts`).map((row: { broadcast: number }) => row.broadcast);
+  const settled = async (check: () => Promise<boolean>) => {
+    for (let turn = 0; turn < 500 && !(await check()); turn += 1) await new Promise((wake) => setImmediate(wake));
+  };
+
+  test("shows the owner's thread grant reply in the channel, and then refuses its edits and a second send", async () => {
+    const { one, database } = await setup();
+    const { hub } = await allowHub(one, database);
+    const id = await granted(one, hub);
+    const ts = "1700000001.000200";
+    expect(await write(hub, id, { action: "post", text: "Build fixed" })).toEqual({ ok: true, ts });
+    const { args } = await told(one, "chat.update", () => one.slack.interact(sendToChannel(person, ts)));
+    expect(args).toEqual({ channel, ts, reply_broadcast: "true" });
+    await settled(async () => (await grantPostBroadcast(database)).includes(1));
+    expect(await grantPostBroadcast(database)).toEqual([1]);
+    expect(await write(hub, id, { action: "edit", ts, text: "Build fixed again" })).toEqual(broadcastEditDenied);
+    one.clock.advance(60_000);
+    const again = await told(one, "chat.postEphemeral", () => one.slack.interact(sendToChannel(person, ts)));
+    expect(again.args.text).toBe(channelPostsText.alreadyBroadcast);
+    expect(one.slackApi.callsOf("chat.update")).toHaveLength(1);
+  });
+
+  test("refuses a thread grant reply to anyone but its owner", async () => {
+    const { one, database } = await setup();
+    const { hub } = await allowHub(one, database);
+    await allowHub(one, database, other);
+    const id = await granted(one, hub);
+    const ts = "1700000001.000200";
+    expect(await write(hub, id, { action: "post", text: "Build fixed" })).toEqual({ ok: true, ts });
+    const { args } = await told(one, "chat.postEphemeral", () => one.slack.interact(sendToChannel(other, ts)));
+    expect([args.user, args.text]).toEqual([other.user, channelPostsText.notOwnReply]);
+    expect(one.slackApi.callsOf("chat.update")).toEqual([]);
+    expect(await grantPostBroadcast(database)).toEqual([0]);
+  });
+
+  test("refuses a top-level channel grant post", async () => {
+    const { one, database } = await setup();
+    const { hub } = await allowHub(one, database);
+    const id = await granted(one, hub, { mode: "channel" });
+    const ts = "1700000001.000200";
+    expect(await write(hub, id, { action: "post", text: "Build fixed" })).toEqual({ ok: true, ts });
+    const shortcut = messageShortcut(team, person.user, { bot_id: "B0000000BOT", ts, user: undefined }, { callback_id: "hedge_broadcast_reply", trigger_id: freshTrigger() });
+    const { args } = await told(one, "chat.postEphemeral", () => one.slack.interact(shortcut));
+    expect(args.text).toBe(channelPostsText.notOwnReply);
+    expect(one.slackApi.callsOf("chat.update")).toEqual([]);
+  });
+
   test("refuses a remembered post that names no thread, which only a top-level grant post could be", async () => {
     const { one, database } = await setup();
     await allowHub(one, database);

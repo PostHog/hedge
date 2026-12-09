@@ -622,7 +622,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     }
     const rootTs = targetRootOf(fresh, thread);
     if (!target || target.user !== writer.user || target.mode !== fresh.mode || target.rootTs !== rootTs || target.target !== fresh.target || !young(target.createdAt)) return allowNotOwnedPost;
-    return editPost(writer, id, fresh, { broadcast: false, createdAt: target.createdAt }, prepared, signal, attempt, live);
+    return editPost(writer, id, fresh, target, prepared, signal, attempt, live);
   };
 
   const editTarget = async (writer: Writer, id: string, mark: WriteMark, thread: string, lookIn: string, prepared: Extract<Prepared, { action: "edit" }>, features: WriteFeatures, signal: AbortSignal, live: Live, attempt: Attempt): Promise<Written> => {

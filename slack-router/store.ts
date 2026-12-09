@@ -36,7 +36,8 @@ export type ChannelPostsOutcome = "allowed" | "stopped" | "already" | "stale" | 
 export type ChannelPostsToggle = { outcome: ChannelPostsOutcome; allowed: boolean; epoch: number; muteEpoch: number; channel: string };
 type MarkGate = Person & { generation: number; id: string; channel?: string };
 export type AllowPost = { team: string; channel: string; messageTs: string; user: string; mode: AllowMode; rootTs: string; target: string };
-export type RecordedAllowPost = AllowPost & { createdAt: number };
+export type RecordedAllowPost = AllowPost & { createdAt: number; broadcast: boolean };
+export type RepliesTable = "bot_posts" | "allow_posts";
 export type AllowOpenState = { paired: boolean; issued: boolean; visibleReplies: boolean; generationAllowed: boolean; muted: boolean };
 export type AllowRevoke = "revoked" | "already_revoked" | "expired";
 
@@ -173,6 +174,7 @@ const schema = [
     root_ts TEXT NOT NULL,
     target TEXT NOT NULL,
     created_at BIGINT NOT NULL,
+    broadcast INTEGER NOT NULL DEFAULT 0 CHECK (broadcast IN (0, 1)),
     PRIMARY KEY (team, channel, message_ts),
     CHECK (mode <> 'channel' OR root_ts = '')
   )`,
@@ -266,11 +268,19 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
       );
     });
 
+  const addAllowPostBroadcast = async () => {
+    const column = "broadcast INTEGER NOT NULL DEFAULT 0 CHECK (broadcast IN (0, 1))";
+    if (isPostgres) return answered(sql.unsafe(`ALTER TABLE allow_posts ADD COLUMN IF NOT EXISTS ${column}`));
+    const [found] = await answered<{ found: unknown }[]>(sql`SELECT COUNT(*) AS found FROM pragma_table_info('allow_posts') WHERE name = 'broadcast'`);
+    if (Number(found?.found) === 0) await answered(sql.unsafe(`ALTER TABLE allow_posts ADD COLUMN ${column}`));
+  };
+
   const boot = async () => {
     await answered(sql`SELECT 1`);
     for (const statement of schema) await answered(sql.unsafe(statement));
     if (isPostgres) await answered(sql`ALTER TABLE unmarked_pairings ADD COLUMN IF NOT EXISTS paired_at BIGINT NOT NULL DEFAULT 0`);
     if (isPostgres) await answered(sql`UPDATE unmarked_pairings SET paired_at = CAST(${now()} AS BIGINT) WHERE paired_at = 0`);
+    await addAllowPostBroadcast();
     const [settings] = await answered<{ highest: unknown }[]>(sql`SELECT MAX(min_generation) AS highest FROM user_settings`);
     return Number(settings?.highest ?? 0);
   };
@@ -649,24 +659,26 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
         await muteLock(tx, team);
         await tx`UPDATE bot_posts SET has_mute = 1 WHERE team = ${team} AND message_ts = ${messageTs} AND ${sameCanonical(tx, team, tx`bot_posts.channel`, channel)}`;
       }),
-    markBotPostBroadcast: (team: string, channel: string, messageTs: string): Promise<"marked" | "already" | "missing"> =>
+    markReplyBroadcast: (team: string, channel: string, messageTs: string, table: RepliesTable = "bot_posts"): Promise<"marked" | "already" | "missing"> =>
       begin(async (tx) => {
         await muteLock(tx, team);
+        const replies = tx(table);
         const updated = await tx<{ message_ts: string }[]>`
-          UPDATE bot_posts SET broadcast = 1
-          WHERE team = ${team} AND message_ts = ${messageTs} AND ${sameCanonical(tx, team, tx`bot_posts.channel`, channel)} AND broadcast = 0
+          UPDATE ${replies} SET broadcast = 1
+          WHERE team = ${team} AND message_ts = ${messageTs} AND ${sameCanonical(tx, team, tx`${replies}.channel`, channel)} AND broadcast = 0
           RETURNING message_ts`;
         if (updated.length > 0) return "marked";
         const [existing] = await tx<{ message_ts: string }[]>`
-          SELECT message_ts FROM bot_posts
-          WHERE team = ${team} AND message_ts = ${messageTs} AND ${sameCanonical(tx, team, tx`bot_posts.channel`, channel)}
+          SELECT message_ts FROM ${replies}
+          WHERE team = ${team} AND message_ts = ${messageTs} AND ${sameCanonical(tx, team, tx`${replies}.channel`, channel)}
           LIMIT 1`;
         return existing ? "already" : "missing";
       }),
-    clearBotPostBroadcast: (team: string, channel: string, messageTs: string) =>
+    clearReplyBroadcast: (team: string, channel: string, messageTs: string, table: RepliesTable = "bot_posts") =>
       begin(async (tx) => {
         await muteLock(tx, team);
-        await tx`UPDATE bot_posts SET broadcast = 0 WHERE team = ${team} AND message_ts = ${messageTs} AND ${sameCanonical(tx, team, tx`bot_posts.channel`, channel)}`;
+        const replies = tx(table);
+        await tx`UPDATE ${replies} SET broadcast = 0 WHERE team = ${team} AND message_ts = ${messageTs} AND ${sameCanonical(tx, team, tx`${replies}.channel`, channel)}`;
       }),
     async botPostOf(team: string, channel: string, messageTs: string): Promise<RecordedBotPost | undefined> {
       const [row] = await sql<{ channel: string; user_id: string; root_ts: string; kind: BotPostKind; status_key: string | null; broadcast: unknown; has_mute: unknown; created_at: unknown }[]>`
@@ -684,11 +696,11 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
           ON CONFLICT (team, channel, message_ts) DO NOTHING`;
       }),
     async allowPostOf(team: string, channel: string, messageTs: string): Promise<RecordedAllowPost | undefined> {
-      const [row] = await sql<{ channel: string; user_id: string; mode: AllowMode; root_ts: string; target: string; created_at: unknown }[]>`
-        SELECT ${canonicalOf(sql, team, sql`allow_posts.channel`)} AS channel, user_id, mode, root_ts, target, created_at FROM allow_posts
+      const [row] = await sql<{ channel: string; user_id: string; mode: AllowMode; root_ts: string; target: string; created_at: unknown; broadcast: unknown }[]>`
+        SELECT ${canonicalOf(sql, team, sql`allow_posts.channel`)} AS channel, user_id, mode, root_ts, target, created_at, broadcast FROM allow_posts
         WHERE team = ${team} AND message_ts = ${messageTs} AND ${sameCanonical(sql, team, sql`allow_posts.channel`, channel)} AND created_at > CAST(${now() - statusLifetimeMs} AS BIGINT)
         LIMIT 1`;
-      return row && { team, channel: row.channel, messageTs, user: row.user_id, mode: row.mode, rootTs: row.root_ts, target: row.target, createdAt: Number(row.created_at) };
+      return row && { team, channel: row.channel, messageTs, user: row.user_id, mode: row.mode, rootTs: row.root_ts, target: row.target, createdAt: Number(row.created_at), broadcast: Number(row.broadcast) === 1 };
     },
     deleteAllowPost: (team: string, channel: string, messageTs: string) =>
       begin(async (tx) => {
@@ -783,6 +795,9 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
           ON CONFLICT (team, channel, message_ts) DO UPDATE
             SET broadcast = CASE WHEN bot_posts.broadcast = 1 OR EXCLUDED.broadcast = 1 THEN 1 ELSE 0 END,
               has_mute = CASE WHEN bot_posts.has_mute = 1 OR EXCLUDED.has_mute = 1 THEN 1 ELSE 0 END`;
+        const allowPostMerge = tx`
+          ON CONFLICT (team, channel, message_ts) DO UPDATE
+            SET broadcast = CASE WHEN allow_posts.broadcast = 1 OR EXCLUDED.broadcast = 1 THEN 1 ELSE 0 END`;
         if (isPostgres) {
           await tx`
             WITH moved AS (DELETE FROM bot_posts WHERE team = ${team} AND channel = ${from} RETURNING team, message_ts, user_id, root_ts, kind, status_key, broadcast, has_mute, created_at)
@@ -790,10 +805,10 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
             SELECT team, ${target}, message_ts, user_id, root_ts, kind, status_key, broadcast, has_mute, created_at FROM moved
             ${postMerge}`;
           await tx`
-            WITH moved AS (DELETE FROM allow_posts WHERE team = ${team} AND channel = ${from} RETURNING team, message_ts, user_id, mode, root_ts, target, created_at)
-            INSERT INTO allow_posts (team, channel, message_ts, user_id, mode, root_ts, target, created_at)
-            SELECT team, ${target}, message_ts, user_id, mode, root_ts, target, created_at FROM moved
-            ON CONFLICT (team, channel, message_ts) DO NOTHING`;
+            WITH moved AS (DELETE FROM allow_posts WHERE team = ${team} AND channel = ${from} RETURNING team, message_ts, user_id, mode, root_ts, target, created_at, broadcast)
+            INSERT INTO allow_posts (team, channel, message_ts, user_id, mode, root_ts, target, created_at, broadcast)
+            SELECT team, ${target}, message_ts, user_id, mode, root_ts, target, created_at, broadcast FROM moved
+            ${allowPostMerge}`;
           await tx`
             WITH moved AS (DELETE FROM channel_post_grants WHERE team = ${team} AND channel = ${from} RETURNING team, user_id, thread_ts, allowed, epoch, mute_epoch, updated_at)
             INSERT INTO channel_post_grants (team, user_id, channel, thread_ts, allowed, epoch, mute_epoch, updated_at)
@@ -806,9 +821,9 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
             ${postMerge}`;
           await tx`DELETE FROM bot_posts WHERE team = ${team} AND channel = ${from}`;
           await tx`
-            INSERT INTO allow_posts (team, channel, message_ts, user_id, mode, root_ts, target, created_at)
-            SELECT team, ${target}, message_ts, user_id, mode, root_ts, target, created_at FROM allow_posts WHERE team = ${team} AND channel = ${from}
-            ON CONFLICT (team, channel, message_ts) DO NOTHING`;
+            INSERT INTO allow_posts (team, channel, message_ts, user_id, mode, root_ts, target, created_at, broadcast)
+            SELECT team, ${target}, message_ts, user_id, mode, root_ts, target, created_at, broadcast FROM allow_posts WHERE team = ${team} AND channel = ${from}
+            ${allowPostMerge}`;
           await tx`DELETE FROM allow_posts WHERE team = ${team} AND channel = ${from}`;
           await tx`
             INSERT INTO channel_post_grants (team, user_id, channel, thread_ts, allowed, epoch, mute_epoch, updated_at)
