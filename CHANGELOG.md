@@ -6,6 +6,14 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### A change to the root CHANGELOG.md keeps the review
+
+- A commit that changes only test files or the root `CHANGELOG.md` carries
+  the last review, and the gate names it `changelog-only delta`. An exact
+  revert of such a commit carries too, also when the last read covered it.
+- A revert of a covered commit that changed any other file still breaks the
+  carry. Other Markdown, such as a pack's skills, is not quiet.
+
 ### The Slack bridge refuses a canvas write that holds a hub secret
 
 - `slack_create_canvas` and `slack_update_canvas` are refused when the
