@@ -1,20 +1,23 @@
 import { randomBytes } from "node:crypto";
+import type { createAllowRevokes } from "./allow-revokes.ts";
 import type { Counts } from "./counts.ts";
-import { shortcutEventPrefix } from "./events.ts";
+import { allowEventPrefix, shortcutEventPrefix } from "./events.ts";
 import { clickDeadlineMs, homeText, type createHome } from "./home.ts";
 import type { BufferedHub, ShortcutHub } from "./hub-connection.ts";
-import type { createChannelPosts } from "./channel-posts.ts";
+import { channelPostsText, type createChannelPosts } from "./channel-posts.ts";
 import type { createMuteClicks } from "./mute.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import { retrySecondsOf, type SlackCall } from "./slack-api.ts";
-import { isSignedBySlack } from "./slack-signature.ts";
-import type { After, MarkPlace, Store } from "./store.ts";
+import type { SlackSignatures } from "./slack-signature.ts";
+import { allowTargetPattern, markLifetimeMs, type After, type AllowMode, type MarkPlace, type Store } from "./store.ts";
 import { threadOptionLimits, type ThreadOption } from "./wire.ts";
 import { isSlackTs, mayHaveSent, notAfter } from "./writes.ts";
 
 export const shortcutCallback = "hedge_route_to_thread";
 export const broadcastReplyCallback = "hedge_broadcast_reply";
+export const allowCallback = "hedge_allow_thread";
 const shortcutFields = { targetBlock: "hedge_target_block", targetAction: "hedge_target_thread", instructionBlock: "hedge_instruction_block", instructionAction: "hedge_instruction" };
+const allowFields = { modeBlock: "hedge_allow_mode_block", modeAction: "hedge_allow_mode" };
 const shortcutLimits = { pendingMs: 30 * 60_000, pendingPerPerson: 10, pending: 500, pendingChars: 4_000_000, submittedMs: 60 * 60_000, submitted: 5_000, messageText: 40_000, instruction: 3_000, query: 200, preview: 140, settingsMs: 1_000, opensPerPerson: 12, opensWindowMs: 60_000 };
 const shortcutText = {
   offline: "Your Hedge hub is offline. Start your hub and try again.",
@@ -27,12 +30,30 @@ const shortcutText = {
   longInstruction: `Keep the instructions to ${shortcutLimits.instruction} characters.`,
   noText: "Selected message (no text)",
 };
+export const allowText = {
+  older: "Update your Hedge hub with `hedge update` so it can take Allow Hedge to post here, then try again.",
+  expired: "This dialog expired. Close it and choose Allow Hedge to post here again.",
+  pairedAgain: "Your Hedge hub was paired again. Close this dialog and choose Allow Hedge to post here again.",
+  directMessage: "Direct messages are not supported. Use this shortcut in a public or private channel.",
+  externalShared: "External shared channels are not supported for Allow Hedge to post here.",
+  pickMode: "Choose where Hedge may post.",
+  muted: "This thread is muted. Unmute it first, or choose Top-level posts in this channel.",
+};
 
-type Pending = Person & { channel: string; ts: string; threadTs: string; messageText: string; messageUser?: string; messageBotId?: string; messageTruncated: boolean; generation: number; createdAt: number };
-type Selected = Omit<Pending, keyof Person | "generation" | "createdAt"> & { triggerId: string };
-type Hubs = { shortcutHubOf: (person: Person) => ShortcutHub; bufferedHubOf: (person: Person, generation: number) => BufferedHub; listThreads: (person: Person, query: string, generation: number) => Promise<ThreadOption[]> };
+type PendingKind = "route" | "allow";
+type Pending = Person & { kind: PendingKind; inFlight?: boolean; channel: string; ts: string; threadTs: string; messageText: string; messageUser?: string; messageBotId?: string; messageTruncated: boolean; generation: number; createdAt: number };
+type Selected = Omit<Pending, keyof Person | "kind" | "inFlight" | "generation" | "createdAt"> & { triggerId: string };
+type AllowSelected = { triggerId: string; channel: string; ts: string; threadTs: string; extShared: boolean };
+type Opened = { kind: string; view: Record<string, unknown>; nonce?: string };
+type Hubs = {
+  shortcutHubOf: (person: Person) => ShortcutHub;
+  bufferedHubOf: (person: Person, generation: number) => BufferedHub;
+  allowHubOf: (person: Person) => ShortcutHub;
+  bufferedAllowHubOf: (person: Person, generation: number) => BufferedHub;
+  listThreads: (person: Person, query: string, generation: number, replyableOnly?: true) => Promise<ThreadOption[]>;
+};
 type ShortcutOptions = {
-  signingSecret: string;
+  signatures: SlackSignatures;
   team: string;
   store: Store;
   slack: SlackCall;
@@ -42,6 +63,8 @@ type ShortcutOptions = {
   home: Pick<ReturnType<typeof createHome>, "click">;
   mute: Pick<ReturnType<typeof createMuteClicks>, "click"> & { handles: (payload: Record<string, unknown>) => boolean };
   channelPosts: Pick<ReturnType<typeof createChannelPosts>, "handles" | "click" | "shortcut">;
+  allowRevokes: Pick<ReturnType<typeof createAllowRevokes>, "handles" | "click">;
+  allowVisibleReplies: boolean;
   registerPlace: (person: Person, id: string, place: MarkPlace, generation?: number) => void;
   now: () => number;
   monotonic: () => number;
@@ -69,6 +92,11 @@ function parseJson(text: string): unknown {
   } catch {
     return undefined;
   }
+}
+
+function payloadOf(body: string): unknown {
+  const form = new URLSearchParams(body);
+  return body.startsWith("payload=") && form.size === 1 ? parseJson(form.get("payload") ?? "") : undefined;
 }
 
 const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
@@ -164,10 +192,73 @@ function instructionOf(view: Record<string, unknown>) {
 }
 
 const isShortcutView = (view: unknown): view is Record<string, unknown> => isRecord(view) && view.type === "modal" && view.callback_id === shortcutCallback;
+const isAllowView = (view: unknown): view is Record<string, unknown> => isRecord(view) && view.type === "modal" && view.callback_id === allowCallback;
+const sharedChannelPattern = /^[CG][A-Z0-9]{1,30}$/;
 
-export function createShortcuts({ signingSecret, team, store, slack, counts, routes, hubs, home, mute, channelPosts, registerPlace, now, monotonic, after }: ShortcutOptions) {
+function allowSelectedOf(payload: Record<string, unknown>): AllowSelected | undefined {
+  const { trigger_id: triggerId, channel, message } = payload;
+  if (!isText(triggerId) || !isRecord(channel) || typeof channel.id !== "string" || !channelPattern.test(channel.id) || !isRecord(message) || !isSlackTs(message.ts)) return undefined;
+  const threadTs = message.thread_ts === undefined || message.thread_ts === message.ts ? "" : isSlackTs(message.thread_ts) && notAfter(message.thread_ts, message.ts) ? message.thread_ts : undefined;
+  if (threadTs === undefined) return undefined;
+  const extShared = payload.is_ext_shared_channel === true || channel.is_ext_shared === true;
+  return { triggerId, channel: channel.id, ts: message.ts, threadTs, extShared };
+}
+
+function allowTargetOf(view: Record<string, unknown>) {
+  const target = targetOf(view);
+  return target !== undefined && allowTargetPattern.test(target) ? target : undefined;
+}
+
+function allowModeOf(view: Record<string, unknown>): AllowMode | undefined {
+  const option = fieldOf(view, allowFields.modeBlock, allowFields.modeAction)?.selected_option;
+  const value = isRecord(option) ? option.value : undefined;
+  return value === "thread" || value === "channel" ? value : undefined;
+}
+
+const allowModal = (nonce: string, selected: AllowSelected) => ({
+  type: "modal",
+  callback_id: allowCallback,
+  private_metadata: nonce,
+  title: plain("Allow Hedge to post here"),
+  submit: plain("Allow for 25h"),
+  close: plain("Close"),
+  blocks: [
+    {
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        verbatim: true,
+        text: [
+          `*Where:* <#${selected.channel}>`,
+          selected.threadTs ? `*Thread:* the whole thread of message ${selected.threadTs}` : `*Message:* ${selected.ts}`,
+          "*For:* 25 hours",
+          "Anything Hedge posts there is visible to everyone in this channel.",
+          "Hedge does not send the text of the clicked message to your hub.",
+        ].join("\n"),
+      },
+    },
+    { type: "input", block_id: shortcutFields.targetBlock, label: plain("Open T3 Code thread"), element: { type: "external_select", action_id: shortcutFields.targetAction, min_query_length: 0, placeholder: plain("Search open threads...") } },
+    {
+      type: "input",
+      block_id: allowFields.modeBlock,
+      optional: false,
+      label: plain("Where may Hedge post?"),
+      element: {
+        type: "radio_buttons",
+        action_id: allowFields.modeAction,
+        options: [
+          { text: plain("This Slack thread"), value: "thread" },
+          { text: plain("Top-level posts in this channel"), value: "channel" },
+        ],
+      },
+    },
+  ],
+});
+
+export function createShortcuts({ signatures, team, store, slack, counts, routes, hubs, home, mute, channelPosts, allowRevokes, allowVisibleReplies, registerPlace, now, monotonic, after }: ShortcutOptions) {
   const pending = new Map<string, Pending>();
   const submitted = new Map<string, number>();
+  const inFlightSubmits = new Set<string>();
   const opens = new Map<string, number[]>();
   let pendingChars = 0;
   let openBlockedUntil = Number.NEGATIVE_INFINITY;
@@ -182,6 +273,7 @@ export function createShortcuts({ signingSecret, team, store, slack, counts, rou
 
   const forgetOld = () => {
     for (const [nonce, entry] of pending) {
+      if (entry.inFlight) continue;
       if (!isOld(entry.createdAt, shortcutLimits.pendingMs)) break;
       drop(nonce);
     }
@@ -205,72 +297,103 @@ export function createShortcuts({ signingSecret, team, store, slack, counts, rou
     return true;
   };
 
-  const remember = (person: Person, generation: number, { triggerId: _triggerId, ...selected }: Selected) => {
+  const remember = (person: Person, generation: number, kind: PendingKind, { triggerId: _triggerId, ...selected }: Selected) => {
     forgetOld();
-    const theirs = [...pending].filter(([, entry]) => entry.team === person.team && entry.user === person.user);
+    const theirs = [...pending].filter(([, entry]) => entry.team === person.team && entry.user === person.user && !entry.inFlight);
     if (theirs.length >= shortcutLimits.pendingPerPerson && theirs[0]) drop(theirs[0][0]);
-    for (const [oldest] of pending) {
+    for (const [oldest, entry] of pending) {
       if (pending.size < shortcutLimits.pending && pendingChars + selected.messageText.length <= shortcutLimits.pendingChars) break;
-      drop(oldest);
+      if (!entry.inFlight) drop(oldest);
     }
     const nonce = randomBytes(24).toString("base64url");
-    pending.set(nonce, { ...person, ...selected, generation, createdAt: monotonic() });
+    pending.set(nonce, { ...person, ...selected, kind, generation, createdAt: monotonic() });
     pendingChars += selected.messageText.length;
     return nonce;
   };
 
-  const pendingOf = (person: Person, nonce: unknown) => {
+  const pendingOf = (person: Person, nonce: unknown, kind: PendingKind) => {
     forgetOld();
     const entry = typeof nonce === "string" ? pending.get(nonce) : undefined;
-    return entry && entry.team === person.team && entry.user === person.user ? entry : undefined;
+    return entry && entry.team === person.team && entry.user === person.user && entry.kind === kind && !entry.inFlight ? entry : undefined;
   };
 
-  const viewFor = async (person: Person, selected: Selected): Promise<{ kind: string; view: Record<string, unknown>; nonce?: string }> => {
-    const hub = hubs.shortcutHubOf(person);
-    if (hub.state === "ready") {
-      const nonce = remember(person, hub.generation, selected);
-      return { kind: "picker", view: pickerModal(nonce, selected.messageText), nonce };
-    }
-    if (hub.state === "older") return { kind: "older", view: infoModal("Hedge", shortcutText.older) };
+  const hubAway = async (person: Person): Promise<Opened> => {
     const settings = await store.answered(store.settingsOf(person), shortcutLimits.settingsMs).catch(() => undefined);
     if (!settings) return { kind: "unchecked", view: infoModal("Hedge", shortcutText.unchecked) };
     return settings.paired || settings.issued ? { kind: "offline", view: infoModal("Hedge", shortcutText.offline) } : { kind: "unpaired", view: infoModal("Hedge", homeText.unpaired) };
   };
 
-  const open = async (person: Person, selected: Selected) => {
+  const viewFor = async (person: Person, selected: Selected): Promise<Opened> => {
+    const hub = hubs.shortcutHubOf(person);
+    if (hub.state === "ready") {
+      const nonce = remember(person, hub.generation, "route", selected);
+      return { kind: "picker", view: pickerModal(nonce, selected.messageText), nonce };
+    }
+    if (hub.state === "older") return { kind: "older", view: infoModal("Hedge", shortcutText.older) };
+    return hubAway(person);
+  };
+
+  const allowViewFor = async (person: Person, selected: AllowSelected): Promise<Opened> => {
+    if (!sharedChannelPattern.test(selected.channel)) return { kind: "unsupported", view: infoModal("Not supported", allowText.directMessage) };
+    if (selected.extShared) return { kind: "unsupported", view: infoModal("Not supported", allowText.externalShared) };
+    if (!allowVisibleReplies) return { kind: "notAllowed", view: infoModal("Hedge", channelPostsText.notAllowed) };
+    const hub = hubs.allowHubOf(person);
+    if (hub.state !== "ready") return hub.state === "older" ? { kind: "older", view: infoModal("Hedge", allowText.older) } : hubAway(person);
+    const state = await store.answered(store.allowOpenState(person, hub.generation), shortcutLimits.settingsMs).catch(() => undefined);
+    if (!state) return { kind: "unchecked", view: infoModal("Hedge", shortcutText.unchecked) };
+    if (!state.paired) return state.issued ? { kind: "offline", view: infoModal("Hedge", shortcutText.offline) } : { kind: "unpaired", view: infoModal("Hedge", homeText.unpaired) };
+    if (!state.generationAllowed) return { kind: "pairedAgain", view: infoModal("Hedge", allowText.pairedAgain) };
+    if (!state.visibleReplies) return { kind: "optedOut", view: infoModal("Hedge", channelPostsText.optedOut) };
+    const again = hubs.allowHubOf(person);
+    if (again.state !== "ready") return again.state === "older" ? { kind: "older", view: infoModal("Hedge", allowText.older) } : { kind: "offline", view: infoModal("Hedge", shortcutText.offline) };
+    if (again.generation !== hub.generation) return { kind: "pairedAgain", view: infoModal("Hedge", allowText.pairedAgain) };
+    const nonce = remember(person, hub.generation, "allow", { triggerId: selected.triggerId, channel: selected.channel, ts: selected.ts, threadTs: selected.threadTs, messageText: "", messageTruncated: false });
+    return { kind: "picker", view: allowModal(nonce, selected), nonce };
+  };
+
+  const open = async (person: Person, triggerId: string, label: string, viewOf: () => Promise<Opened>) => {
     if (monotonic() < openBlockedUntil || !mayOpen(person)) {
-      counts.wrote("shortcut", "limited");
+      counts.wrote(label, "limited");
       return answer(200);
     }
     const budget = new AbortController();
     const stop = after(clickDeadlineMs, () => budget.abort());
     try {
-      const { kind, view, nonce } = await viewFor(person, selected);
+      const { kind, view, nonce } = await viewOf();
       if (monotonic() < openBlockedUntil || budget.signal.aborted) {
         if (nonce) drop(nonce);
-        counts.wrote("shortcut", budget.signal.aborted ? "failed" : "limited");
+        counts.wrote(label, budget.signal.aborted ? "failed" : "limited");
         return answer(200);
       }
-      const opened = await slack("views.open", { trigger_id: selected.triggerId, view }, budget.signal);
+      const opened = await slack("views.open", { trigger_id: triggerId, view }, budget.signal);
       if (!opened.ok && opened.error === "ratelimited") {
         openBlockedUntil = Math.max(openBlockedUntil, monotonic() + retrySecondsOf(opened.retryAfter) * 1000);
         counts.add("slackRateLimited");
       }
       if (!opened.ok && nonce && !mayHaveSent(opened) && opened.error !== "budget") drop(nonce);
-      counts.wrote("shortcut", opened.ok ? kind : "failed");
+      counts.wrote(label, opened.ok ? kind : "failed");
     } finally {
       stop();
     }
     return answer(200);
   };
 
+  const queryOf = (payload: Record<string, unknown>) => (typeof payload.value === "string" ? safeSlice(payload.value.replace(controlCharacters, " ").trim(), shortcutLimits.query).toWellFormed() : "");
+  const optionsOf = (options: ThreadOption[]) => Response.json({ options: options.map(({ value, label }) => ({ text: { type: "plain_text", text: label, emoji: true }, value })) });
+
   const suggest = async (payload: Record<string, unknown>) => {
     const person = actorOf(payload, team);
-    const entry = person && payload.action_id === shortcutFields.targetAction && isShortcutView(payload.view) ? pendingOf(person, payload.view.private_metadata) : undefined;
+    const entry = person && payload.action_id === shortcutFields.targetAction && isShortcutView(payload.view) ? pendingOf(person, payload.view.private_metadata, "route") : undefined;
     if (!person || !entry) return noOptions();
-    const query = typeof payload.value === "string" ? safeSlice(payload.value.replace(controlCharacters, " ").trim(), shortcutLimits.query).toWellFormed() : "";
-    const options = await hubs.listThreads(person, query, entry.generation);
-    return Response.json({ options: options.map(({ value, label }) => ({ text: { type: "plain_text", text: label, emoji: true }, value })) });
+    const options = await hubs.listThreads(person, queryOf(payload), entry.generation);
+    return optionsOf(options);
+  };
+
+  const suggestAllow = async (payload: Record<string, unknown>) => {
+    const person = trustedActorOf(payload, team);
+    const entry = person && payload.action_id === shortcutFields.targetAction && isAllowView(payload.view) ? pendingOf(person, payload.view.private_metadata, "allow") : undefined;
+    if (!person || !entry) return noOptions();
+    return optionsOf(await hubs.listThreads(person, queryOf(payload), entry.generation, true));
   };
 
   const submit = (payload: Record<string, unknown>) => {
@@ -281,7 +404,7 @@ export function createShortcuts({ signingSecret, team, store, slack, counts, rou
     const submission = eventKey(person, view.id);
     if (submitted.has(submission)) return answer(200);
     const nonce = view.private_metadata;
-    const entry = pendingOf(person, nonce);
+    const entry = pendingOf(person, nonce, "route");
     if (!entry || typeof nonce !== "string") return replaced("Expired", shortcutText.expired);
     const hub = hubs.bufferedHubOf(person, entry.generation);
     if (hub === "replaced") {
@@ -315,29 +438,99 @@ export function createShortcuts({ signingSecret, team, store, slack, counts, rou
     const place = { channel: entry.channel, ts: entry.ts, threadTs: entry.threadTs };
     if (!routes.deliver(person.user, { type: "event", id, team, event }, { generation: entry.generation, requireShortcuts: true, place })) return replaced("Could not send", shortcutText.notSent);
     registerPlace(person, id, place, entry.generation);
+    remembered(submission);
+    counts.received(shortcutCallback);
+    return answer(200);
+  };
+
+  const remembered = (submission: string) => {
     const oldest = submitted.keys().next();
     if (submitted.size >= shortcutLimits.submitted && !oldest.done) submitted.delete(oldest.value);
     submitted.set(submission, monotonic());
-    counts.received(shortcutCallback);
-    return answer(200);
+  };
+
+  const hubRefusal = (hub: BufferedHub, nonce: string) => {
+    drop(nonce);
+    if (hub === "replaced") return replaced("Hub paired again", allowText.pairedAgain);
+    return replaced("Hedge", hub === "older" ? allowText.older : shortcutText.offline);
+  };
+
+  const submitAllow = async (payload: Record<string, unknown>) => {
+    const person = trustedActorOf(payload, team);
+    const { view } = payload;
+    if (!person || !isAllowView(view) || typeof view.id !== "string" || !viewIdPattern.test(view.id)) return answer(400);
+    forgetOld();
+    const submission = eventKey(person, view.id);
+    if (submitted.has(submission) || inFlightSubmits.has(submission)) return answer(200);
+    const nonce = view.private_metadata;
+    const entry = pendingOf(person, nonce, "allow");
+    if (!entry || typeof nonce !== "string") return replaced("Expired", allowText.expired);
+    const target = allowTargetOf(view);
+    if (!target) return fieldError(shortcutFields.targetBlock, shortcutText.pickThread);
+    const mode = allowModeOf(view);
+    if (!mode) return fieldError(allowFields.modeBlock, allowText.pickMode);
+    if (!allowVisibleReplies) {
+      drop(nonce);
+      return replaced("Hedge", channelPostsText.notAllowed);
+    }
+    const hub = hubs.bufferedAllowHubOf(person, entry.generation);
+    if (hub !== "ready") return hubRefusal(hub, nonce);
+    inFlightSubmits.add(submission);
+    entry.inFlight = true;
+    try {
+      const state = await store.answered(store.allowOpenState(person, entry.generation, mode === "thread" ? { channel: entry.channel, rootTs: entry.threadTs || entry.ts } : undefined), shortcutLimits.settingsMs).catch(() => undefined);
+      if (!allowVisibleReplies) return replaced("Hedge", channelPostsText.notAllowed);
+      if (!state) return replaced("Hedge", shortcutText.unchecked);
+      if (!state.paired) return replaced("Hedge", state.issued ? shortcutText.offline : homeText.unpaired);
+      if (!state.generationAllowed) return replaced("Hub paired again", allowText.pairedAgain);
+      if (!state.visibleReplies) return replaced("Hedge", channelPostsText.optedOut);
+      if (mode === "thread" && state.muted) return replaced("Thread is muted", allowText.muted);
+      const again = hubs.bufferedAllowHubOf(person, entry.generation);
+      if (again !== "ready") return hubRefusal(again, nonce);
+      const submittedAt = Math.floor(now() / 1000);
+      const expiresAt = submittedAt * 1000 + markLifetimeMs;
+      const placeThreadTs = mode === "channel" ? "" : entry.threadTs;
+      const id = `${allowEventPrefix}${view.id}`;
+      const event = { type: allowCallback, team, user: person.user, channel: entry.channel, ts: entry.ts, ...(placeThreadTs ? { thread_ts: placeThreadTs } : {}), mode, target, submitted_at: submittedAt, expires_at: expiresAt };
+      const place: MarkPlace = { channel: entry.channel, ts: entry.ts, threadTs: placeThreadTs, allow: { mode, target, expiresAt } };
+      if (!routes.deliver(person.user, { type: "event", id, team, event }, { generation: entry.generation, requireShortcuts: true, requireAllowTargets: true, place })) return replaced("Could not send", shortcutText.notSent);
+      registerPlace(person, id, place, entry.generation);
+      remembered(submission);
+      counts.received(allowCallback);
+      return answer(200);
+    } finally {
+      entry.inFlight = false;
+      drop(nonce);
+      forgetOld();
+      inFlightSubmits.delete(submission);
+    }
   };
 
   return {
     async interact(request: Request) {
       const body = await request.text();
-      if (!isSignedBySlack(request.headers, body, signingSecret, now())) return answer(401);
-      const payload = parseJson(new URLSearchParams(body).get("payload") ?? "");
+      if (!signatures.isSigned(request.headers, body)) return answer(401);
+      const payload = payloadOf(body);
       if (!isRecord(payload)) return answer(400);
+      if (!signatures.takeOnce(request.headers)) return payload.type === "block_suggestion" ? noOptions() : answer(401);
       if (payload.type === "message_action" && payload.callback_id === broadcastReplyCallback) return channelPosts.shortcut(payload);
       if (payload.type === "message_action" && payload.callback_id === shortcutCallback) {
         const person = actorOf(payload, team);
         const selected = selectedOf(payload);
-        return person && selected ? open(person, selected) : answer(400);
+        return person && selected ? open(person, selected.triggerId, "shortcut", () => viewFor(person, selected)) : answer(400);
       }
+      if (payload.type === "message_action" && payload.callback_id === allowCallback) {
+        const person = trustedActorOf(payload, team);
+        const selected = allowSelectedOf(payload);
+        return person && selected ? open(person, selected.triggerId, "allowShortcut", () => allowViewFor(person, selected)) : answer(400);
+      }
+      if (payload.type === "block_suggestion" && isAllowView(payload.view)) return suggestAllow(payload);
+      if (payload.type === "view_submission" && isAllowView(payload.view)) return submitAllow(payload);
       if (payload.type === "block_suggestion") return suggest(payload);
       if (payload.type === "view_submission") return submit(payload);
       if (mute.handles(payload)) return mute.click(payload);
       if (channelPosts.handles(payload)) return channelPosts.click(payload);
+      if (allowRevokes.handles(payload)) return allowRevokes.click(payload);
       return home.click(payload);
     },
     sweep: forgetOld,

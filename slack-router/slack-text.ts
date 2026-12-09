@@ -22,7 +22,7 @@ export const isDnsHostname = (value: string) => value.length <= 253 && dnsName.t
 
 export const slackText = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
-export const shownPartOf = (label: string) => label.replace(controlCharacters, "").replace(formatCharacters, " ");
+const shownPartOf = (label: string) => label.replace(controlCharacters, "").replace(formatCharacters, " ");
 
 const formatCharacter = /\p{Cf}/u;
 export const fixedLinkLabel = "Open link";
@@ -37,12 +37,12 @@ export function slackLinkLabel(label: string) {
 
 type LinkCheck = (url: URL) => boolean;
 
-export function allowsLinkTo(hosts: Iterable<string>): LinkCheck {
+function allowsLinkTo(hosts: Iterable<string>): LinkCheck {
   const allowed = new Set(hosts);
   return (url) => allowed.has(url.hostname) && (url.hostname !== "github.com" || githubRepositoryPage.test(url.pathname));
 }
 
-export function checkedHref(url: string, allowsLink: LinkCheck) {
+function checkedHref(url: string, allowsLink: LinkCheck) {
   const parsed = URL.parse(url);
   if (!parsed || parsed.protocol !== "https:" || parsed.username || parsed.password || !allowsLink(parsed) || unsafeInLink.test(parsed.href)) return undefined;
   return parsed.href.replaceAll("&", "&amp;");
@@ -78,7 +78,7 @@ type Found = { token: Token; end: number };
 type PostState = { allowsLink: LinkCheck; links: number; linkLimit: number; mentions: Set<string>; onLink?: (raw: string, href: string) => void };
 
 const userMention = /^@[UW][A-Z0-9]{8,15}$/;
-export const isUserMention = (inner: string) => userMention.test(inner);
+const isUserMention = (inner: string) => userMention.test(inner);
 const httpsPrefix = /^https:\/\//i;
 const wordBeforeLink = /[A-Za-z0-9_[<]/;
 const whiteSpace = /\s/;

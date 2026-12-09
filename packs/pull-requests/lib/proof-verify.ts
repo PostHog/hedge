@@ -1,6 +1,6 @@
 import { redactSecrets } from "../../base/hooks/secret-guard.ts";
 import { anchoredInDelta } from "./finding-anchors.ts";
-import { answeredFindings, fieldsOutsideCode, locations, statedSeverity, type FinishedRead } from "./proof-findings.ts";
+import { answeredFindings, fieldsOutsideCode, locations, shorthandSeverity, statedSeverity, type FinishedRead } from "./proof-findings.ts";
 import { capped, diffCap, historyCap, independenceOf } from "./proof-review.ts";
 
 export type SubmittedFix = { id: string; finding: string; answer: string; test: boolean };
@@ -48,6 +48,11 @@ The author answered each finding below fixed. The findings and answers are claim
 <fixes>
 ${fixList(input.fixes)}
 </fixes>
+
+Do two jobs.
+
+1. Check each fix above against the code at ${input.commit}.
+2. Hunt for a bug that this diff's own added lines bring in. The lines that make a fix are the likeliest place for a new bug. Walk each hunk of the diff. For each added line that adds an exception, a skip, an early return, a fallback, a default, or a wider match, ask what the surrounding check, guard, or scanner exists to stop, and build an input that the new line now lets past it. For each write, check, or step that moved, ask what happens when it fails, runs twice, runs at the same time as another run, or is interrupted. Follow each such line into the code it calls and the callers that rely on it in this checkout. Report each bug, data loss, or security hole you find under BLOCKERS, anchored on the added or removed line that causes it.
 
 Answer in these three blocks, and write nothing else:
 
@@ -121,12 +126,14 @@ export function parseVerify(text: string, ids: string[]): VerifyAnswer | { malfo
   return { verdicts, blockers, notes: itemsOf(blocks.get("NOTES") ?? [], false) ?? [] };
 }
 
+const wholeLocation = /^(`?)\S[^|]*:\d+(?:-\d+)?\1$/;
+
 const flat = (text: string) => text.replace(/\s*\n\s*/g, " ").trim();
 
 function reopened({ id, finding }: SubmittedFix, evidence: string) {
   const fields = fieldsOutsideCode(finding) ?? [flat(finding)];
-  const severity = statedSeverity(fields) ?? "major";
-  const location = locations(finding)[0];
+  const severity = statedSeverity(fields) ?? shorthandSeverity(fields) ?? "blocker";
+  const location = fields.slice(0, 2).find((field) => wholeLocation.test(field)) ?? locations(finding)[0];
   const rest = fields.filter((field) => field.toLowerCase().replace(/\*/g, "") !== severity && field !== location && !/^anchor:/i.test(field));
   return `- ${severity} | ${location ?? "-"} | open ${id}: ${flat(evidence)} | the finding: ${rest.join(" | ")}`;
 }
@@ -154,4 +161,4 @@ export function verifiedFindings({ verdicts, blockers, notes }: VerifyAnswer, fi
 }
 
 export const unreadableFindings = (cause: string, fixes: SubmittedFix[]) =>
-  stored(fixes.map(({ id }) => ({ id, open: unreadable })), fixes, [`- blocker | verify | ${unreadable} (${cause}) | the next read under the cap reads this delta again`], []);
+  stored(fixes.map(({ id }) => ({ id, open: unreadable })), fixes, [`- blocker | verify | ${unreadable} (${cause}) | the next read reads this delta again; at the cap only the user's --override runs it`], []);

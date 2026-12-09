@@ -11,7 +11,7 @@ const testsBlock = /^\s*(?:#+\s*)?\**TESTS\b/;
 const testsHeading = /^\s*(?:#+\s*)?\**TESTS\**:?\**\s*$/;
 const listItem = /^\s*(?:[-*]|\d+[.)])\s+(.*)/;
 const severityField = /^\**(blocker|major|minor|nit)\**$/i;
-const severityShorthand = /^\**(?:minor|nit)(?:[,:]\**|\**[,:])\s/i;
+const severityShorthand = /^\**(minor|nit)(?:[,:]\**|\**[,:])\s/i;
 
 function closingRun(line: string, size: number, from: number) {
   let at = from;
@@ -43,6 +43,8 @@ export const fieldsOutsideCode = (text: string) => {
 };
 
 const itemFields = (text: string) => listItem.exec(text.split("\n")[0]!)?.[1]?.split("|").map((field) => field.trim());
+
+export const shorthandSeverity = (fields: string[]) => severityShorthand.exec(fields.join("|"))?.[1]?.toLowerCase();
 
 export const statedSeverity = (fields: string[]) => fields.slice(0, Math.min(2, fields.length - 1)).map((field) => severityField.exec(field)?.[1]?.toLowerCase()).find(Boolean);
 
@@ -137,11 +139,19 @@ export type Answer = { verdict: "fixed" | "rejected" | "known"; text: string };
 
 const listMark = /^[^\S\n]*(?:[-*]|\d+[.)])[^\S\n]+/;
 
+export const triageRule = `Triage each finding by this rule:
+- Fix only a blocker or major whose trigger a normal user meets, such as at a security boundary or on hostile input the code reaches. Name the trigger.
+- Reject every other finding in one line that says why its trigger does not hold. No fix, no test.
+- After read 2, add no new mechanism for a finding: revert the fix, cut the scope, or answer known.
+- Fix everything from one read, get CI green on it, then run one verify read.
+- NOTES, minors, nits, and TESTS items after round 1 need no answer.
+- At the cap, revert the failed fix or list the major under Known issues; an open blocker is one question to the user. After a revert, answer the original finding again.`;
+
 export function answerNumbers(findings: string) {
   const items = reviewedItems(findings);
   if (!items.length) return "";
   const lines = items.map(({ text, test, note }, index) => `${index + 1}. ${note ? "anchor check note, no answer needed: " : test ? "TESTS: " : ""}${text.replace(listMark, "").split("\n").join("\n   ")}`);
-  return ["Answer each finding by these numbers, in hedge proof respond:", ...lines].join("\n");
+  return ["Answer each finding by these numbers, in hedge proof respond:", ...lines, triageRule].join("\n");
 }
 
 export function numbersPast(findings: string, responses: string) {

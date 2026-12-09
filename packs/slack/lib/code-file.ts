@@ -1,5 +1,5 @@
-import { closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readdirSync, readSync, rmdirSync, type Stats, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readSync, rmdirSync, type Stats, unlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { Interrupted } from "./secret.ts";
 import type { Sleep } from "./slack.ts";
 
@@ -42,8 +42,12 @@ function isFolder(path: string) {
   }
 }
 
+export const pairingInbox = (stateDir: string) => join(dirname(stateDir), "slack-pair");
+
 export function codeFiles(stateDir: string, sleep: Sleep, refused: (codeFile: string) => void): CodeFiles {
-  const dir = mkdtempSync(join(stateDir, attemptPrefix));
+  const inbox = pairingInbox(stateDir);
+  mkdirSync(inbox, { recursive: true, mode: 0o700 });
+  const dir = mkdtempSync(join(inbox, attemptPrefix));
   const made = lstatSync(dir);
   let asked = 0;
   let closed = false;
