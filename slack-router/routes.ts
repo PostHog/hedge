@@ -8,11 +8,11 @@ export const bufferBytesLimit = 2 * 1024 * 1024;
 
 export type Person = { team: string; user: string };
 export type EventFrame = Extract<RouterToHub, { type: "event" }>;
-export type Delivery = { generation?: number; requireShortcuts?: true; place?: MarkPlace };
-export type Capabilities = { shortcuts: boolean };
+export type Delivery = { generation?: number; requireShortcuts?: true; requireAllowTargets?: true; place?: MarkPlace };
+export type Capabilities = { shortcuts: boolean; allowTargets: boolean };
 
 type Outstanding = Delivery & { id: string; text: string; bytes: number; receivedAt: number };
-type Route = { person: Person; generation: number; doubts: Set<{ generation: number }>; fences: Set<{ generation: number }>; socket?: FrameSocket; shortcuts: boolean; disconnectedAt: number; buffer: Outstanding[] };
+type Route = { person: Person; generation: number; doubts: Set<{ generation: number }>; fences: Set<{ generation: number }>; socket?: FrameSocket; shortcuts: boolean; allowTargets: boolean; disconnectedAt: number; buffer: Outstanding[] };
 
 export const keyOf = ({ team, user }: Person) => JSON.stringify([team, user]);
 export const eventKey = ({ team, user }: Person, id: string) => JSON.stringify([team, user, id]);
@@ -35,11 +35,11 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
     counts.add("dropped", route.buffer.length - kept.length);
     route.buffer = kept;
   };
-  const takes = (route: Route, outstanding: Outstanding) => outstanding.requireShortcuts !== true || route.shortcuts;
+  const takes = (route: Route, outstanding: Outstanding) => (outstanding.requireShortcuts !== true || route.shortcuts) && (outstanding.requireAllowTargets !== true || route.allowTargets);
 
   const routeOf = (person: Person) => {
     const key = keyOf(person);
-    const route = routes.get(key) ?? { person: { team: person.team, user: person.user }, generation: 0, doubts: new Set(), fences: new Set(), shortcuts: false, disconnectedAt: Number.NEGATIVE_INFINITY, buffer: [] };
+    const route = routes.get(key) ?? { person: { team: person.team, user: person.user }, generation: 0, doubts: new Set(), fences: new Set(), shortcuts: false, allowTargets: false, disconnectedAt: Number.NEGATIVE_INFINITY, buffer: [] };
     routes.set(key, route);
     return route;
   };
@@ -49,6 +49,7 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
     const previous = route.socket;
     route.socket = undefined;
     route.shortcuts = false;
+    route.allowTargets = false;
     route.disconnectedAt = now();
     return previous;
   };
@@ -65,7 +66,7 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
   };
 
   return {
-    attach(person: Person, generation: number, socket: FrameSocket, greet: () => void, capabilities: Capabilities = { shortcuts: false }): "attached" | "superseded" | "doubted" {
+    attach(person: Person, generation: number, socket: FrameSocket, greet: () => void, capabilities: Capabilities = { shortcuts: false, allowTargets: false }): "attached" | "superseded" | "doubted" {
       const route = routeOf(person);
       if (generation < route.generation) return "superseded";
       if ([...route.doubts, ...route.fences].some((newer) => generation < newer.generation)) return "doubted";
@@ -73,6 +74,7 @@ export function createRoutes(now: () => number, counts: Counts, highestStoredGen
       const previous = route.socket;
       route.socket = socket;
       route.shortcuts = capabilities.shortcuts;
+      route.allowTargets = capabilities.allowTargets;
       if (previous && previous !== socket) {
         previous.close(4000, "replaced");
         replaced(person);

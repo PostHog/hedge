@@ -622,10 +622,29 @@ describe("hedge slack-trigger run", () => {
     });
   }
 
-  const writeLegacy = (home: string, fixture: "atCall" | "afterLostAnswer") => {
+  test("a mark the old Slack app lost T3's answer for, saved next to a plain reply token from an earlier Hedge, starts no second thread", async () => {
+    const hedge = boxRun();
+    const hub = await pairedHub([ownMark("1.1"), ownMark("500.1")], () => ({ run: hedge.run }));
+    hub.deps.env = hub.env({ "hub.boxTemplate": "devbox" });
+    const plain = "b".repeat(64);
+    writeLegacy(hub.home, "afterLostAnswer", { replyTokens: { [plain]: { eventId: "Ev0", team: "T0TEAM", user: ownerId, expiresAt: Date.now() + 3_600_000 } } });
+    const told = hub.router.slackApi.holdBot("chat.postEphemeral");
+    const end = await hub.start();
+    await hub.mark("1.1");
+    await hub.mark("500.1");
+    await told.callArrived;
+    told.release();
+    await end();
+
+    expect(boxLaunches(hedge)).toEqual([expect.stringContaining("message 500.1")]);
+    expect(hub.deps.printed.filter((line) => line.includes("C1:1.1: your old Slack app may have started a T3 thread"))).toHaveLength(1);
+    expect(readFileSync(statePath(hub.home), "utf8")).not.toContain(plain);
+  });
+
+  const writeLegacy = (home: string, fixture: "atCall" | "afterLostAnswer", extra: object = {}) => {
     const path = statePath(home);
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, JSON.stringify(JSON.parse(readFileSync(join(import.meta.dir, "fixtures/main-box-launch-lost.json"), "utf8"))[fixture]));
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(join(import.meta.dir, "fixtures/main-box-launch-lost.json"), "utf8"))[fixture], ...extra }));
   };
 
   for (const slowMs of [1_000, 299_000]) {

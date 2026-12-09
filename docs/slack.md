@@ -445,6 +445,12 @@ to update the router. It saves the token, the scopes Slack named, the hub's
 credential for the router, and the hub's signing key in
 `~/.config/hedge/secrets/slack/shared`, readable only by you. When a check fails, or you stop, it saves nothing.
 
+Keep that file private. With `reactions:read`, the user token reads the text
+of messages in the channels you are in, not only your marks. Pairing again
+does not end a leaked token. To end it, remove the app from your Slack apps,
+or revoke the token with Slack's
+[`auth.revoke`](https://docs.slack.dev/reference/methods/auth.revoke/) method.
+
 Pairing again replaces the hub's earlier pairing in this file. When the new
 pairing is with the same router, for the same Slack workspace and person, the
 router stops the old one once the new one connects. With a persistent database,
@@ -694,11 +700,21 @@ command and the time the token ends. The token works for that mark only, and
 ends 25 hours after your mark, as the mark does in the router. A thread that a
 capture or a box started gets no token. A thread gets no token
 either when the trigger could not open its reply socket; the hub log says
-why. A retry of the same start keeps its token. The trigger keeps the tokens
-in `~/.local/state/hedge/slack/slack-trigger.json` and drops each one once it
-ends, and every token of another Slack person.
+why. A retry of the same start keeps its token. After a restart, the trigger
+no longer knows the token, so a retry gets a new one, and the earlier token
+keeps working for the same thread. The trigger saves only the SHA-256 of each
+token, under `replyTokenHashes` in
+`~/.local/state/hedge/slack/slack-trigger.json`, and drops each one once it
+ends, and every token of another Slack person. It reads the hashes from that
+file once, when it starts, and accepts only those and the tokens it makes
+after that: a hash that something else writes into the file later posts
+nothing. A file from an earlier Hedge holds plain tokens under `replyTokens`.
+The trigger replaces each with its SHA-256 at the first read, and the tokens
+keep working. An earlier Hedge reads no `replyTokenHashes`, so after a
+rollback the threads of live marks cannot reply until you mark again.
 
-The prompt names the token once, with the exact command to reply. It points
+The prompt names the token once, with the exact command to reply, and the
+thread saves one copy of it in a token file, as below. The prompt points
 the thread to the `slack-reply` skill, which every machine with the Slack pack
 gets. The skill holds each `hedge slack-reply` command, its limits, the
 Slack format, and what each answer means. With visible replies on,
@@ -716,8 +732,34 @@ stays in the thread's workspace. The reply never goes in an argument or a
 heredoc:
 
 ```sh
-hedge slack-reply --token <token> < slack-reply-<from the prompt>.md
+hedge slack-reply --token-file ~/.local/state/hedge/reply-tokens/<from the prompt>.txt < slack-reply-<from the prompt>.md
 ```
+
+The token goes in a file too. The thread saves it once, with its file tool, to
+the new file `~/.local/state/hedge/reply-tokens/<16 hexadecimal
+characters>.txt` that its prompt names, and passes that file with
+`--token-file`. The file is outside every checkout, so `git add` never picks
+it up. The command reads it with one open of a regular file, reads at most 80
+bytes, and refuses a link, a pipe, or a folder. Each `hedge apply` sets
+`~/.local/state/hedge`, which holds that folder, to mode 700, so no other
+account on the machine can open a file in it, whatever mode the file tool
+gives the file. When the file holds a token and others could read it,
+the command also makes the file readable by you only. It changes the mode of
+no file that holds no token. Each file holds one token,
+which ends with its mark, and Hedge does not delete the file. The command
+refuses `--token` in an argument, where the process list shows it. When the
+file gives no token, the command stops where it runs, with a line that names
+no path, and sends nothing.
+
+On a node, the command reads the token file and the text, and checks them as
+the hub does. Then it sends the token to the hub as the first line of
+standard input, with `--token-file -`, so the token is in no argument on the
+node, on the SSH hop, or on the hub. The hub and its nodes must run a Hedge
+with `--token-file`: an earlier hub refuses it, and an earlier node refuses
+the command that a newer prompt names. Each stops with its usage line and
+sends no token. Update the hub and its nodes in the same rollout. After a
+rollback, a thread whose prompt names `--token-file` cannot reply until you
+mark again.
 
 On a node of `slack.nodes`, the command runs on the hub over SSH. On the hub,
 it sends the reply to the trigger through the socket
@@ -727,6 +769,46 @@ characters, holds more than 16 KiB, is longer than 3,000 characters once
 rendered for Slack, holds a reply token, or looks like it holds a secret. Right before the post, the trigger checks the token, its
 owner and its end, that the hub was not paired again since, and that visible
 replies are still on for you. The router checks again before it posts.
+
+The secret check also reads the reply without invisible format characters,
+and with each long base64 or hex run decoded, also when it is wrapped or split
+by spaces. The trigger also refuses a reply that holds a value from a file in
+`~/.config/hedge/secrets/`: plain, base64, base64url, hex or reversed. It reads
+every value of 8 characters or more, the password in a URL, and each value of
+an env file. It skips the public fields of the pairing (`router`, `team`,
+`user` and `signingKey`), and links and other files that are not regular
+files. When it cannot read that folder, it sends no text; a reaction still
+goes out. The hub log names the Slack thread of each write, and the T3 thread
+when Slack shows its link too. It never names the token.
+
+A canvas write through the MCP gateway's Slack bridge gets the same value
+check: `slack_create_canvas` and `slack_update_canvas` are refused when any
+text in the call, a member name, or all of its texts joined, holds a value
+from `~/.config/hedge/secrets/slack/`, such as the pairing's user token,
+router credential or private signing key. No value enters the gateway's
+container. The hub writes a digest of each value to
+`~/.local/share/hedge/secret-digests/slack.json`: its length, a salted
+SHA-256 digest, and a 20-bit rolling fingerprint that picks which windows of
+the text to hash. The salt and the fingerprint's base stay the same across
+writes, held in `~/.local/state/hedge/secret-digests-key.json`, which the
+container never sees, so a refresh of unchanged secrets writes the same
+entries and a reader of many refreshes learns nothing new. The hub writes
+the file at each install of the gateway and after each write of a Slack secret through the Slack pack, such as a pairing
+or a credential renewal. A Slack secret write first removes the file, so a
+write that fails before its digests are written leaves canvas writes
+refused until the next refresh. One lock covers each secret write and each
+refresh, so an install never replaces the digests of a newer secret with
+older ones. When the gateway has Hedge's Slack bridge
+registered and turned on, its container reads that folder through a
+read-only mount. Registering the bridge restarts the gateway with the mount,
+and install drops the mount once the bridge is gone or turned off. Install
+refuses the folder when it is a link. The bridge decodes each text as the
+reply path does and compares each window of a value's length with the
+digests. When the bridge cannot read the digests, or the container lacks the
+mount, it refuses the canvas write; reads and drafts still go through. A
+value split by spaces or across several calls passes the check. A Slack
+secret written another way, such as by hand, gets its digest at the next
+install.
 
 The reply shows in full, without "Show more". Write it in Markdown. Slack
 shows a heading as bold text, a line that starts with `- ` or `* ` as a
@@ -776,7 +858,7 @@ for you in the Slack thread, instead of posting another message. It sends the
 new text on standard input, with the ts that `hedge slack-reply` printed:
 
 ```sh
-hedge slack-reply edit <message_ts> --token <token> < slack-reply-<from the prompt>.md
+hedge slack-reply edit <message_ts> --token-file ~/.local/state/hedge/reply-tokens/<from the prompt>.txt < slack-reply-<from the prompt>.md
 ```
 
 The token or the ts may come first. The command and the trigger check the new
@@ -812,10 +894,10 @@ show neither **Mute** nor **Allow channel posts**). Only you can use it. After y
 thread may also post a reply to the channel:
 
 ```sh
-hedge slack-reply --broadcast --token <token> < slack-reply-<from the prompt>.md
+hedge slack-reply --broadcast --token-file ~/.local/state/hedge/reply-tokens/<from the prompt>.txt < slack-reply-<from the prompt>.md
 ```
 
-`--broadcast` may come before or after `--token`. The answer is `Posted the
+`--broadcast` may come before or after `--token-file`. The answer is `Posted the
 reply in the Slack thread and channel.` Without your choice, the router
 answers `channel posts are not allowed for this thread` and posts nothing.
 The button then turns into **Stop channel posts**, which turns them off
@@ -826,8 +908,11 @@ skill tell the thread to use `--broadcast` only when you allowed channel posts
 and asked for a copy in the channel.
 
 To send one reply to the channel yourself, use the **Send reply to channel**
-message shortcut on a reply that your Hedge posted in the thread. It needs no
-**Allow channel posts** choice, since you send your own reply.
+message shortcut on a reply that your Hedge posted in the thread. Slack then
+shows that same reply in the channel too, and Hedge posts no copy. It needs no
+**Allow channel posts** choice, since you send your own reply. After that, an
+edit of the reply needs **Allow channel posts**, as for any reply that went to
+the channel.
 
 A follow-up in the same Slack thread gives the T3 thread a new token, and its
 prompt says to use it. When the router refuses a write as `denied` or
@@ -886,8 +971,8 @@ reaction, and it cannot add the shared app's own `:eyes:`,
 `:hourglass_flowing_sand:` or `:white_check_mark:`.
 
 ```sh
-hedge slack-reply react <emoji> --token <token>
-hedge slack-reply status --token <token> < slack-status-<from the prompt>.md
+hedge slack-reply react <emoji> --token-file ~/.local/state/hedge/reply-tokens/<from the prompt>.txt
+hedge slack-reply status --token-file ~/.local/state/hedge/reply-tokens/<from the prompt>.txt < slack-status-<from the prompt>.md
 ```
 
 On a node of `slack.nodes`, these commands run on the hub over SSH, as
@@ -920,15 +1005,17 @@ stop posting in Slack then, until you tell it to unmute.
 To turn the posts back on, tell the T3 thread to unmute. It runs:
 
 ```sh
-hedge slack-reply unmute --token <token> [--key <key>]
+hedge slack-reply unmute --token-file ~/.local/state/hedge/reply-tokens/<from the prompt>.txt [--key <key>]
 ```
 
 The command makes a new unmute key when `--key` is left out. When the outcome
 is unknown, it prints `Retry with --key <key>`, so a retry with that key
 unmutes only once. The key is 32 lowercase hexadecimal characters, so a reply
 token, which has 64, never passes as a key. The command and the hub also
-refuse a key that is part of a reply token. No log names the key or the
-token. Unmute works at every `slack.verbosity`. A token ends 25 hours after
+refuse a key that is part of the request's own reply token. The hub sends the
+router only the first 32 characters of the key's SHA-256, so the router never
+stores part of a token. A retry with `--key` across a hub update from an
+earlier Hedge, which sent the key itself, counts as a new unmute. No log names the key or the token. Unmute works at every `slack.verbosity`. A token ends 25 hours after
 your mark: after that, mention Hedge in the Slack thread first, so the T3
 thread gets a new token to unmute with.
 

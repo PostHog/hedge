@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { SQL, type Socket } from "bun";
+import { allowStoreCases, openAllowStore } from "./allow-store-cases.ts";
 import { appMention, channelIdChanged, homeClick, homeOpened, messageShortcut, muteClick, reactionAdded, viewSubmission } from "./fake-slack.ts";
 import { issuedAtOf, muteKeyOf, signMute } from "./mute-button.ts";
 import { markSweepIntervalMs } from "./router.ts";
@@ -25,7 +26,7 @@ const restart = (one: TestRouter) => {
   return router(one.clock.now());
 };
 beforeEach(async () => {
-  await admin`DROP TABLE IF EXISTS marks, shortcut_marks, user_settings, unmarked_pairings, mark_status, muted_threads, unmute_keys, channel_aliases, bot_posts, channel_post_grants`;
+  await admin`DROP TABLE IF EXISTS marks, shortcut_marks, user_settings, unmarked_pairings, mark_status, muted_threads, unmute_keys, channel_aliases, bot_posts, channel_post_grants, allow_marks, allow_posts`;
   await admin`DROP FUNCTION IF EXISTS hold_mark(), note_timeout(), refuse_generation_two(), refuse_unmarked(), note_status_change(), pause_insert() CASCADE`;
   await admin`DROP TABLE IF EXISTS timeouts_seen, status_changes`;
 });
@@ -1738,6 +1739,28 @@ describe("muted threads on Postgres", () => {
     expect(await store.botPostOf(person.team, "G0000000001", "1700000100.000001")).toEqual({ ...botPost("C0000000001", "1700000100.000001"), createdAt: start });
   });
 
+  test("a broadcast mark after a channel ID change finds a bot post by its old or its new ID and marks only that post", async () => {
+    const { store } = await openMuteStore();
+    await store.recordBotPost(botPost("G0000000001", "1700000100.000001"));
+    await store.recordBotPost(botPost("G0000000001", "1700000100.000002"));
+    await store.recordBotPost(botPost("C0000000002", "1700000100.000001"));
+    expect(await store.moveMutedChannel(person.team, "G0000000001", "C0000000001", 100)).toMatchObject({ to: "C0000000001" });
+    expect(await store.markBotPostBroadcast(person.team, "G0000000001", "1700000100.000001")).toBe("marked");
+    expect(await store.markBotPostBroadcast(person.team, "C0000000001", "1700000100.000001")).toBe("already");
+    expect(await store.markBotPostBroadcast(person.team, "C0000000001", "1700000100.999999")).toBe("missing");
+    expect(await admin`SELECT channel, message_ts, broadcast FROM bot_posts ORDER BY channel, message_ts`).toEqual([
+      { channel: "C0000000001", message_ts: "1700000100.000001", broadcast: 1 },
+      { channel: "C0000000001", message_ts: "1700000100.000002", broadcast: 0 },
+      { channel: "C0000000002", message_ts: "1700000100.000001", broadcast: 0 },
+    ]);
+    await store.clearBotPostBroadcast(person.team, "G0000000001", "1700000100.000001");
+    expect(await store.botPostOf(person.team, "C0000000001", "1700000100.000001")).toMatchObject({ broadcast: false });
+    expect(await store.markBotPostBroadcast(person.team, "C0000000001", "1700000100.000001")).toBe("marked");
+    expect(await store.markBotPostBroadcast(person.team, "C0000000001", "1700000100.000002")).toBe("marked");
+    expect(await store.botPostOf(person.team, "G0000000001", "1700000100.000002")).toEqual({ ...botPost("C0000000001", "1700000100.000002"), broadcast: true, createdAt: start });
+    expect(await store.botPostOf(person.team, "C0000000002", "1700000100.000001")).toMatchObject({ broadcast: false });
+  });
+
   test("a channel ID change waits for an Allow of the old ID still in flight, so channel posts stay allowed at the new ID", async () => {
     const { store } = await openMuteStore();
     await pauseInsertsInto("channel_post_grants");
@@ -2069,3 +2092,50 @@ async function pausing<T>(run: (release: () => Promise<void>) => Promise<T>) {
     holder.release();
   }
 }
+
+const allowStores: { close: () => Promise<unknown> }[] = [];
+afterEach(async () => {
+  for (const store of allowStores.splice(0)) await store.close();
+});
+
+allowStoreCases("Postgres", async () => {
+  const harness = await openAllowStore(databaseUrl, admin);
+  allowStores.push(harness.store);
+  return harness;
+});
+
+describe("Allow Hedge to post here on Postgres", () => {
+  const allowSubmission = (nonce: string, trigger: string) => {
+    const payload = viewSubmission(person.team, person.user, nonce, { viewId: "V0000000301" }, { trigger_id: trigger });
+    const values = {
+      hedge_target_block: { hedge_target_thread: { type: "external_select", selected_option: { text: { type: "plain_text", text: "Fix the build", emoji: true }, value: "thread-1" } } },
+      hedge_allow_mode_block: { hedge_allow_mode: { type: "radio_buttons", selected_option: { text: { type: "plain_text", text: "This Slack thread", emoji: true }, value: "thread" } } },
+    };
+    return { ...payload, view: { ...payload.view, callback_id: "hedge_allow_thread", state: { values } } };
+  };
+
+  test("a second submission while the first waits on the store is answered at once and sends nothing more", async () => {
+    const one = await startTestRouter({ databaseUrl, allowVisibleReplies: true });
+    started.push(one);
+    const { hub } = await connectPairedHub(one, { ...person, writes: true, shortcuts: true, replyEdit: true, allowTargets: true });
+    await admin`UPDATE user_settings SET visible_replies = 1`;
+    await one.slack.interact(messageShortcut(person.team, person.user, {}, { callback_id: "hedge_allow_thread", trigger_id: "1000000000301.1000000000001.0123456789abcdef0123456789abcdef" }));
+    const nonce = String(JSON.parse(one.slackApi.callsOf("views.open").at(-1)?.args.view ?? "{}").private_metadata);
+    const { waiting } = await lockedRow(
+      (sql) => sql`LOCK TABLE user_settings IN ACCESS EXCLUSIVE MODE`,
+      async () => {
+        const waiting = one.slack.interact(allowSubmission(nonce, "1000000000302.1000000000001.0123456789abcdef0123456789abcdef"));
+        await waitForLock();
+        const second = await one.slack.interact(allowSubmission(nonce, "1000000000303.1000000000001.0123456789abcdef0123456789abcdef"));
+        expect([second.status, await second.text()]).toEqual([200, ""]);
+        return { waiting };
+      },
+    );
+    const first = await waiting;
+    expect([first.status, await first.text()]).toEqual([200, ""]);
+    expect((await hub.nextOf("event")).id).toBe("allow:V0000000301");
+    const after = reactionAdded(person.team, person.user);
+    await one.slack.send(after);
+    expect((await hub.nextOf("event")).id).toBe(after.event_id);
+  });
+});

@@ -1,9 +1,10 @@
-import { lstatSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+import { join } from "node:path";
 import { agentReactions, type AgentReaction } from "../../../slack-router/wire.ts";
-import { boundedText, holdsToken, isReplyToken, isUnmuteKey, newUnmuteKey, replyBodyLimit, replyProblem, replySocketPath, replyWaitMs, statusProblem, unknownOutcome, unmuteKeyShape, writeCauses, type SecretScan } from "./reply.ts";
+import { boundedText, holdsToken, isReplyToken, isUnmuteKey, newUnmuteKey, replyBodyLimit, replyProblem, replySocketPath, replyTokenFolder, replyWaitMs, statusProblem, unknownOutcome, unmuteKeyShape, writeCauses, type SecretScan } from "./reply.ts";
 import { refuseLinks } from "./reply-socket.ts";
 import { isSlackTs } from "./router-source.ts";
-import type { HubArgs } from "../../../src/sdk/index.ts";
+import type { HubArgs, HubIo, HubRefusal } from "../../../src/sdk/index.ts";
 
 export type ReplyCommandDeps = {
   home: string;
@@ -15,14 +16,14 @@ export type ReplyCommandDeps = {
   scan?: SecretScan;
 };
 
-export const replyUsage = "Usage: hedge slack-reply --token <token> [--broadcast], with the reply on standard input";
-export const editUsage = "Usage: hedge slack-reply edit <message_ts> --token <token>";
+export const replyUsage = "Usage: hedge slack-reply --token-file <file> [--broadcast], with the reply on standard input";
+export const editUsage = "Usage: hedge slack-reply edit <message_ts> --token-file <file>";
 const formatting = `Write pull requests, issues, and other links as plain Markdown links, such as [#1234](https://github.com/org/repo/pull/1234), never as a bare #1234 or in backticks.
 To notify a person, write <@U...> with their Slack member ID, from slack_read_thread (From: Name (U...)) or slack_search_users. A plain name or @Name notifies no one. Never add a |Name label, and name at most 5 people in one post.`;
 const help = `${replyUsage}
 
 Posts the reply in the Slack thread that started this T3 thread, visible to everyone in the channel, sent by Hedge for you.
-The prompt of the thread names the token and how long it works. Hedge refuses a reply that looks like it holds a secret or a reply token.
+The prompt of the thread names the token, the file to save it in, and how long it works. The token never goes in an argument. --token-file - reads it from the first line of standard input. Hedge refuses a reply that looks like it holds a secret or a reply token.
 ${formatting}
 A line that starts with "Posted the reply in the Slack thread" confirms the post, and a line that starts with "Hedge did not post the reply" means Slack got nothing. After any other answer, Slack may show the reply, so read the Slack thread before you post again.
 Keep the ts: to fix a reply or update a progress reply later, edit it with hedge slack-reply edit <ts> instead of posting a new one (Slack notifies no one on an edit, so post a new reply for a final answer or a question someone must see). An older router prints no ts.
@@ -34,9 +35,9 @@ const editWords: Words = { failed: "Hedge did not edit the reply in the Slack th
 const reactWords: Words = { failed: "Hedge did not add the reaction", done: "Added the reaction to the marked Slack message.", unknown: "hedge slack-reply react: outcome unknown. Slack may show the reaction already, so look at the marked message before you add it again.", takes: "reactions" };
 const statusWords: Words = { failed: "Hedge did not write the status", done: "Wrote the status message in the Slack thread.", unknown: "hedge slack-reply status: outcome unknown. Slack may already show this status or its update, so read the Slack thread first, and never send the same status again blindly.", takes: "status messages" };
 
-export const reactUsage = "Usage: hedge slack-reply react <emoji> --token <token>";
-export const statusUsage = "Usage: hedge slack-reply status --token <token>, with the status on standard input";
-export const unmuteUsage = "Usage: hedge slack-reply unmute --token <token> [--key <key>]";
+export const reactUsage = "Usage: hedge slack-reply react <emoji> --token-file <file>";
+export const statusUsage = "Usage: hedge slack-reply status --token-file <file>, with the status on standard input";
+export const unmuteUsage = "Usage: hedge slack-reply unmute --token-file <file> [--key <key>]";
 const reactHelp = `${reactUsage}
 
 Adds the shared app's reaction to the Slack message that started this T3 thread, to show your progress. It works while slack.verbosity is updates or live and visible replies are on.
@@ -116,50 +117,175 @@ async function sendToHub(route: string, body: Record<string, string | true>, wor
   return 0;
 }
 
-async function stdinText(words: Words, deps: ReplyCommandDeps): Promise<string | number> {
-  let text: string | undefined;
-  try {
-    text = await boundedText(deps.stdin);
-  } catch {
-    return deps.print(`${words.failed}: standard input is not UTF-8 text.`), 1;
-  }
-  if (text === undefined) return deps.print(`${words.failed}: standard input holds more than ${replyBodyLimit / 1024} KiB.`), 1;
-  return text.replace(/\r?\n$/, "");
-}
-
 const isAgentReaction = (value: string): value is AgentReaction => agentReactions.some((reaction) => reaction === value);
 const wantsHelp = (args: string[]) => args.length === 1 && (args[0] === "--help" || args[0] === "-h");
-const badToken = (words: Words) => `${words.failed}: the token is not the 64-character token from the prompt of your thread.`;
+const tokenFlag = "--token-file";
+const isTokenFile = (value: string | undefined): value is string => !!value && (value === "-" || !value.startsWith("-"));
+const tokenLineLimit = 80;
+const badToken = (words: Words) => `${words.failed}: the token file does not hold the 64-character token from the prompt of your thread.`;
+const unreadableToken = (words: Words) => `${words.failed}: Hedge could not read the token file. Save the token from the prompt of your thread to the file the prompt names, with your file tool, and pass that file with --token-file.`;
+const notUtf8 = (words: Words) => `${words.failed}: standard input is not UTF-8 text.`;
+const tooLong = (words: Words) => `${words.failed}: standard input holds more than ${replyBodyLimit / 1024} KiB.`;
 
-function reactArgsProblem(args: string[]): string | undefined {
-  if (args.length !== 3 || args[1] !== "--token") return reactUsage;
-  const [emoji, , token] = args as [string, string, string];
+type Action = { kind: "reply"; broadcast: boolean } | { kind: "edit"; ts: string } | { kind: "react"; emoji: AgentReaction } | { kind: "status" } | { kind: "unmute"; key?: string };
+type Parsed = { action: Action; tokenFile: string };
+type Refusal = HubRefusal;
+type Ready = { action: Action; token: string; text: string; body: string };
+
+const takesText = (action: Action) => action.kind !== "react" && action.kind !== "unmute";
+
+function wordsOf(action: Action, generated?: string): Words {
+  if (action.kind === "reply") return action.broadcast ? broadcastWords : replyWords;
+  if (action.kind === "edit") return editWords;
+  if (action.kind === "react") return reactWords;
+  if (action.kind === "status") return statusWords;
+  return unmuteWords(generated);
+}
+
+function argvTokenProblem(args: string[], words: Words, usage: string): string | undefined {
+  if (args.includes("--token")) return `${words.failed}: the token never goes in an argument, where the process list shows it. Save it to a file with your file tool, and pass that file with --token-file. ${usage}`;
+}
+
+function replyArgsOf(args: string[]): Parsed | string {
+  const inArgv = argvTokenProblem(args, replyWords, replyUsage);
+  if (inArgv) return inArgv;
+  const broadcasts = args.filter((arg) => arg === "--broadcast").length;
+  const rest = args.filter((arg) => arg !== "--broadcast");
+  if (broadcasts > 1 || rest.length !== 2 || rest[0] !== tokenFlag || !isTokenFile(rest[1])) return replyUsage;
+  if (args.indexOf("--broadcast") === 1) return replyUsage;
+  return { action: { kind: "reply", broadcast: broadcasts === 1 }, tokenFile: rest[1]! };
+}
+
+function editArgsOf(args: string[]): Parsed | string {
+  const inArgv = argvTokenProblem(args, editWords, editUsage);
+  if (inArgv) return inArgv;
+  if (args.length !== 3) return editUsage;
+  const at = args.indexOf(tokenFlag);
+  if (at === -1 || at === 2 || args.lastIndexOf(tokenFlag) !== at) return editUsage;
+  const tokenFile = args[at + 1]!;
+  const ts = args.find((_, index) => index !== at && index !== at + 1)!;
+  if (ts.startsWith("-") || !isTokenFile(tokenFile)) return editUsage;
+  if (!isSlackTs(ts)) return `${editWords.failed}: the message_ts is not a Slack message timestamp, such as 1700000000.123456. Use the ts that hedge slack-reply printed.`;
+  return { action: { kind: "edit", ts }, tokenFile };
+}
+
+function reactArgsOf(args: string[]): Parsed | string {
+  const inArgv = argvTokenProblem(args, reactWords, reactUsage);
+  if (inArgv) return inArgv;
+  if (args.length !== 3 || args[1] !== tokenFlag || !isTokenFile(args[2])) return reactUsage;
+  const emoji = args[0]!;
   if (!isAgentReaction(emoji)) return `${reactWords.failed}: the emoji must be one of ${agentReactions.join(", ")}.`;
-  if (!isReplyToken(token)) return badToken(reactWords);
+  return { action: { kind: "react", emoji }, tokenFile: args[2] };
 }
 
-function statusArgsProblem(args: string[]): string | undefined {
-  if (args.length !== 2 || args[0] !== "--token") return `${statusWords.failed}: the status goes on standard input, never in an argument. ${statusUsage}`;
-  if (!isReplyToken(args[1]!)) return badToken(statusWords);
+function statusArgsOf(args: string[]): Parsed | string {
+  const inArgv = argvTokenProblem(args, statusWords, statusUsage);
+  if (inArgv) return inArgv;
+  if (args.length !== 2 || args[0] !== tokenFlag || !isTokenFile(args[1])) return `${statusWords.failed}: the status goes on standard input, never in an argument. ${statusUsage}`;
+  return { action: { kind: "status" }, tokenFile: args[1] };
 }
 
-type UnmuteArgs = { token: string; key?: string };
-
-function unmuteArgsOf(args: string[]): UnmuteArgs | string {
+function unmuteArgsOf(args: string[]): Parsed | string {
+  const inArgv = argvTokenProblem(args, unmuteWords(""), unmuteUsage);
+  if (inArgv) return inArgv;
   if (args.length !== 2 && args.length !== 4) return unmuteUsage;
   const flags = new Map<string, string>();
   for (let at = 0; at < args.length; at += 2) {
     const [flag, value] = [args[at]!, args[at + 1]!];
-    if ((flag !== "--token" && flag !== "--key") || flags.has(flag)) return unmuteUsage;
+    if ((flag !== tokenFlag && flag !== "--key") || flags.has(flag)) return unmuteUsage;
     flags.set(flag, value);
   }
-  const token = flags.get("--token");
+  const tokenFile = flags.get(tokenFlag);
   const key = flags.get("--key");
-  if (token === undefined) return unmuteUsage;
-  if (!isReplyToken(token)) return badToken(unmuteWords(""));
+  if (!isTokenFile(tokenFile)) return unmuteUsage;
   if (key !== undefined && !isUnmuteKey(key)) return `${unmuteWords("").failed}: the key is not ${unmuteKeyShape}.`;
-  if (key !== undefined && (key === token || token.includes(key))) return `${unmuteWords("").failed}: the key is part of the reply token. Leave out --key, and Hedge makes a new key.`;
-  return key === undefined ? { token } : { token, key };
+  return { action: key === undefined ? { kind: "unmute" } : { kind: "unmute", key }, tokenFile };
+}
+
+function parsedOf(args: string[]): Parsed | { help: string } | { usage: string } {
+  const [first, ...rest] = args;
+  const sub = first === "react" ? [reactHelp, reactArgsOf] as const : first === "status" ? [statusHelp, statusArgsOf] as const : first === "unmute" ? [unmuteHelp, unmuteArgsOf] as const : first === "edit" ? [editHelp, editArgsOf] as const : undefined;
+  const [shown, parse, words] = sub ? [sub[0], sub[1], rest] : [help, replyArgsOf, args];
+  if (wantsHelp(words)) return { help: shown };
+  const parsed = parse(words);
+  return typeof parsed === "string" ? { usage: parsed } : parsed;
+}
+
+const homePath = (path: string, home: string) => (path.startsWith("~/") ? join(home, path.slice(2)) : path);
+
+export function tokenFromFile(path: string): string | undefined {
+  let file: number;
+  try {
+    file = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    return undefined;
+  }
+  try {
+    const info = fstatSync(file);
+    if (!info.isFile()) return undefined;
+    const bytes = Buffer.alloc(tokenLineLimit + 1);
+    const size = readSync(file, bytes, 0, bytes.length, 0);
+    if (size > tokenLineLimit) return undefined;
+    const token = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, size)).trim();
+    if (isReplyToken(token) && info.mode & 0o077) fchmodSync(file, 0o600);
+    return token;
+  } catch {
+    return undefined;
+  } finally {
+    closeSync(file);
+  }
+}
+
+async function readStdin(stdin: ReadableStream<Uint8Array>, limit: number, words: Words): Promise<string | Refusal> {
+  try {
+    const text = await boundedText(stdin, limit);
+    return text === undefined ? { refused: tooLong(words), exit: 1 } : text;
+  } catch {
+    return { refused: notUtf8(words), exit: 1 };
+  }
+}
+
+const withoutLastNewline = (text: string) => text.replace(/\r?\n$/, "");
+
+async function tokenAndBody(parsed: Parsed, words: Words, home: string, stdin: ReadableStream<Uint8Array>): Promise<{ token: string; body: string } | Refusal> {
+  const wantsText = takesText(parsed.action);
+  if (parsed.tokenFile === "-") {
+    const all = await readStdin(stdin, tokenLineLimit + 1 + (wantsText ? replyBodyLimit : 0), words);
+    if (typeof all !== "string") return all;
+    const end = all.indexOf("\n");
+    const line = end === -1 ? all : all.slice(0, end);
+    const token = line.trim();
+    if (Buffer.byteLength(line) > tokenLineLimit || !isReplyToken(token)) return { refused: badToken(words), exit: 2 };
+    const body = end === -1 ? "" : all.slice(end + 1);
+    if (Buffer.byteLength(body) > replyBodyLimit) return { refused: tooLong(words), exit: 1 };
+    return { token, body };
+  }
+  const token = tokenFromFile(homePath(parsed.tokenFile, home));
+  if (token === undefined) return { refused: unreadableToken(words), exit: 1 };
+  if (!isReplyToken(token)) return { refused: badToken(words), exit: 2 };
+  if (!wantsText) return { token, body: "" };
+  const body = await readStdin(stdin, replyBodyLimit, words);
+  return typeof body === "string" ? { token, body } : body;
+}
+
+function contentProblem({ action, token, text }: Ready, scan: SecretScan | undefined): string | undefined {
+  if (action.kind === "unmute") return action.key !== undefined && token.includes(action.key) ? `${unmuteWords("").failed}: the key is part of the reply token. Leave out --key, and Hedge makes a new key.` : undefined;
+  if (action.kind === "react") return undefined;
+  const words = wordsOf(action);
+  const problem = holdsToken(text, [token]) ? "it holds the reply token" : action.kind === "reply" ? replyProblem(text, scan) : statusProblem(text, scan);
+  return problem && `${words.failed}: ${problem}.`;
+}
+
+async function readied(args: string[], home: string, stdin: ReadableStream<Uint8Array>, scan?: SecretScan): Promise<Ready | Refusal | { help: string }> {
+  const parsed = parsedOf(args);
+  if ("help" in parsed) return parsed;
+  if ("usage" in parsed) return { refused: parsed.usage, exit: 2 };
+  const loaded = await tokenAndBody(parsed, wordsOf(parsed.action), home, stdin);
+  if ("refused" in loaded) return loaded;
+  const ready = { action: parsed.action, ...loaded, text: withoutLastNewline(loaded.body) };
+  const problem = contentProblem(ready, scan);
+  if (!problem) return ready;
+  return { refused: problem, exit: ready.action.kind === "unmute" ? 2 : 1 };
 }
 
 const completeRefusalLine = /^Hedge did not unmute the Slack thread(?:\.|: .+\.)$/;
@@ -171,118 +297,46 @@ const hasSettledStdout = (stdout: string, generated?: string) => {
   return parts.some((line) => completeRefusalLine.test(line) || line === unmuteUsage || line === expectedUnknown);
 };
 
-export function slackReplyHubArgs(args: string[]): HubArgs {
-  if (args[0] !== "unmute") return { args };
-  const parsed = unmuteArgsOf(args.slice(1));
-  if (typeof parsed === "string") return { args };
-  const generated = parsed.key === undefined ? newUnmuteKey() : undefined;
+function hubWords(action: Action, key: string | undefined): string[] {
+  const fromStdin = [tokenFlag, "-"];
+  if (action.kind === "reply") return action.broadcast ? [...fromStdin, "--broadcast"] : fromStdin;
+  if (action.kind === "edit") return ["edit", action.ts, ...fromStdin];
+  if (action.kind === "react") return ["react", action.emoji, ...fromStdin];
+  if (action.kind === "status") return ["status", ...fromStdin];
+  return ["unmute", ...fromStdin, "--key", key!];
+}
+
+function unmuteNote(generated: string | undefined) {
   const note = generated
     ? `hedge slack-reply unmute: outcome unknown. Check the Slack thread, and if you retry, pass --key ${generated} (do not drop --key).`
     : "hedge slack-reply unmute: outcome unknown. Check the Slack thread, and if you retry, pass the same --key value you supplied (do not drop --key).";
-  return { args: generated ? [...args, "--key", generated] : args, noteFailure: (code, stdout) => (code === 0 || hasSettledStdout(stdout, generated) ? undefined : note) };
+  return (code: number, stdout: string) => (code === 0 || hasSettledStdout(stdout, generated) ? undefined : note);
 }
 
-function unmuteArgsProblem(args: string[]): string | undefined {
-  const parsed = unmuteArgsOf(args);
-  return typeof parsed === "string" ? parsed : undefined;
+export async function slackReplyHubArgs(args: string[], io: HubIo): Promise<HubArgs | Refusal> {
+  const ready = await readied(args, io.home, io.stdin());
+  if ("help" in ready) return { args };
+  if ("refused" in ready) return ready;
+  const { action, token, body } = ready;
+  const stdin = `${token}\n${body}`;
+  if (action.kind !== "unmute") return { args: hubWords(action, undefined), stdin };
+  const generated = action.key === undefined ? newUnmuteKey() : undefined;
+  return { args: hubWords(action, action.key ?? generated), stdin, noteFailure: unmuteNote(generated) };
 }
 
-type ReplyArgs = { token: string; broadcast: boolean };
-
-function replyArgsOf(args: string[]): ReplyArgs | string {
-  const broadcasts = args.filter((arg) => arg === "--broadcast").length;
-  const rest = args.filter((arg) => arg !== "--broadcast");
-  if (broadcasts > 1 || rest.length !== 2 || rest[0] !== "--token") return replyUsage;
-  if (args.indexOf("--broadcast") === 1) return replyUsage;
-  if (!isReplyToken(rest[1]!)) return badToken(replyWords);
-  return { token: rest[1]!, broadcast: broadcasts === 1 };
-}
-
-function replyArgsProblem(args: string[]): string | undefined {
-  const parsed = replyArgsOf(args);
-  return typeof parsed === "string" ? parsed : undefined;
-}
-
-type EditArgs = { token: string; ts: string };
-
-function editArgsOf(args: string[]): EditArgs | string {
-  if (args.length !== 3) return editUsage;
-  const at = args.indexOf("--token");
-  if (at === -1 || at === 2 || args.lastIndexOf("--token") !== at) return editUsage;
-  const token = args[at + 1]!;
-  const ts = args.find((_, index) => index !== at && index !== at + 1)!;
-  if (ts.startsWith("-")) return editUsage;
-  if (!isReplyToken(token)) return badToken(editWords);
-  if (!isSlackTs(ts)) return `${editWords.failed}: the message_ts is not a Slack message timestamp, such as 1700000000.123456. Use the ts that hedge slack-reply printed.`;
-  return { token, ts };
-}
-
-function editArgsProblem(args: string[]): string | undefined {
-  const parsed = editArgsOf(args);
-  return typeof parsed === "string" ? parsed : undefined;
-}
-
-export function slackReplyArgsProblem(args: string[]): string | undefined {
-  const [first, ...rest] = args;
-  if (first === "react") return wantsHelp(rest) ? undefined : reactArgsProblem(rest);
-  if (first === "status") return wantsHelp(rest) ? undefined : statusArgsProblem(rest);
-  if (first === "unmute") return wantsHelp(rest) ? undefined : unmuteArgsProblem(rest);
-  if (first === "edit") return wantsHelp(rest) ? undefined : editArgsProblem(rest);
-  return wantsHelp(args) ? undefined : replyArgsProblem(args);
-}
-
-async function react(args: string[], deps: ReplyCommandDeps): Promise<number> {
-  if (wantsHelp(args)) return deps.print(reactHelp), 0;
-  const problem = reactArgsProblem(args);
-  if (problem) return deps.print(problem), 2;
-  const [emoji, , token] = args as [AgentReaction, string, string];
-  return sendToHub("/react", { token, emoji }, reactWords, deps);
-}
-
-async function status(args: string[], deps: ReplyCommandDeps): Promise<number> {
-  if (wantsHelp(args)) return deps.print(statusHelp), 0;
-  const refused = statusArgsProblem(args);
-  if (refused) return deps.print(refused), 2;
-  const token = args[1]!;
-  const text = await stdinText(statusWords, deps);
-  if (typeof text === "number") return text;
-  const problem = holdsToken(text, [token]) ? "it holds the reply token" : statusProblem(text, deps.scan);
-  if (problem) return deps.print(`${statusWords.failed}: ${problem}.`), 1;
-  return sendToHub("/status", { token, text }, statusWords, deps);
-}
-
-async function unmute(args: string[], deps: ReplyCommandDeps): Promise<number> {
-  if (wantsHelp(args)) return deps.print(unmuteHelp), 0;
-  const parsed = unmuteArgsOf(args);
-  if (typeof parsed === "string") return deps.print(parsed), 2;
-  const generated = parsed.key === undefined ? newUnmuteKey() : undefined;
-  return sendToHub("/unmute", { token: parsed.token, unmuteKey: parsed.key ?? generated! }, unmuteWords(generated), deps);
-}
-
-async function edit(args: string[], deps: ReplyCommandDeps): Promise<number> {
-  if (wantsHelp(args)) return deps.print(editHelp), 0;
-  const parsed = editArgsOf(args);
-  if (typeof parsed === "string") return deps.print(parsed), 2;
-  const text = await stdinText(editWords, deps);
-  if (typeof text === "number") return text;
-  const problem = holdsToken(text, [parsed.token]) ? "it holds the reply token" : statusProblem(text, deps.scan);
-  if (problem) return deps.print(`${editWords.failed}: ${problem}.`), 1;
-  return sendToHub("/edit", { token: parsed.token, ts: parsed.ts, text }, editWords, deps);
+function routeOf({ action, token, text }: Ready, generated: string | undefined): [string, Record<string, string | true>] {
+  if (action.kind === "react") return ["/react", { token, emoji: action.emoji }];
+  if (action.kind === "status") return ["/status", { token, text }];
+  if (action.kind === "unmute") return ["/unmute", { token, unmuteKey: action.key ?? generated! }];
+  if (action.kind === "edit") return ["/edit", { token, ts: action.ts, text }];
+  return ["/reply", { token, text, ...(action.broadcast ? { broadcast: true as const } : {}) }];
 }
 
 export async function slackReply(args: string[], deps: ReplyCommandDeps): Promise<number> {
-  if (args[0] === "react") return react(args.slice(1), deps);
-  if (args[0] === "status") return status(args.slice(1), deps);
-  if (args[0] === "unmute") return unmute(args.slice(1), deps);
-  if (args[0] === "edit") return edit(args.slice(1), deps);
-  if (wantsHelp(args)) return deps.print(help), 0;
-  const parsed = replyArgsOf(args);
-  if (typeof parsed === "string") return deps.print(parsed), 2;
-  const { token, broadcast } = parsed;
-  const words = broadcast ? broadcastWords : replyWords;
-  const reply = await stdinText(words, deps);
-  if (typeof reply === "number") return reply;
-  const problem = holdsToken(reply, [token]) ? "it holds the reply token" : replyProblem(reply, deps.scan);
-  if (problem) return deps.print(`${words.failed}: ${problem}.`), 1;
-  return sendToHub("/reply", { token, text: reply, ...(broadcast ? { broadcast: true as const } : {}) }, words, deps);
+  const ready = await readied(args, deps.home, deps.stdin, deps.scan);
+  if ("help" in ready) return deps.print(ready.help), 0;
+  if ("refused" in ready) return deps.print(ready.refused), ready.exit;
+  const generated = ready.action.kind === "unmute" && ready.action.key === undefined ? newUnmuteKey() : undefined;
+  const [route, body] = routeOf(ready, generated);
+  return sendToHub(route, body, wordsOf(ready.action, generated), deps);
 }

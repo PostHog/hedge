@@ -60,6 +60,25 @@ COVERED: feature.txt
   expect(check).not.toContain("| major |");
 });
 
+test("a lens finding anchored to a changed line counts when the checkout sets diff.noprefix", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "greet the new member\n");
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  await pr.git("config", "diff.noprefix", "true");
+  fakeModel(pr, "REVIEWER", `FINDINGS:
+- feature.txt:1 | major | Correctness | an empty name -> a blank greeting | guard it | sites: feature.txt:1 | anchor: greet the new member
+- feature.txt:1 | minor | Correctness | a typo -> confusion | fix it | sites: feature.txt:1 | anchor: welcome every new member
+COVERED: feature.txt
+`);
+
+  await pr.hedge("review", "--lens", "correctness", "--lens", "sweep");
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+
+  const check = readFileSync(join(pr.pullRequest, "reviews/1/anchors.md"), "utf8");
+  expect(check).toContain("Not in the diff, so check it before triage: - feature.txt:1 | minor");
+  expect(check).not.toContain("| major |");
+});
+
 test("a lens without a FINDINGS block or a full COVERED list runs once more, then keeps the round unfinished until the same command reruns it", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "greet\n");
@@ -651,7 +670,7 @@ test("the panel takes its brief, lenses and lanes from hedge, so rewording or de
   const base = await pr.git("rev-parse", "HEAD");
   await pr.commit("feature.txt", "greet again\n");
   expect((await pr.hedge("review", "--scope", "final", "--base", base)).code).toBe(0);
-  expect(reviewer.prompts().at(-1)).toContain("Read it with the Correctness lens:\n\nDoes the code do what the goal asks, for every input it will meet?");
+  expect(reviewer.prompts().at(-1)).toStartWith("You verify the fixes of a pull request as an independent reviewer");
 });
 
 const failPullReadsOnceReserved = (pr: Checkout) => pr.whileGithubReadsPull(`cp "$0" "$(dirname "$0")/while-reading"; [ -f "${join(pr.pullRequest, "reviews/1/round.json")}" ] && printf 'gh: Server Error (HTTP 502)' > "$(dirname "$0")/pull-error-42"; true`);

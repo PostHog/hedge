@@ -29,7 +29,7 @@ export function anchorCheck(findings: string, diff: string, earlier: EarlierFind
 }
 
 function findingLines(findings: string) {
-  return findings.split("\n").map((line) => line.trim()).filter((line) => /^(?:[-*]|\d+\.)\s+\S/.test(line) && hasLocation.test(line));
+  return findings.split("\n").map((line) => line.trim()).filter((line) => /^(?:[-*]|\d+[.)])\s+\S/.test(line) && hasLocation.test(line));
 }
 
 function anchoredFindings(findings: string, lines: Map<string, FileLines>): Finding[] {
@@ -37,25 +37,43 @@ function anchoredFindings(findings: string, lines: Map<string, FileLines>): Find
     const marker = anchorMarker.exec(text);
     if (!marker) return [];
     const anchor = normalized(text.slice(marker.index + marker[0].length));
-    const locations = [...text.slice(0, marker.index).matchAll(location)];
-    const found = locations.find((match) => lines.has(match[1]!)) ?? locations[0];
+    const cited = text.slice(0, marker.index);
+    const locations = [...cited.matchAll(location)];
+    const found = diffPathIn(cited, lines) ?? locations.find((match) => lines.has(match[1]!)) ?? locations[0];
     if (!anchor || !found) return [];
     const first = Number(found[2]);
     return [{ text, file: found[1]!, lines: [first, Math.max(first, Number(found[3] ?? first))], anchor }];
   });
 }
 
-function diffLines(diff: string) {
+function diffPathIn(cited: string, lines: Map<string, FileLines>) {
+  return [...lines.keys()].flatMap((path) => {
+    const at = cited.indexOf(`${path}:`);
+    const range = at < 0 || (at > 0 && !/[\s|`(]/.test(cited[at - 1]!)) ? null : /^(\d+)(?:-(\d+))?/.exec(cited.slice(at + path.length + 1));
+    return range ? [{ at, match: [`${path}:${range[0]}`, path, range[1]!, range[2]] as const }] : [];
+  }).sort((left, right) => left.at - right.at || right.match[1].length - left.match[1].length)[0]?.match;
+}
+
+export function anchoredInDelta(finding: string, diff: string) {
+  const itemLines = finding.split("\n").map((line) => line.trim());
+  const marker = itemLines.map((line) => anchorMarker.exec(line)).find(Boolean);
+  const anchor = marker && normalized(marker.input.slice(marker.index + marker[0].length));
+  if (!anchor) return false;
+  return [...diffLines(diff, false).values()].some(({ added, removed }) => [...added.values(), ...removed.values()].some((text) => quotes(text, anchor)));
+}
+
+function diffLines(diff: string, context = true) {
   const files = new Map<string, FileLines>();
   let current: FileLines | undefined;
   let oldPath: string | undefined;
   let [oldLine, newLine] = [0, 0];
   for (const line of diff.split("\n")) {
     if (line.startsWith("diff --git ")) { current = undefined; oldPath = undefined; continue; }
-    if (!current && line.startsWith("--- ")) { oldPath = /^--- a\/(.+)$/.exec(line)?.[1]; continue; }
+    if (!current && line.startsWith("--- ")) { oldPath = headerPath(line, "a/"); continue; }
     if (!current && line.startsWith("+++ ")) {
-      const path = /^\+\+\+ b\/(.+)$/.exec(line)?.[1] ?? oldPath;
+      const path = headerPath(line, "b/") ?? oldPath;
       if (path) files.set(path, current = { added: new Map(), removed: new Map() });
+      if (current && oldPath && oldPath !== path) files.set(oldPath, current);
       continue;
     }
     const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
@@ -64,17 +82,42 @@ function diffLines(diff: string) {
     const text = normalized(line.slice(1));
     if (line.startsWith("+")) current.added.set(newLine++, text);
     else if (line.startsWith("-")) current.removed.set(oldLine++, text);
-    else if (line.startsWith(" ")) { current.added.set(newLine++, text); current.removed.set(oldLine++, text); }
+    else if (line.startsWith(" ") || line === "") {
+      if (context) { current.added.set(newLine, text); current.removed.set(oldLine, text); }
+      newLine++;
+      oldLine++;
+    }
   }
   return files;
+}
+
+const escaped: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, "\"": 34, "\\": 92 };
+
+function unquoted(path: string) {
+  if (!/^".*"$/.test(path)) return path;
+  const bytes: number[] = [];
+  for (const [, escape, plain] of path.slice(1, -1).matchAll(/\\([0-7]{3}|.)|([^\\]+)/g)) {
+    if (plain) bytes.push(...new TextEncoder().encode(plain));
+    else if (/^[0-7]{3}$/.test(escape!)) bytes.push(parseInt(escape!, 8));
+    else bytes.push(escaped[escape!] ?? escape!.charCodeAt(0));
+  }
+  return new TextDecoder().decode(Uint8Array.from(bytes));
+}
+
+function headerPath(line: string, side: "a/" | "b/") {
+  const path = unquoted(line.slice(4).replace(/\t$/, ""));
+  return path.startsWith(side) ? path.slice(side.length) : undefined;
 }
 
 function inDiff({ file, lines: [first, last], anchor }: Finding, lines: Map<string, FileLines>) {
   const changed = lines.get(file);
   if (!changed || !Number.isSafeInteger(first) || !Number.isSafeInteger(last)) return false;
-  const quoted = (text: string | undefined) => text !== undefined && (text === anchor || (anchor.length >= shortestQuote && text.includes(anchor)));
-  const inRange = ([line, text]: [number, string]) => line >= first && line <= last && quoted(text);
+  const inRange = ([line, text]: [number, string]) => line >= first && line <= last && quotes(text, anchor);
   return [...changed.added, ...changed.removed].some(inRange);
+}
+
+function quotes(text: string, anchor: string) {
+  return text === anchor || (anchor.length >= shortestQuote && text.includes(anchor));
 }
 
 function sameFinding(left: Finding, right: Finding) {

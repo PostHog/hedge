@@ -23,16 +23,19 @@ ${answeredRule}`;
 
 const keptDiffLines = (value: string) => value.split("\n").slice(1).map((line) => `\n${/^[ +-]/.test(line) ? line[0] : ""}`).join("");
 
+export const plainDiff = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--src-prefix=a/", "--dst-prefix=b/"];
+
 export const reviewedDiff = (diff: string) => replaceSecrets(diff, (kind, value) => `[redacted ${kind}]${keptDiffLines(value)}`);
 
 export function capped(text: string, cap: number) {
   return text.length > cap ? `${text.slice(0, cap)}\n[cut at ${cap} characters]` : text;
 }
 
+export const independenceOf = (crossFamily: boolean) => crossFamily ? "from the model family that did not write it" : "in a fresh session, apart from the session that wrote it";
+
 export function reviewPrompt(input: ReviewInput) {
   const range = `${input.from}..${input.commit}`;
-  const independence = input.crossFamily ? "from the model family that did not write it" : "in a fresh session, apart from the session that wrote it";
-  return `You review a pull request as an independent reviewer ${independence}. Work read-only.
+  return `You review a pull request as an independent reviewer ${independenceOf(input.crossFamily)}. Work read-only.
 
 Review the change ${range} (scope: ${input.scope}). The full diff is in ${input.diffFile}; the copy below is cut when it is long. Read any file of this checkout you need around it.
 
