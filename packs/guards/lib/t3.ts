@@ -17,7 +17,7 @@ const isRead = ({ name, args, argExpands }: Command) => readers.has(basename(nam
   && !(basename(name) === "find" && args.some((arg, at) => findActions.test(arg) || argExpands[at]));
 
 const t3Entry = /^(?:t3(?:@.*)?|bin\.mjs)$/;
-const launchers = new Set(["npx", "bunx", "pnpx", "node", "bun", "deno"]);
+const launchers = new Set(["npx", "bunx", "pnpx", "node", "bun", "deno", "xargs", "parallel"]);
 const feeders = new Set(["xargs", "parallel"]);
 const globalValued = new Set(["--base-dir", "--log-level", "--port", "--host", "--mode", "--dev-url", "--bootstrap-fd", "--tailscale-serve-port"]);
 const authGroups = new Set(["session", "pairing", "connect-device"]);
@@ -36,7 +36,7 @@ function mints({ name, args, argExpands }: Command): boolean {
   if (entry < 0) return false;
   const [top, group, verb] = after(entry);
   if (top === undefined) return feeders.has(basename(name));
-  if ((literal >= 0 && expands[top]) || words[top] === "pair") return true;
+  if (expands[top] || words[top] === "pair") return true;
   return words[top] === "auth" && group !== undefined && (expands[group] || words[verb ?? -1] !== "list");
 }
 
@@ -66,15 +66,17 @@ const formsOf = (path: string) => [resolve(path), resolvedPath(path, newResolveS
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-function segmentMatches(pattern: string, segment: string): boolean {
-  const source = pattern.replace(/\[[^\]]*\]|\{[^}]*\}|[*?]|[^*?[{]+|./g, (part) => part === "*" ? "[^/]*" : part === "?" || /^\[./.test(part) ? "."
-    : /^\{./.test(part) ? `(?:${part.slice(1, -1).split(",").map(escaped).join("|")})` : escaped(part));
-  return new RegExp(`^${globChars.test(pattern[0]!) ? "(?!\\.)" : ""}${source}$`).test(segment);
+function globSource(pattern: string): string {
+  return pattern.replace(/\[[^\]]*\]|\{[^}]*\}|[*?]|[^*?[{]+|./g, (part) => part === "*" ? "[^/]*" : part === "?" || /^\[./.test(part) ? "."
+    : /^\{./.test(part) ? `(?:${part.slice(1, -1).split(",").map(globSource).join("|")})` : escaped(part));
 }
+
+const segmentMatches = (pattern: string, segment: string) =>
+  pattern === segment || new RegExp(`^${/^[*?[]/.test(pattern) ? "(?!\\.)" : ""}${globSource(pattern)}$`).test(segment);
 
 function reaches(path: string[], folder: string[]): boolean {
   for (const [at, pattern] of path.slice(0, folder.length).entries()) {
-    if (unknown.test(pattern)) return true;
+    if (unknown.test(pattern) || (at === folder.length - 1 && globChars.test(pattern))) return true;
     if (!segmentMatches(pattern, folder[at]!)) return false;
   }
   return true;
@@ -99,7 +101,11 @@ function writesFolder(command: Command, directory: string | undefined, home: str
 
 export function t3WorkflowsShellRisk(command: string, cwd: string, home: string, env: Env, person: string): string | undefined {
   const folders = t3WorkflowFolders(home, env);
-  const commands = commandsIn(command).map((each) => ({ ...each, args: each.args.map((arg) => expandHome(arg, home)), chdir: each.chdir && expandHome(each.chdir, home) }));
+  const physical = (word: string) => (isAbsolute(word) ? resolvedPath(word, newResolveState()) : word);
+  const moves = (each: Command) => ["cd", "pushd"].includes(basename(each.name));
+  const commands = commandsIn(command).map((each) => ({ ...each,
+    args: each.args.map((arg) => (moves(each) ? physical(expandHome(arg, home)) : expandHome(arg, home))),
+    chdir: each.chdir && physical(expandHome(each.chdir, home)) }));
   let entered = false;
   for (const [each, directory] of withDirectories(commands, cwd)) {
     const into = directory !== undefined && formsOf(directory).some((form) => folders.some((folder) => inside(folder, form) || form === dirname(folder)));

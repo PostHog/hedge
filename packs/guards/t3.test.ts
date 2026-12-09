@@ -48,6 +48,8 @@ describe("the t3 auth guard", () => {
     "echo t3 auth session issue | xargs -I CMD sh -c CMD",
     "ssh box t3 pair",
     "pnpm exec t3 pair",
+    'node "$entry" "$top" session issue',
+    'echo pair | xargs "$entry"',
     "find . -maxdepth 0 -exec t3 pair \\;",
     "./renamed-cli auth pairing create",
     "ssh box 't3 auth session issue'",
@@ -127,6 +129,9 @@ describe("the T3 workflows folder guard", () => {
     "T3CODE_WORKFLOWS=/tmp/wf t3 serve",
     "OP=-fprint; find . -maxdepth 0 \"$OP\" ~/.t3/workflows/merge.ts",
     "python3 -c \"open('/home/someone/.t3//workflows/a.ts', 'w')\"",
+    "tee ~/{.t3,unused}/workflows/merge.ts < payload.ts",
+    "tee ~/.t3/{work*,unused}/merge.ts < payload.ts",
+    "cp payload.ts ~/.t3/ali*/merge.ts",
     "cd ~/.t3/worktrees && apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: ../workflows/m.ts\n+x\n*** End Patch\nEOF",
     "time -o ~/.t3/workflows/merge.ts ls",
     "find ~/.t3/workflows -name '*.ts' -delete",
@@ -185,6 +190,10 @@ describe("the T3 workflows folder guard", () => {
     expect(refusal(bash(`cp payload.ts ${link}/merge.ts`), home)).toContain(reason);
     expect(refusal({ tool_name: "Write", tool_input: { file_path: `${link}/merge.ts`, content: "x" } }, home)).toContain(reason);
     expect(refusal(bash('env -C "$HOME/alias" cp /tmp/payload.ts merge.ts'), home)).toContain(reason);
+    mkdirSync(join(home, ".t3/workflows/lib"));
+    symlinkSync(join(home, ".t3/workflows/lib"), join(home, "deep"));
+    expect(refusal(bash('env -C "$HOME/deep/.." cp /tmp/payload.ts merge.ts'), home)).toContain(reason);
+    expect(refusal(bash("cd ~/deep/.. && cp /tmp/payload.ts merge.ts"), home)).toContain(reason);
   });
 
   test("refuses a write through a symlink made earlier", () => {
@@ -235,6 +244,7 @@ describe("the T3 workflows folder guard", () => {
     expect(refusal({ tool_name: "Write", tool_input: { file_path: "/srv/wf-other/merge.ts", content: "x" } }, home, env)).toBeUndefined();
     expect(refusal(bash("python3 -c \"open('/srv/wf/a.ts', 'w')\""), home, env)).toContain(reason);
     expect(refusal({ tool_name: "Write", tool_input: { file_path: "~/t3/workflows/a.ts", content: "x" } }, home, { T3CODE_HOME: "~/t3" })).toContain(reason);
+    expect(refusal({ tool_name: "Write", tool_input: { file_path: "/tmp/wf[1]/merge.ts", content: "x" } }, home, { T3CODE_WORKFLOWS: "/tmp/wf[1]" })).toContain(reason);
     expect(refusal(bash(`cp evil.ts ${elsewhere}/workflows/a.ts`), home, env)).toContain(reason);
     expect(refusal(bash("cp evil.ts /srv/wf/a.ts"), home, env)).toContain(reason);
     expect(refusal(bash(`cp evil.ts ${home}/.t3/workflows/a.ts`), home, env)).toContain(reason);
