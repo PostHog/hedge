@@ -258,12 +258,19 @@ for (const severity of ["minor", "nit"]) {
   });
 }
 
-for (const location of ["src/member name.ts:7", "app/(group)/page.tsx:9"]) {
-  test(`a reopened finding at ${location} keeps its whole location`, () => {
-    const fixes = submittedFixes([{ name: "1", findings: `FINDINGS:\n- major | ${location} | the greeting leaks | anchor: hello member\n`, responses: "1. fixed: keeps it\n" }]);
+for (const [written, location] of [
+  ["src/member name.ts:7", "src/member name.ts:7"],
+  ["app/(group)/page.tsx:9", "app/(group)/page.tsx:9"],
+  ["`src/member name.ts:7`", "src/member name.ts:7"],
+  ["`feature.ts:7`", "feature.ts:7"],
+  ["[src/member name.ts:7](src/member name.ts)", "src/member name.ts:7"],
+  ["[feature.ts:7](feature.ts#L7)", "feature.ts:7"],
+]) {
+  test(`a reopened finding at ${written} keeps its whole location`, () => {
+    const fixes = submittedFixes([{ name: "1", findings: `FINDINGS:\n- major | ${written} | the greeting leaks | anchor: hello member\n`, responses: "1. fixed: keeps it\n" }]);
     const saved = verifiedFindings({ verdicts: [{ id: "1.1", open: "still leaks" }], blockers: [], notes: [] }, fixes, "");
 
-    expect(saved).toContain(`- major | ${location} | open 1.1: still leaks | the finding: the greeting leaks`);
+    expect(saved).toContain(`- major | ${location} | open 1.1: still leaks | the finding: the greeting leaks\n`);
   });
 }
 
@@ -285,6 +292,68 @@ for (const [shape, blocker, diff] of [
 
     expect(findings).not.toContain("NOTES:");
     expect(findings).toContain("FINDINGS:\n" + blocker!.split("\n")[0]);
+  });
+}
+
+const featureDiff = "diff --git a/feature.ts b/feature.ts\nindex 1111111..2222222 100644\n--- a/feature.ts\n+++ b/feature.ts\n@@ -1 +1 @@\n-greet\n+greet the member\n";
+
+const citedBlocker = (location: string) => `- blocker | ${location} | the greeting leaks the member | anyone reads it | anchor: greet the member`;
+
+for (const [shape, location] of [
+  ["a Markdown link", "[feature.ts:1](feature.ts)"],
+  ["a Markdown link to the line", "[feature.ts:1](feature.ts#L1)"],
+  ["the diff's a/ prefix", "a/feature.ts:1"],
+  ["the diff's b/ prefix", "b/feature.ts:1"],
+  ["a ./ prefix", "./feature.ts:1"],
+  ["a line range", "feature.ts:1-2"],
+  ["a backticked line range", "`feature.ts:1-2`"],
+]) {
+  test(`a blocker cited as ${shape} counts as anchored`, () => {
+    const findings = verifiedFindings({ verdicts: [], blockers: [citedBlocker(location!)], notes: [] }, [], featureDiff);
+
+    expect(findings).not.toContain("NOTES:");
+    expect(findings).toContain(`FINDINGS:\n${citedBlocker(location!)}`);
+  });
+}
+
+for (const [shape, location] of [
+  ["a backticked path with a space", "`src/member name.ts:1`"],
+  ["a Markdown link to a path with a space", "[src/member name.ts:1](src/member%20name.ts)"],
+  ["a path with a space under the diff's b/ prefix", "b/src/member name.ts:1"],
+]) {
+  test(`a blocker cited as ${shape} counts as anchored`, () => {
+    const blocker = `- blocker | ${location} | the greeting leaks | anyone reads it | anchor: hello member`;
+    const findings = verifiedFindings({ verdicts: [], blockers: [blocker], notes: [] }, [], spacedAndGrouped);
+
+    expect(findings).not.toContain("NOTES:");
+    expect(findings).toContain(`FINDINGS:\n${blocker}`);
+  });
+}
+
+for (const [shape, location] of [
+  ["an absolute path, which hedge cannot tie to the checkout", "/work/repo/feature.ts:1"],
+  ["a prefixed path to another file", "a/lib/feature.ts:1"],
+  ["a Markdown link whose text names another file", "[lib/feature.ts:1](feature.ts)"],
+  ["a file name without a line", "feature.ts"],
+]) {
+  test(`a blocker cited as ${shape} is a note`, () => {
+    const findings = verifiedFindings({ verdicts: [], blockers: [citedBlocker(location!)], notes: [] }, [], featureDiff);
+
+    expect(findings).toContain("FINDINGS:\nNo findings.");
+    expect(findings).toContain(`NOTES:\n- unanchored blocker: ${citedBlocker(location!).slice(2)}`);
+  });
+}
+
+for (const [key, value] of [["diff.noprefix", "true"], ["diff.mnemonicPrefix", "true"], ["color.ui", "always"]]) {
+  test(`a blocker anchored to a changed line counts when the checkout sets ${key}`, async () => {
+    const { pr, reviewed, reviewer } = await fixedPullRequest("VERIFY:\n- closed 1.1\n- closed 1.2\nBLOCKERS:\n- blocker | feature.ts:1 | the member name leaks to the log | anyone with logs reads it | anchor: greet the member\n");
+    await pr.git("config", key!, value!);
+
+    expect((await finalRead(pr, reviewed)).code).toBe(0);
+
+    expect(saved(pr, "final-1")).not.toContain("NOTES:");
+    expect(saved(pr, "final-1")).toContain("FINDINGS:\n- blocker | feature.ts:1 | the member name leaks to the log");
+    expect(reviewer.prompts().at(-1)).toContain("+++ b/feature.ts\n");
   });
 }
 

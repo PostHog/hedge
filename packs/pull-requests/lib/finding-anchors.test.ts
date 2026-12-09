@@ -30,6 +30,11 @@ test("an anchor counts only at the file and line the finding names, on either si
   expect(anchorCheck(finding("greeting.ts:4", `const greeting = "Welcome";`), diff, [])).toContain("Not in the diff");
 });
 
+test("an anchor counts at a file cited as a Markdown link or under the diff's prefixes, and not at an absolute path", () => {
+  for (const location of ["[greeting.ts:2](greeting.ts)", "a/greeting.ts:2", "b/greeting.ts:2", "./greeting.ts:2"]) expect(anchorCheck(finding(location, `const greeting = "Welcome";`), diff, [])).toBe("");
+  expect(anchorCheck(finding("/work/repo/greeting.ts:2", `const greeting = "Welcome";`), diff, [])).toContain("Not in the diff");
+});
+
 test("an anchor in a deleted file counts at its old line", () => {
   expect(anchorCheck(finding("legacy.ts:1", `export const legacyGreeting = "Hello there";`), diff, [])).toBe("");
   expect(anchorCheck(finding("legacy.ts:2", `export const legacyGreeting = "Hello there";`), diff, [])).toContain("Not in the diff");
