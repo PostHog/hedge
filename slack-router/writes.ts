@@ -140,7 +140,7 @@ function parentOf(answer: Extract<SlackAnswer, { ok: true }>, mark: WriteMark) {
   return isSlackTs(message.thread_ts) && notAfter(message.thread_ts, mark.ts) ? message.thread_ts : undefined;
 }
 
-function within<T>(signal: AbortSignal, work: Promise<T>) {
+export function within<T>(signal: AbortSignal, work: Promise<T>) {
   return new Promise<T>((resolve, reject) => {
     const abandon = () => reject(new Error("the write ran out of time"));
     if (signal.aborted) return abandon();

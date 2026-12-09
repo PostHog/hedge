@@ -75,9 +75,9 @@ Channel posts are off by default. Use `--broadcast` only when the owner chose
 **Allow channel posts** on the private `Started` reply in Slack and asked for
 a copy in the channel. Otherwise the router answers `channel posts are not
 allowed for this thread`. To edit a reply that went to the channel, channel
-posts must still be allowed. The owner can also send any Hedge reply to the
+posts must still be allowed. The owner can also show any Hedge reply in the
 channel with the **Send reply to channel** message shortcut in Slack, without
-you.
+you. Slack then shows that same reply in the channel, with no copy.
 
 Add a reaction to the marked message, at `updates` or `live`:
 

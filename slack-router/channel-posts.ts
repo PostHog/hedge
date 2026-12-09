@@ -1,13 +1,12 @@
 import { channelPostsAction, channelPostsElement, channelPostsKeyOf, readChannelPosts, type ChannelPostsButton } from "./channel-posts-button.ts";
 import type { Counts } from "./counts.ts";
 import { actionTsOf, clickDeadlineMs } from "./home.ts";
-import { isLocal, isThreaded, mrkdwnOf, muteButtonLifetimeMs, muteButtonSkewMs, muteClickLimits, whereOf } from "./mute.ts";
+import { isLocal, isThreaded, muteButtonLifetimeMs, muteButtonSkewMs, muteClickLimits, whereOf } from "./mute.ts";
 import { eventKey, type Person } from "./routes.ts";
 import { retrySecondsOf, type SlackAnswer, type SlackCall } from "./slack-api.ts";
-import { allowsLinkTo, checkedHref, isUserMention, postLengthLimit, postLinkLimit, postMentionLimit, renderPostLink, shownPartOf } from "./slack-text.ts";
 import { trustedActorOf } from "./shortcuts.ts";
 import type { After, ChannelPostsToggle, Store } from "./store.ts";
-import { hedgeLink, isSlackTs, mayHaveSent, quiet, writeBudgetMs } from "./writes.ts";
+import { isSlackTs, mayHaveSent, quiet, within, writeBudgetMs, type QueueStatus } from "./writes.ts";
 
 export const channelPostsText = {
   notOwner: "Only the person who started this Hedge thread can allow or stop its channel posts.",
@@ -22,14 +21,15 @@ export const channelPostsText = {
   notReply: "Hedge can send only its own replies to the channel, and this message does not look like one.",
   failed: "Hedge could not send this reply to the channel. Try again in a minute.",
   unconfirmed: "Slack did not confirm whether this reply reached the channel. Check the channel before you try again.",
+  alreadyBroadcast: "This reply is already shown in the channel.",
+  gone: "That reply is gone from Slack.",
+  cantBroadcast: "Slack could not send this reply to the channel. It may already be shown there.",
 };
-export const footerLinkHosts = ["app.t3.codes"];
 export const channelPostsLimits = { perPerson: 20, windowMs: 60_000, people: 10_000, broadcastsInFlight: 10, cooldownMs: 60_000, handledMs: 10 * 60_000, remembered: 10_000 };
 
-type ChannelPostsOptions = { team: string; muteKey: Buffer; store: Store; slack: SlackCall; counts: Counts; now: () => number; monotonic: () => number; after: After; allowVisibleReplies: boolean; linkHosts: readonly string[] };
+type ChannelPostsOptions = { team: string; muteKey: Buffer; store: Store; slack: SlackCall; counts: Counts; now: () => number; monotonic: () => number; after: After; allowVisibleReplies: boolean; queueStatus: QueueStatus };
 type Click = { clicker: Person; button: ChannelPostsButton; local: boolean; threaded: boolean; where?: string };
-type Picked = { channel: string; ts: string; threadTs?: string; blocks: unknown; once: string };
-type Reply = { text: string; blocks: Record<string, unknown>[] };
+type Picked = { channel: string; ts: string; threadTs?: string; once: string };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const channelPattern = /^[CDG][A-Z0-9]{1,30}$/;
@@ -54,95 +54,10 @@ function pickedOf(payload: Record<string, unknown>): Picked | undefined {
   const once = typeof triggerId === "string" && triggerId !== "" ? triggerId : typeof actionTs === "string" && actionTs !== "" ? actionTs : undefined;
   if (!once || once.length > 200 || !isRecord(channel) || typeof channel.id !== "string" || !channelPattern.test(channel.id) || !isRecord(message) || !isSlackTs(message.ts)) return undefined;
   if (message.thread_ts !== undefined && !isSlackTs(message.thread_ts)) return undefined;
-  return { channel: channel.id, ts: message.ts, ...(isSlackTs(message.thread_ts) ? { threadTs: message.thread_ts } : {}), blocks: message.blocks, once };
+  return { channel: channel.id, ts: message.ts, ...(isSlackTs(message.thread_ts) ? { threadTs: message.thread_ts } : {}), once };
 }
 
-function keptTag(inner: string, allowsLink: Parameters<typeof checkedHref>[1], seen: { mentions: Set<string>; links: number }) {
-  if (isUserMention(inner)) {
-    const user = inner.slice(1);
-    if (!seen.mentions.has(user) && seen.mentions.size >= postMentionLimit) return undefined;
-    seen.mentions.add(user);
-    return `<${inner}>`;
-  }
-  if (!inner.startsWith("https://")) return undefined;
-  const bar = inner.indexOf("|");
-  const href = bar === -1 ? inner : inner.slice(0, bar);
-  const written = bar === -1 ? undefined : inner.slice(bar + 1);
-  const label = written === undefined ? undefined : shownPartOf(written);
-  if (label !== undefined && (label.trim() === "" || label.includes("|"))) return undefined;
-  if (seen.links >= postLinkLimit || checkedHref(href.replaceAll("&amp;", "&"), allowsLink) !== href) return undefined;
-  seen.links += 1;
-  return label === undefined || label !== written ? `<${href}>` : `<${href}|${label}>`;
-}
-
-export function copiedMrkdwn(text: string, hosts: readonly string[]) {
-  const allowsLink = allowsLinkTo(hosts);
-  const seen = { mentions: new Set<string>(), links: 0 };
-  let copied = "";
-  let at = 0;
-  while (at < text.length) {
-    const char = text[at] ?? "";
-    if (char !== "<") {
-      copied += char === ">" ? "&gt;" : char;
-      at += 1;
-      continue;
-    }
-    let close = at + 1;
-    let depth = 1;
-    let nested = false;
-    while (close < text.length && depth > 0) {
-      if (text[close] === "<") {
-        depth += 1;
-        nested = true;
-      } else if (text[close] === ">") depth -= 1;
-      close += 1;
-    }
-    if (nested || depth > 0) {
-      copied += text.slice(at, close).replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-      at = close;
-      continue;
-    }
-    close -= 1;
-    const inner = text.slice(at + 1, close);
-    copied += keptTag(inner, allowsLink, seen) ?? `&lt;${inner}&gt;`;
-    at = close + 1;
-  }
-  return copied;
-}
-
-const footerLinkPattern = /^ · (<(https:\/\/[^<>|\s]+)\|([^<>|]+)>)/;
-const unescapeLabel = (label: string) => label.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
-
-export function footerOf(owner: string, shown: string) {
-  const base = `Sent from <@${owner}>'s ${hedgeLink}`;
-  const found = shown.startsWith(base) ? footerLinkPattern.exec(shown.slice(base.length)) : null;
-  const [, link, href, label] = found ?? [];
-  const valid = link !== undefined && href !== undefined && label !== undefined && renderPostLink({ url: href.replaceAll("&amp;", "&"), label: unescapeLabel(label) }, footerLinkHosts) === link;
-  return valid ? `${base} · ${link}` : base;
-}
-
-export function replyOf(blocks: unknown, owner: string, hosts: readonly string[]): Reply | undefined {
-  if (!Array.isArray(blocks) || !blocks.every((block) => isRecord(block) && ["section", "context", "actions"].includes(String(block.type)))) return undefined;
-  const sections = blocks.filter((block) => block.type === "section");
-  const contexts = blocks.filter((block) => block.type === "context");
-  if (sections.length !== 1 || contexts.length !== 1) return undefined;
-  const shownText = mrkdwnOf(sections[0]?.text, muteClickLimits.section);
-  const elements = contexts[0]?.elements;
-  const shownFooter = Array.isArray(elements) && elements.length === 1 ? mrkdwnOf(elements[0], muteClickLimits.footer) : undefined;
-  if (shownText === undefined || shownFooter === undefined) return undefined;
-  const text = copiedMrkdwn(shownText, hosts);
-  const footer = footerOf(owner, shownFooter);
-  if (text.length > postLengthLimit) return undefined;
-  return {
-    text: `${text}\n${footer}`,
-    blocks: [
-      { type: "section", expand: true, text: { type: "mrkdwn", text, verbatim: true } },
-      { type: "context", elements: [{ type: "mrkdwn", text: footer, verbatim: true }] },
-    ],
-  };
-}
-
-export function createChannelPosts({ team, muteKey, store, slack, counts, now, monotonic, after, allowVisibleReplies, linkHosts }: ChannelPostsOptions) {
+export function createChannelPosts({ team, muteKey, store, slack, counts, now, monotonic, after, allowVisibleReplies, queueStatus }: ChannelPostsOptions) {
   type CooldownSlot = { key: string; at: number };
   const key = channelPostsKeyOf(muteKey);
   const acts = new Map<string, number[]>();
@@ -151,7 +66,7 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
   const channelMoves = new Map<string, { to: string; at: number }>();
   let broadcasting = 0;
   let feedbackInFlight = 0;
-  let postBlockedUntil = Number.NEGATIVE_INFINITY;
+  let updateBlockedUntil = Number.NEGATIVE_INFINITY;
   let ephemeralBlockedUntil = Number.NEGATIVE_INFINITY;
 
   const recentOf = (times: number[]) => times.filter((at) => monotonic() - at < channelPostsLimits.windowMs);
@@ -213,10 +128,10 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
     }
   };
 
-  const noteLimit = (method: "post" | "ephemeral", answered: SlackAnswer) => {
+  const noteLimit = (method: "update" | "ephemeral", answered: SlackAnswer) => {
     if (answered.ok || answered.error !== "ratelimited") return;
     const until = monotonic() + retrySecondsOf(answered.retryAfter) * 1000;
-    if (method === "post") postBlockedUntil = Math.max(postBlockedUntil, until);
+    if (method === "update") updateBlockedUntil = Math.max(updateBlockedUntil, until);
     else ephemeralBlockedUntil = Math.max(ephemeralBlockedUntil, until);
     counts.add("slackRateLimited");
   };
@@ -283,7 +198,7 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
     if (!allowVisibleReplies) return refuse(channelPostsText.notAllowed, "denied");
     const row = await store.answered(store.botPostOf(team, picked.channel, picked.ts)).catch(() => null);
     if (row === null) return refuse(channelPostsText.failed, "failed");
-    if (!row || row.user !== actor.user || !isSlackTs(row.rootTs) || (picked.threadTs !== undefined && picked.threadTs !== row.rootTs)) return refuse(channelPostsText.notOwnReply, "denied");
+    if (!row || row.user !== actor.user || !isSlackTs(row.rootTs) || picked.ts === row.rootTs || (picked.threadTs !== undefined && picked.threadTs !== row.rootTs)) return refuse(channelPostsText.notOwnReply, "denied");
     const targetChannel = currentChannel(row.channel);
     const coolingKey = JSON.stringify([team, actor.user, targetChannel, picked.ts]);
     if (holdsCooldown(coolingKey)) return "duplicate";
@@ -292,20 +207,71 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
     const settings = await store.answered(store.settingsOf(actor)).catch(() => undefined);
     if (!settings) return refuse(channelPostsText.failed, "failed", row.channel);
     if (!settings.paired || !settings.visibleReplies) return refuse(channelPostsText.optedOut, "denied", row.channel);
-    const reply = replyOf(picked.blocks, row.user, linkHosts);
-    if (!reply) return refuse(channelPostsText.notReply, "invalid", row.channel);
-    if (monotonic() < postBlockedUntil) return refuse(channelPostsText.failed, "limited", row.channel);
+    if (row.kind !== "post") return refuse(channelPostsText.notReply, "invalid", row.channel);
+    if (row.broadcast) return refuse(channelPostsText.alreadyBroadcast, "already", row.channel);
+    if (monotonic() < updateBlockedUntil) return refuse(channelPostsText.failed, "limited", row.channel);
     const sendChannel = currentChannel(row.channel);
-    const sent = await slack("chat.postMessage", { channel: sendChannel, thread_ts: row.rootTs, reply_broadcast: true, ...quiet, ...reply }, signal).catch((): SlackAnswer => ({ ok: false, error: "ambiguous" }));
-    noteLimit("post", sent);
-    if (!sent.ok && mayHaveSent(sent)) {
-      privately(currentChannel(sendChannel), actor.user, row.rootTs, channelPostsText.unconfirmed);
+    let activeChannel = sendChannel;
+    let sent: SlackAnswer | undefined;
+    let state: "already" | "missing" | "limited" | undefined;
+    const promote = async () => {
+      activeChannel = currentChannel(row.channel);
+      if (monotonic() < updateBlockedUntil) {
+        state = "limited";
+        return;
+      }
+      if (signal.aborted) return;
+      let abandoned = false;
+      let released = false;
+      const releaseFence = () => {
+        if (released) return;
+        released = true;
+        return store.answered(store.clearBotPostBroadcast(team, currentChannel(activeChannel), picked.ts)).catch(() => counts.wrote("botPost", "failed"));
+      };
+      const claiming = store.markBotPostBroadcast(team, activeChannel, picked.ts);
+      void claiming.then(
+        (result) => {
+          if (result === "marked" && abandoned) void releaseFence();
+        },
+        () => undefined,
+      );
+      const claimed = await within(signal, store.answered(claiming)).catch(() => {
+        abandoned = true;
+        return undefined;
+      });
+      if (claimed !== "marked") {
+        if (claimed === "already" || claimed === "missing") state = claimed;
+        return;
+      }
+      if (signal.aborted) {
+        abandoned = true;
+        await releaseFence();
+        return;
+      }
+      activeChannel = currentChannel(row.channel);
+      sent = { ok: false, error: "ambiguous" };
+      sent = await slack("chat.update", { channel: activeChannel, ts: picked.ts, reply_broadcast: true }, signal).catch((): SlackAnswer => ({ ok: false, error: "ambiguous" }));
+      noteLimit("update", sent);
+      if (sent.ok || mayHaveSent(sent) || sent.error === "cant_broadcast_message") return;
+      if (sent.error === "message_not_found") {
+        await store.answered(store.deleteBotPost(team, currentChannel(activeChannel), picked.ts)).catch(() => undefined);
+        return;
+      }
+      await releaseFence();
+    };
+    await queueStatus({ team, user: actor.user, channel: sendChannel, rootTs: row.rootTs }, signal, promote).catch(() => undefined);
+    if (state === "already") return refuse(channelPostsText.alreadyBroadcast, "already", activeChannel);
+    if (state === "missing") return refuse(channelPostsText.gone, "gone", activeChannel);
+    if (state === "limited") return refuse(channelPostsText.failed, "limited", activeChannel);
+    const answered: SlackAnswer = sent ?? { ok: false, error: "not_sent" };
+    if (answered.ok) return "ok";
+    if (mayHaveSent(answered)) {
+      privately(currentChannel(activeChannel), actor.user, row.rootTs, channelPostsText.unconfirmed);
       return "unknown";
     }
-    if (!sent.ok) return refuse(channelPostsText.failed, "failed", sendChannel);
-    const ts = sent.body.ts;
-    if (isSlackTs(ts)) await store.answered(store.recordBotPost({ team, channel: currentChannel(sendChannel), messageTs: ts, user: actor.user, rootTs: row.rootTs, kind: "post", statusKey: null, broadcast: true, hasMute: false })).catch(() => counts.wrote("botPost", "failed"));
-    return "ok";
+    if (answered.error === "message_not_found") return refuse(channelPostsText.gone, "gone", activeChannel);
+    if (answered.error === "cant_broadcast_message") return refuse(channelPostsText.cantBroadcast, "denied", activeChannel);
+    return refuse(channelPostsText.failed, "failed", activeChannel);
   };
 
   const forgetOld = () => {

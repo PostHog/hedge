@@ -1739,6 +1739,28 @@ describe("muted threads on Postgres", () => {
     expect(await store.botPostOf(person.team, "G0000000001", "1700000100.000001")).toEqual({ ...botPost("C0000000001", "1700000100.000001"), createdAt: start });
   });
 
+  test("a broadcast mark after a channel ID change finds a bot post by its old or its new ID and marks only that post", async () => {
+    const { store } = await openMuteStore();
+    await store.recordBotPost(botPost("G0000000001", "1700000100.000001"));
+    await store.recordBotPost(botPost("G0000000001", "1700000100.000002"));
+    await store.recordBotPost(botPost("C0000000002", "1700000100.000001"));
+    expect(await store.moveMutedChannel(person.team, "G0000000001", "C0000000001", 100)).toMatchObject({ to: "C0000000001" });
+    expect(await store.markBotPostBroadcast(person.team, "G0000000001", "1700000100.000001")).toBe("marked");
+    expect(await store.markBotPostBroadcast(person.team, "C0000000001", "1700000100.000001")).toBe("already");
+    expect(await store.markBotPostBroadcast(person.team, "C0000000001", "1700000100.999999")).toBe("missing");
+    expect(await admin`SELECT channel, message_ts, broadcast FROM bot_posts ORDER BY channel, message_ts`).toEqual([
+      { channel: "C0000000001", message_ts: "1700000100.000001", broadcast: 1 },
+      { channel: "C0000000001", message_ts: "1700000100.000002", broadcast: 0 },
+      { channel: "C0000000002", message_ts: "1700000100.000001", broadcast: 0 },
+    ]);
+    await store.clearBotPostBroadcast(person.team, "G0000000001", "1700000100.000001");
+    expect(await store.botPostOf(person.team, "C0000000001", "1700000100.000001")).toMatchObject({ broadcast: false });
+    expect(await store.markBotPostBroadcast(person.team, "C0000000001", "1700000100.000001")).toBe("marked");
+    expect(await store.markBotPostBroadcast(person.team, "C0000000001", "1700000100.000002")).toBe("marked");
+    expect(await store.botPostOf(person.team, "G0000000001", "1700000100.000002")).toEqual({ ...botPost("C0000000001", "1700000100.000002"), broadcast: true, createdAt: start });
+    expect(await store.botPostOf(person.team, "C0000000002", "1700000100.000001")).toMatchObject({ broadcast: false });
+  });
+
   test("a channel ID change waits for an Allow of the old ID still in flight, so channel posts stay allowed at the new ID", async () => {
     const { store } = await openMuteStore();
     await pauseInsertsInto("channel_post_grants");

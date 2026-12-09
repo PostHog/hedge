@@ -99,7 +99,7 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
   const linkHosts = [...defaultLinkHosts, ...(options.linkHosts ?? [])];
   const writes = createWrites({ store, slack, counts, routes, now: options.now, monotonic: options.monotonic, after: once(options.every), allowVisibleReplies, linkHosts, statusLimits: { ...statusLimits, ...options.statusLimits }, muteKey, allowRevokeKey: allowRevokeKeyOf(muteKey) });
   const mute = createMuteClicks({ team: options.team, key: muteKey, store, slack, counts, now: options.now, monotonic: options.monotonic, after: once(options.every), allowVisibleReplies, queueStatus: writes.queueStatus });
-  const channelPosts = createChannelPosts({ team: options.team, muteKey, store, slack, counts, now: options.now, monotonic: options.monotonic, after: once(options.every), allowVisibleReplies, linkHosts });
+  const channelPosts = createChannelPosts({ team: options.team, muteKey, store, slack, counts, now: options.now, monotonic: options.monotonic, after: once(options.every), allowVisibleReplies, queueStatus: writes.queueStatus });
   const allowRevokes = createAllowRevokes({ team: options.team, muteKey, store, slack, counts, now: options.now, monotonic: options.monotonic, after: once(options.every), endLocal: (person, id, revoked) => writes.endLocal(person, id, revoked) });
   const shortcutHubs = {
     shortcutHubOf: (person: Person) => hubs.shortcutHubOf(person),
