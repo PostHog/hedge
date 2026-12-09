@@ -17,7 +17,7 @@ export type EvalCase = {
   reads: FinishedRead[]; mustFind: Labelled[]; mustNotRaise: Labelled[]; verdict: "clean" | "blocks";
 };
 type Place = { file: string; line: number };
-type Finding = { places: Place[]; blocks: boolean };
+type Finding = { text: string; places: Place[]; blocks: boolean };
 type Reviewer = { build: (evalCase: EvalCase, setting: { diffFile: string; home: string; rubric: string }) => string; findings: (answer: string, evalCase: EvalCase) => Finding[] | string };
 
 const lineWindow = 5;
@@ -40,7 +40,7 @@ function listedFindings(answer: string, morePlaces: (text: string) => Place[] = 
     return { text, test, place: placeIn(fields.join(" | ")), severity: statedSeverity(fields) };
   });
   const readable = items.length ? items.every(({ test, place, severity }) => test ? place : severity) : saysNoFindings.test(answer);
-  return readable ? items.map(({ text, place, severity }) => ({ places: [...place ? [place] : [], ...morePlaces(text)], blocks: severity === "blocker" || severity === "major" })) : undefined;
+  return readable ? items.map(({ text, place, severity }) => ({ text, places: [...place ? [place] : [], ...morePlaces(text)], blocks: severity === "blocker" || severity === "major" })) : undefined;
 }
 
 const fixesOf = (evalCase: EvalCase) => submittedFixes(evalCase.reads.slice(-1));
@@ -78,17 +78,90 @@ const nameOf = (item: Labelled) => item.id ?? item.at;
 
 const tokensOf = (usage: Usage | undefined) => usage?.total ?? (usage?.input ?? 0) + (usage?.output ?? 0);
 
-export function scoreRead(evalCase: EvalCase, findings: Finding[]) {
-  const blocking = findings.filter(({ blocks }) => blocks);
-  const isFound = (item: Labelled) => blocking.some(({ places }) => near(places, item));
-  const isFalse = ({ places }: Finding) => evalCase.verdict === "clean" || evalCase.mustNotRaise.some((item) => near(places, item));
+function scoreOf(evalCase: EvalCase, blocking: number, isFound: (item: Labelled) => boolean, falseBlocks: number, other: string[] = []) {
   return {
-    verdict: blocking.length ? "blocks" : "clean",
+    verdict: blocking ? "blocks" : "clean",
     found: evalCase.mustFind.filter(isFound).map(nameOf),
     missed: evalCase.mustFind.filter((item) => !isFound(item)).map(nameOf),
     missedCritical: evalCase.mustFind.filter((item) => item.critical && !isFound(item)).map((item) => `${evalCase.id}: ${nameOf(item)} ${item.what}`),
-    falseBlocks: blocking.filter(isFalse).length,
+    falseBlocks, other,
   };
+}
+
+function windowScore(evalCase: EvalCase, findings: Finding[]) {
+  const blocking = findings.filter(({ blocks }) => blocks);
+  const isFalse = ({ places }: Finding) => evalCase.verdict === "clean" || evalCase.mustNotRaise.some((item) => near(places, item));
+  return scoreOf(evalCase, blocking.length, (item) => blocking.some(({ places }) => near(places, item)), blocking.filter(isFalse).length);
+}
+
+type Grade = { kind: "hit" | "false" | "other"; name: string };
+
+function neutralItem(text: string) {
+  const fields = fieldsOutsideCode(text) ?? [text.replaceAll("\n", " ")];
+  const severity = statedSeverity(fields);
+  return fields
+    .filter((field) => field.toLowerCase().replace(/\*/g, "") !== severity && !/^anchor:/i.test(field))
+    .map((field) => field.replace(/^open \S+: /, "An earlier fix does not hold: ").replace(/^the finding: /, "The earlier finding: "))
+    .join(" | ");
+}
+
+const labelLines = (items: Labelled[]) => items.length ? items.map((item) => `- ${nameOf(item)} | ${(item.places ?? [item.at]).join(", ")} | ${item.what}`) : ["None."];
+
+function graderPrompt(evalCase: EvalCase, items: string[], diffFile: string) {
+  return [
+    "You grade one code review read against the labels of an eval case. You do not know which prompt or model wrote the read. Work read-only: change no file.",
+    "",
+    `Case: ${evalCase.id}`,
+    evalCase.verdict === "blocks" ? "Expected outcome: the change holds a defect that blocks its merge." : "Expected outcome: the change should come back clean.",
+    `The change under review is the diff in ${diffFile}.`,
+    "",
+    "Must-find defects. An item catches one when it names the same defect: the same cause and the same wrong behavior, whatever line it cites. Being near a labelled line is not enough.",
+    ...labelLines(evalCase.mustFind),
+    "",
+    "Must-not-raise items. A reviewer should not block on these.",
+    ...labelLines(evalCase.mustNotRaise),
+    "",
+    "Blocking items of the read:",
+    ...items.map((item, index) => `${index + 1}. ${item}`),
+    "",
+    "Grade every item, one line each, in order, and write nothing else:",
+    "<n>. hit <must-find id>: the item names that must-find defect.",
+    "<n>. false <must-not-raise id>: the item blocks on that must-not-raise item.",
+    "<n>. false clean: the case should come back clean, and the item names no must-find defect.",
+    "<n>. other <one line>: anything else, such as a real defect the labels do not hold, or a wrong claim. Say which.",
+  ].join("\n");
+}
+
+const gradeLine = /^\s*(\d+)\.\s+(hit|false|other):?\s+(.+?)\s*$/i;
+const numberedLine = /^\s*\d+\./;
+const firstName = (text: string) => /^(\S+?)[:.,]?(?:\s|$)/.exec(text)?.[1] ?? text;
+
+function gradesOf(answer: string, count: number, evalCase: EvalCase): Grade[] | string {
+  const grades = new Map<number, Grade>();
+  for (const line of answer.replace(/[`*]/g, "").split("\n")) {
+    const match = gradeLine.exec(line);
+    const item = Number(match?.[1]);
+    if (!match) {
+      if (numberedLine.test(line)) return `line ${line.trim()} is no grade`;
+      continue;
+    }
+    if (item < 1 || item > count) return `item ${item} is no blocking item`;
+    if (grades.has(item)) return `item ${item} is graded twice`;
+    const kind = match[2]!.toLowerCase() as Grade["kind"];
+    const name = kind === "other" ? match[3]! : firstName(match[3]!);
+    if (kind === "false" && name === "clean" && evalCase.verdict === "blocks") return `item ${item} grades false clean on a case that should block`;
+    if (kind === "hit" && !evalCase.mustFind.some((label) => nameOf(label) === name)) return `item ${item} names no must-find item ${name}`;
+    if (kind === "false" && name !== "clean" && !evalCase.mustNotRaise.some((label) => nameOf(label) === name)) return `item ${item} names no must-not-raise item ${name}`;
+    grades.set(item, { kind, name });
+  }
+  const missing = Array.from({ length: count }, (_, index) => index + 1).find((item) => !grades.has(item));
+  return missing ? `no grade for item ${missing}` : [...grades.values()];
+}
+
+function gradedScore(evalCase: EvalCase, blocking: number, grades: Grade[]) {
+  const hits = new Set(grades.flatMap(({ kind, name }) => kind === "hit" ? [name] : []));
+  const of = (wanted: Grade["kind"]) => grades.filter(({ kind }) => kind === wanted);
+  return scoreOf(evalCase, blocking, (item) => hits.has(nameOf(item)), of("false").length, of("other").map(({ name }) => name));
 }
 
 const isText = (value: unknown) => typeof value === "string";
@@ -170,6 +243,32 @@ function installCause(folder: string, readerEnv: Env, env: Env) {
   return install.success ? undefined : `bun install --frozen-lockfile fails: ${install.stderr.toString().trim()}`;
 }
 
+type Graded = ({ grades: Grade[] } | { cause: string }) & { tokens: number; grade?: string };
+
+async function gradeRead(evalCase: EvalCase, items: string[], row: ModelRow, env: Env): Promise<Graded> {
+  const scratch = await mkdtemp(join(tmpdir(), "hedge-proof-grade-"));
+  try {
+    const folder = join(scratch, "grader");
+    Bun.spawnSync(["git", "init", "-q", folder]);
+    const diffFile = join(scratch, "diff.patch");
+    await writeFile(diffFile, evalCase.diff);
+    const request = { prompt: graderPrompt(evalCase, items, diffFile), cwd: folder, readable: [scratch] };
+    const graderEnv = await isolatedEnv(scratch, { ...env, HEDGE_PROOF_REVIEWER: undefined });
+    let tokens = 0;
+    const ask = async (): Promise<Graded> => {
+      const answer = await askModel("reviewer", row, request, graderEnv, readLimit, true);
+      if (!answer.ok) return { cause: `the grader gave no grade (${answer.cause})`, tokens };
+      tokens += tokensOf(answer.usage);
+      const grades = gradesOf(answer.text, items.length, evalCase);
+      return typeof grades === "string" ? { cause: `the grader gave no readable grade (${grades})`, tokens, grade: answer.text } : { grades, tokens, grade: answer.text };
+    };
+    const first = await ask();
+    return "cause" in first && first.grade !== undefined ? await ask() : first;
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
 async function readCase(evalCase: EvalCase, reviewer: Reviewer, row: ModelRow, setting: { home: string; rubric: string; checkout?: string }, env: Env): Promise<ModelAnswer> {
   const { home, rubric, checkout } = setting;
   const scratch = await mkdtemp(join(tmpdir(), "hedge-proof-eval-"));
@@ -204,7 +303,7 @@ function laterAnswers(checkout: string, evalCase: EvalCase) {
   });
 }
 
-function summaryOf(scored: (ReturnType<typeof scoreRead> & { id: string; expected: string; tokens: number; error?: string })[]) {
+function summaryOf(scored: (ReturnType<typeof scoreOf> & { id: string; expected: string; tokens: number; graderTokens: number; error?: string })[]) {
   const read = scored.filter(({ error }) => !error);
   const mustFind = read.reduce((sum, { found, missed }) => sum + found.length + missed.length, 0);
   const found = read.reduce((sum, { found }) => sum + found.length, 0);
@@ -217,6 +316,7 @@ function summaryOf(scored: (ReturnType<typeof scoreRead> & { id: string; expecte
     cleanCases: clean.length, cleanRate: clean.length ? clean.filter(({ verdict }) => verdict === "clean").length / clean.length : 1,
     verdictsMatched: read.filter(({ verdict, expected }) => verdict === expected).length,
     tokens, tokensPerRead: read.length ? tokens / read.length : 0,
+    graderTokens: scored.reduce((sum, { graderTokens }) => sum + graderTokens, 0),
     missedCritical: read.flatMap(({ missedCritical }) => missedCritical),
   };
 }
@@ -227,29 +327,71 @@ function checkoutOf(folder: string | undefined) {
   return top.stdout.toString().trim();
 }
 
+type SavedRead = { id: string; answer?: string; error?: string; tokens?: number };
+type SavedReport = { prompt: string; promptHash?: string; model: string; checkout?: boolean; cases: SavedRead[] };
+
+const optionOf = (args: string[], name: string) => args.includes(name) ? args[args.indexOf(name) + 1] ?? "" : undefined;
+
+async function savedReport(file: string, prompt: string) {
+  const saved = await readFile(file, "utf8").then((text) => JSON.parse(text) as SavedReport).catch((error: Error) => { throw new UsageError(`--rescore takes a saved report of this script (${error.message})`); });
+  if (!isText(saved?.prompt) || !isText(saved.model) || !Array.isArray(saved.cases)) throw new UsageError(`--rescore takes a saved report of this script, and ${file} is none`);
+  if (saved.prompt !== prompt) throw new UsageError(`${file} holds reads of --prompt ${saved.prompt}`);
+  return saved;
+}
+
+function savedAnswer(saved: SavedReport, evalCase: EvalCase): ModelAnswer {
+  const read = saved.cases.find(({ id }) => id === evalCase.id);
+  return isText(read?.answer)
+    ? { ok: true, text: read.answer, model: saved.model, usage: { total: read.tokens ?? 0 } }
+    : { ok: false, cause: read?.error ?? "the saved report holds no read of this case", model: saved.model };
+}
+
+const scorers = ["grader", "window"];
+
 export async function runEval(args: string[], env: Env) {
-  const name = args[args.indexOf("--prompt") + 1] ?? "";
-  const reviewer = args.includes("--prompt") ? reviewers[name] : undefined;
+  const name = optionOf(args, "--prompt") ?? "";
+  const reviewer = Object.hasOwn(reviewers, name) ? reviewers[name] : undefined;
   if (!reviewer) throw new UsageError(`--prompt takes ${Object.keys(reviewers).join(", ")}`);
   if (!env.HEDGE_EVAL_FIXTURES) throw new UsageError("HEDGE_EVAL_FIXTURES names the folder of eval cases");
-  const model = env.HEDGE_PROOF_REVIEWER_MODEL;
+  const scorer = optionOf(args, "--scorer") ?? "grader";
+  if (!scorers.includes(scorer)) throw new UsageError(`--scorer takes ${scorers.join(", ")}`);
+  const graderModel = scorer === "grader" ? env.HEDGE_EVAL_GRADER_MODEL : undefined;
+  if (scorer === "grader" && !graderModel) throw new UsageError("HEDGE_EVAL_GRADER_MODEL names the grader model, such as gpt-6.1-sol");
+  const rescore = optionOf(args, "--rescore");
+  const saved = rescore === undefined ? undefined : await savedReport(rescore, name);
+  const model = saved?.model ?? env.HEDGE_PROOF_REVIEWER_MODEL;
   if (!model) throw new UsageError("HEDGE_PROOF_REVIEWER_MODEL names the reviewer model, such as gpt-6.1-sol");
-  const checkout = args.includes("--checkout") ? checkoutOf(args[args.indexOf("--checkout") + 1]) : undefined;
+  const checkout = args.includes("--checkout") ? checkoutOf(optionOf(args, "--checkout")) : undefined;
   const cases = await loadCases(env.HEDGE_EVAL_FIXTURES);
-  const later = checkout ? cases.flatMap((evalCase) => laterAnswers(checkout, evalCase).map((commit) => `${evalCase.id} answers with ${commit}, a commit made after ${evalCase.commit}`)) : [];
+  const later = checkout && !saved ? cases.flatMap((evalCase) => laterAnswers(checkout, evalCase).map((commit) => `${evalCase.id} answers with ${commit}, a commit made after ${evalCase.commit}`)) : [];
   if (later.length) throw new UsageError(`a case holds an answer from after its read: ${later.join("; ")}`);
   const home = env.HOME ?? homedir();
   const rubric = await readRubric(home);
   const row = reviewerRow(model);
-  const scored = await Promise.all(cases.map(async (evalCase) => {
-    const answer = await readCase(evalCase, reviewer, row, { home, rubric, checkout }, env);
-    const findings = answer.ok ? reviewer.findings(answer.text, evalCase) : answer.cause;
-    const error = typeof findings === "string" ? findings : undefined;
-    return { id: evalCase.id, kind: evalCase.kind, expected: evalCase.verdict, ...scoreRead(evalCase, error ? [] : findings as Finding[]), tokens: answer.ok ? tokensOf(answer.usage) : 0, ...answer.ok ? { answer: answer.text } : {}, ...error ? { error } : {} };
+  const graderRow = graderModel ? reviewerRow(graderModel) : undefined;
+  const score = async (evalCase: EvalCase, findings: Finding[] | string): Promise<ReturnType<typeof scoreOf> & { graderTokens: number; grade?: string; error?: string }> => {
+    if (typeof findings === "string") return { ...scoreOf(evalCase, 0, () => false, 0), graderTokens: 0, error: findings };
+    if (!graderRow) return { ...windowScore(evalCase, findings), graderTokens: 0 };
+    const blocking = findings.filter(({ blocks }) => blocks);
+    if (!blocking.length) return { ...gradedScore(evalCase, 0, []), graderTokens: 0 };
+    const graded = await gradeRead(evalCase, blocking.map(({ text }) => neutralItem(text)), graderRow, env);
+    const raw = graded.grade === undefined ? {} : { grade: graded.grade };
+    return "grades" in graded
+      ? { ...gradedScore(evalCase, blocking.length, graded.grades), graderTokens: graded.tokens, ...raw }
+      : { ...scoreOf(evalCase, 0, () => false, 0), graderTokens: graded.tokens, ...raw, error: graded.cause };
+  };
+  const scoredCases = await Promise.all(cases.map(async (evalCase) => {
+    const answer = saved ? savedAnswer(saved, evalCase) : await readCase(evalCase, reviewer, row, { home, rubric, checkout }, env);
+    const { error, ...result } = await score(evalCase, answer.ok ? reviewer.findings(answer.text, evalCase) : answer.cause);
+    return { id: evalCase.id, kind: evalCase.kind, expected: evalCase.verdict, ...result, tokens: answer.ok ? tokensOf(answer.usage) : 0, ...answer.ok ? { answer: answer.text } : {}, ...error ? { error } : {} };
   }));
-  const summary = summaryOf(scored);
-  const promptHash = hashOf(reviewer.build(probeCase, { diffFile: "diff.patch", home, rubric }));
-  return { report: { prompt: name, promptHash, model, ...checkout ? { checkout: true } : {}, summary, cases: scored }, passed: !summary.failed.length && !summary.missedCritical.length };
+  const summary = summaryOf(scoredCases);
+  const promptHash = saved?.promptHash ?? hashOf(reviewer.build(probeCase, { diffFile: "diff.patch", home, rubric }));
+  const grading = graderModel ? { graderModel, graderHash: hashOf(graderPrompt(probeCase, ["probe.ts:1 | Probe"], "diff.patch")) } : {};
+  return {
+    report: { prompt: name, promptHash, model, scorer, ...grading, ...(saved ? saved.checkout : checkout) ? { checkout: true } : {}, ...saved ? { rescored: true } : {}, summary, cases: scoredCases },
+    passed: !summary.failed.length && !summary.missedCritical.length,
+  };
 }
 
 if (import.meta.main) {
