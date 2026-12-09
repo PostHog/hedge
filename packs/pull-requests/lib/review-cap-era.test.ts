@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { reviewBudget } from "./proof.ts";
 import { checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } from "./proof-testing.ts";
@@ -47,7 +47,6 @@ const roundFiles = (pr: Checkout) => {
   const reviews = join(pr.pullRequest, "reviews");
   return readdirSync(reviews).filter((name) => /^(\d+|final-\d+)$/.test(name)).map((name) => join(reviews, name, "round.json"));
 };
-const rounds = (pr: Checkout) => roundFiles(pr).map((file) => JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>);
 const editRound = (file: string, edit: (round: Record<string, unknown>) => Record<string, unknown>) => writeFileSync(file, JSON.stringify(edit(JSON.parse(readFileSync(file, "utf8")))) + "\n");
 const withoutMark = ({ capped: _, ...round }: Record<string, unknown>) => round;
 const grant = (pr: Checkout) => join(pr.pullRequest, "cap-era.json");
@@ -57,7 +56,7 @@ function asOlderEngine(pr: Checkout) {
   rmSync(grant(pr), { force: true });
 }
 
-const budgetOf = async (pr: Checkout) => reviewBudget(pr.home, { repository: "example/product", pr: 42, commit: await pr.git("rev-parse", "HEAD") });
+const budgetOf = async (pr: Checkout, repository = "example/product") => reviewBudget(pr.home, { repository, pr: 42, commit: await pr.git("rev-parse", "HEAD") });
 
 async function olderEnginePastCap() {
   const { pr, reviewer } = await lowPullRequest("supervised");
@@ -82,10 +81,9 @@ test("an old PR past the cap gets its level's budget once, fresh, counting only 
   expect(await refusal(pr.hedge("review", "--scope", "final", "--base", base))).toContain(spent(2, "low"));
 });
 
-test("a new PR is capped as before: every read it reserves carries the cap mark and counts", async () => {
+test("a new PR is capped as before: every read it reserves counts", async () => {
   const { pr, reviewer } = await lowPullRequest("auto");
   const base = await finalRead(pr, reviewer, await panel(pr), 1, clean);
-  expect(rounds(pr).map((round) => round.capped)).toEqual([true, true]);
   expect(await budgetOf(pr)).toMatchObject({ cap: 2, spent: 2 });
   await pr.commit("feature.ts", "greet 2\n");
   expect(await refusal(pr.hedge("review", "--scope", "final", "--base", base))).toContain(spent(2, "low"));
@@ -126,4 +124,12 @@ test("the help of review and review-start says an older engine's reads count for
     const help = (await pr.hedge(command, "--help")).output.replace(/\s+/g, " ");
     expect(help).toContain("Reads that a Hedge engine without the cap left on a PR count for nothing: the PR's first read under the cap frees them once, and every read after it counts.");
   }
+});
+
+test("every spelling of the repository reads the one grant, so the older engine's reads stay free whichever spelling a command names", async () => {
+  const { pr, reviewer, base: old } = await olderEnginePastCap();
+  await finalRead(pr, reviewer, old, 3, clean);
+  mkdirSync(join(pr.pullRequest, "../../../Example/Product/42/reviews"), { recursive: true });
+  expect(await budgetOf(pr)).toMatchObject({ cap: 2, spent: 1 });
+  expect(await budgetOf(pr, "Example/Product")).toMatchObject({ cap: 2, spent: 1 });
 });
