@@ -170,8 +170,8 @@ test("a verify read blocks on a reopened fix at its finding's line or a line its
   answer("reopened", "VERIFY:\n- open 3.1 | tabs stay at src/parse.ts:11\nNOTES:\n- src/parse.ts:40 | naming");
   evalCase("induced", { verdict: "blocks", mustFind: [{ at: "src/parse.ts:12", what: "Empty parts stay" }] });
   answer("induced", `VERIFY:\n- closed 3.1\nBLOCKERS:\n- blocker | src/parse.ts:12 | Empty parts stay | data loss | anchor: ${added}`);
-  evalCase("reopened-elsewhere", { verdict: "blocks", mustFind: [{ at: "src/parse.ts:30", what: "Tabs stay at the caller", critical: true }] });
-  answer("reopened-elsewhere", "VERIFY:\n- open 3.1 | the caller at src/parse.ts:30 still passes tabs through, and src/parse.ts:31 too");
+  evalCase("reopened-elsewhere", { verdict: "blocks", mustFind: [{ at: "src/caller.ts:80", what: "Tabs stay at the caller", critical: true }] });
+  answer("reopened-elsewhere", "VERIFY:\n- open 3.1 | src/parse.ts:30 still passes tabs through to the caller at src/caller.ts:80");
   evalCase("reopened-clean", { verdict: "clean" });
   answer("reopened-clean", "VERIFY:\n- open 3.1 | tabs stay at src/parse.ts:30");
   evalCase("unanchored", { verdict: "clean" });
@@ -184,7 +184,7 @@ test("a verify read blocks on a reopened fix at its finding's line or a line its
   expect(byId.reopened).toMatchObject({ verdict: "blocks", found: ["src/parse.ts:11"], falseBlocks: 0 });
   expect(byId.induced).toMatchObject({ verdict: "blocks", found: ["src/parse.ts:12"] });
   expect(byId.unanchored).toMatchObject({ verdict: "clean", falseBlocks: 0 });
-  expect(byId["reopened-elsewhere"]).toMatchObject({ verdict: "blocks", found: ["src/parse.ts:30"] });
+  expect(byId["reopened-elsewhere"]).toMatchObject({ verdict: "blocks", found: ["src/caller.ts:80"] });
   expect(byId["reopened-clean"]).toMatchObject({ verdict: "blocks", falseBlocks: 1 });
 });
 
@@ -220,6 +220,8 @@ test("--checkout runs each reader in a throwaway worktree at the case's commit a
   evalCase("unknown-commit", { verdict: "clean" });
   atCommit("unknown-commit", "c".repeat(40));
   answer("unknown-commit", "No findings.");
+  evalCase("reader-fails", { verdict: "clean" });
+  atCommit("reader-fails", commits[0]!);
 
   const { code, report } = await evaluate({}, "final", ["--checkout", repo]);
 
@@ -227,7 +229,8 @@ test("--checkout runs each reader in a throwaway worktree at the case's commit a
   expect(readFileSync(join(prompts, "eval-case-checked-out.checkout"), "utf8")).toBe("at the read's commit\n");
   expect(existsSync(readFileSync(join(prompts, "eval-case-checked-out.cwd"), "utf8"))).toBe(false);
   expect(git("worktree", "list").split("\n")).toHaveLength(1);
-  expect(report.summary.failed).toEqual([expect.stringMatching(/^unknown-commit: .*c{40}/)]);
+  expect(existsSync(readFileSync(join(prompts, "eval-case-reader-fails.cwd"), "utf8"))).toBe(false);
+  expect(report.summary.failed.sort()).toEqual(["reader-fails: empty answer", expect.stringMatching(/^unknown-commit: .*c{40}/)]);
 });
 
 test("a location without a file extension is matched too", async () => {
