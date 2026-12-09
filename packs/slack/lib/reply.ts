@@ -31,6 +31,9 @@ export const tokenFreeRefusals = [
   "the message is gone from Slack",
   "the status message is gone from Slack, so the router does not post it again",
   "that status message is no longer live, so the router does not edit it",
+  "access revoked by owner",
+  "this grant only allows posting and editing replies",
+  "that message was not posted by this Hedge thread under a grant here (or is older than 32 days)",
 ];
 const tokenFreeLimits = [
   /^Slack rate-limited /,

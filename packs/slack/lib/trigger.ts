@@ -9,11 +9,11 @@ import { ackEmoji, capturedEmoji, capturingEmoji, clockSkewMs, lookUpMark, type 
 import type { AgentRouterWrite } from "./router-source.ts";
 import type { SlackApi } from "./slack.ts";
 import { ThreadTooLong, type ReadThread, type ThreadRead } from "./thread-read.ts";
-import { markLifetimeMs } from "../../../slack-router/store.ts";
 import { safeSlice } from "../../../slack-router/shortcuts.ts";
 import { shortcutEventPrefix } from "../../../slack-router/events.ts";
-import { isReplyToken, isStatusKey, isTokenSeq, keptTokens, newReplyToken, newStatusKey, readTokens, replyExpiry, replyTokenFolder, tokenHash, wellFormed, type Owned, type ReplyGrant, type ReplyTokens, type Verbosity } from "./reply.ts";
-import { agentReactions, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
+import { isSlackTs, notAfter } from "./router-source.ts";
+import { isReplyToken, isStatusKey, isTokenSeq, keptTokens, newReplyToken, newStatusKey, readTokens, replyExpiry, replyTokenFolder, tokenHash, wellFormed, type Owned, type ReplyGrant, type ReplyToken, type ReplyTokens, type Verbosity } from "./reply.ts";
+import { agentReactions, markLifetimeMs, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
 import type { SteerState } from "../../../src/integrations/t3/index.ts";
 import { ToolRefusal } from "../../mcp-gateway/lib/route.ts";
 
@@ -48,9 +48,11 @@ type Followed = {
 };
 type WisprLook = "plan" | "keep" | "drop";
 type Saved = { team: string; user: string; at: number };
+export type AllowReceipt = "granted" | "granted_closed" | "granted_queued" | "granted_reopened" | "uncertain";
 export type PendingShortcut = {
   eventId: string; team: string; user: string; router: string; signingKey: string; channel: string; ts: string; target: string; messageHash?: string; instruction?: string; since: number;
   dispatched?: true; routeKind?: string; threadTitle?: string; threadUrl?: string;
+  kind?: "allow"; mode?: "thread" | "channel"; threadTs?: string; expiresAt?: number; tokenHash?: string; receipt?: AllowReceipt;
 };
 type State = {
   handled: Record<string, number>; pending: Record<string, Pending>; followed: Record<string, Followed>; saved?: Record<string, Saved>; next?: number; replyTokens?: ReplyTokens; tokenSeq?: number;
@@ -375,6 +377,43 @@ export function markShortcutDispatched(path: string, eventId: string, fields: Pi
   });
 }
 
+export type AllowGrant = { hash: string; entry: ReplyToken; plain?: string };
+
+export function markAllowDispatched(path: string, eventId: string, fields: Pick<PendingShortcut, "routeKind" | "threadTitle" | "threadUrl">, grant: AllowGrant): boolean {
+  const replaced = updateState(path, (state): { prior?: string } | undefined => {
+    const held = state.pendingShortcuts?.[eventId];
+    if (!held || held.kind !== "allow" || held.dispatched) return undefined;
+    const prior = held.tokenHash && held.tokenHash !== grant.hash ? held.tokenHash : undefined;
+    if (prior) dropToken(state, prior);
+    const seq = Math.max(state.tokenSeq ?? 0, ...Object.values(state.replyTokens ?? {}).map((other) => other.seq ?? 0)) + 1;
+    state.tokenSeq = Math.max(state.tokenSeq ?? 0, seq);
+    setTokens(state, { ...state.replyTokens, [grant.hash]: { ...grant.entry, seq } });
+    state.pendingShortcuts![eventId] = { ...held, ...fields, dispatched: true, tokenHash: grant.hash };
+    return prior ? { prior } : {};
+  });
+  if (!replaced) return false;
+  const issued = issuedAt(path);
+  if (replaced.prior) issued.delete(replaced.prior);
+  issued.set(grant.hash, bindingOf(grant.entry, grant.plain));
+  return true;
+}
+
+export function markAllowReceipt(path: string, eventId: string, receipt: AllowReceipt): boolean {
+  return updateState(path, (state) => {
+    const held = state.pendingShortcuts?.[eventId];
+    if (!held || held.kind !== "allow" || !held.dispatched) return false;
+    state.pendingShortcuts![eventId] = { ...held, receipt };
+    return true;
+  });
+}
+
+export function revokeAllowTokenHash(path: string, hash: string) {
+  updateState(path, (state) => {
+    if (Object.hasOwn(state.replyTokens ?? {}, hash)) dropToken(state, hash);
+  });
+  issuedAt(path).delete(hash);
+}
+
 export function finishShortcut(path: string, eventId: string, now: number) {
   updateState(path, (state) => {
     const { [eventId]: _, ...kept } = state.pendingShortcuts ?? {};
@@ -680,13 +719,21 @@ function pruneReplyTokens(deps: Pick<TriggerDeps, "statePath" | "now" | "paired"
   });
 }
 
-const issuedTokens = new Map<string, Map<string, string | undefined>>();
+type IssuedToken = { plain: string | undefined; eventId: string; team: string; user: string; pairing?: string; expiresAt: number };
+const bindingOf = (entry: ReplyToken, plain: string | undefined): IssuedToken => ({
+  plain, eventId: entry.eventId, team: entry.team, user: entry.user, expiresAt: entry.expiresAt,
+  ...(entry.pairing !== undefined ? { pairing: entry.pairing } : {}),
+});
+const sameTokenBinding = (bound: IssuedToken, entry: ReplyToken) =>
+  bound.eventId === entry.eventId && bound.team === entry.team && bound.user === entry.user && bound.pairing === entry.pairing && bound.expiresAt === entry.expiresAt;
+
+const issuedTokens = new Map<string, Map<string, IssuedToken>>();
 const trustedFiles = new Set<string>();
 
 function issuedAt(statePath: string) {
   const known = issuedTokens.get(statePath);
   if (known) return known;
-  const issued = new Map<string, string | undefined>();
+  const issued = new Map<string, IssuedToken>();
   issuedTokens.set(statePath, issued);
   return issued;
 }
@@ -696,7 +743,7 @@ export function trustStoredTokens(statePath: string) {
   trustedFiles.add(statePath);
   const issued = issuedAt(statePath);
   const { state, plain } = readStateAndPlain(statePath, false);
-  for (const hash of Object.keys(state.replyTokens ?? {})) if (!issued.has(hash)) issued.set(hash, plain.get(hash));
+  for (const [hash, entry] of Object.entries(state.replyTokens ?? {})) if (!issued.has(hash)) issued.set(hash, bindingOf(entry, plain.get(hash)));
 }
 
 export function replyGrantsOf(statePath: string): { trusted: ReplyTokens; stored: string[] } {
@@ -704,7 +751,13 @@ export function replyGrantsOf(statePath: string): { trusted: ReplyTokens; stored
   const tokens = state.replyTokens ?? {};
   const issued = issuedAt(statePath);
   if (readable) for (const hash of issued.keys()) if (!Object.hasOwn(tokens, hash)) issued.delete(hash);
-  return { trusted: Object.fromEntries(Object.entries(tokens).filter(([hash]) => issued.has(hash))), stored: Object.keys(tokens) };
+  return {
+    trusted: Object.fromEntries(Object.entries(tokens).filter(([hash, entry]) => {
+      const bound = issued.get(hash);
+      return !!bound && sameTokenBinding(bound, entry);
+    })),
+    stored: Object.keys(tokens),
+  };
 }
 
 export const replyTokensOf = (statePath: string): ReplyTokens => replyGrantsOf(statePath).trusted;
@@ -731,7 +784,8 @@ async function grantReply(key: string, trigger: Trigger, deps: TriggerDeps, thre
     pruneTokens(state, owner, now);
     const heldToken = entry.replyToken;
     const held = heldToken ? state.replyTokens?.[heldToken] : undefined;
-    const heldPlain = heldToken ? issuedAt(deps.statePath).get(heldToken) : undefined;
+    const heldIssued = heldToken ? issuedAt(deps.statePath).get(heldToken) : undefined;
+    const heldPlain = held && heldIssued && sameTokenBinding(heldIssued, held) ? heldIssued.plain : undefined;
     if (expiresAt && heldToken && held && heldPlain && held.eventId === trigger.eventId) {
       if ((statusKey && held.statusKey !== statusKey) || held.threadKey !== threadKey) state.replyTokens![heldToken] = { ...held, ...(statusKey ? { statusKey } : {}), threadKey };
       return { token: heldPlain, expiresAt: held.expiresAt, fresh: false };
@@ -748,9 +802,10 @@ async function grantReply(key: string, trigger: Trigger, deps: TriggerDeps, thre
     const seq = sameEvent?.seq ?? Math.max(state.tokenSeq ?? 0, ...Object.values(state.replyTokens ?? {}).map((other) => other.seq ?? 0)) + 1;
     state.tokenSeq = Math.max(state.tokenSeq ?? 0, seq);
     const issuedBy = deps.paired.fingerprint ? { pairing: deps.paired.fingerprint } : {};
-    setTokens(state, keptTokens({ ...state.replyTokens, [hash]: { eventId: trigger.eventId, team: trigger.mark.team, user: trigger.mark.user, expiresAt, ...(statusKey ? { statusKey } : {}), threadKey, seq, ...issuedBy } }, owner, now));
+    const issuedEntry: ReplyToken = { eventId: trigger.eventId, team: trigger.mark.team, user: trigger.mark.user, expiresAt, ...(statusKey ? { statusKey } : {}), threadKey, seq, ...issuedBy };
+    setTokens(state, keptTokens({ ...state.replyTokens, [hash]: issuedEntry }, owner, now));
     entry.replyToken = hash;
-    issuedAt(deps.statePath).set(hash, token);
+    issuedAt(deps.statePath).set(hash, bindingOf(issuedEntry, token));
     return { token, expiresAt, fresh: true };
   });
 }
@@ -1296,10 +1351,28 @@ const isSteered = (entry: Record<string, unknown>) =>
   && (entry.url === undefined || typeof entry.url === "string") && isStatusKey(entry.statusKey) && typeof entry.updatedAt === "number"
   && (entry.titleConfirmed === undefined || entry.titleConfirmed === true);
 const optionalText = (value: unknown) => value === undefined || typeof value === "string";
+const allowFields = ["mode", "threadTs", "expiresAt", "tokenHash", "receipt"] as const;
+const allowSavedKeys = new Set(["eventId", "team", "user", "router", "signingKey", "channel", "ts", "target", "since", "dispatched", "routeKind", "threadTitle", "threadUrl", "kind", ...allowFields]);
+const allowEventIdPattern = /^allow:[A-Za-z0-9_-]{1,64}$/;
+const allowChannelPattern = /^[CG][A-Z0-9]{1,30}$/;
+const allowTargetPattern = /^[A-Za-z0-9_-]{24}$/;
+const allowReceipts = new Set<string>(["granted", "granted_closed", "granted_queued", "granted_reopened", "uncertain"]);
+const isAllowShortcut = (entry: Record<string, unknown>) =>
+  Object.keys(entry).every((key) => allowSavedKeys.has(key))
+  && typeof entry.eventId === "string" && allowEventIdPattern.test(entry.eventId)
+  && typeof entry.channel === "string" && allowChannelPattern.test(entry.channel)
+  && isSlackTs(entry.ts)
+  && typeof entry.target === "string" && allowTargetPattern.test(entry.target)
+  && (entry.mode === "thread" || entry.mode === "channel")
+  && (entry.mode === "channel" ? entry.threadTs === undefined : entry.threadTs === undefined || (isSlackTs(entry.threadTs) && notAfter(entry.threadTs, entry.ts) && entry.threadTs !== entry.ts))
+  && typeof entry.expiresAt === "number" && Number.isSafeInteger(entry.expiresAt) && entry.expiresAt > 0
+  && (entry.tokenHash === undefined || (typeof entry.tokenHash === "string" && /^[0-9a-f]{64}$/.test(entry.tokenHash)))
+  && (entry.receipt === undefined || (entry.dispatched === true && typeof entry.receipt === "string" && allowReceipts.has(entry.receipt)));
 const isPendingShortcut = (entry: Record<string, unknown>) =>
   ["eventId", "team", "user", "router", "signingKey", "channel", "ts", "target"].every((field) => typeof entry[field] === "string" && !!entry[field])
   && typeof entry.since === "number" && Number.isFinite(entry.since) && (entry.dispatched === undefined || entry.dispatched === true)
-  && optionalText(entry.messageHash) && optionalText(entry.instruction) && optionalText(entry.routeKind) && optionalText(entry.threadTitle) && optionalText(entry.threadUrl);
+  && optionalText(entry.messageHash) && optionalText(entry.instruction) && optionalText(entry.routeKind) && optionalText(entry.threadTitle) && optionalText(entry.threadUrl)
+  && (entry.kind === undefined ? allowFields.every((field) => entry[field] === undefined) : entry.kind === "allow" && isAllowShortcut(entry));
 const isOwned = (entry: Record<string, unknown>) => !!(entry.markedBy && entry.markedTeam && entry.startedAt && entry.source && entry.capturedHash);
 const keptWhere = <T>(entries: Record<string, Record<string, unknown>>, keep: (entry: Record<string, unknown>) => boolean) => Object.fromEntries(Object.entries(entries).filter(([, entry]) => keep(entry))) as Record<string, T>;
 const droppedWhere = (entries: Record<string, Record<string, unknown>>, keep: (entry: Record<string, unknown>) => boolean) => Object.keys(entries).filter((key) => !keep(entries[key]!));

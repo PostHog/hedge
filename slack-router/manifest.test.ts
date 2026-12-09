@@ -25,12 +25,14 @@ describe("the Slack app manifest", () => {
     expect(settings.socket_mode_enabled).toBe(false);
   });
 
-  test("offers two message shortcuts and no slash command, within Slack's name, description and callback limits, and asks for no new bot scope", async () => {
+  test("offers three message shortcuts and no slash command, within Slack's name, description and callback limits, and asks for no new bot scope", async () => {
     const { features, oauth_config } = JSON.parse((await run("https://router.example")).stdout);
     expect(features.shortcuts).toEqual([
       { name: "Send to Hedge thread", type: "message", callback_id: "hedge_route_to_thread", description: "Send this message and its thread to an open T3 Code thread." },
       { name: "Send reply to channel", type: "message", callback_id: "hedge_broadcast_reply", description: "Send a reply your Hedge posted in this thread to the channel too." },
+      { name: "Allow Hedge to post here", type: "message", callback_id: "hedge_allow_thread", description: "Let an open Hedge thread post here for 25 hours" },
     ]);
+    expect(features.shortcuts[2].name).toHaveLength(24);
     expect(features.slash_commands).toBeUndefined();
     for (const shortcut of features.shortcuts as { name: string; description: string; callback_id: string }[]) {
       expect(shortcut.name.length).toBeLessThanOrEqual(24);

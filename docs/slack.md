@@ -925,6 +925,83 @@ is gone, a status message that is no longer live or hit its edit cap or
 cooldown, a limit by Slack, and the router's limits per person, per hub, and
 across the router.
 
+## Let a thread post in another place
+
+To let an open T3 Code thread post in another Slack thread, or at the top
+level of a channel, open the **More actions** menu (`...`) of a message there
+and choose **Allow Hedge to post here**. Pick an open thread, choose where
+Hedge may post, and choose **Allow for 25h**:
+
+- **This Slack thread**: the thread may reply in the Slack thread of that
+  message.
+- **Top-level posts in this channel**: the thread may post new messages at
+  the top level of the channel.
+
+Slack attaches a message shortcut to a message, so a channel with no
+messages needs one starter message first. Direct messages are not supported.
+
+### Before you start
+
+- `slack.shortcuts` must be on for the hub, as for **Send to Hedge thread**.
+  Turning `slack.shortcuts` off stops existing grants right away.
+- Visible replies must be on in the Home tab of the Hedge app, and the
+  router's operator must allow them.
+- For **This Slack thread**, the thread must not be muted. If it is muted,
+  the router refuses the grant until you unmute the thread, or until you
+  choose **Top-level posts in this channel**. Muting the thread later stops
+  thread grants there, but does not stop top-level channel grants.
+- Only threads on the hub or on a Hedge node show in the list. A thread on
+  a T3 linked environment cannot get a token, so the hub refuses it.
+
+### What the thread gets
+
+The picked thread gets a prompt with a token for this destination alone, a
+token file named for it, the Slack link, and the time the access ends. Hedge
+sends no text of the message you clicked and no content of the Slack thread.
+
+The prompt says that this is an additional destination: the token does not
+replace the reply tokens that the thread already has. It also says to stay
+quiet by default, and to post only when you ask for it or approve a post.
+Everyone in the channel sees what the thread posts.
+
+The token takes only two commands: `hedge slack-reply` without `--broadcast`,
+and `hedge slack-reply edit` for an ordinary message that the same T3 thread
+posted under a grant in that destination in the last 32 days. A new grant
+for the same T3 thread and destination can still edit messages that the
+thread posted there under an earlier grant in the last 32 days; only the
+per-mark post and edit counts start fresh. Edits of Hedge's own replies from
+reaction or mention marks, of messages posted by other T3 threads, and of
+messages posted in another destination or mode are refused. Reactions,
+status messages, and unmute are refused. A top-level post prints the same
+`Posted the reply in the Slack thread` line as a reply.
+
+### How long it lasts
+
+The access ends 25 hours after you choose **Allow for 25h**. To end it
+sooner, choose **Revoke access**. The router then refuses the next write with
+`access revoked by owner`. You can also turn off visible replies in the Home
+tab of the Hedge app, which stops every visible write at once, or pair the
+hub again, which ends every earlier grant.
+
+### What to know
+
+- The hub confirms the grant with a message that only you see, with a
+  **Revoke access** button. The router also sends you a direct message with
+  the same button. When the bot is not in the channel yet, the confirmation
+  comes by direct message, and the thread can post only after you invite
+  Hedge to the channel. When the router is disconnected, does not offer
+  additional destinations yet, or is temporarily rate-limited while sending
+  the confirmation, the hub keeps it pending and retries once the router
+  answers (without sending the grant a second time), until it finishes or
+  expires. Both messages are still best effort. When Slack does not show
+  them, turn off visible replies to stop the writes.
+- When the hub is away, the router keeps the grant in memory for up to 10
+  minutes, and a router restart loses it. When the hub cannot confirm that
+  the thread got the prompt, the confirmation says so and still shows
+  **Revoke access**.
+- The router refuses channels that Slack marks as external shared. This
+  check is best effort: the router reads only the flag in Slack's payload.
+
 ## Show progress in Slack
 
 `slack.verbosity` sets how much a T3 thread shows of its work in the Slack
