@@ -2,7 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { judgePrompt, type JudgeInput } from "./proof-judge.ts";
-import { revertsIn, type CommitReader, type FileChange } from "./proof-delta.ts";
+import { gitCommitReader, revertsIn } from "./proof-delta.ts";
+import type { Run } from "./pr-ci.ts";
 import { checkout, cleanFixtures, fakeModel, graded, reviewHead, settings, verdict, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
@@ -145,28 +146,46 @@ test("a revert of a revert brings the fix back, so the judge is told only of the
   expect(prompt).not.toContain(`reverts ${fix}`);
 });
 
-test("the revert walk stops at the merge base, also when the PR merged its base", () => {
-  const change = (path: string, oldBlob: string, newBlob: string): FileChange => ({ status: "M", oldMode: "100644", newMode: "100644", oldBlob, newBlob, path });
-  const graph: Record<string, { parents: string[]; message?: string; changes?: FileChange[] }> = {
-    base0: { parents: [] }, base1: { parents: ["base0"], message: `This reverts commit ${"0".repeat(40)}.` }, base2: { parents: ["base1"] },
-    fix: { parents: ["base0"], changes: [change("feature.txt", "a", "b")] },
-    merge: { parents: ["fix", "base2"] },
-    undo: { parents: ["merge"], message: `This reverts commit ${"f".repeat(40)}.`, changes: [change("feature.txt", "b", "a")] },
-  };
-  const ids: Record<string, string> = { fix: "f".repeat(40) };
-  const id = (name: string) => ids[name] ?? name;
-  const named = (commit: string) => Object.keys(graph).find((name) => id(name) === commit) ?? commit;
-  const ancestors = (commit: string): string[] => [commit, ...(graph[commit]?.parents ?? []).flatMap(ancestors)];
-  const asked: string[] = [];
-  const reader: CommitReader = {
-    parents: (commit) => { asked.push(named(commit)); return graph[named(commit)]?.parents.map(id); },
-    changes: (_, to) => graph[named(to)]?.changes,
-    filesNaming: () => [],
-    message: (commit) => graph[named(commit)]?.message,
-    inBase: (commit) => ancestors("base2").includes(named(commit)),
-    isAncestor: (ancestor, commit) => ancestors(named(commit)).includes(named(ancestor)),
+test("the revert walk stops at the merge base, also when the PR merged its base", async () => {
+  const pr = await checkout();
+  await pr.git("checkout", "-q", "-b", "trunk");
+  const fork = await pr.commit("base.txt", "one\n");
+  await pr.git("checkout", "-q", "-b", "topic");
+  const fix = await pr.commit("feature.txt", "greet the member\n");
+  await pr.git("checkout", "-q", "trunk");
+  const trunk = await pr.commit("base.txt", "two\n");
+  await pr.git("checkout", "-q", "topic");
+  await pr.git("merge", "--no-edit", "trunk");
+  await pr.git("revert", "--no-edit", fix);
+  const undo = await pr.git("rev-parse", "HEAD");
+  const commands: string[][] = [];
+  const run: Run = (command) => {
+    commands.push(command);
+    const result = Bun.spawnSync(command, { cwd: pr.repository, stdout: "pipe", stderr: "pipe" });
+    return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
   };
 
-  expect(revertsIn(reader, "base2", "undo")).toEqual([{ revert: "undo", reverted: id("fix") }]);
-  expect(asked).not.toContain("base0");
+  const reverts = revertsIn(gitCommitReader(run, () => ["refs/heads/trunk"]), trunk, undo);
+
+  expect(reverts).toEqual([{ revert: undo, reverted: fix }]);
+  expect(commands.filter((command) => command.includes("--parents")).map((command) => command.at(-1))).not.toContain(fork);
+});
+
+test("respond's help, the review help and the missing-answer error say a known answer works at any read and a blocker is never known", async () => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
+  await pr.commit("feature.txt", "greet\n");
+  await pr.hedge("require", "--none", "--reason", "fixture");
+  fakeModel(pr, "REVIEWER", "FINDINGS:\n- feature.txt:1 | major | Correctness | the greeting drops the name | greet by name | anchor: greet\nCOVERED: feature.txt\n");
+  await pr.hedge("review", "--lens", "correctness");
+  await pr.hedge("review", "--wait");
+  writeFileSync(join(pr.repository, "responses.md"), "2. fixed in 1a2b3c4: a later fix.\n");
+
+  const respondHelp = (await pr.hedge("respond", "--help")).output.replace(/\s+/g, " ");
+  const reviewHelp = (await pr.hedge("review", "--help")).output.replace(/\s+/g, " ");
+  const refused = pr.hedge("respond", "--round", "1", "responses.md");
+
+  expect(respondHelp).toContain(`At any read, "3. known: <why>" answers a finding that the PR body lists by its file:line under Known issues; a blocker is never known`);
+  expect(reviewHelp).toContain(`At any read, a non-blocking major may be listed under "## Known issues"`);
+  await expect(refused).rejects.toThrow(`or "1. known: <why>" for a non-blocking finding listed under Known issues`);
 });
