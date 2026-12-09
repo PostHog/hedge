@@ -48,8 +48,8 @@ const answer = (id: string, text: string) => writeFileSync(join(answers, `eval-c
 
 const testEnv = (env: Record<string, string>) => ({ PATH: `${bin}:${process.env.PATH}`, HOME: join(scratch, "home"), HEDGE_EVAL_FIXTURES: fixtures, HEDGE_PROOF_REVIEWER_MODEL: "gpt-6.1-sol", HEDGE_PROOF_RETRY_DELAY_MS: "0", ANSWERS: answers, PROMPTS: prompts, ...env });
 
-async function evaluate(env: Record<string, string> = {}) {
-  const { report, passed } = await runEval(["--prompt", "final"], testEnv(env));
+async function evaluate(env: Record<string, string> = {}, prompt = "final") {
+  const { report, passed } = await runEval(["--prompt", prompt], testEnv(env));
   return { code: passed ? 0 : 1, report: JSON.parse(JSON.stringify(report)) };
 }
 
@@ -127,11 +127,67 @@ test("a read that fails, or answers in prose with no finding list, is reported a
   answer("listed-refusal", "- I cannot perform this review because the source files are unavailable.");
   evalCase("tests-only", { verdict: "clean" });
   answer("tests-only", "TESTS:\n- src/parse.test.ts:4 | asserts on a mock");
+  evalCase("heading-refusal", { verdict: "clean" });
+  answer("heading-refusal", "# I cannot perform this review because the source files are unavailable.");
+  evalCase("tests-refusal", { verdict: "clean" });
+  answer("tests-refusal", "TESTS:\n- I cannot perform this review because the source files are unavailable.");
+  evalCase("located-refusal", { verdict: "clean" });
+  answer("located-refusal", "- I cannot review src/parse.ts:1 because its source is unavailable.");
+  evalCase("headed-clean", { verdict: "clean" });
+  answer("headed-clean", "# Final read\n\nNo findings.");
 
   const { code, report } = await evaluate();
 
   expect(code).toBe(1);
-  expect(report.summary.failed.sort()).toEqual(["listed-refusal: the answer lists no findings and does not say No findings.", "refusal: the answer lists no findings and does not say No findings.", "silent: empty answer"]);
+  const unread = "the answer lists no findings and does not say No findings.";
+  expect(report.summary.failed.sort()).toEqual([`heading-refusal: ${unread}`, `listed-refusal: ${unread}`, `located-refusal: ${unread}`, `refusal: ${unread}`, "silent: empty answer", `tests-refusal: ${unread}`]);
+});
+
+test("--prompt verify sends the real verify prompt with the fixes of the case's last read only", async () => {
+  evalCase("verify-prompt", { verdict: "clean" });
+  const file = join(fixtures, "verify-prompt.json");
+  const stored = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify({ ...stored, reads: [{ name: "2", findings: "- major | src/old.ts:5 | An earlier finding | anchor: x", responses: "1. fixed: earlier fix" }, ...stored.reads] }));
+  answer("verify-prompt", "VERIFY:\n- closed 3.1");
+
+  const { code, report } = await evaluate({}, "verify");
+
+  expect(code).toBe(0);
+  const prompt = readFileSync(join(prompts, "eval-case-verify-prompt.txt"), "utf8");
+  expect(prompt).toContain("You verify the fixes of a pull request");
+  expect(prompt).toContain("3.1: - major | src/parse.ts:11 | Spaces stay around each part");
+  expect(prompt).toContain("answer: 1. fixed: parts are trimmed now");
+  expect(prompt).not.toContain("An earlier finding");
+  expect(prompt).toContain('+  return input.split(",").map((part) => part.trim());');
+  expect(report).toMatchObject({ prompt: "verify", summary: { cleanRate: 1, falseBlocks: 0 } });
+});
+
+test("a verify read blocks on a reopened fix at its finding's line and on an anchored blocker, never on notes or an unanchored blocker", async () => {
+  const added = 'return input.split(",").map((part) => part.trim());';
+  evalCase("reopened", { verdict: "blocks", mustFind: [{ at: "src/parse.ts:11", what: "Tabs stay", critical: true }] });
+  answer("reopened", "VERIFY:\n- open 3.1 | tabs stay at src/parse.ts:11\nNOTES:\n- src/parse.ts:40 | naming");
+  evalCase("induced", { verdict: "blocks", mustFind: [{ at: "src/parse.ts:12", what: "Empty parts stay" }] });
+  answer("induced", `VERIFY:\n- closed 3.1\nBLOCKERS:\n- blocker | src/parse.ts:12 | Empty parts stay | data loss | anchor: ${added}`);
+  evalCase("unanchored", { verdict: "clean" });
+  answer("unanchored", "VERIFY:\n- closed 3.1\nBLOCKERS:\n- blocker | src/parse.ts:30 | Old code | why | anchor: const untouched = 1;");
+
+  const { code, report } = await evaluate({}, "verify");
+
+  expect(code).toBe(0);
+  const byId = Object.fromEntries(report.cases.map((scored: { id: string }) => [scored.id, scored]));
+  expect(byId.reopened).toMatchObject({ verdict: "blocks", found: ["src/parse.ts:11"], falseBlocks: 0 });
+  expect(byId.induced).toMatchObject({ verdict: "blocks", found: ["src/parse.ts:12"] });
+  expect(byId.unanchored).toMatchObject({ verdict: "clean", falseBlocks: 0 });
+});
+
+test("a verify answer the real parser cannot read fails the read with its cause", async () => {
+  evalCase("no-verdict", { verdict: "clean" });
+  answer("no-verdict", "No findings.");
+
+  const { code, report } = await evaluate({}, "verify");
+
+  expect(code).toBe(1);
+  expect(report.summary.failed).toEqual(["no-verdict: the verify read gave no readable verdict (no verdict for 3.1)"]);
 });
 
 test("a location without a file extension is matched too", async () => {
@@ -146,7 +202,7 @@ test("a location without a file extension is matched too", async () => {
 
 test("the script refuses without a fixture folder, a known prompt, a reviewer model, or well-formed cases", async () => {
   expect(await runScript(["--prompt", "final"], { HEDGE_EVAL_FIXTURES: "" })).toMatchObject({ code: 2, stderr: expect.stringContaining("HEDGE_EVAL_FIXTURES") });
-  expect(await runScript(["--prompt", "hunt"])).toMatchObject({ code: 2, stderr: expect.stringContaining("--prompt takes final") });
+  expect(await runScript(["--prompt", "hunt"])).toMatchObject({ code: 2, stderr: expect.stringContaining("--prompt takes final, verify") });
   expect(await runScript(["--prompt", "final"], { HEDGE_PROOF_REVIEWER_MODEL: "" })).toMatchObject({ code: 2, stderr: expect.stringContaining("HEDGE_PROOF_REVIEWER_MODEL") });
   writeFileSync(join(fixtures, "broken.json"), JSON.stringify({ id: "broken", diff: "x" }));
   expect(await runScript(["--prompt", "final"])).toMatchObject({ code: 2, stderr: expect.stringContaining("broken.json") });
