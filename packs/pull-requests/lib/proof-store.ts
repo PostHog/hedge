@@ -21,12 +21,12 @@ function textOf(path: string): string | null | undefined {
   try { return readFileSync(path, "utf8"); } catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : undefined; }
 }
 
-function reservationOf(path: string): { commit: string; pullHead: PullHead; panel: boolean; unreadable: boolean; startedAt: string } | undefined {
+function reservationOf(path: string): { commit: string; pullHead: PullHead; panel: boolean; unreadable: boolean; retired: boolean; startedAt: string } | undefined {
   try {
-    const { commit, pullHead, panel, unreadable, startedAt } = JSON.parse(textOf(path) ?? "") as { commit?: unknown; pullHead?: { repository?: unknown; branch?: unknown; baseRef?: unknown }; panel?: unknown; unreadable?: unknown; startedAt?: unknown };
+    const { commit, pullHead, panel, unreadable, confirmation, lastFailure, startedAt } = JSON.parse(textOf(path) ?? "") as { commit?: unknown; pullHead?: { repository?: unknown; branch?: unknown; baseRef?: unknown }; panel?: unknown; unreadable?: unknown; confirmation?: unknown; lastFailure?: unknown; startedAt?: unknown };
     const { repository, branch, baseRef } = pullHead ?? {};
     if (typeof commit !== "string" || !/^[0-9a-f]{40}$/.test(commit) || (typeof repository !== "string" && repository !== null) || typeof branch !== "string") return undefined;
-    return { commit, pullHead: { repository, branch, ...typeof baseRef === "string" && baseRef ? { baseRef } : {} }, panel: panel === true, unreadable: unreadable === true, startedAt: typeof startedAt === "string" ? startedAt : "" };
+    return { commit, pullHead: { repository, branch, ...typeof baseRef === "string" && baseRef ? { baseRef } : {} }, panel: panel === true, unreadable: unreadable === true, retired: confirmation === true && typeof lastFailure === "string" && lastFailure !== "", startedAt: typeof startedAt === "string" ? startedAt : "" };
   } catch { return undefined; }
 }
 
@@ -34,7 +34,7 @@ function openRound(directory: string, at: Pick<OpenRound, "repository" | "pr" | 
   const reserved = reservationOf(join(directory, "round.json"));
   if (!reserved || reserved.unreadable || !holds(reserved.pullHead)) return undefined;
   const findings = textOf(join(directory, "findings.md"));
-  if (findings === null) return { ...at, ...reserved, state: "unfinished" };
+  if (findings === null) return reserved.retired ? undefined : { ...at, ...reserved, state: "unfinished" };
   if (findings === undefined) return { ...at, ...reserved, state: "unreadable", path: join(directory, "findings.md") };
   const responses = textOf(join(directory, "responses.md"));
   if (responses === undefined) return { ...at, ...reserved, state: "unreadable", path: join(directory, "responses.md") };

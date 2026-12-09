@@ -380,3 +380,15 @@ describe("a push of a branch whose pull request is in a review round", () => {
     expect(refusal(pr, "git push origin main")).toBeUndefined();
   });
 });
+
+test("a failed confirmation read an older engine left without findings holds no push", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "new\n");
+  const head = await reviewHead(pr, "No findings.\n");
+  const reviews = join(pr.pullRequest, "reviews");
+  const round = JSON.parse(readFileSync(join(reviews, "1", "round.json"), "utf8"));
+  mkdirSync(join(reviews, "final-1"), { recursive: true });
+  writeFileSync(join(reviews, "final-1", "round.json"), JSON.stringify({ ...round, round: "final", read: 1, scope: "final", base: head, from: head, commit: head, confirmation: true, lastFailure: "the reviewer timed out" }));
+
+  expect(refusal(pr, "git push origin feature")).toBeUndefined();
+});
