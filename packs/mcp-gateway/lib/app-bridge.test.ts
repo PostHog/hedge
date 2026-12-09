@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { tempDirs } from "../../../src/testing/git.ts";
-import { secretDigestsDir, writeSlackDigests } from "../../slack/lib/value-digests.ts";
+import { writeSlackDigests } from "../../slack/lib/digest-writer.ts";
+import { secretDigestsDir } from "../../slack/lib/value-digests.ts";
 import { bridgeBundle } from "./install.ts";
 
 const temp = tempDirs();

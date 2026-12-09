@@ -755,7 +755,11 @@ container. The hub writes a digest of each value to
 SHA-256 digest, and a 20-bit rolling fingerprint that picks which windows of
 the text to hash. The hub writes the file at each install of the gateway and
 after each write of a Slack secret through the Slack pack, such as a pairing
-or a credential renewal. When the gateway has Hedge's Slack bridge
+or a credential renewal. A Slack secret write first removes the file, so a
+write that fails before its digests are written leaves canvas writes
+refused until the next refresh. One lock covers each secret write and each
+refresh, so an install never replaces the digests of a newer secret with
+older ones. When the gateway has Hedge's Slack bridge
 registered and turned on, its container reads that folder through a
 read-only mount. Registering the bridge restarts the gateway with the mount,
 and install drops the mount once the bridge is gone or turned off. Install

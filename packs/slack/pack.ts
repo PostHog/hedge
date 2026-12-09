@@ -21,7 +21,7 @@ function pagerSettings(ctx: Context, pager?: PagerHandles) {
 async function commandDeps(ctx: Context, userId: Setting<string>, emoji: Setting<string>, captureEmoji: Setting<string>, pager?: PagerHandles) {
   const { everyOn } = await import("./lib/command.ts");
   const { wait } = await import("./lib/slack.ts");
-  const { digestingSecrets } = await import("./lib/value-digests.ts");
+  const { digestingSecrets } = await import("./lib/digest-writer.ts");
   return {
     ...pagerSettings(ctx, pager),
     env: process.env, home: homedir(), slackUserId: () => ctx.get(userId), slackEmoji: () => ctx.get(emoji),

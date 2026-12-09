@@ -5,7 +5,9 @@ import { secretStore } from "../../src/runner/context.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { hubSecretValues } from "./lib/hub-secrets.ts";
 import { holdsValue, valueCandidates } from "./lib/reply.ts";
-import { digestingSecrets, digestsOf, fingerprintOf, holdsDigest, modulus, readDigests, secretDigestsDir } from "./lib/value-digests.ts";
+import { tryLock } from "../../src/lock.ts";
+import { digestingSecrets, digestsLock, writeSlackDigests } from "./lib/digest-writer.ts";
+import { digestsOf, fingerprintOf, holdsDigest, modulus, readDigests, secretDigestsDir } from "./lib/value-digests.ts";
 
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
@@ -62,6 +64,49 @@ test("writing a Slack secret through the pack's store refreshes the digests, so 
     expect(statSync(file).mode & 0o777).toBe(0o600);
   }
   expect(await secrets.read("shared.renewal")).toBe(JSON.stringify({ credential: renewed }));
+});
+
+test("a Slack secret write that fails after the save leaves no digests, so the bridge refuses canvases until a refresh succeeds", async () => {
+  const home = temp.make("hub-home-");
+  const store = secretStore(home, "slack");
+  await digestingSecrets(store, home).write("shared", JSON.stringify({ credential: `cred-${crypto.randomUUID()}` }));
+  expect(await readDigests(secretDigestsDir(home))).toBeDefined();
+  const failing = digestingSecrets({ read: store.read, write: async (name, value) => {
+    await store.write(name, value);
+    throw new Error("the disk is full");
+  } }, home);
+  await expect(failing.write("shared.renewal", JSON.stringify({ credential: `renewed-${crypto.randomUUID()}` }))).rejects.toThrow("the disk is full");
+  expect(await readDigests(secretDigestsDir(home))).toBeUndefined();
+});
+
+test("an install that waits while a renewal saves a newer secret publishes digests of the newer secret", async () => {
+  const home = temp.make("hub-home-");
+  const store = secretStore(home, "slack");
+  await digestingSecrets(store, home).write("shared", JSON.stringify({ credential: `cred-${crypto.randomUUID()}` }));
+  const renewed = `renewed-${crypto.randomUUID()}`;
+  const renewal = tryLock(digestsLock(home))!;
+  let waited = false;
+  await writeSlackDigests(home, async () => {
+    waited = true;
+    await store.write("shared.renewal", JSON.stringify({ credential: renewed }));
+    renewal.release();
+  });
+  expect(waited).toBe(true);
+  expect(holdsDigest(valueCandidates(`credential ${renewed}`)!, (await readDigests(secretDigestsDir(home)))!)).toBe(true);
+});
+
+test("a renewal waits while an install publishes digests, and saves its secret only after", async () => {
+  const home = temp.make("hub-home-");
+  const store = secretStore(home, "slack");
+  const renewed = `renewed-${crypto.randomUUID()}`;
+  const install = tryLock(digestsLock(home))!;
+  let savedWhileHeld: string | undefined = "never waited";
+  await digestingSecrets(store, home, async () => {
+    savedWhileHeld = await store.read("shared.renewal");
+    install.release();
+  }).write("shared.renewal", JSON.stringify({ credential: renewed }));
+  expect(savedWhileHeld).toBeUndefined();
+  expect(holdsDigest(valueCandidates(`credential ${renewed}`)!, (await readDigests(secretDigestsDir(home)))!)).toBe(true);
 });
 
 test("digests that are cut short, of a wrong salt, or of a wrong shape read as missing", async () => {

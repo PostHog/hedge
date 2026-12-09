@@ -1,8 +1,6 @@
 import { createHash, randomBytes, randomInt } from "node:crypto";
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Secrets } from "../../../src/sdk/index.ts";
-import { hubSecretValues } from "./hub-secrets.ts";
 
 export type ValueDigest = { length: number; fingerprint: number; digest: string };
 export type ValueDigests = { salt: string; base: number; values: ValueDigest[] };
@@ -63,24 +61,4 @@ export function parseDigests(text: string): ValueDigests | undefined {
   }
 }
 
-export async function writeSlackDigests(home: string) {
-  const dir = secretDigestsDir(home);
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  await chmod(dir, 0o700);
-  const file = join(dir, slackDigestsFile);
-  const next = `${file}.${process.pid}.next`;
-  await writeFile(next, `${JSON.stringify(digestsOf(hubSecretValues(home, "slack")))}\n`, { mode: 0o600 });
-  await rename(next, file);
-}
-
 export const readDigests = (dir: string) => readFile(join(dir, slackDigestsFile), "utf8").then(parseDigests, () => undefined);
-
-export function digestingSecrets(secrets: Secrets, home: string): Secrets {
-  return {
-    read: (name) => secrets.read(name),
-    async write(name, value) {
-      await secrets.write(name, value);
-      await writeSlackDigests(home);
-    },
-  };
-}
