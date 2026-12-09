@@ -192,7 +192,7 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
     const post = await store.botPostOf(team, channel, ts);
     if (post) return { ...post, table: "bot_posts" };
     const grantPost = await store.allowPostOf(team, channel, ts);
-    return grantPost?.mode === "thread" ? { ...grantPost, kind: "post", table: "allow_posts" } : undefined;
+    return grantPost && { ...grantPost, kind: "post", table: "allow_posts" };
   };
 
   const broadcast = async (actor: Person, picked: Picked, once: string, signal: AbortSignal) => {

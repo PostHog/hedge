@@ -508,9 +508,6 @@ describe("writing under a grant", () => {
 describe("sending a reply to the channel", () => {
   const sendToChannel = (who: { user: string }, ts: string) => messageShortcut(team, who.user, { bot_id: "B0000000BOT", ts, thread_ts: rootTs, user: undefined }, { callback_id: "hedge_broadcast_reply", trigger_id: freshTrigger() });
   const grantPostBroadcast = async (database: SQL) => (await database`SELECT broadcast FROM allow_posts`).map((row: { broadcast: number }) => row.broadcast);
-  const settled = async (check: () => Promise<boolean>) => {
-    for (let turn = 0; turn < 500 && !(await check()); turn += 1) await new Promise((wake) => setImmediate(wake));
-  };
 
   test("shows the owner's thread grant reply in the channel, and then refuses its edits and a second send", async () => {
     const { one, database } = await setup();
@@ -520,7 +517,6 @@ describe("sending a reply to the channel", () => {
     expect(await write(hub, id, { action: "post", text: "Build fixed" })).toEqual({ ok: true, ts });
     const { args } = await told(one, "chat.update", () => one.slack.interact(sendToChannel(person, ts)));
     expect(args).toEqual({ channel, ts, reply_broadcast: "true" });
-    await settled(async () => (await grantPostBroadcast(database)).includes(1));
     expect(await grantPostBroadcast(database)).toEqual([1]);
     expect(await write(hub, id, { action: "edit", ts, text: "Build fixed again" })).toEqual(broadcastEditDenied);
     one.clock.advance(60_000);
