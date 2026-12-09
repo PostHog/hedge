@@ -908,8 +908,11 @@ skill tell the thread to use `--broadcast` only when you allowed channel posts
 and asked for a copy in the channel.
 
 To send one reply to the channel yourself, use the **Send reply to channel**
-message shortcut on a reply that your Hedge posted in the thread. It needs no
-**Allow channel posts** choice, since you send your own reply.
+message shortcut on a reply that your Hedge posted in the thread. Slack then
+shows that same reply in the channel too, and Hedge posts no copy. It needs no
+**Allow channel posts** choice, since you send your own reply. After that, an
+edit of the reply needs **Allow channel posts**, as for any reply that went to
+the channel.
 
 A follow-up in the same Slack thread gives the T3 thread a new token, and its
 prompt says to use it. When the router refuses a write as `denied` or
