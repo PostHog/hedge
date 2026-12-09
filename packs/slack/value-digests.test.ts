@@ -106,6 +106,22 @@ test("a renewal waits while an install publishes digests, and saves its secret o
   expect(holdsDigest(valueCandidates(`credential ${renewed}`)!, (await readDigests(secretDigestsDir(home)))!)).toBe(true);
 });
 
+test("a refresh of unchanged secrets publishes the same digests, so a reader of many refreshes learns nothing new", async () => {
+  const home = temp.make("hub-home-");
+  const secrets = digestingSecrets(secretStore(home, "slack"), home);
+  await secrets.write("shared", JSON.stringify({ credential: `cred-${crypto.randomUUID()}`, signingPrivateKey: base64(crypto.randomUUID()) }));
+  const published = readFileSync(join(secretDigestsDir(home), "slack.json"), "utf8");
+  await writeSlackDigests(home);
+  await secrets.write("shared.renewal", JSON.stringify({ credential: `renewed-${crypto.randomUUID()}` }));
+  await writeSlackDigests(home);
+  const refreshed = (await readDigests(secretDigestsDir(home)))!;
+  const first = JSON.parse(published) as typeof refreshed;
+  expect(refreshed.values).toEqual(expect.arrayContaining(first.values));
+  expect(refreshed.values.length).toBeGreaterThan(first.values.length);
+  expect({ salt: refreshed.salt, base: refreshed.base }).toEqual({ salt: first.salt, base: first.base });
+  expect(readdirSync(secretDigestsDir(home))).toEqual(["slack.json"]);
+});
+
 test("digests that are cut short, of a wrong salt, or of a wrong shape read as missing", async () => {
   const dir = temp.make("digests-");
   const good = digestsOf(["a-value-of-some-length"]);

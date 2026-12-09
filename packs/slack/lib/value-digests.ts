@@ -23,9 +23,11 @@ export const fingerprintOf = (text: string, base: number) => {
 
 const digestOf = (salt: string, text: string) => createHash("sha256").update(Buffer.from(salt, "base64")).update(text).digest("hex");
 
-export function digestsOf(values: string[]): ValueDigests {
-  const salt = randomBytes(32).toString("base64");
-  const base = randomInt(256, modulus);
+export type DigestKey = Pick<ValueDigests, "salt" | "base">;
+
+export const freshDigestKey = (): DigestKey => ({ salt: randomBytes(32).toString("base64"), base: randomInt(256, modulus) });
+
+export function digestsOf(values: string[], { salt, base }: DigestKey = freshDigestKey()): ValueDigests {
   const forms = new Set(values.flatMap((value) => [value, Buffer.from(value).toString("latin1")]));
   return { salt, base, values: [...forms].map((form) => ({ length: form.length, fingerprint: fingerprintOf(form, base), digest: digestOf(salt, form) })) };
 }

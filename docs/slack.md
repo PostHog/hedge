@@ -753,8 +753,11 @@ router credential or private signing key. No value enters the gateway's
 container. The hub writes a digest of each value to
 `~/.local/share/hedge/secret-digests/slack.json`: its length, a salted
 SHA-256 digest, and a 20-bit rolling fingerprint that picks which windows of
-the text to hash. The hub writes the file at each install of the gateway and
-after each write of a Slack secret through the Slack pack, such as a pairing
+the text to hash. The salt and the fingerprint's base stay the same across
+writes, held in `~/.local/state/hedge/secret-digests-key.json`, which the
+container never sees, so a refresh of unchanged secrets writes the same
+entries and a reader of many refreshes learns nothing new. The hub writes
+the file at each install of the gateway and after each write of a Slack secret through the Slack pack, such as a pairing
 or a credential renewal. A Slack secret write first removes the file, so a
 write that fails before its digests are written leaves canvas writes
 refused until the next refresh. One lock covers each secret write and each
