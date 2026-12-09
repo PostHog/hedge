@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
-import { showsDecisions, startReview } from "./proof.ts";
+import { reviewBudget, showsDecisions, startReview } from "./proof.ts";
 import { answeredFindings, reviewedFindings } from "./proof-findings.ts";
 import { answerFixed, checkout, cleanFixtures, fakeModel, lockHolder, finishRound, fixture, githubRepository, graded, noDecisions, inMode, ledgerDecisions, markPanel, models, recordingModel, stuckRoundLock, type Checkout, reviewJson } from "./proof-testing.ts";
 
@@ -50,7 +50,7 @@ test("minor and nit findings need no answer, while a blocker, a major, a finding
   await expect(pr.hedge("respond", "--round", "1", "responses.md")).rejects.toThrow("Answer findings 4, 5 too");
   const testsFixed = "5. fixed in 2b3c4d5: the test asserts the greeting.\n";
   writeFileSync(join(pr.repository, "responses.md"), "1. fixed in 1a2b3c4: the greeting names the member.\n4. known: listed under Known issues.\n" + testsFixed);
-  await expect(pr.hedge("respond", "--round", "1", "responses.md")).rejects.toThrow("Answer a finding \"known\" only once the review budget of 4 reads at review level medium is spent; 1 ran");
+  expect((await pr.hedge("respond", "--round", "1", "responses.md")).code).toBe(0);
   writeFileSync(join(pr.repository, "responses.md"), "1. fixed in 1a2b3c4: the greeting names the member.\n4. rejected: the greeting is the fixture's.\n" + testsFixed);
   expect((await pr.hedge("respond", "--round", "1", "responses.md")).code).toBe(0);
   expect((await pr.hedge("gate")).code).toBe(0);
@@ -84,7 +84,7 @@ test("the Anchor check an author saves with the findings repeats them, so its no
   await pr.commit("feature.txt", "greet every member\n");
 
   expect((await pr.hedge("gate")).output).not.toContain("unanswered findings");
-  await expect(answerKnown(pr, "final-1", 1)).rejects.toThrow(spentOf(4, 2));
+  expect(await budgetOf(pr)).toEqual({ level: "medium", cap: 4, spent: 2 });
 });
 
 test("a reviewer who quotes the Anchor check heading keeps every finding after it, so the gate asks for each blocker", async () => {
@@ -843,42 +843,17 @@ test("a review that cannot read an earlier reservation reserves nothing, so a re
   expect((await pr.hedge("review-start", "--scope", "fixes", "--base", fixes)).output).toContain(`"round":3`);
 });
 
-test("respond surfaces a reservation it cannot read instead of counting that review as unspent, and takes the known answer once the reservation reads again", async () => {
-  const pr = await checkout();
-  pr.pullRequestState({ body: graded("non-critical", "low") });
-  await pr.commit("feature.txt", "greet\n");
-  await pr.hedge("require", "--none", "--reason", "fixture");
-  const panel = await panelReview(pr, "- feature.txt:1 | major | Correctness | the greeting drops the name | greet by name | anchor: greet");
-  const first = await pr.commit("feature.txt", "greet the member\n");
-  await pr.hedge("review-start", "--scope", "final", "--base", panel);
-  writeFileSync(join(pr.repository, "findings.md"), "- major | feature.txt:1 | the member goes unnamed | anchor: greet the member\n");
-  await pr.hedge("review-finish", "--round", "final-1", "--reviewer", "gpt-6.1-sol", "findings.md");
-  await pr.commit("feature.txt", "greet every member\n");
-  await pr.hedge("review-start", "--scope", "final", "--base", first);
-  await pr.hedge("review-finish", "--round", "final-2", "--reviewer", "gpt-6.1-sol", "findings.md");
-  const reservation = join(pr.pullRequest, "reviews", "final-2", "round.json");
-  const saved = readFileSync(reservation, "utf8");
-  rmSync(reservation);
-  mkdirSync(reservation);
-  writeFileSync(join(pr.repository, "responses.md"), "1. known: listed under Known issues.\n");
-
-  await expect(pr.hedge("respond", "--round", "1", "responses.md")).rejects.toThrow("EISDIR");
-  rmSync(reservation, { recursive: true });
-  writeFileSync(reservation, saved);
-  expect((await pr.hedge("respond", "--round", "1", "responses.md")).code).toBe(0);
-});
-
-test("an unfinished read counts, so respond takes a known answer once the reserved reads reach the budget", async () => {
+test("an unfinished read counts against the review budget", async () => {
   const pr = await checkout();
   const { panel } = await fixesRoundDue(pr, "low");
-  await expect(answerKnown(pr, "1", 1)).rejects.toThrow(spentOf(3, 1, "low"));
+  expect(await budgetOf(pr)).toEqual({ level: "low", cap: 3, spent: 1 });
   await pr.hedge("review-start", "--scope", "fixes", "--base", panel);
   await finishRound(pr, "2");
   const fixes = await pr.git("rev-parse", "HEAD");
   await pr.commit("feature.txt", "greet every member\n");
   await pr.hedge("review-start", "--scope", "final", "--base", fixes);
 
-  expect((await answerKnown(pr, "1", 1)).code).toBe(0);
+  expect(await budgetOf(pr)).toEqual({ level: "low", cap: 3, spent: 3 });
 });
 
 const lensAnswer = (findings: string) => `FINDINGS:\n${findings}\nCOVERED: feature.txt\n`;
@@ -903,7 +878,7 @@ async function answerKnown(pr: Checkout, round: string, ...findings: number[]) {
   return pr.hedge("respond", "--round", round, "responses.md");
 }
 
-const spentOf = (budget: number, ran: number, level = "medium") => `Answer a finding "known" only once the review budget of ${budget} reads at review level ${level} is spent; ${ran} ran`;
+const budgetOf = async (pr: Checkout) => reviewBudget(pr.home, { repository: "example/product", pr: 42, commit: await pr.git("rev-parse", "HEAD") });
 
 async function atBudget(pr: Checkout) {
   pr.pullRequestState({ body: graded("non-critical", "low") });
@@ -930,11 +905,11 @@ test("every read counts against the budget, a clean one and one with only a mino
   await finishWith(pr, "final-1", "No findings.\n");
   const third = await pr.commit("feature.txt", "greet the new member\n");
 
-  await expect(answerKnown(pr, "1", 1)).rejects.toThrow(spentOf(4, 2));
+  expect(await budgetOf(pr)).toEqual({ level: "medium", cap: 4, spent: 2 });
   expect((await pr.hedge("review-start", "--scope", "final", "--base", second)).output).toContain(`"id":"final-2"`);
   await finishWith(pr, "final-2", "No findings.\n");
   await pr.commit("feature.txt", "greet every member\n");
-  await expect(answerKnown(pr, "1", 1)).rejects.toThrow(spentOf(4, 3));
+  expect(await budgetOf(pr)).toEqual({ level: "medium", cap: 4, spent: 3 });
   expect((await pr.hedge("review-start", "--scope", "final", "--base", third)).output).toContain(`"id":"final-3"`);
   await finishWith(pr, "final-3", major("the greeting drops the name"));
   expect((await answerKnown(pr, "final-3", 1)).code).toBe(0);
@@ -1043,7 +1018,7 @@ test("a panel lens's TESTS items under a ## TESTS: ## heading need an answer and
   const panel = await cannedPanel(pr, { design: `${lensAnswer("- feature.txt:1 | nit | Design | a name reads plain | rename it | anchor: greet")}## TESTS: ##\n- nit: feature.test.ts:3 asserts the call count of greet | rewrite\n`, others: lensAnswer("(none)") });
   await pr.commit("feature.txt", "greet the member\n");
 
-  await expect(answerKnown(pr, "1", 2)).rejects.toThrow(spentOf(4, 1));
+  expect(await budgetOf(pr)).toEqual({ level: "medium", cap: 4, spent: 1 });
   await pr.hedge("review-start", "--scope", "final", "--base", panel);
   await finishWith(pr, "final-1", "No findings.\n");
   let read = await pr.git("rev-parse", "HEAD");
@@ -1070,7 +1045,7 @@ test("a review that lists only minor or nit items that lead with the severity an
   const second = await pr.commit("feature.txt", "greet every member\n");
 
   expect((await pr.hedge("gate")).output).not.toContain("has unanswered findings");
-  await expect(answerKnown(pr, "final-1", 1)).rejects.toThrow(spentOf(4, 2));
+  expect(await budgetOf(pr)).toEqual({ level: "medium", cap: 4, spent: 2 });
   expect((await pr.hedge("review-start", "--scope", "final", "--base", fix)).output).toContain(`"id":"final-2"`);
   await finishWith(pr, "final-2", "No findings.\n");
   await pr.commit("feature.txt", "greet each member\n");
@@ -1108,7 +1083,7 @@ test("for a panel that mixes a prose-only lens with a lens that lists a minor, t
   const first = await pr.commit("feature.txt", "greet the member\n");
 
   expect((await pr.hedge("gate")).output).not.toContain("has unanswered findings");
-  await expect(answerKnown(pr, "1", 1)).rejects.toThrow(spentOf(3, 1, "low"));
+  expect(await budgetOf(pr)).toEqual({ level: "low", cap: 3, spent: 1 });
   expect((await pr.hedge("review-start", "--scope", "final", "--base", panel)).output).toContain(`"id":"final-1"`);
   await finishWith(pr, "final-1", "No findings.\n");
   await pr.commit("feature.txt", "greet every member\n");

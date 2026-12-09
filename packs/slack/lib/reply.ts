@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { inspectPost, linkLabelLimit, postLengthLimit, renderPost, renderPostLink, type PostLink } from "../../../slack-router/slack-text.ts";
 import { markLifetimeMs } from "../../../slack-router/wire.ts";
@@ -166,13 +166,11 @@ export function replyExpiry(mark: Mark, now: number): number | undefined {
   return expiresAt > now ? expiresAt : undefined;
 }
 
+export const tokenHash = (token: string) => createHash("sha256").update(token.toLowerCase()).digest("hex");
+
 export function tokenEntry(tokens: ReplyTokens, token: string): ReplyToken | undefined {
-  const asked = Buffer.from(token, "hex");
-  let found: ReplyToken | undefined;
-  for (const [held, entry] of Object.entries(tokens)) {
-    if (isReplyToken(held) && timingSafeEqual(Buffer.from(held, "hex"), asked)) found = entry;
-  }
-  return found;
+  const hash = tokenHash(token);
+  return Object.hasOwn(tokens, hash) ? tokens[hash] : undefined;
 }
 
 export async function boundedText(stdin: ReadableStream<Uint8Array>): Promise<string | undefined> {
@@ -245,6 +243,11 @@ const formsOf = (text: string) => {
   return variants && [...new Set(variants.flatMap(inspectedForms))];
 };
 
+const tokenForms = (text: string) => {
+  const forms = formsOf(text);
+  return forms && [...forms, ...forms.map(reversed)];
+};
+
 const containsToken = (text: string, tokens: string[]) => {
   const lower = text.toLowerCase();
   return tokens.some((token) => lower.includes(token));
@@ -265,9 +268,25 @@ export function holdsValue(text: string, values: string[]) {
   });
 }
 
+const longHex = /[0-9a-fA-F]{64,}/g;
+
+export function holdsTokenOf(text: string, hashes: string[]) {
+  if (hashes.length === 0) return false;
+  const forms = tokenForms(text);
+  if (!forms) return true;
+  const wanted = new Set(hashes);
+  return forms.some((candidate) => [...candidate.matchAll(longHex)].some(([run]) => {
+    for (let at = 0; at + 64 <= run.length; at++) {
+      const window = run.slice(at, at + 64).toLowerCase();
+      if (wanted.has(window) || wanted.has(tokenHash(window))) return true;
+    }
+    return false;
+  }));
+}
+
 export function holdsToken(text: string, tokens: string[]) {
   if (tokens.length === 0) return false;
-  const forms = formsOf(text);
+  const forms = tokenForms(text);
   return !forms || forms.some((candidate) => containsToken(candidate, tokens));
 }
 

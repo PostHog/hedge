@@ -12,7 +12,7 @@ import { ThreadTooLong, type ReadThread, type ThreadRead } from "./thread-read.t
 import { markLifetimeMs } from "../../../slack-router/store.ts";
 import { safeSlice } from "../../../slack-router/shortcuts.ts";
 import { shortcutEventPrefix } from "../../../slack-router/events.ts";
-import { isStatusKey, isTokenSeq, keptTokens, newReplyToken, newStatusKey, readTokens, replyExpiry, wellFormed, type Owned, type ReplyGrant, type ReplyTokens, type Verbosity } from "./reply.ts";
+import { isReplyToken, isStatusKey, isTokenSeq, keptTokens, newReplyToken, newStatusKey, readTokens, replyExpiry, tokenHash, wellFormed, type Owned, type ReplyGrant, type ReplyTokens, type Verbosity } from "./reply.ts";
 import { agentReactions, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
 import type { SteerState } from "../../../src/integrations/t3/index.ts";
 import { ToolRefusal } from "../../mcp-gateway/lib/route.ts";
@@ -39,7 +39,7 @@ export type Share = (note: { title: string; url: string; text: string }, sentBef
 type Target = { where: string; threadId: string; title: string; url?: string; statusKey: string };
 type SteeredThread = Target & { updatedAt: number; titleConfirmed?: true };
 type Pending = {
-  trigger: Trigger; since: number; commandId: string; told?: true; claim?: Claim; refused?: true; reachedT3?: true; dispatched?: true; next?: Trigger; nextSince?: number; replyToken?: string; away?: true;
+  trigger: Trigger; since: number; commandId: string; told?: true; claim?: Claim; refused?: true; reachedT3?: true; dispatched?: true; next?: Trigger; nextSince?: number; replyToken?: string; earlierTokens?: string[]; away?: true;
   rootTs?: string; operation?: "launch" | "send"; where?: string; threadId?: string; title?: string; url?: string; statusKey?: string; upgrading?: true; initialStatusAttempted?: true; initialStatus?: InitialStatus;
 };
 type Followed = {
@@ -115,7 +115,7 @@ export function admitTrigger(trigger: Marked & Confirmed, deps: TriggerDeps, thr
   const [freed, admitted] = updateState(deps.statePath, (state) => {
     const stale = state.pending[key];
     const evicted = evictable(stale, key, trigger.mark);
-    if (evicted && stale?.replyToken) dropToken(state, stale.replyToken);
+    if (evicted) dropGrants(state, stale);
     if (evicted) delete state.pending[key];
     return [evicted ? stale?.claim : undefined, admit(state, trigger, key, now, threadTs)] as const;
   });
@@ -231,11 +231,11 @@ async function launchTrigger(trigger: Trigger, deps: TriggerDeps): Promise<{ rep
       const closed = outcome.sent === "closed";
       const target = updateState(deps.statePath, (state) => {
         keepHandled(state, key, deps.now());
-        const token = state.pending[key]?.replyToken;
+        const tokens = grantsOf(state.pending[key]);
         delete state.pending[key];
         if (closed) dropThread(state, threadKey, live.threadId);
         const kept = !closed && pairing !== "other" ? keepThread(state, threadKey, live, deps.now(), pairing === "match", outcome.title) : live;
-        if (token) linkToken(state, token, kept.url, kept.title, deps.now());
+        for (const token of tokens) linkToken(state, token, kept.url, kept.title, deps.now());
         return kept;
       });
       deps.log(`${key}: sent a follow-up to ${target.threadId} on ${target.where}${closed ? ", which T3 archived or deleted as it arrived" : ""}`);
@@ -244,17 +244,17 @@ async function launchTrigger(trigger: Trigger, deps: TriggerDeps): Promise<{ rep
       return { replied: reply(trigger, key, outcome.thread, deps, said) };
     }
     const { started, name, threadKey, statusKey } = outcome;
-    const replyToken = updateState(deps.statePath, (state) => {
+    const replyTokens = updateState(deps.statePath, (state) => {
       keepHandled(state, key, deps.now());
-      const token = state.pending[key]?.replyToken;
+      const tokens = grantsOf(state.pending[key]);
       delete state.pending[key];
-      if (token) linkToken(state, token, started.url, name, deps.now());
+      for (const token of tokens) linkToken(state, token, started.url, name, deps.now());
       if (pairing !== "other") keepThread(state, threadKey, { where: started.where, threadId: started.threadId, title: name, ...(started.url ? { url: started.url } : {}), statusKey }, deps.now(), pairing === "match");
-      return token;
+      return tokens;
     });
     deps.log(`${key}: started ${started.threadId} on ${started.where}`);
     await feedbackFor(trigger, key, deps).react(ackEmoji);
-    return { replied: announce(trigger, key, outcome, deps, replyToken) };
+    return { replied: announce(trigger, key, outcome, deps, replyTokens) };
   } finally {
     inFlight.delete(key);
     for (const lock of locks) inFlight.delete(lock);
@@ -301,18 +301,18 @@ function dropThread(state: State, threadKey: string, threadId: string) {
   setThreads(state, others);
 }
 
-async function announce(trigger: Trigger, key: string, { started, name, thread, incident, threadKey }: Extract<Outcome, { started: Started }>, deps: TriggerDeps, replyToken?: string): Promise<void> {
+async function announce(trigger: Trigger, key: string, { started, name, thread, incident, threadKey }: Extract<Outcome, { started: Started }>, deps: TriggerDeps, replyTokens: string[]): Promise<void> {
   const shown = await shownTitle(started, key, deps);
   const title = updateState(deps.statePath, (state) => {
     const saved = state.threads?.[threadKey];
     const confirmed = saved?.threadId === started.threadId && saved.titleConfirmed ? saved.title : undefined;
     if (shown && !confirmed && saved?.threadId === started.threadId) state.threads![threadKey] = { ...saved, title: shown, titleConfirmed: true };
     const kept = confirmed ?? shown ?? name;
-    if (replyToken) linkToken(state, replyToken, started.url, kept, deps.now());
+    for (const token of replyTokens) linkToken(state, token, started.url, kept, deps.now());
     return kept;
   });
   const link: Parts = started.url ? [{ url: started.url, label: title }] : [{ text: `${title} (thread ${started.threadId})` }];
-  const buttons = !!replyToken && !trigger.eventId?.startsWith(shortcutEventPrefix) && deps.router.visibleReplies?.() === true;
+  const buttons = replyTokens.length > 0 && !trigger.eventId?.startsWith(shortcutEventPrefix) && deps.router.visibleReplies?.() === true;
   const muteButton = buttons && deps.router.threadMute?.() === true;
   const broadcastButton = buttons && deps.router.broadcast?.() === true;
   await feedbackFor(trigger, key, deps).tell(thread, [{ text: "Started " }, ...link, { text: ` on ${started.where}${incident ? " as an incident, on the incident row of your model table" : ""}.` }], { muteButton, broadcastButton });
@@ -460,7 +460,7 @@ async function forget(key: string, deps: TriggerDeps, keepAsHandled = false, unu
   const claim = updateState(deps.statePath, (state) => {
     const entry = state.pending[key];
     const held = entry?.claim;
-    if (entry?.replyToken && (unused || !mayHaveStarted(entry))) dropToken(state, entry.replyToken);
+    if (unused || !mayHaveStarted(entry)) dropGrants(state, entry);
     delete state.pending[key];
     if (keepAsHandled) state.handled[key] = deps.now();
     return held;
@@ -666,18 +666,57 @@ function dropToken(state: State, token: string) {
   setTokens(state, kept);
 }
 
+const grantsOf = (entry: Pending | undefined) => (entry ? [...(entry.replyToken ? [entry.replyToken] : []), ...(entry.earlierTokens ?? [])] : []);
+const dropGrants = (state: State, entry: Pending | undefined) => grantsOf(entry).forEach((token) => dropToken(state, token));
+
 const pruneTokens = (state: State, owner: Owned | undefined, now: number) => state.replyTokens && setTokens(state, keptTokens(state.replyTokens, owner, now));
 
 function pruneReplyTokens(deps: Pick<TriggerDeps, "statePath" | "now" | "paired">) {
-  updateState(deps.statePath, (state) => void pruneTokens(state, deps.paired, deps.now()));
+  const issued = issuedAt(deps.statePath);
+  updateState(deps.statePath, (state) => {
+    const before = Object.keys(state.replyTokens ?? {});
+    pruneTokens(state, deps.paired, deps.now());
+    for (const hash of before) if (!Object.hasOwn(state.replyTokens ?? {}, hash)) issued.delete(hash);
+  });
 }
 
-export const replyTokensOf = (statePath: string): ReplyTokens => readState(statePath).replyTokens ?? {};
+const issuedTokens = new Map<string, Map<string, string | undefined>>();
+const trustedFiles = new Set<string>();
+
+function issuedAt(statePath: string) {
+  const known = issuedTokens.get(statePath);
+  if (known) return known;
+  const issued = new Map<string, string | undefined>();
+  issuedTokens.set(statePath, issued);
+  return issued;
+}
+
+export function trustStoredTokens(statePath: string) {
+  if (trustedFiles.has(statePath)) return;
+  trustedFiles.add(statePath);
+  const issued = issuedAt(statePath);
+  const { state, plain } = readStateAndPlain(statePath, false);
+  for (const hash of Object.keys(state.replyTokens ?? {})) if (!issued.has(hash)) issued.set(hash, plain.get(hash));
+}
+
+export function replyGrantsOf(statePath: string): { trusted: ReplyTokens; stored: string[] } {
+  const { state, readable } = readStateAndPlain(statePath);
+  const tokens = state.replyTokens ?? {};
+  const issued = issuedAt(statePath);
+  if (readable) for (const hash of issued.keys()) if (!Object.hasOwn(tokens, hash)) issued.delete(hash);
+  return { trusted: Object.fromEntries(Object.entries(tokens).filter(([hash]) => issued.has(hash))), stored: Object.keys(tokens) };
+}
+
+export const replyTokensOf = (statePath: string): ReplyTokens => replyGrantsOf(statePath).trusted;
+
+export const storedTokenHashesOf = (statePath: string) => Object.keys(readState(statePath).replyTokens ?? {});
+
 
 function dropFreshGrant(state: State, key: string, reply: ReplyGrant | undefined) {
   if (!reply?.fresh) return;
-  dropToken(state, reply.token);
-  if (state.pending[key]?.replyToken === reply.token) delete state.pending[key].replyToken;
+  const hash = tokenHash(reply.token);
+  dropToken(state, hash);
+  if (state.pending[key]?.replyToken === hash) delete state.pending[key].replyToken;
 }
 
 async function grantReply(key: string, trigger: Trigger, deps: TriggerDeps, threadKey: string, statusKey?: string): Promise<ReplyGrant | undefined> {
@@ -692,21 +731,26 @@ async function grantReply(key: string, trigger: Trigger, deps: TriggerDeps, thre
     pruneTokens(state, owner, now);
     const heldToken = entry.replyToken;
     const held = heldToken ? state.replyTokens?.[heldToken] : undefined;
-    if (expiresAt && heldToken && held && held.eventId === trigger.eventId) {
+    const heldPlain = heldToken ? issuedAt(deps.statePath).get(heldToken) : undefined;
+    if (expiresAt && heldToken && held && heldPlain && held.eventId === trigger.eventId) {
       if ((statusKey && held.statusKey !== statusKey) || held.threadKey !== threadKey) state.replyTokens![heldToken] = { ...held, ...(statusKey ? { statusKey } : {}), threadKey };
-      return { token: heldToken, expiresAt: held.expiresAt, fresh: false };
+      return { token: heldPlain, expiresAt: held.expiresAt, fresh: false };
     }
     if (heldToken && !mayHaveStarted(entry)) {
       dropToken(state, heldToken);
       delete entry.replyToken;
     }
     if (!expiresAt || !trigger.eventId) return undefined;
+    if (entry.replyToken && held) entry.earlierTokens = [...new Set([...(entry.earlierTokens ?? []), entry.replyToken])];
+    const sameEvent = entry.replyToken && held?.eventId === trigger.eventId ? held : undefined;
     const token = newReplyToken();
-    const seq = Math.max(state.tokenSeq ?? 0, ...Object.values(state.replyTokens ?? {}).map((other) => other.seq ?? 0)) + 1;
-    state.tokenSeq = seq;
+    const hash = tokenHash(token);
+    const seq = sameEvent?.seq ?? Math.max(state.tokenSeq ?? 0, ...Object.values(state.replyTokens ?? {}).map((other) => other.seq ?? 0)) + 1;
+    state.tokenSeq = Math.max(state.tokenSeq ?? 0, seq);
     const issuedBy = deps.paired.fingerprint ? { pairing: deps.paired.fingerprint } : {};
-    setTokens(state, keptTokens({ ...state.replyTokens, [token]: { eventId: trigger.eventId, team: trigger.mark.team, user: trigger.mark.user, expiresAt, ...(statusKey ? { statusKey } : {}), threadKey, seq, ...issuedBy } }, owner, now));
-    entry.replyToken = token;
+    setTokens(state, keptTokens({ ...state.replyTokens, [hash]: { eventId: trigger.eventId, team: trigger.mark.team, user: trigger.mark.user, expiresAt, ...(statusKey ? { statusKey } : {}), threadKey, seq, ...issuedBy } }, owner, now));
+    entry.replyToken = hash;
+    issuedAt(deps.statePath).set(hash, token);
     return { token, expiresAt, fresh: true };
   });
 }
@@ -1168,7 +1212,7 @@ ${reply ? `Ask ${owner.name} before GitHub comments, pushes, or PRs, unless ${ow
 
 function writeState(path: string, state: State): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  keepPrivately(path, Buffer.from(`${JSON.stringify(state)}\n`));
+  keepPrivately(path, Buffer.from(`${JSON.stringify(onDisk(state))}\n`));
 }
 
 export function takeTurn(path: string): number {
@@ -1203,12 +1247,12 @@ const shownCode = (error: unknown) => {
 };
 const openFailure = (error: unknown) => ((error as NodeJS.ErrnoException).code === "ELOOP" ? "is a link" : `cannot be opened${shownCode(error)}`);
 
-function savedState(path: string): { state: Record<string, unknown>; unreadable?: Buffer } {
+function savedState(path: string): { state: Record<string, unknown>; unreadable?: Buffer; missing?: true } {
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { state: {} };
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { state: {}, missing: true };
     throw new UnsafeTriggerState(path, openFailure(error));
   }
   let bytes: Buffer;
@@ -1259,16 +1303,52 @@ const isOwned = (entry: Record<string, unknown>) => !!(entry.markedBy && entry.m
 const keptWhere = <T>(entries: Record<string, Record<string, unknown>>, keep: (entry: Record<string, unknown>) => boolean) => Object.fromEntries(Object.entries(entries).filter(([, entry]) => keep(entry))) as Record<string, T>;
 const droppedWhere = (entries: Record<string, Record<string, unknown>>, keep: (entry: Record<string, unknown>) => boolean) => Object.keys(entries).filter((key) => !keep(entries[key]!));
 
+function onDisk({ replyTokens, pending, ...rest }: State) {
+  const pendingOnDisk = Object.fromEntries(Object.entries(pending).map(([key, { replyToken, earlierTokens, ...entry }]) => [key, { ...entry, ...(replyToken ? { replyTokenHash: replyToken } : {}), ...(earlierTokens?.length ? { earlierTokenHashes: earlierTokens } : {}) }]));
+  return { ...rest, pending: pendingOnDisk, ...(replyTokens ? { replyTokenHashes: replyTokens } : {}) };
+}
+
+const hashList = (value: unknown) => (Array.isArray(value) ? value.filter(isReplyToken) : []);
+
+function hashedTokens(state: Record<string, unknown>, pending: Record<string, Pending>) {
+  const plain = new Map<string, string>();
+  const hashOf = (token: string) => {
+    const hash = tokenHash(token);
+    plain.set(hash, token.toLowerCase());
+    return hash;
+  };
+  for (const entry of Object.values(pending) as Array<Pending & Record<string, unknown>>) {
+    const { replyTokenHash, earlierTokenHashes, replyToken } = entry;
+    delete entry.replyTokenHash;
+    delete entry.earlierTokenHashes;
+    delete entry.replyToken;
+    delete entry.earlierTokens;
+    const current = isReplyToken(replyTokenHash) ? replyTokenHash : isReplyToken(replyToken) ? hashOf(replyToken) : undefined;
+    if (current) entry.replyToken = current;
+    const earlier = hashList(earlierTokenHashes);
+    if (earlier.length) entry.earlierTokens = earlier;
+  }
+  const legacy = readTokens(state.replyTokens) ?? {};
+  const stored = readTokens(state.replyTokenHashes) ?? {};
+  const replyTokens = { ...stored, ...Object.fromEntries(Object.entries(legacy).map(([token, entry]) => [hashOf(token), entry])) };
+  return { replyTokens: Object.keys(replyTokens).length ? replyTokens : undefined, plain };
+}
+
 function readState(path: string): State {
-  const { state } = savedState(path);
-  const replyTokens = readTokens(state.replyTokens);
+  return readStateAndPlain(path).state;
+}
+
+function readStateAndPlain(path: string, persist = true): { state: State; plain: Map<string, string>; readable: boolean } {
+  const { state, unreadable, missing } = savedState(path);
+  const pending = keptWhere<Pending>(recordsIn(state.pending), isMarked);
+  const { replyTokens, plain } = hashedTokens(state, pending);
   const saved = recordsIn(state.saved) as Record<string, Saved>;
   const upgraded = numbersIn(state.upgraded);
   const threads = keptWhere<SteeredThread>(recordsIn(state.threads), isSteered);
   const pendingShortcuts = Object.fromEntries(Object.entries(keptWhere<PendingShortcut>(recordsIn(state.pendingShortcuts), isPendingShortcut)).filter(([eventId, entry]) => entry.eventId === eventId));
-  return {
+  const read: State = {
     handled: numbersIn(state.handled),
-    pending: keptWhere<Pending>(recordsIn(state.pending), isMarked),
+    pending,
     followed: keptWhere<Followed>(recordsIn(state.followed), isOwned),
     ...(Object.keys(saved).length ? { saved } : {}),
     ...(typeof state.next === "number" ? { next: state.next } : {}),
@@ -1278,6 +1358,8 @@ function readState(path: string): State {
     ...(Object.keys(threads).length ? { threads } : {}),
     ...(Object.keys(pendingShortcuts).length ? { pendingShortcuts } : {}),
   };
+  if (plain.size && persist) writeState(path, read);
+  return { state: read, plain, readable: !unreadable && !missing };
 }
 
 export type Upgrade = { starts: string[]; uncertain: { key: string; box?: string }[]; follows: string[]; unreadable?: string };
@@ -1307,8 +1389,8 @@ export function upgradeOwnAppState(path: string, now: number): Upgrade {
   const follows = droppedWhere(followed, isOwned);
   const malformed = [saved.pending, saved.followed].some((entries) => isRecord(entries) && Object.values(entries).some((entry) => !isRecord(entry)));
   const upgrade: Upgrade = { starts: droppedStarts.filter((key) => !mayHaveRun(pending[key]!)), uncertain: droppedStarts.filter((key) => mayHaveRun(pending[key]!)).map((key) => ({ key, box: boxOf(pending[key]!.claim) })), follows };
-  if (!done.length && !droppedStarts.length && !follows.length && !malformed) return upgrade;
   const state = readState(path);
+  if (!done.length && !droppedStarts.length && !follows.length && !malformed) return upgrade;
   const upgraded = (state.upgraded ??= {});
   const cutoff = now + clockSkewMs;
   for (const key of done) {
