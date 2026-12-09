@@ -119,3 +119,11 @@ test("without the grant, one read with a cap mark of any value makes every read 
   expect(await refusal(pr.hedge("review", "--scope", "final", "--base", await pr.git("rev-parse", "HEAD~1")))).toContain(spent(2, "low"));
   expect(existsSync(grant(pr))).toBe(false);
 });
+
+test("the help of review and review-start says an older engine's reads count for nothing, once", async () => {
+  const pr = await checkout();
+  for (const command of ["review", "review-start"]) {
+    const help = (await pr.hedge(command, "--help")).output.replace(/\s+/g, " ");
+    expect(help).toContain("Reads that a Hedge engine without the cap left on a PR count for nothing: the PR's first read under the cap frees them once, and every read after it counts.");
+  }
+});
