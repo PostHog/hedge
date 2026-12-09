@@ -6,6 +6,20 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### Every read after round 1 is a verify read
+
+- A read after round 1 gets the delta since the latest reviewed commit and the
+  findings answered `fixed` since, with no lens, rubric or history. It closes
+  or reopens each fix, and hunts for a bug that the delta's own added lines
+  bring in.
+- Its answer has three blocks: `VERIFY`, with one `closed` or `open` line per
+  fix, `BLOCKERS`, and `NOTES`, which need no answer. A malformed answer is
+  asked again once, then saved as `unreadable` with every fix open.
+- A blocker needs an answer when its anchor quotes a line the delta adds or
+  removes, however it cites its file. hedge reads every diff with `a/` and
+  `b/` prefixes and no color, so `diff.noprefix` and `color.ui` in a
+  checkout change nothing it reads.
+
 ### A change to the root CHANGELOG.md keeps the review
 
 - A commit that changes only test files or the root `CHANGELOG.md` carries
