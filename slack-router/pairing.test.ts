@@ -2,12 +2,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { Window } from "happy-dom";
 import { startFakeSlackApi } from "./fake-slack.ts";
-import { connectPairedHub, createHubKeys, openSealedToken, signNonce, startTestRouter, TestHub, testBotToken, type TestRouter } from "./test-hub.ts";
+import { connectPairedHub, createHubKeys, openSealedToken, signNonce, startTestRouter, TestHub, testBotToken, testSourceHeader, type TestRouter } from "./test-hub.ts";
 import { fromBase64Url, toBase64Url } from "./wire.ts";
 
 const started: TestRouter[] = [];
 const router = async () => {
-  const one = await startTestRouter();
+  const one = await startTestRouter({ clientAddressHeader: testSourceHeader });
   started.push(one);
   return one;
 };
@@ -17,8 +17,13 @@ afterEach(() => {
 
 const person = { team: "T0000000001", user: "U0000000001" };
 
+let sources = 0;
+const nextSource = () => `198.51.100.${(sources = (sources % 250) + 1)}`;
+const memberNumber = (index: number) => ({ team: person.team, user: `U${String(index + 1).padStart(10, "0")}` });
+const registrationSparedMs = 2 * 60_000;
+
 async function registeredHub(one: TestRouter, label = "laptop") {
-  const hub = await TestHub.connect(one.router.url);
+  const hub = await TestHub.connect(one.router.url, undefined, nextSource());
   const registered = await hub.register(label);
   if (registered.type !== "registered") throw new Error(`expected registered, got ${JSON.stringify(registered)}`);
   const state = new URL(registered.signInUrl).searchParams.get("state") ?? "";
@@ -116,8 +121,9 @@ describe("the Slack callback", () => {
     expect(page.status).toBe(200);
     expect(page.headers.get("cache-control")).toBe("no-store");
     expect(shown.label).toBe("work laptop");
-    expect(shown.text).toContain("Hedge on work laptop asked for this sign-in. Copy this pairing code and paste it where it asked for it: into the card your agent opened, or at the hedge slack-trigger pair prompt in your terminal.");
-    expect(shown.text).toContain("If you did not start this pairing on work laptop, close this page. Never send this code to anyone: it pairs your Slack with that hub.");
+    expect(shown.text).toContain('A hub named "work laptop" asked for this sign-in. Hedge did not choose this name: whoever started the pairing did.');
+    expect(shown.text).toContain("Copy this pairing code and paste it where it asked for it: into the card your agent opened, or at the hedge slack-trigger pair prompt in your terminal.");
+    expect(shown.text).toContain("If you did not start this pairing on your own hub, close this page. Never send this code to anyone: it pairs your Slack with that hub.");
     expect(shown.next).toBe("If your hub asks for six words, run hedge update on it first, then pair again.");
     expect([shown.codeParts, code]).toEqual([0, expect.stringMatching(/^hsp_[A-Za-z0-9_-]{32}$/)]);
     hub.pasteCode(code);
@@ -565,12 +571,13 @@ describe("the exchange with Slack", () => {
   test("eviction spares a registration whose exchange runs, and it still pairs", async () => {
     const one = await router();
     const exchanging = await registeredHub(one);
+    const oldestWaiting = await registeredHub(one);
+    for (let index = 0; index < 98; index += 1) await registeredHub(one);
+    one.clock.advance(registrationSparedMs);
     const held = one.slackApi.holdNext();
     const approval = one.slackApi.approve(person.team, person.user);
     const pending = callback(one, { code: approval.code, state: exchanging.state });
     await held.exchangeArrived;
-    const oldestWaiting = await registeredHub(one);
-    for (let index = 0; index < 98; index += 1) await registeredHub(one);
     await registeredHub(one);
     expect(await oldestWaiting.hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
     held.release();
@@ -699,6 +706,7 @@ describe("the code", () => {
     for (let index = 0; index < 99; index += 1) await registeredHub(one);
     oldest.hub.pasteCode("still here");
     expect(await oldest.hub.next()).toEqual({ type: "code-refused", triesLeft: 5, pending: true });
+    one.clock.advance(registrationSparedMs);
     await registeredHub(one);
     expect(await oldest.hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
     const reconnecting = await TestHub.connect(one.router.url);
@@ -714,6 +722,7 @@ describe("eviction spares a finished sign-in", () => {
     const { code } = await signIn(one, signedIn.state);
     const oldestWaiting = await registeredHub(one);
     for (let index = 0; index < 98; index += 1) await registeredHub(one);
+    one.clock.advance(registrationSparedMs);
     await registeredHub(one);
     expect(await oldestWaiting.hub.next()).toEqual({ type: "code-refused", triesLeft: 0 });
     signedIn.hub.pasteCode(code);
@@ -727,8 +736,10 @@ describe("a pool of finished sign-ins", () => {
     const pool = [];
     for (let index = 0; index < 100; index += 1) {
       const registered = await registeredHub(one);
-      pool.push({ ...registered, code: (await signIn(one, registered.state)).code });
+      pool.push({ ...registered, code: (await signIn(one, registered.state, memberNumber(index))).code });
     }
+    expect(pool.every(({ code }) => code.startsWith("hsp_"))).toBe(true);
+    one.clock.advance(registrationSparedMs);
     const late = await TestHub.connect(one.router.url);
     expect(await late.register("late")).toEqual({ type: "code-refused", triesLeft: 0 });
     const first = pool[0];
@@ -740,7 +751,7 @@ describe("a pool of finished sign-ins", () => {
     const one = await router();
     for (let index = 0; index < 100; index += 1) {
       const registered = await registeredHub(one);
-      await signIn(one, registered.state);
+      await signIn(one, registered.state, memberNumber(index));
     }
     one.clock.time += 10 * 60_000;
     const late = await TestHub.connect(one.router.url);

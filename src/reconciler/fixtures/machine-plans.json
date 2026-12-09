@@ -215,6 +215,7 @@
   "files .config/hedge/hooks/PreToolUse/loop-pause.ts",
   "files .config/hedge/hooks/PreToolUse/merge-gate.ts",
   "files .config/hedge/hooks/PreToolUse/name-a-model.ts",
+  "files .config/hedge/hooks/PreToolUse/secret-guard.ts",
   "files .config/hedge/hooks/PreToolUse/settle-guard.ts",
   "files .config/hedge/hooks/SessionStart/memory-index.ts",
   "files .config/hedge/hooks/SessionStart/whats-new.ts",

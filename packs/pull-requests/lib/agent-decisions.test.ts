@@ -2,13 +2,12 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { askClasses, ledgerPath, type AskClass, type ModeGrant } from "./decision-ledger.ts";
-import { checkout, cleanFixtures, finishRound, graded, inMode, inRepoMode, ledgerDecisions, ungradedBody, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, graded, inMode, inRepoMode, ledgerDecisions, ungradedBody, type Checkout } from "./proof-testing.ts";
 import type { Mode } from "./mode.ts";
 
 afterEach(cleanFixtures);
 
 const supervisedRefusal = "example/product#42: the thread runs in mode supervised (hedge mode show), where an agent decides nothing alone. Ask the user with your question tool";
-const supervisedRoundRefusal = "example/product#42: the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints";
 const ungradedRefusal = "example/product#42 is ungraded: its merge-risk callout has no Tier line at HEAD. An agent never decides alone on an ungraded PR; grade it with merge-risk, or ask the user";
 
 async function startedIn(mode: Mode, body?: string) {
@@ -44,18 +43,6 @@ test("mode supervised refuses the agent's own decision before it asks for the la
   await expect(decideAlone(pr, "design")).rejects.toThrow(supervisedRefusal);
 });
 
-test("mode supervised refuses the agent's own review round with --agent, and records nothing", async () => {
-  const pr = await startedIn("supervised", graded("non-critical", "medium"));
-  const head = (await pr.git("rev-parse", "HEAD")).trim();
-  for (const round of ["1", "2"]) {
-    await pr.hedge("review-start", ...(round === "1" ? ["--scope", "full"] : ["--scope", "fixes", "--base", head]));
-    await finishRound(pr, round);
-  }
-
-  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", head, "--agent", "Round 1 asked for the rename as a nit")).rejects.toThrow(supervisedRoundRefusal);
-  expect(ledgerDecisions(pr)).toEqual([]);
-});
-
 test.each<[Mode, AskClass]>([["auto", "design"], ["auto", "scope"], ["full", "design"], ["full", "scope"]])("mode %s records the agent's own %s decision on a critical PR", async (mode, decisionClass) => {
   const pr = await startedIn(mode, graded("critical", "high"));
 
@@ -70,18 +57,11 @@ test.each<[Mode, string]>([["supervised", supervisedRefusal], ["auto", ungradedR
   expect(ledgerDecisions(pr)).toEqual([]);
 });
 
-test("the thread's own newer supervised grant refuses the agent's own decision and review round over its older full grant, and records nothing", async () => {
+test("the thread's own newer supervised grant refuses the agent's own decision over its older full grant, and records nothing", async () => {
   const pr = await startedIn("full", graded("non-critical", "medium"));
   grantIn(pr, "supervised");
-  const head = (await pr.git("rev-parse", "HEAD")).trim();
-  for (const round of ["1", "2"]) {
-    await pr.hedge("review-start", ...(round === "1" ? ["--scope", "full"] : ["--scope", "fixes", "--base", head]));
-    await finishRound(pr, round);
-  }
-  pr.env.HEDGE_REVIEW_ARBITER = "cat >/dev/null; echo 'ESCALATE: Round 2 undoes the rename round 1 asked for.'";
 
   await expect(decideAlone(pr, "design")).rejects.toThrow(supervisedRefusal);
-  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", head, "--agent", "Round 1 asked for the rename as a nit")).rejects.toThrow(supervisedRoundRefusal);
   expect(ledgerDecisions(pr)).toEqual([]);
 });
 

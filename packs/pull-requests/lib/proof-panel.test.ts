@@ -60,6 +60,25 @@ COVERED: feature.txt
   expect(check).not.toContain("| major |");
 });
 
+test("a lens finding anchored to a changed line counts when the checkout sets diff.noprefix", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "greet the new member\n");
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  await pr.git("config", "diff.noprefix", "true");
+  fakeModel(pr, "REVIEWER", `FINDINGS:
+- feature.txt:1 | major | Correctness | an empty name -> a blank greeting | guard it | sites: feature.txt:1 | anchor: greet the new member
+- feature.txt:1 | minor | Correctness | a typo -> confusion | fix it | sites: feature.txt:1 | anchor: welcome every new member
+COVERED: feature.txt
+`);
+
+  await pr.hedge("review", "--lens", "correctness", "--lens", "sweep");
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+
+  const check = readFileSync(join(pr.pullRequest, "reviews/1/anchors.md"), "utf8");
+  expect(check).toContain("Not in the diff, so check it before triage: - feature.txt:1 | minor");
+  expect(check).not.toContain("| major |");
+});
+
 test("a lens without a FINDINGS block or a full COVERED list runs once more, then keeps the round unfinished until the same command reruns it", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "greet\n");
@@ -868,8 +887,8 @@ test("a hedge review with another scope refuses the round whose decision is not 
   hub.state.hub = "up";
 
   const round = join(pr.pullRequest, "reviews/1");
-  await expect(pr.hedge("review", "--scope", "final", "--base", reviewed, "--agent", "one last read")).rejects.toThrow(`Review round 1 at this HEAD is reserved with --scope full, and its decision is not recorded yet. Run its command again with --scope full to record it, or remove ${round} to drop it`);
-  await expect(pr.hedge("review", "--lens", "correctness", "--scope", "final", "--base", reviewed, "--agent", "one last read")).rejects.toThrow("Review round 1 at this HEAD is reserved with --scope full");
+  await expect(pr.hedge("review", "--scope", "final", "--base", reviewed)).rejects.toThrow(`Review round 1 at this HEAD is reserved with --scope full, and its decision is not recorded yet. Run its command again with --scope full to record it, or remove ${round} to drop it`);
+  await expect(pr.hedge("review", "--lens", "correctness", "--scope", "final", "--base", reviewed)).rejects.toThrow("Review round 1 at this HEAD is reserved with --scope full");
   expect((await pr.hedge(...overrideReview)).code).toBe(0);
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   await expectCountedPanel(pr);

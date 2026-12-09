@@ -16,8 +16,8 @@ const machinePattern = /(?:^|\/)\.config\/+hedge\/+machine\.json$/;
 const statePattern = /(?:^|\/)(?:\.local\/state\/hedge\/(?:decisions\.jsonl|approved-sources\.(?:jsonl|lock)|approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?|logs\/mode-ledger(?:\/.*)?|source-inspections(?:\/.*)?)|\.config\/hedge\/machine\.json)$/;
 const readers = new Set(["cat", "head", "tail", "grep", "jq", "wc", "diff", "stat", "ls"]);
 const removers = new Set(["rm", "rmdir", "mv", "unlink", "shred"]);
-const editPathField: Record<string, string> = { Write: "file_path", Edit: "file_path", MultiEdit: "file_path", NotebookEdit: "notebook_path" };
-const patchTools = new Set(["apply_patch", "applypatch"]);
+export const editPathField: Record<string, string> = { Write: "file_path", Edit: "file_path", MultiEdit: "file_path", NotebookEdit: "notebook_path" };
+export const patchTools = new Set(["apply_patch", "applypatch"]);
 const patchStart = "*** Begin Patch";
 const patchHeader = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/s;
 const patchEnvHeader = /^\*\*\* Environment ID: .+$/s;
@@ -855,7 +855,7 @@ function trimBounds(line: string): [number, number] {
   return [start, end];
 }
 
-function patchTargets(text: string): string[] | undefined {
+export function patchTargets(text: string): string[] | undefined {
   const targets: string[] = [];
   let expectEnv = false;
   for (const rawLine of text.split("\n")) {

@@ -419,8 +419,10 @@ describe("a sticky status", () => {
     expect(await write(hub, id, status("edit"))).toEqual({ ok: false, code: "rate_limited", message: "Slack rate-limited this write; wait 120 seconds before retrying" });
     one.clock.advance(119_000);
     expect(await write(hub, id, status("edit"))).toEqual({ ok: false, code: "rate_limited", message: "Slack rate-limited status edits; wait before retrying" });
+    const asked = one.slackApi.callsOf("chat.update").length;
     one.clock.advance(1_000);
-    expect(await write(hub, id, status("edit"))).toEqual({ ok: true });
+    expect(await write(hub, id, status("edit"))).toEqual({ ok: false, code: "rate_limited", message: "Slack rate-limited this write; wait 120 seconds before retrying" });
+    expect(one.slackApi.callsOf("chat.update").length).toBe(asked + 1);
   });
 
   test("the router's minute budget refuses the edit past it, and an edit the database refuses gives its slot back", async () => {

@@ -6,7 +6,7 @@ import { anchorCheck } from "./finding-anchors.ts";
 import { readJson, roundId, storeCapturedFindings, writeJson, type ProofIdentity } from "./proof.ts";
 import { askModel, familyOf, isQuotaExhausted, otherFamily, quotaExitCode, reviewerRow, sameFamilyRow, securityRow, type Family, type Usage } from "./proof-models.ts";
 import type { ModelRow } from "../../base/lib/models.ts";
-import { baseRule, capped, diffCap, reviewedDiff } from "./proof-review.ts";
+import { baseRule, capped, diffCap, plainDiff, reviewedDiff } from "./proof-review.ts";
 import { quote } from "../../hub/lib/machine.ts";
 import type { ReviewLevel } from "./review-level.ts";
 
@@ -435,7 +435,7 @@ async function finishPanel(directory: string) {
 }
 
 function roundDiff(plan: Plan, from: string, commit: string) {
-  const diff = Bun.spawnSync(["git", "diff", "--no-ext-diff", "--no-textconv", "--no-relative", from, commit], { cwd: plan.cwd, stdout: "pipe", stderr: "pipe" });
+  const diff = Bun.spawnSync(["git", "diff", ...plainDiff, from, commit], { cwd: plan.cwd, stdout: "pipe", stderr: "pipe" });
   return diff.exitCode === 0 ? reviewedDiff(diff.stdout.toString()) : undefined;
 }
 

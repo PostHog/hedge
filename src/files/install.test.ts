@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { lstat, mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { install, plan } from "./install.ts";
@@ -28,6 +28,37 @@ test("installation exposes files and links, then has no changes", async () => {
   expect(await readFile(join(home, ".agents/skills/example/SKILL.md"), "utf8")).toBe("A shared skill.\n");
   expect(await readFile(join(home, ".config/example"), "utf8")).toBe("shared\n");
   expect((await install(home, files)).actions.map((action) => action.operation)).toEqual(["keep", "keep"]);
+});
+
+test("installation leaves Hedge's state folder open to its owner only, also when an older install made it open to others", async () => {
+  const { home } = await fixture();
+  const state = join(home, ".local/state/hedge");
+  await mkdir(join(state, "reply-tokens"), { recursive: true });
+  await chmod(state, 0o775);
+  await install(home, []);
+  expect((await stat(state)).mode & 0o777).toBe(0o700);
+});
+
+test("installation replaces a reply-tokens link in Hedge's state folder with a private folder, and leaves the link's target alone", async () => {
+  const { root, home } = await fixture();
+  const state = join(home, ".local/state/hedge");
+  const elsewhere = join(root, "elsewhere");
+  await mkdir(elsewhere);
+  await writeFile(join(elsewhere, "kept"), "theirs");
+  await mkdir(state, { recursive: true });
+  await symlink(elsewhere, join(state, "reply-tokens"));
+  await install(home, []);
+  const tokens = await lstat(join(state, "reply-tokens"));
+  expect([tokens.isDirectory(), tokens.mode & 0o777, await readFile(join(elsewhere, "kept"), "utf8")]).toEqual([true, 0o700, "theirs"]);
+});
+
+test("installation makes an existing reply-tokens folder private", async () => {
+  const { home } = await fixture();
+  const tokens = join(home, ".local/state/hedge/reply-tokens");
+  await mkdir(tokens, { recursive: true, mode: 0o775 });
+  await chmod(tokens, 0o775);
+  await install(home, []);
+  expect((await stat(tokens)).mode & 0o777).toBe(0o700);
 });
 
 test("one unmanaged conflict stops every target change", async () => {

@@ -1,16 +1,20 @@
+import { allowRevokeKeyOf } from "./allow-button.ts";
+import { createAllowRevokes } from "./allow-revokes.ts";
 import { createCounts } from "./counts.ts";
 import { channelMoveDeadlineMs, createSlackEvents } from "./events.ts";
 import { createHome } from "./home.ts";
 import { defaultIntroLimit, type IntroLimit } from "./intro-limit.ts";
 import { createHubConnections, type HubSocketData } from "./hub-connection.ts";
 import { createPairing, type SlackAppConfig } from "./pairing.ts";
-import { createRoutes } from "./routes.ts";
+import { createNotices } from "./notices.ts";
+import { createRoutes, type Person } from "./routes.ts";
 import { createChannelPosts } from "./channel-posts.ts";
 import { createShortcuts } from "./shortcuts.ts";
 import { createMuteClicks, isMuteClick } from "./mute.ts";
 import { muteKeyOf } from "./mute-button.ts";
 import { hubFrameBytesLimit } from "./wire.ts";
 import { openStore } from "./store.ts";
+import { createSlackSignatures } from "./slack-signature.ts";
 import { botTeamOf, slackBot } from "./slack-api.ts";
 import { defaultLinkHosts } from "./slack-text.ts";
 import { createWrites, statusLimits, writeBudgetMs, type StatusLimits } from "./writes.ts";
@@ -50,7 +54,8 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
   if (botTeam !== options.team) throw new Error("SLACK_BOT_TOKEN belongs to another Slack workspace than HEDGE_ROUTER_ALLOWED_TEAM");
   const counts = createCounts(options.now, options.log);
   const store = await openStore(options.databaseUrl, { now: options.now, after: once(options.every), counts });
-  const routes = createRoutes(options.now, counts, store.highestGeneration);
+  const notices = createNotices({ slack, counts, monotonic: options.monotonic, after: once(options.every) });
+  const routes = createRoutes(options.now, counts, store.highestGeneration, notices.replaced);
   const allowVisibleReplies = options.allowVisibleReplies === true;
   const home = createHome({ team: options.team, allowVisibleReplies, store, slack, counts, routes, monotonic: options.monotonic, after: once(options.every), permit: (person, choice) => hubs.permit(person, choice), introLimit: options.introLimit ?? defaultIntroLimit });
   const channelMoved = (team: string, from: string, to: string, order: number) => {
@@ -71,15 +76,39 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
       },
     );
   };
-  const events = createSlackEvents({ signingSecret: options.signingSecret, team: options.team, now: options.now, monotonic: options.monotonic, counts, routes, home, channelMoved });
-  const pairing = createPairing({ slackApp: options.slackApp, team: options.team, credentialKey: options.credentialKey, now: options.now, after: once(options.every), counts, issueGeneration: (person) => store.answered(store.issueGeneration(person, routes.nextGeneration())) });
+  const signatures = createSlackSignatures(options.signingSecret, options.now);
+  const events = createSlackEvents({ signatures, team: options.team, monotonic: options.monotonic, counts, routes, home, channelMoved });
+  const pairing = createPairing({ slackApp: options.slackApp, team: options.team, credentialKey: options.credentialKey, now: options.now, monotonic: options.monotonic, after: once(options.every), counts, issueGeneration: (person) => store.answered(store.issueGeneration(person, routes.nextGeneration())), paired: notices.paired });
+  let checkingRevokes = false;
+  const revokeMarked = () => {
+    const connected = routes.connected();
+    if (checkingRevokes || connected.length === 0) return;
+    checkingRevokes = true;
+    const reading = store.minGenerations(options.team, connected.map(({ user }) => user));
+    reading.catch(() => undefined);
+    void Promise.resolve()
+      .then(() => store.answered(reading))
+      .then(
+        (rows) => rows.forEach(({ person, minGeneration }) => routes.revokeBelow(person, minGeneration)),
+        () => undefined,
+      )
+      .finally(() => (checkingRevokes = false));
+  };
   const muteKey = muteKeyOf(options.credentialKey);
   const limit = createSourceLimit(options.monotonic, options.limitPerMinute ?? defaultLimitPerMinute);
   const linkHosts = [...defaultLinkHosts, ...(options.linkHosts ?? [])];
-  const writes = createWrites({ store, slack, counts, routes, now: options.now, monotonic: options.monotonic, after: once(options.every), allowVisibleReplies, linkHosts, statusLimits: { ...statusLimits, ...options.statusLimits }, muteKey });
+  const writes = createWrites({ store, slack, counts, routes, now: options.now, monotonic: options.monotonic, after: once(options.every), allowVisibleReplies, linkHosts, statusLimits: { ...statusLimits, ...options.statusLimits }, muteKey, allowRevokeKey: allowRevokeKeyOf(muteKey) });
   const mute = createMuteClicks({ team: options.team, key: muteKey, store, slack, counts, now: options.now, monotonic: options.monotonic, after: once(options.every), allowVisibleReplies, queueStatus: writes.queueStatus });
-  const channelPosts = createChannelPosts({ team: options.team, muteKey, store, slack, counts, now: options.now, monotonic: options.monotonic, after: once(options.every), allowVisibleReplies, linkHosts });
-  const shortcuts = createShortcuts({ signingSecret: options.signingSecret, team: options.team, store, slack, counts, routes, hubs: { shortcutHubOf: (person) => hubs.shortcutHubOf(person), bufferedHubOf: (person, generation) => hubs.bufferedHubOf(person, generation), listThreads: (person, query, generation) => hubs.listThreads(person, query, generation) }, home, mute: { handles: isMuteClick, click: mute.click }, channelPosts, registerPlace: events.registerPlace, now: options.now, monotonic: options.monotonic, after: once(options.every) });
+  const channelPosts = createChannelPosts({ team: options.team, muteKey, store, slack, counts, now: options.now, monotonic: options.monotonic, after: once(options.every), allowVisibleReplies, queueStatus: writes.queueStatus });
+  const allowRevokes = createAllowRevokes({ team: options.team, muteKey, store, slack, counts, now: options.now, monotonic: options.monotonic, after: once(options.every), endLocal: (person, id, revoked) => writes.endLocal(person, id, revoked) });
+  const shortcutHubs = {
+    shortcutHubOf: (person: Person) => hubs.shortcutHubOf(person),
+    bufferedHubOf: (person: Person, generation: number) => hubs.bufferedHubOf(person, generation),
+    allowHubOf: (person: Person) => hubs.allowHubOf(person),
+    bufferedAllowHubOf: (person: Person, generation: number) => hubs.bufferedAllowHubOf(person, generation),
+    listThreads: (person: Person, query: string, generation: number, replyableOnly?: true) => hubs.listThreads(person, query, generation, replyableOnly),
+  };
+  const shortcuts = createShortcuts({ signatures, team: options.team, store, slack, counts, routes, hubs: shortcutHubs, home, mute: { handles: isMuteClick, click: mute.click }, channelPosts, allowRevokes, allowVisibleReplies, registerPlace: events.registerPlace, now: options.now, monotonic: options.monotonic, after: once(options.every) });
   const hubs = createHubConnections({ credentialKey: options.credentialKey, team: options.team, now: options.now, monotonic: options.monotonic, after: once(options.every), routes, pairing, store, placeDeliveredTo: events.placeDeliveredTo, writes, allowVisibleReplies });
   const server = Bun.serve<HubSocketData>({
     hostname: options.hostname ?? "127.0.0.1",
@@ -102,16 +131,22 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
     },
     websocket: { ...hubs.handlers, maxPayloadLength: hubFrameBytesLimit, backpressureLimit: 4 * 1024 * 1024, closeOnBackpressureLimit: true },
   });
-  const stopPinging = options.every(pingIntervalMs, hubs.ping);
+  const stopPinging = options.every(pingIntervalMs, () => {
+    hubs.ping();
+    revokeMarked();
+  });
   const stopSweeping = options.every(sweepIntervalMs, () => {
     routes.sweep();
+    notices.sweep();
     hubs.sweep();
     pairing.sweep();
     events.sweep();
+    signatures.sweep();
     home.sweep();
     shortcuts.sweep();
     mute.sweep();
     channelPosts.sweep();
+    allowRevokes.sweep();
     writes.sweep();
     counts.writeFinishedHours();
   });

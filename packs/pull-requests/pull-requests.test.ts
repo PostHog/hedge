@@ -1,4 +1,6 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { AvailableSource } from "../../src/pack/types.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { engineSource, skillSources, fileContent, resolveEngine } from "../../src/testing/packs.ts";
@@ -29,6 +31,17 @@ describe("the Pull requests pack", () => {
     const links = withPack().files.filter((file) => "source" in file && file.target.startsWith(".claude/skills/")).map((file) => file.target.split("/").pop());
     expect(links).toEqual(expect.arrayContaining(["mode-supervised", "mode-auto", "mode-full", "draft-pr", "ship-it", "stamp-pr", "babysit-pr", "pr-description", "qa-swarm", "merge-risk", "rollout", "tdd"]));
     expect(withPack().files.filter((file) => file.target.startsWith(".agents/skills/"))).toHaveLength(links.length);
+  });
+
+  test("links mode skills that send the driver to the triage rule and name no --agent or confirmation read", () => {
+    const files = withPack().files;
+    for (const name of ["mode-supervised", "mode-auto", "mode-full"]) {
+      const link = files.find((file) => file.target === `.claude/skills/${name}`);
+      const skill = readFileSync(join((link as { source: string }).source, "SKILL.md"), "utf8").replace(/\s+/g, " ");
+      expect(skill).toContain("Triage each finding by the triage rule that `hedge proof respond --help` prints");
+      expect(skill).not.toContain("--agent");
+      expect(skill).not.toMatch(/confirmation read|exempt read|scope-cut/);
+    }
   });
 
   test("drops a workflow's setting when the workflow is off", () => {

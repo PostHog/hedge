@@ -1,7 +1,7 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { inspectPost, linkLabelLimit, postLengthLimit, renderPost, renderPostLink, type PostLink } from "../../../slack-router/slack-text.ts";
-import { markLifetimeMs } from "../../../slack-router/store.ts";
+import { markLifetimeMs } from "../../../slack-router/wire.ts";
 import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import type { Mark } from "./marker.ts";
 
@@ -31,6 +31,9 @@ export const tokenFreeRefusals = [
   "the message is gone from Slack",
   "the status message is gone from Slack, so the router does not post it again",
   "that status message is no longer live, so the router does not edit it",
+  "access revoked by owner",
+  "this grant only allows posting and editing replies",
+  "that message was not posted by this Hedge thread under a grant here (or is older than 32 days)",
 ];
 const tokenFreeLimits = [
   /^Slack rate-limited /,
@@ -42,6 +45,7 @@ const tokenFreeLimits = [
   /^wait \d{1,6}(?:\.\d{1,3})? seconds between status edits$/,
 ];
 export const tokenFree = (message: string | undefined) => message !== undefined && (tokenFreeRefusals.includes(message) || tokenFreeLimits.some((limit) => limit.test(message)));
+export const replyTokenFolder = ".local/state/hedge/reply-tokens";
 export const newerTokenHint = "a newer reply token exists for this thread; use the token from the latest Slack follow-up prompt";
 export const writeCauses: Record<string, string> = {
   denied: "the router refused it: the mark is older than 25 hours, the hub was paired again, or visible replies are off for you",
@@ -166,16 +170,14 @@ export function replyExpiry(mark: Mark, now: number): number | undefined {
   return expiresAt > now ? expiresAt : undefined;
 }
 
+export const tokenHash = (token: string) => createHash("sha256").update(token.toLowerCase()).digest("hex");
+
 export function tokenEntry(tokens: ReplyTokens, token: string): ReplyToken | undefined {
-  const asked = Buffer.from(token, "hex");
-  let found: ReplyToken | undefined;
-  for (const [held, entry] of Object.entries(tokens)) {
-    if (isReplyToken(held) && timingSafeEqual(Buffer.from(held, "hex"), asked)) found = entry;
-  }
-  return found;
+  const hash = tokenHash(token);
+  return Object.hasOwn(tokens, hash) ? tokens[hash] : undefined;
 }
 
-export async function boundedText(stdin: ReadableStream<Uint8Array>): Promise<string | undefined> {
+export async function boundedText(stdin: ReadableStream<Uint8Array>, limit = replyBodyLimit): Promise<string | undefined> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   const reader = stdin.getReader();
@@ -184,7 +186,7 @@ export async function boundedText(stdin: ReadableStream<Uint8Array>): Promise<st
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > replyBodyLimit) return undefined;
+      if (size > limit) return undefined;
       chunks.push(value);
     }
   } finally {
@@ -226,15 +228,70 @@ function renderedVariants(text: string, base: string | undefined): string[] | un
   return [...variants];
 }
 
+const everyFormatCharacter = /\p{Cf}/gu;
+const base64Run = /[A-Za-z0-9+/_-]{11,}/g;
+const hexRun = /[0-9a-fA-F]{16,}/g;
+const reversed = (text: string) => [...text].reverse().join("");
+const decodedRuns = (text: string) => [
+  ...[...text.matchAll(base64Run)].flatMap(([run]) => [0, 1, 2, 3].map((shift) => Buffer.from(run.slice(shift), "base64").toString("latin1"))),
+  ...[...text.matchAll(hexRun)].flatMap(([run]) => [0, 1].map((shift) => Buffer.from(run.slice(shift), "hex").toString("latin1"))),
+];
+
+function inspectedForms(text: string): string[] {
+  const visible = text.replace(everyFormatCharacter, "");
+  return [...new Set([text, visible, ...decodedRuns(visible), ...decodedRuns(visible.replace(/\s+/g, ""))])];
+}
+
+const formsOf = (text: string) => {
+  const variants = renderedVariants(text, renderPost(text));
+  return variants && [...new Set(variants.flatMap(inspectedForms))];
+};
+
+const tokenForms = (text: string) => {
+  const forms = formsOf(text);
+  return forms && [...forms, ...forms.map(reversed)];
+};
+
 const containsToken = (text: string, tokens: string[]) => {
   const lower = text.toLowerCase();
   return tokens.some((token) => lower.includes(token));
 };
 
+export function valueCandidates(text: string): string[] | undefined {
+  const forms = formsOf(text);
+  return forms && [...forms, ...forms.map((form) => reversed(form))];
+}
+
+export function holdsValue(text: string, values: string[]) {
+  if (values.length === 0) return false;
+  const candidates = valueCandidates(text);
+  if (!candidates) return true;
+  return values.some((value) => {
+    const bytes = Buffer.from(value).toString("latin1");
+    return candidates.some((candidate) => candidate.includes(value) || candidate.includes(bytes));
+  });
+}
+
+const longHex = /[0-9a-fA-F]{64,}/g;
+
+export function holdsTokenOf(text: string, hashes: string[]) {
+  if (hashes.length === 0) return false;
+  const forms = tokenForms(text);
+  if (!forms) return true;
+  const wanted = new Set(hashes);
+  return forms.some((candidate) => [...candidate.matchAll(longHex)].some(([run]) => {
+    for (let at = 0; at + 64 <= run.length; at++) {
+      const window = run.slice(at, at + 64).toLowerCase();
+      if (wanted.has(window) || wanted.has(tokenHash(window))) return true;
+    }
+    return false;
+  }));
+}
+
 export function holdsToken(text: string, tokens: string[]) {
   if (tokens.length === 0) return false;
-  const variants = renderedVariants(text, renderPost(text));
-  return !variants || variants.some((candidate) => containsToken(candidate, tokens));
+  const forms = tokenForms(text);
+  return !forms || forms.some((candidate) => containsToken(candidate, tokens));
 }
 
 function secretsIn(text: string, scan: SecretScan): string[] | undefined {
@@ -245,7 +302,7 @@ function secretsIn(text: string, scan: SecretScan): string[] | undefined {
   }
 }
 
-export const holdsSecret = (text: string, scan: SecretScan = secretKinds) => secretsIn(text, scan)?.length !== 0;
+export const holdsSecret = (text: string, scan: SecretScan = secretKinds) => inspectedForms(text).some((form) => secretsIn(form, scan)?.length !== 0);
 
 export function replyProblem(text: string, scan: SecretScan = secretKinds): string | undefined {
   if (controlCharacters.test(text)) return "it holds control characters";
@@ -254,7 +311,7 @@ export function replyProblem(text: string, scan: SecretScan = secretKinds): stri
   const variants = renderedVariants(text, rendered);
   if (!variants) return "Hedge could not check it for secrets";
   const found = new Set<string>();
-  for (const candidate of variants) {
+  for (const candidate of new Set(variants.flatMap(inspectedForms))) {
     const kinds = secretsIn(candidate, scan);
     if (!kinds) return "Hedge could not check it for secrets";
     for (const kind of kinds) found.add(kind);
