@@ -6,16 +6,6 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
-### Every read after round 1 is a verify read
-
-- A read after round 1 gets the delta since the latest reviewed commit and the
-  findings answered `fixed` since, with no lens, rubric or history. It closes
-  or reopens each fix, and hunts for a bug that the delta's own added lines
-  bring in.
-- Its answer has three blocks: `VERIFY`, with one `closed` or `open` line per
-  fix, `BLOCKERS`, and `NOTES`, which need no answer. A malformed answer is
-  asked again once, then saved as `unreadable` with every fix open.
-
 ### The proof judge fails only what holds a merge, and risk is a report on the merge card
 
 - The judge's risk answer no longer fails the gate. The gate prints it as
