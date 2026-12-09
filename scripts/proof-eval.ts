@@ -328,7 +328,7 @@ function savedAnswer(saved: SavedReport, evalCase: EvalCase): ModelAnswer {
 
 export async function runEval(args: string[], env: Env) {
   const name = optionOf(args, "--prompt") ?? "";
-  const reviewer = reviewers[name];
+  const reviewer = Object.hasOwn(reviewers, name) ? reviewers[name] : undefined;
   if (!reviewer) throw new UsageError(`--prompt takes ${Object.keys(reviewers).join(", ")}`);
   if (!env.HEDGE_EVAL_FIXTURES) throw new UsageError("HEDGE_EVAL_FIXTURES names the folder of eval cases");
   const graderModel = env.HEDGE_EVAL_GRADER_MODEL;

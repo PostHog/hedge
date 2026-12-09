@@ -465,6 +465,7 @@ test("the script refuses without a fixture folder, a known prompt, a reviewer mo
   expect(await runScript(["--prompt", "final"], { HEDGE_EVAL_FIXTURES: "" })).toMatchObject({ code: 2, stderr: expect.stringContaining("HEDGE_EVAL_FIXTURES") });
   expect(await runScript(["--prompt", "hunt"])).toMatchObject({ code: 2, stderr: expect.stringContaining("--prompt takes final, verify") });
   expect(await runScript(["--prompt", "final"], { HEDGE_PROOF_REVIEWER_MODEL: "" })).toMatchObject({ code: 2, stderr: expect.stringContaining("HEDGE_PROOF_REVIEWER_MODEL") });
+  await expect(runEval(["--prompt", "constructor"], testEnv({}))).rejects.toThrow("--prompt takes final, verify");
   await expect(runEval(["--prompt", "final"], testEnv({ HEDGE_EVAL_GRADER_MODEL: "" }))).rejects.toThrow("HEDGE_EVAL_GRADER_MODEL");
   await expect(runEval(["--prompt", "final", "--rescore", join(scratch, "nowhere.json")], testEnv({}))).rejects.toThrow("--rescore takes a saved report");
   expect(await runScript(["--prompt", "final", "--checkout", join(scratch, "nowhere")])).toMatchObject({ code: 2, stderr: expect.stringContaining("--checkout") });
