@@ -206,6 +206,7 @@ test("as the verify flow stores them, a reopened minor fix or test fix and a fin
 
   const verify = await evaluate({}, "verify");
 
+  expect(verify.report.summary.failed).toEqual([]);
   expect(verify.report.cases[0]).toMatchObject({ verdict: "clean", falseBlocks: 0 });
   rmSync(join(fixtures, "verify-reopens-minor.json"));
   minorAndTestFixes("final-raises-minor", "clean", raised);
@@ -213,6 +214,7 @@ test("as the verify flow stores them, a reopened minor fix or test fix and a fin
 
   const final = await evaluate();
 
+  expect(final.report.summary.failed).toEqual([]);
   expect(final.report.cases[0]).toMatchObject({ verdict: "clean", falseBlocks: 0 });
 });
 
