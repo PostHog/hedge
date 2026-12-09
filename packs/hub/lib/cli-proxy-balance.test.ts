@@ -212,6 +212,19 @@ test("a team plan keeps its pool while the plan of a signed-in subscription of i
   expect(lines.filter((line) => line.includes("shared pool"))).toEqual([]);
 });
 
+test("a team plan in the shared pool stays there while the plan of a signed-in subscription of its provider is unknown", async () => {
+  const files = [
+    { name: "codex-team.json", provider: "codex", auth_index: "5", priority: 0 },
+    { name: "codex-plus.json", provider: "codex", auth_index: "6", priority: 0 },
+  ];
+  const codexUsage = { "5": { plan_type: "team", rate_limit: codexLimit(10, 10) }, "6": { rate_limit: codexLimit(10, 10) } };
+  const api = managementApi({ strategy: "fill-first", files, codexUsage });
+  const lines: string[] = [];
+  await balance({ fetch: api.fetch, managementKey, now, dryRun: false, log: (line) => lines.push(line) });
+  expect(await api.storedPrefixes()).toEqual({ "codex-team.json": "", "codex-plus.json": "" });
+  expect(lines.filter((line) => line.includes("reserved for security/"))).toEqual([]);
+});
+
 test("a subscription that only waits out a transient error keeps holding a team plan's pool while its plan is unknown", async () => {
   const waiting = { status: "error", unavailable: true, status_message: JSON.stringify({ error: { type: "transient_error", message: "upstream 503" } }) };
   const files = [

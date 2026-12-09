@@ -6,7 +6,7 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
-### A team plan serves every model until you add a personal subscription
+### A team plan serves plain models until you add a personal subscription
 
 - The proxy balancer reserves a Claude or Codex subscription on a team plan
   for `security/` models only while a personal subscription of the same
