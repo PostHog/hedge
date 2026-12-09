@@ -130,7 +130,7 @@ const wholeLocation = /^\S[^|]*:\d+$/;
 
 const flat = (text: string) => text.replace(/\s*\n\s*/g, " ").trim();
 
-const citation = (field: string) => field.replace(/^`([^`]+)`$/, "$1").replace(/^\[([^\]]+)\]\([^)]*\)$/, "$1");
+const citation = (field: string) => field.replace(/^`([^`]+)`$/, "$1").replace(/^\*\*(.+)\*\*$/, "$1").replace(/^\[([^\]]+)\]\([^)]*\)$/, "$1");
 
 function reopened({ id, finding }: SubmittedFix, evidence: string) {
   const fields = fieldsOutsideCode(finding) ?? [flat(finding)];

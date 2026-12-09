@@ -7,9 +7,10 @@ type FileLines = { added: Side; removed: Side };
 export const anchorHeading = "## Anchor check";
 
 const anchorMarker = /\|\s*anchor:\s*/;
-const location = /([^\s|`(\[]+):(\d+)(?:-(\d+))?/g;
-const hasLocation = /[^\s|`(\[]+:\d+/;
-const citationStart = /(?:^|[\s|`(\[])(?:[ab.]\/)?$/;
+const location = /([^\s|`(]+):(\d+)(?:-(\d+))?/g;
+const hasLocation = /[^\s|`(]+:\d+/;
+const citationStart = /(?:^|[\s|`(])[[*]*(?:[ab.]\/)?$/;
+const unwrapped = (path: string) => path.replace(path.includes("]") ? /^\*+/ : /^[[*]+/, "");
 const shortestQuote = 10;
 
 export function anchorCheck(findings: string, diff: string, earlier: EarlierFindings[]) {
@@ -39,7 +40,7 @@ function anchoredFindings(findings: string, lines: Map<string, FileLines>): Find
     if (!marker) return [];
     const anchor = normalized(text.slice(marker.index + marker[0].length));
     const cited = text.slice(0, marker.index);
-    const locations = [...cited.matchAll(location)];
+    const locations = [...cited.matchAll(location)].map(([whole, path, first, last]) => [whole, unwrapped(path!), first, last] as const);
     const found = diffPathIn(cited, lines) ?? locations.find((match) => lines.has(match[1]!)) ?? locations[0];
     if (!anchor || !found) return [];
     const first = Number(found[2]);
@@ -56,13 +57,11 @@ function diffPathIn(cited: string, lines: Map<string, FileLines>) {
 }
 
 export function anchoredInDelta(finding: string, diff: string) {
-  const lines = diffLines(diff, false);
   const itemLines = finding.split("\n").map((line) => line.trim());
-  const anchorLine = itemLines.findIndex((line) => anchorMarker.test(line));
-  const [found] = anchoredFindings(itemLines.slice(0, anchorLine + 1 || undefined).join(" "), lines);
-  const changed = found && lines.get(found.file);
-  if (!found || !changed) return false;
-  return [...changed.added.values(), ...changed.removed.values()].some((text) => quotes(text, found.anchor));
+  const marker = itemLines.map((line) => anchorMarker.exec(line)).find(Boolean);
+  const anchor = marker && normalized(marker.input.slice(marker.index + marker[0].length));
+  if (!anchor) return false;
+  return [...diffLines(diff, false).values()].some(({ added, removed }) => [...added.values(), ...removed.values()].some((text) => quotes(text, anchor)));
 }
 
 function diffLines(diff: string, context = true) {
@@ -85,7 +84,7 @@ function diffLines(diff: string, context = true) {
     const text = normalized(line.slice(1));
     if (line.startsWith("+")) current.added.set(newLine++, text);
     else if (line.startsWith("-")) current.removed.set(oldLine++, text);
-    else if (line.startsWith(" ")) {
+    else if (line.startsWith(" ") || line === "") {
       if (context) { current.added.set(newLine, text); current.removed.set(oldLine, text); }
       newLine++;
       oldLine++;
