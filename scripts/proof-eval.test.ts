@@ -242,8 +242,8 @@ test("a read with no blocking item asks no grader, an unreadable grade is asked 
   unreadableTwice("graded-twice", "1. hit tabs\n1. false naming");
   unreadableTwice("extra-item", "1. hit tabs\n2. hit empty-parts");
   unreadableTwice("clean-on-block", "1. false clean");
-  unreadableTwice("bare-false", "1. false");
-  unreadableTwice("unknown-kind", "1. nonsense naming");
+  unreadableTwice("bare-false", "1. hit tabs\n1. false");
+  unreadableTwice("unknown-kind", "1. hit tabs\n2. nonsense naming");
   evalCase("no-grade", { verdict: "blocks", ...labelled });
   answer("no-grade", "- major | src/parse.ts:11 | Tabs stay | anchor: x");
 
@@ -255,7 +255,7 @@ test("a read with no blocking item asks no grader, an unreadable grade is asked 
   expect(report.cases.find(({ id }: { id: string }) => id === "retried")).toMatchObject({ found: ["tabs"], graderTokens: 2100, grade: "1. hit tabs" });
   expect(report.cases.find(({ id }: { id: string }) => id === "short-grade")).toMatchObject({ grade: "1. hit tabs" });
   expect(report.summary.failed.sort()).toEqual([
-    "bare-false: the grader gave no readable grade (no grade for item 1)",
+    "bare-false: the grader gave no readable grade (line 1. false is no grade)",
     "clean-on-block: the grader gave no readable grade (item 1 grades false clean on a case that should block)",
     "extra-item: the grader gave no readable grade (item 2 is no blocking item)",
     "graded-twice: the grader gave no readable grade (item 1 is graded twice)",
@@ -263,7 +263,7 @@ test("a read with no blocking item asks no grader, an unreadable grade is asked 
     "short-grade: the grader gave no readable grade (no grade for item 2)",
     "two-labels: the grader gave no readable grade (item 1 grades hit on more than one label: tabs, empty-parts)",
     "unknown-false: the grader gave no readable grade (item 1 names no must-not-raise item nowhere)",
-    "unknown-kind: the grader gave no readable grade (no grade for item 1)",
+    "unknown-kind: the grader gave no readable grade (line 2. nonsense naming is no grade)",
     "unknown-label: the grader gave no readable grade (item 1 names no must-find item nowhere)",
   ]);
   expect(report.summary.missedCritical).toEqual(["quiet: tabs Tabs stay in each part"]);
@@ -472,6 +472,9 @@ test("the script refuses without a fixture folder, a known prompt, a reviewer mo
   writeFileSync(join(fixtures, "broken.json"), JSON.stringify({ id: "broken", diff: "x" }));
   expect(await runScript(["--prompt", "final"])).toMatchObject({ code: 2, stderr: expect.stringContaining("broken.json") });
   rmSync(join(fixtures, "broken.json"));
+  evalCase("taken-key", { verdict: "blocks", mustFind: [{ at: "src/parse.ts:11", what: "Tabs" }, { at: "src/parse.ts:11", what: "Spaces" }, { id: "src/parse.ts:11#1", at: "src/parse.ts:20", what: "Token", critical: true }] });
+  await expect(runEval(["--prompt", "final"], testEnv({}))).rejects.toThrow("taken-key.json gives two labels the name src/parse.ts:11#1");
+  rmSync(join(fixtures, "taken-key.json"));
   evalCase("bad-places", { verdict: "blocks", mustFind: [{ at: "src/parse.ts:11", places: "src/parse.ts:11", what: "Tabs" } as unknown as Line] });
   expect(await runScript(["--prompt", "final"])).toMatchObject({ code: 2, stderr: expect.stringContaining("bad-places.json") });
 });

@@ -113,13 +113,17 @@ function graderPrompt(evalCase: EvalCase, items: string[], diffFile: string) {
 }
 
 const gradeLine = /^\s*(\d+)\.\s+(hit|false|other):?\s+(.+?)\s*$/i;
+const numberedLine = /^\s*\d+\./;
 const oneName = /^(\S+?)\.?(?::(?:\s.*)?|\s+:.*)?$/;
 
 function gradesOf(answer: string, count: number, evalCase: EvalCase): Grade[] | string {
   const grades = new Map<number, Grade>();
   for (const line of answer.replace(/[`*]/g, "").split("\n")) {
     const match = gradeLine.exec(line);
-    if (!match) continue;
+    if (!match) {
+      if (numberedLine.test(line)) return `line ${line.trim()} is no grade`;
+      continue;
+    }
     const item = Number(match[1]);
     if (item < 1 || item > count) return `item ${item} is no blocking item`;
     if (grades.has(item)) return `item ${item} is graded twice`;
@@ -153,7 +157,11 @@ function parsedCase(value: unknown, file: string): EvalCase {
     && Array.isArray(fields.mustNotRaise) && fields.mustNotRaise.every(isLabelled)
     && ["clean", "blocks"].includes(fields.verdict);
   if (!valid) throw new UsageError(`${file} is not an eval case: it needs id, kind, title, body, from, commit, diff, reads, mustFind, mustNotRaise and verdict clean or blocks`);
-  return keyed(fields);
+  const evalCase = keyed(fields);
+  const keys = [...evalCase.mustFind, ...evalCase.mustNotRaise].map(({ key }) => key);
+  const taken = keys.find((key, index) => keys.indexOf(key) !== index);
+  if (taken !== undefined) throw new UsageError(`${file} gives two labels the name ${taken}: give one of them another id`);
+  return evalCase;
 }
 
 function keyed(evalCase: EvalCase): EvalCase {

@@ -31,7 +31,7 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   `checkout`.
 - Two labels with no `id` at the same place get their own names, such as
   `src/parse.ts:11#1` and `src/parse.ts:11#2`, so one hit finds only one of
-  them.
+  them. A case where two labels still share a name is refused when it loads.
 - The file and line window scorer is gone. To score an old report again, run
   `--rescore` on it.
 
