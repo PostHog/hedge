@@ -11,12 +11,12 @@ import { threadUrl } from "../../../src/integrations/t3/index.ts";
 import { fenced } from "./fence.ts";
 import { realTimer, type Timer } from "./launch.ts";
 import { seenOf, type Paired } from "./marker.ts";
-import { cleanText, holdsSecret, holdsToken, threadLink, untitledThread } from "./reply.ts";
+import { cleanText, holdsSecret, holdsTokenOf, threadLink, untitledThread } from "./reply.ts";
 import type { RouterWrite } from "./router-source.ts";
 import type { Admission } from "./shared.ts";
 import { SlackRefusal, type SlackApi } from "./slack.ts";
 import { replyCountOf, ThreadTooLong, UnreadableThread, type ReadThread, type ThreadRead } from "./thread-read.ts";
-import { checkTriggerState, finishShortcut, holdShortcut, markShortcutDispatched, ownerById, pendingShortcutsOf, promptLimit, replyTokensOf, UnsafeTriggerState, wasHandled, type Owner, type PendingShortcut } from "./trigger.ts";
+import { checkTriggerState, finishShortcut, holdShortcut, markShortcutDispatched, ownerById, pendingShortcutsOf, promptLimit, storedTokenHashesOf, UnsafeTriggerState, wasHandled, type Owner, type PendingShortcut } from "./trigger.ts";
 
 export type ThreadRoute = { kind: "local" } | { kind: "node"; node: string } | { kind: "linked"; environmentId: string };
 export type OpenThread = { host: string; route: ThreadRoute; threadId: string; title: string; project: string; status: string; pullRequests: string[]; updatedAt: string; url?: string };
@@ -107,11 +107,11 @@ export function titleCheck(statePath: string): () => Clean {
   return () => {
     let tokens: string[] | undefined;
     try {
-      tokens = Object.keys(replyTokensOf(statePath));
+      tokens = storedTokenHashesOf(statePath);
     } catch {
       tokens = undefined;
     }
-    return (text) => tokens !== undefined && !holdsSecret(text) && !holdsToken(text, tokens);
+    return (text) => tokens !== undefined && !holdsSecret(text) && !holdsTokenOf(text, tokens);
   };
 }
 
