@@ -6,17 +6,6 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
-### A team plan serves plain models until you add a personal subscription
-
-- The proxy balancer reserves a Claude or Codex subscription on a team plan
-  for `security/` models only while a personal subscription of the same
-  provider works. Without one, the team plan stays in the shared pool, so
-  plain models such as `gpt-*` keep a subscription. While the plan of
-  another signed-in subscription of that provider is unknown, the team plan
-  keeps its pool.
-- Before, a hub whose only Codex subscription was a team plan served no plain
-  Codex model, and Codex stopped on every machine that used the proxy.
-
 ### Every read after round 1 is a verify read
 
 - A read after round 1 gets the delta since the latest reviewed commit and the
@@ -30,6 +19,17 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   removes, however it cites its file. hedge reads every diff with `a/` and
   `b/` prefixes and no color, so `diff.noprefix` and `color.ui` in a
   checkout change nothing it reads.
+
+### A team plan serves plain models until you add a personal subscription
+
+- The proxy balancer reserves a Claude or Codex subscription on a team plan
+  for `security/` models only while a personal subscription of the same
+  provider works. Without one, the team plan stays in the shared pool, so
+  plain models such as `gpt-*` keep a subscription. While the plan of
+  another signed-in subscription of that provider is unknown, the team plan
+  keeps its pool.
+- Before, a hub whose only Codex subscription was a team plan served no plain
+  Codex model, and Codex stopped on every machine that used the proxy.
 
 ### A change to the root CHANGELOG.md keeps the review
 
