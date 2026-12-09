@@ -56,7 +56,7 @@ type Subcommand = {
 const dangerHelp = `A danger PR gets one more read than its level and the high panel, and its level line says "with a danger
 read". A PR is a danger PR when the Tier is critical, a changed production file has a path segment with guard, scrub,
 redact, sanit, pars, auth, permission, secret, token, send, delete or purge in it, or a changed file matches a glob in a
-fenced block of the critical-path file that pull-requests.criticalPathFiles names. The first read pins the danger read
+code block of the critical-path file that pull-requests.criticalPathFiles names. The first read pins the danger read
 with the level; a later commit neither adds nor drops it.`;
 
 const overrideHelp = `The PR's review level, which hedge proof level prints, sets its review cap: 2 reads at low, 3 at medium and 4 at

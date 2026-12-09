@@ -24,14 +24,10 @@ export const capOf = ({ level, danger }: ReadLimits) => readCaps[level] + (dange
 
 export const dangerWords = /guard|scrub|redact|sanit|pars|auth|permission|secret|token|send|delete|purge/i;
 
-const fence = /^ {0,3}(?:`{3,}|~{3,})/;
-
 export function criticalGlobs(list: string) {
-  let inside = false;
-  return list.split("\n").flatMap((line) => {
-    if (fence.test(line)) { inside = !inside; return []; }
-    return inside && line.trim() ? [line.trim()] : [];
-  });
+  const blocks: string[] = [];
+  Bun.markdown.render(list, { code: (text: string) => { blocks.push(text); return ""; } });
+  return blocks.flatMap((block) => block.split("\n").map((line) => line.trim()).filter(Boolean));
 }
 
 export function dangerOf(paths: string[], list: string | undefined) {

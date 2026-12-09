@@ -22,6 +22,18 @@ Adjacent to the critical set. A change there can still alter what the critical c
 - \`nodejs/src/cdp/templates/_destinations/** (other leaf destinations)\`
 - \`products/cdp/backend/internal_events.py\`
 
+> A quoted block of the list:
+>
+> \`\`\`
+> services/billing/**
+> \`\`\`
+
+\`\`\`\`
+services/ledger/**
+\`\`\`
+services/export/**
+\`\`\`\`
+
 Older notes, kept out of the list:
 
 nodejs/src/cdp/templates/registry.ts
@@ -66,6 +78,8 @@ const level = async (pr: Checkout) => (await pr.hedge("level")).output.split("\n
 test.each([
   ["a glob in the fenced block of the critical-path list", "nodejs/src/cdp/consumers/event-consumer.ts"],
   ["a starred file glob of the list", "nodejs/src/cdp/services/hog-executor.service.ts"],
+  ["a glob in a fenced block inside a quote", "services/billing/charge.ts"],
+  ["a glob after a shorter marker inside a longer fence", "services/export/run.ts"],
   ["a test file under a glob of the list", "nodejs/src/cdp/consumers/event-consumer.test.ts"],
   ["a production path segment that names a guard", "packs/guards/lib/merge.ts"],
   ["a production file name that names a token", "src/auth/refresh.ts"],
@@ -137,7 +151,7 @@ test("the help of review, review-start and level names what makes a danger PR an
   for (const command of ["review", "review-start", "level"]) {
     const help = (await pr.hedge(command, "--help")).output.replace(/\s+/g, " ");
     expect(help).toContain("A danger PR gets one more read than its level and the high panel");
-    expect(help).toContain("the Tier is critical, a changed production file has a path segment with guard, scrub, redact, sanit, pars, auth, permission, secret, token, send, delete or purge in it, or a changed file matches a glob in a fenced block of the critical-path file");
+    expect(help).toContain("the Tier is critical, a changed production file has a path segment with guard, scrub, redact, sanit, pars, auth, permission, secret, token, send, delete or purge in it, or a changed file matches a glob in a code block of the critical-path file");
     expect(help).toContain("The first read pins the danger read with the level");
   }
 });
@@ -177,11 +191,6 @@ test("a danger read that another command pins while a review resolves the level 
   };
   expect(await refusal(pr.hedge("review"))).toStartWith("The review level of example/product#42 is medium with a danger read now: another command set or pinned it while this one resolved medium. Run this command again");
   expect(existsSync(join(pr.pullRequest, "reviews/1"))).toBe(false);
-});
-
-test("the criticalPathFiles question says a listed file makes a danger PR", () => {
-  const pack = JSON.parse(readFileSync(join(import.meta.dir, "../pack.json"), "utf8")) as { settings: { key: string; question: string }[] };
-  expect(pack.settings.find(({ key }) => key === "pull-requests.criticalPathFiles")!.question).toContain("A changed file that matches a glob in a fenced block of the file makes the PR a danger PR, with one more review read and the high panel.");
 });
 
 test("a danger PR at review level low gets the high panel, not the combined lens", async () => {

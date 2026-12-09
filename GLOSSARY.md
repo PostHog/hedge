@@ -157,7 +157,7 @@ How much review a pull request gets: `low`, `medium`, or `high`. `hedge proof le
 _Avoid_: Review tier, review budget
 
 **Danger PR**:
-A pull request whose first review read finds a danger: the Tier is critical, a changed production file has a path segment with guard, scrub, redact, sanit, pars, auth, permission, secret, token, send, delete or purge in it, or a changed file matches a glob in a fenced block of the repository's critical-path file. It gets one more read than its review level and the high panel, whose correctness and security lenses list the bypass classes of a changed guard, scrubber or parser. The first read pins it with the level.
+A pull request whose first review read finds a danger: the Tier is critical, a changed production file has a path segment with guard, scrub, redact, sanit, pars, auth, permission, secret, token, send, delete or purge in it, or a changed file matches a glob in a code block of the repository's critical-path file. It gets one more read than its review level and the high panel, whose correctness and security lenses list the bypass classes of a changed guard, scrubber or parser. The first read pins it with the level.
 _Avoid_: Risky PR, sensitive PR
 
 **Mode**:
