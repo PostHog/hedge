@@ -80,6 +80,8 @@ const refusalDetail = (cause: unknown): string => {
   return typeof said === "string" ? `: ${said.split("\n")[0]}` : "";
 };
 
+const refusedTags = new Set(["workflows.answer", "workflows.saveDefinition", "workflows.deleteDefinition"]);
+
 class T3Rpc {
   private nextId = 1;
   private pending = new Map<string, PendingCall>();
@@ -112,6 +114,7 @@ class T3Rpc {
   }
 
   call<T>(tag: string, payload: unknown, timeoutMs = this.timeoutMs): Promise<T> {
+    if (refusedTags.has(tag)) return Promise.reject(new T3Refusal(`Hedge never sends ${tag}: only a person answers a T3 workflow question or writes a workflow file`, "invalid"));
     const id = String(this.nextId++);
     return new Promise<T>((resolve, reject) => {
       const clearTimer = this.deadline(tag, timeoutMs, () => {

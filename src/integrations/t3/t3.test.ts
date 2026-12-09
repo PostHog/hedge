@@ -429,3 +429,15 @@ test("a session can ask for the scopes its caller needs, such as access:write to
     ["auth", "session", "revoke", "write-session"],
   ]);
 });
+
+test("Hedge's T3 client never answers a workflow question or writes a workflow file, even with an operate session", async () => {
+  const t3 = await stub({ shell: { projects: [], threads: [] } });
+  const refused = ["workflows.answer", "workflows.saveDefinition", "workflows.deleteDefinition"];
+  const outcomes = await withT3Session(async (client) => {
+    const each = await Promise.all(refused.map((tag) => client.call(tag, {}).then(() => "sent", (error: Error) => error.message)));
+    await client.call("peerLinks.list", {});
+    return each;
+  }, { home: t3.home, scopes: ["orchestration:read", "orchestration:operate", "terminal:operate"] });
+  expect(outcomes).toEqual(refused.map((tag) => `Hedge never sends ${tag}: only a person answers a T3 workflow question or writes a workflow file`));
+  expect(t3.rpcTags).toEqual(["peerLinks.list"]);
+});

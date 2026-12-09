@@ -10,6 +10,7 @@ import { killRisk } from "../lib/kill.ts";
 import { guardSettingRisk } from "../lib/guard-setting.ts";
 import { carryRisk } from "../lib/carry.ts";
 import { roundRisk } from "../lib/round.ts";
+import { t3AuthRisk, t3WorkflowFolders, t3WorkflowsEditRisk, t3WorkflowsShellRisk } from "../lib/t3.ts";
 import { shellCommand, shellRefusal, shellTools } from "../../base/lib/shell-words.ts";
 
 export type ToolCall = { tool_name?: string; tool_input?: Record<string, unknown>; cwd?: string };
@@ -44,20 +45,22 @@ const unreadableReason = (problem: string, person: string) => `Hedge blocked thi
 const uncheckedReason = (error: unknown, person: string) => `Hedge blocked this call: the shell guards could not check it (${error instanceof Error ? error.message : String(error)}). `
   + `Split it into simpler commands, or stop and ask ${person}.`;
 
-function check(call: ToolCall, home: string, { person, owners, mainPushRepos, allowRules, unreadable }: Settings): string | undefined {
-  if (!shellTools.has(call.tool_name ?? "")) return undefined;
+function check(call: ToolCall, home: string, { person, owners, mainPushRepos, allowRules, unreadable }: Settings, env: NodeJS.ProcessEnv): string | undefined {
+  const cwd = call.cwd ?? "/";
+  const folders = t3WorkflowFolders(home, env);
+  if (!shellTools.has(call.tool_name ?? "")) return t3WorkflowsEditRisk(call.tool_name ?? "", call.tool_input ?? {}, cwd, home, folders, person);
   if (unreadable) return unreadableReason(unreadable, person);
   const command = shellCommand(call.tool_input);
-  const cwd = call.cwd ?? "/";
-  return shellRefusal(command) ?? downloadRisk(command, cwd, person) ?? encodedCodeRisk(command, person) ?? ghRisk(command, owners, person, process.env.GH_REPO, allowRules) ?? killRisk(command, person)
-    ?? gitRisk(command, cwd, person, mainPushRepos) ?? guardSettingRisk(command, person) ?? roundRisk(command, cwd, person, home);
+  return shellRefusal(command) ?? downloadRisk(command, cwd, person) ?? encodedCodeRisk(command, person) ?? ghRisk(command, owners, person, env.GH_REPO, allowRules) ?? killRisk(command, person)
+    ?? gitRisk(command, cwd, person, mainPushRepos) ?? guardSettingRisk(command, person) ?? roundRisk(command, cwd, person, home)
+    ?? t3AuthRisk(command, person) ?? t3WorkflowsShellRisk(command, cwd, home, folders, person);
 }
 
-export function guard(call: ToolCall, home: string, root = "/"): Answer | undefined {
+export function guard(call: ToolCall, home: string, root = "/", env = process.env): Answer | undefined {
   const settings = guardSettings(home);
   try {
     const checked = { ...settings, owners: installedOwners(root) ?? settings.owners };
-    const risk = check(call, home, checked);
+    const risk = check(call, home, checked, env);
     return risk ? deny(risk) : undefined;
   } catch (error) {
     return deny(uncheckedReason(error, settings.person));
