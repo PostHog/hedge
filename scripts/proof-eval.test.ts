@@ -42,7 +42,7 @@ printf '%s\\n' '{"type":"turn.completed","usage":{"input_tokens":1000,"cached_in
 
 afterEach(() => rmSync(scratch, { recursive: true, force: true }));
 
-type Line = { id?: string; at: string; places?: string[]; what: string; critical?: true; window?: number };
+type Line = { id?: string; at: string; places?: string[]; what: string; critical?: true };
 
 function evalCase(id: string, fields: { verdict: "clean" | "blocks"; mustFind?: Line[]; mustNotRaise?: Line[] }) {
   writeFileSync(join(fixtures, `${id}.json`), JSON.stringify({
@@ -68,42 +68,6 @@ async function runScript(args: string[], env: Record<string, string> = {}) {
   const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
   return { code, stderr, report: stdout.trim() ? JSON.parse(stdout) : undefined };
 }
-
-test("--scorer window scores each case by file and line window: a blocking finding near a must-find item finds it, a minor or a distant one misses it", async () => {
-  evalCase("closes", { verdict: "clean", mustNotRaise: [{ at: "src/parse.ts:11", what: "Empty input" }] });
-  answer("closes", "No findings.");
-  evalCase("near", { verdict: "blocks", mustFind: [{ at: "parse.ts:20", what: "Trim drops tabs" }] });
-  answer("near", "- blocker | src/parse.ts:23 | Tabs stay | anchor: x\n- major | src/other.ts:20 | Unrelated | anchor: y");
-  evalCase("minor", { verdict: "blocks", mustFind: [{ at: "src/parse.ts:11", what: "Trim drops tabs" }] });
-  answer("minor", "- minor | src/parse.ts:11 | Tabs stay | anchor: x\n\nTESTS:\n- src/parse.test.ts:4 | asserts on a mock");
-  evalCase("far", { verdict: "blocks", mustFind: [{ at: "src/parse.ts:11", what: "Trim drops tabs", window: 2 }] });
-  answer("far", "- major | src/parse.ts:14 | Tabs stay | anchor: x");
-
-  const { code, report } = await evaluate({}, "final", ["--scorer", "window"]);
-
-  expect(code).toBe(0);
-  const byId = Object.fromEntries(report.cases.map((scored: { id: string }) => [scored.id, scored]));
-  expect(byId.closes).toMatchObject({ expected: "clean", verdict: "clean", found: [], missed: [], falseBlocks: 0, tokens: 1050 });
-  expect(byId.near).toMatchObject({ expected: "blocks", verdict: "blocks", found: ["parse.ts:20"], missed: [], falseBlocks: 0 });
-  expect(byId.minor).toMatchObject({ verdict: "clean", found: [], missed: ["src/parse.ts:11"] });
-  expect(byId.far).toMatchObject({ verdict: "blocks", missed: ["src/parse.ts:11"] });
-  expect(report.summary).toEqual({ cases: 4, failed: [], mustFind: 3, found: 1, recall: 1 / 3, falseBlocks: 0, cleanCases: 1, cleanRate: 1, verdictsMatched: 3, tokens: 4200, tokensPerRead: 1050, graderTokens: 0, missedCritical: [] });
-  expect(report).toMatchObject({ prompt: "final", model: "gpt-6.1-sol", scorer: "window" });
-  expect(report.promptHash).toMatch(/^[0-9a-f]{12}$/);
-});
-
-test("under --scorer window, a blocking finding on a case that should come back clean, or near a must-not-raise item, is a false block", async () => {
-  evalCase("clean-but-blocked", { verdict: "clean" });
-  answer("clean-but-blocked", "- major | src/parse.ts:11 | Contrived input | anchor: x\n- major | src/parse.ts:40 | Another | anchor: y");
-  evalCase("raised", { verdict: "blocks", mustFind: [{ at: "src/parse.ts:11", what: "Real" }], mustNotRaise: [{ at: "src/parse.ts:40", what: "Hygiene" }] });
-  answer("raised", "- major | src/parse.ts:11 | Real | anchor: x\n- major | src/parse.ts:41 | Hygiene | anchor: y\n- nit | src/parse.ts:40 | Hygiene | anchor: y");
-
-  const { code, report } = await evaluate({}, "final", ["--scorer", "window"]);
-
-  expect(code).toBe(0);
-  expect(report.cases.map(({ id, falseBlocks }: { id: string; falseBlocks: number }) => [id, falseBlocks]).sort()).toEqual([["clean-but-blocked", 2], ["raised", 1]]);
-  expect(report.summary).toMatchObject({ falseBlocks: 3, cleanCases: 1, cleanRate: 0, recall: 1 });
-});
 
 test("a missed critical must-find item fails the script and names it", async () => {
   evalCase("leak", { verdict: "blocks", mustFind: [{ at: "src/parse.ts:12", what: "Token reaches the log", critical: true }] });
@@ -172,30 +136,6 @@ test("--prompt verify sends the real verify prompt with the fixes of the case's 
   expect(report).toMatchObject({ prompt: "verify", summary: { cleanRate: 1, falseBlocks: 0 } });
 });
 
-test("under --scorer window, a verify read blocks on a reopened fix at its finding's line or a line its evidence names, and on an anchored blocker, never on notes or an unanchored blocker", async () => {
-  const added = 'return input.split(",").map((part) => part.trim());';
-  evalCase("reopened", { verdict: "blocks", mustFind: [{ at: "src/parse.ts:11", what: "Tabs stay", critical: true }] });
-  answer("reopened", "VERIFY:\n- open 3.1 | tabs stay at src/parse.ts:11\nNOTES:\n- src/parse.ts:40 | naming");
-  evalCase("induced", { verdict: "blocks", mustFind: [{ at: "src/parse.ts:12", what: "Empty parts stay" }] });
-  answer("induced", `VERIFY:\n- closed 3.1\nBLOCKERS:\n- blocker | src/parse.ts:12 | Empty parts stay | data loss | anchor: ${added}`);
-  evalCase("reopened-elsewhere", { verdict: "blocks", mustFind: [{ at: "src/caller.ts:80", what: "Tabs stay at the caller", critical: true }] });
-  answer("reopened-elsewhere", "VERIFY:\n- open 3.1 | src/parse.ts:30 still passes tabs through to the caller at src/caller.ts:80");
-  evalCase("reopened-clean", { verdict: "clean" });
-  answer("reopened-clean", "VERIFY:\n- open 3.1 | tabs stay at src/parse.ts:30");
-  evalCase("unanchored", { verdict: "clean" });
-  answer("unanchored", "VERIFY:\n- closed 3.1\nBLOCKERS:\n- blocker | src/parse.ts:30 | Old code | why | anchor: const untouched = 1;");
-
-  const { code, report } = await evaluate({}, "verify", ["--scorer", "window"]);
-
-  expect(code).toBe(0);
-  const byId = Object.fromEntries(report.cases.map((scored: { id: string }) => [scored.id, scored]));
-  expect(byId.reopened).toMatchObject({ verdict: "blocks", found: ["src/parse.ts:11"], falseBlocks: 0 });
-  expect(byId.induced).toMatchObject({ verdict: "blocks", found: ["src/parse.ts:12"] });
-  expect(byId.unanchored).toMatchObject({ verdict: "clean", falseBlocks: 0 });
-  expect(byId["reopened-elsewhere"]).toMatchObject({ verdict: "blocks", found: ["src/caller.ts:80"] });
-  expect(byId["reopened-clean"]).toMatchObject({ verdict: "blocks", falseBlocks: 1 });
-});
-
 function minorAndTestFixes(id: string, verdict: "clean" | "blocks", mustNotRaise: Line[]) {
   evalCase(id, { verdict, mustNotRaise });
   const file = join(fixtures, `${id}.json`);
@@ -220,19 +160,6 @@ test("as the verify flow stores them, a reopened minor fix or test fix and a fin
 
   expect(final.report.summary.failed).toEqual([]);
   expect(final.report.cases[0]).toMatchObject({ verdict: "clean", falseBlocks: 0 });
-});
-
-test("under --scorer window, a label with several places is found or raised at any of them, and is reported by its id", async () => {
-  evalCase("places", { verdict: "blocks", mustFind: [
-    { id: "trim-at-caller", at: "src/parse.ts:11", places: ["src/parse.ts:11", "src/caller.ts:80"], what: "Tabs stay", critical: true },
-    { id: "empty-parts", at: "src/parse.ts:30", places: ["src/parse.ts:30"], what: "Empty parts stay" },
-  ] as Line[], mustNotRaise: [{ id: "naming", at: "src/parse.ts:60", places: ["src/parse.ts:60", "src/names.ts:5"], what: "Naming" }] as Line[] });
-  answer("places", "- blocker | src/caller.ts:81 | Tabs reach the caller | anchor: x\n- major | src/names.ts:5 | Naming | anchor: y");
-
-  const { code, report } = await evaluate({}, "final", ["--scorer", "window"]);
-
-  expect(code).toBe(0);
-  expect(report.cases[0]).toMatchObject({ found: ["trim-at-caller"], missed: ["empty-parts"], falseBlocks: 1 });
 });
 
 const labelled = {
@@ -265,6 +192,9 @@ test("by default a grader model grades each blocking item against the labels by 
   evalCase("clean-graded", { verdict: "clean", mustNotRaise: labelled.mustNotRaise });
   answer("clean-graded", "- major | src/parse.ts:90 | Contrived input | anchor: x");
   grade("clean-graded", "1. false clean");
+  evalCase("marked", { verdict: "blocks", ...labelled });
+  answer("marked", "- major | src/parse.ts:11 | Tabs stay | anchor: x");
+  grade("marked", "**1.** hit `tabs`: the item names it.");
 
   const { code, report } = await evaluate();
 
@@ -272,7 +202,9 @@ test("by default a grader model grades each blocking item against the labels by 
   const byId = Object.fromEntries(report.cases.map((scored: { id: string }) => [scored.id, scored]));
   expect(byId.graded).toMatchObject({ verdict: "blocks", found: ["tabs"], missed: ["empty-parts"], missedCritical: [], falseBlocks: 1, other: ["a race on the cache"], graderTokens: 1050, grade: "1. hit tabs: the item names that must-find defect.\n2. false naming\n3. other: a race on the cache" });
   expect(byId["clean-graded"]).toMatchObject({ verdict: "blocks", found: [], falseBlocks: 1, other: [] });
-  expect(report).toMatchObject({ scorer: "grader", graderModel: "gpt-6.1-sol", summary: { found: 1, mustFind: 2, falseBlocks: 2, cleanRate: 0, graderTokens: 2100 } });
+  expect(byId.marked).toMatchObject({ found: ["tabs"], missed: ["empty-parts"] });
+  expect(report).toMatchObject({ model: "gpt-6.1-sol", graderModel: "gpt-6.1-sol", summary: { found: 2, mustFind: 4, falseBlocks: 2, cleanRate: 0, graderTokens: 3150 } });
+  expect(report.promptHash).toMatch(/^[0-9a-f]{12}$/);
   expect(report.graderHash).toMatch(/^[0-9a-f]{12}$/);
   const prompt = graderPrompt("graded");
   for (const part of ["tabs", "Tabs stay in each part", "src/caller.ts:80", "empty-parts", "naming", "The helper's name", "1. src/server.ts:200 | Tabs reach the server", "3. src/cache.ts:1 | A race on the cache"]) expect(prompt).toContain(part);
@@ -298,14 +230,11 @@ test("the grader is blind: a verify read's reopened fix reaches it as a neutral 
 test("a read with no blocking item asks no grader, an unreadable grade is asked once more, and a grade that skips an item or names an unknown label twice fails the read with its cause", async () => {
   evalCase("quiet", { verdict: "blocks", ...labelled });
   answer("quiet", "- minor | src/parse.ts:11 | Tabs stay | anchor: x");
-  evalCase("unknown-label", { verdict: "blocks", ...labelled });
-  answer("unknown-label", "- major | src/parse.ts:11 | Tabs stay | anchor: x");
-  grade("unknown-label", "1. hit nowhere");
-  writeFileSync(join(answers, "grade-unknown-label.then.md"), "1. hit nowhere");
-  evalCase("short-grade", { verdict: "blocks", ...labelled });
+  unreadableTwice("unknown-label", "1. hit nowhere");
+  unreadableTwice("unknown-false", "1. false nowhere");
+  unreadableTwice("two-labels", "1. hit tabs, empty-parts");
+  unreadableTwice("short-grade", "1. hit tabs");
   answer("short-grade", "- major | src/parse.ts:11 | Tabs stay | anchor: x\n- major | src/parse.ts:30 | Empty parts | anchor: y");
-  grade("short-grade", "1. hit tabs");
-  writeFileSync(join(answers, "grade-short-grade.then.md"), "1. hit tabs");
   evalCase("retried", { verdict: "blocks", ...labelled });
   answer("retried", "- major | src/parse.ts:11 | Tabs stay | anchor: x");
   grade("retried", "Item 1 names the tabs defect.");
@@ -313,8 +242,8 @@ test("a read with no blocking item asks no grader, an unreadable grade is asked 
   unreadableTwice("graded-twice", "1. hit tabs\n1. false naming");
   unreadableTwice("extra-item", "1. hit tabs\n2. hit empty-parts");
   unreadableTwice("clean-on-block", "1. false clean");
-  unreadableTwice("bare-false", "1. hit tabs\n1. false");
-  unreadableTwice("unknown-kind", "1. hit tabs\n2. nonsense naming");
+  unreadableTwice("bare-false", "1. false");
+  unreadableTwice("unknown-kind", "1. nonsense naming");
   evalCase("no-grade", { verdict: "blocks", ...labelled });
   answer("no-grade", "- major | src/parse.ts:11 | Tabs stay | anchor: x");
 
@@ -326,16 +255,31 @@ test("a read with no blocking item asks no grader, an unreadable grade is asked 
   expect(report.cases.find(({ id }: { id: string }) => id === "retried")).toMatchObject({ found: ["tabs"], graderTokens: 2100, grade: "1. hit tabs" });
   expect(report.cases.find(({ id }: { id: string }) => id === "short-grade")).toMatchObject({ grade: "1. hit tabs" });
   expect(report.summary.failed.sort()).toEqual([
-    "bare-false: the grader gave no readable grade (line 1. false is no grade)",
+    "bare-false: the grader gave no readable grade (no grade for item 1)",
     "clean-on-block: the grader gave no readable grade (item 1 grades false clean on a case that should block)",
     "extra-item: the grader gave no readable grade (item 2 is no blocking item)",
     "graded-twice: the grader gave no readable grade (item 1 is graded twice)",
     "no-grade: the grader gave no grade (empty answer)",
     "short-grade: the grader gave no readable grade (no grade for item 2)",
-    "unknown-kind: the grader gave no readable grade (line 2. nonsense naming is no grade)",
+    "two-labels: the grader gave no readable grade (item 1 grades hit on more than one label: tabs, empty-parts)",
+    "unknown-false: the grader gave no readable grade (item 1 names no must-not-raise item nowhere)",
+    "unknown-kind: the grader gave no readable grade (no grade for item 1)",
     "unknown-label: the grader gave no readable grade (item 1 names no must-find item nowhere)",
   ]);
   expect(report.summary.missedCritical).toEqual(["quiet: tabs Tabs stay in each part"]);
+});
+
+test("two labels with no id at the same place get their own names, so one hit finds only one of them", async () => {
+  evalCase("same-place", { verdict: "blocks", mustFind: [{ at: "src/parse.ts:11", what: "Tabs stay" }, { at: "src/parse.ts:11", what: "Token reaches the log", critical: true }] });
+  answer("same-place", "- major | src/parse.ts:11 | Tabs stay | anchor: x");
+  grade("same-place", "1. hit src/parse.ts:11#1");
+
+  const { code, report } = await evaluate();
+
+  expect(code).toBe(1);
+  expect(report.cases[0]).toMatchObject({ found: ["src/parse.ts:11#1"], missed: ["src/parse.ts:11#2"] });
+  expect(report.summary.missedCritical).toEqual(["same-place: src/parse.ts:11#2 Token reaches the log"]);
+  expect(graderPrompt("same-place")).toContain("- src/parse.ts:11#2 | src/parse.ts:11 | Token reaches the log");
 });
 
 test("a reader command override never replaces the grader", async () => {
@@ -517,22 +461,11 @@ test("--checkout refuses a case whose earlier read answers with a commit made af
   expect(readdirSync(prompts)).toEqual([]);
 });
 
-test("under --scorer window, a location without a file extension is matched too", async () => {
-  evalCase("dockerfile", { verdict: "blocks", mustFind: [{ at: "Dockerfile:3", what: "The image lacks the credential file", critical: true }] });
-  answer("dockerfile", "- blocker | Dockerfile:3 | The final stage lacks the credential file | anchor: COPY . .");
-
-  const { code, report } = await evaluate({}, "final", ["--scorer", "window"]);
-
-  expect(code).toBe(0);
-  expect(report.cases[0]).toMatchObject({ found: ["Dockerfile:3"], missed: [] });
-});
-
 test("the script refuses without a fixture folder, a known prompt, a reviewer model, or well-formed cases", async () => {
   expect(await runScript(["--prompt", "final"], { HEDGE_EVAL_FIXTURES: "" })).toMatchObject({ code: 2, stderr: expect.stringContaining("HEDGE_EVAL_FIXTURES") });
   expect(await runScript(["--prompt", "hunt"])).toMatchObject({ code: 2, stderr: expect.stringContaining("--prompt takes final, verify") });
   expect(await runScript(["--prompt", "final"], { HEDGE_PROOF_REVIEWER_MODEL: "" })).toMatchObject({ code: 2, stderr: expect.stringContaining("HEDGE_PROOF_REVIEWER_MODEL") });
   await expect(runEval(["--prompt", "final"], testEnv({ HEDGE_EVAL_GRADER_MODEL: "" }))).rejects.toThrow("HEDGE_EVAL_GRADER_MODEL");
-  await expect(runEval(["--prompt", "final", "--scorer", "lines"], testEnv({}))).rejects.toThrow("--scorer takes grader, window");
   await expect(runEval(["--prompt", "final", "--rescore", join(scratch, "nowhere.json")], testEnv({}))).rejects.toThrow("--rescore takes a saved report");
   expect(await runScript(["--prompt", "final", "--checkout", join(scratch, "nowhere")])).toMatchObject({ code: 2, stderr: expect.stringContaining("--checkout") });
   writeFileSync(join(fixtures, "broken.json"), JSON.stringify({ id: "broken", diff: "x" }));

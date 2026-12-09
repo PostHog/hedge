@@ -22,21 +22,23 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   minor or test fix and a minor, nit or `TESTS:` item are never graded. A
   read with no blocking item asks no grader.
 - A grade that skips an item, grades one twice, names an item or label that
-  does not exist, or grades `false clean` on a case that should block is
-  asked once more, then fails the read. The case keeps the grader's raw
-  answer under `grade`. A reader command in `HEDGE_PROOF_REVIEWER` never
-  replaces the grader.
+  does not exist, names more than one label on one line, or grades
+  `false clean` on a case that should block is asked once more, then fails
+  the read. The case keeps the grader's raw answer under `grade`. A reader
+  command in `HEDGE_PROOF_REVIEWER` never replaces the grader.
 - `--rescore <report>` grades the answers of a saved report again, with no
   new read. It keeps the saved report's failed reads, `promptHash`, and
   `checkout`.
-- `--scorer window` keeps the file and line window scorer for one release.
+- Two labels with no `id` at the same place get their own names, such as
+  `src/parse.ts:11#1` and `src/parse.ts:11#2`, so one hit finds only one of
+  them.
+- The file and line window scorer is gone. To score an old report again, run
+  `--rescore` on it.
 
 ### `scripts/proof-eval.ts` scores a label at any of its places
 
 - A `mustFind` or `mustNotRaise` label may list `places`, each a `file:line`.
-  A blocking finding near any of them finds or raises it, within the same
-  5-line window. The report names such a label by its `id`. A label without
-  `places` scores at its `at` as before.
+  The grader sees each of them. The report names such a label by its `id`.
 - A test pins the storage rule for both prompts: a final read's minor or
   `TESTS` item, and a verify read's reopened minor fix or test fix, never
   block.
