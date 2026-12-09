@@ -172,7 +172,7 @@ describe("routing Slack's events to hubs", () => {
     const routes = createRoutes(() => 0, counts, 0);
     const person = { team: "T0000000001", user: "U0000000001" };
     const socket = { send: () => undefined, close: () => undefined };
-    routes.attach(person, 7, socket, () => undefined, { shortcuts: true });
+    routes.attach(person, 7, socket, () => undefined, { shortcuts: true, allowTargets: false });
     routes.disconnect(person, socket);
     const events = createSlackEvents({ signatures: createSlackSignatures("unused", () => 0), team: "T0000000001", monotonic: () => 0, counts, routes, home: { opened: () => undefined, mentioned: () => undefined } });
     const place = { channel: "C0000000001", ts: "1700000000.000100", threadTs: "" };

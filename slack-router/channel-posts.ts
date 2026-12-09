@@ -283,7 +283,7 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
     if (!allowVisibleReplies) return refuse(channelPostsText.notAllowed, "denied");
     const row = await store.answered(store.botPostOf(team, picked.channel, picked.ts)).catch(() => null);
     if (row === null) return refuse(channelPostsText.failed, "failed");
-    if (!row || row.user !== actor.user || (picked.threadTs !== undefined && picked.threadTs !== row.rootTs)) return refuse(channelPostsText.notOwnReply, "denied");
+    if (!row || row.user !== actor.user || !isSlackTs(row.rootTs) || (picked.threadTs !== undefined && picked.threadTs !== row.rootTs)) return refuse(channelPostsText.notOwnReply, "denied");
     const targetChannel = currentChannel(row.channel);
     const coolingKey = JSON.stringify([team, actor.user, targetChannel, picked.ts]);
     if (holdsCooldown(coolingKey)) return "duplicate";
