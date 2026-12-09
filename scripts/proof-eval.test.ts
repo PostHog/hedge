@@ -243,6 +243,13 @@ const labelled = {
   mustNotRaise: [{ id: "naming", at: "src/parse.ts:60", places: ["src/parse.ts:60"], what: "The helper's name" }] as Line[],
 };
 
+function unreadableTwice(id: string, text: string) {
+  evalCase(id, { verdict: "blocks", ...labelled });
+  answer(id, "- major | src/parse.ts:11 | Tabs stay | anchor: x");
+  grade(id, text);
+  writeFileSync(join(answers, `grade-${id}.then.md`), text);
+}
+
 const graderPrompt = (id: string) => readFileSync(join(prompts, `grade-${id}.txt`), "utf8");
 
 test("by default a grader model grades each blocking item against the labels by id: a hit finds a must-find item wherever it points, a false grade is a false block, other is reported", async () => {
@@ -303,6 +310,9 @@ test("a read with no blocking item asks no grader, an unreadable grade is asked 
   answer("retried", "- major | src/parse.ts:11 | Tabs stay | anchor: x");
   grade("retried", "Item 1 names the tabs defect.");
   writeFileSync(join(answers, "grade-retried.then.md"), "1. hit tabs");
+  unreadableTwice("graded-twice", "1. hit tabs\n1. false naming");
+  unreadableTwice("extra-item", "1. hit tabs\n2. hit empty-parts");
+  unreadableTwice("clean-on-block", "1. false clean");
   evalCase("no-grade", { verdict: "blocks", ...labelled });
   answer("no-grade", "- major | src/parse.ts:11 | Tabs stay | anchor: x");
 
@@ -314,6 +324,9 @@ test("a read with no blocking item asks no grader, an unreadable grade is asked 
   expect(report.cases.find(({ id }: { id: string }) => id === "retried")).toMatchObject({ found: ["tabs"], graderTokens: 2100, grade: "1. hit tabs" });
   expect(report.cases.find(({ id }: { id: string }) => id === "short-grade")).toMatchObject({ grade: "1. hit tabs" });
   expect(report.summary.failed.sort()).toEqual([
+    "clean-on-block: the grader gave no readable grade (item 1 grades false clean on a case that should block)",
+    "extra-item: the grader gave no readable grade (item 2 is no blocking item)",
+    "graded-twice: the grader gave no readable grade (item 1 is graded twice)",
     "no-grade: the grader gave no grade (empty answer)",
     "short-grade: the grader gave no readable grade (no grade for item 2)",
     "unknown-label: the grader gave no readable grade (item 1 names no must-find item nowhere)",
@@ -321,12 +334,21 @@ test("a read with no blocking item asks no grader, an unreadable grade is asked 
   expect(report.summary.missedCritical).toEqual(["quiet: tabs Tabs stay in each part"]);
 });
 
+test("a reader command override never replaces the grader", async () => {
+  evalCase("stubbed", { verdict: "blocks", ...labelled });
+  grade("stubbed", "1. hit tabs");
+
+  const { report } = await evaluate({ HEDGE_PROOF_REVIEWER: "cat > /dev/null; printf '%s' '- major | src/parse.ts:11 | Tabs stay | anchor: x'" });
+
+  expect(report.cases[0]).toMatchObject({ found: ["tabs"], grade: "1. hit tabs" });
+});
+
 test("--rescore grades the answers of a saved report with no new read, and keeps its failed reads", async () => {
   evalCase("saved", { verdict: "blocks", ...labelled });
   evalCase("failed-before", { verdict: "clean" });
   grade("saved", "1. hit tabs");
   const saved = join(scratch, "saved.json");
-  writeFileSync(saved, JSON.stringify({ prompt: "final", model: "gpt-6.1-sol", cases: [
+  writeFileSync(saved, JSON.stringify({ prompt: "final", promptHash: "0123456789ab", model: "gpt-6.1-sol", checkout: true, cases: [
     { id: "saved", answer: "- major | src/parse.ts:11 | Tabs stay | anchor: x" },
     { id: "failed-before", error: "empty answer" },
   ] }));
@@ -335,7 +357,7 @@ test("--rescore grades the answers of a saved report with no new read, and keeps
 
   expect(code).toBe(1);
   expect(existsSync(join(prompts, "eval-case-saved.txt"))).toBe(false);
-  expect(report).toMatchObject({ prompt: "final", model: "gpt-6.1-sol", rescored: true });
+  expect(report).toMatchObject({ prompt: "final", promptHash: "0123456789ab", model: "gpt-6.1-sol", checkout: true, rescored: true });
   expect(report.cases.find(({ id }: { id: string }) => id === "saved")).toMatchObject({ found: ["tabs"], answer: "- major | src/parse.ts:11 | Tabs stay | anchor: x" });
   expect(report.summary.failed).toEqual(["failed-before: empty answer"]);
   await expect(runEval(["--prompt", "verify", "--rescore", saved], testEnv({}))).rejects.toThrow("holds reads of --prompt final");

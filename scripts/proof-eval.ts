@@ -140,9 +140,12 @@ function gradesOf(answer: string, count: number, evalCase: EvalCase): Grade[] | 
   for (const line of answer.replace(/[`*]/g, "").split("\n")) {
     const match = gradeLine.exec(line);
     const item = Number(match?.[1]);
-    if (!match || item < 1 || item > count || grades.has(item)) continue;
+    if (!match) continue;
+    if (item < 1 || item > count) return `item ${item} is no blocking item`;
+    if (grades.has(item)) return `item ${item} is graded twice`;
     const kind = match[2]!.toLowerCase() as Grade["kind"];
     const name = kind === "other" ? match[3]! : firstName(match[3]!);
+    if (kind === "false" && name === "clean" && evalCase.verdict === "blocks") return `item ${item} grades false clean on a case that should block`;
     if (kind === "hit" && !evalCase.mustFind.some((label) => nameOf(label) === name)) return `item ${item} names no must-find item ${name}`;
     if (kind === "false" && name !== "clean" && !evalCase.mustNotRaise.some((label) => nameOf(label) === name)) return `item ${item} names no must-not-raise item ${name}`;
     grades.set(item, { kind, name });
@@ -246,7 +249,7 @@ async function gradeRead(evalCase: EvalCase, items: string[], row: ModelRow, env
     const diffFile = join(scratch, "diff.patch");
     await writeFile(diffFile, evalCase.diff);
     const request = { prompt: graderPrompt(evalCase, items, diffFile), cwd: folder, readable: [scratch] };
-    const graderEnv = await isolatedEnv(scratch, env);
+    const graderEnv = await isolatedEnv(scratch, { ...env, HEDGE_PROOF_REVIEWER: undefined });
     let tokens = 0;
     const ask = async (): Promise<Graded> => {
       const answer = await askModel("reviewer", row, request, graderEnv, readLimit, true);
@@ -321,7 +324,7 @@ function checkoutOf(folder: string | undefined) {
 }
 
 type SavedRead = { id: string; answer?: string; error?: string; tokens?: number };
-type SavedReport = { prompt: string; model: string; cases: SavedRead[] };
+type SavedReport = { prompt: string; promptHash?: string; model: string; checkout?: boolean; cases: SavedRead[] };
 
 const optionOf = (args: string[], name: string) => args.includes(name) ? args[args.indexOf(name) + 1] ?? "" : undefined;
 
@@ -379,10 +382,10 @@ export async function runEval(args: string[], env: Env) {
     return { id: evalCase.id, kind: evalCase.kind, expected: evalCase.verdict, ...result, tokens: answer.ok ? tokensOf(answer.usage) : 0, ...answer.ok ? { answer: answer.text } : {}, ...error ? { error } : {} };
   }));
   const summary = summaryOf(scoredCases);
-  const promptHash = hashOf(reviewer.build(probeCase, { diffFile: "diff.patch", home, rubric }));
+  const promptHash = saved?.promptHash ?? hashOf(reviewer.build(probeCase, { diffFile: "diff.patch", home, rubric }));
   const grading = graderModel ? { graderModel, graderHash: hashOf(graderPrompt(probeCase, ["probe.ts:1 | Probe"], "diff.patch")) } : {};
   return {
-    report: { prompt: name, promptHash, model, scorer, ...grading, ...checkout ? { checkout: true } : {}, ...saved ? { rescored: true } : {}, summary, cases: scoredCases },
+    report: { prompt: name, promptHash, model, scorer, ...grading, ...checkout || saved?.checkout ? { checkout: true } : {}, ...saved ? { rescored: true } : {}, summary, cases: scoredCases },
     passed: !summary.failed.length && !summary.missedCritical.length,
   };
 }

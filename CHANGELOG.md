@@ -21,10 +21,14 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 - Only blocking items are graded, as the verify flow stores them: a reopened
   minor or test fix and a minor, nit or `TESTS:` item are never graded. A
   read with no blocking item asks no grader.
-- A grade that skips an item or names an unknown label is asked once more,
-  then fails the read. The case keeps the grader's raw answer under `grade`.
+- A grade that skips an item, grades one twice, names an item or label that
+  does not exist, or grades `false clean` on a case that should block is
+  asked once more, then fails the read. The case keeps the grader's raw
+  answer under `grade`. A reader command in `HEDGE_PROOF_REVIEWER` never
+  replaces the grader.
 - `--rescore <report>` grades the answers of a saved report again, with no
-  new read. It keeps the saved report's failed reads.
+  new read. It keeps the saved report's failed reads, `promptHash`, and
+  `checkout`.
 - `--scorer window` keeps the file and line window scorer for one release.
 
 ### `scripts/proof-eval.ts` scores a label at any of its places
