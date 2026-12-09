@@ -26,7 +26,7 @@ const linkHops = 40;
 const maxPathBytes = 4096;
 const maxResolveProbes = 16_384;
 type ResolveState = { cache: Map<string, string>; probes: number };
-const newResolveState = (): ResolveState => ({ cache: new Map(), probes: 0 });
+export const newResolveState = (): ResolveState => ({ cache: new Map(), probes: 0 });
 
 const machinePerson = "the person who runs this machine";
 const ledgerWriters = "only Hedge's own commands write the decision ledger, the approvals ledger, the pack source inspections, and this machine's saved mode reads";
@@ -50,7 +50,7 @@ function compact(path: string): string {
   return kept.length === 1 && kept[0] === "" ? "/" : kept.join("/") || ".";
 }
 
-function resolvedPath(path: string, state: ResolveState, hops = 0): string {
+export function resolvedPath(path: string, state: ResolveState, hops = 0): string {
   const cached = state.cache.get(path);
   if (cached !== undefined) return cached;
   const bytes = Buffer.byteLength(path);
@@ -114,7 +114,7 @@ function holdsLedger(path: string, home: string, state: ResolveState): boolean {
   return formsOf(path, state).some((form) => ledgerPaths(home, state).some((ledger) => ledger === form || inside(form, ledger) !== undefined));
 }
 
-const expanded = (word: string, home: string) => word.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, home);
+export const expanded = (word: string, home: string) => word.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, home);
 const joined = (base: string, path: string) => (isAbsolute(path) ? path : `${base.replace(/\/+$/, "")}/${path}`);
 const overPathLimit = (path: string) => Buffer.byteLength(compact(path)) > maxPathBytes;
 const located = (word: string, base: string, home: string) => compact(joined(base, expanded(word, home)));
@@ -136,7 +136,7 @@ function namesTarget(args: string[]): boolean {
 }
 
 const removed = (name: string, args: string[]) => (name === "mv" && !namesTarget(args) ? operands(args).slice(0, -1) : operands(args));
-const findActions = /^-(?:delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/;
+export const findActions = /^-(?:delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/;
 const emptySet: ReadonlySet<string> = new Set();
 const unquote = (word: string) =>
   word.length >= 2 && ((word[0] === '"' && word.at(-1) === '"') || (word[0] === "'" && word.at(-1) === "'")) ? word.slice(1, -1) : word;

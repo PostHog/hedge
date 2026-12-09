@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { type Hook, printing, runHook } from "../../base/lib/hook.ts";
 import { installedOwners } from "../lib/allowlist.ts";
 import { downloadRisk } from "../lib/download.ts";
@@ -10,7 +10,7 @@ import { killRisk } from "../lib/kill.ts";
 import { guardSettingRisk } from "../lib/guard-setting.ts";
 import { carryRisk } from "../lib/carry.ts";
 import { roundRisk } from "../lib/round.ts";
-import { t3AuthRisk, t3WorkflowFolders, t3WorkflowsEditRisk, t3WorkflowsShellRisk } from "../lib/t3.ts";
+import { t3AuthRisk, t3WorkflowsEditRisk, t3WorkflowsShellRisk } from "../lib/t3.ts";
 import { shellCommand, shellRefusal, shellTools } from "../../base/lib/shell-words.ts";
 
 export type ToolCall = { tool_name?: string; tool_input?: Record<string, unknown>; cwd?: string };
@@ -45,15 +45,16 @@ const unreadableReason = (problem: string, person: string) => `Hedge blocked thi
 const uncheckedReason = (error: unknown, person: string) => `Hedge blocked this call: the shell guards could not check it (${error instanceof Error ? error.message : String(error)}). `
   + `Split it into simpler commands, or stop and ask ${person}.`;
 
+const workdirOf = ({ tool_input }: ToolCall, cwd: string) => (typeof tool_input?.workdir === "string" ? resolve(cwd, tool_input.workdir) : cwd);
+
 function check(call: ToolCall, home: string, { person, owners, mainPushRepos, allowRules, unreadable }: Settings, env: NodeJS.ProcessEnv): string | undefined {
   const cwd = call.cwd ?? "/";
-  const folders = t3WorkflowFolders(home, env);
-  if (!shellTools.has(call.tool_name ?? "")) return t3WorkflowsEditRisk(call.tool_name ?? "", call.tool_input ?? {}, cwd, home, folders, person);
+  if (!shellTools.has(call.tool_name ?? "")) return t3WorkflowsEditRisk(call.tool_name ?? "", call.tool_input ?? {}, cwd, home, env, person);
   if (unreadable) return unreadableReason(unreadable, person);
   const command = shellCommand(call.tool_input);
   return shellRefusal(command) ?? downloadRisk(command, cwd, person) ?? encodedCodeRisk(command, person) ?? ghRisk(command, owners, person, env.GH_REPO, allowRules) ?? killRisk(command, person)
     ?? gitRisk(command, cwd, person, mainPushRepos) ?? guardSettingRisk(command, person) ?? roundRisk(command, cwd, person, home)
-    ?? t3AuthRisk(command, person) ?? t3WorkflowsShellRisk(command, cwd, home, folders, person);
+    ?? t3AuthRisk(command, person) ?? t3WorkflowsShellRisk(command, workdirOf(call, cwd), home, env, person);
 }
 
 export function guard(call: ToolCall, home: string, root = "/", env = process.env): Answer | undefined {

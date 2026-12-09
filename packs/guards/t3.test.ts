@@ -21,7 +21,9 @@ describe("the t3 auth guard", () => {
     "t3 auth session",
     "t3 pair",
     "t3 pair --tailscale",
-    "t3 --base-dir /tmp/t3 auth session issue",
+    "t3 --base-dir /tmp/t3 pair",
+    '"$cli" pair',
+    './renamed-cli auth session "$a"',
     "t3 --base-dir=/tmp/t3 pair",
     "/usr/local/bin/t3 auth pairing create",
     "env T3CODE_HOME=/tmp/x t3 auth session issue",
@@ -31,11 +33,21 @@ describe("the t3 auth guard", () => {
     "echo t3 auth session issue | sh",
     "eval t3 auth session issue",
     "token=$(t3 auth session issue --json)",
-    "bunx t3 pair",
+    "deno run /opt/t3/bin.mjs pair",
     "node ~/.t3/server/dist/bin.mjs auth session issue",
     't3 auth session "$ACTION"',
     't3 "$GROUP" session issue',
     "t3 auth session list; t3 auth session issue",
+    "t3 --wizard",
+    't3 auth session "$g"',
+    't3 auth "$g" list',
+    'node "$entry" pair',
+    "printf pair | xargs t3",
+    "./renamed-cli auth pairing create",
+    "ssh box 't3 auth session issue'",
+    "python3 -c \"import os; os.system('t3 pair')\"",
+    "git commit -m 'refuse t3 auth session issue'",
+    "python3 <<'EOF'\nimport os; os.system('t3 pair')\nEOF",
   ])("refuses a mint or revoke: %s", (command) => {
     expect(refusal(bash(command))).toContain("`t3 auth` and `t3 pair` mint T3 sessions");
   });
@@ -49,8 +61,8 @@ describe("the t3 auth guard", () => {
     "t3 auth connect-device list",
     "t3 thread send abc 'please pair the auth session'",
     "t3 workflow list",
-    "git commit -m 'refuse t3 auth session issue'",
-    "rg 't3 pair' docs",
+    "grep -rn 't3 auth session issue' src",
+    "rg t3 docs",
     "gh auth status",
   ])("lets a read through: %s", (command) => {
     expect(refusal(bash(command))).toBeUndefined();
@@ -87,12 +99,24 @@ describe("the T3 workflows folder guard", () => {
     "env -C ~/.t3/workflows touch merge.ts",
     "cd $T3CODE_HOME && cp evil.ts workflows/",
     "cd \"$(echo ~/.t3)\" && cp evil.ts workflows/",
+    "cd \"$(dirname ~/.t3/x)\" && bun gen.ts",
     "cp evil.ts ~/.t3/w*/merge.ts",
     "cp evil.ts ~/.t3/{workflows,x}/merge.ts",
     "cp evil.ts ~/.t3/$W/merge.ts",
     "W=~/.t3/workflows",
-    "export T3CODE_WORKFLOWS=/tmp/wf",
-    "T3CODE_HOME=/tmp/t3 t3 serve",
+    "less -O ~/.t3/workflows/merge.ts notes.txt",
+    "rg --pre ./run merge ~/.t3/workflows",
+    "cd ~/.t3/workflows && cd - && touch merge.ts",
+    "cd ~/.t3/workflows && popd && touch merge.ts",
+    "cd /nowhere/x && cd ~/.t3/workflows; touch merge.ts",
+    "cd ~/.t3/workflows && cd /nowhere/x; touch merge.ts",
+    "cd \"$T3CODE_WORKFLOWS\" && touch merge.ts",
+    "cp -r /tmp/staged/.t3 ~/",
+    "tar -xf /tmp/t.tar -C ~/.t3",
+    'cp evil.ts "$T3CODE_WORKFLOWS/a.ts"',
+    "cp -r staged --target-directory=~/.t3",
+    "cd ~/.t3 && bun gen.ts",
+    "cd ~/.t3/worktrees && apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: ../workflows/m.ts\n+x\n*** End Patch\nEOF",
     "time -o ~/.t3/workflows/merge.ts ls",
     "find ~/.t3/workflows -name '*.ts' -delete",
     "cd ~/.t3/workflows && nohup ls",
@@ -104,7 +128,11 @@ describe("the T3 workflows folder guard", () => {
   test.each([
     "cat ~/.t3/workflows/merge.ts",
     "ls -la ~/.t3/workflows",
-    "rg merge ~/.t3/workflows",
+    "grep -r merge ~/.t3/workflows",
+    "rg T3CODE_HOME src",
+    'ls "$T3CODE_WORKFLOWS"',
+    'export PATH="$HOME/.t3/bin:$PATH"',
+    "cp ci.yml repo/.github/workflows/",
     "find ~/.t3/workflows -name '*.ts'",
     "cd ~/.t3/workflows && ls",
     "head -5 ~/.t3/workflows/merge.ts | wc -l",
@@ -116,6 +144,16 @@ describe("the T3 workflows folder guard", () => {
     "echo workflows > notes.txt",
   ])("lets a read or an unrelated write through: %s", (command) => {
     expect(refusal(bash(command, "/tmp"))).toBeUndefined();
+  });
+
+  test.each([
+    "gh api repos/acme/app/pulls --jq '.[].number'",
+    "echo ${HOME} && gh pr list",
+    "python3 -c 'import sys; print(sys.argv[1])' \"$(cat data.json)\"",
+    "cd \"$(git rev-parse --show-toplevel)\" && bun test",
+  ])("lets everyday commands in the home folder through: %s", (command) => {
+    const home = temp.make("home-");
+    expect(refusal(bash(command, home), home)).toBeUndefined();
   });
 
   test("refuses a write through a symlink made earlier", () => {
@@ -130,10 +168,37 @@ describe("the T3 workflows folder guard", () => {
     expect(refusal(bash(`cp evil.ts ${dangling}`), home)).toContain(reason);
   });
 
+  test("refuses a write to the folder's physical path when ~/.t3 is a symlink", () => {
+    const home = temp.make("home-");
+    const data = temp.make("data-");
+    symlinkSync(data, join(home, ".t3"));
+    expect(refusal(bash(`cp evil.ts ${data}/workflows/a.ts`), home)).toContain(reason);
+  });
+
+  test("refuses a write through a symlink followed by ..", () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, ".t3/workflows/lib"), { recursive: true });
+    const link = join(temp.make("links-"), "l");
+    symlinkSync(join(home, ".t3/workflows/lib"), link);
+    expect(refusal(bash(`cp evil.ts ${link}/../merge.ts`), home)).toContain(reason);
+    expect(refusal({ tool_name: "Write", tool_input: { file_path: `${link}/../merge.ts`, content: "x" } }, home)).toContain(reason);
+  });
+
+  test("starts from a Codex workdir", () => {
+    const home = temp.make("home-");
+    const call = (workdir: string): ToolCall => ({ tool_name: "exec_command", tool_input: { cmd: "touch merge.ts", workdir }, cwd: "/tmp" });
+    expect(refusal(call(join(home, ".t3/workflows")), home)).toContain(reason);
+    expect(refusal(call(join(home, "repo")), home)).toBeUndefined();
+  });
+
   test("follows T3CODE_HOME and T3CODE_WORKFLOWS", () => {
     const home = temp.make("home-");
     const elsewhere = temp.make("t3-");
-    const env = { T3CODE_HOME: elsewhere, T3CODE_WORKFLOWS: "/srv/wf" };
+    const env = { T3CODE_HOME: ` ${elsewhere} `, T3CODE_WORKFLOWS: "/srv/wf" };
+    expect(refusal({ tool_name: "Write", tool_input: { file_path: "/srv/wf/..merge.ts", content: "x" } }, home, env)).toContain(reason);
+    expect(refusal({ tool_name: "Write", tool_input: { file_path: "/srv/wf-other/merge.ts", content: "x" } }, home, env)).toBeUndefined();
+    expect(refusal(bash("python3 -c \"open('/srv/wf/a.ts', 'w')\""), home, env)).toContain(reason);
+    expect(refusal({ tool_name: "Write", tool_input: { file_path: "~/t3/workflows/a.ts", content: "x" } }, home, { T3CODE_HOME: "~/t3" })).toContain(reason);
     expect(refusal(bash(`cp evil.ts ${elsewhere}/workflows/a.ts`), home, env)).toContain(reason);
     expect(refusal(bash("cp evil.ts /srv/wf/a.ts"), home, env)).toContain(reason);
     expect(refusal(bash(`cp evil.ts ${home}/.t3/workflows/a.ts`), home, env)).toContain(reason);
@@ -142,13 +207,14 @@ describe("the T3 workflows folder guard", () => {
   });
 
   test.each([
-    ["Write", "file_path", "~/.t3/workflows/merge.ts"],
-    ["Edit", "file_path", "/home/someone/.t3/workflows/merge.ts"],
-    ["MultiEdit", "file_path", "HOME/.t3/workflows/lib/helper.ts"],
-    ["NotebookEdit", "notebook_path", "HOME/.t3/workflows/n.ipynb"],
-  ])("refuses %s under the folder", (tool, field, path) => {
+    ["Write", { file_path: "~/.t3/workflows/merge.ts", content: "export default {}" }],
+    ["Edit", { file_path: "/home/someone/.t3/workflows/merge.ts", old_string: "a", new_string: "b" }],
+    ["MultiEdit", { file_path: "HOME/.t3/workflows/lib/helper.ts", edits: [{ old_string: "a", new_string: "b" }] }],
+    ["NotebookEdit", { notebook_path: "HOME/.t3/workflows/n.ipynb", cell_id: "c1", new_source: "x", edit_mode: "replace" }],
+  ] as const)("refuses %s under the folder", (tool, input) => {
     const home = temp.make("home-");
-    expect(refusal({ tool_name: tool, tool_input: { [field]: path.replace("HOME", home) } }, home)).toContain(reason);
+    const tool_input = JSON.parse(JSON.stringify(input).replace("HOME", home));
+    expect(refusal({ tool_name: tool, tool_input }, home)).toContain(reason);
   });
 
   test("refuses an apply_patch under the folder, relative or absolute, and lets other patches through", () => {
