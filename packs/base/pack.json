@@ -364,7 +364,7 @@
       "key": "hooks.PreToolUse",
       "value": [
         {
-          "matcher": "^(Bash|Agent|Task|AskUserQuestion|Write|Edit|MultiEdit|NotebookEdit|mcp__.*)$",
+          "matcher": "^(Bash|Read|Grep|Glob|Agent|Task|AskUserQuestion|Write|Edit|MultiEdit|NotebookEdit|mcp__.*)$",
           "hooks": [
             {
               "type": "command",
@@ -688,6 +688,10 @@
     {
       "path": "hooks/secret-guard.ts",
       "target": ".config/hedge/hooks/PostToolUse/secret-guard.ts"
+    },
+    {
+      "path": "hooks/secret-guard.ts",
+      "target": ".config/hedge/hooks/PreToolUse/secret-guard.ts"
     },
     {
       "path": "hooks/ledger-guard.ts",

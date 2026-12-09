@@ -96,17 +96,21 @@ function locked(path: string, mode: number) {
 }
 
 const heldSecret = [400, { ok: false, code: "invalid", message: "it holds one of the hub's secrets" }];
+const shapedCredential = [400, { ok: false, code: "invalid", message: "it looks like it holds a Hedge router credential" }];
+const shapedKey = [400, { ok: false, code: "invalid", message: "it looks like it holds a private key" }];
 const unchecked = [400, { ok: false, code: "invalid", message: "Hedge could not check it for secrets" }];
 
 describe("the reply socket refuses the hub's own secrets by value", () => {
-  test("a pairing credential and key that match no secret shape, plain or encoded, never reach the router", async () => {
+  test("a pairing credential and key, plain or encoded, never reach the router", async () => {
     const rig = await hub();
     for (const [, form] of [["plain", rig.pairing.credential] as [string, string], ...valueEncodings(rig.pairing.credential)]) {
-      expect(await rig.reply(`credential ${form}`)).toEqual(heldSecret);
+      expect([heldSecret, shapedCredential]).toContainEqual(await rig.reply(`credential ${form}`));
     }
-    expect(await rig.reply(`key ${rig.pairing.signingPrivateKey}`)).toEqual(heldSecret);
-    expect(await rig.status(`credential ${rig.pairing.credential}`)).toEqual(heldSecret);
-    expect(await rig.edit(`credential ${base64(rig.pairing.credential)}`)).toEqual(heldSecret);
+    expect(await rig.reply(`credential ${reversed(rig.pairing.credential)}`)).toEqual(heldSecret);
+    expect([heldSecret, shapedKey]).toContainEqual(await rig.reply(`key ${rig.pairing.signingPrivateKey}`));
+    expect(await rig.reply(`key ${reversed(rig.pairing.signingPrivateKey)}`)).toEqual(heldSecret);
+    expect([heldSecret, shapedCredential]).toContainEqual(await rig.status(`credential ${rig.pairing.credential}`));
+    expect([heldSecret, shapedCredential]).toContainEqual(await rig.edit(`credential ${base64(rig.pairing.credential)}`));
     expect(rig.writes).toEqual([]);
   });
 
@@ -135,7 +139,7 @@ describe("the reply socket refuses the hub's own secrets by value", () => {
     ["as hex shifted by one digit", (value: string) => `f${hex(value)}`],
   ])("finds the credential %s", async (_, encode) => {
     const rig = await hub();
-    expect(await rig.reply(`blob ${encode(rig.pairing.credential)}`)).toEqual(heldSecret);
+    expect([heldSecret, shapedCredential]).toContainEqual(await rig.reply(`blob ${encode(rig.pairing.credential)}`));
   });
 
   test("values from an env file, unquoted, a URL password, and a long number are refused too", async () => {
@@ -210,7 +214,7 @@ describe("the reply socket refuses the hub's own secrets by value", () => {
     const rig = await hub();
     rig.hideReplies();
     const off = [200, { ok: false, code: "denied", message: "visible replies are off for you" }];
-    expect([await rig.reply(`credential ${rig.pairing.credential}`), await rig.reply("Found the cause.")]).toEqual([off, off]);
+    expect([await rig.reply(`value ${envSecret}`), await rig.reply("Found the cause.")]).toEqual([off, off]);
     expect(rig.writes).toEqual([]);
   });
 
