@@ -61,8 +61,11 @@ const level = async (pr: Checkout) => (await pr.hedge("level")).output.split("\n
 test.each([
   ["a glob in the fenced block of the critical-path list", "nodejs/src/cdp/consumers/event-consumer.ts"],
   ["a starred file glob of the list", "nodejs/src/cdp/services/hog-executor.service.ts"],
+  ["a test file under a glob of the list", "nodejs/src/cdp/consumers/event-consumer.test.ts"],
   ["a production path segment that names a guard", "packs/guards/lib/merge.ts"],
   ["a production file name that names a token", "src/auth/refresh.ts"],
+  ["a listed path whose name git quotes", "nodejs/src/cdp/consumers/évent-consumer.ts"],
+  ["a production path in another case", "src/Auth/Refresh.ts"],
 ])("%s makes the PR a danger PR: one more read than its level and the high panel", async (_, path) => {
   const { pr } = await pullRequestChanging(path);
   expect(await level(pr)).toStartWith("Review level: medium with a danger read (");
@@ -131,4 +134,13 @@ test("the help of review, review-start and level names what makes a danger PR an
     expect(help).toContain("the Tier is critical, a changed production file has a path segment with guard, scrub, redact, sanit, pars, auth, permission, secret, token, send, delete or purge in it, or a changed file matches a glob in a fenced block of the critical-path file");
     expect(help).toContain("The first read pins the danger read with the level");
   }
+});
+
+test("a rename of a danger file to a plain name keeps the PR a danger PR", async () => {
+  const { pr } = await pullRequestChanging("src/auth/token.ts");
+  await pr.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  mkdirSync(join(pr.repository, "src/feature"), { recursive: true });
+  await pr.git("mv", "src/auth/token.ts", "src/feature/greeting.ts");
+  await pr.git("commit", "-q", "-m", "Rename the token file");
+  expect(await level(pr)).toStartWith("Review level: medium with a danger read (");
 });

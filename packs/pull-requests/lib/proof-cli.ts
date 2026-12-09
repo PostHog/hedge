@@ -25,7 +25,7 @@ import { parseVerify, submittedFixes, unreadableFindings, verifiedFindings, veri
 import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
 import { quietCommitIn, sameTreeIn } from "./proof-delta.ts";
-import { baseRefs, baseTip, cleanBaseMerge, isProductionFile, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
+import { baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
 import { readCriticalPaths } from "./proof-judge.ts";
 import { previewJudge, finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
 import { githubApi, githubGateIO, mergeQuestionLines, type GateIO, type Pull } from "./merge-card-question.ts";
@@ -843,9 +843,9 @@ type GradedLevel = Exclude<ReviewLevel, { ungraded: string }>;
 async function isDanger(body: string, head: ProofIdentity, context: CommandContext) {
   if (tierOf(body) === "critical") return true;
   const list = await readCriticalPaths(context.home, head.repository, context.env);
-  const changed = context.run(["git", "diff", "--name-only", "--no-renames", mergeBase(head, context.run), head.commit]);
+  const changed = context.run(["git", "diff", "--name-only", "-z", "--no-renames", mergeBase(head, context.run), head.commit]);
   if (changed.code !== 0) throw new Error(`hedge cannot list the files ${refText(head)} changes (${changed.stderr.trim()}), so it cannot tell whether it is a danger PR. Run this command again in the PR's checkout`);
-  return dangerOf(changed.stdout.split("\n").filter((path) => path && isProductionFile(path)), list);
+  return dangerOf(changed.stdout.split("\0").filter(Boolean), list);
 }
 
 const limitsOf = ({ level, danger }: GradedLevel) => ({ level, ...danger ? { danger } : {} });

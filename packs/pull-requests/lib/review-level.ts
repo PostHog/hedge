@@ -1,4 +1,5 @@
 import { optionalStringSetting } from "../../base/lib/settings.ts";
+import { isProductionFile } from "./proof-checkout.ts";
 import { covers, live, refText, riskCalloutOf, tierOf, type DecisionState, type PrRef } from "./decision-ledger.ts";
 
 export const levels = ["low", "medium", "high"] as const;
@@ -35,7 +36,7 @@ export function criticalGlobs(list: string) {
 
 export function dangerOf(paths: string[], list: string | undefined) {
   const globs = list === undefined ? [] : criticalGlobs(list).map((glob) => new Bun.Glob(glob));
-  return paths.some((path) => path.split("/").some((segment) => dangerWords.test(segment)) || globs.some((glob) => glob.match(path)));
+  return paths.some((path) => isProductionFile(path) && path.split("/").some((segment) => dangerWords.test(segment)) || globs.some((glob) => glob.match(path)));
 }
 
 export function levelName(value: string | undefined): Level {
