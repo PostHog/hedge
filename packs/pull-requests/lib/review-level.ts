@@ -1,11 +1,12 @@
 import { optionalStringSetting } from "../../base/lib/settings.ts";
+import { isProductionFile } from "./proof-checkout.ts";
 import { covers, live, refText, riskCalloutOf, tierOf, type DecisionState, type PrRef } from "./decision-ledger.ts";
 
 export const levels = ["low", "medium", "high"] as const;
 export type Level = (typeof levels)[number];
-export type Pin = { level: Level; source: string; user?: true };
+export type Pin = { level: Level; source: string; user?: true; danger?: true };
 export type ReviewLevel = (Pin & { pinned?: boolean }) | { ungraded: string };
-export type ReadLimits = { level: Level };
+export type ReadLimits = { level: Level; danger?: true };
 
 export const readCaps: Record<Level, number> = { low: 2, medium: 3, high: 4 };
 export const levelLenses: Record<Level, string[]> = {
@@ -19,7 +20,20 @@ export const antiOverengineeringSetting = "pull-requests.antiOverengineering";
 export const lensesOf = (level: Level, env: Record<string, string | undefined>) =>
   optionalStringSetting(antiOverengineeringSetting, env) === "off" ? levelLenses[level].filter((name) => name !== "anti-overengineering") : levelLenses[level];
 
-export const capOf = ({ level }: ReadLimits) => readCaps[level];
+export const capOf = ({ level, danger }: ReadLimits) => readCaps[level] + (danger ? 1 : 0);
+
+export const dangerWords = /guard|scrub|redact|sanit|pars|auth|permission|secret|token|send|delete|purge/i;
+
+export function criticalGlobs(list: string) {
+  const blocks: string[] = [];
+  Bun.markdown.render(list, { code: (text: string) => { blocks.push(text); return ""; } });
+  return blocks.flatMap((block) => block.split("\n").map((line) => line.trim()).filter(Boolean));
+}
+
+export function dangerOf(paths: string[], list: string | undefined) {
+  const globs = list === undefined ? [] : criticalGlobs(list).map((glob) => new Bun.Glob(glob));
+  return paths.some((path) => isProductionFile(path) && path.split("/").some((segment) => dangerWords.test(segment)) || globs.some((glob) => glob.match(path)));
+}
 
 export function levelName(value: string | undefined): Level {
   if (!(levels as readonly (string | undefined)[]).includes(value)) throw new Error(`Name the level: ${levels.join(", ")}, not ${value ?? "nothing"}`);
@@ -85,12 +99,12 @@ const setByUser = (pin: Pin) => pin.user === true || /^set by (?:👤|👍) /u.t
 export function effectiveLevel(body: string | undefined, decisions: DecisionState[] | undefined, ref: PrRef, pin: Pin | undefined): ReviewLevel | undefined {
   const derived = derivedLevel(body);
   if ("ungraded" in derived) return derived;
-  if (pin) return { level: pin.level, source: pin.source, ...setByUser(pin) ? { user: true as const } : {}, pinned: true };
+  if (pin) return { level: pin.level, source: pin.source, ...setByUser(pin) ? { user: true as const } : {}, ...pin.danger ? { danger: true as const } : {}, pinned: true };
   return decisions && reviewLevel(body, decisions, ref);
 }
 
 export const isPin = (value: unknown): value is Pin => typeof value === "object" && value !== null && (levels as readonly unknown[]).includes((value as Pin).level) && typeof (value as Pin).source === "string";
 
-export const levelLine = (reading: ReviewLevel) => "ungraded" in reading ? `Review level: ungraded: ${reading.ungraded}` : `Review level: ${reading.level} (${reading.source}${reading.pinned ? ", pinned at the PR's first read" : ""})`;
+export const levelLine = (reading: ReviewLevel) => "ungraded" in reading ? `Review level: ungraded: ${reading.ungraded}` : `Review level: ${reading.level}${reading.danger ? " with a danger read" : ""} (${reading.source}${reading.pinned ? ", pinned at the PR's first read" : ""})`;
 
 export const levelValue = (reading: ReviewLevel) => "ungraded" in reading ? "ungraded" : reading.level;

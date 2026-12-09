@@ -5,7 +5,7 @@ import { askGap, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFin
 import { answerNumbers, earlierAnswers, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
-import { HubUnreachable, fold, keptOwed, refText, usersAcceptance, thisMachine, type Decision, type LedgerEvent, type Ssh } from "./decision-ledger.ts";
+import { HubUnreachable, fold, keptOwed, refText, tierOf, usersAcceptance, thisMachine, type Decision, type LedgerEvent, type Ssh } from "./decision-ledger.ts";
 import { autonomyOf, gradeOf, type Grade } from "./proof-autonomy.ts";
 import { NoMode, t3Threads, type Mode, type Modes, type ReadThreads } from "./mode.ts";
 import { ciOf, readComment, readPullRequest, restJson, runIn, type PullRequest } from "./pr-ci.ts";
@@ -26,11 +26,12 @@ import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
 import { quietCommitIn, sameTreeIn } from "./proof-delta.ts";
 import { baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
+import { readCriticalPaths } from "./proof-judge.ts";
 import { previewJudge, finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
 import { githubApi, githubGateIO, mergeQuestionLines, type GateIO, type Pull } from "./merge-card-question.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
-import { answeredLevel, levelCardChoice, levelDecisionOf, lensesOf, levelLine, levelName, levelQuestion, levelValue, effectiveLevel, type Level, type ReviewLevel } from "./review-level.ts";
+import { answeredLevel, dangerOf, levelCardChoice, levelDecisionOf, lensesOf, levelLine, levelName, levelQuestion, levelValue, effectiveLevel, type Level, type ReviewLevel } from "./review-level.ts";
 import { reviewRules } from "./review-rules.ts";
 import type { ThreadWords } from "./proof-answers.ts";
 import { numberSetting } from "../../base/lib/settings.ts";
@@ -52,8 +53,14 @@ type Subcommand = {
   run: (parsed: Parsed, identity: () => ProofIdentity, context: CommandContext) => Promise<number>;
 };
 
+const dangerHelp = `A danger PR gets one more read than its level and the high panel, and its level line says "with a danger
+read". A PR is a danger PR when the Tier is critical, a changed production file has a path segment with guard, scrub,
+redact, sanit, pars, auth, permission, secret, token, send, delete or purge in it, or a changed file matches a glob in a
+code block of the critical-path file that pull-requests.criticalPathFiles names. The first read pins the danger read
+with the level; a later commit neither adds nor drops it.`;
+
 const overrideHelp = `The PR's review level, which hedge proof level prints, sets its review cap: 2 reads at low, 3 at medium and 4 at
-high, round 1 included, whoever set the level. Every read counts, clean reads included, in every phase and every mode,
+high, round 1 included, whoever set the level. ${dangerHelp} Every read counts, clean reads included, in every phase and every mode,
 and the cap is checked on every new reservation; a retry of a reserved read reuses its slot. Every spelling of the
 repository reads and writes the PR's one set of review records; a dropped read and a final read of a merge of the base
 that resolved a conflict count for nothing. No agent read runs past the cap. At the cap, revert the unread production
@@ -346,6 +353,7 @@ ask "Which review level does <owner/repo>#<n> get?" with your question tool once
 of their answer with --message, and --thread when they answered in another thread. The card names the PR as
 plain owner/repo#n, not a Markdown link; hedge records the level as a 👤 decision. A level the user set uses the same
 budget rules and exceptions as hedge proof review --help describes. It never grades an ungraded PR.
+${dangerHelp}
 Before the first read, while the hub is unreachable hedge cannot read a set level, so no review runs. The first read
 pins the level: after it, a level set, a regrade or a voided level decision changes nothing on the PR, and level set
 refuses. A PR whose callout loses its grade or Tier line is still refused until it is graded again. Setting a level voids the gate pass of the head and of the pushed head
@@ -826,13 +834,21 @@ async function reserveRound(options: Map<string, string>, head: ProofIdentity, c
   const now = context.now ?? (() => new Date());
   const dropUnanswered = (directory: string) => roundStep(directory, context, () => dropFinalRead(directory, head, now()));
   const emptyRange = (start: string) => rangeIsEmpty(context.run, start, head.commit, mergeBase(head, context.run));
-  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), firstFinalRead: () => requireMutationSweep(context.home, head, context.run, pull?.body), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), sameTree: sameTreeIn(context.run), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
+  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {}, ...level.danger ? { danger: level.danger } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), firstFinalRead: () => requireMutationSweep(context.home, head, context.run, pull?.body), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), sameTree: sameTreeIn(context.run), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
   return { ...reserved, scope, base, from: reserved.from ?? from, phase: options.get("--phase") };
 }
 
 type GradedLevel = Exclude<ReviewLevel, { ungraded: string }>;
 
-const limitsOf = ({ level }: GradedLevel) => ({ level });
+async function isDanger(body: string, head: ProofIdentity, context: CommandContext) {
+  if (tierOf(body) === "critical") return true;
+  const list = await readCriticalPaths(context.home, head.repository, context.env);
+  const changed = context.run(["git", "diff", "--name-only", "-z", "--no-renames", "--no-relative", mergeBase(head, context.run), head.commit]);
+  if (changed.code !== 0) throw new Error(`hedge cannot list the files ${refText(head)} changes (${changed.stderr.trim()}), so it cannot tell whether it is a danger PR. Run this command again in the PR's checkout`);
+  return dangerOf(changed.stdout.split("\0").filter(Boolean), list);
+}
+
+const limitsOf = ({ level, danger }: GradedLevel) => ({ level, ...danger ? { danger } : {} });
 
 async function levelAt(head: ProofIdentity, context: CommandContext): Promise<ReviewLevel> {
   let body: string | Error;
@@ -841,6 +857,7 @@ async function levelAt(head: ProofIdentity, context: CommandContext): Promise<Re
   const pin = await pinnedLevel(context.home, head);
   const decisions = pin ? [] : await readDecisions(ledgerOf(context));
   const level = effectiveLevel(body, Array.isArray(decisions) ? decisions : undefined, head, pin);
+  if (level && !pin && !("ungraded" in level) && await isDanger(body, head, context)) return { ...level, danger: true };
   if (level) return level;
   throw new Error(`hedge cannot read the decision ledger (${(decisions as { unreachable: string }).unreachable}), so it cannot tell whether a level is set for ${refText(head)}. Run this command again once the ledger can be read`);
 }
@@ -1029,10 +1046,10 @@ async function runPanel({ options, lists }: Parsed, head: ProofIdentity, context
   const pending = await unfinishedReview(context.home, head, "hedge");
   const planned = pending && (await readPlan(pending.directory) ?? await stagedPlan(pending.directory));
   const planLevel = planned ? planned.level : level;
-  const chosen = planned ? planned.arguments ?? (planned.lenses.some(({ name }) => name === "combined") ? [] : planned.lenses.map(({ name }) => name)) : ((options.get("--scope") ?? "full") === "full" ? lensesOf(level.level, env) : []);
+  const chosen = planned ? planned.arguments ?? (planned.lenses.some(({ name }) => name === "combined") ? [] : planned.lenses.map(({ name }) => name)) : ((options.get("--scope") ?? "full") === "full" ? lensesOf(level.danger ? "high" : level.level, env) : []);
   const lensArguments = withLenses(chosen, lists.get("--lens") ?? []);
   const requested = lensArguments.map((argument) => resolveLens(argument, author, knowledge, env));
-  const combined = planned ? planned.lenses.map(({ name }) => name).join() === "combined" : level.level === "low";
+  const combined = planned ? planned.lenses.map(({ name }) => name).join() === "combined" : level.level === "low" && !level.danger;
   const lenses = combined ? [combinedLens(requested, author)] : requested;
   if (pending) requireSameRequest(pending, options, context.run);
   const directory = pending ? await rerunPanel(pending, options, head, lenses, context) : await reservePanel(options, head, lenses, context, { level, arguments: lensArguments });

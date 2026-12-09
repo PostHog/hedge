@@ -52,7 +52,7 @@ test("hedge proof level derives the level from the merge-risk grade and the Tier
   expect((await levelOf(graded("non-critical", "low"))).output).toBe("Review level: low (derived: merge-risk grade low, Tier non-critical)");
   expect((await levelOf(graded("non-critical", "none"))).output).toBe("Review level: low (derived: merge-risk grade none, Tier non-critical)");
   expect((await levelOf(graded("non-critical", "medium"))).output).toBe("Review level: medium (derived: merge-risk grade medium, Tier non-critical)");
-  expect((await levelOf(graded("critical (b)", "low"))).output).toBe("Review level: high (derived: merge-risk grade low, Tier critical)");
+  expect((await levelOf(graded("critical (b)", "low"))).output).toBe("Review level: high with a danger read (derived: merge-risk grade low, Tier critical)");
   expect((await levelOf(graded("non-critical", "high"))).output).toBe("Review level: high (derived: merge-risk grade high, Tier non-critical)");
   const ungraded = await levelOf("Greets new members. Merge risk: low.");
   expect(ungraded).toEqual({ code: 1, output: "Review level: ungraded: the PR body has no merge-risk callout" });
