@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseVerify, submittedFixes, verifiedFindings, verifyPrompt } from "./proof-verify.ts";
-import { reviewedFindings } from "./proof-findings.ts";
+import { knownBlockers, reviewedFindings } from "./proof-findings.ts";
 import { openRounds } from "./proof-store.ts";
 import { historyCap } from "./proof-review.ts";
 import { checkout, cleanFixtures, fakeModel, reviewHead, type Checkout } from "./proof-testing.ts";
@@ -239,6 +239,23 @@ test("a submitted fix under a prose TESTS line is no TESTS item, so an open verd
   expect(saved.split("NOTES:")[0]).toContain("open 1.2: still drops it");
   expect(saved.split("NOTES:")[1]).toContain("open 1.3: still a mock");
 });
+
+test("a reopened finding without a severity stays a blocker, so a known answer to it still holds the merge", () => {
+  const fixes = submittedFixes([{ name: "1", findings: "FINDINGS:\n- feature.ts:1 | the greeting drops the name | anchor: greet\n", responses: "1. fixed: keeps it\n" }]);
+  const saved = verifiedFindings({ verdicts: [{ id: "1.1", open: "still drops it" }], blockers: [], notes: [] }, fixes, "");
+
+  expect(saved).toContain("- blocker | feature.ts:1 | open 1.1: still drops it");
+  expect(knownBlockers(saved, "1. known: later")).toEqual([1]);
+});
+
+for (const location of ["src/member name.ts:7", "app/(group)/page.tsx:9"]) {
+  test(`a reopened finding at ${location} keeps its whole location`, () => {
+    const fixes = submittedFixes([{ name: "1", findings: `FINDINGS:\n- major | ${location} | the greeting leaks | anchor: hello member\n`, responses: "1. fixed: keeps it\n" }]);
+    const saved = verifiedFindings({ verdicts: [{ id: "1.1", open: "still leaks" }], blockers: [], notes: [] }, fixes, "");
+
+    expect(saved).toContain(`- major | ${location} | open 1.1: still leaks | the finding: the greeting leaks`);
+  });
+}
 
 const spacedAndGrouped = "diff --git a/app/(group)/page.tsx b/app/(group)/page.tsx\nindex f522bd4..52b738c 100644\n--- a/app/(group)/page.tsx\n+++ b/app/(group)/page.tsx\n@@ -1 +1 @@\n-page\n+page with route\ndiff --git a/src/member name.ts b/src/member name.ts\nindex ce01362..6bdd332 100644\n--- a/src/member name.ts\t\n+++ b/src/member name.ts\t\n@@ -1 +1 @@\n-hello\n+hello member\n";
 
