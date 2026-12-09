@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync
 import { PassThrough } from "node:stream";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
-import { startTestRouter, TestHub, type TestRouter } from "../../slack-router/test-hub.ts";
+import { startTestRouter, TestHub, testSourceHeader, type TestRouter } from "../../slack-router/test-hub.ts";
 import { credentialClaims, fingerprintOf, issueCredential } from "../../slack-router/credential.ts";
 import { sealToken } from "../../slack-router/seal.ts";
 import { toBase64Url, type HubToRouter } from "../../slack-router/wire.ts";
@@ -32,8 +32,8 @@ const gitIn = (home: string) => async (argv: string[]) => {
 };
 const sharedSecretPath = (home: string) => join(home, ".config/hedge/secrets/slack/shared");
 
-async function routerUnderTest() {
-  const router = await startTestRouter({ start: Date.now() });
+async function routerUnderTest(settings: Parameters<typeof startTestRouter>[0] = {}) {
+  const router = await startTestRouter({ start: Date.now(), ...settings });
   stops.push(router.stop);
   return router;
 }
@@ -633,18 +633,20 @@ describe("hedge slack-trigger pair", () => {
   });
 
   test("says the router is busy when every pairing slot holds a finished sign-in, and saves nothing", async () => {
-    const router = await routerUnderTest();
+    const router = await routerUnderTest({ clientAddressHeader: testSourceHeader });
     const slack = slackFor(() => ({ ok: false, error: "invalid_auth" }));
-    const signedIn = async () => {
-      const hub = await TestHub.connect(router.router.url);
+    const signedIn = async (index: number) => {
+      const hub = await TestHub.connect(router.router.url, undefined, `198.51.100.${index + 1}`);
       const registered = await hub.register("another hub");
       if (registered.type !== "registered") throw new Error(`expected registered, got ${JSON.stringify(registered)}`);
-      const approval = router.slackApi.approve(person.team, person.user);
-      await (await fetch(new URL(`/slack/oauth/callback?${new URLSearchParams({ code: approval.code, state: new URL(registered.signInUrl).searchParams.get("state") ?? "" })}`, router.router.url))).text();
+      const approval = router.slackApi.approve(person.team, `U${String(index + 1).padStart(10, "0")}`);
+      const page = await fetch(new URL(`/slack/oauth/callback?${new URLSearchParams({ code: approval.code, state: new URL(registered.signInUrl).searchParams.get("state") ?? "" })}`, router.router.url));
+      await page.text();
       return hub;
     };
     const hubs: TestHub[] = [];
-    while (hubs.length < 100) hubs.push(...(await Promise.all(Array.from({ length: 5 }, signedIn))));
+    while (hubs.length < 100) hubs.push(...(await Promise.all(Array.from({ length: 5 }, (_, offset) => signedIn(hubs.length + offset)))));
+    router.clock.advance(2 * 60_000);
     stops.push(() => void hubs.forEach((hub) => hub.close()));
     const home = temp.make("home-");
     const printed: string[] = [];
@@ -924,6 +926,7 @@ describe("hedge slack-trigger pair --agent", () => {
     expect(run.steps[1]).toEqual({ step: "paired", team: person.team, user: person.user });
     expect(run.printed.join("\n")).not.toContain(shownCode);
     expect(run.printed.join("\n")).not.toContain(token);
+    expect(dirname(dirname(run.steps[0]!.codeFile!))).toBe(join(home, "slack-pair"));
     expect(existsSync(dirname(run.steps[0]!.codeFile!))).toBe(false);
     expect(JSON.parse(readFileSync(sharedSecretPath(home), "utf8")).userToken).toBe(token);
   });
@@ -1123,9 +1126,9 @@ describe("hedge slack-trigger pair --agent", () => {
 
   test("leaves alone a pair- folder that it did not make in this run", async () => {
     const home = temp.make("home-");
-    const stateDir = join(home, "state");
-    const named = join(stateDir, "pair-notes");
-    const opened = join(stateDir, "pair-ABCdef");
+    const inbox = join(home, "slack-pair");
+    const named = join(inbox, "pair-notes");
+    const opened = join(inbox, "pair-ABCdef");
     for (const folder of [named, opened]) mkdirSync(folder, { recursive: true });
     for (const folder of [named, opened]) chmodSync(folder, 0o700);
     for (const folder of [named, opened]) writeFileSync(join(folder, "code-1"), "mine");

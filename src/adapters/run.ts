@@ -5,8 +5,9 @@ import { envFor } from "../repo-env.ts";
 
 /** clearEnv names variables the command must not inherit. */
 /** inherit: the command uses this terminal, so its output is shown, not returned. */
+/** forward: SIGINT and SIGTERM to this process reach the command, and this process waits for it to end. */
 /** signal: runs the command in its own process group, and ends the group when it aborts. */
-export type RunOptions = { input?: string; home?: string; clearEnv?: string[]; inherit?: true; signal?: AbortSignal };
+export type RunOptions = { input?: string; home?: string; clearEnv?: string[]; inherit?: true; forward?: true; signal?: AbortSignal };
 export type CommandRunner = (command: string[], options?: RunOptions) => Promise<{ code: number; stdout: string; stderr?: string }>;
 
 export const spawnRunner: CommandRunner = async (command, options = {}) => {
@@ -20,7 +21,7 @@ export const spawnRunner: CommandRunner = async (command, options = {}) => {
     release();
     if (!process.listenerCount(signal)) process.kill(process.pid, signal);
   };
-  const listener = options.inherit ? forward : options.signal ? interrupted : undefined;
+  const listener = options.inherit || options.forward ? forward : options.signal ? interrupted : undefined;
   const release = () => void (listener && process.off("SIGINT", listener).off("SIGTERM", listener));
   if (listener) process.on("SIGINT", listener).on("SIGTERM", listener);
   try {

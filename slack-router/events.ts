@@ -1,7 +1,7 @@
 import type { Counts } from "./counts.ts";
 import type { createHome } from "./home.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
-import { isSignedBySlack } from "./slack-signature.ts";
+import type { SlackSignatures } from "./slack-signature.ts";
 import type { MarkPlace } from "./store.ts";
 
 export const slackEvents = { bot: ["app_mention"], user: ["reaction_added"] };
@@ -12,9 +12,8 @@ export const deliveredLimit = 10_000;
 export const channelMoveDeadlineMs = 2_500;
 
 type EventsOptions = {
-  signingSecret: string;
+  signatures: SlackSignatures;
   team: string;
-  now: () => number;
   monotonic: () => number;
   counts: Counts;
   routes: Pick<ReturnType<typeof createRoutes>, "deliver"> & { placeOf?: (person: Person, id: string, generation?: number) => MarkPlace | undefined };
@@ -57,7 +56,7 @@ function parseJson(body: string): unknown {
   }
 }
 
-export function createSlackEvents({ signingSecret, team: allowedTeam, now, monotonic, counts, routes, home, channelMoved }: EventsOptions) {
+export function createSlackEvents({ signatures, team: allowedTeam, monotonic, counts, routes, home, channelMoved }: EventsOptions) {
   const seen = new Map<string, number>();
   const delivered = new Map<string, Delivered>();
   const isOld = (receivedAt: number) => monotonic() - receivedAt >= dedupeMs;
@@ -116,11 +115,12 @@ export function createSlackEvents({ signingSecret, team: allowedTeam, now, monot
   return {
     async fetch(request: Request) {
       const body = await request.text();
-      if (!isSignedBySlack(request.headers, body, signingSecret, now())) return new Response(null, { status: 401 });
+      if (!signatures.isSigned(request.headers, body)) return new Response(null, { status: 401 });
       const envelope = parseJson(body);
       if (!isRecord(envelope)) return new Response(null, { status: 400 });
+      if (!signatures.takeOnce(request.headers)) return new Response(null, { status: 401 });
       if (envelope.type === "url_verification" && typeof envelope.challenge === "string") return Response.json({ challenge: envelope.challenge });
-      if (envelope.type === "event_callback" && !(await receive(envelope, /^[1-9]\d*$/.test(request.headers.get("x-slack-retry-num") ?? "")))) return new Response(null, { status: 500 });
+      if (envelope.type === "event_callback" && !(await receive(envelope, /^[1-9]\d*$/.test(request.headers.get("x-slack-retry-num") ?? "")))) return signatures.giveBack(request.headers), new Response(null, { status: 500 });
       if (envelope.type === "app_rate_limited") counts.add("slackRateLimited");
       return new Response(null, { status: 200 });
     },

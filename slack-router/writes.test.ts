@@ -520,12 +520,25 @@ describe("limits and Slack's answers", () => {
     const id = await marked(one, hub);
     one.slackApi.answerBot("reactions.add", { ok: false, error: "ratelimited" }, 429, { "retry-after": "7" });
     expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "Slack rate-limited this write; wait 7 seconds before retrying" });
+    one.clock.advance(7_000);
     one.slackApi.answerBot("reactions.add", { ok: false, error: "ratelimited" }, 429);
     expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "Slack rate-limited this write; wait before retrying" });
     one.slackApi.answerBot("reactions.add", { ok: false, error: "not_in_channel" });
     expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "not_in_channel" });
     one.slackApi.answerBot("reactions.add", { ok: false, error: "invalid_auth" });
     expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "unavailable" });
+  });
+
+  test("a write inside the wait Slack announced gets Slack's 429 again with the wait that is left, and goes through once the wait has passed", async () => {
+    const { one, hub } = await setup();
+    const id = await marked(one, hub);
+    one.slackApi.answerBot("reactions.add", { ok: false, error: "ratelimited" }, 429, { "retry-after": "7" });
+    expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "Slack rate-limited this write; wait 7 seconds before retrying" });
+    one.clock.advance(2_500);
+    expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: false, code: "rate_limited", message: "Slack rate-limited this write; wait 5 seconds before retrying" });
+    one.clock.advance(4_500);
+    expect(await write(hub, id, { action: "react", emoji: "eyes" })).toEqual({ ok: true });
+    expect(one.slackApi.statusesOf("reactions.add")).toEqual([429, 429, 200]);
   });
 
   test("a mark takes 10 feedback writes and a person 20 writes a minute, counting refused ones, then rate_limited until the minute passes", async () => {
