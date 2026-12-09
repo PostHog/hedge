@@ -13,7 +13,7 @@ export type UsageWindow = { id?: string; utilization: number; resetsAt?: number 
 /** `extraUsage` is true when the account keeps answering past its windows and bills the overage. */
 export type Usage = { fiveHour?: UsageWindow; sevenDay?: UsageWindow; scoped: UsageWindow[]; extraUsage?: boolean; plan?: string };
 export type Provider = "claude" | "codex";
-export type Credential = { name: string; authIndex: string; provider: Provider; priority: number; usage?: Usage; quotaCooldown: boolean; blocked: string | false; loginExpired?: true; paused?: true; teamPlan?: boolean; reserved?: boolean; offersTeamOnly?: boolean };
+export type Credential = { name: string; authIndex: string; provider: Provider; priority: number; usage?: Usage; quotaCooldown: boolean; blocked: string | false; loginExpired?: true; paused?: true; teamPlan?: boolean; reserved?: boolean };
 /** `pausedPath` lists the subscriptions the balancer turned off, so it turns on only those again. */
 export type Balance = { fetch: Fetch; managementKey: string; now: number; dryRun: boolean; ledger?: boolean; pausedPath?: string; allowExtraUsage?: ReadonlySet<string>; log(line: string): void };
 export type LedgerSample = { at: number; auth: string; provider: Provider; window: string; remaining: number; resets_at?: number };
@@ -33,8 +33,6 @@ export const managementPattern = /^MANAGEMENT_PASSWORD=([0-9a-f]{64})\n$/;
 const usageUrl = "https://api.anthropic.com/api/oauth/usage";
 const profileUrl = "https://api.anthropic.com/api/oauth/profile";
 export const securityPool = "security";
-const teamOnlyModels = "claude-mythos-";
-const teamOnlyExclusion = [`${teamOnlyModels}*`];
 const teamPlan = /team|business|enterprise/;
 const codexUsageUrl = "https://chatgpt.com/backend-api/wham/usage";
 const providerNames: Record<Provider, string> = { claude: "Claude", codex: "Codex" };
@@ -120,10 +118,10 @@ export async function balance(options: Balance): Promise<void> {
   const all = await Promise.all(enabled.map(async (file): Promise<Credential> => {
     const provider = file.provider as Provider;
     const { usage, plan } = provider === "codex" ? await readCodexUsage(call, file.auth_index!, codexAccount(file)) : { usage: await readUsage(call, file.auth_index!), plan: await readClaudePlan(call, file.auth_index!) };
-    const pool = await readPool(call, file.name);
+    const reserved = await readReserved(call, file.name);
     return {
       name: file.name, authIndex: file.auth_index!, provider, priority: file.priority ?? 0, quotaCooldown: quotaCooldown(file), blocked: blocked(file), usage,
-      ...(loginExpired(file) ? { loginExpired: true as const } : {}), ...(file.disabled ? { paused: true as const } : {}), ...(plan === undefined ? {} : { teamPlan: teamPlan.test(plan) }), ...pool,
+      ...(loginExpired(file) ? { loginExpired: true as const } : {}), ...(file.disabled ? { paused: true as const } : {}), ...(plan === undefined ? {} : { teamPlan: teamPlan.test(plan) }), ...(reserved === undefined ? {} : { reserved }),
     };
   }));
   await reservePool(all, options, call);
@@ -177,8 +175,7 @@ export function poolChanges(credentials: Credential[]): Array<{ credential: Cred
 
 async function reservePool(credentials: Credential[], options: Balance, call: Call): Promise<void> {
   for (const { credential, reserve } of poolChanges(credentials)) {
-    const exclusion = credential.provider === "claude" ? { excluded_models: reserve ? null : teamOnlyExclusion } : {};
-    const write = options.dryRun ? Promise.resolve() : call("auth-files/fields", { method: "PATCH", body: JSON.stringify({ name: credential.name, prefix: reserve ? securityPool : "", ...exclusion }) });
+    const write = options.dryRun ? Promise.resolve() : call("auth-files/fields", { method: "PATCH", body: JSON.stringify({ name: credential.name, prefix: reserve ? securityPool : "" }) });
     const failed = await write.then(() => undefined, (error: Error) => error.message);
     if (failed) {
       options.log(`${label(credential)}: could not change its pool: ${failed}`);
@@ -186,22 +183,15 @@ async function reservePool(credentials: Credential[], options: Balance, call: Ca
     }
     options.log(reserve ? `${label(credential)}: reserved for ${securityPool}/ models, since it is on a team plan` : `${label(credential)}: back in the shared pool, since it left its team plan`);
     credential.reserved = reserve;
-    if (!reserve) credential.offersTeamOnly = false;
-  }
-  for (const credential of credentials.filter((item) => item.provider === "claude" && item.teamPlan === false && item.offersTeamOnly)) {
-    const write = options.dryRun ? Promise.resolve() : call("auth-files/fields", { method: "PATCH", body: JSON.stringify({ name: credential.name, excluded_models: teamOnlyExclusion }) });
-    const failed = await write.then(() => undefined, (error: Error) => error.message);
-    options.log(failed ? `${label(credential)}: could not stop offering ${teamOnlyExclusion[0]} models: ${failed}` : `${label(credential)}: stopped offering ${teamOnlyExclusion[0]} models, which only team plans serve`);
   }
 }
 
-async function readPool(call: Call, name: string): Promise<Pick<Credential, "reserved" | "offersTeamOnly">> {
+async function readReserved(call: Call, name: string): Promise<boolean | undefined> {
   try {
     const { models } = (await call(`auth-files/models?name=${encodeURIComponent(name)}`)) as { models?: Array<{ id?: unknown }> };
-    if (!Array.isArray(models) || !models.length) return {};
-    const ids = models.map((model) => model.id).filter((id): id is string => typeof id === "string");
-    return { reserved: ids.some((id) => id.startsWith(`${securityPool}/`)), offersTeamOnly: ids.some((id) => id.startsWith(teamOnlyModels)) };
-  } catch { return {}; }
+    if (!Array.isArray(models) || !models.length) return undefined;
+    return models.some((model) => typeof model.id === "string" && model.id.startsWith(`${securityPool}/`));
+  } catch { return undefined; }
 }
 
 async function readClaudePlan(call: Call, authIndex: string): Promise<string | undefined> {

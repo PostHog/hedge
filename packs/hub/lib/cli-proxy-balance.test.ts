@@ -87,8 +87,7 @@ function managementApi(state: { strategy?: string; forcePrefix?: boolean; usage?
     }
     if (method === "GET" && path === "auth-files/models") {
       const listed = files.find((file) => file.name === url.searchParams.get("name"));
-      const excluded = Array.isArray(listed?.excluded_models) ? (listed.excluded_models as string[]) : [];
-      const base = (listed?.provider === "codex" ? ["gpt-6.2-sol"] : ["claude-opus-5-5", "claude-mythos-5-2"]).filter((id) => !excluded.some((pattern) => id.startsWith(pattern.replace(/\*$/, ""))));
+      const base = listed?.provider === "codex" ? ["gpt-6.2-sol"] : ["claude-opus-5-5"];
       const prefix = typeof listed?.prefix === "string" && listed.prefix ? `${listed.prefix}/` : "";
       return Response.json({ models: listed && !listed.disabled ? base.map((id) => ({ id: `${prefix}${id}` })) : [] });
     }
@@ -110,10 +109,8 @@ function managementApi(state: { strategy?: string; forcePrefix?: boolean; usage?
       file.priority = body.priority;
       return Response.json({ status: "ok" });
     }
-    if (method === "PATCH" && path === "auth-files/fields" && file && (typeof body.prefix === "string" || body.excluded_models !== undefined)) {
-      if (typeof body.prefix === "string") file.prefix = body.prefix;
-      if (body.excluded_models === null) delete file.excluded_models;
-      else if (body.excluded_models !== undefined) file.excluded_models = body.excluded_models;
+    if (method === "PATCH" && path === "auth-files/fields" && file && typeof body.prefix === "string") {
+      file.prefix = body.prefix;
       return Response.json({ status: "ok" });
     }
     if (method === "POST" && path === "reset-quota" && files.some((file) => file.auth_index === body?.auth_index)) {
@@ -126,9 +123,8 @@ function managementApi(state: { strategy?: string; forcePrefix?: boolean; usage?
   };
   const subscriptions = () => fetch("http://127.0.0.1:8317/v0/management/auth-files").then((response) => response.json()) as Promise<{ files: Record<string, unknown>[] }>;
   const storedPrefixes = () => subscriptions().then(({ files: rows }) => Object.fromEntries(rows.map((row) => [row.name, row.prefix ?? ""])));
-  const storedExclusions = () => subscriptions().then(({ files: rows }) => Object.fromEntries(rows.map((row) => [row.name, row.excluded_models ?? null])));
   const storedPriorities = () => subscriptions().then(({ files: rows }) => Object.fromEntries(rows.map((row) => [row.name, row.priority])));
-  return { fetch, calls, subscriptions, storedPriorities, storedPrefixes, storedExclusions, resumedAtPriority, forcePrefix: () => forcePrefix };
+  return { fetch, calls, subscriptions, storedPriorities, storedPrefixes, resumedAtPriority, forcePrefix: () => forcePrefix };
 }
 
 test("balance sets fill-first routing, ranks Claude and Codex subscriptions by reset, and clears a cooldown that live usage disproves", async () => {
@@ -181,28 +177,6 @@ test("balance reserves team-plan Claude and Codex subscriptions for security/ mo
   await balance({ fetch: again.fetch, managementKey, now, dryRun: false, log: (line) => quiet.push(line) });
   expect(again.calls.filter((call) => (call.body as { prefix?: string } | undefined)?.prefix !== undefined || (call.path === "force-model-prefix" && call.method === "PUT"))).toEqual([]);
   expect(quiet).toContain("Codex subscription 5 (security pool): priority 1, 7d 10% resets in 3d 0h, 5h 10% resets in 2h");
-});
-
-test("balance stops every Claude subscription off a team plan from offering team-only Mythos, and lets a team subscription serve it again", async () => {
-  const files = [
-    { name: "max.json", provider: "claude", auth_index: "1", priority: 2 },
-    { name: "back-on-team.json", provider: "claude", auth_index: "2", priority: 1, excluded_models: ["claude-mythos-*"] },
-    { name: "left-team.json", provider: "claude", auth_index: "3", priority: 0, prefix: "security" },
-    { name: "unread.json", provider: "claude", auth_index: "4", priority: 0 },
-    { name: "codex-pro.json", provider: "codex", auth_index: "5", priority: 1 },
-  ];
-  const profiles = { "1": { organization: { organization_type: "claude_max" } }, "2": { organization: { organization_type: "claude_team" } }, "3": { organization: { organization_type: "claude_max" } } };
-  const codexUsage = { "5": { plan_type: "pro", rate_limit: codexLimit(10, 10) } };
-  const api = managementApi({ strategy: "fill-first", files, profiles, codexUsage });
-  const lines: string[] = [];
-  await balance({ fetch: api.fetch, managementKey, now, dryRun: false, log: (line) => lines.push(line) });
-  expect(await api.storedExclusions()).toEqual({ "max.json": ["claude-mythos-*"], "back-on-team.json": null, "left-team.json": ["claude-mythos-*"], "unread.json": null, "codex-pro.json": null });
-  expect(await api.storedPrefixes()).toEqual({ "max.json": "", "back-on-team.json": "security", "left-team.json": "", "unread.json": "", "codex-pro.json": "" });
-  expect(lines).toContain("Claude subscription 1: stopped offering claude-mythos-* models, which only team plans serve");
-
-  const again = managementApi({ strategy: "fill-first", files: (await api.subscriptions()).files, profiles, codexUsage });
-  await balance({ fetch: again.fetch, managementKey, now, dryRun: false, log: () => {} });
-  expect(again.calls.filter((call) => call.path === "auth-files/fields" && (call.body as { excluded_models?: unknown }).excluded_models !== undefined)).toEqual([]);
 });
 
 test("a paused subscription keeps its pool, because the proxy lists no models for it, and one failed pool change does not stop the run", async () => {
