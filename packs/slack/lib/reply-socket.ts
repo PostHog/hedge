@@ -3,12 +3,13 @@ import { isAbsolute, join, relative } from "node:path";
 import { agentReactions, type AgentReaction, type RouterWriteAction, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
 import type { PostLink } from "../../../slack-router/slack-text.ts";
 import { boundedText, holdsSecret, holdsToken, holdsTokenOf, holdsValue, isReplyToken, isStatusKey, isUnmuteKey, newerToken, newerTokenHint, replyBodyLimit, replyProblem, replySocketPath, statusProblem, threadLink, tokenEntry, tokenHash, tokenFree, unmuteKeyShape, verbosityAllows, writeCauses, type AgentWrite, type Owned, type ReplyToken, type ReplyTokens, type SecretScan, type Verbosity } from "./reply.ts";
-import { isSlackTs, noBroadcast, noReplyEdit, noThreadMute, type AgentRouterWrite } from "./router-source.ts";
+import { allowEventPrefix } from "../../../slack-router/events.ts";
+import { isSlackTs, noAllowTargets, noBroadcast, noReplyEdit, noThreadMute, type AgentRouterWrite } from "./router-source.ts";
 import { hubSecretValues } from "./hub-secrets.ts";
 import { replyGrantsOf, replyTokensOf, trustStoredTokens } from "./trigger.ts";
 
-export type ReplyLink = { write: AgentRouterWrite; takesWrites: () => boolean; visibleReplies: () => boolean; threadMute?: () => boolean; replyEdit?: () => boolean; broadcast?: () => boolean };
-export type ReplyServerDeps = { home: string; stateDir: string; statePath: string; paired: Owned; stillPaired: () => Promise<boolean>; link: ReplyLink; now: () => number; log: (line: string) => void; scan?: SecretScan; verbosity?: Verbosity };
+export type ReplyLink = { write: AgentRouterWrite; takesWrites: () => boolean; visibleReplies: () => boolean; threadMute?: () => boolean; replyEdit?: () => boolean; broadcast?: () => boolean; allowTargets?: () => boolean };
+export type ReplyServerDeps = { home: string; stateDir: string; statePath: string; paired: Owned; stillPaired: () => Promise<boolean>; link: ReplyLink; now: () => number; log: (line: string) => void; scan?: SecretScan; verbosity?: Verbosity; allowConsented?: () => Promise<boolean> };
 export type ReplyServer = { path: string; stop(): void };
 
 const socketPathLimit = 104;
@@ -170,16 +171,23 @@ async function posted(kind: Kind, { token, value, ts, broadcast }: Asked, ended:
   const entry = tokenEntry(held, token);
   if (!entry || entry.team !== deps.paired.team || entry.user !== deps.paired.user || deps.now() >= entry.expiresAt) return refused("denied", "the token is unknown, expired, or from another pairing");
   found({ entry });
+  const isAllow = entry.eventId.startsWith(allowEventPrefix);
   const needsFingerprint = kind === "edit" || (kind === "reply" && broadcast === true);
-  if (!paired || (deps.paired.fingerprint && (needsFingerprint ? entry.pairing !== deps.paired.fingerprint : entry.pairing && entry.pairing !== deps.paired.fingerprint))) return refused("denied", "the hub was paired again since this token was made");
+  const otherPairing = isAllow
+    ? !deps.paired.fingerprint || entry.pairing !== deps.paired.fingerprint
+    : deps.paired.fingerprint && (needsFingerprint ? entry.pairing !== deps.paired.fingerprint : entry.pairing && entry.pairing !== deps.paired.fingerprint);
+  if (!paired || otherPairing) return refused("denied", "the hub was paired again since this token was made");
   const problem = shapeProblem(kind, { token, value, ts, broadcast }, deps);
   if (problem) return { rejected: problem };
   const leaked = storedTokenProblem(kind, value, stored);
   if (leaked) return { rejected: leaked };
+  if (isAllow && ((kind !== "reply" && kind !== "edit") || (kind === "reply" && broadcast === true))) return refused("denied", "this additional-destination token allows only posting and editing replies");
+  if (isAllow && !(await (deps.allowConsented?.() ?? Promise.resolve(false)).catch(() => false))) return refused("denied", "Send to Hedge thread is off on this hub");
   if (kind === "status" && !isStatusKey(entry.statusKey)) return refused("denied", "this token has no status message, because a Hedge before status messages made it; use the token of a newer mark");
   if (!deps.link.takesWrites()) return noWrites;
   if (!deps.link.visibleReplies()) return refused("denied", "visible replies are off for you");
   if (ended.aborted || stopping()) return refused("unavailable", "the request ended before Hedge sent it");
+  if (isAllow && deps.link.allowTargets?.() !== true) return noAllowTargets;
   if (kind === "unmute" && deps.link.threadMute?.() !== true) return noThreadMute;
   if (kind === "edit" && deps.link.replyEdit?.() !== true) return noReplyEdit;
   if (kind === "reply" && broadcast && deps.link.broadcast?.() !== true) return noBroadcast;
