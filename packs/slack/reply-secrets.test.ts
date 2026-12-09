@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { startTestRouter } from "../../slack-router/test-hub.ts";
@@ -87,7 +87,7 @@ async function hub(withSecrets: (home: string) => void = () => {}) {
   const react = (emoji: string) => call("/react", { emoji });
   const status = (text: string) => call("/status", { text });
   const edit = (text: string) => call("/edit", { ts: "1700000001.000100", text });
-  return { home, pairing, reply, react, status, edit, writes, logged, threadKey, threadUrl, hideReplies: () => void (visible = false) };
+  return { home, statePath, pairing, reply, react, status, edit, writes, logged, threadKey, threadUrl, hideReplies: () => void (visible = false) };
 }
 
 function locked(path: string, mode: number) {
@@ -234,9 +234,9 @@ describe("the hub log of a write", () => {
 
   test("leaves out a T3 address that Slack would not show either", async () => {
     const rig = await hub();
-    rmSync(join(rig.home, ".local/state/hedge/slack/slack-trigger.json"));
-    const unsafe = `https://app.t3.codes/threads/env-1/${token}`;
-    writeFileSync(join(rig.home, ".local/state/hedge/slack/slack-trigger.json"), JSON.stringify({ handled: {}, pending: {}, followed: {}, replyTokens: { [token]: { eventId: "Ev1", team: person.team, user: person.user, expiresAt: Date.now() + 600_000, threadKey: rig.threadKey, threadUrl: unsafe } } }));
+    const state = JSON.parse(readFileSync(rig.statePath, "utf8"));
+    state.replyTokens[token].threadUrl = `https://app.t3.codes/threads/env-1/${token}`;
+    writeFileSync(rig.statePath, JSON.stringify(state));
     await rig.reply("Found the cause.");
     expect(rig.logged).toEqual([`slack-reply: posted, for Slack thread ${rig.threadKey}`]);
     expect(rig.logged.join("\n")).not.toContain(token);
