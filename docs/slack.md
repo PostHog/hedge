@@ -781,6 +781,35 @@ files. When it cannot read that folder, it sends no text; a reaction still
 goes out. The hub log names the Slack thread of each write, and the T3 thread
 when Slack shows its link too. It never names the token.
 
+A canvas write through the MCP gateway's Slack bridge gets the same value
+check: `slack_create_canvas` and `slack_update_canvas` are refused when any
+text in the call, a member name, or all of its texts joined, holds a value
+from `~/.config/hedge/secrets/slack/`, such as the pairing's user token,
+router credential or private signing key. No value enters the gateway's
+container. The hub writes a digest of each value to
+`~/.local/share/hedge/secret-digests/slack.json`: its length, a salted
+SHA-256 digest, and a 20-bit rolling fingerprint that picks which windows of
+the text to hash. The salt and the fingerprint's base stay the same across
+writes, held in `~/.local/state/hedge/secret-digests-key.json`, which the
+container never sees, so a refresh of unchanged secrets writes the same
+entries and a reader of many refreshes learns nothing new. The hub writes
+the file at each install of the gateway and after each write of a Slack secret through the Slack pack, such as a pairing
+or a credential renewal. A Slack secret write first removes the file, so a
+write that fails before its digests are written leaves canvas writes
+refused until the next refresh. One lock covers each secret write and each
+refresh, so an install never replaces the digests of a newer secret with
+older ones. When the gateway has Hedge's Slack bridge
+registered and turned on, its container reads that folder through a
+read-only mount. Registering the bridge restarts the gateway with the mount,
+and install drops the mount once the bridge is gone or turned off. Install
+refuses the folder when it is a link. The bridge decodes each text as the
+reply path does and compares each window of a value's length with the
+digests. When the bridge cannot read the digests, or the container lacks the
+mount, it refuses the canvas write; reads and drafts still go through. A
+value split by spaces or across several calls passes the check. A Slack
+secret written another way, such as by hand, gets its digest at the next
+install.
+
 The reply shows in full, without "Show more". Write it in Markdown. Slack
 shows a heading as bold text, a line that starts with `- ` or `* ` as a
 bullet, `**bold**` as bold and `~~struck~~` as struck text. A fenced code

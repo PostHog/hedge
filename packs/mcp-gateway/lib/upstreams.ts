@@ -91,6 +91,7 @@ export async function registerUpstream(hub: Hub, upstream: Upstream) {
   await syncGatewayGroup(call, hub.home);
   const kept = (await current(call, upstream.name)) ?? {};
   if (!holds(kept, want) || !(await groupServes(call, upstream))) throw new Error(`The MCP gateway did not keep the settings of ${upstream.title}. Run: hedge mcp-gateway doctor`);
+  if (upstream.kind === "codex-app" && !(await gatewayCurrent(hub))) await install(hub);
   if (upstream.kind === "oauth") {
     const signIn = upstream.loopback ? (newClient ? `hedge mcp-gateway sign-in ${upstream.name}` : undefined) : config ? undefined : "hedge mcp-gateway sign-in";
     return hub.print(`${upstream.title} is in the MCP gateway.${signIn ? ` To sign in to it, on the hub, run: ${signIn}` : ""}`);

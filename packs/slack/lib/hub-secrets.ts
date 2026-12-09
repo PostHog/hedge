@@ -80,8 +80,8 @@ function regularFileText(path: string): string | undefined {
   }
 }
 
-export function hubSecretValues(home: string): string[] {
-  const dir = valuesDir(home);
+export function hubSecretValues(home: string, folder = ""): string[] {
+  const dir = join(valuesDir(home), folder);
   let entries;
   try {
     entries = readdirSync(dir, { recursive: true, withFileTypes: true });

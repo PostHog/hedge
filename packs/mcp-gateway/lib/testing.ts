@@ -62,7 +62,13 @@ export function mcphubFetch(state: FakeMcpHub) {
     if (method === "PUT" && path.startsWith("auth/keys/")) return Response.json({ success: true, data: body });
     if (method === "POST" && /^servers\/[^/]+\/reload$/.test(path)) return Response.json({ success: true });
     const toggle = path.match(/^servers\/([^/]+)\/toggle$/);
-    if (method === "POST" && toggle) return (state.configs[decodeURIComponent(toggle[1]!)]!.enabled = body!.enabled), Response.json({ success: true });
+    const persist = () => {
+      if (!state.home) return;
+      const path = join(state.home, ".local/share/hedge-mcphub/data/mcp_settings.json");
+      const settings = JSON.parse(readFileSync(path, "utf8")) as { mcpServers: Record<string, unknown> };
+      writeFileSync(path, JSON.stringify({ ...settings, mcpServers: { ...settings.mcpServers, ...state.configs } }));
+    };
+    if (method === "POST" && toggle) return (state.configs[decodeURIComponent(toggle[1]!)]!.enabled = body!.enabled), persist(), Response.json({ success: true });
     const server = path.match(/^servers\/([^/]+)$/);
     const name = server ? decodeURIComponent(server[1]!) : String(body?.name);
     const stored = (config: Record<string, any>) => {
@@ -70,6 +76,7 @@ export function mcphubFetch(state: FakeMcpHub) {
       const kept = { ...options };
       delete kept.startOnDemand;
       state.configs[name] = state.keepsConfig ? { ...rest, type: rest.type ?? "stdio", ...(Object.keys(kept).length && { options: kept }), ...(startOnDemand === true && { startOnDemand: true }) } : { type: "stdio" };
+      persist();
     };
     if (method === "POST" && path === "servers") {
       if (state.servers.includes(name)) return new Response(null, { status: 400 });
@@ -131,9 +138,9 @@ export function fakeHub(home: string, fields: Partial<Hub> = {}): Hub & { printe
 }
 
 export const environmentOf = (home: string) => readFileSync(join(home, ".local/share/hedge-mcphub/runtime.env"), "utf8").split("\n").filter(Boolean);
-const mounts = (command: string[]) => command.flatMap((arg, index) => (command[index - 1] === "-v" ? [{ Source: arg.split(":")[0]!, Destination: arg.split(":")[1]! }] : []));
+const mounts = (command: string[]) => command.flatMap((arg, index) => (command[index - 1] === "-v" ? [{ Source: arg.split(":")[0]!, Destination: arg.split(":")[1]!, RW: arg.split(":")[2] !== "ro" }] : []));
 
-export type FakeContainer = { Config: { Labels: Record<string, string>; Env: string[] }; Image: string; State: { Running: boolean }; Mounts: Array<{ Source?: string; Destination: string }> };
+export type FakeContainer = { Config: { Labels: Record<string, string>; Env: string[] }; Image: string; State: { Running: boolean }; Mounts: Array<{ Source?: string; Destination: string; RW?: boolean }> };
 
 export function dockerHost(home: string, start?: FakeContainer) {
   let container = start;
