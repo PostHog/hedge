@@ -250,11 +250,15 @@ const containsToken = (text: string, tokens: string[]) => {
   return tokens.some((token) => lower.includes(token));
 };
 
+export function valueCandidates(text: string): string[] | undefined {
+  const forms = formsOf(text);
+  return forms && [...forms, ...forms.map((form) => reversed(form))];
+}
+
 export function holdsValue(text: string, values: string[]) {
   if (values.length === 0) return false;
-  const forms = formsOf(text);
-  if (!forms) return true;
-  const candidates = [...forms, ...forms.map((form) => reversed(form))];
+  const candidates = valueCandidates(text);
+  if (!candidates) return true;
   return values.some((value) => {
     const bytes = Buffer.from(value).toString("latin1");
     return candidates.some((candidate) => candidate.includes(value) || candidate.includes(bytes));

@@ -79,7 +79,7 @@ test("a Codex app upstream that a pack declares runs Hedge's app bridge with its
   expect(await upstreamsRegistered(hub)).toBe(true);
 });
 
-test("registering the Slack bridge restarts the gateway with the Slack secrets mounted read-only, and a second run keeps it", async () => {
+test("registering the Slack bridge restarts the gateway with the secret digests mounted read-only, and a second run keeps it", async () => {
   const { api, home } = hubWith({});
   api.home = home;
   const host = dockerHost(home, olderGateway);
@@ -87,7 +87,7 @@ test("registering the Slack bridge restarts the gateway with the Slack secrets m
   await registerUpstream(gateway, slack);
   const registered = host.container()!;
   await registerUpstream(gateway, slack);
-  expect(registered.Mounts.filter((mount) => mount.Destination.startsWith("/hedge-secrets"))).toEqual([{ Source: join(home, ".config/hedge/secrets/slack"), Destination: "/hedge-secrets/.config/hedge/secrets/slack", RW: false }]);
+  expect(registered.Mounts.filter((mount) => mount.Destination.startsWith("/hedge-"))).toEqual([{ Source: join(home, ".local/share/hedge/secret-digests"), Destination: "/hedge-secret-digests", RW: false }]);
   expect(host.container()).toBe(registered);
 });
 
@@ -162,6 +162,7 @@ test("a declared file that is not an upstream names its path and what is wrong",
     [{ ...notesServer, mounts: [{ source: "/srv/notes", target: "/app/data" }] }, "mounts must give each folder an absolute source and a target such as /hedge-notes"],
     [{ ...notesServer, mounts: [{ source: "/srv/notes", target: "/hedge-local" }] }, "mounts must give each folder an absolute source and a target such as /hedge-notes"],
     [{ ...notesServer, mounts: [{ source: "/srv/notes", target: "/hedge-secrets" }] }, "mounts must give each folder an absolute source and a target such as /hedge-notes"],
+    [{ ...notesServer, mounts: [{ source: "/srv/notes", target: "/hedge-secret-digests" }] }, "mounts must give each folder an absolute source and a target such as /hedge-notes"],
     [{ ...notesServer, mounts: [{ source: "/a", target: "/hedge-notes" }, { source: "/b", target: "/hedge-notes" }] }, "mounts must not share a target"],
     [{ ...notesServer, mounts: undefined, env: undefined }, ""],
     [{ ...notes, name: "Notes!" }, "name must be lowercase letters, digits and dashes"],

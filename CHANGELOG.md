@@ -10,8 +10,9 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 - `slack_create_canvas` and `slack_update_canvas` are refused when the
   call holds a value of the hub's Slack pairing, plain or encoded. On a hub
-  with the Slack bridge, the MCP gateway's container reads
-  `~/.config/hedge/secrets/slack/` read-only for this check.
+  with the Slack bridge, the MCP gateway's container reads only salted
+  digests of those values, from `~/.local/share/hedge/secret-digests/`,
+  read-only. No secret value enters the container.
 
 ### The Slack router tells a person about each new pairing
 

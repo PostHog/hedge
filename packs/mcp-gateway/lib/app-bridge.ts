@@ -1,12 +1,10 @@
 import { spawn } from "node:child_process";
-import { lstatSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { valuesDir } from "../../hub/lib/secret-store.ts";
-import { hubSecretValues } from "../../slack/lib/hub-secrets.ts";
-import { holdsValue } from "../../slack/lib/reply.ts";
-import { backendArguments, describe, parseUpstream, secretHome, slack, toolAllowed, type CodexApp } from "./apps.ts";
+import { valueCandidates } from "../../slack/lib/reply.ts";
+import { holdsDigest, readDigests } from "../../slack/lib/value-digests.ts";
+import { backendArguments, describe, parseUpstream, secretDigestsHome, slack, toolAllowed, type CodexApp } from "./apps.ts";
 import { lostCode, reAuthLine, signInLost } from "./sign-in-lost.ts";
 import { withUnicodeSkinTones } from "./skin-tones.ts";
 
@@ -116,28 +114,23 @@ const keysIn = (value: unknown): string[] => {
   return Object.entries(value).flatMap(([key, inner]) => [...(Array.isArray(value) ? [] : [key]), ...keysIn(inner)]);
 };
 
-function hubSecretsOf(): string[] | undefined {
-  const home = process.env.HEDGE_SECRET_HOME ?? secretHome;
-  try {
-    return lstatSync(join(valuesDir(home), "slack")).isDirectory() ? hubSecretValues(home) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function secretProblem(name: string, args: Record<string, unknown>): string | undefined {
+async function secretProblem(name: string, args: Record<string, unknown>): Promise<string | undefined> {
   if (!secretCheckedTools.has(name)) return undefined;
-  const secrets = hubSecretsOf();
-  if (!secrets) return "it could not check it for the hub's secrets";
+  const digests = await readDigests(process.env.HEDGE_SECRET_DIGESTS ?? secretDigestsHome);
+  if (!digests) return "it could not check it for the hub's secrets";
+  if (!digests.values.length) return undefined;
   const values = valuesIn(args);
-  return [...values, ...keysIn(args), values.join("")].some((text) => holdsValue(text, secrets)) ? "it holds one of the hub's secrets" : undefined;
+  return [...values, ...keysIn(args), values.join("")].some((text) => {
+    const candidates = valueCandidates(text);
+    return !candidates || holdsDigest(candidates, digests);
+  }) ? "it holds one of the hub's secrets" : undefined;
 }
 
 const refused = (text: string) => ({ isError: true, content: [{ type: "text", text }] });
 
 async function invoke(id: Id, params: { name: string; arguments?: Record<string, unknown> }) {
   if (!toolAllowed(app, params.name)) return refused(app.refusal);
-  const problem = secretProblem(params.name, params.arguments ?? {});
+  const problem = await secretProblem(params.name, params.arguments ?? {});
   if (problem) return refused(`Hedge refused this ${app.title} write: ${problem}.`);
   if (!catalog.has(params.name) && !(await discover()).has(params.name)) throw new Error(`The ${app.title} app has no tool ${params.name}.`);
   if (cancelled.delete(id)) throw new Error(`The agent cancelled this ${app.title} call.`);

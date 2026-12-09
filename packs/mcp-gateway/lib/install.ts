@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { valuesDir } from "../../hub/lib/secret-store.ts";
-import { secretHome, slack, type LocalUpstream } from "./apps.ts";
+import { secretDigestsDir, writeSlackDigests } from "../../slack/lib/value-digests.ts";
+import { secretDigestsHome, slack, type LocalUpstream } from "./apps.ts";
 import { browserGatewayUrl, refuseLinks } from "./client.ts";
 import { declaredUpstreams } from "./declared.ts";
 import { container, dataDir, must, ownedContainer, prepareMcpHub, readSettings, syncWhenReady, type Hub } from "./hub.ts";
@@ -52,9 +52,6 @@ async function localBundles(home: string): Promise<Bundle[]> {
   return bundles;
 }
 
-const slackSecrets = (home: string) => join(valuesDir(home), "slack");
-const slackSecretsMount = `${secretHome}/.config/hedge/secrets/slack`;
-
 function appOf(env: unknown): unknown {
   const served = (env as { HEDGE_APP?: unknown } | undefined)?.HEDGE_APP;
   if (served === undefined) return slack.app;
@@ -70,15 +67,16 @@ async function bridgesSlack(home: string) {
   return server?.enabled !== false && server?.command === "node" && Array.isArray(server.args) && [bridgeFile, legacyBridgeFile].includes(server.args[0]) && appOf(server.env) === slack.app;
 }
 
-async function slackSecretsMounts(home: string): Promise<Mount[]> {
+async function secretDigestsMounts(home: string): Promise<Mount[]> {
   if (!(await bridgesSlack(home))) return [];
-  await refuseLinks(home, slackSecrets(home), "Slack secrets folder");
-  return [{ Source: await realpath(slackSecrets(home)), Destination: slackSecretsMount }];
+  await refuseLinks(home, secretDigestsDir(home), "secret digests folder");
+  await writeSlackDigests(home);
+  return [{ Source: await realpath(secretDigestsDir(home)), Destination: secretDigestsHome }];
 }
 
 async function hedgeMountsOf(home: string): Promise<Mount[]> {
   const upstreams = await localUpstreams(home);
-  const mounts: Mount[] = [...(await slackSecretsMounts(home)), ...(upstreams.length ? [{ Source: localDir(home), Destination: localMount }] : [])];
+  const mounts: Mount[] = [...(await secretDigestsMounts(home)), ...(upstreams.length ? [{ Source: localDir(home), Destination: localMount }] : [])];
   for (const upstream of upstreams) mounts.push(...(await resolveMounts(upstream)).mounts);
   return mounts;
 }
@@ -110,7 +108,6 @@ export async function install(hub: Hub) {
   const environment = (await readFile(paths.environment, "utf8")).split("\n").filter(Boolean);
   const mounted = current?.Mounts?.some((mount) => mount.Destination === codexMount);
   await writeBundles(hub.home, await localBundles(hub.home));
-  if (await bridgesSlack(hub.home)) await mkdir(slackSecrets(hub.home), { recursive: true, mode: 0o700 });
   const mounts = await hedgeMountsOf(hub.home);
   if (current && (current.Image !== wanted || !mounted || !mountsCurrent(current.Mounts, mounts) || !environment.every((line) => current!.Config.Env?.includes(line)))) {
     await must(hub, ["docker", "stop", container]);

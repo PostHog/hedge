@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { tempDirs } from "../../../src/testing/git.ts";
+import { secretDigestsDir, writeSlackDigests } from "../../slack/lib/value-digests.ts";
 import { bridgeBundle } from "./install.ts";
 
 const temp = tempDirs();
@@ -125,10 +126,14 @@ for (const [runtime, command] of Object.entries(runtimes)) describe.skipIf(!node
       writeFileSync(join(slackSecrets, "shared.renewal"), JSON.stringify({ credential: renewal }));
       return home;
     };
+    const digested = async (home: string) => {
+      await writeSlackDigests(home);
+      return { HEDGE_SECRET_DIGESTS: secretDigestsDir(home) };
+    };
     const refusal = { isError: true, content: [{ type: "text", text: "Hedge refused this Slack write: it holds one of the hub's secrets." }] };
 
     test("is refused before it reaches Slack, plain, encoded or in any field, and a clean canvas goes through", async () => {
-      const bridge = upstream("", { HEDGE_SECRET_HOME: hubHome() });
+      const bridge = upstream("", await digested(hubHome()));
       await bridge.initialize();
       const leaks = [
         { name: "slack_create_canvas", arguments: { title: "notes", content: `token: ${userToken}` } },
@@ -145,10 +150,10 @@ for (const [runtime, command] of Object.entries(runtimes)) describe.skipIf(!node
       expect(bridge.called()).toEqual(["slack.slack_create_canvas"]);
     });
 
-    test("is refused when the bridge cannot read the hub's Slack secrets, and a read or a draft still goes through", async () => {
-      const home = hubHome();
-      writeFileSync(join(home, ".config/hedge/secrets/slack/huge"), "x".repeat((1 << 20) + 1));
-      const bridge = upstream("", { HEDGE_SECRET_HOME: home });
+    test("is refused when the bridge cannot read the digests of the hub's Slack secrets, and a read or a draft still goes through", async () => {
+      const env = await digested(hubHome());
+      writeFileSync(join(env.HEDGE_SECRET_DIGESTS, "slack.json"), '{"salt":"short","base":300,"values":[]}');
+      const bridge = upstream("", env);
       await bridge.initialize();
       const canvas = await bridge.request("tools/call", { name: "slack_create_canvas", arguments: { title: "notes", content: "hello" } });
       expect(canvas.result).toEqual({ isError: true, content: [{ type: "text", text: "Hedge refused this Slack write: it could not check it for the hub's secrets." }] });
@@ -157,14 +162,14 @@ for (const [runtime, command] of Object.entries(runtimes)) describe.skipIf(!node
       expect(bridge.called()).toEqual(["slack.slack_send_message_draft", "slack.slack_read_thread"]);
     });
 
-    test("goes through on a hub whose mounted Slack secrets folder is empty, and is refused when the gateway has no such folder mounted", async () => {
+    test("goes through on a hub without Slack secrets, and is refused when the gateway has no digests mounted", async () => {
       const paired = temp.make("bare-home-");
       mkdirSync(join(paired, ".config/hedge/secrets/slack"), { recursive: true });
-      const empty = upstream("", { HEDGE_SECRET_HOME: paired });
+      const empty = upstream("", await digested(paired));
       await empty.initialize();
       await empty.request("tools/call", { name: "slack_create_canvas", arguments: { title: "notes", content: "hello" } });
       expect(empty.called()).toEqual(["slack.slack_create_canvas"]);
-      const unmounted = upstream("", { HEDGE_SECRET_HOME: temp.make("unmounted-home-") });
+      const unmounted = upstream("", { HEDGE_SECRET_DIGESTS: temp.make("unmounted-") });
       await unmounted.initialize();
       const canvas = await unmounted.request("tools/call", { name: "slack_create_canvas", arguments: { title: "notes", content: "hello" } });
       expect(canvas.result).toEqual({ isError: true, content: [{ type: "text", text: "Hedge refused this Slack write: it could not check it for the hub's secrets." }] });

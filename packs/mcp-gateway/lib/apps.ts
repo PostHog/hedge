@@ -21,7 +21,7 @@ export type CodexApp = {
   skinTones?: boolean;
 };
 
-export const secretHome = "/hedge-secrets";
+export const secretDigestsHome = "/hedge-secret-digests";
 
 /**
  * A stdio MCP server that the gateway runs from a script on the hub. The gateway bundles the script for Node, and
@@ -139,7 +139,7 @@ export function parseUpstream(value: unknown): Upstream {
 }
 
 export const localTarget = /^\/hedge-[a-z0-9][a-z0-9-]*$/;
-const reservedTargets = ["/hedge-local", secretHome];
+const reservedTargets = ["/hedge-local", "/hedge-secrets", secretDigestsHome];
 
 function localProblem(value: Field): string | undefined {
   const mounts = value.mounts ?? [];
