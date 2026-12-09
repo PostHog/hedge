@@ -49,6 +49,11 @@ The author answered each finding below fixed. The findings and answers are claim
 ${fixList(input.fixes)}
 </fixes>
 
+Do two jobs.
+
+1. Check each fix above against the code at ${input.commit}.
+2. Hunt for a bug that this diff's own added lines bring in. The lines that make a fix are the likeliest place for a new bug. Walk each hunk of the diff. For each added line that adds an exception, a skip, an early return, a fallback, a default, or a wider match, ask what the surrounding check, guard, or scanner exists to stop, and build an input that the new line now lets past it. For each write, check, or step that moved, ask what happens when it fails, runs twice, runs at the same time as another run, or is interrupted. Follow each such line into the code it calls and the callers that rely on it in this checkout. Report each bug, data loss, or security hole you find under BLOCKERS, anchored on the added or removed line that causes it.
+
 Answer in these three blocks, and write nothing else:
 
 VERIFY:
