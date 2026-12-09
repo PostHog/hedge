@@ -713,7 +713,8 @@ The trigger replaces each with its SHA-256 at the first read, and the tokens
 keep working. An earlier Hedge reads no `replyTokenHashes`, so after a
 rollback the threads of live marks cannot reply until you mark again.
 
-The prompt names the token once, with the exact command to reply. It points
+The prompt names the token once, with the exact command to reply, and the
+thread saves one copy of it in a token file, as below. The prompt points
 the thread to the `slack-reply` skill, which every machine with the Slack pack
 gets. The skill holds each `hedge slack-reply` command, its limits, the
 Slack format, and what each answer means. With visible replies on,
@@ -731,8 +732,34 @@ stays in the thread's workspace. The reply never goes in an argument or a
 heredoc:
 
 ```sh
-hedge slack-reply --token <token> < slack-reply-<from the prompt>.md
+hedge slack-reply --token-file ~/.local/state/hedge/reply-tokens/<from the prompt>.txt < slack-reply-<from the prompt>.md
 ```
+
+The token goes in a file too. The thread saves it once, with its file tool, to
+the new file `~/.local/state/hedge/reply-tokens/<16 hexadecimal
+characters>.txt` that its prompt names, and passes that file with
+`--token-file`. The file is outside every checkout, so `git add` never picks
+it up. The command reads it with one open of a regular file, reads at most 80
+bytes, and refuses a link, a pipe, or a folder. Each `hedge apply` sets
+`~/.local/state/hedge`, which holds that folder, to mode 700, so no other
+account on the machine can open a file in it, whatever mode the file tool
+gives the file. When the file holds a token and others could read it,
+the command also makes the file readable by you only. It changes the mode of
+no file that holds no token. Each file holds one token,
+which ends with its mark, and Hedge does not delete the file. The command
+refuses `--token` in an argument, where the process list shows it. When the
+file gives no token, the command stops where it runs, with a line that names
+no path, and sends nothing.
+
+On a node, the command reads the token file and the text, and checks them as
+the hub does. Then it sends the token to the hub as the first line of
+standard input, with `--token-file -`, so the token is in no argument on the
+node, on the SSH hop, or on the hub. The hub and its nodes must run a Hedge
+with `--token-file`: an earlier hub refuses it, and an earlier node refuses
+the command that a newer prompt names. Each stops with its usage line and
+sends no token. Update the hub and its nodes in the same rollout. After a
+rollback, a thread whose prompt names `--token-file` cannot reply until you
+mark again.
 
 On a node of `slack.nodes`, the command runs on the hub over SSH. On the hub,
 it sends the reply to the trigger through the socket
@@ -802,7 +829,7 @@ for you in the Slack thread, instead of posting another message. It sends the
 new text on standard input, with the ts that `hedge slack-reply` printed:
 
 ```sh
-hedge slack-reply edit <message_ts> --token <token> < slack-reply-<from the prompt>.md
+hedge slack-reply edit <message_ts> --token-file ~/.local/state/hedge/reply-tokens/<from the prompt>.txt < slack-reply-<from the prompt>.md
 ```
 
 The token or the ts may come first. The command and the trigger check the new
@@ -838,10 +865,10 @@ show neither **Mute** nor **Allow channel posts**). Only you can use it. After y
 thread may also post a reply to the channel:
 
 ```sh
-hedge slack-reply --broadcast --token <token> < slack-reply-<from the prompt>.md
+hedge slack-reply --broadcast --token-file ~/.local/state/hedge/reply-tokens/<from the prompt>.txt < slack-reply-<from the prompt>.md
 ```
 
-`--broadcast` may come before or after `--token`. The answer is `Posted the
+`--broadcast` may come before or after `--token-file`. The answer is `Posted the
 reply in the Slack thread and channel.` Without your choice, the router
 answers `channel posts are not allowed for this thread` and posts nothing.
 The button then turns into **Stop channel posts**, which turns them off
@@ -912,8 +939,8 @@ reaction, and it cannot add the shared app's own `:eyes:`,
 `:hourglass_flowing_sand:` or `:white_check_mark:`.
 
 ```sh
-hedge slack-reply react <emoji> --token <token>
-hedge slack-reply status --token <token> < slack-status-<from the prompt>.md
+hedge slack-reply react <emoji> --token-file ~/.local/state/hedge/reply-tokens/<from the prompt>.txt
+hedge slack-reply status --token-file ~/.local/state/hedge/reply-tokens/<from the prompt>.txt < slack-status-<from the prompt>.md
 ```
 
 On a node of `slack.nodes`, these commands run on the hub over SSH, as
@@ -946,7 +973,7 @@ stop posting in Slack then, until you tell it to unmute.
 To turn the posts back on, tell the T3 thread to unmute. It runs:
 
 ```sh
-hedge slack-reply unmute --token <token> [--key <key>]
+hedge slack-reply unmute --token-file ~/.local/state/hedge/reply-tokens/<from the prompt>.txt [--key <key>]
 ```
 
 The command makes a new unmute key when `--key` is left out. When the outcome

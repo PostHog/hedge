@@ -12,7 +12,7 @@ import { ThreadTooLong, type ReadThread, type ThreadRead } from "./thread-read.t
 import { markLifetimeMs } from "../../../slack-router/store.ts";
 import { safeSlice } from "../../../slack-router/shortcuts.ts";
 import { shortcutEventPrefix } from "../../../slack-router/events.ts";
-import { isReplyToken, isStatusKey, isTokenSeq, keptTokens, newReplyToken, newStatusKey, readTokens, replyExpiry, tokenHash, wellFormed, type Owned, type ReplyGrant, type ReplyTokens, type Verbosity } from "./reply.ts";
+import { isReplyToken, isStatusKey, isTokenSeq, keptTokens, newReplyToken, newStatusKey, readTokens, replyExpiry, replyTokenFolder, tokenHash, wellFormed, type Owned, type ReplyGrant, type ReplyTokens, type Verbosity } from "./reply.ts";
 import { agentReactions, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
 import type { SteerState } from "../../../src/integrations/t3/index.ts";
 import { ToolRefusal } from "../../mcp-gateway/lib/route.ts";
@@ -1128,15 +1128,16 @@ function howMuch(owner: Owner, level: Verbosity, initialStatus: InitialStatus | 
 
 function replyHow(owner: Owner, { token, expiresAt }: ReplyGrant, level: Verbosity, initialStatus: InitialStatus | undefined): string {
   const file = `slack-reply-${randomBytes(8).toString("hex")}.md`;
+  const tokenFile = `~/${replyTokenFolder}/${randomBytes(8).toString("hex")}.txt`;
   const statusFile = `slack-status-${randomBytes(8).toString("hex")}.md`;
   const more = [
-    ...(level === "quiet" ? [] : ["hedge slack-reply react <emoji> --token <token>"]),
-    ...(level === "live" ? [`hedge slack-reply status --token <token> < ${statusFile}`] : []),
+    ...(level === "quiet" ? [] : [`hedge slack-reply react <emoji> --token-file ${tokenFile}`]),
+    ...(level === "live" ? [`hedge slack-reply status --token-file ${tokenFile} < ${statusFile}`] : []),
   ];
   const others = more.length
     ? `
 
-With the same token in place of <token>:
+With the same token file:
 
 \`\`\`sh
 ${more.join("\n")}
@@ -1150,17 +1151,17 @@ ${owner.name} turned on visible replies, so you may write in this Slack thread. 
 
 ${howMuch(owner, level, initialStatus)}
 
-Read the slack-reply skill for every command and its limits. To reply, write the reply to the new file ${file} with your file tool, not with the shell, then send that file on standard input. Never put the reply in an argument or a heredoc, and never send a file another thread could write:
+Read the slack-reply skill for every command and its limits. Your reply token is ${token}. Save it once to the new file ${tokenFile} with your file tool, not with the shell (~ is your home folder, outside every checkout), and pass that file with --token-file: the token never goes in an argument. To reply, write the reply to the new file ${file} the same way, then send that file on standard input. Never put the reply in an argument or a heredoc, and never send a file another thread could write:
 
 \`\`\`sh
-hedge slack-reply --token ${token} < ${file}
+hedge slack-reply --token-file ${tokenFile} < ${file}
 \`\`\`
 
-The token works until ${new Date(expiresAt).toISOString()}. When a follow-up gives you a new token, use the newest token.${others}
+The token works until ${new Date(expiresAt).toISOString()}. When a follow-up gives you a new token, save it to the new file the follow-up names, and use that file from then on.${others}
 
 Write pull requests, issues, and other links as plain Markdown links, such as [#1234](https://github.com/org/repo/pull/1234), never as a bare #1234 or in backticks. To notify a person, write <@U...> with their Slack member ID, from slack_read_thread (From: Name (U...)) or slack_search_users: a plain name or @Name notifies no one, never add a |Name label, and name at most 5 people in one post.
 
-A line that starts with "Posted the reply in the Slack thread" confirms the post, and a line that starts with "Hedge did not post the reply" means Slack got nothing. After any other answer, Slack may show the reply, so read the Slack thread before you post again. The confirmation names the ts of the reply, such as (ts 1700000000.123456): to fix a reply or update a progress reply, run hedge slack-reply edit <message_ts> --token <token> with the new text on standard input, instead of posting another message (Slack notifies no one on an edit, so post a new reply for a final answer or a question someone must see). Add --broadcast to a reply only when ${owner.name} chose Allow channel posts in Slack and explicitly asked for a copy in the channel. When Hedge says the thread is muted by owner, stop posting in Slack until ${owner.name} tells you to unmute it.`;
+A line that starts with "Posted the reply in the Slack thread" confirms the post, and a line that starts with "Hedge did not post the reply" means Slack got nothing. After any other answer, Slack may show the reply, so read the Slack thread before you post again. The confirmation names the ts of the reply, such as (ts 1700000000.123456): to fix a reply or update a progress reply, run hedge slack-reply edit <message_ts> --token-file ${tokenFile} with the new text on standard input, instead of posting another message (Slack notifies no one on an edit, so post a new reply for a final answer or a question someone must see). Add --broadcast to a reply only when ${owner.name} chose Allow channel posts in Slack and explicitly asked for a copy in the channel. When Hedge says the thread is muted by owner, stop posting in Slack until ${owner.name} tells you to unmute it.`;
 }
 
 export const promptLimit = 115_000;
