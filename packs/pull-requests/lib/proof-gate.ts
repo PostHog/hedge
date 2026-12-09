@@ -128,13 +128,6 @@ export async function previewJudge(head: ProofIdentity, context: JudgingContext)
   return { code: state === "pass" ? 0 : 1, lines: [...checked.lines, ...judged.lines, ...movedLines, `judge preview: ${state}. ${previewNote}`] };
 }
 
-export async function onlyHeadUnread(head: ProofIdentity, context: GateContext) {
-  const { home, env, run, now, ssh } = context;
-  if (gatesOnCandidate(env) && !await isCandidate(home, head)) return false;
-  const checked = await proofGate(home, head, { ...liveChecks(head, context, pullSnapshot(head, run)), ledger: hubLedger(home, env, ssh), now: now?.() });
-  return checked.onlyUnread;
-}
-
 const liveChecks = (head: ProofIdentity, { home, env, run, now }: GateContext, initial: PullReader, readOnly = false) => ({
   cleanBaseMerge: cleanBaseMerge(head, run, false, initial), quietCommit: quietCommitIn(run, () => baseRefs(head, run, initial)), sameTree: sameTreeIn(run),
   ci: () => ciOf(home, head, run, now?.() ?? new Date(), env, initial, readOnly),

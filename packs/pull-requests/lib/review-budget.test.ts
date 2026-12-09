@@ -84,7 +84,7 @@ test("the Anchor check an author saves with the findings repeats them, so its no
   await pr.commit("feature.txt", "greet every member\n");
 
   expect((await pr.hedge("gate")).output).not.toContain("unanswered findings");
-  expect(await budgetOf(pr)).toEqual({ level: "medium", cap: 4, spent: 2 });
+  expect(await budgetOf(pr)).toEqual({ level: "medium", cap: 3, spent: 2 });
 });
 
 test("a reviewer who quotes the Anchor check heading keeps every finding after it, so the gate asks for each blocker", async () => {
@@ -401,12 +401,8 @@ test("at review level low the panel is one combined Correctness and Risk lens on
   expect((await pr.hedge("gate")).code).toBe(1);
   reviewer.answer("FINDINGS:\n- helper.ts:1 | major | Correctness | the name drops the member | name the member | anchor: member\nCOVERED: helper.ts\n");
   expect((await pr.hedge("review", "--scope", "final", "--base", reviewed)).code).toBe(0);
-  const second = await pr.git("rev-parse", "HEAD");
-  await pr.commit("helper.ts", "export const name = \"new member\";\n");
-  reviewer.answer("FINDINGS:\n- helper.ts:1 | major | Correctness | the name still drops the member | name the member | anchor: new member\nCOVERED: helper.ts\n");
-  expect((await pr.hedge("review", "--scope", "final", "--base", second)).code).toBe(0);
   await pr.commit("helper.ts", "export const name = \"every member\";\n");
-  await expect(pr.hedge("review", "--scope", "fixes", "--base", reviewed)).rejects.toThrow("The review budget of 3 reads at review level low is spent.");
+  await expect(pr.hedge("review", "--scope", "fixes", "--base", reviewed)).rejects.toThrow("The review budget of 2 reads at review level low is spent.");
 });
 
 test("at review level high --lens adds to the level's lenses and never repeats one", async () => {
@@ -418,7 +414,7 @@ test("at review level high --lens adds to the level's lenses and never repeats o
 
   const started = await pr.hedge("review", "--lens", "security");
   expect(lensNames(started.output)).toEqual(["security", "fresh-eyes", "correctness", "risk", "design", "anti-overengineering"]);
-  expect(started.output).toContain("Review level: high (derived: merge-risk grade high, Tier critical)");
+  expect(started.output).toContain("Review level: high with a danger read (derived: merge-risk grade high, Tier critical)");
 });
 
 test("at review level high the anti-overengineering lens stays out when its setting is off", async () => {
@@ -475,10 +471,6 @@ test("at the budget a known answer settles a major the PR body lists by file:lin
   await pr.commit("README.md", "Greet new members.\n\nWelcome.\n");
   await pr.hedge("review-start", "--scope", "final", "--base", panel);
   await finishWith(pr, "final-1", "No findings.\n");
-  const second = await pr.git("rev-parse", "HEAD");
-  await pr.commit("README.md", "Greet new members.\n\nWelcome again.\n");
-  await pr.hedge("review-start", "--scope", "final", "--base", second);
-  await finishWith(pr, "final-2", "No findings.\n");
 
   writeFileSync(join(pr.repository, "responses.md"), "1. rejected: the fixture names nobody.\n2. known: listed under Known issues.\n");
   await pr.hedge("respond", "--round", "1", "responses.md");
@@ -645,15 +637,12 @@ test("a read of the babysit phase counts against the same budget as the reads be
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   const panel = await panelReview(pr);
-  const first = await pr.commit("feature.txt", "greet the member\n");
+  const read = await pr.commit("feature.txt", "greet the member\n");
   await pr.hedge("review-start", "--scope", "final", "--base", panel);
   await finishWith(pr, "final-1", "No findings.\n");
-  const read = await pr.commit("feature.txt", "greet the next member\n");
-  await pr.hedge("review-start", "--scope", "final", "--base", first);
-  await finishWith(pr, "final-2", "No findings.\n");
   await pr.commit("feature.txt", "greet the new member\n");
 
-  await expect(pr.hedge("review-start", "--scope", "final", "--phase", "babysit", "--base", read)).rejects.toThrow("The review budget of 3 reads at review level low is spent");
+  await expect(pr.hedge("review-start", "--scope", "final", "--phase", "babysit", "--base", read)).rejects.toThrow("The review budget of 2 reads at review level low is spent");
 });
 
 test("a clean panel counts, so a known answer is taken once the reads reach the budget", async () => {
@@ -662,14 +651,11 @@ test("a clean panel counts, so a known answer is taken once the reads reach the 
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   const panel = await cannedPanel(pr, { design: minor, others: lensAnswer("(none)") });
-  const first = await pr.commit("feature.txt", "greet the member\n");
+  await pr.commit("feature.txt", "greet the member\n");
   expect((await pr.hedge("review-start", "--scope", "final", "--base", panel)).output).toContain(`"id":"final-1"`);
-  await finishWith(pr, "final-1", "No findings.\n");
-  await pr.commit("feature.txt", "greet every member\n");
-  expect((await pr.hedge("review-start", "--scope", "final", "--base", first)).output).toContain(`"id":"final-2"`);
-  await finishWith(pr, "final-2", major("the member goes unnamed"));
+  await finishWith(pr, "final-1", major("the member goes unnamed"));
 
-  expect((await answerKnown(pr, "final-2", 1)).code).toBe(0);
+  expect((await answerKnown(pr, "final-1", 1)).code).toBe(0);
 });
 
 test("a revert carries only from a reviewed commit before the reverted one", async () => {
@@ -833,14 +819,10 @@ test("a review that cannot read an earlier reservation reserves nothing, so a re
 test("an unfinished read counts against the review budget", async () => {
   const pr = await checkout();
   const { panel } = await fixesRoundDue(pr, "low");
-  expect(await budgetOf(pr)).toEqual({ level: "low", cap: 3, spent: 1 });
+  expect(await budgetOf(pr)).toEqual({ level: "low", cap: 2, spent: 1 });
   await pr.hedge("review-start", "--scope", "fixes", "--base", panel);
-  await finishRound(pr, "2");
-  const fixes = await pr.git("rev-parse", "HEAD");
-  await pr.commit("feature.txt", "greet every member\n");
-  await pr.hedge("review-start", "--scope", "final", "--base", fixes);
 
-  expect(await budgetOf(pr)).toEqual({ level: "low", cap: 3, spent: 3 });
+  expect(await budgetOf(pr)).toEqual({ level: "low", cap: 2, spent: 2 });
 });
 
 const lensAnswer = (findings: string) => `FINDINGS:\n${findings}\nCOVERED: feature.txt\n`;
@@ -868,7 +850,7 @@ async function answerKnown(pr: Checkout, round: string, ...findings: number[]) {
 const budgetOf = async (pr: Checkout) => reviewBudget(pr.home, { repository: "example/product", pr: 42, commit: await pr.git("rev-parse", "HEAD") });
 
 async function atBudget(pr: Checkout) {
-  pr.pullRequestState({ body: graded("non-critical", "low") });
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   const panel = await cannedPanel(pr, { design: minor, others: major("the greeting drops the name") });
@@ -892,14 +874,13 @@ test("every read counts against the budget, a clean one and one with only a mino
   await finishWith(pr, "final-1", "No findings.\n");
   const third = await pr.commit("feature.txt", "greet the new member\n");
 
-  expect(await budgetOf(pr)).toEqual({ level: "medium", cap: 4, spent: 2 });
+  expect(await budgetOf(pr)).toEqual({ level: "medium", cap: 3, spent: 2 });
   expect((await pr.hedge("review-start", "--scope", "final", "--base", second)).output).toContain(`"id":"final-2"`);
-  await finishWith(pr, "final-2", "No findings.\n");
+  await finishWith(pr, "final-2", major("the greeting drops the name"));
   await pr.commit("feature.txt", "greet every member\n");
-  expect(await budgetOf(pr)).toEqual({ level: "medium", cap: 4, spent: 3 });
-  expect((await pr.hedge("review-start", "--scope", "final", "--base", third)).output).toContain(`"id":"final-3"`);
-  await finishWith(pr, "final-3", major("the greeting drops the name"));
-  expect((await answerKnown(pr, "final-3", 1)).code).toBe(0);
+  expect(await budgetOf(pr)).toEqual({ level: "medium", cap: 3, spent: 3 });
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", third)).rejects.toThrow("The review budget of 3 reads at review level medium is spent");
+  expect((await answerKnown(pr, "final-2", 1)).code).toBe(0);
 });
 
 test("every TESTS item of round 1 needs an answer whatever words it starts with, while a nit finding above TESTS needs none", async () => {
@@ -924,12 +905,9 @@ async function fixesRoundWith(findings: string) {
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   const panel = await cannedPanel(pr, { design: minor, others: lensAnswer("(none)") });
-  const first = await pr.commit("feature.txt", "greet the member\n");
+  await pr.commit("feature.txt", "greet the member\n");
   expect((await pr.hedge("review-start", "--scope", "final", "--base", panel)).output).toContain(`"id":"final-1"`);
   await finishWith(pr, "final-1", findings);
-  await pr.commit("feature.txt", "greet every member\n");
-  expect((await pr.hedge("review-start", "--scope", "final", "--base", first)).output).toContain(`"id":"final-2"`);
-  await finishWith(pr, "final-2", "No findings.\n");
   return pr;
 }
 
@@ -1005,17 +983,13 @@ test("a panel lens's TESTS items under a ## TESTS: ## heading need an answer and
   const panel = await cannedPanel(pr, { design: `${lensAnswer("- feature.txt:1 | nit | Design | a name reads plain | rename it | anchor: greet")}## TESTS: ##\n- nit: feature.test.ts:3 asserts the call count of greet | rewrite\n`, others: lensAnswer("(none)") });
   await pr.commit("feature.txt", "greet the member\n");
 
-  expect(await budgetOf(pr)).toEqual({ level: "medium", cap: 4, spent: 1 });
+  expect(await budgetOf(pr)).toEqual({ level: "medium", cap: 3, spent: 1 });
   await pr.hedge("review-start", "--scope", "final", "--base", panel);
   await finishWith(pr, "final-1", "No findings.\n");
-  let read = await pr.git("rev-parse", "HEAD");
+  const read = await pr.git("rev-parse", "HEAD");
   await pr.commit("feature.txt", "greet every member\n");
   await pr.hedge("review-start", "--scope", "final", "--base", read);
   await finishWith(pr, "final-2", "No findings.\n");
-  read = await pr.git("rev-parse", "HEAD");
-  await pr.commit("feature.txt", "greet each member\n");
-  await pr.hedge("review-start", "--scope", "final", "--base", read);
-  await finishWith(pr, "final-3", "No findings.\n");
   expect((await pr.hedge("gate")).output).toContain("review: round 1 has unanswered findings 2;");
   expect((await answerKnown(pr, "1", 2)).code).toBe(0);
 });
@@ -1029,18 +1003,15 @@ test("a review that lists only minor or nit items that lead with the severity an
   const fix = await pr.commit("feature.txt", "greet the member\n");
   expect((await pr.hedge("review-start", "--scope", "final", "--base", panel)).output).toContain(`"id":"final-1"`);
   await finishWith(pr, "final-1", "# GPT-6.1 Sol final read 1\n\n1. minor, feature.txt:1: the word reads oddly.\n2. **nit**, feature.txt:1: the name could be shorter.\n3. nit: feature.test.ts:3 has no case for an empty name.\n4. **Minor:** feature.txt:1 the greeting could be warmer.\n5. nit: feature.ts:2 Use a clearer type name | anchor: type Greeting = string | undefined\n");
-  const second = await pr.commit("feature.txt", "greet every member\n");
+  await pr.commit("feature.txt", "greet every member\n");
 
   expect((await pr.hedge("gate")).output).not.toContain("has unanswered findings");
-  expect(await budgetOf(pr)).toEqual({ level: "medium", cap: 4, spent: 2 });
+  expect(await budgetOf(pr)).toEqual({ level: "medium", cap: 3, spent: 2 });
   expect((await pr.hedge("review-start", "--scope", "final", "--base", fix)).output).toContain(`"id":"final-2"`);
-  await finishWith(pr, "final-2", "No findings.\n");
-  await pr.commit("feature.txt", "greet each member\n");
-  expect((await pr.hedge("review-start", "--scope", "final", "--base", second)).output).toContain(`"id":"final-3"`);
-  await finishWith(pr, "final-3", "- feature.txt:1 | minor (major if two members share a name) | the greeting drops the name\n- minor:42 | blocker | the build breaks on an empty name\n- minor: helpers.ts:42 | blocker | the helper throws on an empty name\n\nTESTS:\n\n- feature.test.ts:4 asserts the hardcoded output Severity | minor\n");
+  await finishWith(pr, "final-2", "- feature.txt:1 | minor (major if two members share a name) | the greeting drops the name\n- minor:42 | blocker | the build breaks on an empty name\n- minor: helpers.ts:42 | blocker | the helper throws on an empty name\n\nTESTS:\n\n- feature.test.ts:4 asserts the hardcoded output Severity | minor\n");
   await pr.commit("feature.txt", "greet all members\n");
-  expect((await pr.hedge("gate")).output).toContain("review: final read 3 has unanswered findings 1, 2, 3;");
-  expect((await answerKnown(pr, "final-3", 1, 2, 3)).code).toBe(0);
+  expect((await pr.hedge("gate")).output).toContain("review: final read 2 has unanswered findings 1, 2, 3;");
+  expect((await answerKnown(pr, "final-2", 1, 2, 3)).code).toBe(0);
 });
 
 test.skipIf(process.getuid?.() === 0)("a findings file that cannot be read stops the next review with the read error, instead of counting its review as unfinished", async () => {
@@ -1067,23 +1038,20 @@ test("for a panel that mixes a prose-only lens with a lens that lists a minor, t
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   const panel = await cannedPanel(pr, { design: lensAnswer("The greeting drops the name."), others: minor });
-  const first = await pr.commit("feature.txt", "greet the member\n");
+  await pr.commit("feature.txt", "greet the member\n");
 
   expect((await pr.hedge("gate")).output).not.toContain("has unanswered findings");
-  expect(await budgetOf(pr)).toEqual({ level: "low", cap: 3, spent: 1 });
+  expect(await budgetOf(pr)).toEqual({ level: "low", cap: 2, spent: 1 });
   expect((await pr.hedge("review-start", "--scope", "final", "--base", panel)).output).toContain(`"id":"final-1"`);
-  await finishWith(pr, "final-1", "No findings.\n");
-  await pr.commit("feature.txt", "greet every member\n");
-  expect((await pr.hedge("review-start", "--scope", "final", "--base", first)).output).toContain(`"id":"final-2"`);
-  await finishWith(pr, "final-2", lensAnswer("The member goes unnamed."));
+  await finishWith(pr, "final-1", lensAnswer("The member goes unnamed."));
   await pr.commit("feature.txt", "greet each member\n");
 
-  expect((await pr.hedge("gate")).output).toContain("review: final read 2 has unanswered findings 1;");
-  expect((await answerKnown(pr, "final-2", 1)).code).toBe(0);
+  expect((await pr.hedge("gate")).output).toContain("review: final read 1 has unanswered findings 1;");
+  expect((await answerKnown(pr, "final-1", 1)).code).toBe(0);
 });
 
 async function finalReadSpendsTheBudget(pr: Checkout) {
-  pr.pullRequestState({ body: graded("non-critical", "low") });
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   const panel = await cannedPanel(pr, { design: minor, others: major("the greeting drops the name") });
@@ -1103,9 +1071,8 @@ test("at the budget a final read of a production fix asks the user's --override 
   const pr = await checkout();
   const { panel, fix, after } = await finalReadSpendsTheBudget(pr);
 
-  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", panel)).rejects.toThrow("The review budget of 3 reads at review level low is spent");
-  const lead = `The review budget of 3 reads at review level low is spent, and no read checks the production changes since ${fix.slice(0, 7)}. Stop here, or ask the user for one --override read instead of closing and recreating the PR.`;
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", fix, "--agent", "One more read checks the last fix.")).rejects.toThrow("the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone");
+  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", panel)).rejects.toThrow("The review budget of 3 reads at review level medium is spent");
+  const lead = `The review budget of 3 reads at review level medium is spent, and no read checks the production changes since ${fix.slice(0, 7)}. Stop here, or ask the user for one --override read instead of closing and recreating the PR.`;
   expect(await refusal(pr.hedge("review-start", "--scope", "final", "--base", fix))).toStartWith(lead);
 
   await pr.git("revert", "--no-edit", after);
@@ -1126,17 +1093,17 @@ test("at the budget a merge of the base that resolves a conflict gets its own fi
   expect((await pr.hedge("review-start", "--scope", "final", "--base", fix)).output).toContain(`"id":"final-3"`);
   await finishWith(pr, "final-3", "No findings.\n");
   await pr.commit("feature.txt", "greet each member\n");
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", await pr.git("rev-parse", "HEAD~1"))).rejects.toThrow("The review budget of 3 reads at review level low is spent");
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", await pr.git("rev-parse", "HEAD~1"))).rejects.toThrow("The review budget of 3 reads at review level medium is spent");
 });
 
-test("a test-only commit after the last read at the budget needs no final read, and --agent cannot read it", async () => {
+test("a test-only commit after the last read at the budget needs no final read, and only the user's --override reads it", async () => {
   const pr = await checkout();
   const { fix } = await finalReadSpendsTheBudget(pr);
   await pr.git("reset", "-q", "--hard", fix);
 
   await pr.commit("feature.test.ts", "test(\"greets every member\", () => {});\n");
   expect((await pr.hedge("gate")).output).toContain("test-only delta");
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", fix, "--agent", "One more read checks the test.")).rejects.toThrow("the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints");
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", fix)).rejects.toThrow("HEAD needs no final read: final read carried from");
 });
 
 test("a HEAD that the gate carries across a revert of the latest reviewed fix needs no final read and offers only the user's --override past the budget, while a --base that is not the latest reviewed commit is refused first", async () => {
@@ -1149,10 +1116,9 @@ test("a HEAD that the gate carries across a revert of the latest reviewed fix ne
   const refused = await pr.hedge("review-start", "--scope", "final", "--base", fix).then(() => "", (error: Error) => error.message);
   expect(refused).toBe(`HEAD needs no final read: final read carried from ${panel.slice(0, 7)}: revert of a PR commit. hedge proof gate counts the carry. To read it anyway, pass the user's --override`);
   await expect(pr.hedge("review-start", "--scope", "final", "--base", panel)).rejects.toThrow(`Final read base must be the latest reviewed commit ${fix}`);
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", fix, "--agent", "The revert needs a read.")).rejects.toThrow(`HEAD needs no final read: final read carried from ${panel.slice(0, 7)}: revert of a PR commit. hedge proof gate counts the carry. Past the base budget of 3 reads at review level low, --agent runs only on unread production changes.`);
 });
 
-test("below the budget, a HEAD the gate carries across a test-only commit gets its needs-no-final-read answer with the mode's retry advice", async () => {
+test("below the budget, a HEAD the gate carries across a test-only commit gets its needs-no-final-read answer with the same retry advice in every mode", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
   await pr.commit("feature.txt", "greet\n");
@@ -1167,7 +1133,7 @@ test("below the budget, a HEAD the gate carries across a test-only commit gets i
   expect(supervised).toContain(`HEAD needs no final read: final read carried from ${fix.slice(0, 7)}: test-only delta. hedge proof gate counts the carry. To read it anyway, pass the user's --override`);
   inMode(pr, "auto");
   const auto = await pr.hedge("review-start", "--scope", "final", "--base", fix).then(() => "", (error: Error) => error.message);
-  expect(auto).toContain(`HEAD needs no final read: final read carried from ${fix.slice(0, 7)}: test-only delta. hedge proof gate counts the carry. To read it anyway, pass --agent '<your reason>', or the user's --override`);
+  expect(auto).toContain(`HEAD needs no final read: final read carried from ${fix.slice(0, 7)}: test-only delta. hedge proof gate counts the carry. To read it anyway, pass the user's --override`);
 });
 
 test("a final read whose round.json is gone while its directory stays leaves the needs-no-final-read answer for a HEAD carried across a revert and a test-only commit, with the retry advice", async () => {
@@ -1188,7 +1154,7 @@ test("a final read whose round.json is gone while its directory stays leaves the
   await pr.commit("feature.test.ts", "expect(greet(\"a\")).toBe(\"hi a\");\n");
 
   const refused = await pr.hedge("review-start", "--scope", "final", "--base", fix).then(() => "", (error: Error) => error.message);
-  expect(refused).toBe(`HEAD needs no final read: final read carried from ${fix.slice(0, 7)}: test-only delta and revert of a PR commit. hedge proof gate counts the carry. To read it anyway, pass --agent '<your reason>', or the user's --override`);
+  expect(refused).toBe(`HEAD needs no final read: final read carried from ${fix.slice(0, 7)}: test-only delta and revert of a PR commit. hedge proof gate counts the carry. To read it anyway, pass the user's --override`);
 });
 
 test("a final read skips a slot whose directory lost its round.json but keeps its lock, and takes the next one", async () => {
@@ -1245,27 +1211,17 @@ test("a final read of 21 clean base merges that the gate does not carry is refus
   const first = await merge21BaseCommits(pr, fix);
 
   expect((await pr.hedge("gate")).output).toContain(`review: HEAD not reviewed, last review covered ${fix.slice(0, 7)}`);
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", first)).rejects.toThrow(`HEAD needs no final read: the commits since ${first.slice(0, 7)} change no file of the PR, so the read would see nothing. hedge proof gate does not carry the review to HEAD: run a full round, which reads the whole PR`);
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", first)).rejects.toThrow(`HEAD needs no final read: the commits since ${first.slice(0, 7)} change no file of the PR, so the read would see nothing. hedge proof gate does not carry the review to HEAD: only a later --scope full round with the user's --override reads the whole PR again`);
 });
 
-test("a test-only commit after 21 clean base merges gets its final read without --agent, since the gate does not carry HEAD", async () => {
+test("at the budget, a test-only commit after 21 clean base merges gets no read, though the gate does not carry HEAD", async () => {
   const pr = await checkout();
   const { fix } = await atBudget(pr);
   const first = await merge21BaseCommits(pr, fix);
   await pr.commit("feature.test.ts", "test(\"greets the member\", () => {});\n");
 
   expect((await pr.hedge("gate")).output).toContain(`review: HEAD not reviewed, last review covered ${fix.slice(0, 7)}`);
-  expect((await pr.hedge("review-start", "--scope", "final", "--base", first)).output).toContain(`"round":"final"`);
-});
-
-test("the budget lets a final read run when the gate does not carry HEAD across 31 test-only commits", async () => {
-  const pr = await checkout();
-  const { fix } = await atBudget(pr);
-  const quiet = await spawnAsync(["sh", "-ec", `for i in $(seq 31); do echo "test(\\"greets $i\\", () => {});" > feature.test.ts; git add feature.test.ts; git commit -qm "Test $i"; done`], { cwd: pr.repository, env: pr.env });
-  expect(quiet.exitCode).toBe(0);
-
-  expect((await pr.hedge("gate")).output).toContain(`review: HEAD not reviewed, last review covered ${fix.slice(0, 7)}`);
-  expect((await pr.hedge("review-start", "--scope", "final", "--base", fix)).output).toContain(`"round":"final"`);
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", first)).rejects.toThrow("The review budget of 3 reads at review level medium is spent");
 });
 
 test("a TESTS item of a read after round 1 needs no answer, while one of round 1 still does", async () => {
@@ -1295,14 +1251,10 @@ test("a TESTS item answered known holds no merge and needs no Known issues line"
   await pr.commit("feature.txt", "greet the member\n");
   await pr.hedge("review-start", "--scope", "final", "--base", panel);
   await finishWith(pr, "final-1", "No findings.\n");
-  const read = await pr.git("rev-parse", "HEAD");
-  await pr.commit("feature.txt", "greet every member\n");
-  await pr.hedge("review-start", "--scope", "final", "--base", read);
-  await finishWith(pr, "final-2", "No findings.\n");
   expect((await answerKnown(pr, "1", 1)).code).toBe(0);
 
   const unlisted = await pr.hedge("gate");
-  expect(unlisted.output).toContain("review: HEAD reviewed in final read 2");
+  expect(unlisted.output).toContain("review: HEAD reviewed in final read 1");
   expect(unlisted.output).not.toContain("known issues:");
   pr.pullRequestState({ body: `${graded("non-critical", "low")}\n## Known issues\n\n- feature.test.ts:3 asserts the call count of greet\n` });
   expect((await pr.hedge("gate")).output).not.toContain("known issues:");
@@ -1317,10 +1269,6 @@ test("an item below a prose TESTS line answered known still holds the merge as a
   await pr.commit("feature.txt", "greet the member\n");
   await pr.hedge("review-start", "--scope", "final", "--base", panel);
   await finishWith(pr, "final-1", "No findings.\n");
-  const read = await pr.git("rev-parse", "HEAD");
-  await pr.commit("feature.txt", "greet every member\n");
-  await pr.hedge("review-start", "--scope", "final", "--base", read);
-  await finishWith(pr, "final-2", "No findings.\n");
   expect((await answerKnown(pr, "1", 1)).code).toBe(0);
 
   expect((await pr.hedge("gate")).output).toContain("known issues: round 1 answers findings 1 known, and an open blocker holds the merge");
