@@ -178,3 +178,9 @@ test("the criticalPathFiles question says a listed file makes a danger PR", () =
   const pack = JSON.parse(readFileSync(join(import.meta.dir, "../pack.json"), "utf8")) as { settings: { key: string; question: string }[] };
   expect(pack.settings.find(({ key }) => key === "pull-requests.criticalPathFiles")!.question).toContain("A changed file that matches a glob in a fenced block of the file makes the PR a danger PR, with one more review read and the high panel.");
 });
+
+test("a danger PR at review level low gets the high panel, not the combined lens", async () => {
+  const { pr } = await pullRequestChanging("src/auth/refresh.ts", { grade: "low" });
+  expect(await level(pr)).toStartWith("Review level: low with a danger read (");
+  expect(lensesOf((await pr.hedge("review")).output)).toEqual(highPanel);
+});
