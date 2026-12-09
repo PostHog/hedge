@@ -254,7 +254,7 @@ test("by default a grader model grades each blocking item against the labels by 
     "- minor | src/parse.ts:30 | Empty parts stay | anchor: w",
     "", "TESTS:", "- src/parse.test.ts:4 | asserts on a mock",
   ].join("\n"));
-  grade("graded", "1. hit tabs\n2. false naming\n3. other a race on the cache");
+  grade("graded", "1. hit tabs: the item names that must-find defect.\n2. false naming\n3. other: a race on the cache");
   evalCase("clean-graded", { verdict: "clean", mustNotRaise: labelled.mustNotRaise });
   answer("clean-graded", "- major | src/parse.ts:90 | Contrived input | anchor: x");
   grade("clean-graded", "1. false clean");
@@ -263,7 +263,7 @@ test("by default a grader model grades each blocking item against the labels by 
 
   expect(code).toBe(0);
   const byId = Object.fromEntries(report.cases.map((scored: { id: string }) => [scored.id, scored]));
-  expect(byId.graded).toMatchObject({ verdict: "blocks", found: ["tabs"], missed: ["empty-parts"], missedCritical: [], falseBlocks: 1, other: ["a race on the cache"], graderTokens: 1050, grade: "1. hit tabs\n2. false naming\n3. other a race on the cache" });
+  expect(byId.graded).toMatchObject({ verdict: "blocks", found: ["tabs"], missed: ["empty-parts"], missedCritical: [], falseBlocks: 1, other: ["a race on the cache"], graderTokens: 1050, grade: "1. hit tabs: the item names that must-find defect.\n2. false naming\n3. other: a race on the cache" });
   expect(byId["clean-graded"]).toMatchObject({ verdict: "blocks", found: [], falseBlocks: 1, other: [] });
   expect(report).toMatchObject({ scorer: "grader", graderModel: "gpt-6.1-sol", summary: { found: 1, mustFind: 2, falseBlocks: 2, cleanRate: 0, graderTokens: 2100 } });
   expect(report.graderHash).toMatch(/^[0-9a-f]{12}$/);

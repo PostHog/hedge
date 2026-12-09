@@ -132,7 +132,7 @@ function graderPrompt(evalCase: EvalCase, items: string[], diffFile: string) {
   ].join("\n");
 }
 
-const gradeLine = /^\s*(\d+)\.\s+(hit|false|other)\s+(.+?)\s*$/i;
+const gradeLine = /^\s*(\d+)\.\s+(hit|false|other):?\s+(.+?)\s*$/i;
 const firstName = (text: string) => /^(\S+?)[:.,]?(?:\s|$)/.exec(text)?.[1] ?? text;
 
 function gradesOf(answer: string, count: number, evalCase: EvalCase): Grade[] | string {
