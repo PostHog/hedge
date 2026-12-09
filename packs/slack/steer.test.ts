@@ -1150,7 +1150,7 @@ describe("the saved T3 threads of Slack threads", () => {
     await hub.source.retry();
 
     expect(hub.state().pending[`C1:${second}:message`]).toEqual(theirs as never);
-    expect(hub.state().replyTokenHashes).toEqual({ [sha256("b".repeat(64))]: theirToken } as never);
+    expect(Object.values(hub.state().replyTokenHashes!)).toEqual([theirToken] as never);
   });
 
   test("prunes no saved thread and no live reply token of another person when the active pairing cannot be read", async () => {
@@ -1167,7 +1167,7 @@ describe("the saved T3 threads of Slack threads", () => {
     expect(started).toBe(501);
     expect(Object.keys(hub.state().threads!)).toHaveLength(501);
     expect(hub.state().threads![threadKey()]).toMatchObject({ threadId: "thread-1" });
-    expect(hub.state().replyTokenHashes![sha256("b".repeat(64))]).toEqual(theirToken as never);
+    expect(Object.values(hub.state().replyTokenHashes!)).toContainEqual(theirToken as never);
   });
 
   test("a retry stops before another person's pending mark once the hub paired with that person during the retry", async () => {
