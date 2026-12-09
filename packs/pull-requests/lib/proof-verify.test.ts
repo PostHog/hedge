@@ -248,6 +248,16 @@ test("a reopened finding without a severity stays a blocker, so a known answer t
   expect(knownBlockers(saved, "1. known: later")).toEqual([1]);
 });
 
+for (const severity of ["minor", "nit"]) {
+  test(`a reopened ${severity} written as a shorthand stays a ${severity}, so it needs no answer and a known answer holds no merge`, () => {
+    const fixes = submittedFixes([{ name: "1", findings: `FINDINGS:\n- ${severity}: wording is unclear | feature.ts:1\n`, responses: "1. fixed: reworded it\n" }]);
+    const saved = verifiedFindings({ verdicts: [{ id: "1.1", open: "still unclear" }], blockers: [], notes: [] }, fixes, "");
+
+    expect(saved).toContain(`- ${severity} | feature.ts:1 | open 1.1: still unclear`);
+    expect(knownBlockers(saved, "1. known: later")).toEqual([]);
+  });
+}
+
 for (const location of ["src/member name.ts:7", "app/(group)/page.tsx:9"]) {
   test(`a reopened finding at ${location} keeps its whole location`, () => {
     const fixes = submittedFixes([{ name: "1", findings: `FINDINGS:\n- major | ${location} | the greeting leaks | anchor: hello member\n`, responses: "1. fixed: keeps it\n" }]);

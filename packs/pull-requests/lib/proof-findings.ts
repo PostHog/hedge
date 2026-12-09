@@ -11,7 +11,7 @@ const testsBlock = /^\s*(?:#+\s*)?\**TESTS\b/;
 const testsHeading = /^\s*(?:#+\s*)?\**TESTS\**:?\**\s*$/;
 const listItem = /^\s*(?:[-*]|\d+[.)])\s+(.*)/;
 const severityField = /^\**(blocker|major|minor|nit)\**$/i;
-const severityShorthand = /^\**(?:minor|nit)(?:[,:]\**|\**[,:])\s/i;
+const severityShorthand = /^\**(minor|nit)(?:[,:]\**|\**[,:])\s/i;
 
 function closingRun(line: string, size: number, from: number) {
   let at = from;
@@ -43,6 +43,8 @@ export const fieldsOutsideCode = (text: string) => {
 };
 
 const itemFields = (text: string) => listItem.exec(text.split("\n")[0]!)?.[1]?.split("|").map((field) => field.trim());
+
+export const shorthandSeverity = (fields: string[]) => severityShorthand.exec(fields.join("|"))?.[1]?.toLowerCase();
 
 export const statedSeverity = (fields: string[]) => fields.slice(0, Math.min(2, fields.length - 1)).map((field) => severityField.exec(field)?.[1]?.toLowerCase()).find(Boolean);
 

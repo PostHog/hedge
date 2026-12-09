@@ -1,6 +1,6 @@
 import { redactSecrets } from "../../base/hooks/secret-guard.ts";
 import { anchoredInDelta } from "./finding-anchors.ts";
-import { answeredFindings, fieldsOutsideCode, locations, statedSeverity, type FinishedRead } from "./proof-findings.ts";
+import { answeredFindings, fieldsOutsideCode, locations, shorthandSeverity, statedSeverity, type FinishedRead } from "./proof-findings.ts";
 import { capped, diffCap, historyCap, independenceOf } from "./proof-review.ts";
 
 export type SubmittedFix = { id: string; finding: string; answer: string; test: boolean };
@@ -132,7 +132,7 @@ const flat = (text: string) => text.replace(/\s*\n\s*/g, " ").trim();
 
 function reopened({ id, finding }: SubmittedFix, evidence: string) {
   const fields = fieldsOutsideCode(finding) ?? [flat(finding)];
-  const severity = statedSeverity(fields) ?? "blocker";
+  const severity = statedSeverity(fields) ?? shorthandSeverity(fields) ?? "blocker";
   const location = fields.slice(0, 2).find((field) => wholeLocation.test(field)) ?? locations(finding)[0];
   const rest = fields.filter((field) => field.toLowerCase().replace(/\*/g, "") !== severity && field !== location && !/^anchor:/i.test(field));
   return `- ${severity} | ${location ?? "-"} | open ${id}: ${flat(evidence)} | the finding: ${rest.join(" | ")}`;
