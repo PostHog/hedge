@@ -392,3 +392,18 @@ test("a failed confirmation read an older engine left without findings holds no 
 
   expect(refusal(pr, "git push origin feature")).toBeUndefined();
 });
+
+test.each([
+  ["a failed final read that was no confirmation read", { lastFailure: "the reviewer timed out" }],
+  ["a confirmation read that has not failed", { confirmation: true }],
+])("%s holds the push while it has no findings", async (_, left) => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "new\n");
+  const head = await reviewHead(pr, "No findings.\n");
+  const reviews = join(pr.pullRequest, "reviews");
+  const round = JSON.parse(readFileSync(join(reviews, "1", "round.json"), "utf8"));
+  mkdirSync(join(reviews, "final-1"), { recursive: true });
+  writeFileSync(join(reviews, "final-1", "round.json"), JSON.stringify({ ...round, round: "final", read: 1, scope: "final", base: head, from: head, commit: head, ...left }));
+
+  expect(refusal(pr, "git push origin feature")).toContain(`review round final-1 of example/product#42 on ${head.slice(0, 12)} has no findings yet`);
+});
