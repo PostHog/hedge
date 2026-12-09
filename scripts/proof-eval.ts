@@ -11,7 +11,7 @@ import { panelLenses } from "../packs/pull-requests/lib/proof-panel.ts";
 import { historyCap, reviewedDiff, reviewPrompt } from "../packs/pull-requests/lib/proof-review.ts";
 import { parseVerify, submittedFixes, verifiedFindings, verifyPrompt } from "../packs/pull-requests/lib/proof-verify.ts";
 
-type Labelled = { at: string; what: string; critical?: boolean; window?: number };
+type Labelled = { id?: string; at: string; places?: string[]; what: string; critical?: boolean; window?: number };
 export type EvalCase = {
   id: string; kind: string; title: string; body: string; from: string; commit: string; diff: string; reviewRules?: string;
   reads: FinishedRead[]; mustFind: Labelled[]; mustNotRaise: Labelled[]; verdict: "clean" | "blocks";
@@ -70,9 +70,11 @@ const placeIn = (text: string): Place | undefined => placesIn(text)[0];
 const sameFile = (one: string, other: string) => one === other || one.endsWith(`/${other}`) || other.endsWith(`/${one}`);
 
 function near(places: Place[], item: Labelled) {
-  const labelled = placeIn(item.at);
-  return Boolean(labelled && places.some((place) => sameFile(place.file, labelled.file) && Math.abs(place.line - labelled.line) <= (item.window ?? lineWindow)));
+  const labelled = (item.places ?? [item.at]).flatMap((at) => placeIn(at) ?? []);
+  return labelled.some((at) => places.some((place) => sameFile(place.file, at.file) && Math.abs(place.line - at.line) <= (item.window ?? lineWindow)));
 }
+
+const nameOf = (item: Labelled) => item.id ?? item.at;
 
 const tokensOf = (usage: Usage | undefined) => usage?.total ?? (usage?.input ?? 0) + (usage?.output ?? 0);
 
@@ -82,15 +84,18 @@ export function scoreRead(evalCase: EvalCase, findings: Finding[]) {
   const isFalse = ({ places }: Finding) => evalCase.verdict === "clean" || evalCase.mustNotRaise.some((item) => near(places, item));
   return {
     verdict: blocking.length ? "blocks" : "clean",
-    found: evalCase.mustFind.filter(isFound).map(({ at }) => at),
-    missed: evalCase.mustFind.filter((item) => !isFound(item)).map(({ at }) => at),
-    missedCritical: evalCase.mustFind.filter((item) => item.critical && !isFound(item)).map(({ at, what }) => `${evalCase.id}: ${at} ${what}`),
+    found: evalCase.mustFind.filter(isFound).map(nameOf),
+    missed: evalCase.mustFind.filter((item) => !isFound(item)).map(nameOf),
+    missedCritical: evalCase.mustFind.filter((item) => item.critical && !isFound(item)).map((item) => `${evalCase.id}: ${nameOf(item)} ${item.what}`),
     falseBlocks: blocking.filter(isFalse).length,
   };
 }
 
 const isText = (value: unknown) => typeof value === "string";
-const isLabelled = (value: unknown) => isText((value as Labelled)?.at) && isText((value as Labelled).what);
+const isLabelled = (value: unknown) => {
+  const { at, what, places } = (value ?? {}) as Labelled;
+  return isText(at) && isText(what) && (places === undefined || Array.isArray(places) && places.every(isText));
+};
 const isRead = (value: unknown) => isText((value as FinishedRead)?.name) && isText((value as FinishedRead).findings);
 
 function parsedCase(value: unknown, file: string): EvalCase {

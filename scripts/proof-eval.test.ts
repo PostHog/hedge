@@ -39,7 +39,7 @@ printf '%s\\n' '{"type":"turn.completed","usage":{"input_tokens":1000,"cached_in
 
 afterEach(() => rmSync(scratch, { recursive: true, force: true }));
 
-type Line = { at: string; what: string; critical?: true; window?: number };
+type Line = { id?: string; at: string; places?: string[]; what: string; critical?: true; window?: number };
 
 function evalCase(id: string, fields: { verdict: "clean" | "blocks"; mustFind?: Line[]; mustNotRaise?: Line[] }) {
   writeFileSync(join(fixtures, `${id}.json`), JSON.stringify({
@@ -190,6 +190,43 @@ test("a verify read blocks on a reopened fix at its finding's line or a line its
   expect(byId.unanchored).toMatchObject({ verdict: "clean", falseBlocks: 0 });
   expect(byId["reopened-elsewhere"]).toMatchObject({ verdict: "blocks", found: ["src/caller.ts:80"] });
   expect(byId["reopened-clean"]).toMatchObject({ verdict: "blocks", falseBlocks: 1 });
+});
+
+function minorAndTestFixes(id: string, verdict: "clean" | "blocks", mustNotRaise: Line[]) {
+  evalCase(id, { verdict, mustNotRaise });
+  const file = join(fixtures, `${id}.json`);
+  const fixture = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify({ ...fixture, reads: [{ name: "3", findings: "- minor | src/parse.ts:11 | Spaces stay | anchor: return input.split(\",\");\n\nTESTS:\n- src/parse.test.ts:4 | asserts on a mock", responses: "1. fixed: parts are trimmed now\n2. fixed: the test asserts on the parser" }] }));
+}
+
+test("as the verify flow stores them, a reopened minor fix or test fix and a final read's minor or TESTS item never block", async () => {
+  const raised = [{ at: "src/parse.ts:11", what: "Spaces" }, { at: "src/parse.test.ts:4", what: "Mock" }];
+  minorAndTestFixes("verify-reopens-minor", "clean", raised);
+  answer("verify-reopens-minor", "VERIFY:\n- open 3.1 | spaces stay at src/parse.ts:11\n- open 3.2 | the test still asserts on a mock at src/parse.test.ts:4");
+
+  const verify = await evaluate({}, "verify");
+
+  expect(verify.report.cases[0]).toMatchObject({ verdict: "clean", falseBlocks: 0 });
+  rmSync(join(fixtures, "verify-reopens-minor.json"));
+  minorAndTestFixes("final-raises-minor", "clean", raised);
+  answer("final-raises-minor", "- minor | src/parse.ts:11 | Spaces stay | anchor: x\n\nTESTS:\n- src/parse.test.ts:4 | asserts on a mock");
+
+  const final = await evaluate();
+
+  expect(final.report.cases[0]).toMatchObject({ verdict: "clean", falseBlocks: 0 });
+});
+
+test("a label with several places is found or raised at any of them, and is reported by its id", async () => {
+  evalCase("places", { verdict: "blocks", mustFind: [
+    { id: "trim-at-caller", at: "src/parse.ts:11", places: ["src/parse.ts:11", "src/caller.ts:80"], what: "Tabs stay", critical: true },
+    { id: "empty-parts", at: "src/parse.ts:30", places: ["src/parse.ts:30"], what: "Empty parts stay" },
+  ] as Line[], mustNotRaise: [{ id: "naming", at: "src/parse.ts:60", places: ["src/parse.ts:60", "src/names.ts:5"], what: "Naming" }] as Line[] });
+  answer("places", "- blocker | src/caller.ts:81 | Tabs reach the caller | anchor: x\n- major | src/names.ts:5 | Naming | anchor: y");
+
+  const { code, report } = await evaluate();
+
+  expect(code).toBe(0);
+  expect(report.cases[0]).toMatchObject({ found: ["trim-at-caller"], missed: ["empty-parts"], falseBlocks: 1 });
 });
 
 test("a verify answer the real parser cannot read fails the read with its cause", async () => {
@@ -355,6 +392,9 @@ test("the script refuses without a fixture folder, a known prompt, a reviewer mo
   expect(await runScript(["--prompt", "final", "--checkout", join(scratch, "nowhere")])).toMatchObject({ code: 2, stderr: expect.stringContaining("--checkout") });
   writeFileSync(join(fixtures, "broken.json"), JSON.stringify({ id: "broken", diff: "x" }));
   expect(await runScript(["--prompt", "final"])).toMatchObject({ code: 2, stderr: expect.stringContaining("broken.json") });
+  rmSync(join(fixtures, "broken.json"));
+  evalCase("bad-places", { verdict: "blocks", mustFind: [{ at: "src/parse.ts:11", places: "src/parse.ts:11", what: "Tabs" } as unknown as Line] });
+  expect(await runScript(["--prompt", "final"])).toMatchObject({ code: 2, stderr: expect.stringContaining("bad-places.json") });
 });
 
 test("the public synthetic case loads and scores", async () => {

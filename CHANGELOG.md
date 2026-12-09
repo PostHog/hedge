@@ -6,6 +6,16 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### `scripts/proof-eval.ts` scores a label at any of its places
+
+- A `mustFind` or `mustNotRaise` label may list `places`, each a `file:line`.
+  A blocking finding near any of them finds or raises it, within the same
+  5-line window. The report names such a label by its `id`. A label without
+  `places` scores at its `at` as before.
+- A test pins the storage rule for both prompts: a final read's minor or
+  `TESTS` item, and a verify read's reopened minor fix or test fix, never
+  block.
+
 ### `scripts/proof-eval.ts` reads each case with no host state
 
 - Each read runs with a throwaway `HOME`, an empty Git global config, and
