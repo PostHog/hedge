@@ -265,6 +265,7 @@ for (const [written, location] of [
   ["`feature.ts:7`", "feature.ts:7"],
   ["[src/member name.ts:7](src/member name.ts)", "src/member name.ts:7"],
   ["[feature.ts:7](feature.ts#L7)", "feature.ts:7"],
+  ["**src/member name.ts:7**", "src/member name.ts:7"],
 ]) {
   test(`a reopened finding at ${written} keeps its whole location`, () => {
     const fixes = submittedFixes([{ name: "1", findings: `FINDINGS:\n- major | ${written} | the greeting leaks | anchor: hello member\n`, responses: "1. fixed: keeps it\n" }]);
@@ -307,8 +308,15 @@ for (const [shape, location] of [
   ["a ./ prefix", "./feature.ts:1"],
   ["a line range", "feature.ts:1-2"],
   ["a backticked line range", "`feature.ts:1-2`"],
+  ["a bold path", "**feature.ts:1**"],
+  ["a GitHub line fragment", "feature.ts#L1"],
+  ["a file name without a line", "feature.ts"],
+  ["an absolute path", "/work/repo/feature.ts:1"],
+  ["a prefixed path to another file", "a/lib/feature.ts:1"],
+  ["a Markdown link whose text names another file", "[lib/feature.ts:1](feature.ts)"],
+  ["a bracket inside another file's path", "lib/[feature.ts:1"],
 ]) {
-  test(`a blocker cited as ${shape} counts as anchored`, () => {
+  test(`a blocker cited as ${shape} counts as anchored, as its anchor quotes a line the delta changes`, () => {
     const findings = verifiedFindings({ verdicts: [], blockers: [citedBlocker(location!)], notes: [] }, [], featureDiff);
 
     expect(findings).not.toContain("NOTES:");
@@ -330,17 +338,17 @@ for (const [shape, location] of [
   });
 }
 
-for (const [shape, location] of [
-  ["an absolute path, which hedge cannot tie to the checkout", "/work/repo/feature.ts:1"],
-  ["a prefixed path to another file", "a/lib/feature.ts:1"],
-  ["a Markdown link whose text names another file", "[lib/feature.ts:1](feature.ts)"],
-  ["a file name without a line", "feature.ts"],
+for (const [shape, anchor] of [
+  ["a context line", "keep the member"],
+  ["no line of the delta", "greet the guest"],
+  ["a short part of a changed line", "member"],
 ]) {
-  test(`a blocker cited as ${shape} is a note`, () => {
-    const findings = verifiedFindings({ verdicts: [], blockers: [citedBlocker(location!)], notes: [] }, [], featureDiff);
+  test(`a blocker whose anchor quotes ${shape} is a note, however it cites its file`, () => {
+    const blocker = `- blocker | feature.ts:1 | the greeting leaks the member | anyone reads it | anchor: ${anchor}`;
+    const findings = verifiedFindings({ verdicts: [], blockers: [blocker], notes: [] }, [], featureDiff.replace("+greet the member\n", "+greet the member\n keep the member\n"));
 
     expect(findings).toContain("FINDINGS:\nNo findings.");
-    expect(findings).toContain(`NOTES:\n- unanchored blocker: ${citedBlocker(location!).slice(2)}`);
+    expect(findings).toContain(`NOTES:\n- unanchored blocker: ${blocker.slice(2)}`);
   });
 }
 
@@ -357,10 +365,10 @@ for (const [key, value] of [["diff.noprefix", "true"], ["diff.mnemonicPrefix", "
   });
 }
 
-test("a blocker on another file whose path ends in a diff path is a note", () => {
+test("a blocker that cites another file but quotes a line the delta changes needs an answer, so no citation can turn a blocker into a note", () => {
   const blocker = "- blocker | lib/new.ts:1 | the token check is skipped | a forged token passes | anchor: skip the token";
 
-  expect(verifiedFindings({ verdicts: [], blockers: [blocker], notes: [] }, [], quotedAndRenamed)).toContain("NOTES:\n- unanchored blocker:");
+  expect(verifiedFindings({ verdicts: [], blockers: [blocker], notes: [] }, [], quotedAndRenamed)).toContain(`FINDINGS:\n${blocker}`);
 });
 
 test("a short anchor counts only when it is the whole changed line", () => {
