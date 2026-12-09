@@ -9,9 +9,10 @@ missing control, an exploit request or input, and why it is reachable.
 - Trust boundaries the diff adds or moves: a check that runs after the work,
   a check on one path but not on its siblings, an allow by default, a confused
   deputy, a token or capability passed further than it was meant to go.
-- Guards, allowlists, redaction, and validators: list the bypass classes, such
-  as encodings, case, path forms, alternate syntax, indirect references, and
-  race windows, and test each one against the code.
+- For a changed guard, scrubber or parser, list its bypass classes. Report
+  each class the code lets through, with the input. Test allowlists,
+  redaction, and validators the same way. The classes include encodings,
+  case, path forms, alternate syntax, indirect references, and race windows.
 - Secrets and credentials: where they are read, logged, cached, stored, or
   sent, and who can read them there.
 - Sandboxes and machine access: escapes through file paths, symbolic links,

@@ -122,3 +122,13 @@ test("the correctness and security lenses ask for each bypass class the code let
   expect(asked.length).toBe(2);
   expect(asked.every((prompt) => /Can an attacker turn this change|correctness/i.test(prompt))).toBe(true);
 });
+
+test("the help of review, review-start and level names what makes a danger PR and what it gets", async () => {
+  const pr = await checkout();
+  for (const command of ["review", "review-start", "level"]) {
+    const help = (await pr.hedge(command, "--help")).output.replace(/\s+/g, " ");
+    expect(help).toContain("A danger PR gets one more read than its level and the high panel");
+    expect(help).toContain("the Tier is critical, a changed production file has a path segment with guard, scrub, redact, sanit, pars, auth, permission, secret, token, send, delete or purge in it, or a changed file matches a glob in a fenced block of the critical-path file");
+    expect(help).toContain("The first read pins the danger read with the level");
+  }
+});

@@ -139,7 +139,7 @@
     },
     {
       "key": "pull-requests.criticalPathFiles",
-      "question": "Which file lists the critical paths of each repository, as owner/name=path pairs separated by commas? A path is relative to your home folder. The judge fails a merge-risk Tier line that is not critical when the diff touches a path on the list.",
+      "question": "Which file lists the critical paths of each repository, as owner/name=path pairs separated by commas? A path is relative to your home folder. The judge fails a merge-risk Tier line that is not critical when the diff touches a path on the list. A changed file that matches a glob in a fenced block of the file makes the PR a danger PR, with one more review read and the high panel.",
       "type": "string",
       "optional": true,
       "ask": "never"

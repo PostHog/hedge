@@ -414,7 +414,7 @@ test("at review level high --lens adds to the level's lenses and never repeats o
 
   const started = await pr.hedge("review", "--lens", "security");
   expect(lensNames(started.output)).toEqual(["security", "fresh-eyes", "correctness", "risk", "design", "anti-overengineering"]);
-  expect(started.output).toContain("Review level: high (derived: merge-risk grade high, Tier critical)");
+  expect(started.output).toContain("Review level: high with a danger read (derived: merge-risk grade high, Tier critical)");
 });
 
 test("at review level high the anti-overengineering lens stays out when its setting is off", async () => {
