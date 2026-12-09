@@ -28,6 +28,7 @@ ${formatting}
 A line that starts with "Posted the reply in the Slack thread" confirms the post, and a line that starts with "Hedge did not post the reply" means Slack got nothing. After any other answer, Slack may show the reply, so read the Slack thread before you post again.
 Keep the ts: to fix a reply or update a progress reply later, edit it with hedge slack-reply edit <ts> instead of posting a new one (Slack notifies no one on an edit, so post a new reply for a final answer or a question someone must see). An older router prints no ts.
 --broadcast also shows the reply in the channel. Use it only when the owner chose Allow channel posts in Slack and explicitly asked for a copy in the channel.
+A token from Allow Hedge to post here is for an additional destination, another Slack thread or the top level of a channel, and does not replace your other tokens. It takes only a reply without --broadcast and an edit of your own posts there. Post with it only when the owner asks.
 The router takes 50 replies and 120 reply edits per mark. The slack-reply skill has every command and its limits. hedge slack-reply react, status, edit and unmute take --help too.`;
 const replyWords: Words = { failed: "Hedge did not post the reply", done: "Posted the reply in the Slack thread.", unknown: `hedge slack-reply: ${unknownOutcome}.`, takes: "replies" };
 const broadcastWords: Words = { ...replyWords, done: "Posted the reply in the Slack thread and channel." };

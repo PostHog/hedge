@@ -11,8 +11,9 @@ import type { SlackApi } from "./slack.ts";
 import { ThreadTooLong, type ReadThread, type ThreadRead } from "./thread-read.ts";
 import { markLifetimeMs } from "../../../slack-router/store.ts";
 import { safeSlice } from "../../../slack-router/shortcuts.ts";
-import { shortcutEventPrefix } from "../../../slack-router/events.ts";
-import { isReplyToken, isStatusKey, isTokenSeq, keptTokens, newReplyToken, newStatusKey, readTokens, replyExpiry, replyTokenFolder, tokenHash, wellFormed, type Owned, type ReplyGrant, type ReplyTokens, type Verbosity } from "./reply.ts";
+import { allowEventPrefix, shortcutEventPrefix } from "../../../slack-router/events.ts";
+import { isSlackTs, notAfter } from "../../../slack-router/writes.ts";
+import { isReplyToken, isStatusKey, isTokenSeq, keptTokens, newReplyToken, newStatusKey, readTokens, replyExpiry, replyTokenFolder, tokenHash, wellFormed, type Owned, type ReplyGrant, type ReplyToken, type ReplyTokens, type Verbosity } from "./reply.ts";
 import { agentReactions, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
 import type { SteerState } from "../../../src/integrations/t3/index.ts";
 import { ToolRefusal } from "../../mcp-gateway/lib/route.ts";
@@ -51,6 +52,7 @@ type Saved = { team: string; user: string; at: number };
 export type PendingShortcut = {
   eventId: string; team: string; user: string; router: string; signingKey: string; channel: string; ts: string; target: string; messageHash?: string; instruction?: string; since: number;
   dispatched?: true; routeKind?: string; threadTitle?: string; threadUrl?: string;
+  kind?: "allow"; mode?: "thread" | "channel"; threadTs?: string; expiresAt?: number; tokenHash?: string;
 };
 type State = {
   handled: Record<string, number>; pending: Record<string, Pending>; followed: Record<string, Followed>; saved?: Record<string, Saved>; next?: number; replyTokens?: ReplyTokens; tokenSeq?: number;
@@ -373,6 +375,32 @@ export function markShortcutDispatched(path: string, eventId: string, fields: Pi
     state.pendingShortcuts![eventId] = { ...held, ...fields, dispatched: true };
     return true;
   });
+}
+
+export type AllowGrant = { hash: string; entry: ReplyToken; plain?: string };
+
+export function markAllowDispatched(path: string, eventId: string, fields: Pick<PendingShortcut, "routeKind" | "threadTitle" | "threadUrl">, grant: AllowGrant): boolean {
+  const replaced = updateState(path, (state): { prior?: string } | undefined => {
+    const held = state.pendingShortcuts?.[eventId];
+    if (!held || held.kind !== "allow" || held.dispatched) return undefined;
+    const prior = held.tokenHash && held.tokenHash !== grant.hash ? held.tokenHash : undefined;
+    if (prior) dropToken(state, prior);
+    setTokens(state, { ...state.replyTokens, [grant.hash]: grant.entry });
+    state.pendingShortcuts![eventId] = { ...held, ...fields, dispatched: true, tokenHash: grant.hash };
+    return prior ? { prior } : {};
+  });
+  if (!replaced) return false;
+  const issued = issuedAt(path);
+  if (replaced.prior) issued.delete(replaced.prior);
+  issued.set(grant.hash, grant.plain);
+  return true;
+}
+
+export function revokeAllowTokenHash(path: string, hash: string) {
+  updateState(path, (state) => {
+    if (Object.hasOwn(state.replyTokens ?? {}, hash)) dropToken(state, hash);
+  });
+  issuedAt(path).delete(hash);
 }
 
 export function finishShortcut(path: string, eventId: string, now: number) {
@@ -1296,10 +1324,17 @@ const isSteered = (entry: Record<string, unknown>) =>
   && (entry.url === undefined || typeof entry.url === "string") && isStatusKey(entry.statusKey) && typeof entry.updatedAt === "number"
   && (entry.titleConfirmed === undefined || entry.titleConfirmed === true);
 const optionalText = (value: unknown) => value === undefined || typeof value === "string";
+const allowFields = ["mode", "threadTs", "expiresAt", "tokenHash"] as const;
+const isAllowShortcut = (entry: Record<string, unknown>) =>
+  typeof entry.eventId === "string" && entry.eventId.startsWith(allowEventPrefix) && (entry.mode === "thread" || entry.mode === "channel")
+  && (entry.mode === "channel" ? entry.threadTs === undefined : entry.threadTs === undefined || (isSlackTs(entry.threadTs) && isSlackTs(entry.ts) && notAfter(entry.threadTs, entry.ts) && entry.threadTs !== entry.ts))
+  && typeof entry.expiresAt === "number" && Number.isSafeInteger(entry.expiresAt) && entry.expiresAt > 0
+  && entry.messageHash === undefined && entry.instruction === undefined && (entry.tokenHash === undefined || (typeof entry.tokenHash === "string" && /^[0-9a-f]{64}$/.test(entry.tokenHash)));
 const isPendingShortcut = (entry: Record<string, unknown>) =>
   ["eventId", "team", "user", "router", "signingKey", "channel", "ts", "target"].every((field) => typeof entry[field] === "string" && !!entry[field])
   && typeof entry.since === "number" && Number.isFinite(entry.since) && (entry.dispatched === undefined || entry.dispatched === true)
-  && optionalText(entry.messageHash) && optionalText(entry.instruction) && optionalText(entry.routeKind) && optionalText(entry.threadTitle) && optionalText(entry.threadUrl);
+  && optionalText(entry.messageHash) && optionalText(entry.instruction) && optionalText(entry.routeKind) && optionalText(entry.threadTitle) && optionalText(entry.threadUrl)
+  && (entry.kind === undefined ? allowFields.every((field) => entry[field] === undefined) : entry.kind === "allow" && isAllowShortcut(entry));
 const isOwned = (entry: Record<string, unknown>) => !!(entry.markedBy && entry.markedTeam && entry.startedAt && entry.source && entry.capturedHash);
 const keptWhere = <T>(entries: Record<string, Record<string, unknown>>, keep: (entry: Record<string, unknown>) => boolean) => Object.fromEntries(Object.entries(entries).filter(([, entry]) => keep(entry))) as Record<string, T>;
 const droppedWhere = (entries: Record<string, Record<string, unknown>>, keep: (entry: Record<string, unknown>) => boolean) => Object.keys(entries).filter((key) => !keep(entries[key]!));

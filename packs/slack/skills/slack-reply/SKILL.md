@@ -125,6 +125,34 @@ the reply token, nor any part of it.
 
 Each command takes `--help`.
 
+## Additional destinations
+
+The owner can give a T3 thread access to post in another Slack thread, or at
+the top level of a channel, with **Allow Hedge to post here** in Slack. The
+thread then gets a prompt with its own token for that destination and its
+own token file, such as
+`~/.local/state/hedge/reply-tokens/allow-<channel>-<mode>-<8 hex>.txt`. It
+is an additional destination: it does not replace a reply token you already
+have. Keep each token for its own destination.
+
+Access is quiet by default. Do not post just because you got access. Post
+there only when the owner asks you to, or after the owner said yes to the
+text.
+
+Such a token takes only two commands:
+
+- `hedge slack-reply --token-file <file> < <text file>`, without
+  `--broadcast`.
+- `hedge slack-reply edit <message_ts> --token-file <file> < <text file>`, for
+  an ordinary message that this T3 thread posted under a grant in the same
+  destination in the last 32 days.
+
+Reactions, status messages, unmute and `--broadcast` are refused with `this
+additional-destination token allows only posting and editing replies`. A
+top-level post in a channel also prints `Posted the reply in the Slack
+thread`. The access ends after 25 hours, or sooner when the owner chooses
+**Revoke access**.
+
 ## Limits
 
 The router takes, per mark, 50 replies and first status posts, 120 reply
@@ -181,3 +209,13 @@ rate-limited`: wait before you try again, as a newer token does not help.
 - `the router does not support editing replies yet` or `the router does not
   support channel posts yet`: the router is older. Post a new reply in the
   thread instead.
+- `access revoked by owner`: the owner revoked your access to an additional
+  destination. Stop posting there.
+- `this grant only allows posting and editing replies` or `this
+  additional-destination token allows only posting and editing replies`: the
+  token is for an additional destination. Post or edit a reply only.
+- `that message was not posted by this Hedge thread under a grant here (or is
+  older than 32 days)`: post a new message instead.
+- `the router does not support additional destinations yet`: the router or
+  the hub is older, so the token for the additional destination does not
+  work.

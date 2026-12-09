@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { SlackTrouble } from "./slack.ts";
 import { safeSlice } from "../../../slack-router/shortcuts.ts";
 import { fromBase64Url, threadOptionLimits, toBase64Url, type HubToRouter, type RouterWriteAction, type ThreadOption, type UserPermissions, type WriteAction, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
+import { allowActionDeniedMessage, allowNotOwnedPostMessage, revokedByOwnerMessage } from "../../../slack-router/writes.ts";
 import type { AgentAbilities } from "./reply.ts";
 
 export type RouterPairing = { router: string; team: string; credential: string; signingKey: string; signingPrivateKey: string };
@@ -9,9 +10,11 @@ export type RouterFollow = {
   pairing: RouterPairing;
   admit: (event: Record<string, unknown>, ended: AbortSignal, claim: () => Promise<boolean>, eventId: string) => Promise<(() => void) | void>;
   link?: RouterLink;
-  listThreads?: (query: string) => Promise<ThreadOption[] | undefined>;
+  listThreads?: (query: string, replyableOnly?: boolean) => Promise<ThreadOption[] | undefined>;
   listAllowed?: () => Promise<boolean>;
+  allowTargets?: boolean;
   ready?: () => void;
+  onPermissions?: () => void;
   onTerminalEnd?: (reason: "superseded" | "re-pair") => void;
   renew: (credential: string) => Promise<boolean>;
   grant?: () => Promise<"ok" | "retry" | "refused">;
@@ -37,8 +40,9 @@ const tooOld = (what: string): Written => ({ ok: false, code: "unavailable", mes
 export const noThreadMute: Written = { ok: false, code: "denied", message: "the router does not support unmuting threads yet" };
 export const noReplyEdit: Written = { ok: false, code: "denied", message: "the router does not support editing replies yet" };
 export const noBroadcast: Written = { ok: false, code: "denied", message: "the router does not support channel posts yet" };
-export type RouterFeatures = { threadMute: boolean; replyEdit: boolean; broadcast: boolean };
-const noFeatures: RouterFeatures = { threadMute: false, replyEdit: false, broadcast: false };
+export const noAllowTargets: Written = { ok: false, code: "denied", message: "the router does not support additional destinations yet" };
+export type RouterFeatures = { threadMute: boolean; replyEdit: boolean; broadcast: boolean; allowTargets: boolean };
+const noFeatures: RouterFeatures = { threadMute: false, replyEdit: false, broadcast: false, allowTargets: false };
 export const isSlackTs = (value: unknown): value is string => typeof value === "string" && /^\d{1,13}\.\d{6}$/.test(value);
 
 function unsupported(action: RouterWriteAction, can: AgentAbilities, features: RouterFeatures): Written | undefined {
@@ -48,12 +52,13 @@ function unsupported(action: RouterWriteAction, can: AgentAbilities, features: R
   if (action.action === "edit" && !features.replyEdit) return noReplyEdit;
   if (action.action === "post" && action.broadcast === true && !features.broadcast) return noBroadcast;
   if (action.action === "ephemeral" && action.broadcastButton === true && !features.broadcast) return noBroadcast;
+  if (action.action === "ephemeral" && action.revokeButton === true && !features.allowTargets) return noAllowTargets;
   return undefined;
 }
 
 function wireAction(action: RouterWriteAction, features: RouterFeatures): RouterWriteAction {
   if (action.action === "post") return { action: "post", text: action.text, ...(action.link ? { link: action.link } : {}), ...(action.broadcast === true ? { broadcast: true } : {}) };
-  if (action.action === "ephemeral") return { action: "ephemeral", parts: action.parts, ...(action.muteButton === true && features.threadMute ? { muteButton: true } : {}), ...(action.broadcastButton === true ? { broadcastButton: true } : {}) };
+  if (action.action === "ephemeral") return { action: "ephemeral", parts: action.parts, ...(action.muteButton === true && features.threadMute ? { muteButton: true } : {}), ...(action.broadcastButton === true ? { broadcastButton: true } : {}), ...(action.revokeButton === true && features.allowTargets ? { revokeButton: true as const } : {}) };
   return action;
 }
 
@@ -61,6 +66,7 @@ export function routerLink() {
   let send: ((frame: string) => boolean) | undefined;
   let takesWrites = false;
   let visibleReplies = false;
+  let permissionsKnown = false;
   let toldOld = false;
   let abilities = noAbilities;
   let features = noFeatures;
@@ -93,19 +99,22 @@ export function routerLink() {
     threadMute: () => takesWrites && features.threadMute,
     replyEdit: () => takesWrites && features.replyEdit,
     broadcast: () => takesWrites && features.broadcast,
+    allowTargets: () => takesWrites && features.allowTargets,
+    permissionsKnown: () => takesWrites && permissionsKnown,
     permitted(permissions: UserPermissions) {
       const changed = visibleReplies !== permissions.visibleReplies;
       visibleReplies = permissions.visibleReplies;
+      permissionsKnown = true;
       return changed;
     },
     opened(sender: (frame: string) => boolean, writes: boolean, can: AgentAbilities = noAbilities, offered: Partial<RouterFeatures> = {}) {
-      [send, takesWrites, visibleReplies, abilities, features] = [sender, writes, false, writes ? can : noAbilities, writes ? { ...noFeatures, ...offered } : noFeatures];
+      [send, takesWrites, visibleReplies, permissionsKnown, abilities, features] = [sender, writes, false, false, writes ? can : noAbilities, writes ? { ...noFeatures, ...offered } : noFeatures];
       const tell = !writes && !toldOld;
       toldOld ||= !writes;
       return tell;
     },
     closed() {
-      [send, takesWrites, abilities, features] = [undefined, false, noAbilities, noFeatures];
+      [send, takesWrites, visibleReplies, permissionsKnown, abilities, features] = [undefined, false, false, false, noAbilities, noFeatures];
       for (const requestId of [...waiting.keys()]) settle(requestId, unknownOutcome);
     },
     answered: (requestId: string, written: Written) => settle(requestId, written.ok && !features.replyEdit ? { ok: true } : written),
@@ -127,6 +136,9 @@ const knownRouterMessages = new Set([
   "Slack rate-limited status edits; wait before retrying",
   "Slack rate-limited edits; wait before retrying",
   "Slack rate-limited this write; wait before retrying",
+  revokedByOwnerMessage,
+  allowActionDeniedMessage,
+  allowNotOwnedPostMessage,
 ]);
 const knownRouterMessagePatterns = [
   /^the router allows at most \d{1,6} (?:posts|reply edits|agent reactions|feedback writes|people mentioned) per Slack mark$/,
@@ -284,11 +296,11 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
       listing -= 1;
     }
   };
-  const answerThreads = async (requestId: string, query: string, list: (query: string) => Promise<ThreadOption[] | undefined>) => {
+  const answerThreads = async (requestId: string, query: string, replyableOnly: boolean, list: (query: string, replyableOnly?: boolean) => Promise<ThreadOption[] | undefined>) => {
     if (listing >= threadListLimits.running || query.length > threadListLimits.query) return refuseList(requestId);
     listing += 1;
     try {
-      const options = await Promise.resolve().then(() => list(query)).then((listed) => (listed === undefined ? undefined : sanitizedOptions(listed)), () => []);
+      const options = await Promise.resolve().then(() => list(query, replyableOnly)).then((listed) => (listed === undefined ? undefined : sanitizedOptions(listed)), () => []);
       if (options !== undefined && !ended.signal.aborted) send({ type: "threads-list", requestId, options });
     } finally {
       listing -= 1;
@@ -308,6 +320,10 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   const opened = (writes: boolean, can: AgentAbilities, offered: RouterFeatures) => {
     if (deps.link?.opened((frame) => socket.readyState === WebSocket.OPEN && (socket.send(frame), true), writes, can, offered)) log("shared Slack app: the router is too old to send Hedge's feedback, so this hub takes its marks without :eyes: or replies until the router is updated");
   };
+  const permitted = (permissions: UserPermissions) => {
+    if (deps.link?.permitted(permissions)) log(`shared Slack app: replies from T3 threads in Slack are ${permissions.visibleReplies ? "on" : "off"}`);
+    deps.onPermissions?.();
+  };
   const stopped = () => {
     fenced = true;
     if (deps.halt?.aborted) return terminate();
@@ -317,7 +333,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   };
   deps.stop.addEventListener("abort", stopped);
   socket.addEventListener("ping" as keyof WebSocketEventMap, () => void (heard = now()));
-  socket.onopen = () => send({ type: "hello", credential: credential(), signingKey: pairing.signingKey, ...(deps.link ? { writes: true as const, threadMute: true as const, replyEdit: true as const, broadcast: true as const } : {}), ...(listThreads ? { shortcuts: true as const } : {}) });
+  socket.onopen = () => send({ type: "hello", credential: credential(), signingKey: pairing.signingKey, ...(deps.link ? { writes: true as const, threadMute: true as const, replyEdit: true as const, broadcast: true as const } : {}), ...(listThreads ? { shortcuts: true as const } : {}), ...(deps.link && listThreads && deps.allowTargets ? { allowTargets: true as const } : {}) });
   socket.onmessage = (message) => {
     heard = now();
     const text = String(message.data);
@@ -339,15 +355,15 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
       readyAt = now();
       serverShortcuts = frame.shortcuts === true && !!listThreads;
       log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`);
-      opened(frame.writes === true, { agentReactions: frame.agentReactions === true, status: frame.status === true }, { threadMute: frame.threadMute === true, replyEdit: frame.replyEdit === true, broadcast: frame.broadcast === true });
+      opened(frame.writes === true, { agentReactions: frame.agentReactions === true, status: frame.status === true }, { threadMute: frame.threadMute === true, replyEdit: frame.replyEdit === true, broadcast: frame.broadcast === true, allowTargets: frame.allowTargets === true && frame.writes === true && frame.replyEdit === true && serverShortcuts && deps.allowTargets === true });
       if (serverShortcuts && listThreads) void warm(listThreads);
       return void deps.ready?.();
     }
     if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && frame.granted === false && frame.retryable === true) return answerClaim(new Error("the router could not record the mark's claim, so it hands the mark over again"));
     if (frame.type === "claimed" && session.ready && frame.id === claiming?.id && typeof frame.granted === "boolean") return answerClaim(frame.granted);
     if (frame.type === "written" && session.ready && isText(frame.requestId)) return deps.link?.answered(frame.requestId, writtenOf(frame));
-    if (frame.type === "permissions" && session.ready && !!deps.link?.takesWrites() && isPermissions(frame.permissions)) return void (deps.link?.permitted(frame.permissions) && log(`shared Slack app: replies from T3 threads in Slack are ${frame.permissions.visibleReplies ? "on" : "off"}`));
-    if (frame.type === "list-threads" && session.ready && listThreads && serverShortcuts) return void (typeof frame.requestId === "string" && requestIdPattern.test(frame.requestId) && typeof frame.query === "string" && answerThreads(frame.requestId, frame.query, listThreads));
+    if (frame.type === "permissions" && session.ready && !!deps.link?.takesWrites() && isPermissions(frame.permissions)) return permitted(frame.permissions);
+    if (frame.type === "list-threads" && session.ready && listThreads && serverShortcuts && (frame.replyableOnly === undefined || frame.replyableOnly === true)) return void (typeof frame.requestId === "string" && requestIdPattern.test(frame.requestId) && typeof frame.query === "string" && answerThreads(frame.requestId, frame.query, frame.replyableOnly === true && Boolean(deps.link?.allowTargets()), listThreads));
     if (frame.type === "event" && session.ready) return inOrder(() => onEvent(frame), bytes);
     if (frame.type === "renewed" && session.ready) return inOrder(() => onRenewed(frame), bytes);
     drop("the router answered out of order");
