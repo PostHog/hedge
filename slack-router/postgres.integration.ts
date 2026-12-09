@@ -1745,18 +1745,18 @@ describe("muted threads on Postgres", () => {
     await store.recordBotPost(botPost("G0000000001", "1700000100.000002"));
     await store.recordBotPost(botPost("C0000000002", "1700000100.000001"));
     expect(await store.moveMutedChannel(person.team, "G0000000001", "C0000000001", 100)).toMatchObject({ to: "C0000000001" });
-    expect(await store.markBotPostBroadcast(person.team, "G0000000001", "1700000100.000001")).toBe("marked");
-    expect(await store.markBotPostBroadcast(person.team, "C0000000001", "1700000100.000001")).toBe("already");
-    expect(await store.markBotPostBroadcast(person.team, "C0000000001", "1700000100.999999")).toBe("missing");
+    expect(await store.markReplyBroadcast(person.team, "G0000000001", "1700000100.000001")).toBe("marked");
+    expect(await store.markReplyBroadcast(person.team, "C0000000001", "1700000100.000001")).toBe("already");
+    expect(await store.markReplyBroadcast(person.team, "C0000000001", "1700000100.999999")).toBe("missing");
     expect(await admin`SELECT channel, message_ts, broadcast FROM bot_posts ORDER BY channel, message_ts`).toEqual([
       { channel: "C0000000001", message_ts: "1700000100.000001", broadcast: 1 },
       { channel: "C0000000001", message_ts: "1700000100.000002", broadcast: 0 },
       { channel: "C0000000002", message_ts: "1700000100.000001", broadcast: 0 },
     ]);
-    await store.clearBotPostBroadcast(person.team, "G0000000001", "1700000100.000001");
+    await store.clearReplyBroadcast(person.team, "G0000000001", "1700000100.000001");
     expect(await store.botPostOf(person.team, "C0000000001", "1700000100.000001")).toMatchObject({ broadcast: false });
-    expect(await store.markBotPostBroadcast(person.team, "C0000000001", "1700000100.000001")).toBe("marked");
-    expect(await store.markBotPostBroadcast(person.team, "C0000000001", "1700000100.000002")).toBe("marked");
+    expect(await store.markReplyBroadcast(person.team, "C0000000001", "1700000100.000001")).toBe("marked");
+    expect(await store.markReplyBroadcast(person.team, "C0000000001", "1700000100.000002")).toBe("marked");
     expect(await store.botPostOf(person.team, "G0000000001", "1700000100.000002")).toEqual({ ...botPost("C0000000001", "1700000100.000002"), broadcast: true, createdAt: start });
     expect(await store.botPostOf(person.team, "C0000000002", "1700000100.000001")).toMatchObject({ broadcast: false });
   });
@@ -2098,7 +2098,8 @@ afterEach(async () => {
   for (const store of allowStores.splice(0)) await store.close();
 });
 
-allowStoreCases("Postgres", async () => {
+allowStoreCases("Postgres", async (before) => {
+  await before?.(admin);
   const harness = await openAllowStore(databaseUrl, admin);
   allowStores.push(harness.store);
   return harness;

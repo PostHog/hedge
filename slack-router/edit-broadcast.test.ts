@@ -1493,7 +1493,7 @@ describe("channel posts and edits after the round 3 review", () => {
     await store.recordBotPost({ team, channel: oldChannel, messageTs: replyTs(1), user: person.user, rootTs: root, kind: "post", statusKey: null, broadcast: false, hasMute: false });
     await store.recordBotPost({ team, channel: firstOld, messageTs: replyTs(2), user: person.user, rootTs: root, kind: "post", statusKey: null, broadcast: false, hasMute: false });
     await store.recordBotPost({ team, channel: secondOld, messageTs: replyTs(2), user: person.user, rootTs: root, kind: "post", statusKey: null, broadcast: false, hasMute: false });
-    const unmarked: Store = { ...store, markBotPostBroadcast: async () => "marked", clearBotPostBroadcast: async () => undefined };
+    const unmarked: Store = { ...store, markReplyBroadcast: async () => "marked", clearReplyBroadcast: async () => undefined };
     let releaseFail = () => undefined as void;
     let failArrived = () => undefined as void;
     const failing = new Promise<void>((wake) => (failArrived = wake));
@@ -1581,13 +1581,13 @@ describe("channel posts and edits after the round 3 review", () => {
     let markCount = 0;
     const held: Store = {
       ...store,
-      markBotPostBroadcast: async (...args) => {
+      markReplyBroadcast: async (...args) => {
         markCount += 1;
         if (markCount === 1) {
           markArrived();
           await markGate;
         }
-        return store.markBotPostBroadcast(...args);
+        return store.markReplyBroadcast(...args);
       },
     };
     let releaseUpdate = () => undefined as void;
@@ -1671,14 +1671,14 @@ describe("channel posts and edits after the round 3 review", () => {
     expect(updatesSeen).toEqual([{ channel, ts: replyTs(1), reply_broadcast: true }]);
     expect((await store.botPostOf(team, channel, replyTs(1)))?.broadcast).toBe(false);
     expect((await store.botPostOf(team, channel, replyTs(2)))?.broadcast).toBe(false);
-    const brokenPosts = createChannelPosts({ team, muteKey: muteKeyOf("k".repeat(32)), store: { ...store, markBotPostBroadcast: () => Promise.reject(new Error("down")) }, slack, counts, now: () => time, monotonic: () => time + 120_000, after: () => () => undefined, allowVisibleReplies: true, queueStatus: unqueued });
+    const brokenPosts = createChannelPosts({ team, muteKey: muteKeyOf("k".repeat(32)), store: { ...store, markReplyBroadcast: () => Promise.reject(new Error("down")) }, slack, counts, now: () => time, monotonic: () => time + 120_000, after: () => () => undefined, allowVisibleReplies: true, queueStatus: unqueued });
     expect((await brokenPosts.shortcut(broadcastShortcut(person.user, { ts: replyTs(3) }, { trigger_id: "b1" }))).status).toBe(200);
     expect(await eventually(async () => notes.length === 3)).toBe(true);
     expect(updatesSeen.length).toBe(1);
-    const racedPosts = createChannelPosts({ team, muteKey: muteKeyOf("k".repeat(32)), store: { ...store, markBotPostBroadcast: async () => "already" }, slack, counts, now: () => time, monotonic: () => time + 120_000, after: () => () => undefined, allowVisibleReplies: true, queueStatus: unqueued });
+    const racedPosts = createChannelPosts({ team, muteKey: muteKeyOf("k".repeat(32)), store: { ...store, markReplyBroadcast: async () => "already" }, slack, counts, now: () => time, monotonic: () => time + 120_000, after: () => () => undefined, allowVisibleReplies: true, queueStatus: unqueued });
     expect((await racedPosts.shortcut(broadcastShortcut(person.user, { ts: replyTs(3) }, { trigger_id: "b2" }))).status).toBe(200);
     expect(await eventually(async () => notes.includes(channelPostsText.alreadyBroadcast))).toBe(true);
-    const missingPosts = createChannelPosts({ team, muteKey: muteKeyOf("k".repeat(32)), store: { ...store, markBotPostBroadcast: async () => "missing" }, slack, counts, now: () => time, monotonic: () => time + 120_000, after: () => () => undefined, allowVisibleReplies: true, queueStatus: unqueued });
+    const missingPosts = createChannelPosts({ team, muteKey: muteKeyOf("k".repeat(32)), store: { ...store, markReplyBroadcast: async () => "missing" }, slack, counts, now: () => time, monotonic: () => time + 120_000, after: () => () => undefined, allowVisibleReplies: true, queueStatus: unqueued });
     expect((await missingPosts.shortcut(broadcastShortcut(person.user, { ts: replyTs(3) }, { trigger_id: "b3" }))).status).toBe(200);
     expect(await eventually(async () => notes.includes(channelPostsText.gone))).toBe(true);
     expect(updatesSeen.length).toBe(1);

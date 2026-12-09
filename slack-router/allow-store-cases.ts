@@ -26,7 +26,9 @@ async function paired({ store, clock }: AllowStoreHarness, who = person, visible
   return clock.time + markLifetimeMs;
 }
 
-export function allowStoreCases(name: string, open: () => Promise<AllowStoreHarness>) {
+export type BeforeOpen = (sql: SQL) => Promise<unknown>;
+
+export function allowStoreCases(name: string, open: (before?: BeforeOpen) => Promise<AllowStoreHarness>) {
   describe(`${name}: allow marks`, () => {
     test.each([
       ["no grant", (expiresAt: number) => ({ ...threadPlace(expiresAt), allow: undefined })],
@@ -124,13 +126,37 @@ export function allowStoreCases(name: string, open: () => Promise<AllowStoreHarn
       expect((await harness.store.allowOpenState(person, generation)).muted).toBe(false);
     });
 
+    test("an allow_posts table of the release before gets an unset broadcast flag on open", async () => {
+      const harness = await open(async (sql) => {
+        await sql`CREATE TABLE allow_posts (team TEXT NOT NULL, channel TEXT NOT NULL, message_ts TEXT NOT NULL, user_id TEXT NOT NULL, mode TEXT NOT NULL, root_ts TEXT NOT NULL, target TEXT NOT NULL, created_at BIGINT NOT NULL, PRIMARY KEY (team, channel, message_ts))`;
+        await sql`INSERT INTO allow_posts VALUES (${person.team}, 'C0000000001', '1700000001.000200', ${person.user}, 'thread', '1700000000.000100', 'thread-1', ${Date.parse("2026-12-05T10:00:00Z")})`;
+      });
+      expect(await harness.store.allowPostOf(person.team, "C0000000001", "1700000001.000200")).toMatchObject({ target: "thread-1", broadcast: false });
+      expect(await harness.store.markReplyBroadcast(person.team, "C0000000001", "1700000001.000200", "allow_posts")).toBe("marked");
+      expect(await harness.store.allowPostOf(person.team, "C0000000001", "1700000001.000200")).toMatchObject({ broadcast: true });
+    });
+
+    test("an allow post sent to the channel stays marked through a channel move, also when the new channel holds the same post", async () => {
+      const harness = await open();
+      const post = { team: person.team, channel: "C0000000001", messageTs: "1700000001.000200", user: person.user, mode: "thread" as const, rootTs: "1700000000.000100", target: "thread-1" };
+      await harness.store.recordAllowPost(post);
+      await harness.store.recordAllowPost({ ...post, channel: "C0000000002" });
+      expect(await harness.store.markReplyBroadcast(person.team, "C0000000001", post.messageTs, "allow_posts")).toBe("marked");
+      await harness.store.moveMutedChannel(person.team, "C0000000001", "C0000000002", 10);
+      expect(await harness.store.allowPostOf(person.team, "C0000000002", post.messageTs)).toMatchObject({ channel: "C0000000002", broadcast: true });
+      expect(await harness.store.markReplyBroadcast(person.team, "C0000000001", post.messageTs, "allow_posts")).toBe("already");
+      await harness.store.clearReplyBroadcast(person.team, "C0000000001", post.messageTs, "allow_posts");
+      expect(await harness.store.allowPostOf(person.team, "C0000000002", post.messageTs)).toMatchObject({ broadcast: false });
+      expect(await harness.store.markReplyBroadcast(person.team, "C0000000002", "1700000001.000999", "allow_posts")).toBe("missing");
+    });
+
     test("allow posts are kept apart from Hedge's own posts, found through a channel move, and deleted on request", async () => {
       const harness = await open();
       const post = { team: person.team, channel: "C0000000001", messageTs: "1700000001.000200", user: person.user, mode: "channel" as const, rootTs: "", target: "thread-1" };
       await harness.store.recordAllowPost(post);
       await harness.store.recordAllowPost({ ...post, target: "thread-2" });
       expect(await harness.store.botPostOf(person.team, "C0000000001", post.messageTs)).toBeUndefined();
-      expect(await harness.store.allowPostOf(person.team, "C0000000001", post.messageTs)).toEqual({ ...post, createdAt: harness.clock.time });
+      expect(await harness.store.allowPostOf(person.team, "C0000000001", post.messageTs)).toEqual({ ...post, createdAt: harness.clock.time, broadcast: false });
       await harness.store.recordAllowPost({ ...post, channel: "C0000000002", target: "thread-3" });
       expect((await harness.store.moveMutedChannel(person.team, "C0000000001", "C0000000002", 10)).to).toBe("C0000000002");
       expect(await harness.sql`SELECT channel, target FROM allow_posts ORDER BY target`).toEqual([{ channel: "C0000000002", target: "thread-3" }]);
