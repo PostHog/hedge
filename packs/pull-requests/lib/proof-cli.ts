@@ -843,7 +843,7 @@ type GradedLevel = Exclude<ReviewLevel, { ungraded: string }>;
 async function isDanger(body: string, head: ProofIdentity, context: CommandContext) {
   if (tierOf(body) === "critical") return true;
   const list = await readCriticalPaths(context.home, head.repository, context.env);
-  const changed = context.run(["git", "diff", "--name-only", "-z", "--no-renames", mergeBase(head, context.run), head.commit]);
+  const changed = context.run(["git", "diff", "--name-only", "-z", "--no-renames", "--no-relative", mergeBase(head, context.run), head.commit]);
   if (changed.code !== 0) throw new Error(`hedge cannot list the files ${refText(head)} changes (${changed.stderr.trim()}), so it cannot tell whether it is a danger PR. Run this command again in the PR's checkout`);
   return dangerOf(changed.stdout.split("\0").filter(Boolean), list);
 }

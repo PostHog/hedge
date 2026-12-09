@@ -1107,12 +1107,12 @@ function gateCarry(identity: ProofIdentity, finished: FinishedReview[], cleanBas
   return { counted, found: reviewedThrough(identity.commit, new Set(counted.map((review) => review.commit)), cleanBaseMerge, quietCommit, carryLimits, latestTree) };
 }
 
-export type ReviewBudget = { level: Level; cap: number; spent: number };
+export type ReviewBudget = { level: Level; danger?: true; cap: number; spent: number };
 
 export async function reviewBudget(home: string, identity: ProofIdentity): Promise<ReviewBudget | undefined> {
   const pin = await pinnedLevel(home, identity);
   if (!pin) return undefined;
-  return { level: pin.level, cap: capOf({ level: pin.level }), spent: (await readsSpent(home, identity)).spent };
+  return { level: pin.level, ...pin.danger ? { danger: pin.danger } : {}, cap: capOf(pin), spent: (await readsSpent(home, identity)).spent };
 }
 
 export async function pushCarry(home: string, identity: ProofIdentity, quietCommit: QuietCommit, sameTree: SameTree) {

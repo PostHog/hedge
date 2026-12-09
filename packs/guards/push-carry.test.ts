@@ -273,3 +273,28 @@ test("a push to a pull request within its review budget passes, whatever it chan
   writeFileSync(join(pr.repository, "feature.txt"), "greet each member\n");
   expect(await refusal(pr, "git commit -qam 'Greet each member' && git push origin feature")).toBeUndefined();
 });
+
+test("a danger PR keeps its extra read at the push: the push passes at its level's cap and is refused past the danger read", async () => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("non-critical", "low") });
+  await pr.commit("feature.txt", "greet\n");
+  await pr.commit("auth-token.ts", "export const token = 1;\n");
+  await pr.hedge("require", "--none", "--reason", "fixture");
+  pr.env.HEDGE_PROOF_REVIEWER = `cat >/dev/null; printf '%s' '${lensAnswer("(none)").replace("COVERED: app.ts, feature.txt, limits.test.ts", "COVERED: auth-token.ts, feature.txt")}'`;
+  expect((await pr.hedge("level")).output).toStartWith("Review level: low with a danger read (");
+  await pr.hedge("review");
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  let base = await pr.git("rev-parse", "HEAD");
+  await pr.commit("feature.txt", "greet every member\n");
+  await pr.hedge("review-start", "--scope", "final", "--base", base);
+  await finishWith(pr, "final-1", "No findings.\n");
+  await pr.git("update-ref", "refs/remotes/origin/main", "main");
+  await pr.commit("feature.txt", "greet each member\n");
+  expect(await refusal(pr, "git push origin feature")).toBeUndefined();
+
+  base = await pr.git("rev-parse", "HEAD~1");
+  await pr.hedge("review-start", "--scope", "final", "--base", base);
+  await finishWith(pr, "final-2", "No findings.\n");
+  await pr.commit("feature.txt", "greet all members\n");
+  expect(await refusal(pr, "git push origin feature")).toStartWith("Hedge blocked this push: example/product#42 has spent its review budget of 3 reads at review level low with a danger read, ");
+});

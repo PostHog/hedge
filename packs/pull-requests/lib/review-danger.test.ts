@@ -123,7 +123,8 @@ test("the correctness and security lenses ask for each bypass class the code let
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   const asked = reviewer.prompts().filter((prompt) => prompt.replace(/\s+/g, " ").includes(bypassLine));
   expect(asked.length).toBe(2);
-  expect(asked.every((prompt) => /Can an attacker turn this change|correctness/i.test(prompt))).toBe(true);
+  expect(asked.filter((prompt) => prompt.includes("Can an attacker turn this change into access")).length).toBe(1);
+  expect(asked.filter((prompt) => prompt.replace(/\s+/g, " ").includes("Boundaries: empty, single, huge, malformed")).length).toBe(1);
 });
 
 test("the help of review, review-start and level names what makes a danger PR and what it gets", async () => {
@@ -142,5 +143,19 @@ test("a rename of a danger file to a plain name keeps the PR a danger PR", async
   mkdirSync(join(pr.repository, "src/feature"), { recursive: true });
   await pr.git("mv", "src/auth/token.ts", "src/feature/greeting.ts");
   await pr.git("commit", "-q", "-m", "Rename the token file");
+  expect(await level(pr)).toStartWith("Review level: medium with a danger read (");
+});
+
+test("a first read from a subfolder, with diff.relative set, still sees the whole repository's changes", async () => {
+  const { pr } = await pullRequestChanging("src/auth/refresh.ts");
+  await pr.git("config", "diff.relative", "true");
+  expect((await pr.hedgeIn(join(pr.repository, "src/auth"), "level")).output).toStartWith("Review level: medium with a danger read (");
+});
+
+test("a danger pin stays when a later commit takes the danger file out of the PR", async () => {
+  const { pr } = await pullRequestChanging("src/auth/token.ts");
+  await readTo(pr, "src/auth/token.ts", 1);
+  await pr.git("rm", "-q", "src/auth/token.ts");
+  await pr.commit("feature.ts", "plain\n");
   expect(await level(pr)).toStartWith("Review level: medium with a danger read (");
 });
