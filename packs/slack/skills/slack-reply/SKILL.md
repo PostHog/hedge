@@ -33,12 +33,16 @@ which level is on.
 Write each reply or status to the new file that the prompt names, such as
 `slack-reply-<16 hex>.md` or `slack-status-<16 hex>.md`. Use your file tool,
 never a shell heredoc, an argument, or a file another thread could write.
-Then send that file on standard input.
+Then send that file on standard input. Save the token from the prompt once
+to the token file that the prompt names, such as
+`~/.local/state/hedge/reply-tokens/<16 hex>.txt`, the same way, and pass it
+with `--token-file`. `~` is your home folder, outside every checkout. Never
+put the token in an argument: the command refuses `--token`.
 
 Reply in the thread:
 
 ```sh
-hedge slack-reply --token <token> < slack-reply-<from the prompt>.md
+hedge slack-reply --token-file ~/.local/state/hedge/reply-tokens/<from the prompt>.txt < slack-reply-<from the prompt>.md
 ```
 
 The answer names the reply's ts, as in `Posted the reply in the Slack thread
@@ -50,7 +54,7 @@ mistake or update a progress reply (Slack notifies no one about an edit, so
 post a new reply for a final answer or a question someone must see):
 
 ```sh
-hedge slack-reply edit <message_ts> --token <token> < slack-reply-<from the prompt>.md
+hedge slack-reply edit <message_ts> --token-file ~/.local/state/hedge/reply-tokens/<from the prompt>.txt < slack-reply-<from the prompt>.md
 ```
 
 `<message_ts>` is the ts that `hedge slack-reply` printed. The edit needs a
@@ -64,21 +68,21 @@ of short follow-up replies.
 Post a reply to the channel as well as the thread:
 
 ```sh
-hedge slack-reply --broadcast --token <token> < slack-reply-<from the prompt>.md
+hedge slack-reply --broadcast --token-file ~/.local/state/hedge/reply-tokens/<from the prompt>.txt < slack-reply-<from the prompt>.md
 ```
 
 Channel posts are off by default. Use `--broadcast` only when the owner chose
 **Allow channel posts** on the private `Started` reply in Slack and asked for
 a copy in the channel. Otherwise the router answers `channel posts are not
 allowed for this thread`. To edit a reply that went to the channel, channel
-posts must still be allowed. The owner can also send any Hedge reply to the
+posts must still be allowed. The owner can also show any Hedge reply in the
 channel with the **Send reply to channel** message shortcut in Slack, without
-you.
+you. Slack then shows that same reply in the channel, with no copy.
 
 Add a reaction to the marked message, at `updates` or `live`:
 
 ```sh
-hedge slack-reply react <emoji> --token <token>
+hedge slack-reply react <emoji> --token-file ~/.local/state/hedge/reply-tokens/<from the prompt>.txt
 ```
 
 The emoji is one of `wave`, `thinking_face`, `mag`, `wrench`, `rocket`,
@@ -88,7 +92,7 @@ reaction, so add each one only once it is true.
 Create or edit the one live status message, at `live`:
 
 ```sh
-hedge slack-reply status --token <token> < slack-status-<from the prompt>.md
+hedge slack-reply status --token-file ~/.local/state/hedge/reply-tokens/<from the prompt>.txt < slack-status-<from the prompt>.md
 ```
 
 When the prompt says that Hedge already posted the status message, each
@@ -101,7 +105,7 @@ meaningful steps only.
 Unmute Hedge in the thread:
 
 ```sh
-hedge slack-reply unmute --token <token> [--key <key>]
+hedge slack-reply unmute --token-file ~/.local/state/hedge/reply-tokens/<from the prompt>.txt [--key <key>]
 ```
 
 Run it only when the owner explicitly asks you to unmute and resume posting
@@ -120,6 +124,34 @@ the unmute once. The key is 32 lowercase hexadecimal characters. It is not
 the reply token, nor any part of it.
 
 Each command takes `--help`.
+
+## Additional destinations
+
+The owner can give a T3 thread access to post in another Slack thread, or at
+the top level of a channel, with **Allow Hedge to post here** in Slack. The
+thread then gets a prompt with its own token for that destination and its
+own token file, such as
+`~/.local/state/hedge/reply-tokens/allow-<channel>-<mode>-<8 hex>.txt`. It
+is an additional destination: it does not replace a reply token you already
+have. Keep each token for its own destination.
+
+Access is quiet by default. Do not post just because you got access. Post
+there only when the owner asks you to, or after the owner said yes to the
+text.
+
+Such a token takes only two commands:
+
+- `hedge slack-reply --token-file <file> < <text file>`, without
+  `--broadcast`.
+- `hedge slack-reply edit <message_ts> --token-file <file> < <text file>`, for
+  an ordinary message that this T3 thread posted under a grant in the same
+  destination in the last 32 days.
+
+Reactions, status messages, unmute and `--broadcast` are refused with `this
+additional-destination token allows only posting and editing replies`. A
+top-level post in a channel also prints `Posted the reply in the Slack
+thread`. The access ends after 25 hours, or sooner when the owner chooses
+**Revoke access**.
 
 ## Limits
 
@@ -177,3 +209,16 @@ rate-limited`: wait before you try again, as a newer token does not help.
 - `the router does not support editing replies yet` or `the router does not
   support channel posts yet`: the router is older. Post a new reply in the
   thread instead.
+- `access revoked by owner`: the owner revoked your access to an additional
+  destination. Stop posting there.
+- `this grant only allows posting and editing replies` or `this
+  additional-destination token allows only posting and editing replies`: the
+  token is for an additional destination. Post or edit a reply only.
+- `that message was not posted by this Hedge thread under a grant here (or is
+  older than 32 days)`: post a new message instead.
+- `the router does not support additional destinations yet`: the router or
+  the hub is older, so the token for the additional destination does not
+  work.
+- `Send to Hedge thread is off on this hub`: `slack.shortcuts` is off on
+  the hub, so tokens for additional destinations are refused until it is on
+  again.

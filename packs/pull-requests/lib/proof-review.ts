@@ -23,6 +23,8 @@ ${answeredRule}`;
 
 const keptDiffLines = (value: string) => value.split("\n").slice(1).map((line) => `\n${/^[ +-]/.test(line) ? line[0] : ""}`).join("");
 
+export const plainDiff = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--src-prefix=a/", "--dst-prefix=b/"];
+
 export const reviewedDiff = (diff: string) => replaceSecrets(diff, (kind, value) => `[redacted ${kind}]${keptDiffLines(value)}`);
 
 export function capped(text: string, cap: number) {

@@ -21,10 +21,11 @@ function pagerSettings(ctx: Context, pager?: PagerHandles) {
 async function commandDeps(ctx: Context, userId: Setting<string>, emoji: Setting<string>, captureEmoji: Setting<string>, pager?: PagerHandles) {
   const { everyOn } = await import("./lib/command.ts");
   const { wait } = await import("./lib/slack.ts");
+  const { digestingSecrets } = await import("./lib/digest-writer.ts");
   return {
     ...pagerSettings(ctx, pager),
     env: process.env, home: homedir(), slackUserId: () => ctx.get(userId), slackEmoji: () => ctx.get(emoji),
-    slackCaptureEmoji: () => ctx.get(captureEmoji), secrets: ctx.secrets, stateDir: ctx.stateDir, threads: ctx.threads,
+    slackCaptureEmoji: () => ctx.get(captureEmoji), secrets: digestingSecrets(ctx.secrets, homedir()), stateDir: ctx.stateDir, threads: ctx.threads,
     print: ctx.print, now: ctx.now, sleep: (ms: number, signal?: AbortSignal) => (signal ? wait(ms, signal) : ctx.sleep(ms)), every: everyOn(ctx.sleep), readStdin: () => Bun.stdin.text(), onHub: ctx.onHub,
   };
 }
@@ -180,8 +181,7 @@ export default {
       ...hub,
       summary: "Post or edit a reply, a reaction, or a status in the Slack thread that started this T3 thread, or unmute Hedge there",
       subcommands: ["react", "status", "edit", "unmute"],
-      checkArgs: async (args) => (await import("./lib/reply-command.ts")).slackReplyArgsProblem(args),
-      prepareHubArgs: async (args) => (await import("./lib/reply-command.ts")).slackReplyHubArgs(args),
+      prepareHubArgs: async (args, io) => (await import("./lib/reply-command.ts")).slackReplyHubArgs(args, io),
       run: async (args, ctx) => (await import("./lib/reply-command.ts")).slackReply(args, { home: homedir(), stateDir: ctx.stateDir, stdin: ctx.stdin(), print: ctx.print }),
     });
     hedge.service({

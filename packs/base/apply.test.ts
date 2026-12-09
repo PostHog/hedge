@@ -66,13 +66,20 @@ const emptyPlan: Plan = {
   models: [],
 };
 
-type HookGroup ={ hooks: Array<{ command: string }> };
+type HookGroup ={ matcher?: string; hooks: Array<{ command: string }> };
 
 function installedHook(home: string, provider: "claude" | "codex", event: string) {
   const config = provider === "claude" ? JSON.parse(readFileSync(join(home, ".claude/settings.json"), "utf8")) : parseToml(readFileSync(join(home, ".codex/config.toml"), "utf8"));
   const groups = (config.hooks as Record<string, HookGroup[] | undefined>)[event];
   if (!groups?.[0]?.hooks[0]) throw new Error(`${provider} has no ${event} hook`);
   return groups[0].hooks[0].command;
+}
+
+function installedPreToolUse(home: string, provider: "claude" | "codex") {
+  const config = provider === "claude" ? JSON.parse(readFileSync(join(home, ".claude/settings.json"), "utf8")) : parseToml(readFileSync(join(home, ".codex/config.toml"), "utf8"));
+  const groups = (config.hooks as Record<string, HookGroup[] | undefined>).PreToolUse ?? [];
+  if (groups.length !== 1 || !groups[0]!.hooks[0]) throw new Error(`${provider} has no single PreToolUse hook group`);
+  return { namedTools: groups[0]!.matcher?.match(/^\^\((.*)\)\$$/)?.[1]?.split("|") ?? [], command: groups[0]!.hooks[0].command };
 }
 
 function addFixtureHook(home: string, event: string) {
@@ -97,6 +104,34 @@ describe("the Base pack's hook events", () => {
     expect(code).toBe(0);
     addFixtureHook(home, event);
     expect(await fire(home, installedHook(home, provider, event), input)).toEqual({ code: 0, stdout: `${provider} saw ${JSON.stringify(input)}` });
+  });
+
+  test.each([
+    ["claude", "Read", { file_path: "~/.config/hedge/secrets/slack/shared" }],
+    ["claude", "Grep", { pattern: "credential", path: "~/.config/hedge/secrets" }],
+    ["claude", "Glob", { pattern: "*", path: "~/.local/state/hedge/slack" }],
+    ["claude", "Bash", { command: "cat ~/.config/hedge/secrets/slack/shared" }],
+    ["codex", "Bash", { command: "cat ~/.config/hedge/secrets/slack/shared" }],
+  ] as const)("an applied home's %s PreToolUse matcher names %s, and its hook refuses the call on the Slack pairing secrets", async (provider, tool, toolInput) => {
+    const { home, code } = await appliedHome();
+    expect(code).toBe(0);
+    const installed = installedPreToolUse(home, provider);
+    expect(installed.namedTools).toContain(tool);
+    const call = { hook_event_name: "PreToolUse", tool_name: tool, tool_input: toolInput, cwd: join(home, "work") };
+    const answer = await fire(home, installed.command, call);
+    expect(JSON.parse(answer.stdout).hookSpecificOutput).toMatchObject({ hookEventName: "PreToolUse", permissionDecision: "deny" });
+  });
+
+  test.each([
+    ["Read", { file_path: "~/.local/state/hedge/settings.json" }],
+    ["Grep", { pattern: "TODO", path: "src" }],
+    ["Glob", { pattern: "**/*.ts" }],
+  ] as const)("an applied home's claude PreToolUse hook lets a %s call elsewhere through", async (tool, toolInput) => {
+    const { home } = await appliedHome();
+    const installed = installedPreToolUse(home, "claude");
+    expect(installed.namedTools).toContain(tool);
+    const answer = await fire(home, installed.command, { hook_event_name: "PreToolUse", tool_name: tool, tool_input: toolInput, cwd: join(home, "work") });
+    expect(answer).toEqual({ code: 0, stdout: "" });
   });
 });
 
