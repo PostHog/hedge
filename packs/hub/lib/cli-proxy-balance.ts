@@ -171,7 +171,7 @@ export async function balance(options: Balance): Promise<void> {
 
 export function poolChanges(credentials: Credential[]): Array<{ credential: Credential; reserve: boolean }> {
   const personal = (provider: Provider) => credentials.some((credential) => credential.provider === provider && credential.teamPlan === false && !credential.loginExpired);
-  const planUnknown = (provider: Provider) => credentials.some((credential) => credential.provider === provider && credential.teamPlan === undefined && !credential.loginExpired && !credential.blocked);
+  const planUnknown = (provider: Provider) => credentials.some((credential) => credential.provider === provider && credential.teamPlan === undefined && !credential.loginExpired && onlyWaits(credential.blocked));
   return credentials.flatMap((credential) => {
     if (credential.teamPlan === undefined || credential.reserved === undefined) return [];
     if (credential.teamPlan && !personal(credential.provider) && planUnknown(credential.provider)) return [];
@@ -241,6 +241,7 @@ function statusType(file: AuthFile): unknown {
   catch { return undefined; }
 }
 
+const onlyWaits = (blocked: string | false) => !blocked || blocked.split(", ").every((reason) => reason === "unavailable" || waitBlocks.includes(reason));
 const knownBlock = (code: unknown) => (typeof code === "string" && knownBlocks.has(code) ? code : "unavailable");
 
 function blocked(file: AuthFile): string | false {
