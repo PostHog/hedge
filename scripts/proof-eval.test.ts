@@ -164,12 +164,16 @@ test("--prompt verify sends the real verify prompt with the fixes of the case's 
   expect(report).toMatchObject({ prompt: "verify", summary: { cleanRate: 1, falseBlocks: 0 } });
 });
 
-test("a verify read blocks on a reopened fix at its finding's line and on an anchored blocker, never on notes or an unanchored blocker", async () => {
+test("a verify read blocks on a reopened fix at its finding's line or a line its evidence names, and on an anchored blocker, never on notes or an unanchored blocker", async () => {
   const added = 'return input.split(",").map((part) => part.trim());';
   evalCase("reopened", { verdict: "blocks", mustFind: [{ at: "src/parse.ts:11", what: "Tabs stay", critical: true }] });
   answer("reopened", "VERIFY:\n- open 3.1 | tabs stay at src/parse.ts:11\nNOTES:\n- src/parse.ts:40 | naming");
   evalCase("induced", { verdict: "blocks", mustFind: [{ at: "src/parse.ts:12", what: "Empty parts stay" }] });
   answer("induced", `VERIFY:\n- closed 3.1\nBLOCKERS:\n- blocker | src/parse.ts:12 | Empty parts stay | data loss | anchor: ${added}`);
+  evalCase("reopened-elsewhere", { verdict: "blocks", mustFind: [{ at: "src/parse.ts:30", what: "Tabs stay at the caller", critical: true }] });
+  answer("reopened-elsewhere", "VERIFY:\n- open 3.1 | the caller at src/parse.ts:30 still passes tabs through, and src/parse.ts:31 too");
+  evalCase("reopened-clean", { verdict: "clean" });
+  answer("reopened-clean", "VERIFY:\n- open 3.1 | tabs stay at src/parse.ts:30");
   evalCase("unanchored", { verdict: "clean" });
   answer("unanchored", "VERIFY:\n- closed 3.1\nBLOCKERS:\n- blocker | src/parse.ts:30 | Old code | why | anchor: const untouched = 1;");
 
@@ -180,6 +184,8 @@ test("a verify read blocks on a reopened fix at its finding's line and on an anc
   expect(byId.reopened).toMatchObject({ verdict: "blocks", found: ["src/parse.ts:11"], falseBlocks: 0 });
   expect(byId.induced).toMatchObject({ verdict: "blocks", found: ["src/parse.ts:12"] });
   expect(byId.unanchored).toMatchObject({ verdict: "clean", falseBlocks: 0 });
+  expect(byId["reopened-elsewhere"]).toMatchObject({ verdict: "blocks", found: ["src/parse.ts:30"] });
+  expect(byId["reopened-clean"]).toMatchObject({ verdict: "blocks", falseBlocks: 1 });
 });
 
 test("a verify answer the real parser cannot read fails the read with its cause", async () => {

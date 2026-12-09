@@ -15,7 +15,7 @@ export type EvalCase = {
   reads: FinishedRead[]; mustFind: Labelled[]; mustNotRaise: Labelled[]; verdict: "clean" | "blocks";
 };
 type Place = { file: string; line: number };
-type Finding = { place?: Place; blocks: boolean };
+type Finding = { places: Place[]; blocks: boolean };
 type Reviewer = { build: (evalCase: EvalCase, setting: { diffFile: string; home: string; rubric: string }) => string; findings: (answer: string, evalCase: EvalCase) => Finding[] | string };
 
 const lineWindow = 5;
@@ -32,13 +32,13 @@ const finalRead: Reviewer = {
 
 const saysNoFindings = /\bno findings\b/i;
 
-function listedFindings(answer: string): Finding[] | undefined {
+function listedFindings(answer: string, morePlaces: (text: string) => Place[] = () => []): Finding[] | undefined {
   const items = answeredFindings(answer, "").findings.filter(({ note }) => !note).map(({ text, test }) => {
     const fields = fieldsOutsideCode(text) ?? [text];
-    return { test, place: placeIn(fields.join(" | ")), severity: statedSeverity(fields) };
+    return { text, test, place: placeIn(fields.join(" | ")), severity: statedSeverity(fields) };
   });
   const readable = items.length ? items.every(({ test, place, severity }) => test ? place : severity) : saysNoFindings.test(answer);
-  return readable ? items.map(({ place, severity }) => ({ place, blocks: severity === "blocker" || severity === "major" })) : undefined;
+  return readable ? items.map(({ text, place, severity }) => ({ places: [...place ? [place] : [], ...morePlaces(text)], blocks: severity === "blocker" || severity === "major" })) : undefined;
 }
 
 const fixesOf = (evalCase: EvalCase) => submittedFixes(evalCase.reads.slice(-1));
@@ -49,7 +49,9 @@ const verifyRead: Reviewer = {
     const fixes = fixesOf(evalCase);
     const parsed = parseVerify(answer, fixes.map(({ id }) => id));
     if ("malformed" in parsed) return `the verify read gave no readable verdict (${parsed.malformed})`;
-    return listedFindings(verifiedFindings(parsed, fixes, reviewedDiff(evalCase.diff))) ?? "the stored verify read lists no findings";
+    const evidence = new Map(parsed.verdicts.flatMap(({ id, open }) => open === undefined ? [] : [[id, placesIn(open)] as const]));
+    const reopened = (text: string) => evidence.get(/\bopen (\S+):/.exec(text)?.[1] ?? "") ?? [];
+    return listedFindings(verifiedFindings(parsed, fixes, reviewedDiff(evalCase.diff)), reopened) ?? "the stored verify read lists no findings";
   },
 };
 
@@ -57,24 +59,25 @@ const reviewers: Record<string, Reviewer> = { final: finalRead, verify: verifyRe
 
 class UsageError extends Error {}
 
-function placeIn(text: string): Place | undefined {
-  const match = /(?<![\w./@-])([\w./@-]*[\w@-]):(\d+)/.exec(text);
-  return match ? { file: match[1]!, line: Number(match[2]) } : undefined;
-}
+const placePattern = /(?<![\w./@-])([\w./@-]*[\w@-]):(\d+)/g;
+
+const placesIn = (text: string): Place[] => [...text.matchAll(placePattern)].map((match) => ({ file: match[1]!, line: Number(match[2]) }));
+
+const placeIn = (text: string): Place | undefined => placesIn(text)[0];
 
 const sameFile = (one: string, other: string) => one === other || one.endsWith(`/${other}`) || other.endsWith(`/${one}`);
 
-function near(place: Place | undefined, item: Labelled) {
+function near(places: Place[], item: Labelled) {
   const labelled = placeIn(item.at);
-  return Boolean(place && labelled && sameFile(place.file, labelled.file) && Math.abs(place.line - labelled.line) <= (item.window ?? lineWindow));
+  return Boolean(labelled && places.some((place) => sameFile(place.file, labelled.file) && Math.abs(place.line - labelled.line) <= (item.window ?? lineWindow)));
 }
 
 const tokensOf = (usage: Usage | undefined) => usage?.total ?? (usage?.input ?? 0) + (usage?.output ?? 0);
 
 export function scoreRead(evalCase: EvalCase, findings: Finding[]) {
   const blocking = findings.filter(({ blocks }) => blocks);
-  const isFound = (item: Labelled) => blocking.some(({ place }) => near(place, item));
-  const isFalse = ({ place }: Finding) => evalCase.verdict === "clean" || evalCase.mustNotRaise.some((item) => near(place, item));
+  const isFound = (item: Labelled) => blocking.some(({ places }) => near(places, item));
+  const isFalse = ({ places }: Finding) => evalCase.verdict === "clean" || evalCase.mustNotRaise.some((item) => near(places, item));
   return {
     verdict: blocking.length ? "blocks" : "clean",
     found: evalCase.mustFind.filter(isFound).map(({ at }) => at),
