@@ -174,17 +174,18 @@ async function presentReads(home: string, identity: ProofIdentity, dropping: str
   return { own, reads: [...reads, ...elsewhere], elsewhere: elsewhere.length };
 }
 
-const capGrantPath = (home: string, identity: ProofIdentity) => join(pullRequestDirectory(home, identity), "cap-era.json");
+const capGrant = "cap-era.json";
 
 async function freeReads(home: string, identity: ProofIdentity, reads: CapRead[]) {
-  const grant = await readJson<{ old?: unknown } | undefined>(capGrantPath(home, identity), undefined);
-  if (grant) return new Set(Array.isArray(grant.old) ? grant.old.filter((old) => typeof old === "string") : []);
+  const grants = (await Promise.all((await spellingsOf(home, identity)).map((directory) => readJson<{ old?: unknown } | undefined>(join(directory, capGrant), undefined)))).filter((grant) => grant !== undefined);
+  if (grants.length) return new Set(grants.flatMap(({ old }) => Array.isArray(old) ? old.filter((reservation) => typeof reservation === "string") : []));
   return new Set(reads.some(({ marked }) => marked) ? [] : reads.map(({ reservation }) => reservation));
 }
 
 async function grantCapEra(home: string, identity: ProofIdentity) {
+  for (const directory of await spellingsOf(home, identity)) if (existsSync(join(directory, capGrant))) return;
   const old = await freeReads(home, identity, (await presentReads(home, identity)).reads);
-  try { await writeFile(capGrantPath(home, identity), JSON.stringify({ old: [...old] }) + "\n", { flag: "wx", mode: 0o600 }); }
+  try { await writeFile(join(pullRequestDirectory(home, identity), capGrant), JSON.stringify({ old: [...old] }) + "\n", { flag: "wx", mode: 0o600 }); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
 }
 
