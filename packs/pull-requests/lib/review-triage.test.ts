@@ -7,6 +7,7 @@ const rule = [
   "Triage each finding by this rule:",
   "- Fix only a blocker or major whose trigger a normal user meets, such as at a security boundary or on hostile input the code reaches. Name the trigger.",
   "- Reject every other finding in one line that says why its trigger does not hold. No fix, no test.",
+  "- A round-1 TESTS item asks to rewrite or delete a test. Fix it when that is cheap, and never reject it only because it has no severity. It is never a blocker.",
   "- After read 2, add no new mechanism for a finding: revert the fix, cut the scope, or answer known.",
   "- Fix everything from one read, get CI green on it, then run one verify read.",
   "- NOTES, minors, nits, and TESTS items after round 1 need no answer.",
