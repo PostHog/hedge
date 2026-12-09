@@ -63,7 +63,8 @@ const overrideHelp = `The PR's review level, which hedge proof level prints, set
 high, round 1 included, whoever set the level. ${dangerHelp} Every read counts, clean reads included, in every phase and every mode,
 and the cap is checked on every new reservation; a retry of a reserved read reuses its slot. Every spelling of the
 repository reads and writes the PR's one set of review records; a dropped read and a final read of a merge of the base
-that resolved a conflict count for nothing. No agent read runs past the cap. At the cap, revert the unread production
+that resolved a conflict count for nothing. Reads that a Hedge engine without the cap left on a PR count for nothing:
+the PR's first read under the cap frees them once, and every read after it counts. No agent read runs past the cap. At the cap, revert the unread production
 commits, list each open non-blocking major under "## Known issues" and answer it "<n>. known: <why>"; an open blocker
 holds the merge.
 Only the user's --override runs a read past the cap, or a later round with --scope full: in mode supervised, when hedge

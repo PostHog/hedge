@@ -108,7 +108,7 @@ async function reserve(reviews: string, name: string, record: object, { lock, no
   await mkdir(temporary, { mode: 0o700 });
   try {
     await lock?.(temporary);
-    await writeFile(join(temporary, "round.json"), JSON.stringify({ ...record, ...pullHead ? { pullHead } : {}, ...panel ? { panel } : {}, ...pin ? { pin } : {}, reservationId: crypto.randomUUID(), startedAt: now().toISOString() }) + "\n", { flag: "wx", mode: 0o600 });
+    await writeFile(join(temporary, "round.json"), JSON.stringify({ ...record, ...pullHead ? { pullHead } : {}, ...panel ? { panel } : {}, ...pin ? { pin } : {}, capped: true, reservationId: crypto.randomUUID(), startedAt: now().toISOString() }) + "\n", { flag: "wx", mode: 0o600 });
     await rename(temporary, join(reviews, name));
     return true;
   } catch (error) {
@@ -128,9 +128,11 @@ function finalReadPhase(value: string): FinalReadPhase {
   return value as FinalReadPhase;
 }
 
-type Spent = { spent: number; names: string[]; reservations: string[]; finished: string[] };
-type ReservedAs = { reservationId?: string; startedAt?: string; commit?: string; scope?: string; phase?: FinalReadPhase; conflictRead?: boolean };
+type CapRead = { reservation: string; spends: boolean; marked: boolean };
+type Spent = { reads: CapRead[]; names: string[]; reservations: string[]; finished: string[] };
+type ReservedAs = { reservationId?: string; startedAt?: string; commit?: string; scope?: string; phase?: FinalReadPhase; conflictRead?: boolean; capped?: unknown };
 const reservationOf = ({ reservationId, startedAt, commit, scope, phase }: ReservedAs) => JSON.stringify([reservationId, startedAt, commit, scope, phase]);
+const capReadOf = (round: ReservedAs): CapRead => ({ reservation: reservationOf(round), spends: !round.conflictRead, marked: "capped" in round });
 
 export async function savedFindings(directory: string) {
   try { return await readFile(join(directory, "findings.md"), "utf8"); }
@@ -142,10 +144,10 @@ async function reviewsSpent(reviews: string, dropping: string[] = []): Promise<S
     const round = await readJson<ReservedAs | undefined>(join(reviews, name, "round.json"), undefined);
     if (!round) return undefined;
     const finished = await savedFindings(join(reviews, name)) !== undefined;
-    return { name, reservation: reservationOf(round), finished, spends: !round.conflictRead };
+    return { name, finished, ...capReadOf(round) };
   }));
   const present = rounds.filter((round) => round !== undefined).sort((a, b) => a.name.localeCompare(b.name));
-  return { spent: present.filter(({ spends }) => spends).length, names: present.map(({ name }) => name), reservations: present.map(({ reservation }) => reservation), finished: present.filter(({ finished }) => finished).map(({ name }) => name) };
+  return { reads: present.map(({ reservation, spends, marked }) => ({ reservation, spends, marked })), names: present.map(({ name }) => name), reservations: present.map(({ reservation }) => reservation), finished: present.filter(({ finished }) => finished).map(({ name }) => name) };
 }
 
 async function otherStores(home: string, identity: ProofIdentity) {
@@ -166,10 +168,31 @@ const inodeOf = (path: string) => stat(path, { bigint: true }).then(({ dev, ino 
 
 const reservationsIn = async (reviews: string) => (await Promise.all((await reviewNames(reviews)).map((name) => readJson<ReservedAs | undefined>(join(reviews, name, "round.json"), undefined)))).filter((round) => round !== undefined);
 
+async function presentReads(home: string, identity: ProofIdentity, dropping: string[] = []) {
+  const { reads, ...own } = await reviewsSpent(join(pullRequestDirectory(home, identity), "reviews"), dropping);
+  const elsewhere = (await Promise.all((await otherStores(home, identity)).map(reservationsIn))).flat().map(capReadOf);
+  return { own, reads: [...reads, ...elsewhere], elsewhere: elsewhere.length };
+}
+
+const capGrant = "cap-era.json";
+
+async function freeReads(home: string, identity: ProofIdentity, reads: CapRead[]) {
+  const grants = (await Promise.all((await spellingsOf(home, identity)).map((directory) => readJson<{ old?: unknown } | undefined>(join(directory, capGrant), undefined)))).filter((grant) => grant !== undefined);
+  if (grants.length) return new Set(grants.flatMap(({ old }) => Array.isArray(old) ? old.filter((reservation) => typeof reservation === "string") : []));
+  return new Set(reads.some(({ marked }) => marked) ? [] : reads.map(({ reservation }) => reservation));
+}
+
+async function grantCapEra(home: string, identity: ProofIdentity) {
+  for (const directory of await spellingsOf(home, identity)) if (existsSync(join(directory, capGrant))) return;
+  const old = await freeReads(home, identity, (await presentReads(home, identity)).reads);
+  try { await writeFile(join(pullRequestDirectory(home, identity), capGrant), JSON.stringify({ old: [...old] }) + "\n", { flag: "wx", mode: 0o600 }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+}
+
 async function readsSpent(home: string, identity: ProofIdentity, dropping: string[] = []) {
-  const spent = await reviewsSpent(join(pullRequestDirectory(home, identity), "reviews"), dropping);
-  const elsewhere = (await Promise.all((await otherStores(home, identity)).map(reservationsIn))).flat();
-  return { ...spent, spent: spent.spent + elsewhere.filter((round) => !round.conflictRead).length, elsewhere: elsewhere.length };
+  const { own, reads, elsewhere } = await presentReads(home, identity, dropping);
+  const free = await freeReads(home, identity, reads);
+  return { ...own, spent: reads.filter(({ reservation, spends }) => spends && !free.has(reservation)).length, elsewhere };
 }
 
 export const readsOf = async (home: string, identity: ProofIdentity) => {
@@ -307,6 +330,7 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
   return reserveWeighed(reviews, lockBudget, snapshot, permitRead, async ({ dropping }, { conflictRead, pastBudget, from: readFrom }) => {
     await requireSamePin(identity, stamping.pin, stamping.pinNow);
     for (const name of dropping) if (!await dropUnanswered!(join(reviews, name))) throw new Error(`The reviews changed while this one weighed the budget. ${weighAgain}`);
+    await grantCapEra(home, identity);
     const taken = new Set([...await reviewNames(reviews), ...(await entries(droppedDirectory(reviews))).filter((entry) => droppedEntry.test(entry)).map(droppedName)]);
     let read = 1;
     while (taken.has(finalReadPrefix + read)) read++;
@@ -353,6 +377,7 @@ async function startRound(home: string, identity: ProofIdentity, reviews: string
   };
   return reserveWeighed(reviews, lockBudget, snapshot, permitRound, async ({ round }, { pastBudget }) => {
     await requireSamePin(identity, stamping.pin, stamping.pinNow);
+    await grantCapEra(home, identity);
     await reserveDecided(reviews, String(round), { ...identity, round, scope, base, from, ...forkBase ? { forkBase } : {}, ...pastBudget ? { pastBudget } : {}, capturedBy }, decision, stamping);
     return { round, id: String(round), directory: join(reviews, String(round)), ...pastBudget ? { pastBudget } : {} };
   });
