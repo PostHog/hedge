@@ -241,6 +241,7 @@ describe("a reply token for a T3 thread", () => {
   });
 
   const reactLine = /hedge slack-reply react <emoji> --token-file ~\/\.local\/state\/hedge\/reply-tokens\/[0-9a-f]{16}\.txt\n/;
+  const editLine = /hedge slack-reply edit <message_ts> --token-file ~\/\.local\/state\/hedge\/reply-tokens\/[0-9a-f]{16}\.txt with the new text/;
   const statusLine = /hedge slack-reply status --token-file ~\/\.local\/state\/hedge\/reply-tokens\/[0-9a-f]{16}\.txt < (slack-status-[0-9a-f]{16}\.md)\n/;
   const askAll = "Ask Nora Example before anything other people see: Slack messages, GitHub comments, pushes, or PRs.";
   const askGitHub = "Ask Nora Example before GitHub comments, pushes, or PRs, unless Nora Example's task already asks for them.";
@@ -274,6 +275,7 @@ describe("a reply token for a T3 thread", () => {
       for (const part of [askGitHub, linkRule, mentionRule, untrusted, "Read the slack-reply skill for every command and its limits.", "When a follow-up gives you a new token, save it to the new file the follow-up names, and use that file from then on."]) expect(prompt).toContain(part);
       if (kind === "reaction") expect(prompt).toContain(reactionData);
       expect([prompt.includes("Investigate first"), reactLine.test(prompt), statusLine.test(prompt)]).toEqual([verbosity === "quiet", verbosity !== "quiet", verbosity === "live"]);
+      expect([prompt.includes("With the same token file:"), editLine.test(prompt)]).toEqual([verbosity !== "quiet", true]);
       if (verbosity === "quiet") expect(prompt).toContain(`Post in Slack only when ${asked}`);
       if (verbosity === "updates") expect(prompt).toContain(`Post a full answer only when ${asked}`);
       if (verbosity === "live") expect(prompt).toContain("Hedge already posted the status message, which says it is working on it, so each status you send edits it in place.");
@@ -1168,6 +1170,7 @@ describe("hedge slack-reply", () => {
     expect(await reply.run(["--help"])).toBe(0);
     expect(reply.printed.join("\n")).toContain("Usage: hedge slack-reply --token-file <file> [--broadcast], with the reply on standard input");
     expect(reply.printed.join("\n")).toContain("After any other answer, Slack may show the reply, so read the Slack thread before you post again.");
+    expect(reply.printed.join("\n")).toContain("The token never goes in an argument. --token-file - reads it from the first line of standard input.");
   });
 
   test.each([

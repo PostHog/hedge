@@ -361,7 +361,7 @@ describe("slack-reply on a node, checked before SSH", () => {
     const node = nodeRig();
 
     await node.run(args);
-    expect(node.calls.map(({ line }) => line.endsWith(` slack-reply ${args.join(" ")}`))).toEqual([true]);
+    expect(node.calls.map(({ line, stdin }) => [line.endsWith(` slack-reply ${args.join(" ")}`), stdin])).toEqual([[true, undefined]]);
   });
 
   const unreadable = "Hedge did not post the reply: Hedge could not read the token file. Save the token from the prompt of your thread to the file the prompt names, with your file tool, and pass that file with --token-file.";
@@ -411,6 +411,7 @@ describe("slack-reply on a node, checked before SSH", () => {
 
     expect(await node.run(["--token-file", "-"], `${token}${" ".repeat(17)}\nhi`)).toEqual([2, [wrongToken]]);
     expect(await node.run(["--token-file", "-"], `${token}\n${"x".repeat(16 * 1024 + 1)}`)).toEqual([1, ["Hedge did not post the reply: standard input holds more than 16 KiB."]]);
+    expect((await node.run(["react", "rocket", "--token-file", "-"], `${token}\n${"x".repeat(64)}`))[0]).toBe(1);
     expect(node.calls).toEqual([]);
   });
 
