@@ -83,6 +83,8 @@ test("in mode full an agent opens no read past the cap, not even when the gate f
   const refused = await refusal(pr.hedge(...next));
   expect(refused).toContain(spent(3, "medium"));
   expect(refused).toContain(capCard);
+  expect(refused).toContain("No agent read runs past the cap in mode full (hedge mode show).");
+  expect(refused).not.toContain("Stop here, or ask the user");
   expect(refused).not.toContain("--agent");
   expect(await refusal(pr.hedge(...next, "--agent", "the gate fails only on HEAD"))).toContain("--agent");
   expect(await refusal(pr.hedge(...next, "--standing", "the gate fails only on HEAD"))).toContain("--standing");
@@ -117,6 +119,8 @@ test("in mode supervised, at the cap the refusal asks the user's --override card
   expect(refused).toContain(spent(2, "low"));
   expect(refused).toContain(capCard);
   expect(refused).toContain(noRecreate);
+  expect(refused).toContain("Stop here, or ask the user for one --override read instead of closing and recreating the PR.");
+  expect(refused).not.toContain("No agent read runs past the cap");
 
   pr.choose("Run one more round");
   reviewer.answer(clean);
@@ -259,4 +263,15 @@ test("the help of review and review-start names the cap of each level and no age
     expect(help).not.toContain("--agent");
     expect(help).not.toContain("confirmation read");
   }
+});
+
+test("under the cap a later --scope full round without the user's --override is refused and names the fixes round to run", async () => {
+  const { pr } = await pullRequestAt("medium", "non-critical", "full");
+  const first = await panel(pr);
+  await pr.commit("feature.ts", "greet by name\n");
+
+  const refused = await refusal(pr.hedge("review-start", "--scope", "full"));
+
+  expect(refused).toBe(`Round 2 needs --scope fixes --base ${first}, the commit of round 1. With the user's --override, --scope full reviews the whole PR diff again`);
+  expect(existsSync(join(pr.pullRequest, "reviews", "2"))).toBe(false);
 });
