@@ -90,7 +90,7 @@ High: the loop also ends at the first round that finds no blocker or major the P
 non-blocking major may be listed under "## Known issues" and answered "<n>. known: <why>" (an open blocker still holds the merge).
 Never close and recreate a PR or split a small fix into a stack to reset a spent read budget.`;
 
-const earlierHelp = `Every read by one reviewer, a final read included, gets the earlier findings with their answers, each named
+const earlierHelp = `Every full read by one reviewer gets the earlier findings with their answers, each named
 <round>.<n>, such as final-2.1, and the oldest left out past ${historyCap.toLocaleString("en")} characters. The reviewer marks a finding that repeats one answered
 rejected or known minor, with [answered <round>.<n>], while the answer still holds; such a finding needs no answer, and
 the read can count as clean. A tagged TESTS item still gets an answer. A repeat of a fixed finding keeps its severity.
@@ -273,7 +273,7 @@ runs again with the lenses it started with when you pass no --lens.
 row for a PR that Claude wrote, and the review-codex row for a PR that Codex wrote when the table has one, else the
 review row. On the both plan that reviewer is the family that did not write the PR; on a single plan it is a fresh
 session of that provider. A Claude reviewer gets only the Read, Grep, and Glob tools. A Codex reviewer runs without the
-Codex sandbox, which cannot start where Linux refuses user namespaces, and its prompt tells it to work read-only. hedge builds the prompt from the diff, the PR title and description, and the coding
+Codex sandbox, which cannot start where Linux refuses user namespaces, and its prompt tells it to work read-only. hedge builds the prompt of a full read from the diff, the PR title and description, and the coding
 standards in ~/.agents/guides/coding-standards.md, and saves the reviewer's answer as the findings. hedge checks each
 finding's anchor against the diff and prints the result after the findings; it keeps it apart, in anchors.md. Answer them with hedge proof respond. Scope and --base work as for
 review-start. When the reviewer gives no answer, the round stays reserved and the next hedge proof review on the same
@@ -309,8 +309,9 @@ lenses; :same or :other moves a failed lens to the family that is up when the ot
 is done, hedge joins the answers under one heading per lens as the round's findings. At review level low the
 lenses run as one combined lens. Each reviewer runs without the user's settings, hooks, memory, and MCP servers, and
 hedge keeps its token use as usage in lenses/<name>.json, or in round.json for one reviewer.
-A final read, --scope final, reads every fix from the commit of the first panel round to HEAD with the Correctness
-lens.
+A final read, --scope final, is a verify read: it reads the delta from --base to HEAD and the findings answered
+fixed since, gives a verdict on each fix, and lists blockers on changed lines only, without a lens, rubric, PR body or
+earlier answers.
 When the merge-risk callout marks the PR critical in its Tier line or a one-way door, its first final read needs
 mutation-sweep evidence at HEAD. Each changed production hunk from the merge base to HEAD, without the hunks that only
 delete lines, needs a line "killed <path>:<line> by <test>" whose line is in that hunk, or "equivalent <path>:<line>
