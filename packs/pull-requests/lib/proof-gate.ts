@@ -14,7 +14,7 @@ import { isAttachmentRecord } from "./proof-publish.ts";
 import { ledgerRoot } from "./proof-store.ts";
 import { receiptMarker } from "./proof-receipt.ts";
 import { baseRefs, cleanBaseMerge, diffOf, mergeBase, pullRequestTemplate, remotesOf, topLevel } from "./proof-checkout.ts";
-import { gitCommitReader, quietCommitIn, sameTreeIn, testOnlyRange } from "./proof-delta.ts";
+import { gitCommitReader, quietCommitIn, revertsIn, sameTreeIn, testOnlyRange } from "./proof-delta.ts";
 import { isCommitSha, measureGrowth, type Growth } from "./proof-end-table.ts";
 import { autonomyOf } from "./proof-autonomy.ts";
 import { gatesOnCandidate, isCandidate } from "./proof-candidate.ts";
@@ -265,11 +265,12 @@ async function judgeHead(head: ProofIdentity, checked: Checked, context: Judging
   return { code: 1, lines, covered: "", judge: verdict(lines), reason };
 }
 
-async function judgeDiff(head: ProofIdentity, known: Omit<JudgeInput, "cwd" | "from" | "diff" | "testOnly" | "template">, row: ModelRow, context: JudgingContext, initial: PullReader, directory: string, failLimit = numberSetting("pull-requests.reviewCeiling", context.env)) {
+async function judgeDiff(head: ProofIdentity, known: Omit<JudgeInput, "cwd" | "from" | "diff" | "testOnly" | "reverts" | "template">, row: ModelRow, context: JudgingContext, initial: PullReader, directory: string, failLimit = numberSetting("pull-requests.reviewCeiling", context.env)) {
   const { cwd, env, run, now, lock } = context;
   const from = mergeBase(head, run, initial);
-  const testOnly = testOnlyRange(gitCommitReader(run, () => baseRefs(head, run, initial)), from, known.commit);
-  return judge({ ...known, cwd: topLevel(run) ?? cwd, from, diff: diffOf(from, known.commit, run), testOnly, template: pullRequestTemplate(from, run) }, {
+  const reader = gitCommitReader(run, () => baseRefs(head, run, initial));
+  const testOnly = testOnlyRange(reader, from, known.commit);
+  return judge({ ...known, cwd: topLevel(run) ?? cwd, from, diff: diffOf(from, known.commit, run), testOnly, reverts: revertsIn(reader, from, known.commit), template: pullRequestTemplate(from, run) }, {
     ask: (request) => askModel("judge", row, request, env, reviewLimit(env)), model: modelLabel("judge", row, env),
     directory, commit: known.commit, now: now?.() ?? new Date(), failLimit,
     serialize: async (step) => { await mkdir(directory, { recursive: true, mode: 0o700 }); return withRoundLock(directory, await lock(), step); },

@@ -93,8 +93,8 @@ started later, or when its lock file stays empty for a minute. A new review read
 under the lock of the PR's reviews directory, which is taken over by the same rule, and runs its git and GitHub reads
 outside it; when another review starts or ends meanwhile, it stops and asks you to run it again.
 Low: the combined panel and up to two final reads before --agent; the PR's first panel runs even when earlier reads spent the budget.
-High: the loop also ends at the first round that finds no blocker or major the PR introduced. Once the base budget is spent,
-non-blocking majors may be listed under "## Known issues" and answered "<n>. known: <why>" (an open blocker still holds the merge).
+High: the loop also ends at the first round that finds no blocker or major the PR introduced. At any read, a
+non-blocking major may be listed under "## Known issues" and answered "<n>. known: <why>" (an open blocker still holds the merge).
 Never close and recreate a PR or split a small fix into a stack to reset a spent read budget. One final read still runs at any budget: of a HEAD whose commits since the last read are
 only clean base merges and quiet commits, past what the gate carries, that change files of the PR.`;
 
@@ -399,9 +399,9 @@ final read that hedge dropped unanswered, with its cause.`,
     usage: "respond --round <number|final-n> <responses.md>",
     summary: `Save your answer to each finding of a finished review: fixed in which commit, or rejected and why. Number the
 answers by the list that hedge proof review and hedge proof show print under "Answer each finding by these numbers",
-never by counting findings.md yourself. One line each, such as "1. fixed in 1a2b3c4: <how>" or "2. rejected: <why>". Once
-the reads of the review level are spent, "3. known: <why>" answers a finding that the PR body lists by its file:line under Known
-issues; a known blocker holds the merge. In a review with a FINDINGS block, the block runs to the next TESTS line or
+never by counting findings.md yourself. One line each, such as "1. fixed in 1a2b3c4: <how>" or "2. rejected: <why>". At
+any read, "3. known: <why>" answers a finding that the PR body lists by its file:line under Known issues; a blocker is
+never known, and a known blocker holds the merge. In a review with a FINDINGS block, the block runs to the next TESTS line or
 unindented COVERED line, and prose outside FINDINGS and TESTS is no finding. An answer numbered past the last finding is refused, and so is a code fence, also one that
 opens a list item: quote an earlier answer with > and write code in single
 backticks. The gate fails while a finding has no answer. A new call replaces the earlier answer. A final read takes the id that review-start printed. The judge in hedge proof gate checks
@@ -412,7 +412,7 @@ each answer against HEAD.`,
       const { print, home, cwd } = context;
       if (files.length !== 1) throw usageError("respond", "Pass one responses file");
       const head = identity();
-      print(await respondToReview(home, head, roundId(required(options, "--round", "respond")), resolve(cwd, files[0]!), async () => limitsOf(await gradedLevel(head, context)), (reviews, step) => withLevelLock(reviews, head, context, step)));
+      print(await respondToReview(home, head, roundId(required(options, "--round", "respond")), resolve(cwd, files[0]!), (reviews, step) => withLevelLock(reviews, head, context, step)));
       return 0;
     },
   },

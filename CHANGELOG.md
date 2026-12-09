@@ -6,6 +6,20 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### The proof judge fails only what holds a merge, and risk is a report on the merge card
+
+- The judge's risk answer no longer fails the gate. The gate prints it as
+  `judge risk: report: agrees` or `disagrees`, and the merge card shows it.
+- The review question fails only on an open blocker, a `fixed` answer that
+  the code at HEAD does not hold, or saved findings that read as the
+  author's own notes. The quality question rates high only a bug, data loss
+  or a security hole on a changed line that a user's input reaches.
+- A stored judge run is scored again under this rule, so a run that failed
+  only on risk passes and spends no judge budget.
+- `hedge proof respond` takes a `known` answer at any read. A blocker is
+  never known: answered known, it stays open.
+- The judge is told each exact revert of a PR commit as a fact.
+
 ### The Slack router tells a person about each new pairing
 
 - After each new pairing, the first one too, the bot sends the person a

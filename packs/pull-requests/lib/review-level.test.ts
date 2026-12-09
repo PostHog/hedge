@@ -324,7 +324,7 @@ test("at review level high the panel adds the security lens, and the PR is done 
   expect((await pr.hedge("gate")).code).toBe(0);
   await expect(pr.hedge("review", "--scope", "fixes", "--base", last.reviewed)).rejects.toThrow("found no bug in production code that the PR introduced, so the review loop stops");
   writeFileSync(join(pr.repository, "responses.md"), "1. known: listed under Known issues\n");
-  await expect(pr.hedge("respond", "--round", "final-1", "responses.md")).rejects.toThrow("Answer a finding \"known\" only once the review budget of 5 reads at review level high is spent; 3 ran");
+  expect((await pr.hedge("respond", "--round", "final-1", "responses.md")).code).toBe(0);
 });
 
 function germanGit(pr: Checkout) {
