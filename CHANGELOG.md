@@ -6,6 +6,22 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### `scripts/proof-eval.ts` reads each case with no host state
+
+- Each read runs with a throwaway `HOME`, an empty Git global config, and
+  its own `CODEX_HOME`. That `config.toml` keeps only the host's model
+  provider, with `$HOME` set to the real home. It has no hooks, no MCP
+  servers, and no `notify`. The reader gets no `HEDGE_` variable except the
+  proof read's own retry and reviewer settings, and no `XDG_` or
+  `GIT_CONFIG` variable.
+- When the case's commit has a Bun lockfile, the runner runs
+  `bun install --frozen-lockfile` in the worktree before the read. It uses
+  the host's Bun cache. A failed install fails the read and gives its cause.
+- With `--checkout`, the runner refuses to run (exit 2) when a case's earlier
+  reads name a commit that was made after the case's commit: a commit that
+  is not its ancestor and has a later commit date. An older commit that a
+  rebase left behind passes. The refusal names each case and commit.
+
 ### `scripts/proof-eval.ts --checkout` reads each case in a checkout at its commit
 
 - `--checkout <folder>` names a Git checkout of the cases' repository. For
