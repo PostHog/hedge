@@ -6,15 +6,13 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
-### Every read after round 1 is a verify read
+### The Slack bridge refuses a canvas write that holds a hub secret
 
-- A read after round 1 gets the delta since the latest reviewed commit and the
-  findings answered `fixed` since, with no lens, rubric or history. It closes
-  or reopens each fix, and hunts for a bug that the delta's own added lines
-  bring in.
-- Its answer has three blocks: `VERIFY`, with one `closed` or `open` line per
-  fix, `BLOCKERS`, and `NOTES`, which need no answer. A malformed answer is
-  asked again once, then saved as `unreadable` with every fix open.
+- `slack_create_canvas` and `slack_update_canvas` are refused when the
+  call holds a value of the hub's Slack pairing, plain or encoded. On a hub
+  with the Slack bridge, the MCP gateway's container reads only salted
+  digests of those values, from `~/.local/share/hedge/secret-digests/`,
+  read-only. No secret value enters the container.
 
 ### The proof judge fails only what holds a merge, and risk is a report on the merge card
 
