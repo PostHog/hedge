@@ -225,6 +225,20 @@ test("a team plan in the shared pool stays there while the plan of a signed-in s
   expect(lines.filter((line) => line.includes("reserved for security/"))).toEqual([]);
 });
 
+test("a personal subscription that the proxy skips until its billing is fixed does not keep a team plan reserved", async () => {
+  const unpaid = { status: "error", unavailable: true, status_message: JSON.stringify({ error: { type: "payment_required", message: "plan lapsed" } }) };
+  const files = [
+    { name: "codex-team.json", provider: "codex", auth_index: "5", priority: 0, prefix: "security" },
+    { name: "codex-plus.json", provider: "codex", auth_index: "6", priority: 0, ...unpaid },
+  ];
+  const codexUsage = { "5": { plan_type: "team", rate_limit: codexLimit(10, 10) }, "6": { plan_type: "plus", rate_limit: codexLimit(10, 10) } };
+  const api = managementApi({ strategy: "fill-first", files, codexUsage });
+  const lines: string[] = [];
+  await balance({ fetch: api.fetch, managementKey, now, dryRun: false, log: (line) => lines.push(line) });
+  expect(await api.storedPrefixes()).toEqual({ "codex-team.json": "", "codex-plus.json": "" });
+  expect(lines).toContain("Codex subscription 5: back in the shared pool, since no personal Codex subscription works to serve the other models");
+});
+
 test("a subscription that only waits out a transient error keeps holding a team plan's pool while its plan is unknown", async () => {
   const waiting = { status: "error", unavailable: true, status_message: JSON.stringify({ error: { type: "transient_error", message: "upstream 503" } }) };
   const files = [

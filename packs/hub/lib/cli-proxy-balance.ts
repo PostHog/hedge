@@ -170,7 +170,7 @@ export async function balance(options: Balance): Promise<void> {
 }
 
 export function poolChanges(credentials: Credential[]): Array<{ credential: Credential; reserve: boolean }> {
-  const personal = (provider: Provider) => credentials.some((credential) => credential.provider === provider && credential.teamPlan === false && !credential.loginExpired);
+  const personal = (provider: Provider) => credentials.some((credential) => credential.provider === provider && credential.teamPlan === false && !credential.loginExpired && onlyWaits(credential.blocked));
   const planUnknown = (provider: Provider) => credentials.some((credential) => credential.provider === provider && credential.teamPlan === undefined && !credential.loginExpired && onlyWaits(credential.blocked));
   return credentials.flatMap((credential) => {
     if (credential.teamPlan === undefined || credential.reserved === undefined) return [];
