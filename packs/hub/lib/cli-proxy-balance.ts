@@ -47,7 +47,7 @@ const hour = 3_600_000;
 
 export async function management(fetch: Fetch, key: string, path: string, init: RequestInit = {}): Promise<unknown> {
   const response = await fetch(`${proxyUrl}/v0/management/${path}`, { ...init, headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, signal: AbortSignal.timeout(60_000) });
-  if (!response.ok) throw new Error(`The CLI proxy management API ${path} returned ${response.status}.`);
+  if (!response.ok) throw new Error(`The CLI proxy management API ${path.split("?")[0]} returned ${response.status}.`);
   return response.json();
 }
 
@@ -196,8 +196,10 @@ async function reservePool(credentials: Credential[], options: Balance, call: Ca
 }
 
 async function exclusions(call: Call, name: string, offerTeamOnly: boolean): Promise<string[] | null> {
-  const { excluded_models: listed } = (await call(`auth-files/download?name=${encodeURIComponent(name)}`)) as { excluded_models?: unknown };
-  const kept = (Array.isArray(listed) ? listed : []).filter((model): model is string => typeof model === "string" && model !== teamOnlyExclusion);
+  const file = (await call(`auth-files/download?name=${encodeURIComponent(name)}`)) as Record<string, unknown>;
+  const listed = file.excluded_models ?? [];
+  if (file["excluded-models"] !== undefined || !Array.isArray(listed) || !listed.every((model) => typeof model === "string")) throw new Error("its excluded_models is not a list of model names, so Hedge leaves it as it is");
+  const kept = listed.filter((model) => model !== teamOnlyExclusion);
   const models = offerTeamOnly ? kept : [...kept, teamOnlyExclusion];
   return models.length ? models : null;
 }

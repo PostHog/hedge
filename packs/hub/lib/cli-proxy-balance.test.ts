@@ -87,7 +87,8 @@ function managementApi(state: { strategy?: string; forcePrefix?: boolean; usage?
     }
     if (method === "GET" && path === "auth-files/download") {
       const listed = files.find((file) => file.name === url.searchParams.get("name"));
-      return listed ? Response.json({ type: listed.provider, ...(listed.excluded_models ? { excluded_models: listed.excluded_models } : {}) }) : Response.json({ error: "auth file not found" }, { status: 404 });
+      if (!listed || listed.unreadable) return Response.json({ error: "auth file not found" }, { status: 404 });
+      return Response.json({ type: listed.provider, ...Object.fromEntries(["excluded_models", "excluded-models"].filter((key) => listed[key] !== undefined).map((key) => [key, listed[key]])) });
     }
     if (method === "GET" && path === "auth-files/models") {
       const listed = files.find((file) => file.name === url.searchParams.get("name"));
@@ -207,6 +208,25 @@ test("balance stops every Claude subscription off a team plan from offering team
   const again = managementApi({ strategy: "fill-first", files: (await api.subscriptions()).files, profiles, codexUsage });
   await balance({ fetch: again.fetch, managementKey, now, dryRun: false, log: () => {} });
   expect(again.calls.filter((call) => call.path === "auth-files/fields" && (call.body as { excluded_models?: unknown }).excluded_models !== undefined)).toEqual([]);
+});
+
+test("balance leaves an exclusion list it cannot read as it is, and names no account file when the proxy refuses the read", async () => {
+  const files = [
+    { name: "one-string.json", provider: "claude", auth_index: "1", priority: 2, excluded_models: "claude-opus-*" },
+    { name: "hyphen-key.json", provider: "claude", auth_index: "2", priority: 1, "excluded-models": ["claude-opus-*"] },
+    { name: "claude-private-account.json", provider: "claude", auth_index: "3", priority: 0, unreadable: true },
+  ];
+  const profiles = Object.fromEntries(["1", "2", "3"].map((index) => [index, { organization: { organization_type: "claude_max" } }]));
+  const api = managementApi({ strategy: "fill-first", files, profiles });
+  const lines: string[] = [];
+  await balance({ fetch: api.fetch, managementKey, now, dryRun: false, log: (line) => lines.push(line) });
+  expect(api.calls.filter((call) => call.path === "auth-files/fields" && (call.body as { excluded_models?: unknown }).excluded_models !== undefined)).toEqual([]);
+  expect(lines.filter((line) => line.includes("claude-mythos-*"))).toEqual([
+    "Claude subscription 1: could not stop offering claude-mythos-* models: its excluded_models is not a list of model names, so Hedge leaves it as it is",
+    "Claude subscription 2: could not stop offering claude-mythos-* models: its excluded_models is not a list of model names, so Hedge leaves it as it is",
+    "Claude subscription 3: could not stop offering claude-mythos-* models: The CLI proxy management API auth-files/download returned 404.",
+  ]);
+  expect(lines.join("\n")).not.toContain("claude-private-account");
 });
 
 test("a paused subscription keeps its pool, because the proxy lists no models for it, and one failed pool change does not stop the run", async () => {
