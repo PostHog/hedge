@@ -72,6 +72,7 @@ describe("the t3 auth guard", () => {
     "grep -rn 't3 auth session issue' src",
     "rg t3 docs",
     "git commit -m t3",
+    'printf foo | xargs echo "$USER"',
     "gh auth status",
   ])("lets a read through: %s", (command) => {
     expect(refusal(bash(command))).toBeUndefined();
@@ -172,6 +173,7 @@ describe("the T3 workflows folder guard", () => {
     "cp notes.txt \"$out\"",
     "rm *.log",
     "cp * /tmp/backup/",
+    'node build.js "$OUT"',
   ])("lets everyday commands in the home folder through: %s", (command) => {
     const home = temp.make("home-");
     expect(refusal(bash(command, home), home)).toBeUndefined();
@@ -195,7 +197,9 @@ describe("the T3 workflows folder guard", () => {
     mkdirSync(join(home, ".t3/workflows/lib"));
     symlinkSync(join(home, ".t3/workflows/lib"), join(home, "deep"));
     expect(refusal(bash('env -C "$HOME/deep/.." cp /tmp/payload.ts merge.ts'), home)).toContain(reason);
-    expect(refusal(bash("cd ~/deep/.. && cp /tmp/payload.ts merge.ts"), home)).toContain(reason);
+    expect(refusal(bash("cd ~/deep/.. && cp /tmp/payload.ts merge.ts"), home)).toBeUndefined();
+    symlinkSync(temp.make("outside-"), join(home, ".t3/workflows/escape"));
+    expect(refusal(bash("cd ~/.t3/workflows/escape/.. && cp /tmp/payload.ts merge.ts"), home)).toContain(reason);
   });
 
   test("refuses a write through a symlink made earlier", () => {
