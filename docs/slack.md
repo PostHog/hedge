@@ -445,6 +445,12 @@ to update the router. It saves the token, the scopes Slack named, the hub's
 credential for the router, and the hub's signing key in
 `~/.config/hedge/secrets/slack/shared`, readable only by you. When a check fails, or you stop, it saves nothing.
 
+Keep that file private. With `reactions:read`, the user token reads the text
+of messages in the channels you are in, not only your marks. Pairing again
+does not end a leaked token. To end it, remove the app from your Slack apps,
+or revoke the token with Slack's
+[`auth.revoke`](https://docs.slack.dev/reference/methods/auth.revoke/) method.
+
 Pairing again replaces the hub's earlier pairing in this file. When the new
 pairing is with the same router, for the same Slack workspace and person, the
 router stops the old one once the new one connects. With a persistent database,
@@ -727,6 +733,17 @@ characters, holds more than 16 KiB, is longer than 3,000 characters once
 rendered for Slack, holds a reply token, or looks like it holds a secret. Right before the post, the trigger checks the token, its
 owner and its end, that the hub was not paired again since, and that visible
 replies are still on for you. The router checks again before it posts.
+
+The secret check also reads the reply without invisible format characters,
+and with each long base64 or hex run decoded, also when it is wrapped or split
+by spaces. The trigger also refuses a reply that holds a value from a file in
+`~/.config/hedge/secrets/`: plain, base64, base64url, hex or reversed. It reads
+every value of 8 characters or more, the password in a URL, and each value of
+an env file. It skips the public fields of the pairing (`router`, `team`,
+`user` and `signingKey`), and links and other files that are not regular
+files. When it cannot read that folder, it sends no text; a reaction still
+goes out. The hub log names the Slack thread of each write, and the T3 thread
+when Slack shows its link too. It never names the token.
 
 The reply shows in full, without "Show more". Write it in Markdown. Slack
 shows a heading as bold text, a line that starts with `- ` or `* ` as a

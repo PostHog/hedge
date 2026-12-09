@@ -226,15 +226,45 @@ function renderedVariants(text: string, base: string | undefined): string[] | un
   return [...variants];
 }
 
+const everyFormatCharacter = /\p{Cf}/gu;
+const base64Run = /[A-Za-z0-9+/_-]{11,}/g;
+const hexRun = /[0-9a-fA-F]{16,}/g;
+const reversed = (text: string) => [...text].reverse().join("");
+const decodedRuns = (text: string) => [
+  ...[...text.matchAll(base64Run)].flatMap(([run]) => [0, 1, 2, 3].map((shift) => Buffer.from(run.slice(shift), "base64").toString("latin1"))),
+  ...[...text.matchAll(hexRun)].flatMap(([run]) => [0, 1].map((shift) => Buffer.from(run.slice(shift), "hex").toString("latin1"))),
+];
+
+function inspectedForms(text: string): string[] {
+  const visible = text.replace(everyFormatCharacter, "");
+  return [...new Set([text, visible, ...decodedRuns(visible), ...decodedRuns(visible.replace(/\s+/g, ""))])];
+}
+
+const formsOf = (text: string) => {
+  const variants = renderedVariants(text, renderPost(text));
+  return variants && [...new Set(variants.flatMap(inspectedForms))];
+};
+
 const containsToken = (text: string, tokens: string[]) => {
   const lower = text.toLowerCase();
   return tokens.some((token) => lower.includes(token));
 };
 
+export function holdsValue(text: string, values: string[]) {
+  if (values.length === 0) return false;
+  const forms = formsOf(text);
+  if (!forms) return true;
+  const candidates = [...forms, ...forms.map((form) => reversed(form))];
+  return values.some((value) => {
+    const bytes = Buffer.from(value).toString("latin1");
+    return candidates.some((candidate) => candidate.includes(value) || candidate.includes(bytes));
+  });
+}
+
 export function holdsToken(text: string, tokens: string[]) {
   if (tokens.length === 0) return false;
-  const variants = renderedVariants(text, renderPost(text));
-  return !variants || variants.some((candidate) => containsToken(candidate, tokens));
+  const forms = formsOf(text);
+  return !forms || forms.some((candidate) => containsToken(candidate, tokens));
 }
 
 function secretsIn(text: string, scan: SecretScan): string[] | undefined {
@@ -245,7 +275,7 @@ function secretsIn(text: string, scan: SecretScan): string[] | undefined {
   }
 }
 
-export const holdsSecret = (text: string, scan: SecretScan = secretKinds) => secretsIn(text, scan)?.length !== 0;
+export const holdsSecret = (text: string, scan: SecretScan = secretKinds) => inspectedForms(text).some((form) => secretsIn(form, scan)?.length !== 0);
 
 export function replyProblem(text: string, scan: SecretScan = secretKinds): string | undefined {
   if (controlCharacters.test(text)) return "it holds control characters";
@@ -254,7 +284,7 @@ export function replyProblem(text: string, scan: SecretScan = secretKinds): stri
   const variants = renderedVariants(text, rendered);
   if (!variants) return "Hedge could not check it for secrets";
   const found = new Set<string>();
-  for (const candidate of variants) {
+  for (const candidate of new Set(variants.flatMap(inspectedForms))) {
     const kinds = secretsIn(candidate, scan);
     if (!kinds) return "Hedge could not check it for secrets";
     for (const kind of kinds) found.add(kind);

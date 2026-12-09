@@ -1,8 +1,10 @@
 import { chmodSync, lstatSync, mkdirSync, unlinkSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { agentReactions, type AgentReaction, type RouterWriteAction, type WriteErrorCode, type Written } from "../../../slack-router/wire.ts";
-import { boundedText, holdsSecret, holdsToken, isReplyToken, isStatusKey, isUnmuteKey, newerToken, newerTokenHint, replyBodyLimit, replyProblem, replySocketPath, statusProblem, threadLink, tokenEntry, tokenFree, unmuteKeyShape, verbosityAllows, writeCauses, type AgentWrite, type Owned, type ReplyToken, type ReplyTokens, type SecretScan, type Verbosity } from "./reply.ts";
+import type { PostLink } from "../../../slack-router/slack-text.ts";
+import { boundedText, holdsSecret, holdsToken, holdsValue, isReplyToken, isStatusKey, isUnmuteKey, newerToken, newerTokenHint, replyBodyLimit, replyProblem, replySocketPath, statusProblem, threadLink, tokenEntry, tokenFree, unmuteKeyShape, verbosityAllows, writeCauses, type AgentWrite, type Owned, type ReplyToken, type ReplyTokens, type SecretScan, type Verbosity } from "./reply.ts";
 import { isSlackTs, noBroadcast, noReplyEdit, noThreadMute, type AgentRouterWrite } from "./router-source.ts";
+import { hubSecretValues } from "./hub-secrets.ts";
 import { replyTokensOf } from "./trigger.ts";
 
 export type ReplyLink = { write: AgentRouterWrite; takesWrites: () => boolean; visibleReplies: () => boolean; threadMute?: () => boolean; replyEdit?: () => boolean; broadcast?: () => boolean };
@@ -135,9 +137,10 @@ async function answer(request: Request, deps: ReplyServerDeps, stopping: () => b
   if (isAgentWrite(kind) && !verbosityAllows(verbosity, kind)) return Response.json(refused("denied", verbosityRefusal(kind, verbosity)), { status: 403 });
   const asked = await askedOf(request, kind);
   if (typeof asked === "string") return refusal(400, asked);
-  const result = await posted(kind, asked, request.signal, deps, stopping);
-  if ("rejected" in result) return refusal(400, result.rejected);
-  deps.log(`${logName[kind]}: ${result.ok ? doneWord[kind] : `${result.code}${result.unknown ? ", outcome unknown" : ""}`}`);
+  let target: WrittenFor | undefined;
+  const result = await posted(kind, asked, request.signal, deps, stopping, (found) => (target = found));
+  if ("rejected" in result) return deps.log(`${logName[kind]}: refused, ${result.rejected}${writtenFor(target)}`), refusal(400, result.rejected);
+  deps.log(`${logName[kind]}: ${result.ok ? doneWord[kind] : `${result.code}${result.unknown ? ", outcome unknown" : ""}`}${writtenFor(target)}`);
   return Response.json(result.ok ? { ok: true, ...(isSlackTs(result.ts) ? { ts: result.ts } : {}) } : result);
 }
 
@@ -146,12 +149,29 @@ function withHint(written: Written, held: ReplyTokens, entry: ReplyToken, now: n
   return { ...written, message: `${written.message || writeCauses[written.code]} (${newerTokenHint})` };
 }
 
-async function posted(kind: Kind, { token, value, ts, broadcast }: Asked, ended: AbortSignal, deps: ReplyServerDeps, stopping: () => boolean): Promise<Written | { rejected: string }> {
+function hubSecretsOf(home: string): string[] | undefined {
+  try {
+    return hubSecretValues(home);
+  } catch {
+    return undefined;
+  }
+}
+
+type WrittenFor = { entry: ReplyToken; link?: PostLink };
+
+function writtenFor(target: WrittenFor | undefined) {
+  if (!target) return "";
+  const threads = [target.entry.threadKey && `Slack thread ${target.entry.threadKey}`, target.link && `T3 thread ${target.link.url}`].filter(Boolean);
+  return `, for ${threads.length ? threads.join(" and ") : `Slack event ${target.entry.eventId}`}`;
+}
+
+async function posted(kind: Kind, { token, value, ts, broadcast }: Asked, ended: AbortSignal, deps: ReplyServerDeps, stopping: () => boolean, found: (target: WrittenFor) => void): Promise<Written | { rejected: string }> {
   if (stopping()) return refused("unavailable", "the Slack trigger on the hub is stopping");
   const paired = await deps.stillPaired();
   const held = replyTokensOf(deps.statePath);
   const entry = tokenEntry(held, token);
   if (!entry || entry.team !== deps.paired.team || entry.user !== deps.paired.user || deps.now() >= entry.expiresAt) return refused("denied", "the token is unknown, expired, or from another pairing");
+  found({ entry });
   const needsFingerprint = kind === "edit" || (kind === "reply" && broadcast === true);
   if (!paired || (deps.paired.fingerprint && (needsFingerprint ? entry.pairing !== deps.paired.fingerprint : entry.pairing && entry.pairing !== deps.paired.fingerprint))) return refused("denied", "the hub was paired again since this token was made");
   const problem = shapeProblem(kind, { token, value, ts, broadcast }, deps);
@@ -166,9 +186,15 @@ async function posted(kind: Kind, { token, value, ts, broadcast }: Asked, ended:
   if (kind === "edit" && deps.link.replyEdit?.() !== true) return noReplyEdit;
   if (kind === "reply" && broadcast && deps.link.broadcast?.() !== true) return noBroadcast;
   const write = async (action: RouterWriteAction) => withHint((await deps.link.write(entry.eventId, action)) ?? noWrites, replyTokensOf(deps.statePath), entry, deps.now(), deps.paired.fingerprint);
+  const clean = (shown: string) => !holdsToken(shown, [token, ...Object.keys(held)]) && !holdsSecret(shown, deps.scan);
+  const carriesNoText = (kind === "react" && isAgentReaction(value)) || kind === "unmute";
+  const hubSecrets = carriesNoText ? [] : hubSecretsOf(deps.home);
+  if (!hubSecrets) return { rejected: "Hedge could not check it for secrets" };
+  const link = carriesNoText ? undefined : threadLink(entry, (shown) => clean(shown) && !holdsValue(shown, hubSecrets));
+  found({ entry, ...(link ? { link } : {}) });
   if (kind === "react" && isAgentReaction(value)) return write({ action: "agent-react", emoji: value });
   if (kind === "unmute") return write({ action: "unmute", unmuteKey: value });
-  const link = threadLink(entry, (shown) => !holdsToken(shown, [token, ...Object.keys(held)]) && !holdsSecret(shown, deps.scan));
+  if (holdsValue(value, hubSecrets)) return { rejected: "it holds one of the hub's secrets" };
   const shown = link ? { link } : {};
   if (kind === "status" && isStatusKey(entry.statusKey)) return write({ action: "status", statusKey: entry.statusKey, text: value, ...shown });
   if (kind === "edit" && ts) return write({ action: "edit", ts, text: value, ...shown });
