@@ -1,11 +1,11 @@
 import { closeSync, existsSync, openSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { askGap, clearFailure, confirmationCaptured, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, recordMalformed, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity, type ScopeCut } from "./proof.ts";
+import { askGap, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, recordMalformed, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity } from "./proof.ts";
 import { answerNumbers, earlierAnswers, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
-import { HubUnreachable, covers, fold, keptOwed, live, refText, usersAcceptance, thisMachine, type Decision, type LedgerEvent, type Ssh } from "./decision-ledger.ts";
+import { HubUnreachable, fold, keptOwed, refText, usersAcceptance, thisMachine, type Decision, type LedgerEvent, type Ssh } from "./decision-ledger.ts";
 import { autonomyOf, gradeOf, type Grade } from "./proof-autonomy.ts";
 import { NoMode, t3Threads, type Mode, type Modes, type ReadThreads } from "./mode.ts";
 import { ciOf, readComment, readPullRequest, restJson, runIn, type PullRequest } from "./pr-ci.ts";
@@ -26,7 +26,7 @@ import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
 import { quietCommitIn, sameTreeIn } from "./proof-delta.ts";
 import { baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
-import { previewJudge, finalGate, onlyHeadUnread, reviewLimit, type FinalGate } from "./proof-gate.ts";
+import { previewJudge, finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
 import { githubApi, githubGateIO, mergeQuestionLines, type GateIO, type Pull } from "./merge-card-question.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
@@ -52,32 +52,25 @@ type Subcommand = {
   run: (parsed: Parsed, identity: () => ProofIdentity, context: CommandContext) => Promise<number>;
 };
 
-const overrideHelp = `The PR's review level, which hedge proof level prints, sets the base review budget: 3 reads at low, 4 at medium and 5 at
-high, whoever set the level. Every read counts, clean reads included, in every phase. Every spelling of the repository
-reads and writes the PR's one set of review records; a dropped read and a final read of a merge of the base that resolved a conflict count for nothing.
-Past the base budget, in mode auto or full (hedge mode show), --agent with your reason runs up to 2 narrow --scope final
-reads (a hard agent ceiling of 5 at low, 6 at medium, and 7 at high), for example to check fixes from a review bot, StampHog,
-the judge, or a proof failure; --agent never runs another --scope full or --scope fixes panel past the base budget.
-At the agent ceiling, mode full alone runs up to 2 confirmation reads in all: --scope final --agent reads of a new HEAD
-that descends from the latest reviewed commit, each of the delta since that read, and only while hedge proof gate fails
-on nothing but "HEAD not reviewed" (pending CI aside), on a pushed HEAD, marked candidate when the gate needs one. Only
-hedge proof review runs one: review-start and review-finish refuse it, and the gate counts no author's findings for
-one. A dropped confirmation read still counts. A retry of one with no findings runs its reviewer only while HEAD still
-qualifies; a refused retry still counts. After them, revert or cut the unread commit, and list a finding a finished read left open under Known issues. This amends the agent ceiling for this one case, since the user
-asked mode full to work on its own; the review levels and their budgets stay as they are.
-Below the base budget, --agent also runs a read hedge would not start alone: a round with --scope full after round 1, or a
-final read of a HEAD the gate already carries. After three final reads in a row that each find a blocker or major the PR
-introduced, non-override reads wait for a scope decision that cuts the failing mechanism, whose question ends with the last of
-those reads and a digest of its commit and findings, as the refusal prints.
-In every mode, the user's --override runs a read past the base budget or agent ceiling (and after a clean round):
-in mode supervised, when hedge proof asks for it, ask the question it prints with your question tool, with the options "Run one more round" and
-"Stop here"; in mode auto and mode full, never solicit that card and confirm it with your question tool only when the user asks for another round, without switching modes. Use the question hedge proof prints when it prints one; otherwise start the question with "Run one more review round? <owner/repo>#<n>:" using plain owner/repo#n (not a Markdown link), with the same two options. In mode full, a human --override does not consume a confirmation read, and an unrecorded confirmation read refuses --override until it is retried without --override. Only their choice of "Run one more round" there counts, quoted with the date they gave it (quote the full label when it ends with " (Recommended)"), for example
+const overrideHelp = `The PR's review level, which hedge proof level prints, sets its review cap: 2 reads at low, 3 at medium and 4 at
+high, round 1 included, whoever set the level. Every read counts, clean reads included, in every phase and every mode,
+and the cap is checked on every new reservation; a retry of a reserved read reuses its slot. Every spelling of the
+repository reads and writes the PR's one set of review records; a dropped read and a final read of a merge of the base
+that resolved a conflict count for nothing. No agent read runs past the cap. At the cap, revert the unread production
+commits, list each open non-blocking major under "## Known issues" and answer it "<n>. known: <why>"; an open blocker
+holds the merge.
+Only the user's --override runs a read past the cap, or a later round with --scope full: in mode supervised, when hedge
+proof asks for it, ask the question it prints with your question tool, with the options "Run one more round" and
+"Stop here"; in mode auto and mode full, never solicit that card, and confirm it with your question tool only when the
+user asks for another round, without switching modes. Use the question hedge proof prints when it prints one; otherwise
+start the question with "Run one more review round? <owner/repo>#<n>:" using plain owner/repo#n (not a Markdown link),
+with the same two options. Only their choice of "Run one more round" there counts, quoted with the date they gave it
+(quote the full label when it ends with " (Recommended)"), for example
 --override '2026-10-24 "Run one more round"'. --thread names the T3 thread where they answered and defaults to this
 one (T3CODE_THREAD_ID). A typed message, a refusal, or a general rule, such as "ship everything autonomously", does
 not answer a round. The question names the PR, and an answer to the question of another PR does not count. The
 answer lands in the decision ledger as a 👤 review decision; one answer records one decision and starts one round.
---agent lands in the ledger as a 🤖 review decision, refused in mode supervised. --standing is its old name. The round keeps the decision. List decisions
-with hedge decision list.
+The round keeps the decision. List decisions with hedge decision list.
 A round starts only once its decision is in the ledger. A round that holds a decision stays reserved until the
 ledger holds another decision for the same answer. A round of another commit whose decision is still not in the
 ledger is dropped when the next round starts: its decision never counted. It stays reserved while the hub is down or
@@ -93,13 +86,11 @@ which waits for it. A round is taken over when its command is gone, when its pro
 started later, or when its lock file stays empty for a minute. A new review reads the reviews and reserves its round
 under the lock of the PR's reviews directory, which is taken over by the same rule, and runs its git and GitHub reads
 outside it; when another review starts or ends meanwhile, it stops and asks you to run it again.
-Low: the combined panel and up to two final reads before --agent; the PR's first panel runs even when earlier reads spent the budget.
 High: the loop also ends at the first round that finds no blocker or major the PR introduced. At any read, a
 non-blocking major may be listed under "## Known issues" and answered "<n>. known: <why>" (an open blocker still holds the merge).
-Never close and recreate a PR or split a small fix into a stack to reset a spent read budget. One final read still runs at any budget: of a HEAD whose commits since the last read are
-only clean base merges and quiet commits, past what the gate carries, that change files of the PR.`;
+Never close and recreate a PR or split a small fix into a stack to reset a spent read budget.`;
 
-const earlierHelp = `Every read by one reviewer, a final read included, gets the earlier findings with their answers, each named
+const earlierHelp = `Every full read by one reviewer gets the earlier findings with their answers, each named
 <round>.<n>, such as final-2.1, and the oldest left out past ${historyCap.toLocaleString("en")} characters. The reviewer marks a finding that repeats one answered
 rejected or known minor, with [answered <round>.<n>], while the answer still holds; such a finding needs no answer, and
 the read can count as clean. A tagged TESTS item still gets an answer. A repeat of a fixed finding keeps its severity.
@@ -271,7 +262,7 @@ review-codex row for one that Codex wrote when the table has one. The recorded f
     },
   },
   review: {
-    usage: "review [--lens <name>[:same|:other]]... [--knowledge <lens>=<file>]... [--scope full|fixes|final] [--base <reviewed-sha>] [--phase review|babysit] [--single] [--override <dated quote> [--thread <id>] | --agent <reason>] | review --wait [--round <number|final>]",
+    usage: "review [--lens <name>[:same|:other]]... [--knowledge <lens>=<file>]... [--scope full|fixes|final] [--base <reviewed-sha>] [--phase review|babysit] [--single] [--override <dated quote> [--thread <id>]] | review --wait [--round <number|final>]",
     summary: `First prints the PR's review level, as hedge proof level does, and refuses an ungraded PR. Without --lens,
 --scope full runs the panel of the level. Low: one combined Correctness and Risk lens on the other family. Medium: the
 lenses correctness:other, risk:other, and fresh-eyes:same. High: the lenses fresh-eyes, correctness, risk, design,
@@ -282,7 +273,7 @@ runs again with the lenses it started with when you pass no --lens.
 row for a PR that Claude wrote, and the review-codex row for a PR that Codex wrote when the table has one, else the
 review row. On the both plan that reviewer is the family that did not write the PR; on a single plan it is a fresh
 session of that provider. A Claude reviewer gets only the Read, Grep, and Glob tools. A Codex reviewer runs without the
-Codex sandbox, which cannot start where Linux refuses user namespaces, and its prompt tells it to work read-only. hedge builds the prompt from the diff, the PR title and description, and the coding
+Codex sandbox, which cannot start where Linux refuses user namespaces, and its prompt tells it to work read-only. hedge builds the prompt of a full read from the diff, the PR title and description, and the coding
 standards in ~/.agents/guides/coding-standards.md, and saves the reviewer's answer as the findings. hedge checks each
 finding's anchor against the diff and prints the result after the findings; it keeps it apart, in anchors.md. Answer them with hedge proof respond. Scope and --base work as for
 review-start. When the reviewer gives no answer, the round stays reserved and the next hedge proof review on the same
@@ -318,8 +309,9 @@ lenses; :same or :other moves a failed lens to the family that is up when the ot
 is done, hedge joins the answers under one heading per lens as the round's findings. At review level low the
 lenses run as one combined lens. Each reviewer runs without the user's settings, hooks, memory, and MCP servers, and
 hedge keeps its token use as usage in lenses/<name>.json, or in round.json for one reviewer.
-A final read, --scope final, reads every fix from the commit of the first panel round to HEAD with the Correctness
-lens (or only the delta from --base on a post-budget read).
+A final read, --scope final, is a verify read: it reads the delta from --base to HEAD and the findings answered
+fixed since, gives a verdict on each fix, and lists blockers on changed lines only, without a lens, rubric, PR body or
+earlier answers.
 When the merge-risk callout marks the PR critical in its Tier line or a one-way door, its first final read needs
 mutation-sweep evidence at HEAD. Each changed production hunk from the merge base to HEAD, without the hunks that only
 delete lines, needs a line "killed <path>:<line> by <test>" whose line is in that hunk, or "equivalent <path>:<line>
@@ -334,7 +326,7 @@ hedge proof command works on the round.
 ${overrideHelp}
 ${earlierHelp}`,
     examples: ["hedge proof review", "hedge proof review --lens security", "hedge proof review --scope final --base 1a2b3c4", "hedge proof review --lens team-billing --knowledge team-billing=perspective.md", "hedge proof review --wait"],
-    options: ["--scope", "--base", "--phase", "--override", "--thread", "--agent", "--standing", "--round"], repeatable: ["--lens", "--knowledge"], flags: ["--wait", "--single"],
+    options: ["--scope", "--base", "--phase", "--override", "--thread", "--round"], repeatable: ["--lens", "--knowledge"], flags: ["--wait", "--single"],
     run: async (parsed, identity, context) => {
       if (parsed.flags.has("--wait")) return waitForReview(parsed.options, identity(), context);
       const level = await gradedLevel(identity(), context);
@@ -421,8 +413,8 @@ each answer against HEAD.`,
     usage: "standing [--kind <kind,kind> --until <date> [--repositories <owner/name,owner/name>] --rule <rule>]",
     summary: `Record a standing rule: the user's rule in ~/.agents/guides/standing-rules.md that decides for them until a
 date. For a gap kind, it accepts every gap of that kind. With --repositories, it accepts only the gaps of PRs in those
-repositories, and the judge reads the rule as the condition of each gap it accepts. Kinds review, judge and post-deploy-watch are retired: decide
-a review round with hedge proof review --agent, and those gaps with hedge decision record. The user's instructions,
+repositories, and the judge reads the rule as the condition of each gap it accepts. Kinds review, judge and post-deploy-watch are retired: a review
+round past the cap needs the user's --override, and those gaps take hedge decision record. The user's instructions,
 ~/.agents/AGENTS.md or a file in ~/.agents/guides, must hold the whole command word for word, in this option order, so
 only the user sets the rule, its kinds, its repositories, and its date. The rule lapses on the date or when it leaves their instructions. Without options,
 list the standing rules.`,
@@ -657,12 +649,12 @@ With the setting off, the default, this command records nothing and the gate run
     },
   },
   "review-start": {
-    usage: "review-start [--scope full|fixes|final] [--base <reviewed-sha>] [--phase review|babysit] [--override <dated quote> [--thread <id>] | --agent <reason>]",
+    usage: "review-start [--scope full|fixes|final] [--base <reviewed-sha>] [--phase review|babysit] [--override <dated quote> [--thread <id>]]",
     summary: `Reserve a review round before you dispatch its reviewers. Round 1 is --scope full and takes no --base. A later
 round is --scope fixes, and a final read is --scope final; both take --base with the commit of the latest finished
 review. The printed id names the round for review-finish and respond. A final read of a HEAD that the gate carries
-across quiet commits is refused, unless --agent with your reason, or the user's --override, asks for it.
-A later round with --agent, or the user's --override, may be --scope full: it reviews
+across quiet commits is refused, unless the user's --override asks for it.
+A later round with the user's --override may be --scope full: it reviews
 the whole PR diff at HEAD again, such as after a restack.
 When the latest finished review read a commit that is not on HEAD's history, such as a final read run from another
 PR's checkout, a final read may also take --base with exactly the latest reviewed commit on HEAD's history, unless the first
@@ -671,13 +663,12 @@ holds the findings of the read off that history until you answer them with respo
 review-start refuse a checkout whose HEAD is neither the PR's head on GitHub nor a commit on top of it.
 ${overrideHelp}`,
     examples: ["hedge proof review-start --scope full", "hedge proof review-start --scope fixes --base 1a2b3c4", "hedge proof review-start --scope final --base 1a2b3c4"],
-    options: ["--scope", "--base", "--phase", "--override", "--thread", "--agent", "--standing"],
+    options: ["--scope", "--base", "--phase", "--override", "--thread"],
     run: async ({ options }, identity, context) => {
       const head = identity();
       requireCheckoutOfPull(options, head, context.run);
       const { round, id, directory } = await unrecordedRound(options, head, context) ?? await reserveRound(options, head, context, "author", () => gradedLevel(head, context));
       await roundStep(directory, context, async () => {
-        await takeOverride(directory, options, head, context);
         await recordRound(directory, context);
       });
       context.print(JSON.stringify({ round, id, directory }));
@@ -700,7 +691,7 @@ needs the hub; a round whose decision is recorded finishes without it.`,
       const reviewer = required(options, "--reviewer", "review-finish");
       const head = identity();
       const directory = await reviewDirectory(context.home, head, round);
-      if ((await requireReservation(directory)).confirmation) throw new Error(confirmationCaptured(basename(directory)));
+      await requireReservation(directory);
       await roundStep(directory, context, async () => {
         await recordRound(directory, context);
         context.print(await finishReview(context.home, head, round, resolve(context.cwd, findings[0]!), reviewer));
@@ -723,12 +714,9 @@ async function runReview(options: Map<string, string>, head: ProofIdentity, cont
     : await reserveHedgeReview(options, head, context, level);
   return roundStep(reserved.directory, context, async () => {
     if (await readPlan(reserved.directory) || await stagedPlan(reserved.directory)) throw new Error(`${reserved.directory} is an unfinished panel. Rerun it with the same hedge proof review --lens command, or wait for it with --wait`);
-    await takeOverride(reserved.directory, options, head, context);
     const saved = () => existsSync(join(reserved.directory, "findings.md"));
-    if (pending && !saved()) await refuseLapsedConfirmation(reserved.directory, head, context);
     await recordRound(reserved.directory, context);
     if (saved()) return printSavedReview(reserved, context);
-    if (pending?.reservation.confirmation) await clearFailure(reserved.directory);
     return askReviewer(reserved, head, author, context);
   });
 }
@@ -958,28 +946,9 @@ const lockOwner = (context: ProofContext): LockOwner => ({ pid: context.pid ?? p
 
 const roundStep = async <T>(directory: string, context: CommandContext, step: () => Promise<T>) => withRoundLock(directory, await context.lock(), step);
 
-async function takeOverride(directory: string, options: Map<string, string>, head: ProofIdentity, context: CommandContext) {
-  const reservation = await readReservation(directory);
-  if (!options.has("--override") || !reservation?.decision || reservation.recorded || reservation.decision.mark !== "🤖") return;
-  if (reservation.confirmation) throw new Error(`${refText(head)}: ${basename(directory)} is an unrecorded confirmation read; retry it without --override so its saved decision stays intact`);
-  const { decision } = await decisionOf(options, head, context);
-  await writeJson(join(directory, "round.json"), { ...reservation, decision } satisfies Reservation);
-}
-
-async function refuseLapsedConfirmation(directory: string, head: ProofIdentity, context: CommandContext) {
-  if (!(await readReservation(directory))?.confirmation) return;
-  if ((await context.modes(head.repository)).mode === "full" && await onlyHeadUnread(head, context)) return;
-  await recordFailure(directory, "HEAD no longer qualifies for a confirmation read");
-  throw new Error(`${refText(head)}: ${basename(directory)} is a confirmation read with no findings, and HEAD no longer qualifies for one, so Hedge did not run its reviewer. The read still counts, and the push guard lets a new HEAD through. A confirmation read needs mode full and a hedge proof gate that fails only because HEAD is not reviewed; once HEAD qualifies again, run this command again`);
-}
-
 async function recordRound(directory: string, context: CommandContext) {
   const reservation = await readReservation(directory);
   if (!reservation?.decision || reservation.recorded) return;
-  if (reservation.decision.mark === "🤖" && await ledgerHolds(ledgerOf(context), reservation.decision.id)) return markRecorded(directory);
-  if (reservation.decision.mark === "🤖" && (await context.modes(reservation.repository)).mode === "supervised") {
-    throw new Error(`${refText(reservation)}: the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone, so the round the agent reserved in ${directory} is not recorded. If the mode is right, remove ${directory} and reserve a new round without --agent. If Hedge could not read the mode, run the same command again`);
-  }
   try { await appendOnce(ledgerOf(context), reservation.decision); }
   catch (error) { if (error instanceof AnswerTaken) await rm(directory, { recursive: true, force: true }); throw error; }
   await markRecorded(directory);
@@ -1130,7 +1099,6 @@ async function rerunPanel(pending: { directory: string; reservation: { scope: st
   const planned = plan.lenses.map((lens) => lens.name);
   if (lenses.map((lens) => lens.name).sort().join() !== [...planned].sort().join()) throw new Error(`The unfinished round runs the lenses ${planned.join(", ")}. Run hedge proof review without --lens to rerun its failed lenses; --lens <name>:same or :other moves one of them to that family`);
   return roundStep(directory, context, async () => {
-    await takeOverride(directory, options, head, context);
     await recordRound(directory, context);
     if (await readPlan(directory)) {
       const casts = new Map(lenses.map((lens) => [lens.name, castOf(lens, context.env)]));
@@ -1199,31 +1167,14 @@ function roundOption(options: Map<string, string>) {
   return round === undefined ? undefined : round === "final" ? "final" : roundId(round);
 }
 
-async function decisionOf(options: Map<string, string>, head: ProofIdentity, context: CommandContext): Promise<{ mode: () => Promise<Mode>; confirmable: () => Promise<boolean>; scopeCut: ScopeCut; decision?: Decision }> {
+async function decisionOf(options: Map<string, string>, head: ProofIdentity, context: CommandContext): Promise<{ mode: () => Promise<Mode>; decision?: Decision }> {
   let read: Promise<Mode> | undefined;
   const mode = () => read ??= context.modes(head.repository).then(({ mode }) => mode);
-  const exactHumanCut = /^(?:\d{4}-\d{2}-\d{2}\s+)?"?\s*cut(?:\s+\(recommended\))?"?$/i;
-  const exactAgentCut = /^cut$/i;
-  const scopeCut = async () => {
-    const agentCuts = await mode() !== "supervised";
-    return fold(await ledgerOf(context).read()).filter((recorded) => live(recorded) && recorded.class === "scope" && !recorded.where.link && (recorded.mark === "🤖" ? agentCuts && exactAgentCut.test(recorded.answer.trim()) : exactHumanCut.test(recorded.answer.trim())) && covers(recorded, head)).map(({ question }) => question);
-  };
-  const rest = { mode, confirmable: () => onlyHeadUnread(head, context), scopeCut };
   const words = options.get("--override");
-  const reason = options.get("--agent") ?? options.get("--standing");
-  if (options.has("--agent") && options.has("--standing")) throw new Error("Pass --agent, not --standing too: --standing is its old name");
-  if (words !== undefined && reason !== undefined) throw new Error("Pass --override with the user's answer or --agent with your reason, not both");
-  if (words === undefined && reason === undefined) return rest;
-  const ask = { class: "review" as const, prs: [head] };
-  const lead = `${roundQuestion} ${head.repository}#${head.pr}:`;
-  if (reason !== undefined && !reason.trim()) throw new Error("--agent needs your reason for this review");
-  const resolved = await mode();
-  if (reason !== undefined && resolved === "supervised") throw new Error(`${refText(head)}: the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone. Run this command again without --agent, and do what it prints`);
-  const ledger = ledgerOf(context);
-  const decision = words !== undefined
-    ? await hearUser({ ...ask, mark: "👤", words, thread: options.get("--thread"), fits: (heard) => requireChoice(heard, lead, [runOption, stopOption], "Stop the review loop") }, context, ledger)
-    : await decideAlone({ ...ask, question: `Run another review round of ${refText(head)} at ${short(head.commit)}?`, answer: `Run it: ${reason}`, rejected: "Ask the user", reason: reason!, thread: options.get("--thread") }, context, ledger);
-  return { ...rest, decision };
+  if (words === undefined) return { mode };
+  await mode();
+  const decision = await hearUser({ class: "review", prs: [head], mark: "👤", words, thread: options.get("--thread"), fits: (heard) => requireChoice(heard, `${roundQuestion} ${head.repository}#${head.pr}:`, [runOption, stopOption], "Stop the review loop") }, context, ledgerOf(context));
+  return { mode, decision };
 }
 
 function resolveAuthor(requested: string | undefined, env: Record<string, string | undefined>): Family | undefined {
