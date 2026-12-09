@@ -344,7 +344,9 @@ async function runPackCommand(name: string, args: string[], options: CliOptions)
     const code = loadedPack(sources, command.pack)?.code?.commands[name];
     const refused = await code?.checkArgs?.(args);
     if (refused) return options.print(refused), 2;
-    return runOnHub(name, (await code?.prepareHubArgs?.(args)) ?? { args }, plan, options);
+    const prepared = (await code?.prepareHubArgs?.(args, { home: options.home, stdin: options.stdin ?? (() => Bun.stdin.stream()) })) ?? { args };
+    if ("refused" in prepared) return options.print(prepared.refused), prepared.exit;
+    return runOnHub(name, prepared, plan, options);
   }
   const workflow = command.workflow ? plan.workflows.find((entry) => entry.id === command.workflow) : undefined;
   if (workflow && !workflow.active) throw new Error(`hedge ${name} belongs to the ${workflow.id} workflow, which ${workflow.reason === "turned off" ? `is off. Turn it on with hedge packs --workflows ${workflow.id}=on.` : `is off on this machine: it ${workflow.reason}.`}`);
@@ -460,9 +462,9 @@ const writeStdout = async (text: string) => {
 };
 
 /** A node of the profile, or a Mac on a profile with a hub, runs a hub command on the hub over the one SSH path, with this terminal. Any other machine is told where it runs. When ssh exits 255, it exits 1, so a caller can fall back to another way. */
-async function runOnHub(name: string, { args, noteFailure }: HubArgs, plan: Plan, options: CliOptions) {
+async function runOnHub(name: string, { args, stdin, noteFailure }: HubArgs, plan: Plan, options: CliOptions) {
   if (!plan.pullsFromHub) throw new Error(`hedge ${name} runs on the hub${plan.hub ? `, ${plan.hub}` : ""}. Run it there.`);
-  const answer = await (options.capture ?? spawnRunner)(onHub(plan.hub!, [name, ...args]), noteFailure ? {} : { inherit: true });
+  const answer = await (options.capture ?? spawnRunner)(onHub(plan.hub!, [name, ...args]), stdin !== undefined ? { input: stdin, forward: true } : noteFailure ? {} : { inherit: true });
   const fail = options.fail ?? options.print;
   for (const line of lines(answer.stdout)) options.print(line);
   for (const line of lines(answer.stderr ?? "")) fail(line);

@@ -138,20 +138,16 @@ describe("the Base pack", () => {
     expect(model("both")).toEqual(["claudeAgent"]);
   });
 
-  const checkedTools = {
-    claude: ["Bash", "Agent", "Task", "AskUserQuestion", "Write", "Edit", "MultiEdit", "NotebookEdit", "mcp__t3-code__t3_thread_organize", "mcp__github__merge_pull_request", "mcp__playwright__browser_click"],
-    codex: ["Bash", "exec_command", "shell", "shell_command", "local_shell", "request_user_input", "apply_patch", "mcp__t3-code__t3_thread_organize", "mcp__github__merge_pull_request"],
+  const plannedMatchers = {
+    claude: "^(Bash|Read|Grep|Glob|Agent|Task|AskUserQuestion|Write|Edit|MultiEdit|NotebookEdit|mcp__.*)$",
+    codex: "^(Bash|exec_command|shell|shell_command|local_shell|request_user_input|apply_patch|mcp__.*)$",
   };
-  const unchecked = ["Read", "Glob", "Grep", "LS", "WebFetch", "WebSearch", "TodoWrite", "update_plan", "view_image", "Bashful", "XBash", "Agents", "Writer", "NotebookEditor"];
 
-  test.each(["claude", "codex"] as const)("starts %s's PreToolUse hooks only for shell, file-edit, agent, question, and MCP tools", (provider) => {
+  test.each(["claude", "codex"] as const)("plans every %s PreToolUse hook group with the matcher that names the shell, file-read, file-edit, agent, question, and MCP tools", (provider) => {
     const entry = plan("both").config.find((item) => item.provider === provider && item.key === "hooks.PreToolUse");
     const groups = entry?.value as Array<{ matcher?: string }>;
     expect(groups.length).toBeGreaterThan(0);
-    expect(groups.every((group) => typeof group.matcher === "string" && group.matcher.length > 0)).toBe(true);
-    const starts = (tool: string) => groups.some((group) => group.matcher === undefined || new RegExp(group.matcher).test(tool));
-    expect(checkedTools[provider].filter(starts)).toEqual(checkedTools[provider]);
-    expect(unchecked.filter(starts)).toEqual([]);
+    expect(groups.map((group) => group.matcher)).toEqual(groups.map(() => plannedMatchers[provider]));
   });
 
   test("links hooks everywhere and the heavy slice only on a devbox", () => {

@@ -1,4 +1,4 @@
-import { reviewedDiff } from "./proof-review.ts";
+import { plainDiff, reviewedDiff } from "./proof-review.ts";
 
 type Result = { code: number; stdout: string; stderr: string };
 export type Run = (command: string[]) => Result;
@@ -46,7 +46,7 @@ function changedFiles(run: Run, from: string, to: string) {
 
 function diffOf(run: Run, from: string, to: string, files?: string[]) {
   const paths = files ? ["--", ...files.map((file) => `:(top,literal)${file}`)] : [];
-  const result = run(["git", "diff", "--no-ext-diff", "--no-textconv", "--find-renames", "--no-relative", from, to, ...paths]);
+  const result = run(["git", "diff", ...plainDiff, "--find-renames", from, to, ...paths]);
   if (result.code !== 0) throw new Error(`Cannot diff ${short(from)}..${short(to)} here (${firstLine(result.stderr)})`);
   return reviewedDiff(result.stdout);
 }

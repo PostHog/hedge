@@ -57,7 +57,7 @@ async function unreadPush(home: string, pull: ReviewedPull, landing: Landing | u
   return from ? { pull, budget, branch: landing.branch, commit, from, breaks } : undefined;
 }
 
-const spent = ({ pull, budget }: Unread) => `Hedge blocked this push: ${pull.repository}#${pull.pr} has spent its review budget of ${budget.cap} reads at review level ${budget.level}, `;
+const spent = ({ pull, budget }: Unread) => `Hedge blocked this push: ${pull.repository}#${pull.pr} has spent its review budget of ${budget.cap} reads at review level ${budget.level}${budget.danger ? " with a danger read" : ""}, `;
 
 const pushAlone = "Hedge blocked this push: a pull request of this repository has spent its review budget and its last read has not reached the base branch, and this command also runs another Git command, which can move a branch or change where the push goes, so Hedge cannot tell which commit the push sends or whether it carries that read. Run the push in a command of its own.";
 

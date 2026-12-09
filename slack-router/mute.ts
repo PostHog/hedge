@@ -56,7 +56,7 @@ function clickOf(payload: Record<string, unknown>, team: string, key: Buffer, no
   return { clicker, button, local: isLocal(payload, team), threaded: isThreaded(payload), ...(where ? { where } : {}), ...(message ? { message } : {}) };
 }
 
-export const mrkdwnOf = (value: unknown, limit: number) => (isRecord(value) && value.type === "mrkdwn" && typeof value.text === "string" && value.text !== "" && value.text.length <= limit ? value.text : undefined);
+const mrkdwnOf = (value: unknown, limit: number) => (isRecord(value) && value.type === "mrkdwn" && typeof value.text === "string" && value.text !== "" && value.text.length <= limit ? value.text : undefined);
 
 export function mutedMessageOf(blocks: unknown) {
   if (!Array.isArray(blocks)) return undefined;

@@ -1,5 +1,5 @@
 import { freshPull, type PullReader, type Run } from "./pr-ci.ts";
-import { reviewedDiff } from "./proof-review.ts";
+import { plainDiff, reviewedDiff } from "./proof-review.ts";
 import { isTestFile } from "./proof-delta.ts";
 import type { CleanBaseMerge, ProofIdentity } from "./proof.ts";
 
@@ -60,7 +60,7 @@ export function pullRequestTemplate(mergeBase: string, run: Run) {
 }
 
 export function diffOf(from: string, to: string, run: Run) {
-  const diff = run(["git", "diff", "--no-ext-diff", "--no-textconv", "--no-relative", from, to]);
+  const diff = run(["git", "diff", ...plainDiff, from, to]);
   if (diff.code !== 0) throw new Error(`Cannot diff ${short(from)}..${short(to)} here (${firstLine(diff.stderr)})`);
   return reviewedDiff(diff.stdout);
 }

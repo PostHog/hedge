@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { appMention, homeOpened, mentionIn, reactionAdded } from "./fake-slack.ts";
-import { connectPairedHub, pairThroughSlack, startTestRouter, TestHub } from "./test-hub.ts";
+import { arrivedAfter, connectPairedHub, pairThroughSlack, startTestRouter, TestHub } from "./test-hub.ts";
 
 const started: Awaited<ReturnType<typeof startTestRouter>>[] = [];
 const router = async (settings?: Parameters<typeof startTestRouter>[0]) => {
@@ -34,6 +34,7 @@ describe("the hourly counts log", () => {
     const { hub } = await connectPairedHub(one, { team, user });
     const reaction = reactionAdded(team, user);
     await one.slack.send(reaction);
+    one.clock.advance(1_000);
     await one.slack.send(reaction);
     await one.slack.send(appMention(team, user));
     await one.slack.send(reactionAdded(team, user, { event: { type: "message", user, ts: "1.2", channel: "C0000000001" } }));
@@ -48,6 +49,7 @@ describe("the hourly counts log", () => {
     const one = await router();
     const reaction = reactionAdded(team, user);
     await one.slack.retry(reaction, 1);
+    one.clock.advance(1_000);
     await one.slack.retry(reaction, 2);
     one.clock.advance(hour);
     expect(logged(one)).toEqual([{ hour: "2026-12-05T10:00:00.000Z", ...zero, received: { reaction_added: 1 }, retried: 2, duplicates: 1, dropped: 1 }]);
@@ -89,14 +91,8 @@ describe("the hourly counts log", () => {
 
   test("counts the way into Hedge: intro, Home view, pairing started and finished, and the first mark of each pairing, with no Slack ID in the log", async () => {
     const one = await router();
-    const arrive = async (method: string, trigger: () => Promise<unknown>) => {
-      const held = one.slackApi.holdBot(method);
-      await trigger();
-      await held.callArrived;
-      held.release();
-    };
-    await arrive("chat.postEphemeral", () => one.slack.send(mentionIn(team, user)));
-    await arrive("views.publish", () => one.slack.send(homeOpened(team, user)));
+    await arrivedAfter(one, () => one.slack.send(mentionIn(team, user)), "chat.postEphemeral");
+    await arrivedAfter(one, () => one.slack.send(homeOpened(team, user)), "views.publish");
     const markOnce = async (credential: string, keys: Awaited<ReturnType<typeof pairThroughSlack>>["keys"]) => {
       const hub = await TestHub.connect(one.router.url, keys);
       expect(await hub.reconnect(credential)).toMatchObject({ type: "ready" });
@@ -109,13 +105,13 @@ describe("the hourly counts log", () => {
       }
       await hub.close();
     };
-    const first = await pairThroughSlack(one, { team, user });
+    const first = await arrivedAfter(one, () => pairThroughSlack(one, { team, user }));
     await markOnce(first.credential, first.keys);
-    const again = await pairThroughSlack(one, { team, user });
+    const again = await arrivedAfter(one, () => pairThroughSlack(one, { team, user }));
     await markOnce(again.credential, again.keys);
     one.clock.advance(hour);
     expect(logged(one)).toEqual([
-      { hour: "2026-12-05T10:00:00.000Z", ...zero, received: { app_mention: 1, app_home_opened: 1, reaction_added: 4 }, writes: { "intro ok": 1, "home ok": 1 }, pairingsStarted: 2, signIns: { signedIn: 2, paired: 2 }, firstMarks: 2, routed: 4, dropped: 1 },
+      { hour: "2026-12-05T10:00:00.000Z", ...zero, received: { app_mention: 1, app_home_opened: 1, reaction_added: 4 }, writes: { "intro ok": 1, "home ok": 1, "pairingNotice ok": 2 }, pairingsStarted: 2, signIns: { signedIn: 2, paired: 2 }, firstMarks: 2, routed: 4, dropped: 1 },
     ]);
     expect(one.logs.join("\n")).not.toMatch(/[TUCW]0{3,}|Ev0|1700000000/);
   });
