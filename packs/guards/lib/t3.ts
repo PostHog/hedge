@@ -23,7 +23,7 @@ function mints({ name, args, argExpands }: Command): boolean {
   const [top, group, action] = positions;
   if (top === undefined) return false;
   if (expands[top] || words[top] === "pair") return true;
-  return words[top] === "auth" && group !== undefined && (action === undefined || expands[action] || words[action] !== "list");
+  return words[top] === "auth" && group !== undefined && words[action ?? -1] !== "list";
 }
 
 export function t3AuthRisk(command: string, person: string): string | undefined {
@@ -76,8 +76,7 @@ function landsIn(word: string, directory: string | undefined, home: string, { fo
   return [path, physical(path)].some((form) => homes.includes(form) || folders.some((folder) => atOrInside(folder, form)));
 }
 
-const isRead = (command: Command) => readers.has(basename(command.name)) && command.writes.length === 0 && !command.wrappers?.includes("nohup")
-  && !(basename(command.name) === "find" &&command.args.some((arg) => findWrites.test(arg)));
+const isRead = ({ name, args }: Command) => readers.has(basename(name)) && !(basename(name) === "find" && args.some((arg) => findWrites.test(arg)));
 
 function shellPatchWords(command: Command): string[] {
   if (!patchTools.has(basename(command.name))) return [];
@@ -90,8 +89,7 @@ function writesFolder(command: Command, directory: string | undefined, home: str
   const words = read ? always : [...always, command.name, ...command.args, command.chdir ?? "", ...shellPatchWords(command)];
   const texts = read ? words : [...words, command.stdin?.body ?? ""];
   if (texts.some((text) => namesFolderText.test(text)) || [...always, ...command.args].some((word) => namesT3Variable.test(word))) return true;
-  if (words.flatMap((word) => [word, word.slice(word.indexOf("=") + 1)]).some((word) => word !== "" && landsIn(word, directory, home, folders))) return true;
-  return !read && directory !== undefined && folders.folders.some((folder) => atOrInside(folder, directory) || atOrInside(folder, physical(directory)));
+  return words.flatMap((word) => [word, word.slice(word.indexOf("=") + 1)]).some((word) => word !== "" && landsIn(word, directory, home, folders));
 }
 
 export function t3WorkflowsShellRisk(command: string, cwd: string, home: string, folders: Folders, person: string): string | undefined {
@@ -106,6 +104,6 @@ export function t3WorkflowsEditRisk(tool: string, input: Record<string, unknown>
   const field = editPathField[tool];
   const patch = patchTools.has(tool) ? String(input.command ?? "") : "";
   const paths = field ? [String(input[field] ?? "")] : patchTargets(patch) ?? [];
-  const named = namesFolderText.test(patch) || paths.some((path) => namesFolderText.test(path) || landsIn(path, cwd, home, folders));
+  const named = paths.some((path) => namesFolderText.test(path) || landsIn(path, cwd, home, folders));
   return named ? t3WorkflowsReason(person) : undefined;
 }

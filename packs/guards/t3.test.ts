@@ -95,6 +95,7 @@ describe("the T3 workflows folder guard", () => {
     "T3CODE_HOME=/tmp/t3 t3 serve",
     "time -o ~/.t3/workflows/merge.ts ls",
     "find ~/.t3/workflows -name '*.ts' -delete",
+    "cd ~/.t3/workflows && nohup ls",
     "git -C ~/.t3/workflows init",
   ])("refuses a shell write: %s", (command) => {
     expect(refusal(bash(command, "/tmp"))).toContain(reason);

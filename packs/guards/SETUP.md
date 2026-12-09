@@ -12,8 +12,10 @@ start off. Ask with your question tool, in one call:
     from base64 or hex and run, packages the project lacks, GitHub owners
     outside their list, `pkill -f`, skipped Git hooks, force pushes without
     a lease, pushes to `main`, a push past a PR's review budget that will not
-    carry its last read, an agent's write to the decision ledger, and an
-    agent's `hedge set` of a `guards.` setting. To leave it off, add
+    carry its last read, an agent's write to the decision ledger, an
+    agent's `hedge set` of a `guards.` setting, an agent's `t3 auth` or
+    `t3 pair` call that mints a T3 session or pairing token, and an agent's
+    shell or edit write in T3's workflows folder. To leave it off, add
     `--workflows shell-guards=off`.
   - `package-age`: installs only package versions at least three days old.
     To leave it off, add `--workflows package-age=off`.
@@ -51,6 +53,12 @@ checks its digest. The shell guards refuse every other gh extension, and count
 the branches a `gh stack push` sends toward the burst limit. Turn it on only
 when the person stacks pull requests with `gh stack`: add
 `--workflows gh-stack=on`.
+
+The T3 guards stop an agent that follows a documented path: a minted T3
+client session can answer a question card or a T3 workflow question as a
+person, and a file in T3's workflows folder runs as T3 server code outside
+every hook. They do not stop a process that runs as the same OS user and
+writes T3's database or files with its own code.
 
 Two more guards run only on a Linux devbox and need root and the person's
 keyboard there: `git-allowlist`, a signed list of the GitHub owners Git may
