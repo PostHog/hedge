@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { judgePrompt, type JudgeInput } from "./proof-judge.ts";
 import { gitCommitReader, revertsIn } from "./proof-delta.ts";
 import type { Run } from "./pr-ci.ts";
-import { checkout, cleanFixtures, fakeModel, graded, reviewHead, settings, verdict, type Checkout } from "./proof-testing.ts";
+import { acceptGap, checkout, cleanFixtures, fakeModel, graded, reviewHead, settings, verdict, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -188,4 +188,37 @@ test("respond's help, the review help and the missing-answer error say a known a
   expect(respondHelp).toContain(`At any read, "3. known: <why>" answers a finding that the PR body lists by its file:line under Known issues; a blocker is never known`);
   expect(reviewHelp).toContain(`At any read, a non-blocking major may be listed under "## Known issues"`);
   await expect(refused).rejects.toThrow(`or "1. known: <why>" for a non-blocking finding listed under Known issues`);
+});
+
+test("a risk report that names an accepted gap's decision breaks no condition, so the judge gap still holds", async () => {
+  const pr = await gradedPullRequest();
+  await pr.hedge("require", "--kinds", "prod-shape");
+  await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
+  pr.chooseGap("prod-shape", "No production read access");
+  const id = /\[(d-[0-9a-f]+)\]/.exec((await acceptGap(pr, "prod-shape", "--condition", "feature.txt reads no stored rows")).output)![1]!;
+  fakeModel(pr, "JUDGE", verdict({
+    proof: { verdict: "fail", reason: "the evidence misses the greeting", citations: [] },
+    risk: { verdict: "fail", reason: `the grade rests on decision ${id}`, citations: [] },
+  }));
+  await pr.hedge("gap", "--kind", "judge", "--reason", "The judge misreads the copy");
+  pr.chooseGap("judge", "The judge misreads the copy");
+  await acceptGap(pr, "judge");
+
+  const gate = await pr.hedge("gate");
+
+  expect(gate.output).not.toContain("broken");
+  expect(gate.code).toBe(0);
+});
+
+test("the receipt page scores a stored risk-only fail as a gate pass", async () => {
+  const pr = await gradedPullRequest();
+  fakeModel(pr, "JUDGE", riskOnlyFail);
+  await pr.hedge("gate");
+  for (const path of judgeRecords(pr)) writeFileSync(path, `${JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), passed: false })}\n`);
+
+  expect((await pr.hedge("receipt")).code).toBe(0);
+
+  const page = readFileSync(join(pr.pullRequest, "display", "receipt.md"), "utf8");
+  expect(page).toContain("| pass | pass | pass | fail | pass | ✅ |");
+  expect(page).not.toContain("❌");
 });
