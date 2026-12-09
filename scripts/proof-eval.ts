@@ -236,7 +236,7 @@ function installCause(folder: string, readerEnv: Env, env: Env) {
   return install.success ? undefined : `bun install --frozen-lockfile fails: ${install.stderr.toString().trim()}`;
 }
 
-type Graded = { grades: Grade[]; tokens: number } | { cause: string; tokens: number };
+type Graded = ({ grades: Grade[] } | { cause: string }) & { tokens: number; grade?: string };
 
 async function gradeRead(evalCase: EvalCase, items: string[], row: ModelRow, env: Env): Promise<Graded> {
   const scratch = await mkdtemp(join(tmpdir(), "hedge-proof-grade-"));
@@ -245,11 +245,18 @@ async function gradeRead(evalCase: EvalCase, items: string[], row: ModelRow, env
     Bun.spawnSync(["git", "init", "-q", folder]);
     const diffFile = join(scratch, "diff.patch");
     await writeFile(diffFile, evalCase.diff);
-    const answer = await askModel("reviewer", row, { prompt: graderPrompt(evalCase, items, diffFile), cwd: folder, readable: [scratch] }, await isolatedEnv(scratch, env), readLimit, true);
-    if (!answer.ok) return { cause: `the grader gave no grade (${answer.cause})`, tokens: 0 };
-    const grades = gradesOf(answer.text, items.length, evalCase);
-    const tokens = tokensOf(answer.usage);
-    return typeof grades === "string" ? { cause: `the grader gave no readable grade (${grades})`, tokens } : { grades, tokens };
+    const request = { prompt: graderPrompt(evalCase, items, diffFile), cwd: folder, readable: [scratch] };
+    const graderEnv = await isolatedEnv(scratch, env);
+    let tokens = 0;
+    const ask = async (): Promise<Graded> => {
+      const answer = await askModel("reviewer", row, request, graderEnv, readLimit, true);
+      if (!answer.ok) return { cause: `the grader gave no grade (${answer.cause})`, tokens };
+      tokens += tokensOf(answer.usage);
+      const grades = gradesOf(answer.text, items.length, evalCase);
+      return typeof grades === "string" ? { cause: `the grader gave no readable grade (${grades})`, tokens, grade: answer.text } : { grades, tokens, grade: answer.text };
+    };
+    const first = await ask();
+    return "cause" in first && first.grade !== undefined ? await ask() : first;
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
@@ -355,15 +362,16 @@ export async function runEval(args: string[], env: Env) {
   const rubric = await readRubric(home);
   const row = reviewerRow(model);
   const graderRow = graderModel ? reviewerRow(graderModel) : undefined;
-  const score = async (evalCase: EvalCase, findings: Finding[] | string): Promise<ReturnType<typeof scoreOf> & { graderTokens: number; error?: string }> => {
+  const score = async (evalCase: EvalCase, findings: Finding[] | string): Promise<ReturnType<typeof scoreOf> & { graderTokens: number; grade?: string; error?: string }> => {
     if (typeof findings === "string") return { ...scoreOf(evalCase, 0, () => false, 0), graderTokens: 0, error: findings };
     if (!graderRow) return { ...windowScore(evalCase, findings), graderTokens: 0 };
     const blocking = findings.filter(({ blocks }) => blocks);
     if (!blocking.length) return { ...gradedScore(evalCase, 0, []), graderTokens: 0 };
     const graded = await gradeRead(evalCase, blocking.map(({ text }) => neutralItem(text)), graderRow, env);
+    const raw = graded.grade === undefined ? {} : { grade: graded.grade };
     return "grades" in graded
-      ? { ...gradedScore(evalCase, blocking.length, graded.grades), graderTokens: graded.tokens }
-      : { ...scoreOf(evalCase, 0, () => false, 0), graderTokens: graded.tokens, error: graded.cause };
+      ? { ...gradedScore(evalCase, blocking.length, graded.grades), graderTokens: graded.tokens, ...raw }
+      : { ...scoreOf(evalCase, 0, () => false, 0), graderTokens: graded.tokens, ...raw, error: graded.cause };
   };
   const scoredCases = await Promise.all(cases.map(async (evalCase) => {
     const answer = saved ? savedAnswer(saved, evalCase) : await readCase(evalCase, reviewer, row, { home, rubric, checkout }, env);

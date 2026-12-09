@@ -35,6 +35,7 @@ cat "\${CODEX_HOME:-$HOME/.codex}/config.toml" > "$PROMPTS/$marker.codex" 2>/dev
 git config --global --get alias.hosted > "$PROMPTS/$marker.git"
 [ -f "$cwd/node_modules/dep/index.js" ] && cp "$cwd/node_modules/dep/index.js" "$PROMPTS/$marker.installed"
 cat "$ANSWERS/$marker.md" > "$out"
+[ -f "$ANSWERS/$marker.then.md" ] && mv "$ANSWERS/$marker.then.md" "$ANSWERS/$marker.md"
 printf '%s\\n' '{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":200,"output_tokens":50}}'
 `, { mode: 0o755 });
 });
@@ -262,7 +263,7 @@ test("by default a grader model grades each blocking item against the labels by 
 
   expect(code).toBe(0);
   const byId = Object.fromEntries(report.cases.map((scored: { id: string }) => [scored.id, scored]));
-  expect(byId.graded).toMatchObject({ verdict: "blocks", found: ["tabs"], missed: ["empty-parts"], missedCritical: [], falseBlocks: 1, other: ["a race on the cache"], graderTokens: 1050 });
+  expect(byId.graded).toMatchObject({ verdict: "blocks", found: ["tabs"], missed: ["empty-parts"], missedCritical: [], falseBlocks: 1, other: ["a race on the cache"], graderTokens: 1050, grade: "1. hit tabs\n2. false naming\n3. other a race on the cache" });
   expect(byId["clean-graded"]).toMatchObject({ verdict: "blocks", found: [], falseBlocks: 1, other: [] });
   expect(report).toMatchObject({ scorer: "grader", graderModel: "gpt-6.1-sol", summary: { found: 1, mustFind: 2, falseBlocks: 2, cleanRate: 0, graderTokens: 2100 } });
   expect(report.graderHash).toMatch(/^[0-9a-f]{12}$/);
@@ -287,15 +288,21 @@ test("the grader is blind: a verify read's reopened fix reaches it as a neutral 
   expect(prompt).not.toMatch(/verify|final|open 3\.1|BLOCKERS|NOTES|Old code|anchor:/i);
 });
 
-test("a read with no blocking item asks no grader, and a grade that skips an item or names an unknown label fails the read with its cause", async () => {
+test("a read with no blocking item asks no grader, an unreadable grade is asked once more, and a grade that skips an item or names an unknown label twice fails the read with its cause", async () => {
   evalCase("quiet", { verdict: "blocks", ...labelled });
   answer("quiet", "- minor | src/parse.ts:11 | Tabs stay | anchor: x");
   evalCase("unknown-label", { verdict: "blocks", ...labelled });
   answer("unknown-label", "- major | src/parse.ts:11 | Tabs stay | anchor: x");
   grade("unknown-label", "1. hit nowhere");
+  writeFileSync(join(answers, "grade-unknown-label.then.md"), "1. hit nowhere");
   evalCase("short-grade", { verdict: "blocks", ...labelled });
   answer("short-grade", "- major | src/parse.ts:11 | Tabs stay | anchor: x\n- major | src/parse.ts:30 | Empty parts | anchor: y");
   grade("short-grade", "1. hit tabs");
+  writeFileSync(join(answers, "grade-short-grade.then.md"), "1. hit tabs");
+  evalCase("retried", { verdict: "blocks", ...labelled });
+  answer("retried", "- major | src/parse.ts:11 | Tabs stay | anchor: x");
+  grade("retried", "Item 1 names the tabs defect.");
+  writeFileSync(join(answers, "grade-retried.then.md"), "1. hit tabs");
   evalCase("no-grade", { verdict: "blocks", ...labelled });
   answer("no-grade", "- major | src/parse.ts:11 | Tabs stay | anchor: x");
 
@@ -304,6 +311,8 @@ test("a read with no blocking item asks no grader, and a grade that skips an ite
   expect(code).toBe(1);
   expect(existsSync(join(prompts, "grade-quiet.txt"))).toBe(false);
   expect(report.cases.find(({ id }: { id: string }) => id === "quiet")).toMatchObject({ verdict: "clean", found: [], missed: ["tabs", "empty-parts"] });
+  expect(report.cases.find(({ id }: { id: string }) => id === "retried")).toMatchObject({ found: ["tabs"], graderTokens: 2100, grade: "1. hit tabs" });
+  expect(report.cases.find(({ id }: { id: string }) => id === "short-grade")).toMatchObject({ grade: "1. hit tabs" });
   expect(report.summary.failed.sort()).toEqual([
     "no-grade: the grader gave no grade (empty answer)",
     "short-grade: the grader gave no readable grade (no grade for item 2)",
