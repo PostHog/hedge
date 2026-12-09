@@ -248,3 +248,15 @@ test("--override stops with No mode when a lane has no own grant and incomplete 
   expect(await refusal(pr.hedge("review-start", "--scope", "final", "--base", base, "--override", override, "--thread", "thread-1"))).toContain("No mode: the T3 lineage of thread lane-orphan could not be read");
   expect((await pr.decide("list", "--class", "review")).output).not.toContain("👤");
 });
+
+test("the help of review and review-start names the cap of each level and no agent read past it", async () => {
+  const pr = await checkout();
+  for (const command of ["review", "review-start"]) {
+    const help = (await pr.hedge(command, "--help")).output.replace(/\s+/g, " ");
+    expect(help).toContain("sets its review cap: 2 reads at low, 3 at medium and 4 at high, round 1 included");
+    expect(help).toContain("No agent read runs past the cap.");
+    expect(help).toContain("Only the user's --override runs a read past the cap");
+    expect(help).not.toContain("--agent");
+    expect(help).not.toContain("confirmation read");
+  }
+});
