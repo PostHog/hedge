@@ -86,7 +86,7 @@ const input: JudgeInput = { cwd: ".", from: "a", commit: "b", diff: "", crossFam
 test("the judge fails review only on an open blocker, a fixed answer the code does not hold, or findings that read as the author's notes", async () => {
   const { prompt } = await judgePrompt(input);
 
-  expect(prompt).toContain("A finding without a severity counts as a blocker. Fail when a blocker is open: unanswered, answered known, or rejected for a reason that does not hold.");
+  expect(prompt).toContain("A finding without a severity, other than a TESTS item, counts as a blocker. Fail when a blocker is open: unanswered, answered known, or rejected for a reason that does not hold.");
   expect(prompt).toContain("Fail when an answer says fixed and the code at HEAD does not hold the fix.");
   expect(prompt).toContain("Read each finding by its newest answer.");
   expect(prompt).toContain("Any other finding fails nothing on its own");
@@ -146,10 +146,11 @@ test("a revert of a revert brings the fix back, so the judge is told only of the
   expect(prompt).not.toContain(`reverts ${fix}`);
 });
 
-test("the revert walk stops at the merge base, also when the PR merged its base", async () => {
+async function gitWorkOfRevertWalk(baseCommits: number) {
   const pr = await checkout();
   await pr.git("checkout", "-q", "-b", "trunk");
-  const fork = await pr.commit("base.txt", "one\n");
+  for (let index = 0; index < baseCommits; index++) await pr.commit("history.txt", `${index}\n`);
+  await pr.commit("base.txt", "one\n");
   await pr.git("checkout", "-q", "-b", "topic");
   const fix = await pr.commit("feature.txt", "greet the member\n");
   await pr.git("checkout", "-q", "trunk");
@@ -158,17 +159,23 @@ test("the revert walk stops at the merge base, also when the PR merged its base"
   await pr.git("merge", "--no-edit", "trunk");
   await pr.git("revert", "--no-edit", fix);
   const undo = await pr.git("rev-parse", "HEAD");
-  const commands: string[][] = [];
+  let runs = 0;
   const run: Run = (command) => {
-    commands.push(command);
+    runs++;
     const result = Bun.spawnSync(command, { cwd: pr.repository, stdout: "pipe", stderr: "pipe" });
     return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
   };
-
   const reverts = revertsIn(gitCommitReader(run, () => ["refs/heads/trunk"]), trunk, undo);
+  return { reverts, expected: [{ revert: undo, reverted: fix }], runs };
+}
 
-  expect(reverts).toEqual([{ revert: undo, reverted: fix }]);
-  expect(commands.filter((command) => command.includes("--parents")).map((command) => command.at(-1))).not.toContain(fork);
+test("the revert walk stops at the merge base, also when the PR merged its base, so a longer base history costs no more git work", async () => {
+  const short = await gitWorkOfRevertWalk(1);
+  const long = await gitWorkOfRevertWalk(12);
+
+  expect(short.reverts).toEqual(short.expected);
+  expect(long.reverts).toEqual(long.expected);
+  expect(long.runs).toBe(short.runs);
 });
 
 test("respond's help, the review help and the missing-answer error say a known answer works at any read and a blocker is never known", async () => {
