@@ -672,7 +672,12 @@ const dropGrants = (state: State, entry: Pending | undefined) => grantsOf(entry)
 const pruneTokens = (state: State, owner: Owned | undefined, now: number) => state.replyTokens && setTokens(state, keptTokens(state.replyTokens, owner, now));
 
 function pruneReplyTokens(deps: Pick<TriggerDeps, "statePath" | "now" | "paired">) {
-  updateState(deps.statePath, (state) => void pruneTokens(state, deps.paired, deps.now()));
+  const issued = issuedAt(deps.statePath);
+  updateState(deps.statePath, (state) => {
+    const before = Object.keys(state.replyTokens ?? {});
+    pruneTokens(state, deps.paired, deps.now());
+    for (const hash of before) if (!Object.hasOwn(state.replyTokens ?? {}, hash)) issued.delete(hash);
+  });
 }
 
 const issuedTokens = new Map<string, Map<string, string | undefined>>();
@@ -690,7 +695,7 @@ export function trustStoredTokens(statePath: string) {
   if (trustedFiles.has(statePath)) return;
   trustedFiles.add(statePath);
   const issued = issuedAt(statePath);
-  const { state, plain } = readStateAndPlain(statePath);
+  const { state, plain } = readStateAndPlain(statePath, false);
   for (const hash of Object.keys(state.replyTokens ?? {})) if (!issued.has(hash)) issued.set(hash, plain.get(hash));
 }
 
@@ -1333,7 +1338,7 @@ function readState(path: string): State {
   return readStateAndPlain(path).state;
 }
 
-function readStateAndPlain(path: string): { state: State; plain: Map<string, string>; readable: boolean } {
+function readStateAndPlain(path: string, persist = true): { state: State; plain: Map<string, string>; readable: boolean } {
   const { state, unreadable, missing } = savedState(path);
   const pending = keptWhere<Pending>(recordsIn(state.pending), isMarked);
   const { replyTokens, plain } = hashedTokens(state, pending);
@@ -1353,7 +1358,7 @@ function readStateAndPlain(path: string): { state: State; plain: Map<string, str
     ...(Object.keys(threads).length ? { threads } : {}),
     ...(Object.keys(pendingShortcuts).length ? { pendingShortcuts } : {}),
   };
-  if (plain.size) writeState(path, read);
+  if (plain.size && persist) writeState(path, read);
   return { state: read, plain, readable: !unreadable && !missing };
 }
 
@@ -1384,8 +1389,8 @@ export function upgradeOwnAppState(path: string, now: number): Upgrade {
   const follows = droppedWhere(followed, isOwned);
   const malformed = [saved.pending, saved.followed].some((entries) => isRecord(entries) && Object.values(entries).some((entry) => !isRecord(entry)));
   const upgrade: Upgrade = { starts: droppedStarts.filter((key) => !mayHaveRun(pending[key]!)), uncertain: droppedStarts.filter((key) => mayHaveRun(pending[key]!)).map((key) => ({ key, box: boxOf(pending[key]!.claim) })), follows };
-  if (!done.length && !droppedStarts.length && !follows.length && !malformed) return upgrade;
   const state = readState(path);
+  if (!done.length && !droppedStarts.length && !follows.length && !malformed) return upgrade;
   const upgraded = (state.upgraded ??= {});
   const cutoff = now + clockSkewMs;
   for (const key of done) {
