@@ -52,7 +52,7 @@ export type AllowReceipt = "granted" | "granted_closed" | "granted_queued" | "gr
 export type PendingShortcut = {
   eventId: string; team: string; user: string; router: string; signingKey: string; channel: string; ts: string; target: string; messageHash?: string; instruction?: string; since: number;
   dispatched?: true; routeKind?: string; threadTitle?: string; threadUrl?: string;
-  kind?: "allow"; mode?: "thread" | "channel"; threadTs?: string; expiresAt?: number; tokenHash?: string; receipt?: AllowReceipt;
+  kind?: "allow"; mode?: "thread" | "channel"; includeThreads?: true; threadTs?: string; expiresAt?: number; tokenHash?: string; receipt?: AllowReceipt;
 };
 type State = {
   handled: Record<string, number>; pending: Record<string, Pending>; followed: Record<string, Followed>; saved?: Record<string, Saved>; next?: number; replyTokens?: ReplyTokens; tokenSeq?: number;
@@ -388,7 +388,8 @@ export function markAllowDispatched(path: string, eventId: string, fields: Pick<
     const seq = Math.max(state.tokenSeq ?? 0, ...Object.values(state.replyTokens ?? {}).map((other) => other.seq ?? 0)) + 1;
     state.tokenSeq = Math.max(state.tokenSeq ?? 0, seq);
     setTokens(state, { ...state.replyTokens, [grant.hash]: { ...grant.entry, seq } });
-    state.pendingShortcuts![eventId] = { ...held, ...fields, dispatched: true, tokenHash: grant.hash };
+    const { includeThreads: _, ...kept } = held;
+    state.pendingShortcuts![eventId] = { ...kept, ...fields, dispatched: true, tokenHash: grant.hash };
     return prior ? { prior } : {};
   });
   if (!replaced) return false;
@@ -1351,7 +1352,7 @@ const isSteered = (entry: Record<string, unknown>) =>
   && (entry.url === undefined || typeof entry.url === "string") && isStatusKey(entry.statusKey) && typeof entry.updatedAt === "number"
   && (entry.titleConfirmed === undefined || entry.titleConfirmed === true);
 const optionalText = (value: unknown) => value === undefined || typeof value === "string";
-const allowFields = ["mode", "threadTs", "expiresAt", "tokenHash", "receipt"] as const;
+const allowFields = ["mode", "includeThreads", "threadTs", "expiresAt", "tokenHash", "receipt"] as const;
 const allowSavedKeys = new Set(["eventId", "team", "user", "router", "signingKey", "channel", "ts", "target", "since", "dispatched", "routeKind", "threadTitle", "threadUrl", "kind", ...allowFields]);
 const allowEventIdPattern = /^allow:[A-Za-z0-9_-]{1,64}$/;
 const allowChannelPattern = /^[CG][A-Z0-9]{1,30}$/;
@@ -1364,6 +1365,7 @@ const isAllowShortcut = (entry: Record<string, unknown>) =>
   && isSlackTs(entry.ts)
   && typeof entry.target === "string" && allowTargetPattern.test(entry.target)
   && (entry.mode === "thread" || entry.mode === "channel")
+  && (entry.includeThreads === undefined || (entry.includeThreads === true && entry.mode === "channel"))
   && (entry.mode === "channel" ? entry.threadTs === undefined : entry.threadTs === undefined || (isSlackTs(entry.threadTs) && notAfter(entry.threadTs, entry.ts) && entry.threadTs !== entry.ts))
   && typeof entry.expiresAt === "number" && Number.isSafeInteger(entry.expiresAt) && entry.expiresAt > 0
   && (entry.tokenHash === undefined || (typeof entry.tokenHash === "string" && /^[0-9a-f]{64}$/.test(entry.tokenHash)))

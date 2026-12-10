@@ -146,7 +146,7 @@ export const triageRule = `Triage each finding by this rule:
 - After read 2, add no new mechanism for a finding: revert the fix, cut the scope, or answer known.
 - Fix everything from one read, get CI green on it, then run one verify read.
 - NOTES, minors, nits, and TESTS items after round 1 need no answer.
-- At the cap, revert the failed fix or list the major under Known issues; an open blocker is one question to the user. After a revert, answer the original finding again.`;
+- At the cap, revert the failed fix or list the major under Known issues; an open blocker is one question to the user, and in mode full gets one closing read, then a close. After a revert, answer the original finding again.`;
 
 export function answerNumbers(findings: string) {
   const items = reviewedItems(findings);

@@ -1,7 +1,7 @@
 import { closeSync, existsSync, openSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { askGap, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, recordMalformed, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity } from "./proof.ts";
+import { askGap, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, requireClosingMode, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, recordMalformed, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity } from "./proof.ts";
 import { answerNumbers, earlierAnswers, triageRule, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
@@ -67,6 +67,11 @@ that resolved a conflict count for nothing. Reads that a Hedge engine without th
 the PR's first read under the cap frees them once, and every read after it counts. No agent read runs past the cap. At the cap, revert the unread production
 commits, list each open non-blocking major under "## Known issues" and answer it "<n>. known: <why>"; an open blocker
 holds the merge.
+Mode full alone gets one closing read past the cap: a final read that hedge runs, never review-start or a panel, when the
+latest read of the PR found a blocker, answers every blocker fixed or rejected, and fixes at least one. Run it on the
+unpushed fix commit, then push the reviewed commit. It counts, and a dropped closing read, or one under another spelling
+of the repository, spends it too; one that gave no answer runs again on the same commit. Past it, hedge prints how to end
+the PR without the user: close it with a follow-up issue that reopens it.
 Only the user's --override runs a read past the cap, or a later round with --scope full: in mode supervised, when hedge
 proof asks for it, ask the question it prints with your question tool, with the options "Run one more round" and
 "Stop here"; in mode auto and mode full, never solicit that card, and confirm it with your question tool only when the
@@ -719,6 +724,7 @@ async function runReview(options: Map<string, string>, head: ProofIdentity, cont
   requireCheckoutOfPull(options, head, run);
   const pending = await unfinishedReview(home, head, "hedge");
   if (pending) requireSameRequest(pending, options, run);
+  if (pending) await requireClosingMode(pending.reservation, async () => (await context.modes(head.repository)).mode);
   const reserved: SingleRound = pending
     ? { round: pending.reservation.round, id: basename(pending.directory), directory: pending.directory, scope: pending.reservation.scope, base: pending.reservation.base, from: pending.reservation.from ?? rangeStart(pending.reservation.scope, pending.reservation.base, head, run), phase: (pending.reservation as { phase?: string }).phase }
     : await reserveHedgeReview(options, head, context, level);

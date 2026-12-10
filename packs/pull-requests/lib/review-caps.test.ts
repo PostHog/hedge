@@ -83,8 +83,8 @@ test("in mode full an agent opens no read past the cap, not even when the gate f
 
   const refused = await refusal(pr.hedge(...next));
   expect(refused).toContain(spent(3, "medium"));
-  expect(refused).toContain(capCard);
-  expect(refused).toContain("No agent read runs past the cap in mode full (hedge mode show).");
+  expect(refused).not.toContain(capCard);
+  expect(refused).toContain("No agent read runs past the cap in mode full (hedge mode show). No closing read runs: final read 2 reported no blocker.");
   expect(refused).not.toContain("Stop here, or ask the user");
   expect(refused).not.toContain("--agent");
   expect(await refusal(pr.hedge(...next, "--agent", "the gate fails only on HEAD"))).toContain("--agent");

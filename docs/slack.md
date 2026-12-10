@@ -943,15 +943,17 @@ across the router.
 
 ## Let a thread post in another place
 
-To let an open T3 Code thread post in another Slack thread, or at the top
-level of a channel, open the **More actions** menu (`...`) of a message there
+To let an open T3 Code thread post in another Slack thread, or in a channel
+and its threads, open the **More actions** menu (`...`) of a message there
 and choose **Allow Hedge to post here**. Pick an open thread, choose where
 Hedge may post, and choose **Allow for 25h**:
 
 - **This Slack thread**: the thread may reply in the Slack thread of that
   message.
-- **Top-level posts in this channel**: the thread may post new messages at
-  the top level of the channel.
+- **This channel and its threads**: the thread may post new messages at the
+  top level of the channel and reply in any thread (new or old) in that
+  channel with `--thread-ts <thread_ts>`. (An older hub without thread
+  selection sees **Top-level posts in this channel** instead.)
 
 Slack attaches a message shortcut to a message, so a channel with no
 messages needs one starter message first. Direct messages are not supported.
@@ -964,8 +966,11 @@ messages needs one starter message first. Direct messages are not supported.
   router's operator must allow them.
 - For **This Slack thread**, the thread must not be muted. If it is muted,
   the router refuses the grant until you unmute the thread, or until you
-  choose **Top-level posts in this channel**. Muting the thread later stops
-  thread grants there, but does not stop top-level channel grants.
+  choose **This channel and its threads**. Muting a thread later stops thread
+  replies to that thread under both thread grants and channel grants, but
+  does not stop top-level posts in the channel. Grant replies carry no
+  per-thread **Mute** button, so for a thread that has only grant replies,
+  revoke the grant instead.
 - Only threads on the hub or on a Hedge node show in the list. A thread on
   a T3 linked environment cannot get a token, so the hub refuses it.
 
@@ -980,14 +985,21 @@ replace the reply tokens that the thread already has. It also says to stay
 quiet by default, and to post only when you ask for it or approve a post.
 Everyone in the channel sees what the thread posts.
 
-The token takes only two commands: `hedge slack-reply` without `--broadcast`,
+The token takes only two commands: `hedge slack-reply` without `--broadcast`
+(adding `--thread-ts <thread_ts>` on a channel-and-threads grant to reply in
+a new or old thread instead of posting top-level),
 and `hedge slack-reply edit` for an ordinary message that the same T3 thread
-posted under a grant in that destination in the last 32 days. A new grant
-for the same T3 thread and destination can still edit messages that the
-thread posted there under an earlier grant in the last 32 days; only the
+posted under a grant in that destination in the last 32 days. Grants are
+independent and additive: granting **This Slack thread** later does not
+narrow or replace an active **This channel and its threads** grant for the
+same channel. A channel-and-threads grant can edit both top-level posts and
+thread replies that the same T3 thread posted under a grant in that channel
+within the last 32 days; a thread-only grant edits only that thread's
+replies; and a channel grant created before this update stays top-level-only
+until it expires. Only the
 per-mark post and edit counts start fresh. Edits of Hedge's own replies from
 reaction or mention marks, of messages posted by other T3 threads, and of
-messages posted in another destination or mode are refused. You can show a
+messages outside the grant's scope are refused. You can show a
 reply that the thread posted in a Slack thread under a grant in the channel
 too, with the **Send reply to channel** shortcut. A grant has no
 **Allow channel posts** choice, so the thread can no longer edit that reply

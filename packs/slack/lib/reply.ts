@@ -34,6 +34,10 @@ export const tokenFreeRefusals = [
   "access revoked by owner",
   "this grant only allows posting and editing replies",
   "that message was not posted by this Hedge thread under a grant here (or is older than 32 days)",
+  "this token only allows posting in its own Slack thread",
+  "this grant only allows posting in its own Slack thread; omit --thread-ts, pass the thread's root ts, or use a channel grant token to post elsewhere",
+  "this channel grant only allows top-level posts; request a new channel grant to reply in threads",
+  "the router does not support replying to threads under a channel grant yet",
 ];
 const tokenFreeLimits = [
   /^Slack rate-limited /,

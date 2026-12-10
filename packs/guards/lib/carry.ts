@@ -69,6 +69,7 @@ function refusal(unread: Unread) {
     ? `The commits that break the carry:\n${breaks.map(({ commit: at, why }) => `- ${short(at)}: ${why}`).join("\n")}`
     : "The commits since the read are more quiet commits than the gate carries a read across.";
   const ways = "Drop each such commit, or revert it exactly with git revert <sha>, so the revert undoes it file for file, and push again. "
+    + "In mode full, when the latest read found blockers, run its one closing read on this commit first, as hedge proof review --help says; the push then carries it. "
     + `Or push anyway, with the reason on the push command: ${unreadPushVariable}='<why>' git push <remote> <branch>. The change then stays unread: the gate holds HEAD until a read checks it, and a finding that read leaves open goes under Known issues.`;
   return redactSecrets(`${lead}\n${named}\n${ways}`);
 }

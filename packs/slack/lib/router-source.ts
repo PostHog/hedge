@@ -40,8 +40,9 @@ export const noThreadMute: Written = { ok: false, code: "denied", message: "the 
 export const noReplyEdit: Written = { ok: false, code: "denied", message: "the router does not support editing replies yet" };
 export const noBroadcast: Written = { ok: false, code: "denied", message: "the router does not support channel posts yet" };
 export const noAllowTargets: Extract<Written, { ok: false }> = { ok: false, code: "denied", message: "the router does not support additional destinations yet" };
-export type RouterFeatures = { threadMute: boolean; replyEdit: boolean; broadcast: boolean; allowTargets: boolean };
-const noFeatures: RouterFeatures = { threadMute: false, replyEdit: false, broadcast: false, allowTargets: false };
+export const noChannelThreads: Extract<Written, { ok: false }> = { ok: false, code: "denied", message: "the router does not support replying to threads under a channel grant yet" };
+export type RouterFeatures = { threadMute: boolean; replyEdit: boolean; broadcast: boolean; allowTargets: boolean; channelThreads: boolean };
+const noFeatures: RouterFeatures = { threadMute: false, replyEdit: false, broadcast: false, allowTargets: false, channelThreads: false };
 export const isSlackTs = (value: unknown): value is string => typeof value === "string" && /^\d{1,13}\.\d{6}$/.test(value);
 export const notAfter = (earlier: string, later: string) => earlier.padStart(20, "0") <= later.padStart(20, "0");
 
@@ -51,13 +52,14 @@ function unsupported(action: RouterWriteAction, can: AgentAbilities, features: R
   if (action.action === "unmute" && !features.threadMute) return noThreadMute;
   if (action.action === "edit" && !features.replyEdit) return noReplyEdit;
   if (action.action === "post" && action.broadcast === true && !features.broadcast) return noBroadcast;
+  if (action.action === "post" && action.threadTs !== undefined && !features.channelThreads) return noChannelThreads;
   if (action.action === "ephemeral" && action.broadcastButton === true && !features.broadcast) return noBroadcast;
   if (action.action === "ephemeral" && action.revokeButton === true && !features.allowTargets) return noAllowTargets;
   return undefined;
 }
 
 function wireAction(action: RouterWriteAction, features: RouterFeatures): RouterWriteAction {
-  if (action.action === "post") return { action: "post", text: action.text, ...(action.link ? { link: action.link } : {}), ...(action.broadcast === true ? { broadcast: true } : {}) };
+  if (action.action === "post") return { action: "post", text: action.text, ...(action.link ? { link: action.link } : {}), ...(action.broadcast === true ? { broadcast: true } : {}), ...(action.threadTs !== undefined ? { threadTs: action.threadTs } : {}) };
   if (action.action === "ephemeral") return { action: "ephemeral", parts: action.parts, ...(action.muteButton === true && features.threadMute ? { muteButton: true } : {}), ...(action.broadcastButton === true ? { broadcastButton: true } : {}), ...(action.revokeButton === true && features.allowTargets ? { revokeButton: true as const } : {}) };
   return action;
 }
@@ -100,6 +102,7 @@ export function routerLink() {
     replyEdit: () => takesWrites && features.replyEdit,
     broadcast: () => takesWrites && features.broadcast,
     allowTargets: () => takesWrites && features.allowTargets,
+    channelThreads: () => takesWrites && features.channelThreads,
     permissionsKnown: () => takesWrites && permissionsKnown,
     permitted(permissions: UserPermissions) {
       const changed = visibleReplies !== permissions.visibleReplies;
@@ -139,6 +142,9 @@ const knownRouterMessages = new Set([
   "access revoked by owner",
   "this grant only allows posting and editing replies",
   "that message was not posted by this Hedge thread under a grant here (or is older than 32 days)",
+  "this token only allows posting in its own Slack thread",
+  "this grant only allows posting in its own Slack thread; omit --thread-ts, pass the thread's root ts, or use a channel grant token to post elsewhere",
+  "this channel grant only allows top-level posts; request a new channel grant to reply in threads",
 ]);
 const knownRouterMessagePatterns = [
   /^the router allows at most \d{1,6} (?:posts|reply edits|agent reactions|feedback writes|people mentioned) per Slack mark$/,
@@ -333,7 +339,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   };
   deps.stop.addEventListener("abort", stopped);
   socket.addEventListener("ping" as keyof WebSocketEventMap, () => void (heard = now()));
-  socket.onopen = () => send({ type: "hello", credential: credential(), signingKey: pairing.signingKey, ...(deps.link ? { writes: true as const, threadMute: true as const, replyEdit: true as const, broadcast: true as const } : {}), ...(listThreads ? { shortcuts: true as const } : {}), ...(deps.link && listThreads && deps.allowTargets ? { allowTargets: true as const } : {}) });
+  socket.onopen = () => send({ type: "hello", credential: credential(), signingKey: pairing.signingKey, ...(deps.link ? { writes: true as const, threadMute: true as const, replyEdit: true as const, broadcast: true as const } : {}), ...(listThreads ? { shortcuts: true as const } : {}), ...(deps.link && listThreads && deps.allowTargets ? { allowTargets: true as const, channelThreads: true as const } : {}) });
   socket.onmessage = (message) => {
     heard = now();
     const text = String(message.data);
@@ -355,7 +361,8 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
       readyAt = now();
       serverShortcuts = frame.shortcuts === true && !!listThreads;
       log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`);
-      opened(frame.writes === true, { agentReactions: frame.agentReactions === true, status: frame.status === true }, { threadMute: frame.threadMute === true, replyEdit: frame.replyEdit === true, broadcast: frame.broadcast === true, allowTargets: frame.allowTargets === true && frame.writes === true && frame.replyEdit === true && serverShortcuts && deps.allowTargets === true });
+      const allowTargets = frame.allowTargets === true && frame.writes === true && frame.replyEdit === true && serverShortcuts && deps.allowTargets === true;
+      opened(frame.writes === true, { agentReactions: frame.agentReactions === true, status: frame.status === true }, { threadMute: frame.threadMute === true, replyEdit: frame.replyEdit === true, broadcast: frame.broadcast === true, allowTargets, channelThreads: allowTargets && frame.channelThreads === true });
       if (serverShortcuts && listThreads) void warm(listThreads);
       return void deps.ready?.();
     }

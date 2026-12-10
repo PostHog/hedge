@@ -238,7 +238,7 @@ describe("site analytics", () => {
   });
 
   test("every Get started link sends get_started_clicked with the place it sits in, the Slack page sends its pair, pack, and install links, and no other link sends an event", () => {
-    const sections = [["header.top", "header"], ["footer.foot", "footer"], [".tray", "packs-tray"], [".lesson-rail", "lesson-rail"], [".lesson-end", "lesson-end"], [".hero-ship", "hero"], [".packs-hero", "packs"], ['[aria-labelledby="learn-start-h"]', "learn"], ['[aria-labelledby="finale-h"]', "closing"], ["#pair-hub, #what", "slack"]] as const;
+    const sections = [["header.top", "header"], ["footer.foot", "footer"], [".tray", "packs-tray"], [".lesson-rail", "lesson-rail"], [".lesson-end", "lesson-end"], [".hero-ship", "hero"], [".packs-hero", "packs"], ['[aria-labelledby="learn-start-h"]', "learn"], ['[aria-labelledby="finale-h"]', "closing"], ["#pair-hub, #what", "slack"], ['[aria-labelledby="faq-more-h"]', "faq"]] as const;
     const placeOf = (link: Element) => sections.find(([selector]) => link.closest(selector))?.[1];
     const seen = new Set<string>();
     for (const [path] of pages()) {
@@ -255,7 +255,7 @@ describe("site analytics", () => {
         seen.add(`${expected}:${(sent[0]![1] as { place: string }).place}`);
       }
     }
-    expect([...seen].toSorted()).toEqual(["get_started_clicked:closing", "get_started_clicked:footer", "get_started_clicked:header", "get_started_clicked:hero", "get_started_clicked:learn", "get_started_clicked:lesson-end", "get_started_clicked:lesson-rail", "get_started_clicked:packs", "get_started_clicked:packs-tray", "install_clicked:slack", "slack_pack_clicked:slack", "slack_pair_opened:slack"]);
+    expect([...seen].toSorted()).toEqual(["get_started_clicked:closing", "get_started_clicked:faq", "get_started_clicked:footer", "get_started_clicked:header", "get_started_clicked:hero", "get_started_clicked:learn", "get_started_clicked:lesson-end", "get_started_clicked:lesson-rail", "get_started_clicked:packs", "get_started_clicked:packs-tray", "install_clicked:slack", "slack_pack_clicked:slack", "slack_pair_opened:slack"]);
   });
 
   test("each copy of a setup prompt or the Linux line sends prompt_copied with which one, and a refused copy sends nothing", async () => {

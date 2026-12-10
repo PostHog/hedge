@@ -105,7 +105,7 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
     shortcutHubOf: (person: Person) => hubs.shortcutHubOf(person),
     bufferedHubOf: (person: Person, generation: number) => hubs.bufferedHubOf(person, generation),
     allowHubOf: (person: Person) => hubs.allowHubOf(person),
-    bufferedAllowHubOf: (person: Person, generation: number) => hubs.bufferedAllowHubOf(person, generation),
+    bufferedAllowHubOf: (person: Person, generation: number, requireChannelThreads = false) => hubs.bufferedAllowHubOf(person, generation, requireChannelThreads),
     listThreads: (person: Person, query: string, generation: number, replyableOnly?: true) => hubs.listThreads(person, query, generation, replyableOnly),
   };
   const shortcuts = createShortcuts({ signatures, team: options.team, store, slack, counts, routes, hubs: shortcutHubs, home, mute: { handles: isMuteClick, click: mute.click }, channelPosts, allowRevokes, allowVisibleReplies, registerPlace: events.registerPlace, now: options.now, monotonic: options.monotonic, after: once(options.every) });
