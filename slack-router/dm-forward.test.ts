@@ -6,7 +6,6 @@ import { directMessageIn, dmForwardClick, mentionIn, messageShortcut, reactionAd
 import { homeText, introText } from "./home.ts";
 import { graceMs } from "./routes.ts";
 import { arrivedAfter, connectPairedHub, pairThroughSlack, startTestRouter, type TestHub, type TestRouter } from "./test-hub.ts";
-import { writeBudgetMs } from "./writes.ts";
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-dm-forward-"));
 let databases = 0;
@@ -55,17 +54,11 @@ let triggers = 0;
 const freshTrigger = () => `${1_000_000_200_000 + (triggers += 1)}.1000000000001.0123456789abcdef0123456789abcdef`;
 
 async function waitForThreadPost(one: TestRouter, channel: string, threadTs: string, send: () => Promise<Response>) {
-  const held = one.slackApi.holdBot("chat.postMessage");
-  const response = await send();
+  const response = await arrivedAfter(one, send, "chat.postMessage");
   expect(response.status).toBe(200);
-  for (let seen = 1; threadPostsOf(one, channel, threadTs).length === 0; seen += 1) {
-    await held.arrived(seen);
-  }
-  const settled = one.clock.cleared(writeBudgetMs);
-  held.release();
-  await settled;
-  await new Promise((done) => setImmediate(done));
-  return threadPostsOf(one, channel, threadTs).at(-1)!;
+  const post = threadPostsOf(one, channel, threadTs).at(-1);
+  expect(post).toBeDefined();
+  return post!;
 }
 
 async function forward(one: TestRouter, event: Record<string, unknown> = {}, who = person, envelope?: Record<string, unknown>) {
@@ -77,9 +70,12 @@ async function forward(one: TestRouter, event: Record<string, unknown> = {}, who
 }
 
 async function openPicker(one: TestRouter, buttonValue: string, overrides: Record<string, unknown> = {}, who = person) {
-  const response = await one.slack.interact(dmForwardClick(team, who.user, buttonValue, { trigger_id: freshTrigger(), ...overrides }));
+  const triggerId = typeof overrides.trigger_id === "string" ? overrides.trigger_id : freshTrigger();
+  const response = await one.slack.interact(dmForwardClick(team, who.user, buttonValue, { ...overrides, trigger_id: triggerId }));
   expect(response.status).toBe(200);
-  return viewsOf(one).at(-1)!;
+  const call = one.slackApi.callsOf("views.open").find((entry) => entry.args.trigger_id === triggerId);
+  expect(call).toBeDefined();
+  return JSON.parse(call!.args.view ?? "{}") as View;
 }
 
 const flush = async (one: TestRouter, hub: TestHub, who = person) => {
@@ -102,7 +98,7 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
     const one = await setup();
     const hub = await shortcutHub(one);
     const target = "ABCDEFGHIJKLMNOPQRSTUVWX";
-    const { dmTs, post, buttonValue } = await forward(one, { text: "  Please check the rollback path  " }, person, {});
+    const { dmTs, post, buttonValue } = await forward(one, { text: "  Check <https://x.io> &amp; <https://x.io/doc?a=1&amp;b=2|runbook> &lt;now&gt; &amp;lt;lit&amp;gt;  " }, person, {});
     expect(post).toMatchObject({ channel: dmChannel, thread_ts: dmTs, parse: "none", link_names: "false" });
     expect(buttonValue).not.toBe("");
     await flush(one, hub);
@@ -111,7 +107,8 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
     const modalToken = view.private_metadata ?? "";
     expect(modalToken).not.toBe("");
     expect(view.blocks[0]?.elements?.[1]).toEqual({ type: "plain_text", text: "Sending also includes replies from the original Slack thread when readable.", emoji: false });
-    expect(view.blocks[2]?.element?.initial_value).toBe("Please check the rollback path");
+    const decodedNote = "Check https://x.io & runbook (https://x.io/doc?a=1&b=2) <now> &lt;lit&gt;";
+    expect(view.blocks[2]?.element?.initial_value).toBe(decodedNote);
 
     const suggestion = one.slack.interact(threadSuggestion(team, person.user, modalToken, "deploy"));
     const query = await hub.nextOf("list-threads");
@@ -119,7 +116,7 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
     hub.send({ type: "threads-list", requestId: query.requestId, options: [{ value: target, label: "Fix deploy" }] });
     expect(await (await suggestion).json()).toEqual({ options: [{ text: { type: "plain_text", text: "Fix deploy", emoji: true }, value: target }] });
 
-    const submitted = await arrivedAfter(one, () => one.slack.interact(viewSubmission(team, person.user, modalToken, { target, instruction: "Check rollback and tests" })), "chat.update");
+    const submitted = await arrivedAfter(one, () => one.slack.interact(viewSubmission(team, person.user, modalToken, { target, instruction: decodedNote })), "chat.update");
     expect(submitted.status).toBe(200);
     expect(await submitted.text()).toBe("");
     expect(updatesOf(one).at(-1)).toMatchObject({ channel: dmChannel, ts: "1700000001.000200", blocks: "[]", text: "Queued for Hedge. The delivery confirmation appears in this thread." });
@@ -134,7 +131,7 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
       ts: sourceTs,
       message: { text: "  Deploy stopped on step 2  " },
       target,
-      instruction: "Check rollback and tests",
+      instruction: decodedNote,
       submitted_at: Math.floor(one.clock.now() / 1000),
     });
 
@@ -163,14 +160,22 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
     expect(await hub.nextOf("written")).toEqual({ type: "written", requestId, ok: false, code: "denied" });
   });
 
-  test("does not leave a colleague-DM message shortcut eligible for the dm_ persistent-post prefix", async () => {
+  test("keeps a colleague-DM message shortcut off the dm_ prefix and sends its receipt as ephemeral", async () => {
     const one = await setup();
-    await shortcutHub(one);
-    expect((await one.slack.interact(messageShortcut(team, person.user, {}, { channel: { id: "D0000000099", name: "directmessage" }, trigger_id: freshTrigger() }))).status).toBe(200);
+    const hub = await shortcutHub(one);
+    expect((await one.slack.interact(messageShortcut(team, person.user, { ts: "1700000000.000200", thread_ts: sourceTs }, { channel: { id: "D0000000099", name: "directmessage" }, trigger_id: freshTrigger() }))).status).toBe(200);
     const modalToken = viewsOf(one).at(-1)?.private_metadata ?? "";
     expect((await one.slack.interact(viewSubmission(team, person.user, modalToken, { viewId: "dm_forged" }))).status).toBe(400);
     const crossSurface = await one.slack.interact(viewSubmission(team, person.user, `dm:${modalToken}`));
     expect(await crossSurface.json()).toMatchObject({ response_action: "update", view: { title: { text: "Expired" } } });
+    expect((await one.slack.interact(viewSubmission(team, person.user, modalToken, { viewId: "V0000000099" }))).status).toBe(200);
+    const delivered = await hub.nextOf("event");
+    hub.claim(delivered.id);
+    expect(await hub.nextOf("claimed")).toEqual({ type: "claimed", id: delivered.id, granted: true });
+    expect(await writeEphemeral(hub, delivered.id, "Sent privately.")).toMatchObject({ ok: true });
+    expect(one.slackApi.callsOf("chat.postEphemeral")).toHaveLength(1);
+    expect(one.slackApi.callsOf("chat.postEphemeral")[0]?.args).toMatchObject({ channel: "D0000000099", user: person.user, thread_ts: sourceTs, text: "Sent privately." });
+    expect(postsOf(one)).toHaveLength(0);
   });
 
   test("keeps a DM button usable across modal-open failure and a temporary disconnect, blocks double submission across two open modals, and drops on re-pairing", async () => {
@@ -199,8 +204,11 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
     expect(firstSubmit.status).toBe(200);
     await back.nextOf("event");
 
+    one.clock.advance(1_000);
     const retrySameView = await one.slack.interact(viewSubmission(team, person.user, firstModal.private_metadata!, { viewId: "V0000000011" }));
+    expect(retrySameView.status).toBe(200);
     expect(await retrySameView.text()).toBe("");
+    await flush(one, back);
     const secondSubmit = await one.slack.interact(viewSubmission(team, person.user, secondModal.private_metadata!, { viewId: "V0000000012" }));
     expect(await secondSubmit.json()).toMatchObject({ response_action: "update", view: { title: { text: "Expired" }, blocks: [{ text: { text: "This request expired. Forward the message to Hedge again." } }] } });
 

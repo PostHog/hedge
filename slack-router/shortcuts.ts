@@ -156,13 +156,22 @@ const pickerModal = (nonce: string, messageText: string, instruction = "", fromD
 
 type Forwarded = { channel: string; ts: string; text: string; instruction: string } | { kind: string; refusal: string };
 
+const slackLink = /<(https?:\/\/[^<>|\s]+)(?:\|([^<>]*))?>/gi;
+const decodeSlackInstruction = (text: string) =>
+  text
+    .replace(slackLink, (_, url: string, label?: string) => (label ? `${label} (${url})` : url))
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&")
+    .trim();
+
 function forwardedOf(shared: Record<string, unknown>[], rawText: unknown): Forwarded {
   if (shared.length > 1) return { kind: "multiple", refusal: dmForwardText.multiple };
   const attachment = shared[0]!;
   if (typeof attachment.channel_id !== "string" || !channelPattern.test(attachment.channel_id) || !isSlackTs(attachment.ts)) return { kind: "unreadable", refusal: dmForwardText.unreadable };
   if (typeof attachment.text !== "string") return { kind: "missingText", refusal: dmForwardText.missingText };
   if (attachment.text.length > shortcutLimits.messageText) return { kind: "tooLong", refusal: dmForwardText.tooLong };
-  const instruction = typeof rawText === "string" ? rawText.trim() : "";
+  const instruction = typeof rawText === "string" ? decodeSlackInstruction(rawText) : "";
   if (instruction.length > shortcutLimits.instruction) return { kind: "longInstruction", refusal: shortcutText.longInstruction };
   return { channel: attachment.channel_id, ts: attachment.ts, text: attachment.text, instruction };
 }
