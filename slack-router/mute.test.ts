@@ -7,6 +7,7 @@ import { createCounts } from "./counts.ts";
 import { eventOrderOf } from "./events.ts";
 import { channelIdChanged, homeClick, muteClick, reactionAdded } from "./fake-slack.ts";
 import { clickDeadlineMs } from "./home.ts";
+import { messageMenuAccessory, statusBlockId } from "./message-menu.ts";
 import { issuedAtOf, muteActions, muteKeyOf, readMute, signMute, type MuteButton } from "./mute-button.ts";
 import { createMuteClicks, muteButtonLifetimeMs, muteClickLimits, muteText, mutedMessageOf } from "./mute.ts";
 import type { SlackAnswer, SlackCall } from "./slack-api.ts";
@@ -589,7 +590,7 @@ describe("the hub's threadMute ability", () => {
     expect(first).toEqual({ type: "ready", claims: true, writes: true, agentReactions: true, status: true, threadMute: true });
     const id = await marked(one, hub);
     expect(await write(hub, id, status("first"))).toEqual({ ok: true });
-    expect(posted(one).blocks[2]).toEqual(muteBlock(buttonOf(key, 0, 0)));
+    expect(posted(one).blocks[0]).toMatchObject({ block_id: statusBlockId(0), accessory: messageMenuAccessory({ broadcast: false, mute: true }) });
   });
 
   test("a hub that did not send threadMute hears no threadMute, gets no Mute button, and may send neither muteButton nor unmute, while a mute still holds back its visible writes", async () => {
@@ -623,10 +624,10 @@ describe("the Mute button on the router's messages", () => {
     expect(await write(hub, id, status("second"))).toEqual({ ok: true });
     one.clock.advance(5_000);
     expect(await write(hub, id, status("third"))).toEqual({ ok: true });
-    expect(posted(one).blocks.map((block) => block.type)).toEqual(["section", "context", "actions"]);
-    expect(posted(one).blocks[2]).toEqual(muteBlock(buttonOf(key, 0, 0)));
-    expect(edited(one, 0).blocks[2]).toEqual(muteBlock(buttonOf(key, 0, 1, place, issued + 5)));
-    expect(edited(one, 1).blocks[2]).toEqual(muteBlock(buttonOf(key, 0, 2, place, issued + 10)));
+    expect(posted(one).blocks.map((block) => block.type)).toEqual(["section", "context"]);
+    expect(posted(one).blocks[0]).toMatchObject({ block_id: statusBlockId(0), accessory: messageMenuAccessory({ broadcast: false, mute: true }) });
+    expect(edited(one, 0).blocks[0]).toMatchObject({ block_id: statusBlockId(1), accessory: messageMenuAccessory({ broadcast: false, mute: true }) });
+    expect(edited(one, 1).blocks[0]).toMatchObject({ block_id: statusBlockId(2), accessory: messageMenuAccessory({ broadcast: false, mute: true }) });
   });
 
   test("a status in a thread signs the thread's parent, so every mark of the person in that thread shares one mute", async () => {
@@ -634,7 +635,7 @@ describe("the Mute button on the router's messages", () => {
     one.slackApi.threadReply("1700000000.000400", root);
     const id = await marked(one, hub, replyIn(root));
     expect(await write(hub, id, status("hi"))).toEqual({ ok: true });
-    expect(posted(one).blocks[2]).toEqual(muteBlock(buttonOf(key, 0, 0)));
+    expect(posted(one).blocks[0]).toMatchObject({ block_id: statusBlockId(0), accessory: messageMenuAccessory({ broadcast: false, mute: true }) });
   });
 
   test("an ephemeral reply carries the button only when the hub asks for it, with no revision, keeps its text, and an ephemeral without it sends no blocks", async () => {
@@ -877,7 +878,7 @@ describe("visible writes on a muted thread", () => {
     expect(await write(hub, id, unmute())).toEqual({ ok: true });
     expect(await write(hub, id, status("after"))).toEqual({ ok: true });
     expect((await database`SELECT edits FROM mark_status`)[0]).toEqual({ edits: 1 });
-    expect(edited(one).blocks[2]).toEqual(muteBlock(buttonOf(key, start + 60_000, 1, place, issued + 60)));
+    expect(edited(one).blocks[0]).toMatchObject({ block_id: statusBlockId(1), accessory: messageMenuAccessory({ broadcast: false, mute: true }) });
     for (let n = 0; n < 49; n += 1) {
       if (n % 15 === 0) one.clock.advance(60_000);
       expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: true });
@@ -904,7 +905,7 @@ describe("the unmute write", () => {
     expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: true });
     expect(await write(hub, id, { action: "agent-react", emoji: "rocket" })).toEqual({ ok: true });
     expect(await write(hub, id, status("back"))).toEqual({ ok: true });
-    expect(posted(one).blocks[2]).toEqual(muteBlock(buttonOf(key, start, 0)));
+    expect(posted(one).blocks[0]).toMatchObject({ block_id: statusBlockId(0), accessory: messageMenuAccessory({ broadcast: false, mute: true }) });
     expect(logged(one)).toMatchObject({ "unmute ok": 1, "post denied": 1, "post ok": 1 });
   });
 
@@ -1538,13 +1539,13 @@ describe("a channel ID change on the router", () => {
     const oldPlace = { ...place, channel: "G0000000001" };
     const id = await marked(one, hub, reactionAdded(team, person.user, { event: { type: "reaction_added", user: person.user, reaction: "eyes", item_user: "U0000000099", item: { type: "message", channel: "G0000000001", ts: root }, event_ts: "1700000000.000600" } }));
     expect(await write(hub, id, status("first"))).toEqual({ ok: true });
-    expect(posted(one).blocks[2]).toEqual(muteBlock(buttonOf(key, 0, 0, oldPlace)));
+    expect(posted(one).blocks[0]).toMatchObject({ block_id: statusBlockId(0), accessory: messageMenuAccessory({ broadcast: false, mute: true }) });
     expect((await one.slack.send(channelIdChanged(team, "G0000000001", "C0000000001", "1700000000.000700"))).status).toBe(200);
     one.clock.advance(5_000);
     expect(await write(hub, id, status("second"))).toEqual({ ok: true });
     const refreshed = buttonOf(key, 0, 1, place, issued + 5);
     expect(one.slackApi.callsOf("chat.update").at(-1)?.args.channel).toBe("C0000000001");
-    expect(edited(one).blocks[2]).toEqual(muteBlock(refreshed));
+    expect(edited(one).blocks[0]).toMatchObject({ block_id: statusBlockId(1), accessory: messageMenuAccessory({ broadcast: false, mute: true }) });
     expect(await write(hub, id, { action: "ephemeral", parts: [{ text: "hi" }], muteButton: true })).toEqual({ ok: true });
     expect(one.slackApi.callsOf("chat.postEphemeral").at(-1)?.args.channel).toBe("C0000000001");
     expect(JSON.parse(one.slackApi.callsOf("chat.postEphemeral").at(-1)?.args.blocks ?? "[]")[1]).toEqual(muteBlock(buttonOf(key, 0, undefined, place, issued + 5)));

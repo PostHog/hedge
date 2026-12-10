@@ -21,7 +21,7 @@ export type Settings = Choice & { paired: boolean; issued: boolean };
 type StoreOptions = { now: () => number; after: After; counts: Counts; unmarkedWriteMs?: number };
 type Claim = "inserted" | "held" | "refused";
 export type StatusPlace = Person & { channel: string; rootTs: string; statusKey: string };
-export type StatusState = "posting" | "live" | "ambiguous" | "deleted";
+export type StatusState = "posting" | "live" | "ambiguous" | "deleted" | "retired";
 export type StatusRow = { state: StatusState; statusTs: string | null; edits: number; updatedAt: number };
 export type ThreadPlace = Person & { channel: string; rootTs: string };
 export type Muting = "muted" | "already" | "stale" | "unpaired";
@@ -113,6 +113,13 @@ const schema = [
     thread_ts TEXT NOT NULL,
     applied_at BIGINT NOT NULL,
     PRIMARY KEY (team, user_id, unmute_key)
+  )`,
+  `CREATE TABLE IF NOT EXISTS mute_clicks (
+    team TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    click_key TEXT NOT NULL,
+    applied_at BIGINT NOT NULL,
+    PRIMARY KEY (team, user_id, click_key)
   )`,
   `CREATE TABLE IF NOT EXISTS channel_aliases (
     team TEXT NOT NULL,
@@ -593,6 +600,13 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
     async deletedStatus(place: StatusPlace) {
       await sql`UPDATE mark_status SET state = 'deleted', updated_at = CAST(${now()} AS BIGINT), expires_at = CAST(${now() + statusLifetimeMs} AS BIGINT) WHERE ${statusWhere(sql, place)}`;
     },
+    async liveStatusByKey({ team, user, channel, rootTs, statusKey }: StatusPlace) {
+      const [row] = await sql<{ channel: string; status_ts: string }[]>`SELECT channel, status_ts FROM mark_status WHERE team = ${team} AND user_id = ${user} AND ${sameCanonical(sql, team, sql`mark_status.channel`, channel)} AND root_ts = ${rootTs} AND status_key = ${statusKey} AND state = 'live' AND status_ts IS NOT NULL LIMIT 1`;
+      return row && { channel: row.channel, statusTs: row.status_ts };
+    },
+    async retireStatus(place: StatusPlace, statusTs: string) {
+      await sql`UPDATE mark_status SET state = 'retired', updated_at = CAST(${now()} AS BIGINT), expires_at = CAST(${now() + statusLifetimeMs} AS BIGINT) WHERE ${statusWhere(sql, place)} AND state = 'live' AND status_ts = ${statusTs}`;
+    },
     async liveStatusKeyOf({ team, user, channel, rootTs }: ThreadPlace, statusTs: string) {
       const [row] = await sql<{ status_key: string; mute_channel: string; channel: string }[]>`SELECT status_key, channel, ${canonicalOf(sql, team, channel)} AS mute_channel FROM mark_status WHERE team = ${team} AND user_id = ${user} AND ${sameCanonical(sql, team, sql`mark_status.channel`, channel)} AND root_ts = ${rootTs} AND status_ts = ${statusTs} AND state = 'live'`;
       return row && { statusKey: row.status_key, muteChannel: row.mute_channel, channel: row.channel };
@@ -622,6 +636,23 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
         const muting = await muteIn(tx, place, epoch);
         if (muting === "muted" || muting === "already") await revokeChannelPosts(tx, place, now());
         return muting;
+      }),
+    muteThreadCurrent: (place: ThreadPlace, clickKey: string) =>
+      begin(async (tx): Promise<{ muting: Muting | "duplicate"; epoch: number }> => {
+        await muteLock(tx, place.team);
+        await threadLock(tx, place);
+        const [paired] = await settingsLocked(tx, place);
+        if (!paired) return { muting: "unpaired", epoch: 0 };
+        const claimed = await tx`
+          INSERT INTO mute_clicks (team, user_id, click_key, applied_at)
+          VALUES (${place.team}, ${place.user}, ${clickKey}, CAST(${now()} AS BIGINT))
+          ON CONFLICT (team, user_id, click_key) DO NOTHING
+          RETURNING click_key`;
+        if (claimed.length !== 1) return { muting: "duplicate", epoch: 0 };
+        const { epoch } = await muteLocked(tx, place);
+        const muting = await muteIn(tx, place, epoch);
+        if (muting === "muted" || muting === "already") await revokeChannelPosts(tx, place, now());
+        return { muting, epoch };
       }),
     toggleChannelPosts: (place: ThreadPlace, epoch: number, muteEpoch: number, allow: boolean) =>
       begin(async (tx): Promise<ChannelPostsToggle> => {
@@ -690,6 +721,13 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
         WHERE team = ${team} AND message_ts = ${messageTs} AND ${sameCanonical(sql, team, sql`bot_posts.channel`, channel)} AND created_at > CAST(${now() - statusLifetimeMs} AS BIGINT)
         LIMIT 1`;
       return row && { team, channel: row.channel, messageTs, user: row.user_id, rootTs: row.root_ts, kind: row.kind, statusKey: row.status_key, broadcast: Number(row.broadcast) === 1, hasMute: Number(row.has_mute) === 1, createdAt: Number(row.created_at) };
+    },
+    async liveStatusByTs(team: string, channel: string, statusTs: string): Promise<{ channel: string; user: string; rootTs: string; kind: "status" } | undefined> {
+      const [row] = await sql<{ channel: string; user_id: string; root_ts: string }[]>`
+        SELECT ${canonicalOf(sql, team, sql`mark_status.channel`)} AS channel, user_id, root_ts FROM mark_status
+        WHERE team = ${team} AND status_ts = ${statusTs} AND state = 'live' AND ${sameCanonical(sql, team, sql`mark_status.channel`, channel)} AND expires_at > CAST(${now()} AS BIGINT)
+        LIMIT 1`;
+      return row && { channel: row.channel, user: row.user_id, rootTs: row.root_ts, kind: "status" };
     },
     recordAllowPost: ({ team, channel, messageTs, user, mode, rootTs, target }: AllowPost) =>
       begin(async (tx) => {
@@ -854,6 +892,7 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
         .then(() => failOpen(sql`DELETE FROM mark_status WHERE expires_at <= CAST(${now()} AS BIGINT)`, []))
         .then(() => failOpen(sql`DELETE FROM muted_threads WHERE updated_at <= CAST(${now() - statusLifetimeMs} AS BIGINT)`, []))
         .then(() => failOpen(sql`DELETE FROM unmute_keys WHERE applied_at <= CAST(${now() - statusLifetimeMs} AS BIGINT)`, []))
+        .then(() => failOpen(sweepOld("mute_clicks", "applied_at"), []))
         .then(() => failOpen(sweepOld("channel_aliases", "updated_at"), []))
         .then(() => failOpen(sweepOld("bot_posts", "created_at"), []))
         .then(() => failOpen(sweepOld("channel_post_grants", "updated_at"), []))

@@ -217,7 +217,7 @@ describe("a reaction from a T3 thread", () => {
     const rig = await agentRig({ verbosity: "live" });
 
     expect(await rig.ask("unreact", { token, emoji: "rocket" })).toEqual([404, { ok: false, code: "invalid", message: "Hedge answers only POST /reply, /react, /status, /unmute and /edit" }]);
-    expect(await rig.cli(["unreact", "rocket", "--token-file", tokenFile(token)])).toEqual([2, ["Usage: hedge slack-reply --token-file <file> [--broadcast | --thread-ts <thread_ts>], with the reply on standard input"]]);
+    expect(await rig.cli(["unreact", "rocket", "--token-file", tokenFile(token)])).toEqual([2, ["Usage: hedge slack-reply --token-file <file> [--broadcast | --thread-ts <thread_ts>] [--keep-status], with the reply on standard input"]]);
     expect(await rig.cli(["react", "rocket", "--token-file", tokenFile(token), "--remove"])).toEqual([2, ["Usage: hedge slack-reply react <emoji> --token-file <file>"]]);
     expect(rig.frames).toEqual([]);
   });
@@ -333,8 +333,8 @@ describe("a status message from a T3 thread", () => {
 
 describe("slack-reply on a node, checked before SSH", () => {
   test.each([
-    [[], "Hedge did not post the reply", "Usage: hedge slack-reply --token-file <file> [--broadcast | --thread-ts <thread_ts>], with the reply on standard input"],
-    [["--broadcast"], "Hedge did not post the reply", "Usage: hedge slack-reply --token-file <file> [--broadcast | --thread-ts <thread_ts>], with the reply on standard input"],
+    [[], "Hedge did not post the reply", "Usage: hedge slack-reply --token-file <file> [--broadcast | --thread-ts <thread_ts>] [--keep-status], with the reply on standard input"],
+    [["--broadcast"], "Hedge did not post the reply", "Usage: hedge slack-reply --token-file <file> [--broadcast | --thread-ts <thread_ts>] [--keep-status], with the reply on standard input"],
     [["status"], "Hedge did not write the status", "Usage: hedge slack-reply status --token-file <file>, with the status on standard input"],
     [["react", "rocket"], "Hedge did not add the reaction", "Usage: hedge slack-reply react <emoji> --token-file <file>"],
     [["edit", "1700000100.000200"], "Hedge did not edit the reply in the Slack thread", "Usage: hedge slack-reply edit <message_ts> --token-file <file>"],
@@ -351,7 +351,7 @@ describe("slack-reply on a node, checked before SSH", () => {
     [["status", "half done", "--token-file", tokenFile(token)], "Hedge did not write the status: the status goes on standard input, never in an argument. Usage: hedge slack-reply status --token-file <file>, with the status on standard input"],
     [["react", "smile", "--token-file", tokenFile(token)], `Hedge did not add the reaction: the emoji must be one of ${agentReactions.join(", ")}.`],
     [["react", "rocket", "--token-file", tokenFile(token), "extra"], "Usage: hedge slack-reply react <emoji> --token-file <file>"],
-    [["--token-file", tokenFile(token), "hello"], "Usage: hedge slack-reply --token-file <file> [--broadcast | --thread-ts <thread_ts>], with the reply on standard input"],
+    [["--token-file", tokenFile(token), "hello"], "Usage: hedge slack-reply --token-file <file> [--broadcast | --thread-ts <thread_ts>] [--keep-status], with the reply on standard input"],
   ])("refuses %j and starts no SSH", async (args, refusal) => {
     const node = nodeRig();
 
@@ -818,7 +818,7 @@ describe("editing a reply and posting it to the channel", () => {
     ["a reply with broadcast false", "reply", { token, text: "hi", broadcast: false }, "broadcast must be true when it is given"],
     ["a reply with broadcast as text", "reply", { token, text: "hi", broadcast: "true" }, "broadcast must be true when it is given"],
     ["a reply with another key", "reply", { token, text: "hi", ts }, "the request must hold a token and a text and nothing else"],
-    ["a channel reply with another key", "reply", { token, text: "hi", broadcast: true, link: "x" }, "the request must hold a token, a text and broadcast and nothing else"],
+    ["a channel reply with another key", "reply", { token, text: "hi", broadcast: true, link: "x" }, "the request must hold a token, a text, and optional broadcast, keepStatus or threadTs fields and nothing else"],
     ["an edit without a ts", "edit", { token, text: "hi" }, "the request must hold a token, a ts and a text and nothing else"],
     ["an edit with another key", "edit", { token, text: "hi", ts, broadcast: true }, "the request must hold a token, a ts and a text and nothing else"],
     ["an edit with a ts that is not a Slack timestamp", "edit", { token, text: "hi", ts: "1700000100.2" }, "the ts is not a Slack message timestamp, such as 1700000000.123456"],
@@ -919,7 +919,7 @@ describe("editing a reply and posting it to the channel", () => {
   ])("hedge slack-reply %j prints the reply usage and sends nothing", async (args) => {
     const rig = await agentRig();
 
-    expect(await rig.cli(args, "hi")).toEqual([2, ["Usage: hedge slack-reply --token-file <file> [--broadcast | --thread-ts <thread_ts>], with the reply on standard input"]]);
+    expect(await rig.cli(args, "hi")).toEqual([2, ["Usage: hedge slack-reply --token-file <file> [--broadcast | --thread-ts <thread_ts>] [--keep-status], with the reply on standard input"]]);
     expect(rig.frames).toEqual([]);
   });
 

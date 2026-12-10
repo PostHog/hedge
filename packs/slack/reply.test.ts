@@ -12,7 +12,8 @@ import { tempDirs } from "../../src/testing/git.ts";
 import { listen, type SlackCommandDeps } from "./lib/command.ts";
 import type { Failed, Launch, Timer } from "./lib/launch.ts";
 import { newerTokenHint, replyProblem, replySocketPath, threadLink, unknownOutcome, untitledThread, type ReplyToken, type ReplyTokens, type SecretScan, type Verbosity } from "./lib/reply.ts";
-import { slackReply, type ReplyCommandDeps } from "./lib/reply-command.ts";
+import { slackReply, slackReplyHubArgs, type ReplyCommandDeps } from "./lib/reply-command.ts";
+import { routerLink } from "./lib/router-source.ts";
 import { ReplySocketRefused, serveReplies, type ReplyServer } from "./lib/reply-socket.ts";
 import { markSource } from "./lib/shared.ts";
 import { slackApi } from "./lib/slack.ts";
@@ -272,7 +273,7 @@ describe("a reply token for a T3 thread", () => {
       expect([prompt.includes(askAll), prompt.includes("before anything other people see"), prompt.includes("Ask Nora Example before Slack")]).toEqual([false, false, false]);
       for (const part of [askGitHub, linkRule, mentionRule, untrusted, "Read the slack-reply skill for every command and its limits.", "When a follow-up gives you a new token, save it to the new file the follow-up names, and use that file from then on."]) expect(prompt).toContain(part);
       if (kind === "reaction") expect(prompt).toContain(reactionData);
-      expect([prompt.includes("Investigate first"), reactLine.test(prompt), statusLine.test(prompt)]).toEqual([verbosity === "quiet", verbosity !== "quiet", verbosity === "live"]);
+      expect([prompt.includes("Investigate first"), reactLine.test(prompt), statusLine.test(prompt)]).toEqual([verbosity === "quiet", verbosity === "updates", verbosity === "live"]);
       expect([prompt.includes("With the same token file:"), editLine.test(prompt)]).toEqual([verbosity !== "quiet", true]);
       if (verbosity === "quiet") expect(prompt).toContain(`Post in Slack only when ${asked}`);
       if (verbosity === "updates") expect(prompt).toContain(`Post a full answer only when ${asked}`);
@@ -1179,7 +1180,7 @@ describe("hedge slack-reply", () => {
     const reply = command(temp.make("home-"), temp.make("state-"), "");
 
     expect(await reply.run(["--help"])).toBe(0);
-    expect(reply.printed.join("\n")).toContain("Usage: hedge slack-reply --token-file <file> [--broadcast | --thread-ts <thread_ts>], with the reply on standard input");
+    expect(reply.printed.join("\n")).toContain("Usage: hedge slack-reply --token-file <file> [--broadcast | --thread-ts <thread_ts>] [--keep-status], with the reply on standard input");
     expect(reply.printed.join("\n")).toContain("After any other answer, Slack may show the reply, so read the Slack thread before you post again.");
     expect(reply.printed.join("\n")).toContain("The token never goes in an argument. --token-file - reads it from the first line of standard input.");
   });
@@ -1535,5 +1536,40 @@ describe("a reply from a T3 thread through the real router", () => {
     await rig.until((lines) => lines.some((line) => line.includes(": started thread-1")));
 
     expect(rig.prompts.map((prompt) => prompt.includes("slack-reply"))).toEqual([false]);
+  });
+
+  test("at slack.verbosity live, --keep-status keeps the live status open and a normal reply deletes it", async () => {
+    const rig = await started({ "slack.verbosity": "live" });
+    const file = tokenFile(rig.token!);
+    expect(notStartedStatus.startsWith(":warning: ")).toBe(true);
+    expect(rig.prompts[0]).toContain(":white_check_mark:");
+    expect(rig.prompts[0]).toContain("--keep-status");
+
+    const interim = command(rig.home, rig.stateDir, "Heads up");
+    expect(await interim.run(["--token-file", file, "--keep-status"])).toBe(0);
+    expect(rig.router.slackApi.callsOf("chat.delete")).toEqual([]);
+
+    const final = command(rig.home, rig.stateDir, "Final answer");
+    expect(await final.run(["--token-file", file])).toBe(0);
+    expect(rig.router.slackApi.callsOf("chat.delete").map((call) => call.args)).toEqual([{ channel: testThread.channel, ts: "1700000001.000200" }]);
+
+    const lateStatus = command(rig.home, rig.stateDir, "Late done");
+    expect([await lateStatus.run(["status", "--token-file", file]), lateStatus.printed]).toEqual([
+      1,
+      ["Hedge did not write the status: the status message was retired after your reply; pass --keep-status on an interim reply to keep updating it."],
+    ]);
+
+    const forwarded = await slackReplyHubArgs(["--keep-status", "--token-file", file, "--broadcast"], { home: rig.home, stdin: () => new Response("hi").body! });
+    expect("args" in forwarded ? forwarded.args : undefined).toEqual(["--token-file", "-", "--broadcast", "--keep-status"]);
+    const malformed = await slackReplyHubArgs(["--token-file", "--keep-status"], { home: rig.home, stdin: () => new Response("hi").body! });
+    expect("refused" in malformed).toBe(true);
+
+    const sent: Record<string, unknown>[] = [];
+    const older = routerLink();
+    older.opened((frame) => (sent.push(JSON.parse(frame) as Record<string, unknown>), true), true, { agentReactions: true, status: true }, { threadMute: true, replyEdit: true, broadcast: true, statusRetire: false });
+    const pending = older.write("Ev1", { action: "post", text: "compat", retireStatusKey: "a".repeat(32) });
+    expect(sent[0]).not.toHaveProperty("retireStatusKey");
+    older.answered(String(sent[0]!.requestId), { ok: true, ts: "1700000009.000100" });
+    expect(await pending).toEqual({ ok: true, ts: "1700000009.000100" });
   });
 });
