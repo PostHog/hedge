@@ -40,7 +40,6 @@ export type SetupOptions = {
   /** The environment the standalone check reads, and that tells a Coder workspace apart. */
   env?: Record<string, string | undefined>;
   clock?: { now(): number };
-  /** Sends the usage events of a person who agreed to share them. */
   send?: Send;
 };
 
@@ -105,7 +104,6 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     terminal,
     ...(flags.shareUsage ? { answer: flags.shareUsage } : {}),
     nonInteractive: flags.nonInteractive,
-    chat: flags.chat,
     besideHub: savedProfile !== undefined && besideTheHub(savedProfile, machine.name, machine.os),
     resumed: progress.done.includes(startedId),
     facts: async () => ({ role: roleOf(machine.profileDir ? await loadProfile(machine.profileDir).catch(() => ({})) : {}, machine), os: machine.os, engineVersion: engineVersion(options.engineRoot) }),
