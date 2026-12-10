@@ -54,7 +54,8 @@ export function setupUsage(options: SetupUsageOptions) {
     async run() {
       const wanted = options.answer ?? (await askConsent(options.terminal));
       if (wanted === undefined) return await skipped(), options.terminal.print("  · Not answered: Hedge shares nothing, and asks again at the next hedge setup.");
-      const saved = await saveConsent(options.home, wanted, options.env, sleep);
+      const saved = await saveConsent(options.home, wanted, options.env, sleep).catch(() => undefined);
+      if (saved === undefined) return options.terminal.print("  · Hedge could not save the answer. Run hedge share-usage on or hedge share-usage off later.");
       options.terminal.print(saved === "on" ? "  ✓ Hedge shares anonymous usage with the Hedge team" : `  ✓ Hedge shares no usage with the Hedge team${doNotTrack(options.env) ? ", because DO_NOT_TRACK is set" : ""}`);
       await begin();
     },
@@ -63,6 +64,7 @@ export function setupUsage(options: SetupUsageOptions) {
     steps: (): Step[] => (asked ? [step] : []),
     started: () => started,
     async begin() {
+      if (options.besideHub && options.answer === "off") await saveConsent(options.home, "off", options.env, sleep).catch(() => undefined);
       if (asked) return;
       if (options.chat && !options.besideHub) await skipped();
       await begin();
@@ -78,7 +80,7 @@ export function setupUsage(options: SetupUsageOptions) {
     async failed(stepId: string | undefined, posthogTeamPack: boolean) {
       if (started) await record("hedge setup failed", { step: failedCategory(stepId), posthog_team_pack: posthogTeamPack });
     },
-    flush: () => send(endSendMs),
+    flush: () => (options.besideHub ? Promise.resolve(0) : send(endSendMs)),
   };
 }
 

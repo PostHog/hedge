@@ -53,7 +53,7 @@ export const sourceCache = (home: string) => join(home, ".local", "share", "hedg
 
 export async function setup(args: string[], options: SetupOptions): Promise<number> {
   const env = options.env ?? process.env;
-  if (doNotTrack(env)) await saveConsent(options.home, "off", env, Bun.sleep);
+  if (doNotTrack(env)) await saveConsent(options.home, "off", env, Bun.sleep).catch(() => undefined);
   const clock = options.clock ?? Date;
   let waits = 0;
   const terminal: Terminal = { ...options.terminal, ask: (prompt) => (waits++, options.terminal.ask(prompt)) };

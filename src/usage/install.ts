@@ -60,39 +60,48 @@ export function consentOf(home: string, env: Env): Consent | undefined {
 export async function saveConsent(home: string, wanted: Consent, env: Env, sleep: Sleep): Promise<Consent> {
   const consent = doNotTrack(env) ? "off" : wanted;
   const held = await waitLock(lockPath(home), sleep, lockWaitMs);
+  if (!held) throw new Error(`Hedge could not lock ${lockPath(home)}, because a send still runs. Try again in a minute.`);
   try {
     const state = readInstall(home);
     writeInstall(home, { ...state, shareUsage: consent, ...(consent === "on" ? { installId: state.installId ?? randomUUID() } : {}) });
     if (consent === "off") rmSync(installSpoolPath(home), { force: true });
   } finally {
-    held?.release();
+    held.release();
   }
   return consent;
 }
 
-export async function recordInstallEvent(home: string, event: string, properties: Record<string, unknown>, facts: InstallFacts, env: Env, now: Date, sleep: Sleep, change: (state: InstallState) => InstallState = (state) => state): Promise<boolean> {
+type Entry = { event: string; properties: Record<string, unknown>; state: InstallState };
+
+async function appendEvent(home: string, facts: InstallFacts, env: Env, now: Date, sleep: Sleep, entry: (state: InstallState) => Entry | undefined): Promise<boolean> {
   if (consentOf(home, env) !== "on") return false;
   const held = await waitLock(lockPath(home), sleep, lockWaitMs);
   if (!held) return false;
   try {
     const state = readInstall(home);
-    if (consentOf(home, env) !== "on") return false;
-    const line: EventLine = { event, timestamp: now.toISOString(), properties: { distinct_id: state.installId, engine_version: facts.engineVersion, os: facts.os, role: facts.role, ...properties, $lib: "hedge", $process_person_profile: false } };
+    const next = entry(state);
+    if (consentOf(home, env) !== "on" || !next) return false;
+    const line: EventLine = { event: next.event, timestamp: now.toISOString(), properties: { distinct_id: state.installId, engine_version: facts.engineVersion, os: facts.os, role: facts.role, ...next.properties, $lib: "hedge", $process_person_profile: false } };
     appendFileSync(installSpoolPath(home), `${JSON.stringify(line)}\n`, { mode: 0o600 });
-    writeInstall(home, change(state));
+    writeInstall(home, next.state);
     return true;
   } finally {
     held.release();
   }
 }
 
+export function recordInstallEvent(home: string, event: string, properties: Record<string, unknown>, facts: InstallFacts, env: Env, now: Date, sleep: Sleep, change: (state: InstallState) => InstallState = (state) => state) {
+  return appendEvent(home, facts, env, now, sleep, (state) => ({ event, properties, state: change(state) }));
+}
+
 export const utcDate = (now: Date) => now.toISOString().slice(0, 10);
 
 export function recordHeartbeat(home: string, properties: Record<string, unknown>, facts: InstallFacts, env: Env, now: Date, sleep: Sleep) {
-  const state = readInstall(home);
-  if (state.heartbeatOn === utcDate(now)) return Promise.resolve(false);
-  const active = state.activeAt !== undefined && now.getTime() - Date.parse(state.activeAt) <= dayMs;
-  return recordInstallEvent(home, "hedge heartbeat", { ...properties, active }, facts, env, now, sleep, (current) => ({ ...current, heartbeatOn: utcDate(now) }));
+  return appendEvent(home, facts, env, now, sleep, (state) => {
+    if (state.heartbeatOn === utcDate(now)) return undefined;
+    const active = state.activeAt !== undefined && now.getTime() - Date.parse(state.activeAt) <= dayMs;
+    return { event: "hedge heartbeat", properties: { ...properties, active }, state: { ...state, heartbeatOn: utcDate(now) } };
+  });
 }
 
 export async function sendInstallEvents(home: string, send: Send, env: Env, timeoutMs = 15_000): Promise<number> {

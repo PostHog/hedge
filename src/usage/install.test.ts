@@ -7,7 +7,7 @@ import { engineRoot, fakeMachine, scripted } from "../setup/testing.ts";
 import { loadPacks } from "../pack/manifest.ts";
 import type { AvailableSource, SourceRef } from "../pack/types.ts";
 import { devbox, engineSource, resolveEngine, skillSources } from "../testing/packs.ts";
-import { captureHost, hedgeProject, installSpoolPath, packFacts } from "./install.ts";
+import { captureHost, hedgeProject, installSpoolPath, packFacts, recordHeartbeat } from "./install.ts";
 import { captureServer, installState } from "./testing.ts";
 import { takeShareUsageAsk } from "./ask.ts";
 
@@ -65,6 +65,15 @@ describe("hedge setup asks to share usage with the Hedge team", () => {
     mkdirSync(installSpoolPath(home), { recursive: true });
     expect((await setUp(home, [...chat, "--share-usage", "on"])).code).toBe(0);
     expect(install(home).shareUsage).toBe("on");
+  });
+
+  test("an answer that cannot be saved never stops setup", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, ".local"), { recursive: true });
+    writeFileSync(join(home, ".local/state"), "a file where Hedge's state folder goes");
+    const result = await setUp(home, [...chat, "--share-usage", "on"]);
+    expect(result.output).toContain("Hedge could not save the answer. Run hedge share-usage on or hedge share-usage off later.");
+    expect(result.output).toContain("▶ Check everything");
   });
 
   test("a machine without git reports the engine version as unknown", async () => {
@@ -147,9 +156,14 @@ describe("without a yes, nothing leaves the machine", () => {
     received.length = 0;
     const profile = join(JSON.parse(readFileSync(join(home, ".config/hedge/machine.json"), "utf8")).profileDir, "hedge.json");
     const name = JSON.parse(readFileSync(join(home, ".config/hedge/machine.json"), "utf8")).name as string;
+    await hedge(home, ["share-usage", "send"], { env: job, send: (async () => new Response("", { status: 503 })) as unknown as typeof fetch });
+    expect(existsSync(installSpoolPath(home))).toBe(true);
     writeFileSync(profile, JSON.stringify({ ...JSON.parse(readFileSync(profile, "utf8")), hub: "hub-1", devboxes: [name] }));
     expect((await hedge(home, ["share-usage", "on"])).output).toContain("This machine is a node beside the hub, so it never sends usage.");
     await setUp(home, [...chat, "--share-usage", "on"]);
+    expect(received).toEqual([]);
+    await setUp(home, [...chat, "--share-usage", "off"]);
+    expect(install(home).shareUsage).toBe("off");
     expect(received).toEqual([]);
     expect(existsSync(installSpoolPath(home))).toBe(false);
   });
@@ -202,6 +216,33 @@ describe("hedge share-usage send, the daily heartbeat", () => {
     await hedge(home, ["share-usage", "send"], { env: job, at: "2026-12-12T02:00:00Z" });
     expect(names()).toEqual([["hedge heartbeat"]]);
     expect(existsSync(installSpoolPath(home))).toBe(false);
+  });
+
+  test("off that cannot take the lock from a send in flight changes nothing and says so", async () => {
+    const home = await sharing();
+    let inFlight!: () => void;
+    let release!: () => void;
+    const called = new Promise<void>((resolve) => (inFlight = resolve));
+    const blocked = new Promise<void>((resolve) => (release = resolve));
+    const slow = (async (url: string, init: RequestInit) => (inFlight(), await blocked, send(url, init))) as typeof fetch;
+    const sending = hedge(home, ["share-usage", "send"], { env: job, send: slow });
+    await called;
+    const off = await hedge(home, ["share-usage", "off"]);
+    release();
+    await sending;
+    expect(off.code).toBe(1);
+    expect(off.output).toContain("could not lock");
+    expect(install(home).shareUsage).toBe("on");
+  });
+
+  test("two sends that overlap record one heartbeat for the day", async () => {
+    const home = await sharing();
+    const facts = { engineVersion: "1", os: "linux" as const, role: "single" as const };
+    const properties = { packs: ["base"], posthog_team_pack: false, slack_paired: false };
+    const at = new Date("2026-12-11T01:00:00Z");
+    const recorded = await Promise.all([recordHeartbeat(home, properties, facts, {}, at, async () => {}), recordHeartbeat(home, properties, facts, {}, at, async () => {})]);
+    expect(recorded.filter(Boolean).length).toBe(1);
+    expect(readFileSync(installSpoolPath(home), "utf8").trim().split("\n").length).toBe(1);
   });
 
   test("keeps the events when the send fails, and sends them with the next heartbeat", async () => {

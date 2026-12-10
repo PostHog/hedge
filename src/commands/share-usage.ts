@@ -24,7 +24,7 @@ const usage = `Usage: hedge share-usage [on | off | send]
 export async function shareUsageCommand(args: string[], io: ShareUsageIo): Promise<number> {
   const [choice, ...extra] = args;
   if (extra.length || (choice !== undefined && choice !== "on" && choice !== "off" && choice !== "send")) return io.print(usage), 2;
-  if (doNotTrack(io.env)) await saveConsent(io.home, "off", io.env, io.sleep);
+  if (doNotTrack(io.env)) await saveConsent(io.home, "off", io.env, io.sleep).catch(() => undefined);
   if (choice === "on" || choice === "off") {
     const saved = await saveConsent(io.home, choice, io.env, io.sleep);
     if (saved === "on" && (await io.besideTheHub())) return io.print("This machine is a node beside the hub, so it never sends usage. The answer on the hub decides."), 0;
