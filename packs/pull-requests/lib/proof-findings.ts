@@ -211,10 +211,8 @@ export function earlierAnswers(reads: FinishedRead[], cap: number) {
 
 const majorItem = /^\s*(?:[-*]|\d+[.)])\s+(?:[^|\n]*\|)?\s*\**major\**\s*\|/i;
 
-export const isBlockerItem = (finding: Item) => !finding.headed && !majorItem.test(finding.text) && !answerFree(finding);
-
 export const knownBlockers = (findings: string, responses: string) =>
-  answeredFindings(findings, responses).findings.flatMap((finding, index) => finding.answer?.verdict === "known" && isBlockerItem(finding) ? [index + 1] : []);
+  answeredFindings(findings, responses).findings.flatMap((finding, index) => finding.answer?.verdict === "known" && !finding.headed && !majorItem.test(finding.text) && !answerFree(finding) ? [index + 1] : []);
 
 export const locations = (text: string) => [...text.matchAll(/(?<![\w./-])([\w./-]+:\d+)(?![\w:])/g)].map((match) => match[1]!);
 

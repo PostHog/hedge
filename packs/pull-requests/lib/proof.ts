@@ -11,7 +11,7 @@ import { isProductionFile } from "./proof-checkout.ts";
 import { panelOutcome, unansweredPanelCause } from "./proof-panel.ts";
 import { redactSecrets } from "../../base/hooks/secret-guard.ts";
 import { isReviewName, ledgerRoot, type PullHead } from "./proof-store.ts";
-import { answeredFindings, answerNumbers, fenceLine, fieldsOutsideCode, isBlockerItem, knownBlockers, statedSeverity, numbersPast, spans, unanswered, unlistedKnown } from "./proof-findings.ts";
+import { answeredFindings, answerNumbers, fenceLine, fieldsOutsideCode, knownBlockers, shorthandSeverity, statedSeverity, numbersPast, spans, unanswered, unlistedKnown } from "./proof-findings.ts";
 import type { Growth } from "./proof-end-table.ts";
 import type { Thread } from "./pr-threads.ts";
 import type { CiPolicy } from "./pr-ci.ts";
@@ -284,6 +284,11 @@ async function permitReview(identity: ProofIdentity, { spent, stop, counts, deci
 const closingTaken = async (home: string, identity: ProofIdentity) =>
   (await Promise.all((await reservationPlaces(home, identity)).map((directory) => readJson<{ closing?: unknown } | undefined>(join(directory, "round.json"), undefined)))).some((round) => round?.closing === true);
 
+const isBlocker = ({ text, note, test, headed }: AnsweredFinding) => {
+  const fields = !note && !test && !headed ? fieldsOutsideCode(text) : undefined;
+  return fields !== undefined && (statedSeverity(fields) ?? shorthandSeverity(fields) ?? "blocker") === "blocker";
+};
+
 async function closingRead(home: string, identity: ProofIdentity, read: string, hedgeRead: boolean): Promise<Closing> {
   if (!hedgeRead) return noClosing;
   if (await closingTaken(home, identity)) return { stop: "this PR's one closing read is spent" };
@@ -291,7 +296,7 @@ async function closingRead(home: string, identity: ProofIdentity, read: string, 
   if (latest?.directory !== join(pullRequestDirectory(home, identity), "reviews", read)) return { stop: `this final read starts from ${reviewLabel(read)}, which is not the latest read of this PR` };
   const findings = await readFile(join(latest.directory, "findings.md"), "utf8");
   const responses = await readFile(join(latest.directory, "responses.md"), "utf8").catch(() => "");
-  const blockers = answeredFindings(findings, responses).findings.filter(isBlockerItem);
+  const blockers = answeredFindings(findings, responses).findings.filter(isBlocker);
   if (!blockers.length) return { stop: `${reviewLabel(read)} reported no blocker` };
   if (blockers.some(({ answer }) => !answer)) return { retry: `Commit a fix and a test for each open blocker of ${reviewLabel(read)}, answer each blocker with hedge proof respond, "<n>. fixed in <sha>: <how>", or "<n>. rejected: <why>" when its trigger does not hold, then run this command again on that commit, before you push it.` };
   if (blockers.some(({ answer }) => answer?.verdict === "known")) return { stop: `a blocker of ${reviewLabel(read)} is answered known, and a known blocker holds the merge` };
@@ -1087,10 +1092,11 @@ async function finishedReviewsIn(reviews: string) {
   const finished: StoredReview[] = [];
   for (const name of await reviewNames(reviews)) {
     const directory = join(reviews, name);
-    const reservation = await readJson<(ProofIdentity & { reviewer?: string; capturedBy?: CapturedBy; scope?: string; from?: string; forkBase?: string; unreadable?: boolean }) | undefined>(join(directory, "round.json"), undefined);
+    const reservation = await readJson<(ProofIdentity & { reviewer?: string; capturedBy?: CapturedBy; scope?: string; from?: string; forkBase?: string; unreadable?: boolean; closing?: unknown }) | undefined>(join(directory, "round.json"), undefined);
     const findings = await stat(join(directory, "findings.md"), { bigint: true }).catch(() => undefined);
     const panel = await panelOutcome(directory);
-    const counted = panel === "none" || (panel === "finished" && reservation?.capturedBy === "hedge");
+    const hedgeCaptured = reservation?.capturedBy === "hedge";
+    const counted = (panel === "none" && (reservation?.closing !== true || hedgeCaptured)) || (panel === "finished" && hedgeCaptured);
     if (reservation && findings && counted && !reservation.unreadable) finished.push({ name, directory, commit: reservation.commit, reviewer: reservation.reviewer, finishedAt: findings.mtimeNs, panel: panel === "finished", scope: reservation.scope, from: reservation.from, forkBase: reservation.forkBase });
   }
   return finished.sort((a, b) => (a.finishedAt < b.finishedAt ? -1 : a.finishedAt > b.finishedAt ? 1 : 0));

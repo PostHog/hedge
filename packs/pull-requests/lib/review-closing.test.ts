@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { isolateGit } from "../../../src/testing/git.ts";
@@ -146,8 +146,11 @@ test("a rejected blocker beside a fixed one, or a blocker without a stated sever
   expect((await pr.hedge(...next)).code).toBe(0);
 });
 
-test("a latest read with no blocker gets no closing read in mode full", async () => {
-  const { pr, next } = await spentOnBlocker("full", major("greet 1"));
+test.each([
+  ["a major", major("greet 1")],
+  ["a major whose severity wraps to the next line", "FINDINGS:\n- feature.ts:1\n  | major | Correctness | the greeting drops the name | greet by name | anchor: greet 1\nCOVERED: feature.ts\n"],
+])("a latest read with %s and no blocker gets no closing read in mode full", async (_, last) => {
+  const { pr, next } = await spentOnBlocker("full", last);
   await respond(pr, "final-1", "fixed: the greeting names the member");
 
   const refused = await refusal(pr.hedge(...next));
@@ -180,17 +183,39 @@ test.each([
   expect(refused).toContain("No closing read runs: only a final read that hedge runs, hedge proof review --scope final, takes the closing read.");
 });
 
-test.each([
-  ["a dropped read", (pr: Checkout) => join(pr.pullRequest, "reviews", "dropped", "final-2-00000000-0000-4000-8000-000000000000")],
-  ["another spelling of the repository", (pr: Checkout) => join(pr.pullRequest, "../../..", "Example", "Product", "42", "reviews", "final-2")],
-])("a closing read in %s spends the PR's one closing read", async (_, place) => {
+test("a closing read that the user's override read dropped spends the PR's one closing read", async () => {
+  const { pr, reviewer, read, next } = await spentOnBlocker("full");
+  await failedClosingRead(pr, reviewer, next);
+  await pr.commit("feature.ts", "greet each member by name\n");
+  pr.choose("Run one more round");
+  reviewer.answer(blocker("greet each member"));
+  expect((await pr.hedge("review", "--scope", "final", "--base", read, "--override", `2026-12-10 "Run one more round"`)).code).toBe(0);
+  expect(readdirSync(join(pr.pullRequest, "reviews", "dropped")).some((entry) => entry.startsWith("final-2-"))).toBe(true);
+  const overridden = await pr.git("rev-parse", "HEAD");
+  await respond(pr, "final-3", "fixed: the greeting names each member");
+  await pr.commit("feature.ts", "greet every member by name\n");
+
+  expect(await refusal(pr.hedge("review", "--scope", "final", "--base", overridden))).toContain(closingSpent);
+});
+
+test("a closing read under another spelling of the repository spends the PR's one closing read", async () => {
   const { pr, reviewer, next } = await spentOnBlocker("full");
   await failedClosingRead(pr, reviewer, next);
-  const moved = place(pr);
+  const moved = join(pr.pullRequest, "../../..", "Example", "Product", "42", "reviews", "final-2");
   mkdirSync(dirname(moved), { recursive: true });
   renameSync(join(pr.pullRequest, "reviews", "final-2"), moved);
 
   expect(await refusal(pr.hedge(...next))).toContain(closingSpent);
+});
+
+test("a closing read that an engine without the closing check completed from its author's findings reviews nothing", async () => {
+  const { pr, reviewer, next } = await spentOnBlocker("full");
+  await failedClosingRead(pr, reviewer, next);
+  const closing = join(pr.pullRequest, "reviews", "final-2");
+  writeFileSync(join(closing, "findings.md"), "VERIFY:\n- closed final-1.1\n\nBLOCKERS:\n(none)\n");
+  writeFileSync(join(closing, "round.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(closing, "round.json"), "utf8")), reviewer: "gpt-6.2-sol", capturedBy: "author" }) + "\n");
+
+  expect(await gate(pr)).toContain("HEAD not reviewed");
 });
 
 test("a closing read that gave no answer takes no findings from its author", async () => {
