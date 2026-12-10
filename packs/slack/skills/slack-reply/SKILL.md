@@ -222,7 +222,8 @@ rate-limited`: wait before you try again, as a newer token does not help.
   and never send the same status again blindly.
 - `muted by owner` or `thread was muted again after this unmute`: the owner
   chose Mute in the thread. Stop posting in Slack until the owner tells you to
-  unmute.
+  unmute, or a new Slack prompt reaches this thread: the owner can also click
+  **Unmute** in Slack.
 - `a newer reply token exists for this thread`: a follow-up prompt gave you a
   newer token. Use the token from the latest Slack follow-up prompt.
 - `that message was not posted by Hedge in this thread (or is older than 32

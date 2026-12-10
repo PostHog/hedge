@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { ThreadPlace } from "./store.ts";
 
 export const muteAction = "hedge_mute_thread";
+export const unmuteAction = "hedge_unmute_thread";
 export const muteValueLimit = 2_000;
 
 export type MuteButton = { place: ThreadPlace; epoch: number; revision?: number; issuedAt: number };
@@ -9,6 +10,8 @@ export type MuteButton = { place: ThreadPlace; epoch: number; revision?: number;
 const valuePattern = /^([A-Z0-9]{1,64}):([CDG][A-Z0-9]{1,30}):(\d{1,13}\.\d{6}):(0|[1-9]\d{0,14}):(0|[1-9]\d{0,14}|-):(0|[1-9]\d{0,11}):([A-Za-z0-9_-]{43})$/;
 
 export const muteKeyOf = (credentialKey: string) => createHmac("sha256", credentialKey).update("hedge-mute-button").digest();
+
+export const unmuteKeyOf = (muteKey: Buffer) => createHmac("sha256", muteKey).update("hedge-unmute-button").digest();
 
 export const issuedAtOf = (now: number) => Math.floor(now / 1000);
 
@@ -38,3 +41,5 @@ export function readMute(key: Buffer, team: string, value: unknown): MuteButton 
 export const muteElement = (key: Buffer, button: MuteButton) => ({ type: "button", action_id: muteAction, value: signMute(key, button), text: { type: "plain_text", text: "Mute" } });
 
 export const muteActions = (key: Buffer, button: MuteButton) => ({ type: "actions", elements: [muteElement(key, button)] });
+
+export const unmuteElement = (muteKey: Buffer, button: MuteButton) => ({ type: "button", action_id: unmuteAction, value: signMute(unmuteKeyOf(muteKey), button), text: { type: "plain_text", text: "Unmute" } });
