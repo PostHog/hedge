@@ -1121,7 +1121,17 @@ thread, and the router answers the thread with `muted by owner`. The prompt and
 the skill tell the thread to stop posting in Slack then, until you tell it to
 unmute.
 
-To turn the posts back on, tell the T3 thread to unmute. It runs:
+To turn the posts back on from Slack, click **Unmute**. A muted status message
+shows the button in place of its `...` menu, and so does the private note that
+confirms a mute. Only you can use it, also after your mark's 25 hours. The
+status message gets its line and its `...` menu back. The T3 thread does not
+learn of the click: mention Hedge in the original Slack thread, not in a
+direct message, to have it post again. When the private note is
+gone, choose **Mute in this thread** again from the `...` menu of a Hedge reply
+in the thread: the router answers with a new note that has the button. A
+status message muted by a router of the release before has no button.
+
+You can also tell the T3 thread to unmute. It runs:
 
 ```sh
 hedge slack-reply unmute --token-file ~/.local/state/hedge/reply-tokens/<from the prompt>.txt [--key <key>]

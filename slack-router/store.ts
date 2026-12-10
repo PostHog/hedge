@@ -27,6 +27,7 @@ export type StatusRow = { state: StatusState; statusTs: string | null; edits: nu
 export type ThreadPlace = Person & { channel: string; rootTs: string };
 export type Muting = "muted" | "already" | "stale" | "unpaired";
 export type Unmuting = "unmuted" | "remuted" | "refused";
+export type ClickUnmuting = "unmuted" | "already" | "unpaired" | "duplicate";
 export type Mute = { muted: boolean; epoch: number };
 export type ClaimedEdit = { statusTs: string; edits: number; epoch: number; previousUpdatedAt: number; previousExpiresAt: number; hasMute: boolean };
 export type ChannelMove = { moved: number; to: string };
@@ -353,7 +354,7 @@ export async function openStore(url: string, { now, after, counts, optionalWrite
         mute_epoch = EXCLUDED.mute_epoch,
         updated_at = EXCLUDED.updated_at`;
 
-  const settingsLocked = (tx: TransactionSQL, { team, user }: Person) => tx<{ visible_replies: unknown }[]>`SELECT visible_replies FROM user_settings WHERE team = ${team} AND user_id = ${user} AND min_generation > 0 ${isPostgres ? tx`FOR SHARE` : tx``}`;
+  const settingsLocked = (tx: TransactionSQL, { team, user }: Person) => tx<{ visible_replies: unknown }[]>`SELECT visible_replies FROM user_settings WHERE team = ${team} AND user_id = ${user} AND min_generation > 0 AND (issued_generation = 0 OR min_generation <= issued_generation) ${isPostgres ? tx`FOR SHARE` : tx``}`;
 
   const muteLocked = async (tx: TransactionSQL, place: ThreadPlace): Promise<Mute> => {
     const [row] = await tx<{ muted: unknown; epoch: unknown }[]>`SELECT muted, epoch FROM muted_threads WHERE ${threadWhere(tx, place)} ${isPostgres ? tx`FOR SHARE` : tx``}`;
@@ -637,14 +638,14 @@ export async function openStore(url: string, { now, after, counts, optionalWrite
       const rows = await sql`SELECT 1 AS live FROM mark_status WHERE team = ${team} AND user_id = ${user} AND ${sameCanonical(sql, team, sql`mark_status.channel`, channel)} AND root_ts = ${rootTs} AND state = 'live' LIMIT 1`;
       return rows.length > 0;
     },
-    async strippable({ team, user, channel, rootTs }: ThreadPlace, statusTs: string, edits: number, epoch: number) {
+    async statusShows({ team, user, channel, rootTs }: ThreadPlace, statusTs: string, edits: number, { muted, epoch }: Mute) {
       const rows = await sql`
-        SELECT 1 AS strippable FROM mark_status
+        SELECT 1 AS shows FROM mark_status
         JOIN muted_threads ON muted_threads.team = mark_status.team AND muted_threads.user_id = mark_status.user_id AND muted_threads.channel = ${canonicalOf(sql, sql`mark_status.team`, sql`mark_status.channel`)} AND muted_threads.thread_ts = mark_status.root_ts
         JOIN user_settings ON user_settings.team = mark_status.team AND user_settings.user_id = mark_status.user_id AND user_settings.visible_replies = 1
         WHERE mark_status.team = ${team} AND mark_status.user_id = ${user} AND ${sameCanonical(sql, team, sql`mark_status.channel`, channel)} AND mark_status.root_ts = ${rootTs}
           AND mark_status.status_ts = ${statusTs} AND mark_status.state = 'live' AND mark_status.edits = ${edits}
-          AND muted_threads.muted = 1 AND muted_threads.epoch = CAST(${epoch} AS BIGINT)`;
+          AND muted_threads.muted = ${muted ? 1 : 0} AND muted_threads.epoch = CAST(${epoch} AS BIGINT)`;
       return rows.length > 0;
     },
     async muteOf(place: ThreadPlace): Promise<Mute> {
@@ -675,6 +676,22 @@ export async function openStore(url: string, { now, after, counts, optionalWrite
         const muting = await muteIn(tx, place, epoch);
         if (muting === "muted" || muting === "already") await revokeChannelPosts(tx, place, now());
         return { muting, epoch };
+      }),
+    unmuteClicked: (place: ThreadPlace, clickKey: string) =>
+      begin(async (tx): Promise<{ unmuting: ClickUnmuting; epoch: number }> => {
+        await muteLock(tx, place.team);
+        await threadLock(tx, place);
+        const [paired] = await settingsLocked(tx, place);
+        if (!paired) return { unmuting: "unpaired", epoch: 0 };
+        const at = now();
+        const claimed = await tx`
+          INSERT INTO mute_clicks (team, user_id, click_key, applied_at)
+          VALUES (${place.team}, ${place.user}, ${clickKey}, CAST(${at} AS BIGINT))
+          ON CONFLICT (team, user_id, click_key) DO NOTHING
+          RETURNING click_key`;
+        if (claimed.length !== 1) return { unmuting: "duplicate", epoch: 0 };
+        const [unmuted] = await tx<{ epoch: unknown }[]>`UPDATE muted_threads SET muted = 0, epoch = ${nextEpoch(tx, at)}, updated_at = CAST(${at} AS BIGINT) WHERE ${threadWhere(tx, place)} AND muted = 1 RETURNING epoch`;
+        return unmuted ? { unmuting: "unmuted", epoch: Number(unmuted.epoch) } : { unmuting: "already", epoch: (await muteLocked(tx, place)).epoch };
       }),
     toggleChannelPosts: (place: ThreadPlace, epoch: number, muteEpoch: number, allow: boolean) =>
       begin(async (tx): Promise<ChannelPostsToggle> => {
