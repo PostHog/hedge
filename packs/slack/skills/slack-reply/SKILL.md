@@ -24,9 +24,14 @@ which level is on.
   milestones, such as when you found the cause or opened a PR. Post a full
   answer only when the owner asked you to answer in Slack, or after the owner
   said yes to the text.
-- `live`: also keep one status message up to date in place, and write a
-  final status before you finish. Post a full answer only when the owner
-  asked you to answer in Slack, or after the owner said yes to the text.
+- `live`: keep one status message up to date in place at each meaningful step
+  and routine milestone, and leave step reactions off (the status message
+  carries progress). Posting a reply removes this mark's live status message
+  automatically; write a final status only when you post no reply, starting
+  with `:white_check_mark:` when done or `:warning:` when it could not finish.
+  Post a full answer only when the owner asked you to answer in Slack, or after
+  the owner said yes to the text, or a short interim reply with `--keep-status`
+  for a question or milestone worth notifying people about.
 
 ## Commands
 
@@ -39,7 +44,9 @@ to the token file that the prompt names, such as
 with `--token-file`. `~` is your home folder, outside every checkout. Never
 put the token in an argument: the command refuses `--token`.
 
-Reply in the thread:
+Reply in the thread (at `live`, a confirmed reply deletes this mark's live
+status message automatically; pass `--keep-status` only for an interim reply
+while work continues):
 
 ```sh
 hedge slack-reply --token-file ~/.local/state/hedge/reply-tokens/<from the prompt>.txt < slack-reply-<from the prompt>.md
@@ -76,10 +83,12 @@ Channel posts are off by default. Use `--broadcast` only when the owner chose
 a copy in the channel. Otherwise the router answers `channel posts are not
 allowed for this thread`. To edit a reply that went to the channel, channel
 posts must still be allowed. The owner can also show any Hedge reply in the
-channel with the **Send reply to channel** message shortcut in Slack, without
-you. Slack then shows that same reply in the channel, with no copy.
+channel from the `...` menu on the reply (or the **Send reply to channel**
+message shortcut in Slack), without you. Slack then shows that same reply in
+the channel, with no copy.
 
-Add a reaction to the marked message, at `updates` or `live`:
+Add a reaction to the marked message, at `updates` (leave reactions off at
+`live`, where the status message carries progress):
 
 ```sh
 hedge slack-reply react <emoji> --token-file ~/.local/state/hedge/reply-tokens/<from the prompt>.txt
@@ -100,7 +109,11 @@ status edits it. When the prompt says that Hedge started a status message
 that may already show, the first status edits it if it shows, or posts it.
 Otherwise the first status posts it. The router takes one
 edit every 5 seconds and 120 edits per status message, so update it at
-meaningful steps only.
+meaningful steps only. When you post a reply without `--keep-status`, do not
+write a final `Done:` status afterward because the reply removes the live
+status message automatically. Write a final status only when you post no reply,
+starting with `:white_check_mark:` when done or `:warning:` when it could not
+finish.
 
 Unmute Hedge in the thread:
 

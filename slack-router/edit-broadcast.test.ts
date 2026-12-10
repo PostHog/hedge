@@ -7,6 +7,7 @@ import { channelPostsElement, channelPostsKeyOf, channelPostsValueLimit, readCha
 import { channelPostsText, createChannelPosts } from "./channel-posts.ts";
 import { createCounts } from "./counts.ts";
 import { channelIdChanged, messageShortcut, muteClick, reactionAdded } from "./fake-slack.ts";
+import { messageMenuAccessory, statusBlockId } from "./message-menu.ts";
 import { issuedAtOf, muteKeyOf, signMute } from "./mute-button.ts";
 import type { SlackAnswer, SlackCall } from "./slack-api.ts";
 import { openStore, statusLifetimeMs, type After, type BotPost, type Store, type ThreadPlace } from "./store.ts";
@@ -164,7 +165,7 @@ describe("the bot_posts table", () => {
     const rows = await database`SELECT * FROM bot_posts ORDER BY message_ts`;
     expect(rows).toEqual([
       { team, channel, message_ts: statusTs, user_id: person.user, root_ts: root, kind: "status", status_key: statusKey(), broadcast: 0, has_mute: 1, created_at: start },
-      { team, channel, message_ts: replyTs(1), user_id: person.user, root_ts: root, kind: "post", status_key: null, broadcast: 0, has_mute: 0, created_at: start },
+      { team, channel, message_ts: replyTs(1), user_id: person.user, root_ts: root, kind: "post", status_key: null, broadcast: 0, has_mute: 1, created_at: start },
     ]);
     expect(JSON.stringify(rows)).not.toContain("secret");
   });
@@ -311,7 +312,7 @@ describe("an edit of a status message", () => {
     expect(await write(hub, id, { action: "edit", ts: statusTs, text: "second" })).toEqual({ ok: true, ts: statusTs });
     const args = argsOf(one, "chat.update");
     expect([args.channel, args.ts, String(args.text).startsWith("second\n")]).toEqual([channel, statusTs, true]);
-    expect(blocksOf(args)[2]).toEqual({ type: "actions", elements: [muteBlockOf(key, 0, 1, place, issued + 5)] });
+    expect(blocksOf(args)[0]).toMatchObject({ block_id: statusBlockId(1), accessory: messageMenuAccessory({ broadcast: false, mute: true }) });
     expect(await database`SELECT edits FROM mark_status`).toEqual([{ edits: 1 }]);
     one.clock.advance(5_000);
     expect(await write(hub, id, status("third"))).toEqual({ ok: true, ts: statusTs });
@@ -338,7 +339,7 @@ describe("an edit of a status message", () => {
     one.clock.advance(5_000);
     expect(await write(hub, id, { action: "edit", ts: statusTs, text: "second" })).toEqual({ ok: true, ts: statusTs });
     expect(argsOf(one, "chat.update").channel).toBe(channel);
-    expect(blocksOf(argsOf(one, "chat.update"))[2]).toEqual({ type: "actions", elements: [muteBlockOf(key, 0, 1, place, issued + 5)] });
+    expect(blocksOf(argsOf(one, "chat.update"))[0]).toMatchObject({ block_id: statusBlockId(1), accessory: messageMenuAccessory({ broadcast: false, mute: true }) });
   });
 
   test("of a status that is no longer live is refused, and of another person's status is not Hedge's", async () => {
@@ -850,7 +851,7 @@ describe("channel posts and edits after the round 1 review", () => {
     const later = await marked(one, again.hub, onMessage(person, root));
     one.clock.advance(5_000);
     expect(await write(again.hub, later, { action: "edit", ts: statusTs, text: "second" })).toEqual({ ok: true, ts: statusTs });
-    expect(blocksOf(argsOf(one, "chat.update"))[2]).toEqual({ type: "actions", elements: [muteBlockOf(key, 0, 1, place, issued + 5)] });
+    expect(blocksOf(argsOf(one, "chat.update"))[0]).toMatchObject({ block_id: statusBlockId(1), accessory: messageMenuAccessory({ broadcast: false, mute: true }) });
   });
 
   test("an edit of a status posted more than 32 days ago is refused even when its last edit is recent, and a status Hedge has no row for is not Hedge's", async () => {
@@ -1142,7 +1143,7 @@ describe("channel posts and edits after the round 2 review", () => {
     const second = await marked(one, muting.hub, onMessage(person, root));
     one.clock.advance(5_000);
     expect(await write(muting.hub, second, status("second"))).toEqual({ ok: true, ts: statusTs });
-    expect(blocksOf(argsOf(one, "chat.update"))[2]).toEqual({ type: "actions", elements: [muteBlockOf(key, 0, 1, place, issuedAtOf(one.clock.now()))] });
+    expect(blocksOf(argsOf(one, "chat.update"))[0]).toMatchObject({ block_id: statusBlockId(1), accessory: messageMenuAccessory({ broadcast: false, mute: true }) });
     expect(await database`SELECT has_mute FROM bot_posts`).toEqual([{ has_mute: 1 }]);
     const plain = await connectPairedHub(one, { ...person, writes: true, replyEdit: true });
     await database`UPDATE user_settings SET visible_replies = 1`;
@@ -1151,7 +1152,7 @@ describe("channel posts and edits after the round 2 review", () => {
     const third = await marked(one, plain.hub, onMessage(person, root));
     one.clock.advance(5_000);
     expect(await write(plain.hub, third, { action: "edit", ts: statusTs, text: "third" })).toEqual({ ok: true, ts: statusTs });
-    expect(blocksOf(argsOf(one, "chat.update"))[2]).toEqual({ type: "actions", elements: [muteBlockOf(key, 0, 2, place, issuedAtOf(one.clock.now()))] });
+    expect(blocksOf(argsOf(one, "chat.update"))[0]).toMatchObject({ block_id: statusBlockId(2), accessory: messageMenuAccessory({ broadcast: false, mute: true }) });
   });
 
   test("a status posted with Mute keeps it on an edit by its statusKey from a hub without threadMute", async () => {
@@ -1164,7 +1165,7 @@ describe("channel posts and edits after the round 2 review", () => {
     const later = await marked(one, plain.hub, onMessage(person, root));
     one.clock.advance(5_000);
     expect(await write(plain.hub, later, status("second"))).toEqual({ ok: true, ts: statusTs });
-    expect(blocksOf(argsOf(one, "chat.update"))[2]).toEqual({ type: "actions", elements: [muteBlockOf(key, 0, 1, place, issuedAtOf(one.clock.now()))] });
+    expect(blocksOf(argsOf(one, "chat.update"))[0]).toMatchObject({ block_id: statusBlockId(1), accessory: messageMenuAccessory({ broadcast: false, mute: true }) });
   });
 });
 
@@ -1376,7 +1377,7 @@ describe("channel posts and edits after the round 3 review", () => {
     const later = await marked(one, plain.hub, onMessage(person, root));
     one.clock.advance(5_000);
     expect(await write(plain.hub, later, status("second"))).toEqual({ ok: true, ts: statusTs });
-    expect(blocksOf(argsOf(one, "chat.update"))[2]).toEqual({ type: "actions", elements: [muteBlockOf(key, 0, 1, place, issuedAtOf(one.clock.now()))] });
+    expect(blocksOf(argsOf(one, "chat.update"))[0]).toMatchObject({ block_id: statusBlockId(1), accessory: messageMenuAccessory({ broadcast: false, mute: true }) });
     expect(await database`SELECT * FROM bot_posts`).toEqual([]);
   });
 

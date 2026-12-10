@@ -1,5 +1,6 @@
 import type { Counts } from "./counts.ts";
 import { actionTsOf, clickDeadlineMs } from "./home.ts";
+import { statusRevisionOf, type MessageMenuClick } from "./message-menu.ts";
 import { muteAction, readMute, type MuteButton } from "./mute-button.ts";
 import { eventKey, type Person } from "./routes.ts";
 import { retrySecondsOf, type SlackAnswer, type SlackCall } from "./slack-api.ts";
@@ -23,6 +24,7 @@ type Clicked = { ts: string; blocks: unknown };
 type Click = { clicker: Person; button: MuteButton; local: boolean; threaded: boolean; where?: string; message?: Clicked };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const isBotPayload = (payload: Record<string, unknown>) => payload.bot_id !== undefined || (isRecord(payload.user) && (payload.user.is_bot === true || payload.user.bot_id !== undefined));
 const channelPattern = /^[CDG][A-Z0-9]{1,30}$/;
 const answer = (status: number) => new Response(null, { status });
 
@@ -149,7 +151,7 @@ export function createMuteClicks({ team, key, store, slack, counts, now, monoton
           : queueStatus({ ...place, channel: live.muteChannel }, signal, async () => {
               const current = await store.answered(store.strippable(place, message.ts, revision, button.epoch));
               if (!current || signal.aborted) return false;
-              const updated = await feedback("chat.update", { channel: place.channel, ts: message.ts, link_names: false, parse: "none", ...shown }, signal);
+              const updated = await feedback("chat.update", { channel: live.muteChannel, ts: message.ts, link_names: false, parse: "none", ...shown }, signal);
               return updated?.ok === true;
             }),
       )
@@ -204,6 +206,57 @@ export function createMuteClicks({ team, key, store, slack, counts, now, monoton
       }
       counts.wrote("mute", outcomeOf(stored.muting));
       settle(click, stored.muting);
+      return answer(200);
+    },
+    async overflow(payload: Record<string, unknown>, clicked: MessageMenuClick) {
+      const clicker = actorOf(payload, team);
+      if (!clicker || isBotPayload(payload)) return answer(400);
+      if (!mayClick(clicker)) {
+        counts.wrote("mute", "limited");
+        return answer(200);
+      }
+      const startedAt = monotonic();
+      const lookup = (async () => (await store.botPostOf(team, clicked.channel, clicked.ts)) ?? (await store.liveStatusByTs(team, clicked.channel, clicked.ts)))();
+      const row = await store.answered(lookup, clickDeadlineMs).then(
+        (found) => ({ found }),
+        () => undefined,
+      );
+      if (!row) {
+        counts.wrote("mute", "failed");
+        return answer(500);
+      }
+      const post = row.found;
+      if (!post || !isSlackTs(post.rootTs)) {
+        counts.wrote("mute", "denied");
+        return answer(200);
+      }
+      if (clicked.threadTs !== undefined && clicked.threadTs !== post.rootTs) return answer(400);
+      const place: ThreadPlace = { team, user: post.user, channel: post.channel, rootTs: post.rootTs };
+      const local = isLocal(payload, team);
+      const threaded = isThreaded(payload);
+      const revision = post.kind === "status" ? statusRevisionOf(clicked.blocks) : undefined;
+      const clickFor = (epoch: number): Click => ({ clicker, button: { place, epoch, ...(revision === undefined ? {} : { revision }), issuedAt: 0 }, local, threaded, where: post.channel, message: { ts: clicked.ts, blocks: clicked.blocks } });
+      if (clicker.user !== post.user) {
+        counts.wrote("mute", "denied");
+        if (local) tell(clickFor(0), clicker.user, muteText.notOwner);
+        return answer(200);
+      }
+      const update = store.muteThreadCurrent(place, clicked.once);
+      const stored = await store.answered(update, Math.max(1, clickDeadlineMs - (monotonic() - startedAt))).catch(() => undefined);
+      if (!stored) {
+        counts.wrote("mute", "failed");
+        update.then(
+          ({ muting, epoch }) => muting !== "duplicate" && settle(clickFor(epoch), muting),
+          () => undefined,
+        );
+        return answer(500);
+      }
+      if (stored.muting === "duplicate") {
+        counts.wrote("mute", "duplicate");
+        return answer(200);
+      }
+      counts.wrote("mute", outcomeOf(stored.muting));
+      settle(clickFor(stored.epoch), stored.muting);
       return answer(200);
     },
     sweep() {

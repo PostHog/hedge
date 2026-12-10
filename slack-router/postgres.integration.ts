@@ -26,7 +26,7 @@ const restart = (one: TestRouter) => {
   return router(one.clock.now());
 };
 beforeEach(async () => {
-  await admin`DROP TABLE IF EXISTS marks, shortcut_marks, user_settings, unmarked_pairings, mark_status, muted_threads, unmute_keys, channel_aliases, bot_posts, channel_post_grants, allow_marks, allow_posts`;
+  await admin`DROP TABLE IF EXISTS marks, shortcut_marks, user_settings, unmarked_pairings, mark_status, muted_threads, unmute_keys, mute_clicks, channel_aliases, bot_posts, channel_post_grants, allow_marks, allow_posts`;
   await admin`DROP FUNCTION IF EXISTS hold_mark(), note_timeout(), refuse_generation_two(), refuse_unmarked(), note_status_change(), pause_insert() CASCADE`;
   await admin`DROP TABLE IF EXISTS timeouts_seen, status_changes`;
 });

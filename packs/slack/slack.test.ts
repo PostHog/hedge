@@ -125,7 +125,7 @@ async function runUnpaired(home: string, extra: Partial<SlackCommandDeps> = {}) 
 type Said = { user: string; ts: string; text: string; thread_ts?: string; app_id?: string };
 type MarkedRig = { said?: (ts: string) => Said | undefined; written?: (line: string) => Promise<void> | void; refuses?: (action: RouterWriteAction) => boolean; readThread?: ReadThread };
 const partsText = (action: RouterWriteAction) => (action.action === "ephemeral" ? action.parts.map((part) => ("url" in part ? `<${part.url}|${part.label}>` : part.text)).join("") : "");
-const shownWrite = (eventId: string, action: RouterWriteAction) => (action.action === "ephemeral" ? `reply ${partsText(action)}` : action.action === "react" || action.action === "agent-react" ? `:${action.emoji}: on ${eventId}` : action.action === "unreact" ? `removed :${action.emoji}: on ${eventId}` : action.action === "unmute" ? `unmute on ${eventId}` : `${action.action} ${action.text}`);
+const shownWrite = (eventId: string, action: RouterWriteAction) => (action.action === "ephemeral" ? `reply ${partsText(action)}` : action.action === "react" || action.action === "agent-react" ? `:${action.emoji}: on ${eventId}` : action.action === "unreact" ? `removed :${action.emoji}: on ${eventId}` : action.action === "retire-status" ? `retire-status ${action.statusKey}` : action.action === "unmute" ? `unmute on ${eventId}` : `${action.action} ${action.text}`);
 
 function marked(base: Omit<TriggerDeps, "slack" | "router" | "paired">, rig: MarkedRig = {}) {
   const said = rig.said ?? ((ts: string) => ({ user: ownerId, ts, text: "why? :t3code:" }));
