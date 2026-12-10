@@ -10,6 +10,7 @@ import { channelPostsText } from "./channel-posts.ts";
 import { createCounts } from "./counts.ts";
 import { channelIdChanged, messageShortcut, muteClick, reactionAdded, threadSuggestion, viewSubmission } from "./fake-slack.ts";
 import { clickDeadlineMs } from "./home.ts";
+import { messageMenuAction } from "./message-menu.ts";
 import { issuedAtOf, muteKeyOf } from "./mute-button.ts";
 import { allowCallback, allowText } from "./shortcuts.ts";
 import type { SlackAnswer } from "./slack-api.ts";
@@ -782,6 +783,57 @@ describe("sending a reply to the channel", () => {
     const { args } = await told(one, "chat.postEphemeral", () => one.slack.interact(shortcut));
     expect(args.text).toBe(channelPostsText.notOwnReply);
     expect(one.slackApi.callsOf("chat.postMessage")).toEqual([]);
+  });
+});
+
+describe("removing a grant post from its overflow menu", () => {
+  let removals = 0;
+  const removeClick = (who: { user: string }, message: { ts: string; thread_ts?: string; blocks?: unknown }) => {
+    removals += 1;
+    return muteClick(team, who.user, "", `1700000006.${String(removals).padStart(6, "0")}`, {
+      container: { type: "message", message_ts: message.ts, channel_id: channel, is_ephemeral: false },
+      trigger_id: freshTrigger(),
+      channel: { id: channel, name: "general" },
+      message: { type: "message", ...message },
+      actions: [{ type: "overflow", action_id: messageMenuAction, block_id: "b1", action_ts: `1700000006.${String(removals).padStart(6, "0")}`, selected_option: { text: { type: "plain_text", text: "Remove message" }, value: "remove" } }],
+    });
+  };
+  const optionsOf = (args: Record<string, string>) => ((JSON.parse(args.blocks ?? "[]") as { accessory?: { options: { value: string }[] } }[])[0]?.accessory?.options ?? []).map((option) => option.value);
+
+  test("a thread grant post and its edit carry a menu that only removes, and only its owner removes it", async () => {
+    const { one, database } = await setup();
+    const { hub } = await allowHub(one, database);
+    await allowHub(one, database, other);
+    const id = await granted(one, hub);
+    const ts = "1700000001.000200";
+    expect(await write(hub, id, { action: "post", text: "Build fixed" })).toEqual({ ok: true, ts });
+    expect(optionsOf(argsOf(one, "chat.postMessage"))).toEqual(["remove"]);
+    expect(await write(hub, id, { action: "edit", ts, text: "Build fixed again" })).toEqual({ ok: true, ts });
+    expect(optionsOf(argsOf(one, "chat.update"))).toEqual(["remove"]);
+    const refused = await told(one, "chat.postEphemeral", () => one.slack.interact(removeClick(other, { ts, thread_ts: rootTs })));
+    expect([refused.args.user, refused.args.text]).toEqual([other.user, channelPostsText.notOwnMessage]);
+    const removed = await told(one, "chat.delete", () => one.slack.interact(removeClick(person, { ts, thread_ts: rootTs })));
+    expect(removed.args).toEqual({ channel, ts });
+    expect(one.slackApi.callsOf("chat.delete")).toHaveLength(1);
+  });
+
+  test("the owner removes a top-level channel grant post, also once it has replies, but not from another thread", async () => {
+    const { one, database } = await setup();
+    const { hub } = await allowHub(one, database);
+    const id = await granted(one, hub, { mode: "channel" });
+    answerPost(one, "1700000001.000200");
+    await write(hub, id, { action: "post", text: "Deploy done" });
+    answerPost(one, "1700000001.000300");
+    await write(hub, id, { action: "post", text: "Deploy done again" });
+    expect(optionsOf(argsOf(one, "chat.postMessage"))).toEqual(["remove"]);
+    const refused = await told(one, "chat.postEphemeral", () => one.slack.interact(removeClick(person, { ts: "1700000001.000200", thread_ts: rootTs })));
+    expect(refused.args.text).toBe(channelPostsText.notOwnMessage);
+    await told(one, "chat.delete", () => one.slack.interact(removeClick(person, { ts: "1700000001.000200" })));
+    await told(one, "chat.delete", () => one.slack.interact(removeClick(person, { ts: "1700000001.000300", thread_ts: "1700000001.000300" })));
+    expect(one.slackApi.callsOf("chat.delete").map((call) => call.args)).toEqual([
+      { channel, ts: "1700000001.000200" },
+      { channel, ts: "1700000001.000300" },
+    ]);
   });
 });
 
