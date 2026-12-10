@@ -59,10 +59,8 @@ same. Names such as `+1` and `thumbsup` work. A reaction with a skin tone, such
 as `:thumbsup::skin-tone-2:`, counts as `thumbsup`. A value with a space or a
 colon inside it is not an emoji name: the trigger does not start, and its log
 and `hedge slack-trigger check` say why. The same goes for `eyes`, which Hedge
-puts on a message when it starts a thread there, and `hourglass_flowing_sand`,
-which it shows while it saves a capture, and `white_check_mark`, which it puts
-on a saved capture. None of them can be `slack.emoji` or
-`slack.captureEmoji`.
+puts on a message when it starts a thread there: it can be neither
+`slack.emoji` nor `slack.captureEmoji`.
 
 `hedge set` applies the change, and the running trigger starts again with the
 new emoji. The hub takes the change at its next `hedge update`.
@@ -538,10 +536,11 @@ refuses a shared app that can do more. The trigger takes no marks from a
 pairing that Hedge saved before it checked this: remove the shared app from your
 Slack apps, then run `hedge slack-trigger pair` again.
 
-The shared app's `:eyes:` holds nothing back. A capture shows
-`:hourglass_flowing_sand:` while it runs, not `:eyes:`. The hub that started a
-thread remembers the start for 31 days, so within that time it starts
-nothing more from the message.
+The shared app's `:eyes:` holds nothing back. A capture gets the shared app's
+`:brain:` as soon as the hub takes it, not `:eyes:`, and then the private
+reply with the note's link. The hub takes the `:brain:` back when the capture
+fails. The hub that started a thread remembers the start for 31 days, so
+within that time it starts nothing more from the message.
 
 Then the trigger claims the mark from the router. The router grants the claim
 only to the hub that holds your route, and then passes that mark to no other
@@ -1075,8 +1074,7 @@ hedge set slack.verbosity=updates
 
 The reactions are `wave`, `thinking_face`, `mag`, `wrench`, `rocket`,
 `tada`, `sparkles`, `bulb`, `memo` and `warning`. A thread cannot remove a
-reaction, and it cannot add the shared app's own `:eyes:`,
-`:hourglass_flowing_sand:` or `:white_check_mark:`.
+reaction, and it cannot add the shared app's own `:eyes:` or `:brain:`.
 
 ```sh
 hedge slack-reply react <emoji> --token-file ~/.local/state/hedge/reply-tokens/<from the prompt>.txt

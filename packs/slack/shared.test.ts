@@ -315,7 +315,7 @@ describe("the shared source takes the kind of work from what Slack shows", () =>
 
     expect(await admit(reaction(ownerId, "brain", "200.2"))).toBe("accepted");
     expect([launched(), captured]).toEqual([[], ["https://example.slack.com/archives/C1/p200.1"]]);
-    expect(written.map((one) => [one.eventId, one.action, "emoji" in one ? one.emoji : ""])).toEqual([["Ev1", "react", "hourglass_flowing_sand"], ["Ev1", "unreact", "hourglass_flowing_sand"], ["Ev1", "react", "white_check_mark"], ["Ev1", "ephemeral", ""]]);
+    expect(written.map((one) => [one.eventId, one.action, "emoji" in one ? one.emoji : ""])).toEqual([["Ev1", "react", "brain"], ["Ev1", "ephemeral", ""]]);
     expect(told()).toEqual([":brain: Added <https://github.com/example/notes/blob/main/notes/checkout.md|Checkout> in your context library (`notes/checkout.md`). It updates as the thread gets replies."]);
     expect(slack.calls.filter((call) => call.method.startsWith("reactions.add") || call.method.startsWith("reactions.remove") || call.method.startsWith("chat.post"))).toEqual([]);
   });
@@ -819,18 +819,19 @@ describe("a capture through the shared source", () => {
     expect([stopped.captured.length, stopped.told(), again.captured.length]).toEqual([0, [], 1]);
   });
 
-  test("that failed is not done, so the owner can react again, keeps the failure's reason on the hub, and a note on a host the router does not link shows as its title", async () => {
+  test("that failed is not done, so the bot takes its :brain: back, the owner can react again, keeps the failure's reason on the hub, and a note on a host the router does not link shows as its title", async () => {
     let calls = 0;
     const failingOnce: Capture = async () => {
       if (++calls === 1) throw new Error("the push failed");
       return { path: "notes/checkout.md", title: "Checkout", url: "https://notes.example.com/checkout.md", updated: false };
     };
-    const { admit, told, logged } = await rig(replies(), { capture: failingOnce });
+    const { admit, told, logged, written } = await rig(replies(), { capture: failingOnce });
 
     const outcomes = [await admit(reaction(ownerId, "brain", "1700000000.000100")), await admit(reaction(ownerId, "brain", "1700000000.000100"))];
 
     expect(outcomes).toEqual(["accepted", "accepted"]);
     expect(logged).toContain("C1:1700000000.000100:capture: capture failed: the push failed");
+    expect(written.filter((one) => one.action !== "ephemeral").map((one) => [one.action, "emoji" in one ? one.emoji : ""])).toEqual([["react", "brain"], ["unreact", "brain"], ["react", "brain"]]);
     expect(told()).toEqual([
       ":brain: Could not save this to your context library: the hub log has the reason. React again to retry.",
       ":brain: Added Checkout in your context library (`notes/checkout.md`). It updates as the thread gets replies.",
@@ -845,7 +846,7 @@ describe("a saved thread the hub follows through the router", () => {
   ];
   const marks = (written: Array<{ eventId: string } & RouterWriteAction>) => written.filter((one) => one.action !== "ephemeral").map((one) => `${one.eventId} ${one.action} ${"emoji" in one ? one.emoji : ""}`);
 
-  test("saves a reply once the thread has been quiet for 30 minutes, and the bot leaves the capture's :white_check_mark: as it is", async () => {
+  test("saves a reply once the thread has been quiet for 30 minutes, and the bot leaves the capture's :brain: as it is", async () => {
     const thread = replies();
     const { source, admit, captured, written, later } = await rig(thread);
     await admit(reaction(ownerId, "brain", "1700000000.000100"));

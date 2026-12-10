@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { realTimer, titleWaitMs, type Claim, type Launch, type SendAnswer, type Timer } from "./launch.ts";
 import { fenced } from "./fence.ts";
 import { feedbackFor, type Parts } from "./feedback.ts";
-import { ackEmoji, capturedEmoji, capturingEmoji, clockSkewMs, lookUpMark, type Confirmed, type Mark, type Marked, type MarkedMessage, type Paired } from "./marker.ts";
+import { ackEmoji, capturedEmoji, clockSkewMs, lookUpMark, type Confirmed, type Mark, type Marked, type MarkedMessage, type Paired } from "./marker.ts";
 import type { AgentRouterWrite } from "./router-source.ts";
 import type { SlackApi } from "./slack.ts";
 import { ThreadTooLong, type ReadThread, type ThreadRead } from "./thread-read.ts";
@@ -916,27 +916,25 @@ async function saveToContext(trigger: Trigger, key: string, capture: Capture, de
   if ("gone" in shown) return void deps.log(`${key}: ${shown.gone}, so it waits for the next check of the mark`);
   const feedback = feedbackFor(trigger, key, deps);
   updateState(deps.statePath, (state) => void (state.pending[key] ??= { trigger, since: deps.now(), commandId: randomUUID() }));
-  await feedback.react(capturingEmoji);
+  await feedback.react(capturedEmoji);
   let thread: string | undefined;
   try {
     thread = shown.message.thread_ts;
     const threadTs = thread ?? trigger.ts;
     const saved = await captureThread(trigger.channel, threadTs, capture, deps, "plan", trigger);
-    await feedback.unreact(capturingEmoji);
-    await feedback.react(capturedEmoji);
     const wispr = saved.wispr === "pending" ? " Its Wispr notes are not ready yet, so it looks again in 30 minutes." : hasWispr(saved) ? " It includes the meeting's Wispr notes." : "";
     const shared = await shareSaved(trigger.channel, threadTs, saved, deps);
     return { thread, parts: [{ text: `:${emoji}: ${saved.updated ? "Updated" : "Added"} ` }, { url: saved.url, label: saved.title }, { text: ` in your context library (\`${saved.path}\`). It updates as the thread gets replies.${wispr}${shared.length ? "\n" : ""}` }, ...shared] };
   } catch (error) {
     if (error instanceof MarkUnconfirmed) {
       if (error.gone) updateState(deps.statePath, (state) => void (state.pending[key]?.trigger.mark.at === trigger.mark.at && delete state.pending[key]));
-      await feedback.unreact(capturingEmoji);
+      await feedback.unreact(capturedEmoji);
       return void deps.log(`${key}: ${error.message}, so ${error.gone ? "it saves nothing" : "it waits for the next check of the mark"}`);
     }
     if (deps.stop?.aborted) return void deps.log(`${key}: the hub stopped while it saved the thread, so it saves it once it starts again`);
     deps.log(`${key}: capture failed: ${(error as Error).message}`);
     updateState(deps.statePath, (state) => void (state.pending[key]?.trigger.mark.at === trigger.mark.at && delete state.pending[key]));
-    await feedback.unreact(capturingEmoji);
+    await feedback.unreact(capturedEmoji);
     return { thread, parts: [{ text: `:${emoji}: Could not save this to your context library: ${inTheHubLog}. React again to retry.` }] };
   }
 }

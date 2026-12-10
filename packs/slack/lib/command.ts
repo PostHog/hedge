@@ -12,7 +12,7 @@ import { isKeptForBoxes, isNodeName } from "../../../src/hub/names.ts";
 import type { Secrets, Threads } from "../../../src/sdk/index.ts";
 import { launchHere, launchOnBox, launchOnNodes, realTimer, spawnRun, titleWaitMs, openOnlyFlag, usagePrefix, type Launch, type LaunchRequest, type Run, type Send, type SendRequest, type Timer } from "./launch.ts";
 import { isReadOnlyUserGrant, scopesBeyondReading } from "../../../slack-router/scopes.ts";
-import { ackEmoji, capturedEmoji, capturingEmoji, clockSkewMs } from "./marker.ts";
+import { ackEmoji, clockSkewMs } from "./marker.ts";
 import { authTest, slackApiBase, type Sleep } from "./slack.ts";
 import { Interrupted, secretReader, type ReadSecret, type SecretReader } from "./secret.ts";
 import { mentionPager, pagerSettingsProblem, type Page, type Pager, type PagerSettings } from "./pager.ts";
@@ -90,11 +90,7 @@ export async function ownerOf(deps: Pick<SlackCommandDeps, "slackUserId" | "slac
   return { name, slackUserId, emoji };
 }
 
-const reservedEmoji = new Map([
-  [capturingEmoji, "shows on a message while it saves a capture"],
-  [ackEmoji, "puts on a message when it starts a thread there"],
-  [capturedEmoji, "puts on a message when it saved a capture"],
-]);
+const reservedEmoji = new Map([[ackEmoji, "puts on a message when it starts a thread there"]]);
 
 function notReserved(value: string, key: string): string {
   const name = value.trim().replace(/^:(.*):$/, "$1");
