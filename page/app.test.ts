@@ -100,7 +100,7 @@ const input = (window: Window, selector: string) => window.document.querySelecto
 const text = (window: Window, id: string) => window.document.getElementById(id)!.textContent;
 const line = (window: Window, label: string) => text(window, "start-text").match(new RegExp(`^- ${label}: (.*)$`, "m"))?.[1];
 const switchOf = (window: Window, pack: string) => input(window, `input[name="start:${pack}"]`);
-const switches = (window: Window) => ["pull-requests", "orchestration", "communication", "memory", "guards"].filter((pack) => switchOf(window, pack).checked);
+const switches = (window: Window) => [...window.document.querySelectorAll('input[name^="start:"]')].flatMap((box) => ((box as unknown as HTMLInputElement).checked ? [(box as unknown as HTMLInputElement).name.slice("start:".length)] : []));
 const selected = (window: Window) => [...window.document.querySelectorAll('input[name="pack"]')].flatMap((box) => ((box as unknown as HTMLInputElement).checked ? [(box as unknown as HTMLInputElement).value] : []));
 const command = (window: Window) => text(window, "install-text").match(/^ {3}(hedge packs .*)$/m)?.[1];
 const shown = (window: Window, id: string) => !(window.document.getElementById(id) as unknown as HTMLElement).hidden;

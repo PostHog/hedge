@@ -590,9 +590,9 @@ Every command in this step runs on the hub over SSH. Wait until
    ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge setup --chat --preset <id> --plan <claude|codex|both>'
    ```
 
-   For one by one, use `--preset starter`, add `--remove pull-requests` and
-   `--remove guards` for each of the two they did not pick, and add
-   `--add <pack>` once per other pack they picked.
+   For one by one, use `--preset starter`. Add `--remove pull-requests` when
+   they did not pick Quality gates. Add `--remove guards` when they did not
+   pick Guards. Add `--add <pack>` once per other pack they picked.
 
    Add `--share-usage on` or `--share-usage off` from the **Usage** answer.
    When they skipped it, leave the flag out: Hedge shares nothing and asks
@@ -1452,11 +1452,10 @@ the page name the packs.
 
 Ask a multi-select question with your question tool, "Which packs do you
 want on this machine?", with the options of Mac 4, each with its summary
-from step 6. Say that Base is always on. Recommend the Everyday five:
-Quality gates, Orchestration, Communication, Memory, and Guards. Say in
-one line that Hub, Slack, Paging (incident.io), and MCP gateway need a hub,
-so Linux 7 offers them. When they pick Orchestration without Quality gates,
-say that Orchestration needs it, and add it.
+from step 6. Say that Base is always on. Recommend the packs that Mac 4
+recommends. Say in one line that Hub, Slack, Paging (incident.io), and MCP
+gateway need a hub, so Linux 7 offers them. When they pick Orchestration
+without Quality gates, say that Orchestration needs it, and add it.
 
 In the same call, ask the **AI plan** question of step 6. Recommend the
 agent they set up in T3 Code. Also ask the **Usage** question of step 6.

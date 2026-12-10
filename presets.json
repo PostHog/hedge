@@ -2,7 +2,7 @@
   {
     "id": "starter",
     "name": "Starter",
-    "blurb": "You get safe agent rules, tuned T3 defaults, guards that refuse an agent's risky shell commands, and quality gates: every change ends as a proven, reviewed draft pull request.",
+    "blurb": "You get safe agent rules, tuned T3 defaults, shell guards, and quality gates: every change ends as a proven, reviewed draft pull request.",
     "packs": ["pull-requests", "guards"],
     "hubPacks": ["hub"],
     "workflows": {}
