@@ -378,10 +378,7 @@ describe("marks of messages sent from the shortcut", () => {
 describe("the Slack funnel counts one population, people the hub's generation check confirmed", () => {
   const place = { channel: "C0000000001", ts: "1700000000.000100", threadTs: "" };
   const other = { team: person.team, user: "U0000000002" };
-  const openAt = async (databaseUrl: string, clock: { at: number }) => {
-    const store = await openStore(databaseUrl, { now: () => clock.at, after: () => () => undefined, counts: createCounts(() => clock.at, () => undefined) });
-    return store;
-  };
+  const openAt = (databaseUrl: string, clock: { at: number }) => openStore(databaseUrl, { now: () => clock.at, after: () => () => undefined, counts: createCounts(() => clock.at, () => undefined) });
 
   test("a newly inserted claim stamps the first and last mark, a held retry and a claim within the hour do not move the last one, and each gauge counts from the stamps", async () => {
     const clock = { at: Date.parse("2026-12-05T10:00:00Z") };

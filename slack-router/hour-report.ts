@@ -1,7 +1,7 @@
 import type { Counts } from "./counts.ts";
 import type { After, Funnel } from "./store.ts";
 
-export const posthogBatchUrl = "https://us.i.posthog.com/batch/";
+const posthogBatchUrl = "https://us.i.posthog.com/batch/";
 export const hourReportIntervalMs = 60 * 60_000;
 export const hourReportBudgetMs = 10_000;
 

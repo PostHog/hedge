@@ -71,14 +71,7 @@ Read the way into Hedge from these counts, in order: `intro ok`, `home ok`, `pai
 
 When the router stops, it writes the hours it has not written yet. The last one is marked `partial`, so an hour with a restart can have more than one line: add them up.
 
-When `HEDGE_ROUTER_POSTHOG_KEY` is set, the router also sends one `slack router hour` event an hour to `https://us.i.posthog.com/batch/`, the Hedge team's PostHog project. Without it, the router sends nothing. The event's `distinct_id` is `hedge-slack-router`, and it carries `$lib: "hedge-router"`, `$process_person_profile: false`, `observed_at`, and five gauges:
-
-- `pairedPeople`: people whose hub the router confirmed at least once, that is, `user_settings` rows with a generation that a hub stored. A revocation raises that generation and never removes a person;
-- `firstMarkedPeople`: of them, people with a `first_marked_at`;
-- `markedPeople1d` and `markedPeople7d`: of them, people whose `last_marked_at` is in the last 24 hours or 7 days. Since `last_marked_at` moves at most once an hour, a mark can count up to an hour late;
-- `connectedHubs`: hubs connected to this router process when it sends. It drops after a restart until the hubs reconnect.
-
-The gauges are snapshots, so read the latest value and never add them up. They are totals of one workspace: the event holds no workspace, person, channel, or message ID. A person revoked before their hub ever connected also counts in `pairedPeople`, since a revocation raises their generation the same way. The router sends the first event an hour after it starts. A failed send is not retried: it counts `analyticsFailed`, and the next hour sends new values.
+When `HEDGE_ROUTER_POSTHOG_KEY` is set, the router also sends one `slack router hour` event an hour to `https://us.i.posthog.com/batch/`, the Hedge team's PostHog project. Without it, the router sends nothing. [`docs/usage-data.md`](../docs/usage-data.md) names each key the event holds. The gauges are snapshots, so read the latest value and never add them up. `connectedHubs` counts the hubs of this router process, so it drops after a restart until the hubs reconnect. The router sends the first event an hour after it starts. A failed send is not retried: it counts `analyticsFailed`, and the next hour sends new values.
 
 ## Pairing
 

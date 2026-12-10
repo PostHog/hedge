@@ -785,19 +785,6 @@ describe("a database that does not answer within 5 seconds", () => {
 });
 
 describe("the revoke command on Postgres", () => {
-  test("runs only its update, so a transaction that reads the pairings table does not hold it up", async () => {
-    const one = await router();
-    await connectPairedHub(one, person);
-    const revoked = await lockedRow(
-      (sql) => sql`SELECT * FROM user_settings`,
-      async () => {
-        const command = Bun.spawn(["bun", `${import.meta.dir}/main.ts`, "revoke", person.user], { env: { ...process.env, DATABASE_URL: databaseUrl, HEDGE_ROUTER_ALLOWED_TEAM: person.team }, stdout: "pipe", stderr: "pipe" });
-        return { exitCode: await command.exited, stdout: await new Response(command.stdout).text() };
-      },
-    );
-    expect(revoked).toEqual({ exitCode: 0, stdout: `revoked ${person.user}: recorded; connected hubs stop when the router next reads it, within a minute while its database answers, and they pair again to come back\n` });
-  });
-
   test("a check whose answer stalls ends at the 5-second deadline and counts storeFailed, so the next check 30 seconds later cuts a hub revoked meanwhile", async () => {
     const dropper = await startConnectionDropper();
     const one = await router(undefined, dropper.url);

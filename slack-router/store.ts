@@ -8,7 +8,7 @@ export const storeDeadlineMs = 5_000;
 export const storeIdleInTransactionMs = 10_000;
 export { markLifetimeMs };
 export const optionalWriteMs = 500;
-export const markedEveryMs = 60 * 60_000;
+const markedEveryMs = 60 * 60_000;
 const day = 24 * 60 * 60_000;
 export const statusLifetimeMs = 32 * 24 * 60 * 60_000;
 
@@ -281,9 +281,7 @@ export async function openStore(url: string, { now, after, counts, optionalWrite
     return Number(found?.found) > 0;
   };
   const addColumn = async (db: SQL, table: string, name: string, type: string) => {
-    if (await hasColumn(db, table, name)) return false;
-    await db.unsafe(`ALTER TABLE ${table} ADD COLUMN ${isPostgres ? "IF NOT EXISTS " : ""}${name} ${type}`);
-    return true;
+    if (!(await hasColumn(db, table, name))) await db.unsafe(`ALTER TABLE ${table} ADD COLUMN ${isPostgres ? "IF NOT EXISTS " : ""}${name} ${type}`);
   };
   const flag = (name: string) => `INTEGER NOT NULL DEFAULT 0 CHECK (${name} IN (0, 1))`;
 
