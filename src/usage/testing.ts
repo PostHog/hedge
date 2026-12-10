@@ -4,7 +4,6 @@ import { captureHost, installStatePath, type InstallState } from "./install.ts";
 
 export type Captured = { to: string; api_key: string; batch: Array<{ event: string; timestamp: string; properties: Record<string, unknown> }> };
 
-/** A local capture server: send reaches it in place of the Hedge project, and each request names where it was sent. */
 export function captureServer() {
   const received: Captured[] = [];
   let server: ReturnType<typeof Bun.serve>;

@@ -153,12 +153,8 @@ export async function markAsked(home: string, now: Date): Promise<boolean> {
 
 export function engineVersion(engineRoot: string): string {
   const git = (command: string[]) => {
-    try {
-      const answer = Bun.spawnSync(command, { stdout: "pipe", stderr: "ignore" });
-      return answer.exitCode === 0 ? answer.stdout.toString().trim() : "";
-    } catch {
-      return "";
-    }
+    const answer = Bun.spawnSync(command, { stdout: "pipe", stderr: "ignore" });
+    return answer.exitCode === 0 ? answer.stdout.toString().trim() : "";
   };
   return releaseIn(git(releaseRefsAtHead(engineRoot))) ?? (git(["git", "-C", engineRoot, "rev-parse", "--short=12", "HEAD"]) || "unknown");
 }
