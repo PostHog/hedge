@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Counts } from "./counts.ts";
 import { allowRevokeElement, allowRevokeKeyOf } from "./allow-button.ts";
-import { allowEventPrefix, shortcutEventPrefix } from "./events.ts";
+import { allowEventPrefix, dmShortcutEventPrefix, isSlackTs, shortcutEventPrefix } from "./events.ts";
 import { channelPostsElement, channelPostsKeyOf } from "./channel-posts-button.ts";
 import { issuedAtOf, muteActions, muteElement, type MuteButton } from "./mute-button.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
@@ -130,7 +130,7 @@ function refusedEdit(row: StatusRow | undefined, limits: StatusLimits): Failure 
   return { ok: false, code: "rate_limited", message: `wait ${limits.editCooldownMs / 1000} seconds between status edits` };
 }
 
-export const isSlackTs = (value: unknown): value is string => typeof value === "string" && /^\d{1,13}\.\d{6}$/.test(value);
+export { isSlackTs };
 export const notAfter = (earlier: string, later: string) => earlier.padStart(20, "0") <= later.padStart(20, "0");
 
 function parentOf(answer: Extract<SlackAnswer, { ok: true }>, mark: WriteMark) {
@@ -314,6 +314,9 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     const content = withActions(buttons.elements);
     const directText = prepared.revokeButton ? `For <#${buttons.channel ?? mark.muteChannel}>:\n${text}` : text;
     if (typeof thread === "string") {
+      if (id.startsWith(dmShortcutEventPrefix) && mark.muteChannel.startsWith("D") && thread !== "") {
+        return sentOrNot(await slack("chat.postMessage", { channel: mark.muteChannel, thread_ts: thread, ...content(text), ...quiet }, signal));
+      }
       const answer = await slack("chat.postEphemeral", { channel: buttons.channel ?? mark.muteChannel, user: writer.user, ...content(text), ...(thread ? { thread_ts: thread } : {}), ...quiet }, signal);
       if (answer.ok) {
         if (prepared.revokeButton && !mark.channel.startsWith("D") && !signal.aborted) await receipt(writer, content(directText), signal);

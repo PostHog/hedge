@@ -19,6 +19,7 @@ export const homeText = {
   unpaired: `Your hub is not paired yet. Run \`hedge slack-trigger pair\` on your Hedge hub to pair it, or ${linkTo(t3PairLink, "pair it from T3 Code")} in one click.`,
   offline: "Your hub is paired, but it is not connected right now.",
   connected: "Your hub is connected.",
+  forwardHint: "Forward a Slack message here to send it to an open T3 Code thread.",
   visibleReplies: "Allow Hedge to post visible replies in threads you react to or mention @Hedge in.",
   links: `${linkTo(siteLink("slack/", "home"), "How the Hedge app works")} · ${linkTo(siteLink("", "home"), "What is Hedge?")}`,
 };
@@ -54,6 +55,7 @@ function clickOf(payload: unknown, team: string): Click | undefined {
 
 export function createHome({ team, allowVisibleReplies, store, slack, counts, routes, monotonic, after, permit, introLimit }: HomeOptions) {
   const intros = createIntroLimit(monotonic, introLimit);
+  const dmHints = createIntroLimit(monotonic, introLimit);
   const publishing = new Map<string, { again: boolean }>();
 
   const withBudget = async <T>(work: (signal: AbortSignal) => Promise<T>) => {
@@ -115,6 +117,17 @@ export function createHome({ team, allowVisibleReplies, store, slack, counts, ro
     counts.wrote("intro", sent.ok ? "ok" : "failed");
   };
 
+  const hintDirectMessage = async (person: Person, channel: string, ts: string) => {
+    let text = homeText.forwardHint;
+    if (!routes.isConnected(person)) {
+      const settings = await store.answered(store.settingsOf(person)).catch(() => undefined);
+      if (!settings) return dmHints.forget(eventKey(person, ""));
+      if (!settings.paired && !settings.issued) text = homeText.unpaired;
+    }
+    const sent = await withBudget((signal) => slack("chat.postMessage", { channel, thread_ts: ts, text, ...quiet }, signal));
+    counts.wrote("dmHint", sent.ok ? "ok" : "failed");
+  };
+
   return {
     opened(person: Person) {
       publish(person);
@@ -122,6 +135,10 @@ export function createHome({ team, allowVisibleReplies, store, slack, counts, ro
     mentioned(person: Person, channel: string, threadTs: string | undefined, fromLocalActor: boolean) {
       if (!fromLocalActor || routes.takesEventsFor(person) || !intros.take(eventKey(person, ""))) return;
       void introduce(person, channel, threadTs);
+    },
+    directMessaged(person: Person, channel: string, ts: string) {
+      if (!dmHints.take(eventKey(person, ""))) return;
+      void hintDirectMessage(person, channel, ts);
     },
     async click(payload: unknown) {
       const click = clickOf(payload, team);
@@ -145,6 +162,7 @@ export function createHome({ team, allowVisibleReplies, store, slack, counts, ro
     },
     sweep() {
       intros.sweep();
+      dmHints.sweep();
     },
   };
 }
