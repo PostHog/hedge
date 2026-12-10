@@ -417,7 +417,7 @@ describe("removing a Hedge message from the overflow menu", () => {
     const { one, replyBlocks } = await posted();
     const moved = "C0000000002";
     expect((await one.slack.send(channelIdChanged(team, channel, moved, "1700000000.000700"))).status).toBe(200);
-    expect(await clicked(one, "chat.delete", () => one.slack.interact(menuClick(owner.user, "remove", "1700000002.000200", replyBlocks, { channel: { id: moved, name: "general" } })))).toBe(200);
+    expect(await clicked(one, "chat.delete", () => one.slack.interact(menuClick(owner.user, "remove", "1700000002.000200", replyBlocks, { channel: { id: moved, name: "general" }, container: { type: "message", message_ts: "1700000002.000200", channel_id: moved, is_ephemeral: false, thread_ts: root } })))).toBe(200);
     expect(deletes(one)).toEqual([{ channel: moved, ts: "1700000002.000200" }]);
   });
 });

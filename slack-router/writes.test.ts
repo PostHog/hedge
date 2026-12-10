@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SQL } from "bun";
 import { appMention, homeClick, reactionAdded } from "./fake-slack.ts";
-import { removeOnlyMenu } from "./message-menu.ts";
 import { markSweepIntervalMs } from "./router.ts";
 import { connectPairedHub, startTestRouter, TestHub, testBotToken, type TestRouter } from "./test-hub.ts";
+
+const removeOnly = { type: "overflow", action_id: "hedge_message_menu", options: [{ text: { type: "plain_text", text: "Remove message" }, value: "remove" as const }] };
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-writes-"));
 let databases = 0;
@@ -404,7 +405,7 @@ describe("visible thread replies", () => {
     const { blocks, ...args } = one.slackApi.callsOf("chat.postMessage")[0]?.args ?? {};
     expect(args).toEqual({ channel: "C0000000001", thread_ts: "1700000000.000300", reply_broadcast: "false", ...quiet, text: `done &lt;!here&gt; &amp; @here #general shipped\nSent from <@${person.user}>'s <https://posthog.github.io/hedge/slack/?utm_source=slack&amp;utm_content=reply|Hedge>` });
     expect(JSON.parse(blocks ?? "[]")).toEqual([
-      { type: "section", expand: true, text: { type: "mrkdwn", text: "done &lt;!here&gt; &amp; @here #general shipped", verbatim: true }, accessory: removeOnlyMenu() },
+      { type: "section", expand: true, text: { type: "mrkdwn", text: "done &lt;!here&gt; &amp; @here #general shipped", verbatim: true }, accessory: removeOnly },
       { type: "context", elements: [{ type: "mrkdwn", text: `Sent from <@${person.user}>'s <https://posthog.github.io/hedge/slack/?utm_source=slack&amp;utm_content=reply|Hedge>`, verbatim: true }] },
     ]);
   });
@@ -435,7 +436,7 @@ describe("visible thread replies", () => {
     const [post] = one.slackApi.callsOf("chat.postMessage");
     expect(post?.args.text).toBe(`${section}\n${footer}`);
     expect(JSON.parse(post?.args.blocks ?? "[]")).toEqual([
-      { type: "section", expand: true, text: { type: "mrkdwn", text: section, verbatim: true }, accessory: removeOnlyMenu() },
+      { type: "section", expand: true, text: { type: "mrkdwn", text: section, verbatim: true }, accessory: removeOnly },
       { type: "context", elements: [{ type: "mrkdwn", text: footer, verbatim: true }] },
     ]);
     expect(footer).not.toContain("Grow your own");
