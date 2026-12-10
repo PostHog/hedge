@@ -1,5 +1,5 @@
 import type { Send } from "../usage/batch.ts";
-import { consentOf, doNotTrack, readInstall, usageDocs, recordHeartbeat, saveConsent, sendInstallEvents, type Consent, type InstallFacts } from "../usage/install.ts";
+import { consentOf, doNotTrack, markActive, readInstall, usageDocs, recordHeartbeat, saveConsent, sendInstallEvents, type Consent, type InstallFacts } from "../usage/install.ts";
 
 export type Heartbeat = { facts: InstallFacts; properties: { packs: string[]; posthog_team_pack: boolean; slack_paired: boolean } };
 
@@ -27,6 +27,7 @@ export async function shareUsageCommand(args: string[], io: ShareUsageIo): Promi
   if (doNotTrack(io.env)) await saveConsent(io.home, "off", io.env, io.sleep).catch(() => undefined);
   if (choice === "on" || choice === "off") {
     const saved = await saveConsent(io.home, choice, io.env, io.sleep);
+    if (saved === "on") markActive(io.home, io.env, io.now());
     if (saved === "on" && (await io.besideTheHub())) return io.print("This machine is a node beside the hub, so it never sends usage. The answer on the hub decides."), 0;
     return say(io, saved), 0;
   }

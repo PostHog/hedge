@@ -1,5 +1,5 @@
 import type { Send } from "../usage/batch.ts";
-import { consentOf, doNotTrack, markAsked, readInstall, usageDocs, recordInstallEvent, saveConsent, sendInstallEvents, type Consent, type InstallFacts } from "../usage/install.ts";
+import { consentOf, doNotTrack, markActive, markAsked, readInstall, usageDocs, recordInstallEvent, saveConsent, sendInstallEvents, type Consent, type InstallFacts } from "../usage/install.ts";
 import type { Step } from "./runner.ts";
 import type { Terminal } from "./terminal.ts";
 
@@ -28,6 +28,7 @@ export type SetupUsageOptions = {
 
 export function setupUsage(options: SetupUsageOptions) {
   let started = options.resumed;
+  let unsaved = false;
   const sleep = (ms: number) => Bun.sleep(ms);
   const record = async (event: string, properties: Record<string, unknown>, change?: Parameters<typeof recordInstallEvent>[7]) => {
     try {
@@ -38,7 +39,7 @@ export function setupUsage(options: SetupUsageOptions) {
   };
   const send = (timeoutMs: number) => sendInstallEvents(options.home, options.send, options.env, timeoutMs).catch(() => 0);
   const begin = async () => {
-    if (options.besideHub || started || consentOf(options.home, options.env) !== "on") return;
+    if (options.besideHub || unsaved || started || consentOf(options.home, options.env) !== "on") return;
     if (!(await record("hedge setup started", {}, (state) => ({ ...state, setupStartedAt: options.now().toISOString() })))) return;
     started = true;
     await options.mark(true);
@@ -55,7 +56,8 @@ export function setupUsage(options: SetupUsageOptions) {
       const wanted = options.answer ?? (await askConsent(options.terminal));
       if (wanted === undefined) return await skipped(), options.terminal.print("  · Not answered: Hedge shares nothing, and asks again at the next hedge setup.");
       const saved = await saveConsent(options.home, wanted, options.env, sleep).catch(() => undefined);
-      if (saved === undefined) return options.terminal.print("  · Hedge could not save the answer. Run hedge share-usage on or hedge share-usage off later.");
+      if (saved === undefined) return (unsaved = true), options.terminal.print("  · Hedge could not save the answer. Run hedge share-usage on or hedge share-usage off later.");
+      if (saved === "on") markActive(options.home, options.env, options.now());
       options.terminal.print(saved === "on" ? "  ✓ Hedge shares anonymous usage with the Hedge team" : `  ✓ Hedge shares no usage with the Hedge team${doNotTrack(options.env) ? ", because DO_NOT_TRACK is set" : ""}`);
       await begin();
     },
@@ -80,7 +82,7 @@ export function setupUsage(options: SetupUsageOptions) {
     async failed(stepId: string | undefined, posthogTeamPack: boolean) {
       if (started) await record("hedge setup failed", { step: failedCategory(stepId), posthog_team_pack: posthogTeamPack });
     },
-    flush: () => (options.besideHub ? Promise.resolve(0) : send(endSendMs)),
+    flush: () => (options.besideHub || unsaved ? Promise.resolve(0) : send(endSendMs)),
   };
 }
 

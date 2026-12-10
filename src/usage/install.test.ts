@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { main } from "../cli.ts";
 import { isolateGit, tempDirs } from "../testing/git.ts";
@@ -243,6 +243,29 @@ describe("hedge share-usage send, the daily heartbeat", () => {
     const recorded = await Promise.all([recordHeartbeat(home, properties, facts, {}, at, async () => {}), recordHeartbeat(home, properties, facts, {}, at, async () => {})]);
     expect(recorded.filter(Boolean).length).toBe(1);
     expect(readFileSync(installSpoolPath(home), "utf8").trim().split("\n").length).toBe(1);
+  });
+
+  test("a yes counts as activity, from setup and from hedge share-usage on", async () => {
+    const home = await sharing();
+    await hedge(home, ["share-usage", "send"], { env: job, at: "2026-12-11T02:00:00Z" });
+    await hedge(home, ["share-usage", "off"], { at: "2026-12-11T03:00:00Z" });
+    await hedge(home, ["share-usage", "on"], { at: "2026-12-12T03:00:00Z" });
+    await hedge(home, ["share-usage", "send"], { env: job, at: "2026-12-13T02:00:00Z" });
+    expect(events().map((event) => event.properties.active)).toEqual([true, true]);
+  });
+
+  test("an opt-out that cannot be saved sends nothing from that setup run", async () => {
+    const home = await sharing();
+    await hedge(home, ["share-usage", "send"], { env: job, send: (async () => new Response("", { status: 503 })) as unknown as typeof fetch });
+    const state = dirname(installSpoolPath(home));
+    chmodSync(state, 0o500);
+    try {
+      const result = await setUp(home, [...chat, "--share-usage", "off"]);
+      expect(result.output).toContain("Hedge could not save the answer.");
+    } finally {
+      chmodSync(state, 0o700);
+    }
+    expect(received).toEqual([]);
   });
 
   test("keeps the events when the send fails, and sends them with the next heartbeat", async () => {
