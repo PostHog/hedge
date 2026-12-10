@@ -27,7 +27,7 @@ export type SealedToken = { epk: string; iv: string; ciphertext: string };
 
 export type HubRegistration = { signingKey: string; encryptionKey: string; label: string };
 
-export const botReactions = ["eyes", "hourglass_flowing_sand", "white_check_mark"] as const;
+export const botReactions = ["eyes", "brain", "hourglass_flowing_sand", "white_check_mark"] as const;
 export type BotReaction = (typeof botReactions)[number];
 export const agentReactions = ["wave", "thinking_face", "mag", "wrench", "rocket", "tada", "sparkles", "bulb", "memo", "warning"] as const;
 export type AgentReaction = (typeof agentReactions)[number];

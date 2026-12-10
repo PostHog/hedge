@@ -214,10 +214,10 @@ test("hedge slack-trigger pair reads slack.router whether Start a thread from Sl
   }
 });
 
-test("hedge slack-trigger check refuses slack.emoji set to white_check_mark, which Hedge puts on a saved capture", async () => {
-  const { profile, hedge } = await hub({ "slack.emoji": "white_check_mark" });
+test("hedge slack-trigger check refuses slack.emoji set to eyes, which Hedge puts on a message when it starts a thread there", async () => {
+  const { profile, hedge } = await hub({ "slack.emoji": "eyes" });
   await hedge("apply", "--profile", profile);
-  expect((await hedge("slack-trigger", "check")).lines.some((line) => line.includes("slack.emoji is white_check_mark"))).toBe(true);
+  expect((await hedge("slack-trigger", "check")).lines.some((line) => line.includes("slack.emoji is eyes"))).toBe(true);
 });
 
 test("hedge slack-trigger check with an extra argument prints its usage, also while Start a thread from Slack is off", async () => {

@@ -945,7 +945,7 @@ describe("hedge slack-trigger run", () => {
     await brain.end();
 
     expect(brain.hub.replies()[0]).toStartWith(":brain: Added Sprint planning in your context library");
-    expect(brain.bot()).toEqual(["reactions.add hourglass_flowing_sand", "reactions.remove hourglass_flowing_sand", "reactions.add white_check_mark"]);
+    expect(brain.bot()).toEqual(["reactions.add brain"]);
     expect(await brain.notes("notes/sprint-planning.md")).toBe(brain.note.trimEnd());
   });
 
@@ -1361,12 +1361,8 @@ describe("hedge slack-trigger check and launch", () => {
   });
 
   const reservedEmoji = [
-    ["slack.emoji", "hourglass_flowing_sand", "shows on a message while it saves a capture"],
-    ["slack.captureEmoji", "hourglass_flowing_sand", "shows on a message while it saves a capture"],
     ["slack.emoji", "eyes", "puts on a message when it starts a thread there"],
     ["slack.captureEmoji", "eyes", "puts on a message when it starts a thread there"],
-    ["slack.emoji", "white_check_mark", "puts on a message when it saved a capture"],
-    ["slack.captureEmoji", "white_check_mark", "puts on a message when it saved a capture"],
   ] as const;
 
   test.each(reservedEmoji)("refuses %s set to %s, which Hedge %s, so Hedge never ignores a mark the owner picked", async (key, emoji, reason) => {
