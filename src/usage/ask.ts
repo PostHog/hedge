@@ -3,6 +3,7 @@ import { consentOf, markAsked, readInstall, usageDocs } from "./install.ts";
 
 type Env = Record<string, string | undefined>;
 
+/** A node beside the hub never asks and never reports; the hub's answer counts for it. */
 export async function besideTheHubHere(home: string, env: Env, platform: NodeJS.Platform) {
   const saved = await loadMachine(home);
   if (!saved?.profileDir) return undefined;
@@ -10,6 +11,7 @@ export async function besideTheHubHere(home: string, env: Env, platform: NodeJS.
   return besideTheHub(await loadProfile(saved.profileDir), machine.name, machine.os);
 }
 
+/** The ask shows once, on the hub or a single machine whose person never answered, and never on a node beside the hub. */
 export async function takeShareUsageAsk(home: string, env: Env, platform: NodeJS.Platform, now: Date): Promise<string | undefined> {
   if (consentOf(home, env) !== undefined || readInstall(home).askedAt !== undefined) return undefined;
   if ((await besideTheHubHere(home, env, platform)) !== false) return undefined;

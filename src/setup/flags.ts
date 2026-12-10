@@ -14,6 +14,7 @@ export type SetupFlags = {
   nonInteractive: boolean;
   /** Run by an agent in a chat: ask nothing, as --non-interactive, but wait for each sign-in that the browser finishes. */
   chat: boolean;
+  /** The answer to the usage-sharing question, which the chat asks with its own question tool. */
   shareUsage?: "on" | "off";
 };
 

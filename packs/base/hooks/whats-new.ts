@@ -1,11 +1,13 @@
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { contextHook, runHook, startsNewSession } from "../lib/hook.ts";
+import { contextHook, runHook } from "../lib/hook.ts";
 import { takeWhatsNew } from "../../../src/whats-new.ts";
+
+const newSessions = new Set(["startup", "clear", "fork"]);
 
 export const whatsNewHook = (engineDir: string, env: Record<string, string | undefined> = process.env) =>
   contextHook<{ source?: unknown }>("SessionStart", async ({ source }, _provider, home) => {
-    if (!startsNewSession(source, env)) return undefined;
+    if (env.HEDGE_HEADLESS === "1" || typeof source !== "string" || !newSessions.has(source)) return undefined;
     return await takeWhatsNew(home, engineDir);
   });
 

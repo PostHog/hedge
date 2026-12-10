@@ -10,6 +10,7 @@ export type ShareUsageIo = {
   now(): Date;
   sleep(ms: number): Promise<void>;
   send: Send;
+  /** Undefined on a node beside the hub, which never reports. */
   heartbeat(): Promise<Heartbeat | undefined>;
   besideTheHub(): Promise<boolean>;
 };

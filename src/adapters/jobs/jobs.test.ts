@@ -98,19 +98,12 @@ describe("cron jobs on Linux", () => {
     expect(readFileSync(join(home, ".local/state/hedge/jobs/odd.log"), "utf8")).toBe("50%|a\\%b|two\nlines|it's|");
   });
 
-  test("a hedge command that a launcher runs leaves the last activity alone, and the same command run by hand records it", async () => {
+  test("a launcher marks what it runs as a job, so the hedge it runs does not count as someone using Hedge", async () => {
     const home = temp.make("home-");
-    const state = join(home, ".local/state/hedge");
-    mkdirSync(state, { recursive: true });
-    writeFileSync(join(state, "install.json"), JSON.stringify({ shareUsage: "on", installId: "id" }));
-    const hedgeHelp = [process.execPath, join(import.meta.dir, "../../cli.ts"), "help"];
-    const env = { PATH: "/usr/bin:/bin", HOME: home, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" };
-    await apply(plan("linux", [{ id: "help", command: hedgeHelp, schedule: { every: "1h" } }]), { home, adapters: [crontab("").adapter] });
-    expect((await spawnAsync(["/bin/sh", join(home, ".local/state/hedge/jobs/help.sh")], { env })).exitCode).toBe(0);
-    const activeAt = () => JSON.parse(readFileSync(join(state, "install.json"), "utf8")).activeAt;
-    expect(activeAt()).toBeUndefined();
-    expect((await spawnAsync(hedgeHelp, { env })).exitCode).toBe(0);
-    expect(activeAt()).toBeString();
+    const job: PackJob = { id: "marked", command: ["/bin/sh", "-c", 'printf %s "$HEDGE_JOB"'], schedule: { every: "1h" } };
+    await apply(plan("linux", [job]), { home, adapters: [crontab("").adapter] });
+    expect((await spawnAsync(["/bin/sh", join(home, ".local/state/hedge/jobs/marked.sh")], { env: { PATH: "/usr/bin:/bin" } })).exitCode).toBe(0);
+    expect(readFileSync(join(home, ".local/state/hedge/jobs/marked.log"), "utf8")).toBe("1");
   });
 
   test("replaces the crontab line that Hedge wrote before the rename, and keeps no second line for the job", async () => {
