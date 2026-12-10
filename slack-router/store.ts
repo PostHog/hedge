@@ -21,7 +21,7 @@ export type Settings = Choice & { paired: boolean; issued: boolean };
 type StoreOptions = { now: () => number; after: After; counts: Counts; unmarkedWriteMs?: number };
 type Claim = "inserted" | "held" | "refused";
 export type StatusPlace = Person & { channel: string; rootTs: string; statusKey: string };
-export type StatusState = "posting" | "live" | "ambiguous" | "deleted";
+export type StatusState = "posting" | "live" | "ambiguous" | "deleted" | "retired";
 export type StatusRow = { state: StatusState; statusTs: string | null; edits: number; updatedAt: number };
 export type ThreadPlace = Person & { channel: string; rootTs: string };
 export type Muting = "muted" | "already" | "stale" | "unpaired";
@@ -589,6 +589,13 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
     async deletedStatus(place: StatusPlace) {
       await sql`UPDATE mark_status SET state = 'deleted', updated_at = CAST(${now()} AS BIGINT), expires_at = CAST(${now() + statusLifetimeMs} AS BIGINT) WHERE ${statusWhere(sql, place)}`;
     },
+    async liveStatusByKey({ team, user, channel, rootTs, statusKey }: StatusPlace) {
+      const [row] = await sql<{ channel: string; status_ts: string }[]>`SELECT channel, status_ts FROM mark_status WHERE team = ${team} AND user_id = ${user} AND ${sameCanonical(sql, team, sql`mark_status.channel`, channel)} AND root_ts = ${rootTs} AND status_key = ${statusKey} AND state = 'live' AND status_ts IS NOT NULL LIMIT 1`;
+      return row && { channel: row.channel, statusTs: row.status_ts };
+    },
+    async retireStatus(place: StatusPlace, statusTs: string) {
+      await sql`UPDATE mark_status SET state = 'retired', updated_at = CAST(${now()} AS BIGINT), expires_at = CAST(${now() + statusLifetimeMs} AS BIGINT) WHERE ${statusWhere(sql, place)} AND state = 'live' AND status_ts = ${statusTs}`;
+    },
     async liveStatusKeyOf({ team, user, channel, rootTs }: ThreadPlace, statusTs: string) {
       const [row] = await sql<{ status_key: string; mute_channel: string; channel: string }[]>`SELECT status_key, channel, ${canonicalOf(sql, team, channel)} AS mute_channel FROM mark_status WHERE team = ${team} AND user_id = ${user} AND ${sameCanonical(sql, team, sql`mark_status.channel`, channel)} AND root_ts = ${rootTs} AND status_ts = ${statusTs} AND state = 'live'`;
       return row && { statusKey: row.status_key, muteChannel: row.mute_channel, channel: row.channel };
@@ -618,6 +625,15 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
         const muting = await muteIn(tx, place, epoch);
         if (muting === "muted" || muting === "already") await revokeChannelPosts(tx, place, now());
         return muting;
+      }),
+    muteThreadCurrent: (place: ThreadPlace) =>
+      begin(async (tx): Promise<{ muting: Muting; epoch: number }> => {
+        await muteLock(tx, place.team);
+        await threadLock(tx, place);
+        const { epoch } = await muteLocked(tx, place);
+        const muting = await muteIn(tx, place, epoch);
+        if (muting === "muted" || muting === "already") await revokeChannelPosts(tx, place, now());
+        return { muting, epoch };
       }),
     toggleChannelPosts: (place: ThreadPlace, epoch: number, muteEpoch: number, allow: boolean) =>
       begin(async (tx): Promise<ChannelPostsToggle> => {

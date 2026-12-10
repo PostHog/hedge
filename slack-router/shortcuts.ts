@@ -5,6 +5,7 @@ import { allowEventPrefix, shortcutEventPrefix } from "./events.ts";
 import { clickDeadlineMs, homeText, type createHome } from "./home.ts";
 import type { BufferedHub, ShortcutHub } from "./hub-connection.ts";
 import { channelPostsText, type createChannelPosts } from "./channel-posts.ts";
+import { isMessageMenuPayload, messageMenuClickOf } from "./message-menu.ts";
 import type { createMuteClicks } from "./mute.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import { retrySecondsOf, type SlackCall } from "./slack-api.ts";
@@ -61,8 +62,8 @@ type ShortcutOptions = {
   routes: Pick<ReturnType<typeof createRoutes>, "deliver">;
   hubs: Hubs;
   home: Pick<ReturnType<typeof createHome>, "click">;
-  mute: Pick<ReturnType<typeof createMuteClicks>, "click"> & { handles: (payload: Record<string, unknown>) => boolean };
-  channelPosts: Pick<ReturnType<typeof createChannelPosts>, "handles" | "click" | "shortcut">;
+  mute: Pick<ReturnType<typeof createMuteClicks>, "click" | "overflow"> & { handles: (payload: Record<string, unknown>) => boolean };
+  channelPosts: Pick<ReturnType<typeof createChannelPosts>, "handles" | "click" | "shortcut" | "overflow">;
   allowRevokes: Pick<ReturnType<typeof createAllowRevokes>, "handles" | "click">;
   allowVisibleReplies: boolean;
   registerPlace: (person: Person, id: string, place: MarkPlace, generation?: number) => void;
@@ -528,6 +529,11 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
       if (payload.type === "view_submission" && isAllowView(payload.view)) return submitAllow(payload);
       if (payload.type === "block_suggestion") return suggest(payload);
       if (payload.type === "view_submission") return submit(payload);
+      if (isMessageMenuPayload(payload)) {
+        const clicked = messageMenuClickOf(payload);
+        if (!clicked) return answer(400);
+        return clicked.verb === "mute" ? mute.overflow(payload, clicked) : channelPosts.overflow(payload, clicked);
+      }
       if (mute.handles(payload)) return mute.click(payload);
       if (channelPosts.handles(payload)) return channelPosts.click(payload);
       if (allowRevokes.handles(payload)) return allowRevokes.click(payload);

@@ -1,6 +1,7 @@
 import { channelPostsAction, channelPostsElement, channelPostsKeyOf, readChannelPosts, type ChannelPostsButton } from "./channel-posts-button.ts";
 import type { Counts } from "./counts.ts";
 import { actionTsOf, clickDeadlineMs } from "./home.ts";
+import type { MessageMenuClick } from "./message-menu.ts";
 import { isLocal, isThreaded, muteButtonLifetimeMs, muteButtonSkewMs, muteClickLimits, whereOf } from "./mute.ts";
 import { eventKey, type Person } from "./routes.ts";
 import { retrySecondsOf, type SlackAnswer, type SlackCall } from "./slack-api.ts";
@@ -207,6 +208,7 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
     const row = await store.answered(replyOf(picked)).catch(() => null);
     if (row === null) return refuse(channelPostsText.failed, "failed");
     if (!row || row.user !== actor.user || !isSlackTs(row.rootTs) || picked.ts === row.rootTs || (picked.threadTs !== undefined && picked.threadTs !== row.rootTs)) return refuse(channelPostsText.notOwnReply, "denied");
+    if (row.kind !== "post") return refuse(channelPostsText.notReply, "denied");
     const targetChannel = currentChannel(row.channel);
     const coolingKey = JSON.stringify([team, actor.user, targetChannel, picked.ts]);
     if (holdsCooldown(coolingKey)) return "duplicate";
@@ -314,6 +316,25 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
     }
   };
 
+  const triggerBroadcast = (actor: Person, picked: Picked) => {
+    const once = eventKey(actor, picked.once);
+    if (holds(handled, once, channelPostsLimits.handledMs)) {
+      counts.wrote("broadcastReply", "duplicate");
+      return answer(200);
+    }
+    if (!mayAct(actor) || broadcasting >= channelPostsLimits.broadcastsInFlight) {
+      counts.wrote("broadcastReply", "limited");
+      return answer(200);
+    }
+    bounded(handled, once);
+    broadcasting += 1;
+    void withBudget((signal) => broadcast(actor, picked, once, signal))
+      .catch(() => "failed")
+      .then((outcome) => counts.wrote("broadcastReply", outcome))
+      .finally(() => (broadcasting -= 1));
+    return answer(200);
+  };
+
   return {
     handles: isChannelPostsClick,
     async click(payload: Record<string, unknown>) {
@@ -367,23 +388,11 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
     shortcut(payload: Record<string, unknown>) {
       const actor = trustedActorOf(payload, team);
       const picked = pickedOf(payload);
-      if (!actor || !picked) return answer(400);
-      const once = eventKey(actor, picked.once);
-      if (holds(handled, once, channelPostsLimits.handledMs)) {
-        counts.wrote("broadcastReply", "duplicate");
-        return answer(200);
-      }
-      if (!mayAct(actor) || broadcasting >= channelPostsLimits.broadcastsInFlight) {
-        counts.wrote("broadcastReply", "limited");
-        return answer(200);
-      }
-      bounded(handled, once);
-      broadcasting += 1;
-      void withBudget((signal) => broadcast(actor, picked, once, signal))
-        .catch(() => "failed")
-        .then((outcome) => counts.wrote("broadcastReply", outcome))
-        .finally(() => (broadcasting -= 1));
-      return answer(200);
+      return actor && picked ? triggerBroadcast(actor, picked) : answer(400);
+    },
+    overflow(payload: Record<string, unknown>, clicked: MessageMenuClick) {
+      const actor = trustedActorOf(payload, team);
+      return actor ? triggerBroadcast(actor, { channel: clicked.channel, ts: clicked.ts, ...(clicked.threadTs ? { threadTs: clicked.threadTs } : {}), once: clicked.once }) : answer(400);
     },
     moved,
     sweep: forgetOld,

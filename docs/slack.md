@@ -907,12 +907,12 @@ thread, so this channel-shared reply cannot be edited`. The prompt and the
 skill tell the thread to use `--broadcast` only when you allowed channel posts
 and asked for a copy in the channel.
 
-To send one reply to the channel yourself, use the **Send reply to channel**
-message shortcut on a reply that your Hedge posted in the thread. Slack then
-shows that same reply in the channel too, and Hedge posts no copy. It needs no
-**Allow channel posts** choice, since you send your own reply. After that, an
-edit of the reply needs **Allow channel posts**, as for any reply that went to
-the channel.
+To send one reply to the channel yourself, choose **Send reply to channel** from
+the `...` menu on that reply (or use the **Send reply to channel** message
+shortcut in Slack). Slack then shows that same reply in the channel too, and
+Hedge posts no copy. It needs no **Allow channel posts** choice, since you send
+your own reply. After that, an edit of the reply needs **Allow channel posts**,
+as for any reply that went to the channel.
 
 A follow-up in the same Slack thread gives the T3 thread a new token, and its
 prompt says to use it. When the router refuses a write as `denied` or
@@ -1022,13 +1022,23 @@ hedge set slack.verbosity=updates
 - `updates`: the thread may also add one of 10 reactions to the marked
   message at a real step of its work, and post a short reply at a
   milestone, such as when it found the cause or opened a PR.
-- `live`: the thread may also keep one status message in the Slack thread
-  up to date, and writes a final status before it finishes. When the trigger
+- `live`: keeps one status message in the Slack thread up to date at each
+  meaningful step and routine milestone, and leaves agent step reactions out of
+  the prompt because the status message carries progress. When the trigger
   starts a new T3 thread from a mention or a reaction, it posts that status
   message itself first, as `:hourglass_flowing_sand: Working on it...`, so the
-  Slack thread shows at once that work started. The thread's own statuses
-  edit that same message. A follow-up to a thread that already runs posts no
-  new first status, and neither does a capture. When the router refuses the
+  Slack thread shows at once that work started. Each later follow-up mark gets
+  its own status key so it starts a fresh status beneath that follow-up instead
+  of reusing an earlier mark's status. The thread's own statuses edit that same
+  message. Posting a reply with `hedge slack-reply` deletes that mark's live
+  status message best-effort once Slack confirms the reply, and marks the
+  status row `retired` so no later status for that mark reposts below the reply;
+  pass `--keep-status` to keep the live status open on an interim reply while
+  work continues. When the thread posts no reply, it writes one final status
+  starting with `:white_check_mark:` when done or `:warning:` when it could not
+  finish. When the router does not support `statusRetire` yet, the hub drops
+  `retireStatusKey` and posts the reply as before. A follow-up to a thread that
+  already runs posts no new first status, and neither does a capture. When the router refuses the
   first status, such as for a muted thread or a rate limit, the trigger logs
   the error code and starts the T3 thread anyway, and the prompt says that
   the thread's first status posts the message. When the router does not
@@ -1076,11 +1086,14 @@ logs that. The trigger reads the setting when it starts.
 ## Mute Hedge in a Slack thread
 
 When visible replies are on and the router takes thread mute, the private
-`Started` reply that only you see has a **Mute** button, and so does each
-status message. Only you can use it. Mute stops every post, reaction, and
-status that a T3 thread sends to that Slack thread, and the router answers
-the thread with `muted by owner`. The prompt and the skill tell the thread to
-stop posting in Slack then, until you tell it to unmute.
+`Started` reply that only you see has a **Mute** button, and each visible live
+status message or threaded reply (outside **Allow Hedge to post here** grants)
+carries a `...` overflow menu with **Mute in this thread** (and **Send reply to
+channel** on replies not yet shared to the channel). Only you can use it. Mute
+stops every post, reaction, and status that a T3 thread sends to that Slack
+thread, and the router answers the thread with `muted by owner`. The prompt and
+the skill tell the thread to stop posting in Slack then, until you tell it to
+unmute.
 
 To turn the posts back on, tell the T3 thread to unmute. It runs:
 

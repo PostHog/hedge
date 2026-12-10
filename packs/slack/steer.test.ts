@@ -124,20 +124,23 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
 
     const state = hub.state();
     const [request] = hub.sent;
-    const statusKey = first.threads![threadKey()]!.statusKey;
+    const firstStatusKey = first.threads![threadKey()]!.statusKey;
+    const followUpStatusKey = state.threads![threadKey()]!.statusKey;
     const newToken = tokenIn(request!.text)!;
     expect(hub.launches).toHaveLength(1);
     expect(request).toMatchObject({ where: "devbox-1", threadId: "thread-1" });
     expect(request!.commandId).not.toBe(hub.launches[0]!.commandId);
     expect(request!.text).toContain("Nora Example wrote a follow-up to your task in its Slack thread. It is part of your task:\n\n> <@U0HEDGEBOT> also check the cart");
     expect(request!.text).toContain("This follow-up has a new reply token.");
-    expect(statusKey).toMatch(/^[0-9a-f]{32}$/);
+    expect(firstStatusKey).toMatch(/^[0-9a-f]{32}$/);
+    expect(followUpStatusKey).toMatch(/^[0-9a-f]{32}$/);
+    expect(followUpStatusKey).not.toBe(firstStatusKey);
     expect(newToken).not.toBe(tokenIn(hub.launches[0]!.prompt));
-    expect(state.threads![threadKey()]).toMatchObject({ threadId: "thread-1", statusKey, title: "Title of thread-1", url: urlOf("thread-1") });
+    expect(state.threads![threadKey()]).toMatchObject({ threadId: "thread-1", statusKey: followUpStatusKey, title: "Title of thread-1", url: urlOf("thread-1") });
     const socket = await replies(hub.statePath);
     const link = { url: urlOf("thread-1"), label: "Title of thread-1" };
     expect([await socket.reply(newToken, "one"), await socket.status(tokenIn(hub.launches[0]!.prompt)!, "two"), await socket.status(newToken, "three")]).toEqual([{ ok: true }, { ok: true }, { ok: true }]);
-    expect(socket.writes.map(({ eventId: _, ...write }) => write)).toEqual([{ action: "post", text: "one", link }, { action: "status", statusKey, text: "two", link }, { action: "status", statusKey, text: "three", link }]);
+    expect(socket.writes.map(({ eventId: _, ...write }) => write)).toEqual([{ action: "post", text: "one", link }, { action: "status", statusKey: firstStatusKey, text: "two", link }, { action: "status", statusKey: followUpStatusKey, text: "three", link }]);
     expect(state.pending).toEqual({});
     expect(hub.reacted()).toEqual(["eyes", "eyes"]);
     expect(hub.told().at(-1)).toBe(`Follow-up accepted in <${urlOf("thread-1")}|Title of thread-1>.`);
@@ -158,13 +161,14 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
   test("at slack.verbosity live, the follow-up posts no new first status, names its one new token, and only the Started reply has the Mute button", async () => {
     const hub = rig([said(root, "why does checkout fail?"), said(second, "also check the cart")], { verbosity: "live", threadMute: true, statePath: hubStatePath(), fingerprint: "pairing-1" });
     await hub.admit(mention(root));
+    const firstStatusKey = hub.state().threads![threadKey()]!.statusKey;
     hub.later(1_000);
     await hub.admit(mention(second));
 
     const state = hub.state();
     const [firstToken, newToken] = [tokenIn(hub.launches[0]!.prompt)!, tokenIn(hub.sent[0]!.text)!];
-    const statusKey = state.threads![threadKey()]!.statusKey;
-    expect(hub.written.filter((one) => one.action === "status")).toEqual([{ eventId: "Ev1", action: "status", statusKey, text: ":hourglass_flowing_sand: Working on it..." }]);
+    expect(state.threads![threadKey()]!.statusKey).not.toBe(firstStatusKey);
+    expect(hub.written.filter((one) => one.action === "status")).toEqual([{ eventId: "Ev1", action: "status", statusKey: firstStatusKey, text: ":hourglass_flowing_sand: Working on it..." }]);
     expect(hub.sent[0]!.text.split(newToken).length - 1).toBe(1);
     expect(hub.sent[0]!.text).toContain("This follow-up has a new reply token. Use it for any Slack reply from now on, not the token of an earlier message.");
     expect(hub.sent[0]!.text).toContain("Each status you send edits the status message in this Slack thread in place, or posts it when there is none yet.");

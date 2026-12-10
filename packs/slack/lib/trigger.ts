@@ -557,7 +557,7 @@ function targetOf(state: State, key: string, threadKey: string, now: number): Ta
   if (mayHaveStarted(entry) || claimed(entry)) return undefined;
   const saved = state.threads?.[threadKey];
   if (!saved || now - saved.updatedAt > keepFor) return undefined;
-  return { where: saved.where, threadId: saved.threadId, title: saved.title, ...(saved.url ? { url: saved.url } : {}), statusKey: saved.statusKey };
+  return { where: saved.where, threadId: saved.threadId, title: saved.title, ...(saved.url ? { url: saved.url } : {}), statusKey: newStatusKey() };
 }
 
 async function start(trigger: Trigger, key: string, pending: Pending, deps: TriggerDeps, locks: string[]): Promise<Outcome> {
@@ -620,14 +620,16 @@ async function sendTo(trigger: Trigger, key: string, deps: TriggerDeps, { messag
       delete entry.refused;
     }
     delete entry.url;
-    Object.assign(entry, { operation: "send", ...target });
-    return { earlier, commandId: entry.commandId, unused };
+    const statusKey = entry.operation === "send" && isStatusKey(entry.statusKey) ? entry.statusKey : target.statusKey;
+    Object.assign(entry, { operation: "send", ...target, statusKey });
+    return { earlier, commandId: entry.commandId, unused, statusKey };
   });
   if (!prepared) return { gone: "the owner marked a newer revision of the message" };
   if (prepared.unused) await release(key, prepared.unused, deps);
+  const chosen = { ...target, statusKey: prepared.statusKey };
   let answer: SendAnswer = { gone: "this hub starts threads on boxes, which keep no thread to send to" };
   if (send) {
-    const reply = await grantReply(key, trigger, deps, threadKey, target.statusKey);
+    const reply = await grantReply(key, trigger, deps, threadKey, chosen.statusKey);
     const current = updateState(deps.statePath, (state) => {
       const entry = state.pending[key];
       if (entry?.trigger.seen === trigger.seen) return (entry.dispatched = true);
@@ -636,9 +638,9 @@ async function sendTo(trigger: Trigger, key: string, deps: TriggerDeps, { messag
     });
     if (!current) return { gone: "the owner marked a newer revision of the message" };
     const text = followUp(deps.owner, trigger, message.text ?? "", permalink, read, reply, levelOf(deps));
-    answer = await send({ where: target.where, threadId: target.threadId, commandId: prepared.commandId, text }).catch((error: Error) => ({ failed: error.message }));
+    answer = await send({ where: chosen.where, threadId: chosen.threadId, commandId: prepared.commandId, text }).catch((error: Error) => ({ failed: error.message }));
   }
-  return settleSend(key, deps, { threadKey, target, thread: message.thread_ts, earlier: prepared.earlier }, answer);
+  return settleSend(key, deps, { threadKey, target: chosen, thread: message.thread_ts, earlier: prepared.earlier }, answer);
 }
 
 type SendSpot = { threadKey: string; target: Target; thread?: string; earlier: boolean };
@@ -897,7 +899,7 @@ async function postInitialStatus(key: string, trigger: Trigger, statusKey: strin
   return delivery;
 }
 
-export const notStartedStatus = "Could not start a T3 thread. Mention Hedge again to retry.";
+export const notStartedStatus = ":warning: Could not start a T3 thread. Mention Hedge again to retry.";
 
 async function finishInitialStatus(key: string, entry: Pending | undefined, text: string, deps: TriggerDeps) {
   const eventId = entry?.trigger.eventId;
@@ -1178,7 +1180,7 @@ function liveStatus(initialStatus: InitialStatus | undefined): string {
 function howMuch(owner: Owner, level: Verbosity, initialStatus: InitialStatus | undefined): string {
   if (level === "quiet") return `Investigate first and report what you found. Post in Slack only when ${askedOrApproved(owner)}.`;
   if (level === "updates") return `${owner.name} set slack.verbosity to updates, so show your progress in Slack without asking: add a reaction to the marked message at each real step of your work, ${reactionSteps}, and post a short reply at each real milestone, ${milestones}. Post a full answer only when ${askedOrApproved(owner)}.`;
-  return `${owner.name} set slack.verbosity to live, so show your work in this Slack thread as it happens, without asking. Keep one live status message up to date at each meaningful step. ${liveStatus(initialStatus)} Write a final status, such as what you found or shipped, before you finish. Add a reaction to the marked message right away at each real step, ${reactionSteps}, and post a short reply at each real milestone, ${milestones}. Post a full answer only when ${askedOrApproved(owner)}.`;
+  return `${owner.name} set slack.verbosity to live, so show your work in this Slack thread as it happens, without asking. Keep one live status message up to date at each meaningful step and routine milestone. ${liveStatus(initialStatus)} Posting a reply removes this mark's live status message automatically (add --keep-status only for an interim reply while work continues). Write a final status only when you post no reply, starting with :white_check_mark: when done or :warning: when it could not finish. Leave reactions off at live; the status message carries progress. Post a full answer only when ${askedOrApproved(owner)}, or a short reply for a question or milestone worth notifying people about.`;
 }
 
 function replyHow(owner: Owner, { token, expiresAt }: ReplyGrant, level: Verbosity, initialStatus: InitialStatus | undefined): string {
@@ -1186,7 +1188,7 @@ function replyHow(owner: Owner, { token, expiresAt }: ReplyGrant, level: Verbosi
   const tokenFile = `~/${replyTokenFolder}/${randomBytes(8).toString("hex")}.txt`;
   const statusFile = `slack-status-${randomBytes(8).toString("hex")}.md`;
   const more = [
-    ...(level === "quiet" ? [] : [`hedge slack-reply react <emoji> --token-file ${tokenFile}`]),
+    ...(level === "updates" ? [`hedge slack-reply react <emoji> --token-file ${tokenFile}`] : []),
     ...(level === "live" ? [`hedge slack-reply status --token-file ${tokenFile} < ${statusFile}`] : []),
   ];
   const others = more.length
@@ -1198,7 +1200,7 @@ With the same token file:
 ${more.join("\n")}
 \`\`\`
 
-The emoji is one of ${agentReactions.join(", ")}. Hedge cannot remove a reaction, so add each one only once it is true.${level === "live" ? ` Write each status to ${statusFile} the same way. The router takes one status edit every 5 seconds and 120 edits per status message. When the command says that Slack may already show the status, read the Slack thread, and never send the same status again blindly.` : ""}`
+${level === "updates" ? `The emoji is one of ${agentReactions.join(", ")}. Hedge cannot remove a reaction, so add each one only once it is true.` : `Write each status to ${statusFile} the same way. The router takes one status edit every 5 seconds and 120 edits per status message. When the command says that Slack may already show the status, read the Slack thread, and never send the same status again blindly.`}`
     : "";
   return `
 

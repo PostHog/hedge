@@ -40,8 +40,8 @@ export const noThreadMute: Written = { ok: false, code: "denied", message: "the 
 export const noReplyEdit: Written = { ok: false, code: "denied", message: "the router does not support editing replies yet" };
 export const noBroadcast: Written = { ok: false, code: "denied", message: "the router does not support channel posts yet" };
 export const noAllowTargets: Extract<Written, { ok: false }> = { ok: false, code: "denied", message: "the router does not support additional destinations yet" };
-export type RouterFeatures = { threadMute: boolean; replyEdit: boolean; broadcast: boolean; allowTargets: boolean };
-const noFeatures: RouterFeatures = { threadMute: false, replyEdit: false, broadcast: false, allowTargets: false };
+export type RouterFeatures = { threadMute: boolean; replyEdit: boolean; broadcast: boolean; statusRetire: boolean; allowTargets: boolean };
+const noFeatures: RouterFeatures = { threadMute: false, replyEdit: false, broadcast: false, statusRetire: false, allowTargets: false };
 export const isSlackTs = (value: unknown): value is string => typeof value === "string" && /^\d{1,13}\.\d{6}$/.test(value);
 export const notAfter = (earlier: string, later: string) => earlier.padStart(20, "0") <= later.padStart(20, "0");
 
@@ -57,7 +57,7 @@ function unsupported(action: RouterWriteAction, can: AgentAbilities, features: R
 }
 
 function wireAction(action: RouterWriteAction, features: RouterFeatures): RouterWriteAction {
-  if (action.action === "post") return { action: "post", text: action.text, ...(action.link ? { link: action.link } : {}), ...(action.broadcast === true ? { broadcast: true } : {}) };
+  if (action.action === "post") return { action: "post", text: action.text, ...(action.link ? { link: action.link } : {}), ...(action.broadcast === true ? { broadcast: true } : {}), ...(action.retireStatusKey !== undefined && features.statusRetire ? { retireStatusKey: action.retireStatusKey } : {}) };
   if (action.action === "ephemeral") return { action: "ephemeral", parts: action.parts, ...(action.muteButton === true && features.threadMute ? { muteButton: true } : {}), ...(action.broadcastButton === true ? { broadcastButton: true } : {}), ...(action.revokeButton === true && features.allowTargets ? { revokeButton: true as const } : {}) };
   return action;
 }
@@ -99,6 +99,7 @@ export function routerLink() {
     threadMute: () => takesWrites && features.threadMute,
     replyEdit: () => takesWrites && features.replyEdit,
     broadcast: () => takesWrites && features.broadcast,
+    statusRetire: () => takesWrites && features.statusRetire,
     allowTargets: () => takesWrites && features.allowTargets,
     permissionsKnown: () => takesWrites && permissionsKnown,
     permitted(permissions: UserPermissions) {
@@ -333,7 +334,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   };
   deps.stop.addEventListener("abort", stopped);
   socket.addEventListener("ping" as keyof WebSocketEventMap, () => void (heard = now()));
-  socket.onopen = () => send({ type: "hello", credential: credential(), signingKey: pairing.signingKey, ...(deps.link ? { writes: true as const, threadMute: true as const, replyEdit: true as const, broadcast: true as const } : {}), ...(listThreads ? { shortcuts: true as const } : {}), ...(deps.link && listThreads && deps.allowTargets ? { allowTargets: true as const } : {}) });
+  socket.onopen = () => send({ type: "hello", credential: credential(), signingKey: pairing.signingKey, ...(deps.link ? { writes: true as const, threadMute: true as const, replyEdit: true as const, broadcast: true as const, statusRetire: true as const } : {}), ...(listThreads ? { shortcuts: true as const } : {}), ...(deps.link && listThreads && deps.allowTargets ? { allowTargets: true as const } : {}) });
   socket.onmessage = (message) => {
     heard = now();
     const text = String(message.data);
@@ -355,7 +356,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
       readyAt = now();
       serverShortcuts = frame.shortcuts === true && !!listThreads;
       log(`shared Slack app: connected to the shared Slack app at ${new URL(pairing.router).origin}`);
-      opened(frame.writes === true, { agentReactions: frame.agentReactions === true, status: frame.status === true }, { threadMute: frame.threadMute === true, replyEdit: frame.replyEdit === true, broadcast: frame.broadcast === true, allowTargets: frame.allowTargets === true && frame.writes === true && frame.replyEdit === true && serverShortcuts && deps.allowTargets === true });
+      opened(frame.writes === true, { agentReactions: frame.agentReactions === true, status: frame.status === true }, { threadMute: frame.threadMute === true, replyEdit: frame.replyEdit === true, broadcast: frame.broadcast === true, statusRetire: frame.statusRetire === true, allowTargets: frame.allowTargets === true && frame.writes === true && frame.replyEdit === true && serverShortcuts && deps.allowTargets === true });
       if (serverShortcuts && listThreads) void warm(listThreads);
       return void deps.ready?.();
     }

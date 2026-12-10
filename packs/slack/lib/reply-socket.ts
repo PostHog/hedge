@@ -8,7 +8,7 @@ import { isSlackTs, noAllowTargets, noBroadcast, noReplyEdit, noThreadMute, type
 import { hubSecretValues } from "./hub-secrets.ts";
 import { replyGrantsOf, replyTokensOf, trustStoredTokens } from "./trigger.ts";
 
-export type ReplyLink = { write: AgentRouterWrite; takesWrites: () => boolean; visibleReplies: () => boolean; threadMute?: () => boolean; replyEdit?: () => boolean; broadcast?: () => boolean; allowTargets?: () => boolean };
+export type ReplyLink = { write: AgentRouterWrite; takesWrites: () => boolean; visibleReplies: () => boolean; threadMute?: () => boolean; replyEdit?: () => boolean; broadcast?: () => boolean; statusRetire?: () => boolean; allowTargets?: () => boolean };
 export type ReplyServerDeps = { home: string; stateDir: string; statePath: string; paired: Owned; stillPaired: () => Promise<boolean>; link: ReplyLink; now: () => number; log: (line: string) => void; scan?: SecretScan; verbosity?: Verbosity; allowConsented?: () => Promise<boolean> };
 export type ReplyServer = { path: string; stop(): void };
 
@@ -63,7 +63,7 @@ const noWrites = refused("unavailable", "the hub is not connected to a router th
 
 type Kind = "reply" | "unmute" | "edit" | AgentWrite;
 type Field = "text" | "emoji" | "unmuteKey";
-type Asked = { token: string; value: string; ts?: string; broadcast?: true };
+type Asked = { token: string; value: string; ts?: string; broadcast?: true; keepStatus?: true };
 
 const kinds: Record<string, Kind> = { "/reply": "reply", "/react": "react", "/status": "status", "/unmute": "unmute", "/edit": "edit" };
 const fieldOf: Record<Kind, Field> = { reply: "text", react: "emoji", status: "text", unmute: "unmuteKey", edit: "text" };
@@ -77,11 +77,18 @@ const isAgentReaction = (value: string): value is AgentReaction => agentReaction
 const verbosityRefusal = (kind: AgentWrite, verbosity: Verbosity) =>
   kind === "react" ? `slack.verbosity is ${verbosity}, so T3 threads add no reactions in Slack; it must be updates or live` : `slack.verbosity is ${verbosity}, so T3 threads write no status message in Slack; it must be live`;
 
+const replyKeys = new Set(["token", "text", "broadcast", "keepStatus"]);
+
 function keysProblem(kind: Kind, value: Record<string, unknown>): string | undefined {
   const field = fieldOf[kind];
-  const keys = Object.keys(value).sort().join(",");
+  const names = Object.keys(value);
+  const keys = names.sort().join(",");
   if (kind === "edit") return keys === ["text", "token", "ts"].sort().join(",") ? undefined : "the request must hold a token, a ts and a text and nothing else";
-  if (kind === "reply" && Object.hasOwn(value, "broadcast")) return keys === ["broadcast", "text", "token"].sort().join(",") ? undefined : "the request must hold a token, a text and broadcast and nothing else";
+  if (kind === "reply" && (Object.hasOwn(value, "broadcast") || Object.hasOwn(value, "keepStatus"))) {
+    return Object.hasOwn(value, "token") && Object.hasOwn(value, "text") && names.every((name) => replyKeys.has(name))
+      ? undefined
+      : "the request must hold a token, a text, and optional broadcast or keepStatus flags and nothing else";
+  }
   return keys === [field, "token"].sort().join(",") ? undefined : `the request must hold a token and ${fieldName[field]} and nothing else`;
 }
 
@@ -104,12 +111,13 @@ async function askedOf(request: Request, kind: Kind): Promise<Asked | string> {
   const fields = value as Record<string, unknown>;
   const keys = keysProblem(kind, fields);
   if (keys) return keys;
-  const { token, [field]: asked, ts, broadcast } = fields;
+  const { token, [field]: asked, ts, broadcast, keepStatus } = fields;
   if (!isReplyToken(token)) return "the token is not 64 lowercase hexadecimal characters";
   if (typeof asked !== "string") return `the ${field} is not a string`;
   if (kind === "edit" && !isSlackTs(ts)) return "the ts is not a Slack message timestamp, such as 1700000000.123456";
   if (Object.hasOwn(fields, "broadcast") && broadcast !== true) return "broadcast must be true when it is given";
-  return { token, value: asked, ...(isSlackTs(ts) ? { ts } : {}), ...(broadcast === true ? { broadcast: true as const } : {}) };
+  if (Object.hasOwn(fields, "keepStatus") && keepStatus !== true) return "keepStatus must be true when it is given";
+  return { token, value: asked, ...(isSlackTs(ts) ? { ts } : {}), ...(broadcast === true ? { broadcast: true as const } : {}), ...(keepStatus === true ? { keepStatus: true as const } : {}) };
 }
 
 const mediaType = (request: Request) => (request.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
@@ -164,7 +172,7 @@ function writtenFor(target: WrittenFor | undefined) {
   return `, for ${threads.length ? threads.join(" and ") : `Slack event ${target.entry.eventId}`}`;
 }
 
-async function posted(kind: Kind, { token, value, ts, broadcast }: Asked, ended: AbortSignal, deps: ReplyServerDeps, stopping: () => boolean, found: (target: WrittenFor) => void): Promise<Written | { rejected: string }> {
+async function posted(kind: Kind, { token, value, ts, broadcast, keepStatus }: Asked, ended: AbortSignal, deps: ReplyServerDeps, stopping: () => boolean, found: (target: WrittenFor) => void): Promise<Written | { rejected: string }> {
   if (stopping()) return refused("unavailable", "the Slack trigger on the hub is stopping");
   const paired = await deps.stillPaired();
   const { trusted: held, stored } = replyGrantsOf(deps.statePath);
@@ -181,7 +189,7 @@ async function posted(kind: Kind, { token, value, ts, broadcast }: Asked, ended:
   if (problem) return { rejected: problem };
   const leaked = storedTokenProblem(kind, value, stored);
   if (leaked) return { rejected: leaked };
-  if (isAllow && ((kind !== "reply" && kind !== "edit") || (kind === "reply" && broadcast === true))) return refused("denied", "this additional-destination token allows only posting and editing replies");
+  if (isAllow && ((kind !== "reply" && kind !== "edit") || (kind === "reply" && (broadcast === true || keepStatus === true)))) return refused("denied", "this additional-destination token allows only posting and editing replies");
   if (isAllow && !(await (deps.allowConsented?.() ?? Promise.resolve(false)).catch(() => false))) return refused("denied", "Send to Hedge thread is off on this hub");
   if (kind === "status" && !isStatusKey(entry.statusKey)) return refused("denied", "this token has no status message, because a Hedge before status messages made it; use the token of a newer mark");
   if (!deps.link.takesWrites()) return noWrites;
@@ -204,7 +212,8 @@ async function posted(kind: Kind, { token, value, ts, broadcast }: Asked, ended:
   const shown = link ? { link } : {};
   if (kind === "status" && isStatusKey(entry.statusKey)) return write({ action: "status", statusKey: entry.statusKey, text: value, ...shown });
   if (kind === "edit" && ts) return write({ action: "edit", ts, text: value, ...shown });
-  return write({ action: "post", text: value, ...shown, ...(broadcast ? { broadcast: true as const } : {}) });
+  const retire = !isAllow && !keepStatus && isStatusKey(entry.statusKey) && deps.link.statusRetire?.() === true ? { retireStatusKey: entry.statusKey } : {};
+  return write({ action: "post", text: value, ...shown, ...(broadcast ? { broadcast: true as const } : {}), ...retire });
 }
 
 export async function serveReplies(deps: ReplyServerDeps): Promise<ReplyServer> {
