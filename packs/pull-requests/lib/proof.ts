@@ -257,10 +257,10 @@ const roundSpent = (limits: ReadLimits): Stop => ({ lead: `${budgetLead(limits)}
 const roundCard = (identity: ProofIdentity, lead: string) => `Question: "${roundQuestion} ${identity.repository}#${identity.pr}: ${lead}" Options: "${runOption}", "${stopOption}". When they choose "${runOption}", run this command again with --override '<date> "<their full option label>"' (such as '${runOption}', including " (Recommended)" if present).`;
 const askUser = (identity: ProofIdentity, { lead, next }: Stop) => `${lead} Stop here, or ask the user for one --override read instead of closing and recreating the PR. ${roundCard(identity, lead)} When they choose "${stopOption}": ${next}`;
 const capReached = (identity: ProofIdentity, { lead, next }: Stop, mode: Mode) => `${lead} No agent read runs past the cap in mode ${mode} (hedge mode show). ${next} Do not ask the user for another round: a refusal at the cap is a stop, and an open blocker holds the merge. Only the user's --override runs one: when the user asks for it, confirm it with your question tool. ${roundCard(identity, lead)}`;
-const endWithoutUser = `End the PR without the user. Cut first: revert whole, with git revert <sha>, each PR commit that holds an open blocker, answer the blocker "<n>. fixed in <revert sha>: cut", file a follow-up issue for the cut part, and let the rest pass hedge proof gate. When no clean cut clears every open blocker, close the PR with a comment that names them, keep its branch, and file a follow-up issue that links both and says the work goes on by reopening this PR, never by a new one. Name the cut or the closed PR in the final report. Ask the user nothing: no round card, no override card, no question.`;
+const endWithoutUser = `When a blocker stays open, end the PR without the user. Cut first: revert whole, with git revert <sha>, each PR commit that holds an open blocker, answer the blocker "<n>. fixed in <revert sha>: cut", file a follow-up issue for the cut part, and let the rest pass hedge proof gate. When no clean cut clears every open blocker, close the PR with a comment that names them, keep its branch, and file a follow-up issue that links both and says the work goes on by reopening this PR, never by a new one. Name the cut or the closed PR in the final report. Ask the user nothing: no round card, no override card, no question.`;
 const fullCapReached = ({ lead, next }: Stop, closing: Exclude<Closing, true>) => "retry" in closing
   ? `${lead} Mode full gives this PR one closing read: a final read that hedge runs to check the fixes of the latest read's blockers. ${closing.retry}`
-  : `${lead} No agent read runs past the cap in mode full (hedge mode show), and no closing read runs: ${closing.stop}. ${next} ${endWithoutUser}`;
+  : `${lead} No agent read runs past the cap in mode full (hedge mode show). No closing read runs: ${closing.stop}. ${next} ${endWithoutUser}`;
 
 type Closing = true | { retry: string } | { stop: string };
 const noClosing: Closing = { stop: "only a final read that hedge runs, hedge proof review --scope final, takes the closing read" };
@@ -297,7 +297,7 @@ async function closingRead(home: string, identity: ProofIdentity, read: string, 
   const responses = await readFile(join(directory, "responses.md"), "utf8").catch(() => "");
   const blockers = answeredFindings(findings, responses).findings.filter(isBlocker);
   if (!blockers.length) return { stop: `${reviewLabel(read)} reported no blocker` };
-  if (unanswered(findings, responses, read).length || blockers.some(({ answer }) => answer?.verdict !== "fixed")) return { retry: `Commit a fix and a test for each blocker of ${reviewLabel(read)}, answer every finding of it with hedge proof respond, each blocker "<n>. fixed in <sha>: <how>", then run this command again on that commit, before you push it.` };
+  if (blockers.some(({ answer }) => answer?.verdict !== "fixed")) return { retry: `Commit a fix and a test for each blocker of ${reviewLabel(read)}, answer each blocker with hedge proof respond, "<n>. fixed in <sha>: <how>", then run this command again on that commit, before you push it.` };
   return true;
 }
 

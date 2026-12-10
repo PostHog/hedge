@@ -67,6 +67,11 @@ that resolved a conflict count for nothing. Reads that a Hedge engine without th
 the PR's first read under the cap frees them once, and every read after it counts. No agent read runs past the cap. At the cap, revert the unread production
 commits, list each open non-blocking major under "## Known issues" and answer it "<n>. known: <why>"; an open blocker
 holds the merge.
+Mode full alone gets one closing read past the cap: a final read that hedge runs, never review-start or a panel, when the
+latest read found a blocker and each of its blockers is answered fixed. Run it on the unpushed fix commit, then push
+the reviewed commit. It counts, and a dropped or retried closing read, or one under another spelling of the repository,
+spends it too. Past it, hedge prints how to end the PR without the user: cut the commits that hold the open blocker, else
+close the PR with a follow-up issue that reopens it.
 Only the user's --override runs a read past the cap, or a later round with --scope full: in mode supervised, when hedge
 proof asks for it, ask the question it prints with your question tool, with the options "Run one more round" and
 "Stop here"; in mode auto and mode full, never solicit that card, and confirm it with your question tool only when the

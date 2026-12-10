@@ -12,8 +12,8 @@ const blocker = (anchor: string) => `FINDINGS:\n- feature.ts:1 | blocker | Corre
 const major = (anchor: string) => `FINDINGS:\n- feature.ts:1 | major | Correctness | the greeting drops the name | greet by name | anchor: ${anchor}\nCOVERED: feature.ts\n`;
 const clean = "FINDINGS:\n(none)\nCOVERED: feature.ts\n";
 const spent = "The review budget of 2 reads at review level low is spent";
-const closingSpent = "no closing read runs: this PR's one closing read is spent";
-const endWithoutUser = "End the PR without the user. Cut first: revert whole, with git revert <sha>, each PR commit that holds an open blocker";
+const closingSpent = "No closing read runs: this PR's one closing read is spent";
+const endWithoutUser = "When a blocker stays open, end the PR without the user. Cut first: revert whole, with git revert <sha>, each PR commit that holds an open blocker";
 const askNothing = "Ask the user nothing: no round card, no override card, no question.";
 const retry = "Mode full gives this PR one closing read";
 const capCard = "Question: \"Run one more review round?";
@@ -71,7 +71,7 @@ test("after the closing read, a blocker it finds ends the PR without the user: n
 
   const refused = await refusal(pr.hedge("review", "--scope", "final", "--base", closing));
 
-  expect(refused).toContain(`${spent}, and no read checks the production changes since ${closing.slice(0, 7)}. No agent read runs past the cap in mode full (hedge mode show), and ${closingSpent}.`);
+  expect(refused).toContain(`${spent}, and no read checks the production changes since ${closing.slice(0, 7)}. No agent read runs past the cap in mode full (hedge mode show). ${closingSpent}.`);
   expect(refused).toContain(endWithoutUser);
   expect(refused).toContain("says the work goes on by reopening this PR, never by a new one");
   expect(refused).toContain(askNothing);
@@ -103,7 +103,7 @@ test.each([
 
   expect(refused).toStartWith(spent);
   expect(refused).toContain(`. ${retry}: a final read that hedge runs to check the fixes of the latest read's blockers.`);
-  expect(refused).toContain(`each blocker "<n>. fixed in <sha>: <how>", then run this command again on that commit, before you push it.`);
+  expect(refused).toContain(`answer each blocker with hedge proof respond, "<n>. fixed in <sha>: <how>", then run this command again on that commit, before you push it.`);
   expect(refused).not.toContain(capCard);
   expect(await refusal(pr.hedge("show", "--round", "final-2"))).not.toBe("ran");
 });
@@ -114,7 +114,7 @@ test("a latest read with no blocker gets no closing read in mode full", async ()
 
   const refused = await refusal(pr.hedge(...next));
 
-  expect(refused).toContain("no closing read runs: final read 1 reported no blocker.");
+  expect(refused).toContain("No closing read runs: final read 1 reported no blocker.");
   expect(refused).toContain(endWithoutUser);
 });
 
@@ -138,7 +138,7 @@ test.each([
 
   const refused = await refusal(pr.hedge(...command, "--base", read));
 
-  expect(refused).toContain("no closing read runs: only a final read that hedge runs, hedge proof review --scope final, takes the closing read.");
+  expect(refused).toContain("No closing read runs: only a final read that hedge runs, hedge proof review --scope final, takes the closing read.");
 });
 
 test.each([
