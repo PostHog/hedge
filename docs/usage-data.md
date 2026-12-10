@@ -44,7 +44,7 @@ happens before the page finishes loading, when any of these is true:
 | Event | When | Fields |
 | --- | --- | --- |
 | `$pageview` | A page of the site loads, `/slack/` too. | Only the fields every event carries. |
-| `get_started_clicked` | You click a Get started link. | `place`: where the link is. `header` is the top bar, `hero` is the first screen of the home page, `closing` is the last band of the home page, `packs` is the top of the Packs page, `packs-tray` is the empty prompt tray of the Packs page, `learn` is the last band of the lessons page, `lesson-rail` and `lesson-end` are the side and the end of a lesson, and `footer` is the bottom of a page. |
+| `get_started_clicked` | You click a Get started link. | `place`: where the link is. `header` is the top bar, `hero` is the first screen of the home page, `closing` is the last band of the home page, `packs` is the top of the Packs page, `packs-tray` is the empty prompt tray of the Packs page, `learn` is the last band of the lessons page, `lesson-rail` and `lesson-end` are the side and the end of a lesson, `faq` is the last band of the FAQ page, and `footer` is the bottom of a page. |
 | `slack_pair_opened` | On `/slack/`, you click Open in T3 Code for the pair prompt. | `place`: `slack`. |
 | `slack_pack_clicked` | On `/slack/`, you click the link to set up the Slack pack. | `place`: `slack`. |
 | `install_clicked` | On `/slack/`, you click Install Hedge. | `place`: `slack`. |

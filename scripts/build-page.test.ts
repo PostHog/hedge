@@ -76,8 +76,8 @@ function localTargets(path: string, html: string) {
 }
 
 describe("the site build", () => {
-  test("writes one page for the landing, one for the start route, one for the packs, one for every pack, one for extending, one for Slack, one for the changelog, one for the lessons, and one for every lesson", () => {
-    expect(pagesOf(files).map(([path]) => path)).toEqual(["index.html", "start/index.html", "packs/index.html", ...data.packs.map((pack) => `packs/${pack.name}/index.html`), "extend/index.html", "slack/index.html", "changelog/index.html", "learn/index.html", "learn/tour/index.html"]);
+  test("writes one page for the landing, one for the start route, one for the packs, one for every pack, one for extending, one for Slack, one for the FAQ, one for the changelog, one for the lessons, and one for every lesson", () => {
+    expect(pagesOf(files).map(([path]) => path)).toEqual(["index.html", "start/index.html", "packs/index.html", ...data.packs.map((pack) => `packs/${pack.name}/index.html`), "extend/index.html", "slack/index.html", "faq/index.html", "changelog/index.html", "learn/index.html", "learn/tour/index.html"]);
     expect(data.packs.map((pack) => pack.name)).toEqual(["base", "pull-requests", "orchestration", "communication", "guards", "memory", "slack", "incident-io", "mcp-gateway", "security", "hub", "coder"]);
   });
 
@@ -724,20 +724,20 @@ describe("the site build", () => {
     expect(readFileSync(join(root, "README.md"), "utf8")).toContain(`alt="${description}"`);
   });
 
-  test("every page's top bar names Learn, Packs, Extend, Changelog, GitHub, and Get started in that order, and marks only the page it is on", async () => {
+  test("every page's top bar names Learn, Packs, Extend, Changelog, FAQ, GitHub, and Get started in that order, and marks only the page it is on", async () => {
     const plain = await buildSite({ audience: "public", lessons: [] });
     const navOf = (site: SiteFiles, path: string) => {
       const nav = parsePage(page(path, site), `${siteOrigin}/${path}`).document.querySelector('header nav[aria-label="Site"]')!;
       return [linksOf(path, nav), [...nav.querySelectorAll('[aria-current="page"]')].map(readText)];
     };
-    const marked: Record<string, string[]> = { "extend/index.html": ["Extend"], "packs/index.html": ["Packs"], "packs/memory/index.html": ["Packs"], "start/index.html": ["Get started"], "learn/index.html": ["Learn"], "index.html": [], "slack/index.html": [], "changelog/index.html": ["Changelog"] };
+    const marked: Record<string, string[]> = { "extend/index.html": ["Extend"], "packs/index.html": ["Packs"], "packs/memory/index.html": ["Packs"], "start/index.html": ["Get started"], "learn/index.html": ["Learn"], "index.html": [], "slack/index.html": [], "changelog/index.html": ["Changelog"], "faq/index.html": ["FAQ"] };
     for (const [path] of pagesOf(files)) {
       const [links, current] = navOf(files, path);
-      expect([path, links]).toEqual([path, [["Learn", "learn/index.html"], ["Packs", "packs/index.html"], ["Extend", "extend/index.html"], ["Changelog", "changelog/index.html"], ["GitHub", `https://github.com/${data.engineRepo}`], ["Get started", "start/index.html"]]]);
+      expect([path, links]).toEqual([path, [["Learn", "learn/index.html"], ["Packs", "packs/index.html"], ["Extend", "extend/index.html"], ["Changelog", "changelog/index.html"], ["FAQ", "faq/index.html"], ["GitHub", `https://github.com/${data.engineRepo}`], ["Get started", "start/index.html"]]]);
       if (marked[path]) expect([path, current]).toEqual([path, marked[path]]);
     }
-    expect(navOf(plain, "extend/index.html")[0]!.map(([label]) => label)).toEqual(["Packs", "Extend", "Changelog", "GitHub", "Get started"]);
-    for (const [path, html] of pagesOf(files)) expect([path, linksOf(path, rendered(path).document.querySelector("footer nav")!).map(([label]) => label)]).toEqual([path, ["Get started", "Learn", "Packs", "Extend", "Changelog", "GitHub", "Set it up by hand"]]);
+    expect(navOf(plain, "extend/index.html")[0]!.map(([label]) => label)).toEqual(["Packs", "Extend", "Changelog", "FAQ", "GitHub", "Get started"]);
+    for (const [path, html] of pagesOf(files)) expect([path, linksOf(path, rendered(path).document.querySelector("footer nav")!).map(([label]) => label)]).toEqual([path, ["Get started", "Learn", "Packs", "Extend", "Changelog", "FAQ", "GitHub", "Set it up by hand"]]);
   });
 
   test("the packs page leads to the extend route from its first screen and from its last band", () => {
