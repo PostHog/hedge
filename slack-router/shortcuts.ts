@@ -38,10 +38,11 @@ export const allowText = {
   externalShared: "External shared channels are not supported for Allow Hedge to post here.",
   pickMode: "Choose where Hedge may post.",
   muted: "This thread is muted. Unmute it first, or choose Top-level posts in this channel.",
+  mutedWithThreads: "This thread is muted. Unmute it first, or choose This channel and its threads.",
 };
 
 type PendingKind = "route" | "allow";
-type Pending = Person & { kind: PendingKind; inFlight?: boolean; channel: string; ts: string; threadTs: string; messageText: string; messageUser?: string; messageBotId?: string; messageTruncated: boolean; generation: number; createdAt: number };
+type Pending = Person & { kind: PendingKind; inFlight?: boolean; channelThreads?: boolean; channel: string; ts: string; threadTs: string; messageText: string; messageUser?: string; messageBotId?: string; messageTruncated: boolean; generation: number; createdAt: number };
 type Selected = Omit<Pending, keyof Person | "kind" | "inFlight" | "generation" | "createdAt"> & { triggerId: string };
 type AllowSelected = { triggerId: string; channel: string; ts: string; threadTs: string; extShared: boolean };
 type Opened = { kind: string; view: Record<string, unknown>; nonce?: string };
@@ -49,7 +50,7 @@ type Hubs = {
   shortcutHubOf: (person: Person) => ShortcutHub;
   bufferedHubOf: (person: Person, generation: number) => BufferedHub;
   allowHubOf: (person: Person) => ShortcutHub;
-  bufferedAllowHubOf: (person: Person, generation: number) => BufferedHub;
+  bufferedAllowHubOf: (person: Person, generation: number, requireChannelThreads?: boolean) => BufferedHub;
   listThreads: (person: Person, query: string, generation: number, replyableOnly?: true) => Promise<ThreadOption[]>;
 };
 type ShortcutOptions = {
@@ -215,7 +216,7 @@ function allowModeOf(view: Record<string, unknown>): AllowMode | undefined {
   return value === "thread" || value === "channel" ? value : undefined;
 }
 
-const allowModal = (nonce: string, selected: AllowSelected) => ({
+const allowModal = (nonce: string, selected: AllowSelected, channelThreads: boolean) => ({
   type: "modal",
   callback_id: allowCallback,
   private_metadata: nonce,
@@ -248,7 +249,7 @@ const allowModal = (nonce: string, selected: AllowSelected) => ({
         action_id: allowFields.modeAction,
         options: [
           { text: plain("This Slack thread"), value: "thread" },
-          { text: plain("Top-level posts in this channel"), value: "channel" },
+          { text: plain(channelThreads ? "This channel and its threads" : "Top-level posts in this channel"), value: "channel" },
         ],
       },
     },
@@ -347,8 +348,9 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
     const again = hubs.allowHubOf(person);
     if (again.state !== "ready") return again.state === "older" ? { kind: "older", view: infoModal("Hedge", allowText.older) } : { kind: "offline", view: infoModal("Hedge", shortcutText.offline) };
     if (again.generation !== hub.generation) return { kind: "pairedAgain", view: infoModal("Hedge", allowText.pairedAgain) };
-    const nonce = remember(person, hub.generation, "allow", { triggerId: selected.triggerId, channel: selected.channel, ts: selected.ts, threadTs: selected.threadTs, messageText: "", messageTruncated: false });
-    return { kind: "picker", view: allowModal(nonce, selected), nonce };
+    const channelThreads = again.channelThreads === true;
+    const nonce = remember(person, hub.generation, "allow", { triggerId: selected.triggerId, channel: selected.channel, ts: selected.ts, threadTs: selected.threadTs, messageText: "", messageTruncated: false, ...(channelThreads ? { channelThreads: true } : {}) });
+    return { kind: "picker", view: allowModal(nonce, selected, channelThreads), nonce };
   };
 
   const open = async (person: Person, triggerId: string, label: string, viewOf: () => Promise<Opened>) => {
@@ -473,7 +475,8 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
       drop(nonce);
       return replaced("Hedge", channelPostsText.notAllowed);
     }
-    const hub = hubs.bufferedAllowHubOf(person, entry.generation);
+    const includeThreads = mode === "channel" && entry.channelThreads === true;
+    const hub = hubs.bufferedAllowHubOf(person, entry.generation, includeThreads);
     if (hub !== "ready") return hubRefusal(hub, nonce);
     inFlightSubmits.add(submission);
     entry.inFlight = true;
@@ -484,16 +487,16 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
       if (!state.paired) return replaced("Hedge", state.issued ? shortcutText.offline : homeText.unpaired);
       if (!state.generationAllowed) return replaced("Hub paired again", allowText.pairedAgain);
       if (!state.visibleReplies) return replaced("Hedge", channelPostsText.optedOut);
-      if (mode === "thread" && state.muted) return replaced("Thread is muted", allowText.muted);
-      const again = hubs.bufferedAllowHubOf(person, entry.generation);
+      if (mode === "thread" && state.muted) return replaced("Thread is muted", entry.channelThreads ? allowText.mutedWithThreads : allowText.muted);
+      const again = hubs.bufferedAllowHubOf(person, entry.generation, includeThreads);
       if (again !== "ready") return hubRefusal(again, nonce);
       const submittedAt = Math.floor(now() / 1000);
       const expiresAt = submittedAt * 1000 + markLifetimeMs;
       const placeThreadTs = mode === "channel" ? "" : entry.threadTs;
       const id = `${allowEventPrefix}${view.id}`;
-      const event = { type: allowCallback, team, user: person.user, channel: entry.channel, ts: entry.ts, ...(placeThreadTs ? { thread_ts: placeThreadTs } : {}), mode, target, submitted_at: submittedAt, expires_at: expiresAt };
-      const place: MarkPlace = { channel: entry.channel, ts: entry.ts, threadTs: placeThreadTs, allow: { mode, target, expiresAt } };
-      if (!routes.deliver(person.user, { type: "event", id, team, event }, { generation: entry.generation, requireShortcuts: true, requireAllowTargets: true, place })) return replaced("Could not send", shortcutText.notSent);
+      const event = { type: allowCallback, team, user: person.user, channel: entry.channel, ts: entry.ts, ...(placeThreadTs ? { thread_ts: placeThreadTs } : {}), mode, ...(includeThreads ? { include_threads: true } : {}), target, submitted_at: submittedAt, expires_at: expiresAt };
+      const place: MarkPlace = { channel: entry.channel, ts: entry.ts, threadTs: placeThreadTs, allow: { mode, target, expiresAt, ...(includeThreads ? { includeThreads: true } : {}) } };
+      if (!routes.deliver(person.user, { type: "event", id, team, event }, { generation: entry.generation, requireShortcuts: true, requireAllowTargets: true, ...(includeThreads ? { requireChannelThreads: true } : {}), place })) return replaced("Could not send", shortcutText.notSent);
       registerPlace(person, id, place, entry.generation);
       remembered(submission);
       counts.received(allowCallback);

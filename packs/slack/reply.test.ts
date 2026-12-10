@@ -1179,7 +1179,7 @@ describe("hedge slack-reply", () => {
     const reply = command(temp.make("home-"), temp.make("state-"), "");
 
     expect(await reply.run(["--help"])).toBe(0);
-    expect(reply.printed.join("\n")).toContain("Usage: hedge slack-reply --token-file <file> [--broadcast], with the reply on standard input");
+    expect(reply.printed.join("\n")).toContain("Usage: hedge slack-reply --token-file <file> [--broadcast | --thread-ts <thread_ts>], with the reply on standard input");
     expect(reply.printed.join("\n")).toContain("After any other answer, Slack may show the reply, so read the Slack thread before you post again.");
     expect(reply.printed.join("\n")).toContain("The token never goes in an argument. --token-file - reads it from the first line of standard input.");
   });
