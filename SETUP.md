@@ -482,8 +482,8 @@ the packs:
 - **Usage.** "Share anonymous usage with the Hedge team?", with "Share" and
   "Do not share". Recommend neither. Say in one line what sharing sends:
   setup events and one heartbeat a day from the hub, under a random install
-  ID, with no names, prompts, code, or machine names. The Hedge project
-  discards IP addresses.
+  ID, with no names, prompts, code, or machine names. PostHog drops the IP
+  address once it adds a country, region, and city.
   [Usage data](https://github.com/PostHog/hedge/blob/main/docs/usage-data.md)
   lists every event.
 

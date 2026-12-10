@@ -89,7 +89,7 @@ export function setupUsage(options: SetupUsageOptions) {
 async function askConsent(terminal: Terminal): Promise<Consent | undefined> {
   terminal.print("? Share anonymous usage with the Hedge team?");
   terminal.print("  Hedge sends when setup starts, finishes, or fails, and one heartbeat a day, under a random install ID.");
-  terminal.print("  It sends no names, prompts, code, or machine names, and the Hedge project discards IP addresses.");
+  terminal.print("  It sends no names, prompts, code, or machine names, and PostHog drops your IP address once it adds a location.");
   terminal.print("  This is apart from the Usage events workflow, which sends to an analytics project of your own.");
   terminal.print(`  Every event and field: ${usageDocs}`);
   for (;;) {

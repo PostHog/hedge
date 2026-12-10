@@ -109,10 +109,9 @@ When you leave a page before posthog-js loads, that page sends no
 
 Each request also carries what any web request carries: your IP address,
 and your browser's user agent and language in the request headers. PostHog
-uses the IP address to add your country, region, city, postal code, time
-zone, and an approximate location to the event. The Hedge project discards
-client IP data, so PostHog then drops the IP address and does not store it
-with the event.
+keeps the IP address with the event, and uses it to add your country,
+region, city, postal code, time zone, and an approximate location to the
+event.
 
 ## The Hedge CLI
 
@@ -196,9 +195,9 @@ to `https://us.i.posthog.com/batch/` with the Hedge project's public key.
 seconds, and sends what is left when it ends. The heartbeat job sends what
 is left each day. When a send fails, the events wait for the next one.
 
-Each request carries your IP address, as any web request does. As on the
-site, PostHog uses it to add a location to the event, and the Hedge project
-then drops it.
+Each request carries your IP address, like any web request. PostHog uses
+it to add your country, region, and city, then drops the IP address before
+it stores a Hedge CLI event.
 
 ## The shared Slack router
 
