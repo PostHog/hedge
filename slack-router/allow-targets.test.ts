@@ -15,7 +15,7 @@ import { allowCallback, allowText } from "./shortcuts.ts";
 import type { SlackAnswer } from "./slack-api.ts";
 import { markLifetimeMs, type AllowRevoke, type Store } from "./store.ts";
 import { connectPairedHub, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
-import { allowActionDeniedMessage, allowNotOwnedPostMessage, allowReceiptMs, broadcastEditDenied, revokedByOwnerMessage } from "./writes.ts";
+import { allowActionDeniedMessage, allowNotOwnedPostMessage, allowReceiptMs, allowThreadOnlyMessage, allowTopLevelOnlyMessage, broadcastEditDenied, messageGone, mutedByOwner, revokedByOwnerMessage, threadTargetDeniedMessage } from "./writes.ts";
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-allow-"));
 let databases = 0;
@@ -52,6 +52,7 @@ const other = { team, user: "U0000000002" };
 const channel = "C0000000001";
 const rootTs = "1700000000.000100";
 const capable = { writes: true, shortcuts: true, replyEdit: true, allowTargets: true };
+const capableThreads = { ...capable, channelThreads: true };
 const messageText = "The build fails on main";
 const infoView = (title: string, body: string) => ({ type: "modal", title: { type: "plain_text", text: title }, close: { type: "plain_text", text: "Close" }, blocks: [{ type: "section", text: { type: "mrkdwn", text: body, verbatim: true } }] });
 const replacedBy = (title: string, body: string) => ({ status: 200, body: { response_action: "update", view: infoView(title, body) } });
@@ -502,6 +503,175 @@ describe("writing under a grant", () => {
     answerPost(one, "1700000006.000100");
     expect(await write(hub, id, { action: "post", text: "third" })).toMatchObject({ ok: true });
     expect(argsOf(one, "chat.postMessage").channel).toBe("C0000000002");
+  });
+
+  test("channelThreads negotiates only alongside allowTargets and updates the modal copy for capable hubs", async () => {
+    const { one, database } = await setup();
+    expect((await connectPairedHub(one, { ...person, ...capableThreads })).first).toMatchObject({ type: "ready", allowTargets: true, channelThreads: true });
+    await database`UPDATE user_settings SET visible_replies = 1 WHERE user_id = ${person.user}`;
+    const { view } = await openAllow(one);
+    expect(view?.blocks[2]).toMatchObject({
+      element: { options: [{ text: { text: "This Slack thread" }, value: "thread" }, { text: { text: "This channel and its threads" }, value: "channel" }] },
+    });
+    const withoutAllow = await connectPairedHub(one, { ...other, writes: true, shortcuts: true, replyEdit: true, channelThreads: true });
+    expect(withoutAllow.first).not.toHaveProperty("channelThreads");
+  });
+
+  test("a buffered channel-and-threads grant waits for a channelThreads hub, never replays to an older hub, and emits include_threads", async () => {
+    const { one, database } = await setup();
+    const first = await allowHub(one, database, person, capableThreads);
+    const { nonce } = await openAllow(one);
+    const viewId = freshViewId();
+    expect((await submitAllow(one, person, nonce, { viewId, mode: "channel" })).body).toBeUndefined();
+    const initial = await first.hub.nextOf("event");
+    expect(initial.event).toMatchObject({ mode: "channel", include_threads: true });
+    await first.hub.close();
+    const older = await allowHub(one, database, person, capable);
+    older.hub.claim(initial.id);
+    expect(await older.hub.nextOf("claimed")).toEqual({ type: "claimed", id: initial.id, granted: false });
+    older.hub.send({ type: "ack", id: initial.id });
+    const marker = reactionAdded(team, person.user);
+    await one.slack.send(marker);
+    expect((await older.hub.nextOf("event")).id).toBe(marker.event_id);
+    older.hub.send({ type: "ack", id: marker.event_id });
+    await older.hub.close();
+    const upgraded = await allowHub(one, database, person, capableThreads);
+    const replayed = await upgraded.hub.nextOf("event");
+    expect(replayed.id).toBe(initial.id);
+    expect(replayed.event).toMatchObject({ mode: "channel", include_threads: true });
+    upgraded.hub.claim(replayed.id);
+    expect(await upgraded.hub.nextOf("claimed")).toEqual({ type: "claimed", id: replayed.id, granted: true });
+  });
+
+  test("a hub that downgraded from channelThreads while the dialog was open cannot submit a channel grant", async () => {
+    const { one, database } = await setup();
+    const first = await allowHub(one, database, person, capableThreads);
+    const { nonce } = await openAllow(one);
+    await first.hub.close();
+    const { hub } = await allowHub(one, database, person, capable);
+    expect(await submitAllow(one, person, nonce, { viewId: freshViewId(), mode: "channel" })).toEqual(replacedBy("Hedge", allowText.older));
+    await nextIsEventFor(one, hub);
+  });
+
+  test("a channel-and-threads grant posts top-level, starts a new thread on a top-level message, resolves a reply ts to its parent root, and respects mutes on that root", async () => {
+    const { one, database } = await setup();
+    const { hub } = await allowHub(one, database, person, capableThreads);
+    const id = await granted(one, hub, { mode: "channel" });
+    const topTarget = "1700000010.000100";
+    const oldRoot = "1690000000.000100";
+    const oldReply = "1690000005.000200";
+    const mutedRoot = "1695000000.000100";
+    const mutedReply = "1695000005.000200";
+    one.slackApi.threadReply(oldReply, oldRoot);
+    one.slackApi.threadReply(mutedReply, mutedRoot);
+    await database`INSERT INTO muted_threads (team, user_id, channel, thread_ts, muted, epoch, updated_at) VALUES (${team}, ${person.user}, ${channel}, ${mutedRoot}, 1, 1, ${one.clock.now()})`;
+
+    answerPost(one, "1700000020.000100");
+    expect(await write(hub, id, { action: "post", text: "Top post" })).toEqual({ ok: true, ts: "1700000020.000100" });
+    expect(argsOf(one, "chat.postMessage")).not.toHaveProperty("thread_ts");
+    expect(one.slackApi.callsOf("reactions.get")).toHaveLength(0);
+
+    answerPost(one, "1700000020.000200");
+    expect(await write(hub, id, { action: "post", text: "Start thread", threadTs: topTarget })).toEqual({ ok: true, ts: "1700000020.000200" });
+    expect(argsOf(one, "chat.postMessage")).toMatchObject({ channel, thread_ts: topTarget, reply_broadcast: "false" });
+
+    answerPost(one, "1700000020.000300");
+    expect(await write(hub, id, { action: "post", text: "Old thread reply", threadTs: oldReply })).toEqual({ ok: true, ts: "1700000020.000300" });
+    expect(argsOf(one, "chat.postMessage")).toMatchObject({ channel, thread_ts: oldRoot, reply_broadcast: "false" });
+
+    expect(await write(hub, id, { action: "post", text: "Blocked root", threadTs: mutedRoot })).toEqual(mutedByOwner);
+    expect(await write(hub, id, { action: "post", text: "Blocked via reply", threadTs: mutedReply })).toEqual(mutedByOwner);
+
+    one.slackApi.answerBot("reactions.get", { ok: false, error: "message_not_found" });
+    expect(await write(hub, id, { action: "post", text: "Missing", threadTs: "1700000099.000100" })).toEqual(messageGone);
+
+    expect(await database`SELECT message_ts, mode, root_ts FROM allow_posts ORDER BY message_ts`).toEqual([
+      { message_ts: "1700000020.000100", mode: "channel", root_ts: "" },
+      { message_ts: "1700000020.000200", mode: "thread", root_ts: topTarget },
+      { message_ts: "1700000020.000300", mode: "thread", root_ts: oldRoot },
+    ]);
+  });
+
+  test("channel-and-threads grant stays independent from a thread grant, refuses cross-thread posts on a thread grant, legacy channel grant, and reaction mark", async () => {
+    const { one, database } = await setup();
+    const { hub } = await allowHub(one, database, person, capableThreads);
+    const channelGrant = await granted(one, hub, { mode: "channel" });
+    const threadGrant = await granted(one, hub, { mode: "thread" });
+    const otherRoot = "1700000050.000100";
+    await database`INSERT INTO muted_threads (team, user_id, channel, thread_ts, muted, epoch, updated_at) VALUES (${team}, ${person.user}, ${channel}, ${otherRoot}, 1, 1, ${one.clock.now()})`;
+
+    expect(await write(hub, threadGrant, { action: "post", text: "Own root", threadTs: rootTs })).toMatchObject({ ok: true });
+    expect(await write(hub, threadGrant, { action: "post", text: "Wrong root", threadTs: otherRoot })).toEqual({ ok: false, code: "denied", message: allowThreadOnlyMessage });
+    expect(one.slackApi.callsOf("reactions.get")).toHaveLength(0);
+
+    await database`INSERT INTO allow_marks (id, team, user_id, channel, ts, thread_ts, mode, include_threads, target, revoked, generation, claimed_at, expires_at) VALUES ('allow:LEGACY', ${team}, ${person.user}, ${channel}, ${rootTs}, '', 'channel', 0, 'thread-1', 0, 1, ${one.clock.now()}, ${one.clock.now() + markLifetimeMs})`;
+    expect(await write(hub, "allow:LEGACY", { action: "post", text: "No threads", threadTs: "1700000060.000100" })).toEqual({ ok: false, code: "denied", message: allowTopLevelOnlyMessage });
+    expect(one.slackApi.callsOf("reactions.get")).toHaveLength(0);
+
+    const reaction = reactionAdded(team, person.user);
+    await one.slack.send(reaction);
+    await hub.nextOf("event");
+    hub.claim(reaction.event_id);
+    await hub.nextOf("claimed");
+    expect(await write(hub, reaction.event_id, { action: "post", text: "No thread override", threadTs: "1700000060.000100" })).toEqual({ ok: false, code: "denied", message: threadTargetDeniedMessage });
+    expect(one.slackApi.callsOf("reactions.get")).toHaveLength(0);
+
+    expect(await write(hub, channelGrant, { action: "post", text: "Still works in threads", threadTs: "1700000060.000100" })).toMatchObject({ ok: true });
+    expect(await write(hub, channelGrant, { action: "post", text: "Both flags", broadcast: true, threadTs: "1700000060.000100" })).toEqual({ ok: false, code: "invalid" });
+  });
+
+  test("rejects threadTs as invalid when the hub did not negotiate channelThreads", async () => {
+    const { one, database } = await setup();
+    const { hub } = await allowHub(one, database, person, capable);
+    const id = await granted(one, hub, { mode: "channel" });
+    expect(await write(hub, id, { action: "post", text: "Nope", threadTs: rootTs })).toEqual({ ok: false, code: "invalid" });
+  });
+
+  test("a channel-and-threads grant edits its top-level, channel-thread, and same-target thread-grant posts while honoring thread mutes and broadcast locks", async () => {
+    const { one, database } = await setup();
+    const { hub } = await allowHub(one, database, person, capableThreads);
+    const channelGrant = await granted(one, hub, { mode: "channel" });
+    const threadGrant = await granted(one, hub, { mode: "thread" });
+    const otherRoot = "1700000070.000100";
+    answerPost(one, "1700000071.000100");
+    await write(hub, channelGrant, { action: "post", text: "top" });
+    answerPost(one, "1700000071.000200");
+    await write(hub, channelGrant, { action: "post", text: "in other thread", threadTs: otherRoot });
+    answerPost(one, "1700000071.000300");
+    await write(hub, threadGrant, { action: "post", text: "in root thread" });
+
+    expect(await write(hub, channelGrant, { action: "edit", ts: "1700000071.000100", text: "top v2" })).toEqual({ ok: true, ts: "1700000071.000100" });
+    expect(await write(hub, channelGrant, { action: "edit", ts: "1700000071.000200", text: "other v2" })).toEqual({ ok: true, ts: "1700000071.000200" });
+    expect(await write(hub, channelGrant, { action: "edit", ts: "1700000071.000300", text: "root v2" })).toEqual({ ok: true, ts: "1700000071.000300" });
+    expect(await write(hub, threadGrant, { action: "edit", ts: "1700000071.000100", text: "cannot edit top" })).toEqual({ ok: false, code: "denied", message: allowNotOwnedPostMessage });
+    expect(await write(hub, threadGrant, { action: "edit", ts: "1700000071.000200", text: "cannot edit other" })).toEqual({ ok: false, code: "denied", message: allowNotOwnedPostMessage });
+
+    await database`INSERT INTO allow_marks (id, team, user_id, channel, ts, thread_ts, mode, include_threads, target, revoked, generation, claimed_at, expires_at) VALUES ('allow:LEGACY2', ${team}, ${person.user}, ${channel}, ${rootTs}, '', 'channel', 0, 'thread-1', 0, 1, ${one.clock.now()}, ${one.clock.now() + markLifetimeMs})`;
+    expect(await write(hub, "allow:LEGACY2", { action: "edit", ts: "1700000071.000200", text: "legacy cannot edit reply" })).toEqual({ ok: false, code: "denied", message: allowNotOwnedPostMessage });
+    expect(await write(hub, "allow:LEGACY2", { action: "edit", ts: "1700000071.000100", text: "legacy edits top" })).toEqual({ ok: true, ts: "1700000071.000100" });
+
+    await database`INSERT INTO muted_threads (team, user_id, channel, thread_ts, muted, epoch, updated_at) VALUES (${team}, ${person.user}, ${channel}, ${otherRoot}, 1, 1, ${one.clock.now()})`;
+    expect(await write(hub, channelGrant, { action: "edit", ts: "1700000071.000200", text: "muted edit" })).toEqual(mutedByOwner);
+    expect(await write(hub, threadGrant, { action: "edit", ts: "1700000071.000200", text: "not owned before mute" })).toEqual({ ok: false, code: "denied", message: allowNotOwnedPostMessage });
+
+    const promote = messageShortcut(team, person.user, { bot_id: "B0000000BOT", ts: "1700000071.000300", thread_ts: rootTs, user: undefined }, { callback_id: "hedge_broadcast_reply", trigger_id: freshTrigger() });
+    await told(one, "chat.update", () => one.slack.interact(promote));
+    expect(await write(hub, channelGrant, { action: "edit", ts: "1700000071.000300", text: "after broadcast" })).toEqual(broadcastEditDenied);
+  });
+
+  test("retries reactions.get once when the channel moves concurrently during a threaded channel-grant post", async () => {
+    const { one, database } = await setup();
+    const { hub } = await allowHub(one, database, person, capableThreads);
+    const id = await granted(one, hub, { mode: "channel" });
+    const targetTs = "1700000080.000100";
+    const held = one.slackApi.holdBot("reactions.get");
+    one.slackApi.answerBot("reactions.get", { ok: false, error: "channel_not_found" });
+    const posting = write(hub, id, { action: "post", text: "After move", threadTs: targetTs });
+    await held.callArrived;
+    await one.slack.send(channelIdChanged(team, channel, "C0000000002", "1700000000.000900"));
+    held.release();
+    expect(await posting).toMatchObject({ ok: true });
+    expect(argsOf(one, "chat.postMessage")).toMatchObject({ channel: "C0000000002", thread_ts: targetTs });
   });
 });
 

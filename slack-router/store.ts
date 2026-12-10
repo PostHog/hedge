@@ -12,9 +12,9 @@ export const unmarkedWriteMs = 500;
 export const statusLifetimeMs = 32 * 24 * 60 * 60_000;
 
 export type AllowMode = "thread" | "channel";
-export type AllowPlace = { mode: AllowMode; target: string; expiresAt: number };
+export type AllowPlace = { mode: AllowMode; target: string; expiresAt: number; includeThreads?: true };
 export type MarkPlace = { channel: string; ts: string; threadTs: string | null; allow?: AllowPlace };
-export type WriteMark = MarkPlace & { visibleReplies: boolean; expiresAt: number; muted: boolean; epoch: number; muteChannel: string; broadcastAllowed: boolean; broadcastEpoch: number; mode?: AllowMode; target?: string };
+export type WriteMark = MarkPlace & { visibleReplies: boolean; expiresAt: number; muted: boolean; epoch: number; muteChannel: string; broadcastAllowed: boolean; broadcastEpoch: number; mode?: AllowMode; includeThreads?: true; target?: string };
 export type After = (ms: number, run: () => void) => () => void;
 export type Choice = { visibleReplies: boolean; actionTs: number };
 export type Settings = Choice & { paired: boolean; issued: boolean };
@@ -157,6 +157,7 @@ const schema = [
     ts TEXT NOT NULL,
     thread_ts TEXT NOT NULL,
     mode TEXT NOT NULL CHECK (mode IN ('thread', 'channel')),
+    include_threads INTEGER NOT NULL DEFAULT 0 CHECK (include_threads IN (0, 1)),
     target TEXT NOT NULL,
     revoked INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0, 1)),
     generation BIGINT NOT NULL,
@@ -199,6 +200,7 @@ const isAllowPlace = (place: MarkPlace | undefined, at: number): place is MarkPl
   typeof place.threadTs === "string" &&
   (place.allow.mode === "thread" || place.allow.mode === "channel") &&
   (place.allow.mode !== "channel" || place.threadTs === "") &&
+  (place.allow.includeThreads === undefined || (place.allow.includeThreads === true && place.allow.mode === "channel")) &&
   allowTargetPattern.test(place.allow.target) &&
   Number.isSafeInteger(place.allow.expiresAt) &&
   place.allow.expiresAt > at;
@@ -268,11 +270,11 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
       );
     });
 
-  const addAllowPostBroadcast = async () => {
-    const column = "broadcast INTEGER NOT NULL DEFAULT 0 CHECK (broadcast IN (0, 1))";
-    if (isPostgres) return answered(sql.unsafe(`ALTER TABLE allow_posts ADD COLUMN IF NOT EXISTS ${column}`));
-    const [found] = await answered<{ found: unknown }[]>(sql`SELECT COUNT(*) AS found FROM pragma_table_info('allow_posts') WHERE name = 'broadcast'`);
-    if (Number(found?.found) === 0) await answered(sql.unsafe(`ALTER TABLE allow_posts ADD COLUMN ${column}`));
+  const addFlagColumn = async (table: "allow_posts" | "allow_marks", name: "broadcast" | "include_threads") => {
+    const column = `${name} INTEGER NOT NULL DEFAULT 0 CHECK (${name} IN (0, 1))`;
+    if (isPostgres) return answered(sql.unsafe(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${column}`));
+    const [found] = await answered<{ found: unknown }[]>(sql.unsafe(`SELECT COUNT(*) AS found FROM pragma_table_info('${table}') WHERE name = '${name}'`));
+    if (Number(found?.found) === 0) await answered(sql.unsafe(`ALTER TABLE ${table} ADD COLUMN ${column}`));
   };
 
   const boot = async () => {
@@ -280,7 +282,8 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
     for (const statement of schema) await answered(sql.unsafe(statement));
     if (isPostgres) await answered(sql`ALTER TABLE unmarked_pairings ADD COLUMN IF NOT EXISTS paired_at BIGINT NOT NULL DEFAULT 0`);
     if (isPostgres) await answered(sql`UPDATE unmarked_pairings SET paired_at = CAST(${now()} AS BIGINT) WHERE paired_at = 0`);
-    await addAllowPostBroadcast();
+    await addFlagColumn("allow_posts", "broadcast");
+    await addFlagColumn("allow_marks", "include_threads");
     const [settings] = await answered<{ highest: unknown }[]>(sql`SELECT MAX(min_generation) AS highest FROM user_settings`);
     return Number(settings?.highest ?? 0);
   };
@@ -395,8 +398,8 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
   const claimAllow = async (tx: TransactionSQL, { team, user }: Person, generation: number, id: string, place: MarkPlace | undefined, at: number): Promise<Claim> => {
     const inserted = isAllowPlace(place, at)
       ? await tx<{ id: string }[]>`
-          INSERT INTO allow_marks (id, team, user_id, channel, ts, thread_ts, mode, target, revoked, generation, claimed_at, expires_at)
-          SELECT ${id}, ${team}, ${user}, ${place.channel}, ${place.ts}, ${place.threadTs}, ${place.allow.mode}, ${place.allow.target}, 0, CAST(${generation} AS BIGINT), CAST(${at} AS BIGINT), CAST(${place.allow.expiresAt} AS BIGINT)
+          INSERT INTO allow_marks (id, team, user_id, channel, ts, thread_ts, mode, include_threads, target, revoked, generation, claimed_at, expires_at)
+          SELECT ${id}, ${team}, ${user}, ${place.channel}, ${place.ts}, ${place.threadTs}, ${place.allow.mode}, ${place.allow.includeThreads === true ? 1 : 0}, ${place.allow.target}, 0, CAST(${generation} AS BIGINT), CAST(${at} AS BIGINT), CAST(${place.allow.expiresAt} AS BIGINT)
           WHERE EXISTS (SELECT 1 FROM user_settings WHERE team = ${team} AND user_id = ${user} AND min_generation <= CAST(${generation} AS BIGINT))
           ON CONFLICT (id) DO NOTHING
           RETURNING id`
@@ -412,17 +415,18 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
   };
 
   const allowWriteMark = async ({ team, user }: Person, generation: number, id: string, rootTs: string): Promise<WriteMark | undefined> => {
-    const [mark] = await sql<{ channel: string; ts: string; thread_ts: string; mode: AllowMode; target: string; visible_replies: unknown; expires_at: unknown; muted: unknown; mute_channel: string }[]>`
-      SELECT mark.channel, mark.ts, mark.thread_ts, mark.mode, mark.target, user_settings.visible_replies, mark.expires_at, muted_threads.muted, ${canonicalOf(sql, sql`mark.team`, sql`mark.channel`)} AS mute_channel FROM allow_marks AS mark
+    const [mark] = await sql<{ channel: string; ts: string; thread_ts: string; mode: AllowMode; include_threads: unknown; target: string; visible_replies: unknown; expires_at: unknown; muted: unknown; mute_channel: string }[]>`
+      SELECT mark.channel, mark.ts, mark.thread_ts, mark.mode, mark.include_threads, mark.target, user_settings.visible_replies, mark.expires_at, muted_threads.muted, ${canonicalOf(sql, sql`mark.team`, sql`mark.channel`)} AS mute_channel FROM allow_marks AS mark
       JOIN user_settings ON user_settings.team = mark.team AND user_settings.user_id = mark.user_id
-      LEFT JOIN muted_threads ON mark.mode = 'thread' AND muted_threads.team = mark.team AND muted_threads.user_id = mark.user_id AND muted_threads.channel = ${canonicalOf(sql, sql`mark.team`, sql`mark.channel`)} AND muted_threads.thread_ts = ${rootTs}
+      LEFT JOIN muted_threads ON ${rootTs !== "" ? sql`1 = 1` : sql`1 = 0`} AND muted_threads.team = mark.team AND muted_threads.user_id = mark.user_id AND muted_threads.channel = ${canonicalOf(sql, sql`mark.team`, sql`mark.channel`)} AND muted_threads.thread_ts = ${rootTs}
       WHERE mark.id = ${id} AND mark.team = ${team} AND mark.user_id = ${user}
         AND mark.generation = CAST(${generation} AS BIGINT)
         AND mark.revoked = 0
         AND mark.expires_at > CAST(${now()} AS BIGINT)
         AND user_settings.min_generation <= CAST(${generation} AS BIGINT)`;
     if (!mark) return undefined;
-    return { channel: mark.channel, ts: mark.ts, threadTs: mark.thread_ts, visibleReplies: Number(mark.visible_replies) === 1, expiresAt: Number(mark.expires_at), muted: Number(mark.muted ?? 0) === 1, epoch: 0, muteChannel: mark.mute_channel, broadcastAllowed: false, broadcastEpoch: 0, mode: mark.mode, target: mark.target };
+    const includeThreads = mark.mode === "channel" && Number(mark.include_threads) === 1;
+    return { channel: mark.channel, ts: mark.ts, threadTs: mark.thread_ts, visibleReplies: Number(mark.visible_replies) === 1, expiresAt: Number(mark.expires_at), muted: Number(mark.muted ?? 0) === 1, epoch: 0, muteChannel: mark.mute_channel, broadcastAllowed: false, broadcastEpoch: 0, mode: mark.mode, ...(includeThreads ? { includeThreads: true as const } : {}), target: mark.target };
   };
 
   return {

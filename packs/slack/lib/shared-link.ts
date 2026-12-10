@@ -270,7 +270,7 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
   const shortcut = deps.shortcuts && "on" in consent
     ? shortcutAdmission(deps.shortcuts, {
         paired: { team: pairing.team, user: pairing.user, botId, fingerprint: fingerprintOf(pairing.signingKey) }, router: pairedRouter, signingKey: pairing.signingKey, write: link.write, readThread, slack, signal: stop, revoked: revoked.signal, consented, deadline: deps.slackDeadline ?? slackCheckDeadline,
-        visibleReplies: () => serving && link.visibleReplies(), allowTargets: () => link.allowTargets(), permissionsKnown: () => link.permissionsKnown(),
+        visibleReplies: () => serving && link.visibleReplies(), allowTargets: () => link.allowTargets(), channelThreads: () => link.channelThreads(), permissionsKnown: () => link.permissionsKnown(),
       })
     : undefined;
   const leaveStale = () => {

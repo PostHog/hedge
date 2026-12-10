@@ -18,7 +18,7 @@ export async function openAllowStore(url: string, sql: SQL, start = Date.parse("
 }
 
 const threadPlace = (expiresAt: number, target = "thread-1"): MarkPlace => ({ channel: "C0000000001", ts: "1700000000.000200", threadTs: "1700000000.000100", allow: { mode: "thread", target, expiresAt } });
-const channelPlace = (expiresAt: number, target = "thread-1"): MarkPlace => ({ channel: "C0000000001", ts: "1700000000.000200", threadTs: "", allow: { mode: "channel", target, expiresAt } });
+const channelPlace = (expiresAt: number, target = "thread-1", includeThreads?: true): MarkPlace => ({ channel: "C0000000001", ts: "1700000000.000200", threadTs: "", allow: { mode: "channel", target, expiresAt, ...(includeThreads ? { includeThreads } : {}) } });
 
 async function paired({ store, clock }: AllowStoreHarness, who = person, visible = true) {
   await store.resume(who, generation);
@@ -34,6 +34,7 @@ export function allowStoreCases(name: string, open: (before?: BeforeOpen) => Pro
       ["no grant", (expiresAt: number) => ({ ...threadPlace(expiresAt), allow: undefined })],
       ["a thread ts that is not known yet", (expiresAt: number) => ({ ...threadPlace(expiresAt), threadTs: null })],
       ["a channel grant with a thread ts", (expiresAt: number) => ({ ...channelPlace(expiresAt), threadTs: "1700000000.000100" })],
+      ["a thread grant with includeThreads", (expiresAt: number) => ({ ...threadPlace(expiresAt), allow: { mode: "thread", target: "thread-1", expiresAt, includeThreads: true } }) as MarkPlace],
       ["a grant that already expired", () => threadPlace(Date.parse("2026-12-05T10:00:00Z"))],
       ["a grant expiry that is no safe integer", () => threadPlace(Number.MAX_SAFE_INTEGER + 2)],
       ["a target with a slash", (expiresAt: number) => threadPlace(expiresAt, "env-1/thread-1")],
@@ -101,6 +102,29 @@ export function allowStoreCases(name: string, open: (before?: BeforeOpen) => Pro
       expect(await harness.store.writeMark(person, generation + 1, "allow:C1")).toBeUndefined();
       await harness.store.chooseVisibleReplies(person, false, 2);
       expect((await harness.store.writeMark(person, generation, "allow:C1"))?.visibleReplies).toBe(false);
+    });
+
+    test("a channel grant with includeThreads tracks its flag, ignores root-less mutes, and honors a thread mute when gated on a thread root", async () => {
+      const harness = await open();
+      const expiresAt = await paired(harness);
+      expect(await harness.store.claim(person, generation, "allow:CT", channelPlace(expiresAt, "thread-c", true))).toBe("inserted");
+      const at = harness.clock.time;
+      await harness.sql`INSERT INTO muted_threads (team, user_id, channel, thread_ts, muted, epoch, updated_at) VALUES (${person.team}, ${person.user}, 'C0000000001', '1700000000.000100', 1, 3, ${at}), (${person.team}, ${person.user}, 'C0000000001', '', 1, 3, ${at})`;
+      expect(await harness.store.writeMark(person, generation, "allow:CT", "")).toMatchObject({ mode: "channel", includeThreads: true, muted: false });
+      expect(await harness.store.writeMark(person, generation, "allow:CT", "1700000000.000100")).toMatchObject({ mode: "channel", includeThreads: true, muted: true });
+      expect(await harness.store.writeMark(person, generation, "allow:CT", "1700000000.000999")).toMatchObject({ mode: "channel", includeThreads: true, muted: false });
+    });
+
+    test("an allow_marks table of the release before gets include_threads defaulted to 0 on open", async () => {
+      const at = Date.parse("2026-12-05T10:00:00Z");
+      const harness = await open(async (sql) => {
+        await sql`CREATE TABLE allow_marks (id TEXT PRIMARY KEY, team TEXT NOT NULL, user_id TEXT NOT NULL, channel TEXT NOT NULL, ts TEXT NOT NULL, thread_ts TEXT NOT NULL, mode TEXT NOT NULL, target TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, generation BIGINT NOT NULL, claimed_at BIGINT NOT NULL, expires_at BIGINT NOT NULL)`;
+        await sql`INSERT INTO allow_marks VALUES ('allow:OLD', ${person.team}, ${person.user}, 'C0000000001', '1700000000.000200', '', 'channel', 'thread-1', 0, ${generation}, ${at}, ${at + markLifetimeMs})`;
+      });
+      await paired(harness);
+      const gate = await harness.store.writeMark(person, generation, "allow:OLD", "");
+      expect(gate).toMatchObject({ mode: "channel", target: "thread-1" });
+      expect(gate?.includeThreads).toBeUndefined();
     });
 
     test("never stands in for a consented mark, so it cannot unmute a thread", async () => {
