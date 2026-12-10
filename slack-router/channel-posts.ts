@@ -204,7 +204,8 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
     return grantPost && { ...grantPost, kind: "post", table: "allow_posts" };
   };
 
-  const broadcast = async (actor: Person, picked: Picked, once: string, signal: AbortSignal) => {
+  const broadcast = async (actor: Person, picked: Picked, signal: AbortSignal) => {
+    const once = eventKey(actor, picked.once);
     let cooldown: CooldownSlot | undefined;
     const refuse = (text: string, outcome: string, channel = picked.channel) => {
       handled.delete(once);
@@ -295,7 +296,7 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
 
   const ownMessageOf = async (picked: Picked) => (await replyOf(picked)) ?? (await store.liveStatusByTs(team, picked.channel, picked.ts));
 
-  const remove = async (actor: Person, picked: Picked, _once: string, signal: AbortSignal) => {
+  const remove = async (actor: Person, picked: Picked, signal: AbortSignal) => {
     const tellActor = (text: string, outcome: string) => {
       privately(currentChannel(picked.channel), actor.user, picked.threadTs, text);
       return outcome;
@@ -309,7 +310,7 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
       deleted = await slack("chat.delete", { channel: currentChannel(message.channel), ts: picked.ts }, signal).catch((): SlackAnswer => ({ ok: false, error: "ambiguous" }));
       noteLimit("delete", deleted);
     }).catch(() => undefined);
-    if (deleted === undefined) return tellActor(channelPostsText.removeFailed, "limited");
+    if (deleted === undefined) return tellActor(channelPostsText.removeFailed, monotonic() < deleteBlockedUntil ? "limited" : "failed");
     if (deleted.ok) return "ok";
     if (deleted.error === "message_not_found") return "gone";
     if (mayHaveSent(deleted)) return tellActor(channelPostsText.removeUnconfirmed, "unknown");
@@ -359,7 +360,7 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
     }
     bounded(handled, once);
     inFlight[action] += 1;
-    void withBudget((signal) => work(actor, picked, once, signal))
+    void withBudget((signal) => work(actor, picked, signal))
       .catch(() => "failed")
       .then((outcome) => counts.wrote(action, outcome))
       .finally(() => (inFlight[action] -= 1));
