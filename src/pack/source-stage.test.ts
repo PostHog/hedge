@@ -86,6 +86,150 @@ describe("quarantined fetch", () => {
     expect(fetched(await quarantinedFetch(source.url, undefined, temp.make(), { env })).commitSha).toBe(git(source.work, "rev-parse", "HEAD"));
   });
 
+  function credentialHome(helperBody: string, config = "") {
+    const home = temp.make();
+    const calls = join(home, "helper-calls");
+    const helper = join(home, "answering-helper");
+    writeFileSync(helper, `#!/bin/sh\necho "$1 $(grep '^path=')" >> "${calls}"\n${helperBody}\nexit 0\n`, { mode: 0o755 });
+    const later = join(home, "later-helper");
+    writeFileSync(later, `#!/bin/sh\necho "later $1" >> "${calls}"\n[ "$1" = get ] && printf 'username=other\\npassword=not-this-one\\n'\nexit 0\n`, { mode: 0o755 });
+    writeFileSync(join(home, ".gitconfig"), `[credential]\n\tuseHttpPath = true\n\thelper = ${helper}\n\thelper = ${later}\n${config}`);
+    const seen = join(home, "quarantine-saw");
+    const realGit = Bun.which("git")!;
+    const fill = (url: string, label: string) => `printf 'url=%s\\n\\n' "${url}" | "${realGit}" "$@" credential fill 2>/dev/null | grep '^username=\\|^password=' | sed 's/^/${label} /' >> "${seen}"`;
+    const networkCommandsResolveTheirCredential = [
+      "#!/bin/sh",
+      `case " $* " in *" init "*) [ -e "${home}/fail-init" ] && { echo "fatal: cannot write the quarantine" >&2; exit 128; }; exec "${realGit}" "$@" ;; *" ls-remote "*) listing=1 ;; *" fetch "*) listing= ;; *) exec "${realGit}" "$@" ;; esac`,
+      `printf 'argv %s\\n' "$*" >> "${seen}"`,
+      'for arg do case "$arg" in https://*) url=$arg ;; esac; done',
+      "config=0",
+      'for arg do [ "$arg" = -C ] && break; config=$((config + 1)); done',
+      "index=0",
+      'for arg do shift; [ "$index" -lt "$config" ] && set -- "$@" "$arg"; index=$((index + 1)); done',
+      fill("$url", "source"),
+      fill("${url%.git}-moved.git", "moved"),
+      `[ -n "$listing" ] && [ ! -e "${home}/fail-listing" ] && { echo "packet:          git< 1111 HEAD filter" >&2; exit 0; }`,
+      'echo "fatal: stopped by the test" >&2',
+      "exit 128",
+    ].join("\n");
+    const bin = temp.make();
+    writeFileSync(join(bin, "git"), `${networkCommandsResolveTheirCredential}\n`, { mode: 0o755 });
+    const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home, USER_ONLY_SETTING: "1" };
+    return { env, calls, seen: () => readFileSync(seen, "utf8").trim().split("\n") };
+  }
+
+  test("an https fetch signs in with the credential the user's git resolves for that repository, and replays it for that URL only", async () => {
+    const password = ["pretend", "pass", "x"].join("-");
+    const home = credentialHome(`[ "$1" = get ] && [ -n "$USER_ONLY_SETTING" ] && printf 'username=x-access-token\\npassword=${password}\\n'`);
+    expect(await quarantinedFetch("example/tools", sha, temp.make(), { env: home.env })).toEqual({ outcome: "failed", error: "git fetch failed. Hedge hides git's message because it sent your credential for https://github.com/example/tools.git." });
+    expect(readFileSync(home.calls, "utf8")).toBe("get path=example/tools.git\n");
+    const saw = home.seen();
+    expect(saw.filter((line) => line.startsWith("source "))).toEqual(["source username=x-access-token", `source password=${password}`, "source username=x-access-token", `source password=${password}`]);
+    expect(saw.filter((line) => line.startsWith("moved ")).every((line) => line === "moved username=" || line === "moved password=")).toBe(true);
+    expect(saw.filter((line) => line.startsWith("argv ")).some((line) => line.includes(password))).toBe(false);
+  });
+
+  test("a local git step that fails after the credential lookup still shows git's message, since it sent nothing", async () => {
+    const home = credentialHome(`[ "$1" = get ] && printf 'username=x-access-token\\npassword=pretend\\n'`);
+    writeFileSync(join(home.env.HOME, "fail-init"), "");
+    expect(await quarantinedFetch("example/tools", sha, temp.make(), { env: home.env })).toEqual({ outcome: "failed", error: "git init failed: fatal: cannot write the quarantine" });
+  });
+
+  test("a listing that fails after sending the credential hides git's message too", async () => {
+    const home = credentialHome(`[ "$1" = get ] && printf 'username=x-access-token\\npassword=pretend\\n'`);
+    writeFileSync(join(home.env.HOME, "fail-listing"), "");
+    expect(await quarantinedFetch("example/tools", sha, temp.make(), { env: home.env })).toEqual({ outcome: "failed", error: "git ls-remote failed. Hedge hides git's message because it sent your credential for https://github.com/example/tools.git." });
+  });
+
+  test("a token sent as the username with an empty password is replayed as it is", async () => {
+    const home = credentialHome(`[ "$1" = get ] && printf 'username=token-as-user\\npassword=\\n'`);
+    expect(await quarantinedFetch("example/tools", sha, temp.make(), { env: home.env })).toMatchObject({ outcome: "failed" });
+    expect(home.seen().filter((line) => line.startsWith("source ")).slice(0, 2)).toEqual(["source username=token-as-user", "source password="]);
+  });
+
+  test("a helper that declines with quit lets the fetch go on without a credential, and its text stays out of the error", async () => {
+    const secretHelper = `printf 'quit=1\\n' # ${["pretend", "pass", "x"].join("-")}`;
+    const home = credentialHome(`[ "$1" = get ] && ${secretHelper}`);
+    const result = await quarantinedFetch("example/tools", sha, temp.make(), { env: home.env });
+    expect(result).toEqual({ outcome: "failed", error: "git fetch failed: fatal: stopped by the test" });
+    expect(home.seen().some((line) => line.startsWith("source password=") && line !== "source password=")).toBe(false);
+  });
+
+  test("the credential lookup ignores the git config of the repository Hedge runs in", async () => {
+    const password = ["pretend", "pass", "x"].join("-");
+    const home = credentialHome(`[ "$1" = get ] && printf 'username=x-access-token\\npassword=${password}\\n'`);
+    const checkout = temp.make();
+    git(checkout, "init", "-q");
+    git(checkout, "config", "credential.helper", "");
+    const modulePath = join(import.meta.dir, "source-stage.ts");
+    const script = `import { quarantinedFetch } from ${JSON.stringify(modulePath)};
+console.log(JSON.stringify(await quarantinedFetch("example/tools", ${JSON.stringify(sha)}, ${JSON.stringify(temp.make())}, { env: ${JSON.stringify(home.env)} })));`;
+    const runner = Bun.spawn([process.execPath, "-e", script], { cwd: checkout, env: home.env, stdout: "pipe", stderr: "ignore", timeout: 5_000 });
+    expect(JSON.parse(await new Response(runner.stdout).text())).toEqual({ outcome: "failed", error: "git fetch failed. Hedge hides git's message because it sent your credential for https://github.com/example/tools.git." });
+    expect(home.seen().filter((line) => line.startsWith("source password="))).toEqual([`source password=${password}`, `source password=${password}`]);
+  });
+
+  test("after Hedge sends a credential, git's error text stays hidden, since the remote can echo it", async () => {
+    const token = ["pretend", "token", "x"].join("-");
+    const home = credentialHome(`[ "$1" = get ] && printf 'username=${token}\\npassword=\\n'`);
+    const echoing = readFileSync(join(home.env.PATH.split(":")[0]!, "git"), "utf8").replace('echo "fatal: stopped by the test" >&2', 'echo "remote: you sent $HEDGE_SOURCE_USERNAME" >&2');
+    writeFileSync(join(home.env.PATH.split(":")[0]!, "git"), echoing, { mode: 0o755 });
+    expect(await quarantinedFetch("example/tools", sha, temp.make(), { env: home.env })).toEqual({ outcome: "failed", error: "git fetch failed. Hedge hides git's message because it sent your credential for https://github.com/example/tools.git." });
+  });
+
+  test("an explicit empty username and password is replayed, and no helper answer means no replay helper", async () => {
+    const answered = credentialHome(`[ "$1" = get ] && printf 'username=\\npassword=\\n'`);
+    await quarantinedFetch("example/tools", sha, temp.make(), { env: answered.env });
+    expect(answered.seen().filter((line) => line.startsWith("argv ")).every((line) => line.includes("credential.https://github.com/example/tools.git.helper="))).toBe(true);
+    const silent = credentialHome("true", "");
+    writeFileSync(join(silent.env.HOME, ".gitconfig"), "");
+    await quarantinedFetch("example/tools", sha, temp.make(), { env: silent.env });
+    expect(silent.seen().filter((line) => line.startsWith("argv ")).some((line) => line.includes(".helper="))).toBe(false);
+  });
+
+  test("an unreadable include in the user's git config leaves an https fetch anonymous instead of failing it", async () => {
+    const home = credentialHome("true");
+    writeFileSync(join(home.env.HOME, "broken"), "[broken\n");
+    writeFileSync(join(home.env.HOME, ".gitconfig"), `[include]\n\tpath = ${join(home.env.HOME, "broken")}\n`);
+    expect(await quarantinedFetch("example/tools", sha, temp.make(), { env: home.env })).toEqual({ outcome: "failed", error: "git fetch failed: fatal: stopped by the test" });
+  });
+
+  test("a credential helper that hangs is stopped with its process group at the timeout, and the fetch fails", async () => {
+    const root = temp.make();
+    const ready = join(root, "ready");
+    const aliveFifo = join(root, "alive");
+    expect(await Bun.spawn(["mkfifo", ready, aliveFifo]).exited).toBe(0);
+    const waitReady = Bun.spawn(["cat", ready], { stdout: "ignore", stderr: "ignore", timeout: 5_000 });
+    const alive = Bun.spawn(["cat", aliveFifo], { stdout: "ignore", stderr: "ignore", timeout: 5_000 });
+    const home = credentialHome(`(exec 3>"${aliveFifo}"; printf "ok\\n" > "${ready}"; exec sleep 10) &\nwait`);
+    let fire: (() => void) | undefined;
+    const clock: FetchClock = { after(_ms, cb) { fire = cb; return () => { fire = undefined; }; } };
+    const quarantine = temp.make();
+    const pending = quarantinedFetch("example/tools", sha, quarantine, { env: home.env, timeoutMs: 12_000, clock });
+    expect(await waitReady.exited).toBe(0);
+    fire!();
+    expect(await pending).toMatchObject({ outcome: "failed", error: expect.stringContaining("git credential timed out after 12 seconds") });
+    expect(await alive.exited).toBe(0);
+    expect(readdirSync(quarantine)).toEqual([]);
+  });
+
+  test("a long SSH error keeps git's final lines", async () => {
+    const source = served({ "skills/jot/SKILL.md": "x\n" });
+    const refused = join(temp.make(), "refused-ssh");
+    writeFileSync(refused, `#!/bin/sh\necho "ERROR: ${"x".repeat(600)}" >&2\nexit 255\n`, { mode: 0o755 });
+    const result = await quarantinedFetch(source.url, undefined, temp.make(), { env: { ...source.env, GIT_SSH_COMMAND: refused } });
+    expect(result).toMatchObject({ outcome: "failed", error: expect.stringMatching(/fatal: Could not read from remote repository\. Please make sure you have the correct access rights and the repository exists\.$/) });
+  });
+
+  test("a refused SSH sign-in reports the whole of git's message, not its last line", async () => {
+    const source = served({ "skills/jot/SKILL.md": "x\n" });
+    const refused = join(temp.make(), "refused-ssh");
+    const host = ["git", "github.com"].join("@");
+    writeFileSync(refused, `#!/bin/sh\nprintf '${host}: Permission denied (publickey).\\r\\n' >&2\nexit 255\n`, { mode: 0o755 });
+    const result = await quarantinedFetch(source.url, undefined, temp.make(), { env: { ...source.env, GIT_SSH_COMMAND: refused } });
+    expect(result).toEqual({ outcome: "failed", error: `git ls-remote failed: ${host}: Permission denied (publickey). fatal: Could not read from remote repository. Please make sure you have the correct access rights and the repository exists.` });
+  });
+
   test("git config from the caller's environment does not reach the fetch", async () => {
     const source = served({ "skills/jot/SKILL.md": "x\n" });
     const head = git(source.work, "rev-parse", "HEAD");
