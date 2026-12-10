@@ -106,7 +106,8 @@ export const faqTopics: FaqTopic[] = [
       {
         id: "loops-per-repo",
         question: "Can the nightly loops run on more than one repo?",
-        answer: "Yes. Add one entry for each repo to `orchestration.loops`, each with its own project, quality area, critical paths, and signal source.",
+        answer: "Yes. Add one entry for each repo to `orchestration.loops`, each with its own project, quality area, critical paths, signal source, and ledger.",
+        more: ["Each entry needs a `ledger` directory of its own. One entry may leave it out and use `orchestration.loopLedger`."],
       },
       {
         id: "goals-file",
