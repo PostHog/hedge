@@ -248,6 +248,19 @@ describe("message overflow menu", () => {
     expect((await one.slack.interact(menuClick(owner.user, "mute", "1700000002.000200", replyBlocks, { message: { ts: "1700000002.000200", thread_ts: "1700000000.000999", blocks: replyBlocks } }))).status).toBe(400);
   });
 
+  test("falls back to mark_status when muting a live status whose bot_posts row is missing", async () => {
+    const { one, hub, database } = await setup();
+    const id = await mark(one, hub);
+    one.slackApi.answerBot("chat.postMessage", { ok: true, channel, ts: "1700000001.000200" });
+    await write(hub, id, { action: "status", statusKey: statusKey(1), text: "Still running" });
+    const statusBlocks = blocksOf(one.slackApi.callsOf("chat.postMessage").at(-1)?.args);
+    await database`DELETE FROM bot_posts WHERE message_ts = ${"1700000001.000200"}`;
+
+    expect(await clicked(one, "chat.update", () => one.slack.interact(menuClick(owner.user, "mute", "1700000001.000200", statusBlocks)))).toBe(200);
+    expect(await database`SELECT muted FROM muted_threads`).toEqual([{ muted: 1 }]);
+    expect(blocksOf(one.slackApi.callsOf("chat.update").at(-1)?.args)[0]).not.toHaveProperty("accessory");
+  });
+
   test("falls back to ephemeral muted note when a status overflow click carries a stale revision", async () => {
     const { one, hub } = await setup();
     const id = await mark(one, hub);

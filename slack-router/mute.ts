@@ -216,7 +216,8 @@ export function createMuteClicks({ team, key, store, slack, counts, now, monoton
         return answer(200);
       }
       const startedAt = monotonic();
-      const row = await store.answered(store.botPostOf(team, clicked.channel, clicked.ts), clickDeadlineMs).then(
+      const lookup = (async () => (await store.botPostOf(team, clicked.channel, clicked.ts)) ?? (await store.liveStatusByTs(team, clicked.channel, clicked.ts)))();
+      const row = await store.answered(lookup, clickDeadlineMs).then(
         (found) => ({ found }),
         () => undefined,
       );

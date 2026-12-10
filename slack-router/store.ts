@@ -722,6 +722,13 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
         LIMIT 1`;
       return row && { team, channel: row.channel, messageTs, user: row.user_id, rootTs: row.root_ts, kind: row.kind, statusKey: row.status_key, broadcast: Number(row.broadcast) === 1, hasMute: Number(row.has_mute) === 1, createdAt: Number(row.created_at) };
     },
+    async liveStatusByTs(team: string, channel: string, statusTs: string): Promise<{ channel: string; user: string; rootTs: string; kind: "status" } | undefined> {
+      const [row] = await sql<{ channel: string; user_id: string; root_ts: string }[]>`
+        SELECT ${canonicalOf(sql, team, sql`mark_status.channel`)} AS channel, user_id, root_ts FROM mark_status
+        WHERE team = ${team} AND status_ts = ${statusTs} AND state = 'live' AND ${sameCanonical(sql, team, sql`mark_status.channel`, channel)} AND expires_at > CAST(${now()} AS BIGINT)
+        LIMIT 1`;
+      return row && { channel: row.channel, user: row.user_id, rootTs: row.root_ts, kind: "status" };
+    },
     recordAllowPost: ({ team, channel, messageTs, user, mode, rootTs, target }: AllowPost) =>
       begin(async (tx) => {
         await muteLock(tx, team);
