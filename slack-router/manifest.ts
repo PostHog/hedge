@@ -12,7 +12,7 @@ function slackAppManifest(routerUrl: string) {
     display_information: { name: "Hedge", description: "Passes your Slack reactions and mentions to your own Hedge hub." },
     features: {
       bot_user: { display_name: "Hedge", always_online: false },
-      app_home: { home_tab_enabled: true, messages_tab_enabled: true, messages_tab_read_only_enabled: true },
+      app_home: { home_tab_enabled: true, messages_tab_enabled: true, messages_tab_read_only_enabled: false },
       shortcuts: [
         { name: "Send to Hedge thread", type: "message", callback_id: shortcutCallback, description: "Send this message and its thread to an open T3 Code thread." },
         { name: "Send reply to channel", type: "message", callback_id: broadcastReplyCallback, description: "Send a reply your Hedge posted in this thread to the channel too." },
@@ -21,10 +21,10 @@ function slackAppManifest(routerUrl: string) {
     },
     oauth_config: {
       redirect_urls: [`${base.origin}/slack/oauth/callback`],
-      scopes: { bot: ["app_mentions:read", "commands", "reactions:read", "reactions:write", "chat:write"], user: sharedUserScopes },
+      scopes: { bot: ["app_mentions:read", "commands", "im:history", "reactions:read", "reactions:write", "chat:write"], user: sharedUserScopes },
     },
     settings: {
-      event_subscriptions: { request_url: `${base.origin}/slack/events`, bot_events: [...slackEvents.bot, "app_home_opened", "channel_id_changed"], user_events: slackEvents.user },
+      event_subscriptions: { request_url: `${base.origin}/slack/events`, bot_events: [...slackEvents.bot, "app_home_opened", "channel_id_changed", "message.im"], user_events: slackEvents.user },
       interactivity: { is_enabled: true, request_url: `${base.origin}/slack/interactions`, message_menu_options_url: `${base.origin}/slack/interactions` },
       org_deploy_enabled: false,
       socket_mode_enabled: false,

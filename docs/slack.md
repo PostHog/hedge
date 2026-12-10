@@ -585,6 +585,19 @@ Pick an open thread in the dialog, add instructions if you want, and choose
 linked machine, newest first. Type words to filter it by title, machine,
 project, status, or pull request, such as `checkout` or `#123`.
 
+You can also forward a Slack message to the shared Hedge app in a direct
+message. Add text in the forward dialog if you want to pass instructions.
+Hedge replies in that message's thread with a **Choose thread** button. The
+button opens the same picker modal with your instructions filled in, and you
+can edit them before you send. It uses the same `slack.shortcuts` setting and
+hub checks. Hedge posts the delivery confirmation in that direct-message thread
+so it stays visible after you reload Slack.
+Plain top-level direct messages that do not forward a message get a short hint
+at most once a day. Forwarding a message without text (for example, a preview
+restricted by channel permissions) or forwarding more than one message at once
+gets a short refusal. Use **Send to Hedge thread** on the original message
+instead.
+
 ### Turn it on
 
 The shortcut is off by default. To turn it on, set `slack.shortcuts` on the
@@ -682,7 +695,10 @@ the list and the answer show `Open thread` instead. The shortcut posts
 nothing that other people see, and adds no reactions.
 
 The shortcut needs the router's `commands` bot scope, its message shortcut,
-and its options URL. An app made before the shortcut lacks them: run
+and its options URL. Direct-message forwarding also needs
+`messages_tab_read_only_enabled: false`, the `im:history` bot scope, and the
+`message.im` bot event (no new user scope, so existing hub pairings stay
+valid). An app made before these changes lacks them: run
 `bun slack-router/manifest.ts <router address>`, paste the manifest on the
 app's **App Manifest** page, and reinstall the app to the workspace. When
 your hub runs an older Hedge, the dialog says to run `hedge update` first.
