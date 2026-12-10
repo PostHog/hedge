@@ -14,6 +14,7 @@ import { createMuteClicks, isMuteClick } from "./mute.ts";
 import { muteKeyOf } from "./mute-button.ts";
 import { hubFrameBytesLimit } from "./wire.ts";
 import { openStore } from "./store.ts";
+import { createHourReport, hourReportIntervalMs, type Analytics } from "./hour-report.ts";
 import { createSlackSignatures } from "./slack-signature.ts";
 import { botTeamOf, slackBot } from "./slack-api.ts";
 import { defaultLinkHosts } from "./slack-text.ts";
@@ -21,7 +22,7 @@ import { createWrites, statusLimits, writeBudgetMs, type StatusLimits } from "./
 import { createSourceLimit, defaultLimitPerMinute, sourceOf, type LimitedPath, type LimitPerMinute } from "./source-limit.ts";
 
 export type Every = (intervalMs: number, run: () => void) => () => void;
-export type RouterOptions = { signingSecret: string; credentialKey: string; slackApp: SlackAppConfig; botToken: string; slackBotApi?: string; allowVisibleReplies?: boolean; linkHosts?: string[]; team: string; databaseUrl: string; now: () => number; monotonic: () => number; every: Every; log: (line: string) => unknown; clientAddressHeader?: string; limitPerMinute?: LimitPerMinute; introLimit?: IntroLimit; statusLimits?: Partial<StatusLimits> };
+export type RouterOptions = { signingSecret: string; credentialKey: string; slackApp: SlackAppConfig; botToken: string; slackBotApi?: string; allowVisibleReplies?: boolean; linkHosts?: string[]; team: string; databaseUrl: string; now: () => number; monotonic: () => number; every: Every; log: (line: string) => unknown; clientAddressHeader?: string; limitPerMinute?: LimitPerMinute; introLimit?: IntroLimit; statusLimits?: Partial<StatusLimits>; analytics?: Analytics };
 
 export const sweepIntervalMs = 60_000;
 export const markSweepIntervalMs = 60 * 60_000;
@@ -151,6 +152,9 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
     counts.writeFinishedHours();
   });
   const stopSweepingMarks = options.every(markSweepIntervalMs, () => void store.sweep());
+  const analytics = options.analytics;
+  const reportHour = analytics && createHourReport({ analytics, now: options.now, after: once(options.every), counts, funnel: (at) => store.answered(store.funnel(options.team, at)), connectedHubs: () => routes.connected().length });
+  const stopReporting = reportHour ? options.every(hourReportIntervalMs, () => void reportHour()) : () => undefined;
   let stopped = false;
   return {
     url: server.url,
@@ -159,6 +163,7 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
       stopped = true;
       stopSweeping();
       stopSweepingMarks();
+      stopReporting();
       stopPinging();
       server.stop(true);
       void store.close();

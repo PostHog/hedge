@@ -15,7 +15,7 @@ afterEach(() => {
 const hour = 60 * 60_000;
 const team = "T0000000001";
 const user = "U0000000001";
-const zero = { received: {}, signIns: {}, writes: {}, retried: 0, duplicates: 0, pairingsStarted: 0, firstMarks: 0, routed: 0, replayed: 0, dropped: 0, expired: 0, slackRateLimited: 0, sourceLimited: 0, storeFailed: 0, dmFallback: 0 };
+const zero = { received: {}, signIns: {}, writes: {}, retried: 0, duplicates: 0, pairingsStarted: 0, routed: 0, replayed: 0, dropped: 0, expired: 0, slackRateLimited: 0, sourceLimited: 0, storeFailed: 0, dmFallback: 0, analyticsFailed: 0 };
 const logged = (one: Awaited<ReturnType<typeof router>>) => one.logs.map((line) => JSON.parse(line));
 const rateLimitNotice = { type: "app_rate_limited", token: "unused", team_id: team, minute_rate_limited: 1764932400, api_app_id: "A0000000001" };
 
@@ -89,7 +89,7 @@ describe("the hourly counts log", () => {
     expect(logged(one)).toEqual([{ hour: "2026-12-05T10:00:00.000Z", ...zero, received: { reaction_added: 1 }, routed: 1, replayed: 1 }]);
   });
 
-  test("counts the way into Hedge: intro, Home view, pairing started and finished, and the first mark of each pairing, with no Slack ID in the log", async () => {
+  test("counts the way into Hedge: intro, Home view, and pairing started and finished, with no Slack ID in the log, and no first-mark counter", async () => {
     const one = await router();
     await arrivedAfter(one, () => one.slack.send(mentionIn(team, user)), "chat.postEphemeral");
     await arrivedAfter(one, () => one.slack.send(homeOpened(team, user)), "views.publish");
@@ -111,24 +111,9 @@ describe("the hourly counts log", () => {
     await markOnce(again.credential, again.keys);
     one.clock.advance(hour);
     expect(logged(one)).toEqual([
-      { hour: "2026-12-05T10:00:00.000Z", ...zero, received: { app_mention: 1, app_home_opened: 1, reaction_added: 4 }, writes: { "intro ok": 1, "home ok": 1, "pairingNotice ok": 2 }, pairingsStarted: 2, signIns: { signedIn: 2, paired: 2 }, firstMarks: 2, routed: 4, dropped: 1 },
+      { hour: "2026-12-05T10:00:00.000Z", ...zero, received: { app_mention: 1, app_home_opened: 1, reaction_added: 4 }, writes: { "intro ok": 1, "home ok": 1, "pairingNotice ok": 2 }, pairingsStarted: 2, signIns: { signedIn: 2, paired: 2 }, routed: 4, dropped: 1 },
     ]);
     expect(one.logs.join("\n")).not.toMatch(/[TUCW]0{3,}|Ev0|1700000000/);
-  });
-
-  test("a pairing that never marks counts no first mark, and a claim of an older pairing after a newer one counts none either", async () => {
-    const one = await router();
-    const older = await connectPairedHub(one, { team, user, generation: 1 });
-    await pairThroughSlack(one, { team, user });
-    const event = reactionAdded(team, user);
-    await one.slack.send(event);
-    older.hub.ack((await older.hub.nextOf("event")).id);
-    older.hub.claim(event.event_id);
-    expect(await older.hub.nextOf("claimed")).toMatchObject({ granted: true });
-    older.hub.claim(event.event_id);
-    expect(await older.hub.nextOf("claimed")).toMatchObject({ granted: true });
-    one.clock.advance(hour);
-    expect(logged(one)[0]).toMatchObject({ pairingsStarted: 1, signIns: { signedIn: 1, paired: 1 }, firstMarks: 0, routed: 1 });
   });
 
   test("an event pushed out of a full buffer counts as dropped", async () => {

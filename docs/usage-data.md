@@ -200,6 +200,36 @@ Each request carries your IP address, as any web request does. As on the
 site, PostHog uses it to add a location to the event, and the Hedge project
 then drops it.
 
+## The shared Slack router
+
+The shared Slack router, which the Hedge team runs for the Hedge Slack app,
+sends one event an hour to `us.i.posthog.com/batch/`. It counts how many
+people pair the app and use it. It sends totals only: no event names a
+workspace, a person, a channel, or a message. A router that you host
+yourself sends nothing unless you set `HEDGE_ROUTER_POSTHOG_KEY`.
+
+| Event | When | Fields |
+| --- | --- | --- |
+| `slack router hour` | Once an hour while the router runs. | `observed_at`, `pairedPeople`, `firstMarkedPeople`, `markedPeople1d`, `markedPeople7d`, `connectedHubs`. |
+
+- `distinct_id`: `hedge-slack-router`, the same for every event.
+- `$lib`: `hedge-router`.
+- `$process_person_profile`: `false`, so PostHog makes no person profile.
+- `observed_at`: when the router counted.
+- `pairedPeople`: people whose hub the router confirmed at least once. A
+  person whose pairing is revoked still counts. A person revoked before
+  their hub ever connected counts too, since a revocation raises their
+  generation the same way.
+- `firstMarkedPeople`: of them, people whose hub marked a Slack message at
+  least once.
+- `markedPeople1d` and `markedPeople7d`: of them, people whose hub marked a
+  message in the last 24 hours or 7 days.
+- `connectedHubs`: hubs connected to the router when it counted.
+
+To count these, the router keeps two times for each paired person in its
+own database: when their hub first marked a message, and when it last did,
+at most once an hour. It sends neither time.
+
 ## Coming next
 
 Hedge does not send this yet. It is a tracked follow-up, and this page

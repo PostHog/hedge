@@ -28,7 +28,7 @@ async function respond(pr: Checkout, round: string, answers: string) {
 async function panelRejected(pr: Checkout, reason = "the base drops the name the same way\n  and the caller pads it") {
   await pr.hedge("review");
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
-  await respond(pr, "1", [1, 2, 3, 4, 5, 6].map((number) => `${number}. rejected: ${reason}\n`).join(""));
+  await respond(pr, "1", [1, 2, 3, 4].map((number) => `${number}. rejected: ${reason}\n`).join(""));
   return pr.git("rev-parse", "HEAD");
 }
 
@@ -104,7 +104,7 @@ test("a quoted closing tag in an earlier finding cannot end the block of earlier
 });
 
 test("past the cap the prompt keeps the newest answered findings and says how many older ones it left out", async () => {
-  const { pr, reviewer } = await pullRequest(major("greet", "the greeting drops the name ".repeat(80)).replace("COVERED", `- feature.ts:2 | major | Correctness | ${"the farewell drops the name ".repeat(80)} | part by name | anchor: greet\nCOVERED`));
+  const { pr, reviewer } = await pullRequest(major("greet", "the greeting drops the name ".repeat(80)).replace("COVERED", `- feature.ts:2 | major | Correctness | ${"the farewell drops the name ".repeat(80)} | part by name | anchor: greet\n- feature.ts:3 | major | Correctness | ${"the notice drops the name ".repeat(80)} | notify by name | anchor: greet\nCOVERED`));
   await pr.hedge("review");
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   await respond(pr, "1", Array.from({ length: 12 }, (_, index) => `${index + 1}. rejected: ${"a long reason ".repeat(300)}\n`).join(""));
