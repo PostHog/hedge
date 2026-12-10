@@ -134,6 +134,7 @@ a { color: var(--link); font-weight: 600; text-underline-offset: 3px; text-decor
 a:hover { color: var(--link-hover); }
 code { font-family: var(--f-mono); font-size: 0.86em; background: var(--sunk); border: 1px solid var(--line); padding: 0.06em 0.36em; border-radius: 5px; }
 pre code { border: 0; background: none; padding: 0; }
+.band-ink code { background: rgb(255 255 255 / 0.1); border-color: rgb(255 255 255 / 0.22); color: var(--on-ink); }
 button, input { font: inherit; color: inherit; }
 button { cursor: pointer; }
 img, svg { display: block; }
