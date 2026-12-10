@@ -16,7 +16,7 @@ export const muteText = {
 };
 export const unmuteText = {
   notOwner: "Only the person who started this Hedge thread can unmute it.",
-  unmuted: "Unmuted Hedge in this thread. Mention Hedge in the thread to have its T3 thread post again.",
+  unmuted: "Unmuted Hedge. Mention Hedge in the original Slack thread to have its T3 thread post again.",
   expired: "That Unmute button has expired. Choose Mute in this thread from the ... menu of a Hedge reply here to get a new one.",
 };
 export const mutedSuffix = " · Muted";
