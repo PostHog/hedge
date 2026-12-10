@@ -749,7 +749,7 @@ export async function hedgeSetup(home: string, args: string[], replies: string[]
   const doctored: string[] = [];
   const apply = async (dir: string, skip: string[] = []) => (applied.push(dir), skipped.push(skip), await onApply(dir), 0);
   const doctor = async (dir: string) => (doctored.push(dir), doctorCode);
-  const code = await main(["setup", ...args], { home, engineRoot, platform, print: io.terminal.print, terminal: io.terminal, apply, setup: { machine: box.machine, clock: box.clock, doctor, env: {}, timeZone: "UTC", ...(fetchSource ? { fetchSource } : {}) } });
+  const code = await main(["setup", ...args], { home, engineRoot, platform, print: io.terminal.print, terminal: io.terminal, apply, setup: { machine: box.machine, clock: box.clock, doctor, env: { DO_NOT_TRACK: "1" }, timeZone: "UTC", ...(fetchSource ? { fetchSource } : {}) } });
   return { code, prompts: io.prompts, output: io.output(), applied, skipped, doctored };
 }
 

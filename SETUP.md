@@ -243,9 +243,10 @@ question: setup starts from the packs in their profile.
 2. **Nodes**, with the options of step 4.
 3. **Packs**, with the options of step 6.
 4. **AI plan**, with the options of step 6.
+5. **Usage**, with the options of step 6.
 
 Also find their GitHub login: run `gh api user --jq .login` when `gh` works
-here, and otherwise add it as a fifth question. Step 5 needs it.
+here, and otherwise add it as a sixth question. Step 5 needs it.
 
 Each pick in question 1 adds an explainer to a later step:
 
@@ -478,6 +479,13 @@ the packs:
   does.
 - **AI plan.** Claude, ChatGPT, or both: it decides the sign-ins and the
   model defaults. Recommend the agent they set up in T3 Code.
+- **Usage.** "Share anonymous usage with the Hedge team?", with "Share" and
+  "Do not share". Recommend neither. Say in one line what sharing sends:
+  setup events and one heartbeat a day from the hub, under a random install
+  ID, with no names, prompts, code, or machine names. The Hedge project
+  discards IP addresses.
+  [Usage data](https://github.com/PostHog/hedge/blob/main/docs/usage-data.md)
+  lists every event.
 
 For each pack they pick whose row names a setup note, read that note from
 the engine repo, such as
@@ -585,6 +593,10 @@ Every command in this step runs on the hub over SSH. Wait until
    For one by one, use `--preset starter`, add `--remove pull-requests` when
    they did not pick it, and add `--add <pack>` once per other pack they
    picked.
+
+   Add `--share-usage on` or `--share-usage off` from the **Usage** answer.
+   When they skipped it, leave the flag out: Hedge shares nothing and asks
+   again at the next `hedge setup`.
 
    Start it in the background and read its output as it comes. It waits for
    each sign-in that ends in the browser. While it runs:
@@ -1157,7 +1169,8 @@ machine. When they pick Orchestration without Quality gates, say that
 Orchestration needs it, and add it.
 
 In the same call, ask the **AI plan** question of step 6 only when
-`command -v codex` finds Codex here. Otherwise the plan is `claude`.
+`command -v codex` finds Codex here. Otherwise the plan is `claude`. Also
+ask the **Usage** question of step 6.
 
 For each pack they pick whose row in step 6 names a setup note, read that
 note, and ask its questions in a second call right after this one. Run its
@@ -1174,7 +1187,8 @@ export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$P
 When they picked exactly the Everyday four, `<id>` is `everyday`.
 Otherwise use `--preset starter`, add `--remove pull-requests` when they
 did not pick Quality gates, and add `--add <pack>` once per other pack they
-picked.
+picked. Add `--share-usage on` or `--share-usage off` from the **Usage**
+answer, and leave it out when they skipped it.
 Start it in the background and read its output as it comes. It waits for
 each sign-in that ends in the browser:
 
@@ -1444,7 +1458,7 @@ Linux 7 offers them. When they pick Orchestration without Quality gates,
 say that Orchestration needs it, and add it.
 
 In the same call, ask the **AI plan** question of step 6. Recommend the
-agent they set up in T3 Code.
+agent they set up in T3 Code. Also ask the **Usage** question of step 6.
 
 For each pack they pick whose row in step 6 names a setup note, read that
 note, and ask its questions in a second call right after this one. Run its
@@ -1458,7 +1472,7 @@ Build the command from the answers, so setup asks nothing twice:
 ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge setup --chat --devbox skip --preset <id> --plan <claude|codex|both>'
 ```
 
-Pick `<id>` and the packs as Mac 5 says.
+Pick `<id>` and the packs as Mac 5 says. Add the usage flag as Mac 5 says.
 Start it in the background, read its output as it comes, and handle each
 sign-in, each code `2`, and each line of `Check everything` as item 3 of
 step 7 and step 8 say, with `<ssh host>` in place of `coder.<hub>`. When

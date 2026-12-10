@@ -98,6 +98,14 @@ describe("cron jobs on Linux", () => {
     expect(readFileSync(join(home, ".local/state/hedge/jobs/odd.log"), "utf8")).toBe("50%|a\\%b|two\nlines|it's|");
   });
 
+  test("a launcher marks what it runs as a job, so the hedge it runs does not count as someone using Hedge", async () => {
+    const home = temp.make("home-");
+    const job: PackJob = { id: "marked", command: ["/bin/sh", "-c", 'printf %s "$HEDGE_JOB"'], schedule: { every: "1h" } };
+    await apply(plan("linux", [job]), { home, adapters: [crontab("").adapter] });
+    expect((await spawnAsync(["/bin/sh", join(home, ".local/state/hedge/jobs/marked.sh")], { env: { PATH: "/usr/bin:/bin" } })).exitCode).toBe(0);
+    expect(readFileSync(join(home, ".local/state/hedge/jobs/marked.log"), "utf8")).toBe("1");
+  });
+
   test("replaces the crontab line that Hedge wrote before the rename, and keeps no second line for the job", async () => {
     const home = temp.make("home-");
     const job: PackJob = { id: "odd", command: ["true"], schedule: { every: "15m" } };

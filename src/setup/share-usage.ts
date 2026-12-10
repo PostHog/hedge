@@ -1,0 +1,95 @@
+import type { Send } from "../usage/batch.ts";
+import { consentOf, doNotTrack, readInstall, recordInstallEvent, saveConsent, sendInstallEvents, type Consent, type InstallFacts } from "../usage/install.ts";
+import type { Step } from "./runner.ts";
+import type { Terminal } from "./terminal.ts";
+
+export const consentStepId = "share-usage";
+export const startedId = "started";
+
+const startedSendMs = 3_000;
+const endSendMs = 10_000;
+const docs = "https://github.com/PostHog/hedge/blob/main/docs/usage-data.md";
+
+export type SetupUsageOptions = {
+  home: string;
+  env: Record<string, string | undefined>;
+  send: Send;
+  terminal: Terminal;
+  answer?: Consent;
+  nonInteractive: boolean;
+  besideHub: boolean;
+  resumed: boolean;
+  facts(): Promise<InstallFacts>;
+  now(): Date;
+  /** Saves the done list with the run's started mark, or without it. */
+  mark(started: boolean): Promise<void>;
+};
+
+export function setupUsage(options: SetupUsageOptions) {
+  let started = options.resumed;
+  const sleep = (ms: number) => Bun.sleep(ms);
+  const record = async (event: string, properties: Record<string, unknown>, change?: Parameters<typeof recordInstallEvent>[7]) => recordInstallEvent(options.home, event, properties, await options.facts(), options.env, options.now(), sleep, change);
+  const send = (timeoutMs: number) => sendInstallEvents(options.home, options.send, options.env, timeoutMs).catch(() => 0);
+  const begin = async () => {
+    if (started || consentOf(options.home, options.env) !== "on") return;
+    if (!(await record("hedge setup started", {}, (state) => ({ ...state, setupStartedAt: options.now().toISOString() })))) return;
+    started = true;
+    await options.mark(true);
+    await send(startedSendMs);
+  };
+  const asked = !options.besideHub && (options.answer !== undefined || (!options.nonInteractive && consentOf(options.home, options.env) === undefined));
+  const step: Step = {
+    id: consentStepId,
+    title: "Share usage with the Hedge team",
+    minutes: 0.5,
+    kind: "question",
+    async run() {
+      const wanted = options.answer ?? (await askConsent(options.terminal));
+      if (wanted === undefined) return options.terminal.print("  · Not answered: Hedge shares nothing, and asks again at the next hedge setup.");
+      const saved = await saveConsent(options.home, wanted, options.env, sleep);
+      options.terminal.print(saved === "on" ? "  ✓ Hedge shares anonymous usage with the Hedge team" : `  ✓ Hedge shares no usage with the Hedge team${doNotTrack(options.env) ? ", because DO_NOT_TRACK is set" : ""}`);
+      await begin();
+    },
+  };
+  return {
+    steps: (): Step[] => (asked ? [step] : []),
+    started: () => started,
+    begin: () => (asked ? Promise.resolve() : begin()),
+    async finished(properties: { packs: string[]; posthog_team_pack: boolean }) {
+      if (!started) return;
+      const startedAt = Date.parse(readInstall(options.home).setupStartedAt ?? "");
+      const duration = Number.isNaN(startedAt) ? 0 : Math.max(0, Math.round((options.now().getTime() - startedAt) / 1000));
+      await record("hedge setup finished", { ...properties, duration_s: duration }, ({ setupStartedAt: _done, ...state }) => state);
+      started = false;
+      await options.mark(false);
+    },
+    async failed(stepId: string | undefined, posthogTeamPack: boolean) {
+      if (started) await record("hedge setup failed", { step: failedCategory(stepId), posthog_team_pack: posthogTeamPack });
+    },
+    flush: () => send(endSendMs),
+  };
+}
+
+async function askConsent(terminal: Terminal): Promise<Consent | undefined> {
+  terminal.print("? Share anonymous usage with the Hedge team?");
+  terminal.print("  Hedge sends when setup starts, finishes, or fails, and one heartbeat a day, under a random install ID.");
+  terminal.print("  It sends no names, prompts, code, or machine names, and the Hedge project discards IP addresses.");
+  terminal.print("  This is apart from the Usage events workflow, which sends to an analytics project of your own.");
+  terminal.print(`  Every event and field: ${docs}`);
+  for (;;) {
+    const reply = (await terminal.ask("  Share usage? (y/n, or ↵ to decide later) ")).trim().toLowerCase();
+    if (reply === "") return undefined;
+    if (reply === "y" || reply === "yes") return "on";
+    if (reply === "n" || reply === "no") return "off";
+  }
+}
+
+export function failedCategory(stepId: string | undefined): "profile" | "signin" | "devbox" | "packs" | "apply" | "other" {
+  if (stepId === undefined) return "other";
+  if (stepId === "profile" || stepId === "setting:base.profileOwner") return "profile";
+  if (["github", "claude", "chatgpt"].includes(stepId) || stepId.startsWith("human:") || stepId.endsWith(":optional")) return "signin";
+  if (stepId === "devbox" || stepId.startsWith("devbox:")) return "devbox";
+  if (stepId === "packs" || stepId === "plans" || stepId.startsWith("setting:")) return "packs";
+  if (stepId === "apply" || stepId === "apply-codex" || stepId === "check" || stepId.startsWith("check:")) return "apply";
+  return "other";
+}

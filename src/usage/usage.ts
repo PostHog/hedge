@@ -60,6 +60,9 @@ export function track(home: string, event: string, properties: UsageProperties =
 export const forwardedMark = "HEDGE_FORWARDED";
 export const legacyForwardedMark = "FLEET_FORWARDED";
 
+/** Set in the environment of each timed job that the scheduler starts, so a job never counts as a person or agent using Hedge. */
+export const jobMark = "HEDGE_JOB";
+
 /** subcommands: the command's own first words. Any other first argument, such as a host, stays on the machine. */
 export function trackCommand(home: string, command: string, args: string[], subcommands: readonly string[], env: Env = Bun.env, interactive?: boolean): void {
   if (env.HEDGE_PROFILE_DIR || env[forwardedMark]) return;

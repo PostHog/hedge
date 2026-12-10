@@ -1,7 +1,8 @@
 import { appendFileSync, existsSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { postBatch, type Send } from "../../../src/usage/batch.ts";
 import { arrivingPath, hostSetting, projectKeySetting, sendingPath, spoolPath, type UsageLine } from "../../../src/usage/usage.ts";
 
-export type FlushIo = { home: string; settings: Record<string, unknown>; send: typeof fetch; print(line: string): void };
+export type FlushIo = { home: string; settings: Record<string, unknown>; send: Send; print(line: string): void };
 type Destination = { host: string; projectKey: string };
 
 const usage = "Usage: hedge usage flush  Send the spooled usage events to your analytics project";
@@ -37,7 +38,7 @@ export async function flush(home: string, to: Destination, io: Pick<FlushIo, "se
     timestamp: line.timestamp,
     properties: { ...line.properties, distinct_id: `hedge-${line.properties.machine ?? "unknown"}`, $process_person_profile: false, $lib: "hedge" },
   }));
-  if (batch.length) await post(to, JSON.stringify({ api_key: to.projectKey, batch }), io);
+  if (batch.length) await postBatch(to.host, JSON.stringify({ api_key: to.projectKey, batch }), io.send);
   rmSync(sending, { force: true });
   return batch.length;
 }
@@ -61,16 +62,4 @@ function readLines(text: string): UsageLine[] {
       return [];
     }
   });
-}
-
-async function post(to: Destination, body: string, io: Pick<FlushIo, "send">) {
-  let problem = "";
-  try {
-    const response = await io.send(`${to.host}/batch/`, { method: "POST", headers: { "Content-Type": "application/json" }, body, signal: AbortSignal.timeout(15_000) });
-    if (response.ok) return;
-    problem = `answered ${response.status}`;
-  } catch (error) {
-    problem = `did not answer (${(error as Error).message})`;
-  }
-  throw new Error(`${to.host} ${problem}. The events stay in the spool for the next flush.`);
 }

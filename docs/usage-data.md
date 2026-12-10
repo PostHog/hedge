@@ -1,7 +1,8 @@
 # Usage data
 
 Hedge sends a small set of usage events to one PostHog project that the
-Hedge team owns. The team uses them to see how many people find Hedge, set
+Hedge team owns: the Hedge site sends some, and the `hedge` command sends
+some when you agree. The team uses them to see how many people find Hedge, set
 it up, and keep using it. This page lists every event and every field.
 When Hedge starts to send a new event or field, this page changes in the
 same pull request.
@@ -108,29 +109,101 @@ When you leave a page before posthog-js loads, that page sends no
 
 Each request also carries what any web request carries: your IP address,
 and your browser's user agent and language in the request headers. PostHog
-keeps the IP address with the event, and uses it to add your country,
-region, city, postal code, time zone, and an approximate location to the
-event.
+uses the IP address to add your country, region, city, postal code, time
+zone, and an approximate location to the event. The Hedge project discards
+client IP data, so PostHog then drops the IP address and does not store it
+with the event.
+
+## The Hedge CLI
+
+The `hedge` command sends events only when you agree to share usage with
+the Hedge team. Until you answer, and after you say no, it sends nothing.
+
+### Your answer
+
+- `hedge setup` asks once, in its first step: "Share anonymous usage with
+  the Hedge team?" No answer is chosen for you. Press ↵ to decide later:
+  Hedge shares nothing and asks again at the next `hedge setup`. When an
+  agent sets Hedge up in a chat, it asks you with its question tool and
+  passes your answer as `--share-usage on` or `--share-usage off`.
+- On a machine that ran Hedge before this question existed, the first new
+  agent session asks you once, with the agent's question tool. When you
+  skip it, Hedge does not ask again on its own.
+- Change your answer at any time with `hedge share-usage on` or
+  `hedge share-usage off`. `hedge share-usage` prints the answer. `off`
+  also deletes the events that wait to be sent.
+- When `DO_NOT_TRACK` is set to `1` or `true` in the environment of
+  `hedge setup` or `hedge share-usage`, Hedge saves the answer as off. The
+  scheduled jobs do not see your shell's environment, so the saved answer
+  is what keeps them quiet. A Mac does not pass `DO_NOT_TRACK` to a setup
+  that runs on the hub over SSH: answer no to the question there.
+- Hedge asks and reports only on the hub, or on a machine without a hub. A
+  node beside the hub never asks and never sends.
+- This is apart from the Usage events workflow, which sends command counts
+  to an analytics project that you name. Sharing usage sends to the Hedge
+  team's project.
+
+### The install ID
+
+When you first say yes, Hedge makes a random ID, the install ID, and keeps
+it next to your answer in `~/.local/state/hedge/install.json` on the
+machine. It is not your GitHub login, your email, or the name of the
+machine, and it never goes into your profile repo. Every event from the
+machine carries it, so the Hedge team can count installs, not people: a
+rebuilt hub or a second profile counts again. Saying no and later yes keeps
+the same ID.
+
+### Events
+
+| Event | When | Fields |
+| --- | --- | --- |
+| `hedge setup started` | Right after you say yes in `hedge setup`, or when a later `hedge setup` starts. A setup that resumes after a stop or a pause sends no second one. | Only the fields every CLI event carries, without `posthog_team_pack`, since setup can turn on the team pack after this. |
+| `hedge setup finished` | `hedge setup` ends with every step done. | `packs`: the packs the machine uses. `duration_s`: the seconds since the run's `hedge setup started`. |
+| `hedge setup failed` | A setup step stops with an error. A setup that stops for an answer it still needs, or that you stop, sends none. | `step`: what kind of step failed: `profile`, `signin`, `devbox`, `packs`, `apply`, or `other`. Never the step's own name, since that can hold a host name or a pack name. |
+| `hedge heartbeat` | Once a day per UTC date, from the `usage-heartbeat` job of the Usage heartbeat workflow, between 00:00 and 05:59 UTC. | `packs`: the packs the machine uses. `slack_paired`: whether the Slack pack is on and paired with the shared Hedge Slack app. `active`: whether a person or an agent ran a `hedge` command on the machine in the last 24 hours. |
+
+`packs` lists the name of each pack that comes with Hedge itself, such as
+`base` or `slack`. Every pack from another source, such as a team pack or
+your own, counts as one entry, `custom`.
+
+`active` comes from a time stamp that Hedge writes when a `hedge` command
+starts, at most once an hour. A command that a scheduled job runs, and a
+command that a node forwards to the hub, do not write it. A scheduled T3
+Code task runs an agent, so a `hedge` command from it counts. Work on the
+nodes alone is not seen.
+
+### Fields every CLI event carries
+
+- `distinct_id`: the install ID.
+- `engine_version`: the Hedge release at the engine's commit, or the first
+  12 characters of the commit.
+- `os`: `linux` or `darwin`.
+- `role`: `hub` on the hub, else `single`. A machine that becomes the hub
+  after setup, with `hedge hub here`, sends its setup events as `single`.
+- `posthog_team_pack`: whether the machine uses at least one pack from the
+  PostHog team source, `PostHog/fleet-posthog`. It shows the reach of that
+  pack, not who works at PostHog.
+- `$lib`: `hedge`.
+- `$process_person_profile`: `false`, so PostHog makes no person profile.
+- `timestamp`: the time Hedge recorded the event.
+
+### How Hedge sends them
+
+Hedge keeps the events in `~/.local/state/hedge/install-events.jsonl` until
+they are sent, apart from the Usage events workflow's file. It sends them
+to `https://us.i.posthog.com/batch/` with the Hedge project's public key.
+`hedge setup` tries to send `hedge setup started` at once, for up to three
+seconds, and sends what is left when it ends. The heartbeat job sends what
+is left each day. When a send fails, the events wait for the next one.
+
+Each request carries your IP address, as any web request does. As on the
+site, PostHog uses it to add a location to the event, and the Hedge project
+then drops it.
 
 ## Coming next
 
-Hedge sends none of these yet. Each one is a tracked follow-up, and this
-page lists its fields when it ships.
-
-**Install events.** These are opt-in: the Hedge CLI sends none of them until
-you agree to share usage.
-
-- Setup started, and setup finished.
-- The first build.
-- A pack added or removed.
-- A machine added.
-- `hedge doctor` failed.
-- A daily heartbeat from each machine.
-
-Each event carries an anonymous install ID: a random ID that Hedge makes on
-the machine. It is not your GitHub login, your email, or the name of the
-machine. To turn the events off, run `hedge set base.shareUsage=off`, or set
-`DO_NOT_TRACK=1` in your environment.
+Hedge does not send this yet. It is a tracked follow-up, and this page
+lists its fields when it ships.
 
 **`hedge feedback`.** This command sends a message that you write to the
 Hedge team. It shows you each message first and sends it only after you

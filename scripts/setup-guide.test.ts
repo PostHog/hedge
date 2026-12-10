@@ -5,6 +5,7 @@ import { main } from "../src/cli.ts";
 import { loadPacks } from "../src/pack/manifest.ts";
 import { fetchSource } from "../src/pack/sources.ts";
 import { sourceCache } from "../src/setup/setup.ts";
+import { parseSetupFlags } from "../src/setup/flags.ts";
 import { saveMachine } from "../src/profile/profile.ts";
 import { profilePath } from "../src/setup/profile.ts";
 import { devboxesOf } from "../packs/hub/lib/machine.ts";
@@ -849,6 +850,15 @@ describe("the end of each setup path in the agent setup guide", () => {
       shipsAddMachine: linked.includes("packs/base/skills/add-hedge-machine/SKILL.md"),
     }).toEqual({ overview: "packs/base/skills/hedge/SKILL.md", linked: true, noNode: [true, true], macLinux: [[true, true], [true, true]], shipsAddMachine: true });
   });
+});
+
+test("the hub, Mac, and Linux paths ask the usage question with no recommended answer, and pass the answer as a flag setup takes", () => {
+  expect(words(step(6))).toContain('- **Usage.** "Share anonymous usage with the Hedge team?", with "Share" and "Do not share". Recommend neither.');
+  expect(words(step(2))).toContain("**Usage**, with the options of step 6.");
+  for (const path of [macPath(), linuxPath()]) expect(words(path)).toContain("Also ask the **Usage** question of step 6.");
+  for (const path of [step(7), macPath()]) expect(words(path)).toContain("Add `--share-usage on` or `--share-usage off` from the **Usage**");
+  expect(words(linuxPath())).toContain("Add the usage flag as Mac 5 says.");
+  expect(["on", "off"].map((answer) => parseSetupFlags(["--chat", "--share-usage", answer]).shareUsage)).toEqual(["on", "off"]);
 });
 
 describe("the Linux path of the agent setup guide", () => {

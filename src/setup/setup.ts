@@ -3,7 +3,7 @@ import { loadPacks } from "../pack/manifest.ts";
 import { branchRef, cachedSource, fetchSource } from "../pack/sources.ts";
 import { trustClassOf } from "../pack/source-gate.ts";
 import type { AiPlan, AvailableSource, FetchedSource, KnownMachine, PackSetting, Plan, Preset, Profile, ProfileSource, SetupProgress, SourceRef } from "../pack/types.ts";
-import { asDevbox, divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
+import { asDevbox, besideTheHub, divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
 import { anchoredProfileSource } from "../profile/profile-source.ts";
 import { resolve } from "../reconciler/resolve.ts";
 import { defaultPlan, defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
@@ -20,6 +20,9 @@ import { runSteps, type Step } from "./runner.ts";
 import { chatgptSignIn, claudeSignIn, githubSignIn, memberSources, teamSources } from "./signins.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
 import { openTimings } from "./timings.ts";
+import { consentStepId, setupUsage, startedId } from "./share-usage.ts";
+import type { Send } from "../usage/batch.ts";
+import { doNotTrack, engineVersion, packFacts, roleOf, saveConsent } from "../usage/install.ts";
 
 export type SetupOptions = {
   home: string;
@@ -37,6 +40,8 @@ export type SetupOptions = {
   /** The environment the standalone check reads, and that tells a Coder workspace apart. */
   env?: Record<string, string | undefined>;
   clock?: { now(): number };
+  /** Sends the usage events of a person who agreed to share them. */
+  send?: Send;
 };
 
 /** Steps that run again when the command changes an answer: the profile saves it, apply puts it on this machine, and the check confirms it. */
@@ -47,6 +52,8 @@ const checked = (done: string[] = []) => done.some((id) => id === "check" || id.
 export const sourceCache = (home: string) => join(home, ".local", "share", "hedge", "sources");
 
 export async function setup(args: string[], options: SetupOptions): Promise<number> {
+  const env = options.env ?? process.env;
+  if (doNotTrack(env)) await saveConsent(options.home, "off", env, Bun.sleep);
   const clock = options.clock ?? Date;
   let waits = 0;
   const terminal: Terminal = { ...options.terminal, ask: (prompt) => (waits++, options.terminal.ask(prompt)) };
@@ -55,7 +62,8 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const unfinished = Boolean(machine.setup?.done.length) && !checked(machine.setup?.done);
   const box: Machine = { ...realMachine, ...options.machine };
   if (machine.profileDir) await fastForward(box, options.home, machine.profileDir, terminal.print);
-  const progress = { done: machine.setup?.done ?? [], draft: machine.profileDir ? profileDraft(await loadProfile(machine.profileDir)) : withInferred(machine.setup ?? { done: [] }) };
+  const savedProfile = machine.profileDir ? await loadProfile(machine.profileDir) : undefined;
+  const progress = { done: (machine.setup?.done ?? []).filter((id) => id !== consentStepId), draft: savedProfile ? profileDraft(savedProfile) : withInferred(machine.setup ?? { done: [] }) };
   const profileSource = machine.profileDir ? await anchoredProfileSource(machine.profileSource, machine.profileDir) : machine.profileSource;
   if (profileSource) machine.profileSource = profileSource;
   const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft, profileSource), options.home);
@@ -90,6 +98,22 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     terminal.print(`hedge setup: ${error.message}`);
     return 2;
   }
+  const usage = setupUsage({
+    home: options.home,
+    env,
+    send: options.send ?? fetch,
+    terminal,
+    ...(flags.shareUsage ? { answer: flags.shareUsage } : {}),
+    nonInteractive: flags.nonInteractive,
+    besideHub: savedProfile !== undefined && besideTheHub(savedProfile, machine.name, machine.os),
+    resumed: progress.done.includes(startedId),
+    facts: async () => ({ role: roleOf(machine.profileDir ? await loadProfile(machine.profileDir).catch(() => ({})) : {}, machine), os: machine.os, engineVersion: engineVersion(options.engineRoot) }),
+    now: () => new Date(clock.now()),
+    async mark(started) {
+      progress.done = withStarted(progress.done.filter((id) => id !== startedId), started);
+      await remember();
+    },
+  });
   const appliedWhole = checked(progress.done) && !progress.done.includes("apply-codex");
   const planDefault = defaultPlan(box);
   const context: QuestionContext = {
@@ -216,21 +240,26 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       devboxes: machine.devboxes ?? [],
       doctor: () => (machine.profileDir && options.doctor ? options.doctor(machine.profileDir) : Promise.resolve(1)),
     });
-  const steps = () => [...setupSteps(context, machine, options, human, addTeamSources, (codexOnly) => [...profile(), ...applySteps(appliedWhole ? [] : codexOnly)], devbox), later(check())];
+  const steps = () => [...usage.steps(), ...setupSteps(context, machine, options, human, addTeamSources, (codexOnly) => [...profile(), ...applySteps(appliedWhole ? [] : codexOnly)], devbox), later(check())];
   const timings = openTimings(options.home, clock.now(), unfinished);
+  let failedStep: string | undefined;
   try {
+    await usage.begin();
     const result = await runSteps(steps, {
       terminal,
       clock,
       waits: () => waits,
-      record: (step) => timings.record(step),
+      record(step) {
+        if (step.outcome === "failed") failedStep = step.id;
+        return timings.record(step);
+      },
       async usable(later) {
         await timings.usable(clock.now());
         if (later.length) terminal.print(`\n✓ Ready to use. Start a new thread in T3 Code now. Setup goes on with: ${later.join(", ")}.`);
       },
       done: progress.done,
       async save(done) {
-        progress.done = done.filter((id) => !unsettled.has(id));
+        progress.done = withStarted(done.filter((id) => !unsettled.has(id)), usage.started());
         await remember();
       },
     });
@@ -250,17 +279,34 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       usableSeconds: usableSeconds(readTimings(options.home)),
     };
     for (const line of doneScreen(summary)) terminal.print(line);
+    await usage.finished(packFacts(plan, profile.sources));
     return 0;
   } catch (error) {
     if (error instanceof FlagError) {
       terminal.print(`hedge setup: ${error.message}`);
       return 2;
     }
-    if (!(error instanceof Stopped)) throw error;
+    if (!(error instanceof Stopped)) {
+      await usage.failed(failedStep, usesTeamPack(context, machine));
+      throw error;
+    }
     const next = steps().find((step) => !progress.done.includes(step.id));
     terminal.print("");
     terminal.print(`Stopped. Run hedge setup again to pick up${next ? ` at ${next.title}` : ""}.`);
     return 130;
+  } finally {
+    await usage.flush();
+  }
+}
+
+const withStarted = (done: string[], started: boolean) => (started && !done.includes(startedId) ? [...done, startedId] : done);
+
+function usesTeamPack(context: QuestionContext, machine: KnownMachine) {
+  try {
+    const { profile, plan } = planFor(context, machine);
+    return packFacts(plan, profile.sources).posthog_team_pack;
+  } catch {
+    return false;
   }
 }
 
