@@ -1075,23 +1075,29 @@ test("a panel without a Correctness lens has its first lens other than Sweep wri
   }
 });
 
-test("a rerun of failed lenses keeps the TESTS block on the lens that had it, whatever order --lens names them in", async () => {
+test("a rerun of a failed lens keeps the TESTS block on the finished lens that had it, whatever order --lens names them in", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
   const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "greet");
   await pr.commit("feature.txt", "greet the member\n");
-  const reviewer = fakeModel(pr, "REVIEWER", "Looks fine to me.");
+  const reviewer = fakeModel(pr, "REVIEWER", clean);
+  const answering = pr.env.HEDGE_PROOF_REVIEWER!;
+  pr.env.HEDGE_PROOF_REVIEWER = `prompt=$(cat); if printf '%s\\n' "$prompt" | grep -qx 'Lens: Risk'; then echo 'Looks fine to me.'; else printf '%s\\n' "$prompt" | ${answering}; fi`;
   const fixes = ["--scope", "fixes", "--base", reviewed];
   await pr.hedge("review", "--lens", "design", "--lens", "risk", ...fixes);
-  expect((await pr.hedge("review", "--wait")).code).toBe(1);
-  const firstRun = reviewer.prompts().length;
+  const failed = await pr.hedge("review", "--wait");
+  expect(failed.output).toContain("design: done");
+  expect(failed.output).toContain("risk: failed");
+  const [design] = reviewer.prompts();
 
-  reviewer.answer(clean);
+  pr.env.HEDGE_PROOF_REVIEWER = answering;
   await pr.hedge("review", "--lens", "risk:same", "--lens", "design", ...fixes);
-  const briefs = briefsByLens(reviewer.prompts().slice(firstRun));
+  const [risk, ...others] = reviewer.prompts().slice(1);
 
-  expect(briefs.Design).toContain(testsBlock);
-  expect(briefs.Risk).not.toContain("TESTS:\n");
-  expect(briefs.Risk).toContain("The Design lens alone reports a test");
+  expect(others).toEqual([]);
+  expect(design).toContain(testsBlock);
+  expect(risk).toContain("Lens: Risk\n");
+  expect(risk).not.toContain("TESTS:\n");
+  expect(risk).toContain("The Design lens alone reports a test");
 });
