@@ -146,7 +146,7 @@ export const triageRule = `Triage each finding by this rule:
 - After read 2, add no new mechanism for a finding: revert the fix, cut the scope, or answer known.
 - Fix everything from one read, get CI green on it, then run one verify read.
 - NOTES, minors, nits, and TESTS items after round 1 need no answer.
-- At the cap, revert the failed fix or list the major under Known issues; an open blocker is one question to the user, and in mode full gets one closing read, then a cut or a close. After a revert, answer the original finding again.`;
+- At the cap, revert the failed fix or list the major under Known issues; an open blocker is one question to the user, and in mode full gets one closing read, then a close. After a revert, answer the original finding again.`;
 
 export function answerNumbers(findings: string) {
   const items = reviewedItems(findings);
@@ -211,8 +211,10 @@ export function earlierAnswers(reads: FinishedRead[], cap: number) {
 
 const majorItem = /^\s*(?:[-*]|\d+[.)])\s+(?:[^|\n]*\|)?\s*\**major\**\s*\|/i;
 
+export const isBlockerItem = (finding: Item) => !finding.headed && !majorItem.test(finding.text) && !answerFree(finding);
+
 export const knownBlockers = (findings: string, responses: string) =>
-  answeredFindings(findings, responses).findings.flatMap((finding, index) => finding.answer?.verdict === "known" && !finding.headed && !majorItem.test(finding.text) && !answerFree(finding) ? [index + 1] : []);
+  answeredFindings(findings, responses).findings.flatMap((finding, index) => finding.answer?.verdict === "known" && isBlockerItem(finding) ? [index + 1] : []);
 
 export const locations = (text: string) => [...text.matchAll(/(?<![\w./-])([\w./-]+:\d+)(?![\w:])/g)].map((match) => match[1]!);
 

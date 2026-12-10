@@ -10,17 +10,17 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 - In mode full, a pull request whose review cap is spent while its latest
   read found blockers gets one closing read. Fix each blocker with a test in
-  a local commit, answer each blocker `fixed`, and run
+  a local commit, answer each blocker `fixed` or `rejected`, and run
   `hedge proof review --scope final` on that commit before you push it. The
   push then carries the read.
 - Only a final read that hedge runs takes it, never `review-start` or a
-  panel. It counts against the budget and never refills: a dropped or
-  retried closing read, or one under another spelling of the repository,
-  spends it.
+  panel. It counts against the budget and never refills: a dropped closing
+  read, or one under another spelling of the repository, spends it. One
+  that gave no answer runs again on the same commit. Only a thread in mode
+  full runs it, and only hedge captures its answer.
 - Past the closing read, or when it does not apply, the refusal in mode full
-  says how to end the pull request without the user: cut the commits that
-  hold the open blocker, else close the pull request with a follow-up issue
-  that says to reopen it. It no longer prints the review-round card. Modes
+  says how to end the pull request without the user: close it with a
+  follow-up issue that says to reopen it. It no longer prints the review-round card. Modes
   auto and supervised do not change.
 
 ### `scripts/proof-eval.ts` grades each blocking item with a model
