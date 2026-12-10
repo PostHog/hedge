@@ -1074,3 +1074,24 @@ test("a panel without a Correctness lens has its first lens other than Sweep wri
     expect(other).toContain("The Design lens alone reports a test that breaks the outside-in test rule");
   }
 });
+
+test("a rerun of failed lenses keeps the TESTS block on the lens that had it, whatever order --lens names them in", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "greet\n");
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "greet");
+  await pr.commit("feature.txt", "greet the member\n");
+  const reviewer = fakeModel(pr, "REVIEWER", "Looks fine to me.");
+  const fixes = ["--scope", "fixes", "--base", reviewed];
+  await pr.hedge("review", "--lens", "design", "--lens", "risk", ...fixes);
+  expect((await pr.hedge("review", "--wait")).code).toBe(1);
+  const firstRun = reviewer.prompts().length;
+
+  reviewer.answer(clean);
+  await pr.hedge("review", "--lens", "risk:same", "--lens", "design", ...fixes);
+  const briefs = briefsByLens(reviewer.prompts().slice(firstRun));
+
+  expect(briefs.Design).toContain(testsBlock);
+  expect(briefs.Risk).not.toContain("TESTS:\n");
+  expect(briefs.Risk).toContain("The Design lens alone reports a test");
+});

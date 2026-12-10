@@ -1129,7 +1129,8 @@ async function rerunPanel(pending: { directory: string; reservation: { scope: st
     if (await readPlan(directory)) {
       const casts = new Map(lenses.map((lens) => [lens.name, castOf(lens, context.env)]));
       const from = reservation.from ?? rangeStart(reservation.scope, reservation.base, head, context.run);
-      await requeueFailed(directory, casts, await panelBriefs({ directory, from }, head, lenses, await readRubric(context.home), context));
+      const planOrder = planned.map((name) => lenses.find((lens) => lens.name === name)!);
+      await requeueFailed(directory, casts, await panelBriefs({ directory, from }, head, planOrder, await readRubric(context.home), context));
     }
     return startIdleLenses(directory, context);
   });
