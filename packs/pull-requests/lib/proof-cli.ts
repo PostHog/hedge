@@ -1,4 +1,4 @@
-import { closeSync, existsSync, openSync } from "node:fs";
+import { closeSync, existsSync, openSync, statSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { askGap, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, requireClosingMode, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewLabel, reviewNames, reviewRecords, reviewRoots, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, recordMalformed, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity } from "./proof.ts";
@@ -825,7 +825,7 @@ async function saveVerifyRead(reserved: SingleRound, head: ProofIdentity, answer
   return printReview({ round: reserved.round, id: reserved.id, directory: reserved.directory, reviewer: answer.model }, findings, "", print);
 }
 
-type ReserveMeta = { panel?: boolean; prAdded?: number; antiOverengineering?: true; beforeReserve?: (reviews: string) => Promise<void> };
+type ReserveMeta = { panel?: boolean; prAdded?: number; antiOverengineering?: true; beforeReserve?: () => Promise<void> };
 
 async function reserveHedgeReview(options: Map<string, string>, head: ProofIdentity, context: CommandContext, level: GradedLevel, meta: ReserveMeta = {}) {
   const scope = options.get("--scope") ?? "full";
@@ -1070,13 +1070,24 @@ const priorAddedOf = (records: Awaited<ReturnType<typeof reviewRecords>>) =>
 const hasAntiOverengineering = (plan: Plan | undefined) =>
   Boolean(plan && (plan.lenses.some(({ name }) => name === antiOverengineeringLens) || plan.arguments?.some((argument) => lensName(argument) === antiOverengineeringLens)));
 
+const fileKey = (path: string) => {
+  try {
+    const info = statSync(path);
+    return `${info.dev}:${info.ino}`;
+  } catch {
+    return path;
+  }
+};
+
 async function priorAntiOverengineeringRound(roots: string[], exclude?: string) {
+  const excluded = exclude ? fileKey(exclude) : undefined;
   for (const reviews of roots) {
     for (const name of await reviewNames(reviews)) {
       const directory = join(reviews, name);
-      if (directory === exclude) continue;
+      if (excluded && fileKey(directory) === excluded) continue;
+      const finished = existsSync(join(directory, "findings.md"));
       const plan = await readPlan(directory) ?? await stagedPlan(directory);
-      if (hasAntiOverengineering(plan) || (!existsSync(join(directory, "findings.md")) && (await readReservation(directory))?.antiOverengineering)) return reviewLabel(name);
+      if (hasAntiOverengineering(plan) || (!finished && (await readReservation(directory))?.antiOverengineering)) return reviewLabel(name);
     }
   }
   return undefined;
@@ -1098,8 +1109,13 @@ async function runPanel({ options, lists }: Parsed, head: ProofIdentity, context
   const scope = options.get("--scope") ?? "full";
   const addedList = lists.get("--lens") ?? [];
   const requestedExplicitly = addedList.some((argument) => lensName(argument) === antiOverengineeringLens);
+  const combined = planned ? planned.lenses.some(({ name }) => name === "combined") : level.level === "low" && !level.danger;
+  if (planned && combined && requestedExplicitly && !hasAntiOverengineering(planned)) {
+    throw usageError("review", `Cannot add --lens ${antiOverengineeringLens} when retrying a combined panel; rerun without it`);
+  }
+  if (!pending) await settleStrandedRounds(head, context);
   const finishedRecords = await reviewRecords(home, head);
-  const priorAntiOverengineering = await priorAntiOverengineeringRound(reviewRoots(home, head), pending?.directory);
+  const priorAntiOverengineering = await priorAntiOverengineeringRound(await reviewRoots(home, head), pending?.directory);
   if (priorAntiOverengineering && requestedExplicitly) {
     throw antiOverengineeringRepeatError(priorAntiOverengineering, head);
   }
@@ -1109,7 +1125,6 @@ async function runPanel({ options, lists }: Parsed, head: ProofIdentity, context
     : (scope === "full" ? lensesOf(level.danger ? "high" : level.level, env, priorAntiOverengineering ? undefined : prAdded) : []);
   const lensArguments = withLenses(chosen, addedList);
   const requested = lensArguments.map((argument) => resolveLens(argument, author, knowledge, env));
-  const combined = planned ? planned.lenses.some(({ name }) => name === "combined") : level.level === "low" && !level.danger;
   const separate = combined && (!planned || planned.lenses.some(({ name }) => name === antiOverengineeringLens)) ? requested.filter((lens) => lens.name === antiOverengineeringLens) : [];
   const merged = separate.length ? requested.filter((lens) => lens.name !== antiOverengineeringLens) : requested;
   const lenses = combined ? [...merged.length ? [combinedLens(merged, author)] : [], ...separate] : requested;
@@ -1132,7 +1147,7 @@ async function reservePanel(options: Map<string, string>, head: ProofIdentity, l
   const rubric = await readRubric(context.home);
   const antiOverengineering = lenses.some(({ name }) => name === antiOverengineeringLens) ? true : undefined;
   const beforeReserve = antiOverengineering ? async () => {
-    const prior = await priorAntiOverengineeringRound(reviewRoots(context.home, head));
+    const prior = await priorAntiOverengineeringRound(await reviewRoots(context.home, head));
     if (prior) throw antiOverengineeringRepeatError(prior, head, automatic);
   } : undefined;
   const reserved = await reserveHedgeReview(options, head, context, chosen.level as GradedLevel, { panel: true, prAdded, antiOverengineering, beforeReserve });

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { addedLines, isLockfile } from "./pr-size.ts";
 import { startReview } from "./proof.ts";
@@ -111,7 +111,7 @@ test("anti-overengineering runs at most once per PR across explicit, automatic, 
   const reservedDir = reviewJson((await inflight.hedge("review")).output).directory as string;
   expect((await inflight.hedge("review", "--wait")).code).toBe(0);
   rmSync(join(reservedDir, "panel.json"), { force: true });
-  rmSync(join(reservedDir, "staged-panel.json"), { force: true });
+  rmSync(join(reservedDir, "panel.staged.json"), { force: true });
   rmSync(join(reservedDir, "findings.md"), { force: true });
   await inflight.commit("feature.ts", lines(402, "y"));
   await expect(inflight.hedge("review", "--lens", "anti-overengineering")).rejects.toThrow("already ran in round 1");
@@ -155,14 +155,28 @@ test("resuming a failed pre-upgrade low panel with anti-overengineering inside c
   fakeModel(pr, "REVIEWER", "not valid panel output\n");
   const roundDir = reviewJson((await pr.hedge("review")).output).directory as string;
   expect((await pr.hedge("review", "--wait")).code).toBe(1);
+  await expect(pr.hedge("review", "--lens", "anti-overengineering")).rejects.toThrow("Cannot add --lens anti-overengineering when retrying a combined panel");
+  const aliasParent = join(pr.home, ".local/state/hedge/proof/Example/Product");
+  mkdirSync(aliasParent, { recursive: true });
+  symlinkSync(pr.pullRequest, join(aliasParent, "42"));
   const planPath = join(roundDir, "panel.json");
   const plan = JSON.parse(readFileSync(planPath, "utf8")) as { arguments?: string[] };
   writeFileSync(planPath, JSON.stringify({ ...plan, arguments: ["correctness:other", "risk:other", "anti-overengineering"] }));
 
   fakeModel(pr, "REVIEWER", `${clean}\n`);
-  const resumed = await pr.hedge("review");
+  const resumed = await pr.hedge("review", "--lens", "anti-overengineering");
   expect(lensNames(resumed.output)).toEqual(["combined"]);
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
+
+  const nonCliAnti = await checkout();
+  nonCliAnti.pullRequestState({ body: graded("non-critical", "low") });
+  nonCliAnti.env.HEDGE_MODELS = withExtraModels([{ role: "anti-overengineering", work: "Trim bloat", provider: "antigravity", model: "non-cli", effort: "high" }]);
+  const fallbackCodex = recordingModel(nonCliAnti, "codex", clean);
+  await nonCliAnti.commit("feature.ts", lines(400));
+  await nonCliAnti.hedge("require", "--none", "--reason", "fixture");
+  await nonCliAnti.hedge("review");
+  expect((await nonCliAnti.hedge("review", "--wait")).code).toBe(0);
+  expect(fallbackCodex.calls().every((call) => call.includes("-m review-model"))).toBe(true);
 });
 
 test("verifyRow honors the cross-family rule and routes submitted-fix verify reads to the verify model", async () => {
@@ -197,8 +211,10 @@ test("rebloatWarning fires only when rebounding immediately from a substantial t
   expect(rebloatWarning([200, 450], 700)).toBeUndefined();
   expect(rebloatWarning([1200, 750], 900)).toBeUndefined();
   expect(rebloatWarning([1200, 750], 950)).toContain("grew from 750 added lines (trimmed from 1200) back to 950");
+  expect(rebloatWarning([500, 200, 240], 280)).toContain("grew from 200 added lines (trimmed from 500) back to 280");
   expect(rebloatWarning([500, 200, 380], 380)).toBeUndefined();
   expect(rebloatWarning([500, 200, 380], 300)).toBeUndefined();
+  expect(rebloatWarning([500, 200, 380, 200], 320)).toContain("grew from 200 added lines (trimmed from 380) back to 320");
   expect(rebloatWarning([200, 120], 180)).toBeUndefined();
 });
 

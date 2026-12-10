@@ -26,23 +26,17 @@ export function prDirectory(home: string, { repository, pr }: PrRef) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || repository.split("/").some((part) => part === "." || part === "..")) throw new Error(`Invalid repository ${repository || "(none)"}. Use owner/name`);
   if (!Number.isSafeInteger(pr) || pr < 1) throw new Error("Use a positive PR number and a full commit SHA");
   const exact = join(ledgerRoot(home), repository, String(pr));
-  return existsSync(exact) ? exact : recordedSpellings(ledgerRoot(home), repository, String(pr))[0] ?? exact;
+  return existsSync(exact) ? exact : recordedSpelling(ledgerRoot(home), repository, String(pr)) ?? exact;
 }
 
-function recordedSpellings(root: string, repository: string, pr: string) {
+function recordedSpelling(root: string, repository: string, pr: string) {
   const [owner, name] = repository.toLowerCase().split("/");
   const variants = (directory: string, part: string) => (existsSync(directory) ? readdirSync(directory) : []).filter((entry) => entry.toLowerCase() === part).sort();
-  const found: string[] = [];
   for (const ownerSpelling of variants(root, owner!)) for (const nameSpelling of variants(join(root, ownerSpelling), name!)) {
     const directory = join(root, ownerSpelling, nameSpelling, pr);
-    if (existsSync(directory)) found.push(directory);
+    if (existsSync(directory)) return directory;
   }
-  return found;
-}
-
-export function reviewRoots(home: string, identity: ProofIdentity) {
-  const current = pullRequestDirectory(home, identity);
-  return [...new Set([...recordedSpellings(ledgerRoot(home), identity.repository, String(identity.pr)), current])].map((directory) => join(directory, "reviews"));
+  return undefined;
 }
 
 export function pullRequestDirectory(home: string, identity: ProofIdentity) {
@@ -215,10 +209,14 @@ async function spellingsOf(home: string, identity: ProofIdentity) {
 
 export const levelLockDirectory = (home: string, identity: ProofIdentity) => join(dirname(ledgerRoot(home)), "proof-level-locks", ...identity.repository.toLowerCase().split("/"), String(identity.pr));
 
-async function reservationPlaces(home: string, identity: ProofIdentity) {
+export async function reviewRoots(home: string, identity: ProofIdentity) {
   const spellings = (await spellingsOf(home, identity)).map((directory) => join(directory, "reviews"));
   const inodes = await Promise.all(spellings.map(inodeOf));
-  const reviews = spellings.filter((_, index) => inodes[index] === undefined || inodes.indexOf(inodes[index]) === index);
+  return spellings.filter((_, index) => inodes[index] === undefined || inodes.indexOf(inodes[index]) === index);
+}
+
+async function reservationPlaces(home: string, identity: ProofIdentity) {
+  const reviews = await reviewRoots(home, identity);
   return (await Promise.all(reviews.map(async (directory) => {
     const dropped = droppedDirectory(directory);
     return [...(await reviewNames(directory)).map((round) => join(directory, round)), ...(await entries(dropped)).filter((entry) => droppedEntry.test(entry)).map((entry) => join(dropped, entry))];
@@ -324,16 +322,16 @@ export type CapturedBy = "hedge" | "author";
 export type DecisionMark = Pick<Decision, "mark" | "id">;
 export type DropRead = (directory: string) => Promise<boolean>;
 export type OnHistory = (commit: string) => boolean;
-export type ReviewRequest = { pullHead?: PullHead; panel?: boolean; prAdded?: number; antiOverengineering?: true; beforeReserve?: (reviews: string) => Promise<void>; dropUnanswered?: DropRead; onHistory?: OnHistory; mode?: () => Promise<Mode>; opening?: () => Promise<boolean>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; limits: ReadLimits; pin?: Pin; pinNow?: () => Promise<Pin>; cleanBaseMerge?: CleanBaseMerge; baseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; sameTree?: SameTree; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: (start: string) => boolean; firstFinalRead?: () => Promise<void> };
+export type ReviewRequest = { pullHead?: PullHead; panel?: boolean; prAdded?: number; antiOverengineering?: true; beforeReserve?: () => Promise<void>; dropUnanswered?: DropRead; onHistory?: OnHistory; mode?: () => Promise<Mode>; opening?: () => Promise<boolean>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; limits: ReadLimits; pin?: Pin; pinNow?: () => Promise<Pin>; cleanBaseMerge?: CleanBaseMerge; baseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; sameTree?: SameTree; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: (start: string) => boolean; firstFinalRead?: () => Promise<void> };
 export type Reserved = { round: number | "final"; id: string; directory: string; from?: string; pastBudget?: true };
 type Permit = { limits: ReadLimits; mode?: () => Promise<Mode> };
 
 async function reserveDecided(reviews: string, name: string, record: object, decision: Decision | undefined, stamping: Stamping) {
-  await stamping.beforeReserve?.(reviews);
+  await stamping.beforeReserve?.();
   if (!await reserve(reviews, name, { ...record, ...decision ? { decision } : {} }, stamping)) throw new Error(`Review ${name} started while this one weighed the budget. ${weighAgain}`);
 }
 
-type Stamping = { lock: LockRound | undefined; now: () => Date; pullHead?: PullHead; panel?: boolean; pin?: Pin; pinNow?: () => Promise<Pin>; prAdded?: number; antiOverengineering?: true; beforeReserve?: (reviews: string) => Promise<void> };
+type Stamping = { lock: LockRound | undefined; now: () => Date; pullHead?: PullHead; panel?: boolean; pin?: Pin; pinNow?: () => Promise<Pin>; prAdded?: number; antiOverengineering?: true; beforeReserve?: () => Promise<void> };
 type Reserving = Stamping & { lockBudget: LockBudget; dropUnanswered?: DropRead; emptyRange?: (start: string) => boolean; onHistory?: OnHistory; baseMerge?: CleanBaseMerge; sameTree?: SameTree; firstFinalRead?: () => Promise<void> };
 
 async function droppableReads(reviews: string, identity: ProofIdentity, dropUnanswered: DropRead | undefined) {

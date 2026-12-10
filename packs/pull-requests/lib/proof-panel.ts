@@ -54,7 +54,8 @@ export function resolveLens(argument: string, author: Family, knowledge: Map<str
   const extra = knowledge.get(name) ?? [];
   if (!known && !extra.length) throw new Error(`Unknown lens ${name}. The lenses are ${[...panelLenses.keys()].join(", ")}; a Team perspective needs --knowledge ${name}=<file>`);
   const same = side ? side === "same" : known?.lane === "fresh-eyes";
-  const specialized = side ? undefined : known?.lane === "security" ? securityRow(env) : known?.lane === "anti-overengineering" ? roleRow("anti-overengineering", env) : undefined;
+  const antiRow = known?.lane === "anti-overengineering" ? roleRow("anti-overengineering", env) : undefined;
+  const specialized = side ? undefined : known?.lane === "security" ? securityRow(env) : antiRow && familyOf(antiRow) !== undefined ? antiRow : undefined;
   const row = specialized ?? (same ? sameFamilyRow(author, env) : reviewerRow(author, env));
   return {
     name, title: known?.title ?? name, family: familyOf(row), row, security: known?.lane === "security" && specialized !== undefined, pinned: specialized !== undefined,
