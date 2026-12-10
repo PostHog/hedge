@@ -282,6 +282,8 @@ describe("hedge share-usage send, the daily heartbeat", () => {
     rmSync(blocker, { recursive: true });
     await hedge(home, ["share-usage", "send"], { env: job, at: "2026-12-11T02:00:00Z" });
     expect(names()).toEqual([["hedge setup started"], ["hedge setup failed"], ["hedge heartbeat"]]);
+    await setUp(home, chat);
+    expect(names().slice(3)).toEqual([["hedge setup started"], ["hedge setup finished"]]);
   });
 
   test("keeps the events when the send fails, and sends them with the next heartbeat", async () => {

@@ -68,10 +68,10 @@ export function setupUsage(options: SetupUsageOptions) {
       await begin();
     },
     async finished(properties: { packs: string[]; posthog_team_pack: boolean }) {
-      if (!started || unsaved) return;
+      if (!started) return;
       const startedAt = Date.parse(readInstall(options.home).setupStartedAt ?? "");
       const duration = Number.isNaN(startedAt) ? 0 : Math.max(0, Math.round((options.now().getTime() - startedAt) / 1000));
-      await record("hedge setup finished", { ...properties, duration_s: duration }, ({ setupStartedAt: _done, ...state }) => state);
+      if (!unsaved) await record("hedge setup finished", { ...properties, duration_s: duration }, ({ setupStartedAt: _done, ...state }) => state);
       started = false;
       await options.mark(false);
     },
