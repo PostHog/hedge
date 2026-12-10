@@ -174,6 +174,26 @@ describe("a claim is a mark the router keeps for 25 hours", () => {
     expect(await afterTheSweep()).toBe(0);
   });
 
+  test("a sweep due while one still runs starts once it ends, so a mark that its 25 hours passed during that sweep goes too", async () => {
+    const databaseUrl = databaseFile();
+    let at = Date.parse("2026-12-05T10:00:00Z");
+    const store = await openStore(databaseUrl, { now: () => at, after: () => () => undefined, counts: createCounts(() => at, () => undefined) });
+    const sql = beside(databaseUrl);
+    try {
+      await store.resume(person, 1);
+      expect(await store.claim(person, 1, "Ev0000000001", { channel: "C0000000001", ts: "1700000000.000100", threadTs: "" })).toBe("inserted");
+      at += markLifetimeMs - 1;
+      const running = store.sweep();
+      at += 1;
+      const due = store.sweep();
+      const later = store.sweep();
+      await Promise.all([running, due, later]);
+      expect(await sql`SELECT id FROM marks`).toEqual([]);
+    } finally {
+      await store.close();
+    }
+  });
+
   test("a mention's mark keeps the thread it was written in, and a top-level mention keeps an empty thread", async () => {
     const databaseUrl = databaseFile();
     const one = await router({ databaseUrl });

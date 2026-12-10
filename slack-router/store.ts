@@ -362,7 +362,8 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
       ? sql`DELETE FROM ${sql(table)} WHERE ctid IN (SELECT ctid FROM ${sql(table)} WHERE ${sql(column)} <= CAST(${now() - statusLifetimeMs} AS BIGINT) FOR UPDATE SKIP LOCKED)`
       : sql`DELETE FROM ${sql(table)} WHERE ${sql(column)} <= CAST(${now() - statusLifetimeMs} AS BIGINT)`;
 
-  let sweeping = false;
+  let sweeping: Promise<void> | undefined;
+  let sweepAgain: Promise<void> | undefined;
   const failOpen = <T>(work: Promise<T>, fallback: T) =>
     work.catch(() => {
       counts.add("storeFailed");
@@ -882,26 +883,34 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
               OR channel_post_grants.updated_at <= CAST(${at - statusLifetimeMs} AS BIGINT))`;
         return { moved: moved.length, to: target };
       }),
-    sweep() {
-      if (sweeping) return Promise.resolve();
-      sweeping = true;
-      return failOpen(sql`DELETE FROM marks WHERE claimed_at <= CAST(${now() - markLifetimeMs} AS BIGINT)`, [])
-        .then(() => failOpen(sql`DELETE FROM shortcut_marks WHERE claimed_at <= CAST(${now() - markLifetimeMs} AS BIGINT)`, []))
-        .then(() => failOpen(sql`DELETE FROM allow_marks WHERE claimed_at <= CAST(${now() - markLifetimeMs} AS BIGINT)`, []))
-        .then(() => failOpen(sql`DELETE FROM unmarked_pairings WHERE paired_at <= CAST(${now() - unmarkedLifetimeMs} AS BIGINT)`, []))
-        .then(() => failOpen(sql`DELETE FROM mark_status WHERE expires_at <= CAST(${now()} AS BIGINT)`, []))
-        .then(() => failOpen(sql`DELETE FROM muted_threads WHERE updated_at <= CAST(${now() - statusLifetimeMs} AS BIGINT)`, []))
-        .then(() => failOpen(sql`DELETE FROM unmute_keys WHERE applied_at <= CAST(${now() - statusLifetimeMs} AS BIGINT)`, []))
-        .then(() => failOpen(sweepOld("mute_clicks", "applied_at"), []))
-        .then(() => failOpen(sweepOld("channel_aliases", "updated_at"), []))
-        .then(() => failOpen(sweepOld("bot_posts", "created_at"), []))
-        .then(() => failOpen(sweepOld("channel_post_grants", "updated_at"), []))
-        .then(() => failOpen(sweepOld("allow_posts", "created_at"), []))
-        .then(() => undefined)
-        .finally(() => (sweeping = false));
-    },
+    sweep,
     close: () => sql.close({ timeout: 0 }).catch(() => undefined),
   };
+
+  function sweep(): Promise<void> {
+    if (sweeping) {
+      sweepAgain ??= sweeping.then(() => {
+        sweepAgain = undefined;
+        return sweep();
+      });
+      return sweepAgain;
+    }
+    sweeping = failOpen(sql`DELETE FROM marks WHERE claimed_at <= CAST(${now() - markLifetimeMs} AS BIGINT)`, [])
+      .then(() => failOpen(sql`DELETE FROM shortcut_marks WHERE claimed_at <= CAST(${now() - markLifetimeMs} AS BIGINT)`, []))
+      .then(() => failOpen(sql`DELETE FROM allow_marks WHERE claimed_at <= CAST(${now() - markLifetimeMs} AS BIGINT)`, []))
+      .then(() => failOpen(sql`DELETE FROM unmarked_pairings WHERE paired_at <= CAST(${now() - unmarkedLifetimeMs} AS BIGINT)`, []))
+      .then(() => failOpen(sql`DELETE FROM mark_status WHERE expires_at <= CAST(${now()} AS BIGINT)`, []))
+      .then(() => failOpen(sql`DELETE FROM muted_threads WHERE updated_at <= CAST(${now() - statusLifetimeMs} AS BIGINT)`, []))
+      .then(() => failOpen(sql`DELETE FROM unmute_keys WHERE applied_at <= CAST(${now() - statusLifetimeMs} AS BIGINT)`, []))
+      .then(() => failOpen(sweepOld("mute_clicks", "applied_at"), []))
+      .then(() => failOpen(sweepOld("channel_aliases", "updated_at"), []))
+      .then(() => failOpen(sweepOld("bot_posts", "created_at"), []))
+      .then(() => failOpen(sweepOld("channel_post_grants", "updated_at"), []))
+      .then(() => failOpen(sweepOld("allow_posts", "created_at"), []))
+      .then(() => undefined)
+      .finally(() => (sweeping = undefined));
+    return sweeping;
+  }
 }
 
 export type Store = Awaited<ReturnType<typeof openStore>>;
