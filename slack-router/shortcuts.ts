@@ -331,11 +331,13 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
   const dmBlockedUntil: Record<DmMethod, number> = { "chat.postMessage": Number.NEGATIVE_INFINITY, "chat.update": Number.NEGATIVE_INFINITY };
   const isOld = (since: number, lifetimeMs: number) => monotonic() - since >= lifetimeMs;
 
+  const charsOf = (entry: Stored) => entry.messageText.length + (entry.forward?.instruction.length ?? 0);
+
   const drop = (nonce: string) => {
     const entry = pending.get(nonce);
     if (!entry) return;
     pending.delete(nonce);
-    pendingChars -= entry.messageText.length;
+    pendingChars -= charsOf(entry);
   };
 
   const pruneBuckets = (buckets: Map<string, number[]>) => {
@@ -371,15 +373,16 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
 
   const remember = (person: Person, generation: number, kind: PendingKind, selected: Stored) => {
     forgetOld();
+    const chars = charsOf(selected);
     const theirs = [...pending].filter(([, entry]) => entry.team === person.team && entry.user === person.user && !entry.inFlight);
     if (theirs.length >= shortcutLimits.pendingPerPerson && theirs[0]) drop(theirs[0][0]);
     for (const [oldest, entry] of pending) {
-      if (pending.size < shortcutLimits.pending && pendingChars + selected.messageText.length <= shortcutLimits.pendingChars) break;
+      if (pending.size < shortcutLimits.pending && pendingChars + chars <= shortcutLimits.pendingChars) break;
       if (!entry.inFlight) drop(oldest);
     }
     const nonce = randomBytes(24).toString("base64url");
     pending.set(nonce, { ...person, ...selected, kind, generation, createdAt: monotonic() });
-    pendingChars += selected.messageText.length;
+    pendingChars += chars;
     return nonce;
   };
 

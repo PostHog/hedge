@@ -331,5 +331,17 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
       expect((await one.slack.interact(messageShortcut(team, person.user, {}, { trigger_id: freshTrigger() }))).status).toBe(200);
     }
     expect((await openPicker(one, buttonValue)).blocks[0]).toMatchObject({ text: { text: "This request expired. Forward the message to Hedge again." } });
+
+    one.clock.advance(61_000);
+    const maxBody = "m".repeat(40_000);
+    const { buttonValue: oldest } = await forward(one, { text: "n".repeat(3_000), attachments: [sharedAttachment({ text: maxBody })] });
+    for (let u = 0; u < 10; u += 1) {
+      const who = u === 0 ? person : { team, user: `U000000010${u}` };
+      if (u > 0) await shortcutHub(one, who);
+      for (let index = u === 0 ? 1 : 0; index < 10; index += 1) {
+        expect((await one.slack.interact(messageShortcut(team, who.user, { text: maxBody }, { trigger_id: freshTrigger() }))).status).toBe(200);
+      }
+    }
+    expect((await openPicker(one, oldest)).blocks[0]).toMatchObject({ text: { text: "This request expired. Forward the message to Hedge again." } });
   });
 });
