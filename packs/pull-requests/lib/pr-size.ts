@@ -4,6 +4,21 @@ const usage = "Usage: hedge pr size --base <ref> [--lines <n>] [--concepts <n>]"
 const generated = /\.lockb?$|-lock\.(json|yaml)$|(^|\/)go\.sum$/;
 export const isLockfile = (path: string) => generated.test(path);
 const authored = (path: string) => !isTestFile(path) && !isLockfile(path);
+
+export function addedLines(numstat: string, keep: (path: string) => boolean) {
+  const entries = numstat.split("\0");
+  let total = 0;
+  for (let at = 0; at < entries.length - 1; at++) {
+    const entry = entries[at]!;
+    const first = entry.indexOf("\t");
+    const second = first < 0 ? -1 : entry.indexOf("\t", first + 1);
+    if (second < 0) continue;
+    const direct = entry.slice(second + 1);
+    const path = direct.length ? direct : (entries[(at += 2)] ?? "");
+    if (keep(path)) total += Number(entry.slice(0, first)) || 0;
+  }
+  return total;
+}
 const codeConcepts = [
   /(?:process\.env|Bun\.env|import\.meta\.env)\.([A-Z][A-Z0-9_]+)/g,
   /(?:environ(?:\.get)?|getenv|ENV)[[(]\s*["']([A-Z][A-Z0-9_]+)["']/g,
@@ -54,12 +69,7 @@ export async function prSize(args: string[], cwd: string) {
   if (lines === undefined && concepts === undefined) return { output: "no estimate: the size contract did not run", exitCode: 0 };
   const from = (await git(cwd, "merge-base", base, "HEAD")).stdout.trim();
   const diff = ["diff", "--no-color", "--no-relative", "--no-ext-diff", "--no-textconv", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", from, "HEAD"];
-  const numstat = (await git(cwd, ...diff, "--numstat", "-z")).stdout.split("\0");
-  let authoredLines = 0;
-  for (let at = 0; at < numstat.length - 1; at++) {
-    const [added, , path] = numstat[at]!.split("\t");
-    if (authored(path || numstat[(at += 2)]!)) authoredLines += Number(added) || 0;
-  }
+  const authoredLines = addedLines((await git(cwd, ...diff, "--numstat", "-z")).stdout, authored);
   const newFiles = (await git(cwd, ...diff, "--name-only", "--diff-filter=A")).stdout.split("\n").filter((path) => path && authored(path));
   const names = addedNames((await git(cwd, ...diff, "-U0")).stdout);
   const newConcepts = [];

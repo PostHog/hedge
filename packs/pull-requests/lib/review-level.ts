@@ -20,30 +20,17 @@ export const antiOverengineeringLines = 400;
 export const splitHintLines = 300;
 export const antiOverengineeringSetting = "pull-requests.antiOverengineering";
 
-export const antiOverengineeringEnabled = (env: Record<string, string | undefined>) =>
-  optionalStringSetting(antiOverengineeringSetting, env) !== "off";
-
-export const lensesOf = (level: Level, env: Record<string, string | undefined>, addedLines?: number) => {
-  const base = levelLenses[level];
-  return antiOverengineeringEnabled(env) && addedLines !== undefined && addedLines >= antiOverengineeringLines
-    ? [...base, antiOverengineeringLens]
-    : base;
-};
+export const lensesOf = (level: Level, env: Record<string, string | undefined>, addedLines?: number) =>
+  optionalStringSetting(antiOverengineeringSetting, env) !== "off" && addedLines !== undefined && addedLines >= antiOverengineeringLines
+    ? [...levelLenses[level], antiOverengineeringLens]
+    : levelLenses[level];
 
 export function rebloatWarning(priorAdded: number[], current: number) {
-  let peak = 0;
-  let trimmedFrom: number | undefined;
-  let floor: number | undefined;
-  for (const lines of priorAdded) {
-    if (lines > peak) peak = lines;
-    if (peak - lines >= 100 && lines <= peak * 0.75 && (floor === undefined || lines < floor)) {
-      floor = lines;
-      trimmedFrom = peak;
-    }
-  }
-  if (floor === undefined || trimmedFrom === undefined) return undefined;
-  if (current - floor >= 50 && current > floor * 1.25) {
-    return `note: PR grew from ${floor} added lines (trimmed from ${trimmedFrom}) back to ${current}; check for re-bloat before merging.`;
+  if (!priorAdded.length) return undefined;
+  const peak = Math.max(...priorAdded);
+  const floor = priorAdded.at(-1)!;
+  if (peak - floor >= 100 && floor <= peak * 0.75 && current - floor >= 50 && current > floor * 1.25) {
+    return `note: PR grew from ${floor} added lines (trimmed from ${peak}) back to ${current}; check for re-bloat before merging.`;
   }
   return undefined;
 }

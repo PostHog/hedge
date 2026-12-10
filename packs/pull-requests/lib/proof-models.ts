@@ -35,8 +35,6 @@ export function verifyRow(author: Family, env: Record<string, string | undefined
   return row && (otherFamily(row, author) || !otherFamily(fallback, author)) ? row : fallback;
 }
 
-export const antiOverengineeringRow = (env: Record<string, string | undefined>) => roleRow("anti-overengineering", env);
-
 export function sameFamilyRow(author: Family, env: Record<string, string | undefined>) {
   const reviewers = modelTable(env).filter((row) => ["review", "review-codex"].includes(row.role));
   return reviewers.find((row) => familyOf(row) === author) ?? reviewerRow(author, env);
@@ -59,7 +57,8 @@ const prefixOf = (role: Role) => prefixes[role];
 
 export function modelLabel(role: Role, row: ModelRow, env: Record<string, string | undefined>, pinned = false) {
   const replacement = env[prefixOf(role)];
-  return (!pinned && env[`${prefixOf(role)}_MODEL`]) || (replacement ? `command: ${replacement}` : row.model);
+  const override = env[`${prefixOf(role)}_MODEL`];
+  return replacement ? (override || `command: ${replacement}`) : ((!pinned && override) || row.model);
 }
 
 export async function askModel(role: Role, row: ModelRow, request: ModelRequest, env: Record<string, string | undefined>, limit: number, pinned = false): Promise<ModelAnswer> {

@@ -4,7 +4,7 @@ import { link, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "nod
 import { basename, dirname, join } from "node:path";
 import { anchorCheck } from "./finding-anchors.ts";
 import { readJson, roundId, storeCapturedFindings, writeJson, type ProofIdentity } from "./proof.ts";
-import { antiOverengineeringRow, askModel, familyOf, isQuotaExhausted, otherFamily, quotaExitCode, reviewerRow, sameFamilyRow, securityRow, type Family, type Usage } from "./proof-models.ts";
+import { askModel, familyOf, isQuotaExhausted, otherFamily, quotaExitCode, reviewerRow, roleRow, sameFamilyRow, securityRow, type Family, type Usage } from "./proof-models.ts";
 import type { ModelRow } from "../../base/lib/models.ts";
 import { baseRule, capped, diffCap, plainDiff, reviewedDiff } from "./proof-review.ts";
 import { quote } from "../../hub/lib/machine.ts";
@@ -54,7 +54,7 @@ export function resolveLens(argument: string, author: Family, knowledge: Map<str
   const extra = knowledge.get(name) ?? [];
   if (!known && !extra.length) throw new Error(`Unknown lens ${name}. The lenses are ${[...panelLenses.keys()].join(", ")}; a Team perspective needs --knowledge ${name}=<file>`);
   const same = side ? side === "same" : known?.lane === "fresh-eyes";
-  const specialized = side ? undefined : known?.lane === "security" ? securityRow(env) : known?.lane === "anti-overengineering" ? antiOverengineeringRow(env) : undefined;
+  const specialized = side ? undefined : known?.lane === "security" ? securityRow(env) : known?.lane === "anti-overengineering" ? roleRow("anti-overengineering", env) : undefined;
   const row = specialized ?? (same ? sameFamilyRow(author, env) : reviewerRow(author, env));
   return {
     name, title: known?.title ?? name, family: familyOf(row), row, security: known?.lane === "security" && specialized !== undefined, pinned: specialized !== undefined,
@@ -118,7 +118,6 @@ const pidFile = (directory: string, name: string) => lensFile(directory, name, "
 
 export const readPlan = (directory: string) => readJson<Plan | undefined>(planPath(directory), undefined);
 export const stagedPlan = (directory: string) => readJson<Plan | undefined>(stagedPath(directory), undefined);
-export const panelHasLens = async (directory: string, name: string) => Boolean((await readPlan(directory))?.lenses.some((lens) => lens.name === name));
 
 async function requirePlan(directory: string) {
   const plan = await readPlan(directory);

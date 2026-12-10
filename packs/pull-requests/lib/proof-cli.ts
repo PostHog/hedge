@@ -1,7 +1,7 @@
 import { closeSync, existsSync, openSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { askGap, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, requireClosingMode, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, recordMalformed, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity } from "./proof.ts";
+import { askGap, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, requireClosingMode, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewLabel, reviewNames, reviewRecords, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, recordMalformed, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity } from "./proof.ts";
 import { answerNumbers, earlierAnswers, triageRule, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
@@ -13,7 +13,7 @@ import { isCommitSha } from "./proof-end-table.ts";
 import { askModel, family, isQuotaExhausted, otherFamily, modelLabel, quotaExitCode, readRubric, reviewerRow, sessionFamily, skillReferences, verifyRow, type Family, type Usage } from "./proof-models.ts";
 import { runProof, type RunIO } from "./proof-run.ts";
 import { requireMutationSweep } from "./proof-mutation-sweep.ts";
-import { combinedLens, lensBrief, lensIdle, lensLog, panelHasLens, panelLenses, panelLines, publishPanel, readPlan, recordWorker, requeueFailed, resolveLens, runLens, stagedPlan, stagePanel, waitForPanel, withRoundLock, lockNewRound, processStart, roundLock, RoundBusy, RoundGone, type Lens, type LockOwner, type PanelIO, type Plan, type RoundLock, type StartTime } from "./proof-panel.ts";
+import { combinedLens, lensBrief, lensIdle, lensLog, panelLenses, panelLines, publishPanel, readPlan, recordWorker, requeueFailed, resolveLens, runLens, stagedPlan, stagePanel, waitForPanel, withRoundLock, lockNewRound, processStart, roundLock, RoundBusy, RoundGone, type Lens, type LockOwner, type PanelIO, type Plan, type RoundLock, type StartTime } from "./proof-panel.ts";
 import { attachProofs, githubRequest, publishProof, type GitHub } from "./proof-publish.ts";
 import { displayLine, recordCaption, recordLines } from "./proof-display.ts";
 import { prodShapeResult, receiptClose, receiptOpen } from "./proof-receipt.ts";
@@ -21,7 +21,7 @@ import { runReceipt } from "./proof-receipt-command.ts";
 import { receiptBudget } from "./proof-receipt-page.ts";
 import { publisherSeam } from "./proof-receipt-publisher.ts";
 import { historyCap, plainDiff, reviewPrompt } from "./proof-review.ts";
-import { isLockfile } from "./pr-size.ts";
+import { addedLines, isLockfile } from "./pr-size.ts";
 import { parseVerify, submittedFixes, unreadableFindings, verifiedFindings, verifyPrompt, type SubmittedFix, type VerifyInput } from "./proof-verify.ts";
 import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
@@ -730,11 +730,11 @@ async function runReview(options: Map<string, string>, head: ProofIdentity, cont
   const pending = await unfinishedReview(home, head, "hedge");
   if (pending) requireSameRequest(pending, options, run);
   if (pending) await requireClosingMode(pending.reservation, async () => (await context.modes(head.repository)).mode);
-  const prAdded = pending ? undefined : prAddedLines(head, run);
+  const prAdded = pending?.reservation.prAdded ?? prAddedLines(head, run);
   const rebloat = prAdded === undefined ? undefined : rebloatWarning(priorAddedOf(await reviewRecords(home, head)), prAdded);
   const reserved: SingleRound = pending
     ? { round: pending.reservation.round, id: basename(pending.directory), directory: pending.directory, scope: pending.reservation.scope, base: pending.reservation.base, from: pending.reservation.from ?? rangeStart(pending.reservation.scope, pending.reservation.base, head, run), phase: (pending.reservation as { phase?: string }).phase }
-    : await reserveHedgeReview(options, head, context, level, false, prAdded);
+    : await reserveHedgeReview(options, head, context, level, { prAdded });
   return roundStep(reserved.directory, context, async () => {
     if (await readPlan(reserved.directory) || await stagedPlan(reserved.directory)) throw new Error(`${reserved.directory} is an unfinished panel. Rerun it with the same hedge proof review --lens command, or wait for it with --wait`);
     const saved = () => existsSync(join(reserved.directory, "findings.md"));
@@ -823,10 +823,12 @@ async function saveVerifyRead(reserved: SingleRound, head: ProofIdentity, answer
   return printReview({ round: reserved.round, id: reserved.id, directory: reserved.directory, reviewer: answer.model }, findings, "", print);
 }
 
-async function reserveHedgeReview(options: Map<string, string>, head: ProofIdentity, context: CommandContext, level: GradedLevel, panel = false, prAdded?: number) {
+type ReserveMeta = { panel?: boolean; prAdded?: number; antiOverengineering?: true; beforeReserve?: (reviews: string) => Promise<void> };
+
+async function reserveHedgeReview(options: Map<string, string>, head: ProofIdentity, context: CommandContext, level: GradedLevel, meta: ReserveMeta = {}) {
   const scope = options.get("--scope") ?? "full";
   if (["fixes", "final"].includes(scope) && !options.has("--base")) throw usageError("review", "--scope fixes and --scope final need --base with the commit of the latest finished review");
-  return reserveRound(options, head, context, "hedge", async () => level, panel, prAdded);
+  return reserveRound(options, head, context, "hedge", async () => level, meta);
 }
 
 const onHistoryOf = (head: ProofIdentity, run: Run) => (commit: string) => commit === head.commit || run(["git", "merge-base", "--is-ancestor", commit, head.commit]).code === 0;
@@ -838,7 +840,7 @@ function requireCheckoutOfPull(options: Map<string, string>, head: ProofIdentity
   throw new Error(`HEAD ${short(head.commit)} is not on ${head.repository}#${head.pr}, whose head on GitHub is ${short(pull.head)}. Run the review in that PR's checkout, push HEAD to the PR first, or pass --commit with the commit to review`);
 }
 
-async function reserveRound(options: Map<string, string>, head: ProofIdentity, context: CommandContext, capturedBy: CapturedBy, levelNow: () => Promise<GradedLevel>, panel = false, prAdded?: number) {
+async function reserveRound(options: Map<string, string>, head: ProofIdentity, context: CommandContext, capturedBy: CapturedBy, levelNow: () => Promise<GradedLevel>, { panel = false, prAdded, antiOverengineering, beforeReserve }: ReserveMeta = {}) {
   const pull = pullWithHeadOf(head, context.run);
   await settleStrandedRounds(head, context);
   const scope = options.get("--scope") ?? "full";
@@ -851,7 +853,7 @@ async function reserveRound(options: Map<string, string>, head: ProofIdentity, c
   const now = context.now ?? (() => new Date());
   const dropUnanswered = (directory: string) => roundStep(directory, context, () => dropFinalRead(directory, head, now()));
   const emptyRange = (start: string) => rangeIsEmpty(context.run, start, head.commit, mergeBase(head, context.run));
-  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, ...prAdded !== undefined ? { prAdded } : {}, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {}, ...level.danger ? { danger: level.danger } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), firstFinalRead: () => requireMutationSweep(context.home, head, context.run, pull?.body), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), sameTree: sameTreeIn(context.run), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
+  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, ...prAdded !== undefined ? { prAdded } : {}, ...antiOverengineering ? { antiOverengineering } : {}, ...beforeReserve ? { beforeReserve } : {}, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {}, ...level.danger ? { danger: level.danger } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), firstFinalRead: () => requireMutationSweep(context.home, head, context.run, pull?.body), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), sameTree: sameTreeIn(context.run), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
   return { ...reserved, scope, base, from: reserved.from ?? from, phase: options.get("--phase") };
 }
 
@@ -1056,25 +1058,27 @@ const detachHedge = ({ cwd, env }: CommandContext) => async (args: string[], log
 };
 
 function prAddedLines(head: ProofIdentity, run: Run) {
-  const result = run(["git", "-c", "core.quotePath=false", "diff", ...plainDiff, "--find-renames", "--numstat", "-z", mergeBase(head, run), head.commit]);
-  if (result.code !== 0) return undefined;
-  const entries = result.stdout.split("\0");
-  let added = 0;
-  for (let at = 0; at < entries.length - 1; at++) {
-    const [count = "", , direct] = entries[at]!.split("\t");
-    const path = direct || entries[(at += 2)] || "";
-    if (!isLockfile(path)) added += Number(count) || 0;
-  }
-  return added;
+  const result = run(["git", "diff", ...plainDiff, "--find-renames", "--numstat", "-z", mergeBase(head, run), head.commit]);
+  return result.code === 0 ? addedLines(result.stdout, (path) => !isLockfile(path)) : undefined;
 }
 
 const priorAddedOf = (records: Awaited<ReturnType<typeof reviewRecords>>) =>
   records.map((record) => record.prAdded).filter((value): value is number => typeof value === "number");
 
-async function priorLensRound(records: Awaited<ReturnType<typeof reviewRecords>>, name: string) {
-  for (const record of records) if (await panelHasLens(record.directory, name)) return record.label;
+const hasAntiOverengineering = (plan: Plan | undefined) =>
+  Boolean(plan && (plan.lenses.some(({ name }) => name === antiOverengineeringLens) || plan.arguments?.some((argument) => lensName(argument) === antiOverengineeringLens)));
+
+async function priorAntiOverengineeringRound(reviews: string, exclude?: string) {
+  for (const name of await reviewNames(reviews)) {
+    const directory = join(reviews, name);
+    if (directory === exclude) continue;
+    if ((await readReservation(directory))?.antiOverengineering || hasAntiOverengineering(await readPlan(directory) ?? await stagedPlan(directory))) return reviewLabel(name);
+  }
   return undefined;
 }
+
+const antiOverengineeringRepeatError = (prior: string, head: ProofIdentity) =>
+  new Error(`The ${antiOverengineeringLens} lens already ran in ${prior} for ${refText(head)}; run it at most once per PR`);
 
 async function runPanel({ options, lists }: Parsed, head: ProofIdentity, context: CommandContext, level: GradedLevel) {
   const { home, print, env } = context;
@@ -1086,10 +1090,10 @@ async function runPanel({ options, lists }: Parsed, head: ProofIdentity, context
   const planLevel = planned ? planned.level : level;
   const scope = options.get("--scope") ?? "full";
   const addedList = lists.get("--lens") ?? [];
-  const finishedRecords = (await reviewRecords(home, head)).filter((record) => record.directory !== pending?.directory);
-  const priorAntiOverengineering = await priorLensRound(finishedRecords, antiOverengineeringLens);
+  const finishedRecords = await reviewRecords(home, head);
+  const priorAntiOverengineering = await priorAntiOverengineeringRound(join(pullRequestDirectory(home, head), "reviews"), pending?.directory);
   if (priorAntiOverengineering && addedList.some((argument) => lensName(argument) === antiOverengineeringLens)) {
-    throw new Error(`The ${antiOverengineeringLens} lens already ran in ${priorAntiOverengineering} for ${refText(head)}; run it at most once per PR`);
+    throw antiOverengineeringRepeatError(priorAntiOverengineering, head);
   }
   const prAdded = pending ? undefined : prAddedLines(head, context.run);
   const chosen = planned
@@ -1098,7 +1102,7 @@ async function runPanel({ options, lists }: Parsed, head: ProofIdentity, context
   const lensArguments = withLenses(chosen, addedList);
   const requested = lensArguments.map((argument) => resolveLens(argument, author, knowledge, env));
   const combined = planned ? planned.lenses.some(({ name }) => name === "combined") : level.level === "low" && !level.danger;
-  const separate = combined ? requested.filter((lens) => lens.name === antiOverengineeringLens) : [];
+  const separate = combined && (!planned || planned.lenses.some(({ name }) => name === antiOverengineeringLens)) ? requested.filter((lens) => lens.name === antiOverengineeringLens) : [];
   const merged = separate.length ? requested.filter((lens) => lens.name !== antiOverengineeringLens) : requested;
   const lenses = combined ? [...merged.length ? [combinedLens(merged, author)] : [], ...separate] : requested;
   if (pending) requireSameRequest(pending, options, context.run);
@@ -1114,11 +1118,16 @@ async function runPanel({ options, lists }: Parsed, head: ProofIdentity, context
   return 0;
 }
 
-const castOf = ({ family, row, security, pinned }: Lens, env: Record<string, string | undefined>) => ({ family, row, model: modelLabel("reviewer", row, env, pinned || security), ...(security ? { security: true as const } : {}), ...(pinned ? { pinned: true as const } : {}) });
+const castOf = ({ family, row, security, pinned }: Lens, env: Record<string, string | undefined>) => ({ family, row, model: modelLabel("reviewer", row, env, pinned), ...(security ? { security: true as const } : {}), ...(pinned ? { pinned: true as const } : {}) });
 
 async function reservePanel(options: Map<string, string>, head: ProofIdentity, lenses: Lens[], context: CommandContext, chosen: Required<Pick<Plan, "level" | "arguments">>, prAdded?: number) {
   const rubric = await readRubric(context.home);
-  const reserved = await reserveHedgeReview(options, head, context, chosen.level as GradedLevel, true, prAdded);
+  const antiOverengineering = lenses.some(({ name }) => name === antiOverengineeringLens) ? true : undefined;
+  const beforeReserve = antiOverengineering ? async (reviews: string) => {
+    const prior = await priorAntiOverengineeringRound(reviews);
+    if (prior) throw antiOverengineeringRepeatError(prior, head);
+  } : undefined;
+  const reserved = await reserveHedgeReview(options, head, context, chosen.level as GradedLevel, { panel: true, prAdded, antiOverengineering, beforeReserve });
   return roundStep(reserved.directory, context, async () => {
     try {
       const { plan, briefs } = await panelBriefs(reserved, head, lenses, rubric, context);
