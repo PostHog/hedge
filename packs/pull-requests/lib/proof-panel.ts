@@ -71,9 +71,7 @@ export function combinedLens(lenses: Lens[], author: Family): Lens {
   };
 }
 
-export function testsLens<Named extends { name: string }>(lenses: Named[]) {
-  return lenses.find((lens) => lens.name === "correctness") ?? lenses.find((lens) => lens.name !== sweep) ?? lenses[0]!;
-}
+export const testsLens = (lenses: Lens[]) => lenses.find((lens) => lens.name === "correctness") ?? lenses[0]!;
 
 const testsRule = (lens: Lens, tests: Pick<Lens, "name" | "title">) => lens.name === tests.name
   ? "Report a test that breaks the outside-in test rule in the `TESTS:` block, without a severity: its fix is to rewrite or delete it."

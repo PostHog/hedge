@@ -3,8 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameS
 import { dirname, join } from "node:path";
 import { cleanFixtures, settings, checkout, clean, verdict, fakeModel, recordingModel, fixture, stalledOnQuota, acceptGap, answerFixed, hubAt, exitedPid, productionMajor, reviewHead, reviewHeadFixed, models, type Checkout, reviewJson, graded } from "./proof-testing.ts";
 import { askModel } from "./proof-models.ts";
-import type { ModelRow } from "../../base/lib/models.ts";
-import { lensBrief, panelLenses, processStart, readPlan, testsLens, withSlot, type BriefInput, type PanelIO } from "./proof-panel.ts";
+import { processStart, readPlan, withSlot, type PanelIO } from "./proof-panel.ts";
 
 afterEach(cleanFixtures);
 
@@ -1022,8 +1021,6 @@ test("a review at level low of Codex's PR casts its combined lens on the Codex r
 });
 
 const testsBlock = "TESTS:\n- <test file>:<line> <how it breaks the outside-in rule> | rewrite|delete";
-const briefInput: BriefInput = { title: "Greet members", body: "", base: "main", from: "a", commit: "b", diff: "", diffFile: "diff.patch", note: "", settled: "", owed: "none", rubric: "" };
-const reviewRow: ModelRow = { role: "review", work: "Review", provider: "codex", model: "review-model", effort: "high" };
 const briefsByLens = (prompts: string[]) => Object.fromEntries(prompts.map((prompt) => [/^Lens: ([^\n]+)$/m.exec(prompt)![1], prompt]));
 
 test.each([
@@ -1060,19 +1057,6 @@ test("at review level low the one combined lens writes the TESTS block", async (
   expect(others).toEqual([]);
   expect(brief).toContain(testsBlock);
   expect(brief).not.toContain("lens alone reports a test");
-});
-
-test("a panel without a Correctness lens has its first lens other than Sweep write the TESTS block", () => {
-  const lenses = ["sweep", "design", "risk"].map((name) => ({ ...panelLenses.get(name)!, name, row: reviewRow, security: false, knowledge: "" }));
-  const writer = testsLens(lenses);
-  const [sweep, design, risk] = lenses.map((lens) => lensBrief(lens, briefInput, writer));
-
-  expect(writer.name).toBe("design");
-  expect(design).toContain(testsBlock);
-  for (const other of [sweep, risk]) {
-    expect(other).not.toContain("TESTS:\n");
-    expect(other).toContain("The Design lens alone reports a test that breaks the outside-in test rule");
-  }
 });
 
 test("a rerun of a failed lens keeps the TESTS block on the finished lens that had it, whatever order --lens names them in", async () => {
