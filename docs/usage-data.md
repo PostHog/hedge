@@ -124,7 +124,8 @@ the Hedge team. Until you answer, and after you say no, it sends nothing.
   the Hedge team?" No answer is chosen for you. Press ↵ to decide later:
   Hedge shares nothing and asks again at the next `hedge setup`. When an
   agent sets Hedge up in a chat, it asks you with its question tool and
-  passes your answer as `--share-usage on` or `--share-usage off`.
+  passes your answer as `--share-usage on` or `--share-usage off`. When
+  you skip it there, the next agent session asks you once more.
 - On a machine that ran Hedge before this question existed, the first new
   agent session asks you once, with the agent's question tool. When you
   skip it, Hedge does not ask again on its own.
