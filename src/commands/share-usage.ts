@@ -36,7 +36,7 @@ export async function shareUsageCommand(args: string[], io: ShareUsageIo): Promi
 }
 
 function say(io: ShareUsageIo, consent: Consent | undefined) {
-  if (consent === "on") io.print(`Hedge shares anonymous usage with the Hedge team, under the install ID ${readInstall(io.home).installId}. PostHog drops your IP address once it adds a location. ${usageDocs} lists every event.`);
+  if (consent === "on") io.print(`Hedge shares anonymous usage with the Hedge team, under the install ID ${readInstall(io.home).installId}. The Hedge project discards IP addresses. ${usageDocs} lists every event.`);
   else if (doNotTrack(io.env)) io.print("DO_NOT_TRACK is set, so Hedge shares no usage with the Hedge team.");
   else if (consent === "off") io.print("Hedge shares no usage with the Hedge team.");
   else io.print(`Hedge shares no usage with the Hedge team until you answer. Run hedge share-usage on or hedge share-usage off. ${usageDocs} lists every event.`);

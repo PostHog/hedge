@@ -20,7 +20,7 @@ export async function takeShareUsageAsk(home: string, env: Env, platform: NodeJS
     "Hedge asks the person once whether to share anonymous usage with the Hedge team, and they have not answered yet.",
     "At a natural pause in this session, ask them with your question tool, and mark no option as recommended:",
     '"Share anonymous usage with the Hedge team?" with the options "Share" and "Do not share".',
-    "Say in one line what each option means: Hedge sends setup events and one heartbeat a day from this machine, under a random install ID, with no names, prompts, code, or machine names, and PostHog drops the IP address once it adds a location.",
+    "Say in one line what each option means: Hedge sends setup events and one heartbeat a day from this machine, under a random install ID, with no names, prompts, code, or machine names, and the Hedge project discards IP addresses.",
     "It is apart from the Usage events workflow, which sends to the person's own analytics project.",
     `Every event and field: ${usageDocs}`,
     "Then run hedge share-usage on or hedge share-usage off. When they skip the question, run neither: Hedge does not ask again on its own.",
