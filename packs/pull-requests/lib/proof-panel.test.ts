@@ -1034,6 +1034,7 @@ test.each([
   const reviewer = fakeModel(pr, "REVIEWER", clean);
 
   await pr.hedge("review");
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
   const briefs = briefsByLens(reviewer.prompts());
 
   expect(Object.keys(briefs).sort()).toEqual([writer, ...others].sort());
@@ -1052,6 +1053,7 @@ test("at review level low the one combined lens writes the TESTS block", async (
   const reviewer = fakeModel(pr, "REVIEWER", clean);
 
   await pr.hedge("review");
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
   const [brief, ...others] = reviewer.prompts();
 
   expect(others).toEqual([]);
@@ -1077,6 +1079,7 @@ test("a rerun of a failed lens keeps the TESTS block on the finished lens that h
 
   pr.env.HEDGE_PROOF_REVIEWER = answering;
   await pr.hedge("review", "--lens", "risk:same", "--lens", "design", ...fixes);
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
   const [risk, ...others] = reviewer.prompts().slice(1);
 
   expect(others).toEqual([]);
