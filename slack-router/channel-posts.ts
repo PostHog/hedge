@@ -307,6 +307,7 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
     let deleted: SlackAnswer | undefined;
     await queueStatus({ team, user: actor.user, channel: currentChannel(message.channel), rootTs: message.rootTs }, signal, async () => {
       if (signal.aborted || monotonic() < deleteBlockedUntil) return;
+      deleted = { ok: false, error: "ambiguous" };
       deleted = await slack("chat.delete", { channel: currentChannel(message.channel), ts: picked.ts }, signal).catch((): SlackAnswer => ({ ok: false, error: "ambiguous" }));
       noteLimit("delete", deleted);
     }).catch(() => undefined);
@@ -366,7 +367,6 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
       .finally(() => (inFlight[action] -= 1));
     return answer(200);
   };
-  const pickedFrom = (clicked: MessageMenuClick): Picked => ({ channel: clicked.channel, ts: clicked.ts, ...(clicked.threadTs ? { threadTs: clicked.threadTs } : {}), once: clicked.once });
 
   return {
     handles: isChannelPostsClick,
@@ -426,7 +426,7 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
     overflow(payload: Record<string, unknown>, clicked: MessageMenuClick) {
       const actor = trustedActorOf(payload, team);
       if (!actor) return answer(400);
-      return clicked.verb === "remove" ? trigger("removeMessage", remove, actor, pickedFrom(clicked)) : trigger("broadcastReply", broadcast, actor, pickedFrom(clicked));
+      return clicked.verb === "remove" ? trigger("removeMessage", remove, actor, clicked) : trigger("broadcastReply", broadcast, actor, clicked);
     },
     moved,
     sweep: forgetOld,

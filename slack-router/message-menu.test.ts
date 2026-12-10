@@ -8,7 +8,7 @@ import { channelIdChanged, homeClick, reactionAdded } from "./fake-slack.ts";
 import { messageMenuAction, messageMenuAccessory, statusBlockId } from "./message-menu.ts";
 import { muteText, mutedSuffix } from "./mute.ts";
 import { connectPairedHub, startTestRouter, type TestHub, type TestRouter } from "./test-hub.ts";
-import { allowActionDenied, statusDeleted, statusRetired } from "./writes.ts";
+import { allowActionDenied, statusDeleted, statusRetired, writeBudgetMs } from "./writes.ts";
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-menu-"));
 let databases = 0;
@@ -383,6 +383,34 @@ describe("removing a Hedge message from the overflow menu", () => {
     one.clock.advance(1_000);
     expect(await clicked(one, "chat.delete", () => one.slack.interact(menuClick(owner.user, "remove", "1700000002.000200", replyBlocks)))).toBe(200);
     expect(deletes(one)).toHaveLength(2);
+  });
+
+  test("tells the owner Slack did not confirm when the write budget runs out while Slack deletes", async () => {
+    const { one, replyBlocks } = await posted();
+    const deleting = one.slackApi.holdBot("chat.delete");
+    expect((await one.slack.interact(menuClick(owner.user, "remove", "1700000002.000200", replyBlocks))).status).toBe(200);
+    await deleting.callArrived;
+    const noted = one.slackApi.holdBot("chat.postEphemeral");
+    one.clock.advance(writeBudgetMs);
+    await noted.callArrived;
+    noted.release();
+    deleting.release();
+    expect(notes(one)).toEqual([[owner.user, channelPostsText.removeUnconfirmed]]);
+  });
+
+  test("waits for an edit in the same thread before it deletes", async () => {
+    const { one, hub, id, replyBlocks } = await posted();
+    const updating = one.slackApi.holdBot("chat.update");
+    hub.send({ type: "write", requestId: "held-edit", id, action: "edit", ts: "1700000002.000200", text: "Edited answer" });
+    await updating.callArrived;
+    const deleting = one.slackApi.holdBot("chat.delete");
+    expect((await one.slack.interact(menuClick(owner.user, "remove", "1700000002.000200", replyBlocks))).status).toBe(200);
+    expect(await noteAfter(one, () => one.slack.interact(menuClick(teammate.user, "remove", "1700000002.000200", replyBlocks)))).toBe(200);
+    expect(deletes(one)).toEqual([]);
+    updating.release();
+    await deleting.callArrived;
+    deleting.release();
+    expect(deletes(one)).toEqual([{ channel, ts: "1700000002.000200" }]);
   });
 
   test("deletes on the channel's new ID after Slack moved the channel", async () => {
