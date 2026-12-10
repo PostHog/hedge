@@ -388,7 +388,8 @@ export function markAllowDispatched(path: string, eventId: string, fields: Pick<
     const seq = Math.max(state.tokenSeq ?? 0, ...Object.values(state.replyTokens ?? {}).map((other) => other.seq ?? 0)) + 1;
     state.tokenSeq = Math.max(state.tokenSeq ?? 0, seq);
     setTokens(state, { ...state.replyTokens, [grant.hash]: { ...grant.entry, seq } });
-    state.pendingShortcuts![eventId] = { ...held, ...fields, dispatched: true, tokenHash: grant.hash };
+    const { includeThreads: _, ...kept } = held;
+    state.pendingShortcuts![eventId] = { ...kept, ...fields, dispatched: true, tokenHash: grant.hash };
     return prior ? { prior } : {};
   });
   if (!replaced) return false;

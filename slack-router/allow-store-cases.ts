@@ -42,7 +42,7 @@ export function allowStoreCases(name: string, open: (before?: BeforeOpen) => Pro
     ])("refuse a claim with %s and store nothing", async (_case, placeOf) => {
       const harness = await open();
       const expiresAt = await paired(harness);
-      expect(await harness.store.claim(person, generation, "allow:V1", placeOf(expiresAt))).toBe("refused");
+      expect(await harness.store.claim(person, generation, "allow:V1", placeOf(expiresAt), true)).toBe("refused");
       expect(await harness.sql`SELECT id FROM allow_marks`).toEqual([]);
     });
 
@@ -107,7 +107,10 @@ export function allowStoreCases(name: string, open: (before?: BeforeOpen) => Pro
     test("a channel grant with includeThreads tracks its flag, ignores root-less mutes, and honors a thread mute when gated on a thread root", async () => {
       const harness = await open();
       const expiresAt = await paired(harness);
-      expect(await harness.store.claim(person, generation, "allow:CT", channelPlace(expiresAt, "thread-c", true))).toBe("inserted");
+      expect(await harness.store.claim(person, generation, "allow:CT-DENIED", channelPlace(expiresAt, "thread-c", true), false)).toBe("refused");
+      expect(await harness.store.claim(person, generation, "allow:CT", channelPlace(expiresAt, "thread-c", true), true)).toBe("inserted");
+      expect(await harness.store.claim(person, generation, "allow:CT", undefined, false)).toBe("refused");
+      expect(await harness.store.claim(person, generation, "allow:CT", undefined, true)).toBe("held");
       const at = harness.clock.time;
       await harness.sql`INSERT INTO muted_threads (team, user_id, channel, thread_ts, muted, epoch, updated_at) VALUES (${person.team}, ${person.user}, 'C0000000001', '1700000000.000100', 1, 3, ${at}), (${person.team}, ${person.user}, 'C0000000001', '', 1, 3, ${at})`;
       expect(await harness.store.writeMark(person, generation, "allow:CT", "")).toMatchObject({ mode: "channel", includeThreads: true, muted: false });

@@ -334,7 +334,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     return sent;
   };
 
-  const visibleGateAt = async (writer: Writer, id: string, mark: WriteMark, rootTs: string, signal: AbortSignal, live: Live): Promise<WriteMark | Failure> => {
+  const visibleGateAt = async (writer: Writer, id: string, rootTs: string, signal: AbortSignal, live: Live): Promise<WriteMark | Failure> => {
     const gate = await gateOf(writer, id, rootTs, signal);
     if (!gate) return live.gone(signal);
     if (!gate.visibleReplies) return denied;
@@ -343,7 +343,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     return signal.aborted ? denied : gate;
   };
 
-  const visibleGate = (writer: Writer, id: string, mark: WriteMark, thread: string, signal: AbortSignal, live: Live) => visibleGateAt(writer, id, mark, targetRootOf(mark, thread), signal, live);
+  const visibleGate = (writer: Writer, id: string, mark: WriteMark, thread: string, signal: AbortSignal, live: Live) => visibleGateAt(writer, id, targetRootOf(mark, thread), signal, live);
 
   const resolveChannelThread = async (channel: string, ts: string, signal: AbortSignal): Promise<{ rootTs: string } | { failure: Failure; retryableOnMove: boolean }> => {
     const answer = await slack("reactions.get", { channel, timestamp: ts }, signal);
@@ -356,8 +356,8 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     return { rootTs: parent === "" ? ts : parent };
   };
 
-  const channelThreadGate = async (writer: Writer, id: string, mark: WriteMark, requestedTs: string, signal: AbortSignal, live: Live): Promise<{ gate: WriteMark; rootTs: string } | Failure> => {
-    let initial = await visibleGateAt(writer, id, mark, "", signal, live);
+  const channelThreadGate = async (writer: Writer, id: string, requestedTs: string, signal: AbortSignal, live: Live): Promise<{ gate: WriteMark; rootTs: string } | Failure> => {
+    let initial = await visibleGateAt(writer, id, "", signal, live);
     if ("ok" in initial) return initial;
     if (!initial.includeThreads) return allowTopLevelOnly;
     for (let tryIndex = 0; tryIndex < 2; tryIndex += 1) {
@@ -365,13 +365,13 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
       const resolved = await resolveChannelThread(lookIn, requestedTs, signal);
       if ("failure" in resolved) {
         if (!resolved.retryableOnMove || tryIndex === 1) return resolved.failure;
-        const moved = await visibleGateAt(writer, id, mark, "", signal, live);
+        const moved = await visibleGateAt(writer, id, "", signal, live);
         if ("ok" in moved) return moved;
         if (moved.muteChannel === lookIn) return resolved.failure;
         initial = moved;
         continue;
       }
-      const gate = await visibleGateAt(writer, id, mark, resolved.rootTs, signal, live);
+      const gate = await visibleGateAt(writer, id, resolved.rootTs, signal, live);
       if ("ok" in gate) return gate;
       if (gate.muteChannel === lookIn) return { gate, rootTs: resolved.rootTs };
       initial = gate;
@@ -381,12 +381,12 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
 
   const postGate = async (writer: Writer, id: string, mark: WriteMark, thread: string, threadTs: string | undefined, signal: AbortSignal, live: Live): Promise<{ gate: WriteMark; rootTs: string } | Failure> => {
     const ownRootTs = targetRootOf(mark, thread);
-    if (threadTs !== undefined && mark.mode === "channel") return channelThreadGate(writer, id, mark, threadTs, signal, live);
+    if (threadTs !== undefined && mark.mode === "channel") return channelThreadGate(writer, id, threadTs, signal, live);
     if (threadTs !== undefined && threadTs !== ownRootTs) {
-      const checked = await visibleGateAt(writer, id, mark, "", signal, live);
+      const checked = await visibleGateAt(writer, id, "", signal, live);
       return "ok" in checked ? checked : allowThreadOnly;
     }
-    const gate = await visibleGateAt(writer, id, mark, ownRootTs, signal, live);
+    const gate = await visibleGateAt(writer, id, ownRootTs, signal, live);
     return "ok" in gate ? gate : { gate, rootTs: ownRootTs };
   };
 
@@ -669,13 +669,13 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     young(target.createdAt) &&
     (gate.mode === "channel" ? gate.includeThreads === true || (target.mode === "channel" && target.rootTs === "") : target.mode === "thread" && target.rootTs === ownRootTs);
 
-  const editAllowTarget = async (writer: Writer, id: string, mark: WriteMark, ownRootTs: string, queuedChannel: string, queuedRoot: string, prepared: Extract<Prepared, { action: "edit" }>, signal: AbortSignal, live: Live, attempt: Attempt): Promise<Written> => {
+  const editAllowTarget = async (writer: Writer, id: string, ownRootTs: string, queuedChannel: string, queuedRoot: string, prepared: Extract<Prepared, { action: "edit" }>, signal: AbortSignal, live: Live, attempt: Attempt): Promise<Written> => {
     const target = await within(signal, store.answered(store.allowPostOf(writer.team, queuedChannel, prepared.ts)));
-    const fresh = await visibleGateAt(writer, id, mark, "", signal, live);
+    const fresh = await visibleGateAt(writer, id, "", signal, live);
     if ("ok" in fresh) return fresh;
     if (fresh.muteChannel !== queuedChannel) return unavailable;
     if (!ownsAllowPost(writer, fresh, ownRootTs, target) || target.rootTs !== queuedRoot) return allowNotOwnedPost;
-    const gate = target.rootTs ? await visibleGateAt(writer, id, mark, target.rootTs, signal, live) : fresh;
+    const gate = target.rootTs ? await visibleGateAt(writer, id, target.rootTs, signal, live) : fresh;
     if ("ok" in gate) return gate;
     if (gate.muteChannel !== queuedChannel) return unavailable;
     return editPost(writer, id, gate, target, prepared, signal, attempt, live);
@@ -703,13 +703,13 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     if (typeof thread !== "string") return thread;
     if (!live(mark)) return live.lapsed();
     if (isAllowMark(id)) {
-      const gate = await visibleGateAt(writer, id, mark, "", signal, live);
+      const gate = await visibleGateAt(writer, id, "", signal, live);
       if ("ok" in gate) return gate;
       const ownRootTs = targetRootOf(gate, thread);
       const queuedChannel = gate.muteChannel;
       const pre = await within(signal, store.answered(store.allowPostOf(writer.team, queuedChannel, prepared.ts)));
       if (!ownsAllowPost(writer, gate, ownRootTs, pre)) return allowNotOwnedPost;
-      return inOrder({ team: writer.team, user: writer.user, channel: queuedChannel, rootTs: pre.rootTs }, signal, () => editAllowTarget(writer, id, mark, ownRootTs, queuedChannel, pre.rootTs, prepared, signal, live, attempt));
+      return inOrder({ team: writer.team, user: writer.user, channel: queuedChannel, rootTs: pre.rootTs }, signal, () => editAllowTarget(writer, id, ownRootTs, queuedChannel, pre.rootTs, prepared, signal, live, attempt));
     }
     const gate = await visibleGate(writer, id, mark, thread, signal, live);
     if ("ok" in gate) return gate;

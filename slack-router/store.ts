@@ -395,8 +395,8 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
     return inserted.length === 1 ? "inserted" : mark !== undefined && Number(mark.generation) === generation ? "held" : "refused";
   };
 
-  const claimAllow = async (tx: TransactionSQL, { team, user }: Person, generation: number, id: string, place: MarkPlace | undefined, at: number): Promise<Claim> => {
-    const inserted = isAllowPlace(place, at)
+  const claimAllow = async (tx: TransactionSQL, { team, user }: Person, generation: number, id: string, place: MarkPlace | undefined, at: number, allowChannelThreads: boolean): Promise<Claim> => {
+    const inserted = isAllowPlace(place, at) && (place.allow.includeThreads !== true || allowChannelThreads)
       ? await tx<{ id: string }[]>`
           INSERT INTO allow_marks (id, team, user_id, channel, ts, thread_ts, mode, include_threads, target, revoked, generation, claimed_at, expires_at)
           SELECT ${id}, ${team}, ${user}, ${place.channel}, ${place.ts}, ${place.threadTs}, ${place.allow.mode}, ${place.allow.includeThreads === true ? 1 : 0}, ${place.allow.target}, 0, CAST(${generation} AS BIGINT), CAST(${at} AS BIGINT), CAST(${place.allow.expiresAt} AS BIGINT)
@@ -404,14 +404,14 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
           ON CONFLICT (id) DO NOTHING
           RETURNING id`
       : [];
-    const [mark] = inserted.length === 1 ? [] : await tx<{ generation: unknown }[]>`
-      SELECT mark.generation FROM allow_marks AS mark
+    const [mark] = inserted.length === 1 ? [] : await tx<{ generation: unknown; include_threads: unknown }[]>`
+      SELECT mark.generation, mark.include_threads FROM allow_marks AS mark
       JOIN user_settings ON user_settings.team = mark.team AND user_settings.user_id = mark.user_id
       WHERE mark.id = ${id} AND mark.team = ${team} AND mark.user_id = ${user}
         AND mark.revoked = 0
         AND mark.expires_at > CAST(${at} AS BIGINT)
         AND user_settings.min_generation <= CAST(${generation} AS BIGINT)`;
-    return inserted.length === 1 ? "inserted" : mark !== undefined && Number(mark.generation) === generation ? "held" : "refused";
+    return inserted.length === 1 ? "inserted" : mark !== undefined && Number(mark.generation) === generation && (Number(mark.include_threads) === 0 || allowChannelThreads) ? "held" : "refused";
   };
 
   const allowWriteMark = async ({ team, user }: Person, generation: number, id: string, rootTs: string): Promise<WriteMark | undefined> => {
@@ -483,10 +483,10 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
         );
         return generation;
       }),
-    async claim({ team, user }: Person, generation: number, id: string, place: MarkPlace | undefined): Promise<Claim> {
+    async claim({ team, user }: Person, generation: number, id: string, place: MarkPlace | undefined, allowChannelThreads = false): Promise<Claim> {
       const { claim, first } = await begin(async (tx) => {
         const at = now();
-        const claim: Claim = isAllowMark(id) ? await claimAllow(tx, { team, user }, generation, id, place, at) : await claimMark(tx, { team, user }, generation, id, place);
+        const claim: Claim = isAllowMark(id) ? await claimAllow(tx, { team, user }, generation, id, place, at, allowChannelThreads) : await claimMark(tx, { team, user }, generation, id, place);
         if (claim === "refused") return { claim, first: false };
         const removed = await unmarkedWrite(tx, (point) => point`DELETE FROM unmarked_pairings WHERE team = ${team} AND user_id = ${user} AND generation = CAST(${generation} AS BIGINT) RETURNING generation`);
         return { claim, first: removed.length === 1 };

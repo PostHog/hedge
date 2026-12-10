@@ -199,7 +199,7 @@ export function createHubConnections({ credentialKey, team: allowedTeam, now, mo
     if (socket.data.querying || routes.isFenced(claims)) return reply("failed");
     socket.data.claiming = true;
     socket.data.querying = true;
-    const outcome = store.claim(claims, claims.generation, id, place).then((claimed) =>
+    const outcome = store.claim(claims, claims.generation, id, place, socket.data.channelThreads).then((claimed) =>
       routes.isFenced(claims) ? ("failed" as const) : claimed !== "refused" && routes.isActive(claims, socket) ? ("granted" as const) : ("refused" as const),
     );
     void outcome.catch(() => undefined).finally(() => (socket.data.querying = false));

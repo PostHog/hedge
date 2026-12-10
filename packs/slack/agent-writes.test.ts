@@ -42,9 +42,9 @@ const slackShaped = ["xoxb", "1234567890", "abcdefghijklmnop"].join("-");
 const input = (text: string | Uint8Array) => new Response(typeof text === "string" ? text : Buffer.from(text)).body!;
 const unknownStatus: Written = { ok: false, code: "unavailable", unknown: true, message: "Slack may hold this status message already, so the router does not post it again" };
 
-type Rig = { verbosity?: Verbosity; can?: AgentAbilities; visible?: boolean; answer?: Written | ((frame: Record<string, unknown>) => Written); mutes?: boolean; edits?: boolean; broadcasts?: boolean; tokens?: Record<string, object> };
+type Rig = { verbosity?: Verbosity; can?: AgentAbilities; visible?: boolean; answer?: Written | ((frame: Record<string, unknown>) => Written); mutes?: boolean; edits?: boolean; broadcasts?: boolean; allowTargets?: boolean; channelThreads?: boolean; pairing?: string; tokens?: Record<string, object> };
 
-async function agentRig({ verbosity, can = both, visible = true, answer = { ok: true }, mutes = true, edits = true, broadcasts = true, tokens = {} }: Rig = {}) {
+async function agentRig({ verbosity, can = both, visible = true, answer = { ok: true }, mutes = true, edits = true, broadcasts = true, allowTargets = false, channelThreads = false, pairing, tokens = {} }: Rig = {}) {
   const home = temp.make("home-");
   const stateDir = join(home, ".local/state/hedge/slack");
   const statePath = join(stateDir, "slack-trigger.json");
@@ -55,10 +55,10 @@ async function agentRig({ verbosity, can = both, visible = true, answer = { ok: 
   const link = routerLink();
   const frames: string[] = [];
   const answerOf = typeof answer === "function" ? answer : () => answer;
-  link.opened((frame) => (frames.push(frame), queueMicrotask(() => link.answered(JSON.parse(frame).requestId, answerOf(JSON.parse(frame)))), true), true, can, { threadMute: mutes, replyEdit: edits, broadcast: broadcasts });
+  link.opened((frame) => (frames.push(frame), queueMicrotask(() => link.answered(JSON.parse(frame).requestId, answerOf(JSON.parse(frame)))), true), true, can, { threadMute: mutes, replyEdit: edits, broadcast: broadcasts, allowTargets, channelThreads });
   link.permitted({ visibleReplies: visible });
   const logged: string[] = [];
-  const server = await serveReplies({ home, stateDir, statePath, paired: { team, user: ownerId }, stillPaired: async () => true, now: () => start, log: (line) => logged.push(line), link, ...(verbosity ? { verbosity } : {}) });
+  const server = await serveReplies({ home, stateDir, statePath, paired: { team, user: ownerId, ...(pairing ? { fingerprint: pairing } : {}) }, stillPaired: async () => true, now: () => start, log: (line) => logged.push(line), link, ...(allowTargets ? { allowConsented: async () => true } : {}), ...(verbosity ? { verbosity } : {}) });
   stops.push(() => server.stop());
   const ask = (route: string, body: Record<string, unknown>) =>
     fetch(`http://localhost/${route}`, { unix: server.path, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(async (response) => [response.status, await response.json()]);
@@ -933,19 +933,25 @@ describe("editing a reply and posting it to the channel", () => {
       await node.run(["--broadcast", "--token-file", tokenFile(token)], "text"),
       await node.run(["--token-file", tokenFile(token), "--broadcast"], "text"),
     ];
-    const allowNode = nodeRig();
+    const allowToken = "c".repeat(64);
+    const allowHub = await agentRig({ allowTargets: true, channelThreads: true, pairing: "fp-1", tokens: { [allowToken]: { eventId: "allow:V0000000002", team, user: ownerId, expiresAt: start + 60_000, threadKey: "allow:key", pairing: "fp-1" } } });
+    const allowNode = nodeRig(allowHub);
     const threadedOutcomes = [
-      await allowNode.run(["--thread-ts", ts, "--token-file", tokenFile(token)], "text"),
-      await allowNode.run(["--token-file", tokenFile(token), "--thread-ts", ts], "text"),
+      await allowNode.run(["--thread-ts", ts, "--token-file", tokenFile(allowToken)], "text"),
+      await allowNode.run(["--token-file", tokenFile(allowToken), "--thread-ts", ts], "text"),
     ];
     expect([...outcomes, ...threadedOutcomes].map(([code]) => code)).toEqual([0, 0, 0, 0, 0, 0]);
+    expect(allowHub.sent()).toEqual([
+      { type: "write", id: "allow:V0000000002", action: "post", text: "text", threadTs: ts },
+      { type: "write", id: "allow:V0000000002", action: "post", text: "text", threadTs: ts },
+    ]);
     expect([...node.calls, ...allowNode.calls].map(({ line, stdin }) => [line.slice(line.indexOf(" slack-reply ")), stdin])).toEqual([
       [` slack-reply edit ${ts} --token-file -`, `${token}\ntext`],
       [` slack-reply edit ${ts} --token-file -`, `${token}\ntext`],
       [" slack-reply --token-file - --broadcast", `${token}\ntext`],
       [" slack-reply --token-file - --broadcast", `${token}\ntext`],
-      [` slack-reply --token-file - --thread-ts ${ts}`, `${token}\ntext`],
-      [` slack-reply --token-file - --thread-ts ${ts}`, `${token}\ntext`],
+      [` slack-reply --token-file - --thread-ts ${ts}`, `${allowToken}\ntext`],
+      [` slack-reply --token-file - --thread-ts ${ts}`, `${allowToken}\ntext`],
     ]);
   });
 
@@ -964,6 +970,7 @@ describe("editing a reply and posting it to the channel", () => {
     expect(String(editHelp)).toContain("in the last 32 days (with a live 25-hour token). Hedge sets the T3 thread link under it to this thread, and keeps the Mute button of a status message.");
     expect(String(editHelp)).toContain("The router takes 120 reply edits per mark and 120 edits per status message.");
     expect(String(help)).toContain("--broadcast also shows the reply in the channel. Use it only when the owner chose Allow channel posts in Slack");
+    expect(String(help)).toContain("--thread-ts <thread_ts> replies in that thread (new or old)");
     expect(String(help)).toContain("The router takes 50 replies and 120 reply edits per mark.");
   });
 

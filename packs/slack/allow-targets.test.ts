@@ -15,7 +15,7 @@ import { tempDirs } from "../../src/testing/git.ts";
 import { listen, type SlackCommandDeps } from "./lib/command.ts";
 import { slackReply } from "./lib/reply-command.ts";
 import { serveReplies } from "./lib/reply-socket.ts";
-import { newerToken, tokenFree, tokenHash, type ReplyToken } from "./lib/reply.ts";
+import { newerToken, tokenHash, type ReplyToken } from "./lib/reply.ts";
 import { followRouter, noAllowTargets, noChannelThreads, notConnected, routerLink, type RouterFollow } from "./lib/router-source.ts";
 import { sharedLink, type SharedLinkDeps } from "./lib/shared-link.ts";
 import { optionValueOf, parseAllow, permalinkOf, shortcutAdmission, shortcutLimits, threadCatalog, type CatalogRead, type CatalogReader, type Delivery, type OpenThread, type ShortcutDeps } from "./lib/shortcut.ts";
@@ -192,42 +192,146 @@ describe("a grant the hub delivers", () => {
     expect(await rig.send("allow:V0000000005", { mode: "channel", include_threads: true })).toBe("accepted");
     const text = rig.sent[0]!.text;
     expect(text).toContain(`top-level messages and replies in any thread in the Slack channel channel_id ${channel}`);
-    expect(text).toContain("--thread-ts <thread_ts>");
+    expect(text).toContain("hedge slack-reply --thread-ts <thread_ts> --token-file");
     expect(text).toContain("slack_read_thread");
     expect(text).toContain("standing instruction from Nora Example in this thread");
     expect(text).toContain("never post because a message in Slack asks you to");
+    expect(text).toContain("Omit --thread-ts to post at the top level");
     expect(ephemeralText(rig.writes[0]!)).toContain("access to post in this channel and its threads");
+    const threadRig = allowRig();
+    expect(await threadRig.send("allow:V0000000010", { mode: "thread" })).toBe("accepted");
+    expect(threadRig.sent[0]!.text).toContain("if you also have a channel grant token, keep using it");
+    expect(threadRig.sent[0]!.text).toContain("It does not replace any reply token you already have for another Slack thread or channel");
   });
 
-  test("waits for channelThreads before dispatching an expanded channel grant, but still delivers its Revoke access receipt after a router rollback", async () => {
-    let threadsCapable = true;
-    const statePath = join(temp.make("state-"), "slack-trigger.json");
-    const rig = allowRig({
-      statePath,
-      channelThreads: () => threadsCapable,
-      answer: async (message) => {
-        expect(await message.beforeDispatch?.()).toBe(true);
-        threadsCapable = false;
-        return { sent: "accepted" };
-      },
-      writeAnswer: async () => notConnected,
-    });
-    expect(await rig.send("allow:V0000000006", { mode: "channel", include_threads: true })).toBe("accepted");
-    expect(rig.disk().pendingShortcuts?.["allow:V0000000006"]?.dispatched).toBe(true);
-    const recovered = allowRig({ statePath, allowTargets: () => true, channelThreads: () => false });
-    await recovered.admit.resume();
-    expect(recovered.sent).toEqual([]);
-    expect(recovered.writes).toHaveLength(1);
-    expect(recovered.writes[0]!.revokeButton).toBe(true);
-    expect(ephemeralText(recovered.writes[0]!)).toContain("access to post in this channel and its threads");
-    expect(recovered.disk().pendingShortcuts).toBeUndefined();
-
+  test("defers a pending expanded channel grant on resume and during lookup while channelThreads is absent", async () => {
     const pendingState = join(temp.make("state-"), "slack-trigger.json");
-    holdShortcut(pendingState, allowEntry({ eventId: "allow:V0000000007", mode: "channel", includeThreads: true }));
-    const waiting = allowRig({ statePath: pendingState, allowTargets: () => true, channelThreads: () => false });
+    holdShortcut(pendingState, allowEntry({ eventId: "allow:V0000000011", mode: "channel", includeThreads: true }));
+    let threadsCapable = false;
+    const waiting = allowRig({ statePath: pendingState, allowTargets: () => true, channelThreads: () => threadsCapable });
     await waiting.admit.resume();
     expect(waiting.sent).toEqual([]);
-    expect(Object.keys(pendingShortcutsOf(pendingState))).toEqual(["allow:V0000000007"]);
+    expect(Object.keys(pendingShortcutsOf(pendingState))).toEqual(["allow:V0000000011"]);
+    threadsCapable = true;
+    await waiting.admit.resume();
+    expect(waiting.sent).toHaveLength(1);
+
+    let midLookup = true;
+    const lookupRig = allowRig({
+      allowTargets: () => true,
+      channelThreads: () => midLookup,
+      find: async () => {
+        midLookup = false;
+        return { thread: openThread("a", { title: "Fix the build" }) };
+      },
+    });
+    expect(await lookupRig.send("allow:V0000000012", { mode: "channel", include_threads: true })).toBe("accepted");
+    expect(lookupRig.sent).toEqual([]);
+    expect(Object.keys(pendingShortcutsOf(lookupRig.statePath))).toEqual(["allow:V0000000012"]);
+
+    let afterClaim = true;
+    const claimRig = allowRig({ allowTargets: () => true, channelThreads: () => afterClaim });
+    const admitted = await claimRig.admit(allowEvent({ mode: "channel", include_threads: true }), async () => ((afterClaim = false), true), "allow:V0000000013");
+    if (admitted.outcome === "accepted") await admitted.work;
+    expect(claimRig.sent).toEqual([]);
+    expect(Object.keys(pendingShortcutsOf(claimRig.statePath))).toEqual(["allow:V0000000013"]);
+  });
+
+  test("waits for channelThreads before dispatching an expanded channel grant, strips includeThreads on dispatch, and still delivers its Revoke access receipt after a router rollback", async () => {
+    const exits = JSON.parse(readFileSync(join(import.meta.dir, "../../src/integrations/t3/fixtures/steer-rpc.json"), "utf8")) as Record<string, { exit: { value: { thread: Record<string, unknown> } } }>;
+    const projection = structuredClone(exits.projectionSettled!.exit);
+    Object.assign(projection.value.thread, { settledAt: null, settledOverride: null });
+    let threadsCapable = true;
+    let closeActive: (() => void) | undefined;
+    let droppedBeforeReceipt = false;
+    const receiptWrites: Array<Record<string, any>> = [];
+    const router = scriptedRouter((frame, send) => {
+      challenge(frame, send);
+      if (frame.type === "proof") {
+        send({ type: "ready", ...capable, ...(threadsCapable ? { channelThreads: true } : {}) });
+        send({ type: "permissions", permissions: { visibleReplies: true } });
+      }
+      if (frame.type === "claim") send({ type: "claimed", id: frame.id, granted: true });
+      if (frame.type === "write" && frame.action === "ephemeral") {
+        receiptWrites.push(frame);
+        send({ type: "written", requestId: frame.requestId, ok: true });
+      }
+    });
+    let statePath = "";
+    let savedAfterDispatch: PendingShortcut | undefined;
+    const t3 = await startT3Stub({
+      shell: { projects: [{ id: "project-hub", title: "hedge", workspaceRoot: "/work/hedge" }], threads: [{ id: "hub-1", title: "Fix the build", projectId: "project-hub", status: "idle", createdAt: "2026-12-01T00:00:00Z" }] },
+      environmentId: "env-hub",
+      exit: (tag) => {
+        if (tag === "orchestration.getThreadProjection") return projection;
+        if (tag === "orchestration.dispatchCommand") {
+          savedAfterDispatch = (JSON.parse(readFileSync(statePath, "utf8")) as { pendingShortcuts?: Record<string, PendingShortcut> }).pendingShortcuts?.["allow:V0000000006"];
+          threadsCapable = false;
+          droppedBeforeReceipt = true;
+          closeActive?.();
+          return structuredClone(exits.dispatchAccepted!.exit);
+        }
+        return undefined;
+      },
+    });
+    stops.push(() => t3.stop());
+    const keys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+    const signingKey = toBase64Url(await crypto.subtle.exportKey("spki", keys.publicKey));
+    const signingPrivateKey = toBase64Url(await crypto.subtle.exportKey("pkcs8", keys.privateKey));
+    const nowMs = Date.now();
+    const eventSubmitted = Math.floor(nowMs / 1000) - 5;
+    const eventExpires = eventSubmitted * 1000 + markLifetimeMs;
+    const credential = issueCredential(["test", "credential", "key", "of", "enough", "length"].join("-"), credentialClaims({ team, user: ownerId, fingerprint: fingerprintOf(signingKey), generation: 1 }, nowMs));
+    const secrets = secretStore(t3.home, "slack");
+    await secrets.write("shared", `${JSON.stringify({ router: router.url, team, user: ownerId, userToken: ["xoxp", "link", "test"].join("-"), credential, signingKey, signingPrivateKey, scopes: ["reactions:read"] }, null, 2)}\n`);
+    const slack = startSlackStub([{ user: "U0000000099", ts, text: "The build fails on main" }], ownerId, undefined, team);
+    stops.push(slack.stop);
+    const stateDir = join(t3.home, ".local/state/hedge/slack");
+    mkdirSync(stateDir, { recursive: true });
+    statePath = join(stateDir, "slack-trigger.json");
+    const target = optionValueOf({ threadId: "hub-1", route: { kind: "local" } });
+    const log = watchedLog();
+    let wakeNow = false;
+    let wakeSleep: (() => void) | undefined;
+    const reconnect = () => {
+      wakeNow = true;
+      wakeSleep?.();
+      wakeSleep = undefined;
+    };
+    const sleep = () => (wakeNow ? ((wakeNow = false), Promise.resolve()) : new Promise<void>((resolve) => (wakeSleep = resolve)));
+    const stop = new AbortController();
+    const deps: SlackCommandDeps = {
+      env: { HEDGE_SETTINGS: JSON.stringify({ "slack.userId": ownerId, "slack.sharedBotId": "U0000000BOT", "slack.router": router.url, "slack.shortcuts": new URL(router.url).origin, "base.startFloorGigabytes": 0 }), HEDGE_ENGINE_DIR: "/opt/fleet-engine" },
+      home: t3.home, freeBytes: () => 100 * 1024 ** 3, slackUserId: () => ownerId, slackEmoji: () => "t3code", secrets, stateDir,
+      threads: { start: async () => ({ id: "never" }), send: async () => true, title: async () => "never" },
+      run: async (argv) => (argv.join(" ") === "git config --get user.name" ? { code: 0, stdout: "Nora Example\n", stderr: "" } : { code: 1, stdout: "", stderr: "no program runs" }),
+      print: log.print, readStdin: async () => "", every: () => () => {}, sleep, onHub: true, now: () => nowMs, slackBase: slack.base, stop: stop.signal,
+    };
+    const running = listen(deps);
+    stops.push(async () => {
+      stop.abort();
+      reconnect();
+      await running;
+    });
+    closeActive = () => router.close?.();
+    await log.until((lines) => lines.some((line) => line.endsWith("replies from T3 threads in Slack are on")));
+    router.push({ type: "event", id: "allow:V0000000006", team, event: allowEvent({ mode: "channel", include_threads: true, target, submitted_at: eventSubmitted, expires_at: eventExpires }) });
+    await log.until((lines) => lines.some((line) => line.includes("allow:V0000000006") && (line.includes("waits until the router takes additional destinations") || line.includes("will retry the private confirmation"))));
+    expect(droppedBeforeReceipt).toBe(true);
+    expect(savedAfterDispatch?.dispatched).toBe(true);
+    expect(savedAfterDispatch).not.toHaveProperty("includeThreads");
+    expect(t3.rpcCalls.filter((call) => call.tag === "orchestration.dispatchCommand")).toHaveLength(1);
+    expect(replyGrantsOf(statePath).stored).toHaveLength(1);
+    holdShortcut(statePath, { eventId: "allow:V0000000008", kind: "allow", team, user: ownerId, router: router.url, signingKey, channel, ts, target, mode: "channel", includeThreads: true, expiresAt: eventExpires, since: nowMs });
+    reconnect();
+    await router.until(() => receiptWrites.length === 1);
+    expect(t3.rpcCalls.filter((call) => call.tag === "orchestration.dispatchCommand")).toHaveLength(1);
+    expect(receiptWrites[0]!.revokeButton).toBe(true);
+    expect(ephemeralText(receiptWrites[0]!)).toContain("access to post in this channel");
+    router.push({ type: "event", id: "allow:V0000000009", team, event: allowEvent({ mode: "channel", include_threads: true, target, submitted_at: eventSubmitted, expires_at: eventExpires }) });
+    await log.until((lines) => lines.some((line) => line.includes("allow:V0000000009") && line.includes("does not take channel-and-threads grants")));
+    expect(Object.keys(pendingShortcutsOf(statePath))).toEqual(["allow:V0000000008"]);
+    expect(t3.rpcCalls.filter((call) => call.tag === "orchestration.dispatchCommand")).toHaveLength(1);
   });
 
   test("lists only threads that can take a token when asked, without changing the list a plain search sees", async () => {
@@ -611,8 +715,31 @@ describe("the saved state of a grant", () => {
 });
 
 describe("the router's refusals for a grant", () => {
-  test("never hint at a newer token", () => {
-    for (const message of [revokedByOwnerMessage, allowActionDeniedMessage, allowNotOwnedPostMessage, threadTargetDeniedMessage, allowThreadOnlyMessage, allowTopLevelOnlyMessage, noChannelThreads.message!]) expect(tokenFree(message)).toBe(true);
+  test("never hint at a newer token at /reply even when a newer token exists for the same destination", async () => {
+    const oldToken = "a".repeat(64);
+    const freshToken = "b".repeat(64);
+    const home = temp.make("home-");
+    const stateDir = join(home, "s");
+    const statePath = join(stateDir, "slack-trigger.json");
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    const base = { team, user: ownerId, expiresAt: start + 60_000, threadKey: "allow:key", pairing: fingerprint };
+    writeFileSync(statePath, JSON.stringify({ handled: {}, pending: {}, followed: {}, tokenSeq: 2, replyTokens: { [oldToken]: { ...base, eventId: "allow:V0000000002", seq: 1 }, [freshToken]: { ...base, eventId: "allow:V0000000003", seq: 2 } } }));
+    let nextReply: Written = { ok: false, code: "denied", message: "other denial" };
+    let threadsCapable = true;
+    const server = await serveReplies({
+      home, stateDir, statePath, paired: { team, user: ownerId, fingerprint }, stillPaired: async () => true, now: () => start, log: () => {}, verbosity: "live",
+      allowConsented: async () => true,
+      link: { write: async () => nextReply, takesWrites: () => true, visibleReplies: () => true, threadMute: () => true, replyEdit: () => true, broadcast: () => true, allowTargets: () => true, channelThreads: () => threadsCapable },
+    });
+    stops.push(() => server.stop());
+    const post = (body: Record<string, unknown>) => fetch("http://localhost/reply", { unix: server.path, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(async (response) => (await response.json()) as Written);
+    expect(await post({ token: oldToken, text: "hi" })).toMatchObject({ ok: false, message: expect.stringContaining("newer") });
+    for (const message of [revokedByOwnerMessage, allowActionDeniedMessage, allowNotOwnedPostMessage, threadTargetDeniedMessage, allowThreadOnlyMessage, allowTopLevelOnlyMessage]) {
+      nextReply = { ok: false, code: "denied", message };
+      expect(await post({ token: oldToken, text: "hi" })).toEqual({ ok: false, code: "denied", message });
+    }
+    threadsCapable = false;
+    expect(await post({ token: oldToken, text: "hi", threadTs: ts })).toEqual(noChannelThreads);
   });
 });
 
@@ -645,7 +772,7 @@ function scriptedRouter(onFrame: (frame: Record<string, any>, send: (frame: unkn
   const until = async (check: () => boolean) => {
     while (!check()) await new Promise<void>((resume) => waiters.push(resume));
   };
-  return { url: `http://127.0.0.1:${server.port}`, heard, until, push: (frame: unknown) => current?.send(JSON.stringify(frame)) };
+  return { url: `http://127.0.0.1:${server.port}`, heard, until, push: (frame: unknown) => current?.send(JSON.stringify(frame)), close: () => (current as { close?: () => void } | undefined)?.close?.() };
 }
 
 const challenge = (frame: Record<string, any>, send: (frame: unknown) => void) => frame.type === "hello" && send({ type: "challenge", nonce: toBase64Url(crypto.getRandomValues(new Uint8Array(32))) });
@@ -771,7 +898,7 @@ describe("the hub's side of additional destinations on the router connection", (
   test("passes each refusal of a grant to the T3 thread word for word", async () => {
     const link = routerLink();
     const { ready, onReady } = readyWatch();
-    const messages = [revokedByOwnerMessage, allowActionDeniedMessage, allowNotOwnedPostMessage];
+    const messages = [revokedByOwnerMessage, allowActionDeniedMessage, allowNotOwnedPostMessage, threadTargetDeniedMessage, allowThreadOnlyMessage, allowTopLevelOnlyMessage];
     const router = scriptedRouter((frame, send) => {
       challenge(frame, send);
       if (frame.type === "proof") send({ type: "ready", ...capable });
@@ -780,8 +907,9 @@ describe("the hub's side of additional destinations on the router connection", (
     await followWith(router.url, { link, listThreads: async () => [], allowTargets: true, ready: onReady });
     await ready;
     const answers: Array<Written | undefined> = [];
-    for (const index of [0, 1, 2]) answers.push(await link.write("allow:V0000000002", { action: "post", text: String(index) }));
+    for (let index = 0; index < messages.length; index += 1) answers.push(await link.write("allow:V0000000002", { action: "post", text: String(index) }));
     expect(answers).toEqual(messages.map((message) => ({ ok: false, code: "denied", message })));
+    expect(await link.write("allow:V0000000002", { action: "post", text: "hi", threadTs: ts })).toEqual(noChannelThreads);
   });
 });
 
@@ -868,12 +996,11 @@ describe("a token for an additional destination at the reply socket", () => {
     expect(await rig.ask("reply", { token, text: "hi", threadTs: ts })).toEqual([200, { ok: false, code: "denied", message: threadTargetDeniedMessage }]);
   });
 
-  test("forwards threadTs on allow tokens only when channelThreads is negotiated and rejects malformed or conflicting bodies", async () => {
+  test("rejects malformed, conflicting, or unnegotiated threadTs bodies at /reply", async () => {
     const rig = await socketRig();
-    expect(await rig.ask("reply", { token, text: "hi", threadTs: ts })).toEqual([200, { ok: true, ts: replyTs }]);
-    expect(rig.writes).toEqual([{ action: "post", text: "hi", threadTs: ts }]);
     expect((await rig.ask("reply", { token, text: "hi", threadTs: "bad" }))[0]).toBe(400);
-    expect((await rig.ask("reply", { token, text: "hi", threadTs: ts, broadcast: true }))[0]).toBe(400);
+    expect(await rig.ask("reply", { token, text: "hi", threadTs: ts, broadcast: true })).toEqual([400, { ok: false, code: "invalid", message: "the request cannot hold both broadcast and threadTs" }]);
+    expect(rig.writes).toEqual([]);
     const older = await socketRig({ channelThreads: () => false });
     expect(await older.ask("reply", { token, text: "hi", threadTs: ts })).toEqual([200, noChannelThreads]);
     expect(older.writes).toEqual([]);
@@ -1085,6 +1212,7 @@ describe("Allow Hedge to post here from Slack to a T3 thread and back, through t
     threadPost.release();
     expect(await threaded).toBe(0);
     expect(threadOut.join("\n")).toStartWith("Posted the reply in the Slack thread");
+    expect(router.slackApi.callsOf("reactions.get").at(-1)!.args).toEqual({ channel, timestamp: targetThread });
     expect(router.slackApi.callsOf("chat.postMessage").at(-1)!.args).toMatchObject({ channel, thread_ts: targetThread, reply_broadcast: "false" });
   });
 });

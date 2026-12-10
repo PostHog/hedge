@@ -388,7 +388,7 @@ export function allowPrompt(sender: Pick<Owner, "name" | "slackUserId">, router:
   const tokenFile = `~/${replyTokenFolder}/${allowFileOf(place)}.txt`;
   const file = `slack-${allowFileOf(place)}.md`;
   const where = place.mode === "thread" ? `replies in the Slack thread channel_id ${place.channel}, thread_ts ${rootTs}` : withThreads ? `top-level messages and replies in any thread in the Slack channel channel_id ${place.channel}` : `top-level messages in the Slack channel channel_id ${place.channel}`;
-  const keepUsing = place.mode === "thread" ? "It does not replace any reply token you already have for another Slack thread or channel; keep using an active channel grant token to post at the top level or in other threads." : "It does not replace any reply token you already have for another Slack thread. Keep using each token for its own destination.";
+  const keepUsing = place.mode === "thread" ? "It does not replace any reply token you already have for another Slack thread or channel; if you also have a channel grant token, keep using it to post at the top level or in other threads." : "It does not replace any reply token you already have for another Slack thread. Keep using each token for its own destination.";
   const link = place.mode === "channel" ? `https://slack.com/archives/${place.channel}` : permalinkOf({ channel: place.channel, ts: place.ts, ...(place.threadTs ? { threadTs: place.threadTs } : {}) });
   const read = place.mode === "thread" ? `call the Slack MCP tool slack_read_thread with channel_id ${place.channel} and message_ts ${rootTs}` : withThreads ? `call the Slack MCP tool slack_read_channel with channel_id ${place.channel} (and slack_read_thread for any thread)` : `call the Slack MCP tool slack_read_channel with channel_id ${place.channel}`;
   const approval = withThreads ? `Post there only when ${owner} asks you to or approves a post, including a standing instruction from ${owner} in this thread.` : `Post there only when ${owner} asks you to or approves a post.`;
@@ -618,12 +618,12 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
       await tell(eventId, [{ text: dispatched ? failures.uncertain : failures.unexpected }]);
     }
   };
-  const allowReceiptParts = (entry: PendingShortcut): EphemeralPart[] => {
+  const allowReceiptParts = (entry: PendingShortcut, recovered = false): EphemeralPart[] => {
     const shown = shownThread(entry.threadTitle ?? "", entry.threadUrl, clean());
     if (entry.receipt && entry.receipt !== "uncertain") {
       const mode: AllowMode = entry.mode === "channel" ? "channel" : "thread";
       const expiresAt = entry.expiresAt ?? entry.since + markLifetimeMs;
-      const granted = mode === "thread" ? "access to reply in this Slack thread" : entry.includeThreads ? "access to post in this channel and its threads" : "access to post top-level messages in this channel";
+      const granted = mode === "thread" ? "access to reply in this Slack thread" : entry.includeThreads ? "access to post in this channel and its threads" : recovered ? "access to post in this channel" : "access to post top-level messages in this channel";
       return [{ text: "Granted " }, partOf(shown), { text: ` ${granted} until ${utcOf(expiresAt)}${allowReceiptDetails[entry.receipt]}. Choose Revoke access to end it sooner.` }];
     }
     if (entry.receipt === "uncertain") return [{ text: allowFailures.uncertain }];
@@ -636,10 +636,10 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
       log(`${eventId}: could not record the request as done, so Hedge checks it again later`);
     }
   };
-  const sendAllowReceipt = async (entry: PendingShortcut) => {
+  const sendAllowReceipt = async (entry: PendingShortcut, recovered = false) => {
     if (allowExpired(entry) || link.revoked.aborted) return doneReceipt(entry.eventId);
     if (!allowReady()) return log(`${entry.eventId}: waits until the router takes additional destinations before sending the private confirmation`);
-    const written = await tell(entry.eventId, allowReceiptParts(entry), { revokeButton: true });
+    const written = await tell(entry.eventId, allowReceiptParts(entry, recovered), { revokeButton: true });
     if (retryableReceipt(written) && !link.revoked.aborted) return log(`${entry.eventId}: will retry the private confirmation when the router answers`);
     doneReceipt(entry.eventId);
   };
@@ -656,7 +656,7 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
       }
     })().finally(() => running.delete(eventId));
   };
-  const trackReceipt = (entry: PendingShortcut) => enqueue(entry.eventId, () => sendAllowReceipt(entry));
+  const trackReceipt = (entry: PendingShortcut, recovered = false) => enqueue(entry.eventId, () => sendAllowReceipt(entry, recovered));
   const grantAllow = async (entry: PendingShortcut) => {
     const { eventId } = entry;
     const at = `${eventId}: channel ${entry.channel}, ${entry.mode ?? "thread"}, target ${entry.target.slice(0, 6)}`;
@@ -767,7 +767,7 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
   const restarted = (entry: PendingShortcut): Promise<void> => {
     if (entry.kind === "allow") {
       if (!entry.receipt) log(`${entry.eventId}: outcome unknown: Hedge restarted while it sent the request, so it does not send it again`);
-      return trackReceipt(entry);
+      return trackReceipt(entry, true);
     }
     log(`${entry.eventId}: outcome unknown: Hedge restarted while it sent the request, so it does not send it again`);
     finish(entry.eventId);
