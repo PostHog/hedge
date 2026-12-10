@@ -72,7 +72,9 @@ test("in mode full, a spent cap whose latest read left blockers answered fixed r
   const fix = await pr.git("rev-parse", "HEAD");
   await respond(pr, "final-1", `fixed in ${fix.slice(0, 7)}: the greeting names the member`);
   reviewer.answer(clean);
-  expect(await pushRefusal(pr)).toContain(`pushing ${fix.slice(0, 12)} to feature does not carry the last read`);
+  const blocked = await pushRefusal(pr);
+  expect(blocked).toContain(`pushing ${fix.slice(0, 12)} to feature does not carry the last read`);
+  expect(blocked).toContain("In mode full, when the latest read found blockers, run its one closing read on this commit first");
 
   expect((await pr.hedge(...next)).code).toBe(0);
 
@@ -163,6 +165,7 @@ test("mode auto gets no closing read", async () => {
   expect(refused).toContain("No agent read runs past the cap in mode auto (hedge mode show).");
   expect(refused).not.toContain(retry);
   expect(refused).not.toContain("closing read");
+  expect((await pr.hedge("review", "--help")).output).toContain("Mode full alone gets one closing read past the cap");
 });
 
 test.each([
