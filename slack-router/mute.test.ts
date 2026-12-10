@@ -7,7 +7,7 @@ import { createCounts } from "./counts.ts";
 import { eventOrderOf } from "./events.ts";
 import { channelIdChanged, homeClick, muteClick, reactionAdded } from "./fake-slack.ts";
 import { clickDeadlineMs } from "./home.ts";
-import { messageMenuAccessory, statusBlockId } from "./message-menu.ts";
+import { messageMenuAccessory, removeOnlyMenu, statusBlockId } from "./message-menu.ts";
 import { issuedAtOf, muteActions, muteKeyOf, readMute, signMute, type MuteButton } from "./mute-button.ts";
 import { createMuteClicks, muteButtonLifetimeMs, muteClickLimits, muteText, mutedMessageOf } from "./mute.ts";
 import type { SlackAnswer, SlackCall } from "./slack-api.ts";
@@ -704,7 +704,7 @@ describe("a click on Mute", () => {
     expect(args).toEqual({ channel: "C0000000001", ts: statusTs, link_names: "false", parse: "none" });
     expect(text).toBe(`working\n${footer}`);
     expect(JSON.parse(blocks ?? "[]")).toEqual([
-      { type: "section", expand: true, text: { type: "mrkdwn", text: "working", verbatim: true } },
+      { type: "section", expand: true, text: { type: "mrkdwn", text: "working", verbatim: true }, accessory: removeOnlyMenu() },
       { type: "context", elements: [{ type: "mrkdwn", text: footer, verbatim: true }] },
     ]);
     expect(one.slackApi.callsOf("chat.postEphemeral")).toEqual([]);
@@ -1592,7 +1592,7 @@ describe("the muted status message", () => {
     const context = { type: "context", elements: [{ type: "mrkdwn", text: "footer" }] };
     const actions = { type: "actions", elements: [] };
     expect(mutedMessageOf([section, context, actions])?.blocks).toEqual([
-      { type: "section", expand: true, text: { type: "mrkdwn", text: "working", verbatim: true } },
+      { type: "section", expand: true, text: { type: "mrkdwn", text: "working", verbatim: true }, accessory: removeOnlyMenu() },
       { type: "context", elements: [{ type: "mrkdwn", text: "footer · Muted", verbatim: true }] },
     ]);
     expect(mutedMessageOf([section, { ...context, elements: [{ type: "mrkdwn", text: "footer · Muted" }] }])?.text).toBe("working\nfooter · Muted");

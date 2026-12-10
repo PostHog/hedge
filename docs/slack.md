@@ -929,6 +929,16 @@ Hedge posts no copy. It needs no **Allow channel posts** choice, since you send
 your own reply. After that, an edit of the reply needs **Allow channel posts**,
 as for any reply that went to the channel.
 
+To remove a message your Hedge posted, choose **Remove message** from the `...`
+menu on it. The menu has it on every visible reply, status message, and post of
+an **Allow Hedge to post here** grant, also after you mute the thread. Only you
+can remove your Hedge's messages, for 32 days after Hedge posted them. Slack
+deletes the message, and Hedge does not post it again: a later edit of that
+reply is refused with `the message is gone from Slack`, and a later status
+update with `the status message is gone from Slack, so the router does not post
+it again`. A message posted before this release gets **Remove message** only
+when the T3 thread edits it.
+
 A follow-up in the same Slack thread gives the T3 thread a new token, and its
 prompt says to use it. When the router refuses a write as `denied` or
 `rate_limited` and the trigger holds a newer token for the same Slack thread,
@@ -1115,7 +1125,8 @@ When visible replies are on and the router takes thread mute, the private
 `Started` reply that only you see has a **Mute** button, and each visible live
 status message or threaded reply (outside **Allow Hedge to post here** grants)
 carries a `...` overflow menu with **Mute in this thread** (and **Send reply to
-channel** on replies not yet shared to the channel). Only you can use it. Mute
+channel** on replies not yet shared to the channel), next to **Remove message**.
+Only you can use it. Mute
 stops every post, reaction, and status that a T3 thread sends to that Slack
 thread, and the router answers the thread with `muted by owner`. The prompt and
 the skill tell the thread to stop posting in Slack then, until you tell it to
