@@ -192,8 +192,8 @@ describe("hedge setup sign-ins", () => {
     const result = await hedgeSetup(home, ["--plan", "claude"], ["", "", ""], box, teamSource());
     expect(result.code).toBe(0);
     expect(result.output).toContain("  ✓ You are in the PostHog org, so the Posthog pack is ticked");
-    expect(result.output).toContain("  1) Everyday  Quality gates, Orchestration, Communication, Memory, Posthog (default)");
-    expect(savedAnswers(home).packs).toEqual(["pull-requests", "orchestration", "communication", "memory", "posthog"]);
+    expect(result.output).toContain("  1) Everyday  Quality gates, Orchestration, Communication, Memory, Guards, Posthog (default)");
+    expect(savedAnswers(home).packs).toEqual(["pull-requests", "orchestration", "communication", "memory", "guards", "posthog"]);
     expect(savedAnswers(home).sources.map((source: SourceRef) => source.name)).toEqual(["agent-skills", "mattpocock-skills", "posthog"]);
     expect(box.starts).toContainEqual(["sh", "-c", "coder login"]);
     expect(box.runs).toEqual([]);
@@ -220,7 +220,7 @@ describe("hedge setup sign-ins", () => {
     const without = [...args, "--remove", "posthog"];
     await hedgeSetup(optedOut, without, [], fakeMachine(optedOut, { github: 1 }, { org: true }), teamSource({}, requiring));
     await hedgeSetup(optedOut, without, [], fakeMachine(optedOut, { coder: 1 }, { org: true }), teamSource({}, requiring));
-    expect(savedAnswers(optedOut).packs).toEqual(["pull-requests"]);
+    expect(savedAnswers(optedOut).packs).toEqual(["pull-requests", "guards"]);
   });
 
   test("a team pack that requires itself stops setup with the cycle named", async () => {
@@ -234,11 +234,11 @@ describe("hedge setup sign-ins", () => {
     const home = temp.make("home-");
     const args = ["--non-interactive", "--preset", "starter", "--plan", "claude"];
     expect((await hedgeSetup(home, args, [], fakeMachine(home, { github: 1 }, { org: true }), teamSource())).code).toBe(2);
-    expect(machineFile(home).setup.draft.packs).toEqual(["pull-requests"]);
+    expect(machineFile(home).setup.draft.packs).toEqual(["pull-requests", "guards"]);
     const box = fakeMachine(home, { coder: 1 }, { org: true });
     const result = await hedgeSetup(home, args, [], box, teamSource());
     expect(result.output).toContain("  ✓ You are in the PostHog org, so the Posthog pack is ticked");
-    expect(savedAnswers(home).packs).toEqual(["pull-requests", "posthog"]);
+    expect(savedAnswers(home).packs).toEqual(["pull-requests", "guards", "posthog"]);
     expect(result.output).toContain("  Needs you: Sign in to Coder");
   });
 

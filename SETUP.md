@@ -590,9 +590,9 @@ Every command in this step runs on the hub over SSH. Wait until
    ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge setup --chat --preset <id> --plan <claude|codex|both>'
    ```
 
-   For one by one, use `--preset starter`, add `--remove pull-requests` when
-   they did not pick it, and add `--add <pack>` once per other pack they
-   picked.
+   For one by one, use `--preset starter`, add `--remove pull-requests` and
+   `--remove guards` for each of the two they did not pick, and add
+   `--add <pack>` once per other pack they picked.
 
    Add `--share-usage on` or `--share-usage off` from the **Usage** answer.
    When they skipped it, leave the flag out: Hedge shares nothing and asks
@@ -1153,8 +1153,8 @@ the page name the packs.
 
 Ask a multi-select question with your question tool, "Which packs do you
 want on this Mac?", with one option per pack below, each with its summary
-from step 6. Say that Base is always on. Recommend the Everyday four:
-Quality gates, Orchestration, Communication, and Memory.
+from step 6. Say that Base is always on. Recommend the Everyday five:
+Quality gates, Orchestration, Communication, Memory, and Guards.
 
 - Quality gates (`pull-requests`)
 - Orchestration (`orchestration`), which needs Quality gates
@@ -1184,11 +1184,12 @@ Build the command from the answers, so setup asks nothing twice:
 export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge setup --chat --devbox skip --preset <id> --plan <claude|codex|both>
 ```
 
-When they picked exactly the Everyday four, `<id>` is `everyday`.
+When they picked exactly the Everyday five, `<id>` is `everyday`.
 Otherwise use `--preset starter`, add `--remove pull-requests` when they
-did not pick Quality gates, and add `--add <pack>` once per other pack they
-picked. Add `--share-usage on` or `--share-usage off` from the **Usage**
-answer, and leave it out when they skipped it.
+did not pick Quality gates, add `--remove guards` when they did not pick
+Guards, and add `--add <pack>` once per other pack they picked. Add
+`--share-usage on` or `--share-usage off` from the **Usage** answer, and
+leave it out when they skipped it.
 Start it in the background and read its output as it comes. It waits for
 each sign-in that ends in the browser:
 
@@ -1451,10 +1452,10 @@ the page name the packs.
 
 Ask a multi-select question with your question tool, "Which packs do you
 want on this machine?", with the options of Mac 4, each with its summary
-from step 6. Say that Base is always on. Recommend the Everyday four:
-Quality gates, Orchestration, Communication, and Memory. Say in one line
-that Hub, Slack, Paging (incident.io), and MCP gateway need a hub, so
-Linux 7 offers them. When they pick Orchestration without Quality gates,
+from step 6. Say that Base is always on. Recommend the Everyday five:
+Quality gates, Orchestration, Communication, Memory, and Guards. Say in
+one line that Hub, Slack, Paging (incident.io), and MCP gateway need a hub,
+so Linux 7 offers them. When they pick Orchestration without Quality gates,
 say that Orchestration needs it, and add it.
 
 In the same call, ask the **AI plan** question of step 6. Recommend the

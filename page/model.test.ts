@@ -59,12 +59,12 @@ async function hedgeCommands() {
 describe("the Getting started prompt", () => {
   const readmePrompt = () => readFileSync(join(root, "README.md"), "utf8").match(/```text\n\s*(Set up Hedge[^\n]+)\n/)![1]!;
 
-  test("is the README's prompt, the line that sends the guide down the Mac path, the four packs the first setup turns on by default, and the Hub pack for once a hub runs", () => {
-    expect(startPrompt(data, firstStart)).toBe(`${readmePrompt()}\n${macLine}\n\nMy picks from the Hedge page:\n- Packs on the first setup: pull-requests, orchestration, communication, memory\n- Packs once the hub runs: hub`);
+  test("is the README's prompt, the line that sends the guide down the Mac path, the five packs the first setup turns on by default, and the Hub pack for once a hub runs", () => {
+    expect(startPrompt(data, firstStart)).toBe(`${readmePrompt()}\n${macLine}\n\nMy picks from the Hedge page:\n- Packs on the first setup: pull-requests, orchestration, communication, guards, memory\n- Packs once the hub runs: hub`);
   });
 
   test("a pack that is switched off leaves the first setup, and comes back when it is switched on", () => {
-    expect(line(startPrompt(data, flip(firstStart, "communication")), "Packs on the first setup")).toBe("pull-requests, orchestration, memory");
+    expect(line(startPrompt(data, flip(firstStart, "communication")), "Packs on the first setup")).toBe("pull-requests, orchestration, guards, memory");
     expect(startPrompt(data, flip(firstStart, "communication", "communication"))).toBe(startPrompt(data, firstStart));
     expect(line(startPrompt(data, flip(firstStart, "communication")), "Packs once the hub runs")).toBe("hub");
   });
@@ -75,9 +75,10 @@ describe("the Getting started prompt", () => {
 
   test("its first setup packs, as the guide's one by one command, are the packs setup turns on", async () => {
     const catalog = await loadCatalog(root, [], temp.make("home-"));
-    for (const start of [firstStart, flip(firstStart, "orchestration"), flip(firstStart, "pull-requests"), flip(firstStart, "pull-requests", "communication")]) {
+    const starter = ["pull-requests", "guards"];
+    for (const start of [firstStart, flip(firstStart, "orchestration"), flip(firstStart, "pull-requests"), flip(firstStart, "guards"), flip(firstStart, "pull-requests", "communication")]) {
       const packs = setupSplit(data, start).first;
-      const flags = ["--preset", "starter", ...(packs.includes("pull-requests") ? [] : ["--remove", "pull-requests"]), ...packs.filter((name) => name !== "pull-requests").flatMap((name) => ["--add", name])];
+      const flags = ["--preset", "starter", ...starter.filter((name) => !packs.includes(name)).flatMap((name) => ["--remove", name]), ...packs.filter((name) => !starter.includes(name)).flatMap((name) => ["--add", name])];
       expect(picksFrom(parseSetupFlags(flags), catalog).packs.toSorted()).toEqual(packs.toSorted());
     }
   });

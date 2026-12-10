@@ -242,7 +242,7 @@ describe("the site build", () => {
     const box = boxOf(stepOf(html, "prompt"));
     expect(visibleText(box.match(/<span class="box-name">[^<]*<\/span>/)![0]).trim()).toBe("Your Mac");
     const switches = [...box.matchAll(/<input type="checkbox" role="switch" class="switch" name="([^"]+)"[^>]*?( checked)?>/g)].map((match) => [match[1], Boolean(match[2])]);
-    expect(switches).toEqual(["pull-requests", "orchestration", "communication", "memory"].map((pack) => [`start:${pack}`, true]));
+    expect(switches).toEqual(["pull-requests", "orchestration", "communication", "memory", "guards"].map((pack) => [`start:${pack}`, true]));
     expect(visibleText(box)).not.toMatch(/\bHub\b/);
     expect(localTargets("start/index.html", box)).toContain("packs/index.html");
   });
@@ -269,7 +269,7 @@ describe("the site build", () => {
   test("the start route lists no pack beyond the switches of step 2", () => {
     const html = page("start/index.html");
     const others = data.packs.filter((pack) => !data.startPacks.includes(pack.name));
-    expect(others.map((pack) => pack.title)).toEqual(["Base", "Guards", "Slack", "Paging (incident.io)", "MCP gateway", "Security", "Hub", "Coder"]);
+    expect(others.map((pack) => pack.title)).toEqual(["Base", "Slack", "Paging (incident.io)", "MCP gateway", "Security", "Hub", "Coder"]);
     const text = visibleText(html);
     expect(others.filter((pack) => new RegExp(`\\b${pack.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(text)).map((pack) => pack.title)).toEqual([]);
   });
@@ -655,7 +655,7 @@ describe("the site build", () => {
     const teamData = await pageData({ audience: "posthog", team });
     const site = await buildSite({ ...withLessons(), audience: "posthog", team });
     expect(teamData.teamPacks).toEqual(["posthog"]);
-    expect(startPrompt(teamData, firstStart)).toContain("- Packs on the first setup: pull-requests, orchestration, communication, memory, posthog\n");
+    expect(startPrompt(teamData, firstStart)).toContain("- Packs on the first setup: pull-requests, orchestration, communication, guards, memory, posthog\n");
     expect(startPrompt(teamData, { off: teamData.startPacks })).toContain("- Packs on the first setup: posthog\n");
     const start = page("start/index.html", site);
     expect(promptOn(start, "start")).toBe(startPrompt(teamData, firstStart));
@@ -669,7 +669,7 @@ describe("the site build", () => {
 
   test("a team pack that requires the Coder pack puts Coder in the first setup beside it", async () => {
     const teamData = await pageData({ audience: "posthog", team: [teamPack({ title: "PostHog", requires: ["coder"] })] });
-    expect(startPrompt(teamData, firstStart)).toContain("- Packs on the first setup: pull-requests, orchestration, communication, memory, coder, posthog\n");
+    expect(startPrompt(teamData, firstStart)).toContain("- Packs on the first setup: pull-requests, orchestration, communication, guards, memory, coder, posthog\n");
     expect(startPrompt(teamData, { off: teamData.startPacks })).toContain("- Packs on the first setup: coder, posthog\n");
     const withHub = await pageData({ audience: "posthog", team: [teamPack({ title: "PostHog", requires: ["coder", "hub"] })] });
     expect(startPrompt(withHub, { off: withHub.startPacks })).toContain("- Packs on the first setup: coder, posthog\n- Packs once the hub runs: hub");
@@ -847,7 +847,7 @@ describe("the site build", () => {
     expect([run.exitCode, run.stderr]).toEqual([0, ""]);
     const written = readFileSync(join(out, "start/index.html"), "utf8");
     expect(visibleText(boxOf(stepOf(written, "prompt")))).toContain("Posthog");
-    expect(promptOn(written, "start")).toContain("- Packs on the first setup: pull-requests, orchestration, communication, memory, posthog");
+    expect(promptOn(written, "start")).toContain("- Packs on the first setup: pull-requests, orchestration, communication, guards, memory, posthog");
     for (const path of ["packs/index.html", "packs/posthog/index.html", "assets/art/posthog-logo-light.svg", "assets/art/heart-hog.png"]) expect([path, existsSync(join(out, path))]).toEqual([path, true]);
     const single = await spawnAsync(["bun", join(root, "scripts/build-page.ts"), "--out", join(out, "index.html")], { cwd: root });
     expect([single.exitCode, single.stderr.trim()]).toEqual([2, "build-page: --out takes a directory. The site has one HTML file for each route"]);

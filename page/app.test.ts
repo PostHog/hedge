@@ -100,7 +100,7 @@ const input = (window: Window, selector: string) => window.document.querySelecto
 const text = (window: Window, id: string) => window.document.getElementById(id)!.textContent;
 const line = (window: Window, label: string) => text(window, "start-text").match(new RegExp(`^- ${label}: (.*)$`, "m"))?.[1];
 const switchOf = (window: Window, pack: string) => input(window, `input[name="start:${pack}"]`);
-const switches = (window: Window) => ["pull-requests", "orchestration", "communication", "memory"].filter((pack) => switchOf(window, pack).checked);
+const switches = (window: Window) => ["pull-requests", "orchestration", "communication", "memory", "guards"].filter((pack) => switchOf(window, pack).checked);
 const selected = (window: Window) => [...window.document.querySelectorAll('input[name="pack"]')].flatMap((box) => ((box as unknown as HTMLInputElement).checked ? [(box as unknown as HTMLInputElement).value] : []));
 const command = (window: Window) => text(window, "install-text").match(/^ {3}(hedge packs .*)$/m)?.[1];
 const shown = (window: Window, id: string) => !(window.document.getElementById(id) as unknown as HTMLElement).hidden;
@@ -419,24 +419,25 @@ describe("the packs and the prompt of the start route in a browser", () => {
   };
   test("a switch rewrites the prompt under the box, its T3 Code link, and the status for a screen reader", () => {
     const window = atPrompt();
-    expect([text(window, "start-text").split("\n")[1], line(window, "Packs on the first setup"), line(window, "Packs once the hub runs")]).toEqual(["Where Hedge runs: this Mac", "pull-requests, orchestration, communication, memory", "hub"]);
+    expect([text(window, "start-text").split("\n")[1], line(window, "Packs on the first setup"), line(window, "Packs once the hub runs")]).toEqual(["Where Hedge runs: this Mac", "pull-requests, orchestration, communication, guards, memory", "hub"]);
     switchOf(window, "communication").click();
-    expect([line(window, "Packs on the first setup"), line(window, "Packs once the hub runs")]).toEqual(["pull-requests, orchestration, memory", "hub"]);
+    expect([line(window, "Packs on the first setup"), line(window, "Packs once the hub runs")]).toEqual(["pull-requests, orchestration, guards, memory", "hub"]);
     expect(t3Prompt(window, "start")).toBe(text(window, "start-text"));
     const shownName = (pack: string) => switchOf(window, pack).getAttribute("aria-label")!.replace(/ on the first setup$/, "");
-    expect(text(window, "start-status")).toBe(`The prompt now sets up ${shownName("pull-requests")}, ${shownName("orchestration")}, and ${shownName("memory")} first.`);
+    expect(text(window, "start-status")).toBe(`The prompt now sets up ${shownName("pull-requests")}, ${shownName("orchestration")}, ${shownName("guards")}, and ${shownName("memory")} first.`);
     expect(shownName("pull-requests")).toBe("Quality gates");
     switchOf(window, "communication").click();
-    expect(line(window, "Packs on the first setup")).toBe("pull-requests, orchestration, communication, memory");
+    expect(line(window, "Packs on the first setup")).toBe("pull-requests, orchestration, communication, guards, memory");
   });
 
   test("switching Quality gates off switches Orchestration off, and switching Orchestration on brings Quality gates back", () => {
     const window = atPrompt();
     switchOf(window, "pull-requests").click();
-    expect(switches(window)).toEqual(["communication", "memory"]);
-    expect(line(window, "Packs on the first setup")).toBe("communication, memory");
+    expect(switches(window)).toEqual(["communication", "memory", "guards"]);
+    expect(line(window, "Packs on the first setup")).toBe("communication, guards, memory");
     switchOf(window, "communication").click();
     switchOf(window, "memory").click();
+    switchOf(window, "guards").click();
     expect(line(window, "Packs on the first setup")).toBe("none");
     expect(text(window, "start-status")).toBe("The prompt now sets up no pack first.");
     switchOf(window, "orchestration").click();
@@ -447,7 +448,7 @@ describe("the packs and the prompt of the start route in a browser", () => {
   test("a switch for a pack that the team pack requires stays on through a click, and the prompt keeps that pack, while the other switches still turn off", async () => {
     const window = atPrompt(await buildSite({ ...withLessons(), audience: "posthog", team: [{ dir: "/team/packs/posthog", manifest: { schema: 1, name: "posthog", title: "PostHog", summary: "A team pack.", requires: ["orchestration"] } }] }));
     expect(["pull-requests", "orchestration", "communication", "memory"].filter((pack) => switchOf(window, pack).disabled)).toEqual(["pull-requests", "orchestration"]);
-    for (const pack of ["memory", "communication", "orchestration", "pull-requests"]) switchOf(window, pack).click();
+    for (const pack of ["guards", "memory", "communication", "orchestration", "pull-requests"]) switchOf(window, pack).click();
     expect(switches(window)).toEqual(["pull-requests", "orchestration"]);
     expect(line(window, "Packs on the first setup")).toBe("pull-requests, orchestration, posthog");
   });
@@ -465,7 +466,7 @@ describe("the packs and the prompt of the start route in a browser", () => {
     const older = { ...site, "start/index.html": (site["start/index.html"] as string).replace(/<input type="checkbox" role="switch" class="switch" name="start:communication"[^>]*>/, "") };
     const window = atPrompt(older);
     switchOf(window, "orchestration").click();
-    expect(line(window, "Packs on the first setup")).toBe("pull-requests, communication, memory");
+    expect(line(window, "Packs on the first setup")).toBe("pull-requests, communication, guards, memory");
     const button = window.document.querySelector('[data-copy="start-text"]') as unknown as HTMLButtonElement;
     button.click();
     expect(await window.navigator.clipboard.readText()).toBe(text(window, "start-text"));

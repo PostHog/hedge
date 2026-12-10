@@ -2,8 +2,8 @@
   {
     "id": "starter",
     "name": "Starter",
-    "blurb": "You get safe agent rules, tuned T3 defaults, and quality gates: every change ends as a proven, reviewed draft pull request.",
-    "packs": ["pull-requests"],
+    "blurb": "You get safe agent rules, tuned T3 defaults, guards that refuse an agent's risky shell commands, and quality gates: every change ends as a proven, reviewed draft pull request.",
+    "packs": ["pull-requests", "guards"],
     "hubPacks": ["hub"],
     "workflows": {}
   },
@@ -11,14 +11,14 @@
     "id": "everyday",
     "name": "Everyday",
     "blurb": "You get Starter, maps of tickets, side threads, agents that write in your voice, and one memory that every box shares.",
-    "packs": ["pull-requests", "orchestration", "communication", "memory"],
+    "packs": ["pull-requests", "orchestration", "communication", "memory", "guards"],
     "hubPacks": ["hub"],
     "workflows": {}
   },
   {
     "id": "everything",
     "name": "Everything",
-    "blurb": "You get every pack but Coder, which needs a Coder deployment of yours: Everyday, coding integrations, guards, Slack threads, incident.io paging, the nightly loops, and on the hub the MCP gateway and Wiz security reads.",
+    "blurb": "You get every pack but Coder, which needs a Coder deployment of yours: Everyday, coding integrations, Slack threads, incident.io paging, the nightly loops, and on the hub the MCP gateway and Wiz security reads.",
     "packs": ["pull-requests", "orchestration", "communication", "integrations", "memory", "guards", "slack", "incident-io"],
     "hubPacks": ["hub", "mcp-gateway", "security"],
     "workflows": { "quality-loop": true, "signal-loop": true, "pr-digest": true }

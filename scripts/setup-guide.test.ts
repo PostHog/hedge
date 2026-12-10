@@ -688,7 +688,7 @@ describe("the agent setup guide", () => {
     const again = await hedgeSetup(home, [...command.replace("--preset <id> ", "").split(" "), "--add", "integrations"], [], box);
     expect({ first: first.code, again: again.code }).toEqual({ first: 0, again: 0 });
     expect(again.output).toContain("Reusing your repo nora/nora-hedge");
-    expect(savedAnswers(home).packs).toEqual([...presets().find((preset) => preset.id === "everyday")!.packs, "guards", "integrations"]);
+    expect(savedAnswers(home).packs).toEqual([...presets().find((preset) => preset.id === "everyday")!.packs, "integrations"]);
     expect(savedAnswers(home).workflows["oom-survival"]).toBe(true);
     expect(savedAnswers(home).settings["orchestration.tracker"]).toBe("nora/maps");
   });
@@ -779,8 +779,9 @@ const macPacks = ["pull-requests", "orchestration", "communication", "memory", "
 const pickSets = () => [[], ["guards"], ["pull-requests", "orchestration", "integrations"], presets().find((preset) => preset.id === "everyday")!.packs, macPacks];
 function setupFor(command: string, picks: string[]) {
   const everyday = presets().find((preset) => preset.id === "everyday")!.packs;
-  const rest = picks.filter((pack) => pack !== "pull-requests").flatMap((pack) => ["--add", pack]);
-  const preset = picks.length === everyday.length && everyday.every((pack) => picks.includes(pack)) ? ["--preset", "everyday"] : ["--preset", "starter", ...(picks.includes("pull-requests") ? [] : ["--remove", "pull-requests"]), ...rest];
+  const starter = ["pull-requests", "guards"];
+  const rest = picks.filter((pack) => !starter.includes(pack)).flatMap((pack) => ["--add", pack]);
+  const preset = picks.length === everyday.length && everyday.every((pack) => picks.includes(pack)) ? ["--preset", "everyday"] : ["--preset", "starter", ...starter.filter((pack) => !picks.includes(pack)).flatMap((pack) => ["--remove", pack]), ...rest];
   const args = command.replace("<claude|codex|both>", "claude").split(" ");
   const at = args.indexOf("--preset");
   return [...args.slice(0, at), ...preset, ...args.slice(at + 2)];
@@ -797,7 +798,7 @@ describe("the learning and the pack picks of the agent setup guide", () => {
       order: macPath().indexOf("### Mac 2.") < macPath().indexOf("### Mac 3.") && macPath().indexOf("### Mac 3.") < macPath().indexOf("### Mac 4. Pick the packs"),
       afterInstall: pick.includes("Ask this once the install is done and the person has read the **Packs** explainer"),
       multiSelect: pick.includes('Ask a multi-select question with your question tool, "Which packs do you want on this Mac?"'),
-      recommends: pick.includes("Recommend the Everyday four: Quality gates, Orchestration, Communication, and Memory."),
+      recommends: pick.includes("Recommend the Everyday five: Quality gates, Orchestration, Communication, Memory, and Guards."),
       offered,
       later: pick.includes("Hub, Slack, Paging (incident.io), and MCP gateway need an always-on Linux hub"),
       planOnlyWithCodex: pick.includes("ask the **AI plan** question of step 6 only when `command -v codex` finds Codex here. Otherwise the plan is `claude`."),
@@ -806,7 +807,7 @@ describe("the learning and the pack picks of the agent setup guide", () => {
   });
 
   test("builds a hedge setup command that setup takes for any multi-select of the Mac packs", async () => {
-    expect(words(macStep("Mac 5. Set up Hedge"))).toContain("When they picked exactly the Everyday four, `<id>` is `everyday`. Otherwise use `--preset starter`, add `--remove pull-requests` when they did not pick Quality gates, and add `--add <pack>` once per other pack they picked.");
+    expect(words(macStep("Mac 5. Set up Hedge"))).toContain("When they picked exactly the Everyday five, `<id>` is `everyday`. Otherwise use `--preset starter`, add `--remove pull-requests` when they did not pick Quality gates, add `--remove guards` when they did not pick Guards, and add `--add <pack>` once per other pack they picked.");
     for (const picks of pickSets()) {
       const home = temp.make("home-");
       const result = await hedgeSetup(home, setupFor(macSetupArgs(), picks), [], fakeMachine(home), undefined, 0, "darwin");
@@ -958,7 +959,7 @@ describe("the Mac path of the agent setup guide", () => {
     const leftOut = [...(words(macStep("Mac 1. Check this Mac")).match(/in Mac 5 leave out ([^.:]+)/)?.[1] ?? "").matchAll(/`(--[a-z-]+)`/g)].map((match) => match[1]!);
     const asked = macSetupArgs().replace("<id>", "everyday").replace("<claude|codex|both>", "claude").split(" ");
     const rerun = await hedgeSetup(home, asked.filter((arg, index) => !leftOut.includes(arg) && !leftOut.includes(asked[index - 1]!)), [], fakeMachine(home), undefined, 0, "darwin");
-    expect({ code: rerun.code, prompts: rerun.prompts, packs: savedAnswers(home).packs, plan: savedAnswers(home).plan }).toEqual({ code: 0, prompts: [], packs: ["pull-requests"], plan: "codex" });
+    expect({ code: rerun.code, prompts: rerun.prompts, packs: savedAnswers(home).packs, plan: savedAnswers(home).plan }).toEqual({ code: 0, prompts: [], packs: ["pull-requests", "guards"], plan: "codex" });
   });
 
   test("follows Mac 1's profile lookup into Mac 4 on a new Mac: a found profile gets setup without what Mac 1 leaves out and keeps its packs and AI plan, and none found gets the picks", async () => {
@@ -982,7 +983,7 @@ describe("the Mac path of the agent setup guide", () => {
     const everyday = presets().find((preset) => preset.id === "everyday")!.packs;
     expect({ foundLeavesOut: check.includes("Each line it prints is a profile of theirs. Then leave out the same questions and flags as on a Mac where Hedge is set up"), found: await newMac(true), none: await newMac(false) }).toMatchObject({
       foundLeavesOut: true,
-      found: { found: ["nora/nora-hedge"], code: 0, prompts: [], pushed: { packs: ["pull-requests"], plan: "codex" }, saved: { packs: ["pull-requests"], plan: "codex" } },
+      found: { found: ["nora/nora-hedge"], code: 0, prompts: [], pushed: { packs: ["pull-requests", "guards"], plan: "codex" }, saved: { packs: ["pull-requests", "guards"], plan: "codex" } },
       none: { found: [], code: 0, prompts: [], pushed: { packs: everyday, plan: "claude" }, saved: { packs: everyday, plan: "claude" } },
     });
   });
