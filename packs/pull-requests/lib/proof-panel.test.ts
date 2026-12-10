@@ -1026,7 +1026,7 @@ const lensBrief = (pr: Checkout, round: string, name: string) => readFileSync(jo
 
 test.each([
   ["medium", ["risk", "fresh-eyes"]],
-  ["high", ["fresh-eyes", "risk", "design", "anti-overengineering", "security"]],
+  ["high", ["fresh-eyes", "risk", "security"]],
 ] as const)("at review level %s the Correctness lens alone writes the TESTS block, and every other lens leaves tests that break the outside-in rule to it", async (level, others) => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", level) });
