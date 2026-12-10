@@ -74,6 +74,28 @@ export function mentionIn(team: string, user: string, event: Record<string, unkn
   return reactionAdded(team, user, { ...envelope, event: { type: "app_mention", user, text: "<@U0000000BOT> hello", ts: "1700000000.000800", channel: "C0000000002", event_ts: "1700000000.000800", ...event } });
 }
 
+export function directMessageIn(team: string, user: string, event: Record<string, unknown> = {}, envelope: Record<string, unknown> = { is_ext_shared_channel: false }) {
+  const ts = `1700000010.${String(eventCount + 1).padStart(6, "0")}`;
+  return reactionAdded(team, user, { ...envelope, event: { type: "message", channel_type: "im", user, text: "", ts, channel: "D0000000001", event_ts: ts, ...event } });
+}
+
+export function dmForwardClick(team: string, user: string, value: string, overrides: Record<string, unknown> = {}) {
+  return {
+    type: "block_actions",
+    team: { id: team, domain: "test-team" },
+    user: { id: user, username: "someone", name: "someone", team_id: team },
+    api_app_id: "A0000000001",
+    token: "verification-token-unused",
+    container: { type: "message", message_ts: "1700000001.000200", channel_id: "D0000000001", is_ephemeral: false, thread_ts: "1700000010.000001" },
+    trigger_id: "1000000000009.1000000000001.0123456789abcdef0123456789abcdef",
+    channel: { id: "D0000000001", name: "directmessage" },
+    actions: [{ type: "button", action_id: "hedge_dm_forward_open", block_id: "b1", value, action_ts: "1700000011.000001", text: { type: "plain_text", text: "Choose thread" } }],
+    is_enterprise_install: false,
+    enterprise: null,
+    ...overrides,
+  };
+}
+
 export function homeClick(team: string, user: string, value: string, actionTs: string, overrides: Record<string, unknown> = {}) {
   return {
     type: "block_actions",

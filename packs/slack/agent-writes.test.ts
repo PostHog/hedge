@@ -42,9 +42,9 @@ const slackShaped = ["xoxb", "1234567890", "abcdefghijklmnop"].join("-");
 const input = (text: string | Uint8Array) => new Response(typeof text === "string" ? text : Buffer.from(text)).body!;
 const unknownStatus: Written = { ok: false, code: "unavailable", unknown: true, message: "Slack may hold this status message already, so the router does not post it again" };
 
-type Rig = { verbosity?: Verbosity; can?: AgentAbilities; visible?: boolean; answer?: Written | ((frame: Record<string, unknown>) => Written); mutes?: boolean; edits?: boolean; broadcasts?: boolean; tokens?: Record<string, object> };
+type Rig = { verbosity?: Verbosity; can?: AgentAbilities; visible?: boolean; answer?: Written | ((frame: Record<string, unknown>) => Written); mutes?: boolean; edits?: boolean; broadcasts?: boolean; allowTargets?: boolean; channelThreads?: boolean; pairing?: string; tokens?: Record<string, object> };
 
-async function agentRig({ verbosity, can = both, visible = true, answer = { ok: true }, mutes = true, edits = true, broadcasts = true, tokens = {} }: Rig = {}) {
+async function agentRig({ verbosity, can = both, visible = true, answer = { ok: true }, mutes = true, edits = true, broadcasts = true, allowTargets = false, channelThreads = false, pairing, tokens = {} }: Rig = {}) {
   const home = temp.make("home-");
   const stateDir = join(home, ".local/state/hedge/slack");
   const statePath = join(stateDir, "slack-trigger.json");
@@ -55,10 +55,10 @@ async function agentRig({ verbosity, can = both, visible = true, answer = { ok: 
   const link = routerLink();
   const frames: string[] = [];
   const answerOf = typeof answer === "function" ? answer : () => answer;
-  link.opened((frame) => (frames.push(frame), queueMicrotask(() => link.answered(JSON.parse(frame).requestId, answerOf(JSON.parse(frame)))), true), true, can, { threadMute: mutes, replyEdit: edits, broadcast: broadcasts });
+  link.opened((frame) => (frames.push(frame), queueMicrotask(() => link.answered(JSON.parse(frame).requestId, answerOf(JSON.parse(frame)))), true), true, can, { threadMute: mutes, replyEdit: edits, broadcast: broadcasts, allowTargets, channelThreads });
   link.permitted({ visibleReplies: visible });
   const logged: string[] = [];
-  const server = await serveReplies({ home, stateDir, statePath, paired: { team, user: ownerId }, stillPaired: async () => true, now: () => start, log: (line) => logged.push(line), link, ...(verbosity ? { verbosity } : {}) });
+  const server = await serveReplies({ home, stateDir, statePath, paired: { team, user: ownerId, ...(pairing ? { fingerprint: pairing } : {}) }, stillPaired: async () => true, now: () => start, log: (line) => logged.push(line), link, ...(allowTargets ? { allowConsented: async () => true } : {}), ...(verbosity ? { verbosity } : {}) });
   stops.push(() => server.stop());
   const ask = (route: string, body: Record<string, unknown>) =>
     fetch(`http://localhost/${route}`, { unix: server.path, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(async (response) => [response.status, await response.json()]);
@@ -217,7 +217,7 @@ describe("a reaction from a T3 thread", () => {
     const rig = await agentRig({ verbosity: "live" });
 
     expect(await rig.ask("unreact", { token, emoji: "rocket" })).toEqual([404, { ok: false, code: "invalid", message: "Hedge answers only POST /reply, /react, /status, /unmute and /edit" }]);
-    expect(await rig.cli(["unreact", "rocket", "--token-file", tokenFile(token)])).toEqual([2, ["Usage: hedge slack-reply --token-file <file> [--broadcast] [--keep-status], with the reply on standard input"]]);
+    expect(await rig.cli(["unreact", "rocket", "--token-file", tokenFile(token)])).toEqual([2, ["Usage: hedge slack-reply --token-file <file> [--broadcast | --thread-ts <thread_ts>] [--keep-status], with the reply on standard input"]]);
     expect(await rig.cli(["react", "rocket", "--token-file", tokenFile(token), "--remove"])).toEqual([2, ["Usage: hedge slack-reply react <emoji> --token-file <file>"]]);
     expect(rig.frames).toEqual([]);
   });
@@ -333,8 +333,8 @@ describe("a status message from a T3 thread", () => {
 
 describe("slack-reply on a node, checked before SSH", () => {
   test.each([
-    [[], "Hedge did not post the reply", "Usage: hedge slack-reply --token-file <file> [--broadcast] [--keep-status], with the reply on standard input"],
-    [["--broadcast"], "Hedge did not post the reply", "Usage: hedge slack-reply --token-file <file> [--broadcast] [--keep-status], with the reply on standard input"],
+    [[], "Hedge did not post the reply", "Usage: hedge slack-reply --token-file <file> [--broadcast | --thread-ts <thread_ts>] [--keep-status], with the reply on standard input"],
+    [["--broadcast"], "Hedge did not post the reply", "Usage: hedge slack-reply --token-file <file> [--broadcast | --thread-ts <thread_ts>] [--keep-status], with the reply on standard input"],
     [["status"], "Hedge did not write the status", "Usage: hedge slack-reply status --token-file <file>, with the status on standard input"],
     [["react", "rocket"], "Hedge did not add the reaction", "Usage: hedge slack-reply react <emoji> --token-file <file>"],
     [["edit", "1700000100.000200"], "Hedge did not edit the reply in the Slack thread", "Usage: hedge slack-reply edit <message_ts> --token-file <file>"],
@@ -351,7 +351,7 @@ describe("slack-reply on a node, checked before SSH", () => {
     [["status", "half done", "--token-file", tokenFile(token)], "Hedge did not write the status: the status goes on standard input, never in an argument. Usage: hedge slack-reply status --token-file <file>, with the status on standard input"],
     [["react", "smile", "--token-file", tokenFile(token)], `Hedge did not add the reaction: the emoji must be one of ${agentReactions.join(", ")}.`],
     [["react", "rocket", "--token-file", tokenFile(token), "extra"], "Usage: hedge slack-reply react <emoji> --token-file <file>"],
-    [["--token-file", tokenFile(token), "hello"], "Usage: hedge slack-reply --token-file <file> [--broadcast] [--keep-status], with the reply on standard input"],
+    [["--token-file", tokenFile(token), "hello"], "Usage: hedge slack-reply --token-file <file> [--broadcast | --thread-ts <thread_ts>] [--keep-status], with the reply on standard input"],
   ])("refuses %j and starts no SSH", async (args, refusal) => {
     const node = nodeRig();
 
@@ -818,7 +818,7 @@ describe("editing a reply and posting it to the channel", () => {
     ["a reply with broadcast false", "reply", { token, text: "hi", broadcast: false }, "broadcast must be true when it is given"],
     ["a reply with broadcast as text", "reply", { token, text: "hi", broadcast: "true" }, "broadcast must be true when it is given"],
     ["a reply with another key", "reply", { token, text: "hi", ts }, "the request must hold a token and a text and nothing else"],
-    ["a channel reply with another key", "reply", { token, text: "hi", broadcast: true, link: "x" }, "the request must hold a token, a text, and optional broadcast or keepStatus flags and nothing else"],
+    ["a channel reply with another key", "reply", { token, text: "hi", broadcast: true, link: "x" }, "the request must hold a token, a text, and optional broadcast, keepStatus or threadTs fields and nothing else"],
     ["an edit without a ts", "edit", { token, text: "hi" }, "the request must hold a token, a ts and a text and nothing else"],
     ["an edit with another key", "edit", { token, text: "hi", ts, broadcast: true }, "the request must hold a token, a ts and a text and nothing else"],
     ["an edit with a ts that is not a Slack timestamp", "edit", { token, text: "hi", ts: "1700000100.2" }, "the ts is not a Slack message timestamp, such as 1700000000.123456"],
@@ -912,10 +912,14 @@ describe("editing a reply and posting it to the channel", () => {
     [["--broadcast", "--token-file", tokenFile(token), "words"]],
     [["--broadcast"]],
     [["--token-file", tokenFile(token), "--channel"]],
+    [["--broadcast", "--thread-ts", ts, "--token-file", tokenFile(token)]],
+    [["--thread-ts", ts, "--thread-ts", ts, "--token-file", tokenFile(token)]],
+    [["--thread-ts", "--token-file", tokenFile(token)]],
+    [["--token-file", tokenFile(token), "--thread-ts"]],
   ])("hedge slack-reply %j prints the reply usage and sends nothing", async (args) => {
     const rig = await agentRig();
 
-    expect(await rig.cli(args, "hi")).toEqual([2, ["Usage: hedge slack-reply --token-file <file> [--broadcast] [--keep-status], with the reply on standard input"]]);
+    expect(await rig.cli(args, "hi")).toEqual([2, ["Usage: hedge slack-reply --token-file <file> [--broadcast | --thread-ts <thread_ts>] [--keep-status], with the reply on standard input"]]);
     expect(rig.frames).toEqual([]);
   });
 
@@ -929,13 +933,32 @@ describe("editing a reply and posting it to the channel", () => {
       await node.run(["--broadcast", "--token-file", tokenFile(token)], "text"),
       await node.run(["--token-file", tokenFile(token), "--broadcast"], "text"),
     ];
-    expect(outcomes.map(([code]) => code)).toEqual([0, 0, 0, 0]);
-    expect(node.calls.map(({ line, stdin }) => [line.slice(line.indexOf(" slack-reply ")), stdin])).toEqual([
-      [` slack-reply edit ${ts} --token-file -`, `${token}\ntext`],
-      [` slack-reply edit ${ts} --token-file -`, `${token}\ntext`],
-      [" slack-reply --token-file - --broadcast", `${token}\ntext`],
-      [" slack-reply --token-file - --broadcast", `${token}\ntext`],
+    const allowToken = "c".repeat(64);
+    const allowHub = await agentRig({ allowTargets: true, channelThreads: true, pairing: "fp-1", tokens: { [allowToken]: { eventId: "allow:V0000000002", team, user: ownerId, expiresAt: start + 60_000, threadKey: "allow:key", pairing: "fp-1" } } });
+    const allowNode = nodeRig(allowHub);
+    const threadedOutcomes = [
+      await allowNode.run(["--thread-ts", ts, "--token-file", tokenFile(allowToken)], "text"),
+      await allowNode.run(["--token-file", tokenFile(allowToken), "--thread-ts", ts], "text"),
+    ];
+    expect([...outcomes, ...threadedOutcomes].map(([code]) => code)).toEqual([0, 0, 0, 0, 0, 0]);
+    expect(allowHub.sent()).toEqual([
+      { type: "write", id: "allow:V0000000002", action: "post", text: "text", threadTs: ts },
+      { type: "write", id: "allow:V0000000002", action: "post", text: "text", threadTs: ts },
     ]);
+    expect([...node.calls, ...allowNode.calls].map(({ line, stdin }) => [line.slice(line.indexOf(" slack-reply ")), stdin])).toEqual([
+      [` slack-reply edit ${ts} --token-file -`, `${token}\ntext`],
+      [` slack-reply edit ${ts} --token-file -`, `${token}\ntext`],
+      [" slack-reply --token-file - --broadcast", `${token}\ntext`],
+      [" slack-reply --token-file - --broadcast", `${token}\ntext`],
+      [` slack-reply --token-file - --thread-ts ${ts}`, `${allowToken}\ntext`],
+      [` slack-reply --token-file - --thread-ts ${ts}`, `${allowToken}\ntext`],
+    ]);
+  });
+
+  test("hedge slack-reply refuses a malformed --thread-ts before contacting the hub", async () => {
+    const rig = await agentRig();
+    expect(await rig.cli(["--thread-ts", "not-a-ts", "--token-file", tokenFile(token)], "hi")).toEqual([2, ["Hedge did not post the reply: the thread_ts is not a Slack message timestamp, such as 1700000000.123456."]]);
+    expect(rig.frames).toEqual([]);
   });
 
   test("hedge slack-reply edit --help and --help name the edit, the channel reply and the router's limits", async () => {
@@ -947,6 +970,7 @@ describe("editing a reply and posting it to the channel", () => {
     expect(String(editHelp)).toContain("in the last 32 days (with a live 25-hour token). Hedge sets the T3 thread link under it to this thread, and keeps the Mute button of a status message.");
     expect(String(editHelp)).toContain("The router takes 120 reply edits per mark and 120 edits per status message.");
     expect(String(help)).toContain("--broadcast also shows the reply in the channel. Use it only when the owner chose Allow channel posts in Slack");
+    expect(String(help)).toContain("--thread-ts <thread_ts> replies in that thread (new or old)");
     expect(String(help)).toContain("The router takes 50 replies and 120 reply edits per mark.");
   });
 

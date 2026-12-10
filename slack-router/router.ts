@@ -77,7 +77,7 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
     );
   };
   const signatures = createSlackSignatures(options.signingSecret, options.now);
-  const events = createSlackEvents({ signatures, team: options.team, monotonic: options.monotonic, counts, routes, home, channelMoved });
+  const events = createSlackEvents({ signatures, team: options.team, monotonic: options.monotonic, counts, routes, home, directMessage: (person, channel, ts, event) => shortcuts.directMessage(person, channel, ts, event), channelMoved });
   const pairing = createPairing({ slackApp: options.slackApp, team: options.team, credentialKey: options.credentialKey, now: options.now, monotonic: options.monotonic, after: once(options.every), counts, issueGeneration: (person) => store.answered(store.issueGeneration(person, routes.nextGeneration())), paired: notices.paired });
   let checkingRevokes = false;
   const revokeMarked = () => {
@@ -105,7 +105,7 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
     shortcutHubOf: (person: Person) => hubs.shortcutHubOf(person),
     bufferedHubOf: (person: Person, generation: number) => hubs.bufferedHubOf(person, generation),
     allowHubOf: (person: Person) => hubs.allowHubOf(person),
-    bufferedAllowHubOf: (person: Person, generation: number) => hubs.bufferedAllowHubOf(person, generation),
+    bufferedAllowHubOf: (person: Person, generation: number, requireChannelThreads = false) => hubs.bufferedAllowHubOf(person, generation, requireChannelThreads),
     listThreads: (person: Person, query: string, generation: number, replyableOnly?: true) => hubs.listThreads(person, query, generation, replyableOnly),
   };
   const shortcuts = createShortcuts({ signatures, team: options.team, store, slack, counts, routes, hubs: shortcutHubs, home, mute: { handles: isMuteClick, click: mute.click, overflow: mute.overflow }, channelPosts, allowRevokes, allowVisibleReplies, registerPlace: events.registerPlace, now: options.now, monotonic: options.monotonic, after: once(options.every) });
