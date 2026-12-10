@@ -16,7 +16,7 @@ export const muteText = {
 };
 export const unmuteText = {
   notOwner: "Only the person who started this Hedge thread can unmute it.",
-  unmuted: "Unmuted Hedge in this thread.",
+  unmuted: "Unmuted Hedge in this thread. Mention Hedge here to have its T3 thread post again.",
   expired: "That Unmute button has expired. Choose Mute in this thread from the ... menu of a Hedge reply here to get a new one.",
 };
 export const mutedSuffix = " · Muted";
@@ -149,7 +149,7 @@ export function createMuteClicks({ team, key, store, slack, counts, now, monoton
 
   const tell = (click: Click, user: string, text: string) => optional((signal) => say(click, user, text, signal));
 
-  const unmuteButton = (place: ThreadPlace, epoch: number, revision?: number) => unmuteElement(key, { place, epoch, ...(revision === undefined ? {} : { revision }), issuedAt: issuedAtOf(now()) });
+  const unmuteButton = (place: ThreadPlace, epoch: number, revision?: number) => unmuteElement(keys.unmute, { place, epoch, ...(revision === undefined ? {} : { revision }), issuedAt: issuedAtOf(now()) });
 
   const redraw = (click: Click, mute: Mute, signal: AbortSignal) => {
     const { button, message, where } = click;
@@ -205,11 +205,14 @@ export function createMuteClicks({ team, key, store, slack, counts, now, monoton
 
   const located = async (click: Click): Promise<Click | "failed" | "elsewhere"> => {
     const { where, button } = click;
-    if (where === undefined || where.startsWith("D") || where === button.place.channel) return click;
-    const found = await store.answered(Promise.all([store.canonicalChannelOf(team, button.place.channel), store.canonicalChannelOf(team, where)]), clickDeadlineMs).catch(() => undefined);
+    if (where === undefined || where === button.place.channel) return click;
+    const direct = where.startsWith("D");
+    const found = await store.answered(Promise.all([store.canonicalChannelOf(team, button.place.channel), direct ? where : store.canonicalChannelOf(team, where)]), clickDeadlineMs).catch(() => undefined);
     if (!found) return "failed";
     const [canonical, here] = found;
-    return canonical === here ? { ...click, where: canonical, button: { ...button, place: { ...button.place, channel: canonical } } } : "elsewhere";
+    const moved = { ...button, place: { ...button.place, channel: canonical } };
+    if (direct) return { ...click, button: moved };
+    return canonical === here ? { ...click, where: canonical, button: moved } : "elsewhere";
   };
 
   const settle = (click: Click, muting: Muting) => {

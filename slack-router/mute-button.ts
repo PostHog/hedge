@@ -42,4 +42,4 @@ export const muteElement = (key: Buffer, button: MuteButton) => ({ type: "button
 
 export const muteActions = (key: Buffer, button: MuteButton) => ({ type: "actions", elements: [muteElement(key, button)] });
 
-export const unmuteElement = (muteKey: Buffer, button: MuteButton) => ({ type: "button", action_id: unmuteAction, value: signMute(unmuteKeyOf(muteKey), button), text: { type: "plain_text", text: "Unmute" } });
+export const unmuteElement = (unmuteKey: Buffer, button: MuteButton) => ({ type: "button", action_id: unmuteAction, value: signMute(unmuteKey, button), text: { type: "plain_text", text: "Unmute" } });

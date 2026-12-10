@@ -354,7 +354,7 @@ export async function openStore(url: string, { now, after, counts, optionalWrite
         mute_epoch = EXCLUDED.mute_epoch,
         updated_at = EXCLUDED.updated_at`;
 
-  const settingsLocked = (tx: TransactionSQL, { team, user }: Person) => tx<{ visible_replies: unknown }[]>`SELECT visible_replies FROM user_settings WHERE team = ${team} AND user_id = ${user} AND min_generation > 0 ${isPostgres ? tx`FOR SHARE` : tx``}`;
+  const settingsLocked = (tx: TransactionSQL, { team, user }: Person) => tx<{ visible_replies: unknown }[]>`SELECT visible_replies FROM user_settings WHERE team = ${team} AND user_id = ${user} AND min_generation > 0 AND (issued_generation = 0 OR min_generation <= issued_generation) ${isPostgres ? tx`FOR SHARE` : tx``}`;
 
   const muteLocked = async (tx: TransactionSQL, place: ThreadPlace): Promise<Mute> => {
     const [row] = await tx<{ muted: unknown; epoch: unknown }[]>`SELECT muted, epoch FROM muted_threads WHERE ${threadWhere(tx, place)} ${isPostgres ? tx`FOR SHARE` : tx``}`;

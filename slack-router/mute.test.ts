@@ -11,7 +11,7 @@ import { messageMenuAccessory, statusBlockId } from "./message-menu.ts";
 import { issuedAtOf, muteActions, muteKeyOf, readMute, signMute, type MuteButton } from "./mute-button.ts";
 import { createMuteClicks, muteButtonLifetimeMs, muteClickLimits, muteText, mutedMessageOf, unmuteText } from "./mute.ts";
 import type { SlackAnswer, SlackCall } from "./slack-api.ts";
-import { markLifetimeMs, openStore, statusLifetimeMs, type Store, type ThreadPlace } from "./store.ts";
+import { markLifetimeMs, openStore, revokePerson, statusLifetimeMs, type Store, type ThreadPlace } from "./store.ts";
 import { connectPairedHub, startTestRouter, type TestHub, type TestRouter } from "./test-hub.ts";
 import type { Written } from "./wire.ts";
 import { createWrites, movedChannelsLimit, mutedAgain, mutedByOwner, statusLimits, unmuteUnknown, writeBudgetMs, type QueueStatus } from "./writes.ts";
@@ -1672,13 +1672,37 @@ describe("a click on Unmute", () => {
     expect(accessoryOf(JSON.parse(again.blocks ?? "[]")).action_id).toBe("hedge_unmute_thread");
   });
 
-  test("by a teammate changes nothing and tells only the teammate who can unmute it, and a Mute value under the Unmute action is refused", async () => {
-    const { one, key, unmuteValue, database } = await mutedFromEphemeral();
-    expect(await clicked(one, "chat.postEphemeral", () => one.slack.interact(unmuteClick(teammate.user, unmuteValue, fromEphemeral)))).toBe(200);
+  test("by a teammate on the muted status changes nothing and tells only the teammate who can unmute it, and a Mute value under the Unmute action is refused", async () => {
+    const { one, key, mutedStatus, database } = await mutedFromStatus();
+    const unmuteValue = accessoryOf(mutedStatus.blocks).value ?? "";
+    expect(await clicked(one, "chat.postEphemeral", () => one.slack.interact(unmuteClick(teammate.user, unmuteValue, { message: mutedStatus })))).toBe(200);
     expect(one.slackApi.callsOf("chat.postEphemeral").at(-1)?.args).toMatchObject({ user: teammate.user, text: unmuteText.notOwner });
+    expect(one.slackApi.callsOf("chat.update")).toHaveLength(1);
     expect((await one.slack.interact(unmuteClick(person.user, buttonOf(key), fromEphemeral))).status).toBe(400);
     expect((await one.slack.interact(muteClick(team, person.user, unmuteValue, "1700000006.000300", fromEphemeral))).status).toBe(400);
     expect(await database`SELECT muted FROM muted_threads`).toEqual([{ muted: 1 }]);
+  });
+
+  test("by an owner whose pairing was revoked leaves the thread muted and says nothing", async () => {
+    const { one, database, unmuteValue } = await mutedFromEphemeral();
+    expect(await revokePerson(database, person, one.clock.now())).toBe(true);
+    const notes = one.slackApi.callsOf("chat.postEphemeral").length;
+    expect((await one.slack.interact(unmuteClick(person.user, unmuteValue, fromEphemeral))).status).toBe(200);
+    expect(await database`SELECT muted FROM muted_threads`).toEqual([{ muted: 1 }]);
+    expect(logged(one)).toMatchObject({ "unmuteClick denied": 1 });
+    expect(one.slackApi.callsOf("chat.postEphemeral")).toHaveLength(notes);
+  });
+
+  test("given from a direct message after the channel's ID changed still unmutes once the old ID is forgotten", async () => {
+    const { one, hub, database, key } = await setup();
+    await marked(one, hub, reactionAdded(team, person.user, { event: { type: "reaction_added", user: person.user, reaction: "eyes", item_user: "U0000000099", item: { type: "message", channel: "G0000000001", ts: root }, event_ts: "1700000000.000600" } }));
+    expect((await one.slack.send(channelIdChanged(team, "G0000000001", "C0000000001", "1700000000.000700"))).status).toBe(200);
+    const fromDirectMessage = { channel: { id: "D0000000001", name: "directmessage" }, container: { type: "message", message_ts: "1700000003.000100", channel_id: "D0000000001", is_ephemeral: false }, message: { type: "message", ts: "1700000003.000100", text: "hi", blocks: [] } };
+    expect(await clicked(one, "chat.postEphemeral", () => one.slack.interact(muteClick(team, person.user, buttonOf(key, 0, undefined, { ...place, channel: "G0000000001" }), "1700000002.000100", fromDirectMessage)))).toBe(200);
+    const unmuteValue = accessoryOf(JSON.parse(one.slackApi.callsOf("chat.postEphemeral").at(-1)?.args.blocks ?? "[]")).value ?? "";
+    await database`DELETE FROM channel_aliases`;
+    expect(await clicked(one, "chat.postEphemeral", () => one.slack.interact(unmuteClick(person.user, unmuteValue, fromDirectMessage)))).toBe(200);
+    expect(await database`SELECT channel, muted FROM muted_threads`).toEqual([{ channel: "C0000000001", muted: 0 }]);
   });
 
   test("works after the mark's 25 hours and after the channel's ID changed, and gives the status back on the new ID", async () => {
@@ -1699,11 +1723,13 @@ describe("a click on Unmute", () => {
   });
 
   test("on a status that changed since leaves it alone and says so privately", async () => {
-    const { one, hub, id, mutedStatus, database } = await mutedFromStatus();
+    const { one, hub, id, key, mutedStatus, database } = await mutedFromStatus();
     expect(await write(hub, id, unmute())).toEqual({ ok: true });
     one.clock.advance(5_000);
     expect(await write(hub, id, status("newer"))).toEqual({ ok: true });
-    await database`UPDATE muted_threads SET muted = 1`;
+    const [unmuted] = await database<{ epoch: unknown }[]>`SELECT epoch FROM muted_threads`;
+    expect(await clicked(one, "chat.postEphemeral", () => one.slack.interact(muteClick(team, person.user, buttonOf(key, Number(unmuted?.epoch)), "1700000006.000500", fromEphemeral)))).toBe(200);
+    expect(await database`SELECT muted FROM muted_threads`).toEqual([{ muted: 1 }]);
     expect(await clicked(one, "chat.postEphemeral", () => one.slack.interact(unmuteClick(person.user, accessoryOf(mutedStatus.blocks).value ?? "", { message: mutedStatus })))).toBe(200);
     expect(await database`SELECT muted FROM muted_threads`).toEqual([{ muted: 0 }]);
     expect(one.slackApi.callsOf("chat.update")).toHaveLength(2);
@@ -1712,7 +1738,8 @@ describe("a click on Unmute", () => {
 
   test("by an owner who turned visible replies off unmutes the thread and leaves the status alone", async () => {
     const { one, mutedStatus, database } = await mutedFromStatus();
-    await database`UPDATE user_settings SET visible_replies = 0`;
+    expect((await one.slack.interact(homeClick(team, person.user, "off", "1700000006.000600"))).status).toBe(200);
+    expect(await database`SELECT visible_replies FROM user_settings`).toEqual([{ visible_replies: 0 }]);
     expect(await clicked(one, "chat.postEphemeral", () => one.slack.interact(unmuteClick(person.user, accessoryOf(mutedStatus.blocks).value ?? "", { message: mutedStatus })))).toBe(200);
     expect(await database`SELECT muted FROM muted_threads`).toEqual([{ muted: 0 }]);
     expect(one.slackApi.callsOf("chat.update")).toHaveLength(1);

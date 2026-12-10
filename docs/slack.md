@@ -1124,7 +1124,8 @@ unmute.
 To turn the posts back on from Slack, click **Unmute**. A muted status message
 shows the button in place of its `...` menu, and so does the private note that
 confirms a mute. Only you can use it, also after your mark's 25 hours. The
-status message gets its line and its `...` menu back. When the private note is
+status message gets its line and its `...` menu back. The T3 thread does not
+learn of the click: mention Hedge in the thread to have it post again. When the private note is
 gone, choose **Mute in this thread** again from the `...` menu of a Hedge reply
 in the thread: the router answers with a new note that has the button. A
 status message muted by a router of the release before has no button.
