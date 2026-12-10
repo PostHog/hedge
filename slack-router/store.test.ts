@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { SQL } from "bun";
 import { createCounts } from "./counts.ts";
 import { reactionAdded } from "./fake-slack.ts";
-import { markLifetimeMs, openStore } from "./store.ts";
+import { markLifetimeMs, openStore, revokePerson } from "./store.ts";
 import { connectPairedHub, createHubKeys, credentialFor, pairThroughSlack, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "slack-router-store-"));
@@ -372,5 +372,108 @@ describe("marks of messages sent from the shortcut", () => {
     } finally {
       await store.close();
     }
+  });
+});
+
+describe("the Slack funnel counts one population, people the hub's generation check confirmed", () => {
+  const place = { channel: "C0000000001", ts: "1700000000.000100", threadTs: "" };
+  const other = { team: person.team, user: "U0000000002" };
+  const openAt = async (databaseUrl: string, clock: { at: number }) => {
+    const store = await openStore(databaseUrl, { now: () => clock.at, after: () => () => undefined, counts: createCounts(() => clock.at, () => undefined) });
+    return store;
+  };
+
+  test("a newly inserted claim stamps the first and last mark, a held retry and a claim within the hour do not move the last one, and each gauge counts from the stamps", async () => {
+    const clock = { at: Date.parse("2026-12-05T10:00:00Z") };
+    const store = await openAt(databaseFile(), clock);
+    try {
+      await store.issueGeneration(other, 1);
+      await store.resume(person, 1);
+      await store.resume({ team: "T0000000009", user: person.user }, 1);
+      expect(await store.funnel(person.team, clock.at)).toEqual({ pairedPeople: 1, firstMarkedPeople: 0, markedPeople1d: 0, markedPeople7d: 0 });
+      expect(await store.claim(person, 1, "Ev0000000001", place)).toBe("inserted");
+      clock.at += hour / 2;
+      expect(await store.claim(person, 1, "Ev0000000002", place)).toBe("inserted");
+      clock.at += hour;
+      expect(await store.claim(person, 1, "Ev0000000002", place)).toBe("held");
+      expect(await store.funnel(person.team, clock.at)).toEqual({ pairedPeople: 1, firstMarkedPeople: 1, markedPeople1d: 1, markedPeople7d: 1 });
+      expect(await store.funnel(person.team, Date.parse("2026-12-06T10:00:00Z"))).toEqual({ pairedPeople: 1, firstMarkedPeople: 1, markedPeople1d: 0, markedPeople7d: 1 });
+      expect(await store.funnel(person.team, Date.parse("2026-12-12T10:00:00Z"))).toEqual({ pairedPeople: 1, firstMarkedPeople: 1, markedPeople1d: 0, markedPeople7d: 0 });
+      clock.at = Date.parse("2026-12-12T10:00:00Z");
+      expect(await store.claim(person, 1, "Ev0000000003", place)).toBe("inserted");
+      expect(await store.funnel(person.team, clock.at)).toEqual({ pairedPeople: 1, firstMarkedPeople: 1, markedPeople1d: 1, markedPeople7d: 1 });
+    } finally {
+      await store.close();
+    }
+  });
+
+  test("a revocation keeps a confirmed person in every stage, and a refused claim stamps nothing", async () => {
+    const databaseUrl = databaseFile();
+    const clock = { at: Date.parse("2026-12-05T10:00:00Z") };
+    const store = await openAt(databaseUrl, clock);
+    try {
+      await store.resume(person, 1);
+      expect(await store.claim(person, 1, "Ev0000000001", place)).toBe("inserted");
+      expect(await revokePerson(beside(databaseUrl), person, clock.at)).toBe(true);
+      expect(await store.claim(person, 1, "Ev0000000002", place)).toBe("refused");
+      expect(await store.funnel(person.team, clock.at)).toEqual({ pairedPeople: 1, firstMarkedPeople: 1, markedPeople1d: 1, markedPeople7d: 1 });
+    } finally {
+      await store.close();
+    }
+  });
+
+  test("a router that starts on the schema of the release before adds the stamps once, from the first and last post and claim it still keeps of each person, and keeps the table of unmarked pairings", async () => {
+    const databaseUrl = databaseFile();
+    const sql = beside(databaseUrl);
+    const clock = { at: Date.parse("2026-12-05T10:00:00Z") };
+    await (await openAt(databaseUrl, clock)).close();
+    await sql`ALTER TABLE user_settings DROP COLUMN first_marked_at`;
+    await sql`ALTER TABLE user_settings DROP COLUMN last_marked_at`;
+    await sql`CREATE TABLE unmarked_pairings (team TEXT NOT NULL, user_id TEXT NOT NULL, generation BIGINT NOT NULL, paired_at BIGINT NOT NULL, PRIMARY KEY (team, user_id))`;
+    await sql`INSERT INTO unmarked_pairings (team, user_id, generation, paired_at) VALUES (${other.team}, ${other.user}, 2, 5)`;
+    for (const [who, generation] of [[person, 1], [other, 2], [{ team: person.team, user: "U0000000003" }, 3]] as const) await sql`INSERT INTO user_settings (team, user_id, min_generation, updated_at) VALUES (${who.team}, ${who.user}, ${generation}, 0)`;
+    await sql`INSERT INTO bot_posts (team, channel, message_ts, user_id, root_ts, kind, created_at) VALUES (${person.team}, 'C0000000001', '1.1', ${person.user}, '1.1', 'post', 300), (${person.team}, 'C0000000001', '1.2', ${person.user}, '1.1', 'post', 900)`;
+    await sql`INSERT INTO marks (id, team, user_id, channel, ts, generation, claimed_at, expires_at) VALUES ('Ev1', ${person.team}, ${person.user}, 'C0000000001', '1.1', 1, 200, 0)`;
+    await sql`INSERT INTO shortcut_marks (id, team, user_id, channel, ts, generation, claimed_at, expires_at) VALUES ('Ev2', ${other.team}, ${other.user}, 'C0000000001', '1.1', 2, 700, 0)`;
+    await sql`INSERT INTO allow_marks (id, team, user_id, channel, ts, thread_ts, mode, target, generation, claimed_at, expires_at) VALUES ('Ev3', ${other.team}, ${other.user}, 'C0000000001', '1.1', '1.1', 'thread', 'a', 2, 600, 0)`;
+    await sql`INSERT INTO allow_posts (team, channel, message_ts, user_id, mode, root_ts, target, created_at) VALUES (${other.team}, 'C0000000001', '1.3', ${other.user}, 'thread', '1.1', 'a', 800)`;
+    const stamps = async () => (await sql`SELECT user_id, first_marked_at, last_marked_at FROM user_settings ORDER BY user_id`).map((row: { user_id: string; first_marked_at: unknown; last_marked_at: unknown }) => [row.user_id, row.first_marked_at, row.last_marked_at]);
+    const migrated = await openAt(databaseUrl, clock);
+    await migrated.sweep();
+    await migrated.close();
+    expect(await stamps()).toEqual([
+      [person.user, 200, 900],
+      [other.user, 600, 800],
+      ["U0000000003", null, null],
+    ]);
+    expect(await sql`SELECT team, user_id, generation, paired_at FROM unmarked_pairings`).toEqual([{ team: other.team, user_id: other.user, generation: 2, paired_at: 5 }]);
+    await sql`INSERT INTO bot_posts (team, channel, message_ts, user_id, root_ts, kind, created_at) VALUES (${person.team}, 'C0000000001', '1.4', 'U0000000003', '1.1', 'post', 100)`;
+    await (await openAt(databaseUrl, clock)).close();
+    expect((await stamps())[2]).toEqual(["U0000000003", null, null]);
+  });
+
+  test("a pairing, a claim, and a sweep no longer create, read, or write the table of unmarked pairings, and a table the release before left stays", async () => {
+    const databaseUrl = databaseFile();
+    const sql = beside(databaseUrl);
+    const clock = { at: Date.parse("2026-12-05T10:00:00Z") };
+    await (await openAt(databaseUrl, clock)).close();
+    expect(await sql`SELECT name FROM sqlite_master WHERE name = 'unmarked_pairings'`).toEqual([]);
+    await sql`CREATE TABLE unmarked_pairings (team TEXT NOT NULL, user_id TEXT NOT NULL, generation BIGINT NOT NULL, paired_at BIGINT NOT NULL, PRIMARY KEY (team, user_id))`;
+    for (const change of ["INSERT", "UPDATE", "DELETE"]) await sql.unsafe(`CREATE TRIGGER refuse_${change.toLowerCase()} BEFORE ${change} ON unmarked_pairings BEGIN SELECT RAISE(ABORT, 'refused'); END`);
+    const lines: string[] = [];
+    const counts = createCounts(() => clock.at, (line) => void lines.push(line));
+    const store = await openStore(databaseUrl, { now: () => clock.at, after: () => () => undefined, counts });
+    try {
+      const generation = await store.issueGeneration(person, 1);
+      await store.resume(person, generation);
+      expect(await store.claim(person, generation, "Ev0000000001", place)).toBe("inserted");
+      clock.at += 31 * day;
+      await store.sweep();
+    } finally {
+      await store.close();
+    }
+    counts.writeAllHours();
+    expect(lines.map((line) => JSON.parse(line).storeFailed)).toEqual([0, 0]);
+    expect(await sql`SELECT name FROM sqlite_master WHERE name = 'unmarked_pairings'`).toEqual([{ name: "unmarked_pairings" }]);
   });
 });

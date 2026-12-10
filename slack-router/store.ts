@@ -7,8 +7,9 @@ import { markLifetimeMs } from "./wire.ts";
 export const storeDeadlineMs = 5_000;
 export const storeIdleInTransactionMs = 10_000;
 export { markLifetimeMs };
-export const unmarkedLifetimeMs = 30 * 24 * 60 * 60_000;
-export const unmarkedWriteMs = 500;
+export const optionalWriteMs = 500;
+export const markedEveryMs = 60 * 60_000;
+const day = 24 * 60 * 60_000;
 export const statusLifetimeMs = 32 * 24 * 60 * 60_000;
 
 export type AllowMode = "thread" | "channel";
@@ -18,7 +19,7 @@ export type WriteMark = MarkPlace & { visibleReplies: boolean; expiresAt: number
 export type After = (ms: number, run: () => void) => () => void;
 export type Choice = { visibleReplies: boolean; actionTs: number };
 export type Settings = Choice & { paired: boolean; issued: boolean };
-type StoreOptions = { now: () => number; after: After; counts: Counts; unmarkedWriteMs?: number };
+type StoreOptions = { now: () => number; after: After; counts: Counts; optionalWriteMs?: number };
 type Claim = "inserted" | "held" | "refused";
 export type StatusPlace = Person & { channel: string; rootTs: string; statusKey: string };
 export type StatusState = "posting" | "live" | "ambiguous" | "deleted" | "retired";
@@ -40,6 +41,7 @@ export type RecordedAllowPost = AllowPost & { createdAt: number; broadcast: bool
 export type RepliesTable = "bot_posts" | "allow_posts";
 export type AllowOpenState = { paired: boolean; issued: boolean; visibleReplies: boolean; generationAllowed: boolean; muted: boolean };
 export type AllowRevoke = "revoked" | "already_revoked" | "expired";
+export type Funnel = { pairedPeople: number; firstMarkedPeople: number; markedPeople1d: number; markedPeople7d: number };
 
 const schema = [
   `CREATE TABLE IF NOT EXISTS user_settings (
@@ -50,6 +52,8 @@ const schema = [
     min_generation BIGINT NOT NULL DEFAULT 0,
     issued_generation BIGINT NOT NULL DEFAULT 0,
     updated_at BIGINT NOT NULL,
+    first_marked_at BIGINT,
+    last_marked_at BIGINT,
     PRIMARY KEY (team, user_id)
   )`,
   `CREATE TABLE IF NOT EXISTS marks (
@@ -73,13 +77,6 @@ const schema = [
     generation BIGINT NOT NULL,
     claimed_at BIGINT NOT NULL,
     expires_at BIGINT NOT NULL
-  )`,
-  `CREATE TABLE IF NOT EXISTS unmarked_pairings (
-    team TEXT NOT NULL,
-    user_id TEXT NOT NULL,
-    generation BIGINT NOT NULL,
-    paired_at BIGINT NOT NULL,
-    PRIMARY KEY (team, user_id)
   )`,
   `CREATE TABLE IF NOT EXISTS mark_status (
     team TEXT NOT NULL,
@@ -245,7 +242,7 @@ export async function revokePerson(sql: SQL, { team, user }: Person, at: number)
   return rows.length === 1;
 }
 
-export async function openStore(url: string, { now, after, counts, unmarkedWriteMs: optionalMs = unmarkedWriteMs }: StoreOptions) {
+export async function openStore(url: string, { now, after, counts, optionalWriteMs: optionalMs = optionalWriteMs }: StoreOptions) {
   const isPostgres = /^postgres(ql)?:\/\//.test(url);
   let sql: SQL;
   try {
@@ -277,20 +274,46 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
       );
     });
 
-  const addFlagColumn = async (table: "allow_posts" | "allow_marks", name: "broadcast" | "include_threads") => {
-    const column = `${name} INTEGER NOT NULL DEFAULT 0 CHECK (${name} IN (0, 1))`;
-    if (isPostgres) return answered(sql.unsafe(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${column}`));
-    const [found] = await answered<{ found: unknown }[]>(sql.unsafe(`SELECT COUNT(*) AS found FROM pragma_table_info('${table}') WHERE name = '${name}'`));
-    if (Number(found?.found) === 0) await answered(sql.unsafe(`ALTER TABLE ${table} ADD COLUMN ${column}`));
+  const hasColumn = async (db: SQL, table: string, name: string) => {
+    const [found] = await (isPostgres
+      ? db<{ found: unknown }[]>`SELECT COUNT(*) AS found FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ${table} AND column_name = ${name}`
+      : db<{ found: unknown }[]>`SELECT COUNT(*) AS found FROM pragma_table_info(${table}) WHERE name = ${name}`);
+    return Number(found?.found) > 0;
   };
+  const addColumn = async (db: SQL, table: string, name: string, type: string) => {
+    if (await hasColumn(db, table, name)) return false;
+    await db.unsafe(`ALTER TABLE ${table} ADD COLUMN ${isPostgres ? "IF NOT EXISTS " : ""}${name} ${type}`);
+    return true;
+  };
+  const flag = (name: string) => `INTEGER NOT NULL DEFAULT 0 CHECK (${name} IN (0, 1))`;
+
+  const addMarkedTimes = (tx: TransactionSQL) =>
+    tx`
+      UPDATE user_settings SET first_marked_at = seen.first_at, last_marked_at = seen.last_at
+      FROM (
+        SELECT team, user_id, MIN(at) AS first_at, MAX(at) AS last_at FROM (
+          SELECT team, user_id, created_at AS at FROM bot_posts
+          UNION ALL SELECT team, user_id, created_at FROM allow_posts
+          UNION ALL SELECT team, user_id, claimed_at FROM marks
+          UNION ALL SELECT team, user_id, claimed_at FROM shortcut_marks
+          UNION ALL SELECT team, user_id, claimed_at FROM allow_marks
+        ) AS marked GROUP BY team, user_id
+      ) AS seen
+      WHERE user_settings.team = seen.team AND user_settings.user_id = seen.user_id AND user_settings.first_marked_at IS NULL`;
 
   const boot = async () => {
     await answered(sql`SELECT 1`);
     for (const statement of schema) await answered(sql.unsafe(statement));
-    if (isPostgres) await answered(sql`ALTER TABLE unmarked_pairings ADD COLUMN IF NOT EXISTS paired_at BIGINT NOT NULL DEFAULT 0`);
-    if (isPostgres) await answered(sql`UPDATE unmarked_pairings SET paired_at = CAST(${now()} AS BIGINT) WHERE paired_at = 0`);
-    await addFlagColumn("allow_posts", "broadcast");
-    await addFlagColumn("allow_marks", "include_threads");
+    await answered(addColumn(sql, "allow_posts", "broadcast", flag("broadcast")));
+    await answered(addColumn(sql, "allow_marks", "include_threads", flag("include_threads")));
+    await answered(
+      sql.begin(async (tx) => {
+        if (await hasColumn(tx, "user_settings", "last_marked_at")) return;
+        await addColumn(tx, "user_settings", "first_marked_at", "BIGINT");
+        await addColumn(tx, "user_settings", "last_marked_at", "BIGINT");
+        await addMarkedTimes(tx);
+      }),
+    );
     const [settings] = await answered<{ highest: unknown }[]>(sql`SELECT MAX(min_generation) AS highest FROM user_settings`);
     return Number(settings?.highest ?? 0);
   };
@@ -369,7 +392,7 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
       counts.add("storeFailed");
       return fallback;
     });
-  const unmarkedWrite = <T>(tx: TransactionSQL, write: (point: SQL) => Promise<T[]>) =>
+  const optionalWrite = <T>(tx: TransactionSQL, write: (point: SQL) => Promise<T[]>) =>
     failOpen(
       tx.savepoint(async (point) => {
         if (!isPostgres) return write(point);
@@ -467,9 +490,8 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
         RETURNING visible_replies, visible_replies_action_ts`;
       return row && choiceOf(row);
     },
-    issueGeneration: ({ team, user }: Person, candidate: number) =>
-      begin(async (tx) => {
-        const [row] = await tx<{ issued_generation: unknown }[]>`
+    async issueGeneration({ team, user }: Person, candidate: number) {
+      const [row] = await sql<{ issued_generation: unknown }[]>`
         INSERT INTO user_settings (team, user_id, issued_generation, updated_at)
         VALUES (${team}, ${user}, CAST(${candidate} AS BIGINT), CAST(${now()} AS BIGINT))
         ON CONFLICT (team, user_id) DO UPDATE
@@ -480,27 +502,28 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
             END,
             updated_at = EXCLUDED.updated_at
         RETURNING issued_generation`;
-        const generation = Number(row?.issued_generation);
-        await unmarkedWrite(
-          tx,
-          (point) => point`
-            INSERT INTO unmarked_pairings (team, user_id, generation, paired_at)
-            VALUES (${team}, ${user}, CAST(${generation} AS BIGINT), CAST(${now()} AS BIGINT))
-            ON CONFLICT (team, user_id) DO UPDATE SET generation = EXCLUDED.generation, paired_at = EXCLUDED.paired_at
-              WHERE unmarked_pairings.generation < EXCLUDED.generation`,
-        );
-        return generation;
-      }),
-    async claim({ team, user }: Person, generation: number, id: string, place: MarkPlace | undefined, allowChannelThreads = false): Promise<Claim> {
-      const { claim, first } = await begin(async (tx) => {
+      return Number(row?.issued_generation);
+    },
+    claim: ({ team, user }: Person, generation: number, id: string, place: MarkPlace | undefined, allowChannelThreads = false) =>
+      begin(async (tx): Promise<Claim> => {
         const at = now();
         const claim: Claim = isAllowMark(id) ? await claimAllow(tx, { team, user }, generation, id, place, at, allowChannelThreads) : await claimMark(tx, { team, user }, generation, id, place);
-        if (claim === "refused") return { claim, first: false };
-        const removed = await unmarkedWrite(tx, (point) => point`DELETE FROM unmarked_pairings WHERE team = ${team} AND user_id = ${user} AND generation = CAST(${generation} AS BIGINT) RETURNING generation`);
-        return { claim, first: removed.length === 1 };
-      });
-      if (first) counts.add("firstMarks");
-      return claim;
+        if (claim === "inserted")
+          await optionalWrite(
+            tx,
+            (point) => point`
+              UPDATE user_settings SET first_marked_at = COALESCE(first_marked_at, CAST(${at} AS BIGINT)), last_marked_at = CAST(${at} AS BIGINT)
+              WHERE team = ${team} AND user_id = ${user} AND (last_marked_at IS NULL OR last_marked_at <= CAST(${at - markedEveryMs} AS BIGINT))`,
+          );
+        return claim;
+      }),
+    async funnel(team: string, at: number): Promise<Funnel> {
+      const [row] = await sql<{ paired: unknown; first_marked: unknown; marked_1d: unknown; marked_7d: unknown }[]>`
+        SELECT COUNT(*) AS paired, COUNT(first_marked_at) AS first_marked,
+          COUNT(CASE WHEN last_marked_at > CAST(${at - day} AS BIGINT) THEN 1 END) AS marked_1d,
+          COUNT(CASE WHEN last_marked_at > CAST(${at - 7 * day} AS BIGINT) THEN 1 END) AS marked_7d
+        FROM user_settings WHERE team = ${team} AND min_generation > 0`;
+      return { pairedPeople: Number(row?.paired ?? 0), firstMarkedPeople: Number(row?.first_marked ?? 0), markedPeople1d: Number(row?.marked_1d ?? 0), markedPeople7d: Number(row?.marked_7d ?? 0) };
     },
     async writeMark({ team, user }: Person, generation: number, id: string, rootTs = ""): Promise<WriteMark | undefined> {
       if (isAllowMark(id)) return allowWriteMark({ team, user }, generation, id, rootTs);
@@ -898,7 +921,6 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
     sweeping = failOpen(sql`DELETE FROM marks WHERE claimed_at <= CAST(${now() - markLifetimeMs} AS BIGINT)`, [])
       .then(() => failOpen(sql`DELETE FROM shortcut_marks WHERE claimed_at <= CAST(${now() - markLifetimeMs} AS BIGINT)`, []))
       .then(() => failOpen(sql`DELETE FROM allow_marks WHERE claimed_at <= CAST(${now() - markLifetimeMs} AS BIGINT)`, []))
-      .then(() => failOpen(sql`DELETE FROM unmarked_pairings WHERE paired_at <= CAST(${now() - unmarkedLifetimeMs} AS BIGINT)`, []))
       .then(() => failOpen(sql`DELETE FROM mark_status WHERE expires_at <= CAST(${now()} AS BIGINT)`, []))
       .then(() => failOpen(sql`DELETE FROM muted_threads WHERE updated_at <= CAST(${now() - statusLifetimeMs} AS BIGINT)`, []))
       .then(() => failOpen(sql`DELETE FROM unmute_keys WHERE applied_at <= CAST(${now() - statusLifetimeMs} AS BIGINT)`, []))
