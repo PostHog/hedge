@@ -25,13 +25,19 @@ export const channelPostsText = {
   alreadyBroadcast: "This reply is already shown in the channel.",
   gone: "That reply is gone from Slack.",
   cantBroadcast: "Slack could not send this reply to the channel. It may already be shown there.",
+  notOwnMessage: "Only the person whose Hedge posted this message can remove it (within 32 days).",
+  removeFailed: "Hedge could not remove this message. Try again in a minute.",
+  removeUnconfirmed: "Slack did not confirm whether this message was removed. Check the thread before you try again.",
 };
-export const channelPostsLimits = { perPerson: 20, windowMs: 60_000, people: 10_000, broadcastsInFlight: 10, cooldownMs: 60_000, handledMs: 10 * 60_000, remembered: 10_000 };
+export const channelPostsLimits = { perPerson: 20, windowMs: 60_000, people: 10_000, inFlight: 10, cooldownMs: 60_000, handledMs: 10 * 60_000, remembered: 10_000 };
 
 type ChannelPostsOptions = { team: string; muteKey: Buffer; store: Store; slack: SlackCall; counts: Counts; now: () => number; monotonic: () => number; after: After; allowVisibleReplies: boolean; queueStatus: QueueStatus };
 type Click = { clicker: Person; button: ChannelPostsButton; local: boolean; threaded: boolean; where?: string };
 type Picked = { channel: string; ts: string; threadTs?: string; once: string };
 type Reply = { channel: string; user: string; rootTs: string; kind: BotPostKind; broadcast: boolean; table: RepliesTable };
+type Action = "broadcastReply" | "removeMessage";
+
+const isInThread = ({ ts, threadTs }: Picked, rootTs: string) => threadTs === undefined || threadTs === (rootTs === "" ? ts : rootTs);
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const channelPattern = /^[CDG][A-Z0-9]{1,30}$/;
@@ -66,9 +72,10 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
   const handled = new Map<string, number>();
   const cooling = new Map<string, Set<CooldownSlot>>();
   const channelMoves = new Map<string, { to: string; at: number }>();
-  let broadcasting = 0;
+  const inFlight: Record<Action, number> = { broadcastReply: 0, removeMessage: 0 };
   let feedbackInFlight = 0;
   let updateBlockedUntil = Number.NEGATIVE_INFINITY;
+  let deleteBlockedUntil = Number.NEGATIVE_INFINITY;
   let ephemeralBlockedUntil = Number.NEGATIVE_INFINITY;
 
   const recentOf = (times: number[]) => times.filter((at) => monotonic() - at < channelPostsLimits.windowMs);
@@ -130,10 +137,11 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
     }
   };
 
-  const noteLimit = (method: "update" | "ephemeral", answered: SlackAnswer) => {
+  const noteLimit = (method: "update" | "delete" | "ephemeral", answered: SlackAnswer) => {
     if (answered.ok || answered.error !== "ratelimited") return;
     const until = monotonic() + retrySecondsOf(answered.retryAfter) * 1000;
     if (method === "update") updateBlockedUntil = Math.max(updateBlockedUntil, until);
+    else if (method === "delete") deleteBlockedUntil = Math.max(deleteBlockedUntil, until);
     else ephemeralBlockedUntil = Math.max(ephemeralBlockedUntil, until);
     counts.add("slackRateLimited");
   };
@@ -285,6 +293,29 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
     return refuse(channelPostsText.failed, "failed", activeChannel);
   };
 
+  const ownMessageOf = async (picked: Picked) => (await replyOf(picked)) ?? (await store.liveStatusByTs(team, picked.channel, picked.ts));
+
+  const remove = async (actor: Person, picked: Picked, _once: string, signal: AbortSignal) => {
+    const tellActor = (text: string, outcome: string) => {
+      privately(currentChannel(picked.channel), actor.user, picked.threadTs, text);
+      return outcome;
+    };
+    const message = await store.answered(ownMessageOf(picked)).catch(() => null);
+    if (message === null) return tellActor(channelPostsText.removeFailed, "failed");
+    if (!message || message.user !== actor.user || !isInThread(picked, message.rootTs)) return tellActor(channelPostsText.notOwnMessage, "denied");
+    let deleted: SlackAnswer | undefined;
+    await queueStatus({ team, user: actor.user, channel: currentChannel(message.channel), rootTs: message.rootTs }, signal, async () => {
+      if (signal.aborted || monotonic() < deleteBlockedUntil) return;
+      deleted = await slack("chat.delete", { channel: currentChannel(message.channel), ts: picked.ts }, signal).catch((): SlackAnswer => ({ ok: false, error: "ambiguous" }));
+      noteLimit("delete", deleted);
+    }).catch(() => undefined);
+    if (deleted === undefined) return tellActor(channelPostsText.removeFailed, "limited");
+    if (deleted.ok) return "ok";
+    if (deleted.error === "message_not_found") return "gone";
+    if (mayHaveSent(deleted)) return tellActor(channelPostsText.removeUnconfirmed, "unknown");
+    return tellActor(channelPostsText.removeFailed, "failed");
+  };
+
   const forgetOld = () => {
     for (const [id, times] of acts) {
       const recent = recentOf(times);
@@ -316,24 +347,25 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
     }
   };
 
-  const triggerBroadcast = (actor: Person, picked: Picked) => {
+  const trigger = (action: Action, work: typeof broadcast, actor: Person, picked: Picked) => {
     const once = eventKey(actor, picked.once);
     if (holds(handled, once, channelPostsLimits.handledMs)) {
-      counts.wrote("broadcastReply", "duplicate");
+      counts.wrote(action, "duplicate");
       return answer(200);
     }
-    if (!mayAct(actor) || broadcasting >= channelPostsLimits.broadcastsInFlight) {
-      counts.wrote("broadcastReply", "limited");
+    if (!mayAct(actor) || inFlight[action] >= channelPostsLimits.inFlight) {
+      counts.wrote(action, "limited");
       return answer(200);
     }
     bounded(handled, once);
-    broadcasting += 1;
-    void withBudget((signal) => broadcast(actor, picked, once, signal))
+    inFlight[action] += 1;
+    void withBudget((signal) => work(actor, picked, once, signal))
       .catch(() => "failed")
-      .then((outcome) => counts.wrote("broadcastReply", outcome))
-      .finally(() => (broadcasting -= 1));
+      .then((outcome) => counts.wrote(action, outcome))
+      .finally(() => (inFlight[action] -= 1));
     return answer(200);
   };
+  const pickedFrom = (clicked: MessageMenuClick): Picked => ({ channel: clicked.channel, ts: clicked.ts, ...(clicked.threadTs ? { threadTs: clicked.threadTs } : {}), once: clicked.once });
 
   return {
     handles: isChannelPostsClick,
@@ -388,11 +420,12 @@ export function createChannelPosts({ team, muteKey, store, slack, counts, now, m
     shortcut(payload: Record<string, unknown>) {
       const actor = trustedActorOf(payload, team);
       const picked = pickedOf(payload);
-      return actor && picked ? triggerBroadcast(actor, picked) : answer(400);
+      return actor && picked ? trigger("broadcastReply", broadcast, actor, picked) : answer(400);
     },
     overflow(payload: Record<string, unknown>, clicked: MessageMenuClick) {
       const actor = trustedActorOf(payload, team);
-      return actor ? triggerBroadcast(actor, { channel: clicked.channel, ts: clicked.ts, ...(clicked.threadTs ? { threadTs: clicked.threadTs } : {}), once: clicked.once }) : answer(400);
+      if (!actor) return answer(400);
+      return clicked.verb === "remove" ? trigger("removeMessage", remove, actor, pickedFrom(clicked)) : trigger("broadcastReply", broadcast, actor, pickedFrom(clicked));
     },
     moved,
     sweep: forgetOld,

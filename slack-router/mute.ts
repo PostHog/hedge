@@ -1,6 +1,6 @@
 import type { Counts } from "./counts.ts";
 import { actionTsOf, clickDeadlineMs } from "./home.ts";
-import { statusRevisionOf, type MessageMenuClick } from "./message-menu.ts";
+import { removeOnlyMenu, statusRevisionOf, type MessageMenuClick } from "./message-menu.ts";
 import { muteAction, readMute, type MuteButton } from "./mute-button.ts";
 import { eventKey, type Person } from "./routes.ts";
 import { retrySecondsOf, type SlackAnswer, type SlackCall } from "./slack-api.ts";
@@ -72,7 +72,7 @@ export function mutedMessageOf(blocks: unknown) {
   return {
     text: `${text}\n${footer}`,
     blocks: [
-      { type: "section", expand: true, text: { type: "mrkdwn", text, verbatim: true } },
+      { type: "section", expand: true, text: { type: "mrkdwn", text, verbatim: true }, accessory: removeOnlyMenu() },
       { type: "context", elements: [{ type: "mrkdwn", text: footer, verbatim: true }] },
     ],
   };
