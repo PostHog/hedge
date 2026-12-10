@@ -47,7 +47,7 @@ async function respond(pr: Checkout, round: string, verdict: string) {
   expect((await pr.hedge("respond", "--round", round, "responses.md")).code).toBe(0);
 }
 
-async function spentOnBlocker(mode: "full" | "auto", last = blocker("greet 1")) {
+async function spentOnBlocker(mode: "full" | "auto", last = blocker("greet 1"), finishedBy: "hedge" | "author" = "hedge") {
   const pr = await checkout();
   inMode(pr, mode);
   pr.pullRequestState({ body: graded("non-critical", "low") });
@@ -59,8 +59,14 @@ async function spentOnBlocker(mode: "full" | "auto", last = blocker("greet 1")) 
   await respond(pr, "1", "fixed: the greeting names the member");
   const panel = await pr.git("rev-parse", "HEAD");
   await pr.commit("feature.ts", "greet 1\n");
-  reviewer.answer(last);
-  expect((await pr.hedge("review", "--scope", "final", "--base", panel)).code).toBe(0);
+  if (finishedBy === "author") {
+    expect((await pr.hedge("review-start", "--scope", "final", "--base", panel)).code).toBe(0);
+    writeFileSync(join(pr.repository, "findings.md"), last);
+    expect((await pr.hedge("review-finish", "--round", "final-1", "--reviewer", "gpt-6.2-sol", "findings.md")).code).toBe(0);
+  } else {
+    reviewer.answer(last);
+    expect((await pr.hedge("review", "--scope", "final", "--base", panel)).code).toBe(0);
+  }
   const read = await pr.git("rev-parse", "HEAD");
   await pr.commit("feature.ts", "greet by name\n");
   return { pr, reviewer, read, next: ["review", "--scope", "final", "--base", read] };
@@ -135,6 +141,14 @@ test.each([
   expect(refused).toContain(`No closing read runs: ${why}`);
   expect(refused).toContain(endWithoutUser);
   expect(refused).not.toContain(capCard);
+});
+
+test("a blocker written as prose in a read its author finished takes the closing read", async () => {
+  const { pr, reviewer, next } = await spentOnBlocker("full", "FINDINGS:\nfeature.ts:1 | blocker | the greeting drops the name\nCOVERED: feature.ts\n", "author");
+  await respond(pr, "final-1", "fixed: the greeting names the member");
+  reviewer.answer(clean);
+
+  expect((await pr.hedge(...next)).code).toBe(0);
 });
 
 test("a rejected blocker beside a fixed one, or a blocker without a stated severity, still takes the closing read", async () => {

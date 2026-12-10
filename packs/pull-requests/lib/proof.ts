@@ -285,7 +285,7 @@ const closingTaken = async (home: string, identity: ProofIdentity) =>
   (await Promise.all((await reservationPlaces(home, identity)).map((directory) => readJson<{ closing?: unknown } | undefined>(join(directory, "round.json"), undefined)))).some((round) => round?.closing === true);
 
 const isBlocker = ({ text, note, test, headed }: AnsweredFinding) => {
-  const fields = !note && !test && !headed ? fieldsOutsideCode(text) : undefined;
+  const fields = !note && !test && !headed ? fieldsOutsideCode(text) ?? [text] : undefined;
   return fields !== undefined && (statedSeverity(fields) ?? shorthandSeverity(fields) ?? "blocker") === "blocker";
 };
 
