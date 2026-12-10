@@ -243,7 +243,7 @@ describe("message overflow menu", () => {
     expect(await database`SELECT allowed FROM channel_post_grants`).toEqual([{ allowed: 0 }]);
     const stripped = one.slackApi.callsOf("chat.update").at(-1)?.args;
     expect(stripped?.text).toContain(mutedSuffix);
-    expect(optionsOf(stripped)).toEqual(["remove"]);
+    expect(blocksOf(stripped)[0]?.accessory).toMatchObject({ action_id: "hedge_unmute_thread" });
 
     expect((await one.slack.interact(menuClick(owner.user, "mute", "1700000099.000999", replyBlocks))).status).toBe(200);
     expect((await one.slack.interact(menuClick(owner.user, "unknown", "1700000002.000200", replyBlocks))).status).toBe(400);
@@ -262,7 +262,7 @@ describe("message overflow menu", () => {
 
     expect(await clicked(one, "chat.update", () => one.slack.interact(menuClick(owner.user, "mute", "1700000001.000200", statusBlocks)))).toBe(200);
     expect(await database`SELECT muted FROM muted_threads`).toEqual([{ muted: 1 }]);
-    expect(optionsOf(one.slackApi.callsOf("chat.update").at(-1)?.args)).toEqual(["remove"]);
+    expect(blocksOf(one.slackApi.callsOf("chat.update").at(-1)?.args)[0]?.accessory).toMatchObject({ action_id: "hedge_unmute_thread" });
   });
 
   test("falls back to ephemeral muted note when a status overflow click carries a stale revision", async () => {

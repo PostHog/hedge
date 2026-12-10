@@ -6,6 +6,25 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### Hedge asks once whether to share anonymous usage with the Hedge team
+
+- `hedge setup` on a hub or a single machine asks whether to share anonymous
+  usage with the Hedge team. Pressing ↵ skips it, and Hedge shares nothing.
+  `--share-usage on` or `--share-usage off` answers it in a chat or a run
+  without a person. A node beside the hub never asks and never sends.
+- With sharing on, Hedge sends `hedge setup started`, `hedge setup finished`,
+  `hedge setup failed`, and one `hedge heartbeat` a day under a random
+  install ID. [docs/usage-data.md](docs/usage-data.md) lists every event and
+  field.
+- `hedge share-usage on` and `hedge share-usage off` change the answer. Off
+  deletes the events that wait. `DO_NOT_TRACK` turns sharing off.
+- A profile set up before this release asks once, in the first new agent
+  session, and the agent runs the command the person picks.
+- The new Usage heartbeat workflow of the Base pack, on by default, sends the
+  heartbeat at night. It sends nothing until the person says yes.
+- Job launchers now set `HEDGE_JOB=1`, so a scheduled `hedge` command does
+  not count as someone using Hedge. Services restart once to pick it up.
+
 ### Mode full ends a spent review cap without the user
 
 - In mode full, a pull request whose review cap is spent while its latest

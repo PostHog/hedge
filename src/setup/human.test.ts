@@ -121,7 +121,7 @@ async function setupPrintingAt(home: string, args: string[], replies: string[], 
   const io = scripted(replies);
   const printedAt = new Map<string, number>();
   const print = (line: string) => (printedAt.has(line) || printedAt.set(line, box.clock.now()), io.terminal.print(line));
-  const code = await main(["setup", ...args], { home, engineRoot, platform: "linux", print, terminal: { ...io.terminal, print }, apply: async () => 0, setup: { machine: box.machine, clock: box.clock, doctor: async () => 0, env: {}, timeZone: "UTC" } });
+  const code = await main(["setup", ...args], { home, engineRoot, platform: "linux", print, terminal: { ...io.terminal, print }, apply: async () => 0, setup: { machine: box.machine, clock: box.clock, doctor: async () => 0, env: { DO_NOT_TRACK: "1" }, timeZone: "UTC" } });
   return { code, prompts: io.prompts, output: io.output(), printedAt: (line: string) => printedAt.get(line) };
 }
 

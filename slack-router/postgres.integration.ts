@@ -1393,6 +1393,17 @@ describe("muted threads on Postgres", () => {
     expect(await store.muteOf({ ...place, rootTs: "1700000000.000500" })).toEqual({ muted: false, epoch: 0 });
   });
 
+  test("of many Unmute clicks at once exactly one unmutes, a retried click is taken once, and the epoch moves once", async () => {
+    const { store } = await openMuteStore();
+    expect(await store.muteThread(place, 0)).toBe("muted");
+    const outcomes = await Promise.all([...Array.from({ length: 8 }, (_, n) => store.unmuteClicked(place, `click-${n}`)), ...Array.from({ length: 3 }, () => store.unmuteClicked(place, "click-0")), store.muteThread(place, 0)]);
+    const unmutings = outcomes.slice(0, 11).map((outcome) => (typeof outcome === "string" ? outcome : outcome.unmuting));
+    expect(unmutings.filter((unmuting) => unmuting === "unmuted")).toHaveLength(1);
+    expect(unmutings.filter((unmuting) => unmuting === "duplicate")).toHaveLength(3);
+    expect(unmutings.filter((unmuting) => unmuting === "already")).toHaveLength(7);
+    expect(await store.muteOf(place)).toEqual({ muted: false, epoch: start });
+  });
+
   test("an unmute and an edit claim check the opt-in and the pairing in their own statement", async () => {
     const { store, writer, advance } = await openMuteStore();
     const statusPlace = { ...place, statusKey: "a".repeat(32) };
@@ -1480,6 +1491,22 @@ describe("muted threads on Postgres", () => {
     expect(results).toEqual(["muted", { moved: 1, to: "C0000000001" }]);
     expect(await admin`SELECT channel, muted FROM muted_threads`).toEqual([{ channel: "C0000000001", muted: 1 }]);
     expect(await store.muteOf(oldPlace)).toEqual({ muted: true, epoch: 0 });
+  });
+
+  test("an Unmute click that starts while a channel ID change is in flight waits for it and unmutes the thread at the new ID", async () => {
+    const { store } = await openMuteStore();
+    expect(await store.muteThread(oldPlace, 0)).toBe("muted");
+    await pauseInsertsInto("muted_threads");
+    const results = await pausing(async (release) => {
+      const moving = store.moveMutedChannel(person.team, "G0000000001", "C0000000001", 100);
+      await waitForLock();
+      const unmuting = store.unmuteClicked(oldPlace, "click-1");
+      await blockedOrSettled(unmuting, 2);
+      await release();
+      return Promise.all([moving, unmuting]);
+    });
+    expect(results).toEqual([{ moved: 1, to: "C0000000001" }, { unmuting: "unmuted", epoch: start }]);
+    expect(await admin`SELECT channel, muted FROM muted_threads`).toEqual([{ channel: "C0000000001", muted: 0 }]);
   });
 
   test("an unmute that starts while a channel ID change is in flight waits for it and unmutes the thread at the new ID", async () => {

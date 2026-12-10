@@ -14,6 +14,7 @@ export type SetupFlags = {
   nonInteractive: boolean;
   /** Run by an agent in a chat: ask nothing, as --non-interactive, but wait for each sign-in that the browser finishes. */
   chat: boolean;
+  shareUsage?: "on" | "off";
 };
 
 export class FlagError extends Error {}
@@ -47,7 +48,11 @@ export function parseSetupFlags(args: string[]): SetupFlags {
       if (!/^[\w][\w.@-]*$/.test(flags.devbox)) throw new FlagError(`--devbox takes an SSH host from ~/.ssh/config, or skip`);
       if (flags.devbox !== "skip") refuseUnusableDevbox(flags.devbox);
     }
-    else if (arg === "--non-interactive") flags.nonInteractive = quiet = true;
+    else if (arg === "--share-usage") {
+      const answer = value();
+      if (answer !== "on" && answer !== "off") throw new FlagError("--share-usage takes on or off");
+      flags.shareUsage = answer;
+    } else if (arg === "--non-interactive") flags.nonInteractive = quiet = true;
     else if (arg === "--chat") flags.nonInteractive = flags.chat = true;
     else throw new FlagError(`unknown option ${arg}`);
   }
