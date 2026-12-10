@@ -12,7 +12,7 @@ import { teamSources } from "./setup/signins.ts";
 import { cannotTell } from "./pack/types.ts";
 import type { AvailableSource, CatalogEntry, FetchedSource, Finding, KnownMachine, LoadedPack, Plan, Profile, ProfileFile, Report, SourceOrigin, SourceRef } from "./pack/types.ts";
 import type { HubArgs } from "./sdk/index.ts";
-import { isTheHub, loadMachine, loadProfile, pullProfile, saveMachine, thisMachine } from "./profile/profile.ts";
+import { besideTheHub, isTheHub, loadMachine, loadProfile, pullProfile, saveMachine, thisMachine } from "./profile/profile.ts";
 import { engineAdapters } from "./adapters/index.ts";
 import { apply, check, filesAdapter, humanStepsLeft, type Adapter, type Issuer, type Runner } from "./reconciler/apply.ts";
 import { refresh } from "./refresh.ts";
@@ -38,14 +38,18 @@ import { spawnRunner, type CommandRunner } from "./adapters/run.ts";
 import { become, canBecome, type Become } from "./runner/become.ts";
 import { bunScript } from "./runner/bun.ts";
 import { trackCommand } from "./usage/usage.ts";
+import type { Send } from "./usage/batch.ts";
+import { engineVersion, markActive, packFacts, roleOf } from "./usage/install.ts";
+import { shareUsageCommand } from "./commands/share-usage.ts";
 import { asHedge } from "./reconciler/engine-command.ts";
 import { adoptLegacyEnv, customFleetEngine, fleetNotice, inAnyLegacyPath, isOldJob, profileFile, renamedPath, underLegacyPath, withLegacyNames } from "./legacy.ts";
 import { callerExceptions, keyHelperCommand, loopbackBypass } from "./adapters/provider-config/proxy-route.ts";
 import { importFleet, isCopyOf } from "./import-fleet.ts";
+import { besideTheHubHere } from "./usage/ask.ts";
 import { fleetAdapter, type FleetAdapter } from "./adapters/fleet/adapter.ts";
 
 /** env: the environment that tells a Coder workspace apart; tests pass their own. */
-export type CliOptions = { home: string; engineRoot: string; launchedFrom?: string; platform: NodeJS.Platform; env?: Record<string, string | undefined>; print: (line: string) => void; fail?: (line: string) => void; run?: Runner; terminal?: Terminal; apply?: (profileDir: string, skip?: string[]) => Promise<number>; setup?: Pick<SetupOptions, "machine" | "fetchSource" | "doctor" | "env" | "timeZone" | "clock">; clock?: Clock; adapters?: () => Adapter[]; hostname?: () => string; stdin?: () => ReadableStream<Uint8Array>; capture?: CommandRunner; become?: Become; interactive?: boolean; tty?: boolean; out?: (text: string) => void | Promise<void>; now?: () => Date };
+export type CliOptions = { home: string; engineRoot: string; launchedFrom?: string; platform: NodeJS.Platform; env?: Record<string, string | undefined>; print: (line: string) => void; fail?: (line: string) => void; run?: Runner; terminal?: Terminal; apply?: (profileDir: string, skip?: string[]) => Promise<number>; setup?: Pick<SetupOptions, "machine" | "fetchSource" | "doctor" | "env" | "timeZone" | "clock">; clock?: Clock; adapters?: () => Adapter[]; hostname?: () => string; stdin?: () => ReadableStream<Uint8Array>; send?: Send; capture?: CommandRunner; become?: Become; interactive?: boolean; tty?: boolean; out?: (text: string) => void | Promise<void>; now?: () => Date };
 
 const usage = `Hedge: one setup for T3 Code, agents, and your workflows
 
@@ -88,6 +92,8 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
   hedge source list [--json]
   hedge source validate <dir> [--json]
                      Inspect a new commit, revoke a source, list sources, or check a pack folder
+  hedge share-usage [on | off | send]
+                     Share anonymous usage with the Hedge team, or stop sharing it
   hedge triage [--note <text>] [--print | --save <file> | --send]
                      Show a report of this machine's setup, then send it to the Hedge maintainer
   hedge explain packs [<pack>...] [--card]
@@ -97,7 +103,7 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
   hedge <command>    Run a command that one of your packs ships`;
 
 const changes = { packs: packsCommand, settings: settingsCommand, set: setCommand };
-export const builtins: Record<string, string[]> = { apply: [], doctor: [], update: [], packs: [], settings: [], set: [], hub: ["here", "status"], devbox: ["add", "remove", "address"], machine: ["add", "remove", "address"], run: [], credential: [], setup: [], triage: [], source: ["inspect", "approve", "update", "remove", "list", "validate"] };
+export const builtins: Record<string, string[]> = { apply: [], doctor: [], update: [], packs: [], settings: [], set: [], hub: ["here", "status"], devbox: ["add", "remove", "address"], machine: ["add", "remove", "address"], run: [], credential: [], setup: [], "share-usage": ["on", "off", "send"], triage: [], source: ["inspect", "approve", "update", "remove", "list", "validate"] };
 
 
 export async function main(argv: string[], options: CliOptions): Promise<number> {
@@ -105,6 +111,7 @@ export async function main(argv: string[], options: CliOptions): Promise<number>
   const help = !command || command === "help" || command === "--help";
   if (options.env?.HEDGE_INERT === "1" || [options.engineRoot, options.launchedFrom].some((path) => path !== undefined && underLegacyPath(options.home, path))) return inert(argv, options);
   if (options.env) adoptLegacyEnv(options.env);
+  markActive(options.home, options.env ?? {}, options.now?.() ?? new Date());
   if (help) return options.print(usage), 0;
   if (Object.hasOwn(builtins, command)) trackCommand(options.home, command, rest, builtins[command]!, options.env ?? {}, options.interactive);
   try {
@@ -119,6 +126,7 @@ export async function main(argv: string[], options: CliOptions): Promise<number>
     if (command === "credential") return await credential(rest, options);
     if (command === "setup") return await runSetup(rest, options);
     if (command === "triage") return await triage(rest, options);
+    if (command === "share-usage") return await shareUsage(rest, options);
     if (command === "source") return await source(rest, options);
     if (command === "explain" && explainTopics.includes(rest[0]!)) return await (await import("./commands/explain.ts")).explainCommand(rest, { engineRoot: options.engineRoot, color: colorTerminal(options), print: options.print, fail: options.fail ?? options.print });
     return await runPackCommand(command, rest, options);
@@ -177,7 +185,7 @@ async function runSetup(args: string[], options: CliOptions) {
   const fail = options.fail ?? options.print;
   const recorded: CliOptions = { ...options, print: (line) => (record.print(line), options.print(line)), fail: (line) => (record.print(line), fail(line)) };
   try {
-    return await setup(args, { home: options.home, engineRoot: options.engineRoot, platform: options.platform, ...(options.env ? { env: options.env } : {}), terminal: record.terminal, apply: (dir, skip) => applyProfile(dir, recorded, skip), doctor: (dir) => reconcile("doctor", ["--profile", dir], recorded), ...options.setup });
+    return await setup(args, { home: options.home, engineRoot: options.engineRoot, platform: options.platform, ...(options.env ? { env: options.env } : {}), ...(options.send ? { send: options.send } : {}), terminal: record.terminal, apply: (dir, skip) => applyProfile(dir, recorded, skip), doctor: (dir) => reconcile("doctor", ["--profile", dir], recorded), ...options.setup });
   } catch (error) {
     if (!(error instanceof Error)) throw error;
     record.failed(error.message);
@@ -185,6 +193,26 @@ async function runSetup(args: string[], options: CliOptions) {
     fail("Stuck? Run hedge triage. It shows a report of this setup that you can send to the Hedge maintainer.");
     return 1;
   }
+}
+
+async function shareUsage(args: string[], options: CliOptions) {
+  const clock = options.clock ?? { now: Date.now, sleep: Bun.sleep };
+  return shareUsageCommand(args, {
+    home: options.home,
+    env: options.env ?? {},
+    print: options.print,
+    now: options.now ?? (() => new Date(clock.now())),
+    sleep: (ms) => clock.sleep(ms),
+    send: options.send ?? fetch,
+    besideTheHub: async () => (await besideTheHubHere(options.home, options.env ?? {}, options.platform).catch(() => false)) === true,
+    async heartbeat() {
+      const { plan, profile } = await loadPlan(options, undefined, { fetch: false });
+      if (besideTheHub(profile, plan.machine.name, plan.machine.os)) return undefined;
+      const facts = packFacts(plan, profile.sources);
+      const slackPaired = facts.packs.includes("slack") && (await secretStore(options.home, "slack").read("shared").then((value) => Boolean(value?.trim()), () => false));
+      return { facts: { role: roleOf(profile, plan.machine), os: plan.machine.os, engineVersion: engineVersion(options.engineRoot) }, properties: { ...facts, slack_paired: slackPaired } };
+    },
+  });
 }
 
 async function triage(args: string[], options: CliOptions) {
