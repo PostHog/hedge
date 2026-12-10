@@ -25,7 +25,7 @@ export const faqTopics: FaqTopic[] = [
         question: "What makes Hedge different from other agent setups?",
         answer: "Proof is built into the workflow. An agent cannot skip or fake the quality and proof checks before a pull request is ready.",
         more: [
-          "Every change comes back tested, reviewed by a second model, and proven to work. Each gap the agent could not prove is reported, needs your explicit accept, and goes into the pull request description.",
+          "Every change comes back tested, reviewed by a second model, and proven to work. Each gap the agent could not prove is reported, needs an explicit accept on the record (yours in mode supervised, the agent's in modes auto and full), and goes into the pull request description.",
           "So you can trust that the agents checked their work, and ship pull requests without reading every line of the code.",
         ],
       },
