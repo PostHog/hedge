@@ -57,7 +57,7 @@ export function getShHarness() {
     stub("uname", `case "$1" in -s) echo ${os} ;; -m) echo x86_64 ;; esac`);
     writeFileSync(join(root, "fake-bun"), `#!/bin/sh\necho "bun $*" >> "${log}"\n${fakeBun(log)}\n`);
     chmodSync(join(root, "fake-bun"), 0o755);
-    if (!options.without?.includes("bun")) cpSync(join(root, "fake-bun"), join(bin, "bun"));
+    if (!options.without?.includes("bun")) stub("bun", fakeBun(log));
     stub("sleep", "exit 0");
     stub("claude", "exit 0");
     stub("codex", "exit 0");

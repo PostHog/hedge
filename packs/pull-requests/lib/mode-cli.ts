@@ -1,7 +1,7 @@
 import { appendHeard, answeredAt, heardInThread, ledgerOf, type DecisionContext } from "./decision-cli.ts";
 import { runIn } from "./pr-ci.ts";
 import { isScope, sameThread, thisMachine, type ModeGrant, type RepoGrant } from "./decision-ledger.ts";
-import { askedFor, chainOf, covers, grantedBy, grantFor, grantOf, isMode, isRepoGrant, modeChoices, modeLabel, modeLine, modeQuestion, modes, newerGrant, NoMode, readModeLedger, readShownLedger, savingReads, lastReadLimitHours, newestRepoGrants, repoAskedFor, repoFullDisclosure, repoModeQuestion, repoQuestionStart, disclosesFull, slackCeiling, slackStartedAmong, startedFromSlack, stricter, t3Threads, threadMode, type Mode, type ReadThreads } from "./mode.ts";
+import { askedFor, chainOf, covers, grantedBy, grantFor, grantOf, isMode, isRepoGrant, modeChoices, modeLabel, modeLine, modeQuestion, modes, newerGrant, NoMode, readModeLedger, readShownLedger, savingReads, lastReadLimitHours, newestRepoGrants, repoAskedFor, repoFullDisclosure, repoModeQuestion, repoQuestionStart, disclosesFull, overSlackCeiling, slackCeiling, slackStartedAmong, stricter, t3Threads, threadMode, threadModeOf, type Mode, type ReadThreads } from "./mode.ts";
 
 export type ModeContext = DecisionContext & { threads?: ReadThreads; repository?: () => string | undefined };
 
@@ -81,11 +81,11 @@ async function show(parsed: Parsed, context: ModeContext) {
   if (parsed.positional.length) throw new Error(`Unknown argument ${parsed.positional[0]}. Run hedge mode --help`);
   const thread = parsed.options.get("--thread") ?? context.env.T3CODE_THREAD_ID;
   const { events, lastRead } = await readShownLedger(context.home, context.env, ledgerOf(context), clockOf(context));
-  const own = await grantOf(events, thread, threadsOf(context));
+  const mode = await threadModeOf(context.home, events, thread, threadsOf(context));
   const named = parsed.options.get("--repo");
   if (named !== undefined && (!isScope(named) || named.includes("*"))) throw new Error(`--repo takes owner/name, not ${named}. Run hedge mode --help`);
   const repository = named ?? checkoutRepository(context);
-  const resolved = threadMode(own, { events, fromSlack: await startedFromSlack(context.home, events, thread, threadsOf(context)) }).of(repository);
+  const resolved = mode.of(repository);
   context.print(`${modeLine(resolved.mode)}\nfrom: ${resolved.from}\nrepository: ${repository ?? "unknown"}\nlabel: ${modeLabel(resolved.mode)}${lastRead ? `\nledger: ${lastRead}` : ""}`);
   return 0;
 }
@@ -114,7 +114,7 @@ async function set(parsed: Parsed, context: ModeContext) {
     throw new Error(`Thread ${target} was not started by thread ${thread}, so the user's answer there does not reach it. Ask in thread ${target}`);
   }
   const fromSlack = await slackStartedAmong(context.home, chain);
-  if (fromSlack && mode === "full") throw new Error(`Slack started thread ${target} or a thread before it, so it runs in mode ${slackCeiling} at most: text from Slack that the user did not write can steer it. Record nothing. For mode full, the user starts a thread themselves`);
+  if (fromSlack && overSlackCeiling(mode)) throw new Error(`Slack started thread ${target} or a thread before it, so it runs in mode ${slackCeiling} at most: text from Slack that the user did not write can steer it. Record nothing. For mode full, the user starts a thread themselves`);
   const ledger = savingReads(context.home, ledgerOf(context), clockOf(context));
   const grant: ModeGrant = { type: "mode", mode, for: target, words, thread: heard.thread, message: heard.id, machine: thisMachine(context.env), at: answeredAt(heard) };
   const events = await ledger.read();

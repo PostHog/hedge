@@ -215,7 +215,6 @@ describe("a thread that Slack started, and each thread it starts, never runs in 
     ["a lane it started with its own full grant gives no mode while T3 cannot give the lineage", { slackStarted: ["conductor"], threads: "unreadable", grants: [grant("full")] }, { show: noLineage("T3 is down"), commands: noLineage("T3 is down"), hook: hookStops(noLineage("T3 is down")) }],
     ["its stricter grant stays as it is", { slackStarted: ["thread-1"], grants: [grant("supervised")], events: [repoGrant("full", "example/product")] }, { show: ["supervised", granted()], commands: "supervised", hook: "supervised" }],
     ["a thread the user started keeps mode full while Slack started another thread", { slackStarted: ["other"], ...heard("full") }, { show: ["full", granted()], commands: "full", hook: "full" }],
-    ["its mark counts for either T3 id form of the thread", { slackStarted: ["env:thread-1"], ...heard("full") }, { show: ["auto", `${granted()}, ${heldFromSlack}`], commands: "auto", hook: "auto" }],
   ])("%s", async (_name, given, expected) => {
     expect(await threePlaces(given)).toEqual(expected);
   });

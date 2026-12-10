@@ -8,7 +8,7 @@ import { t3CliRunner, t3Threads } from "../../src/integrations/t3/index.ts";
 import { startT3Stub, type T3Stub } from "../../src/integrations/t3/testing.ts";
 import type { Threads } from "../../src/sdk/index.ts";
 import { secretStore } from "../../src/runner/context.ts";
-import { slackStarted, slackStartedName } from "../base/lib/slack-started.ts";
+import { slackStarted } from "../base/lib/slack-started.ts";
 import { reactionAdded } from "../../slack-router/fake-slack.ts";
 import { startTestRouter } from "../../slack-router/test-hub.ts";
 import type { RouterWriteAction } from "../../slack-router/wire.ts";
@@ -1116,14 +1116,14 @@ describe("a launch that fails", () => {
   test("still reports a thread T3 started before its answer was lost, after the disk fell below the start floor", async () => {
     const { threads, replies, slackStarted } = await retryBelowTheFloor({ firstLaunch: "lost" });
     expect(threads.map((thread) => thread.id)).toEqual(["thread-1"]);
-    expect(slackStarted).toEqual(new Set([slackStartedName("thread-1")]));
+    expect([slackStarted.size, slackStarted.has("thread-1"), slackStarted.has("env-here:thread-1")]).toEqual([1, true, true]);
     expect(replies.at(-1)).toBe("Started <https://app.t3.codes/threads/env-here/thread-1|Slack: why?> on this machine.");
   });
 
   test("checks the start floor again on a retry whose launch failed before it reached T3", async () => {
     const { threads, replies, slackStarted } = await retryBelowTheFloor({ rows: [], firstLaunch: "fine", repair: (rows) => rows.push(...models) });
     expect(threads).toEqual([]);
-    expect(slackStarted).toEqual(new Set());
+    expect(slackStarted.size).toBe(0);
     expect(replies).toEqual(["Could not start a T3 thread. Hedge retries every minute for a day."]);
   });
 
