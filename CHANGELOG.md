@@ -6,6 +6,101 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### Mode full ends a spent review cap without the user
+
+- In mode full, a pull request whose review cap is spent while its latest
+  read found blockers gets one closing read. Fix each blocker with a test in
+  a local commit, answer each blocker `fixed` or `rejected`, and run
+  `hedge proof review --scope final` on that commit before you push it. The
+  push then carries the read.
+- Only a final read that hedge runs takes it, never `review-start` or a
+  panel. It counts against the budget and never refills: a dropped closing
+  read, or one under another spelling of the repository, spends it. One
+  that gave no answer runs again on the same commit. Only a thread in mode
+  full runs it, and only hedge captures its answer.
+- Past the closing read, or when it does not apply, the refusal in mode full
+  says how to end the pull request without the user: close it with a
+  follow-up issue that says to reopen it. It no longer prints the review-round card. Modes
+  auto and supervised do not change.
+
+### `scripts/proof-eval.ts` grades each blocking item with a model
+
+- A grader model, named by `HEDGE_EVAL_GRADER_MODEL`, now scores each read.
+  It gets the case's labels and the read's blocking items. It grades each
+  item `hit <must-find id>`, `false <must-not-raise id>`, `false clean`, or
+  `other <defect>`. A must-find item is found when an item is graded a hit on
+  it, whatever line the item cites. Each false grade is a false block, and
+  each `other` grade is listed under the case's `other`.
+- The grader is blind. Each item reaches it in one form, with no severity,
+  anchor, prompt name, or verify answer format. A reopened fix reads "An
+  earlier fix does not hold". It runs with the reader's isolation, and its
+  tokens count apart, as `graderTokens`.
+- Only blocking items are graded, as the verify flow stores them: a reopened
+  minor or test fix and a minor, nit or `TESTS:` item are never graded. A
+  read with no blocking item asks no grader.
+- A grade that skips an item, grades one twice, names an item or label that
+  does not exist, names more than one label on one line, or grades
+  `false clean` on a case that should block is asked once more, then fails
+  the read. The case keeps the grader's raw answer under `grade`. A reader
+  command in `HEDGE_PROOF_REVIEWER` never replaces the grader.
+- `--rescore <report>` grades the answers of a saved report again, with no
+  new read. It keeps the saved report's failed reads, `promptHash`, and
+  `checkout`.
+- Two labels with no `id` at the same place get their own names, such as
+  `src/parse.ts:11#1` and `src/parse.ts:11#2`, so one hit finds only one of
+  them. A case where two labels still share a name is refused when it loads.
+- The file and line window scorer is gone. To score an old report again, run
+  `--rescore` on it.
+
+### `scripts/proof-eval.ts` scores a label at any of its places
+
+- A `mustFind` or `mustNotRaise` label may list `places`, each a `file:line`.
+  The grader sees each of them. The report names such a label by its `id`.
+- A test pins the storage rule for both prompts: a final read's minor or
+  `TESTS` item, and a verify read's reopened minor fix or test fix, never
+  block.
+
+### `scripts/proof-eval.ts` reads each case with no host state
+
+- Each read runs with a throwaway `HOME`, an empty Git global config, and
+  its own `CODEX_HOME`. That `config.toml` keeps only the host's model
+  provider, with `$HOME` set to the real home. It has no hooks, no MCP
+  servers, and no `notify`. The reader gets no `HEDGE_` variable except the
+  proof read's own retry and reviewer settings, and no `XDG_` or `GIT_`
+  variable. A Claude reader gets a throwaway `.claude/settings.json` with
+  only the host's `apiKeyHelper` and `env`, with `$HOME` set to the real
+  home and the same variables left out. A Claude reader that signs in by
+  login, with no key helper, cannot sign in.
+- When the case's commit has a Bun lockfile, the runner runs
+  `bun install --frozen-lockfile` in the worktree before the read. It uses
+  the host's Bun cache. A failed install fails the read and gives its cause.
+- With `--checkout`, the runner refuses to run (exit 2) when a case's earlier
+  reads name a commit that was made after the case's commit: a commit that
+  is not its ancestor and has a later commit date. An older commit that a
+  rebase left behind passes. The refusal names each case and commit.
+
+### `scripts/proof-eval.ts --checkout` reads each case in a checkout at its commit
+
+- `--checkout <folder>` names a Git checkout of the cases' repository. For
+  each case the runner adds a throwaway worktree at the case's commit, runs
+  the reader there, as a real read runs in the pull request's checkout, and
+  removes the worktree after the read.
+- A case whose commit the checkout lacks fails its read and names the commit.
+  Without `--checkout` the reader gets the diff only, as before.
+
+### `scripts/proof-eval.ts` scores the verify read, and fails more refusals
+
+- `bun scripts/proof-eval.ts --prompt verify` builds the real verify prompt
+  from the fixes answered in each case's last read. It scores what the
+  verify read would store: a reopened fix blocks at the line of its finding,
+  an anchored blocker blocks, and notes and unanchored blockers do not.
+- A verify answer that the real parser cannot read fails the read with the
+  parser's cause.
+- An answer reads as a review only when each finding has a severity and
+  each `TESTS:` item has a location, or when it lists nothing and says "No
+  findings". A refusal under a heading, a listed refusal, and a `TESTS:` item
+  with no location now fail the read, so they do not count as a clean case.
+
 ### Every read after round 1 is a verify read
 
 - A read after round 1 gets the delta since the latest reviewed commit and the

@@ -4,17 +4,17 @@ import { link, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "nod
 import { basename, dirname, join } from "node:path";
 import { anchorCheck } from "./finding-anchors.ts";
 import { readJson, roundId, storeCapturedFindings, writeJson, type ProofIdentity } from "./proof.ts";
-import { askModel, familyOf, isQuotaExhausted, otherFamily, quotaExitCode, reviewerRow, sameFamilyRow, securityRow, type Family, type Usage } from "./proof-models.ts";
+import { askModel, familyOf, isQuotaExhausted, otherFamily, quotaExitCode, reviewerRow, roleRow, sameFamilyRow, securityRow, type Family, type Usage } from "./proof-models.ts";
 import type { ModelRow } from "../../base/lib/models.ts";
 import { baseRule, capped, diffCap, plainDiff, reviewedDiff } from "./proof-review.ts";
 import { quote } from "../../hub/lib/machine.ts";
 import type { ReviewLevel } from "./review-level.ts";
 
-type Lane = "review" | "fresh-eyes" | "security";
+type Lane = "review" | "fresh-eyes" | "security" | "anti-overengineering";
 type LensSpec = { title: string; lane: Lane; context: boolean };
-export type Lens = { name: string; title: string; family?: Family; row: ModelRow; security: boolean; text: string; knowledge: string; context: boolean };
+export type Lens = { name: string; title: string; family?: Family; row: ModelRow; security: boolean; pinned?: boolean; text: string; knowledge: string; context: boolean };
 export type BriefInput = { title: string; body: string; base: string; from: string; commit: string; diff: string; diffFile: string; note: string; settled: string; owed: string; rubric: string };
-export type Cast = { family?: Family; model: string; row: ModelRow; security?: true };
+export type Cast = { family?: Family; model: string; row: ModelRow; security?: true; pinned?: true };
 export type Plan = { lenses: ({ name: string; title: string } & Cast)[]; changedFiles: string[]; from?: string; cwd: string; readable: string[]; level?: ReviewLevel; arguments?: string[] };
 type LensStatus = { state: "queued" | "running" | "done" | "failed"; attempts: number; startedAt?: string; finishedAt?: string; cause?: string; usage?: Usage };
 export type StartTime = (pid: number) => Promise<string | undefined>;
@@ -31,7 +31,7 @@ const lensSpecs: Record<string, LensSpec> = {
   risk: { title: "Risk", lane: "review", context: true },
   security: { title: "Security", lane: "security", context: true },
   design: { title: "Design", lane: "review", context: false },
-  "anti-overengineering": { title: "Anti-Overengineering", lane: "review", context: false },
+  "anti-overengineering": { title: "Anti-Overengineering", lane: "anti-overengineering", context: false },
   systems: { title: "Systems", lane: "review", context: true },
   ui: { title: "UI", lane: "fresh-eyes", context: true },
   sweep: { title: "Sweep", lane: "review", context: true },
@@ -54,10 +54,11 @@ export function resolveLens(argument: string, author: Family, knowledge: Map<str
   const extra = knowledge.get(name) ?? [];
   if (!known && !extra.length) throw new Error(`Unknown lens ${name}. The lenses are ${[...panelLenses.keys()].join(", ")}; a Team perspective needs --knowledge ${name}=<file>`);
   const same = side ? side === "same" : known?.lane === "fresh-eyes";
-  const security = side || known?.lane !== "security" ? undefined : securityRow(env);
-  const row = security ?? (same ? sameFamilyRow(author, env) : reviewerRow(author, env));
+  const antiRow = known?.lane === "anti-overengineering" ? roleRow("anti-overengineering", env) : undefined;
+  const specialized = side ? undefined : known?.lane === "security" ? securityRow(env) : antiRow && familyOf(antiRow) !== undefined ? antiRow : undefined;
+  const row = specialized ?? (same ? sameFamilyRow(author, env) : reviewerRow(author, env));
   return {
-    name, title: known?.title ?? name, family: familyOf(row), row, security: security !== undefined,
+    name, title: known?.title ?? name, family: familyOf(row), row, security: known?.lane === "security" && specialized !== undefined, pinned: specialized !== undefined,
     text: known?.text ?? extra.join("\n\n"), knowledge: known ? extra.join("\n\n") : "", context: known?.context ?? true,
   };
 }
@@ -71,7 +72,15 @@ export function combinedLens(lenses: Lens[], author: Family): Lens {
   };
 }
 
-export function lensBrief(lens: Lens, input: BriefInput) {
+export const testsLens = (lenses: Lens[]) => lenses.find((lens) => lens.name === "correctness") ?? lenses[0]!;
+
+const testsRule = (lens: Lens, tests: Pick<Lens, "name" | "title">) => lens.name === tests.name
+  ? "Report a test that breaks the outside-in test rule in the `TESTS:` block, without a severity: its fix is to rewrite or delete it."
+  : `The ${tests.title} lens alone reports a test that breaks the outside-in test rule, also where the coding standards below ask you for a \`TESTS:\` block: leave such a test out, and write no \`TESTS:\` block.`;
+
+const testsBlock = "TESTS:\n- <test file>:<line> <how it breaks the outside-in rule> | rewrite|delete\n(leave the block out when no test breaks the rule)";
+
+export function lensBrief(lens: Lens, input: BriefInput, tests: Pick<Lens, "name" | "title"> = lens) {
   const fromDescription = "see the PR description";
   const fills: Record<string, string> = {
     goal: input.title, "the PRs below this one, or none": fromDescription, base: input.base, sha: input.commit,
@@ -80,8 +89,9 @@ export function lensBrief(lens: Lens, input: BriefInput) {
     hunks: "not marked; read the whole diff", "current body, without its merge-risk callout": capped(input.body, 20_000),
     "the owed kinds": input.owed, "accessible capture links or proof paths, tested commits, and gaps": "the proof links in the PR description",
     "lens name and hunting grounds": `${lens.title}\n\n${lens.text}`, "the repo knowledge for this lens, or nothing": lens.knowledge,
+    "who reports a test that breaks the outside-in test rule": testsRule(lens, tests), "the TESTS block, or nothing": lens.name === tests.name ? testsBlock : "",
   };
-  const required = ["goal", "lens name and hunting grounds", ...(lens.context ? ["current body, without its merge-risk callout"] : [])];
+  const required = ["goal", "lens name and hunting grounds", "who reports a test that breaks the outside-in test rule", "the TESTS block, or nothing", ...(lens.context ? ["current body, without its merge-risk callout"] : [])];
   const diffLine = /^<output of git diff[^\n]*$/m;
   if (!diffLine.test(brief)) throw briefDrift("<output of git diff ...>");
   const marker = "\u0000diff\u0000";
@@ -159,7 +169,7 @@ export async function requeueFailed(directory: string, casts: Map<string, Cast>,
   const failed: string[] = [];
   for (const lens of plan.lenses) {
     if ((await readStatus(directory, lens.name)).state !== "failed") continue;
-    Object.assign(lens, { security: undefined }, casts.get(lens.name));
+    Object.assign(lens, { security: undefined, pinned: undefined }, casts.get(lens.name));
     await writeFile(lensFile(directory, lens.name, ".prompt.md"), fresh.briefs.get(lens.name)!, { mode: 0o600 });
     await writeStatus(directory, lens.name, { state: "queued", attempts: 0 });
     await rm(pidFile(directory, lens.name), { force: true });
@@ -209,7 +219,7 @@ async function othersFinished(directory: string, io: PanelIO) {
 async function askLens(directory: string, plan: Plan, lens: Plan["lenses"][number], io: PanelIO, slot: Slot, record: (usage: Usage) => Promise<unknown>) {
   const brief = await readFile(lensFile(directory, lens.name, ".prompt.md"), "utf8");
   const prompt = lens.name === sweep ? `${brief}\n${await otherFindings(directory, plan)}` : brief;
-  const answer = await askModel("reviewer", lens.row, { prompt, cwd: plan.cwd, readable: plan.readable, started: slot.recordReviewer }, io.env, io.limit, lens.security === true);
+  const answer = await askModel("reviewer", lens.row, { prompt, cwd: plan.cwd, readable: plan.readable, started: slot.recordReviewer }, io.env, io.limit, lens.pinned === true || lens.security === true);
   if (!answer.ok) return answer.cause;
   if (answer.usage) await record(answer.usage);
   await writeFile(lensFile(directory, lens.name, ".md"), answer.text + "\n", { mode: 0o600 });

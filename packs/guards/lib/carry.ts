@@ -57,7 +57,7 @@ async function unreadPush(home: string, pull: ReviewedPull, landing: Landing | u
   return from ? { pull, budget, branch: landing.branch, commit, from, breaks } : undefined;
 }
 
-const spent = ({ pull, budget }: Unread) => `Hedge blocked this push: ${pull.repository}#${pull.pr} has spent its review budget of ${budget.cap} reads at review level ${budget.level}, `;
+const spent = ({ pull, budget }: Unread) => `Hedge blocked this push: ${pull.repository}#${pull.pr} has spent its review budget of ${budget.cap} reads at review level ${budget.level}${budget.danger ? " with a danger read" : ""}, `;
 
 const pushAlone = "Hedge blocked this push: a pull request of this repository has spent its review budget and its last read has not reached the base branch, and this command also runs another Git command, which can move a branch or change where the push goes, so Hedge cannot tell which commit the push sends or whether it carries that read. Run the push in a command of its own.";
 
@@ -69,6 +69,7 @@ function refusal(unread: Unread) {
     ? `The commits that break the carry:\n${breaks.map(({ commit: at, why }) => `- ${short(at)}: ${why}`).join("\n")}`
     : "The commits since the read are more quiet commits than the gate carries a read across.";
   const ways = "Drop each such commit, or revert it exactly with git revert <sha>, so the revert undoes it file for file, and push again. "
+    + "In mode full, when the latest read found blockers, run its one closing read on this commit first, as hedge proof review --help says; the push then carries it. "
     + `Or push anyway, with the reason on the push command: ${unreadPushVariable}='<why>' git push <remote> <branch>. The change then stays unread: the gate holds HEAD until a read checks it, and a finding that read leaves open goes under Known issues.`;
   return redactSecrets(`${lead}\n${named}\n${ways}`);
 }

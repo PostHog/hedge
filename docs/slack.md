@@ -59,10 +59,8 @@ same. Names such as `+1` and `thumbsup` work. A reaction with a skin tone, such
 as `:thumbsup::skin-tone-2:`, counts as `thumbsup`. A value with a space or a
 colon inside it is not an emoji name: the trigger does not start, and its log
 and `hedge slack-trigger check` say why. The same goes for `eyes`, which Hedge
-puts on a message when it starts a thread there, and `hourglass_flowing_sand`,
-which it shows while it saves a capture, and `white_check_mark`, which it puts
-on a saved capture. None of them can be `slack.emoji` or
-`slack.captureEmoji`.
+puts on a message when it starts a thread there: it can be neither
+`slack.emoji` nor `slack.captureEmoji`.
 
 `hedge set` applies the change, and the running trigger starts again with the
 new emoji. The hub takes the change at its next `hedge update`.
@@ -538,10 +536,11 @@ refuses a shared app that can do more. The trigger takes no marks from a
 pairing that Hedge saved before it checked this: remove the shared app from your
 Slack apps, then run `hedge slack-trigger pair` again.
 
-The shared app's `:eyes:` holds nothing back. A capture shows
-`:hourglass_flowing_sand:` while it runs, not `:eyes:`. The hub that started a
-thread remembers the start for 31 days, so within that time it starts
-nothing more from the message.
+The shared app's `:eyes:` holds nothing back. A capture gets the shared app's
+`:brain:` as soon as the hub takes it, not `:eyes:`, and then the private
+reply with the note's link, or with why the capture failed. The hub that
+started a thread remembers the start for 31 days, so within that time it
+starts nothing more from the message.
 
 Then the trigger claims the mark from the router. The router grants the claim
 only to the hub that holds your route, and then passes that mark to no other
@@ -584,6 +583,19 @@ Pick an open thread in the dialog, add instructions if you want, and choose
 **Send**. The list shows the open top-level threads of your hub and of each
 linked machine, newest first. Type words to filter it by title, machine,
 project, status, or pull request, such as `checkout` or `#123`.
+
+You can also forward a Slack message to the shared Hedge app in a direct
+message. Add text in the forward dialog if you want to pass instructions.
+Hedge replies in that message's thread with a **Choose thread** button. The
+button opens the same picker modal with your instructions filled in, and you
+can edit them before you send. It uses the same `slack.shortcuts` setting and
+hub checks. Hedge posts the delivery confirmation in that direct-message thread
+so it stays visible after you reload Slack.
+Plain top-level direct messages that do not forward a message get a short hint
+at most once a day. Forwarding a message without text (for example, a preview
+restricted by channel permissions) or forwarding more than one message at once
+gets a short refusal. Use **Send to Hedge thread** on the original message
+instead.
 
 ### Turn it on
 
@@ -682,7 +694,10 @@ the list and the answer show `Open thread` instead. The shortcut posts
 nothing that other people see, and adds no reactions.
 
 The shortcut needs the router's `commands` bot scope, its message shortcut,
-and its options URL. An app made before the shortcut lacks them: run
+and its options URL. Direct-message forwarding also needs
+`messages_tab_read_only_enabled: false`, the `im:history` bot scope, and the
+`message.im` bot event (no new user scope, so existing hub pairings stay
+valid). An app made before these changes lacks them: run
 `bun slack-router/manifest.ts <router address>`, paste the manifest on the
 app's **App Manifest** page, and reinstall the app to the workspace. When
 your hub runs an older Hedge, the dialog says to run `hedge update` first.
@@ -907,12 +922,12 @@ thread, so this channel-shared reply cannot be edited`. The prompt and the
 skill tell the thread to use `--broadcast` only when you allowed channel posts
 and asked for a copy in the channel.
 
-To send one reply to the channel yourself, use the **Send reply to channel**
-message shortcut on a reply that your Hedge posted in the thread. Slack then
-shows that same reply in the channel too, and Hedge posts no copy. It needs no
-**Allow channel posts** choice, since you send your own reply. After that, an
-edit of the reply needs **Allow channel posts**, as for any reply that went to
-the channel.
+To send one reply to the channel yourself, choose **Send reply to channel** from
+the `...` menu on that reply (or use the **Send reply to channel** message
+shortcut in Slack). Slack then shows that same reply in the channel too, and
+Hedge posts no copy. It needs no **Allow channel posts** choice, since you send
+your own reply. After that, an edit of the reply needs **Allow channel posts**,
+as for any reply that went to the channel.
 
 A follow-up in the same Slack thread gives the T3 thread a new token, and its
 prompt says to use it. When the router refuses a write as `denied` or
@@ -924,6 +939,98 @@ channel posts that are not allowed, a message that Hedge did not post or that
 is gone, a status message that is no longer live or hit its edit cap or
 cooldown, a limit by Slack, and the router's limits per person, per hub, and
 across the router.
+
+## Let a thread post in another place
+
+To let an open T3 Code thread post in another Slack thread, or in a channel
+and its threads, open the **More actions** menu (`...`) of a message there
+and choose **Allow Hedge to post here**. Pick an open thread, choose where
+Hedge may post, and choose **Allow for 25h**:
+
+- **This Slack thread**: the thread may reply in the Slack thread of that
+  message.
+- **This channel and its threads**: the thread may post new messages at the
+  top level of the channel and reply in any thread (new or old) in that
+  channel with `--thread-ts <thread_ts>`. (An older hub without thread
+  selection sees **Top-level posts in this channel** instead.)
+
+Slack attaches a message shortcut to a message, so a channel with no
+messages needs one starter message first. Direct messages are not supported.
+
+### Before you start
+
+- `slack.shortcuts` must be on for the hub, as for **Send to Hedge thread**.
+  Turning `slack.shortcuts` off stops existing grants right away.
+- Visible replies must be on in the Home tab of the Hedge app, and the
+  router's operator must allow them.
+- For **This Slack thread**, the thread must not be muted. If it is muted,
+  the router refuses the grant until you unmute the thread, or until you
+  choose **This channel and its threads**. Muting a thread later stops thread
+  replies to that thread under both thread grants and channel grants, but
+  does not stop top-level posts in the channel. Grant replies carry no
+  per-thread **Mute** button, so for a thread that has only grant replies,
+  revoke the grant instead.
+- Only threads on the hub or on a Hedge node show in the list. A thread on
+  a T3 linked environment cannot get a token, so the hub refuses it.
+
+### What the thread gets
+
+The picked thread gets a prompt with a token for this destination alone, a
+token file named for it, the Slack link, and the time the access ends. Hedge
+sends no text of the message you clicked and no content of the Slack thread.
+
+The prompt says that this is an additional destination: the token does not
+replace the reply tokens that the thread already has. It also says to stay
+quiet by default, and to post only when you ask for it or approve a post.
+Everyone in the channel sees what the thread posts.
+
+The token takes only two commands: `hedge slack-reply` without `--broadcast`
+(adding `--thread-ts <thread_ts>` on a channel-and-threads grant to reply in
+a new or old thread instead of posting top-level),
+and `hedge slack-reply edit` for an ordinary message that the same T3 thread
+posted under a grant in that destination in the last 32 days. Grants are
+independent and additive: granting **This Slack thread** later does not
+narrow or replace an active **This channel and its threads** grant for the
+same channel. A channel-and-threads grant can edit both top-level posts and
+thread replies that the same T3 thread posted under a grant in that channel
+within the last 32 days; a thread-only grant edits only that thread's
+replies; and a channel grant created before this update stays top-level-only
+until it expires. Only the
+per-mark post and edit counts start fresh. Edits of Hedge's own replies from
+reaction or mention marks, of messages posted by other T3 threads, and of
+messages outside the grant's scope are refused. You can show a
+reply that the thread posted in a Slack thread under a grant in the channel
+too, with the **Send reply to channel** shortcut. A grant has no
+**Allow channel posts** choice, so the thread can no longer edit that reply
+after that. Reactions, status messages, and unmute are refused. A top-level
+post prints the same `Posted the reply in the Slack thread` line as a reply.
+
+### How long it lasts
+
+The access ends 25 hours after you choose **Allow for 25h**. To end it
+sooner, choose **Revoke access**. The router then refuses the next write with
+`access revoked by owner`. You can also turn off visible replies in the Home
+tab of the Hedge app, which stops every visible write at once, or pair the
+hub again, which ends every earlier grant.
+
+### What to know
+
+- The hub confirms the grant with a message that only you see, with a
+  **Revoke access** button. The router also sends you a direct message with
+  the same button. When the bot is not in the channel yet, the confirmation
+  comes by direct message, and the thread can post only after you invite
+  Hedge to the channel. When the router is disconnected, does not offer
+  additional destinations yet, or is temporarily rate-limited while sending
+  the confirmation, the hub keeps it pending and retries once the router
+  answers (without sending the grant a second time), until it finishes or
+  expires. Both messages are still best effort. When Slack does not show
+  them, turn off visible replies to stop the writes.
+- When the hub is away, the router keeps the grant in memory for up to 10
+  minutes, and a router restart loses it. When the hub cannot confirm that
+  the thread got the prompt, the confirmation says so and still shows
+  **Revoke access**.
+- The router refuses channels that Slack marks as external shared. This
+  check is best effort: the router reads only the flag in Slack's payload.
 
 ## Show progress in Slack
 
@@ -942,13 +1049,23 @@ hedge set slack.verbosity=updates
 - `updates`: the thread may also add one of 10 reactions to the marked
   message at a real step of its work, and post a short reply at a
   milestone, such as when it found the cause or opened a PR.
-- `live`: the thread may also keep one status message in the Slack thread
-  up to date, and writes a final status before it finishes. When the trigger
+- `live`: keeps one status message in the Slack thread up to date at each
+  meaningful step and routine milestone, and leaves agent step reactions out of
+  the prompt because the status message carries progress. When the trigger
   starts a new T3 thread from a mention or a reaction, it posts that status
   message itself first, as `:hourglass_flowing_sand: Working on it...`, so the
-  Slack thread shows at once that work started. The thread's own statuses
-  edit that same message. A follow-up to a thread that already runs posts no
-  new first status, and neither does a capture. When the router refuses the
+  Slack thread shows at once that work started. Each later follow-up mark gets
+  its own status key so it starts a fresh status beneath that follow-up instead
+  of reusing an earlier mark's status. The thread's own statuses edit that same
+  message. Posting a reply with `hedge slack-reply` deletes that mark's live
+  status message best-effort once Slack confirms the reply, and marks the
+  status row `retired` so no later status for that mark reposts below the reply;
+  pass `--keep-status` to keep the live status open on an interim reply while
+  work continues. When the thread posts no reply, it writes one final status
+  starting with `:white_check_mark:` when done or `:warning:` when it could not
+  finish. When the router does not support `statusRetire` yet, the hub drops
+  `retireStatusKey` and posts the reply as before. A follow-up to a thread that
+  already runs posts no new first status, and neither does a capture. When the router refuses the
   first status, such as for a muted thread or a rate limit, the trigger logs
   the error code and starts the T3 thread anyway, and the prompt says that
   the thread's first status posts the message. When the router does not
@@ -967,8 +1084,7 @@ hedge set slack.verbosity=updates
 
 The reactions are `wave`, `thinking_face`, `mag`, `wrench`, `rocket`,
 `tada`, `sparkles`, `bulb`, `memo` and `warning`. A thread cannot remove a
-reaction, and it cannot add the shared app's own `:eyes:`,
-`:hourglass_flowing_sand:` or `:white_check_mark:`.
+reaction, and it cannot add the shared app's own `:eyes:` or `:brain:`.
 
 ```sh
 hedge slack-reply react <emoji> --token-file ~/.local/state/hedge/reply-tokens/<from the prompt>.txt
@@ -996,11 +1112,14 @@ logs that. The trigger reads the setting when it starts.
 ## Mute Hedge in a Slack thread
 
 When visible replies are on and the router takes thread mute, the private
-`Started` reply that only you see has a **Mute** button, and so does each
-status message. Only you can use it. Mute stops every post, reaction, and
-status that a T3 thread sends to that Slack thread, and the router answers
-the thread with `muted by owner`. The prompt and the skill tell the thread to
-stop posting in Slack then, until you tell it to unmute.
+`Started` reply that only you see has a **Mute** button, and each visible live
+status message or threaded reply (outside **Allow Hedge to post here** grants)
+carries a `...` overflow menu with **Mute in this thread** (and **Send reply to
+channel** on replies not yet shared to the channel). Only you can use it. Mute
+stops every post, reaction, and status that a T3 thread sends to that Slack
+thread, and the router answers the thread with `muted by owner`. The prompt and
+the skill tell the thread to stop posting in Slack then, until you tell it to
+unmute.
 
 To turn the posts back on, tell the T3 thread to unmute. It runs:
 

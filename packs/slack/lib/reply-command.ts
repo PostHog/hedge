@@ -16,7 +16,7 @@ export type ReplyCommandDeps = {
   scan?: SecretScan;
 };
 
-export const replyUsage = "Usage: hedge slack-reply --token-file <file> [--broadcast], with the reply on standard input";
+export const replyUsage = "Usage: hedge slack-reply --token-file <file> [--broadcast | --thread-ts <thread_ts>] [--keep-status], with the reply on standard input";
 export const editUsage = "Usage: hedge slack-reply edit <message_ts> --token-file <file>";
 const formatting = `Write pull requests, issues, and other links as plain Markdown links, such as [#1234](https://github.com/org/repo/pull/1234), never as a bare #1234 or in backticks.
 To notify a person, write <@U...> with their Slack member ID, from slack_read_thread (From: Name (U...)) or slack_search_users. A plain name or @Name notifies no one. Never add a |Name label, and name at most 5 people in one post.`;
@@ -28,6 +28,9 @@ ${formatting}
 A line that starts with "Posted the reply in the Slack thread" confirms the post, and a line that starts with "Hedge did not post the reply" means Slack got nothing. After any other answer, Slack may show the reply, so read the Slack thread before you post again.
 Keep the ts: to fix a reply or update a progress reply later, edit it with hedge slack-reply edit <ts> instead of posting a new one (Slack notifies no one on an edit, so post a new reply for a final answer or a question someone must see). An older router prints no ts.
 --broadcast also shows the reply in the channel. Use it only when the owner chose Allow channel posts in Slack and explicitly asked for a copy in the channel.
+--keep-status leaves this mark's live status message open when posting an interim reply while work continues. Without it, a confirmed reply deletes that live status message.
+--thread-ts <thread_ts> replies in that thread (new or old) instead of posting at the top level when using a channel-and-threads grant token from Allow Hedge to post here. Cannot be combined with --broadcast.
+A token from Allow Hedge to post here is for an additional destination, another Slack thread or a channel (and its threads), and does not replace your other tokens. It takes only a reply without --broadcast and an edit of your own posts there. Post with it only when the owner asks or approves.
 The router takes 50 replies and 120 reply edits per mark. The slack-reply skill has every command and its limits. hedge slack-reply react, status, edit and unmute take --help too.`;
 const replyWords: Words = { failed: "Hedge did not post the reply", done: "Posted the reply in the Slack thread.", unknown: `hedge slack-reply: ${unknownOutcome}.`, takes: "replies" };
 const broadcastWords: Words = { ...replyWords, done: "Posted the reply in the Slack thread and channel." };
@@ -120,14 +123,16 @@ async function sendToHub(route: string, body: Record<string, string | true>, wor
 const isAgentReaction = (value: string): value is AgentReaction => agentReactions.some((reaction) => reaction === value);
 const wantsHelp = (args: string[]) => args.length === 1 && (args[0] === "--help" || args[0] === "-h");
 const tokenFlag = "--token-file";
+const threadTsFlag = "--thread-ts";
 const isTokenFile = (value: string | undefined): value is string => !!value && (value === "-" || !value.startsWith("-"));
 const tokenLineLimit = 80;
+const badThreadTs = `${replyWords.failed}: the thread_ts is not a Slack message timestamp, such as 1700000000.123456.`;
 const badToken = (words: Words) => `${words.failed}: the token file does not hold the 64-character token from the prompt of your thread.`;
 const unreadableToken = (words: Words) => `${words.failed}: Hedge could not read the token file. Save the token from the prompt of your thread to the file the prompt names, with your file tool, and pass that file with --token-file.`;
 const notUtf8 = (words: Words) => `${words.failed}: standard input is not UTF-8 text.`;
 const tooLong = (words: Words) => `${words.failed}: standard input holds more than ${replyBodyLimit / 1024} KiB.`;
 
-type Action = { kind: "reply"; broadcast: boolean } | { kind: "edit"; ts: string } | { kind: "react"; emoji: AgentReaction } | { kind: "status" } | { kind: "unmute"; key?: string };
+type Action = { kind: "reply"; broadcast: boolean; keepStatus: boolean; threadTs?: string } | { kind: "edit"; ts: string } | { kind: "react"; emoji: AgentReaction } | { kind: "status" } | { kind: "unmute"; key?: string };
 type Parsed = { action: Action; tokenFile: string };
 type Refusal = HubRefusal;
 type Ready = { action: Action; token: string; text: string; body: string };
@@ -149,11 +154,35 @@ function argvTokenProblem(args: string[], words: Words, usage: string): string |
 function replyArgsOf(args: string[]): Parsed | string {
   const inArgv = argvTokenProblem(args, replyWords, replyUsage);
   if (inArgv) return inArgv;
-  const broadcasts = args.filter((arg) => arg === "--broadcast").length;
-  const rest = args.filter((arg) => arg !== "--broadcast");
-  if (broadcasts > 1 || rest.length !== 2 || rest[0] !== tokenFlag || !isTokenFile(rest[1])) return replyUsage;
-  if (args.indexOf("--broadcast") === 1) return replyUsage;
-  return { action: { kind: "reply", broadcast: broadcasts === 1 }, tokenFile: rest[1]! };
+  let tokenFile: string | undefined;
+  let broadcast = false;
+  let keepStatus = false;
+  let threadTs: string | undefined;
+  for (let at = 0; at < args.length; at += 1) {
+    const arg = args[at]!;
+    if (arg === "--broadcast") {
+      if (broadcast) return replyUsage;
+      broadcast = true;
+    } else if (arg === "--keep-status") {
+      if (keepStatus) return replyUsage;
+      keepStatus = true;
+    } else if (arg === tokenFlag) {
+      const value = args[at + 1];
+      if (tokenFile !== undefined || value === "--broadcast" || value === "--keep-status" || !isTokenFile(value)) return replyUsage;
+      tokenFile = value;
+      at += 1;
+    } else if (arg === threadTsFlag) {
+      const value = args[at + 1];
+      if (threadTs !== undefined || !value || value.startsWith("-")) return replyUsage;
+      threadTs = value;
+      at += 1;
+    } else {
+      return replyUsage;
+    }
+  }
+  if (tokenFile === undefined || (broadcast && threadTs !== undefined)) return replyUsage;
+  if (threadTs !== undefined && !isSlackTs(threadTs)) return badThreadTs;
+  return { action: { kind: "reply", broadcast, keepStatus, ...(threadTs ? { threadTs } : {}) }, tokenFile };
 }
 
 function editArgsOf(args: string[]): Parsed | string {
@@ -299,7 +328,7 @@ const hasSettledStdout = (stdout: string, generated?: string) => {
 
 function hubWords(action: Action, key: string | undefined): string[] {
   const fromStdin = [tokenFlag, "-"];
-  if (action.kind === "reply") return action.broadcast ? [...fromStdin, "--broadcast"] : fromStdin;
+  if (action.kind === "reply") return [...fromStdin, ...(action.broadcast ? ["--broadcast"] : []), ...(action.keepStatus ? ["--keep-status"] : []), ...(action.threadTs ? [threadTsFlag, action.threadTs] : [])];
   if (action.kind === "edit") return ["edit", action.ts, ...fromStdin];
   if (action.kind === "react") return ["react", action.emoji, ...fromStdin];
   if (action.kind === "status") return ["status", ...fromStdin];
@@ -329,7 +358,7 @@ function routeOf({ action, token, text }: Ready, generated: string | undefined):
   if (action.kind === "status") return ["/status", { token, text }];
   if (action.kind === "unmute") return ["/unmute", { token, unmuteKey: action.key ?? generated! }];
   if (action.kind === "edit") return ["/edit", { token, ts: action.ts, text }];
-  return ["/reply", { token, text, ...(action.broadcast ? { broadcast: true as const } : {}) }];
+  return ["/reply", { token, text, ...(action.broadcast ? { broadcast: true as const } : {}), ...(action.keepStatus ? { keepStatus: true as const } : {}), ...(action.threadTs ? { threadTs: action.threadTs } : {}) }];
 }
 
 export async function slackReply(args: string[], deps: ReplyCommandDeps): Promise<number> {

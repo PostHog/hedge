@@ -34,10 +34,11 @@ export function verifiedManifestPath(cacheRoot: string, repoKey: string, commitS
 
 const passedEnv = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "SSH_AUTH_SOCK", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"];
 
-function quarantineEnv(base: Env) {
+function quarantineEnv(base: Env, credential: Credential | undefined) {
   const passed = Object.fromEntries(passedEnv.flatMap((name) => (base[name] === undefined ? [] : [[name, base[name]]])));
   return {
     ...promptlessGitEnv(passed),
+    ...(credential ? { HEDGE_SOURCE_USERNAME: credential.username, HEDGE_SOURCE_PASSWORD: credential.password } : {}),
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_ALLOW_PROTOCOL: "https:ssh",
@@ -70,6 +71,7 @@ const fetchMemoryConfig = [
 ].flatMap((setting) => ["-c", setting]);
 
 class RefusalError extends Error {}
+class StoppedError extends Error {}
 
 function killProcess(child: ReturnType<typeof Bun.spawn>) {
   try { process.kill(-child.pid, "SIGKILL"); } catch {}
@@ -113,7 +115,8 @@ async function readPacketTrace(stream: ReadableStream<Uint8Array>, maxBytes: num
   let filterRejected = false;
   let sizeExceeded = false;
   let memoryExceeded = false;
-  let lastError = "";
+  const errorLines: string[] = [];
+  const lastError = () => errorLines.join(" ").slice(-512);
   const handleLine = (line: string) => {
     const trimmed = line.replace(/\r$/, "");
     if (!trimmed) return;
@@ -139,7 +142,8 @@ async function readPacketTrace(stream: ReadableStream<Uint8Array>, maxBytes: num
     if (!packetLine.test(trimmed)) {
       if (/file too large|efbig|signal 25|sigxfsz/i.test(trimmed)) sizeExceeded = true;
       if (/out of memory|cannot allocate|malloc failed|mmap failed|bad_alloc/i.test(trimmed)) memoryExceeded = true;
-      lastError = trimmed.slice(0, 512);
+      errorLines.push(trimmed.slice(0, 512));
+      if (errorLines.length > 4) errorLines.shift();
     }
   };
   try {
@@ -147,13 +151,13 @@ async function readPacketTrace(stream: ReadableStream<Uint8Array>, maxBytes: num
       const { done, value } = await reader.read();
       if (done) {
         handleLine(pending + decoder.decode());
-        return { sawFilter, filterRejected, overflow: false, sizeExceeded, memoryExceeded, lastError };
+        return { sawFilter, filterRejected, overflow: false, sizeExceeded, memoryExceeded, lastError: lastError() };
       }
       total += value.byteLength;
       if (total > maxBytes) {
         onStop();
         await reader.cancel().catch(() => undefined);
-        return { sawFilter, filterRejected, overflow: true, sizeExceeded, memoryExceeded, lastError };
+        return { sawFilter, filterRejected, overflow: true, sizeExceeded, memoryExceeded, lastError: lastError() };
       }
       pending += decoder.decode(value, { stream: true });
       for (let newline = pending.indexOf("\n"); newline >= 0; newline = pending.indexOf("\n")) {
@@ -161,7 +165,7 @@ async function readPacketTrace(stream: ReadableStream<Uint8Array>, maxBytes: num
         pending = pending.slice(newline + 1);
         if (filterRejected) {
           await reader.cancel().catch(() => undefined);
-          return { sawFilter, filterRejected, overflow: false, sizeExceeded, memoryExceeded, lastError };
+          return { sawFilter, filterRejected, overflow: false, sizeExceeded, memoryExceeded, lastError: lastError() };
         }
       }
       if (pending.length > 16 * 1024) {
@@ -203,13 +207,18 @@ const realClock: FetchClock = {
   },
 };
 
-type RunContext = { env: Env; timeoutMs: number; clock: FetchClock; onInterrupt: () => void };
+type RunContext = { env: Env; transportConfig: string[]; timeoutMs: number; clock: FetchClock; onInterrupt: () => void; credentialFor?: string };
 
 async function runGit(dir: string, ctx: RunContext, args: string[], maxStdoutBytes: number, trace = false, requireFilter = false, maxFileBytes?: number) {
-  const gitArgv = ["git", ...quarantineConfig, ...(maxFileBytes ? fetchMemoryConfig : []), "-C", dir, ...args];
-  const argv = maxFileBytes ? limitedArgv(gitArgv, maxFileBytes) : gitArgv;
+  const gitArgv = ["git", ...quarantineConfig, ...ctx.transportConfig, ...(maxFileBytes ? fetchMemoryConfig : []), "-C", dir, ...args];
+  return await runBounded(maxFileBytes ? limitedArgv(gitArgv, maxFileBytes) : gitArgv, ctx, args[0]!, maxStdoutBytes, { trace, requireFilter, maxFileBytes });
+}
+
+type RunOptions = { trace?: boolean; requireFilter?: boolean; maxFileBytes?: number; input?: string; cwd?: string };
+
+async function runBounded(argv: string[], ctx: RunContext, command: string, maxStdoutBytes: number, { trace = false, requireFilter = false, maxFileBytes, input, cwd }: RunOptions) {
   const childEnv = trace ? { ...ctx.env, GIT_TRACE_PACKET: "1" } : ctx.env;
-  const child = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: childEnv, detached: true });
+  const child = Bun.spawn(argv, { stdin: input === undefined ? "ignore" : new Blob([input]), stdout: "pipe", stderr: "pipe", env: childEnv, detached: true, ...(cwd ? { cwd } : {}) });
   let settled = false;
   let timedOut = false;
   let interrupted: NodeJS.Signals | undefined;
@@ -265,28 +274,31 @@ async function runGit(dir: string, ctx: RunContext, args: string[], maxStdoutByt
     detachSignals();
     if (timedOut || interrupted) void finished.catch(() => undefined);
   }
-  if (interrupted || outcome === "interrupted") throw new Error(`git ${args[0]} was interrupted by ${interrupted ?? "signal"}`);
-  if (outcome === "timeout" || timedOut) throw new Error(`git ${args[0]} timed out after ${ctx.timeoutMs / 1000} seconds`);
+  if (interrupted || outcome === "interrupted") throw new StoppedError(`git ${command} was interrupted by ${interrupted ?? "signal"}`);
+  if (outcome === "timeout" || timedOut) throw new StoppedError(`git ${command} timed out after ${ctx.timeoutMs / 1000} seconds`);
   const [code, stdout, stderr] = outcome;
-  if (stderr.filterRejected) throw new Error(`git ${args[0]} does not offer partial fetches, so Hedge cannot bound what it downloads`);
-  if (stdoutOverflow || stdout === undefined) throw new RefusalError(`git ${args[0]} output exceeded the ${Math.round(maxStdoutBytes / 1024)} KB limit`);
-  if (stderr.overflow) throw new RefusalError(`git ${args[0]} trace exceeded the ${Math.round(maxTraceBytes / (1024 * 1024))} MB limit`);
+  if (stderr.filterRejected) throw new Error(`git ${command} does not offer partial fetches, so Hedge cannot bound what it downloads`);
+  if (stdoutOverflow || stdout === undefined) throw new RefusalError(`git ${command} output exceeded the ${Math.round(maxStdoutBytes / 1024)} KB limit`);
+  if (stderr.overflow) throw new RefusalError(`git ${command} trace exceeded the ${Math.round(maxTraceBytes / (1024 * 1024))} MB limit`);
   if (child.signalCode || code !== 0) {
     if (maxFileBytes && (child.signalCode === "SIGXFSZ" || stderr.sizeExceeded)) {
-      throw new RefusalError(`git ${args[0]} exceeded the ${Math.round(maxFileBytes / (1024 * 1024))} MB transfer limit`);
+      throw new RefusalError(`git ${command} exceeded the ${Math.round(maxFileBytes / (1024 * 1024))} MB transfer limit`);
     }
     if (maxFileBytes && stderr.memoryExceeded) {
-      throw new RefusalError(`git ${args[0]} exceeded the ${Math.round(maxFetchMemoryKiB / 1024)} MB memory limit`);
+      throw new RefusalError(`git ${command} exceeded the ${Math.round(maxFetchMemoryKiB / 1024)} MB memory limit`);
     }
-    if (child.signalCode) throw new Error(`git ${args[0]} ended with signal ${child.signalCode}`);
-    throw new Error(`git ${args[0]} failed: ${stderr.lastError}`);
+    if (child.signalCode) throw new Error(`git ${command} ended with signal ${child.signalCode}`);
+    if (ctx.credentialFor) throw new Error(`git ${command} failed. Hedge hides git's message because it sent your credential for ${ctx.credentialFor}.`);
+    throw new Error(`git ${command} failed: ${stderr.lastError}`);
   }
-  if (requireFilter && !stderr.sawFilter) throw new Error(`git ${args[0]} does not offer partial fetches, so Hedge cannot bound what it downloads`);
+  if (requireFilter && !stderr.sawFilter) throw new Error(`git ${command} does not offer partial fetches, so Hedge cannot bound what it downloads`);
   return { stdout, sawFilter: stderr.sawFilter };
 }
 
 function quarantinedGit(dir: string, ctx: RunContext): Git {
-  const offline: RunContext = { ...ctx, env: { ...ctx.env, GIT_ALLOW_PROTOCOL: "", GIT_SSH_COMMAND: "false" } };
+  const { HEDGE_SOURCE_USERNAME: _username, HEDGE_SOURCE_PASSWORD: _password, ...withoutCredential } = ctx.env;
+  const { credentialFor: _sentTo, ...local } = ctx;
+  const offline: RunContext = { ...local, transportConfig: [], env: { ...withoutCredential, GIT_ALLOW_PROTOCOL: "", GIT_SSH_COMMAND: "false" } };
   return async (args, maxStdoutBytes) => (await runGit(dir, offline, args, maxStdoutBytes)).stdout;
 }
 
@@ -378,6 +390,25 @@ async function fetchedBlobsOrRefusal(dir: string, ctx: RunContext, git: Git, url
   return problems.length ? { refused: problems } : { entries: listed.entries };
 }
 
+type Credential = { username: string; password: string };
+
+const replayCredential = `!f() { test "$1" = get && printf 'username=%s\\npassword=%s\\n' "$HEDGE_SOURCE_USERNAME" "$HEDGE_SOURCE_PASSWORD"; }; f`;
+
+async function userCredential(url: string, ctx: RunContext): Promise<Credential | undefined> {
+  if (!url.startsWith("https://")) return undefined;
+  const userCtx: RunContext = { ...ctx, env: { ...ctx.env, GIT_ASKPASS: "false" }, transportConfig: [] };
+  const answer = await runBounded(["git", "credential", "fill"], userCtx, "credential", maxControlBytes, { input: `url=${url}\n\n`, cwd: "/" }).then(({ stdout }) => text(stdout), (error: unknown) => {
+    if (error instanceof StoppedError) throw error;
+    return "";
+  });
+  const filled = new Map(answer.split("\n").flatMap((line) => {
+    const at = line.indexOf("=");
+    return at > 0 ? [[line.slice(0, at), line.slice(at + 1)] as const] : [];
+  }));
+  const password = filled.get("password");
+  return password === undefined ? undefined : { username: filled.get("username") ?? "", password };
+}
+
 export async function quarantinedFetch(repo: string, ref: string | undefined, tempRoot: string, options: FetchOptions = {}): Promise<QuarantineResult> {
   const remote = validateRemoteRepo(repo);
   if (!remote.ok) return { outcome: "refused", reasons: [remote.reason] };
@@ -391,7 +422,10 @@ export async function quarantinedFetch(repo: string, ref: string | undefined, te
   };
   try {
     await chmod(quarantine, 0o700);
-    const ctx: RunContext = { env: quarantineEnv(options.env ?? Bun.env), timeoutMs: options.timeoutMs ?? 120_000, clock: options.clock ?? realClock, onInterrupt };
+    const base = options.env ?? Bun.env;
+    const timing = { timeoutMs: options.timeoutMs ?? 120_000, clock: options.clock ?? realClock, onInterrupt };
+    const credential = await userCredential(remote.url, { ...timing, env: promptlessGitEnv(base), transportConfig: [] });
+    const ctx: RunContext = { ...timing, env: quarantineEnv(base, credential), transportConfig: credential ? ["-c", `credential.${remote.url}.helper=${replayCredential}`] : [], ...(credential ? { credentialFor: remote.url } : {}) };
     await mkdir(join(quarantine, "resolve.git"), { mode: 0o700 });
     await mkdir(join(quarantine, "source.git"), { mode: 0o700 });
     await quarantinedGit(join(quarantine, "resolve.git"), ctx)(["init", "-q", "--bare"], maxControlBytes);

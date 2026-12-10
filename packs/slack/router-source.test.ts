@@ -581,7 +581,7 @@ describe("the hub's marks through the router", () => {
     expect(next.event).toMatchObject({ item: { ts: "100.2" } });
   });
 
-  test("a claimed capture is saved with the bot's :hourglass_flowing_sand: and :white_check_mark:, a thread that reads the same saves nothing, and a reply is saved once the thread was quiet for 30 minutes without another bot reaction", async () => {
+  test("a claimed capture is saved with the bot's :brain:, a thread that reads the same saves nothing, and a reply is saved once the thread was quiet for 30 minutes without another bot reaction", async () => {
     const base = Math.floor(Date.now() / 1000) - 2 * 60 * 60;
     const parent = `${base}.000100`;
     const thread: Message[] = [{ user: "U0OTHER", ts: parent, text: "the launch plan", reactions: [{ name: "brain", users: [person.user] }] }];
@@ -629,7 +629,7 @@ describe("the hub's marks through the router", () => {
     router.clock.advance(31 * 60_000);
     const quiet = await serve(5, undefined, (log) => log.until((lines) => lines.some((line) => line.includes("updated notes/launch.md"))));
 
-    const steps = ["reactions.add hourglass_flowing_sand", "reactions.remove hourglass_flowing_sand", "reactions.add white_check_mark"];
+    const steps = ["reactions.add brain"];
     expect(saved).toEqual([1, 2, steps]);
     expect([...unchanged, changed]).toEqual([1, 3, 1]);
     expect([notes.length, gateway.reads.length, bot()]).toEqual([2, 5, steps]);

@@ -30,22 +30,22 @@ test("T3's Claude gains the security/ models next to its own custom models, and 
     codex: { driver: "codex", config: { binaryPath: "codex" } },
   });
   expect(await t3.run("check")).toBe(1);
-  expect(t3.lines).toEqual(["T3's Claude does not offer security/claude-opus-5-5, security/claude-fable-5-2. Run hedge apply."]);
+  expect(t3.lines).toEqual(["T3's Claude does not offer security/claude-opus-5-5, security/claude-fable-5-2, security/claude-mythos-5-2. Run hedge apply."]);
   expect(await t3.run("bind")).toBe(0);
   expect(t3.settings.providerInstances.claudeAgent).toEqual({
     driver: "claudeAgent", displayName: "Claude",
-    config: { binaryPath: "/home/me/.config/hedge/recovery/claude", customModels: ["claude-test-1", "security/claude-opus-5-5", "security/claude-fable-5-2"] },
+    config: { binaryPath: "/home/me/.config/hedge/recovery/claude", customModels: ["claude-test-1", "security/claude-opus-5-5", "security/claude-fable-5-2", "security/claude-mythos-5-2"] },
   });
   expect(t3.settings.providerInstances.codex).toEqual({ driver: "codex", config: { binaryPath: "codex" } });
   expect(await t3.run("check")).toBe(0);
   expect(await t3.run("bind")).toBe(0);
-  expect(t3.settings.providerInstances.claudeAgent.config).toMatchObject({ customModels: ["claude-test-1", "security/claude-opus-5-5", "security/claude-fable-5-2"] });
+  expect(t3.settings.providerInstances.claudeAgent.config).toMatchObject({ customModels: ["claude-test-1", "security/claude-opus-5-5", "security/claude-fable-5-2", "security/claude-mythos-5-2"] });
 });
 
 test("a T3 that lists no Claude instance gets T3's default Claude with the security/ models", async () => {
   const t3 = await t3With({});
   expect(await t3.run("bind")).toBe(0);
-  expect(t3.settings.providerInstances.claudeAgent).toEqual({ driver: "claudeAgent", config: { customModels: ["security/claude-opus-5-5", "security/claude-fable-5-2"] } });
+  expect(t3.settings.providerInstances.claudeAgent).toEqual({ driver: "claudeAgent", config: { customModels: ["security/claude-opus-5-5", "security/claude-fable-5-2", "security/claude-mythos-5-2"] } });
 });
 
 test("an unknown mode prints the usage", async () => {

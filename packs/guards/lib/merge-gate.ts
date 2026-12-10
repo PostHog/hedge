@@ -578,7 +578,7 @@ function roundRepository(ask: CardAsk): string | undefined {
   return repository && normalized(ask.question).startsWith(normalized(`${roundQuestion} ${repository}#${pr}:`)) ? repository : undefined;
 }
 const roundCardReason = (repository: string, mode: Mode, person: string) => `Hedge blocked this card: this thread runs ${repository} in mode ${mode}, where you decide each review round within the caps that hedge proof review --help prints, and ${person} sees no round card. `
-  + "Run the read with --agent '<your reason>' while the caps allow one. A refusal at the ceiling is a stop, not a card: revert or cut the unread commit, list its finding under Known issues, and report it. "
+  + "Run the read yourself while the cap allows one. A refusal at the cap is a stop, not a card: revert the unread commit, list its finding under Known issues, and report it. "
   + `Ask this card only right after ${person} asks for another round in a message they type in this thread.`;
 
 const roundCardForm = `Hedge blocked this card: a review-round card names its PR as owner/repo#number, as hedge proof printed it, such as "${roundQuestion} PostHog/hedge#12: <why>", so hedge proof review --override can read the answer. Ask it again in that form.`;

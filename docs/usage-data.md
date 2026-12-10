@@ -44,7 +44,7 @@ happens before the page finishes loading, when any of these is true:
 | Event | When | Fields |
 | --- | --- | --- |
 | `$pageview` | A page of the site loads, `/slack/` too. | Only the fields every event carries. |
-| `get_started_clicked` | You click a Get started link. | `place`: where the link is. `header` is the top bar, `hero` is the first screen of the home page, `closing` is the last band of the home page, `packs` is the top of the Packs page, `packs-tray` is the empty prompt tray of the Packs page, `learn` is the last band of the lessons page, `lesson-rail` and `lesson-end` are the side and the end of a lesson, and `footer` is the bottom of a page. |
+| `get_started_clicked` | You click a Get started link. | `place`: where the link is. `header` is the top bar, `hero` is the first screen of the home page, `closing` is the last band of the home page, `packs` is the top of the Packs page, `packs-tray` is the empty prompt tray of the Packs page, `learn` is the last band of the lessons page, `lesson-rail` and `lesson-end` are the side and the end of a lesson, `faq` is the last band of the FAQ page, and `footer` is the bottom of a page. |
 | `slack_pair_opened` | On `/slack/`, you click Open in T3 Code for the pair prompt. | `place`: `slack`. |
 | `slack_pack_clicked` | On `/slack/`, you click the link to set up the Slack pack. | `place`: `slack`. |
 | `install_clicked` | On `/slack/`, you click Install Hedge. | `place`: `slack`. |
@@ -111,6 +111,36 @@ and your browser's user agent and language in the request headers. PostHog
 keeps the IP address with the event, and uses it to add your country,
 region, city, postal code, time zone, and an approximate location to the
 event.
+
+## The shared Slack router
+
+The shared Slack router, which the Hedge team runs for the Hedge Slack app,
+sends one event an hour to `us.i.posthog.com/batch/`. It counts how many
+people pair the app and use it. It sends totals only: no event names a
+workspace, a person, a channel, or a message. A router that you host
+yourself sends nothing unless you set `HEDGE_ROUTER_POSTHOG_KEY`.
+
+| Event | When | Fields |
+| --- | --- | --- |
+| `slack router hour` | Once an hour while the router runs. | `observed_at`, `pairedPeople`, `firstMarkedPeople`, `markedPeople1d`, `markedPeople7d`, `connectedHubs`. |
+
+- `distinct_id`: `hedge-slack-router`, the same for every event.
+- `$lib`: `hedge-router`.
+- `$process_person_profile`: `false`, so PostHog makes no person profile.
+- `observed_at`: when the router counted.
+- `pairedPeople`: people whose hub the router confirmed at least once. A
+  person whose pairing is revoked still counts. A person revoked before
+  their hub ever connected counts too, since a revocation raises their
+  generation the same way.
+- `firstMarkedPeople`: of them, people whose hub marked a Slack message at
+  least once.
+- `markedPeople1d` and `markedPeople7d`: of them, people whose hub marked a
+  message in the last 24 hours or 7 days.
+- `connectedHubs`: hubs connected to the router when it counted.
+
+To count these, the router keeps two times for each paired person in its
+own database: when their hub first marked a message, and when it last did,
+at most once an hour. It sends neither time.
 
 ## Coming next
 

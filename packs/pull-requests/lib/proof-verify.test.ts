@@ -159,6 +159,7 @@ test("a second malformed answer is saved as an unreadable read: one blocker and 
 
   const findings = saved(pr, "final-1");
   expect(findings).toContain("- blocker | verify | the verify read gave no readable verdict (no verdict for 1.2)");
+  expect(findings).toContain("| the next read reads this delta again; at the cap only the user's --override runs it");
   expect(findings).toContain("- major | feature.ts:1 | open 1.1: the verify read gave no readable verdict");
   expect(findings).toContain("- major | feature.ts:2 | open 1.2: the verify read gave no readable verdict");
   expect(roundJson(pr, "final-1").unreadable).toBe(true);

@@ -6,7 +6,9 @@ import type { MarkPlace } from "./store.ts";
 
 export const slackEvents = { bot: ["app_mention"], user: ["reaction_added"] };
 export const shortcutEventPrefix = "shortcut:";
+export const dmShortcutEventPrefix = `${shortcutEventPrefix}dm_`;
 export const allowEventPrefix = "allow:";
+export const isSlackTs = (value: unknown): value is string => typeof value === "string" && /^\d{1,13}\.\d{6}$/.test(value);
 const routedTypes = new Set([...slackEvents.bot, ...slackEvents.user]);
 const dedupeMs = 60 * 60_000;
 export const deliveredLimit = 10_000;
@@ -19,6 +21,7 @@ type EventsOptions = {
   counts: Counts;
   routes: Pick<ReturnType<typeof createRoutes>, "deliver"> & { placeOf?: (person: Person, id: string, generation?: number) => MarkPlace | undefined };
   home: Pick<ReturnType<typeof createHome>, "opened" | "mentioned">;
+  directMessage?: (person: Person, channel: string, ts: string, event: Record<string, unknown>) => void;
   channelMoved?: (team: string, from: string, to: string, order: number) => Promise<boolean>;
 };
 type Delivered = MarkPlace & { generation?: number; receivedAt: number };
@@ -27,7 +30,18 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
 const isFromWorkspace = (team: string, event: Record<string, unknown>) => [event.team, event.user_team].every((actorTeam) => actorTeam === undefined || actorTeam === team);
 const movableChannel = /^[CG][A-Z0-9]{1,30}$/;
+const dmChannel = /^D[A-Z0-9]{1,30}$/;
 const isMovableChannel = (value: unknown): value is string => typeof value === "string" && movableChannel.test(value);
+const isTopLevelDirectMessage = (event: Record<string, unknown>): event is Record<string, unknown> & { channel: string; ts: string; user: string } =>
+  event.type === "message" &&
+  event.channel_type === "im" &&
+  typeof event.channel === "string" &&
+  dmChannel.test(event.channel) &&
+  isSlackTs(event.ts) &&
+  isText(event.user) &&
+  event.subtype === undefined &&
+  event.app_id === undefined &&
+  (event.thread_ts === undefined || event.thread_ts === event.ts);
 const eventTsPattern = /^(\d{1,10})\.(\d{6})$/;
 const safeOrder = (order: number) => (Number.isSafeInteger(order) && order > 0 ? order : undefined);
 
@@ -57,7 +71,7 @@ function parseJson(body: string): unknown {
   }
 }
 
-export function createSlackEvents({ signatures, team: allowedTeam, monotonic, counts, routes, home, channelMoved }: EventsOptions) {
+export function createSlackEvents({ signatures, team: allowedTeam, monotonic, counts, routes, home, directMessage, channelMoved }: EventsOptions) {
   const seen = new Map<string, number>();
   const delivered = new Map<string, Delivered>();
   const isOld = (receivedAt: number) => monotonic() - receivedAt >= dedupeMs;
@@ -105,6 +119,10 @@ export function createSlackEvents({ signatures, team: allowedTeam, monotonic, co
     seen.set(id, monotonic());
     counts.received(event.type);
     if (event.type === "app_home_opened" && event.tab === "home" && isText(event.user)) home.opened({ team: allowedTeam, user: event.user });
+    if (isTopLevelDirectMessage(event) && envelope.is_ext_shared_channel !== true) {
+      directMessage?.({ team: allowedTeam, user: event.user }, event.channel, event.ts, event);
+      return true;
+    }
     if (!routedTypes.has(event.type) || !isText(event.user)) return true;
     if (event.type === "app_mention" && isText(event.channel)) home.mentioned({ team: allowedTeam, user: event.user }, event.channel, isText(event.thread_ts) ? event.thread_ts : undefined, namesLocalActor(allowedTeam, envelope, event));
     const place = placeOf(event);
