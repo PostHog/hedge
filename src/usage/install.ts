@@ -7,10 +7,11 @@ import type { Os, Plan, SourceRef } from "../pack/types.ts";
 import { isTheHub } from "../profile/profile.ts";
 import { teamSources } from "../setup/signins.ts";
 import { releaseIn, releaseRefsAtHead } from "../update.ts";
-import { postBatch, type Send } from "./batch.ts";
-import { forwardedMark, jobMark, legacyForwardedMark } from "./usage.ts";
+import { postBatch, spoolLines, type Send } from "./batch.ts";
+import { forwardedMark, jobMark } from "./usage.ts";
 
 export const captureHost = "https://us.i.posthog.com";
+export const usageDocs = "https://github.com/PostHog/hedge/blob/main/docs/usage-data.md";
 export const hedgeProject = "phc_vatpy5EiZbDrY3QfPsGc7mfsDZPPXevgxn9kDLd8Bc99";
 
 type Env = Record<string, string | undefined>;
@@ -101,7 +102,7 @@ export async function sendInstallEvents(home: string, send: Send, env: Env, time
     const spool = installSpoolPath(home);
     if (consentOf(home, env) !== "on") return rmSync(spool, { force: true }), 0;
     if (!existsSync(spool)) return 0;
-    const batch = eventLines(readFileSync(spool, "utf8"));
+    const batch = spoolLines<EventLine>(readFileSync(spool, "utf8"));
     if (batch.length) await postBatch(captureHost, JSON.stringify({ api_key: hedgeProject, batch }), send, timeoutMs);
     rmSync(spool, { force: true });
     return batch.length;
@@ -110,19 +111,9 @@ export async function sendInstallEvents(home: string, send: Send, env: Env, time
   }
 }
 
-function eventLines(text: string): EventLine[] {
-  return text.split("\n").flatMap((line) => {
-    try {
-      const parsed = line.trim() ? (JSON.parse(line) as EventLine) : undefined;
-      return parsed && typeof parsed.event === "string" && parsed.properties ? [parsed] : [];
-    } catch {
-      return [];
-    }
-  });
-}
 
 export function markActive(home: string, env: Env, now: Date) {
-  if (env[jobMark] || env[forwardedMark] || env[legacyForwardedMark] || doNotTrack(env)) return;
+  if (env[jobMark] || env[forwardedMark] || doNotTrack(env)) return;
   try {
     const state = readInstall(home);
     if (state.shareUsage !== "on" || (state.activeAt !== undefined && now.getTime() - Date.parse(state.activeAt) < hourMs)) return;

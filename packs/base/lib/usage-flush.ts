@@ -1,5 +1,5 @@
 import { appendFileSync, existsSync, readFileSync, renameSync, rmSync } from "node:fs";
-import { postBatch, type Send } from "../../../src/usage/batch.ts";
+import { postBatch, spoolLines, type Send } from "../../../src/usage/batch.ts";
 import { arrivingPath, hostSetting, projectKeySetting, sendingPath, spoolPath, type UsageLine } from "../../../src/usage/usage.ts";
 
 export type FlushIo = { home: string; settings: Record<string, unknown>; send: Send; print(line: string): void };
@@ -33,7 +33,7 @@ export async function flush(home: string, to: Destination, io: Pick<FlushIo, "se
     fold(home);
   }
   if (!existsSync(sending)) return 0;
-  const batch = readLines(readFileSync(sending, "utf8")).map((line) => ({
+  const batch = spoolLines<UsageLine>(readFileSync(sending, "utf8")).map((line) => ({
     event: line.event,
     timestamp: line.timestamp,
     properties: { ...line.properties, distinct_id: `hedge-${line.properties.machine ?? "unknown"}`, $process_person_profile: false, $lib: "hedge" },
@@ -53,13 +53,3 @@ function fold(home: string) {
   rmSync(arriving);
 }
 
-function readLines(text: string): UsageLine[] {
-  return text.split("\n").flatMap((line) => {
-    try {
-      const parsed = line.trim() ? (JSON.parse(line) as UsageLine) : undefined;
-      return parsed && typeof parsed.event === "string" && parsed.properties ? [parsed] : [];
-    } catch {
-      return [];
-    }
-  });
-}

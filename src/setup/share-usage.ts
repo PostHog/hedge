@@ -1,5 +1,5 @@
 import type { Send } from "../usage/batch.ts";
-import { consentOf, doNotTrack, readInstall, recordInstallEvent, saveConsent, sendInstallEvents, type Consent, type InstallFacts } from "../usage/install.ts";
+import { consentOf, doNotTrack, markAsked, readInstall, usageDocs, recordInstallEvent, saveConsent, sendInstallEvents, type Consent, type InstallFacts } from "../usage/install.ts";
 import type { Step } from "./runner.ts";
 import type { Terminal } from "./terminal.ts";
 
@@ -8,7 +8,6 @@ export const startedId = "started";
 
 const startedSendMs = 3_000;
 const endSendMs = 10_000;
-const docs = "https://github.com/PostHog/hedge/blob/main/docs/usage-data.md";
 
 export type SetupUsageOptions = {
   home: string;
@@ -17,6 +16,8 @@ export type SetupUsageOptions = {
   terminal: Terminal;
   answer?: Consent;
   nonInteractive: boolean;
+  /** An agent asked the question with its own tool, so an empty answer is a skip. */
+  chat: boolean;
   besideHub: boolean;
   resumed: boolean;
   facts(): Promise<InstallFacts>;
@@ -37,12 +38,13 @@ export function setupUsage(options: SetupUsageOptions) {
   };
   const send = (timeoutMs: number) => sendInstallEvents(options.home, options.send, options.env, timeoutMs).catch(() => 0);
   const begin = async () => {
-    if (started || consentOf(options.home, options.env) !== "on") return;
+    if (options.besideHub || started || consentOf(options.home, options.env) !== "on") return;
     if (!(await record("hedge setup started", {}, (state) => ({ ...state, setupStartedAt: options.now().toISOString() })))) return;
     started = true;
     await options.mark(true);
     await send(startedSendMs);
   };
+  const skipped = () => markAsked(options.home, options.now()).catch(() => false);
   const asked = !options.besideHub && (options.answer !== undefined || (!options.nonInteractive && consentOf(options.home, options.env) === undefined));
   const step: Step = {
     id: consentStepId,
@@ -51,7 +53,7 @@ export function setupUsage(options: SetupUsageOptions) {
     kind: "question",
     async run() {
       const wanted = options.answer ?? (await askConsent(options.terminal));
-      if (wanted === undefined) return options.terminal.print("  · Not answered: Hedge shares nothing, and asks again at the next hedge setup.");
+      if (wanted === undefined) return await skipped(), options.terminal.print("  · Not answered: Hedge shares nothing, and asks again at the next hedge setup.");
       const saved = await saveConsent(options.home, wanted, options.env, sleep);
       options.terminal.print(saved === "on" ? "  ✓ Hedge shares anonymous usage with the Hedge team" : `  ✓ Hedge shares no usage with the Hedge team${doNotTrack(options.env) ? ", because DO_NOT_TRACK is set" : ""}`);
       await begin();
@@ -60,7 +62,11 @@ export function setupUsage(options: SetupUsageOptions) {
   return {
     steps: (): Step[] => (asked ? [step] : []),
     started: () => started,
-    begin: () => (asked ? Promise.resolve() : begin()),
+    async begin() {
+      if (asked) return;
+      if (options.chat && !options.besideHub) await skipped();
+      await begin();
+    },
     async finished(properties: { packs: string[]; posthog_team_pack: boolean }) {
       if (!started) return;
       const startedAt = Date.parse(readInstall(options.home).setupStartedAt ?? "");
@@ -81,7 +87,7 @@ async function askConsent(terminal: Terminal): Promise<Consent | undefined> {
   terminal.print("  Hedge sends when setup starts, finishes, or fails, and one heartbeat a day, under a random install ID.");
   terminal.print("  It sends no names, prompts, code, or machine names, and the Hedge project discards IP addresses.");
   terminal.print("  This is apart from the Usage events workflow, which sends to an analytics project of your own.");
-  terminal.print(`  Every event and field: ${docs}`);
+  terminal.print(`  Every event and field: ${usageDocs}`);
   for (;;) {
     const reply = (await terminal.ask("  Share usage? (y/n, or ↵ to decide later) ")).trim().toLowerCase();
     if (reply === "") return undefined;

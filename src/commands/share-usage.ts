@@ -1,5 +1,5 @@
 import type { Send } from "../usage/batch.ts";
-import { consentOf, doNotTrack, readInstall, recordHeartbeat, saveConsent, sendInstallEvents, type Consent, type InstallFacts } from "../usage/install.ts";
+import { consentOf, doNotTrack, readInstall, usageDocs, recordHeartbeat, saveConsent, sendInstallEvents, type Consent, type InstallFacts } from "../usage/install.ts";
 
 export type Heartbeat = { facts: InstallFacts; properties: { packs: string[]; posthog_team_pack: boolean; slack_paired: boolean } };
 
@@ -12,6 +12,7 @@ export type ShareUsageIo = {
   send: Send;
   /** Undefined on a node beside the hub, which never reports. */
   heartbeat(): Promise<Heartbeat | undefined>;
+  besideTheHub(): Promise<boolean>;
 };
 
 const usage = `Usage: hedge share-usage [on | off | send]
@@ -19,22 +20,25 @@ const usage = `Usage: hedge share-usage [on | off | send]
   off    Share nothing, and delete the events that wait to be sent
   send   Record today's heartbeat and send the events that wait. The usage-heartbeat job runs it.`;
 
-const docs = "https://github.com/PostHog/hedge/blob/main/docs/usage-data.md";
 
 export async function shareUsageCommand(args: string[], io: ShareUsageIo): Promise<number> {
   const [choice, ...extra] = args;
   if (extra.length || (choice !== undefined && choice !== "on" && choice !== "off" && choice !== "send")) return io.print(usage), 2;
   if (doNotTrack(io.env)) await saveConsent(io.home, "off", io.env, io.sleep);
-  if (choice === "on" || choice === "off") return say(io, await saveConsent(io.home, choice, io.env, io.sleep)), 0;
+  if (choice === "on" || choice === "off") {
+    const saved = await saveConsent(io.home, choice, io.env, io.sleep);
+    if (saved === "on" && (await io.besideTheHub())) return io.print("This machine is a node beside the hub, so it never sends usage. The answer on the hub decides."), 0;
+    return say(io, saved), 0;
+  }
   if (choice === "send") return await sendUsage(io);
   return say(io, consentOf(io.home, io.env)), 0;
 }
 
 function say(io: ShareUsageIo, consent: Consent | undefined) {
-  if (consent === "on") io.print(`Hedge shares anonymous usage with the Hedge team, under the install ID ${readInstall(io.home).installId}. The Hedge project discards IP addresses. ${docs} lists every event.`);
+  if (consent === "on") io.print(`Hedge shares anonymous usage with the Hedge team, under the install ID ${readInstall(io.home).installId}. The Hedge project discards IP addresses. ${usageDocs} lists every event.`);
   else if (doNotTrack(io.env)) io.print("DO_NOT_TRACK is set, so Hedge shares no usage with the Hedge team.");
   else if (consent === "off") io.print("Hedge shares no usage with the Hedge team.");
-  else io.print(`Hedge shares no usage with the Hedge team until you answer. Run hedge share-usage on or hedge share-usage off. ${docs} lists every event.`);
+  else io.print(`Hedge shares no usage with the Hedge team until you answer. Run hedge share-usage on or hedge share-usage off. ${usageDocs} lists every event.`);
 }
 
 async function sendUsage(io: ShareUsageIo) {

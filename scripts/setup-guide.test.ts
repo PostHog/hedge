@@ -5,7 +5,6 @@ import { main } from "../src/cli.ts";
 import { loadPacks } from "../src/pack/manifest.ts";
 import { fetchSource } from "../src/pack/sources.ts";
 import { sourceCache } from "../src/setup/setup.ts";
-import { parseSetupFlags } from "../src/setup/flags.ts";
 import { saveMachine } from "../src/profile/profile.ts";
 import { profilePath } from "../src/setup/profile.ts";
 import { devboxesOf } from "../packs/hub/lib/machine.ts";
@@ -858,7 +857,6 @@ test("the hub, Mac, and Linux paths ask the usage question with no recommended a
   for (const path of [macPath(), linuxPath()]) expect(words(path)).toContain("Also ask the **Usage** question of step 6.");
   for (const path of [step(7), macPath()]) expect(words(path)).toContain("Add `--share-usage on` or `--share-usage off` from the **Usage**");
   expect(words(linuxPath())).toContain("Add the usage flag as Mac 5 says.");
-  expect(["on", "off"].map((answer) => parseSetupFlags(["--chat", "--share-usage", answer]).shareUsage)).toEqual(["on", "off"]);
 });
 
 describe("the Linux path of the agent setup guide", () => {

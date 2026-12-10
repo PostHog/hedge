@@ -6,7 +6,8 @@ import { main } from "../../src/cli.ts";
 import { isolateGit, tempDirs } from "../../src/testing/git.ts";
 import { devbox, engineSource, resolveEngine } from "../../src/testing/packs.ts";
 import { spawnAsync } from "../../src/testing/spawn.ts";
-import { captureHost, hedgeProject, installSpoolPath, installStatePath } from "../../src/usage/install.ts";
+import { captureHost, hedgeProject, installSpoolPath } from "../../src/usage/install.ts";
+import { captureServer, installState } from "../../src/usage/testing.ts";
 import { shareUsageHook } from "./hooks/share-usage.ts";
 
 isolateGit();
@@ -15,22 +16,18 @@ const launcher = join(engineRoot, "hedge");
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
 
-type Received = { to: string; api_key: string; batch: Array<{ event: string; properties: Record<string, unknown> }> };
-const received: Received[] = [];
+const { received, send, address } = captureServer();
 const connects: string[] = [];
-let capture: ReturnType<typeof Bun.serve>;
 let proxy: Server;
 beforeAll(async () => {
-  capture = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (request) => (received.push({ to: request.headers.get("x-sent-to") ?? new URL(request.url).pathname, ...((await request.json()) as Omit<Received, "to">) }), new Response("{}")) });
   proxy = createServer((socket) => socket.once("data", (chunk) => (connects.push(chunk.toString().split("\r\n")[0]!), socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"))));
   await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
 });
-afterAll(() => (capture.stop(true), proxy.close()));
-afterEach(() => void ((received.length = 0), (connects.length = 0)));
+afterAll(() => proxy.close());
+afterEach(() => void (connects.length = 0));
 
-const send = ((url: string, init: RequestInit) => fetch(url.replace(captureHost, `http://127.0.0.1:${capture.port}`), { ...init, headers: { ...(init.headers as Record<string, string>), "x-sent-to": url } })) as typeof fetch;
 const proxyUrl = () => `http://127.0.0.1:${(proxy.address() as { port: number }).port}`;
-const install = (home: string) => (existsSync(installStatePath(home)) ? JSON.parse(readFileSync(installStatePath(home), "utf8")) : {});
+const install = (home: string) => installState(home) ?? {};
 
 async function hedge(args: string[], home: string, env: Record<string, string> = {}, sending: typeof fetch = send) {
   const runHedgeSteps = async (command: string[]) => (command[1] === launcher ? (await hedge(command.slice(2), home, { HEDGE_PROFILE_DIR: join(home, "profile") })).code : 0);
@@ -105,7 +102,7 @@ describe("the usage-heartbeat job", () => {
 
 test("with both the Usage events workflow and sharing on, each destination gets only its own events, and turning the workflow off leaves the shared events alone", async () => {
   const key = ["phc", "test", crypto.randomUUID().replaceAll("-", "")].join("_");
-  const destination = { "base.usageHost": `http://127.0.0.1:${capture.port}`, "base.usageProjectKey": key };
+  const destination = { "base.usageHost": address(), "base.usageProjectKey": key };
   const home = await machine({ settings: destination, workflows: { "usage-events": true } });
   await hedge(["share-usage", "on"], home);
   await hedge(["settings"], home);

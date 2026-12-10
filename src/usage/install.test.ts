@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { main } from "../cli.ts";
@@ -7,26 +7,18 @@ import { engineRoot, fakeMachine, scripted } from "../setup/testing.ts";
 import { loadPacks } from "../pack/manifest.ts";
 import type { AvailableSource, SourceRef } from "../pack/types.ts";
 import { devbox, engineSource, resolveEngine, skillSources } from "../testing/packs.ts";
-import { captureHost, hedgeProject, installSpoolPath, installStatePath, packFacts } from "./install.ts";
+import { captureHost, hedgeProject, installSpoolPath, packFacts } from "./install.ts";
+import { captureServer, installState } from "./testing.ts";
+import { takeShareUsageAsk } from "./ask.ts";
 
 isolateGit();
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
 
-type Event = { event: string; timestamp: string; properties: Record<string, unknown> };
-type Received = { url: string; api_key: string; batch: Event[] };
-const received: Received[] = [];
-let server: ReturnType<typeof Bun.serve>;
-beforeAll(() => {
-  server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (request) => (received.push({ url: request.headers.get("x-sent-to") ?? "", ...((await request.json()) as Omit<Received, "url">) }), new Response("{}")) });
-});
-afterAll(() => server.stop(true));
-afterEach(() => void (received.length = 0));
-
-const send = ((url: string, init: RequestInit) => fetch(url.replace(captureHost, `http://127.0.0.1:${server.port}`), { ...init, headers: { ...(init.headers as Record<string, string>), "x-sent-to": url } })) as typeof fetch;
+const { received, send } = captureServer();
 const events = () => received.flatMap((request) => request.batch);
 const names = () => received.map((request) => request.batch.map((event) => event.event));
-const install = (home: string) => (existsSync(installStatePath(home)) ? JSON.parse(readFileSync(installStatePath(home), "utf8")) : undefined);
+const install = (home: string) => installState(home)!;
 const start = Date.parse("2026-12-10T10:00:00Z");
 
 async function setUp(home: string, args: string[], replies: string[] = [], options: { env?: Record<string, string>; applyExit?: number; onApply?: () => void; missing?: string[] } = {}) {
@@ -61,7 +53,7 @@ describe("hedge setup asks to share usage with the Hedge team", () => {
     expect(result.code).toBe(0);
     expect(sentBeforeApply).toBe(1);
     expect(names()).toEqual([["hedge setup started"], ["hedge setup finished"]]);
-    expect(received.map((request) => [request.url, request.api_key])).toEqual([[`${captureHost}/batch/`, hedgeProject], [`${captureHost}/batch/`, hedgeProject]]);
+    expect(received.map((request) => [request.to, request.api_key])).toEqual([[`${captureHost}/batch/`, hedgeProject], [`${captureHost}/batch/`, hedgeProject]]);
     const [started, finished] = events();
     expect(started!.properties).toMatchObject({ distinct_id: install(home).installId, os: "linux", role: "single", $lib: "hedge", $process_person_profile: false });
     expect(finished!.properties).toMatchObject({ distinct_id: install(home).installId, posthog_team_pack: false, packs: expect.arrayContaining(["base", "pull-requests"]), duration_s: expect.any(Number) });
@@ -112,7 +104,7 @@ describe("without a yes, nothing leaves the machine", () => {
   test("--chat without an answer, an answer of off, and DO_NOT_TRACK send and spool nothing, through setup and the heartbeat", async () => {
     const unanswered = temp.make("home-");
     expect((await setUp(unanswered, chat)).code).toBe(0);
-    expect(install(unanswered)).toBeUndefined();
+    expect(install(unanswered)?.shareUsage).toBeUndefined();
     const off = temp.make("home-");
     expect((await setUp(off, [...chat, "--share-usage", "off"])).code).toBe(0);
     expect(install(off).shareUsage).toBe("off");
@@ -131,11 +123,35 @@ describe("without a yes, nothing leaves the machine", () => {
     const home = temp.make("home-");
     const replies = ["", "", "", "", ""];
     expect((await setUp(home, interactive, ["", ...replies])).prompts[0]).toBe(consentPrompt);
-    expect(install(home)).toBeUndefined();
+    expect(install(home)?.shareUsage).toBeUndefined();
     expect((await setUp(home, interactive, ["n", ...replies])).prompts[0]).toBe(consentPrompt);
     expect(install(home).shareUsage).toBe("off");
     expect((await setUp(home, interactive, replies)).prompts).not.toContain(consentPrompt);
     expect(received).toEqual([]);
+  });
+
+  test("a person who skipped the question in setup, in a terminal or in a chat, is not asked again in the next agent session; a run without a person leaves the ask", async () => {
+    const terminal = temp.make("home-");
+    await setUp(terminal, interactive, ["", "", "", "", "", ""]);
+    const chatted = temp.make("home-");
+    await setUp(chatted, chat);
+    const unattended = temp.make("home-");
+    await setUp(unattended, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip"]);
+    const ask = (home: string) => takeShareUsageAsk(home, {}, "linux", new Date(start));
+    expect([await ask(terminal), await ask(chatted), (await ask(unattended)) === undefined]).toEqual([undefined, undefined, false]);
+  });
+
+  test("a node beside the hub sends nothing from setup, even with a yes saved there, and hedge share-usage on there says so", async () => {
+    const home = temp.make("home-");
+    expect((await setUp(home, [...chat, "--share-usage", "on"])).code).toBe(0);
+    received.length = 0;
+    const profile = join(JSON.parse(readFileSync(join(home, ".config/hedge/machine.json"), "utf8")).profileDir, "hedge.json");
+    const name = JSON.parse(readFileSync(join(home, ".config/hedge/machine.json"), "utf8")).name as string;
+    writeFileSync(profile, JSON.stringify({ ...JSON.parse(readFileSync(profile, "utf8")), hub: "hub-1", devboxes: [name] }));
+    expect((await hedge(home, ["share-usage", "on"])).output).toContain("This machine is a node beside the hub, so it never sends usage.");
+    await setUp(home, [...chat, "--share-usage", "on"]);
+    expect(received).toEqual([]);
+    expect(existsSync(installSpoolPath(home))).toBe(false);
   });
 
   test("DO_NOT_TRACK turns sharing off before a setup step that fails, so the failed run sends nothing", async () => {

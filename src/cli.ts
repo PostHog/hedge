@@ -45,6 +45,7 @@ import { asHedge } from "./reconciler/engine-command.ts";
 import { adoptLegacyEnv, customFleetEngine, fleetNotice, inAnyLegacyPath, isOldJob, profileFile, renamedPath, underLegacyPath, withLegacyNames } from "./legacy.ts";
 import { callerExceptions, keyHelperCommand, loopbackBypass } from "./adapters/provider-config/proxy-route.ts";
 import { importFleet, isCopyOf } from "./import-fleet.ts";
+import { besideTheHubHere } from "./usage/ask.ts";
 import { fleetAdapter, type FleetAdapter } from "./adapters/fleet/adapter.ts";
 
 /** env: the environment that tells a Coder workspace apart; tests pass their own. */
@@ -203,6 +204,7 @@ async function shareUsage(args: string[], options: CliOptions) {
     now: options.now ?? (() => new Date(clock.now())),
     sleep: (ms) => clock.sleep(ms),
     send: options.send ?? fetch,
+    besideTheHub: async () => (await besideTheHubHere(options.home, options.env ?? {}, options.platform).catch(() => false)) === true,
     async heartbeat() {
       const { plan, profile } = await loadPlan(options, undefined, { fetch: false });
       if (besideTheHub(profile, plan.machine.name, plan.machine.os)) return undefined;

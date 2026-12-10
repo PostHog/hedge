@@ -105,6 +105,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     terminal,
     ...(flags.shareUsage ? { answer: flags.shareUsage } : {}),
     nonInteractive: flags.nonInteractive,
+    chat: flags.chat,
     besideHub: savedProfile !== undefined && besideTheHub(savedProfile, machine.name, machine.os),
     resumed: progress.done.includes(startedId),
     facts: async () => ({ role: roleOf(machine.profileDir ? await loadProfile(machine.profileDir).catch(() => ({})) : {}, machine), os: machine.os, engineVersion: engineVersion(options.engineRoot) }),
