@@ -12,13 +12,41 @@ export const readCaps: Record<Level, number> = { low: 2, medium: 3, high: 4 };
 export const levelLenses: Record<Level, string[]> = {
   low: ["correctness:other", "risk:other"],
   medium: ["correctness:other", "risk:other", "fresh-eyes:same"],
-  high: ["fresh-eyes", "correctness", "risk", "design", "anti-overengineering", "security"],
+  high: ["fresh-eyes", "correctness", "risk", "security"],
 };
 
+export const antiOverengineeringLens = "anti-overengineering";
+export const antiOverengineeringLines = 400;
+export const splitHintLines = 300;
 export const antiOverengineeringSetting = "pull-requests.antiOverengineering";
 
-export const lensesOf = (level: Level, env: Record<string, string | undefined>) =>
-  optionalStringSetting(antiOverengineeringSetting, env) === "off" ? levelLenses[level].filter((name) => name !== "anti-overengineering") : levelLenses[level];
+export const antiOverengineeringEnabled = (env: Record<string, string | undefined>) =>
+  optionalStringSetting(antiOverengineeringSetting, env) !== "off";
+
+export const lensesOf = (level: Level, env: Record<string, string | undefined>, addedLines?: number) => {
+  const base = levelLenses[level];
+  return antiOverengineeringEnabled(env) && addedLines !== undefined && addedLines >= antiOverengineeringLines
+    ? [...base, antiOverengineeringLens]
+    : base;
+};
+
+export function rebloatWarning(priorAdded: number[], current: number) {
+  let peak = 0;
+  let trimmedFrom: number | undefined;
+  let floor: number | undefined;
+  for (const lines of priorAdded) {
+    if (lines > peak) peak = lines;
+    if (peak - lines >= 100 && lines <= peak * 0.75 && (floor === undefined || lines < floor)) {
+      floor = lines;
+      trimmedFrom = peak;
+    }
+  }
+  if (floor === undefined || trimmedFrom === undefined) return undefined;
+  if (current - floor >= 50 && current > floor * 1.25) {
+    return `note: PR grew from ${floor} added lines (trimmed from ${trimmedFrom}) back to ${current}; check for re-bloat before merging.`;
+  }
+  return undefined;
+}
 
 export const capOf = ({ level, danger }: ReadLimits) => readCaps[level] + (danger ? 1 : 0);
 

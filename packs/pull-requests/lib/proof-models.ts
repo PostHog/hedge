@@ -22,10 +22,20 @@ export const familyOf = (row: ModelRow): Family | undefined => row.provider === 
 
 export const otherFamily = (row: ModelRow, author: Family) => familyOf(row) !== undefined && familyOf(row) !== author;
 
+export const roleRow = (role: string, env: Record<string, string | undefined>) => modelTable(env).find((candidate) => candidate.role === role);
+
 export function reviewerRow(author: Family, env: Record<string, string | undefined>) {
-  const codexReviewer = author === "gpt" ? modelTable(env).find((row) => row.role === "review-codex") : undefined;
+  const codexReviewer = author === "gpt" ? roleRow("review-codex", env) : undefined;
   return codexReviewer ?? modelFor("review", env);
 }
+
+export function verifyRow(author: Family, env: Record<string, string | undefined>) {
+  const fallback = reviewerRow(author, env);
+  const row = roleRow("verify", env);
+  return row && (otherFamily(row, author) || !otherFamily(fallback, author)) ? row : fallback;
+}
+
+export const antiOverengineeringRow = (env: Record<string, string | undefined>) => roleRow("anti-overengineering", env);
 
 export function sameFamilyRow(author: Family, env: Record<string, string | undefined>) {
   const reviewers = modelTable(env).filter((row) => ["review", "review-codex"].includes(row.role));
@@ -33,7 +43,7 @@ export function sameFamilyRow(author: Family, env: Record<string, string | undef
 }
 
 export function securityRow(env: Record<string, string | undefined>): ModelRow | undefined {
-  const row = modelTable(env).find((candidate) => candidate.role === "security");
+  const row = roleRow("security", env);
   const model = env.HEDGE_PROOF_SECURITY_MODEL;
   if (!model) return row;
   return { ...(row ?? { role: "security", work: "Deep security review", effort: "xhigh" }), provider: model.startsWith("claude") ? "claude" : "codex", model };

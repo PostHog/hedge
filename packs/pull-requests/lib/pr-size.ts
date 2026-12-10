@@ -2,7 +2,8 @@ import { isTestFile } from "./proof-delta.ts";
 
 const usage = "Usage: hedge pr size --base <ref> [--lines <n>] [--concepts <n>]";
 const generated = /\.lockb?$|-lock\.(json|yaml)$|(^|\/)go\.sum$/;
-const authored = (path: string) => !isTestFile(path) && !generated.test(path);
+export const isLockfile = (path: string) => generated.test(path);
+const authored = (path: string) => !isTestFile(path) && !isLockfile(path);
 const codeConcepts = [
   /(?:process\.env|Bun\.env|import\.meta\.env)\.([A-Z][A-Z0-9_]+)/g,
   /(?:environ(?:\.get)?|getenv|ENV)[[(]\s*["']([A-Z][A-Z0-9_]+)["']/g,

@@ -302,7 +302,7 @@ test("at review level medium the panel runs three lenses, a clean read counts, a
 test("at review level high the panel adds the security lens, and the PR is done at its first clean read", async () => {
   const { pr, reviewer } = await pullRequestAt(graded("non-critical", "high"));
   const { started, reviewed } = await panel(pr);
-  expect(jsonLine(started.output).lenses.map(({ name }: { name: string }) => name)).toEqual(["fresh-eyes", "correctness", "risk", "design", "anti-overengineering", "security"]);
+  expect(jsonLine(started.output).lenses.map(({ name }: { name: string }) => name)).toEqual(["fresh-eyes", "correctness", "risk", "security"]);
   const base = (await fixThenRead(pr, reviewer, reviewed, 1, major("greet 1"))).reviewed;
   const last = await fixThenRead(pr, reviewer, base, 2, clean);
   expect(last.result.code).toBe(0);
