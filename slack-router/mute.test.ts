@@ -8,7 +8,7 @@ import { eventOrderOf } from "./events.ts";
 import { channelIdChanged, homeClick, muteClick, reactionAdded } from "./fake-slack.ts";
 import { clickDeadlineMs } from "./home.ts";
 import { messageMenuAccessory, statusBlockId } from "./message-menu.ts";
-import { issuedAtOf, muteActions, muteKeyOf, readMute, signMute, type MuteButton } from "./mute-button.ts";
+import { issuedAtOf, muteActions, muteKeyOf, readMute, signMute, unmuteKeyOf, type MuteButton } from "./mute-button.ts";
 import { createMuteClicks, muteButtonLifetimeMs, muteClickLimits, muteText, mutedMessageOf, unmuteText } from "./mute.ts";
 import type { SlackAnswer, SlackCall } from "./slack-api.ts";
 import { markLifetimeMs, openStore, revokePerson, statusLifetimeMs, type Store, type ThreadPlace } from "./store.ts";
@@ -1410,6 +1410,18 @@ describe("a Mute button's age", () => {
     expect(tally().writes).toEqual({ "mute expired": 1 });
   });
 
+  test("past 31 days, an Unmute click by the owner leaves the thread muted and tells the owner how to get a new button", async () => {
+    const { clicks, calls, called, database, key, advance, tally } = await direct();
+    await database`INSERT INTO muted_threads (team, user_id, channel, thread_ts, muted, epoch, updated_at) VALUES (${team}, ${person.user}, 'C0000000001', ${root}, 1, 0, 0)`;
+    advance(muteButtonLifetimeMs + 1_000);
+    const unmute = { actions: [{ type: "button", action_id: "hedge_unmute_thread", block_id: "bU1nm", value: buttonOf(unmuteKeyOf(key)), action_ts: "1700000002.000100" }] };
+    expect((await clicks.click(muteClick(team, person.user, buttonOf(unmuteKeyOf(key)), "1700000002.000100", { ...fromEphemeral, ...unmute }))).status).toBe(200);
+    await called(1);
+    expect(calls.map((call) => call.args.text)).toEqual([unmuteText.expired]);
+    expect(await database`SELECT muted FROM muted_threads`).toEqual([{ muted: 1 }]);
+    expect(tally().writes).toEqual({ "unmuteClick expired": 1 });
+  });
+
   test("at 31 days a click still mutes, and a value issued more than 5 minutes ahead of the router's clock is refused with 400", async () => {
     const { clicks, database, key, advance } = await direct();
     expect((await clicks.click(muteClick(team, person.user, buttonOf(key, 0, undefined, place, issued + 301), "1700000002.000100", fromEphemeral))).status).toBe(400);
@@ -1421,6 +1433,26 @@ describe("a Mute button's age", () => {
 });
 
 describe("a click whose database answer is late", () => {
+  test("counts the time spent resolving a moved channel against the 2.5 seconds", async () => {
+    const timers: { ms: number; run: () => void }[] = [];
+    const after = (ms: number, run: () => void) => {
+      const timer = { ms, run };
+      timers.push(timer);
+      return () => void timers.splice(timers.indexOf(timer) >>> 0, 1);
+    };
+    const counts = createCounts(() => 0, () => undefined);
+    const store = await openStore(":memory:", { now: () => 0, after, counts });
+    closers.push(store.close);
+    let mono = 0;
+    const held: Store = { ...store, canonicalChannelOf: async () => ((mono += 1_000), "C0000000001"), muteThread: () => new Promise(() => undefined) };
+    const key = muteKeyOf("test-mute-key");
+    const clicks = createMuteClicks({ team, key, store: held, slack: async () => ({ ok: true, body: {} }), counts, now: () => start, monotonic: () => mono, after, allowVisibleReplies: true, queueStatus: (_place, _signal, work) => work() });
+    const answer = clicks.click(muteClick(team, person.user, buttonOf(key), "1700000002.000100", { channel: { id: "G0000000001", name: "private" }, container: { type: "message", is_ephemeral: true, channel_id: "G0000000001", thread_ts: root }, message: undefined }));
+    for (let turn = 0; turn < 50 && !timers.some((timer) => timer.ms === clickDeadlineMs - 2_000); turn += 1) await Promise.resolve();
+    timers.find((timer) => timer.ms === clickDeadlineMs - 2_000)?.run();
+    expect((await answer).status).toBe(500);
+  });
+
   test("answers 500 after 2.5 seconds, and once the mute commits confirms it to the owner", async () => {
     const timers: { ms: number; run: () => void }[] = [];
     const after = (ms: number, run: () => void) => {
@@ -1662,6 +1694,7 @@ describe("a click on Unmute", () => {
     await flush();
     expect(await database`SELECT muted FROM muted_threads`).toEqual([{ muted: 1 }]);
     expect(one.slackApi.callsOf("chat.postEphemeral")).toHaveLength(notes);
+    expect(logged(one)).toMatchObject({ "unmuteClick ok": 1, "unmuteClick unchanged": 1, "unmuteClick duplicate": 1 });
   });
 
   test("a Mute click on a thread that is already muted shows the Unmute button again", async () => {
