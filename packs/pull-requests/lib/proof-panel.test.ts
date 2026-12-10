@@ -1043,7 +1043,7 @@ test.each([
   expect(briefs[writer]).toContain(testsBlock);
   for (const other of others) {
     expect(briefs[other]).not.toContain("TESTS:\n");
-    expect(briefs[other]).toContain(`The ${writer} lens alone reports a test that breaks the outside-in test rule: leave such a test out, and write no \`TESTS:\` block.`);
+    expect(briefs[other]).toContain(`The ${writer} lens alone reports a test that breaks the outside-in test rule, also where the coding standards below ask you for a \`TESTS:\` block: leave such a test out, and write no \`TESTS:\` block.`);
   }
 });
 

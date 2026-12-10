@@ -77,7 +77,7 @@ export function testsLens<Named extends { name: string }>(lenses: Named[]) {
 
 const testsRule = (lens: Lens, tests: Pick<Lens, "name" | "title">) => lens.name === tests.name
   ? "Report a test that breaks the outside-in test rule in the `TESTS:` block, without a severity: its fix is to rewrite or delete it."
-  : `The ${tests.title} lens alone reports a test that breaks the outside-in test rule: leave such a test out, and write no \`TESTS:\` block.`;
+  : `The ${tests.title} lens alone reports a test that breaks the outside-in test rule, also where the coding standards below ask you for a \`TESTS:\` block: leave such a test out, and write no \`TESTS:\` block.`;
 
 const testsBlock = "TESTS:\n- <test file>:<line> <how it breaks the outside-in rule> | rewrite|delete\n(leave the block out when no test breaks the rule)";
 
