@@ -16,13 +16,10 @@ export type SetupUsageOptions = {
   terminal: Terminal;
   answer?: Consent;
   nonInteractive: boolean;
-  /** An agent asked the question with its own tool, so an empty answer is a skip. */
-  chat: boolean;
   besideHub: boolean;
   resumed: boolean;
   facts(): Promise<InstallFacts>;
   now(): Date;
-  /** Saves the done list with the run's started mark, or without it. */
   mark(started: boolean): Promise<void>;
 };
 
@@ -68,11 +65,10 @@ export function setupUsage(options: SetupUsageOptions) {
     async begin() {
       if (options.besideHub && options.answer === "off") await saveConsent(options.home, "off", options.env, sleep).catch(() => undefined);
       if (asked) return;
-      if (options.chat && !options.besideHub) await skipped();
       await begin();
     },
     async finished(properties: { packs: string[]; posthog_team_pack: boolean }) {
-      if (!started) return;
+      if (!started || unsaved) return;
       const startedAt = Date.parse(readInstall(options.home).setupStartedAt ?? "");
       const duration = Number.isNaN(startedAt) ? 0 : Math.max(0, Math.round((options.now().getTime() - startedAt) / 1000));
       await record("hedge setup finished", { ...properties, duration_s: duration }, ({ setupStartedAt: _done, ...state }) => state);
@@ -80,7 +76,7 @@ export function setupUsage(options: SetupUsageOptions) {
       await options.mark(false);
     },
     async failed(stepId: string | undefined, posthogTeamPack: boolean) {
-      if (started) await record("hedge setup failed", { step: failedCategory(stepId), posthog_team_pack: posthogTeamPack });
+      if (started && !unsaved) await record("hedge setup failed", { step: failedCategory(stepId), posthog_team_pack: posthogTeamPack });
     },
     flush: () => (options.besideHub || unsaved ? Promise.resolve(0) : send(endSendMs)),
   };

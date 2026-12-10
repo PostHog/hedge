@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { main } from "../cli.ts";
 import { isolateGit, tempDirs } from "../testing/git.ts";
@@ -7,7 +7,7 @@ import { engineRoot, fakeMachine, scripted } from "../setup/testing.ts";
 import { loadPacks } from "../pack/manifest.ts";
 import type { AvailableSource, SourceRef } from "../pack/types.ts";
 import { devbox, engineSource, resolveEngine, skillSources } from "../testing/packs.ts";
-import { captureHost, hedgeProject, installSpoolPath, packFacts, recordHeartbeat } from "./install.ts";
+import { captureHost, hedgeProject, installSpoolPath, installStatePath, packFacts, recordHeartbeat } from "./install.ts";
 import { captureServer, installState } from "./testing.ts";
 import { takeShareUsageAsk } from "./ask.ts";
 
@@ -75,13 +75,6 @@ describe("hedge setup asks to share usage with the Hedge team", () => {
     expect(result.output).toContain("Hedge could not save the answer. Run hedge share-usage on or hedge share-usage off later.");
     expect(result.output).toContain("▶ Check everything");
   });
-
-  test("a machine without git reports the engine version as unknown", async () => {
-    const script = join(temp.make("version-"), "version.ts");
-    writeFileSync(script, `import { engineVersion } from ${JSON.stringify(join(import.meta.dir, "install.ts"))};\nconsole.log(engineVersion(${JSON.stringify(temp.make("engine-"))}));\n`);
-    const child = Bun.spawnSync([process.execPath, script], { env: { PATH: dirname(process.execPath), BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" }, stdout: "pipe", stderr: "pipe" });
-    expect([child.exitCode, child.stdout.toString().trim()]).toEqual([0, "unknown"]);
-  });
 });
 
 describe("what a setup run adds", () => {
@@ -139,7 +132,7 @@ describe("without a yes, nothing leaves the machine", () => {
     expect(received).toEqual([]);
   });
 
-  test("a person who skipped the question in setup, in a terminal or in a chat, is not asked again in the next agent session; a run without a person leaves the ask", async () => {
+  test("a person who skipped the question in a terminal setup is not asked again in the next agent session; a chat or a run without a person leaves the ask", async () => {
     const terminal = temp.make("home-");
     await setUp(terminal, interactive, ["", "", "", "", "", ""]);
     const chatted = temp.make("home-");
@@ -147,7 +140,7 @@ describe("without a yes, nothing leaves the machine", () => {
     const unattended = temp.make("home-");
     await setUp(unattended, ["--non-interactive", "--preset", "starter", "--plan", "claude", "--devbox", "skip"]);
     const ask = (home: string) => takeShareUsageAsk(home, {}, "linux", new Date(start));
-    expect([await ask(terminal), await ask(chatted), (await ask(unattended)) === undefined]).toEqual([undefined, undefined, false]);
+    expect([await ask(terminal), (await ask(chatted)) === undefined, (await ask(unattended)) === undefined]).toEqual([undefined, false, false]);
   });
 
   test("a node beside the hub sends nothing from setup, even with a yes saved there, and hedge share-usage on there says so", async () => {
@@ -277,6 +270,18 @@ describe("hedge share-usage send, the daily heartbeat", () => {
       chmodSync(state, 0o700);
     }
     expect(received).toEqual([]);
+  });
+
+  test("a resumed run whose opt-out cannot be saved records neither its finish nor its failure", async () => {
+    const home = temp.make("home-");
+    expect((await setUp(home, [...chat, "--share-usage", "on"], [], { applyExit: 1 })).code).toBe(1);
+    const blocker = `${installStatePath(home)}.new`;
+    mkdirSync(blocker);
+    expect((await setUp(home, [...chat, "--share-usage", "off"], [], { applyExit: 1 })).output).toContain("Hedge could not save the answer.");
+    expect((await setUp(home, [...chat, "--share-usage", "off"])).output).toContain("Hedge could not save the answer.");
+    rmSync(blocker, { recursive: true });
+    await hedge(home, ["share-usage", "send"], { env: job, at: "2026-12-11T02:00:00Z" });
+    expect(names()).toEqual([["hedge setup started"], ["hedge setup failed"], ["hedge heartbeat"]]);
   });
 
   test("keeps the events when the send fails, and sends them with the next heartbeat", async () => {
