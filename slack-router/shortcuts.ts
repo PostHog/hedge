@@ -40,7 +40,6 @@ const dmForwardText = {
   multiple: "Forward one Slack message at a time.",
   unreadable: "Hedge could not read that forwarded message. Use Send to Hedge thread on the original message instead.",
   missingText: "Slack did not include the forwarded message's text, so Hedge could not check it. Use Send to Hedge thread on the original message instead.",
-  tooLong: "That forwarded message is too long for Hedge to check, so nothing was sent.",
   expired: "This request expired. Forward the message to Hedge again.",
   pairedAgain: "Your Hedge hub was paired again. Forward the message to Hedge again.",
   notSent: "Your Hedge hub could not receive this request right now. Check that it is running and forward the message again.",
@@ -60,7 +59,7 @@ type PendingKind = "route" | "allow";
 type DmForward = { place: MarkPlace; instruction: string; promptTs?: string };
 type DmMethod = "chat.postMessage" | "chat.update";
 type Stored = { channel: string; ts: string; threadTs: string; messageText: string; messageUser?: string; messageBotId?: string; messageTruncated: boolean; forward?: DmForward };
-type Pending = Person & Stored & { kind: PendingKind; inFlight?: boolean; chars: number; generation: number; createdAt: number };
+type Pending = Person & Stored & { kind: PendingKind; inFlight?: boolean; generation: number; createdAt: number };
 type Selected = Omit<Stored, "forward"> & { triggerId: string };
 type AllowSelected = { triggerId: string; channel: string; ts: string; threadTs: string; extShared: boolean };
 type Opened = { kind: string; view: Record<string, unknown>; nonce?: string };
@@ -96,7 +95,6 @@ const hasControlCharacter = (text: string) => /[\u0000-\u001f\u007f-\u009f]/.tes
 const controlCharacters = /[\u0000-\u001f\u007f-\u009f]/g;
 const isSlackId = (value: unknown): value is string => typeof value === "string" && /^[A-Z0-9]{1,64}$/.test(value);
 const channelPattern = /^[CDG][A-Z0-9]{1,30}$/;
-const dmChannelPattern = /^[D][A-Z0-9]{1,30}$/;
 const viewIdPattern = /^[A-Za-z0-9_-]{1,64}$/;
 const plain = (text: string) => ({ type: "plain_text", text });
 const answer = (status: number) => new Response(null, { status });
@@ -170,7 +168,7 @@ function forwardedOf(shared: Record<string, unknown>[], rawText: unknown): Forwa
   const attachment = shared[0]!;
   if (typeof attachment.channel_id !== "string" || !channelPattern.test(attachment.channel_id) || !isSlackTs(attachment.ts)) return { kind: "unreadable", refusal: dmForwardText.unreadable };
   if (typeof attachment.text !== "string") return { kind: "missingText", refusal: dmForwardText.missingText };
-  if (attachment.text.length > shortcutLimits.messageText) return { kind: "tooLong", refusal: dmForwardText.tooLong };
+  if (attachment.text.length > shortcutLimits.messageText) return { kind: "unreadable", refusal: dmForwardText.unreadable };
   const instruction = typeof rawText === "string" ? decodeSlackInstruction(rawText) : "";
   if (instruction.length > shortcutLimits.instruction) return { kind: "longInstruction", refusal: shortcutText.longInstruction };
   return { channel: attachment.channel_id, ts: attachment.ts, text: attachment.text, instruction };
@@ -214,8 +212,8 @@ function dmForwardClickOf(payload: Record<string, unknown>, team: string) {
   const person = humanActorOf(payload, team);
   const action: unknown = Array.isArray(payload.actions) && payload.actions.length === 1 ? payload.actions[0] : undefined;
   const { trigger_id: triggerId, container } = payload;
-  if (!person || !isRecord(action) || action.type !== "button" || action.action_id !== dmForwardOpenAction || typeof action.value !== "string") return undefined;
-  if (!isText(triggerId) || !isRecord(container) || container.type !== "message" || typeof container.channel_id !== "string" || !dmChannelPattern.test(container.channel_id) || !isSlackTs(container.message_ts)) return undefined;
+  if (!person || !isRecord(action) || action.action_id !== dmForwardOpenAction || typeof action.value !== "string") return undefined;
+  if (!isText(triggerId) || !isRecord(container) || container.type !== "message" || typeof container.channel_id !== "string" || !isSlackTs(container.message_ts)) return undefined;
   return { person, triggerId, nonce: action.value, channel: container.channel_id, messageTs: container.message_ts };
 }
 
@@ -337,7 +335,7 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
     const entry = pending.get(nonce);
     if (!entry) return;
     pending.delete(nonce);
-    pendingChars -= entry.chars;
+    pendingChars -= entry.messageText.length;
   };
 
   const pruneBuckets = (buckets: Map<string, number[]>) => {
@@ -370,20 +368,18 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
     buckets.set(key, [...times, monotonic()]);
     return true;
   };
-  const mayOpen = (person: Person) => takeSlot(opens, person);
 
   const remember = (person: Person, generation: number, kind: PendingKind, selected: Stored) => {
     forgetOld();
-    const chars = selected.messageText.length + (selected.forward?.instruction.length ?? 0);
     const theirs = [...pending].filter(([, entry]) => entry.team === person.team && entry.user === person.user && !entry.inFlight);
     if (theirs.length >= shortcutLimits.pendingPerPerson && theirs[0]) drop(theirs[0][0]);
     for (const [oldest, entry] of pending) {
-      if (pending.size < shortcutLimits.pending && pendingChars + chars <= shortcutLimits.pendingChars) break;
+      if (pending.size < shortcutLimits.pending && pendingChars + selected.messageText.length <= shortcutLimits.pendingChars) break;
       if (!entry.inFlight) drop(oldest);
     }
     const nonce = randomBytes(24).toString("base64url");
-    pending.set(nonce, { ...person, ...selected, chars, kind, generation, createdAt: monotonic() });
-    pendingChars += chars;
+    pending.set(nonce, { ...person, ...selected, kind, generation, createdAt: monotonic() });
+    pendingChars += selected.messageText.length;
     return nonce;
   };
 
@@ -441,7 +437,7 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
   };
 
   const open = async (person: Person, triggerId: string, label: string, viewOf: () => Promise<Opened>) => {
-    if (monotonic() < openBlockedUntil || !mayOpen(person)) {
+    if (monotonic() < openBlockedUntil || !takeSlot(opens, person)) {
       counts.wrote(label, "limited");
       return answer(200);
     }
@@ -473,8 +469,8 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
   const dmForwardViewFor = async ({ person, nonce, channel, messageTs }: NonNullable<ReturnType<typeof dmForwardClickOf>>): Promise<Opened> => {
     const entry = pendingOf(person, nonce, "route");
     const forward = entry?.forward;
-    if (!entry || !forward || forward.place.channel !== channel || (forward.promptTs !== undefined && forward.promptTs !== messageTs)) return { kind: "expired", view: infoModal("Expired", dmForwardText.expired) };
-    forward.promptTs ??= messageTs;
+    if (!entry || !forward || forward.place.channel !== channel) return { kind: "expired", view: infoModal("Expired", dmForwardText.expired) };
+    forward.promptTs = messageTs;
     const hub = hubs.shortcutHubOf(person);
     if (hub.state !== "ready") return hub.state === "older" ? { kind: "older", view: infoModal("Hedge", shortcutText.older) } : hubAway(person);
     if (hub.generation !== entry.generation) {
@@ -484,7 +480,7 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
     return { kind: "picker", view: pickerModal(`${dmMetadataPrefix}${nonce}`, entry.messageText, forward.instruction, true) };
   };
 
-  type DmWrite = { args: Record<string, unknown>; kind: string; onOk?: (body: Record<string, unknown>) => void; onDefiniteFailure?: () => void };
+  type DmWrite = { args: Record<string, unknown>; kind: string; nonce?: string };
 
   const runDmWrite = (method: DmMethod, label: string, work: () => Promise<DmWrite>) => {
     if (monotonic() < dmBlockedUntil[method] || dmInFlight >= dmForwardInFlightLimit) return counts.wrote(label, "limited");
@@ -494,7 +490,7 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
     void (async () => {
       const call = await work();
       if (monotonic() < dmBlockedUntil[method] || budget.signal.aborted) {
-        call.onDefiniteFailure?.();
+        if (call.nonce) drop(call.nonce);
         return counts.wrote(label, budget.signal.aborted ? "failed" : "limited");
       }
       const sent = await slack(method, call.args, budget.signal);
@@ -502,8 +498,7 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
         dmBlockedUntil[method] = Math.max(dmBlockedUntil[method], monotonic() + retrySecondsOf(sent.retryAfter) * 1000);
         counts.add("slackRateLimited");
       }
-      if (sent.ok) call.onOk?.(sent.body);
-      else if (!mayHaveSent(sent) && sent.error !== "budget") call.onDefiniteFailure?.();
+      if (!sent.ok && !mayHaveSent(sent) && sent.error !== "budget" && call.nonce) drop(call.nonce);
       counts.wrote(label, sent.ok ? call.kind : "failed");
     })()
       .catch(() => counts.wrote(label, "failed"))
@@ -519,7 +514,7 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
   const suggest = async (payload: Record<string, unknown>) => {
     const person = actorOf(payload, team);
     const found = person && payload.action_id === shortcutFields.targetAction && isShortcutView(payload.view) ? routeEntryOf(person, payload.view.private_metadata) : undefined;
-    if (!person || !found?.entry || (found.isDm && !humanActorOf(payload, team))) return noOptions();
+    if (!person || !found?.entry) return noOptions();
     const options = await hubs.listThreads(person, queryOf(payload), found.entry.generation);
     return optionsOf(options);
   };
@@ -537,7 +532,7 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
     if (!person || !isShortcutView(view) || typeof view.id !== "string" || !viewIdPattern.test(view.id)) return answer(400);
     forgetOld();
     const { isDm, nonce, entry } = routeEntryOf(person, view.private_metadata);
-    if ((!isDm && view.id.startsWith("dm_")) || (isDm && !humanActorOf(payload, team))) return answer(400);
+    if (!isDm && view.id.startsWith("dm_")) return answer(400);
     const copy = isDm ? dmForwardText : shortcutText;
     const submission = eventKey(person, view.id);
     if (submitted.has(submission)) return answer(200);
@@ -680,11 +675,11 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
     directMessage(person: Person, channel: string, ts: string, event: Record<string, unknown>) {
       const shared = Array.isArray(event.attachments) ? event.attachments.filter((item): item is Record<string, unknown> => isRecord(item) && item.is_share === true) : [];
       if (shared.length === 0) return home.directMessaged(person, channel, ts);
-      if (monotonic() < dmBlockedUntil["chat.postMessage"] || dmInFlight >= dmForwardInFlightLimit || !takeSlot(dmPrompts, person)) return counts.wrote("dmForward", "limited");
-      const post = (kind: string, text: string, extra: Record<string, unknown> = {}, hooks: Pick<DmWrite, "onOk" | "onDefiniteFailure"> = {}): DmWrite => ({
+      if (!takeSlot(dmPrompts, person)) return counts.wrote("dmForward", "limited");
+      const post = (kind: string, text: string, extra: Record<string, unknown> = {}, nonce?: string): DmWrite => ({
         args: { channel, thread_ts: ts, text, ...extra, ...quiet },
         kind,
-        ...hooks,
+        nonce,
       });
       const parsed = forwardedOf(shared, event.text);
       if ("refusal" in parsed) return runDmWrite("chat.postMessage", "dmForward", async () => post(parsed.kind, parsed.refusal));
@@ -700,13 +695,7 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
           { type: "section", text: { type: "mrkdwn", text: dmForwardText.prompt, verbatim: true } },
           { type: "actions", elements: [{ type: "button", action_id: dmForwardOpenAction, value: nonce, text: plain(dmForwardText.button) }] },
         ];
-        return post("prompt", dmForwardText.prompt, { blocks }, {
-          onOk: (body) => {
-            const forward = pending.get(nonce)?.forward;
-            if (forward && isSlackTs(body.ts)) forward.promptTs ??= body.ts;
-          },
-          onDefiniteFailure: () => drop(nonce),
-        });
+        return post("prompt", dmForwardText.prompt, { blocks }, nonce);
       });
     },
     sweep: forgetOld,

@@ -586,16 +586,17 @@ linked machine, newest first. Type words to filter it by title, machine,
 project, status, or pull request, such as `checkout` or `#123`.
 
 You can also forward a Slack message to the shared Hedge app in a direct
-message, with optional text as instructions. Hedge replies in that message's
-thread with a **Choose thread** button that opens the same picker modal with
-your instructions filled in (editable before you send), using the same
-`slack.shortcuts` setting and hub checks, and posts the delivery confirmation
-in that direct-message thread so it stays visible after you reload Slack.
+message. Add text in the forward dialog if you want to pass instructions.
+Hedge replies in that message's thread with a **Choose thread** button. The
+button opens the same picker modal with your instructions filled in, and you
+can edit them before you send. It uses the same `slack.shortcuts` setting and
+hub checks. Hedge posts the delivery confirmation in that direct-message thread
+so it stays visible after you reload Slack.
 Plain top-level direct messages that do not forward a message get a short hint
-at most once a day. Forwarding a message whose text Slack left out, such as a
-preview restricted by channel permissions, or forwarding more than one message
-at once is refused with a short reply; use **Send to Hedge thread** on the
-original message instead.
+at most once a day. Forwarding a message without text (for example, a preview
+restricted by channel permissions) or forwarding more than one message at once
+gets a short refusal. Use **Send to Hedge thread** on the original message
+instead.
 
 ### Turn it on
 

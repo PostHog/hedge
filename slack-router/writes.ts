@@ -314,7 +314,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     const content = withActions(buttons.elements);
     const directText = prepared.revokeButton ? `For <#${buttons.channel ?? mark.muteChannel}>:\n${text}` : text;
     if (typeof thread === "string") {
-      if (id.startsWith(dmShortcutEventPrefix) && mark.muteChannel.startsWith("D") && thread !== "") {
+      if (id.startsWith(dmShortcutEventPrefix)) {
         return sentOrNot(await slack("chat.postMessage", { channel: mark.muteChannel, thread_ts: thread, ...content(text), ...quiet }, signal));
       }
       const answer = await slack("chat.postEphemeral", { channel: buttons.channel ?? mark.muteChannel, user: writer.user, ...content(text), ...(thread ? { thread_ts: thread } : {}), ...quiet }, signal);

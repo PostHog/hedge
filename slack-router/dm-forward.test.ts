@@ -223,13 +223,12 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
     await shortcutHub(one);
     const { buttonValue } = await forward(one);
     expect((await one.slack.interact(dmForwardClick(team, person.user, buttonValue, { trigger_id: freshTrigger(), user: { id: person.user, team_id: team, is_bot: true } }))).status).toBe(400);
-    expect((await one.slack.interact(dmForwardClick(team, person.user, buttonValue, { trigger_id: freshTrigger(), container: { type: "message", channel_id: sourceChannel, message_ts: "1700000001.000200" } }))).status).toBe(400);
     expect((await one.slack.interact(dmForwardClick(team, person.user, buttonValue, { trigger_id: freshTrigger(), container: { type: "view", view_id: "V1" } }))).status).toBe(400);
 
     for (const [who, overrides] of [
       [other, {}],
+      [person, { container: { type: "message", channel_id: sourceChannel, message_ts: "1700000001.000200" } }],
       [person, { container: { type: "message", channel_id: "D0000000002", message_ts: "1700000001.000200" } }],
-      [person, { container: { type: "message", channel_id: dmChannel, message_ts: "1700000001.999999" } }],
     ] as const) {
       const view = await openPicker(one, buttonValue, overrides, who);
       expect(view.blocks[0]).toMatchObject({ text: { text: "This request expired. Forward the message to Hedge again." } });
@@ -244,7 +243,7 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
       ["two shared attachments", { attachments: [sharedAttachment(), sharedAttachment({ ts: "1700000000.000101" })] }, "Forward one Slack message at a time."],
       ["missing source coordinates", { attachments: [{ is_share: true, text: "hello" }] }, "Hedge could not read that forwarded message. Use Send to Hedge thread on the original message instead."],
       ["omitted source text", { attachments: [{ is_share: true, channel_id: sourceChannel, ts: sourceTs }] }, "Slack did not include the forwarded message's text, so Hedge could not check it. Use Send to Hedge thread on the original message instead."],
-      ["overlong source text", { attachments: [sharedAttachment({ text: "a".repeat(40_001) })] }, "That forwarded message is too long for Hedge to check, so nothing was sent."],
+      ["overlong source text", { attachments: [sharedAttachment({ text: "a".repeat(40_001) })] }, "Hedge could not read that forwarded message. Use Send to Hedge thread on the original message instead."],
       ["overlong instruction", { text: "b".repeat(3_001) }, "Keep the instructions to 3000 characters."],
     ];
     for (const [, event, expected] of cases) {
@@ -316,6 +315,12 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
     const viewsBefore = viewsOf(one).length;
     expect((await one.slack.interact(messageShortcut(team, person.user, {}, { trigger_id: freshTrigger() }))).status).toBe(200);
     expect(viewsOf(one)).toHaveLength(viewsBefore + 1);
+
+    one.clock.advance(31_000);
+    expect((await forward(one)).buttonValue).not.toBe("");
+    const atLimit = postsOf(one).length;
+    expect((await one.slack.send(directMessageIn(team, person.user, { channel: dmChannel, attachments: [sharedAttachment()] }))).status).toBe(200);
+    expect(postsOf(one)).toHaveLength(atLimit);
   });
 
   test("returns the DM expiry modal after a forwarded message is evicted by newer shortcuts", async () => {
