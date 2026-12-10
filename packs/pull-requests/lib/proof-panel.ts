@@ -71,7 +71,17 @@ export function combinedLens(lenses: Lens[], author: Family): Lens {
   };
 }
 
-export function lensBrief(lens: Lens, input: BriefInput) {
+export function testsLens<Named extends { name: string }>(lenses: Named[]) {
+  return lenses.find((lens) => lens.name === "correctness") ?? lenses.find((lens) => lens.name !== sweep) ?? lenses[0]!;
+}
+
+const testsRule = (lens: Lens, tests: Pick<Lens, "name" | "title">) => lens.name === tests.name
+  ? "Report a test that breaks the outside-in test rule in the `TESTS:` block, without a severity: its fix is to rewrite or delete it."
+  : `The ${tests.title} lens alone reports a test that breaks the outside-in test rule: leave such a test out, and write no \`TESTS:\` block.`;
+
+const testsBlock = "TESTS:\n- <test file>:<line> <how it breaks the outside-in rule> | rewrite|delete\n(leave the block out when no test breaks the rule)";
+
+export function lensBrief(lens: Lens, input: BriefInput, tests: Pick<Lens, "name" | "title"> = lens) {
   const fromDescription = "see the PR description";
   const fills: Record<string, string> = {
     goal: input.title, "the PRs below this one, or none": fromDescription, base: input.base, sha: input.commit,
@@ -80,8 +90,9 @@ export function lensBrief(lens: Lens, input: BriefInput) {
     hunks: "not marked; read the whole diff", "current body, without its merge-risk callout": capped(input.body, 20_000),
     "the owed kinds": input.owed, "accessible capture links or proof paths, tested commits, and gaps": "the proof links in the PR description",
     "lens name and hunting grounds": `${lens.title}\n\n${lens.text}`, "the repo knowledge for this lens, or nothing": lens.knowledge,
+    "who reports a test that breaks the outside-in test rule": testsRule(lens, tests), "the TESTS block, or nothing": lens.name === tests.name ? testsBlock : "",
   };
-  const required = ["goal", "lens name and hunting grounds", ...(lens.context ? ["current body, without its merge-risk callout"] : [])];
+  const required = ["goal", "lens name and hunting grounds", "who reports a test that breaks the outside-in test rule", "the TESTS block, or nothing", ...(lens.context ? ["current body, without its merge-risk callout"] : [])];
   const diffLine = /^<output of git diff[^\n]*$/m;
   if (!diffLine.test(brief)) throw briefDrift("<output of git diff ...>");
   const marker = "\u0000diff\u0000";

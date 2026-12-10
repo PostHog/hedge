@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameS
 import { dirname, join } from "node:path";
 import { cleanFixtures, settings, checkout, clean, verdict, fakeModel, recordingModel, fixture, stalledOnQuota, acceptGap, answerFixed, hubAt, exitedPid, productionMajor, reviewHead, reviewHeadFixed, models, type Checkout, reviewJson, graded } from "./proof-testing.ts";
 import { askModel } from "./proof-models.ts";
-import { processStart, readPlan, withSlot, type PanelIO } from "./proof-panel.ts";
+import type { ModelRow } from "../../base/lib/models.ts";
+import { lensBrief, panelLenses, processStart, readPlan, testsLens, withSlot, type BriefInput, type PanelIO } from "./proof-panel.ts";
 
 afterEach(cleanFixtures);
 
@@ -1017,5 +1018,59 @@ test("a review at level low of Codex's PR casts its combined lens on the Codex r
 
     await pr.hedge("review", ...moved.flatMap((lens) => ["--lens", lens]));
     expect({ moved, started: codex.calls().map((call) => call.split(" -s ")[0]) }).toEqual({ moved, started: [expect.stringMatching(/^exec --json -m review-model /)] });
+  }
+});
+
+const testsBlock = "TESTS:\n- <test file>:<line> <how it breaks the outside-in rule> | rewrite|delete";
+const briefInput: BriefInput = { title: "Greet members", body: "", base: "main", from: "a", commit: "b", diff: "", diffFile: "diff.patch", note: "", settled: "", owed: "none", rubric: "" };
+const reviewRow: ModelRow = { role: "review", work: "Review", provider: "codex", model: "review-model", effort: "high" };
+const briefsByLens = (prompts: string[]) => Object.fromEntries(prompts.map((prompt) => [/^Lens: ([^\n]+)$/m.exec(prompt)![1], prompt]));
+
+test.each([
+  ["medium", "Correctness", ["Risk", "Fresh eyes"]],
+  ["high", "Correctness", ["Fresh eyes", "Risk", "Design", "Anti-Overengineering", "Security"]],
+] as const)("at review level %s the Correctness lens alone writes the TESTS block, and every other lens leaves tests that break the outside-in rule to it", async (level, writer, others) => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("non-critical", level) });
+  await pr.commit("feature.txt", "greet the new member\n");
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const reviewer = fakeModel(pr, "REVIEWER", clean);
+
+  await pr.hedge("review");
+  const briefs = briefsByLens(reviewer.prompts());
+
+  expect(Object.keys(briefs).sort()).toEqual([writer, ...others].sort());
+  expect(briefs[writer]).toContain(testsBlock);
+  for (const other of others) {
+    expect(briefs[other]).not.toContain("TESTS:\n");
+    expect(briefs[other]).toContain(`The ${writer} lens alone reports a test that breaks the outside-in test rule: leave such a test out, and write no \`TESTS:\` block.`);
+  }
+});
+
+test("at review level low the one combined lens writes the TESTS block", async () => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("non-critical", "low") });
+  await pr.commit("feature.txt", "greet the new member\n");
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const reviewer = fakeModel(pr, "REVIEWER", clean);
+
+  await pr.hedge("review");
+  const [brief, ...others] = reviewer.prompts();
+
+  expect(others).toEqual([]);
+  expect(brief).toContain(testsBlock);
+  expect(brief).not.toContain("lens alone reports a test");
+});
+
+test("a panel without a Correctness lens has its first lens other than Sweep write the TESTS block", () => {
+  const lenses = ["sweep", "design", "risk"].map((name) => ({ ...panelLenses.get(name)!, name, row: reviewRow, security: false, knowledge: "" }));
+  const writer = testsLens(lenses);
+  const [sweep, design, risk] = lenses.map((lens) => lensBrief(lens, briefInput, writer));
+
+  expect(writer.name).toBe("design");
+  expect(design).toContain(testsBlock);
+  for (const other of [sweep, risk]) {
+    expect(other).not.toContain("TESTS:\n");
+    expect(other).toContain("The Design lens alone reports a test that breaks the outside-in test rule");
   }
 });
