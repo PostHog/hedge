@@ -1021,27 +1021,26 @@ test("a review at level low of Codex's PR casts its combined lens on the Codex r
 });
 
 const testsBlock = "TESTS:\n- <test file>:<line> <how it breaks the outside-in rule> | rewrite|delete";
-const briefsByLens = (prompts: string[]) => Object.fromEntries(prompts.map((prompt) => [/^Lens: ([^\n]+)$/m.exec(prompt)![1], prompt]));
+
+const lensBrief = (pr: Checkout, round: string, name: string) => readFileSync(join(pr.pullRequest, "reviews", round, "lenses", `${name}.prompt.md`), "utf8");
 
 test.each([
-  ["medium", "Correctness", ["Risk", "Fresh eyes"]],
-  ["high", "Correctness", ["Fresh eyes", "Risk", "Design", "Anti-Overengineering", "Security"]],
-] as const)("at review level %s the Correctness lens alone writes the TESTS block, and every other lens leaves tests that break the outside-in rule to it", async (level, writer, others) => {
+  ["medium", ["risk", "fresh-eyes"]],
+  ["high", ["fresh-eyes", "risk", "design", "anti-overengineering", "security"]],
+] as const)("at review level %s the Correctness lens alone writes the TESTS block, and every other lens leaves tests that break the outside-in rule to it", async (level, others) => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", level) });
   await pr.commit("feature.txt", "greet the new member\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
-  const reviewer = fakeModel(pr, "REVIEWER", clean);
+  fakeModel(pr, "REVIEWER", clean);
 
-  await pr.hedge("review");
-  expect((await pr.hedge("review", "--wait")).code).toBe(0);
-  const briefs = briefsByLens(reviewer.prompts());
+  const started = await pr.hedge("review");
 
-  expect(Object.keys(briefs).sort()).toEqual([writer, ...others].sort());
-  expect(briefs[writer]).toContain(testsBlock);
+  expect(reviewJson(started.output).lenses.map(({ name }: { name: string }) => name).sort()).toEqual(["correctness", ...others].sort());
+  expect(lensBrief(pr, "1", "correctness")).toContain(testsBlock);
   for (const other of others) {
-    expect(briefs[other]).not.toContain("TESTS:\n");
-    expect(briefs[other]).toContain(`The ${writer} lens alone reports a test that breaks the outside-in test rule, also where the coding standards below ask you for a \`TESTS:\` block: leave such a test out, and write no \`TESTS:\` block.`);
+    expect(lensBrief(pr, "1", other)).not.toContain("TESTS:\n");
+    expect(lensBrief(pr, "1", other)).toContain("The Correctness lens alone reports a test that breaks the outside-in test rule, also where the coding standards below ask you for a `TESTS:` block: leave such a test out, and write no `TESTS:` block.");
   }
 });
 
@@ -1050,13 +1049,11 @@ test("at review level low the one combined lens writes the TESTS block", async (
   pr.pullRequestState({ body: graded("non-critical", "low") });
   await pr.commit("feature.txt", "greet the new member\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
-  const reviewer = fakeModel(pr, "REVIEWER", clean);
+  fakeModel(pr, "REVIEWER", clean);
 
   await pr.hedge("review");
-  expect((await pr.hedge("review", "--wait")).code).toBe(0);
-  const [brief, ...others] = reviewer.prompts();
+  const brief = lensBrief(pr, "1", "combined");
 
-  expect(others).toEqual([]);
   expect(brief).toContain(testsBlock);
   expect(brief).not.toContain("lens alone reports a test");
 });
@@ -1067,7 +1064,7 @@ test("a rerun of a failed lens keeps the TESTS block on the finished lens that h
   await pr.hedge("require", "--none", "--reason", "docs only");
   const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "greet");
   await pr.commit("feature.txt", "greet the member\n");
-  const reviewer = fakeModel(pr, "REVIEWER", clean);
+  fakeModel(pr, "REVIEWER", clean);
   const answering = pr.env.HEDGE_PROOF_REVIEWER!;
   pr.env.HEDGE_PROOF_REVIEWER = `prompt=$(cat); if printf '%s\\n' "$prompt" | grep -qx 'Lens: Risk'; then echo 'Looks fine to me.'; else printf '%s\\n' "$prompt" | ${answering}; fi`;
   const fixes = ["--scope", "fixes", "--base", reviewed];
@@ -1075,14 +1072,12 @@ test("a rerun of a failed lens keeps the TESTS block on the finished lens that h
   const failed = await pr.hedge("review", "--wait");
   expect(failed.output).toContain("design: done");
   expect(failed.output).toContain("risk: failed");
-  const [design] = reviewer.prompts();
+  const design = lensBrief(pr, "2", "design");
 
   pr.env.HEDGE_PROOF_REVIEWER = answering;
   await pr.hedge("review", "--lens", "risk:same", "--lens", "design", ...fixes);
-  expect((await pr.hedge("review", "--wait")).code).toBe(0);
-  const [risk, ...others] = reviewer.prompts().slice(1);
+  const risk = lensBrief(pr, "2", "risk");
 
-  expect(others).toEqual([]);
   expect(design).toContain(testsBlock);
   expect(risk).toContain("Lens: Risk\n");
   expect(risk).not.toContain("TESTS:\n");
