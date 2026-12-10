@@ -129,7 +129,9 @@ yourself sends nothing unless you set `HEDGE_ROUTER_POSTHOG_KEY`.
 - `$process_person_profile`: `false`, so PostHog makes no person profile.
 - `observed_at`: when the router counted.
 - `pairedPeople`: people whose hub the router confirmed at least once. A
-  person whose pairing is revoked still counts.
+  person whose pairing is revoked still counts. A person revoked before
+  their hub ever connected counts too, since a revocation raises their
+  generation the same way.
 - `firstMarkedPeople`: of them, people whose hub marked a Slack message at
   least once.
 - `markedPeople1d` and `markedPeople7d`: of them, people whose hub marked a

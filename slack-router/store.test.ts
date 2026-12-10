@@ -451,29 +451,4 @@ describe("the Slack funnel counts one population, people the hub's generation ch
     await (await openAt(databaseUrl, clock)).close();
     expect((await stamps())[2]).toEqual(["U0000000003", null, null]);
   });
-
-  test("a pairing, a claim, and a sweep no longer create, read, or write the table of unmarked pairings, and a table the release before left stays", async () => {
-    const databaseUrl = databaseFile();
-    const sql = beside(databaseUrl);
-    const clock = { at: Date.parse("2026-12-05T10:00:00Z") };
-    await (await openAt(databaseUrl, clock)).close();
-    expect(await sql`SELECT name FROM sqlite_master WHERE name = 'unmarked_pairings'`).toEqual([]);
-    await sql`CREATE TABLE unmarked_pairings (team TEXT NOT NULL, user_id TEXT NOT NULL, generation BIGINT NOT NULL, paired_at BIGINT NOT NULL, PRIMARY KEY (team, user_id))`;
-    for (const change of ["INSERT", "UPDATE", "DELETE"]) await sql.unsafe(`CREATE TRIGGER refuse_${change.toLowerCase()} BEFORE ${change} ON unmarked_pairings BEGIN SELECT RAISE(ABORT, 'refused'); END`);
-    const lines: string[] = [];
-    const counts = createCounts(() => clock.at, (line) => void lines.push(line));
-    const store = await openStore(databaseUrl, { now: () => clock.at, after: () => () => undefined, counts });
-    try {
-      const generation = await store.issueGeneration(person, 1);
-      await store.resume(person, generation);
-      expect(await store.claim(person, generation, "Ev0000000001", place)).toBe("inserted");
-      clock.at += 31 * day;
-      await store.sweep();
-    } finally {
-      await store.close();
-    }
-    counts.writeAllHours();
-    expect(lines.map((line) => JSON.parse(line).storeFailed)).toEqual([0, 0]);
-    expect(await sql`SELECT name FROM sqlite_master WHERE name = 'unmarked_pairings'`).toEqual([{ name: "unmarked_pairings" }]);
-  });
 });

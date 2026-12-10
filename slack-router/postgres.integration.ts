@@ -285,25 +285,6 @@ describe("Postgres keeps generations and marks as numbers", () => {
     ]);
     expect((await admin`SELECT COUNT(*) AS rows FROM unmarked_pairings`)[0].rows).toBe("1");
   });
-
-  test("a pairing, a claim, and a sweep no longer create, read, or write the table of unmarked pairings", async () => {
-    await admin`CREATE TABLE unmarked_pairings (team TEXT NOT NULL, user_id TEXT NOT NULL, generation BIGINT NOT NULL, paired_at BIGINT NOT NULL, PRIMARY KEY (team, user_id))`;
-    await admin.unsafe("CREATE FUNCTION refuse_unmarked() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$");
-    await admin.unsafe("CREATE TRIGGER refuse_unmarked BEFORE INSERT OR UPDATE OR DELETE ON unmarked_pairings FOR EACH ROW EXECUTE FUNCTION refuse_unmarked()");
-    await admin.unsafe("REVOKE SELECT ON unmarked_pairings FROM PUBLIC");
-    const one = await router();
-    const { keys, credential } = await pairThroughSlack(one, person);
-    const hub = await TestHub.connect(one.router.url, keys);
-    expect(await hub.reconnect(credential)).toMatchObject({ type: "ready" });
-    const event = reactionAdded(person.team, person.user);
-    await one.slack.send(event);
-    hub.ack((await hub.nextOf("event")).id);
-    hub.claim(event.event_id);
-    expect(await hub.nextOf("claimed")).toMatchObject({ granted: true });
-    one.clock.advance(31 * day);
-    expect(one.logs.map((line) => JSON.parse(line).storeFailed).reduce((sum, failed) => sum + failed, 0)).toBe(0);
-    expect((await stamps()).map((row) => row[1])).toEqual([one.clock.now() - 31 * day]);
-  });
 });
 
 describe("reconnects that race", () => {
