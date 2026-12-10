@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { reactionAdded } from "./fake-slack.ts";
+import { hourReportBudgetMs } from "./hour-report.ts";
 import { connectPairedHub, startCaptureServer, startTestRouter, type TestRouter } from "./test-hub.ts";
 
 const hour = 60 * 60_000;
@@ -87,10 +88,9 @@ describe("the hourly Slack funnel event", () => {
     const posthog = capture();
     posthog.answerWith(401);
     const one = await router({ analytics: { key, url: posthog.url } });
-    const arrived = posthog.nextRequest();
+    const counted = one.clock.cleared(hourReportBudgetMs);
     one.clock.advance(hour);
-    await arrived;
-    await new Promise((settled) => setImmediate(settled));
+    await counted;
     posthog.answerWith(200);
     const next = posthog.nextRequest();
     one.clock.advance(hour);
