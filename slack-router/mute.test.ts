@@ -1698,16 +1698,24 @@ describe("a click on Unmute", () => {
     expect(edited(one).blocks).toEqual(message.blocks);
   });
 
-  test("on a status that changed since leaves it alone and says so privately, and an owner who turned visible replies off still unmutes", async () => {
+  test("on a status that changed since leaves it alone and says so privately", async () => {
     const { one, hub, id, mutedStatus, database } = await mutedFromStatus();
     expect(await write(hub, id, unmute())).toEqual({ ok: true });
     one.clock.advance(5_000);
     expect(await write(hub, id, status("newer"))).toEqual({ ok: true });
     await database`UPDATE muted_threads SET muted = 1`;
-    await database`UPDATE user_settings SET visible_replies = 0`;
     expect(await clicked(one, "chat.postEphemeral", () => one.slack.interact(unmuteClick(person.user, accessoryOf(mutedStatus.blocks).value ?? "", { message: mutedStatus })))).toBe(200);
     expect(await database`SELECT muted FROM muted_threads`).toEqual([{ muted: 0 }]);
     expect(one.slackApi.callsOf("chat.update")).toHaveLength(2);
+    expect(one.slackApi.callsOf("chat.postEphemeral").at(-1)?.args.text).toBe(unmuteText.unmuted);
+  });
+
+  test("by an owner who turned visible replies off unmutes the thread and leaves the status alone", async () => {
+    const { one, mutedStatus, database } = await mutedFromStatus();
+    await database`UPDATE user_settings SET visible_replies = 0`;
+    expect(await clicked(one, "chat.postEphemeral", () => one.slack.interact(unmuteClick(person.user, accessoryOf(mutedStatus.blocks).value ?? "", { message: mutedStatus })))).toBe(200);
+    expect(await database`SELECT muted FROM muted_threads`).toEqual([{ muted: 0 }]);
+    expect(one.slackApi.callsOf("chat.update")).toHaveLength(1);
     expect(one.slackApi.callsOf("chat.postEphemeral").at(-1)?.args.text).toBe(unmuteText.unmuted);
   });
 });
