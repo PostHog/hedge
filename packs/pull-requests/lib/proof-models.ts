@@ -32,7 +32,7 @@ export function reviewerRow(author: Family, env: Record<string, string | undefin
 export function verifyRow(author: Family, env: Record<string, string | undefined>) {
   const fallback = reviewerRow(author, env);
   const row = roleRow("verify", env);
-  return row && (otherFamily(row, author) || !otherFamily(fallback, author)) ? row : fallback;
+  return row && familyOf(row) !== undefined && (otherFamily(row, author) || !otherFamily(fallback, author)) ? row : fallback;
 }
 
 export function sameFamilyRow(author: Family, env: Record<string, string | undefined>) {

@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { addedLines, isLockfile } from "./pr-size.ts";
+import { startReview } from "./proof.ts";
 import { verifyRow } from "./proof-models.ts";
 import { rebloatWarning } from "./review-level.ts";
 import { checkout, cleanFixtures, fakeModel, graded, models, recordingModel, reviewJson } from "./proof-testing.ts";
@@ -51,7 +52,7 @@ test("custom reviewer command keeps its explicit display label for a pinned anti
 });
 
 test("lockfile additions do not trigger anti-overengineering and addedLines preserves tabs in pathnames", async () => {
-  const numstat = "400\t0\tpnpm-lock.yaml\tfeature.ts\0" + "50\t0\t\tleading-tab.ts\0" + "20\t0\t\0old.ts\0new.ts\0" + "600\t0\tpnpm-lock.yaml\0";
+  const numstat = "400\t0\tpnpm-lock.yaml\tfeature.ts\0" + "50\t0\t\tleading-tab.ts\0" + "20\t0\t\0old.ts\0new.ts\0" + "600\t0\tpnpm-lock.yaml\0" + "500\t0\tnpm-shrinkwrap.json\0";
   expect(addedLines(numstat, (path) => !isLockfile(path))).toBe(470);
 
   const pr = await checkout();
@@ -104,18 +105,46 @@ test("anti-overengineering runs at most once per PR across explicit, automatic, 
 
   const inflight = await checkout();
   inflight.pullRequestState({ body: graded("non-critical", "low") });
-  const inflightFirst = await inflight.commit("feature.ts", lines(10));
+  await inflight.commit("feature.ts", lines(400));
   await inflight.hedge("require", "--none", "--reason", "fixture");
-  fakeModel(inflight, "REVIEWER", "FINDINGS:\n- major | feature.ts:1 | wrong value | breaks caller | anchor: export const v0 = 0;\nCOVERED: feature.ts\n");
-  await inflight.hedge("review");
+  fakeModel(inflight, "REVIEWER", `${clean}\n`);
+  const reservedDir = reviewJson((await inflight.hedge("review")).output).directory as string;
   expect((await inflight.hedge("review", "--wait")).code).toBe(0);
-  await inflight.commit("feature.ts", lines(12, "y"));
-  writeFileSync(join(inflight.repository, "responses.md"), "1. fixed: a\n");
-  await inflight.hedge("respond", "--round", "1", "responses.md");
-  const finalDir = join(inflight.pullRequest, "reviews", "final-1");
-  mkdirSync(finalDir, { recursive: true });
-  writeFileSync(join(finalDir, "round.json"), JSON.stringify({ repository: "example/product", pr: 42, commit: inflightFirst, round: "final", read: 1, scope: "final", antiOverengineering: true }));
-  await expect(inflight.hedge("review", "--lens", "anti-overengineering")).rejects.toThrow("already ran in final read 1");
+  rmSync(join(reservedDir, "panel.json"), { force: true });
+  rmSync(join(reservedDir, "staged-panel.json"), { force: true });
+  rmSync(join(reservedDir, "findings.md"), { force: true });
+  await inflight.commit("feature.ts", lines(402, "y"));
+  await expect(inflight.hedge("review", "--lens", "anti-overengineering")).rejects.toThrow("already ran in round 1");
+
+  writeFileSync(join(reservedDir, "findings.md"), "No findings.\n");
+  await inflight.commit("feature.ts", lines(404, "z"));
+  inflight.choose("Run one more round");
+  const afterFallback = await inflight.hedge("review", "--override", `2026-10-25 "Run one more round"`);
+  expect(lensNames(afterFallback.output)).toEqual(["combined", "anti-overengineering"]);
+  expect((await inflight.hedge("review", "--wait")).code).toBe(0);
+
+  const variant = await checkout();
+  variant.pullRequestState({ body: graded("non-critical", "low") });
+  await variant.commit("feature.ts", lines(400));
+  await variant.hedge("require", "--none", "--reason", "fixture");
+  const upperRound = join(variant.home, ".local/state/hedge/proof/Example/Product/42/reviews/1");
+  mkdirSync(upperRound, { recursive: true });
+  writeFileSync(join(upperRound, "panel.json"), JSON.stringify({ lenses: [{ name: "anti-overengineering" }] }));
+  fakeModel(variant, "REVIEWER", `${clean}\n`);
+  const underLower = await variant.hedge("review");
+  expect(lensNames(underLower.output)).toEqual(["combined"]);
+  expect((await variant.hedge("review", "--wait")).code).toBe(0);
+
+  const race = await checkout();
+  const raceHead = await race.commit("feature.ts", lines(10));
+  await expect(startReview(race.home, { repository: "example/product", pr: 42, commit: raceHead }, {
+    scope: "full",
+    limits: { level: "low" },
+    lockBudget: async (_reviews, step) => step(),
+    now: () => new Date("2026-10-25T12:00:00Z"),
+    beforeReserve: async () => { throw new Error("claimed under lock"); },
+  })).rejects.toThrow("claimed under lock");
+  expect(readdirSync(join(race.pullRequest, "reviews"))).toEqual([]);
 });
 
 test("resuming a failed pre-upgrade low panel with anti-overengineering inside combined keeps the combined layout", async () => {
@@ -144,6 +173,8 @@ test("verifyRow honors the cross-family rule and routes submitted-fix verify rea
   expect(verifyRow("claude", { HEDGE_MODELS: JSON.stringify(models) }).model).toBe("review-model");
   const singleFamily = { HEDGE_MODELS: JSON.stringify([{ role: "review", work: "Review", provider: "claude", model: "base-claude", effort: "high" }, { role: "verify", work: "Verify", provider: "claude", model: "verify-claude", effort: "high" }]) };
   expect(verifyRow("claude", singleFamily).model).toBe("verify-claude");
+  const unusableVerify = { HEDGE_MODELS: JSON.stringify([{ role: "review", work: "Review", provider: "claude", model: "base-claude", effort: "high" }, { role: "verify", work: "Verify", provider: "antigravity", model: "non-cli", effort: "high" }]) };
+  expect(verifyRow("claude", unusableVerify).model).toBe("base-claude");
 
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical", "low") });
@@ -193,7 +224,10 @@ test("re-bloat note survives retry of a failed final read after a trim rebounds"
 
   pr.env.HEDGE_PROOF_REVIEWER = "cat >/dev/null; echo boom >&2; exit 1";
   await expect(pr.hedge("review", "--scope", "final", "--base", trimmedCommit)).rejects.toThrow("gave no findings");
+  const pendingRoundPath = join(pr.pullRequest, "reviews", "final-2", "round.json");
+  const pendingRound = JSON.parse(readFileSync(pendingRoundPath, "utf8")) as Record<string, unknown>;
+  writeFileSync(pendingRoundPath, JSON.stringify({ ...pendingRound, prAdded: 390 }));
   fakeModel(pr, "REVIEWER", "VERIFY:\n- closed final-1.1\n");
   const retried = await pr.hedge("review", "--scope", "final", "--base", trimmedCommit);
-  expect(retried.output).toContain("grew from 200 added lines (trimmed from 500) back to 380");
+  expect(retried.output).toContain("grew from 200 added lines (trimmed from 500) back to 390");
 });

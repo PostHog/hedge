@@ -26,17 +26,23 @@ export function prDirectory(home: string, { repository, pr }: PrRef) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || repository.split("/").some((part) => part === "." || part === "..")) throw new Error(`Invalid repository ${repository || "(none)"}. Use owner/name`);
   if (!Number.isSafeInteger(pr) || pr < 1) throw new Error("Use a positive PR number and a full commit SHA");
   const exact = join(ledgerRoot(home), repository, String(pr));
-  return existsSync(exact) ? exact : recordedSpelling(ledgerRoot(home), repository, String(pr)) ?? exact;
+  return existsSync(exact) ? exact : recordedSpellings(ledgerRoot(home), repository, String(pr))[0] ?? exact;
 }
 
-function recordedSpelling(root: string, repository: string, pr: string) {
+function recordedSpellings(root: string, repository: string, pr: string) {
   const [owner, name] = repository.toLowerCase().split("/");
   const variants = (directory: string, part: string) => (existsSync(directory) ? readdirSync(directory) : []).filter((entry) => entry.toLowerCase() === part).sort();
+  const found: string[] = [];
   for (const ownerSpelling of variants(root, owner!)) for (const nameSpelling of variants(join(root, ownerSpelling), name!)) {
     const directory = join(root, ownerSpelling, nameSpelling, pr);
-    if (existsSync(directory)) return directory;
+    if (existsSync(directory)) found.push(directory);
   }
-  return undefined;
+  return found;
+}
+
+export function reviewRoots(home: string, identity: ProofIdentity) {
+  const current = pullRequestDirectory(home, identity);
+  return [...new Set([...recordedSpellings(ledgerRoot(home), identity.repository, String(identity.pr)), current])].map((directory) => join(directory, "reviews"));
 }
 
 export function pullRequestDirectory(home: string, identity: ProofIdentity) {
