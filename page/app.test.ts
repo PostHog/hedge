@@ -9,7 +9,8 @@ import { engineRoot, fakeMachine, githubRepo, hedgeSetup, pushedAnswers, scripte
 import { cachedCheckout, isolateGit, sealCheckout, spawnGit, tempDirs } from "../src/testing/git.ts";
 import { buildSite, type SiteFiles } from "../scripts/build-page.ts";
 import { builtLesson, lessonMedia, withLessons } from "../src/testing/lessons.ts";
-import { isShown } from "../src/testing/page-dom.ts";
+import { isShown, readText } from "../src/testing/page-dom.ts";
+import { faqTopics } from "./faq.ts";
 import { t3Link } from "./prompt.ts";
 
 isolateGit();
@@ -1493,5 +1494,32 @@ describe("the add-pack builder of the extend route in a browser", () => {
     const copiedText = await window.navigator.clipboard.readText();
     expect(copiedText).toStartWith("Build a Hedge pack with me.");
     expect([copiedText, t3Prompt(window, "author")]).toEqual([text(window, "author-text"), copiedText]);
+  });
+});
+
+describe("the FAQ route in a browser", () => {
+  const faqs = faqTopics.flatMap((topic) => topic.faqs);
+  const item = (window: Window, id: string) => window.document.getElementById(id) as unknown as HTMLDetailsElement;
+  const openIds = (window: Window) => faqs.filter((faq) => item(window, faq.id).open).map((faq) => faq.id);
+
+  test("lists every question under its topic, closed, and a click on a question shows its short answer first", () => {
+    const window = visit("faq/index.html");
+    const headings = [...window.document.querySelectorAll(".faq-list h2")].map((heading) => heading.textContent);
+    expect(headings).toEqual(faqTopics.map((topic) => topic.title));
+    expect(openIds(window)).toEqual([]);
+    const first = item(window, faqs[0]!.id);
+    expect(first.querySelector("summary")!.textContent).toBe(faqs[0]!.question);
+    (first.querySelector("summary") as unknown as HTMLElement).click();
+    const plain = faqs[0]!.answer.replaceAll("`", "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
+    expect([first.open, readText(window.document.querySelector(`#${faqs[0]!.id} > summary + p`)!)]).toEqual([true, plain]);
+  });
+
+  test("an address that names a question opens that question, and so does a later change of the address", () => {
+    const [first, second] = [faqs[0]!.id, faqs[1]!.id];
+    const window = visit("faq/index.html", { url: `https://hedge.test/hedge-engine/faq/#${second}` });
+    expect(openIds(window)).toEqual([second]);
+    window.location.hash = first;
+    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+    expect(openIds(window).toSorted()).toEqual([first, second].toSorted());
   });
 });
