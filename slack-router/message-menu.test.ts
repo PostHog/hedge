@@ -337,7 +337,7 @@ describe("removing a Hedge message from the overflow menu", () => {
   test("refuses a teammate, a message Hedge did not post, and a click from another thread with a private note, and an outside user or a bot outright", async () => {
     const { one, replyBlocks } = await posted();
     expect(await noteAfter(one, () => one.slack.interact(menuClick(teammate.user, "remove", "1700000002.000200", replyBlocks)))).toBe(200);
-    expect(one.slackApi.callsOf("chat.postEphemeral").at(-1)?.args).toMatchObject({ channel, user: teammate.user, thread_ts: root, text: channelPostsText.notOwnMessage });
+    expect(one.slackApi.callsOf("chat.postEphemeral").at(-1)?.args).toMatchObject({ channel, user: teammate.user, thread_ts: root, text: "Only the person whose Hedge posted this message can remove it (within 32 days)." });
     expect(await noteAfter(one, () => one.slack.interact(menuClick(owner.user, "remove", "1700000099.000999", replyBlocks)))).toBe(200);
     expect(await noteAfter(one, () => one.slack.interact(menuClick(owner.user, "remove", "1700000002.000200", replyBlocks, { message: { ts: "1700000002.000200", thread_ts: "1700000000.000999", blocks: replyBlocks } })))).toBe(200);
     expect(notes(one)).toEqual([
@@ -362,8 +362,8 @@ describe("removing a Hedge message from the overflow menu", () => {
     expect(await noteAfter(one, remove)).toBe(200);
     expect(deletes(one)).toHaveLength(3);
     expect(notes(one)).toEqual([
-      [owner.user, channelPostsText.removeUnconfirmed],
-      [owner.user, channelPostsText.removeFailed],
+      [owner.user, "Slack did not confirm whether this message was removed. Check the thread before you try again."],
+      [owner.user, "Hedge could not remove this message. Try again in a minute."],
     ]);
   });
 
