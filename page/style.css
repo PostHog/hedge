@@ -539,8 +539,8 @@ html.js .tray .prompt[data-collapsed="true"] pre { max-height: calc(5 * 1.68em +
 .wf-opt-box { margin-top: 18px; padding: 14px 18px; border-radius: 16px; border: 1.5px dashed var(--line-strong); background: color-mix(in srgb, var(--surface) 55%, var(--bg)); }
 .wf-opt-box > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-height: 32px; font-family: var(--f-brand); font-weight: 700; font-size: 1rem; color: var(--fg); }
 .wf-opt-note { font: 500 0.85rem/1.3 var(--f-body); color: var(--muted); margin-right: auto; }
-.wf-opt-box > summary::after { content: ""; display: inline-block; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: translateY(-2px) rotate(45deg); transition: transform 0.15s; }
-.wf-opt-box[open] > summary::after { transform: translateY(2px) rotate(-135deg); }
+.wf-opt-box > summary::after, .faq > summary::after { content: ""; display: inline-block; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: translateY(-2px) rotate(45deg); transition: transform 0.15s; }
+.wf-opt-box[open] > summary::after, .faq[open] > summary::after { transform: translateY(2px) rotate(-135deg); }
 .wf-opt-box[open] > summary { margin-bottom: 14px; }
 
 .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
@@ -561,8 +561,7 @@ details > summary::-webkit-details-marker { display: none; }
 .faq-topic h2 { margin-bottom: 4px; }
 .faq { background: var(--surface); border: 1.5px solid var(--line-strong); border-radius: 14px; padding: 0 20px; scroll-margin-top: 90px; }
 .faq > summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 52px; padding-block: 12px; font-family: var(--f-brand); font-weight: 700; font-size: 1.02rem; color: var(--fg); }
-.faq > summary::after { content: ""; flex: none; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: translateY(-2px) rotate(45deg); transition: transform 0.15s; }
-.faq[open] > summary::after { transform: translateY(2px) rotate(-135deg); }
+.faq > summary::after { flex: none; }
 .faq > p { margin-bottom: 12px; color: var(--muted); line-height: 1.55; text-wrap: pretty; }
 .faq > p:last-child { margin-bottom: 18px; }
 .faq > .faq-short { color: var(--fg); font-weight: 500; }

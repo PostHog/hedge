@@ -427,7 +427,7 @@ function faqAnswers() {
   if (!document.querySelector("details.faq")) return;
   const openAddressed = () => {
     const target = addressedTarget();
-    if (target instanceof HTMLDetailsElement && target.classList.contains("faq")) target.open = true;
+    if (target instanceof HTMLDetailsElement) target.open = true;
   };
   openAddressed();
   window.addEventListener("hashchange", openAddressed);

@@ -9,7 +9,7 @@ import { engineRoot, fakeMachine, githubRepo, hedgeSetup, pushedAnswers, scripte
 import { cachedCheckout, isolateGit, sealCheckout, spawnGit, tempDirs } from "../src/testing/git.ts";
 import { buildSite, type SiteFiles } from "../scripts/build-page.ts";
 import { builtLesson, lessonMedia, withLessons } from "../src/testing/lessons.ts";
-import { isShown, readText } from "../src/testing/page-dom.ts";
+import { isShown } from "../src/testing/page-dom.ts";
 import { faqTopics } from "./faq.ts";
 import { t3Link } from "./prompt.ts";
 
@@ -1502,16 +1502,15 @@ describe("the FAQ route in a browser", () => {
   const item = (window: Window, id: string) => window.document.getElementById(id) as unknown as HTMLDetailsElement;
   const openIds = (window: Window) => faqs.filter((faq) => item(window, faq.id).open).map((faq) => faq.id);
 
-  test("lists every question under its topic, closed, and a click on a question shows its short answer first", () => {
+  test("lists every question under its topic, closed, with its short answer first inside it", () => {
     const window = visit("faq/index.html");
     const headings = [...window.document.querySelectorAll(".faq-list h2")].map((heading) => heading.textContent);
     expect(headings).toEqual(faqTopics.map((topic) => topic.title));
     expect(openIds(window)).toEqual([]);
-    const first = item(window, faqs[0]!.id);
-    expect(first.querySelector("summary")!.textContent).toBe(faqs[0]!.question);
-    (first.querySelector("summary") as unknown as HTMLElement).click();
-    const plain = faqs[0]!.answer.replaceAll("`", "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
-    expect([first.open, readText(window.document.querySelector(`#${faqs[0]!.id} > summary + p`)!)]).toEqual([true, plain]);
+    for (const faq of faqs) {
+      const plain = faq.answer.replaceAll("`", "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
+      expect([window.document.querySelector(`#${faq.id} > summary`)!.textContent, window.document.querySelector(`#${faq.id} > summary + p`)!.textContent]).toEqual([faq.question, plain]);
+    }
   });
 
   test("an address that names a question opens that question, and so does a later change of the address", () => {
