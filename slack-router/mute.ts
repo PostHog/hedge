@@ -16,7 +16,7 @@ export const muteText = {
 };
 export const unmuteText = {
   notOwner: "Only the person who started this Hedge thread can unmute it.",
-  unmuted: "Unmuted Hedge in this thread. Mention Hedge here to have its T3 thread post again.",
+  unmuted: "Unmuted Hedge in this thread. Mention Hedge in the thread to have its T3 thread post again.",
   expired: "That Unmute button has expired. Choose Mute in this thread from the ... menu of a Hedge reply here to get a new one.",
 };
 export const mutedSuffix = " · Muted";
@@ -183,7 +183,8 @@ export function createMuteClicks({ team, key, store, slack, counts, now, monoton
   const confirmUnmute = (click: Click, unmuting: ClickUnmuting, epoch: number) => {
     if (unmuting === "unpaired" || unmuting === "duplicate") return;
     optional(async (signal) => {
-      if (!(await redraw(click, { muted: false, epoch }, signal))) await say(click, click.button.place.user, unmuteText.unmuted, signal);
+      await redraw(click, { muted: false, epoch }, signal);
+      await say(click, click.button.place.user, unmuteText.unmuted, signal);
     });
   };
 

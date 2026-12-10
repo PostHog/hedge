@@ -1632,11 +1632,11 @@ describe("a click on Unmute", () => {
     const unmuteButton = accessoryOf(mutedStatus.blocks);
     expect([unmuteButton.action_id, unmuteButton.text?.text]).toEqual(["hedge_unmute_thread", "Unmute"]);
     expect(mutedStatus.text).toBe(`${message.text} · Muted`);
-    expect(await clicked(one, "chat.update", () => one.slack.interact(unmuteClick(person.user, unmuteButton.value ?? "", { message: mutedStatus })))).toBe(200);
+    expect(await clicked(one, "chat.postEphemeral", () => one.slack.interact(unmuteClick(person.user, unmuteButton.value ?? "", { message: mutedStatus })))).toBe(200);
     expect(await database`SELECT muted, epoch FROM muted_threads`).toEqual([{ muted: 0, epoch: start }]);
     expect(one.slackApi.callsOf("chat.update").at(-1)?.args).toMatchObject({ channel: "C0000000001", ts: statusTs, text: message.text });
     expect(edited(one).blocks).toEqual(message.blocks);
-    expect(one.slackApi.callsOf("chat.postEphemeral")).toEqual([]);
+    expect(one.slackApi.callsOf("chat.postEphemeral").map((call) => call.args)).toEqual([expect.objectContaining({ channel: "C0000000001", user: person.user, text: unmuteText.unmuted })]);
     expect(await write(hub, id, { action: "post", text: "hi" })).toEqual({ ok: true });
     expect(await clicked(one, "chat.postEphemeral", () => one.slack.interact(muteClick(team, person.user, buttonOf(key, 0, 0), "1700000006.000100", fromEphemeral)))).toBe(200);
     expect(one.slackApi.callsOf("chat.postEphemeral").at(-1)?.args.text).toBe(muteText.stale);
