@@ -168,6 +168,17 @@ describe("without a yes, nothing leaves the machine", () => {
     expect(existsSync(installSpoolPath(home))).toBe(false);
   });
 
+  test("a run that started on a single machine and resumes after it became a node records nothing more", async () => {
+    const home = temp.make("home-");
+    expect((await setUp(home, [...chat, "--share-usage", "on"], [], { applyExit: 1 })).code).toBe(1);
+    const profile = join(JSON.parse(readFileSync(join(home, ".config/hedge/machine.json"), "utf8")).profileDir, "hedge.json");
+    const name = JSON.parse(readFileSync(join(home, ".config/hedge/machine.json"), "utf8")).name as string;
+    writeFileSync(profile, JSON.stringify({ ...JSON.parse(readFileSync(profile, "utf8")), hub: "hub-1", devboxes: [name] }));
+    await setUp(home, chat, [], { applyExit: 1 });
+    await setUp(home, chat);
+    expect(existsSync(installSpoolPath(home))).toBe(false);
+  });
+
   test("DO_NOT_TRACK turns sharing off before a setup step that fails, so the failed run sends nothing", async () => {
     const home = temp.make("home-");
     expect((await hedge(home, ["share-usage", "on"])).code).toBe(0);

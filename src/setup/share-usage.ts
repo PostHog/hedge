@@ -27,7 +27,7 @@ export type SetupUsageOptions = {
 };
 
 export function setupUsage(options: SetupUsageOptions) {
-  let started = options.resumed;
+  let started = options.resumed && !options.besideHub;
   let unsaved = false;
   const sleep = (ms: number) => Bun.sleep(ms);
   const record = async (event: string, properties: Record<string, unknown>, change?: Parameters<typeof recordInstallEvent>[7]) => {
