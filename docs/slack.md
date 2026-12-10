@@ -538,9 +538,9 @@ Slack apps, then run `hedge slack-trigger pair` again.
 
 The shared app's `:eyes:` holds nothing back. A capture gets the shared app's
 `:brain:` as soon as the hub takes it, not `:eyes:`, and then the private
-reply with the note's link. The hub takes the `:brain:` back when the capture
-fails. The hub that started a thread remembers the start for 31 days, so
-within that time it starts nothing more from the message.
+reply with the note's link, or with why the capture failed. The hub that
+started a thread remembers the start for 31 days, so within that time it
+starts nothing more from the message.
 
 Then the trigger claims the mark from the router. The router grants the claim
 only to the hub that holds your route, and then passes that mark to no other

@@ -102,7 +102,7 @@ describe("writes reach Slack only through a hub's own fresh mark", () => {
     one.slackApi.answerBot("reactions.add", { ok: false, error: "already_reacted" });
     expect(await write(hub, id, { action: "react", emoji: "brain" })).toEqual({ ok: true });
     one.slackApi.answerBot("reactions.remove", { ok: false, error: "no_reaction" });
-    expect(await write(hub, id, { action: "unreact", emoji: "brain" })).toEqual({ ok: true });
+    expect(await write(hub, id, { action: "unreact", emoji: "hourglass_flowing_sand" })).toEqual({ ok: true });
   });
 
   test("a hub cannot write with an id it never claimed, another person's mark, or a mark past its 25 hours, and Slack hears nothing", async () => {

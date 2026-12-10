@@ -928,13 +928,11 @@ async function saveToContext(trigger: Trigger, key: string, capture: Capture, de
   } catch (error) {
     if (error instanceof MarkUnconfirmed) {
       if (error.gone) updateState(deps.statePath, (state) => void (state.pending[key]?.trigger.mark.at === trigger.mark.at && delete state.pending[key]));
-      await feedback.unreact(capturedEmoji);
       return void deps.log(`${key}: ${error.message}, so ${error.gone ? "it saves nothing" : "it waits for the next check of the mark"}`);
     }
     if (deps.stop?.aborted) return void deps.log(`${key}: the hub stopped while it saved the thread, so it saves it once it starts again`);
     deps.log(`${key}: capture failed: ${(error as Error).message}`);
     updateState(deps.statePath, (state) => void (state.pending[key]?.trigger.mark.at === trigger.mark.at && delete state.pending[key]));
-    await feedback.unreact(capturedEmoji);
     return { thread, parts: [{ text: `:${emoji}: Could not save this to your context library: ${inTheHubLog}. React again to retry.` }] };
   }
 }

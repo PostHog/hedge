@@ -819,7 +819,7 @@ describe("a capture through the shared source", () => {
     expect([stopped.captured.length, stopped.told(), again.captured.length]).toEqual([0, [], 1]);
   });
 
-  test("that failed is not done, so the bot takes its :brain: back, the owner can react again, keeps the failure's reason on the hub, and a note on a host the router does not link shows as its title", async () => {
+  test("that failed is not done, the bot keeps its :brain:, the owner can react again, keeps the failure's reason on the hub, and a note on a host the router does not link shows as its title", async () => {
     let calls = 0;
     const failingOnce: Capture = async () => {
       if (++calls === 1) throw new Error("the push failed");
@@ -831,7 +831,7 @@ describe("a capture through the shared source", () => {
 
     expect(outcomes).toEqual(["accepted", "accepted"]);
     expect(logged).toContain("C1:1700000000.000100:capture: capture failed: the push failed");
-    expect(written.filter((one) => one.action !== "ephemeral").map((one) => [one.action, "emoji" in one ? one.emoji : ""])).toEqual([["react", "brain"], ["unreact", "brain"], ["react", "brain"]]);
+    expect(written.filter((one) => one.action !== "ephemeral").map((one) => [one.action, "emoji" in one ? one.emoji : ""])).toEqual([["react", "brain"], ["react", "brain"]]);
     expect(told()).toEqual([
       ":brain: Could not save this to your context library: the hub log has the reason. React again to retry.",
       ":brain: Added Checkout in your context library (`notes/checkout.md`). It updates as the thread gets replies.",
