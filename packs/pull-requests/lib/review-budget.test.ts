@@ -413,20 +413,20 @@ test("at review level high --lens adds to the level's lenses and never repeats o
   fakeModel(pr, "REVIEWER", "FINDINGS:\n(none)\nCOVERED: feature.ts\n");
 
   const started = await pr.hedge("review", "--lens", "security");
-  expect(lensNames(started.output)).toEqual(["security", "fresh-eyes", "correctness", "risk", "design", "anti-overengineering"]);
+  expect(lensNames(started.output)).toEqual(["security", "fresh-eyes", "correctness", "risk"]);
   expect(started.output).toContain("Review level: high with a danger read (derived: merge-risk grade high, Tier critical)");
 });
 
-test("at review level high the anti-overengineering lens stays out when its setting is off", async () => {
+test("anti-overengineering stays out when its setting is off even at 400 added lines", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("critical (b)", "high") });
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "pull-requests.antiOverengineering": "off" });
-  await pr.commit("feature.ts", "export const greet = (name: string) => name;\n");
+  await pr.commit("feature.ts", Array.from({ length: 400 }, (_, i) => `export const v${i} = ${i};`).join("\n") + "\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   fakeModel(pr, "REVIEWER", "FINDINGS:\n(none)\nCOVERED: feature.ts\n");
 
   const started = await pr.hedge("review");
-  expect(lensNames(started.output)).toEqual(["fresh-eyes", "correctness", "risk", "design", "security"]);
+  expect(lensNames(started.output)).toEqual(["fresh-eyes", "correctness", "risk", "security"]);
 });
 
 test("each reviewer runs without the user's harness, and its token use lands in lenses/<lens>.json and round.json", async () => {

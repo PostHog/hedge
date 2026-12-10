@@ -70,7 +70,7 @@ async function readTo(pr: Checkout, path: string, reads: number) {
   return ["review", "--scope", "final", "--base", base];
 }
 
-const highPanel = ["fresh-eyes", "correctness", "risk", "design", "anti-overengineering", "security"];
+const highPanel = ["fresh-eyes", "correctness", "risk", "security"];
 const bypassLine = "For a changed guard, scrubber or parser, list its bypass classes. Report each class the code lets through, with the input.";
 const lensesOf = (output: string) => reviewJson(output).lenses.map(({ name }: { name: string }) => name);
 const level = async (pr: Checkout) => (await pr.hedge("level")).output.split("\n")[0]!;
