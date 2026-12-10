@@ -850,7 +850,7 @@ describe("a click on Mute", () => {
 
   test("by an owner who is no longer paired stores nothing", async () => {
     const { one, value, database } = await muted();
-    await database`UPDATE user_settings SET min_generation = 0`;
+    expect(await revokePerson(database, person, one.clock.now())).toBe(true);
     expect((await one.slack.interact(muteClick(team, person.user, value, "1700000002.000100", { message: undefined }))).status).toBe(200);
     expect(await database`SELECT * FROM muted_threads`).toEqual([]);
     expect(logged(one)).toMatchObject({ "mute denied": 1 });
