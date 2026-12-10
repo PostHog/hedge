@@ -649,5 +649,5 @@ export async function beforeDeadline(check: () => Promise<string | undefined>, d
 
 export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Threads(home)): GateIO {
   const thread = env.T3CODE_THREAD_ID;
-  return { ...githubGateIO(env, threads, githubApi(env), () => hubLedger(home, env).read()), words: async () => thread ? t3ThreadWords(home, true)(thread) : [] };
+  return { ...githubGateIO(env, threads, githubApi(env), () => hubLedger(home, env).read(), home), words: async () => thread ? t3ThreadWords(home, true)(thread) : [] };
 }

@@ -122,7 +122,7 @@ export function launcher(deps: SlackCommandDeps, run: Run): Launch {
   const nodes = nodesOf(deps.env);
   if (nodes.length) return launchOnNodes(nodes, run, () => takeTurn(triggerState(deps)));
   if (optionalStringSetting("hub.boxTemplate", deps.env) !== undefined) return launchOnBox(join(deps.env.HEDGE_ENGINE_DIR ?? "", "hedge"), run);
-  return launchHere(deps.threads, roomHere(deps), sendHere(deps));
+  return launchHere(deps.threads, roomHere(deps), deps.home, sendHere(deps));
 }
 
 export const revokeDiagnostic = (exits: string[]) => `T3 auth session revoke failed: ${exits.join(", ")}`;
@@ -533,7 +533,7 @@ async function checkPairing(deps: SlackCommandDeps): Promise<number> {
 async function launchFromStdin(deps: SlackCommandDeps): Promise<number> {
   const request = JSON.parse(await deps.readStdin()) as Partial<LaunchRequest>;
   if (typeof request.title !== "string" || typeof request.prompt !== "string" || typeof request.commandId !== "string") throw new Error("hedge slack-trigger launch reads {\"title\", \"prompt\", \"commandId\"} as JSON on standard input");
-  const launched = await launchHere(deps.threads, roomHere(deps))({ title: request.title, prompt: request.prompt, commandId: request.commandId, replay: request.replay === true, ...(typeof request.modelRole === "string" ? { modelRole: request.modelRole } : {}) });
+  const launched = await launchHere(deps.threads, roomHere(deps), deps.home)({ title: request.title, prompt: request.prompt, commandId: request.commandId, replay: request.replay === true, ...(typeof request.modelRole === "string" ? { modelRole: request.modelRole } : {}) });
   if ("failed" in launched) return deps.print(JSON.stringify({ failed: launched.failed, ...(launched.reachedT3 ? { reachedT3: true } : {}), ...(launched.noRoom ? { noRoom: true } : {}) })), 1;
   deps.print(JSON.stringify({ threadId: launched.threadId, ...(launched.url ? { url: launched.url } : {}) }));
   return 0;

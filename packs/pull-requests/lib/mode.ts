@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { resolvedSettings } from "../../base/lib/settings.ts";
+import { slackStarted, slackStartedName } from "../../base/lib/slack-started.ts";
 import { answeredCap, matchThread, t3CliRunner, withT3Session, type ShellThread } from "../../base/lib/t3/index.ts";
 import { sameThread, validEvent, type Env, type LedgerEvent, type ModeGrant, type RepoGrant } from "./decision-ledger.ts";
 import { normalized } from "./proof-answers.ts";
@@ -199,21 +200,40 @@ export type ThreadMode = { of: (repository?: string) => ResolvedMode };
 
 export const noGrant: ResolvedMode = { mode: "supervised", from: "no grant for this thread or its repository" };
 
-export function threadMode(own: ResolvedMode | undefined, { events = [] }: { events?: LedgerEvent[] } = {}): ThreadMode {
-  return { of: (repository?: string) => own ?? repoGrantOf(events, repository) ?? noGrant };
+const strictness = (mode: Mode) => modes.indexOf(mode);
+export const stricter = (a: Mode, b: Mode) => strictness(a) <= strictness(b) ? a : b;
+
+export const slackCeiling: Mode = "auto";
+const heldFromSlack =`held at mode ${slackCeiling}, because Slack started this thread or a thread before it`;
+export const slackHeld = (mode: Mode, fromSlack: boolean): Mode => fromSlack ? stricter(mode, slackCeiling) : mode;
+
+const among = (started: Set<string>, chain: string[]) => chain.some((link) => started.has(slackStartedName(link)));
+export const slackStartedAmong = async (home: string, chain: string[]) => among(await slackStarted(home), chain);
+
+export async function startedFromSlack(home: string, events: LedgerEvent[], thread: string | undefined, threads: ReadThreads): Promise<boolean> {
+  if (!thread || !events.some((event) => event.type === "mode" && event.mode === "full")) return false;
+  const started = await slackStarted(home);
+  return started.size > 0 && (among(started, [thread]) || among(started, await chainOf(thread, threads)));
+}
+
+export function threadMode(own: ResolvedMode | undefined, { events = [], fromSlack }: { events?: LedgerEvent[]; fromSlack: boolean }): ThreadMode {
+  return {
+    of: (repository?: string) => {
+      const resolved = own ?? repoGrantOf(events, repository) ?? noGrant;
+      const mode = slackHeld(resolved.mode, fromSlack);
+      return mode === resolved.mode ? resolved : { ...resolved, mode, from: `${resolved.from}, ${heldFromSlack}` };
+    },
+  };
 }
 
 export type Modes = (repository?: string) => Promise<ResolvedMode>;
 
-export function commandModes(env: Env, ledger: () => Promise<LedgerEvent[]>, threads: ReadThreads): Modes {
+export function commandModes(env: Env, ledger: () => Promise<LedgerEvent[]>, threads: ReadThreads, home: string): Modes {
   const thread = env.T3CODE_THREAD_ID || undefined;
-  let read: Promise<{ events: LedgerEvent[]; own?: ResolvedMode }> | undefined;
-  const grants = () => read ??= readModeLedger(env, ledger).then(async (events) => ({ events, own: await grantOf(events, thread, threads) }));
-  return async (repository) => { const { events, own } = await grants(); return threadMode(own, { events }).of(repository); };
+  let read: Promise<{ events: LedgerEvent[]; own?: ResolvedMode; fromSlack: boolean }> | undefined;
+  const grants = () => read ??= readModeLedger(env, ledger).then(async (events) => ({ events, own: await grantOf(events, thread, threads), fromSlack: await startedFromSlack(home, events, thread, threads) }));
+  return async (repository) => { const { events, own, fromSlack } = await grants(); return threadMode(own, { events, fromSlack }).of(repository); };
 }
-
-const strictness = (mode: Mode) => modes.indexOf(mode);
-export const stricter = (a: Mode, b: Mode) => strictness(a) <= strictness(b) ? a : b;
 
 const asked = (kind: string, question: string) => new RegExp(`^which mode should ${kind} (\\S+) run in\\?`, "i").exec(question.replace(/[`"“”‘’']/g, "").trim())?.[1];
 export const askedFor = (question: string) => asked("thread", question.replace(/\*/g, ""));

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { markSlackStarted } from "../../base/lib/slack-started.ts";
 import type { ShellThread } from "../../base/lib/t3/index.ts";
 import { startT3Stub } from "../../../src/integrations/t3/testing.ts";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
@@ -31,6 +32,7 @@ type Machine = {
   ledger?: "unreadable";
   passes?: Target[];
   events?: LedgerEvent[];
+  slackStarted?: string[];
 };
 
 const agentGap = ({ repository, pr }: Target): LedgerEvent => ({
@@ -82,6 +84,7 @@ async function machine(given: Machine, reviewTargets: Target[] = []) {
   const passes = given.passes ?? [product];
   for (const event of [...passes.flatMap((target) => [agentGap(target), onEndPass(target, head)]), ...given.grants ?? [], ...given.events ?? []]) appendFileSync(ledgerPath(pr.home), `${JSON.stringify(event)}\n`);
   if (given.ledger === "unreadable") { rmSync(ledgerPath(pr.home)); mkdirSync(ledgerPath(pr.home)); }
+  for (const started of given.slackStarted ?? []) await markSlackStarted(pr.home, started);
   const reads = { onThreads: async () => {} };
   const threads = async () => {
     await reads.onThreads();
@@ -197,6 +200,34 @@ describe("the mode that hedge mode show, the proof and decision commands, and th
     ["no thread id and no grant, with every mode setting at full", { session: everyFull, thread: null }, { show: ["supervised", noGrant], commands: "supervised", hook: "supervised" }],
   ])("%s", async (_name, given, expected) => {
     expect(await threePlaces(given)).toEqual(expected);
+  });
+});
+
+const heldFromSlack = "held at mode auto, because Slack started this thread or a thread before it";
+const lane = [thread("conductor"), thread("thread-1", "conductor")];
+
+describe("a thread that Slack started, and each thread it starts, never runs in mode full", () => {
+  test.each<[string, Machine, { show: string | string[]; commands: string; hook: string }]>([
+    ["its own full grant counts as mode auto", { slackStarted: ["thread-1"], ...heard("full") }, { show: ["auto", `${granted()}, ${heldFromSlack}`], commands: "auto", hook: "auto" }],
+    ["its own full grant counts as mode auto, also with T3 down", { slackStarted: ["thread-1"], threads: "unreadable", grants: [grant("full")] }, { show: ["auto", `${granted()}, ${heldFromSlack}`], commands: "auto", hook: "auto" }],
+    ["a full grant for its repository counts as mode auto", { slackStarted: ["thread-1"], events: [repoGrant("full", "example/product")] }, { show: ["auto", `${forRepo("example/product")}, ${heldFromSlack}`], commands: "auto", hook: "auto" }],
+    ["a lane it started takes a full grant for the repository as mode auto", { slackStarted: ["conductor"], threads: lane, events: [repoGrant("full", "example/product")] }, { show: ["auto", `${forRepo("example/product")}, ${heldFromSlack}`], commands: "auto", hook: "auto" }],
+    ["a lane it started with its own full grant gives no mode while T3 cannot give the lineage", { slackStarted: ["conductor"], threads: "unreadable", grants: [grant("full")] }, { show: noLineage("T3 is down"), commands: noLineage("T3 is down"), hook: hookStops(noLineage("T3 is down")) }],
+    ["its stricter grant stays as it is", { slackStarted: ["thread-1"], grants: [grant("supervised")], events: [repoGrant("full", "example/product")] }, { show: ["supervised", granted()], commands: "supervised", hook: "supervised" }],
+    ["a thread the user started keeps mode full while Slack started another thread", { slackStarted: ["other"], ...heard("full") }, { show: ["full", granted()], commands: "full", hook: "full" }],
+    ["its mark counts for either T3 id form of the thread", { slackStarted: ["env:thread-1"], ...heard("full") }, { show: ["auto", `${granted()}, ${heldFromSlack}`], commands: "auto", hook: "auto" }],
+  ])("%s", async (_name, given, expected) => {
+    expect(await threePlaces(given)).toEqual(expected);
+  });
+
+  test("set refuses mode full for it and for a lane it started, and records nothing", async () => {
+    const at = await machine({ slackStarted: ["conductor"], threads: lane, cards: [card("full"), card("full", "thread-1", "conductor"), card("auto")] });
+    const set = (mode: Mode, ...args: string[]) => modeCommand(["set", mode, "--words", `2026-10-25 "mode ${mode}"`, ...args], { home: at.pr.home, cwd: at.pr.repository, env: at.pr.env, print: () => {}, threads: at.threads, threadWords: at.words });
+    const before = readFileSync(ledgerPath(at.pr.home), "utf8");
+    await expect(set("full", "--thread", "thread-1")).rejects.toThrow("Slack started thread thread-1 or a thread before it, so it runs in mode auto at most");
+    await expect(set("full", "--thread", "conductor", "--for", "thread-1")).rejects.toThrow("Slack started thread thread-1 or a thread before it, so it runs in mode auto at most");
+    expect(readFileSync(ledgerPath(at.pr.home), "utf8")).toBe(before);
+    expect(await set("auto", "--thread", "thread-1")).toBe(0);
   });
 });
 

@@ -1,7 +1,7 @@
 import { appendHeard, answeredAt, heardInThread, ledgerOf, type DecisionContext } from "./decision-cli.ts";
 import { runIn } from "./pr-ci.ts";
 import { isScope, sameThread, thisMachine, type ModeGrant, type RepoGrant } from "./decision-ledger.ts";
-import { askedFor, chainOf, covers, grantedBy, grantFor, grantOf, isMode, isRepoGrant, modeChoices, modeLabel, modeLine, modeQuestion, modes, newerGrant, NoMode, readModeLedger, readShownLedger, savingReads, lastReadLimitHours, newestRepoGrants, repoAskedFor, repoFullDisclosure, repoModeQuestion, repoQuestionStart, disclosesFull, stricter, t3Threads, threadMode, type Mode, type ReadThreads } from "./mode.ts";
+import { askedFor, chainOf, covers, grantedBy, grantFor, grantOf, isMode, isRepoGrant, modeChoices, modeLabel, modeLine, modeQuestion, modes, newerGrant, NoMode, readModeLedger, readShownLedger, savingReads, lastReadLimitHours, newestRepoGrants, repoAskedFor, repoFullDisclosure, repoModeQuestion, repoQuestionStart, disclosesFull, slackCeiling, slackStartedAmong, startedFromSlack, stricter, t3Threads, threadMode, type Mode, type ReadThreads } from "./mode.ts";
 
 export type ModeContext = DecisionContext & { threads?: ReadThreads; repository?: () => string | undefined };
 
@@ -35,6 +35,9 @@ Words they type, such as "mode full", start the mode's skill, which asks this qu
 --for applies the answer to a thread that thread --thread started, such as a lane, and the question must name that
 thread. A thread that another thread started inherits its mode until a grant of its own. A thread that starts on its
 own, such as a side fix, takes the repository grant. An older answer never replaces a newer grant.
+
+A thread that Slack started, and each thread it starts, runs in mode auto at most, because text from Slack that the
+user did not write can steer it. set refuses mode full for it, and a Full grant that would reach it counts as mode auto.
 
 --repo records the user's answer for a repository scope: owner/name, owner/* or *. Ask "Which mode should repository
 \`<scope>\` run in? Full merges pull requests in every repository this scope covers on its own, also where a repository
@@ -82,7 +85,7 @@ async function show(parsed: Parsed, context: ModeContext) {
   const named = parsed.options.get("--repo");
   if (named !== undefined && (!isScope(named) || named.includes("*"))) throw new Error(`--repo takes owner/name, not ${named}. Run hedge mode --help`);
   const repository = named ?? checkoutRepository(context);
-  const resolved = threadMode(own, { events }).of(repository);
+  const resolved = threadMode(own, { events, fromSlack: await startedFromSlack(context.home, events, thread, threadsOf(context)) }).of(repository);
   context.print(`${modeLine(resolved.mode)}\nfrom: ${resolved.from}\nrepository: ${repository ?? "unknown"}\nlabel: ${modeLabel(resolved.mode)}${lastRead ? `\nledger: ${lastRead}` : ""}`);
   return 0;
 }
@@ -110,6 +113,8 @@ async function set(parsed: Parsed, context: ModeContext) {
   if (!sameThread(target, thread) && !chain.some((link) => sameThread(link, thread))) {
     throw new Error(`Thread ${target} was not started by thread ${thread}, so the user's answer there does not reach it. Ask in thread ${target}`);
   }
+  const fromSlack = await slackStartedAmong(context.home, chain);
+  if (fromSlack && mode === "full") throw new Error(`Slack started thread ${target} or a thread before it, so it runs in mode ${slackCeiling} at most: text from Slack that the user did not write can steer it. Record nothing. For mode full, the user starts a thread themselves`);
   const ledger = savingReads(context.home, ledgerOf(context), clockOf(context));
   const grant: ModeGrant = { type: "mode", mode, for: target, words, thread: heard.thread, message: heard.id, machine: thisMachine(context.env), at: answeredAt(heard) };
   const events = await ledger.read();
@@ -118,7 +123,7 @@ async function set(parsed: Parsed, context: ModeContext) {
   if (newer && lost) throw new Error(`T3 gives no lineage for thread ${target}, and the ledger holds a grant for thread ${newer.for} in mode ${newer.mode}, as new as this answer or newer. Without the lineage hedge cannot tell an ancestor's grant from another, so only an answer newer than every grant switches it; ${ask}`);
   if (newer) throw new Error(`Thread ${target} runs in mode ${newer.mode} on an answer of ${newer.at.slice(0, 10)} in thread ${newer.thread}, newer than this one or as new and stricter. Only a newer answer switches it; ${ask}`);
   const recorded = same ? events : await appendHeard(ledger, grant);
-  const now = grantFor(recorded, chain)?.mode ?? threadMode(await grantOf(recorded, target, threadsOf(context))).of().mode;
+  const now = grantFor(recorded, chain)?.mode ?? threadMode(await grantOf(recorded, target, threadsOf(context)), { fromSlack }).of().mode;
   context.print(`${modeLine(now)} for thread ${target}${same ? `, the answer for mode ${mode} already recorded` : now === mode ? "" : `, as a grant recorded while this answer was written decides over the answer for mode ${mode}`}\nlabel: ${modeLabel(now)}. Put it on the thread's tracking issue in place of the other mode labels.`);
   return 0;
 }
