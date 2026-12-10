@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { main } from "../cli.ts";
 import { isolateGit, tempDirs } from "../testing/git.ts";
 import { engineRoot, fakeMachine, scripted } from "../setup/testing.ts";
@@ -66,6 +66,20 @@ describe("hedge setup asks to share usage with the Hedge team", () => {
     expect(started!.properties).toMatchObject({ distinct_id: install(home).installId, os: "linux", role: "single", $lib: "hedge", $process_person_profile: false });
     expect(finished!.properties).toMatchObject({ distinct_id: install(home).installId, posthog_team_pack: false, packs: expect.arrayContaining(["base", "pull-requests"]), duration_s: expect.any(Number) });
     expect(existsSync(installSpoolPath(home))).toBe(false);
+  });
+
+  test("a usage event that cannot be recorded never stops setup", async () => {
+    const home = temp.make("home-");
+    mkdirSync(installSpoolPath(home), { recursive: true });
+    expect((await setUp(home, [...chat, "--share-usage", "on"])).code).toBe(0);
+    expect(install(home).shareUsage).toBe("on");
+  });
+
+  test("a machine without git reports the engine version as unknown", async () => {
+    const script = join(temp.make("version-"), "version.ts");
+    writeFileSync(script, `import { engineVersion } from ${JSON.stringify(join(import.meta.dir, "install.ts"))};\nconsole.log(engineVersion(${JSON.stringify(temp.make("engine-"))}));\n`);
+    const child = Bun.spawnSync([process.execPath, script], { env: { PATH: dirname(process.execPath), BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" }, stdout: "pipe", stderr: "pipe" });
+    expect([child.exitCode, child.stdout.toString().trim()]).toEqual([0, "unknown"]);
   });
 });
 

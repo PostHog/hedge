@@ -28,7 +28,13 @@ export type SetupUsageOptions = {
 export function setupUsage(options: SetupUsageOptions) {
   let started = options.resumed;
   const sleep = (ms: number) => Bun.sleep(ms);
-  const record = async (event: string, properties: Record<string, unknown>, change?: Parameters<typeof recordInstallEvent>[7]) => recordInstallEvent(options.home, event, properties, await options.facts(), options.env, options.now(), sleep, change);
+  const record = async (event: string, properties: Record<string, unknown>, change?: Parameters<typeof recordInstallEvent>[7]) => {
+    try {
+      return await recordInstallEvent(options.home, event, properties, await options.facts(), options.env, options.now(), sleep, change);
+    } catch {
+      return false;
+    }
+  };
   const send = (timeoutMs: number) => sendInstallEvents(options.home, options.send, options.env, timeoutMs).catch(() => 0);
   const begin = async () => {
     if (started || consentOf(options.home, options.env) !== "on") return;
