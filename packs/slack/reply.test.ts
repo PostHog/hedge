@@ -1553,6 +1553,12 @@ describe("a reply from a T3 thread through the real router", () => {
     expect(await final.run(["--token-file", file])).toBe(0);
     expect(rig.router.slackApi.callsOf("chat.delete").map((call) => call.args)).toEqual([{ channel: testThread.channel, ts: "1700000001.000200" }]);
 
+    const lateStatus = command(rig.home, rig.stateDir, "Late done");
+    expect([await lateStatus.run(["status", "--token-file", file]), lateStatus.printed]).toEqual([
+      1,
+      ["Hedge did not write the status: the status message was retired after your reply; pass --keep-status on an interim reply to keep updating it."],
+    ]);
+
     const forwarded = await slackReplyHubArgs(["--keep-status", "--token-file", file, "--broadcast"], { home: rig.home, stdin: () => new Response("hi").body! });
     expect("args" in forwarded ? forwarded.args : undefined).toEqual(["--token-file", "-", "--broadcast", "--keep-status"]);
     const malformed = await slackReplyHubArgs(["--token-file", "--keep-status"], { home: rig.home, stdin: () => new Response("hi").body! });

@@ -46,9 +46,9 @@ type State = {
   replyTokenHashes?: Record<string, { threadUrl?: string; threadTitle?: string; statusKey?: string }>;
 };
 
-type Rig = { auth?: string; statePath?: string; sends?: SendAnswer[]; holdLaunch?: Promise<void>; holdSend?: Promise<void>; active?: () => { team: string; user: string } | "missing" | "unreadable"; launch?: Launch; title?: (threadId: string) => Promise<string>; verbosity?: Verbosity; threadMute?: boolean; fingerprint?: string };
+type Rig = { auth?: string; statePath?: string; sends?: SendAnswer[]; holdLaunch?: Promise<void>; holdSend?: Promise<void>; active?: () => { team: string; user: string } | "missing" | "unreadable"; launch?: Launch; title?: (threadId: string) => Promise<string>; verbosity?: Verbosity; threadMute?: boolean; statusRetire?: boolean; fingerprint?: string };
 
-function rig(thread: Message[], { auth = ownerId, statePath = join(temp.make("state-"), "slack-trigger.json"), sends = [], holdLaunch, holdSend, active, launch: given, title, verbosity, threadMute, fingerprint }: Rig = {}) {
+function rig(thread: Message[], { auth = ownerId, statePath = join(temp.make("state-"), "slack-trigger.json"), sends = [], holdLaunch, holdSend, active, launch: given, title, verbosity, threadMute, statusRetire, fingerprint }: Rig = {}) {
   const token = `xoxp-test-${auth.toLowerCase()}`;
   const slack = startSlackStub(thread, auth, token, team);
   stops.push(slack.stop);
@@ -78,7 +78,7 @@ function rig(thread: Message[], { auth = ownerId, statePath = join(temp.make("st
   const source = markSource({
     owner, paired: { team, user: auth, botId, ...(fingerprint ? { fingerprint } : {}) }, statePath, now: () => now, log: (line) => logged.push(line),
     slack: slackApi(token, slack.base, async () => {}),
-    router: { write: async (eventId, action) => (written.push({ eventId, ...action }), { ok: true }), readThread: async () => { throw new Error("no read"); }, visibleReplies: () => true, ...(verbosity ? { verbosity: () => verbosity } : {}), ...(threadMute ? { threadMute: () => true } : {}) },
+    router: { write: async (eventId, action) => (written.push({ eventId, ...action }), { ok: true }), readThread: async () => { throw new Error("no read"); }, visibleReplies: () => true, ...(verbosity ? { verbosity: () => verbosity } : {}), ...(threadMute ? { threadMute: () => true } : {}), ...(statusRetire ? { statusRetire: () => true } : {}) },
     launch,
     ...(active ? { activePairing: async () => active() } : {}),
   });
@@ -177,6 +177,25 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     const socket = await replies(hub.statePath, refusal, "pairing-1");
     expect([await socket.reply(firstToken, "one"), await socket.reply(newToken, "two")]).toEqual([{ ...refusal, message: `${refusal.message} (${newerTokenHint})` }, refusal]);
     expect(hub.written.filter((one) => one.action === "ephemeral").map((one) => "muteButton" in one && one.muteButton === true)).toEqual([true, false]);
+    expect(hub.launches[0]!.prompt).toContain("Write a final status, such as what you found or shipped, before you finish");
+    expect(hub.launches[0]!.prompt).not.toContain("--keep-status");
+  });
+
+  test("retires the superseded live status when an active follow-up is accepted, and leaves it alone when reopening a settled thread", async () => {
+    const active = rig([said(root, "why does checkout fail?"), said(second, "also check the cart")], { verbosity: "live", statusRetire: true, statePath: hubStatePath() });
+    await active.admit(mention(root));
+    const firstKey = active.state().threads![threadKey()]!.statusKey;
+    active.later(1_000);
+    await active.admit(mention(second));
+    expect(active.launches[0]!.prompt).toContain("--keep-status");
+    expect(active.sent[0]!.text).toContain("--keep-status");
+    expect(active.written.filter((one) => one.action === "retire-status")).toEqual([{ eventId: "Ev2", action: "retire-status", statusKey: firstKey }]);
+
+    const reopened = rig([said(root, "why does checkout fail?"), said(second, "one more check")], { verbosity: "live", statusRetire: true, sends: [{ sent: "reopened" }], statePath: hubStatePath() });
+    await reopened.admit(mention(root));
+    reopened.later(1_000);
+    await reopened.admit(mention(second));
+    expect(reopened.written.filter((one) => one.action === "retire-status")).toEqual([]);
   });
 
   test.each([

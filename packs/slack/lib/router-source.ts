@@ -53,6 +53,7 @@ function unsupported(action: RouterWriteAction, can: AgentAbilities, features: R
   if (action.action === "post" && action.broadcast === true && !features.broadcast) return noBroadcast;
   if (action.action === "ephemeral" && action.broadcastButton === true && !features.broadcast) return noBroadcast;
   if (action.action === "ephemeral" && action.revokeButton === true && !features.allowTargets) return noAllowTargets;
+  if (action.action === "retire-status" && !features.statusRetire) return tooOld("retiring status messages");
   return undefined;
 }
 
@@ -126,6 +127,7 @@ const knownRouterMessages = new Set([
   "Slack did not answer cleanly; check the thread before posting again",
   "Slack may hold this status message already, so the router does not post it again",
   "the status message is gone from Slack, so the router does not post it again",
+  "the status message was retired after your reply; pass --keep-status on an interim reply to keep updating it",
   "muted by owner",
   "thread was muted again after this unmute",
   "the router did not get the database answer for unmute; retry with the same unmuteKey",

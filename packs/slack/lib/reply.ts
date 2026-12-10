@@ -30,6 +30,7 @@ export const tokenFreeRefusals = [
   "that message was not posted by Hedge in this thread (or is older than 32 days)",
   "the message is gone from Slack",
   "the status message is gone from Slack, so the router does not post it again",
+  "the status message was retired after your reply; pass --keep-status on an interim reply to keep updating it",
   "that status message is no longer live, so the router does not edit it",
   "access revoked by owner",
   "this grant only allows posting and editing replies",

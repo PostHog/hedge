@@ -32,7 +32,7 @@ export type BotReaction = (typeof botReactions)[number];
 export const agentReactions = ["wave", "thinking_face", "mag", "wrench", "rocket", "tada", "sparkles", "bulb", "memo", "warning"] as const;
 export type AgentReaction = (typeof agentReactions)[number];
 export type WriteAction = { action: "react"; emoji: BotReaction } | { action: "unreact"; emoji: BotReaction } | { action: "ephemeral"; parts: EphemeralPart[]; muteButton?: true; broadcastButton?: true; revokeButton?: true } | { action: "post"; text: string; link?: PostLink; broadcast?: true; retireStatusKey?: string };
-export type AgentWriteAction = { action: "agent-react"; emoji: AgentReaction } | { action: "status"; statusKey: string; text: string; link?: PostLink } | { action: "unmute"; unmuteKey: string } | { action: "edit"; ts: string; text: string; link?: PostLink };
+export type AgentWriteAction = { action: "agent-react"; emoji: AgentReaction } | { action: "status"; statusKey: string; text: string; link?: PostLink } | { action: "retire-status"; statusKey: string } | { action: "unmute"; unmuteKey: string } | { action: "edit"; ts: string; text: string; link?: PostLink };
 export type RouterWriteAction = WriteAction | AgentWriteAction;
 export type WriteErrorCode = "denied" | "not_in_channel" | "rate_limited" | "invalid" | "unavailable";
 export type WriteFrame = { type: "write"; requestId: string; id: string; write?: RouterWriteAction };
@@ -124,6 +124,7 @@ const isOptionalLink = (link: unknown): link is PostLink | undefined => link ===
 const isSlackTimestamp = (value: unknown): value is string => typeof value === "string" && /^\d{1,13}\.\d{6}$/.test(value);
 const editKeys = new Set(["type", "requestId", "id", "action", "ts", "text", "link"]);
 const isOptionalStatusKey = (value: unknown): value is string | undefined => value === undefined || isStatusKey(value);
+const retireStatusKeys = new Set(["type", "requestId", "id", "action", "statusKey"]);
 const postKeys = new Set(["type", "requestId", "id", "action", "text", "link", "broadcast", "retireStatusKey"]);
 const ephemeralKeys = new Set(["type", "requestId", "id", "action", "parts", "muteButton", "broadcastButton", "revokeButton"]);
 const hasOnly = (frame: Record<string, unknown>, keys: ReadonlySet<string>) => Object.keys(frame).every((key) => keys.has(key));
@@ -134,6 +135,7 @@ function writeActionOf(frame: Record<string, unknown>): RouterWriteAction | unde
   if (frame.action === "agent-react" && isAgentReaction(frame.emoji)) return { action: "agent-react", emoji: frame.emoji };
   if (frame.action === "status" && isStatusKey(frame.statusKey) && isWriteText(frame.text) && frame.link === undefined) return { action: "status", statusKey: frame.statusKey, text: frame.text };
   if (frame.action === "status" && isStatusKey(frame.statusKey) && isWriteText(frame.text) && isPostLink(frame.link)) return { action: "status", statusKey: frame.statusKey, text: frame.text, link: frame.link };
+  if (frame.action === "retire-status" && hasOnly(frame, retireStatusKeys) && isStatusKey(frame.statusKey)) return { action: "retire-status", statusKey: frame.statusKey };
   if (frame.action === "ephemeral" && hasOnly(frame, ephemeralKeys) && Array.isArray(frame.parts) && frame.parts.every(isEphemeralPart) && isFlag(frame.muteButton) && isFlag(frame.broadcastButton) && isFlag(frame.revokeButton)) return { action: "ephemeral", parts: frame.parts, ...(frame.muteButton ? { muteButton: true } : {}), ...(frame.broadcastButton ? { broadcastButton: true } : {}), ...(frame.revokeButton ? { revokeButton: true } : {}) };
   if (frame.action === "unmute" && isStatusKey(frame.unmuteKey)) return { action: "unmute", unmuteKey: frame.unmuteKey };
   if (frame.action === "post" && hasOnly(frame, postKeys) && isWriteText(frame.text) && isOptionalLink(frame.link) && isFlag(frame.broadcast) && isOptionalStatusKey(frame.retireStatusKey)) return { action: "post", text: frame.text, ...(frame.link ? { link: frame.link } : {}), ...(frame.broadcast ? { broadcast: true } : {}), ...(frame.retireStatusKey ? { retireStatusKey: frame.retireStatusKey } : {}) };

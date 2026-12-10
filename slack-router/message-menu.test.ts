@@ -156,11 +156,20 @@ describe("retiring live status on reply", () => {
     expect(await write(hub, first, { action: "status", statusKey: statusKey(1), text: "First still live" })).toEqual({ ok: true, ts: "1700000001.000200" });
   });
 
-  test("rejects retireStatusKey without capability negotiation", async () => {
-    const { one, hub } = await setup({ threadMute: true, replyEdit: true, broadcast: true, statusRetire: false });
-    const id = await mark(one, hub);
-    expect(await write(hub, id, { action: "post", text: "hi", retireStatusKey: statusKey(1) })).toEqual({ ok: false, code: "invalid" });
+  test("rejects retireStatusKey and retire-status without capability negotiation, and retires directly with statusRetire", async () => {
+    const plain = await setup({ threadMute: true, replyEdit: true, broadcast: true, statusRetire: false });
+    const plainId = await mark(plain.one, plain.hub);
+    expect(await write(plain.hub, plainId, { action: "post", text: "hi", retireStatusKey: statusKey(1) })).toEqual({ ok: false, code: "invalid" });
+    expect(await write(plain.hub, plainId, { action: "retire-status", statusKey: statusKey(1) })).toEqual({ ok: false, code: "invalid" });
     expect(allowActionDenied.code).toBe("denied");
+
+    const { one, hub, database } = await setup();
+    const id = await mark(one, hub);
+    one.slackApi.answerBot("chat.postMessage", { ok: true, channel, ts: "1700000001.000200" });
+    await write(hub, id, { action: "status", statusKey: statusKey(1), text: "Working" });
+    expect(await write(hub, id, { action: "retire-status", statusKey: statusKey(1) })).toEqual({ ok: true });
+    expect(one.slackApi.callsOf("chat.delete").map((call) => call.args)).toEqual([{ channel, ts: "1700000001.000200" }]);
+    expect(await database`SELECT state FROM mark_status WHERE status_key = ${statusKey(1)}`).toEqual([{ state: "retired" }]);
   });
 });
 
@@ -213,11 +222,16 @@ describe("message overflow menu", () => {
 
     const externalUser = { id: "U0000000009" };
     expect((await one.slack.interact(menuClick(externalUser.id, "mute", "1700000002.000200", replyBlocks, { user: externalUser, is_ext_shared_channel: true }))).status).toBe(200);
-    expect(await clicked(one, "chat.postEphemeral", () => one.slack.interact(menuClick(owner.user, "mute", "1700000002.000200", replyBlocks)))).toBe(200);
+    const firstMute = menuClick(owner.user, "mute", "1700000002.000200", replyBlocks);
+    expect(await clicked(one, "chat.postEphemeral", () => one.slack.interact(firstMute))).toBe(200);
     expect(one.slackApi.callsOf("chat.postEphemeral").map((call) => call.args.user)).toEqual([teammate.user, owner.user]);
     expect(one.slackApi.callsOf("chat.update")).toEqual([]);
     expect(one.slackApi.callsOf("chat.postEphemeral").at(-1)?.args).toMatchObject({ user: owner.user, text: muteText.muted, thread_ts: root });
     expect(await write(hub, id, { action: "unmute", unmuteKey: statusKey(9) })).toEqual({ ok: true });
+
+    one.clock.advance(1_000);
+    expect((await one.slack.interact(firstMute)).status).toBe(200);
+    expect(await database`SELECT muted FROM muted_threads`).toEqual([{ muted: 0 }]);
 
     expect(await database`SELECT allowed FROM channel_post_grants`).toEqual([{ allowed: 0 }]);
     await database`INSERT OR REPLACE INTO channel_post_grants (team, user_id, channel, thread_ts, allowed, epoch, mute_epoch, updated_at) VALUES (${team}, ${owner.user}, ${channel}, ${root}, 1, 2, ${one.clock.now()}, ${one.clock.now()})`;

@@ -84,6 +84,7 @@ type Prepared =
   | { action: "ephemeral"; text: string; muteButton: boolean; broadcastButton: boolean; revokeButton: boolean }
   | { action: "post"; text: string; link: string; broadcast: boolean; retireStatusKey?: string; mentions: string[] }
   | { action: "status"; statusKey: string; text: string; link: string; mentions: string[] }
+  | { action: "retire-status"; statusKey: string }
   | { action: "edit"; ts: string; text: string; link: string; mentions: string[] }
   | { action: "unmute"; unmuteKey: string };
 type Live = ((mark: WriteMark) => boolean) & { lapsed: () => Failure; gone: (signal: AbortSignal) => Promise<Failure> };
@@ -172,7 +173,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
 
   const prepare = (write: RouterWriteAction | undefined): Prepared | undefined => {
     if (!write) return undefined;
-    if (write.action === "react" || write.action === "unreact" || write.action === "agent-react" || write.action === "unmute") return write;
+    if (write.action === "react" || write.action === "unreact" || write.action === "agent-react" || write.action === "retire-status" || write.action === "unmute") return write;
     if (write.action === "ephemeral") {
       const text = renderEphemeral(write.parts, linkHosts);
       return text === undefined ? undefined : { action: "ephemeral", text, muteButton: write.muteButton === true, broadcastButton: write.broadcastButton === true, revokeButton: write.revokeButton === true };
@@ -397,6 +398,19 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
       stop();
       signal.removeEventListener("abort", abort);
     }
+  };
+
+  const retireStatusAction = async (writer: Writer, id: string, mark: WriteMark, statusKey: string, signal: AbortSignal, live: Live): Promise<Written> => {
+    if (!(allowVisibleReplies && mark.visibleReplies)) return denied;
+    const thread = await threadOf(writer, id, mark, signal);
+    if (typeof thread !== "string") return thread;
+    if (!live(mark)) return live.lapsed();
+    return inOrder({ ...threadPlaceOf(writer, mark, thread), channel: mark.muteChannel }, signal, async () => {
+      const gate = await visibleGate(writer, id, mark, thread, signal, live);
+      if ("ok" in gate) return gate;
+      await retireLiveStatus(writer, gate.muteChannel, targetRootOf(gate, thread), statusKey, signal);
+      return ok;
+    });
   };
 
   const sendPost = async (writer: Writer, id: string, mark: WriteMark, thread: string, { text, link, broadcast, retireStatusKey, mentions }: Extract<Prepared, { action: "post" }>, features: WriteFeatures, signal: AbortSignal, live: Live, attempt: Attempt): Promise<Written> => {
@@ -703,6 +717,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     if (!mark) return live.gone(signal);
     if (!live(mark)) return live.lapsed();
     if (prepared.action === "status") return status(writer, id, mark, prepared, features, signal, live, attempt);
+    if (prepared.action === "retire-status") return retireStatusAction(writer, id, mark, prepared.statusKey, signal, live);
     if (prepared.action === "edit") return edit(writer, id, mark, prepared, features, signal, live, attempt);
     if (prepared.action === "unmute") return unmute(writer, id, mark, prepared.unmuteKey, signal, live, attempt);
     let reactionChannel = mark.muteChannel;
@@ -772,7 +787,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
       if (!threadMute && (prepared.action === "unmute" || (prepared.action === "ephemeral" && prepared.muteButton))) return refuse(prepared.action, { ok: false, code: "invalid" });
       if (!features.replyEdit && prepared.action === "edit") return refuse(prepared.action, { ok: false, code: "invalid" });
       if (!features.broadcast && ((prepared.action === "post" && prepared.broadcast) || (prepared.action === "ephemeral" && prepared.broadcastButton))) return refuse(prepared.action, { ok: false, code: "invalid" });
-      if (!features.statusRetire && prepared.action === "post" && prepared.retireStatusKey !== undefined) return refuse(prepared.action, invalid);
+      if (!features.statusRetire && (prepared.action === "retire-status" || (prepared.action === "post" && prepared.retireStatusKey !== undefined))) return refuse(prepared.action, invalid);
       if (isAllowMark(frame.id) && !allowsUnderGrant(prepared)) return refuse(prepared.action, allowActionDenied);
       const budget = new AbortController();
       const stop = after(writeBudgetMs, () => budget.abort());

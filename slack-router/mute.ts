@@ -240,15 +240,19 @@ export function createMuteClicks({ team, key, store, slack, counts, now, monoton
         if (local) tell(clickFor(0), clicker.user, muteText.notOwner);
         return answer(200);
       }
-      const update = store.muteThreadCurrent(place);
+      const update = store.muteThreadCurrent(place, clicked.once);
       const stored = await store.answered(update, Math.max(1, clickDeadlineMs - (monotonic() - startedAt))).catch(() => undefined);
       if (!stored) {
         counts.wrote("mute", "failed");
         update.then(
-          ({ muting, epoch }) => settle(clickFor(epoch), muting),
+          ({ muting, epoch }) => muting !== "duplicate" && settle(clickFor(epoch), muting),
           () => undefined,
         );
         return answer(500);
+      }
+      if (stored.muting === "duplicate") {
+        counts.wrote("mute", "duplicate");
+        return answer(200);
       }
       counts.wrote("mute", outcomeOf(stored.muting));
       settle(clickFor(stored.epoch), stored.muting);

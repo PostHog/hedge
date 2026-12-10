@@ -114,6 +114,13 @@ const schema = [
     applied_at BIGINT NOT NULL,
     PRIMARY KEY (team, user_id, unmute_key)
   )`,
+  `CREATE TABLE IF NOT EXISTS mute_clicks (
+    team TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    click_key TEXT NOT NULL,
+    applied_at BIGINT NOT NULL,
+    PRIMARY KEY (team, user_id, click_key)
+  )`,
   `CREATE TABLE IF NOT EXISTS channel_aliases (
     team TEXT NOT NULL,
     old_channel TEXT NOT NULL,
@@ -626,10 +633,18 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
         if (muting === "muted" || muting === "already") await revokeChannelPosts(tx, place, now());
         return muting;
       }),
-    muteThreadCurrent: (place: ThreadPlace) =>
-      begin(async (tx): Promise<{ muting: Muting; epoch: number }> => {
+    muteThreadCurrent: (place: ThreadPlace, clickKey: string) =>
+      begin(async (tx): Promise<{ muting: Muting | "duplicate"; epoch: number }> => {
         await muteLock(tx, place.team);
         await threadLock(tx, place);
+        const [paired] = await settingsLocked(tx, place);
+        if (!paired) return { muting: "unpaired", epoch: 0 };
+        const claimed = await tx`
+          INSERT INTO mute_clicks (team, user_id, click_key, applied_at)
+          VALUES (${place.team}, ${place.user}, ${clickKey}, CAST(${now()} AS BIGINT))
+          ON CONFLICT (team, user_id, click_key) DO NOTHING
+          RETURNING click_key`;
+        if (claimed.length !== 1) return { muting: "duplicate", epoch: 0 };
         const { epoch } = await muteLocked(tx, place);
         const muting = await muteIn(tx, place, epoch);
         if (muting === "muted" || muting === "already") await revokeChannelPosts(tx, place, now());
@@ -866,6 +881,7 @@ export async function openStore(url: string, { now, after, counts, unmarkedWrite
         .then(() => failOpen(sql`DELETE FROM mark_status WHERE expires_at <= CAST(${now()} AS BIGINT)`, []))
         .then(() => failOpen(sql`DELETE FROM muted_threads WHERE updated_at <= CAST(${now() - statusLifetimeMs} AS BIGINT)`, []))
         .then(() => failOpen(sql`DELETE FROM unmute_keys WHERE applied_at <= CAST(${now() - statusLifetimeMs} AS BIGINT)`, []))
+        .then(() => failOpen(sweepOld("mute_clicks", "applied_at"), []))
         .then(() => failOpen(sweepOld("channel_aliases", "updated_at"), []))
         .then(() => failOpen(sweepOld("bot_posts", "created_at"), []))
         .then(() => failOpen(sweepOld("channel_post_grants", "updated_at"), []))
