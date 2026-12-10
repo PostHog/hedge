@@ -932,7 +932,8 @@ as for any reply that went to the channel.
 To remove a message your Hedge posted, choose **Remove message** from the `...`
 menu on it. The menu has it on every visible reply, status message, and post of
 an **Allow Hedge to post here** grant, also after you mute the thread. Only you
-can remove your Hedge's messages, for 32 days after Hedge posted them. Slack
+can remove your Hedge's messages, for 32 days after Hedge posted them, and a
+status message also while Hedge still updates it. Slack
 deletes the message, and Hedge does not post it again: when a later edit of that
 reply reaches Slack, it is refused with `the message is gone from Slack`, and a
 later status update with `the status message is gone from Slack, so the router does not post
