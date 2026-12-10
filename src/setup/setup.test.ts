@@ -19,7 +19,7 @@ describe("hedge setup questions", () => {
     expect(result.code).toBe(0);
     expect(result.output).toContain("Hedge setup · 1 of 11 · about 16 min left");
     expect(result.output).toContain("Hedge setup · 4 of 11 · about 10 min left");
-    expect(result.output).toContain("  1) Everyday  Quality gates, Orchestration, Communication, Memory (default)");
+    expect(result.output).toContain("  1) Everyday  Quality gates, Orchestration, Communication, Memory, Guards (default)");
     expect(result.output).toContain("  ✓ Claude and ChatGPT");
     expect(machine(home)).toEqual({
       schema: 1,
@@ -31,7 +31,7 @@ describe("hedge setup questions", () => {
       devboxes: [],
       setup: { done: ["bootstrap", "github", "packs", "plans", "profile", "apply", "devbox", "claude", "apply-codex", "chatgpt", "check"] },
     });
-    expect(savedAnswers(home)).toMatchObject({ packs: ["pull-requests", "orchestration", "communication", "memory"], workflows: {}, plan: "both" });
+    expect(savedAnswers(home)).toMatchObject({ packs: ["pull-requests", "orchestration", "communication", "memory", "guards"], workflows: {}, plan: "both" });
     expect(result.applied).toEqual([profilePath(home), profilePath(home)]);
     expect(result.skipped).toEqual([["base/codex-cli"], []]);
   });
@@ -79,14 +79,14 @@ describe("hedge setup questions", () => {
     const stopped = await hedgeSetup(home, [], ["2"]);
     expect(stopped.code).toBe(130);
     expect(stopped.output).toEndWith("Stopped. Run hedge setup again to pick up at Your AI plans.");
-    expect(machine(home).setup).toEqual({ done: ["bootstrap", "github", "packs"], draft: { packs: ["pull-requests"], workflows: {} } });
+    expect(machine(home).setup).toEqual({ done: ["bootstrap", "github", "packs"], draft: { packs: ["pull-requests", "guards"], workflows: {} } });
 
     const resumed = await hedgeSetup(home, [], ["3", ""]);
     expect(resumed.code).toBe(0);
     expect(resumed.output).toContain("Welcome back. 3 of 11 done, picking up at Your AI plans.");
     expect(resumed.prompts).toHaveLength(2);
     expect(machine(home).setup).toEqual({ done: ["bootstrap", "github", "packs", "plans", "profile", "apply", "devbox", "chatgpt", "check"] });
-    expect(savedAnswers(home)).toMatchObject({ packs: ["pull-requests"], workflows: {}, plan: "codex" });
+    expect(savedAnswers(home)).toMatchObject({ packs: ["pull-requests", "guards"], workflows: {}, plan: "codex" });
   });
 
   test("keeps picks carried from the page with one key, or changes them with e", async () => {
@@ -107,18 +107,18 @@ describe("hedge setup questions", () => {
     const other = temp.make("home-");
     const changed = await hedgeSetup(other, args, ["e", "2", ""]);
     expect(changed.code).toBe(0);
-    expect(savedAnswers(other)).toMatchObject({ packs: ["pull-requests"], workflows: {} });
+    expect(savedAnswers(other)).toMatchObject({ packs: ["pull-requests", "guards"], workflows: {} });
   });
 
   test("picks packs one by one", async () => {
     const home = temp.make("home-");
-    const result = await hedgeSetup(home, [], ["4", "y", "n", "", "y", "n", "n", "n", "n", "n", "n", "n", "n", "", ""]);
+    const result = await hedgeSetup(home, [], ["4", "y", "n", "n", "", "y", "n", "n", "n", "n", "n", "n", "n", "", ""]);
     expect(result.code).toBe(0);
     expect(savedAnswers(home).packs).toEqual(["pull-requests", "communication", "memory"]);
     expect(result.output).toContain("The hub links your boxes");
 
     const needs = temp.make("home-");
-    const picked = await hedgeSetup(needs, [], ["4", "n", "y", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "", ""]);
+    const picked = await hedgeSetup(needs, [], ["4", "n", "n", "y", "n", "n", "n", "n", "n", "n", "n", "n", "n", "", ""]);
     expect(picked.output).toContain("  Orchestration needs Quality gates, so it is on too.");
     expect(savedAnswers(needs).packs).toEqual(["orchestration", "pull-requests"]);
   });
@@ -203,7 +203,7 @@ describe("hedge setup questions", () => {
     expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter"])).code).toBe(0);
     const changed = await hedgeSetup(home, ["--non-interactive", "--preset", "everyday", "--plan", "claude"]);
     expect(changed.code).toBe(0);
-    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "orchestration", "communication", "memory"], plan: "claude" });
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "orchestration", "communication", "memory", "guards"], plan: "claude" });
     expect(changed.output).toContain("Set up this machine");
 
     const same = await hedgeSetup(home, ["--non-interactive", "--preset", "everyday", "--plan", "claude"]);

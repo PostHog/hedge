@@ -37,9 +37,9 @@ describe("hedge setup profile", () => {
       engine: { repo: "PostHog/hedge", ref: "main", channel: "track" },
       sources: defaultSources,
       settings: {},
-      workflows: {},
+      workflows: { "package-age": true, "shell-guards": true },
       migrations: ["picks-turn-on"],
-      packs: ["pull-requests"],
+      packs: ["pull-requests", "guards"],
       plan: "claude",
     });
     const guide = await spawnGit(githubRepo(home, "nora/nora-hedge"), "show", "main:README.md");
@@ -469,7 +469,7 @@ describe("hedge setup profile", () => {
     expect(declined.output).toContain("  Nothing was created.");
     expect(declined.output).toEndWith("Stopped. Run hedge setup again to pick up at Make your profile.");
     expect(existsSync(join(home, "github-remotes"))).toBe(false);
-    expect(machineFile(home).setup.draft).toMatchObject({ packs: ["pull-requests"], plan: "claude" });
+    expect(machineFile(home).setup.draft).toMatchObject({ packs: ["pull-requests", "guards"], plan: "claude" });
   });
 
   test("a rerun on another machine reuses the repos without asking, and the new answers win", async () => {
@@ -483,7 +483,7 @@ describe("hedge setup profile", () => {
     expect(rerun.prompts).toEqual(["Press ↵ to keep them, or e to change them: "]);
     expect(rerun.output).toContain("  ✓ Reusing your repo nora/nora-hedge");
     expect(rerun.output).not.toContain("Created the private repo");
-    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "orchestration", "communication", "memory"], plan: "both", settings: { "context.repo": "nora/nora-hedge" } });
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "orchestration", "communication", "memory", "guards"], plan: "both", settings: { "context.repo": "nora/nora-hedge" } });
     expect(await spawnGit(githubRepo(home, "nora/nora-hedge"), "rev-list", "--count", "main")).toBe("3");
   });
 

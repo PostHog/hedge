@@ -145,12 +145,12 @@ describe("hedge setup while another machine changes the profile", () => {
   test("a rerun that removes a pack keeps the pack another machine added meanwhile", async () => {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""])).code).toBe(0);
-    await changeElsewhere(home, (profile) => void (profile.packs = [...(profile.packs as string[]), "guards"]));
+    await changeElsewhere(home, (profile) => void (profile.packs = [...(profile.packs as string[]), "communication"]));
 
     const rerun = await hedgeSetup(home, ["--non-interactive", "--remove", "pull-requests"], []);
 
     expect(rerun.code).toBe(0);
-    expect((await pushedAnswers(home)).packs).toEqual(["guards"]);
+    expect((await pushedAnswers(home)).packs).toEqual(["guards", "communication"]);
   });
 
   test("a rerun checks its pack change against the packs another machine saved before it, and saves nothing", async () => {
@@ -162,7 +162,7 @@ describe("hedge setup while another machine changes the profile", () => {
 
     expect(rerun.code).toBe(2);
     expect(rerun.output).toContain("hedge setup: Orchestration needs Quality gates. Add pull-requests, or remove orchestration.");
-    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "orchestration"]);
+    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "guards", "orchestration"]);
   });
 
   test("a rerun whose profile push comes after a non-profile push retries once with fetch and rebase and saves both", async () => {
@@ -174,7 +174,7 @@ describe("hedge setup while another machine changes the profile", () => {
     const retried = await hedgeSetup(home, args, []);
 
     expect(retried.code).toBe(0);
-    expect((await pushedAnswers(home)).packs).toEqual([]);
+    expect((await pushedAnswers(home)).packs).toEqual(["guards"]);
     expect(await spawnGit(home, "--git-dir", githubRepo(home, "nora/nora-hedge"), "show", "main:about-me.md")).toBe("# Changed on another machine");
   });
 
@@ -189,14 +189,14 @@ describe("hedge setup while another machine changes the profile", () => {
 
     expect(stopped.code).toBe(1);
     expect(stopped.output).toContain(`hedge: another machine pushed to your profile before setup could. ${upToDate}, or drop setup's commit, then run the same hedge setup command again.`);
-    expect(JSON.parse(await spawnGit(profilePath(home), "show", "HEAD:hedge.json")).packs).toEqual([]);
-    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests"]);
+    expect(JSON.parse(await spawnGit(profilePath(home), "show", "HEAD:hedge.json")).packs).toEqual(["guards"]);
+    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "guards"]);
     const next = await hedgeSetup(home, args, []);
     expect(next.code).toBe(1);
     expect(next.output).toContain(`hedge: ${profilePath(home)} and origin both have changes the other lacks. ${upToDate}, then run the same hedge setup command again.`);
     await spawnGit(profilePath(home), "pull", "-q", "--rebase");
     expect((await hedgeSetup(home, args, [])).code).toBe(0);
-    expect((await pushedAnswers(home)).packs).toEqual([]);
+    expect((await pushedAnswers(home)).packs).toEqual(["guards"]);
     expect((await pushedAnswers(home)).plan).toBe("both");
   });
 
@@ -231,8 +231,8 @@ describe("hedge setup while another machine changes the profile", () => {
     expect(changed.code).toBe(1);
     expect(changed.output).toContain(advice(true));
     expect(changed.moved).toBe(true);
-    expect(JSON.parse(await spawnGit(dir, "show", "HEAD:hedge.json")).packs).toEqual([]);
-    expect(await pushedAnswers(home)).toMatchObject({ plan: "both", packs: ["pull-requests"] });
+    expect(JSON.parse(await spawnGit(dir, "show", "HEAD:hedge.json")).packs).toEqual(["guards"]);
+    expect(await pushedAnswers(home)).toMatchObject({ plan: "both", packs: ["pull-requests", "guards"] });
 
     await spawnGit(dir, "pull", "-q", "--rebase");
     const rejecting = join(githubRepo(home, "nora/nora-hedge"), "hooks/pre-receive");
@@ -247,7 +247,7 @@ describe("hedge setup while another machine changes the profile", () => {
     expect(unchanged.output).not.toContain("drop setup's commit");
     expect(unchanged.moved).toBe(false);
     expect(await spawnGit(dir, "status", "--porcelain")).toBe("");
-    expect(await pushedAnswers(home)).toMatchObject({ plan: "codex", packs: ["pull-requests"] });
+    expect(await pushedAnswers(home)).toMatchObject({ plan: "codex", packs: ["pull-requests", "guards"] });
   });
 
   test("an apply-only resume runs the steps of the plan that another machine saved after the stop", async () => {
@@ -274,7 +274,7 @@ describe("hedge packs --add memory", () => {
     expect(added.code).toBe(0);
     expect(added.output).toContain("✓ Using nora/nora-hedge for memory and context");
     expect(existsSync(githubRepo(home, "nora/hedge-memory"))).toBe(false);
-    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "memory"], settings: { "context.repo": "nora/nora-hedge" } });
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "guards", "memory"], settings: { "context.repo": "nora/nora-hedge" } });
   });
 
   async function packsWhileElsewhere(args: string[], settings: Record<string, string>, saved: Record<string, string> = {}) {
@@ -308,38 +308,38 @@ describe("hedge packs --add memory", () => {
     const { code, output, pushed } = await packsWhileElsewhere(["--add", "memory"], { "memory.repo": "nora/team-notes" });
     expect(code).toBe(1);
     expect(output).toContain("another machine changed memory.repo in your profile while this command ran. Run the command again, so it starts from that change.");
-    expect(pushed).toMatchObject({ packs: ["pull-requests"], settings: { "memory.repo": "nora/team-notes" } });
+    expect(pushed).toMatchObject({ packs: ["pull-requests", "guards"], settings: { "memory.repo": "nora/team-notes" } });
     expect(pushed.settings).not.toHaveProperty("context.repo");
   });
 
   test("saves the memory repo named on the command line when another machine changes the saved memory settings meanwhile, since the choice read none of them", async () => {
     const { code, pushed } = await packsWhileElsewhere(["--add", "memory", "--set", "memory.repo=nora/chosen-notes"], { "memory.repo": "nora/team-notes", "context.repo": "nora/team-context" });
     expect(code).toBe(0);
-    expect(pushed).toMatchObject({ packs: ["pull-requests", "memory"], settings: { "memory.repo": "nora/chosen-notes", "context.repo": "nora/team-context" } });
+    expect(pushed).toMatchObject({ packs: ["pull-requests", "guards", "memory"], settings: { "memory.repo": "nora/chosen-notes", "context.repo": "nora/team-context" } });
   });
 
   test("saves the context repo named on the command line over another machine's context.repo, and refuses when another machine names a memory.repo that would win", async () => {
     const overridden = await packsWhileElsewhere(["--add", "memory", "--set", "context.repo=nora/chosen-context"], { "context.repo": "nora/team-context" });
     expect(overridden.code).toBe(0);
-    expect(overridden.pushed).toMatchObject({ packs: ["pull-requests", "memory"], settings: { "context.repo": "nora/chosen-context" } });
+    expect(overridden.pushed).toMatchObject({ packs: ["pull-requests", "guards", "memory"], settings: { "context.repo": "nora/chosen-context" } });
 
     const outranked = await packsWhileElsewhere(["--add", "memory", "--set", "context.repo=nora/chosen-context"], { "memory.repo": "nora/team-notes" });
     expect(outranked.code).toBe(1);
     expect(outranked.output).toContain("another machine changed memory.repo in your profile while this command ran.");
-    expect(outranked.pushed).toMatchObject({ packs: ["pull-requests"], settings: { "memory.repo": "nora/team-notes" } });
+    expect(outranked.pushed).toMatchObject({ packs: ["pull-requests", "guards"], settings: { "memory.repo": "nora/team-notes" } });
   });
 
   test("saves the memory repo the saved memory.repo names when another machine changes context.repo meanwhile, since memory.repo decided", async () => {
     const { code, pushed } = await packsWhileElsewhere(["--add", "memory"], { "context.repo": "nora/team-context" }, { "memory.repo": "nora/saved-notes" });
     expect(code).toBe(0);
-    expect(pushed).toMatchObject({ packs: ["pull-requests", "memory"], settings: { "memory.repo": "nora/saved-notes", "context.repo": "nora/team-context" } });
+    expect(pushed).toMatchObject({ packs: ["pull-requests", "guards", "memory"], settings: { "memory.repo": "nora/saved-notes", "context.repo": "nora/team-context" } });
   });
 
   test("refuses when another machine changes the saved context.repo that picked the memory repo, and saves nothing", async () => {
     const { code, output, pushed } = await packsWhileElsewhere(["--add", "memory"], { "context.repo": "nora/team-context" }, { "context.repo": "nora/saved-context" });
     expect(code).toBe(1);
     expect(output).toContain("another machine changed context.repo in your profile while this command ran. Run the command again, so it starts from that change.");
-    expect(pushed).toMatchObject({ packs: ["pull-requests"], settings: { "context.repo": "nora/team-context" } });
+    expect(pushed).toMatchObject({ packs: ["pull-requests", "guards"], settings: { "context.repo": "nora/team-context" } });
   });
 
   test("reuses an existing hedge-memory repo via memory.repo", async () => {
@@ -348,7 +348,7 @@ describe("hedge packs --add memory", () => {
     const added = await packs(["--add", "memory"]);
     expect(added.code).toBe(0);
     expect(added.output).toContain("✓ Reusing your repo nora/hedge-memory");
-    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "memory"], settings: { "memory.repo": "nora/hedge-memory" } });
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "guards", "memory"], settings: { "memory.repo": "nora/hedge-memory" } });
   });
 
   test("creates a private hedge-memory repo instead of sharing a public profile repo when adding memory", async () => {
@@ -357,7 +357,7 @@ describe("hedge packs --add memory", () => {
     expect(result.code).toBe(0);
     expect(result.output).toContain("✓ Created the private repo nora/hedge-memory");
     expect(existsSync(githubRepo(home, "nora/hedge-memory"))).toBe(true);
-    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "memory"], settings: { "memory.repo": "nora/hedge-memory" } });
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "guards", "memory"], settings: { "memory.repo": "nora/hedge-memory" } });
   });
 
   test("creates a private hedge-memory repo instead of sharing a profile repo without a main branch when adding memory", async () => {
@@ -373,7 +373,7 @@ describe("hedge packs --add memory", () => {
     expect(result.code).toBe(0);
     expect(result.output).toContain("✓ Created the private repo nora/hedge-memory");
     expect(existsSync(githubRepo(home, "nora/hedge-memory"))).toBe(true);
-    expect(JSON.parse(await spawnGit(remote, "show", "master:hedge.json"))).toMatchObject({ packs: ["pull-requests", "memory"], settings: { "memory.repo": "nora/hedge-memory" } });
+    expect(JSON.parse(await spawnGit(remote, "show", "master:hedge.json"))).toMatchObject({ packs: ["pull-requests", "guards", "memory"], settings: { "memory.repo": "nora/hedge-memory" } });
   });
 
   test("reuses the memory repo the profile names when the pack comes back", async () => {
@@ -383,7 +383,7 @@ describe("hedge packs --add memory", () => {
     const back = await packs(["--add", "memory"]);
     expect(back.output).toContain("✓ Reusing your repo nora/custom-notes");
     expect(existsSync(githubRepo(home, "nora/hedge-memory"))).toBe(false);
-    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "memory"], settings: { "memory.repo": "nora/custom-notes" } });
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "guards", "memory"], settings: { "memory.repo": "nora/custom-notes" } });
   });
 
   test("makes no repo when the same command removes Memory again", async () => {
@@ -391,7 +391,7 @@ describe("hedge packs --add memory", () => {
     const result = await packs(["--add", "memory", "--remove", "memory"], { createFails: "nora" });
     expect(result.code).toBe(0);
     expect(existsSync(githubRepo(home, "nora/hedge-memory"))).toBe(false);
-    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests"]);
+    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "guards"]);
   });
 
   test("uses a memory repo URL as it is, and looks nothing up on GitHub", async () => {
@@ -400,7 +400,7 @@ describe("hedge packs --add memory", () => {
     const result = await packs(["--add", "memory", "--set", `memory.repo=${url}`], { lookupFails: "nora", createFails: "nora" });
     expect(result.code).toBe(0);
     expect(result.output).toContain(`✓ Using your memory repo ${url}`);
-    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "memory"], settings: { "memory.repo": url } });
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "guards", "memory"], settings: { "memory.repo": url } });
   });
 
   test("refuses a public memory repo and changes nothing", async () => {
@@ -467,14 +467,14 @@ describe("a second hedge setup", () => {
   test("with no flags keeps the profile's packs, Hub pack, and workflows", async () => {
     const home = await grownProfile();
     await onMac(home, ["--non-interactive"]);
-    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "communication", "hub"], workflows: { "pr-digest": true } });
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "guards", "communication", "hub"], workflows: { "pr-digest": true } });
   });
 
   test("with --add, --remove, or --workflows changes only what they name", async () => {
     const home = await grownProfile();
     const result = await onMac(home, ["--non-interactive", "--add", "memory", "--remove", "communication", "--workflows", "merge-gate=on", "--plan", "both"]);
-    expect(result.output).toContain("✓ Quality gates, Hub, Memory");
-    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "hub", "memory"], workflows: { "pr-digest": true, "merge-gate": true }, plan: "both" });
+    expect(result.output).toContain("✓ Quality gates, Guards, Hub, Memory");
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "guards", "hub", "memory"], workflows: { "pr-digest": true, "merge-gate": true }, plan: "both" });
   });
 
   test("re-picking Everything, by flag or in the picker, keeps every workflow the profile turned off", async () => {
@@ -496,7 +496,7 @@ describe("a second hedge setup", () => {
   test("with --preset picks that preset again, in place of the profile's packs", async () => {
     const home = await grownProfile();
     await onMac(home, ["--non-interactive", "--preset", "starter"]);
-    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests"], workflows: {} });
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "guards"], workflows: {} });
   });
 });
 
@@ -507,7 +507,7 @@ async function withTeamSwitch() {
   writeFileSync(join(team, "packs/posthog/pack.json"), JSON.stringify({ schema: 1, name: "posthog", summary: "Team rules.", workflows: [{ id: "team-reviews", name: "Team reviews", default: true, sentence: "Agents ask the team for reviews." }] }));
   const fetched = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, dir: team, packs: await loadPacks(team) });
   expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--workflows", "team-reviews=off", "--plan", "claude", "--devbox", "skip"], [], fakeMachine(home, {}, { org: true }), fetched)).code).toBe(0);
-  expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "posthog"], workflows: { "team-reviews": false } });
+  expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "guards", "posthog"], workflows: { "team-reviews": false } });
   return home;
 }
 
@@ -515,17 +515,17 @@ describe("a rerun that changes picks", () => {
   test("after a stop before the GitHub sign-in, --remove applies to the saved packs, not to the default preset", async () => {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--plan", "claude"], [], fakeMachine(home, { github: 1 }))).code).toBe(2);
-    expect(machineFile(home).setup.draft.packs).toEqual(["pull-requests"]);
+    expect(machineFile(home).setup.draft.packs).toEqual(["pull-requests", "guards"]);
     const resumed = await hedgeSetup(home, ["--non-interactive", "--remove", "pull-requests", "--plan", "claude", "--devbox", "skip"]);
     expect(resumed.output).not.toContain("hedge setup:");
-    expect(await pushedAnswers(home)).toMatchObject({ packs: [] });
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["guards"] });
   });
 
   test("keeps a team workflow switch while the team's pack cannot be fetched", async () => {
     const home = await withTeamSwitch();
     const offline = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, error: "offline" });
     await hedgeSetup(home, ["--non-interactive", "--add", "communication"], [], fakeMachine(home, {}, { org: true }), offline);
-    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "posthog", "communication"], workflows: { "team-reviews": false } });
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "guards", "posthog", "communication"], workflows: { "team-reviews": false } });
   });
 
   test("one by one keeps the profile's workflow switches", async () => {
@@ -543,7 +543,7 @@ describe("a rerun that changes picks", () => {
     const edited = await hedgeSetup(home, ["--add", "communication"], declineGateway);
     expect(edited.output).toContain("  MCP gateway: The hub signs in to your MCP servers once, and agents on every machine reach them through it.\n  Turn it on? (Y/n) n\n");
     expect([edited.code, edited.output.includes("  Security needs MCP gateway, so it is on too.")]).toEqual([0, true]);
-    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "communication", "hub", "security", "mcp-gateway"]);
+    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "guards", "communication", "hub", "security", "mcp-gateway"]);
   });
 
   test("one by one says that Coder stays on with the posthog team pack that keeps it, and leaves it to that pack", async () => {
@@ -554,12 +554,12 @@ describe("a rerun that changes picks", () => {
     const fetched = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, dir: team, packs: await loadPacks(team) });
     const org = () => fakeMachine(home, {}, { org: true });
     expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--add", "coder", "--plan", "claude", "--devbox", "skip"], [], org(), fetched)).code).toBe(0);
-    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "posthog", "coder"]);
+    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "guards", "posthog", "coder"]);
     const declineCoder = ["e", "4", ...Array(8).fill(""), "n", ...Array(20).fill("")];
     const edited = await hedgeSetup(home, ["--add", "communication"], declineCoder, org(), fetched);
     expect(edited.output).toContain("  Coder: Your devboxes are Coder workspaces, and the hub keeps each one signed in to Coder.\n  Turn it on? (Y/n) n\n");
     expect([edited.code, edited.output.includes("  Coder comes with Posthog, so it stays on while Posthog is on.")]).toEqual([0, true]);
-    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "communication", "posthog"]);
+    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "guards", "communication", "posthog"]);
   });
 
   test("a rerun that removes a team pack that requires Coder drops the Coder pack it brought, and keeps a Coder pack the person picked", async () => {
@@ -575,8 +575,8 @@ describe("a rerun that changes picks", () => {
       expect((await hedgeSetup(home, ["--non-interactive", "--remove", "posthog"], [], org(), fetched)).code).toBe(0);
       return [first, (await pushedAnswers(home)).packs];
     };
-    expect(await packsAfter([])).toEqual([["pull-requests", "posthog"], ["pull-requests"]]);
-    expect(await packsAfter(["--add", "coder"])).toEqual([["pull-requests", "posthog", "coder"], ["pull-requests", "coder"]]);
+    expect(await packsAfter([])).toEqual([["pull-requests", "guards", "posthog"], ["pull-requests", "guards"]]);
+    expect(await packsAfter(["--add", "coder"])).toEqual([["pull-requests", "guards", "posthog", "coder"], ["pull-requests", "guards", "coder"]]);
   });
 });
 
@@ -611,7 +611,7 @@ describe("hedge setup on a new machine whose profile repo exists", () => {
     const args = ["--non-interactive", "--preset", "starter", "--plan", "codex", "--devbox", "skip"];
     expect((await hedgeSetup(home, args, [], fakeMachine(home, { github: 1 }))).code).toBe(2);
     expect((await hedgeSetup(home, args)).code).toBe(0);
-    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests"], plan: "codex" });
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "guards"], plan: "codex" });
   });
 
   test("keeps the plan a stopped run set with --plan when the next run leaves it out", async () => {
@@ -631,6 +631,6 @@ describe("hedge setup on a new machine whose profile repo exists", () => {
   test("keeps a workflow switch of a team source the person is no longer a member of", async () => {
     const home = forgetMachine(await withTeamSwitch());
     expect((await hedgeSetup(home, ["--non-interactive", "--add", "communication", "--devbox", "skip"])).code).toBe(0);
-    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "posthog", "communication"], workflows: { "team-reviews": false } });
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "guards", "posthog", "communication"], workflows: { "team-reviews": false } });
   });
 });
