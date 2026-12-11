@@ -149,7 +149,7 @@ test("a failed copy changes nothing on the node, and its finding names only why,
   const kept = await node.typed("apply");
   expect(kept.output).toContain(copyFinding("the hub's answer is not a valid incident-io/source", "Kept the one this machine has."));
   expect(saved(node.home)).toBe(unreadable);
-  expect([foreign.output, kept.output].filter((output) => output.includes(token) || output.includes(sourceId) || output.includes("example.com"))).toEqual([]);
+  expect([foreign.output, kept.output].filter((output) => output.includes(token) || output.includes(sourceId) || /example\.com/.test(output))).toEqual([]);
   expect(incident.received).toEqual([]);
 });
 
