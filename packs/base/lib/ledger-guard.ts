@@ -1,5 +1,5 @@
 import { readlinkSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { commandsIn, pipelinesIn, shellCommand, shellInput, shells, shellTools, type Command, type Scope } from "./shell-words.ts";
 
 export type ToolCall = { tool_name: string; tool_input: Record<string, unknown>; cwd?: string };
@@ -44,7 +44,7 @@ const ledgerAppendCall = "--ledger-append";
 const namesLedger = (word: string) =>
   isLedgerFile(basename(word)) || word.split("/").some((part) => guardedFolderNames.has(part)) || machinePattern.test(word);
 const wordsOf = (text: string) => text.split(/[\s;&|<>'"`()=]+/);
-const mentionsLedger = (text: string) => wordsOf(text).some((word) => namesLedger(word) || (expansion.test(text) && decisionsFolder.test(word)));
+const mentionsLedger = (text: string) => wordsOf(text).some((word) => namesLedger(word) || (expansion.test(text) && decisionsFolder.test(normalize(word))));
 const mentionsLedgerAppend = (text: string) => wordsOf(text).includes(ledgerAppendCall);
 
 function compact(path: string): string {
