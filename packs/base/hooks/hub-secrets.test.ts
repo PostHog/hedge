@@ -449,6 +449,7 @@ describe("the secret guard refuses an agent call of hedge hub-secret, which hand
     ["Bash", { command: "hedge ${a:-hub}-secret incident-io/source" }],
     ["Bash", { command: 'hedge "${@:-hub-secret}" incident-io/source' }],
     ["Bash", { command: "hedge ${a[0]:-hub-secret} incident-io/source" }],
+    ["Bash", { command: 'unset a b; hedge ${a:-hub-"secret"}${b:+suffix} incident-io/source' }],
     ["Bash", { command: "hedge \"${a:-hub-}\"secret incident-io/source" }],
     ["Bash", { command: "hedge ${a:-h}ub-sec${b:=re}t incident-io/source" }],
     ["exec_command", { cmd: "hedge hub-secret incident-io/source" }],

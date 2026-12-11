@@ -310,8 +310,9 @@ const unplacedReason = "Hedge refused this search: it searches a relative folder
 const hubSecretReason = "Hedge refused this call: it names hedge hub-secret, which hands a pack's secret from the hub to a node's own hedge apply, never to an agent. "
   + askFirst;
 const hubSecretWord = /(?<!\w)hub-secret(?![\w-])/;
+const hubSecretSpellings = [/["'\\]/g, /\$\{\w*(?::?[-=+?]|[#%/]{1,2})?|[}"'\\]/g];
 const namesHubSecret = (program: string) =>
-  hubSecretWord.test(program.replace(/\$\{\w*(?::?[-=+?]|[#%/]{1,2})?|[}"'\\]/g, "")) || commandsIn(program).some((command) => [command.name, ...command.args].some((word) => hubSecretWord.test(word)));
+  hubSecretSpellings.some((spelling) => hubSecretWord.test(program.replace(spelling, ""))) || commandsIn(program).some((command) => [command.name, ...command.args].some((word) => hubSecretWord.test(word)));
 const asPath = (text: string) => text.replace(/["'\\]/g, "").replace(/\/{2,}/g, "/").replace(/\/\.(?=\/)/g, "");
 const stateFileName = /(?:^|[/\s=])slack-trigger\.json(?![\w.-])/;
 function namesProtectedPath(text: string, target: boolean) {
