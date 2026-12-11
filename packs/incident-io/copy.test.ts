@@ -127,6 +127,21 @@ test("a node that holds a source keeps it, and a node whose source was deleted c
   expect(JSON.parse(saved(node.home)!)).toEqual({ url: incident.url, token: otherToken });
 });
 
+test("a source that hedge page setup saves on the node while its apply waits for the hub stays, and the hub's answer is not written over it", async () => {
+  const incident = fakeIncidentIo();
+  const { hub, node, hosts } = linkedPaging();
+  expect((await hub.setup(incident.url)).code).toBe(0);
+  const ownSource = incident.url.replace(sourceId, `${sourceId}OWN`);
+  hosts["hub-1"] = async (args) => {
+    if (args.includes("hub-secret")) expect((await node.setup(ownSource, otherToken)).code).toBe(0);
+    return hub.hedge(args);
+  };
+  expect((await node.typed("apply")).output).not.toContain("Could not copy");
+  expect(JSON.parse(saved(node.home)!)).toEqual({ url: ownSource, token: otherToken });
+  expect((await node.typed(...fire)).code).toBe(0);
+  expect(incident.received).toEqual([{ authorization: `Bearer ${otherToken}` }]);
+});
+
 test("a failed copy changes nothing on the node, and its finding names only why, never the hub's answer", async () => {
   const incident = fakeIncidentIo();
   const { hub, node, down, up } = linkedPaging();

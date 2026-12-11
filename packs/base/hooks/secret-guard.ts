@@ -307,9 +307,9 @@ const uncheckedReason = `Hedge refused this call: its secret guard could not che
 const unplacedReason = "Hedge refused this search: it searches a relative folder after a cd whose folder Hedge cannot tell, such as one from a variable or a command. "
   + "It could reach ~/.config/hedge/secrets/ or ~/.local/state/hedge/slack/. Give the search an absolute folder, or cd to a folder written out in full.";
 
-const hubSecretReason = "Hedge refused this call: it names hedge hub-secret, which hands a pack's secret from the hub to a node's own hedge apply, never to an agent. To give this machine the hub's secret, run hedge apply here. To find the words in files, use your search tool, not a shell. "
+const hubSecretReason = "Hedge refused this call: it names hedge hub-secret, which hands a pack's secret from the hub to a node's own hedge apply, never to an agent. "
   + askFirst;
-const hubSecretWord = /(?<![\w-])hub-secret(?![\w-])/;
+const hubSecretWord = /(?<!\w)hub-secret(?![\w-])/;
 const namesHubSecret = (program: string) =>
   hubSecretWord.test(program.replace(/["'\\]/g, "")) || commandsIn(program).some((command) => [command.name, ...command.args].some((word) => hubSecretWord.test(word)));
 const asPath = (text: string) => text.replace(/["'\\]/g, "").replace(/\/{2,}/g, "/").replace(/\/\.(?=\/)/g, "");

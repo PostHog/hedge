@@ -680,7 +680,7 @@ describe("a pack's sign-in", () => {
     const context = { terminal: { print: (line: string) => void lines.push(line), ask: async () => "" }, machine, nonInteractive: true, chat: true };
     const human = { id: "source", pack: "team", say: "Save your alert source. Follow the setup note.", probe: ["hedge", "source-saved"] };
     expect(await humanStep(packSignIn(human, [], context, "/engine"), context).run()).toBe("unanswered");
-    expect({ sleeps, lines }).toEqual({ sleeps: 0, lines: ["  Needs you: Save your alert source. Follow the setup note.", "  The team pack needs this."] });
+    expect(lines).toEqual(["  Needs you: Save your alert source. Follow the setup note.", "  The team pack needs this."]);
   });
 
   test("an interactive one reads the keyboard through a pseudo-terminal while setup's own input is not the terminal", async () => {

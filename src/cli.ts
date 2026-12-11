@@ -622,6 +622,7 @@ async function copyHubSecrets(plan: Plan, sources: FetchedSource[], hub: string,
     const answer = await askHubWithinLimit(hub, ["hub-secret", item], options);
     const value = answer.stdout.trim();
     if (answer.code === 0 && (await accepts(value))) {
+      if (await accepts(await storedSecret(options.home, pack, name))) continue;
       await secretStore(options.home, pack).write(name, `${value}\n`);
       continue;
     }

@@ -675,8 +675,8 @@ Every command in this step runs on the hub over SSH. Wait until
    | ChatGPT | Codex on the hub uses their ChatGPT plan. A code to type at a ChatGPT page. Setup checks it with a real request. When the request fails for another reason, such as a spend cap, setup prints the reason and keeps the sign-in. When device code sign-in is off, setup says how to turn it on, or how to sign in in the browser of this machine over an SSH port forward instead. With own-account balancing on, setup does not need it, because Codex goes through the hub's proxy: setup leaves a `To do:` line instead. This sign-in is only for Codex on the box. The MCP gateway's ChatGPT sign-ins only let agents reach apps such as Slack, and the proxy keeps its own subscriptions. |
 
 4. **Name the hub.** Run this right after setup ends, before any step that a
-   pack's setup note puts after the setup command. The Slack and incident.io
-   notes run commands that work only on the hub:
+   pack's setup note puts after the setup command. The Slack note runs
+   commands that work only on the hub:
 
    ```sh
    ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge hub here'
