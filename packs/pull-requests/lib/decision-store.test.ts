@@ -1,12 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync, writeSync, closeSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gitEnv } from "../../../src/testing/git.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
 import { cleanFixtures, fixture } from "./proof-testing.ts";
 import { decisionCommand } from "./decision-cli.ts";
 import { hubLedger, ledgerPath, localLedger, type GateResult, type SshResult } from "./decision-ledger.ts";
-import { gitLedger, LedgerUnavailable } from "./decision-store.ts";
+import { gitLedger, LedgerUnavailable, run } from "./decision-store.ts";
 import { migrateLedger } from "./decision-migrate.ts";
 
 afterEach(cleanFixtures);
@@ -379,4 +380,51 @@ test("migrate is no hedge decision command while nothing reads the branch", asyn
   await decisionCommand(["--help"], { home: shared.hub.home, cwd: shared.root, env: shared.env, print: (text) => printed.push(text) });
 
   expect(printed.join("\n")).not.toContain("migrate");
+});
+
+test("a git call whose child keeps a pipe open ends with its process group at the deadline, without waiting for the pipe", async () => {
+  const ready = join(fixture("hedge-decision-run-"), "ready");
+  Bun.spawnSync(["mkfifo", ready]);
+  const deadline = new AbortController();
+  const running = run(["sh", "-c", 'sleep 1000 & echo up > "$0"; wait', ready], { env: { PATH: process.env.PATH }, timeoutMs: 600_000, signal: deadline.signal });
+
+  expect(await readFile(ready, "utf8")).toBe("up\n");
+  deadline.abort();
+
+  expect(await running).toEqual({ code: 124, stdout: "", stderr: "sh -c did not finish within 600 s" });
+});
+
+test("when the push goes through but this machine's copy of the branch does not update, the line stays queued until a later sync finds it", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, `${line(gate(9, "hub"))}\n`);
+  await shared.migrate();
+  const node = shared.machine("node");
+  shared.onGit("update-ref", "echo \"fatal: cannot lock ref 'refs/heads/hedge-decisions': Unable to create 'refs/heads/hedge-decisions.lock': File exists.\" >&2\nexit 128\n", true);
+
+  expect(await node.ledger.append(gate(1))).toEqual({ shared: false, why: expect.stringContaining("stay queued") });
+  expect(node.pending()).toBe(`${line(gate(1))}\n`);
+  expect(await node.ledger.read()).toEqual([gate(9, "hub"), gate(1)]);
+
+  expect(await node.ledger.sync()).toEqual({ shared: true });
+  expect(node.pending()).toBe("");
+  expect(await shared.branch()).toBe(`${line(gate(9, "hub"))}\n${line(gate(1))}\n`);
+});
+
+test("a fetch time after this machine's clock is not fresh: a read fetches again, and fails closed when it cannot", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, `${line(gate(1, "hub"))}\n`);
+  await shared.migrate();
+  const node = shared.machine("node");
+  const other = shared.machine("other");
+  expect(await node.ledger.read()).toEqual([gate(1, "hub")]);
+
+  shared.clock.at -= 2 * 24 * 3600_000;
+  expect(await other.ledger.append(gate(2, "other"))).toEqual({ shared: true });
+  expect(await node.ledger.read()).toEqual([gate(1, "hub"), gate(2, "other")]);
+
+  shared.clock.at -= 3600_000;
+  shared.unreachable();
+  const refused = node.ledger.read();
+  await expect(refused).rejects.toBeInstanceOf(LedgerUnavailable);
+  await expect(refused).rejects.toThrow("after this machine's clock");
 });

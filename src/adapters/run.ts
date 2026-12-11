@@ -50,7 +50,7 @@ export const spawnRunner: CommandRunner = async (command, options = {}) => {
  * of this process that spawnRunner hears from before the command starts, ends the whole group, so a process it started, such as an ssh ProxyCommand, ends too. An
  * aborted command returns no output, since a process that left the group may keep the pipes open.
  */
-async function stoppable(end: () => void, exited: Promise<number>, output: Promise<[string, string]>, signal: AbortSignal) {
+export async function stoppable(end: () => void, exited: Promise<number>, output: Promise<[string, string]>, signal: AbortSignal) {
   let settle: (value: [string, string]) => void = () => {};
   const stopped = new Promise<[string, string]>((done) => (settle = done));
   const stop = () => (end(), void exited.then(() => settle(["", ""])));
