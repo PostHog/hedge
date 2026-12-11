@@ -140,7 +140,7 @@ describe("hedge setup questions", () => {
     expect(machine(home).profileDir).toBeUndefined();
 
     const sets = ["--set", `orchestration.loops=${JSON.stringify([{ project: "~/code/app", qualityArea: "src/api" }])}`, "--set", "orchestration.digestProject=~/code/app", "--set", "orchestration.ledgerRepo=me/ledger", "--set", "slack.userId=U012ABCDEF"];
-    const answered = await hedgeSetup(home, ["--non-interactive", "--preset", "everything", ...sets]);
+    const answered = await hedgeSetup(home, ["--non-interactive", "--preset", "everything", "--workflows", "page-owner=off", ...sets]);
     expect(answered.code).toBe(0);
     expect(answered.prompts).toEqual([]);
     expect(answered.output).toContain("Set up this machine");

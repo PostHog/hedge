@@ -27,7 +27,7 @@ export function recordPack(exported: unknown): { manifest: Record<string, unknow
     if (found?.kind !== kind) throw new Error(`${label} names a ${kind} that the ${fields.name} pack did not declare`);
     return found.id;
   };
-  const code: PackCode = { settingKey: (handle) => own(handle, "setting", "ctx.get"), serviceId: (handle) => own(handle, "service", "ctx.use"), workflowId: (handle) => own(handle, "workflow", "ctx.isOn"), commands: Object.create(null), services: Object.create(null), checks: Object.create(null), credentials: Object.create(null), repairs: Object.create(null) };
+  const code: PackCode = { settingKey: (handle) => own(handle, "setting", "ctx.get"), serviceId: (handle) => own(handle, "service", "ctx.use"), workflowId: (handle) => own(handle, "workflow", "ctx.isOn"), commands: Object.create(null), services: Object.create(null), checks: Object.create(null), credentials: Object.create(null), repairs: Object.create(null), hubSecrets: Object.create(null) };
   const servedId = (handle: Service, label: string) => {
     const id = own(handle, "service", label);
     if (!served.some((service) => service.id === id)) throw new Error(`${label}: served names ${id}, which serves no port`);
@@ -97,6 +97,13 @@ export function recordPack(exported: unknown): { manifest: Record<string, unknow
       code.checks[id] = test;
       if (repair?.run) code.repairs[id] = repair.run;
       return declare("check", id);
+    },
+    hubSecret({ name, when, check }) {
+      const label = `hub secret ${name}`;
+      if (!isSecretName(name)) throw new Error(`${label}: a secret's name is lowercase words joined by dashes or dots`);
+      if (code.hubSecrets[name]) throw new Error(`${label} is declared twice`);
+      if (typeof check !== "function") throw new Error(`${label}: check must be a function`);
+      code.hubSecrets[name] = { check, ...(when ? { workflow: own(when, "workflow", label) } : {}) };
     },
   };
   const registered: unknown = exported.register(hedge);

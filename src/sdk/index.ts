@@ -47,6 +47,8 @@ export type ConfigDef = Scope & { provider: "claude" | "codex" | "t3"; key: stri
 /** command: a hedge command a person runs. run: a repair that Hedge runs during apply when the check fails. */
 export type Repair = { ask: string; command?: string; interactive?: true; run?: never } | { run(ctx: Context): Promise<void>; ask?: string; command?: never; interactive?: never };
 export type CheckDef = Scope & { id: string; say: string; test(ctx: Context): Promise<boolean>; repair?: Repair };
+/** A secret of this pack that a node copies from the hub's store during its own apply, while its store holds none that check accepts. check returns what is wrong with a value, or undefined. */
+export type HubSecretDef = Pick<Scope, "when"> & { name: string; check(value: string): Promise<string | undefined> };
 
 export type Hedge = {
   setting<K extends SettingType>(def: SettingDef<K>): Setting<ValueOf[K]>;
@@ -56,6 +58,7 @@ export type Hedge = {
   service(def: ServiceDef): Service;
   check(def: CheckDef): Check;
   config(def: ConfigDef): void;
+  hubSecret(def: HubSecretDef): void;
 };
 
 export type Fleet = Hedge;
