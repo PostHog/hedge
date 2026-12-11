@@ -7,7 +7,6 @@ import { promptHtml, promptToggleLabel, t3Link } from "./prompt.ts";
 
 const selectionKey = "hedge-packs";
 const themeKey = "hedge-theme";
-const usageDataLink = "https://github.com/PostHog/hedge/blob/main/docs/usage-data.md";
 let stepVisits = 0;
 let movedByPage: string | undefined;
 const dataNode = document.getElementById("hedge-data");
@@ -790,7 +789,7 @@ function visitBanner() {
   const banner = document.createElement("aside");
   banner.className = "visit-banner";
   banner.setAttribute("aria-label", "Visit code");
-  banner.innerHTML = `<p>Hedge counts page views without cookies. May we keep a random visit code in this browser, so we can see which page led to your install? No name, no email. <a href="${usageDataLink}">What we send</a></p><div class="visit-choices"><button type="button" class="btn btn-yellow" data-visit="allow">Allow</button><button type="button" class="btn" data-visit="decline">No thanks</button></div>`;
+  banner.innerHTML = `<p>Hedge counts page views without cookies. May we keep a random visit code in this browser, so we can see which page led to your install? No name, no email. <a href="https://github.com/PostHog/hedge/blob/main/docs/usage-data.md">What we send</a></p><div class="visit-choices"><button type="button" class="btn btn-yellow" data-visit="allow">Allow</button><button type="button" class="btn" data-visit="decline">No thanks</button></div>`;
   banner.addEventListener("click", (event) => {
     const choice = (event.target as Element).closest<HTMLButtonElement>("[data-visit]")?.dataset.visit;
     if (!choice) return;
