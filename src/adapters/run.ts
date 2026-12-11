@@ -7,7 +7,7 @@ import { envFor } from "../repo-env.ts";
 /** inherit: the command uses this terminal, so its output is shown, not returned. */
 /** forward: SIGINT and SIGTERM to this process reach the command, and this process waits for it to end. */
 /** signal: runs the command in its own process group, and ends the group when it aborts. */
-export type RunOptions = { input?: string; home?: string; clearEnv?: string[]; inherit?: true; forward?: true; signal?: AbortSignal };
+export type RunOptions = { input?: string; home?: string; clearEnv?: string[]; inherit?: true; forward?: true; signal?: AbortSignal; env?: Record<string, string | undefined> };
 export type CommandRunner = (command: string[], options?: RunOptions) => Promise<{ code: number; stdout: string; stderr?: string }>;
 
 export const spawnRunner: CommandRunner = async (command, options = {}) => {
@@ -29,7 +29,7 @@ export const spawnRunner: CommandRunner = async (command, options = {}) => {
       stdout: options.inherit ? "inherit" : "pipe",
       stderr: options.inherit ? "inherit" : "pipe",
       stdin: options.inherit ? "inherit" : options.input === undefined ? "ignore" : new TextEncoder().encode(options.input),
-      env: Object.fromEntries(Object.entries({ ...envFor(command), ...(options.home === undefined ? {} : { HOME: options.home }) }).filter(([name]) => !options.clearEnv?.includes(name))),
+      env: Object.fromEntries(Object.entries({ ...envFor(command, options.env), ...(options.home === undefined ? {} : { HOME: options.home }) }).filter(([name]) => !options.clearEnv?.includes(name))),
       ...(options.signal ? { detached: true } : {}),
     });
     started = child;

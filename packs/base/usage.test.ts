@@ -109,6 +109,7 @@ describe("usage events", () => {
     await hedge(["devbox", "list"], home);
     await hedge(["settings-snapshot", "box4817"], home);
     await hedge(["settings-snapshot", "--check"], home);
+    await hedge(["hub-secret", "incident-io/source"], home);
 
     const events = spooled(home).map(({ event, properties }) => ({ event, ...properties }));
     expect(events.map(({ event, command, subcommand, caller }) => ({ event, command, subcommand, caller }))).toEqual([
@@ -120,12 +121,13 @@ describe("usage events", () => {
       { event: "hedge command", command: "devbox", subcommand: "", caller: "job" },
       { event: "hedge command", command: "settings-snapshot", subcommand: "", caller: "job" },
       { event: "hedge command", command: "settings-snapshot", subcommand: "", caller: "job" },
+      { event: "hedge command", command: "hub-secret", subcommand: "", caller: "job" },
     ]);
 
     expect((await hedge(["usage", "flush"], home)).code).toBe(0);
     const sent = JSON.stringify(received);
-    for (const leak of [token, "customer", "Please read", "4817"]) expect(sent).not.toContain(leak);
-    expect(received.map((request) => [request.path, request.body.api_key, request.body.batch.length])).toEqual([["/batch/", key, 8]]);
+    for (const leak of [token, "customer", "Please read", "4817", "incident-io/source"]) expect(sent).not.toContain(leak);
+    expect(received.map((request) => [request.path, request.body.api_key, request.body.batch.length])).toEqual([["/batch/", key, 9]]);
     expect(received[0]!.body.batch[0]!.properties).toMatchObject({ distinct_id: expect.stringMatching(/^hedge-/), $process_person_profile: false });
     expect(existsSync(spool(home))).toBe(false);
   });

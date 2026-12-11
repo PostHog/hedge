@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync, closeSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gitEnv } from "../../../src/testing/git.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
@@ -7,7 +8,7 @@ import { cleanFixtures, fixture } from "./proof-testing.ts";
 import { decisionCommand } from "./decision-cli.ts";
 import { modeCommand } from "./mode-cli.ts";
 import { ledgerPath, localLedger, type GateResult } from "./decision-ledger.ts";
-import { changedUnderGate, decisionLedger, gitLedger, LedgerUnavailable, unsharedNote } from "./decision-store.ts";
+import { changedUnderGate, decisionLedger, gitLedger, LedgerUnavailable, run, unsharedNote } from "./decision-store.ts";
 import { realIntentIO, sharedEvents } from "../../guards/lib/merge-gate.ts";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
 
@@ -49,13 +50,13 @@ async function world() {
   await git(root, "init", "-q", "--bare", bare);
   await git(profile, "init", "-q");
   await git(profile, "remote", "add", "origin", remote);
-  const clock = { at: start };
+  const clock = { at: start, step: 0 };
   const notices: string[] = [];
   const machine = (name: string) => {
     const home = join(root, name);
     mkdirSync(join(home, ".config/hedge"), { recursive: true });
     writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, name }));
-    const ledger = gitLedger({ home, env, remote, machine: name, now: () => new Date(clock.at), sleep: async () => {}, notice: (text) => notices.push(`${name}: ${text}`) });
+    const ledger = gitLedger({ home, env, remote, machine: name, now: () => new Date((clock.at += clock.step)), sleep: async () => {}, notice: (text) => notices.push(`${name}: ${text}`) });
     return { name, home, ledger, pending: () => readFileSync(join(home, ".local/state/hedge/decisions/pending.jsonl"), "utf8") };
   };
   const hub = machine("hub");
@@ -604,4 +605,124 @@ test("the help of hedge decision and hedge mode says where the shared ledger liv
 test("usage counts hedge decision migrate and sync as subcommands of hedge decision", () => {
   const pack = JSON.parse(readFileSync(join(import.meta.dir, "../pack.json"), "utf8")) as { subcommands: Record<string, string[]> };
   expect(pack.subcommands.decision).toEqual(expect.arrayContaining(["migrate", "sync"]));
+});
+
+test("a git call whose child keeps a pipe open ends with its process group at the deadline, without waiting for the pipe", async () => {
+  const folder = fixture("hedge-decision-run-");
+  const ready = join(folder, "ready");
+  const held = join(folder, "held");
+  Bun.spawnSync(["mkfifo", ready, held]);
+  const grandchildEnded = readFile(held, "utf8");
+  const deadline = new AbortController();
+  const running = run(["sh", "-c", 'sleep 1000 > "$1" & echo up > "$0"; wait', ready, held], { env: { PATH: process.env.PATH }, timeoutMs: 600_000, signal: deadline.signal });
+
+  expect(await readFile(ready, "utf8")).toBe("up\n");
+  deadline.abort();
+
+  expect(await running).toEqual({ code: 124, stdout: "", stderr: "sh -c did not finish within 600 s" });
+  expect(await grandchildEnded).toBe("");
+});
+
+test("a fetch time just after the clock still fails closed when the clock passes it during the failed fetch", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, `${line(gate(1, "hub"))}\n`);
+  await shared.migrate();
+  const node = shared.machine("node");
+  expect(await node.ledger.read()).toEqual([gate(1, "hub")]);
+
+  shared.clock.at -= 2_500;
+  shared.clock.step = 2_000;
+  shared.unreachable();
+  await expect(node.ledger.read()).rejects.toThrow("after this machine's clock");
+});
+
+test("a copy that passes one day old during the failed fetch fails closed", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, `${line(gate(1, "hub"))}\n`);
+  await shared.migrate();
+  const node = shared.machine("node");
+  expect(await node.ledger.read()).toEqual([gate(1, "hub")]);
+
+  shared.clock.at += 24 * 3600_000 - 3_000;
+  shared.clock.step = 2_000;
+  shared.unreachable();
+  await expect(node.ledger.read()).rejects.toThrow("more than a day");
+});
+
+test("a copy already past one day old stays untrusted when the clock moves back during the failed fetch", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, `${line(gate(1, "hub"))}\n`);
+  await shared.migrate();
+  const node = shared.machine("node");
+  expect(await node.ledger.read()).toEqual([gate(1, "hub")]);
+
+  shared.clock.at += 24 * 3600_000 + 6_000;
+  shared.clock.step = -4_000;
+  shared.unreachable();
+  await expect(node.ledger.read()).rejects.toThrow("more than a day");
+});
+
+test("a clock that moves back before the fetch time during the failed fetch fails closed", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, `${line(gate(1, "hub"))}\n`);
+  await shared.migrate();
+  const node = shared.machine("node");
+  expect(await node.ledger.read()).toEqual([gate(1, "hub")]);
+
+  shared.clock.at += 63_000;
+  shared.clock.step = -32_000;
+  shared.unreachable();
+  await expect(node.ledger.read()).rejects.toThrow("after this machine's clock");
+});
+
+test("an interrupt of Hedge during a git call ends the call's process group and still ends Hedge", async () => {
+  const folder = fixture("hedge-decision-interrupt-");
+  const [ready, gone] = [join(folder, "ready"), join(folder, "gone")];
+  expect(Bun.spawnSync(["mkfifo", ready, gone]).exitCode).toBe(0);
+  const hedge = Bun.spawn([process.execPath, join(import.meta.dir, "fixtures/interrupted-store-run.ts"), ready, gone], { stdout: "pipe", stderr: "ignore", stdin: "ignore" });
+  const holderGone = readFile(gone, "utf8");
+  const holder = Number((await readFile(ready, "utf8")).trim());
+  try {
+    hedge.kill("SIGINT");
+    expect(await hedge.exited).toBe(130);
+    expect(await new Response(hedge.stdout).text()).toBe("");
+    expect(await holderGone).toBe("");
+  } finally {
+    try { process.kill(holder, "SIGKILL"); } catch {}
+  }
+});
+
+test("when the push goes through but this machine's copy of the branch does not update, the line stays queued until a later sync finds it", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, `${line(gate(9, "hub"))}\n`);
+  await shared.migrate();
+  const node = shared.machine("node");
+  shared.onGit("update-ref", "echo \"fatal: cannot lock ref 'refs/heads/hedge-decisions': Unable to create 'refs/heads/hedge-decisions.lock': File exists.\" >&2\nexit 128\n", true);
+
+  expect(await node.ledger.append(gate(1))).toEqual({ shared: false, why: expect.stringContaining("stay queued") });
+  expect(node.pending()).toBe(`${line(gate(1))}\n`);
+  expect(await node.ledger.read()).toEqual([gate(9, "hub"), gate(1)]);
+
+  expect(await node.ledger.sync()).toEqual({ shared: true });
+  expect(node.pending()).toBe("");
+  expect(await shared.branch()).toBe(`${line(gate(9, "hub"))}\n${line(gate(1))}\n`);
+});
+
+test("a fetch time after this machine's clock is not fresh: a read fetches again, and fails closed when it cannot", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, `${line(gate(1, "hub"))}\n`);
+  await shared.migrate();
+  const node = shared.machine("node");
+  const other = shared.machine("other");
+  expect(await node.ledger.read()).toEqual([gate(1, "hub")]);
+
+  shared.clock.at -= 2 * 24 * 3600_000;
+  expect(await other.ledger.append(gate(2, "other"))).toEqual({ shared: true });
+  expect(await node.ledger.read()).toEqual([gate(1, "hub"), gate(2, "other")]);
+
+  shared.clock.at -= 3600_000;
+  shared.unreachable();
+  const refused = node.ledger.read();
+  await expect(refused).rejects.toBeInstanceOf(LedgerUnavailable);
+  await expect(refused).rejects.toThrow("after this machine's clock");
 });

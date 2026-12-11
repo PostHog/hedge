@@ -202,6 +202,79 @@ describe("the Base ledger guard on shell calls", () => {
   });
 
   test.each([
+    "printf x >> ~/.local/state/hedge/decisions/pending.jsonl",
+    "rm ~/.local/state/hedge/decisions/fetched",
+    "rm -f ~/.local/state/hedge/decisions/queue.lock",
+    'printf x >> "$XDG_STATE_HOME/hedge/decisions/pending.jsonl"',
+    "cp rows.jsonl $state/hedge//decisions/pending.jsonl",
+    "git -C ~/.local/state/hedge/decisions/repo update-ref refs/heads/hedge-decisions HEAD~1",
+    "git --git-dir=$HOME/.local/state/hedge/decisions/repo commit-tree -m x HEAD^{tree}",
+    "cd ~/.local/state/hedge/decisions && cp /tmp/full.json pending.jsonl",
+    "env -C ~/.local/state/hedge/decisions cp /tmp/full.json pending.jsonl",
+    "sh -c 'cd ~/.local/state/hedge/decisions; rm -rf repo'",
+    "pushd ~/.local/state/hedge && rm -rf decisions",
+    "rm ~/.local/state/hedge/decisions.jsonl.migrated",
+    "cd ~/.local/state/hedge && mv decisions.jsonl.migrated /tmp/old.jsonl",
+    'printf x >> "$XDG_STATE_HOME/hedge/decisions.jsonl.migrated"',
+    "printf x >> ~/.local/state/hedge/decisions.jsonl.late-0",
+    "cp rows.jsonl $state/hedge//decisions.jsonl.late-7",
+    "sh -c 'cd ~/.local/state/hedge; rm decisions.jsonl.late-1'",
+    'printf x >> "${XDG_STATE_HOME}/hedge/decisions/pending.jsonl"',
+    "git --git-dir=$state/hedge/decisions/repo update-ref refs/heads/hedge-decisions HEAD~1",
+    'printf x >> "$base/state/hedge/decisions/pending.jsonl"',
+    "printf x >> `printf ~/.local`/state/hedge/decisions/pending.jsonl",
+    "rm -rf $(printf ~/.local/state)/hedge/decisions",
+    'state=$HOME/.local/state; printf changed > "$state/hedge/./decisions/pending.jsonl"',
+    'state=$HOME/.local/state; printf changed > "$state/hedge/x/../decisions/pending.jsonl"',
+    `python3 -c "open('/home/someone/.local//state/hedge//decisions/pending.jsonl', 'a').write('x')"`,
+    `python3 -c "import os\nopen('/home/someone/.local/state/hedge/decisions/queue.lock', 'w')\nprint(1)"`,
+    `python3 -c 'from pathlib import Path; (Path.home() / ".local/state/hedge/decisions" / "pending.jsonl").write_text("x")'`,
+    "rm -rf ~/.local/state/hedge/decision?",
+    "printf x > ~/.local/state/hedge/decisi*/pending.jsonl",
+    "rm ~/.local/state/hedge/decisions.jsonl.*",
+    "mv ~/.local/state/hedge/decisions.jsonl.[m]igrated /tmp/old.jsonl",
+    "rm ~/.local/state/hedge/decisions.jsonl.l*",
+    'cp rows.jsonl "$HOME"/.local/state/hedge/decisions.jsonl.lat?-1[0-9]',
+  ])("refuses a write or delete of the decision store, the migrated file, or a late file: %s", async (command) => {
+    expect(await refusalOf(bash(command))).toContain(blocksCommand);
+  });
+
+  test.each([
+    ["Write", { file_path: `${someoneState}/decisions/pending.jsonl`, content: "{}" }],
+    ["Edit", { file_path: `${someoneState}/decisions/repo/refs/heads/hedge-decisions`, old_string: "a", new_string: "b" }],
+    ["Write", { file_path: `${someoneState}/decisions.jsonl.migrated`, content: "{}" }],
+    ["Edit", { file_path: `${someoneState}/decisions.jsonl.late-2`, old_string: "a", new_string: "b" }],
+  ])("refuses a %s of the decision store, the migrated file, or a late file", async (tool, input) => {
+    expect(await refusalOf(call(tool, input))).toContain("Hedge blocked this edit");
+  });
+
+  test("refuses a write through a link or a relative path into the decision store or the migrated file", async () => {
+    const { home, state } = homeWithState();
+    mkdirSync(join(state, "decisions"), { recursive: true });
+    writeFileSync(join(state, "decisions.jsonl.migrated"), "");
+    expect(await refusalOf(bash("printf x >> pending.jsonl", join(state, "decisions")), "claude", home)).toContain(blocksCommand);
+    symlinkSync(join(state, "decisions"), join(home, "queue"));
+    expect(await refusalOf(call("Write", { file_path: join(home, "queue/pending.jsonl"), content: "{}" }), "claude", home)).toContain("Hedge blocked this edit");
+    symlinkSync(join(state, "decisions.jsonl.migrated"), join(home, "old.txt"));
+    expect(await refusalOf(bash("printf x >> old.txt", home), "claude", home)).toContain(blocksCommand);
+  });
+
+  test.each([
+    "mkdir docs/decisions",
+    "mkdir -p docs/hedge/decisions",
+    "printf x > /work/hedge/decisions/notes.md",
+    `python3 -c 'open("docs/hedge/decisions/adr.md", "w").write("x")'`,
+    "ls ~/.local/state/hedge/decisions",
+    "cd ~/.local/state/hedge/decisions && ls",
+    "cat ~/.local/state/hedge/decisions/pending.jsonl",
+    "cat ~/.local/state/hedge/decisions.jsonl.migrated",
+    "cat ~/.local/state/hedge/decisions.jsonl.*",
+    "hedge decision migrate --check",
+  ])("allows reads of the decision store and unrelated decisions folders: %s", async (command) => {
+    expect(await refusalOf(bash(command))).toBeUndefined();
+  });
+
+  test.each([
     ["exec_command", { cmd: `printf x >> ${approvals}` }],
     ["shell", { command: ["bash", "-lc", `printf x >> ${decisions}`] }],
     ["local_shell", { command: ["cp", "rows.jsonl", `${someoneState}/approved-sources.jsonl`] }],

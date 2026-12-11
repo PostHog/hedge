@@ -1,0 +1,80 @@
+{
+  "recorded": "2026-12-11: reactions.get with full=true on a thread reply that unfurls another Slack message, and the is_share attachment of a direct message that forwards that reply, read with the paired user token. blocks, message_blocks, author_icon and files left out; IDs, names, hosts and words replaced.",
+  "original": {
+    "ok": true,
+    "type": "message",
+    "message": {
+      "user": "U0000000099",
+      "type": "message",
+      "ts": "1700000100.000100",
+      "client_msg_id": "00000000-0000-4000-8000-000000000000",
+      "text": "Cross-posting this message from the other channel <https://example.slack.com/archives/C0000000002/p1700000050000100|https://example.slack.com/archives/C0000000002/p1700000050000100>\n\nif this switch is off for everyone, what should we tell them about why we’ve turned it off?",
+      "team": "T0000000001",
+      "thread_ts": "1700000000.000100",
+      "parent_user_id": "U0000000098",
+      "attachments": [
+        {
+          "fallback": "[November 14th, 2023 2:18 PM] sam.e: Hi all, sorry if this went out before, but <https://example.slack.com/archives/C0000000003/p1700000010000100|the import is hitting a 503>, and it looks like the <https://example.slack.com/archives/C0000000004/p1700000020000100?thread_ts=1700000015.000100&amp;cid=C0000000004|setting> `EXAMPLE_SWITCH_DISABLED` that’s turning off new runs. Can I tell them when this is fixed?",
+          "from_url": "https://example.slack.com/archives/C0000000002/p1700000050000100",
+          "author_id": "U0000000099",
+          "author_subname": "Sam Example",
+          "is_msg_unfurl": true,
+          "ts": "1700000050.000100",
+          "channel_id": "C0000000002",
+          "channel_team": "T0000000001",
+          "text": "Hi all, sorry if this went out before, but <https://example.slack.com/archives/C0000000003/p1700000010000100|the import is hitting a 503>, and it looks like the <https://example.slack.com/archives/C0000000004/p1700000020000100?thread_ts=1700000015.000100&amp;cid=C0000000004|setting> `EXAMPLE_SWITCH_DISABLED` that’s turning off new runs. Can I tell them when this is fixed?\n<https://example.slack.com/archives/C0000000004/p1700000020000100?thread_ts=1700000015.000100&cid=C0000000004>",
+          "author_name": "Sam Example",
+          "author_link": "https://example.slack.com/team/U0000000099",
+          "mrkdwn_in": [
+            "text"
+          ],
+          "original_url": "https://example.slack.com/archives/C0000000002/p1700000050000100",
+          "id": 1,
+          "footer": "Slack conversation"
+        }
+      ],
+      "language": {
+        "locale": "en",
+        "is_reliable": true
+      },
+      "reactions": [
+        {
+          "name": "forwarded-to-team",
+          "users": [
+            "U0000000098"
+          ],
+          "count": 1
+        }
+      ],
+      "permalink": "https://example.slack.com/archives/C0000000001/p1700000100000100?thread_ts=1700000000.000100&cid=C0000000001"
+    },
+    "channel": "C0000000001",
+    "warning": "superfluous_charset",
+    "response_metadata": {
+      "warnings": [
+        "superfluous_charset"
+      ]
+    }
+  },
+  "share": {
+    "fallback": "[November 14th, 2023 11:21 PM] sam.e: Cross-posting this message from the other channel <https://example.slack.com/archives/C0000000002/p1700000050000100|https://example.slack.com/archives/C0000000002/p1700000050000100>\n\nif this switch is off for everyone, what should we tell them about why we’ve turned it off?",
+    "author_id": "U0000000099",
+    "author_subname": "Sam Example",
+    "is_msg_unfurl": true,
+    "ts": "1700000100.000100",
+    "channel_id": "C0000000001",
+    "channel_team": "T0000000001",
+    "is_reply_unfurl": true,
+    "text": "Cross-posting this message from the other channel <https://example.slack.com/archives/C0000000002/p1700000050000100|https://example.slack.com/archives/C0000000002/p1700000050000100>\n\nif this switch is off for everyone, what should we tell them about why we’ve turned it off?\n<https://example.slack.com/archives/C0000000002/p1700000050000100>",
+    "author_name": "Sam Example",
+    "author_link": "https://example.slack.com/team/U0000000099",
+    "mrkdwn_in": [
+      "text"
+    ],
+    "color": "D0D0D0",
+    "is_share": true,
+    "from_url": "https://example.slack.com/archives/C0000000001/p1700000100000100?thread_ts=1700000000.000100&cid=C0000000001",
+    "id": 1,
+    "footer": "Thread in Slack conversation"
+  }
+}

@@ -1,5 +1,5 @@
 import { readlinkSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { commandsIn, pipelinesIn, shellCommand, shellInput, shells, shellTools, type Command, type Scope } from "./shell-words.ts";
 
 export type ToolCall = { tool_name: string; tool_input: Record<string, unknown>; cwd?: string };
@@ -9,11 +9,14 @@ const configFolder = ".config/hedge";
 const machineFile = "machine.json";
 const ledgerFiles = new Set(["decisions.jsonl", "approved-sources.jsonl", "approved-sources.lock"]);
 const hubMirror = /^approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?$/;
-const isLedgerFile = (name: string) => ledgerFiles.has(name) || hubMirror.test(name);
-const guardedFolders = ["decisions", "source-inspections"];
-const namedFolder = /(?:^|\/)(?:source-inspections|hedge\/+decisions)(?:\/|$)/;
+const migratedLedger = /^decisions\.jsonl\.(?:migrated|late-.*)$/;
+const isLedgerFile = (name: string) => ledgerFiles.has(name) || hubMirror.test(name) || migratedLedger.test(name);
+const guardedFolders = ["source-inspections", "decisions"];
+const guardedFolderNames = new Set(["source-inspections"]);
+const decisionsFolder = /(?:^|\/)hedge\/+decisions(?:\/|$)/;
+const expansion = /[$`]/;
 const machinePattern = /(?:^|\/)\.config\/+hedge\/+machine\.json$/;
-const statePattern = /(?:^|\/)(?:\.local\/state\/hedge\/(?:decisions\.jsonl|approved-sources\.(?:jsonl|lock)|approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?|decisions(?:\/.*)?|source-inspections(?:\/.*)?)|\.config\/hedge\/machine\.json)$/;
+const statePattern = /(?:^|\/)(?:\.local\/state\/hedge\/(?:decisions\.jsonl|approved-sources\.(?:jsonl|lock)|approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?|decisions\.jsonl\.(?:migrated|late-[^/]*)|decisions(?:\/.*)?|source-inspections(?:\/.*)?)|\.config\/hedge\/machine\.json)$/s;
 const readers = new Set(["cat", "head", "tail", "grep", "jq", "wc", "diff", "stat", "ls"]);
 const removers = new Set(["rm", "rmdir", "mv", "unlink", "shred"]);
 export const editPathField: Record<string, string> = { Write: "file_path", Edit: "file_path", MultiEdit: "file_path", NotebookEdit: "notebook_path" };
@@ -39,9 +42,14 @@ export const uncheckedReason = (error: unknown) => `Hedge blocked this command: 
 
 const ledgerAppendCall = "--ledger-append";
 const namesLedger = (word: string) =>
-  isLedgerFile(basename(word)) || namedFolder.test(word) || machinePattern.test(word);
+  isLedgerFile(basename(word)) || word.split("/").some((part) => guardedFolderNames.has(part)) || machinePattern.test(word);
 const wordsOf = (text: string) => text.split(/[\s;&|<>'"`()=]+/);
-const mentionsLedger = (text: string) => wordsOf(text).some(namesLedger);
+const mentionsLedger = (text: string) => {
+  const words = wordsOf(text);
+  const expands = expansion.test(text);
+  const script = words.length > 1;
+  return words.some((word) => namesLedger(word) || (expands && decisionsFolder.test(normalize(word))) || (script && statePattern.test(normalize(word))));
+};
 const mentionsLedgerAppend = (text: string) => wordsOf(text).includes(ledgerAppendCall);
 
 function compact(path: string): string {
@@ -265,6 +273,8 @@ const mirrorTemplate = (suffix: string): TargetSegment => ({
   slots: [..."approved-sources.", ...Array.from({ length: 64 }, () => hexDigits), ...suffix],
 });
 const mirrorTemplates = [mirrorTemplate(".jsonl"), mirrorTemplate(".jsonl.lock")];
+const lateTemplate = (digits: number): TargetSegment => ({ kind: "template", slots: [..."decisions.jsonl.late-", ...Array.from({ length: digits }, () => "0123456789")] });
+const backupTargets: TargetSegment[] = [{ kind: "literal", text: "decisions.jsonl.migrated" }, ...Array.from({ length: 6 }, (_, index) => lateTemplate(index + 1))];
 const toTargetPath = (path: string): TargetPath => compact(path).split("/").filter(Boolean).map((text) => ({ kind: "literal", text }));
 const maxTrackedDirs = 64;
 const writeRedirectPrefix = /^(?:\d*|&)(>>|>\||<>|>&|>)(.*)$/s;
@@ -349,12 +359,12 @@ function ancestorsOf(paths: string[]): string[] {
 function globWriteTargets(home: string, state: ResolveState): TargetPath[] {
   const roots = stateRoots(home, state);
   const literalPaths = [...new Set([...ledgerPaths(home, state), ...roots, ...configRoots(home, state)])].map(toTargetPath);
-  const mirrors = roots.flatMap((root) => {
+  const templated = roots.flatMap((root) => {
     const prefix = toTargetPath(root);
-    return mirrorTemplates.map((segment) => [...prefix, segment]);
+    return [...mirrorTemplates, ...backupTargets].map((segment) => [...prefix, segment]);
   });
   const guardedSubtrees = roots.flatMap((root) => guardedFolders.map((folder): TargetPath => [...toTargetPath(join(root, folder)), { kind: "subtree" }]));
-  return [...literalPaths, ...mirrors, ...guardedSubtrees];
+  return [...literalPaths, ...templated, ...guardedSubtrees];
 }
 
 function globDirTargets(home: string, state: ResolveState): string[] {

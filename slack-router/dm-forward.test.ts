@@ -6,6 +6,7 @@ import { directMessageIn, dmForwardClick, mentionIn, messageShortcut, reactionAd
 import { homeText, introText } from "./home.ts";
 import { graceMs } from "./routes.ts";
 import { arrivedAfter, connectPairedHub, pairThroughSlack, startTestRouter, type TestHub, type TestRouter } from "./test-hub.ts";
+import type { ThreadOption } from "./wire.ts";
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-dm-forward-"));
 let databases = 0;
@@ -38,7 +39,7 @@ async function setup(settings: Parameters<typeof startTestRouter>[0] = {}) {
 
 const shortcutHub = async (one: TestRouter, who = person, generation = 1) => (await connectPairedHub(one, { ...who, generation, writes: true, shortcuts: true })).hub;
 
-type Block = { type: string; elements?: { type: string; action_id?: string; value?: string; text?: unknown; emoji?: boolean }[]; element?: { initial_value?: string } };
+type Block = { type: string; text?: { text: string }; elements?: { type: string; action_id?: string; value?: string; text?: unknown; emoji?: boolean }[]; element?: { initial_value?: string } };
 type View = { title: { text: string }; private_metadata?: string; blocks: Block[] };
 
 const postsOf = (one: TestRouter) => one.slackApi.callsOf("chat.postMessage").map((call) => call.args);
@@ -61,13 +62,28 @@ async function waitForThreadPost(one: TestRouter, channel: string, threadTs: str
   return post!;
 }
 
-async function forward(one: TestRouter, event: Record<string, unknown> = {}, who = person, envelope?: Record<string, unknown>) {
+async function answerThreadList(hub: TestHub, options: ThreadOption[]) {
+  const query = await hub.nextOf("list-threads");
+  expect(query.query).toBe("");
+  hub.send({ type: "threads-list", requestId: query.requestId, options });
+}
+
+type OpenThreads = { hub: TestHub; options: ThreadOption[] };
+
+async function forward(one: TestRouter, event: Record<string, unknown> = {}, who = person, envelope?: Record<string, unknown>, openThreads?: OpenThreads) {
   const channel = typeof event.channel === "string" ? event.channel : dmChannel;
   const payload = directMessageIn(team, who.user, { channel, attachments: [sharedAttachment()], ...event }, envelope);
   const dmTs = typeof event.ts === "string" ? event.ts : payload.event.event_ts;
+  const listed = openThreads && answerThreadList(openThreads.hub, openThreads.options);
   const post = await waitForThreadPost(one, channel, dmTs, () => one.slack.send(payload));
+  await listed;
   return { dmTs, post, buttonValue: buttonValueOf(post) };
 }
+
+const buttonsOf = (post: Record<string, string>) => (JSON.parse(post.blocks ?? "[]") as Block[]).find((block) => block.type === "actions")?.elements ?? [];
+
+const sendClick = (who: string, nonce: string, index: number, triggerId = freshTrigger()) =>
+  dmForwardClick(team, who, nonce, { trigger_id: triggerId, actions: [{ type: "button", action_id: `hedge_dm_forward_send_${index}`, block_id: "b1", value: nonce, action_ts: "1700000011.000001", text: { type: "plain_text", text: "Fix deploy" } }] });
 
 async function openPicker(one: TestRouter, buttonValue: string, overrides: Record<string, unknown> = {}, who = person) {
   const triggerId = typeof overrides.trigger_id === "string" ? overrides.trigger_id : freshTrigger();
@@ -212,7 +228,7 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
     const secondSubmit = await one.slack.interact(viewSubmission(team, person.user, secondModal.private_metadata!, { viewId: "V0000000012" }));
     expect(await secondSubmit.json()).toMatchObject({ response_action: "update", view: { title: { text: "Expired" }, blocks: [{ text: { text: "This request expired. Forward the message to Hedge again." } }] } });
 
-    const { buttonValue: secondButton } = await forward(one);
+    const { buttonValue: secondButton } = await forward(one, {}, person, undefined, { hub: back, options: [] });
     await shortcutHub(one, person, 2);
     const repairedView = await openPicker(one, secondButton);
     expect(repairedView.blocks[0]).toMatchObject({ text: { text: "Your Hedge hub was paired again. Forward the message to Hedge again." } });
@@ -293,7 +309,7 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
 
   test("keeps prompt limits separate from modal opens and isolates 429 backoff per Slack method", async () => {
     const one = await setup();
-    await shortcutHub(one);
+    const hub = await shortcutHub(one);
     const tokens: string[] = [];
     for (let index = 0; index < 7; index += 1) tokens.push((await forward(one)).buttonValue);
     for (const token of tokens) await openPicker(one, token);
@@ -301,15 +317,17 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
 
     one.slackApi.answerBot("chat.update", {}, 429, { "retry-after": "30" });
     await arrivedAfter(one, () => one.slack.interact(viewSubmission(team, person.user, viewsOf(one)[0]!.private_metadata!, { viewId: "V0000000099" })), "chat.update");
-    expect((await forward(one)).buttonValue).not.toBe("");
+    await hub.nextOf("event");
+    const openThreads = { hub, options: [] };
+    expect((await forward(one, {}, person, undefined, openThreads)).buttonValue).not.toBe("");
 
     one.slackApi.answerBot("chat.postMessage", { ok: false, error: "channel_not_found" });
-    const { buttonValue: dropped } = await forward(one);
+    const { buttonValue: dropped } = await forward(one, {}, person, undefined, openThreads);
     expect((await openPicker(one, dropped)).blocks[0]).toMatchObject({ text: { text: "This request expired. Forward the message to Hedge again." } });
 
     const beforeRateLimit = postsOf(one).length;
     one.slackApi.answerBot("chat.postMessage", {}, 429, { "retry-after": "30" });
-    await forward(one);
+    await forward(one, {}, person, undefined, openThreads);
     expect((await one.slack.send(directMessageIn(team, person.user, { channel: dmChannel, attachments: [sharedAttachment()] }))).status).toBe(200);
     expect(postsOf(one)).toHaveLength(beforeRateLimit + 1);
     const viewsBefore = viewsOf(one).length;
@@ -317,7 +335,7 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
     expect(viewsOf(one)).toHaveLength(viewsBefore + 1);
 
     one.clock.advance(31_000);
-    expect((await forward(one)).buttonValue).not.toBe("");
+    expect((await forward(one, {}, person, undefined, openThreads)).buttonValue).not.toBe("");
     const atLimit = postsOf(one).length;
     expect((await one.slack.send(directMessageIn(team, person.user, { channel: dmChannel, attachments: [sharedAttachment()] }))).status).toBe(200);
     expect(postsOf(one)).toHaveLength(atLimit);
@@ -343,5 +361,71 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
       }
     }
     expect((await openPicker(one, oldest)).blocks[0]).toMatchObject({ text: { text: "This request expired. Forward the message to Hedge again." } });
+  });
+
+  test("offers one-click buttons for the last two open targets of either surface, sends with the DM note and no modal, also while modal opens back off, and refuses a stale, closed, foreign, or offline click with the modal", async () => {
+    const one = await setup();
+    const hub = await shortcutHub(one);
+    const deployThread = "ABCDEFGHIJKLMNOPQRSTUVWX";
+    const buildThread = "BCDEFGHIJKLMNOPQRSTUVWXY";
+    const deploy = { value: deployThread, label: "Fix deploy" };
+    const build = { value: buildThread, label: "Fix build" };
+
+    const first = await forward(one);
+    expect(buttonsOf(first.post).map((button) => button.action_id)).toEqual(["hedge_dm_forward_open"]);
+    await flush(one, hub);
+    const picked = await openPicker(one, first.buttonValue);
+    await arrivedAfter(one, () => one.slack.interact(viewSubmission(team, person.user, picked.private_metadata!, { target: deployThread })), "chat.update");
+    expect((await hub.nextOf("event")).event).toMatchObject({ target: deployThread });
+
+    expect((await one.slack.interact(messageShortcut(team, person.user, {}, { trigger_id: freshTrigger() }))).status).toBe(200);
+    expect((await one.slack.interact(viewSubmission(team, person.user, viewsOf(one).at(-1)!.private_metadata!, { viewId: "V0000000031", target: buildThread }))).status).toBe(200);
+    expect((await hub.nextOf("event")).event).toMatchObject({ target: buildThread });
+
+    const offered = await forward(one, { text: "please look" }, person, undefined, { hub, options: [{ value: "CDEFGHIJKLMNOPQRSTUVWXYZ", label: "Other" }, deploy, build] });
+    const recentBlocks = JSON.parse(offered.post.blocks ?? "[]") as Block[];
+    expect(recentBlocks[0]?.text?.text).toBe("Send this forwarded message to a recent T3 Code thread, or choose another.");
+    expect(buttonsOf(offered.post)).toEqual([
+      { type: "button", action_id: "hedge_dm_forward_send_0", value: offered.buttonValue, text: { type: "plain_text", text: "Fix build" } },
+      { type: "button", action_id: "hedge_dm_forward_send_1", value: offered.buttonValue, text: { type: "plain_text", text: "Fix deploy" } },
+      { type: "button", action_id: "hedge_dm_forward_open", value: offered.buttonValue, text: { type: "plain_text", text: "Choose another thread" } },
+    ]);
+
+    const expiredText = { text: { text: "This request expired. Forward the message to Hedge again." } };
+    const modalOf = async (click: ReturnType<typeof sendClick>) => {
+      expect((await one.slack.interact(click)).status).toBe(200);
+      return JSON.parse(one.slackApi.callsOf("views.open").find((call) => call.args.trigger_id === click.trigger_id)?.args.view ?? "{}") as View;
+    };
+    expect((await modalOf(sendClick(other.user, offered.buttonValue, 1))).blocks[0]).toMatchObject(expiredText);
+
+    await hub.close();
+    one.clock.advance(graceMs);
+    expect((await modalOf(sendClick(person.user, offered.buttonValue, 1))).blocks[0]).toMatchObject({ text: { text: "Your Hedge hub is offline. Start your hub and try again." } });
+    const back = await shortcutHub(one);
+
+    one.slackApi.answerBot("views.open", {}, 429, { "retry-after": "30" });
+    expect((await one.slack.interact(messageShortcut(team, person.user, {}, { trigger_id: freshTrigger() }))).status).toBe(200);
+    const viewsBefore = viewsOf(one).length;
+    const sent = await arrivedAfter(one, () => one.slack.interact(sendClick(person.user, offered.buttonValue, 1)), "chat.update");
+    expect(sent.status).toBe(200);
+    expect(await sent.text()).toBe("");
+    expect(viewsOf(one)).toHaveLength(viewsBefore);
+    expect(updatesOf(one).at(-1)).toMatchObject({ channel: dmChannel, ts: "1700000001.000200", blocks: "[]", text: "Queued for Hedge. The delivery confirmation appears in this thread." });
+    const delivered = await back.nextOf("event");
+    expect(delivered.id).toBe(`shortcut:dm_${offered.buttonValue}`);
+    expect(delivered.event).toMatchObject({ type: "hedge_route_to_thread", channel: sourceChannel, ts: sourceTs, target: deployThread, instruction: "please look" });
+    one.clock.advance(31_000);
+    expect((await modalOf(sendClick(person.user, offered.buttonValue, 1))).blocks[0]).toMatchObject(expiredText);
+
+    const closedOne = await forward(one, {}, person, undefined, { hub: back, options: [deploy] });
+    expect(buttonsOf(closedOne.post).map((button) => [button.action_id, button.text])).toEqual([
+      ["hedge_dm_forward_send_0", { type: "plain_text", text: "Fix deploy" }],
+      ["hedge_dm_forward_open", { type: "plain_text", text: "Choose another thread" }],
+    ]);
+    expect((await modalOf(sendClick(person.user, closedOne.buttonValue, 1))).blocks[0]).toMatchObject(expiredText);
+
+    const allClosed = await forward(one, {}, person, undefined, { hub: back, options: [] });
+    expect(allClosed.post.text).toBe("Choose a T3 Code thread for this forwarded message.");
+    expect(buttonsOf(allClosed.post).map((button) => button.action_id)).toEqual(["hedge_dm_forward_open"]);
   });
 });

@@ -9,9 +9,10 @@ type Said = { ts: string; author: string; text: string[] };
 const threadLimit = 1000;
 const opensParent = "=== THREAD PARENT MESSAGE ===";
 const opensReply = /^--- Reply (\d+) of (\d+) ---$/;
-const opensReplies = /^=== THREAD REPLIES \((\d+) total\) ===$/;
+const opensReplies = /^=== THREAD REPLIES \((\d+)(?: total| of \d+ replies)\) ===$/;
 const author = /\(([A-Z0-9]{2,})\)[^()]*$/;
 const stamp = /^Message TS: (\d+\.\d+)$/;
+const summary = /^(?:Thread: \d+ repl(?:y|ies) \(latest: [^()]*\)|Reactions: [^\s(),]+ \(\d+\)(?:, [^\s(),]+ \(\d+\))*)$/;
 
 export class UnreadableThread extends Error {
   constructor() {
@@ -55,6 +56,12 @@ export class ThreadTooLong extends Error {
   }
 }
 
+function ownText(text: string[]) {
+  let end = text.length;
+  while (end > 0 && summary.test(text[end - 1]!)) end--;
+  return text.slice(0, end).join("\n");
+}
+
 export function threadRead(answer: string): ThreadRead {
   let parsed: unknown;
   try {
@@ -67,7 +74,7 @@ export function threadRead(answer: string): ThreadRead {
   if (more === true || !!metadata?.next_cursor || (typeof paging === "string" && paging.startsWith("There are more messages"))) throw new ThreadTooLong();
   if (typeof paging !== "string" || paging.trim() !== "There are no more messages in this thread.") throw new UnreadableThread();
   const said = saidIn(messages);
-  const hash = createHash("sha256").update(JSON.stringify(said.map(({ ts, author, text }) => [ts, author, text.join("\n")]))).digest("hex");
+  const hash = createHash("sha256").update(JSON.stringify(said.map(({ ts, author, text }) => [ts, author, ownText(text)]))).digest("hex");
   const latestTs = said.reduce((latest, message) => (Number(message.ts) > Number(latest) ? message.ts : latest), said[0]!.ts);
   return { material: messages, hash, latestTs };
 }
