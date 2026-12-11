@@ -1022,6 +1022,15 @@ describe("a Send to Hedge thread request that reaches the hub", () => {
     expect(rig.sent.map((one) => one.text.includes("the prompt had no room left for it"))).toEqual([true]);
   });
 
+  test("sends the whole Slack thread again after a send that T3 queued, since the owner can still remove it from the queue", async () => {
+    const answers: Delivery[] = [{ sent: "queued" }, { sent: "held" }, { sent: "accepted" }];
+    const rig = admissionRig({ readThread: async () => transcriptOf(2), answer: async () => answers.shift()! });
+    await rig.send("shortcut:V0000000002");
+    await rig.send("shortcut:V0000000003");
+    await rig.send("shortcut:V0000000004");
+    expect(rig.sent.map((one) => one.text.includes("reply 1 words"))).toEqual([true, true, true]);
+  });
+
   test("sends the whole Slack thread again after a send whose outcome it could not confirm", async () => {
     const answers: Delivery[] = [{ failed: "unexpected", unknown: true }, { sent: "accepted" }];
     const rig = admissionRig({ readThread: async () => transcriptOf(2), answer: async () => answers.shift()! });

@@ -630,7 +630,8 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
       const outcome = outcomeOf(delivered);
       const without = "omitted" in context ? ", without the thread" : "";
       if (outcome.failure) return await end(`${outcome.uncertain ? "outcome unknown" : "sent nothing"}: ${outcome.kind}${without}`, [{ text: outcome.failure }]);
-      if (prompt.sentThrough) markThreadSent(statePath, entry.target, entry.channel, message.rootTs, prompt.sentThrough, deps.now());
+      const waitsInQueue = "sent" in delivered && (delivered.sent === "queued" || delivered.sent === "held");
+      if (prompt.sentThrough && !waitsInQueue) markThreadSent(statePath, entry.target, entry.channel, message.rootTs, prompt.sentThrough, deps.now());
       const note = "omitted" in context ? ` Hedge did not attach the full Slack thread, because ${context.omitted}; the thread can read it with slack_read_thread.` : "";
       return await end(`sent: ${outcome.kind}${without}`, [{ text: "Sent to " }, partOf(shown), { text: `${outcome.detail ?? ""}.${note}` }]);
     } catch {
