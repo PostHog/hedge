@@ -604,9 +604,10 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
       if (!message) return;
       const context: ThreadContext = await link.readThread(entry.channel, message.rootTs).catch((error: unknown) => ({ omitted: omittedReason(error) }));
       if (await halted()) return;
-      if (!(await chosen())) return;
+      const confirmed = await chosen();
+      if (!confirmed) return;
       const sentUpTo = threadSentUpTo(statePath, entry.target, entry.channel, message.rootTs, deps.now());
-      const prompt = shortcutPrompt({ name: deps.owner.name, slackUserId: entry.user }, link.router, entry, message, context, sentUpTo);
+      const prompt = shortcutPrompt({ name: deps.owner.name, slackUserId: entry.user }, link.router, entry, confirmed, context, sentUpTo);
       if (prompt === undefined) return await end("sent nothing: the prompt is longer than T3 takes", [{ text: failures.tooLong }]);
       const shown = shownThread(found.thread.title, found.thread.url, clean());
       const waiting = pendingShortcutsOf(statePath)[eventId];
