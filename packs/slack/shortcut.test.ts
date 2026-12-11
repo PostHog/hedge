@@ -697,6 +697,11 @@ const humanMessage = (fields: Record<string, unknown> = {}) => {
   const { bot_id: _b, app_id: _a, bot_profile: _p, ...message } = answer.message;
   return { ...answer, message };
 };
+const forwardOfUnfurl = JSON.parse(readFileSync(join(import.meta.dir, "fixtures/forward-of-unfurl.json"), "utf8")) as { original: Record<string, any>; share: { text: string } };
+const unfurling = (fields: Record<string, unknown> = {}) => {
+  const answer = structuredClone(forwardOfUnfurl.original);
+  return { ...answer, message: { ...answer.message, ts, ...fields } };
+};
 const untilEnded = (signal: AbortSignal | undefined) => new Promise<never>((_, reject) => (signal?.aborted ? reject(new Error("stopped")) : signal?.addEventListener("abort", () => reject(new Error("stopped")), { once: true })));
 const stalledSlack: SlackApi = (_method, _args, signal) => untilEnded(signal);
 const slackAnswering = (answer: Record<string, unknown> | Error, calls: Array<Record<string, string | undefined>> = []): SlackApi => async (method, args) => {
@@ -727,6 +732,15 @@ describe("the selected message that Hedge reads from Slack itself", () => {
   ])("builds the link itself when Slack's permalink holds %s", async (_case, permalink) => {
     const verified = await verifiedMessage(slackAnswering(humanMessage({ permalink })), channel, ts);
     expect(verified).toMatchObject({ message: { permalink: permalinkOf({ channel, ts }) } });
+  });
+
+  test("also knows the text a forward of the message shows, which Slack ends with a link to each message the original unfurls", async () => {
+    const verified = await verifiedMessage(slackAnswering(unfurling()), channel, ts);
+    expect(verified).toMatchObject({ message: { text: forwardOfUnfurl.original.message.text, seen: hashOf(forwardOfUnfurl.original.message.text), forwardSeen: hashOf(forwardOfUnfurl.share.text) } });
+    expect(await verifiedMessage(slackAnswering(humanMessage()), channel, ts)).not.toHaveProperty("message.forwardSeen");
+    const unlinked = unfurling();
+    delete unlinked.message.attachments[0].from_url;
+    expect(await verifiedMessage(slackAnswering(unlinked), channel, ts)).not.toHaveProperty("message.forwardSeen");
   });
 
   test("ignores a thread the router named, and a thread_ts after the message", async () => {
@@ -1313,6 +1327,16 @@ describe("a Send to Hedge thread request across a restart", () => {
     expect(rig.sent).toEqual([]);
     expect(rig.writes.map(ephemeralText)).toEqual(["Could not send: Hedge could not check that the message is the one you chose, so nothing was sent."]);
     expect(rig.slackCalls).toEqual([]);
+  });
+
+  test("sends a message forwarded to the Hedge direct message whose original unfurls another message, and still refuses a forward whose text differs", async () => {
+    const forwarded = admissionRig({ slack: slackAnswering(unfurling()) });
+    expect(await forwarded.send("shortcut:V0000000002", { message: { text: forwardOfUnfurl.share.text, user: "U0000000099" } })).toBe("accepted");
+    expect(forwarded.sent).toHaveLength(1);
+    expect(forwarded.sent[0]!.text).toContain("what should we tell them about why we’ve turned it off?");
+    const altered = admissionRig({ slack: slackAnswering(unfurling()) });
+    expect(await altered.send("shortcut:V0000000002", { message: { text: `${forwardOfUnfurl.share.text}\n<https://example.slack.com/archives/C0000000005/p1700000030000100>`, user: "U0000000099" } })).toBe("accepted");
+    expect([altered.sent, altered.writes.map(ephemeralText)]).toEqual([[], ["Could not send: the message changed after you chose it, so nothing was sent. Open Send to Hedge thread on it again to send what it says now."]]);
   });
 
   test("sends nothing when the message changes while Hedge reads its thread, so the transcript cannot carry the edit", async () => {

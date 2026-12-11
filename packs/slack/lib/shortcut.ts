@@ -34,7 +34,7 @@ export type ThreadCatalog = ReturnType<typeof threadCatalog>;
 export type ShortcutRequest = { channel: string; ts: string; target: string; instruction?: string };
 export type AllowMode = "thread" | "channel";
 export type AllowRequest = { channel: string; ts: string; threadTs?: string; mode: AllowMode; includeThreads?: true; target: string; expiresAt: number };
-export type SelectedMessage = { text: string; seen: string; truncated: boolean; user?: string; botId?: string; plain?: true; edited: boolean; threadTs?: string; rootTs: string; permalink: string };
+export type SelectedMessage = { text: string; seen: string; forwardSeen?: string; truncated: boolean; user?: string; botId?: string; plain?: true; edited: boolean; threadTs?: string; rootTs: string; permalink: string };
 export type Verified = { message: SelectedMessage } | { refused: true } | { unreachable: true };
 export type ShortcutLink = {
   paired: Paired; router: string; signingKey: string; write: RouterWrite; readThread: ReadThread; slack: SlackApi;
@@ -300,6 +300,13 @@ function slackPermalink(value: unknown): string | undefined {
 }
 
 const plainMessage = (message: Record<string, unknown>) => [message.bot_id, message.app_id, message.subtype].every((field) => field === undefined || field === null);
+
+function forwardSeenOf(whole: string, attachments: unknown) {
+  if (!Array.isArray(attachments) || attachments.length === 0) return undefined;
+  const links = attachments.map((attachment) => (isRecord(attachment) && typeof attachment.from_url === "string" ? `\n<${attachment.from_url}>` : undefined));
+  return links.every((link) => link !== undefined) ? seenOf(whole + links.join("")) : undefined;
+}
+
 const slackId = (value: unknown) => (typeof value === "string" && slackIdPattern.test(value) ? value : undefined);
 
 export async function verifiedMessage(slack: SlackApi, channel: string, ts: string, signal?: AbortSignal): Promise<Verified> {
@@ -317,9 +324,10 @@ export async function verifiedMessage(slack: SlackApi, channel: string, ts: stri
   const threadTs = isSlackTs(message.thread_ts) && notAfter(message.thread_ts, ts) && message.thread_ts !== ts ? message.thread_ts : undefined;
   const user = slackId(message.user);
   const botId = slackId(message.bot_id);
+  const forwardSeen = forwardSeenOf(whole, message.attachments);
   return {
     message: {
-      text, seen: seenOf(whole), truncated: text.length < whole.length, edited: isRecord(message.edited), rootTs: threadTs ?? ts,
+      text, seen: seenOf(whole), ...(forwardSeen ? { forwardSeen } : {}), truncated: text.length < whole.length, edited: isRecord(message.edited), rootTs: threadTs ?? ts,
       ...(threadTs ? { threadTs } : {}), ...(user ? { user } : {}), ...(botId ? { botId } : {}), ...(plainMessage(message) ? { plain: true as const } : {}),
       permalink: slackPermalink(message.permalink) ?? permalinkOf({ channel, ts, threadTs }),
     },
@@ -597,7 +605,7 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
         if (!("message" in verified) && (await halted())) return undefined;
         if ("refused" in verified) return void (await end("sent nothing: Slack did not confirm the message", [{ text: failures.unconfirmed }]));
         if ("unreachable" in verified) return void (await end("sent nothing: Hedge could not reach Slack to verify the message", [{ text: failures.unverified }]));
-        if (verified.message.seen !== entry.messageHash) return void (await end("sent nothing: the message changed after the owner chose it", [{ text: failures.changed }]));
+        if (verified.message.seen !== entry.messageHash && verified.message.forwardSeen !== entry.messageHash) return void (await end("sent nothing: the message changed after the owner chose it", [{ text: failures.changed }]));
         return verified.message;
       };
       const message = await chosen();
