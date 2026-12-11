@@ -20,6 +20,7 @@ const execCall = /^\s*call\s+(?:--\S+\s+)*(\S+)\s+(\{[\s\S]*\})\s*$/;
 const stampTool = /approvals?-runs-create$/;
 const ghValued = new Set(["-R", "--repo", "-b", "--body", "-F", "--body-file", "-f", "--raw-field", "--field", "-X", "--method", "-H", "--header", "--input", "-q", "--jq", "-t", "--template", "--hostname", "-e", "--editor"]);
 const curlData = new Set(["-d", "--data", "--data-binary", "--data-ascii", "--data-raw", "--data-urlencode", "--json"]);
+const curlValued = new Set(["-H", "--header", "-X", "--request", "-o", "--output", "-u", "--user", "-A", "--user-agent", "-e", "--referer", "--url"]);
 const curlForms = new Set(["-F", "--form"]);
 const uploads = new Set(["-T", "--upload-file", "--post-file", "--body-file"]);
 const senders = new Set(["gh", "curl", "wget"]);
@@ -96,6 +97,7 @@ function ghPayloadFiles(args: string[]): string[] {
     const value = () => inline ?? args[++index] ?? "";
     if (api && (option === "-F" || option === "--field")) { const field = /^[^=]*=@(.*)$/s.exec(value()); if (field) files.push(field[1]!); }
     else if (option === "--input" || (!api && (option === "-F" || option === "--body-file"))) files.push(value());
+    else if (ghValued.has(option)) value();
   }
   return files;
 }
@@ -108,6 +110,7 @@ function curlPayloadFiles(args: string[]): string[] {
     if (curlData.has(option!)) { const data = value(); if (data.startsWith("@")) files.push(data.slice(1)); }
     else if (curlForms.has(option!)) { const form = /^[^=]*=[@<]([^;]*)/s.exec(value()); if (form) files.push(form[1]!); }
     else if (uploads.has(option!)) files.push(value());
+    else if (curlValued.has(option)) value();
   }
   return files;
 }
