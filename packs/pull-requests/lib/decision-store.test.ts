@@ -7,7 +7,8 @@ import { cleanFixtures, fixture } from "./proof-testing.ts";
 import { decisionCommand } from "./decision-cli.ts";
 import { ledgerPath, localLedger, type GateResult } from "./decision-ledger.ts";
 import { changedUnderGate, decisionLedger, gitLedger, LedgerUnavailable, unsharedNote } from "./decision-store.ts";
-import { sharedEvents } from "../../guards/lib/merge-gate.ts";
+import { realIntentIO, sharedEvents } from "../../guards/lib/merge-gate.ts";
+import { mergeGate } from "../../guards/hooks/merge-gate.ts";
 
 afterEach(cleanFixtures);
 
@@ -440,6 +441,21 @@ test("the merge gate reads the branch from a fresh fetch, and refuses a failed f
   await expect(sharedEvents(two.home, shared.env)).rejects.toThrow("this machine holds decision ledger lines it has not shared yet");
   rmSync(hook);
   expect(await sharedEvents(two.home, shared.env)).toEqual([gate(1, "one"), gate(2, "two"), gate(3, "two")]);
+});
+
+test("the installed merge hook on a machine with a hub refuses a merge while it cannot fetch the shared ledger, even with a fresh copy", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, "");
+  await shared.migrate();
+  const node = shared.machine("node");
+  await node.ledger.append(gate(9));
+  const where = { home: node.home, env: shared.env, github: { pull: async () => ({ head: "9".repeat(40), base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined }, intent: { ...realIntentIO, ghRepo: undefined, aliases: () => ({}) }, threads: async () => [] };
+  const merge = async () => (await mergeGate({ tool_name: "Bash", tool_input: { command: `gh pr merge 9 --repo example/product --squash --match-head-commit ${"9".repeat(40)}` }, cwd: "/" }, where))?.hookSpecificOutput.permissionDecisionReason;
+
+  shared.unreachable();
+
+  expect(await node.ledger.read()).toEqual([gate(9)]);
+  expect(await merge()).toContain("the decision ledger could not be read (the merge gate needs a fresh fetch of the shared ledger and could not get one: could not fetch");
 });
 
 test("a sync builds on the commit it read, so a fetch that moves the branch meanwhile cannot drop another machine's line", async () => {
