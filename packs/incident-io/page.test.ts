@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { saveAnswers } from "../../src/profile/profile.ts";
 import { isolateGit, spawnGit, tempDirs } from "../../src/testing/git.ts";
 import { spawnAsync } from "../../src/testing/spawn.ts";
+import { copiedSourceProblem } from "./lib/page.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -223,6 +224,14 @@ test("a saved source that is not JSON, has no token, or has a token with whitesp
     writeFileSync(storeFile(home), saved!, { mode: 0o600 });
     expect(await hedge(...fire)).toEqual({ code: 1, output: `hedge page: the saved alert source ${problem}. Save it again: hedge page setup <alert source URL> < <token file>` });
   }
+});
+
+test("the copy's check names why it refuses a hub answer, and accepts only an https source", async () => {
+  const path = `/v2/alert_events/http/${sourceId}`;
+  expect(await copiedSourceProblem("not a source")).toBe("the alert source is not readable");
+  expect(await copiedSourceProblem(JSON.stringify({ url: `https://api.incident.io${path}` }))).toBe("the alert source has no URL or no token");
+  expect(await copiedSourceProblem(JSON.stringify({ url: `http://127.0.0.1:9${path}`, token }))).toBe("the alert source is a loopback URL, which on another machine reaches another listener");
+  expect(await copiedSourceProblem(JSON.stringify({ url: `https://api.incident.io${path}`, token }))).toBeUndefined();
 });
 
 test("wrong input exits 2 before it reads the source", async () => {
