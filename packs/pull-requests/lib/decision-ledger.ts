@@ -1,7 +1,7 @@
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
-import type { Env, Ssh, SshResult } from "../../hub/lib/hub-transport.ts";
+import type { Env, Ssh } from "../../hub/lib/hub-transport.ts";
 
 export const askClasses = ["proof-gap", "review", "merge", "deploy", "secret", "design", "scope", "status"] as const;
 export type AskClass = (typeof askClasses)[number];
@@ -56,7 +56,7 @@ export function isMergeCard(question: string, ref: PrRef, head: string): boolean
 export const namesHead = (text: string, head: string) => new RegExp(`(?<![0-9a-f])${head}(?![0-9a-f])`, "i").test(text);
 export const namesId = (text: string, id: string) => new RegExp(`(?<![\\w-])${id.replace(/[^\w-]/g, "\\$&")}(?![\\w-])`).test(text);
 
-export type { Env, Ssh, SshResult };
+export type { Env, Ssh };
 
 export type Ledger = { read(): Promise<LedgerEvent[]>; append(...events: LedgerEvent[]): Promise<{ shared: true } | { shared: false; why: string } | void> };
 export const eventLines = (events: LedgerEvent[]) => events.map((event) => JSON.stringify(event) + "\n").join("");

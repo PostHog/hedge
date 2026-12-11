@@ -219,7 +219,7 @@ export function gitLedger(context: StoreContext) {
     return outcome;
   }
 
-  return { source: `github:${ledgerBranch}`, read, append, sync, view, publish };
+  return { read, append, sync, view, publish };
 }
 
 export const changedUnderGate = "the decision ledger changed while the gate ran, so the pass is not shared; run the gate again";
@@ -244,7 +244,6 @@ export function sharedRemote(home: string, env: Env) {
 }
 
 export type DecisionLedger = Ledger & {
-  source: string;
   sync?: (deadlineMs?: number) => Promise<Shared>;
   view?: () => Promise<{ shared: string[]; pending: string[] }>;
   publish?: (pass: LedgerEvent, judged: string[]) => Promise<Shared>;
@@ -255,7 +254,7 @@ export function decisionLedger(home: string, env: Env, notice: (text: string) =>
   try { remote = sharedRemote(home, env); }
   catch (error) {
     const unavailable = async (): Promise<never> => { throw error; };
-    return { source: "unavailable", read: unavailable, append: unavailable };
+    return { read: unavailable, append: unavailable };
   }
-  return remote ? gitLedger({ home, env, remote, machine: thisMachine(env), notice }) : { ...localLedger(home), source: "local" };
+  return remote ? gitLedger({ home, env, remote, machine: thisMachine(env), notice }) : localLedger(home);
 }

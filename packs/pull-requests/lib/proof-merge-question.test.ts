@@ -204,21 +204,16 @@ test("the merge question reuses the T3 lineage the gate read, and makes no T3 ca
   expect(afterCard(gate.output)).toEqual([`merge question (thread thread-1): ${mergeCardQuestion(ref, head)}`]);
 });
 
-test("the merge question reads the ledger the gate judged plus the pass it shared, with no fetch after the pass", async () => {
+test("the merge question reads the ledger the gate judged plus the pass it shared, so GitHub going down after the pass changes nothing", async () => {
   const pr = await checkout();
   const hub = hubAt(pr);
   await passing(pr);
   await pr.hedge("require", "--none", "--reason", "docs only");
   const head = await pr.git("rev-parse", "HEAD");
-  let shared = false;
-  const fetchedAfter: boolean[] = [];
-  hub.state.afterAppend = () => { shared = true; };
-  hub.state.afterRead = () => { fetchedAfter.push(shared); };
+  hub.state.afterAppend = () => { hub.state.hub = "down"; };
   const gate = await pr.hedge("gate");
   expect(gate.code).toBe(0);
   expect(afterCard(gate.output)).toEqual([`merge question (thread thread-1): ${mergeCardQuestion(ref, head)}`]);
-  expect(fetchedAfter.length).toBeGreaterThan(0);
-  expect(fetchedAfter).not.toContain(true);
   expect(hub.lines().join("\n")).toContain(`"commit":"${head}","passed":true`);
 });
 
