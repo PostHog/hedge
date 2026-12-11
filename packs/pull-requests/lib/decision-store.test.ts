@@ -391,6 +391,20 @@ test("a profile that names a hub without the hub.alias setting keeps the ledger 
   expect((await command(node.home, noHub, "migrate", "--check")).code).toBe(0);
 });
 
+test("inside a git hook of another repository, the ledger still shares through the profile repo's origin", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, "");
+  await shared.migrate();
+  const node = shared.machine("node");
+  const hooked = join(shared.root, "product");
+  await shared.git(shared.root, "init", "-q", hooked);
+  await shared.git(hooked, "remote", "add", "origin", "git@github.com:example/product.git");
+
+  expect(await decisionLedger(node.home, { ...shared.env, GIT_DIR: join(hooked, ".git") }, () => {}).append(gate(1))).toEqual({ shared: true });
+
+  expect(await shared.branch()).toBe(`${line(gate(1))}\n`);
+});
+
 test("an error names the profile repo without the credential its origin holds", async () => {
   const shared = await world();
   const secret = ["not", "a", "real", "token"].join("-");

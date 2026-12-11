@@ -25,8 +25,10 @@ export const storeDir = (home: string) => join(home, ".local/state/hedge/decisio
 
 const repoVariables = new Set(["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_PREFIX"]);
 
+const outsideRepo = (env: Env) => Object.fromEntries(Object.entries(env).filter(([name]) => !repoVariables.has(name)));
+
 export async function run(command: string[], options: { env: Env; timeoutMs: number; input?: string; cwd?: string }): Promise<Run> {
-  const env = Object.fromEntries(Object.entries(options.env).filter(([name]) => !repoVariables.has(name)));
+  const env = outsideRepo(options.env);
   try {
     const child = Bun.spawn(command, {
       cwd: options.cwd, env: { ...env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" } as Record<string, string>,
@@ -241,7 +243,7 @@ export function sharedRemote(home: string, env: Env) {
   const hub = optionalStringSetting("hub.alias", env);
   if (!hub) return undefined;
   const dir = filled(env.HEDGE_PROFILE_DIR) ?? filled(readJson(join(home, ".config/hedge/machine.json")).profileDir);
-  const origin = dir ? Bun.spawnSync(["git", "-C", dir, "config", "--get", "remote.origin.url"], { env: env as Record<string, string> }).stdout.toString().trim() : "";
+  const origin = dir ? Bun.spawnSync(["git", "-C", dir, "config", "--get", "remote.origin.url"], { env: outsideRepo(env) as Record<string, string> }).stdout.toString().trim() : "";
   if (!origin) throw new LedgerUnavailable(`This Hedge has the hub ${hub}, so its decision ledger lives on the ${ledgerBranch} branch of the profile repo, but ${dir ? `${dir} has no origin` : "this machine names no profile repo"} to share it through.`);
   return origin;
 }
