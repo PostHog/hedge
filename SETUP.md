@@ -642,6 +642,10 @@ Every command in this step runs on the hub over SSH. Wait until
      ssh -t coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; claude auth login'
      ```
 
+   - **A line `Needs you: <step>` with no command to run.** Do what it
+     says. When it names a pack's setup note, such as the incident.io note,
+     walk that note now.
+
    With code `2`, or with code `1` at setup's last step, `Check everything`,
    a line `To do: This machine cannot reach the MCP gateway` or
    `Fix: This machine cannot reach the MCP gateway` means that the profile

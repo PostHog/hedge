@@ -671,6 +671,18 @@ describe("a pack's sign-in", () => {
     expect(calls).toEqual(["/bin/sh /engine/hedge whoami", "/bin/sh /engine/hedge status", "/bin/sh /engine/hedge start", "/bin/sh /engine/hedge status"]);
   });
 
+  test("in an agent's chat, one that starts no command and opens no page stops with what it needs, as nothing it waits for can happen while setup runs", async () => {
+    const lines: string[] = [];
+    let sleeps = 0;
+    const machine = { exec: async () => ({ code: 1, output: "" }), sleep: async () => {
+        if (++sleeps > 2) throw new Error("setup waited for a step that nothing can finish");
+      } } as unknown as Machine;
+    const context = { terminal: { print: (line: string) => void lines.push(line), ask: async () => "" }, machine, nonInteractive: true, chat: true };
+    const human = { id: "source", pack: "team", say: "Save your alert source. Follow the setup note.", probe: ["hedge", "source-saved"] };
+    expect(await humanStep(packSignIn(human, [], context, "/engine"), context).run()).toBe("unanswered");
+    expect({ sleeps, lines }).toEqual({ sleeps: 0, lines: ["  Needs you: Save your alert source. Follow the setup note.", "  The team pack needs this."] });
+  });
+
   test("an interactive one reads the keyboard through a pseudo-terminal while setup's own input is not the terminal", async () => {
     const dir = temp.make("tty-");
     const token = join(dir, "token");

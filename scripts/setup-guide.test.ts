@@ -167,7 +167,7 @@ describe("the agent setup guide", () => {
     }
   });
 
-  test("on a fresh Coder hub, step 7 names the hub right after hedge setup, so a pack note's hub-only command, such as incident.io's hedge page, runs there before step 9", async () => {
+  test("on a fresh Coder hub, step 7 names the hub right after hedge setup, which stops at the incident.io alert source, and the note's hedge page setup and dry run work there with or without hedge hub here", async () => {
     const hedgeCommandsOf = (text: string) => codeIn(text).flatMap((code) => [...code.matchAll(/; hedge ([a-z][a-z-]*(?: [a-z][a-z-]*)?)/g)].map((match) => match[1]!));
     const inStep7 = hedgeCommandsOf(step(7));
     expect(inStep7.slice(inStep7.indexOf("setup"), inStep7.indexOf("setup") + 2)).toEqual(["setup", "hub here"]);
@@ -183,21 +183,20 @@ describe("the agent setup guide", () => {
       const env = { CODER: "true", CODER_AGENT_URL: "https://coder.example.com", CODER_WORKSPACE_NAME: "hedge-hub" };
       const onHub = (args: string[], stdin?: string) => main(args, { home, engineRoot: root, platform: "linux", env, hostname: () => "hedge-hub", print: io.terminal.print, fail: io.terminal.print, terminal: io.terminal, apply: async () => 0, stdin: () => new Response(stdin ?? "").body!, setup: { machine: box.machine, clock: box.clock, doctor: async () => 0, env, timeZone: "UTC" } });
       const args = setupArgs().replace("<id>", "starter").replace("<claude|codex|both>", "codex").split(" ");
-      expect(await onHub(["setup", ...args, "--add", "incident-io", "--workflows", "page-owner=on"])).toBe(0);
+      const setUp = await onHub(["setup", ...args, "--add", "incident-io", "--workflows", "page-owner=on"]);
+      const needs = [...io.output().matchAll(/^ {2}Needs you: (.+)$/gm)].map((match) => match[1]!);
       if (order === "guide") expect(await onHub(["hub", "here"])).toBe(0);
       const saved = await onHub(["page", "setup", sourceUrl], "token-from-the-secret-prompt\n");
       const dryRun = await onHub(["page", "--key", "setup-check", "--title", "Setup check", "--dry-run"]);
-      return { saved, dryRun, output: io.output() };
+      return { setUp, needs, saved, dryRun, output: io.output() };
     };
     try {
-      const refused = await runOnHub("without hub here");
-      expect([refused.saved === 0, refused.dryRun === 0]).toEqual([false, false]);
-      expect(refused.output).toContain("hedge page runs on the hub. Run it there.");
-      const inOrder = await runOnHub("guide");
-      expect([inOrder.saved, inOrder.dryRun]).toEqual([0, 0]);
-      expect(inOrder.output).toContain("hedge page: saved the alert source.");
-      expect(inOrder.output).toContain("hedge page: dry run, nothing sent.");
-      expect(inOrder.output).not.toContain("runs on the hub");
+      for (const order of ["without hub here", "guide"] as const) {
+        const run = await runOnHub(order);
+        expect({ order, setUp: run.setUp, needs: run.needs.map((line) => line.slice(0, line.indexOf(" for the"))), saved: run.saved, dryRun: run.dryRun }).toEqual({ order, setUp: 2, needs: ["Save your incident.io alert source"], saved: 0, dryRun: 0 });
+        expect(run.output).toContain("hedge page: saved the alert source.");
+        expect(run.output).toContain("hedge page: dry run, nothing sent.");
+      }
       expect(alerts).toBe(0);
     } finally {
       incident.stop(true);
