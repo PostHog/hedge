@@ -43,9 +43,11 @@ function saidIn(messages: string): Said[] {
 export const replyCountOf = (material: string) => material.split("\n").filter((line) => opensReply.test(line)).length;
 
 const replyBlocksOf = (material: string) => material.split(/\n(?=--- Reply \d+ of \d+ ---\n)/).slice(1).map((block) => block.trimEnd());
-const tsOf = (block: string) => Number(block.split("\n").find((line) => stamp.test(line))?.slice("Message TS: ".length) ?? 0);
+const tsOf = (block: string) => block.split("\n").find((line) => stamp.test(line))?.slice("Message TS: ".length);
 
-export const repliesAfter = (material: string, ts: string) => replyBlocksOf(material).filter((block) => tsOf(block) > Number(ts)).join("\n\n");
+export const repliesAfter = (material: string, ts: string) => replyBlocksOf(material).filter((block) => Number(tsOf(block) ?? 0) > Number(ts)).join("\n\n");
+
+export const lastWholeReplyOf = (cut: string) => replyBlocksOf(cut).slice(0, -1).map(tsOf).at(-1);
 
 export class ThreadTooLong extends Error {
   constructor() {
