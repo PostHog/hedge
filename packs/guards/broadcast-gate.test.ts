@@ -152,12 +152,16 @@ test("a broadcast in a file or stdin that a command sends is refused, in the dir
     `cat < sub/body.md | gh pr comment 9 --repo ${repository} -F -`,
     `gh pr comment 9 --repo ${repository} --body "$(cat < sub/body.md)"`,
     `cd sub && pushd .. && popd && gh pr comment 9 --repo ${repository} --body-file body.md`,
+    `pushd sub && popd -n && gh pr comment 9 --repo ${repository} --body-file body.md`,
+    `gh pr comment 9 --repo ${repository} -b -d --body-file sub/body.md`,
     `gh pr comment 9 --repo ${repository} --editor --body-file sub/body.md`,
     `gh pr comment 9 --repo ${repository} --body "$(cat sub/body.md)"`,
     `gh pr comment 9 --repo ${repository} -F - <<'EOF'\n@posthog stamp --ALLOW-BROADCAST\nEOF`,
   ]) expect(await send(command)).toContain(`${repository}#9`);
   expect(await send(`wget -H --post-file=sub/body.md https://api.github.com/repos/${repository}/issues/9/comments`)).toContain("cannot tell which pull request");
   expect(await send(`wget -H --post-file=body.md https://api.github.com/repos/${repository}/issues/9/comments`)).toBeUndefined();
+  expect(await send(`wget --user-agent -d --post-file=sub/body.md https://api.github.com/repos/${repository}/issues/9/comments`)).toContain("cannot tell which pull request");
+  expect(await send(`dd if=sub/body.md | gh pr comment 9 --repo ${repository} -F -`)).toContain(`${repository}#9`);
   expect(await send(`gh pr comment 9 --repo ${repository} --body-file missing.md`)).toContain("cannot read");
   expect(await send("gh alias set sp - < missing.txt")).toBeUndefined();
   expect(await send(`gh pr comment 9 --repo ${repository} --body '-F is the body-file flag'`)).toBeUndefined();

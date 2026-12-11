@@ -123,7 +123,7 @@ function payloadFiles(command: Command): string[] {
 
 function readPayload(file: string, dir: string): string | undefined {
   try {
-    const path = resolve(dir, expandHome(file));
+    const path = resolve(dir, file);
     const stat = statSync(path);
     return stat.isFile() && stat.size <= readableBytes ? readFileSync(path, "utf8") : undefined;
   } catch {
@@ -131,32 +131,37 @@ function readPayload(file: string, dir: string): string | undefined {
   }
 }
 
-function directories(commands: Command[], cwd: string): string[] {
+function directories(commands: Command[], cwd: string): { dirs: string[]; visited: Set<string> } {
   const dirs = new Map<Scope, string>();
+  const visited = new Set([cwd]);
   const pushed = new Map<Scope, string[]>();
   const dirOf = (scope: Scope): string => dirs.get(scope) ?? resolve(scope.parent ? dirOf(scope.parent) : cwd, scope.chdir ?? ".");
-  return commands.map((command) => {
+  const all = commands.map((command) => {
     const here = resolve(dirOf(command.scope), command.chdir ?? ".");
     const name = basename(command.name);
-    const target = () => resolve(here, expandHome(command.args.find((arg) => !arg.startsWith("-")) ?? "~"));
+    const target = () => { const dir = resolve(here, expandHome(command.args.find((arg) => !arg.startsWith("-")) ?? "~")); visited.add(dir); return dir; };
+    visited.add(here);
     if (name === "cd") dirs.set(command.scope, target());
     if (name === "pushd") pushed.set(command.scope, [...pushed.get(command.scope) ?? [], here]), dirs.set(command.scope, target());
     if (name === "popd") dirs.set(command.scope, pushed.get(command.scope)?.pop() ?? here);
     return here;
   });
+  return { dirs: all, visited };
 }
+
+const fileNames = (word: string) => [word, expandHome(word), word.slice(word.indexOf("=") + 1), word.slice(2)].flatMap((name) => [name, name.replace(/^[@<]/, ""), name.replace(/^[@<]/, "").split(";")[0]!]);
 
 function shellBroadcast(program: string, cwd: string): Broadcast {
   let commands: Command[];
   try { commands = commandsIn(program); }
   catch { return flag.test(program) || sendsMaybe.test(program) ? unclear("the guard cannot read the command") : none; }
-  const dirs = directories(commands, cwd);
+  const { dirs, visited } = directories(commands, cwd);
   const sending = commands.flatMap((command, index) => senders.has(basename(command.name)) ? [{ command, dir: dirs[index]! }] : []);
-  const payloads = sending.flatMap(({ command, dir }) => payloadFiles(command).map((file) => ({ file, text: readPayload(file, dir), posts: postsText(command) })));
-  const fed = sending.length ? commands.flatMap((command, index) => senders.has(basename(command.name)) ? [] : [...command.args, ...redirectedFrom(command)].flatMap((arg) => readPayload(arg, dirs[index]!) ?? [])) : [];
-  const unread = payloads.find((payload) => payload.text === undefined && payload.posts);
-  const words = [program, ...commands.flatMap((command) => [command.name, ...command.args]), ...payloads.map((payload) => payload.text ?? ""), ...fed];
-  if (unread) return unclear(`it sends the file ${unread.file}, which the guard cannot read`);
+  const unread = sending.flatMap(({ command, dir }) => postsText(command) ? payloadFiles(command).filter((file) => readPayload(expandHome(file), dir) === undefined) : [])[0];
+  const named = sending.length ? new Set(commands.flatMap((command) => [...command.args, ...redirectedFrom(command)]).flatMap(fileNames).filter(Boolean)) : new Set<string>();
+  const scanned = [...named].flatMap((name) => [...visited].flatMap((dir) => readPayload(name, dir) ?? []));
+  const words = [program, ...commands.flatMap((command) => [command.name, ...command.args]), ...scanned];
+  if (unread !== undefined) return unclear(`it sends the file ${unread}, which the guard cannot read`);
   if (!flag.test(words.join("\n"))) return none;
   const targets = sending.map(({ command }) => basename(command.name) === "gh" ? ghTarget(command.args) : undefined);
   return targets.length && targets.every((target) => target !== undefined) ? { kind: "targets", targets: targets as Target[] } : unclear("not every command in it names one pull request the guard can read");
@@ -173,7 +178,7 @@ const rule = (person: string) => `A broadcast pages teammates, so it goes out on
 
 export const unclearReason = (person: string, why: string) => `Hedge blocked this call: it may ask the approval bot to broadcast a pull request to people for approval, and ${why}, so the broadcast gate cannot tell which pull request it would page people for. ${rule(person)} `
   + "Send a broadcast as a call of its own: the MCP stamp request with its repository and pr_number, or one gh pr comment with the pull request number, --repo owner/repo, and the body inline. "
-  + "When the call only writes about the option, such as a pull request description, write it without the option's name.";
+  + "When the call only writes about the option, such as a pull request description, write it without the option's name, and run gh, curl or wget in a command of its own, apart from commands that name files holding the option's name.";
 
 export const cardReason = (person: string, target: Target, why: string) => `Hedge blocked this call: it asks the approval bot to broadcast ${target.repository}#${target.pr} to people for approval, and ${why}. ${rule(person)} `
   + `Ask only for a critical, time-sensitive pull request that needs a person's approval now: ask ${person} with your question tool one single-select question, exactly "${broadcastQuestion(target)}", `
