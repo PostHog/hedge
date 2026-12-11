@@ -27,7 +27,7 @@ export const storeDir = (home: string) => join(home, ".local/state/hedge/decisio
 export async function run(command: string[], options: { env: Env; timeoutMs: number; input?: string; cwd?: string }): Promise<Run> {
   try {
     const child = Bun.spawn(command, {
-      cwd: options.cwd, env: { ...options.env, GIT_TERMINAL_PROMPT: "0" } as Record<string, string>,
+      cwd: options.cwd, env: { ...options.env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" } as Record<string, string>,
       stdin: options.input === undefined ? "ignore" : new Blob([options.input]), stdout: "pipe", stderr: "pipe", timeout: options.timeoutMs, killSignal: "SIGKILL",
     });
     const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
@@ -70,14 +70,14 @@ export function ledgerRepo(context: StoreContext) {
     return Number.isNaN(time) ? undefined : time;
   }
 
-  async function text() {
-    const blob = await git(["cat-file", "blob", `${branchRef}:${sharedFile}`], readDeadline);
-    return blob.code === 0 ? blob.stdout : "";
-  }
-
-  async function head() {
+  async function snapshot(): Promise<{ parent?: string; text: string }> {
     const parsed = await git(["rev-parse", "--verify", "--quiet", branchRef], readDeadline);
-    return parsed.code === 0 ? parsed.stdout.trim() : undefined;
+    if (parsed.code === 1 && parsed.stdout.trim() === "") return { text: "" };
+    if (parsed.code !== 0) throw new LedgerUnavailable(`The shared decision ledger cannot be read: git rev-parse failed: ${gitError(parsed.stderr)}`);
+    const parent = parsed.stdout.trim();
+    const blob = await git(["cat-file", "blob", `${parent}:${sharedFile}`], readDeadline);
+    if (blob.code !== 0) throw new LedgerUnavailable(`The shared decision ledger cannot be read: git cat-file failed: ${gitError(blob.stderr)}`);
+    return { parent, text: blob.stdout };
   }
 
   async function must(args: string[], timeoutMs: number, input?: string) {
@@ -99,7 +99,7 @@ export function ledgerRepo(context: StoreContext) {
     return undefined;
   }
 
-  return { git, fetch, lastFetched, text, head, must, commit, push };
+  return { git, fetch, lastFetched, snapshot, must, commit, push };
 }
 
 export function gitLedger(context: StoreContext) {
@@ -135,12 +135,11 @@ export function gitLedger(context: StoreContext) {
     for (let attempt = 0; attempt < 5 && now().getTime() < until; attempt++) {
       const failed = await repo.fetch(left());
       if (failed) return { shared: false, why: failed.why };
-      const base = await repo.text();
-      const present = new Set(textLines(base));
-      const missing = [...new Set(snapshot.filter((entry) => isEvent(entry) && !present.has(entry)))];
-      if (!missing.length) return await confirm(snapshot), { shared: true };
       try {
-        const parent = await repo.head();
+        const { parent, text: base } = await repo.snapshot();
+        const present = new Set(textLines(base));
+        const missing = [...new Set(snapshot.filter((entry) => isEvent(entry) && !present.has(entry)))];
+        if (!missing.length) return await confirm(snapshot), { shared: true };
         const blob = await repo.must(["hash-object", "-w", "--stdin"], left(), joined(base, missing));
         const made = await repo.commit(blob, parent, `Share ${missing.length} decision ledger ${missing.length === 1 ? "line" : "lines"} from ${context.machine}`, left());
         const rejected = await repo.push(made, parent, left());
@@ -170,11 +169,10 @@ export function gitLedger(context: StoreContext) {
     for (let attempt = 0; attempt < 5 && now().getTime() < until; attempt++) {
       const failed = await repo.fetch(left());
       if (failed) return { shared: false, why: failed.why };
-      const base = await repo.text();
-      const present = textLines(base);
-      if (judged.some((entry, index) => present[index] !== entry) || present.slice(judged.length).some((entry) => !otherGate(entry, pass))) return { shared: false, why: changedUnderGate };
       try {
-        const parent = await repo.head();
+        const { parent, text: base } = await repo.snapshot();
+        const present = textLines(base);
+        if (judged.some((entry, index) => present[index] !== entry) || present.slice(judged.length).some((entry) => !otherGate(entry, pass))) return { shared: false, why: changedUnderGate };
         const blob = await repo.must(["hash-object", "-w", "--stdin"], left(), joined(base, [JSON.stringify(pass)]));
         const made = await repo.commit(blob, parent, `Share a gate pass from ${context.machine}`, left());
         const rejected = await repo.push(made, parent, left());
@@ -199,7 +197,7 @@ export function gitLedger(context: StoreContext) {
   }
 
   async function view() {
-    return queued(async () => ({ shared: textLines(await repo.text()), pending: textLines(await pendingText()) }));
+    return queued(async () => ({ shared: textLines((await repo.snapshot()).text), pending: textLines(await pendingText()) }));
   }
 
   async function read(): Promise<LedgerEvent[]> {

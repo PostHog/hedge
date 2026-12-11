@@ -55,14 +55,23 @@ async function carryLate(path: string, moved: string) {
   }
 }
 
+async function canCommit(store: ReturnType<typeof ledgerRepo>) {
+  try {
+    await store.commit(await store.must(["hash-object", "-w", "--stdin"], networkDeadline, ""), undefined, "Check that this machine can make ledger commits", networkDeadline);
+  } catch (error) {
+    throw new Error(`This machine cannot make the decision ledger's commits (${(error as Error).message}). Give Git an identity, and a signing key when it signs commits, then run hedge decision migrate again. Nothing moved.`);
+  }
+}
+
 async function migrateHub(context: MigrateContext, remote: string, repo: string) {
   const path = ledgerPath(context.home);
   const moved = `${path}.migrated`;
+  const store = ledgerRepo({ home: context.home, env: context.env, remote, machine: context.machine, now: context.now });
+  await canCommit(store);
   await fence(path, moved);
   await context.sleep(legacyWriterCap);
   await carryLate(path, moved);
   const old = await readFile(moved, "utf8");
-  const store = ledgerRepo({ home: context.home, env: context.env, remote, machine: context.machine, now: context.now });
   const absent = await store.fetch(networkDeadline);
   if (absent && !absent.missing) throw new Error(`${absent.why}. Run hedge decision migrate again.`);
   if (absent) {
@@ -72,7 +81,7 @@ async function migrateHub(context: MigrateContext, remote: string, repo: string)
     const unverified = await store.fetch(networkDeadline);
     if (unverified) throw new Error(`${unverified.why}. Run hedge decision migrate again to verify the branch.`);
   }
-  if (!(await store.text()).startsWith(old)) throw new Error(`The ${ledgerBranch} branch of ${repo} does not start with the lines of ${moved}. Stop and compare them before anything writes to the branch.`);
+  if (!(await store.snapshot()).text.startsWith(old)) throw new Error(`The ${ledgerBranch} branch of ${repo} does not start with the lines of ${moved}. Stop and compare them before anything writes to the branch.`);
   const count = lineCount(old);
   context.print(`${count} ${count === 1 ? "line of the decision ledger is" : "lines of the decision ledger are"} on the ${ledgerBranch} branch of ${repo}, verified line for line.`);
   context.print(`${path} is now a folder, so an older Hedge engine fails closed on it. The old file is ${moved}.`);
