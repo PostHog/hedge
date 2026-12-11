@@ -60,6 +60,11 @@ function loadLibrary(window: Window) {
   return calls;
 }
 
+function sentId(window: Visited) {
+  press(window, window.document.querySelector('header a[data-event="get_started_clicked"]'));
+  return window.sent.at(-1)!.body.properties.distinct_id as string;
+}
+
 function copy(window: Window, id: string) {
   const button = window.document.querySelector(`[data-copy="${id}"]`) as unknown as HTMLButtonElement;
   const settled = new Promise<string>((resolve) => new window.MutationObserver(() => resolve(button.textContent!)).observe(button as never, { childList: true, characterData: true, subtree: true }));
@@ -280,14 +285,26 @@ describe("site analytics", () => {
     const first = visit("start/index.html");
     const banner = () => first.document.querySelector(".visit-banner");
     const prompt = (window: Window) => window.document.getElementById("start-text")!.textContent!;
-    const code = snippetOf(first)!._i[0]![1].bootstrap.distinctID;
+    const code = sentId(first);
     expect([banner()?.textContent, prompt(first).includes("Visit code")]).toEqual([expect.stringContaining("May we keep a random visit code in this browser"), false]);
     press(first, first.document.querySelector('[data-visit="allow"]'));
     expect([banner(), first.localStorage.getItem("hedge-visit"), prompt(first).split("\n").at(-1)]).toEqual([null, code, `- Visit code: ${code}`]);
     expect(await copy(first, "start-text")).toBe("Copied");
     expect(await first.navigator.clipboard.readText()).toContain(`- Visit code: ${code}`);
     const next = visit("start/index.html", { prepare: (window) => window.localStorage.setItem("hedge-visit", code) });
-    expect([snippetOf(next)!._i[0]![1].bootstrap.distinctID, next.document.querySelector(".visit-banner"), prompt(next).split("\n").at(-1)]).toEqual([code, null, `- Visit code: ${code}`]);
+    expect([sentId(next), next.document.querySelector(".visit-banner"), prompt(next).split("\n").at(-1)]).toEqual([code, null, `- Visit code: ${code}`]);
+  });
+
+  test("a No thanks in another tab takes the code back out of this tab's prompt and closes its banner", () => {
+    const allowed = visit("start/index.html");
+    press(allowed, allowed.document.querySelector('[data-visit="allow"]'));
+    expect(allowed.document.getElementById("start-text")!.textContent).toContain("- Visit code: ");
+    const answeredElsewhere = (window: Visited, value: string) => (window.localStorage.setItem("hedge-visit", value), window.dispatchEvent(new window.StorageEvent("storage", { key: "hedge-visit", newValue: value })));
+    answeredElsewhere(allowed, "no");
+    expect(allowed.document.getElementById("start-text")!.textContent).not.toContain("Visit code");
+    const asking = visit("start/index.html");
+    answeredElsewhere(asking, "no");
+    expect(asking.document.querySelector(".visit-banner")).toBeNull();
   });
 
   test("No thanks keeps only the answer: no code in the prompt, a new ID on the next page, and no banner again", () => {
@@ -295,7 +312,7 @@ describe("site analytics", () => {
     press(first, first.document.querySelector('[data-visit="decline"]'));
     expect([first.document.querySelector(".visit-banner"), first.localStorage.getItem("hedge-visit"), first.document.getElementById("start-text")!.textContent!.includes("Visit code")]).toEqual([null, "no", false]);
     const next = visit("start/index.html", { prepare: (window) => window.localStorage.setItem("hedge-visit", "no") });
-    expect([next.document.querySelector(".visit-banner"), snippetOf(next)!._i[0]![1].bootstrap.distinctID === snippetOf(first)!._i[0]![1].bootstrap.distinctID, next.document.getElementById("start-text")!.textContent!.includes("Visit code")]).toEqual([null, false, false]);
+    expect([next.document.querySelector(".visit-banner"), sentId(next) === sentId(first), next.document.getElementById("start-text")!.textContent!.includes("Visit code")]).toEqual([null, false, false]);
   });
 
   test("with Do Not Track, on another host, or with stored text that is not a code, the prompt never carries a visit code and no banner shows", () => {

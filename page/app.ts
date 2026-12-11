@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import { answerVisit, startAnalytics, track, trackClicks, visitCode, visitUnanswered } from "./analytics.ts";
+import { answerVisit, startAnalytics, track, trackClicks, visitCode, visitKey, visitUnanswered } from "./analytics.ts";
 import { addPackPrompt, addPackTemplate, checkSource, readmeLink, readSourceLink, refusedFromLink, shareLink, type SourceField } from "./extend.ts";
 import { uiIcons } from "./icons.ts";
 import { installNames, installPrompt, startPacksOn, startPrompt, startStatus, toggleSelected, toggleStart, type PromptData, type Start } from "./model.ts";
@@ -781,6 +781,11 @@ function chapters(video: HTMLVideoElement) {
 }
 
 function visitBanner() {
+  window.addEventListener("storage", (event) => {
+    if (event.key !== visitKey && event.key !== null) return;
+    if (!visitUnanswered()) document.querySelector(".visit-banner")?.remove();
+    document.dispatchEvent(new CustomEvent("hedge:visit"));
+  });
   if (!visitUnanswered()) return;
   const banner = document.createElement("aside");
   banner.className = "visit-banner";
