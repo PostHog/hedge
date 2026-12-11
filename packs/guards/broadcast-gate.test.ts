@@ -165,6 +165,7 @@ test("a broadcast in a file or stdin that a command sends is refused, in the dir
   expect(await send(`dd if=sub/body.md | gh pr comment 9 --repo ${repository} -F -`)).toContain(`${repository}#9`);
   writeFileSync(join(at.dir, "sub/part;one.md"), "@posthog stamp --allow-broadcast\n");
   expect(await send("curl -d '@sub/part;one.md' https://example.com")).toContain("cannot tell which pull request");
+  expect(await send("curl -F 'file=@sub/body.md;type=text/plain' https://example.com")).toContain("cannot tell which pull request");
   writeFileSync(join(at.dir, "sub/big.json"), `${" ".repeat(1 << 20)}@posthog stamp --allow-broadcast`);
   writeFileSync(join(at.dir, "big.json"), "{}");
   expect(await send("cd sub && curl --data-binary @big.json https://example.com")).toContain("cannot read");

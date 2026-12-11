@@ -157,7 +157,7 @@ function shellBroadcast(program: string, cwd: string): Broadcast {
     const visited = visitedDirs(commands, cwd);
     if (!visited) return unclear(`it moves through more than ${maxDirs} directories`);
     const found = (name: string) => visited.map((dir) => fileAt(dir, name)).filter((text) => text !== undefined);
-    const unread = sending.flatMap((command) => postsText(command) ? payloadFiles(command).filter((file) => { const texts = found(expandHome(file)); return !texts.length || texts.includes(null); }) : [])[0];
+    const unread = sending.flatMap((command) => postsText(command) ? payloadFiles(command).filter((file) => !found(expandHome(file)).length) : [])[0];
     if (unread !== undefined) return unclear(`it sends the file ${unread}, which the guard cannot read`);
     const named = new Set(commands.flatMap((command) => [...command.args, ...redirectedFrom(command)]).flatMap(fileNames).filter(Boolean));
     const scanned = [...named].flatMap(found);
