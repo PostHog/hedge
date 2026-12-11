@@ -302,9 +302,8 @@ function slackPermalink(value: unknown): string | undefined {
 const plainMessage = (message: Record<string, unknown>) => [message.bot_id, message.app_id, message.subtype].every((field) => field === undefined || field === null);
 
 function forwardSeenOf(whole: string, attachments: unknown) {
-  if (!Array.isArray(attachments) || attachments.length === 0) return undefined;
-  const links = attachments.map((attachment) => (isRecord(attachment) && typeof attachment.from_url === "string" ? `\n<${attachment.from_url}>` : undefined));
-  return links.every((link) => link !== undefined) ? seenOf(whole + links.join("")) : undefined;
+  const links = Array.isArray(attachments) ? attachments.flatMap((attachment) => (isRecord(attachment) && typeof attachment.from_url === "string" ? [`\n<${attachment.from_url}>`] : [])) : [];
+  return links.length ? seenOf(whole + links.join("")) : undefined;
 }
 
 const slackId = (value: unknown) => (typeof value === "string" && slackIdPattern.test(value) ? value : undefined);
