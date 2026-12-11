@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile, appendFile } from "node:fs/promises";
 import { join } from "node:path";
 import { waitLock } from "../../../src/lock.ts";
-import { profileFile } from "../../../src/legacy.ts";
 import { optionalStringSetting } from "../../base/lib/settings.ts";
 import { eventLines, localLedger, parseEvents, thisMachine, type Env, type Ledger, type LedgerEvent } from "./decision-ledger.ts";
 
@@ -38,6 +37,7 @@ export async function run(command: string[], options: { env: Env; timeoutMs: num
 }
 
 const textLines = (text: string) => text.split("\n").filter((entry) => entry.trim() !== "");
+const withoutCredentials = (text: string) => text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1");
 const gitError = (text: string) => text.split("\n").map((entry) => entry.trim()).find((entry) => entry !== "" && !entry.startsWith("To ")) ?? "";
 const joined = (base: string, added: string[]) => `${base}${base === "" || base.endsWith("\n") ? "" : "\n"}${added.map((entry) => `${entry}\n`).join("")}`;
 const isEvent = (entry: string) => parseEvents(entry).length === 1;
@@ -60,8 +60,8 @@ export function ledgerRepo(context: StoreContext) {
   async function fetch(timeoutMs: number): Promise<Unfetched | undefined> {
     const fetched = await git(["fetch", "--quiet", "--no-tags", context.remote, `+${branchRef}:${branchRef}`], timeoutMs);
     if (fetched.code === 0) return void (await writeFile(fetchedPath, now().toISOString()));
-    if (/couldn't find remote ref/i.test(fetched.stderr)) return { missing: true, why: `${context.remote} has no ${ledgerBranch} branch yet: run hedge decision migrate on the hub` };
-    return { missing: false, why: `could not fetch ${context.remote}: ${gitError(fetched.stderr)}` };
+    if (/couldn't find remote ref/i.test(fetched.stderr)) return { missing: true, why: `${withoutCredentials(context.remote)} has no ${ledgerBranch} branch yet: run hedge decision migrate on the hub` };
+    return { missing: false, why: `could not fetch ${withoutCredentials(context.remote)}: ${gitError(fetched.stderr)}` };
   }
 
   async function lastFetched() {
@@ -94,7 +94,7 @@ export function ledgerRepo(context: StoreContext) {
 
   async function push(made: string, parent: string | undefined, timeoutMs: number) {
     const pushed = await git(["push", "--quiet", context.remote, `${made}:${branchRef}`], timeoutMs);
-    if (pushed.code !== 0) return gitError(pushed.stderr);
+    if (pushed.code !== 0) return gitError(pushed.stderr) || `git push exited ${pushed.code}`;
     await git(["update-ref", branchRef, made, ...(parent ? [parent] : [])], timeoutMs);
     return undefined;
   }
@@ -172,7 +172,10 @@ export function gitLedger(context: StoreContext) {
       try {
         const { parent, text: base } = await repo.snapshot();
         const present = textLines(base);
-        if (judged.some((entry, index) => present[index] !== entry) || present.slice(judged.length).some((entry) => !otherGate(entry, pass))) return { shared: false, why: changedUnderGate };
+        const added = present.slice(judged.length);
+        const passLine = JSON.stringify(pass);
+        if (judged.some((entry, index) => present[index] !== entry) || added.some((entry) => entry !== passLine && !otherGate(entry, pass))) return { shared: false, why: changedUnderGate };
+        if (added.includes(passLine)) return { shared: true };
         const blob = await repo.must(["hash-object", "-w", "--stdin"], left(), joined(base, [JSON.stringify(pass)]));
         const made = await repo.commit(blob, parent, `Share a gate pass from ${context.machine}`, left());
         const rejected = await repo.push(made, parent, left());
@@ -232,9 +235,9 @@ const readJson = (path: string): Record<string, unknown> => { try { return JSON.
 const filled = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : undefined;
 
 export function sharedRemote(home: string, env: Env) {
-  const dir = filled(env.HEDGE_PROFILE_DIR) ?? filled(readJson(join(home, ".config/hedge/machine.json")).profileDir);
-  const hub = (dir ? filled(readJson(profileFile(dir)).hub) : undefined) ?? optionalStringSetting("hub.alias", env);
+  const hub = optionalStringSetting("hub.alias", env);
   if (!hub) return undefined;
+  const dir = filled(env.HEDGE_PROFILE_DIR) ?? filled(readJson(join(home, ".config/hedge/machine.json")).profileDir);
   const origin = dir ? Bun.spawnSync(["git", "-C", dir, "config", "--get", "remote.origin.url"], { env: env as Record<string, string> }).stdout.toString().trim() : "";
   if (!origin) throw new LedgerUnavailable(`This Hedge has the hub ${hub}, so its decision ledger lives on the ${ledgerBranch} branch of the profile repo, but ${dir ? `${dir} has no origin` : "this machine names no profile repo"} to share it through.`);
   return origin;
@@ -248,6 +251,11 @@ export type DecisionLedger = Ledger & {
 };
 
 export function decisionLedger(home: string, env: Env, notice: (text: string) => void = (line) => console.error(line)): DecisionLedger {
-  const remote = sharedRemote(home, env);
+  let remote: string | undefined;
+  try { remote = sharedRemote(home, env); }
+  catch (error) {
+    const unavailable = async (): Promise<never> => { throw error; };
+    return { source: "unavailable", read: unavailable, append: unavailable };
+  }
   return remote ? gitLedger({ home, env, remote, machine: thisMachine(env), notice }) : { ...localLedger(home), source: "local" };
 }

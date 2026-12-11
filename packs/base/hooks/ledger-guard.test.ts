@@ -219,12 +219,19 @@ describe("the Base ledger guard on shell calls", () => {
     "gh api -X PATCH repos/example/profile/git/refs/heads/hedge-decisions -f sha=abc",
     "gh api repos/example/profile/contents/decisions.jsonl?ref=hedge-decisions --method PUT --input body.json",
     "gh api repos/example/profile/git/refs -f ref=refs/heads/hedge-decisions -f sha=abc",
+    "gh api repos/example/profile/git/refs/heads/hedge-decisions -XDELETE",
+    "gh api -XPATCH repos/example/profile/git/refs/heads/hedge-decisions -fsha=abc",
+    "gh api repos/example/profile/contents/decisions.jsonl?ref=hedge-decisions",
+    `git push origin HEAD:hedge-"decisions"`,
+    `git push origin 'HEAD:hedge-decision's`,
+    "git push origin HEAD:hedge-decision\\s",
+    "git push origin HEAD:$'hedge-decision\\x73'",
+    "b=hedge-decisions; git push origin HEAD:$b",
   ])("refuses a write to the shared decision ledger: %s", async (command) => {
     expect(await refusalOf(bash(command))).toContain(blocksCommand);
   });
 
   test.each([
-    "gh api repos/example/profile/contents/decisions.jsonl?ref=hedge-decisions",
     "git log origin/hedge-decisions -1",
     "git fetch origin hedge-decisions",
     "git push origin feature",

@@ -58,7 +58,7 @@ export const namesId = (text: string, id: string) => new RegExp(`(?<![\\w-])${id
 
 export type { Env, Ssh, SshResult };
 
-export type Ledger = { read(): Promise<LedgerEvent[]>; append(...events: LedgerEvent[]): Promise<unknown> };
+export type Ledger = { read(): Promise<LedgerEvent[]>; append(...events: LedgerEvent[]): Promise<{ shared: true } | { shared: false; why: string } | void> };
 export const eventLines = (events: LedgerEvent[]) => events.map((event) => JSON.stringify(event) + "\n").join("");
 
 const relativePath = ".local/state/hedge/decisions.jsonl";

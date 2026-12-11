@@ -1401,11 +1401,23 @@ function shellRisk(program: string, cwd: string, home: string, depth = 0, inheri
 const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : undefined);
 
 const sharedBranch = "hedge-decisions";
-const apiWrite = /(?:^|\s)(?:-X|--method|-f|-F|--field|--raw-field|--input)(?:[\s=]|$)/;
+
+function unquotedText(program: string) {
+  let out = "";
+  for (let i = 0; i < program.length; i++) {
+    const decoded = program.startsWith("$'", i) ? decodeAnsiC(program, i) : undefined;
+    if (decoded) {
+      out += decoded.text;
+      i = decoded.end;
+    } else if (!`"'\\`.includes(program[i]!)) out += program[i];
+  }
+  return out;
+}
 
 function touchesSharedLedger(program: string) {
-  if (!program.includes(sharedBranch)) return false;
-  return (/\bgit\b/.test(program) && /\bpush\b/.test(program)) || (/\bgh\b/.test(program) && /\bapi\b/.test(program) && apiWrite.test(program));
+  const words = unquotedText(program);
+  if (!words.includes(sharedBranch)) return false;
+  return (/\bgit\b/.test(words) && /\bpush\b/.test(words)) || (/\bgh\b/.test(words) && /\bapi\b/.test(words));
 }
 
 export function ledgerCallRisk({ tool_name, tool_input, cwd = "/" }: ToolCall, home: string): string | undefined {

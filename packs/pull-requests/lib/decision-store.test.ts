@@ -6,7 +6,7 @@ import { spawnAsync } from "../../../src/testing/spawn.ts";
 import { cleanFixtures, fixture } from "./proof-testing.ts";
 import { decisionCommand } from "./decision-cli.ts";
 import { ledgerPath, localLedger, type GateResult } from "./decision-ledger.ts";
-import { changedUnderGate, gitLedger, LedgerUnavailable, unsharedNote } from "./decision-store.ts";
+import { changedUnderGate, decisionLedger, gitLedger, LedgerUnavailable, unsharedNote } from "./decision-store.ts";
 import { sharedEvents } from "../../guards/lib/merge-gate.ts";
 
 afterEach(cleanFixtures);
@@ -281,6 +281,7 @@ test("migrate refuses when the branch does not start with the lines of the hub's
   appendFileSync(`${ledgerPath(shared.hub.home)}.migrated`, `${line(gate(2, "hub"))}\n`);
 
   await expect(shared.migrate()).rejects.toThrow("The hedge-decisions branch of example/profile does not start with the lines of");
+  expect((await command(shared.hub.home, shared.env, "migrate", "--check")).code).toBe(1);
 });
 
 const command = async (home: string, env: Record<string, string | undefined>, ...args: string[]) => {
@@ -346,6 +347,60 @@ test("a gate pass is not shared when a decision lands on the branch after the ga
   const now = (await one.ledger.view()).shared;
   expect(await one.ledger.publish(gate(2, "one"), [line(gate(9, "gone")), ...now])).toEqual({ shared: false, why: changedUnderGate });
   expect(await one.ledger.publish(gate(2, "one"), now)).toEqual({ shared: true });
+
+  const before = (await one.ledger.view()).shared;
+  await two.ledger.append(gate(5, "two"));
+  expect(await one.ledger.publish(gate(5, "one"), before)).toEqual({ shared: false, why: changedUnderGate });
+});
+
+test("a gate pass GitHub took while its answer got lost counts as shared on the next try", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, "");
+  await shared.migrate();
+  const one = shared.machine("one");
+  await one.ledger.sync();
+  const judged = (await one.ledger.view()).shared;
+  shared.onGit("push", `"${realGit}" "$@"\necho "Connection to github.com closed by remote host." >&2\nexit 255\n`, true);
+
+  expect(await one.ledger.publish(gate(1, "one"), judged)).toEqual({ shared: true });
+
+  expect(await shared.branch()).toBe(`${line(gate(1, "one"))}\n`);
+});
+
+test("a push that fails without a word from git is not taken for a shared line", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, "");
+  await shared.migrate();
+  const node = shared.machine("node");
+  const hook = join(shared.root, "git-hook");
+  shared.onGit("push", `cp "${hook}.ran" "${hook}.sh"\n: > "${hook}.instead"\nexit 1\n`, true);
+
+  expect((await node.ledger.append(gate(1))).shared).toBe(false);
+
+  expect(node.pending()).toBe(`${line(gate(1))}\n`);
+});
+
+test("a profile that names a hub without the hub.alias setting keeps the ledger in the file on this machine, as migrate does", async () => {
+  const shared = await world();
+  const node = shared.machine("node");
+  const noHub = { ...shared.env, HEDGE_SETTINGS: "{}" };
+
+  await decisionLedger(node.home, noHub).append(gate(1));
+
+  expect(readFileSync(ledgerPath(node.home), "utf8")).toBe(`${line(gate(1))}\n`);
+  expect((await command(node.home, noHub, "migrate", "--check")).code).toBe(0);
+});
+
+test("an error names the profile repo without the credential its origin holds", async () => {
+  const shared = await world();
+  const secret = ["not", "a", "real", "token"].join("-");
+  const node = gitLedger({ home: shared.root, env: shared.env, remote: `https://the-user:${secret}@127.0.0.1:9/example/profile.git`, machine: "node", now: () => new Date(shared.clock.at), sleep: async () => {}, notice: () => {} });
+
+  const failure = await node.read().then(() => undefined, (error: Error) => error.message);
+  const appended = await node.append(gate(1));
+
+  expect(failure).toContain("could not fetch https://127.0.0.1:9/example/profile.git");
+  expect(`${failure} ${appended.shared ? "" : appended.why}`).not.toContain(secret);
 });
 
 test("the merge gate reads the branch from a fresh fetch, and refuses a failed fetch and lines this machine has not shared", async () => {

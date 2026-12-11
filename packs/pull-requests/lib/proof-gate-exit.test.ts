@@ -260,6 +260,38 @@ test("--wait does not wait when it cannot share the failure first, writes the le
   expect(JSON.parse(json.output)).toMatchObject({ code: 1, ledger: expect.stringMatching(/^merge gate: the decision ledger may not have taken the failure \(/) });
 });
 
+test("--wait does not wait when GitHub does not take the failure on the shared branch, since a merge may still count the earlier pass", async () => {
+  const { pr } = await reviewed();
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
+  pr.ci([{ name: "test", bucket: "pass" }]);
+  const hub = hubAt(pr);
+  expect((await pr.hedge("gate")).code).toBe(0);
+  hub.state.hub = "refuses pushes";
+  pr.ci([{ name: "test", bucket: "pending" }]);
+  let waited = false;
+  pr.panel.onPause = async () => { waited = true; };
+
+  const gate = await pr.hedge("gate", "--wait", "10");
+
+  expect(waited).toBe(false);
+  expect(gate.code).toBe(1);
+  expect(lastLine(gate.output)).toStartWith("gate: fail (exit 1): CI is still running: waiting on: test. --wait did not wait: the decision ledger may not have taken the failure (GitHub refused the push: ERROR: Permission to example/profile.git denied to the-user.)");
+});
+
+test("a pass whose push GitHub took while the answer got lost passes the gate once", async () => {
+  const { pr } = await reviewed();
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
+  pr.ci([{ name: "test", bucket: "pass" }]);
+  const hub = hubAt(pr);
+  hub.state.afterAppend = () => { hub.state.afterAppend = undefined; return "lose"; };
+
+  const gate = await pr.hedge("gate");
+
+  expect(gate.code).toBe(0);
+  expect(gate.output).toContain("merge gate: pass recorded in the decision ledger");
+  expect(hub.lines().filter((line) => line.includes('"type":"gate"'))).toHaveLength(1);
+});
+
 test("a gate run that fails after a ledger pass at the head refuses the merge, even when this machine cannot write anything else first", async () => {
   const { pr, head } = await reviewed();
   pr.ci([{ name: "test", bucket: "pass" }]);

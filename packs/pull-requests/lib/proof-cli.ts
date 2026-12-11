@@ -1484,7 +1484,10 @@ async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: 
     if (passed && ledger.publish) {
       const published = await ledger.publish(event, judged ?? []);
       if (!published.shared) return { line: `merge gate: the pass is not shared (${published.why})`, failed: true, error: published.why };
-    } else await ledger.append(event);
+    } else {
+      const appended = await ledger.append(event);
+      if (appended && !appended.shared) throw new Error(appended.why);
+    }
     return passed ? { line: "merge gate: pass recorded in the decision ledger", failed: false, event } : undefined;
   } catch (failure) {
     const error = String((failure as Error).message ?? failure).split(/[\r\n]/)[0]!;

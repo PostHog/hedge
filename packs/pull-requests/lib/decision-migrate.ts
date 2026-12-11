@@ -5,7 +5,7 @@ import { optionalStringSetting } from "../../base/lib/settings.ts";
 import { remoteHub } from "../../hub/lib/hub-transport.ts";
 import { githubRepoOf, isPrivateRepo } from "../../../src/setup/profile.ts";
 import { ledgerPath, type Env } from "./decision-ledger.ts";
-import { ledgerBranch, ledgerRepo, run, storeDir } from "./decision-store.ts";
+import { ledgerBranch, ledgerRepo, run, sharedFile, storeDir } from "./decision-store.ts";
 
 const legacyWriterCap = 21_000;
 const networkDeadline = 30_000;
@@ -90,8 +90,9 @@ async function migrateHub(context: MigrateContext, remote: string, repo: string)
 export async function ledgerMigrated(context: Pick<MigrateContext, "home" | "env">) {
   if (!optionalStringSetting("hub.alias", context.env) || remoteHub(context.home, context.env)) return true;
   const fenced = (await stat(ledgerPath(context.home)).catch(() => undefined))?.isDirectory() === true;
-  const fetched = await run(["git", "-C", join(storeDir(context.home), "repo"), "rev-parse", "--verify", "--quiet", `refs/heads/${ledgerBranch}`], { env: context.env, timeoutMs: networkDeadline });
-  return fenced && fetched.code === 0;
+  const branch = await run(["git", "-C", join(storeDir(context.home), "repo"), "cat-file", "blob", `refs/heads/${ledgerBranch}:${sharedFile}`], { env: context.env, timeoutMs: networkDeadline });
+  const old = await readFile(`${ledgerPath(context.home)}.migrated`, "utf8").catch(() => "");
+  return fenced && branch.code === 0 && branch.stdout.startsWith(old);
 }
 
 export async function migrateLedger(context: MigrateContext) {

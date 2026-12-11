@@ -102,8 +102,8 @@ repo on GitHub, and refuses a profile repo that is not private before it moves a
 decisions.jsonl.migrated and puts a folder in its place, so an older Hedge engine fails closed on it. It waits for
 writers that were still appending, puts every line on the branch byte for byte and in order, and verifies the branch
 line for line. Run it again after a failure: it goes on where it stopped and changes nothing once the branch holds the
-lines. hedge apply runs it on the hub. --check exits 0 once the hub's file is fenced and the branch is fetched, and on
-every machine that is not a hub.
+lines. hedge apply runs it on the hub. --check exits 0 once the hub's file is fenced and the fetched branch starts
+with its lines, and on every machine that is not a hub.
 sync shares the lines this machine has not shared yet and fetches the branch. A job runs it every five minutes. It
 exits 1 and says why when a line stays unshared.`;
 

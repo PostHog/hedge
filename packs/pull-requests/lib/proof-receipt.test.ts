@@ -353,6 +353,20 @@ test("a decision ledger that cannot be read exits 3 and writes nothing", async (
   expect(patches(pr)).toBe(0);
 });
 
+test("a hub whose profile repo has no origin exits 3 from the receipt and the gate, and writes nothing", async () => {
+  const { pr } = await provedPr();
+  hubAt(pr);
+  Bun.spawnSync(["git", "-C", pr.env.HEDGE_PROFILE_DIR!, "remote", "remove", "origin"]);
+
+  const run = await pr.hedge("receipt");
+  const gate = await pr.hedge("gate");
+
+  expect(run.code).toBe(3);
+  expect(run.output).toContain("receipt: the decision ledger cannot be read (This Hedge has the hub hedge-hub");
+  expect(gate.code).toBe(3);
+  expect(patches(pr)).toBe(0);
+});
+
 test("the gate names a receipt of an older head on the terminal only", async () => {
   const { pr, head } = await provedPr(reviewFixed);
   inMode(pr, "auto");
