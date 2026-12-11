@@ -1402,7 +1402,8 @@ const text = (value: unknown) => (typeof value === "string" && value !== "" ? va
 
 const sharedBranch = "hedge-decisions";
 
-function unquotedText(program: string) {
+function unquotedText(joined: string) {
+  const program = joined.replace(/\\\r?\n/g, "");
   let out = "";
   for (let i = 0; i < program.length; i++) {
     const decoded = program.startsWith("$'", i) ? decodeAnsiC(program, i) : undefined;

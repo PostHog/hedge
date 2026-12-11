@@ -331,6 +331,22 @@ test("migrate --check exits 1 on the hub until its file is fenced and the branch
   expect((await command(shared.hub.home, shared.env, "migrate", "--check")).code).toBe(1);
 });
 
+test("migrate --check exits 1 on a fenced hub whose old file is gone or unreadable, since it cannot verify the branch", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, `${line(gate(1, "hub"))}\n`);
+  await shared.migrate();
+  const archive = `${ledgerPath(shared.hub.home)}.migrated`;
+  expect((await command(shared.hub.home, shared.env, "migrate", "--check")).code).toBe(0);
+
+  renameSync(archive, `${archive}.aside`);
+  expect((await command(shared.hub.home, shared.env, "migrate", "--check")).code).toBe(1);
+  renameSync(`${archive}.aside`, archive);
+  mkdirSync(`${archive}.dir`);
+  renameSync(archive, join(`${archive}.dir`, "file"));
+  mkdirSync(archive);
+  expect((await command(shared.hub.home, shared.env, "migrate", "--check")).code).toBe(1);
+});
+
 test("a gate pass is not shared when a decision lands on the branch after the gate read it, and another PR's gate result does not stop it", async () => {
   const shared = await world();
   legacy(shared.hub.home, "");
@@ -382,6 +398,19 @@ test("a push that fails without a word from git is not taken for a shared line",
   expect(node.pending()).toBe(`${line(gate(1))}\n`);
 });
 
+test("hedge decision sync exits 1 and says why on a hub machine whose profile repo has no origin", async () => {
+  const shared = await world();
+  const node = shared.machine("node");
+  const profile = fixture("hedge-decision-no-origin-");
+  Bun.spawnSync(["git", "init", "-q", profile], { env: gitEnv as Record<string, string> });
+
+  const synced = await command(node.home, { ...shared.env, HEDGE_PROFILE_DIR: profile }, "sync");
+
+  expect(synced.code).toBe(1);
+  expect(synced.output).toContain(`The decision ledger is not shared yet: This Hedge has the hub`);
+  expect(synced.output).toContain(`${profile} has no origin`);
+});
+
 test("a profile that names a hub without the hub.alias setting keeps the ledger in the file on this machine, as migrate does", async () => {
   const shared = await world();
   const node = shared.machine("node");
@@ -411,6 +440,18 @@ test("an error names the profile repo without the credential its origin holds", 
   const shared = await world();
   const secret = ["not", "a", "real", "token"].join("-");
   const node = gitLedger({ home: shared.root, env: shared.env, remote: `https://the-user:${secret}@127.0.0.1:9/example/profile.git`, machine: "node", now: () => new Date(shared.clock.at), sleep: async () => {}, notice: () => {} });
+
+  const failure = await node.read().then(() => undefined, (error: Error) => error.message);
+  const appended = await node.append(gate(1));
+
+  expect(failure).toContain("could not fetch https://127.0.0.1:9/example/profile.git");
+  expect(`${failure} ${appended.shared ? "" : appended.why}`).not.toContain(secret);
+});
+
+test("an error leaves out the origin's credential when Git traces its commands", async () => {
+  const shared = await world();
+  const secret = ["not", "a", "real", "token"].join("-");
+  const node = gitLedger({ home: shared.root, env: { ...shared.env, GIT_TRACE: "1", GIT_CURL_VERBOSE: "1" }, remote: `https://the-user:${secret}@127.0.0.1:9/example/profile.git`, machine: "node", now: () => new Date(shared.clock.at), sleep: async () => {}, notice: () => {} });
 
   const failure = await node.read().then(() => undefined, (error: Error) => error.message);
   const appended = await node.append(gate(1));
