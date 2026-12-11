@@ -65,9 +65,10 @@ function parsedSource(value: string): Source | string {
   return { url: source.url, token: source.token };
 }
 
-export async function sourceProblem(value: string): Promise<string | undefined> {
+export async function copiedSourceProblem(value: string): Promise<string | undefined> {
   const parsed = parsedSource(value);
-  return typeof parsed === "string" ? `the alert source ${parsed}` : undefined;
+  if (typeof parsed === "string") return `the alert source ${parsed}`;
+  return new URL(parsed.url).protocol === "https:" ? undefined : "the alert source is a loopback URL, which on another machine reaches another listener";
 }
 
 async function savedSource(ctx: Context): Promise<Source> {

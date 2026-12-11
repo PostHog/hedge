@@ -25,6 +25,8 @@ const otherToken = ["page", "token", random()].join("-");
 const hubMachine: MachineFile = { schema: 1, role: "linux", name: "hub-1" };
 const nodeMachine: MachineFile = { schema: 1, role: "devbox", coder: true, name: "node-2" };
 const fire = ["page", "--key", "rollout-errors", "--title", "Rollout: errors over the tripwire"];
+const incidentUrl = `https://api.incident.io/v2/alert_events/http/${sourceId}`;
+const dryRun = [...fire, "--dry-run"];
 
 function fakeIncidentIo() {
   const received: Array<{ authorization: string | null }> = [];
@@ -93,53 +95,59 @@ const writeStore = (home: string, text: string) => {
 const saved = (home: string) => (existsSync(storeFile(home)) ? readFileSync(storeFile(home), "utf8") : undefined);
 const copyFinding = (reason: string, kept: string) => `Fix: Could not copy incident-io/source from the hub hub-1 (${reason}). ${kept}`;
 
-test("a node's apply copies the hub's alert source, and the node then pages with it while its ssh to the hub is down", async () => {
-  const incident = fakeIncidentIo();
+test("a node's apply copies the hub's alert source, and the node then pages from it while its ssh to the hub is down", async () => {
   const { hub, node, sshLines, down } = linkedPaging();
-  expect(await hub.setup(incident.url)).toMatchObject({ code: 0 });
+  expect(await hub.setup(incidentUrl)).toMatchObject({ code: 0 });
 
   const applied = await node.typed("apply");
   expect(applied.output).not.toContain("Could not copy");
   expect(applied.output).not.toContain("incident.io alert source");
-  expect(JSON.parse(saved(node.home)!)).toEqual({ url: incident.url, token });
+  expect(JSON.parse(saved(node.home)!)).toEqual({ url: incidentUrl, token });
   expect(sshLines.filter((line) => line.includes(token) || line.includes(sourceId))).toEqual([]);
   expect(applied.output).not.toContain(token);
 
   down();
-  expect(await node.typed(...fire)).toEqual({ code: 0, output: "hedge page: sent rollout-errors. HTTP 202: accepted" });
-  expect(incident.received).toEqual([{ authorization: `Bearer ${token}` }]);
+  const dry = await node.typed(...dryRun);
+  expect(dry.code).toBe(0);
+  expect(dry.output).toStartWith("hedge page: dry run, nothing sent.");
+  expect(dry.output).not.toContain(token);
+});
+
+test("a node copies no loopback source, which on the node would reach another listener", async () => {
+  const incident = fakeIncidentIo();
+  const { hub, node } = linkedPaging();
+  expect(await hub.setup(incident.url)).toMatchObject({ code: 0 });
+  expect((await node.typed("apply")).output).toContain(copyFinding("the hub's answer is not a valid incident-io/source", "Hedge tries again at the next apply."));
+  expect(saved(node.home)).toBeUndefined();
+  expect(incident.received).toEqual([]);
 });
 
 test("a node that holds a source keeps it, and a node whose source was deleted copies the hub's again", async () => {
-  const incident = fakeIncidentIo();
   const { hub, node, asksHub } = linkedPaging();
-  await hub.setup(incident.url);
+  await hub.setup(incidentUrl);
   await node.typed("apply");
   const first = saved(node.home);
 
-  await hub.setup(incident.url, otherToken);
+  await hub.setup(incidentUrl, otherToken);
   await node.typed("apply");
   expect(saved(node.home)).toBe(first!);
   expect(asksHub()).toHaveLength(1);
 
   rmSync(storeFile(node.home));
   await node.typed("apply");
-  expect(JSON.parse(saved(node.home)!)).toEqual({ url: incident.url, token: otherToken });
+  expect(JSON.parse(saved(node.home)!)).toEqual({ url: incidentUrl, token: otherToken });
 });
 
 test("a source that hedge page setup saves on the node while its apply waits for the hub stays, and the hub's answer is not written over it", async () => {
-  const incident = fakeIncidentIo();
   const { hub, node, hosts } = linkedPaging();
-  expect((await hub.setup(incident.url)).code).toBe(0);
-  const ownSource = incident.url.replace(sourceId, `${sourceId}OWN`);
+  expect((await hub.setup(incidentUrl)).code).toBe(0);
+  const ownSource = incidentUrl.replace(sourceId, `${sourceId}OWN`);
   hosts["hub-1"] = async (args) => {
     if (args.includes("hub-secret")) expect((await node.setup(ownSource, otherToken)).code).toBe(0);
     return hub.hedge(args);
   };
   expect((await node.typed("apply")).output).not.toContain("Could not copy");
   expect(JSON.parse(saved(node.home)!)).toEqual({ url: ownSource, token: otherToken });
-  expect((await node.typed(...fire)).code).toBe(0);
-  expect(incident.received).toEqual([{ authorization: `Bearer ${otherToken}` }]);
 });
 
 test("a failed copy changes nothing on the node, and its finding names only why, never the hub's answer", async () => {
@@ -169,9 +177,8 @@ test("a failed copy changes nothing on the node, and its finding names only why,
 });
 
 test("a node whose page-owner workflow is off copies nothing", async () => {
-  const incident = fakeIncidentIo();
   const { hub, node, asksHub } = linkedPaging({ nodeWorkflow: false });
-  await hub.setup(incident.url);
+  await hub.setup(incidentUrl);
   await node.typed("apply");
   expect(asksHub()).toEqual([]);
   expect(saved(node.home)).toBeUndefined();

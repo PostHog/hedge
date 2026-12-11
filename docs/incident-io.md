@@ -75,9 +75,10 @@ valid source copies the hub's at its next `hedge apply`:
 
 - Apply runs `hedge hub-secret incident-io/source` on the hub over SSH and
   reads its answer without printing it.
-- It saves the answer only when the whole source is valid. When the copy
-  fails, it keeps what the machine has, and its finding names only why, such
-  as the exit code.
+- It saves the answer only when the whole source is valid and points at
+  `https://api.incident.io`. A loopback source, which tests use, stays on the
+  machine that saved it. When the copy fails, it keeps what the machine has,
+  and its finding names only why, such as the exit code.
 - On the hub, `hedge hub-secret` refuses to print to a terminal. Hedge's
   secret guard refuses an agent call of it.
 

@@ -311,7 +311,7 @@ const hubSecretReason = "Hedge refused this call: it names hedge hub-secret, whi
   + askFirst;
 const hubSecretWord = /(?<!\w)hub-secret(?![\w-])/;
 const namesHubSecret = (program: string) =>
-  hubSecretWord.test(program.replace(/["'\\]/g, "")) || commandsIn(program).some((command) => [command.name, ...command.args].some((word) => hubSecretWord.test(word)));
+  hubSecretWord.test(program.replace(/\$\{\w*(?::?[-=+?]|[#%/]{1,2})?|[}"'\\]/g, "")) || commandsIn(program).some((command) => [command.name, ...command.args].some((word) => hubSecretWord.test(word)));
 const asPath = (text: string) => text.replace(/["'\\]/g, "").replace(/\/{2,}/g, "/").replace(/\/\.(?=\/)/g, "");
 const stateFileName = /(?:^|[/\s=])slack-trigger\.json(?![\w.-])/;
 function namesProtectedPath(text: string, target: boolean) {

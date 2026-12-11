@@ -27,7 +27,7 @@ export default {
     hedge.hubSecret({
       name: "source",
       when: paging,
-      check: async (value) => (await import("./lib/page.ts")).sourceProblem(value),
+      check: async (value) => (await import("./lib/page.ts")).copiedSourceProblem(value),
     });
     hedge.command("page", {
       summary: "Page yourself through incident.io, or withdraw the page",
