@@ -1,12 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync, writeSync, closeSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync, closeSync } from "node:fs";
 import { join } from "node:path";
 import { gitEnv } from "../../../src/testing/git.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
 import { cleanFixtures, fixture } from "./proof-testing.ts";
 import { decisionCommand } from "./decision-cli.ts";
-import { hubLedger, ledgerPath, localLedger, type GateResult, type SshResult } from "./decision-ledger.ts";
-import { gitLedger, LedgerUnavailable } from "./decision-store.ts";
+import { ledgerPath, localLedger, type GateResult } from "./decision-ledger.ts";
+import { changedUnderGate, gitLedger, LedgerUnavailable, unsharedNote } from "./decision-store.ts";
+import { sharedEvents } from "../../guards/lib/merge-gate.ts";
 
 afterEach(cleanFixtures);
 
@@ -81,7 +82,7 @@ test("before the hub migrates, reads fail closed and an append stays on this mac
   expect(node.pending()).toBe("");
 });
 
-test("migrate puts the hub's ledger on the branch byte for byte and fences the old path, so an old engine fails closed", async () => {
+test("migrate puts the hub's ledger on the branch byte for byte and fences the old path, so an older engine on the hub fails closed", async () => {
   const shared = await world();
   const old = `${line(gate(1, "hub"))}\n{"torn": \n${line(gate(2, "hub"))}\n`;
   legacy(shared.hub.home, old);
@@ -95,15 +96,6 @@ test("migrate puts the hub's ledger on the branch byte for byte and fences the o
 
   await expect(localLedger(shared.hub.home).read()).rejects.toThrow();
   await expect(localLedger(shared.hub.home).append(gate(3, "hub"))).rejects.toThrow();
-  const node = shared.machine("node");
-  const overSsh = async (_host: string, command: string, stdin?: string): Promise<SshResult> => {
-    const child = Bun.spawn(["bash", "-c", command], { env: { HOME: shared.hub.home, PATH: process.env.PATH }, stdin: stdin === undefined ? "ignore" : new Blob([stdin]), stdout: "pipe", stderr: "pipe" });
-    const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-    return { code, stdout, stderr };
-  };
-  const oldNode = hubLedger(node.home, shared.env, overSsh);
-  await expect(oldNode.read()).rejects.toThrow("hub hub unreachable over SSH");
-  await expect(oldNode.append(gate(3))).rejects.toThrow("hub hub unreachable over SSH");
   expect(readFileSync(`${ledgerPath(shared.hub.home)}.migrated`, "utf8")).toBe(old);
 });
 
@@ -281,4 +273,85 @@ test("migrate refuses when the branch does not start with the lines of the hub's
   appendFileSync(`${ledgerPath(shared.hub.home)}.migrated`, `${line(gate(2, "hub"))}\n`);
 
   await expect(shared.migrate()).rejects.toThrow("The hedge-decisions branch of example/profile does not start with the lines of");
+});
+
+const command = async (home: string, env: Record<string, string | undefined>, ...args: string[]) => {
+  const printed: string[] = [];
+  const code = await decisionCommand(args, { home, cwd: home, env, print: (text) => printed.push(text) });
+  return { code, output: printed.join("\n") };
+};
+
+test("an append GitHub cannot take stays on this machine and says so, and hedge decision sync exits 1 until it shares the line", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, "");
+  await shared.migrate();
+  const node = shared.machine("node");
+  await node.ledger.read();
+  shared.unreachable();
+
+  expect(await node.ledger.append(gate(1))).toEqual({ shared: false, why: expect.stringContaining("could not fetch") });
+  expect(shared.notices).toEqual([expect.stringMatching(new RegExp(`^node: ${unsharedNote.slice(0, 40)}.*\\(could not fetch`))]);
+  expect(await command(node.home, shared.env, "sync")).toEqual({ code: 1, output: expect.stringContaining("The decision ledger is not shared yet: could not fetch") });
+  expect(node.pending()).toBe(`${line(gate(1))}\n`);
+
+  shared.reachable();
+  expect(await command(node.home, shared.env, "sync")).toEqual({ code: 0, output: "" });
+  expect(await shared.branch()).toBe(`${line(gate(1))}\n`);
+  expect(node.pending()).toBe("");
+});
+
+test("migrate --check exits 1 on the hub until its file is fenced and the branch fetched, and 0 on a node", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, "");
+  const node = shared.machine("node");
+
+  expect((await command(shared.hub.home, shared.env, "migrate", "--check")).code).toBe(1);
+  expect((await command(node.home, shared.env, "migrate", "--check")).code).toBe(0);
+  await shared.migrate();
+  expect((await command(shared.hub.home, shared.env, "migrate", "--check")).code).toBe(0);
+});
+
+test("a gate pass is not shared when a decision lands on the branch after the gate read it, and another PR's gate result does not stop it", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, "");
+  await shared.migrate();
+  const [one, two] = [shared.machine("one"), shared.machine("two")];
+  await one.ledger.sync();
+  const judged = (await one.ledger.view()).shared;
+
+  await two.ledger.append(gate(7, "two"));
+  expect(await one.ledger.publish(gate(1, "one"), judged)).toEqual({ shared: true });
+
+  const later = (await one.ledger.view()).shared;
+  await two.ledger.append({ type: "void", id: "d-1a2b3c4d", reason: "the user took it back", at: "2026-12-11T09:30:00.000Z" });
+  expect(await one.ledger.publish(gate(2, "one"), later)).toEqual({ shared: false, why: changedUnderGate });
+  expect(await shared.branch()).not.toContain(line(gate(2, "one")));
+  const now = (await one.ledger.view()).shared;
+  expect(await one.ledger.publish(gate(2, "one"), [line(gate(9, "gone")), ...now])).toEqual({ shared: false, why: changedUnderGate });
+  expect(await one.ledger.publish(gate(2, "one"), now)).toEqual({ shared: true });
+});
+
+test("the merge gate reads the branch from a fresh fetch, and refuses a failed fetch and lines this machine has not shared", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, "");
+  await shared.migrate();
+  const [one, two] = [shared.machine("one"), shared.machine("two")];
+  expect(await sharedEvents(two.home, shared.env)).toEqual([]);
+
+  await one.ledger.append(gate(1, "one"));
+  expect(await sharedEvents(two.home, shared.env)).toEqual([gate(1, "one")]);
+
+  shared.unreachable();
+  await expect(sharedEvents(two.home, shared.env)).rejects.toThrow("the merge gate needs a fresh fetch of the shared ledger and could not get one: could not fetch");
+  shared.reachable();
+
+  const hook = join(shared.bare, "hooks/pre-receive");
+  writeFileSync(hook, "#!/bin/sh\necho 'protected branch hook declined' >&2\nexit 1\n", { mode: 0o755 });
+  await two.ledger.append(gate(2, "two"));
+  await expect(sharedEvents(two.home, shared.env)).rejects.toThrow("GitHub refused the push");
+
+  writeFileSync(hook, `#!/bin/sh\nprintf '%s\\n' '${line(gate(3, "two"))}' >> "${join(two.home, ".local/state/hedge/decisions/pending.jsonl")}"\n`, { mode: 0o755 });
+  await expect(sharedEvents(two.home, shared.env)).rejects.toThrow("this machine holds decision ledger lines it has not shared yet");
+  rmSync(hook);
+  expect(await sharedEvents(two.home, shared.env)).toEqual([gate(1, "one"), gate(2, "two"), gate(3, "two")]);
 });

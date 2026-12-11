@@ -344,12 +344,12 @@ test("evidence reused and then carried across a base merge shows the lines of th
   expect(block(pr.githubBody())).toContain(`| live-run | Sent a test email to the sandbox inbox | Delivered in one attempt | \`${short(head)}\` (carried from \`${short(reused)}\`) |`);
 });
 
-test("an unreachable hub ledger exits 3 and writes nothing", async () => {
+test("a decision ledger that cannot be read exits 3 and writes nothing", async () => {
   const { pr } = await provedPr();
   hubAt(pr, "down");
   const run = await pr.hedge("receipt");
   expect(run.code).toBe(3);
-  expect(run.output).toContain("receipt: the hub ledger cannot be reached");
+  expect(run.output).toContain("receipt: the decision ledger cannot be read (The shared decision ledger cannot be read: could not fetch git@github.com:example/profile.git: ssh: connect to host github.com port 22: Connection refused.");
   expect(patches(pr)).toBe(0);
 });
 

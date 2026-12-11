@@ -1,18 +1,19 @@
 import { normalized, t3ThreadWords, type HeardAnswer, type ThreadWord, type ThreadWords } from "./proof-answers.ts";
 import { renderReport } from "./decision-report.ts";
-import { migrateLedger } from "./decision-migrate.ts";
+import { ledgerMigrated, migrateLedger } from "./decision-migrate.ts";
+import { decisionLedger } from "./decision-store.ts";
 import { laneSecretLines } from "../../hub/lib/secret-lane-source.ts";
 import { readPullRequest, runIn } from "./pr-ci.ts";
 import { gapKind, refuseInstructionQuote, roundQuestion, runOption, stopOption, usedAnswer } from "./proof.ts";
 import { commandModes, t3Threads, type Modes, type ReadThreads } from "./mode.ts";
 import {
-  answerUse, sameThread, askClasses, gateOverride, keepOpenChoice, isMergeCard, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, overrideChoice, covers, decisionLine, fold, hubLedger, HubUnreachable, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
+  answerUse, sameThread, askClasses, gateOverride, keepOpenChoice, isMergeCard, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, mergeCardQuestion, overrideChoice, covers, decisionLine, fold, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
   type AnswerUse, type AskClass, type Decision, type DecisionState, type Env, type GateResult, type Ledger, type LedgerEvent, type PrRef, type Reversal, type Ssh, type UsersMark,
 } from "./decision-ledger.ts";
 
 export type DecisionContext = {
   home: string; cwd: string; env: Env; print: (text: string) => void; now?: () => Date;
-  threadWords?: ThreadWords; ssh?: Ssh; sleep?: (ms: number) => Promise<void>; pendingCard?: (thread: string) => Promise<boolean>; threads?: ReadThreads; modes?: Modes;
+  threadWords?: ThreadWords; ssh?: Ssh; warn?: (text: string) => void; sleep?: (ms: number) => Promise<void>; pendingCard?: (thread: string) => Promise<boolean>; threads?: ReadThreads; modes?: Modes;
 };
 
 export const modesOf = (context: DecisionContext): Modes => context.modes ?? commandModes(context.env, () => ledgerOf(context).read(), context.threads ?? t3Threads(context.home));
@@ -25,10 +26,16 @@ const usage = `Usage:
   hedge decision void <id> --reason <why its condition no longer holds>
   hedge decision reverse <id> --words '<date> "<the user's words>"' --thread <id> [--message <id>]
   hedge decision report --pr <owner/repo#n>... [--thread <id>] [--lane <key>]
-  hedge decision migrate
+  hedge decision migrate [--check]
+  hedge decision sync
 
-The decision ledger holds every decision about a pull request's proof and process. It lives on the Hedge hub that
-the setting hub.alias names; other machines read and append it over SSH. Without a hub, it lives on this machine.
+The decision ledger holds every decision about a pull request's proof and process. In a Hedge with a hub, it is the
+file decisions.jsonl on the hedge-decisions branch of the private profile repo on GitHub, on every machine, the hub
+included. A write saves its lines on this machine at once and then shares them: when GitHub cannot take them yet, the
+command says so, the lines count on this machine, and Hedge shares them at the next sync, within five minutes. Other
+machines cannot see them until then, and a merge on another machine ignores them. A read fetches the branch when its
+copy is older than 30 seconds; when the fetch fails it reads that copy and says how old it is, and past a day it fails.
+Without a hub, the ledger is a file on this machine.
 
 record with 👤 or 👍 records the user's answer to your question tool. Without --words it takes their latest answer
 in the T3 thread whose question names each --pr and each --kind: after they answer, pass only the mark, class, kinds and PRs, and
@@ -54,8 +61,7 @@ record with 🤖 records the agent's own decision with the option it rejected. I
 refuses every one: ask the user. In mode auto or full it records every class on a graded PR, a critical one included,
 and refuses a PR whose merge-risk callout has no Tier line at HEAD. The gate never counts a 🤖 acceptance on an
 ungraded PR, nor one over CI that ran for a ci gap, nor one under the user's keep-owed, and prints each 🤖 acceptance
-that lapsed on a kind that stays open. When the hub cannot be reached to read the ledger back after the write, record
-prints "Maybe recorded" with the decision's id: look for that id with list before you record it again.
+that lapsed on a kind that stays open.
 list prints the decisions as decision lines with their ids. Run it before you ask.
 gates prints the gate rows of the ledger, one per line: at, repository#pr, commit, passed or failed, landed, and
 machine. landed is true, false, or unset where the row has no landed field: rows from older builds, and the failed rows
@@ -96,7 +102,10 @@ repo on GitHub, and refuses a profile repo that is not private before it moves a
 decisions.jsonl.migrated and puts a folder in its place, so an older Hedge engine fails closed on it. It waits for
 writers that were still appending, puts every line on the branch byte for byte and in order, and verifies the branch
 line for line. Run it again after a failure: it goes on where it stopped and changes nothing once the branch holds the
-lines.`;
+lines. hedge apply runs it on the hub. --check exits 0 once the hub's file is fenced and the branch is fetched, and on
+every machine that is not a hub.
+sync shares the lines this machine has not shared yet and fetches the branch. A job runs it every five minutes. It
+exits 1 and says why when a line stays unshared.`;
 
 type Parsed = { options: Map<string, string>; lists: Map<string, string[]>; flags: Set<string>; positional: string[] };
 
@@ -125,21 +134,6 @@ function required(parsed: Parsed, option: string) {
 export function askClass(value: string): AskClass {
   if (!(askClasses as readonly string[]).includes(value)) throw new Error(`Unknown class ${value}. Use one of ${askClasses.join(", ")}`);
   return value as AskClass;
-}
-
-function notRecorded(error: unknown): never {
-  if (!(error instanceof HubUnreachable)) throw error;
-  throw new Error(`Not recorded: ${error.message}. Run the same command again once the hub is back`);
-}
-
-function maybeRecorded(id: string, error: unknown): never {
-  if (!(error instanceof HubUnreachable)) throw error;
-  throw new Error(`Maybe recorded: hedge sent decision ${id} but cannot reach the hub to confirm it (${error.message}). Once the hub is back, look for ${id} with hedge decision list before you run the command again`);
-}
-
-async function reachHub<T>(step: () => Promise<T>) {
-  try { return await step(); }
-  catch (error) { return notRecorded(error); }
 }
 
 const newId = () => `d-${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
@@ -264,7 +258,7 @@ export async function hearUser(input: Hearing, context: DecisionContext, ledger:
     try {
       fits(heard, input);
       const where = { thread: word.thread, message: word.id, machine: thisMachine(context.env) };
-      const earlier = answerUse(await reachHub(() => ledger.read()), messageKey(where));
+      const earlier = answerUse(await ledger.read(), messageKey(where));
       if (earlier) { used ??= withNewer(alreadyUsed(earlier), refusals); continue; }
       const usedOn = await usedAnswer(context.home, heard);
       if (usedOn) { used ??= withNewer(new Error(usedOn), refusals); continue; }
@@ -328,33 +322,26 @@ function fits(heard: HeardAnswer, input: Hearing) {
 const acceptQuestion = (kinds: string[]) => `Accept the ${kinds.join(" and ")} ${kinds.length === 1 ? "gap" : "gaps"}?`;
 
 export async function appendDecision(ledger: Ledger, decision: Decision) {
-  const unacknowledged = await ledger.append({ type: "decide", decision }).then(() => undefined, unreachableOnly);
-  const events = await ledger.read().catch((error) => maybeRecorded(decision.id, error));
-  const decisions = fold(events);
+  await ledger.append({ type: "decide", decision });
+  const decisions = fold(await ledger.read());
   const winner = decision.where.message && decisions.find((recorded) => messageKey(recorded.where) === messageKey(decision.where));
   if (winner && winner.id !== decision.id) throw alreadyRecorded(winner.id);
   if (decisions.some((recorded) => recorded.id === decision.id)) return decisions;
-  if (unacknowledged) notRecorded(unacknowledged);
   throw new Error(`Not recorded: decision ${decision.id} is not in the decision ledger when Hedge reads it back. Run the same command again`);
 }
 
 export async function appendHeard(ledger: Ledger, ...events: LedgerEvent[]) {
-  const unacknowledged = await ledger.append(...events).then(() => undefined, unreachableOnly);
-  const read = await reachHub(() => ledger.read());
+  await ledger.append(...events);
+  const read = await ledger.read();
   const recorded = new Set(read.map((event) => JSON.stringify(event)));
   if (events.every((event) => recorded.has(JSON.stringify(event)))) return read;
-  if (unacknowledged) notRecorded(unacknowledged);
   throw new Error("Not recorded: the event is not in the decision ledger when Hedge reads it back. Run the same command again");
 }
 
 export const ledgerHolds = async (ledger: Ledger, id: string) => fold(await ledger.read()).some((recorded) => recorded.id === id);
-export const inLedger = (ledger: Ledger, id: string) => reachHub(() => ledgerHolds(ledger, id));
-
 export async function appendOnce(ledger: Ledger, decision: Decision) {
-  if (!await inLedger(ledger, decision.id)) await appendDecision(ledger, decision);
+  if (!await ledgerHolds(ledger, decision.id)) await appendDecision(ledger, decision);
 }
-
-const unreachableOnly = (error: unknown) => { if (error instanceof HubUnreachable) return error; throw error; };
 
 const prsOf = (parsed: Parsed) => (parsed.lists.get("--pr") ?? []).map(prRef);
 
@@ -410,12 +397,12 @@ async function voidDecision(parsed: Parsed, context: DecisionContext, ledger: Le
   const [id, ...rest] = parsed.positional;
   if (!id || rest.length) throw new Error("Name one decision id. Run hedge decision --help");
   const reason = required(parsed, "--reason");
-  const decision = fold(await reachHub(() => ledger.read())).find((candidate) => candidate.id === id);
+  const decision = fold(await ledger.read()).find((candidate) => candidate.id === id);
   if (!decision) throw new Error(`No decision ${id} in the ledger. Run hedge decision list`);
   if (decision.voided) throw new Error(`Decision ${id} is already voided: ${decision.voided.reason}`);
   refuseKeptOwed(decision);
   const voidedAt = at(context);
-  await reachHub(() => ledger.append({ type: "void", id, reason, at: voidedAt }));
+  await ledger.append({ type: "void", id, reason, at: voidedAt });
   context.print(decisionLine({ ...decision, voided: { reason, at: voidedAt } }));
   return 0;
 }
@@ -450,7 +437,7 @@ export async function heardInThread(thread: string, words: string, message: stri
 async function repairVoid(decision: DecisionState, at: string, events: LedgerEvent[], context: DecisionContext, ledger: Ledger) {
   if (events.some((event) => event.type === "void" && event.id === decision.id && event.at === at)) throw new Error(`Decision ${decision.id} is already reversed, on ${at.slice(0, 10)}`);
   await appendHeard(ledger, { type: "void", id: decision.id, reason: `reversed by the user: ${decision.answer}`, at });
-  context.print(`${decisionLine(decision)}\nHedge wrote the void of the reversal of ${decision.id} for older readers: the hub had dropped it.`);
+  context.print(`${decisionLine(decision)}\nHedge wrote the void of the reversal of ${decision.id} for older readers: the ledger did not hold it.`);
   return 0;
 }
 
@@ -460,7 +447,7 @@ async function reverse(parsed: Parsed, context: DecisionContext, ledger: Ledger)
   const words = required(parsed, "--words");
   const thread = parsed.options.get("--thread");
   if (thread === undefined) throw new Error("Pass --thread with the T3 thread where the user reversed it. Run hedge decision --help");
-  const events = await reachHub(() => ledger.read());
+  const events = await ledger.read();
   const decision = fold(events).find((candidate) => candidate.id === id);
   if (!decision) throw new Error(`No decision ${id} in the ledger. Run hedge decision list`);
   if (decision.reversed) return repairVoid(decision, decision.reversed.at, events, context, ledger);
@@ -486,7 +473,7 @@ async function reverse(parsed: Parsed, context: DecisionContext, ledger: Ledger)
 async function report(parsed: Parsed, context: DecisionContext, ledger: Ledger) {
   const prs = prsOf(parsed);
   if (!prs.length) throw new Error("--pr is required: name each PR of the lane. Run hedge decision --help");
-  const events = await reachHub(() => ledger.read());
+  const events = await ledger.read();
   const read: Ledger = { read: async () => events, append: (...added) => ledger.append(...added) };
   const lane = parsed.options.get("--lane");
   context.print(await renderReport({ prs, thread: parsed.options.get("--thread") ?? context.env.T3CODE_THREAD_ID, ...lane === undefined ? {} : { lane } }, read, fold(events), { ...context, laneSecrets: (key: string) => laneSecretLines(context, key) }));
@@ -496,7 +483,7 @@ async function report(parsed: Parsed, context: DecisionContext, ledger: Ledger) 
 async function list(parsed: Parsed, context: DecisionContext, ledger: Ledger) {
   const ref = parsed.options.has("--pr") ? prRef(parsed.options.get("--pr")!) : undefined;
   const decisionClass = parsed.options.has("--class") ? askClass(parsed.options.get("--class")!) : undefined;
-  const shown = fold(await reachHub(() => ledger.read())).filter((decision) =>
+  const shown = fold(await ledger.read()).filter((decision) =>
     (!ref || covers(decision, ref)) && (!decisionClass || decision.class === decisionClass) && (!parsed.flags.has("--live") || live(decision)));
   if (!shown.length) context.print("No decisions.");
   for (const decision of shown) context.print(decisionLine(decision));
@@ -517,18 +504,29 @@ function sinceTime(value: string | undefined) {
 async function gates(parsed: Parsed, context: DecisionContext, ledger: Ledger) {
   if (parsed.positional.length) throw new Error(`Unexpected argument ${parsed.positional[0]}. Run hedge decision --help`);
   const since = sinceTime(parsed.options.get("--since"));
-  const shown = (await reachHub(() => ledger.read())).filter((event): event is GateResult => event.type === "gate" && Date.parse(event.at) >= since);
+  const shown = (await ledger.read()).filter((event): event is GateResult => event.type === "gate" && Date.parse(event.at) >= since);
   if (!shown.length && !parsed.flags.has("--json")) context.print("No gate rows.");
   for (const row of shown) context.print(parsed.flags.has("--json") ? JSON.stringify(row) : gateLine(row));
   return 0;
 }
 
-function migrateArgs(args: string[], context: DecisionContext) {
+async function migrateArgs(args: string[], context: DecisionContext) {
+  if (args.length === 1 && args[0] === "--check") return await ledgerMigrated(context) ? 0 : 1;
   if (args.length) throw new Error(`Unexpected argument ${args[0]}. Run hedge decision --help`);
   return migrateLedger({ ...context, machine: thisMachine(context.env), sleep: context.sleep ?? Bun.sleep });
 }
 
-export const ledgerOf = (context: Pick<DecisionContext, "home" | "env" | "ssh">) => hubLedger(context.home, context.env, context.ssh);
+export const ledgerOf = (context: Pick<DecisionContext, "home" | "env" | "warn">) => decisionLedger(context.home, context.env, context.warn);
+
+async function sync(args: string[], context: DecisionContext) {
+  if (args.length) throw new Error(`Unexpected argument ${args[0]}. Run hedge decision --help`);
+  const ledger = ledgerOf(context);
+  if (!ledger.sync) return 0;
+  const outcome = await ledger.sync();
+  if (outcome.shared) return 0;
+  context.print(`The decision ledger is not shared yet: ${outcome.why}.`);
+  return 1;
+}
 
 const pullBody = async (ref: PrRef, { cwd, env }: DecisionContext) => readPullRequest({ ...ref, commit: "" }, runIn(cwd, env)).body;
 
@@ -536,6 +534,7 @@ export async function decisionCommand(args: string[], context: DecisionContext):
   const name = args.shift();
   if (name === undefined || ["help", "--help", "-h"].includes(name) || args.includes("--help")) { context.print(usage); return name === undefined ? 1 : 0; }
   if (name === "migrate") return migrateArgs(args, context);
+  if (name === "sync") return sync(args, context);
   const ledger = ledgerOf(context);
   if (name === "record") return record(parse(args, ["--mark", "--words", "--message", "--thread", "--class", "--condition", "--question", "--answer", "--rejected", "--reason", "--link"], ["--pr", "--kind"], ["--keep-owed"]), context, ledger);
   if (name === "list") return list(parse(args, ["--pr", "--class"], [], ["--live"]), context, ledger);

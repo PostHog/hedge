@@ -5,7 +5,7 @@ import { optionalStringSetting } from "../../base/lib/settings.ts";
 import { remoteHub } from "../../hub/lib/hub-transport.ts";
 import { githubRepoOf, isPrivateRepo } from "../../../src/setup/profile.ts";
 import { ledgerPath, type Env } from "./decision-ledger.ts";
-import { ledgerBranch, ledgerRepo, run } from "./decision-store.ts";
+import { ledgerBranch, ledgerRepo, run, storeDir } from "./decision-store.ts";
 
 const legacyWriterCap = 21_000;
 const networkDeadline = 30_000;
@@ -76,6 +76,13 @@ async function migrateHub(context: MigrateContext, remote: string, repo: string)
   const count = lineCount(old);
   context.print(`${count} ${count === 1 ? "line of the decision ledger is" : "lines of the decision ledger are"} on the ${ledgerBranch} branch of ${repo}, verified line for line.`);
   context.print(`${path} is now a folder, so an older Hedge engine fails closed on it. The old file is ${moved}.`);
+}
+
+export async function ledgerMigrated(context: Pick<MigrateContext, "home" | "env">) {
+  if (!optionalStringSetting("hub.alias", context.env) || remoteHub(context.home, context.env)) return true;
+  const fenced = (await stat(ledgerPath(context.home)).catch(() => undefined))?.isDirectory() === true;
+  const fetched = await run(["git", "-C", join(storeDir(context.home), "repo"), "rev-parse", "--verify", "--quiet", `refs/heads/${ledgerBranch}`], { env: context.env, timeoutMs: networkDeadline });
+  return fenced && fetched.code === 0;
 }
 
 export async function migrateLedger(context: MigrateContext) {

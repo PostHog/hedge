@@ -1,7 +1,10 @@
+import { readFileSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile, appendFile } from "node:fs/promises";
 import { join } from "node:path";
 import { waitLock } from "../../../src/lock.ts";
-import { eventLines, parseEvents, type Env, type LedgerEvent } from "./decision-ledger.ts";
+import { profileFile } from "../../../src/legacy.ts";
+import { optionalStringSetting } from "../../base/lib/settings.ts";
+import { eventLines, localLedger, parseEvents, thisMachine, type Env, type Ledger, type LedgerEvent } from "./decision-ledger.ts";
 
 export const ledgerBranch = "hedge-decisions";
 export const sharedFile = "decisions.jsonl";
@@ -35,7 +38,7 @@ export async function run(command: string[], options: { env: Env; timeoutMs: num
 }
 
 const textLines = (text: string) => text.split("\n").filter((entry) => entry.trim() !== "");
-const lastLine = (text: string) => text.trim().split("\n").at(-1) ?? "";
+const gitError = (text: string) => text.split("\n").map((entry) => entry.trim()).find((entry) => entry !== "" && !entry.startsWith("To ")) ?? "";
 const joined = (base: string, added: string[]) => `${base}${base === "" || base.endsWith("\n") ? "" : "\n"}${added.map((entry) => `${entry}\n`).join("")}`;
 const isEvent = (entry: string) => parseEvents(entry).length === 1;
 
@@ -58,7 +61,7 @@ export function ledgerRepo(context: StoreContext) {
     const fetched = await git(["fetch", "--quiet", "--no-tags", context.remote, `+${branchRef}:${branchRef}`], timeoutMs);
     if (fetched.code === 0) return void (await writeFile(fetchedPath, now().toISOString()));
     if (/couldn't find remote ref/i.test(fetched.stderr)) return { missing: true, why: `${context.remote} has no ${ledgerBranch} branch yet: run hedge decision migrate on the hub` };
-    return { missing: false, why: `could not fetch ${context.remote}: ${lastLine(fetched.stderr)}` };
+    return { missing: false, why: `could not fetch ${context.remote}: ${gitError(fetched.stderr)}` };
   }
 
   async function lastFetched() {
@@ -79,7 +82,7 @@ export function ledgerRepo(context: StoreContext) {
 
   async function must(args: string[], timeoutMs: number, input?: string) {
     const result = await git(args, timeoutMs, input);
-    if (result.code !== 0) throw new Error(`git ${args[0]} failed: ${lastLine(result.stderr || result.stdout)}`);
+    if (result.code !== 0) throw new Error(`git ${args[0]} failed: ${gitError(result.stderr || result.stdout)}`);
     return result.stdout.trim();
   }
 
@@ -91,7 +94,7 @@ export function ledgerRepo(context: StoreContext) {
 
   async function push(made: string, parent: string | undefined, timeoutMs: number) {
     const pushed = await git(["push", "--quiet", context.remote, `${made}:${branchRef}`], timeoutMs);
-    if (pushed.code !== 0) return lastLine(pushed.stderr);
+    if (pushed.code !== 0) return gitError(pushed.stderr);
     await git(["update-ref", branchRef, made, ...(parent ? [parent] : [])], timeoutMs);
     return undefined;
   }
@@ -150,14 +153,39 @@ export function gitLedger(context: StoreContext) {
     return { shared: false, why };
   }
 
-  async function sync(deadlineMs = writeDeadline): Promise<Shared> {
+  async function synced(deadlineMs: number, work: (until: number) => Promise<Shared>): Promise<Shared> {
     const until = now().getTime() + deadlineMs;
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const held = await waitLock(join(dir, "sync.lock"), sleep, deadlineMs);
     if (!held) return { shared: false, why: "another sync of this machine did not end in time" };
-    try { return await share(await queued(async () => textLines(await pendingText())), until); }
+    try { return await work(until); }
     finally { held.release(); }
   }
+
+  const sync = (deadlineMs = writeDeadline) => synced(deadlineMs, async (until) => share(await queued(async () => textLines(await pendingText())), until));
+
+  const publish = (pass: LedgerEvent, judged: string[], deadlineMs = writeDeadline) => synced(deadlineMs, async (until) => {
+    const left = () => Math.max(1, until - now().getTime());
+    let why = "GitHub did not take the pass before the deadline";
+    for (let attempt = 0; attempt < 5 && now().getTime() < until; attempt++) {
+      const failed = await repo.fetch(left());
+      if (failed) return { shared: false, why: failed.why };
+      const base = await repo.text();
+      const present = textLines(base);
+      if (judged.some((entry, index) => present[index] !== entry) || present.slice(judged.length).some((entry) => !otherGate(entry, pass))) return { shared: false, why: changedUnderGate };
+      try {
+        const parent = await repo.head();
+        const blob = await repo.must(["hash-object", "-w", "--stdin"], left(), joined(base, [JSON.stringify(pass)]));
+        const made = await repo.commit(blob, parent, `Share a gate pass from ${context.machine}`, left());
+        const rejected = await repo.push(made, parent, left());
+        if (!rejected) return { shared: true };
+        why = `GitHub refused the push: ${rejected}`;
+      } catch (error) {
+        return { shared: false, why: (error as Error).message };
+      }
+    }
+    return { shared: false, why };
+  });
 
   async function fresh() {
     const fetched = await repo.lastFetched();
@@ -185,8 +213,43 @@ export function gitLedger(context: StoreContext) {
       const before = await pendingText();
       await appendFile(pendingPath, (before === "" || before.endsWith("\n") ? "" : "\n") + eventLines(events), { mode: 0o600 });
     });
-    return sync();
+    const outcome = await sync();
+    if (!outcome.shared) context.notice?.(`${unsharedNote} (${outcome.why})`);
+    return outcome;
   }
 
-  return { source: `github:${ledgerBranch}`, read, append, sync, view };
+  return { source: `github:${ledgerBranch}`, read, append, sync, view, publish };
+}
+
+export const changedUnderGate = "the decision ledger changed while the gate ran, so the pass is not shared; run the gate again";
+
+function otherGate(entry: string, pass: LedgerEvent) {
+  const [event] = parseEvents(entry);
+  return event?.type === "gate" && pass.type === "gate" && (event.repository.toLowerCase() !== pass.repository.toLowerCase() || event.pr !== pass.pr);
+}
+
+export const unsharedNote = "Saved on this machine but not shared yet: other machines cannot see it, and a merge from another machine ignores it until it is shared. Hedge shares it at the next sync, within five minutes";
+
+const readJson = (path: string): Record<string, unknown> => { try { return JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>; } catch { return {}; } };
+const filled = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : undefined;
+
+export function sharedRemote(home: string, env: Env) {
+  const dir = filled(env.HEDGE_PROFILE_DIR) ?? filled(readJson(join(home, ".config/hedge/machine.json")).profileDir);
+  const hub = (dir ? filled(readJson(profileFile(dir)).hub) : undefined) ?? optionalStringSetting("hub.alias", env);
+  if (!hub) return undefined;
+  const origin = dir ? Bun.spawnSync(["git", "-C", dir, "config", "--get", "remote.origin.url"], { env: env as Record<string, string> }).stdout.toString().trim() : "";
+  if (!origin) throw new LedgerUnavailable(`This Hedge has the hub ${hub}, so its decision ledger lives on the ${ledgerBranch} branch of the profile repo, but ${dir ? `${dir} has no origin` : "this machine names no profile repo"} to share it through.`);
+  return origin;
+}
+
+export type DecisionLedger = Ledger & {
+  source: string;
+  sync?: (deadlineMs?: number) => Promise<Shared>;
+  view?: () => Promise<{ shared: string[]; pending: string[] }>;
+  publish?: (pass: LedgerEvent, judged: string[]) => Promise<Shared>;
+};
+
+export function decisionLedger(home: string, env: Env, notice: (text: string) => void = (line) => console.error(line)): DecisionLedger {
+  const remote = sharedRemote(home, env);
+  return remote ? gitLedger({ home, env, remote, machine: thisMachine(env), notice }) : { ...localLedger(home), source: "local" };
 }

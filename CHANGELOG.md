@@ -6,6 +6,28 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### The decision ledger moves from the hub to the profile repo
+
+- With a hub, the decision ledger is now `decisions.jsonl` on the
+  `hedge-decisions` branch of the private profile repo. A machine reads and
+  writes it through GitHub, not over SSH to the hub, so a node that cannot
+  reach the hub still records decisions and runs proof reviews.
+- A read fetches the branch when this machine's copy is more than 30 seconds
+  old. When GitHub cannot be reached, it reads the last copy and says how old
+  it is. It fails closed when there was never a fetch or the copy is more
+  than a day old.
+- A write goes to a queue on the machine first, then Hedge pushes it. When
+  the push fails, Hedge says the line is saved here but not shared.
+  `hedge decision sync` shares the queue, and a job runs it every five
+  minutes on each machine.
+- The merge hook fetches the branch and shares this machine's queue before
+  each merge. It refuses the merge when the fetch or the push fails.
+- `hedge proof gate` judges on a fresh fetch and shares its pass before it
+  exits 0. It does not share the pass when the ledger changed while it ran.
+- On the hub, `hedge apply` runs `hedge decision migrate`. It copies the
+  hub's file to the branch and fences the old path, so an older engine fails
+  closed and does not write to the old file.
+
 ### Steering from Slack repeats less text
 
 - A follow-up from Slack to a T3 thread now carries your message, its new

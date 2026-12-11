@@ -1,7 +1,8 @@
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import { fold, keepOpenChoice, isMergeCard, mergeCardChoice, mergeCardQuestion, overrideChoice, gateOverride, hubLedger, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
+import { fold, keepOpenChoice, isMergeCard, mergeCardChoice, mergeCardQuestion, overrideChoice, gateOverride, parseEvents, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
+import { decisionLedger } from "../../pull-requests/lib/decision-store.ts";
 import { roundQuestion, type GateResult } from "../../pull-requests/lib/proof.ts";
 import { NoMode, t3Threads, type Mode, type ReadThreads } from "../../pull-requests/lib/mode.ts";
 import { normalized, t3ThreadWords } from "../../pull-requests/lib/proof-answers.ts";
@@ -462,7 +463,7 @@ const overrideHint = (person: string) => `For an incident fix that cannot wait f
 const heldReason = (held: string[], person: string) => `Hedge blocked this merge: an agent accepted proof gaps of ${held.join("; ")} itself, so it merges only on ${person}'s word for that head, whatever else lets it merge: own tooling or a standing merge grant. Only a thread that runs in mode full, which ${person} granted with \`hedge mode set full\`, merges it on its own decision. `
   + `Show it on a merge card: ask ${person} with the question tool, with exactly the question \`Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>? An agent accepted <each held decision as this message names it, such as d-1a2b3c4d for live-run/prod-shape, joined by commas>.\`, with the options "${mergeCardChoice}" and "${keepOpenChoice}". Record their answer, either one, in this thread with \`hedge decision record --mark 👤 --class merge --pr <owner/repo#n> --condition '<full 40-character head sha>: merge card'\`, and merge again only after "${mergeCardChoice}". The answer lifts only the decisions its question named that way, only in the T3 thread that asked it, and a push leaves it behind; a gate pass at the new head that saw no such gap lifts the hold.`;
 
-const unreadReason = (repositories: string[]) => `Hedge blocked this merge: the decision ledger could not be read, so no gate pass counts, and the merge gate cannot tell whether an agent accepted a proof gap in ${repositories.join(", ")} itself, and such a gap holds a merge until the person's word. Try again when the ledger can be read.`;
+const unreadReason = (repositories: string[], why: string) => `Hedge blocked this merge: the decision ledger could not be read (${why}), so no gate pass counts, and the merge gate cannot tell whether an agent accepted a proof gap in ${repositories.join(", ")} itself, and such a gap holds a merge until the person's word. Try again when the ledger can be read.`;
 
 /** Why the call may not go out, or undefined when every open layer of every target passed the gate at its head and none holds a gap an agent accepted without the person's merge word. */
 export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: string): Promise<string | undefined> {
@@ -488,7 +489,7 @@ export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: 
     for (const target of intent.targets) {
       for (const layer of await layersOf(target, io)) {
         await readLedger();
-        if (hubError !== undefined) return unreadReason([...new Set(intent.targets.map((one) => one.repository))]);
+        if (hubError !== undefined) return unreadReason([...new Set(intent.targets.map((one) => one.repository))], hubError);
         const results = resultsAt(layer);
         const mode = await modeOf(layer.repository);
         if (overrideIn(decisions, layer) || latestPassed(results, mode !== "supervised")) { hold(results, layer, mode); continue; }
@@ -498,13 +499,13 @@ export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: 
     }
     for (const target of intent.exempt ?? []) {
       await readLedger();
-      if (hubError !== undefined) return unreadReason([...new Set((intent.exempt ?? []).map((one) => one.repository))]);
+      if (hubError !== undefined) return unreadReason([...new Set((intent.exempt ?? []).map((one) => one.repository))], hubError);
       if (!decisions.some((decision) => agentGap(decision) && inRepository(decision, target.repository))) continue;
       for (const layer of await layersOf(target, io)) hold(resultsAt(layer), layer, await modeOf(layer.repository));
     }
     if (!missing.length && !held.length) for (const target of direct) {
       await readLedger();
-      if (hubError !== undefined) return unreadReason([target.repository]);
+      if (hubError !== undefined) return unreadReason([target.repository], hubError);
       const pull = await io.pull(target.repository, target.pr);
       if (!pull?.open) return `Hedge blocked this merge: ${target.repository}#${target.pr} is not an open PR on GitHub.`;
       const refusal = await directRisk(target, pull, io, events ?? [], decisions, person);
@@ -514,7 +515,7 @@ export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: 
     if (error instanceof NoMode) return `Hedge blocked this merge: ${error.message}.`;
     return `Hedge blocked this merge: the merge gate could not check it (${(error as Error).message}). A merge needs a \`hedge proof gate\` pass at each PR's head on GitHub; try again when GitHub answers.`;
   }
-  if (hubError !== undefined) return unreadReason([...new Set(intent.targets.map((target) => target.repository))]);
+  if (hubError !== undefined) return unreadReason([...new Set(intent.targets.map((target) => target.repository))], hubError);
   if (!missing.length) return held.length ? heldReason(held, person) : undefined;
   return `Hedge blocked this merge: \`hedge proof gate\` has not passed at the head of ${missing.join("; ")}. A missing proof store, a pass at an older head, or a pass that a later failed run at the same head replaced does not count, nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again. `
     + `Run the gate on each head until it exits 0, then enqueue again. ${overrideHint(person)}`;
@@ -647,7 +648,19 @@ export async function beforeDeadline(check: () => Promise<string | undefined>, d
   catch (error) { return `Hedge blocked this merge: the merge gate failed (${(error as Error).message}).`; }
 }
 
-export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Threads(home)): GateIO {
+const mergeSyncMs = 8_000;
+
+export async function sharedEvents(home: string, env: Env): Promise<LedgerEvent[]> {
+  const ledger = decisionLedger(home, env, () => {});
+  if (!ledger.sync || !ledger.view) return ledger.read();
+  const synced = await ledger.sync(mergeSyncMs);
+  if (!synced.shared) throw new Error(`the merge gate needs a fresh fetch of the shared ledger and could not get one: ${synced.why}`);
+  const { shared, pending } = await ledger.view();
+  if (pending.length) throw new Error(`this machine holds decision ledger lines it has not shared yet. Share them first with hedge decision sync, which also runs every five minutes`);
+  return parseEvents(shared.join("\n"));
+}
+
+export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Threads(home), ledger: () => Promise<LedgerEvent[]> = () => decisionLedger(home, env).read()): GateIO {
   const thread = env.T3CODE_THREAD_ID;
-  return { ...githubGateIO(env, threads, githubApi(env), () => hubLedger(home, env).read()), words: async () => thread ? t3ThreadWords(home, true)(thread) : [] };
+  return { ...githubGateIO(env, threads, githubApi(env), ledger), words: async () => thread ? t3ThreadWords(home, true)(thread) : [] };
 }

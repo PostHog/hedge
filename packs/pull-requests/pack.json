@@ -356,10 +356,41 @@
       "void",
       "reverse",
       "report",
-      "migrate"
+      "migrate",
+      "sync"
     ]
   },
+  "steps": [
+    {
+      "id": "decision-ledger-branch",
+      "run": [
+        "hedge",
+        "decision",
+        "migrate"
+      ],
+      "check": [
+        "hedge",
+        "decision",
+        "migrate",
+        "--check"
+      ],
+      "roles": [
+        "hub"
+      ]
+    }
+  ],
   "jobs": [
+    {
+      "id": "decision-sync",
+      "command": [
+        "hedge",
+        "decision",
+        "sync"
+      ],
+      "schedule": {
+        "every": "5m"
+      }
+    },
     {
       "id": "quality-loop",
       "command": [],

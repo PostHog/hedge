@@ -10,10 +10,10 @@ const machineFile = "machine.json";
 const ledgerFiles = new Set(["decisions.jsonl", "approved-sources.jsonl", "approved-sources.lock"]);
 const hubMirror = /^approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?$/;
 const isLedgerFile = (name: string) => ledgerFiles.has(name) || hubMirror.test(name);
-const guardedFolders = ["logs/mode-ledger", "source-inspections"];
-const guardedFolderNames = new Set(guardedFolders.map((folder) => basename(folder)));
+const guardedFolders = ["decisions", "source-inspections"];
+const namedFolder = /(?:^|\/)(?:source-inspections|hedge\/+decisions)(?:\/|$)/;
 const machinePattern = /(?:^|\/)\.config\/+hedge\/+machine\.json$/;
-const statePattern = /(?:^|\/)(?:\.local\/state\/hedge\/(?:decisions\.jsonl|approved-sources\.(?:jsonl|lock)|approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?|logs\/mode-ledger(?:\/.*)?|source-inspections(?:\/.*)?)|\.config\/hedge\/machine\.json)$/;
+const statePattern = /(?:^|\/)(?:\.local\/state\/hedge\/(?:decisions\.jsonl|approved-sources\.(?:jsonl|lock)|approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?|decisions(?:\/.*)?|source-inspections(?:\/.*)?)|\.config\/hedge\/machine\.json)$/;
 const readers = new Set(["cat", "head", "tail", "grep", "jq", "wc", "diff", "stat", "ls"]);
 const removers = new Set(["rm", "rmdir", "mv", "unlink", "shred"]);
 export const editPathField: Record<string, string> = { Write: "file_path", Edit: "file_path", MultiEdit: "file_path", NotebookEdit: "notebook_path" };
@@ -29,7 +29,7 @@ type ResolveState = { cache: Map<string, string>; probes: number };
 const newResolveState = (): ResolveState => ({ cache: new Map(), probes: 0 });
 
 const machinePerson = "the person who runs this machine";
-const ledgerWriters = "only Hedge's own commands write the decision ledger, the approvals ledger, the pack source inspections, and this machine's saved mode reads";
+const ledgerWriters = "only Hedge's own commands write the decision ledger, its hedge-decisions branch and this machine's copy of it, the approvals ledger, and the pack source inspections";
 export const commandReason = `Hedge blocked this command: ${ledgerWriters}. Run the hedge command that records what you need, or stop and ask ${machinePerson}.`;
 export const editReason = `Hedge blocked this edit: ${ledgerWriters}. Run the hedge command that records what you need, or stop and ask ${machinePerson}.`;
 export const unreadableReason = `Hedge blocked this call: the ledger guard could not read this call, because the hook input is not a tool call it knows. Stop and ask ${machinePerson}.`;
@@ -39,7 +39,7 @@ export const uncheckedReason = (error: unknown) => `Hedge blocked this command: 
 
 const ledgerAppendCall = "--ledger-append";
 const namesLedger = (word: string) =>
-  isLedgerFile(basename(word)) || word.split("/").some((part) => guardedFolderNames.has(part)) || machinePattern.test(word);
+  isLedgerFile(basename(word)) || namedFolder.test(word) || machinePattern.test(word);
 const wordsOf = (text: string) => text.split(/[\s;&|<>'"`()=]+/);
 const mentionsLedger = (text: string) => wordsOf(text).some(namesLedger);
 const mentionsLedgerAppend = (text: string) => wordsOf(text).includes(ledgerAppendCall);
@@ -1400,10 +1400,19 @@ function shellRisk(program: string, cwd: string, home: string, depth = 0, inheri
 
 const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : undefined);
 
+const sharedBranch = "hedge-decisions";
+const apiWrite = /(?:^|\s)(?:-X|--method|-f|-F|--field|--raw-field|--input)(?:[\s=]|$)/;
+
+function touchesSharedLedger(program: string) {
+  if (!program.includes(sharedBranch)) return false;
+  return (/\bgit\b/.test(program) && /\bpush\b/.test(program)) || (/\bgh\b/.test(program) && /\bapi\b/.test(program) && apiWrite.test(program));
+}
+
 export function ledgerCallRisk({ tool_name, tool_input, cwd = "/" }: ToolCall, home: string): string | undefined {
   if (shellTools.has(tool_name)) {
     const program = shellCommand(tool_input);
     if (!program) return unreadableReason;
+    if (touchesSharedLedger(program)) return commandReason;
     try {
       return shellRisk(program, cwd, home);
     } catch (error) {

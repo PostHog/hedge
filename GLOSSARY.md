@@ -137,7 +137,7 @@ _Avoid_: Release note, update post
 ## Decisions
 
 **Decision ledger**:
-The append-only log of every decision about a pull request's proof and process, at `~/.local/state/hedge/decisions.jsonl` on the hub. Other machines read and append it over SSH. `hedge decision` records, lists, and voids its decisions, and `hedge proof gate` reads it.
+The append-only log of every decision about a pull request's proof and process. Without a hub, it is `~/.local/state/hedge/decisions.jsonl` on the machine. With a hub, it is `decisions.jsonl` on the `hedge-decisions` branch of the private profile repo. Each machine fetches the branch, queues its own lines, and pushes them; a line that is not pushed yet is not shared. `hedge decision` records, lists, and voids its decisions, and `hedge proof gate` reads it.
 _Avoid_: Claim file, answer log
 
 **Approvals ledger**:
