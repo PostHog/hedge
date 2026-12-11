@@ -6,7 +6,7 @@ import { broadcastChoice, broadcastIn, broadcastQuestion, cardReason, keepQuietC
 import type { ToolCall } from "./guards.ts";
 
 export type Verify = (thread: string, ask: CardAsk) => Promise<CardAnswer>;
-export type Where = { home: string; env: Record<string, string | undefined>; verify?: Verify; now?: () => number; deadline?: Promise<void> };
+export type Where = { home: string; env: Record<string, string | undefined>; verify?: Verify; now?: () => number; deadline?: () => Promise<void> };
 export type Denial = { hookSpecificOutput: { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string } };
 
 const fallbackPerson = "the person who runs this machine";
@@ -27,9 +27,8 @@ function personIn(home: string): string {
 const t3Verify = (home: string): Verify => (thread, ask) => withT3Session((client) => verifyAnsweredCard(client, thread, ask, t3StatePath(t3UserData(home))), { home });
 const afterDeadline = () => new Promise<void>((done) => { setTimeout(done, answerDeadlineMs).unref(); });
 
-async function answerFor(target: Target, thread: string, where: Where): Promise<CardAnswer> {
+async function answerFor(target: Target, thread: string, where: Where, late: Promise<CardAnswer>): Promise<CardAnswer> {
   const ask: CardAsk = { question: broadcastQuestion(target), approve: broadcastChoice, cancel: keepQuietChoice, after: new Date((where.now ?? Date.now)() - yesLastsMs).toISOString() };
-  const late = (where.deadline ?? afterDeadline()).then((): CardAnswer => ({ ok: false, reason: `T3 did not answer within ${answerDeadlineMs / 1000} seconds` }));
   return Promise.race([(where.verify ?? t3Verify(where.home))(thread, ask), late]).catch((error: Error): CardAnswer => ({ ok: false, reason: `T3 could not be read (${error.message})` }));
 }
 
@@ -39,8 +38,9 @@ export async function broadcastGate(call: ToolCall, where: Where): Promise<Denia
   const person = personIn(where.home);
   if (broadcast.kind === "unclear") return deny(unclearReason(person, broadcast.why));
   const thread = where.env.T3CODE_THREAD_ID;
+  const late = (where.deadline ?? afterDeadline)().then((): CardAnswer => ({ ok: false, reason: `T3 did not answer within ${answerDeadlineMs / 1000} seconds` }));
   for (const target of broadcast.targets) {
-    const answer: CardAnswer = thread ? await answerFor(target, thread, where) : { ok: false, reason: "T3CODE_THREAD_ID is not set, so the guard cannot read a card of the thread that asks" };
+    const answer: CardAnswer = thread ? await answerFor(target, thread, where, late) : { ok: false, reason: "T3CODE_THREAD_ID is not set, so the guard cannot read a card of the thread that asks" };
     if (!answer.ok) return deny(cardReason(person, target, answer.reason));
   }
   return undefined;

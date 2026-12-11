@@ -145,6 +145,7 @@ test("a broadcast in a file or stdin that a command sends is refused, in the dir
     `cd sub && gh pr comment 9 --repo ${repository} --body-file body.md`,
     `pushd sub && gh pr comment 9 --repo ${repository} -F body.md`,
     `gh api repos/${repository}/issues/9/comments -F body=@sub/body.md`,
+    `gh api repos/${repository}/issues/9/comments -Fbody=@sub/body.md`,
     `gh api repos/${repository}/issues/9/comments --input sub/body.md`,
     `gh pr comment 9 --repo ${repository} -F - < sub/body.md`,
     `cat sub/body.md | gh pr comment 9 --repo ${repository} -F -`,
@@ -158,5 +159,9 @@ test("a broadcast in a file or stdin that a command sends is refused, in the dir
 test("without a T3 thread, or when T3 fails or does not answer in time, the broadcast is refused", async () => {
   expect(await refusal(comment(), where([card()], {}))).toContain("T3CODE_THREAD_ID");
   expect(await refusal(comment(), { ...where(), verify: async () => { throw new Error("no answer"); } })).toContain("T3 could not be read (no answer)");
-  expect(await refusal(comment(), { ...where(), verify: () => new Promise(() => {}), deadline: Promise.resolve() })).toContain("T3 did not answer");
+  expect(await refusal(comment(), { ...where(), verify: () => new Promise(() => {}), deadline: () => Promise.resolve() })).toContain("T3 did not answer");
+  let ended = () => {};
+  const deadlines = [new Promise<void>((done) => { ended = done; }), new Promise<void>(() => {})];
+  const answers = { ...where(), deadline: () => deadlines.shift()!, verify: async (_: string, ask: { question: string }) => ask.question.includes("#9]") ? (ended(), { ok: true as const, threadId: thread, messageId: "card", answeredAt: "now" }) : new Promise<never>(() => {}) };
+  expect(await refusal(shell(`gh pr comment 9 --repo ${repository} --body '@posthog stamp --allow-broadcast' && gh pr comment 19 --repo ${repository} --body '@posthog stamp --allow-broadcast'`), answers)).toContain("T3 did not answer");
 });

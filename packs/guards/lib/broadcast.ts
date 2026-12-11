@@ -85,11 +85,14 @@ function ghTarget(args: string[]): Target | undefined {
   return repositories.length === 1 ? pullOf(repositories[0], operand) : undefined;
 }
 
+const optionOf = (arg: string): [string, string | undefined] =>
+  arg.startsWith("--") ? [arg.split("=")[0]!, arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : undefined] : /^-\w./s.test(arg) ? [arg.slice(0, 2), arg.slice(2)] : [arg, undefined];
+
 function ghPayloadFiles(args: string[]): string[] {
   const api = parseGh(args).positional[0] === "api";
   const files: string[] = [];
   for (let index = 0; index < args.length; index++) {
-    const [option, inline] = args[index]!.startsWith("--") ? args[index]!.split(/=(.*)/s) : [args[index]!, undefined];
+    const [option, inline] = optionOf(args[index]!);
     const value = () => inline ?? args[++index] ?? "";
     if (api && (option === "-F" || option === "--field")) { const field = /^[^=]*=@(.*)$/s.exec(value()); if (field) files.push(field[1]!); }
     else if (option === "--input" || (!api && (option === "-F" || option === "--body-file"))) files.push(value());
@@ -100,7 +103,7 @@ function ghPayloadFiles(args: string[]): string[] {
 function curlPayloadFiles(args: string[]): string[] {
   const files: string[] = [];
   for (let index = 0; index < args.length; index++) {
-    const [option, inline] = args[index]!.startsWith("--") ? args[index]!.split(/=(.*)/s) : [args[index]!, undefined];
+    const [option, inline] = optionOf(args[index]!);
     const value = () => inline ?? args[++index] ?? "";
     if (curlData.has(option!)) { const data = value(); if (data.startsWith("@")) files.push(data.slice(1)); }
     else if (curlForms.has(option!)) { const form = /^[^=]*=[@<]([^;]*)/s.exec(value()); if (form) files.push(form[1]!); }
