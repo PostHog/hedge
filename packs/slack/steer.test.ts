@@ -13,7 +13,7 @@ import { markSource } from "./lib/shared.ts";
 import { pairingOwner, type Pairing } from "./lib/shared-link.ts";
 import { toBase64Url } from "../../slack-router/wire.ts";
 import { slackApi } from "./lib/slack.ts";
-import { promptLimit } from "./lib/trigger.ts";
+import { followUp, promptLimit } from "./lib/trigger.ts";
 import { startSlackStub, type Message } from "./testing.ts";
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -162,6 +162,12 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     expect(text).toContain(`hedge slack-reply --token-file ${tokenFile} < ${replyFile}\nhedge slack-reply status --token-file ${tokenFile} < ${statusFile}`);
     expect(text).toContain("Follow the slack-reply skill for every rule.");
     expect(text.length).toBeLessThan(1_500);
+  });
+
+  test("tells a follow-up that got no reply token to ask the owner before anything other people see", () => {
+    const owner = { name: "Nora Example", slackUserId: ownerId } as Parameters<typeof followUp>[0];
+    const trigger = { kind: "message", channel: "C0000000001", ts: "1700000000.000200" } as Parameters<typeof followUp>[1];
+    expect(followUp(owner, trigger, "also check the cart", "https://slack.com/archives/C0000000001/p1700000000000200")).toEndWith("Investigate first and report what you found. Ask Nora Example before anything other people see: Slack messages, GitHub comments, pushes, or PRs.");
   });
 
   test("sends a mention that an app posted in the owner's name to the same T3 thread as data, never as the owner's follow-up", async () => {
