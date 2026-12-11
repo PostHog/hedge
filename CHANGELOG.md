@@ -6,6 +6,20 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### Steering from Slack repeats less text
+
+- A follow-up from Slack to a T3 thread now carries your message, its new
+  reply token, and the files to write. It no longer repeats the Slack rules:
+  the thread has them from its first prompt and from the `slack-reply`
+  skill.
+- Send to Hedge thread sends a Slack thread to a T3 thread once. A later
+  send from the same Slack thread to the same T3 thread carries only the
+  replies after the last reply it sent in full.
+- Send to Hedge thread now sends an unedited message that you wrote yourself
+  as your words, not as fenced data. An edited message stays data, because
+  Slack does not say who edited it. So does a message that an app or a bot
+  posted under your member ID, and every message that someone else wrote.
+
 ### Hedge asks once whether to share anonymous usage with the Hedge team
 
 - `hedge setup` on a hub or a single machine asks whether to share anonymous
