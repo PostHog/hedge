@@ -398,6 +398,34 @@ test("review-finish refuses a round whose decision is not recorded while the sha
   expect(hubLines(hub)).toEqual([decision]);
 });
 
+test("a round of an older commit whose decision is not recorded stays reserved while the shared ledger cannot be read, and the command stops on its mode, not on that round", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "new\n");
+  const hub = hubAt(pr);
+  pr.choose("Run one more round");
+  expect((await pr.hedge(...overrideStart)).code).toBe(0);
+  strand(pr, "1", { hub });
+  await pr.commit("feature.txt", "newer\n");
+
+  hub.state.hub = "down";
+  hub.forget();
+  await expect(pr.hedge(...overrideStart)).rejects.toThrow("No mode: the decision ledger could not be read (The shared decision ledger cannot be read: could not fetch");
+
+  expect(JSON.parse(readFileSync(join(pr.pullRequest, "reviews/1/round.json"), "utf8")).recorded).toBe(false);
+});
+
+test("the proof commands' help says they read the decision ledger, not the hub", async () => {
+  const pr = await checkout();
+  const help = async (command: string) => (await pr.hedge(command, "--help")).output.replace(/\s+/g, " ");
+
+  expect(await help("review")).toContain("It stays reserved while the decision ledger cannot be read or another command works on it, and the next round starts anyway. When the ledger cannot be read or the command stops");
+  expect(await help("receipt")).toContain("2 when the guard refuses a field; 3 when the decision ledger cannot be read.");
+  expect(await help("level")).toContain("Before the first read, while the decision ledger cannot be read, hedge cannot read a set level, so no review runs.");
+  expect(await help("gate")).toContain("The gate reads the decision ledger from a fresh fetch and the Tier from the merge-risk callout at HEAD; without a fresh fetch, no ledger decision counts");
+  expect(await help("candidate")).toContain("hedge decision gates --since <start> --json, which reads them from the decision ledger. Read them by repository");
+  expect(await help("review-finish")).toContain("needs the decision ledger; a round whose decision is recorded finishes without it.");
+});
+
 const listedDecisions = async (pr: Checkout) => (await pr.decide("list", "--pr", "example/product#42")).output.split("\n").filter((line) => line.startsWith("- "));
 const hubLines = (hub: ReturnType<typeof hubAt>) => hub.lines().map((line) => JSON.parse(line)).filter((event) => event.type === "decide").map((event) => event.decision.id);
 
