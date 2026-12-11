@@ -29,6 +29,8 @@ test("keeps the hash when Slack's quoted summary of replies and reactions under 
   expect([read(reacted), read(unsummarized)]).toEqual([read(today.messages), read(today.messages)]);
   expect(read(today.messages.replace("> 2. the notice sent", "> 2. the notice drafted"))).not.toBe(read(today.messages));
   expect(read(today.messages.replace("> Reactions: on-it (2)", "> Reactions: on-it (2)\n> one more line"))).not.toBe(read(today.messages));
+  const written = (line: string) => read(today.messages.replace("> I will start on this now", `> I will start on this now\n> ${line}`));
+  expect(written("Reactions: hold deployment")).not.toBe(written("Reactions: approve deployment"));
 });
 
 test("refuses a thread answer whose replies do not match the count it shows", () => {

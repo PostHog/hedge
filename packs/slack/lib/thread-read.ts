@@ -12,7 +12,7 @@ const opensReply = /^--- Reply (\d+) of (\d+) ---$/;
 const opensReplies = /^=== THREAD REPLIES \((\d+)(?: total| of \d+ replies)\) ===$/;
 const author = /\(([A-Z0-9]{2,})\)[^()]*$/;
 const stamp = /^Message TS: (\d+\.\d+)$/;
-const summary = /^(?:Thread: \d+ repl(?:y|ies) \(latest: [^()]*\)|Reactions: .*)$/;
+const summary = /^(?:Thread: \d+ repl(?:y|ies) \(latest: [^()]*\)|Reactions: [^\s(),]+ \(\d+\)(?:, [^\s(),]+ \(\d+\))*)$/;
 
 export class UnreadableThread extends Error {
   constructor() {
