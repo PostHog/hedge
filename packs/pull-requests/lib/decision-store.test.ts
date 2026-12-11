@@ -389,7 +389,7 @@ test("a git call whose child keeps a pipe open ends with its process group at th
   Bun.spawnSync(["mkfifo", ready, held]);
   const grandchildEnded = readFile(held, "utf8");
   const deadline = new AbortController();
-  const running = run(["sh", "-c", 'sleep 1000 > "$1" & echo up > "$0"; wait', ready, held], { env: { PATH: process.env.PATH }, timeoutMs: 600_000, signal: deadline.signal });
+  const running = run(["sh", "-c", '{ sleep 1000 & } > "$1"; echo up > "$0"; wait', ready, held], { env: { PATH: process.env.PATH }, timeoutMs: 600_000, signal: deadline.signal });
 
   expect(await readFile(ready, "utf8")).toBe("up\n");
   deadline.abort();
