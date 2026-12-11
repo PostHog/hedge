@@ -50,3 +50,18 @@ test("a reconnect line is quota only when it names quota or follows a quota line
   await nextTick();
   expect(spent.stalls).toEqual(["ERROR: Reconnecting... 1/5"]);
 });
+
+test("one line that says Codex spent its retries on quota starts the grace, and output after it cancels the grace", async () => {
+  const spent = "Reconnecting... 1/5 (exceeded retry limit, last status: 429 Too Many Requests)\n";
+  const waiting = watching();
+  waiting.stdout.observe(spent);
+  await nextTick();
+  expect(waiting.stalls).toEqual(["Reconnecting... 1/5 (exceeded retry limit, last status: 429 Too Many Requests)"]);
+
+  const recovering = watching();
+  recovering.stdout.observe(spent);
+  recovering.stdout.observe("reading the diff\n");
+  await nextTick();
+  expect(recovering.stalls).toEqual([]);
+  expect(recovering.watch.waiting()).toBeUndefined();
+});

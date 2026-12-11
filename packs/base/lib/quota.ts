@@ -4,6 +4,7 @@ export const isQuotaError = (text: string) => quotaText.test(text);
 
 const modelCliLine = /^\s*(?:error:?\s*)?(?:reconnecting\.\.\.\s*\d+\/\d+|exceeded retry limit|stream (?:error|disconnected)|api error:|all credentials for model)/i;
 const reconnecting = /reconnecting\.\.\./i;
+const retriesSpent = /exceeded retry limit/i;
 
 export function quotaLine(line: string, afterQuota = false) {
   if (!modelCliLine.test(line)) return undefined;
@@ -27,7 +28,7 @@ export function quotaWatch(graceMs: number, exhausted: (line: string) => void) {
     movedSinceQuota.clear();
     waiting = quota;
     streak += 1;
-    if (canStall && streak >= 2) timer ??= setTimeout(() => exhausted(quota), graceMs);
+    if (canStall && (streak >= 2 || retriesSpent.test(quota))) timer ??= setTimeout(() => exhausted(quota), graceMs);
   };
   const stream = () => {
     const self = {};
