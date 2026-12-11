@@ -24,10 +24,10 @@ export const storeDir = (home: string) => join(home, ".local/state/hedge/decisio
 
 const repoVariables = new Set(["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_PREFIX"]);
 
-export async function run(command: string[], options: { env: Env; timeoutMs: number; input?: string; cwd?: string; signal?: AbortSignal }): Promise<Run> {
+export async function run(command: string[], options: { env: Env; timeoutMs: number; input?: string; signal?: AbortSignal }): Promise<Run> {
   const env = Object.fromEntries(Object.entries(options.env).filter(([name]) => !repoVariables.has(name)));
   const deadline = AbortSignal.any([AbortSignal.timeout(options.timeoutMs), ...(options.signal ? [options.signal] : [])]);
-  const { code, stdout, stderr = "" } = await spawnRunner(command, { env: { ...env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" }, cwd: options.cwd, input: options.input, signal: deadline });
+  const { code, stdout, stderr = "" } = await spawnRunner(command, { env: { ...env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" }, input: options.input, signal: deadline });
   return deadline.aborted ? { code: 124, stdout, stderr: `${command[0]} ${command[1] === "-C" ? command[3] : command[1]} did not finish within ${Math.round(options.timeoutMs / 1000)} s` } : { code, stdout, stderr };
 }
 
