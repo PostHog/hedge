@@ -18,13 +18,12 @@ const pullUrl = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\/(\
 const commentPath = /^\/?repos\/([\w.-]+\/[\w.-]+)\/(?:issues|pulls)\/(\d+)\/(?:comments|reviews)\/?$/;
 const execCall = /^\s*call\s+(?:--\S+\s+)*(\S+)\s+(\{[\s\S]*\})\s*$/;
 const stampTool = /approvals?-runs-create$/;
-const ghValued = new Set(["-R", "--repo", "-b", "--body", "-F", "--body-file", "-f", "--raw-field", "--field", "-X", "--method", "-H", "--header", "--input", "-q", "--jq", "-t", "--template", "--hostname", "-e", "--editor"]);
+const ghValued = new Set(["-R", "--repo", "-b", "--body", "-F", "--body-file", "-f", "--raw-field", "--field", "-X", "--method", "-H", "--header", "--input", "-q", "--jq", "-t", "--template", "--hostname"]);
 const curlData = new Set(["-d", "--data", "--data-binary", "--data-ascii", "--data-raw", "--data-urlencode", "--json"]);
 const curlValued = new Set(["-H", "--header", "-X", "--request", "-o", "--output", "-u", "--user", "-A", "--user-agent", "-e", "--referer", "--url"]);
 const curlForms = new Set(["-F", "--form"]);
 const uploads = new Set(["-T", "--upload-file", "--post-file", "--body-file"]);
 const senders = new Set(["gh", "curl", "wget"]);
-const changesDir = new Set(["cd", "pushd"]);
 const sendsMaybe = /(?<![\w.-])(?:gh|curl|wget)(?![\w.-])/;
 
 const none: Broadcast = { kind: "none" };
@@ -102,7 +101,7 @@ function ghPayloadFiles(args: string[]): string[] {
   return files;
 }
 
-function curlPayloadFiles(args: string[]): string[] {
+function curlPayloadFiles(args: string[], valued: Set<string>): string[] {
   const files: string[] = [];
   for (let index = 0; index < args.length; index++) {
     const [option, inline] = optionOf(args[index]!);
@@ -110,15 +109,16 @@ function curlPayloadFiles(args: string[]): string[] {
     if (curlData.has(option!)) { const data = value(); if (data.startsWith("@")) files.push(data.slice(1)); }
     else if (curlForms.has(option!)) { const form = /^[^=]*=[@<]([^;]*)/s.exec(value()); if (form) files.push(form[1]!); }
     else if (uploads.has(option!)) files.push(value());
-    else if (curlValued.has(option)) value();
+    else if (valued.has(option)) value();
   }
   return files;
 }
 
+const redirectedFrom = (command: Command) => command.redirects.flatMap((redirect, index) => /^\d*<(?![<>&])/.test(redirect) ? [command.redirectTargets[index]!] : []);
+
 function payloadFiles(command: Command): string[] {
-  const named = basename(command.name) === "gh" ? ghPayloadFiles(command.args) : curlPayloadFiles(command.args);
-  const redirected = command.redirects.flatMap((redirect, index) => /^\d*<(?![<>&])/.test(redirect) ? [command.redirectTargets[index]!] : []);
-  return [...named.filter((file) => file !== "-"), ...redirected];
+  const named = basename(command.name) === "gh" ? ghPayloadFiles(command.args) : curlPayloadFiles(command.args, basename(command.name) === "curl" ? curlValued : new Set());
+  return [...named.filter((file) => file !== "-"), ...redirectedFrom(command)];
 }
 
 function readPayload(file: string, dir: string): string | undefined {
@@ -133,10 +133,15 @@ function readPayload(file: string, dir: string): string | undefined {
 
 function directories(commands: Command[], cwd: string): string[] {
   const dirs = new Map<Scope, string>();
+  const pushed = new Map<Scope, string[]>();
   const dirOf = (scope: Scope): string => dirs.get(scope) ?? resolve(scope.parent ? dirOf(scope.parent) : cwd, scope.chdir ?? ".");
   return commands.map((command) => {
     const here = resolve(dirOf(command.scope), command.chdir ?? ".");
-    if (changesDir.has(basename(command.name))) dirs.set(command.scope, resolve(here, expandHome(command.args.find((arg) => !arg.startsWith("-")) ?? "~")));
+    const name = basename(command.name);
+    const target = () => resolve(here, expandHome(command.args.find((arg) => !arg.startsWith("-")) ?? "~"));
+    if (name === "cd") dirs.set(command.scope, target());
+    if (name === "pushd") pushed.set(command.scope, [...pushed.get(command.scope) ?? [], here]), dirs.set(command.scope, target());
+    if (name === "popd") dirs.set(command.scope, pushed.get(command.scope)?.pop() ?? here);
     return here;
   });
 }
@@ -148,7 +153,7 @@ function shellBroadcast(program: string, cwd: string): Broadcast {
   const dirs = directories(commands, cwd);
   const sending = commands.flatMap((command, index) => senders.has(basename(command.name)) ? [{ command, dir: dirs[index]! }] : []);
   const payloads = sending.flatMap(({ command, dir }) => payloadFiles(command).map((file) => ({ file, text: readPayload(file, dir), posts: postsText(command) })));
-  const fed = sending.length ? commands.flatMap((command, index) => senders.has(basename(command.name)) ? [] : command.args.flatMap((arg) => readPayload(arg, dirs[index]!) ?? [])) : [];
+  const fed = sending.length ? commands.flatMap((command, index) => senders.has(basename(command.name)) ? [] : [...command.args, ...redirectedFrom(command)].flatMap((arg) => readPayload(arg, dirs[index]!) ?? [])) : [];
   const unread = payloads.find((payload) => payload.text === undefined && payload.posts);
   const words = [program, ...commands.flatMap((command) => [command.name, ...command.args]), ...payloads.map((payload) => payload.text ?? ""), ...fed];
   if (unread) return unclear(`it sends the file ${unread.file}, which the guard cannot read`);
