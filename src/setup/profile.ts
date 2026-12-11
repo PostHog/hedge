@@ -67,7 +67,7 @@ async function askOwner(context: ProfileContext, org: string): Promise<StepOutco
   terminal.print(`  ✓ ${picked.chosen}`);
 }
 
-function github(machine: Machine) {
+function github(machine: Pick<Machine, "exec">) {
   const gh = async (...args: string[]) => {
     const result = await machine.exec(["gh", ...args]);
     if (result.code !== 0) throw new Error(`gh ${args.slice(0, 2).join(" ")} failed: ${lastLine(result.output)}`);
@@ -380,6 +380,7 @@ export async function saveTarget(machine: Machine, dir: string): Promise<PushTar
 }
 
 const isPrivate = (visibility: string | undefined) => visibility === "PRIVATE" || visibility === "INTERNAL";
+export const isPrivateRepo = async (machine: Pick<Machine, "exec">, repo: string) => isPrivate(await github(machine).visibility(repo));
 
 async function requirePrivate(machine: Machine, repo: string) {
   if (!isPrivate(await github(machine).visibility(repo))) throw new Error(`${repo} is not private. Make it private, then run hedge setup again.`);
