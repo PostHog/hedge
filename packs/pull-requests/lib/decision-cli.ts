@@ -1,6 +1,5 @@
 import { normalized, t3ThreadWords, type HeardAnswer, type ThreadWord, type ThreadWords } from "./proof-answers.ts";
 import { renderReport } from "./decision-report.ts";
-import { migrateLedger } from "./decision-migrate.ts";
 import { laneSecretLines } from "../../hub/lib/secret-lane-source.ts";
 import { readPullRequest, runIn } from "./pr-ci.ts";
 import { gapKind, refuseInstructionQuote, roundQuestion, runOption, stopOption, usedAnswer } from "./proof.ts";
@@ -12,7 +11,7 @@ import {
 
 export type DecisionContext = {
   home: string; cwd: string; env: Env; print: (text: string) => void; now?: () => Date;
-  threadWords?: ThreadWords; ssh?: Ssh; sleep?: (ms: number) => Promise<void>; pendingCard?: (thread: string) => Promise<boolean>; threads?: ReadThreads; modes?: Modes;
+  threadWords?: ThreadWords; ssh?: Ssh; pendingCard?: (thread: string) => Promise<boolean>; threads?: ReadThreads; modes?: Modes;
 };
 
 export const modesOf = (context: DecisionContext): Modes => context.modes ?? commandModes(context.env, () => ledgerOf(context).read(), context.threads ?? t3Threads(context.home));
@@ -25,7 +24,6 @@ const usage = `Usage:
   hedge decision void <id> --reason <why its condition no longer holds>
   hedge decision reverse <id> --words '<date> "<the user's words>"' --thread <id> [--message <id>]
   hedge decision report --pr <owner/repo#n>... [--thread <id>] [--lane <key>]
-  hedge decision migrate
 
 The decision ledger holds every decision about a pull request's proof and process. It lives on the Hedge hub that
 the setting hub.alias names; other machines read and append it over SSH. Without a hub, it lives on this machine.
@@ -90,13 +88,7 @@ or a head, base, tier or callout that moves while the report reads it: run the g
 be checked. --thread defaults to this T3 thread. --lane adds the secret store's part for that lane key: still yours
 gets the revoke link of each lane secret, and a late secret puts section lists its puts whose why is not intake,
 misses marked. Both come from the store's event log on the hub, so they outlast drop and the sweep.
-Send it as the lane's final message, and post it once on the lane's ticket or bottom PR.
-migrate runs on the hub, once. It moves the hub's decision ledger to the hedge-decisions branch of the private profile
-repo on GitHub, and refuses a profile repo that is not private before it moves anything. It renames the hub's file to
-decisions.jsonl.migrated and puts a folder in its place, so an older Hedge engine fails closed on it. It waits for
-writers that were still appending, puts every line on the branch byte for byte and in order, and verifies the branch
-line for line. Run it again after a failure: it goes on where it stopped and changes nothing once the branch holds the
-lines.`;
+Send it as the lane's final message, and post it once on the lane's ticket or bottom PR.`;
 
 type Parsed = { options: Map<string, string>; lists: Map<string, string[]>; flags: Set<string>; positional: string[] };
 
@@ -523,11 +515,6 @@ async function gates(parsed: Parsed, context: DecisionContext, ledger: Ledger) {
   return 0;
 }
 
-function migrateArgs(args: string[], context: DecisionContext) {
-  if (args.length) throw new Error(`Unexpected argument ${args[0]}. Run hedge decision --help`);
-  return migrateLedger({ ...context, machine: thisMachine(context.env), sleep: context.sleep ?? Bun.sleep });
-}
-
 export const ledgerOf = (context: Pick<DecisionContext, "home" | "env" | "ssh">) => hubLedger(context.home, context.env, context.ssh);
 
 const pullBody = async (ref: PrRef, { cwd, env }: DecisionContext) => readPullRequest({ ...ref, commit: "" }, runIn(cwd, env)).body;
@@ -535,7 +522,6 @@ const pullBody = async (ref: PrRef, { cwd, env }: DecisionContext) => readPullRe
 export async function decisionCommand(args: string[], context: DecisionContext): Promise<number> {
   const name = args.shift();
   if (name === undefined || ["help", "--help", "-h"].includes(name) || args.includes("--help")) { context.print(usage); return name === undefined ? 1 : 0; }
-  if (name === "migrate") return migrateArgs(args, context);
   const ledger = ledgerOf(context);
   if (name === "record") return record(parse(args, ["--mark", "--words", "--message", "--thread", "--class", "--condition", "--question", "--answer", "--rejected", "--reason", "--link"], ["--pr", "--kind"], ["--keep-owed"]), context, ledger);
   if (name === "list") return list(parse(args, ["--pr", "--class"], [], ["--live"]), context, ledger);

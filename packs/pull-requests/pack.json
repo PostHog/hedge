@@ -355,8 +355,7 @@
       "list",
       "void",
       "reverse",
-      "report",
-      "migrate"
+      "report"
     ]
   },
   "jobs": [

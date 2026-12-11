@@ -7,10 +7,12 @@ import { cleanFixtures, fixture } from "./proof-testing.ts";
 import { decisionCommand } from "./decision-cli.ts";
 import { hubLedger, ledgerPath, localLedger, type GateResult, type SshResult } from "./decision-ledger.ts";
 import { gitLedger, LedgerUnavailable } from "./decision-store.ts";
+import { migrateLedger } from "./decision-migrate.ts";
 
 afterEach(cleanFixtures);
 
 const remote = "git@github.com:example/profile.git";
+const realGit = Bun.which("git")!;
 const start = Date.parse("2026-12-11T10:00:00Z");
 const gate = (pr: number, machine = "node"): GateResult => ({ type: "gate", repository: "example/product", pr, commit: String(pr % 10).repeat(40), passed: true, machine, at: "2026-12-11T09:00:00.000Z" });
 const line = (event: GateResult) => JSON.stringify(event);
@@ -25,6 +27,13 @@ async function world() {
   const visibility = join(root, "visibility");
   writeFileSync(visibility, "PRIVATE\n");
   writeFileSync(join(bin, "gh"), `#!/bin/sh\n[ "$1 $2 $3" = "repo view example/profile" ] || exit 1\ncat "${visibility}"\n`, { mode: 0o755 });
+  const hook = join(root, "git-hook");
+  writeFileSync(join(bin, "git"), `#!/bin/sh\nif [ -f "${hook}.sh" ] && [ "$3" = "$(cat "${hook}.on")" ]; then\n  mv "${hook}.sh" "${hook}.ran"\n  if [ -f "${hook}.instead" ]; then rm "${hook}.instead"; exec sh "${hook}.ran" "$@"; fi\n  "${realGit}" "$@"; code=$?\n  sh "${hook}.ran" "$@"\n  exit $code\nfi\nexec "${realGit}" "$@"\n`, { mode: 0o755 });
+  const onGit = (subcommand: string, script: string, instead = false) => {
+    writeFileSync(`${hook}.on`, subcommand);
+    if (instead) writeFileSync(`${hook}.instead`, "");
+    writeFileSync(`${hook}.sh`, script);
+  };
   writeFileSync(join(profile, "hedge.json"), JSON.stringify({ hub: "hub" }));
   const env: Record<string, string | undefined> = {
     ...gitEnv, PATH: `${bin}:${process.env.PATH}`, GIT_SSH_COMMAND: ssh, GIT_SSH_VARIANT: "simple", GIT_ALLOW_PROTOCOL: "file:ssh",
@@ -48,15 +57,15 @@ async function world() {
     return { name, home, ledger, pending: () => readFileSync(join(home, ".local/state/hedge/decisions/pending.jsonl"), "utf8") };
   };
   const hub = machine("hub");
-  const migrate = async (on = hub, waiting: () => void = () => {}) => {
+  const migrate = async (on = hub, waiting: () => void = () => {}, migrateEnv: Record<string, string | undefined> = env) => {
     const printed: string[] = [];
-    const code = await decisionCommand(["migrate"], { home: on.home, cwd: root, env, print: (text) => printed.push(text), now: () => new Date(clock.at), sleep: async () => waiting() });
+    const code = await migrateLedger({ home: on.home, env: migrateEnv, machine: on.name, print: (text) => printed.push(text), now: () => new Date(clock.at), sleep: async () => waiting() });
     return { code, output: printed.join("\n") };
   };
   const branch = () => git(bare, "cat-file", "blob", "hedge-decisions:decisions.jsonl").then((text) => `${text}\n`, () => undefined);
   const unreachable = () => renameSync(served, `${served}.away`);
   const reachable = () => renameSync(`${served}.away`, served);
-  return { root, bare, env, clock, notices, hub, machine, migrate, branch, git, visibility, unreachable, reachable };
+  return { root, bare, env, clock, notices, hub, machine, migrate, branch, git, visibility, unreachable, reachable, onGit };
 }
 
 const legacy = (home: string, text: string) => {
@@ -281,4 +290,76 @@ test("migrate refuses when the branch does not start with the lines of the hub's
   appendFileSync(`${ledgerPath(shared.hub.home)}.migrated`, `${line(gate(2, "hub"))}\n`);
 
   await expect(shared.migrate()).rejects.toThrow("The hedge-decisions branch of example/profile does not start with the lines of");
+});
+
+test("a sync builds on the commit it read, so a fetch that moves the branch meanwhile cannot drop another machine's line", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, "");
+  await shared.migrate();
+  const [a, b] = [shared.machine("a"), shared.machine("b")];
+  await a.ledger.append(gate(1, "a"));
+  await b.ledger.append(gate(2, "b"));
+  const before = await shared.git(shared.bare, "rev-parse", "hedge-decisions");
+  await b.ledger.append(gate(4, "b"));
+  const later = await shared.git(shared.bare, "rev-parse", "hedge-decisions");
+  await shared.git(shared.bare, "update-ref", "refs/heads/hedge-decisions", before);
+  shared.onGit("cat-file", `git --git-dir "${shared.bare}" update-ref refs/heads/hedge-decisions ${later}\ngit -C "$2" fetch --quiet ${remote} +refs/heads/hedge-decisions:refs/heads/hedge-decisions\n`);
+
+  expect(await a.ledger.append(gate(3, "a"))).toEqual({ shared: true });
+
+  expect(await shared.branch()).toBe([gate(1, "a"), gate(2, "b"), gate(4, "b"), gate(3, "a")].map((event) => `${line(event)}\n`).join(""));
+});
+
+test("a ledger file git cannot read fails the read closed, and an append leaves the branch as it was and keeps its line", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, `${line(gate(1, "hub"))}\n`);
+  await shared.migrate();
+  const node = shared.machine("node");
+  await node.ledger.append(gate(2));
+  const failRead = `echo "fatal: unable to read the blob" >&2\nexit 128\n`;
+
+  shared.onGit("cat-file", failRead, true);
+  await expect(node.ledger.read()).rejects.toBeInstanceOf(LedgerUnavailable);
+  shared.onGit("rev-parse", failRead, true);
+  await expect(node.ledger.read()).rejects.toBeInstanceOf(LedgerUnavailable);
+
+  shared.onGit("cat-file", failRead, true);
+  const appended = await node.ledger.append(gate(3));
+
+  expect(appended.shared).toBe(false);
+  expect(await shared.branch()).toBe(`${line(gate(1, "hub"))}\n${line(gate(2))}\n`);
+  expect(node.pending()).toBe(`${line(gate(3))}\n`);
+});
+
+test("migrate finds the missing branch through git in any language", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, `${line(gate(1, "hub"))}\n`);
+  shared.onGit("fetch", `[ "$LC_ALL" = C ] && exec "${realGit}" "$@"\n"${realGit}" "$@" 2> "$2/fetch-error"; code=$?\nsed "s/couldn't find remote ref/Remote-Referenz nicht gefunden/" "$2/fetch-error" >&2\nexit $code\n`, true);
+
+  expect((await shared.migrate()).code).toBe(0);
+
+  expect(await shared.branch()).toBe(`${line(gate(1, "hub"))}\n`);
+});
+
+test("migrate refuses before it fences the old path when this machine cannot make a ledger commit", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, `${line(gate(1, "hub"))}\n`);
+  const config = join(shared.root, "no-identity.gitconfig");
+  writeFileSync(config, "[user]\n\tuseConfigOnly = true\n");
+  const { GIT_AUTHOR_NAME: _an, GIT_AUTHOR_EMAIL: _ae, GIT_COMMITTER_NAME: _cn, GIT_COMMITTER_EMAIL: _ce, EMAIL: _email, ...rest } = shared.env;
+
+  await expect(shared.migrate(shared.hub, () => {}, { ...rest, GIT_CONFIG_GLOBAL: config })).rejects.toThrow("cannot make the decision ledger's commits");
+
+  expect(statSync(ledgerPath(shared.hub.home)).isFile()).toBe(true);
+  expect(await shared.branch()).toBeUndefined();
+});
+
+test("migrate is no hedge decision command while nothing reads the branch", async () => {
+  const shared = await world();
+  const printed: string[] = [];
+
+  await expect(decisionCommand(["migrate"], { home: shared.hub.home, cwd: shared.root, env: shared.env, print: (text) => printed.push(text) })).rejects.toThrow("Unknown command migrate");
+  await decisionCommand(["--help"], { home: shared.hub.home, cwd: shared.root, env: shared.env, print: (text) => printed.push(text) });
+
+  expect(printed.join("\n")).not.toContain("migrate");
 });
