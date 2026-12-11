@@ -605,7 +605,7 @@ async function start(trigger: Trigger, key: string, pending: Pending, deps: Trig
   const read = { channel: trigger.channel, threadTs: rootTs };
   const target = targetOf(readState(deps.statePath), key, threadKey, deps.now());
   if (target) {
-    const sent = await sendTo(trigger, key, deps, { message, permalink, read, threadKey, target });
+    const sent = await sendTo(trigger, key, deps, { message, permalink, threadKey, target });
     if (sent !== "launch") return sent;
   }
   const statusKey = updateState(deps.statePath, (state) => {
@@ -629,9 +629,9 @@ async function start(trigger: Trigger, key: string, pending: Pending, deps: Trig
   return launchWith(key, launching, deps, { name: title(trigger, message.text ?? "", deps.owner.emoji), text: prompt(deps.owner, trigger, message.text ?? "", permalink, read, reply, level, initialStatus, deps.router.statusRetire?.() === true), thread: message.thread_ts, incident: trigger.kind === "message" && isIncident(message, deps.owner), threadKey, statusKey });
 }
 
-type Sending = { message: MarkedMessage; permalink: string; read: Read; threadKey: string; target: Target };
+type Sending = { message: MarkedMessage; permalink: string; threadKey: string; target: Target };
 
-async function sendTo(trigger: Trigger, key: string, deps: TriggerDeps, { message, permalink, read, threadKey, target }: Sending): Promise<Outcome | "launch"> {
+async function sendTo(trigger: Trigger, key: string, deps: TriggerDeps, { message, permalink, threadKey, target }: Sending): Promise<Outcome | "launch"> {
   const send = deps.launch.send;
   const prepared = updateState(deps.statePath, (state) => {
     const entry = state.pending[key];
