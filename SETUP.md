@@ -88,6 +88,7 @@ Ask everything else as the steps say. Without the list, ask every question.
 | --- | --- |
 | `Packs on the first setup` | The packs for step 6, picked one by one. `none` means no pack. Still ask the AI plan, and read each pack's setup note. |
 | `Packs once the hub runs` | The answer to item 2 of step 9. `none` means no pack, so skip item 2. |
+| `Visit code` | A random code that the page keeps when the person allows it. Pass it to `hedge setup` as `--visit <code>`, as step 7 says. It is no answer to the **Usage** question. |
 
 The page names packs only. Each pack's setup note still asks which of its
 workflows to turn on and which settings it needs. On a rerun of setup (step

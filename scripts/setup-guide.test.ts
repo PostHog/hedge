@@ -589,7 +589,7 @@ describe("the agent setup guide", () => {
 
   test("says how to use each line the page's prompt can carry", async () => {
     const data = await pageData({ audience: "public" });
-    const prompt = startPrompt(data, { off: [] });
+    const prompt = startPrompt(data, { off: [] }, "hv-3f9a2c7d1b8e");
     const labels = [...prompt.matchAll(/^- ([^:]+): /gm)].map((match) => match[1]!);
     expect(new Set(labels)).toEqual(new Set(Object.values(promptLabels).filter((label) => label !== promptLabels.intro)));
     const [, intro] = prompt.split("\n\n");
