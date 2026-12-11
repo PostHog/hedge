@@ -143,7 +143,7 @@ function visitedDirs(commands: Command[], cwd: string): string[] {
   return [...visited];
 }
 
-const fileNames = (word: string) => [word, expandHome(word), word.slice(word.indexOf("=") + 1), word.slice(2)].flatMap((name) => [name, name.replace(/^[@<]/, ""), name.replace(/^[@<]/, "").split(";")[0]!]);
+const fileNames = (word: string) => [word, expandHome(word), word.slice(word.indexOf("=") + 1), word.slice(2)].flatMap((name) => [name, name.replace(/^[@<]/, "").split(";")[0]!]);
 
 function shellBroadcast(program: string, cwd: string): Broadcast {
   let commands: Command[];
