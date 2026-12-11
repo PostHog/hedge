@@ -119,11 +119,42 @@ const campaign = () => {
   return Object.fromEntries(campaignFields.flatMap((field) => (query.has(field) ? [[field, query.get(field)!]] : [])));
 };
 
+const visitKey = "hedge-visit";
+const declined = "no";
+
+export const isVisitCode = (text: string | null): text is string => text !== null && /^hv-[0-9a-f]{12}$/.test(text);
+
+const newVisitCode = () => `hv-${[...crypto.getRandomValues(new Uint8Array(6))].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+
+function storedVisit() {
+  try {
+    return localStorage.getItem(visitKey);
+  } catch {
+    return null;
+  }
+}
+
 let pageLoad = "";
+let kept = false;
+
+export const visitCode = () => (kept && sends() ? pageLoad : undefined);
+
+export const visitUnanswered = () => pageLoad !== "" && sends() && storedVisit() === null;
+
+export function answerVisit(allow: boolean) {
+  try {
+    localStorage.setItem(visitKey, allow ? pageLoad : declined);
+    kept = allow;
+  } catch {
+    return;
+  }
+}
 
 export function startAnalytics() {
   if (!sends()) return;
-  pageLoad = crypto.randomUUID();
+  const stored = storedVisit();
+  kept = isVisitCode(stored);
+  pageLoad = isVisitCode(stored) ? stored : newVisitCode();
   window.posthog = Object.assign([], { _i: [[hedgeProject, { ...settings, bootstrap: { distinctID: pageLoad } }]] as Snippet["_i"], people: [] });
   const script = document.createElement("script");
   script.async = true;

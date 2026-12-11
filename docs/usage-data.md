@@ -15,10 +15,11 @@ events to `us.i.posthog.com`. Only pages under `posthog.github.io/hedge/`
 send: a copy that you build and open yourself, a team build on another
 host, or a preview outside the `/hedge/` path sends nothing.
 
-- Each page load gets a new random ID, the page-load ID. The site keeps it
-  in memory only. It sets no cookie, and posthog-js writes nothing to local
-  or session storage, so the ID ends when the page closes or you go to
-  another page. The project can still see that events come from the same
+- Each page load gets a new random ID, the page-load ID, such as
+  `hv-3f9a2c7d1b8e`. Until you allow the visit code below, the site keeps
+  it in memory only. It sets no cookie, and posthog-js writes nothing to
+  local or session storage, so the ID ends when the page closes or you go
+  to another page. The project can still see that events come from the same
   IP address, user agent, and referrer, so do not count on the ID alone to
   keep two page loads apart.
 - It makes no person profile and records no session.
@@ -28,9 +29,32 @@ host, or a preview outside the `/hedge/` path sends nothing.
 The site itself keeps two values in your browser, and no event sends
 either of them. The Packs page keeps the packs you select in session
 storage under `hedge-packs`, so a reload keeps them. The theme button keeps
-your light or dark choice in local storage under `hedge-theme`. When you
+your light or dark choice in local storage under `hedge-theme`. The visit
+banner keeps your answer in local storage under `hedge-visit`, as the next
+section says. When you
 click Open in T3 Code, the prompt goes to `app.t3.codes` in the link, as
 the page shows it.
+
+### The visit code
+
+On your first visit, a banner asks: "May we keep a random visit code in
+this browser, so we can see which page led to your install?"
+
+- **Allow** keeps the page-load ID in local storage under `hedge-visit`,
+  as the visit code. Each later page load uses it as its ID, so the Hedge
+  team sees your visits as one. The start prompt on Get started gains the
+  line `- Visit code: hv-…`. When you share usage, `hedge setup` links the
+  code to its install ID, as [A visit code from the Hedge
+  site](#a-visit-code-from-the-hedge-site) says. Delete the prompt line to
+  keep the install unlinked.
+- **No thanks** keeps `no` under `hedge-visit`, so the banner does not ask
+  again. Each page load gets a new ID, as before, and the prompt has no
+  code.
+- Until you answer, nothing is kept, and the prompt has no code.
+- No other prompt carries the code. With Do Not Track or Global Privacy
+  Control, or on any host but `posthog.github.io/hedge/`, the banner does
+  not show, and a stored code never reaches a prompt.
+- Clear the site's local storage in your browser to take the answer back.
 
 The site loads no PostHog code and sends nothing, not even a click that
 happens before the page finishes loading, when any of these is true:
@@ -70,9 +94,10 @@ When posthog-js sends an event, it adds these fields:
   system, and your device type.
 - The size of your screen and of the browser window.
 - The language of your browser, your time zone, and its offset from UTC.
-- The page-load ID, and random IDs for the session, the browser window, and
-  the event. posthog-js keeps them in memory only, so they end with the
-  page.
+- The page-load ID, or the visit code once you allow it, and random IDs for
+  the session, the browser window, and the event. posthog-js keeps them in
+  memory only, so they end with the page. Only the site keeps the visit
+  code, under `hedge-visit`.
 - The name, version, and settings of posthog-js, and how long it took to
   start.
 - The time of the event.

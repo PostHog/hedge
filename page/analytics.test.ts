@@ -81,7 +81,7 @@ describe("site analytics", () => {
       const [key, config] = snippetOf(window)!._i[0]!;
       expect([path, key, config.api_host, libraryScripts(window).length]).toEqual([path, hedgeProject, captureHost, 1]);
       expect([path, config]).toMatchObject([path, { persistence: "memory", person_profiles: "never", autocapture: false, capture_pageview: true, capture_pageleave: false, disable_session_recording: true, disable_surveys: true, advanced_disable_flags: true, disable_external_dependency_loading: true, respect_dnt: true }]);
-      expect(config.bootstrap.distinctID).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      expect(config.bootstrap.distinctID).toMatch(/^hv-[0-9a-f]{12}$/);
     }
     expect(snippetOf(visit("index.html"))!._i[0]![1].bootstrap.distinctID).not.toBe(snippetOf(visit("index.html"))!._i[0]![1].bootstrap.distinctID);
   });
@@ -276,6 +276,42 @@ describe("site analytics", () => {
     expect(await copied("start/index.html", "start-text", true)).toEqual([]);
   });
 
+  test("the visit banner asks once; Allow keeps the page-load ID as the visit code, puts it in the start prompt, and the next page starts with it", async () => {
+    const first = visit("start/index.html");
+    const banner = () => first.document.querySelector(".visit-banner");
+    const prompt = (window: Window) => window.document.getElementById("start-text")!.textContent!;
+    const code = snippetOf(first)!._i[0]![1].bootstrap.distinctID;
+    expect([banner()?.textContent, prompt(first).includes("Visit code")]).toEqual([expect.stringContaining("May we keep a random visit code in this browser"), false]);
+    press(first, first.document.querySelector('[data-visit="allow"]'));
+    expect([banner(), first.localStorage.getItem("hedge-visit"), prompt(first).split("\n").at(-1)]).toEqual([null, code, `- Visit code: ${code}`]);
+    expect(await copy(first, "start-text")).toBe("Copied");
+    expect(await first.navigator.clipboard.readText()).toContain(`- Visit code: ${code}`);
+    const next = visit("start/index.html", { prepare: (window) => window.localStorage.setItem("hedge-visit", code) });
+    expect([snippetOf(next)!._i[0]![1].bootstrap.distinctID, next.document.querySelector(".visit-banner"), prompt(next).split("\n").at(-1)]).toEqual([code, null, `- Visit code: ${code}`]);
+  });
+
+  test("No thanks keeps only the answer: no code in the prompt, a new ID on the next page, and no banner again", () => {
+    const first = visit("start/index.html");
+    press(first, first.document.querySelector('[data-visit="decline"]'));
+    expect([first.document.querySelector(".visit-banner"), first.localStorage.getItem("hedge-visit"), first.document.getElementById("start-text")!.textContent!.includes("Visit code")]).toEqual([null, "no", false]);
+    const next = visit("start/index.html", { prepare: (window) => window.localStorage.setItem("hedge-visit", "no") });
+    expect([next.document.querySelector(".visit-banner"), snippetOf(next)!._i[0]![1].bootstrap.distinctID === snippetOf(first)!._i[0]![1].bootstrap.distinctID, next.document.getElementById("start-text")!.textContent!.includes("Visit code")]).toEqual([null, false, false]);
+  });
+
+  test("with Do Not Track, on another host, or with stored text that is not a code, the prompt never carries a visit code and no banner shows", () => {
+    const stored = (value: string) => (window: Window) => window.localStorage.setItem("hedge-visit", value);
+    for (const [label, options] of [["dnt", { doNotTrack: "1", prepare: stored("hv-3f9a2c7d1b8e") }], ["host", { at: "https://team.example.com/hedge/", prepare: stored("hv-3f9a2c7d1b8e") }], ["text", { prepare: stored("Jane Doe") }], ["dnt-fresh", { doNotTrack: "1" }]] as [string, Visit][]) {
+      const window = visit("start/index.html", options);
+      expect([label, window.document.querySelector(".visit-banner"), window.document.getElementById("start-text")!.textContent!.includes("Visit code")]).toEqual([label, null, false]);
+    }
+  });
+
+  test("the Packs page prompt never carries the visit code", () => {
+    const packs = visit("packs/index.html", { prepare: (window) => window.localStorage.setItem("hedge-visit", "hv-3f9a2c7d1b8e") });
+    (packs.document.querySelector('input[name="pack"]') as unknown as HTMLInputElement).click();
+    expect(packs.document.getElementById("install-text")!.textContent).not.toContain("hv-3f9a2c7d1b8e");
+  });
+
   test("the footer of every route links the usage data page, and the README links it too", () => {
     for (const [path] of pages()) {
       const links = [...visit(path).document.querySelectorAll("footer a")].filter((link) => link.getAttribute("href") === usageDoc).map((link) => link.textContent);
@@ -289,7 +325,7 @@ describe("site analytics", () => {
     const html = pages().map(([, content]) => content).join("\n");
     const sent = new Set(["$pageview", "prompt_copied", "place", "prompt", ...[...html.matchAll(/data-event="([^"]+)"/g)].map((match) => match[1]!), ...[...html.matchAll(/data-place="([^"]+)"/g)].map((match) => match[1]!), ...[...html.matchAll(/data-copy="([^"]+)-text"/g)].map((match) => match[1]!)]);
     const early = ["distinct_id", "$current_url", "$host", "$pathname", "$referrer", "$lib", "hedge-site", "$process_person_profile", "timestamp"];
-    expect([...[...sent, ...early].map((word) => `\`${word}\``), "`us.i.posthog.com`", "`us.i.posthog.com/e/`", "`posthog.github.io/hedge/`", "Do Not Track", "`utm_source`", "`utm_content`", "`gclid`", "`hedge-packs`", "`hedge-theme`", "`app.t3.codes`", "sendBeacon", "keepalive", "IP address", "user agent"].filter((word) => !doc.includes(word))).toEqual([]);
+    expect([...[...sent, ...early].map((word) => `\`${word}\``), "`us.i.posthog.com`", "`us.i.posthog.com/e/`", "`posthog.github.io/hedge/`", "Do Not Track", "`utm_source`", "`utm_content`", "`gclid`", "`hedge-packs`", "`hedge-theme`", "`hedge-visit`", "Visit code", "`app.t3.codes`", "sendBeacon", "keepalive", "IP address", "user agent"].filter((word) => !doc.includes(word))).toEqual([]);
     expect(doc).not.toMatch(/cannot link|impossible to link/i);
   });
 });

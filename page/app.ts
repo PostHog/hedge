@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import { startAnalytics, track, trackClicks } from "./analytics.ts";
+import { answerVisit, startAnalytics, track, trackClicks, visitCode, visitUnanswered } from "./analytics.ts";
 import { addPackPrompt, addPackTemplate, checkSource, readmeLink, readSourceLink, refusedFromLink, shareLink, type SourceField } from "./extend.ts";
 import { uiIcons } from "./icons.ts";
 import { installNames, installPrompt, startPacksOn, startPrompt, startStatus, toggleSelected, toggleStart, type PromptData, type Start } from "./model.ts";
@@ -7,6 +7,7 @@ import { promptHtml, promptToggleLabel, t3Link } from "./prompt.ts";
 
 const selectionKey = "hedge-packs";
 const themeKey = "hedge-theme";
+const usageDataLink = "https://github.com/PostHog/hedge/blob/main/docs/usage-data.md";
 let stepVisits = 0;
 let movedByPage: string | undefined;
 const dataNode = document.getElementById("hedge-data");
@@ -230,8 +231,10 @@ function chooser(form: HTMLFormElement, data: PromptData) {
       const box = switchOf(pack);
       if (box) box.checked = on.includes(pack);
     }
-    showPrompt("start", startPrompt(data, start), startStatus(data, start));
+    showPrompt("start", startPrompt(data, start, visitCode()), startStatus(data, start));
   };
+
+  document.addEventListener("hedge:visit", show);
 
   form.addEventListener("change", (event) => {
     start = toggleStart(data, start, (event.target as HTMLInputElement).name.slice("start:".length));
@@ -777,8 +780,25 @@ function chapters(video: HTMLVideoElement) {
   }
 }
 
+function visitBanner() {
+  if (!visitUnanswered()) return;
+  const banner = document.createElement("aside");
+  banner.className = "visit-banner";
+  banner.setAttribute("aria-label", "Visit code");
+  banner.innerHTML = `<p>Hedge counts page views without cookies. May we keep a random visit code in this browser, so we can see which page led to your install? No name, no email. <a href="${usageDataLink}">What we send</a></p><div class="visit-choices"><button type="button" class="btn btn-yellow" data-visit="allow">Allow</button><button type="button" class="btn" data-visit="decline">No thanks</button></div>`;
+  banner.addEventListener("click", (event) => {
+    const choice = (event.target as Element).closest<HTMLButtonElement>("[data-visit]")?.dataset.visit;
+    if (!choice) return;
+    answerVisit(choice === "allow");
+    banner.remove();
+    document.dispatchEvent(new CustomEvent("hedge:visit"));
+  });
+  document.body.append(banner);
+}
+
 startAnalytics();
 trackClicks();
+visitBanner();
 const chooserForm = document.getElementById("chooser") as HTMLFormElement | null;
 const pickerForm = document.getElementById("picker") as HTMLFormElement | null;
 if (chooserForm && data) chooser(chooserForm, data);

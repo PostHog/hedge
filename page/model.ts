@@ -31,6 +31,7 @@ export const promptLabels = {
   intro: "My picks from the Hedge page:",
   firstPacks: "Packs on the first setup",
   laterPacks: "Packs once the hub runs",
+  visit: "Visit code",
 };
 
 export const noPack = "none";
@@ -91,7 +92,7 @@ export function setupSplit(data: PromptData, start: Start) {
   return { first: inPageOrder(data, [...startPacksOn(data, start), ...requiredBy(data, data.teamPacks)]).filter((name) => !later.includes(name)), later };
 }
 
-export function startPrompt(data: PromptData, start: Start) {
+export function startPrompt(data: PromptData, start: Start, visit?: string) {
   const { first, later } = setupSplit(data, start);
   return [
     `Set up Hedge with me. Read https://raw.githubusercontent.com/${data.engineRepo}/main/SETUP.md and follow it step by step.`,
@@ -100,6 +101,7 @@ export function startPrompt(data: PromptData, start: Start) {
     promptLabels.intro,
     `- ${promptLabels.firstPacks}: ${first.join(", ") || noPack}`,
     `- ${promptLabels.laterPacks}: ${later.join(", ") || noPack}`,
+    ...(visit ? [`- ${promptLabels.visit}: ${visit}`] : []),
   ].join("\n");
 }
 
