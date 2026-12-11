@@ -219,6 +219,12 @@ describe("the Base ledger guard on shell calls", () => {
     "printf x >> ~/.local/state/hedge/decisions.jsonl.late-0",
     "cp rows.jsonl $state/hedge//decisions.jsonl.late-7",
     "sh -c 'cd ~/.local/state/hedge; rm decisions.jsonl.late-1'",
+    'printf x >> "${XDG_STATE_HOME}/hedge/decisions/pending.jsonl"',
+    "git --git-dir=$state/hedge/decisions/repo update-ref refs/heads/hedge-decisions HEAD~1",
+    "rm ~/.local/state/hedge/decisions.jsonl.*",
+    "mv ~/.local/state/hedge/decisions.jsonl.[m]igrated /tmp/old.jsonl",
+    "rm ~/.local/state/hedge/decisions.jsonl.l*",
+    'cp rows.jsonl "$HOME"/.local/state/hedge/decisions.jsonl.lat?-1[0-9]',
   ])("refuses a write or delete of the decision store, the migrated file, or a late file: %s", async (command) => {
     expect(await refusalOf(bash(command))).toContain(blocksCommand);
   });
@@ -245,9 +251,12 @@ describe("the Base ledger guard on shell calls", () => {
 
   test.each([
     "mkdir docs/decisions",
+    "mkdir -p docs/hedge/decisions",
+    "printf x > /work/hedge/decisions/notes.md",
     "ls ~/.local/state/hedge/decisions",
     "cat ~/.local/state/hedge/decisions/pending.jsonl",
     "cat ~/.local/state/hedge/decisions.jsonl.migrated",
+    "cat ~/.local/state/hedge/decisions.jsonl.*",
     "hedge decision migrate --check",
   ])("allows reads of the decision store and unrelated decisions folders: %s", async (command) => {
     expect(await refusalOf(bash(command))).toBeUndefined();

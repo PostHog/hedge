@@ -48,13 +48,13 @@ async function world() {
   await git(root, "init", "-q", "--bare", bare);
   await git(profile, "init", "-q");
   await git(profile, "remote", "add", "origin", remote);
-  const clock = { at: start };
+  const clock = { at: start, step: 0 };
   const notices: string[] = [];
   const machine = (name: string) => {
     const home = join(root, name);
     mkdirSync(join(home, ".config/hedge"), { recursive: true });
     writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, name }));
-    const ledger = gitLedger({ home, env, remote, machine: name, now: () => new Date(clock.at), sleep: async () => {}, notice: (text) => notices.push(`${name}: ${text}`) });
+    const ledger = gitLedger({ home, env, remote, machine: name, now: () => new Date((clock.at += clock.step)), sleep: async () => {}, notice: (text) => notices.push(`${name}: ${text}`) });
     return { name, home, ledger, pending: () => readFileSync(join(home, ".local/state/hedge/decisions/pending.jsonl"), "utf8") };
   };
   const hub = machine("hub");
@@ -383,15 +383,49 @@ test("migrate is no hedge decision command while nothing reads the branch", asyn
 });
 
 test("a git call whose child keeps a pipe open ends with its process group at the deadline, without waiting for the pipe", async () => {
-  const ready = join(fixture("hedge-decision-run-"), "ready");
-  Bun.spawnSync(["mkfifo", ready]);
+  const folder = fixture("hedge-decision-run-");
+  const ready = join(folder, "ready");
+  const held = join(folder, "held");
+  Bun.spawnSync(["mkfifo", ready, held]);
+  const grandchildEnded = readFile(held, "utf8");
   const deadline = new AbortController();
-  const running = run(["sh", "-c", 'sleep 1000 & echo up > "$0"; wait', ready], { env: { PATH: process.env.PATH }, timeoutMs: 600_000, signal: deadline.signal });
+  const running = run(["sh", "-c", 'sleep 1000 > "$1" & echo up > "$0"; wait', ready, held], { env: { PATH: process.env.PATH }, timeoutMs: 600_000, signal: deadline.signal });
 
   expect(await readFile(ready, "utf8")).toBe("up\n");
   deadline.abort();
 
   expect(await running).toEqual({ code: 124, stdout: "", stderr: "sh -c did not finish within 600 s" });
+  expect(await grandchildEnded).toBe("");
+});
+
+test("a fetch time just after the clock still fails closed when the clock passes it during the failed fetch", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, `${line(gate(1, "hub"))}\n`);
+  await shared.migrate();
+  const node = shared.machine("node");
+  expect(await node.ledger.read()).toEqual([gate(1, "hub")]);
+
+  shared.clock.at -= 2_500;
+  shared.clock.step = 2_000;
+  shared.unreachable();
+  await expect(node.ledger.read()).rejects.toThrow("after this machine's clock");
+});
+
+test("an interrupt of Hedge during a git call ends the call's process group and still ends Hedge", async () => {
+  const folder = fixture("hedge-decision-interrupt-");
+  const [ready, gone] = [join(folder, "ready"), join(folder, "gone")];
+  expect(Bun.spawnSync(["mkfifo", ready, gone]).exitCode).toBe(0);
+  const hedge = Bun.spawn([process.execPath, join(import.meta.dir, "fixtures/interrupted-store-run.ts"), ready, gone], { stdout: "pipe", stderr: "ignore", stdin: "ignore" });
+  const holderGone = readFile(gone, "utf8");
+  const holder = Number((await readFile(ready, "utf8")).trim());
+  try {
+    hedge.kill("SIGINT");
+    expect(await hedge.exited).toBe(130);
+    expect(await new Response(hedge.stdout).text()).toBe("");
+    expect(await holderGone).toBe("");
+  } finally {
+    try { process.kill(holder, "SIGKILL"); } catch {}
+  }
 });
 
 test("when the push goes through but this machine's copy of the branch does not update, the line stays queued until a later sync finds it", async () => {

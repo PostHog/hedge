@@ -12,7 +12,7 @@ const hubMirror = /^approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?$/;
 const migratedLedger = /^decisions\.jsonl\.(?:migrated|late-.*)$/;
 const isLedgerFile = (name: string) => ledgerFiles.has(name) || hubMirror.test(name) || migratedLedger.test(name);
 const guardedFolders = ["logs/mode-ledger", "source-inspections", "decisions"];
-const namedFolder = /(?:^|\/)(?:mode-ledger|source-inspections|hedge\/+decisions)(?:\/|$)/;
+const namedFolder = /(?:^|\/)(?:mode-ledger|source-inspections)(?:\/|$)|(?:(?:^|=)\$[^/]*|\.local\/+state)\/+hedge\/+decisions(?:\/|$)/;
 const machinePattern = /(?:^|\/)\.config\/+hedge\/+machine\.json$/;
 const statePattern = /(?:^|\/)(?:\.local\/state\/hedge\/(?:decisions\.jsonl|approved-sources\.(?:jsonl|lock)|approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?|decisions\.jsonl\.(?:migrated|late-[^/]*)|logs\/mode-ledger(?:\/.*)?|decisions(?:\/.*)?|source-inspections(?:\/.*)?)|\.config\/hedge\/machine\.json)$/;
 const readers = new Set(["cat", "head", "tail", "grep", "jq", "wc", "diff", "stat", "ls"]);
@@ -266,6 +266,8 @@ const mirrorTemplate = (suffix: string): TargetSegment => ({
   slots: [..."approved-sources.", ...Array.from({ length: 64 }, () => hexDigits), ...suffix],
 });
 const mirrorTemplates = [mirrorTemplate(".jsonl"), mirrorTemplate(".jsonl.lock")];
+const lateTemplate = (digits: number): TargetSegment => ({ kind: "template", slots: [..."decisions.jsonl.late-", ...Array.from({ length: digits }, () => "0123456789")] });
+const backupTargets: TargetSegment[] = [{ kind: "literal", text: "decisions.jsonl.migrated" }, ...Array.from({ length: 6 }, (_, index) => lateTemplate(index + 1))];
 const toTargetPath = (path: string): TargetPath => compact(path).split("/").filter(Boolean).map((text) => ({ kind: "literal", text }));
 const maxTrackedDirs = 64;
 const writeRedirectPrefix = /^(?:\d*|&)(>>|>\||<>|>&|>)(.*)$/s;
@@ -350,12 +352,12 @@ function ancestorsOf(paths: string[]): string[] {
 function globWriteTargets(home: string, state: ResolveState): TargetPath[] {
   const roots = stateRoots(home, state);
   const literalPaths = [...new Set([...ledgerPaths(home, state), ...roots, ...configRoots(home, state)])].map(toTargetPath);
-  const mirrors = roots.flatMap((root) => {
+  const templated = roots.flatMap((root) => {
     const prefix = toTargetPath(root);
-    return mirrorTemplates.map((segment) => [...prefix, segment]);
+    return [...mirrorTemplates, ...backupTargets].map((segment) => [...prefix, segment]);
   });
   const guardedSubtrees = roots.flatMap((root) => guardedFolders.map((folder): TargetPath => [...toTargetPath(join(root, folder)), { kind: "subtree" }]));
-  return [...literalPaths, ...mirrors, ...guardedSubtrees];
+  return [...literalPaths, ...templated, ...guardedSubtrees];
 }
 
 function globDirTargets(home: string, state: ResolveState): string[] {

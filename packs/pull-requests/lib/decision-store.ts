@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename, writeFile, appendFile } from "node:fs/promises";
 import { join } from "node:path";
-import { stoppable } from "../../../src/adapters/run.ts";
+import { spawnRunner } from "../../../src/adapters/run.ts";
 import { waitLock } from "../../../src/lock.ts";
 import { eventLines, parseEvents, type Env, type LedgerEvent } from "./decision-ledger.ts";
 
@@ -27,22 +27,8 @@ const repoVariables = new Set(["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GI
 export async function run(command: string[], options: { env: Env; timeoutMs: number; input?: string; cwd?: string; signal?: AbortSignal }): Promise<Run> {
   const env = Object.fromEntries(Object.entries(options.env).filter(([name]) => !repoVariables.has(name)));
   const deadline = AbortSignal.any([AbortSignal.timeout(options.timeoutMs), ...(options.signal ? [options.signal] : [])]);
-  try {
-    const child = Bun.spawn(command, {
-      cwd: options.cwd, env: { ...env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" } as Record<string, string>,
-      stdin: options.input === undefined ? "ignore" : new Blob([options.input]), stdout: "pipe", stderr: "pipe", detached: true,
-    });
-    let stopped = false;
-    const endGroup = () => {
-      stopped = true;
-      try { process.kill(-child.pid, "SIGKILL"); } catch {}
-    };
-    const output = Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
-    const { code, stdout, stderr } = await stoppable(endGroup, child.exited, output, deadline);
-    return stopped ? { code: 124, stdout, stderr: `${command[0]} ${command[1] === "-C" ? command[3] : command[1]} did not finish within ${Math.round(options.timeoutMs / 1000)} s` } : { code, stdout, stderr };
-  } catch (error) {
-    return { code: 127, stdout: "", stderr: (error as Error).message };
-  }
+  const { code, stdout, stderr = "" } = await spawnRunner(command, { env: { ...env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" }, cwd: options.cwd, input: options.input, signal: deadline });
+  return deadline.aborted ? { code: 124, stdout, stderr: `${command[0]} ${command[1] === "-C" ? command[3] : command[1]} did not finish within ${Math.round(options.timeoutMs / 1000)} s` } : { code, stdout, stderr };
 }
 
 const textLines = (text: string) => text.split("\n").filter((entry) => entry.trim() !== "");
@@ -175,12 +161,13 @@ export function gitLedger(context: StoreContext) {
 
   async function fresh() {
     const fetched = await repo.lastFetched();
-    if (fetched !== undefined && now().getTime() >= fetched && now().getTime() - fetched <= freshFor) return;
+    const at = now().getTime();
+    if (fetched !== undefined && at >= fetched && at - fetched <= freshFor) return;
     const failed = await repo.fetch(readDeadline);
     if (!failed) return;
-    if (fetched !== undefined && now().getTime() < fetched) throw new LedgerUnavailable(`The shared decision ledger was last fetched at a time after this machine's clock, so Hedge cannot tell how old its copy is and does not trust it: ${failed.why}.`);
+    if (fetched !== undefined && at < fetched) throw new LedgerUnavailable(`The shared decision ledger was last fetched at a time after this machine's clock, so Hedge cannot tell how old its copy is and does not trust it: ${failed.why}.`);
     if (fetched === undefined) throw new LedgerUnavailable(`The shared decision ledger cannot be read: ${failed.why}. Decisions recorded here stay on this machine until it can.`);
-    const age = now().getTime() - fetched;
+    const age = at - fetched;
     if (age > staleAfter) throw new LedgerUnavailable(`The shared decision ledger was last fetched ${ago(age)} ago, more than a day, so Hedge does not trust it: ${failed.why}.`);
     context.notice?.(`Could not fetch the shared decision ledger, so this reads the copy fetched ${ago(age)} ago: ${failed.why}.`);
   }

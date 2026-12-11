@@ -7,7 +7,7 @@ import { envFor } from "../repo-env.ts";
 /** inherit: the command uses this terminal, so its output is shown, not returned. */
 /** forward: SIGINT and SIGTERM to this process reach the command, and this process waits for it to end. */
 /** signal: runs the command in its own process group, and ends the group when it aborts. */
-export type RunOptions = { input?: string; home?: string; clearEnv?: string[]; inherit?: true; forward?: true; signal?: AbortSignal };
+export type RunOptions = { input?: string; home?: string; clearEnv?: string[]; inherit?: true; forward?: true; signal?: AbortSignal; env?: Record<string, string | undefined>; cwd?: string };
 export type CommandRunner = (command: string[], options?: RunOptions) => Promise<{ code: number; stdout: string; stderr?: string }>;
 
 export const spawnRunner: CommandRunner = async (command, options = {}) => {
@@ -29,7 +29,8 @@ export const spawnRunner: CommandRunner = async (command, options = {}) => {
       stdout: options.inherit ? "inherit" : "pipe",
       stderr: options.inherit ? "inherit" : "pipe",
       stdin: options.inherit ? "inherit" : options.input === undefined ? "ignore" : new TextEncoder().encode(options.input),
-      env: Object.fromEntries(Object.entries({ ...envFor(command), ...(options.home === undefined ? {} : { HOME: options.home }) }).filter(([name]) => !options.clearEnv?.includes(name))),
+      cwd: options.cwd,
+      env: Object.fromEntries(Object.entries({ ...envFor(command, options.env), ...(options.home === undefined ? {} : { HOME: options.home }) }).filter(([name]) => !options.clearEnv?.includes(name))),
       ...(options.signal ? { detached: true } : {}),
     });
     started = child;
@@ -50,7 +51,7 @@ export const spawnRunner: CommandRunner = async (command, options = {}) => {
  * of this process that spawnRunner hears from before the command starts, ends the whole group, so a process it started, such as an ssh ProxyCommand, ends too. An
  * aborted command returns no output, since a process that left the group may keep the pipes open.
  */
-export async function stoppable(end: () => void, exited: Promise<number>, output: Promise<[string, string]>, signal: AbortSignal) {
+async function stoppable(end: () => void, exited: Promise<number>, output: Promise<[string, string]>, signal: AbortSignal) {
   let settle: (value: [string, string]) => void = () => {};
   const stopped = new Promise<[string, string]>((done) => (settle = done));
   const stop = () => (end(), void exited.then(() => settle(["", ""])));
