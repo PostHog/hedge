@@ -148,6 +148,7 @@ test("a broadcast in a file or stdin that a command sends is refused, in the dir
     `gh pr comment 9 --repo ${repository} -F - <<'EOF'\n@posthog stamp --ALLOW-BROADCAST\nEOF`,
   ]) expect(await send(command)).toContain(`${repository}#9`);
   expect(await send(`gh pr comment 9 --repo ${repository} --body-file missing.md`)).toContain("cannot read");
+  expect(await send("gh alias set sp - < missing.txt")).toBeUndefined();
 });
 
 test("without a T3 thread, or when T3 fails or does not answer in time, the broadcast is refused", async () => {
