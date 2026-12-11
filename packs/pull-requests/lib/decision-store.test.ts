@@ -354,6 +354,23 @@ test("migrate refuses before it fences the old path when this machine cannot mak
   expect(await shared.branch()).toBeUndefined();
 });
 
+test("a ledger command that runs inside a git hook leaves the hook's repository alone", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, "");
+  await shared.migrate();
+  const hooked = join(shared.root, "product");
+  await shared.git(shared.root, "init", "-q", hooked);
+  const inHook = { ...shared.env, GIT_DIR: join(hooked, ".git"), GIT_INDEX_FILE: join(hooked, ".git/index"), GIT_WORK_TREE: hooked };
+  const node = gitLedger({ home: join(shared.root, "node"), env: inHook, remote, machine: "node", now: () => new Date(shared.clock.at), sleep: async () => {}, notice: () => {} });
+
+  expect(await node.append(gate(1))).toEqual({ shared: true });
+
+  expect(await node.read()).toEqual([gate(1)]);
+  expect(await shared.branch()).toBe(`${line(gate(1))}\n`);
+  await expect(shared.git(hooked, "rev-parse", "--verify", "--quiet", "refs/heads/hedge-decisions")).rejects.toThrow();
+  expect(await shared.git(hooked, "count-objects")).toBe("0 objects, 0 kilobytes");
+});
+
 test("migrate is no hedge decision command while nothing reads the branch", async () => {
   const shared = await world();
   const printed: string[] = [];
