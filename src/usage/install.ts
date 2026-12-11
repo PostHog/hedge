@@ -17,7 +17,7 @@ export const hedgeProject = "phc_vatpy5EiZbDrY3QfPsGc7mfsDZPPXevgxn9kDLd8Bc99";
 type Env = Record<string, string | undefined>;
 type Sleep = (ms: number) => Promise<void>;
 export type Consent = "on" | "off";
-export type InstallState = { shareUsage?: Consent; installId?: string; askedAt?: string; activeAt?: string; heartbeatOn?: string; setupStartedAt?: string; linkedVisit?: string };
+export type InstallState = { shareUsage?: Consent; installId?: string; askedAt?: string; activeAt?: string; heartbeatOn?: string; setupStartedAt?: string };
 export type InstallFacts = { role: "hub" | "single"; os: Os; engineVersion: string };
 type EventLine = { event: string; timestamp: string; properties: Record<string, unknown> };
 
@@ -105,7 +105,7 @@ export function recordHeartbeat(home: string, properties: Record<string, unknown
 }
 
 export function recordVisitLink(home: string, visit: string, facts: InstallFacts, env: Env, now: Date, sleep: Sleep) {
-  return appendEvent(home, facts, env, now, sleep, (state) => (state.linkedVisit === visit ? undefined : { event: "$identify", properties: { $anon_distinct_id: visit }, state: { ...state, linkedVisit: visit }, person: true }));
+  return appendEvent(home, facts, env, now, sleep, (state) => ({ event: "$identify", properties: { $anon_distinct_id: visit }, state, person: true }));
 }
 
 export const nodeCount = (profile: { hub?: string; devboxes?: string[] }) => new Set((profile.devboxes ?? []).filter((name) => name !== profile.hub)).size;

@@ -161,8 +161,8 @@ you share usage, setup sends one `$identify` event that links the install
 ID to the visit code, so the Hedge team sees which visit of the site led to
 the install. It is the only event that lets PostHog make a person profile,
 and that profile holds no name, email, or other trait: only the two random
-IDs. Setup sends it once for each visit code, and never when you do not
-share. Setup takes only a code of that exact form, so no other text can
+IDs. Setup sends it in each run that has a code, and PostHog links the
+same two IDs only once. It never sends it when you do not share. Setup takes only a code of that exact form, so no other text can
 reach the link.
 
 ### Events
@@ -173,7 +173,7 @@ reach the link.
 | `hedge setup finished` | `hedge setup` ends with every step done. | `packs`: the packs the machine uses. `duration_s`: the seconds since the run's `hedge setup started`. |
 | `hedge setup failed` | A setup step stops with an error. A setup that stops for an answer it still needs, or that you stop, sends none. | `step`: what kind of step failed: `profile`, `signin`, `devbox`, `packs`, `apply`, or `other`. Never the step's own name, since that can hold a host name or a pack name. |
 | `hedge heartbeat` | Once a day per UTC date, from the `usage-heartbeat` job of the Usage heartbeat workflow, between 00:00 and 05:59 UTC. | `packs`: the packs the machine uses. `slack_paired`: whether the Slack pack is on and paired with the shared Hedge Slack app. `nodes`: how many nodes the profile names beside the hub, a count only, never their names. `active`: whether a person or an agent ran a `hedge` command on the machine in the last 24 hours. |
-| `$identify` | `hedge setup` runs with `--visit`, once for each visit code. | `$anon_distinct_id`: the visit code. It carries no `posthog_team_pack` and no `$process_person_profile`. |
+| `$identify` | `hedge setup` runs with `--visit`, in each run. | `$anon_distinct_id`: the visit code. It carries no `posthog_team_pack` and no `$process_person_profile`. |
 
 `packs` lists the name of each pack that comes with Hedge itself, such as
 `base` or `slack`. Every pack from another source, such as a team pack or

@@ -105,15 +105,18 @@ describe("what a setup run adds", () => {
 const visit = "hv-3f9a2c7d1b8e";
 
 describe("a visit code from the Hedge site", () => {
-  test("links the install ID to the visit once, as the one event that makes a person profile", async () => {
+  test("links the install ID to the visit in each run, as the one event that makes a person profile", async () => {
     const home = temp.make("home-");
     expect((await setUp(home, [...chat, "--share-usage", "on", "--visit", visit])).code).toBe(0);
     expect(names()[0]).toEqual(["$identify", "hedge setup started"]);
     expect(events()[0]!.properties).toMatchObject({ distinct_id: install(home).installId, $anon_distinct_id: visit, $lib: "hedge" });
     expect(events()[0]!.properties).not.toHaveProperty("$process_person_profile");
     expect(events().slice(1).every((event) => event.properties.$process_person_profile === false)).toBe(true);
+    received.length = 0;
+    await hedge(home, ["share-usage", "off"]);
+    await hedge(home, ["share-usage", "on"]);
     await setUp(home, [...chat, "--visit", visit]);
-    expect(names().flat().filter((name) => name === "$identify").length).toBe(1);
+    expect(events().filter((event) => event.event === "$identify").map((event) => event.properties.$anon_distinct_id)).toEqual([visit]);
   });
 
   test("links nothing without a yes", async () => {
