@@ -95,6 +95,16 @@ describe("the Guards pack", () => {
     expect(withGuards({ "shell-guards": false }).files.map((file) => file.target)).not.toContain(hook);
   });
 
+  test("installs the broadcast gate by default, and an installed hook refuses a broadcast on Claude and Codex", async () => {
+    const hook = ".config/hedge/hooks/PreToolUse/broadcast-gate.ts";
+    expect(withGuards({ "broadcast-gate": false }).files.map((file) => file.target)).not.toContain(hook);
+    const home = homeWith(withGuards({ "shell-guards": false }), { "guards.person": "Robin" });
+    const broadcast = bash("gh pr comment 9 --repo example/product --body '@posthog stamp --allow-broadcast'");
+    for (const provider of ["claude", "codex"] as const) expect((await preToolUse(home, provider, broadcast)).refusal).toContain("only on Robin's yes for that pull request");
+    expect((await preToolUse(home, "claude", { tool_name: "mcp__posthog__code-review-approvals-runs-create", tool_input: { repository: "example/product", pr_number: 9, allow_broadcast: true } })).refusal).toContain("broadcast");
+    expect((await preToolUse(home, "claude", bash("gh pr comment 9 --repo example/product --body '@posthog stamp'"))).refusal).toBeUndefined();
+  });
+
   test("installs gh stack and its pinned install step only with the gh-stack workflow", () => {
     const script = ".local/share/hedge/guards/install-gh-stack.sh";
     const off = withGuards({ "shell-guards": true });

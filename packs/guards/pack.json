@@ -75,6 +75,13 @@
       ]
     },
     {
+      "id": "broadcast-gate",
+      "name": "Broadcast gate",
+      "default": true,
+      "sentence": "An agent asks the approval bot to broadcast a pull request to people for approval only after you said yes to that pull request on a question card in the same T3 thread, in every mode, mode full included.",
+      "risk": "The gate refuses any shell command or MCP call whose text names the bot's allow-broadcast option, also when the call only writes about it, such as a pull request description. The refusal says to write it in other words."
+    },
+    {
       "id": "git-allowlist",
       "name": "Signed Git allowlist",
       "default": false,
@@ -123,6 +130,11 @@
       "path": "hooks/merge-gate.ts",
       "target": ".config/hedge/hooks/PreToolUse/merge-gate.ts",
       "workflow": "merge-gate"
+    },
+    {
+      "path": "hooks/broadcast-gate.ts",
+      "target": ".config/hedge/hooks/PreToolUse/broadcast-gate.ts",
+      "workflow": "broadcast-gate"
     },
     {
       "path": "system/t3-agent-scope-oom.conf",
