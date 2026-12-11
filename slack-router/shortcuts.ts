@@ -452,8 +452,8 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
     return { kind: "picker", view: allowModal(nonce, selected, channelThreads), nonce };
   };
 
-  const open = async (person: Person, triggerId: string, label: string, viewOf: () => Promise<Opened>) => {
-    if (monotonic() < openBlockedUntil || !takeSlot(opens, person)) {
+  const open = async (person: Person, triggerId: string, label: string, viewOf: () => Promise<Opened>, { mayNeedNoView = false } = {}) => {
+    if ((!mayNeedNoView && monotonic() < openBlockedUntil) || !takeSlot(opens, person)) {
       counts.wrote(label, "limited");
       return answer(200);
     }
@@ -739,7 +739,7 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
         const click = dmForwardClickOf(payload, team);
         if (!click) return answer(400);
         const { recentIndex } = click;
-        return recentIndex === undefined ? open(click.person, click.triggerId, "dmForwardModal", () => dmForwardViewFor(click)) : open(click.person, click.triggerId, "dmForwardSend", () => dmForwardSendFor(click, recentIndex));
+        return recentIndex === undefined ? open(click.person, click.triggerId, "dmForwardModal", () => dmForwardViewFor(click)) : open(click.person, click.triggerId, "dmForwardSend", () => dmForwardSendFor(click, recentIndex), { mayNeedNoView: true });
       }
       if (mute.handles(payload)) return mute.click(payload);
       if (channelPosts.handles(payload)) return channelPosts.click(payload);

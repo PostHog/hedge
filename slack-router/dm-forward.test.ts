@@ -363,7 +363,7 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
     expect((await openPicker(one, oldest)).blocks[0]).toMatchObject({ text: { text: "This request expired. Forward the message to Hedge again." } });
   });
 
-  test("offers one-click buttons for the last two open targets of either surface, sends with the DM note and no modal, and refuses a stale, closed, foreign, or offline click with the modal", async () => {
+  test("offers one-click buttons for the last two open targets of either surface, sends with the DM note and no modal, also while modal opens back off, and refuses a stale, closed, foreign, or offline click with the modal", async () => {
     const one = await setup();
     const hub = await shortcutHub(one);
     const deployThread = "ABCDEFGHIJKLMNOPQRSTUVWX";
@@ -403,6 +403,8 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
     expect((await modalOf(sendClick(person.user, offered.buttonValue, 1))).blocks[0]).toMatchObject({ text: { text: "Your Hedge hub is offline. Start your hub and try again." } });
     const back = await shortcutHub(one);
 
+    one.slackApi.answerBot("views.open", {}, 429, { "retry-after": "30" });
+    expect((await one.slack.interact(messageShortcut(team, person.user, {}, { trigger_id: freshTrigger() }))).status).toBe(200);
     const viewsBefore = viewsOf(one).length;
     const sent = await arrivedAfter(one, () => one.slack.interact(sendClick(person.user, offered.buttonValue, 1)), "chat.update");
     expect(sent.status).toBe(200);
@@ -412,6 +414,7 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
     const delivered = await back.nextOf("event");
     expect(delivered.id).toBe(`shortcut:dm_${offered.buttonValue}`);
     expect(delivered.event).toMatchObject({ type: "hedge_route_to_thread", channel: sourceChannel, ts: sourceTs, target: deployThread, instruction: "please look" });
+    one.clock.advance(31_000);
     expect((await modalOf(sendClick(person.user, offered.buttonValue, 1))).blocks[0]).toMatchObject(expiredText);
 
     const closedOne = await forward(one, {}, person, undefined, { hub: back, options: [deploy] });
