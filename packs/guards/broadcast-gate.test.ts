@@ -162,7 +162,24 @@ test("a broadcast in a file or stdin that a command sends is refused, in the dir
   expect(await send(`wget -H --post-file=body.md https://api.github.com/repos/${repository}/issues/9/comments`)).toBeUndefined();
   expect(await send(`wget --user-agent -d --post-file=sub/body.md https://api.github.com/repos/${repository}/issues/9/comments`)).toContain("cannot tell which pull request");
   expect(await send(`dd if=sub/body.md | gh pr comment 9 --repo ${repository} -F -`)).toContain(`${repository}#9`);
-  expect(await send(`gh pr comment 9 --repo ${repository} --body-file missing.md`)).toContain("cannot read");
+  for (const command of [
+    `gh pr comment 9 --repo ${repository} --body-file missing.md`,
+    `gh pr comment 9 --repo ${repository} -F missing.md`,
+    `gh pr comment 9 --repo ${repository} --editor --body-file missing.md`,
+    `gh pr comment 9 --repo ${repository} -F - < missing.md`,
+    `gh api repos/${repository}/issues/9/comments -F body=@missing.md`,
+    `gh api repos/${repository}/issues/9/comments -Fbody=@missing.md`,
+    `gh api repos/${repository}/issues/9/comments --input missing.json`,
+    "curl -d @missing.json https://example.com",
+    "curl -F file=@missing.md https://example.com",
+    "curl -T missing.md https://example.com",
+    "wget --post-file=missing.md https://example.com",
+    "wget -H --post-file=missing.md https://example.com",
+  ]) expect(await send(command)).toContain("cannot read");
+  for (const command of [
+    `gh api repos/${repository}/issues/9/comments -F count=3`,
+    `gh pr comment 9 --repo ${repository} -F - <<'EOF'\nfine\nEOF`,
+  ]) expect(await send(command)).toBeUndefined();
   expect(await send("gh alias set sp - < missing.txt")).toBeUndefined();
   expect(await send(`gh pr comment 9 --repo ${repository} --body '-F is the body-file flag'`)).toBeUndefined();
   expect(await send(`gh pr comment 9 --repo ${repository} -b -Fmissing.md`)).toBeUndefined();
