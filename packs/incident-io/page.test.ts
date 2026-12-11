@@ -209,6 +209,20 @@ test("--help and -h print the usage and exit 0, and no flags at all print it and
     expect([help, ran.code, ran.output.split("\n")[0]]).toEqual([help, 0, "Usage: hedge page --key <key> --title <title> [--description <text>] [--source-url <url>] [--dry-run]"]);
   }
   expect(await hedge("page")).toMatchObject({ code: 2, output: expect.stringMatching(/^Usage: hedge page/) });
+  const usage = (await hedge("page", "--help")).output;
+  expect(usage).toContain("Each machine sends from its own saved source. With a hub, save it on the hub:\nthe next hedge apply on each other machine copies it.");
+  expect(usage).toEndWith("Exit 0: incident.io accepted the event. 1: it did not, the source is not set up,\nor the page-owner workflow is off. 2: wrong input.");
+});
+
+test("a saved source that is not JSON, has no token, or has a token with whitespace in it sends nothing and says what is wrong", async () => {
+  const { home, hedge, setup } = solo();
+  await setup(closedPort());
+  const url = `https://api.incident.io/v2/alert_events/http/${sourceId}`;
+  const cases = [["not a source", "is not readable"], [JSON.stringify({ url }), "has no URL or no token"], [JSON.stringify({ url, token: "" }), "has no URL or no token"], [JSON.stringify({ url, token: `${token} x` }), "has no URL or no token"]];
+  for (const [saved, problem] of cases) {
+    writeFileSync(storeFile(home), saved!, { mode: 0o600 });
+    expect(await hedge(...fire)).toEqual({ code: 1, output: `hedge page: the saved alert source ${problem}. Save it again: hedge page setup <alert source URL> < <token file>` });
+  }
 });
 
 test("wrong input exits 2 before it reads the source", async () => {
