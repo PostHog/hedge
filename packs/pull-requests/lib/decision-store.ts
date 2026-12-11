@@ -38,7 +38,7 @@ export async function run(command: string[], options: { env: Env; timeoutMs: num
 }
 
 const textLines = (text: string) => text.split("\n").filter((entry) => entry.trim() !== "");
-const lastLine = (text: string) => text.trim().split("\n").at(-1) ?? "";
+const gitError = (text: string) => text.split("\n").map((entry) => entry.trim()).find((entry) => entry !== "" && !entry.startsWith("To ")) ?? "";
 const joined = (base: string, added: string[]) => `${base}${base === "" || base.endsWith("\n") ? "" : "\n"}${added.map((entry) => `${entry}\n`).join("")}`;
 const isEvent = (entry: string) => parseEvents(entry).length === 1;
 
@@ -61,7 +61,7 @@ export function ledgerRepo(context: StoreContext) {
     const fetched = await git(["fetch", "--quiet", "--no-tags", context.remote, `+${branchRef}:${branchRef}`], timeoutMs);
     if (fetched.code === 0) return void (await writeFile(fetchedPath, now().toISOString()));
     if (/couldn't find remote ref/i.test(fetched.stderr)) return { missing: true, why: `${context.remote} has no ${ledgerBranch} branch yet: run hedge decision migrate on the hub` };
-    return { missing: false, why: `could not fetch ${context.remote}: ${lastLine(fetched.stderr)}` };
+    return { missing: false, why: `could not fetch ${context.remote}: ${gitError(fetched.stderr)}` };
   }
 
   async function lastFetched() {
@@ -73,16 +73,16 @@ export function ledgerRepo(context: StoreContext) {
   async function snapshot(): Promise<{ parent?: string; text: string }> {
     const parsed = await git(["rev-parse", "--verify", "--quiet", branchRef], readDeadline);
     if (parsed.code === 1 && parsed.stdout.trim() === "") return { text: "" };
-    if (parsed.code !== 0) throw new LedgerUnavailable(`The shared decision ledger cannot be read: git rev-parse failed: ${lastLine(parsed.stderr)}`);
+    if (parsed.code !== 0) throw new LedgerUnavailable(`The shared decision ledger cannot be read: git rev-parse failed: ${gitError(parsed.stderr)}`);
     const parent = parsed.stdout.trim();
     const blob = await git(["cat-file", "blob", `${parent}:${sharedFile}`], readDeadline);
-    if (blob.code !== 0) throw new LedgerUnavailable(`The shared decision ledger cannot be read: git cat-file failed: ${lastLine(blob.stderr)}`);
+    if (blob.code !== 0) throw new LedgerUnavailable(`The shared decision ledger cannot be read: git cat-file failed: ${gitError(blob.stderr)}`);
     return { parent, text: blob.stdout };
   }
 
   async function must(args: string[], timeoutMs: number, input?: string) {
     const result = await git(args, timeoutMs, input);
-    if (result.code !== 0) throw new Error(`git ${args[0]} failed: ${lastLine(result.stderr || result.stdout)}`);
+    if (result.code !== 0) throw new Error(`git ${args[0]} failed: ${gitError(result.stderr || result.stdout)}`);
     return result.stdout.trim();
   }
 
@@ -94,7 +94,7 @@ export function ledgerRepo(context: StoreContext) {
 
   async function push(made: string, parent: string | undefined, timeoutMs: number) {
     const pushed = await git(["push", "--quiet", context.remote, `${made}:${branchRef}`], timeoutMs);
-    if (pushed.code !== 0) return lastLine(pushed.stderr);
+    if (pushed.code !== 0) return gitError(pushed.stderr);
     await git(["update-ref", branchRef, made, ...(parent ? [parent] : [])], timeoutMs);
     return undefined;
   }
