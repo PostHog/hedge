@@ -411,6 +411,32 @@ test("a fetch time just after the clock still fails closed when the clock passes
   await expect(node.ledger.read()).rejects.toThrow("after this machine's clock");
 });
 
+test("a copy that passes one day old during the failed fetch fails closed", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, `${line(gate(1, "hub"))}\n`);
+  await shared.migrate();
+  const node = shared.machine("node");
+  expect(await node.ledger.read()).toEqual([gate(1, "hub")]);
+
+  shared.clock.at += 24 * 3600_000 - 3_000;
+  shared.clock.step = 2_000;
+  shared.unreachable();
+  await expect(node.ledger.read()).rejects.toThrow("more than a day");
+});
+
+test("a clock that moves back before the fetch time during the failed fetch fails closed", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, `${line(gate(1, "hub"))}\n`);
+  await shared.migrate();
+  const node = shared.machine("node");
+  expect(await node.ledger.read()).toEqual([gate(1, "hub")]);
+
+  shared.clock.at += 63_000;
+  shared.clock.step = -32_000;
+  shared.unreachable();
+  await expect(node.ledger.read()).rejects.toThrow("after this machine's clock");
+});
+
 test("an interrupt of Hedge during a git call ends the call's process group and still ends Hedge", async () => {
   const folder = fixture("hedge-decision-interrupt-");
   const [ready, gone] = [join(folder, "ready"), join(folder, "gone")];

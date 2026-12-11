@@ -12,7 +12,9 @@ const hubMirror = /^approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?$/;
 const migratedLedger = /^decisions\.jsonl\.(?:migrated|late-.*)$/;
 const isLedgerFile = (name: string) => ledgerFiles.has(name) || hubMirror.test(name) || migratedLedger.test(name);
 const guardedFolders = ["logs/mode-ledger", "source-inspections", "decisions"];
-const namedFolder = /(?:^|\/)(?:mode-ledger|source-inspections)(?:\/|$)|(?:(?:^|=)\$[^/]*|\.local\/+state)\/+hedge\/+decisions(?:\/|$)/;
+const namedFolder = /(?:^|\/)(?:mode-ledger|source-inspections)(?:\/|$)|\.local\/+state\/+hedge\/+decisions(?:\/|$)/;
+const decisionsFolder = /(?:^|\/)hedge\/+decisions(?:\/|$)/;
+const expansion = /[$`]/;
 const machinePattern = /(?:^|\/)\.config\/+hedge\/+machine\.json$/;
 const statePattern = /(?:^|\/)(?:\.local\/state\/hedge\/(?:decisions\.jsonl|approved-sources\.(?:jsonl|lock)|approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?|decisions\.jsonl\.(?:migrated|late-[^/]*)|logs\/mode-ledger(?:\/.*)?|decisions(?:\/.*)?|source-inspections(?:\/.*)?)|\.config\/hedge\/machine\.json)$/;
 const readers = new Set(["cat", "head", "tail", "grep", "jq", "wc", "diff", "stat", "ls"]);
@@ -42,7 +44,7 @@ const ledgerAppendCall = "--ledger-append";
 const namesLedger = (word: string) =>
   isLedgerFile(basename(word)) || namedFolder.test(word) || machinePattern.test(word);
 const wordsOf = (text: string) => text.split(/[\s;&|<>'"`()=]+/);
-const mentionsLedger = (text: string) => wordsOf(text).some(namesLedger);
+const mentionsLedger = (text: string) => wordsOf(text).some((word) => namesLedger(word) || (expansion.test(text) && decisionsFolder.test(word)));
 const mentionsLedgerAppend = (text: string) => wordsOf(text).includes(ledgerAppendCall);
 
 function compact(path: string): string {
