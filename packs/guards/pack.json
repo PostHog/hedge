@@ -79,7 +79,7 @@
       "name": "Broadcast gate",
       "default": true,
       "sentence": "An agent asks the approval bot to broadcast a pull request to people for approval only after you said yes to that pull request on a question card in the same T3 thread, in every mode, mode full included.",
-      "risk": "The gate refuses any shell command or MCP call whose text names the bot's allow-broadcast option, also when the call only writes about it, such as a pull request description. The refusal says to write it in other words."
+      "risk": "The gate refuses a shell command or MCP call that names the bot's allow-broadcast option but no single pull request, also when the call only writes about the option, such as a pull request description. It also refuses a comment whose body file it cannot read. The refusal says how to write the call."
     },
     {
       "id": "git-allowlist",
