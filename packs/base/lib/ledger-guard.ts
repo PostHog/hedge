@@ -44,7 +44,12 @@ const ledgerAppendCall = "--ledger-append";
 const namesLedger = (word: string) =>
   isLedgerFile(basename(word)) || word.split("/").some((part) => guardedFolderNames.has(part)) || machinePattern.test(word);
 const wordsOf = (text: string) => text.split(/[\s;&|<>'"`()=]+/);
-const mentionsLedger = (text: string) => wordsOf(text).some((word) => namesLedger(word) || (expansion.test(text) && decisionsFolder.test(normalize(word))));
+const mentionsLedger = (text: string) => {
+  const words = wordsOf(text);
+  const expands = expansion.test(text);
+  const script = words.length > 1;
+  return words.some((word) => namesLedger(word) || (expands && decisionsFolder.test(normalize(word))) || (script && statePattern.test(normalize(word))));
+};
 const mentionsLedgerAppend = (text: string) => wordsOf(text).includes(ledgerAppendCall);
 
 function compact(path: string): string {
