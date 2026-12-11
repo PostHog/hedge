@@ -26,6 +26,7 @@ const savedKept = 1000;
 const threadsKept = 500;
 const handledKept = 10_000;
 export const pendingShortcutsKept = 50;
+const sentThreadsKept = 1_000;
 const wisprLookAfter = 30 * 60_000;
 export const followMinutes = 10;
 
@@ -56,8 +57,9 @@ export type PendingShortcut = {
 };
 type State = {
   handled: Record<string, number>; pending: Record<string, Pending>; followed: Record<string, Followed>; saved?: Record<string, Saved>; next?: number; replyTokens?: ReplyTokens; tokenSeq?: number;
-  upgraded?: Record<string, number>; threads?: Record<string, SteeredThread>; pendingShortcuts?: Record<string, PendingShortcut>;
+  upgraded?: Record<string, number>; threads?: Record<string, SteeredThread>; pendingShortcuts?: Record<string, PendingShortcut>; sentThreads?: Record<string, SentThread>;
 };
+type SentThread = { latestTs: string; at: number };
 export type Started = { threadId: string; url?: string; where: string };
 export type TriggerDeps = {
   owner: Owner;
@@ -415,6 +417,24 @@ export function revokeAllowTokenHash(path: string, hash: string) {
   issuedAt(path).delete(hash);
 }
 
+const sentThreadKey = (target: string, channel: string, rootTs: string) => `${target}:${channel}:${rootTs}`;
+
+export const threadSentUpTo = (path: string, target: string, channel: string, rootTs: string, now: number): string | undefined => {
+  const sent = readState(path).sentThreads?.[sentThreadKey(target, channel, rootTs)];
+  return sent && now - sent.at <= keepFor ? sent.latestTs : undefined;
+};
+
+export function markThreadSent(path: string, target: string, channel: string, rootTs: string, latestTs: string, now: number) {
+  updateState(path, (state) => {
+    const kept = Object.entries({ ...state.sentThreads, [sentThreadKey(target, channel, rootTs)]: { latestTs, at: now } })
+      .filter(([, sent]) => now - sent.at <= keepFor)
+      .sort((one, other) => other[1].at - one[1].at)
+      .slice(0, sentThreadsKept);
+    if (kept.length) state.sentThreads = Object.fromEntries(kept);
+    else delete state.sentThreads;
+  });
+}
+
 export function finishShortcut(path: string, eventId: string, now: number) {
   updateState(path, (state) => {
     const { [eventId]: _, ...kept } = state.pendingShortcuts ?? {};
@@ -638,7 +658,7 @@ async function sendTo(trigger: Trigger, key: string, deps: TriggerDeps, { messag
       return false;
     });
     if (!current) return { gone: "the owner marked a newer revision of the message" };
-    const text = followUp(deps.owner, trigger, message.text ?? "", permalink, read, reply, levelOf(deps), deps.router.statusRetire?.() === true);
+    const text = followUp(deps.owner, trigger, message.text ?? "", permalink, reply, levelOf(deps), deps.router.statusRetire?.() === true);
     answer = await send({ where: chosen.where, threadId: chosen.threadId, commandId: prepared.commandId, text }).catch((error: Error) => ({ failed: error.message }));
     const previousStatusKey = "sent" in answer ? readState(deps.statePath).threads?.[threadKey]?.statusKey : undefined;
     if ("sent" in answer && answer.sent !== "reopened" && answer.sent !== "closed" && trigger.eventId && isStatusKey(previousStatusKey) && previousStatusKey !== chosen.statusKey && deps.router.statusRetire?.() === true && deps.router.visibleReplies?.() === true && !deps.stop?.aborted) {
@@ -1254,9 +1274,29 @@ export function prompt(owner: Owner, trigger: Trigger, text: string, permalink: 
   return `${lead}${asData(owner, trigger, text, promptLimit - lead.length - context.length)}${context}`;
 }
 
-export function followUp(owner: Owner, trigger: Trigger, text: string, permalink: string, thread: Read, reply?: ReplyGrant, level: Verbosity = "quiet", retiresStatus = false): string {
-  const newest = reply ? "\n\nThis follow-up has a new reply token. Use it for any Slack reply from now on, not the token of an earlier message." : "";
-  const context = `${newest}${slackContext(owner, trigger, permalink, thread, reply, level, undefined, retiresStatus)}`;
+function newTokenHow({ token, expiresAt }: ReplyGrant, level: Verbosity, retiresStatus: boolean): string {
+  const tokenFile = `~/${replyTokenFolder}/${randomBytes(8).toString("hex")}.txt`;
+  const commands = [
+    `hedge slack-reply --token-file ${tokenFile} < slack-reply-${randomBytes(8).toString("hex")}.md`,
+    ...(level === "updates" ? [`hedge slack-reply react <emoji> --token-file ${tokenFile}`] : []),
+    ...(level === "live" ? [`hedge slack-reply status --token-file ${tokenFile} < slack-status-${randomBytes(8).toString("hex")}.md`] : []),
+  ];
+  const keepsStatus = level === "live" && !retiresStatus ? " A reply keeps the live status message here, so write a final status before you finish." : "";
+  return `
+
+This follow-up has a new reply token. Your reply token is ${token}. It works until ${new Date(expiresAt).toISOString()}. Save it to the new file ${tokenFile} with your file tool, and use that file from now on instead of the token file of an earlier message. slack.verbosity is ${level}.${keepsStatus} Write each post to the new file its command names, with your file tool, then run:
+
+\`\`\`sh
+${commands.join("\n")}
+\`\`\`
+
+Follow the slack-reply skill for every rule.`;
+}
+
+const unanswered = (owner: Owner) => `\n\nInvestigate first and report what you found. Ask ${owner.name} before anything other people see: Slack messages, GitHub comments, pushes, or PRs.`;
+
+export function followUp(owner: Owner, trigger: Trigger, text: string, permalink: string, reply?: ReplyGrant, level: Verbosity = "quiet", retiresStatus = false): string {
+  const context = `\n\nSlack message: ${permalink} (message_ts ${trigger.ts})${reply ? newTokenHow(reply, level, retiresStatus) : unanswered(owner)}`;
   if (trigger.kind === "message") return `${owner.name} wrote a follow-up to your task in its Slack thread. It is part of your task:\n\n> ${text.replaceAll("\n", "\n> ")}${context}`;
   const lead = `${byMention(trigger) ? `${appMention(owner)} It is in the Slack thread of your task.` : `${owner.name} reacted with :${owner.emoji}: to another message in the Slack thread of your task.`} Look into what that message raises for your task.`;
   return `${lead}${asData(owner, trigger, text, promptLimit - lead.length - context.length)}${context}`;
@@ -1380,6 +1420,7 @@ const isPendingShortcut = (entry: Record<string, unknown>) =>
   && typeof entry.since === "number" && Number.isFinite(entry.since) && (entry.dispatched === undefined || entry.dispatched === true)
   && optionalText(entry.messageHash) && optionalText(entry.instruction) && optionalText(entry.routeKind) && optionalText(entry.threadTitle) && optionalText(entry.threadUrl)
   && (entry.kind === undefined ? allowFields.every((field) => entry[field] === undefined) : entry.kind === "allow" && isAllowShortcut(entry));
+const isSentThread = (entry: Record<string, unknown>) => isSlackTs(entry.latestTs) && typeof entry.at === "number" && Number.isFinite(entry.at);
 const isOwned = (entry: Record<string, unknown>) => !!(entry.markedBy && entry.markedTeam && entry.startedAt && entry.source && entry.capturedHash);
 const keptWhere = <T>(entries: Record<string, Record<string, unknown>>, keep: (entry: Record<string, unknown>) => boolean) => Object.fromEntries(Object.entries(entries).filter(([, entry]) => keep(entry))) as Record<string, T>;
 const droppedWhere = (entries: Record<string, Record<string, unknown>>, keep: (entry: Record<string, unknown>) => boolean) => Object.keys(entries).filter((key) => !keep(entries[key]!));
@@ -1427,6 +1468,7 @@ function readStateAndPlain(path: string, persist = true): { state: State; plain:
   const upgraded = numbersIn(state.upgraded);
   const threads = keptWhere<SteeredThread>(recordsIn(state.threads), isSteered);
   const pendingShortcuts = Object.fromEntries(Object.entries(keptWhere<PendingShortcut>(recordsIn(state.pendingShortcuts), isPendingShortcut)).filter(([eventId, entry]) => entry.eventId === eventId));
+  const sentThreads = keptWhere<SentThread>(recordsIn(state.sentThreads), isSentThread);
   const read: State = {
     handled: numbersIn(state.handled),
     pending,
@@ -1438,6 +1480,7 @@ function readStateAndPlain(path: string, persist = true): { state: State; plain:
     ...(Object.keys(upgraded).length ? { upgraded } : {}),
     ...(Object.keys(threads).length ? { threads } : {}),
     ...(Object.keys(pendingShortcuts).length ? { pendingShortcuts } : {}),
+    ...(Object.keys(sentThreads).length ? { sentThreads } : {}),
   };
   if (plain.size && persist) writeState(path, read);
   return { state: read, plain, readable: !unreadable && !missing };
