@@ -734,6 +734,15 @@ describe("the selected message that Hedge reads from Slack itself", () => {
     expect(verified).toMatchObject({ message: { permalink: permalinkOf({ channel, ts }) } });
   });
 
+  test("also knows the text a forward of the message shows, which Slack ends with a link to each message the original unfurls", async () => {
+    const verified = await verifiedMessage(slackAnswering(unfurling()), channel, ts);
+    expect(verified).toMatchObject({ message: { text: forwardOfUnfurl.original.message.text, seen: hashOf(forwardOfUnfurl.original.message.text), forwardSeen: hashOf(forwardOfUnfurl.share.text) } });
+    expect(await verifiedMessage(slackAnswering(humanMessage()), channel, ts)).not.toHaveProperty("message.forwardSeen");
+    const unlinked = unfurling();
+    delete unlinked.message.attachments[0].from_url;
+    expect(await verifiedMessage(slackAnswering(unlinked), channel, ts)).not.toHaveProperty("message.forwardSeen");
+  });
+
   test("ignores a thread the router named, and a thread_ts after the message", async () => {
     expect(await verifiedMessage(slackAnswering(humanMessage({ thread_ts: "1700000009.000100" })), channel, ts)).toMatchObject({ message: { rootTs: ts } });
     expect(await verifiedMessage(slackAnswering(humanMessage({ thread_ts: ts })), channel, ts)).not.toHaveProperty("message.threadTs");
