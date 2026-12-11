@@ -156,7 +156,7 @@ test("a broadcast in a file or stdin that a command sends is refused, in the dir
   expect(await send("gh alias set sp - < missing.txt")).toBeUndefined();
   expect(await send(`gh pr comment 9 --repo ${repository} --body '-F is the body-file flag'`)).toBeUndefined();
   expect(await send(`gh pr comment 9 --repo ${repository} -b -Fmissing.md`)).toBeUndefined();
-  expect(await send("curl -H '-dX: @missing.md' https://example.com")).toBeUndefined();
+  expect(await send("curl -H '-Tmissing.md' https://example.com")).toBeUndefined();
 });
 
 test("without a T3 thread, or when T3 fails or does not answer in time, the broadcast is refused", async () => {
