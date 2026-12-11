@@ -54,7 +54,7 @@ describe("the command runner", () => {
     const ready = join(temp.make("fifo-"), "ready");
     expect(Bun.spawnSync(["mkfifo", ready]).exitCode).toBe(0);
     const deadline = new AbortController();
-    const leave = 'const away = Bun.spawn(["sleep", "30"], { detached: true, stdout: "inherit", stderr: "inherit" }); await Bun.write(Bun.env.READY, `${away.pid}`);';
+    const leave = 'const away = Bun.spawn(["sleep", "30"], { detached: true, stdout: "inherit", stderr: "inherit" }); require("node:fs").writeFileSync(Bun.env.READY, `${away.pid}`);';
     const before = process.env.READY;
     process.env.READY = ready;
     const running = spawnRunner([process.execPath, "-e", leave], { signal: deadline.signal });
