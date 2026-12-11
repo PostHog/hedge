@@ -42,7 +42,7 @@ function saidIn(messages: string): Said[] {
 
 export const replyCountOf = (material: string) => material.split("\n").filter((line) => opensReply.test(line)).length;
 
-const replyBlocksOf = (material: string) => material.split(/\n(?=--- Reply \d+ of \d+ ---\n)/).slice(1).map((block) => block.trimEnd());
+const replyBlocksOf = (material: string) => material.split(/\n(?=--- Reply \d+ of \d+ ---\n)/).filter((block) => opensReply.test(block.split("\n")[0]!)).map((block) => block.trimEnd());
 const tsOf = (block: string) => block.split("\n").find((line) => stamp.test(line))?.slice("Message TS: ".length);
 
 export const repliesAfter = (material: string, ts: string) => replyBlocksOf(material).filter((block) => Number(tsOf(block) ?? 0) > Number(ts)).join("\n\n");

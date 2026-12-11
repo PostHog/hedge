@@ -14,7 +14,7 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   skill.
 - Send to Hedge thread sends a Slack thread to a T3 thread once. A later
   send from the same Slack thread to the same T3 thread carries only the
-  replies that came after the last send.
+  replies after the last reply it sent in full.
 - Send to Hedge thread now sends a message that you wrote yourself as your
   words, not as fenced data. A message that an app or a bot posted under your
   member ID stays data, and so does every message that someone else wrote.

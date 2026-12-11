@@ -426,7 +426,10 @@ export const threadSentUpTo = (path: string, target: string, channel: string, ro
 
 export function markThreadSent(path: string, target: string, channel: string, rootTs: string, latestTs: string, now: number) {
   updateState(path, (state) => {
-    const kept = Object.entries({ ...state.sentThreads, [sentThreadKey(target, channel, rootTs)]: { latestTs, at: now } })
+    const key = sentThreadKey(target, channel, rootTs);
+    const earlier = state.sentThreads?.[key];
+    const newest = earlier && now - earlier.at <= keepFor && Number(earlier.latestTs) > Number(latestTs) ? earlier.latestTs : latestTs;
+    const kept = Object.entries({ ...state.sentThreads, [key]: { latestTs: newest, at: now } })
       .filter(([, sent]) => now - sent.at <= keepFor)
       .sort((one, other) => other[1].at - one[1].at)
       .slice(0, sentThreadsKept);
