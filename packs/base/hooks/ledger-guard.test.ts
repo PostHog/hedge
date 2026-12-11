@@ -221,6 +221,8 @@ describe("the Base ledger guard on shell calls", () => {
     "sh -c 'cd ~/.local/state/hedge; rm decisions.jsonl.late-1'",
     'printf x >> "${XDG_STATE_HOME}/hedge/decisions/pending.jsonl"',
     "git --git-dir=$state/hedge/decisions/repo update-ref refs/heads/hedge-decisions HEAD~1",
+    "rm -rf ~/.local/state/hedge/decision?",
+    "printf x > ~/.local/state/hedge/decisi*/pending.jsonl",
     "rm ~/.local/state/hedge/decisions.jsonl.*",
     "mv ~/.local/state/hedge/decisions.jsonl.[m]igrated /tmp/old.jsonl",
     "rm ~/.local/state/hedge/decisions.jsonl.l*",
