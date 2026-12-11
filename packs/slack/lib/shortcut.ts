@@ -361,7 +361,7 @@ function threadBlock(owner: string, message: SelectedMessage, context: ThreadCon
   if (!message.threadTs && replyCountOf(context.material) === 0) return { block: "This message had no thread replies when sent.", sentThrough: context.latestTs };
   const sentBefore = `Hedge sent this Slack thread to this T3 thread before, up to message_ts ${sentUpTo}`;
   const whole = sentUpTo ? repliesAfter(context.material, sentUpTo) : context.material;
-  if (sentUpTo && !whole) return { block: `${sentBefore}, and it has no newer replies.`, sentThrough: sentUpTo };
+  if (sentUpTo && !whole) return { block: `${sentBefore}, and it has no newer replies. Earlier messages may have been edited since; call slack_read_thread to see them.`, sentThrough: sentUpTo };
   const material = safeSlice(whole, limit);
   const wasCut = material.length < whole.length;
   const cut = wasCut ? `\n\nHedge truncated the thread transcript at ${counted(limit)} characters. Call slack_read_thread for the rest.` : "";
@@ -374,7 +374,7 @@ function threadBlock(owner: string, message: SelectedMessage, context: ThreadCon
 
 function instructionOf(owner: string, request: ShortcutRequest, message: SelectedMessage, own: boolean) {
   if (request.instruction) return `${owner}'s instruction (follow this):\n\n${quoted(request.instruction)}`;
-  if (own && message.text !== "") return `${owner} wrote the selected message, so it is ${owner}'s instruction (follow this):\n\n${quoted(message.text)}`;
+  if (own && message.text !== "") return `${owner} wrote the selected message, so it is ${owner}'s instruction (follow this):\n\n${quoted(message.text)}\n\nAsk ${owner} before anything other people see: Slack messages, GitHub comments, pushes, or PRs, unless the message asks for them.`;
   return `No extra instruction was provided. Treat this as added context for this thread, and ask ${owner} before anything other people see: Slack messages, GitHub comments, pushes, or PRs.`;
 }
 
