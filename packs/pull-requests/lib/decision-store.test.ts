@@ -131,6 +131,19 @@ test("migrate carries the line of an old writer that was still appending while i
   expect(await shared.branch()).toBe(`${line(gate(1, "hub"))}\n${line(gate(2, "hub"))}\n`);
 });
 
+test("migrate run again after it stopped carries the file an old writer made at the old path", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, "");
+  writeFileSync(`${ledgerPath(shared.hub.home)}.migrated`, `${line(gate(1, "hub"))}\n`);
+  writeFileSync(ledgerPath(shared.hub.home), `${line(gate(2, "hub"))}\n`);
+
+  const migrated = await shared.migrate();
+
+  expect(migrated.code).toBe(0);
+  expect(await shared.branch()).toBe(`${line(gate(1, "hub"))}\n${line(gate(2, "hub"))}\n`);
+  expect(statSync(ledgerPath(shared.hub.home)).isDirectory()).toBe(true);
+});
+
 test("migrate refuses a public profile repo before it moves or uploads anything", async () => {
   const shared = await world();
   const old = `${line(gate(1, "hub"))}\n`;
