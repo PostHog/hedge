@@ -309,6 +309,15 @@ test("migrate --check exits 1 on the hub until its file is fenced and the branch
   expect((await command(node.home, shared.env, "migrate", "--check")).code).toBe(0);
   await shared.migrate();
   expect((await command(shared.hub.home, shared.env, "migrate", "--check")).code).toBe(0);
+
+  rmSync(ledgerPath(shared.hub.home), { recursive: true });
+  legacy(shared.hub.home, "");
+  expect((await command(shared.hub.home, shared.env, "migrate", "--check")).code).toBe(1);
+
+  rmSync(ledgerPath(shared.hub.home));
+  mkdirSync(ledgerPath(shared.hub.home));
+  rmSync(join(ledgerPath(shared.hub.home), "..", "decisions", "repo"), { recursive: true });
+  expect((await command(shared.hub.home, shared.env, "migrate", "--check")).code).toBe(1);
 });
 
 test("a gate pass is not shared when a decision lands on the branch after the gate read it, and another PR's gate result does not stop it", async () => {
