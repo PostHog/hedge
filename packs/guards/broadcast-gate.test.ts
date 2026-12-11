@@ -71,7 +71,7 @@ test("every broadcast route is refused without the user's card, and the refusal 
 
 test("a stamp without a broadcast, or with it turned off, goes out without reading T3", async () => {
   const at = { ...where(), verify: async () => { throw new Error("T3 was read"); } };
-  for (const call of [shell(`gh pr comment 9 --repo ${repository} --body '@posthog stamp'`), exec({ repository, pr_number: 9 }), exec({ repository, pr_number: 9, allow_broadcast: false }), direct({ repository, pr_number: 9, allow_broadcast: false, note: "no allow_broadcast" })]) {
+  for (const call of [shell(`gh pr comment 9 --repo ${repository} --body '@posthog stamp'`), shell("echo 'unclosed"), exec({ repository, pr_number: 9 }), exec({ repository, pr_number: 9, allow_broadcast: false }), direct({ repository, pr_number: 9, allow_broadcast: false, note: "no allow_broadcast" })]) {
     expect(await broadcastGate(call, at)).toBeUndefined();
   }
 });
@@ -102,6 +102,8 @@ test("a call that names the option but no single pull request is refused even wi
     shell(`git commit -m 'gate allow_broadcast' && gh pr view 9 --repo ${repository}`),
     shell(`gh pr comment 9 --repo ${repository} --body '@posthog stamp --allow-broadcast' && gh pr view 9 --repo ${repository}`),
     shell(`gh pr comment 9 --repo ${repository} --body "@posthog stamp --allow-broadcast`),
+    shell(`gh pr comment 9 --repo ${repository} --body-file "$(cat <(echo body.md)`),
+    { tool_name: "mcp__hedge-hub__posthog-exec", tool_input: { command: `call code-review-approvals-runs-create {"repository":"${repository}","allow_\\u0062roadcast":true}` } },
     shell("echo '@posthog stamp --allow-broadcast' > note.md"),
     exec({ repository, allow_broadcast: true }),
     exec({ repository, pr_number: 9, "allow-broadcast": true }),

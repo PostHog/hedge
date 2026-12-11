@@ -24,6 +24,7 @@ const curlForms = new Set(["-F", "--form"]);
 const uploads = new Set(["-T", "--upload-file", "--post-file", "--body-file"]);
 const senders = new Set(["gh", "curl", "wget"]);
 const changesDir = new Set(["cd", "pushd"]);
+const sendsMaybe = /(?<![\w.-])(?:gh|curl|wget)(?![\w.-])/;
 
 const none: Broadcast = { kind: "none" };
 const unclear = (why: string): Broadcast => ({ kind: "unclear", why });
@@ -35,10 +36,10 @@ function pullOf(repository: unknown, pr: unknown): Target | undefined {
 }
 
 function mcpBroadcast(tool: string, input: Record<string, unknown>): Broadcast {
-  if (!flag.test(JSON.stringify(input))) return none;
   const exec = typeof input.command === "string" ? execCall.exec(input.command) : null;
   let request: unknown = input;
   if (exec) try { request = JSON.parse(exec[2]!); } catch { request = undefined; }
+  if (!flag.test(JSON.stringify(input)) && !flag.test(JSON.stringify(request ?? null))) return none;
   if (!stampTool.test(exec ? exec[1]! : tool) || typeof request !== "object" || request === null) return unclear("it is not a stamp request the guard can read");
   const fields = request as Record<string, unknown>;
   if (Object.keys(fields).some((key) => flag.test(key) && key !== "allow_broadcast")) return unclear("it spells the option's field in another way");
@@ -137,7 +138,7 @@ function directories(commands: Command[], cwd: string): string[] {
 function shellBroadcast(program: string, cwd: string): Broadcast {
   let commands: Command[];
   try { commands = commandsIn(program); }
-  catch { return flag.test(program) ? unclear("the guard cannot read the command") : none; }
+  catch { return flag.test(program) || sendsMaybe.test(program) ? unclear("the guard cannot read the command") : none; }
   const dirs = directories(commands, cwd);
   const sending = commands.flatMap((command, index) => senders.has(basename(command.name)) ? [{ command, dir: dirs[index]! }] : []);
   const payloads = sending.flatMap(({ command, dir }) => payloadFiles(command).map((file) => ({ file, text: readPayload(file, dir), posts: postsText(command) })));
