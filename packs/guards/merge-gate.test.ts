@@ -540,6 +540,12 @@ describe("the gate pass each layer needs", () => {
     expect(await risk(one(100), { ...deep, pullFor: async () => 100 })).toContain("loops back to #100");
   });
 
+  test("an unreadable ledger refuses a direct merge of a PR with no open layer, and names why", async () => {
+    const closed = { ...gate({ hubDown: true }), pull: async (): Promise<Pull> => ({ head, base: "main", defaultBranch: "main", open: false }) };
+    const merge: MergeIntent = { targets: [{ repository: "example/product", pr: 9, via: "gh pr merge", direct: { head } }] };
+    expect(await risk(merge, closed)).toContain("the decision ledger could not be read (EISDIR: illegal operation on a directory, read), so no gate pass counts");
+  });
+
   test("an unreadable ledger refuses a merge, since the ledger holds every gate pass and every gap an agent accepted", async () => {
     expect(await risk(one(9), gate({ hubDown: true }))).toContain("the decision ledger could not be read (EISDIR: illegal operation on a directory, read), so no gate pass counts, and the merge gate cannot tell whether an agent accepted a proof gap in example/product itself");
   });

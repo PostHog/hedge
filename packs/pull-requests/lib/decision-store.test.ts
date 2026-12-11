@@ -5,6 +5,7 @@ import { gitEnv } from "../../../src/testing/git.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
 import { cleanFixtures, fixture } from "./proof-testing.ts";
 import { decisionCommand } from "./decision-cli.ts";
+import { modeCommand } from "./mode-cli.ts";
 import { ledgerPath, localLedger, type GateResult } from "./decision-ledger.ts";
 import { changedUnderGate, decisionLedger, gitLedger, LedgerUnavailable, unsharedNote } from "./decision-store.ts";
 import { realIntentIO, sharedEvents } from "../../guards/lib/merge-gate.ts";
@@ -537,3 +538,25 @@ test("a ledger command that runs inside a git hook leaves the hook's repository 
   expect(await shared.git(hooked, "count-objects")).toBe("0 objects, 0 kilobytes");
 });
 
+test("the help of hedge decision and hedge mode says where the shared ledger lives, how a write is shared, and how old a read can be", async () => {
+  const home = fixture("hedge-decision-help-");
+  const decisionHelp = (await command(home, {}, "--help")).output.replace(/\s+/g, " ");
+  const modePrinted: string[] = [];
+  expect(await modeCommand(["--help"], { home, cwd: home, env: {}, print: (text) => modePrinted.push(text) })).toBe(0);
+  const modeHelp = modePrinted.join("\n").replace(/\s+/g, " ");
+
+  expect(decisionHelp).toContain("hedge decision migrate [--check] hedge decision sync The decision ledger");
+  expect(decisionHelp).toContain("In a Hedge with a hub, it is the file decisions.jsonl on the hedge-decisions branch of the private profile repo on GitHub, on every machine, the hub included.");
+  expect(decisionHelp).toContain("when GitHub cannot take them yet, the command says so, the lines count on this machine, and Hedge shares them at the next sync, within five minutes.");
+  expect(decisionHelp).toContain("A read fetches the branch when its copy is older than 30 seconds; when the fetch fails it reads that copy and says how old it is, and past a day it fails.");
+  expect(decisionHelp).toContain("that lapsed on a kind that stays open. list prints");
+  expect(decisionHelp).toContain("migrate runs on the hub, once. It moves the hub's decision ledger to the hedge-decisions branch of the private profile repo on GitHub, and refuses a profile repo that is not private before it moves anything.");
+  expect(decisionHelp).toContain("--check exits 0 once the hub's file is fenced and the fetched branch starts with its lines, and on every machine that is not a hub.");
+  expect(decisionHelp).toContain("sync shares the lines this machine has not shared yet and fetches the branch. A job runs it every five minutes. It exits 1 and says why when a line stays unshared.");
+  expect(modeHelp).toContain(`While GitHub cannot be reached, show reads this machine's copy of the decision ledger, up to a day old, and says how old it is on a last line that starts with "ledger:". While that lineage cannot be read, or the decision ledger cannot be read, the thread has no mode`);
+});
+
+test("usage counts hedge decision migrate and sync as subcommands of hedge decision", () => {
+  const pack = JSON.parse(readFileSync(join(import.meta.dir, "../pack.json"), "utf8")) as { subcommands: Record<string, string[]> };
+  expect(pack.subcommands.decision).toEqual(expect.arrayContaining(["migrate", "sync"]));
+});
