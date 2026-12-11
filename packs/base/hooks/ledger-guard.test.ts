@@ -227,6 +227,7 @@ describe("the Base ledger guard on shell calls", () => {
     'state=$HOME/.local/state; printf changed > "$state/hedge/./decisions/pending.jsonl"',
     'state=$HOME/.local/state; printf changed > "$state/hedge/x/../decisions/pending.jsonl"',
     `python3 -c "open('/home/someone/.local//state/hedge//decisions/pending.jsonl', 'a').write('x')"`,
+    `python3 -c "import os\nopen('/home/someone/.local/state/hedge/decisions/queue.lock', 'w')\nprint(1)"`,
     "rm -rf ~/.local/state/hedge/decision?",
     "printf x > ~/.local/state/hedge/decisi*/pending.jsonl",
     "rm ~/.local/state/hedge/decisions.jsonl.*",

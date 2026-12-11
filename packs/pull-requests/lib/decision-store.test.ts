@@ -424,6 +424,19 @@ test("a copy that passes one day old during the failed fetch fails closed", asyn
   await expect(node.ledger.read()).rejects.toThrow("more than a day");
 });
 
+test("a copy already past one day old stays untrusted when the clock moves back during the failed fetch", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, `${line(gate(1, "hub"))}\n`);
+  await shared.migrate();
+  const node = shared.machine("node");
+  expect(await node.ledger.read()).toEqual([gate(1, "hub")]);
+
+  shared.clock.at += 24 * 3600_000 + 6_000;
+  shared.clock.step = -4_000;
+  shared.unreachable();
+  await expect(node.ledger.read()).rejects.toThrow("more than a day");
+});
+
 test("a clock that moves back before the fetch time during the failed fetch fails closed", async () => {
   const shared = await world();
   legacy(shared.hub.home, `${line(gate(1, "hub"))}\n`);

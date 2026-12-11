@@ -168,7 +168,7 @@ export function gitLedger(context: StoreContext) {
     const after = now().getTime();
     if (fetched !== undefined && (at < fetched || after < fetched)) throw new LedgerUnavailable(`The shared decision ledger was last fetched at a time after this machine's clock, so Hedge cannot tell how old its copy is and does not trust it: ${failed.why}.`);
     if (fetched === undefined) throw new LedgerUnavailable(`The shared decision ledger cannot be read: ${failed.why}. Decisions recorded here stay on this machine until it can.`);
-    const age = after - fetched;
+    const age = Math.max(at, after) - fetched;
     if (age > staleAfter) throw new LedgerUnavailable(`The shared decision ledger was last fetched ${ago(age)} ago, more than a day, so Hedge does not trust it: ${failed.why}.`);
     context.notice?.(`Could not fetch the shared decision ledger, so this reads the copy fetched ${ago(age)} ago: ${failed.why}.`);
   }
