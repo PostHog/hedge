@@ -412,3 +412,44 @@ describe("the secret guard checks where a search can reach", () => {
     expect(guard("claude", call("Bash", { command }))?.hookSpecificOutput).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: expect.stringContaining(reason) });
   });
 });
+
+describe("the secret guard refuses an agent call of hedge hub-secret, which hands a pack's secret to a node's own apply", () => {
+  const remote = 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"; hedge hub-secret incident-io/source';
+  test.each([
+    ["Bash", { command: "hedge hub-secret incident-io/source" }],
+    ["Bash", { command: 'hedge "hub-secret" incident-io/source' }],
+    ["Bash", { command: "hedge 'hub'-secret incident-io/source" }],
+    ["Bash", { command: "hedge hub\\-secret incident-io/source" }],
+    ["Bash", { command: "hedge hub-sec''ret incident-io/source" }],
+    ["Bash", { command: "hedge $'hub\\x2dsecret' incident-io/source" }],
+    ["Bash", { command: "env HEDGE_PROFILE_DIR=/tmp/p hedge hub-secret incident-io/source" }],
+    ["Bash", { command: "sudo -u someone hedge hub-secret incident-io/source" }],
+    ["Bash", { command: "timeout 5 nohup hedge hub-secret incident-io/source" }],
+    ["Bash", { command: "bash -c 'hedge hub-secret incident-io/source'" }],
+    ["Bash", { command: 'eval "hedge hub-secret incident-io/source"' }],
+    ["Bash", { command: "echo $(hedge hub-secret incident-io/source)" }],
+    ["Bash", { command: "~/.local/bin/hedge hub-secret incident-io/source" }],
+    ["Bash", { command: '"$HOME/.local/share/hedge/engine/hedge" hub-secret incident-io/source' }],
+    ["Bash", { command: "sh ~/.local/share/hedge/engine/hedge hub-secret incident-io/source" }],
+    ["Bash", { command: "bun ~/.local/share/hedge/engine/src/cli.ts hub-secret incident-io/source" }],
+    ["Bash", { command: "ssh hub-1 hedge hub-secret incident-io/source" }],
+    ["Bash", { command: `ssh -T -o BatchMode=yes hub-1 '${remote}'` }],
+    ["Bash", { command: "coder ssh hub-1 -- hedge hub-secret incident-io/source" }],
+    ["Bash", { command: "ssh hub-1 sh <<'EOF'\nhedge hub-secret incident-io/source\nEOF" }],
+    ["Bash", { command: "echo 'hedge hub-secret incident-io/source' | ssh hub-1 sh" }],
+    ["exec_command", { cmd: "hedge hub-secret incident-io/source" }],
+    ["shell", { command: ["bash", "-lc", "ssh hub-1 hedge hub-secret incident-io/source"] }],
+  ])("refuses %s %j", (tool, input) => {
+    expect(refusal(toolCall(tool, input))).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: expect.stringContaining("hedge hub-secret") });
+  });
+
+  test.each([
+    "hedge page --key rollout-errors --title 'Errors over the tripwire'",
+    "hedge apply",
+    "hedge credential mcp-gateway/gateway node-2",
+    "bun test packs/base/hooks/hub-secrets.test.ts",
+    "cat packs/slack/lib/hub-secrets.ts",
+  ])("lets %j run", (command) => {
+    expect(guard("claude", toolCall("Bash", { command }))).toBeUndefined();
+  });
+});

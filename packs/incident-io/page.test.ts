@@ -81,26 +81,18 @@ function solo() {
   return { home, hedge, setup };
 }
 
-function linked(workflow = true, hubWorkflow = workflow) {
-  const copy = (on: boolean) => profile({ hub: "hub-1", devboxes: ["node-2"], workflows: { "page-owner": on } });
-  const shared = copy(workflow);
-  const nodeHome = machineHome(shared, { role: "devbox", coder: true, name: "node-2" });
-  const hubHome = machineHome(hubWorkflow === workflow ? shared : copy(hubWorkflow), { role: "linux", name: "hub-1" });
+function linked(workflow = true) {
+  const nodeHome = machineHome(profile({ hub: "hub-1", devboxes: ["node-2"], workflows: { "page-owner": workflow } }), { role: "devbox", coder: true, name: "node-2" });
   const bin = temp.make("bin-");
   const sshLog = join(bin, "ssh-args.log");
   const path = `${bin}:/usr/bin:/bin`;
-  mkdirSync(join(hubHome, ".local/share/hedge/engine"), { recursive: true });
-  writeFileSync(join(hubHome, ".local/share/hedge/engine/hedge"), `exec "${process.execPath}" "${cli}" "$@"\n`);
-  const reach = `for line; do :; done\nexec env HOME="${hubHome}" PATH="${path}" BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 sh -c "$line"`;
-  writeFileSync(join(bin, "ssh"), `#!/bin/sh\nfor word; do printf '%s\\n' "$word"; done >> "${sshLog}"\necho --- >> "${sshLog}"\n${reach}\n`, { mode: 0o755 });
-  const sshCalls = () => (existsSync(sshLog) ? readFileSync(sshLog, "utf8").split("---\n").filter(Boolean) : []);
+  symlinkSync(process.execPath, join(bin, "bun"));
+  writeFileSync(join(bin, "ssh"), `#!/bin/sh\necho "$@" >> "${sshLog}"\nexit 255\n`, { mode: 0o755 });
   return {
     nodeHome,
-    hubHome,
-    sshCalls,
+    sshCalls: () => (existsSync(sshLog) ? readFileSync(sshLog, "utf8").split("\n").filter(Boolean) : []),
     node: (...args: string[]) => spawnHedge(nodeHome, path, args),
     nodeSetup: (url: string) => spawnHedge(nodeHome, path, ["page", "setup", url], `${token}\n`),
-    hubSetup: (url: string) => spawnHedge(hubHome, path, ["page", "setup", url], `${token}\n`),
   };
 }
 
@@ -250,17 +242,12 @@ test("an accepted event with an empty answer still exits 0", async () => {
   expect(await hedge(...fire)).toEqual({ code: 0, output: "hedge page: sent rollout-errors. HTTP 202" });
 });
 
-test("with a hub, the hub's copy of the profile decides whether a page goes out, whatever the node's copy says", async () => {
+test("on a node, its own copy of the profile decides whether a page goes out", async () => {
   const incident = fakeIncidentIo();
-  const refusal = "hedge: hedge page belongs to the page-owner workflow, which is off. Turn it on with hedge packs --workflows page-owner=on.";
-  const hubOff = linked(true, false);
-  await hubOff.hubSetup(incident.url);
-  expect(await hubOff.node(...fire)).toEqual({ code: 1, output: refusal });
+  const off = linked(false);
+  expect(await off.node(...fire)).toEqual({ code: 1, output: "hedge: hedge page belongs to the page-owner workflow, which is off. Turn it on with hedge packs --workflows page-owner=on." });
   expect(incident.received).toEqual([]);
-  const hubOn = linked(false, true);
-  await hubOn.hubSetup(incident.url);
-  expect(await hubOn.node(...fire)).toEqual({ code: 0, output: "hedge page: sent rollout-errors. HTTP 202: accepted: Event accepted for processing" });
-  expect(incident.received).toHaveLength(1);
+  expect(off.sshCalls()).toEqual([]);
 });
 
 test("picking the pack turns paging on, with no workflow to switch on", async () => {
@@ -275,14 +262,12 @@ test("picking the pack turns paging on, with no workflow to switch on", async ()
   expect(incident.received).toHaveLength(1);
 });
 
-test("setup from a node saves the token on the hub over SSH standard input, never in ssh's arguments or the node's home", async () => {
+test("on a node whose ssh to the hub fails, setup saves the source on the node, and a page goes out from it without a call to the hub", async () => {
   const incident = fakeIncidentIo();
-  const { node, nodeSetup, nodeHome, hubHome, sshCalls } = linked();
+  const { node, nodeSetup, nodeHome, sshCalls } = linked();
   expect(await nodeSetup(incident.url)).toMatchObject({ code: 0 });
-  expect(await node(...fire)).toMatchObject({ code: 0 });
+  expect(await node(...fire)).toEqual({ code: 0, output: "hedge page: sent rollout-errors. HTTP 202: accepted: Event accepted for processing" });
   expect(incident.received).toHaveLength(1);
-  expect(sshCalls().filter((call) => call.includes(token))).toEqual([]);
-  expect(filesHolding(nodeHome, token)).toEqual([]);
-  expect(filesHolding(hubHome, token)).toEqual([storeFile(hubHome)]);
+  expect(sshCalls()).toEqual([]);
+  expect(filesHolding(nodeHome, token)).toEqual([storeFile(nodeHome)]);
 });
-

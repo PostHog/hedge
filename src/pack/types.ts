@@ -203,6 +203,7 @@ export type PackCode = {
   services: Record<string, (ctx: Context) => Promise<void>>;
   credentials: Record<string, (ctx: Context, node: string) => Promise<string>>;
   checks: Record<string, (ctx: Context) => Promise<boolean>>;
+  hubSecrets: Record<string, { workflow?: string; check(value: string): Promise<string | undefined> }>;
 };
 
 export type LoadedPack = { manifest: PackManifest; dir: string; code?: PackCode };

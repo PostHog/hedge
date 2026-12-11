@@ -17,9 +17,10 @@ The workflow, `page-owner`, starts on with the pack. Turn it on with
 `hedge packs --add incident-io`. Its
 [setup note](../packs/incident-io/SETUP.md) walks through the incident.io
 side. While the workflow is off, `hedge page` refuses to send, and the
-saved source stays. With a hub, the hub's copy of your profile decides. To
-stop all pages at once, turn the workflow off, then run `hedge update` on the
-hub. Otherwise the hub takes the change at its next `hedge update`.
+saved source stays. Each machine's own copy of your profile decides. To
+stop all pages at once, turn the workflow off, then run `hedge update` on
+each machine. Otherwise each machine takes the change at its next
+`hedge update`.
 
 ## Send and withdraw a page
 
@@ -47,8 +48,7 @@ The command prints the HTTP status and incident.io's `status`, `message`,
 and `errors`. Any 2xx answer means incident.io accepted the event. The live
 API answers `202` with status `accepted`, not the `success` that its docs
 show. The exit code is 0 when incident.io accepted the event, 1 when it did
-not, when the source is not set up, when the hub did not answer, or when the
-workflow is off, and 2 on wrong input. How urgently your phone rings comes
+not, when the source is not set up, or when the workflow is off, and 2 on wrong input. How urgently your phone rings comes
 from your own notification rules in the incident.io app.
 
 ## Where the token lives
@@ -68,18 +68,22 @@ source id, also not in an error that incident.io sends back.
 
 ## With a hub
 
-`hedge page` is a hub command. With a hub, it always runs on the hub, so the
-token lives in one place. On a node, `hedge page <flags>` runs on
-the hub over SSH and prints the hub's answer. `hedge page setup` sends the
-token to the hub on SSH standard input, never on a command line. Rotating
-the token changes one file. A hub never forwards the command again.
+`hedge page` runs on the machine where you type it, so a page goes out also
+when the hub is down or SSH cannot reach it. Save the source on the hub with
+`hedge page setup`. A node, or a Mac on a profile with a hub, that holds no
+valid source copies the hub's at its next `hedge apply`:
 
-**The hub is a single point of failure.** When SSH cannot reach the hub,
-`hedge page` exits 1 and says that ssh to the hub exited 255. When the hub
-answers SSH but hangs, the command does not finish. An agent that must not
-miss a page treats either as a failed page: it sends it once more, then
-tells you another way, such as a Slack message. The pack's instructions tell
-agents to do that.
+- Apply runs `hedge hub-secret incident-io/source` on the hub over SSH and
+  reads its answer without printing it.
+- It saves the answer only when the whole source is valid. When the copy
+  fails, it keeps what the machine has, and its finding names only why, such
+  as the exit code.
+- On the hub, `hedge hub-secret` refuses to print to a terminal. Hedge's
+  secret guard refuses an agent call of it.
+
+Hedge does not rotate the token on its own. To install a new one, run
+`hedge page setup` on each machine, or run it on the hub and delete a
+machine's saved source, so that its next `hedge apply` copies the hub's.
 
 ## Risks
 
@@ -92,9 +96,10 @@ agents to do that.
   every page. Check that neither does.
 - **The token can page you.** Anyone with the token can page you. To revoke
   it, rotate or delete the alert source in incident.io.
-- **Every machine of yours can page.** With a hub, any machine that reaches
-  the hub over SSH can page through it. That is the same trust as the hub's
-  other services.
+- **Every machine of yours holds the token.** With a hub, each machine that
+  runs `hedge apply` copies the source into its own secret store. Any
+  machine that reaches the hub over SSH can copy it. That is the same trust
+  as the hub's other services.
 
 ## What the pack does not use
 

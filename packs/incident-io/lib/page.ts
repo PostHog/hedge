@@ -22,10 +22,11 @@ source decides who is paged, not this command. Set it up to page only you.
 
 A value that starts with a dash goes after an equals sign: --description="-5% errors".
 
-With a hub, the command runs on the hub, so the token lives only there.
+Each machine sends from its own saved source. With a hub, save it on the hub:
+the next hedge apply on each other machine copies it.
 It prints the HTTP status and incident.io's answer, never the token or the URL.
 Exit 0: incident.io accepted the event. 1: it did not, the source is not set up,
-the hub did not answer, or the page-owner workflow is off. 2: wrong input.`;
+or the page-owner workflow is off. 2: wrong input.`;
 
 const setupLine = "hedge page setup <alert source URL> < <token file>";
 
@@ -51,19 +52,30 @@ function urlProblem(url: string): string | undefined {
   return undefined;
 }
 
+function parsedSource(value: string): Source | string {
+  let source: Partial<Source>;
+  try {
+    source = JSON.parse(value);
+  } catch {
+    return "is not readable";
+  }
+  if (typeof source?.url !== "string" || typeof source.token !== "string" || !source.token || /\s/.test(source.token)) return "has no URL or no token";
+  const problem = urlProblem(source.url);
+  if (problem) return `URL ${problem}`;
+  return { url: source.url, token: source.token };
+}
+
+export async function sourceProblem(value: string): Promise<string | undefined> {
+  const parsed = parsedSource(value);
+  return typeof parsed === "string" ? `the alert source ${parsed}` : undefined;
+}
+
 async function savedSource(ctx: Context): Promise<Source> {
   const saved = await ctx.secrets.read(sourceSecret);
   if (saved === undefined) throw new Error(`no incident.io alert source is saved. Set it up: ${setupLine}`);
-  let source: Partial<Source>;
-  try {
-    source = JSON.parse(saved);
-  } catch {
-    throw new Error(`the saved alert source is not readable. Save it again: ${setupLine}`);
-  }
-  if (typeof source.url !== "string" || typeof source.token !== "string" || !source.token) throw new Error(`the saved alert source has no URL or no token. Save it again: ${setupLine}`);
-  const problem = urlProblem(source.url);
-  if (problem) throw new Error(`the saved alert source URL ${problem}. Save it again: ${setupLine}`);
-  return { url: source.url, token: source.token };
+  const parsed = parsedSource(saved);
+  if (typeof parsed === "string") throw new Error(`the saved alert source ${parsed}. Save it again: ${setupLine}`);
+  return parsed;
 }
 
 export async function sourceSaved(ctx: Context): Promise<boolean> {

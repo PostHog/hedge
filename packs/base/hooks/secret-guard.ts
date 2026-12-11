@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize, relative } from "node:path";
 import { type Hook, printing, runHook } from "../lib/hook.ts";
 import { editPathField, patchTargets, patchTools } from "../lib/ledger-guard.ts";
-import { type Command, pipelinesIn, type Scope, shellCommand, shellRefusal, shellTools } from "../lib/shell-words.ts";
+import { type Command, commandsIn, pipelinesIn, type Scope, shellCommand, shellRefusal, shellTools } from "../lib/shell-words.ts";
 
 export type Provider = "claude" | "codex";
 export type HookEvent =
@@ -307,6 +307,11 @@ const uncheckedReason = `Hedge refused this call: its secret guard could not che
 const unplacedReason = "Hedge refused this search: it searches a relative folder after a cd whose folder Hedge cannot tell, such as one from a variable or a command. "
   + "It could reach ~/.config/hedge/secrets/ or ~/.local/state/hedge/slack/. Give the search an absolute folder, or cd to a folder written out in full.";
 
+const hubSecretReason = "Hedge refused this call: it names hedge hub-secret, which hands a pack's secret from the hub to a node's own hedge apply, never to an agent. To give this machine the hub's secret, run hedge apply here. To find the words in files, use your search tool, not a shell. "
+  + askFirst;
+const hubSecretWord = /(?<![\w-])hub-secret(?![\w-])/;
+const namesHubSecret = (program: string) =>
+  hubSecretWord.test(program.replace(/["'\\]/g, "")) || commandsIn(program).some((command) => [command.name, ...command.args].some((word) => hubSecretWord.test(word)));
 const asPath = (text: string) => text.replace(/["'\\]/g, "").replace(/\/{2,}/g, "/").replace(/\/\.(?=\/)/g, "");
 const stateFileName = /(?:^|[/\s=])slack-trigger\.json(?![\w.-])/;
 function namesProtectedPath(text: string, target: boolean) {
@@ -619,6 +624,7 @@ function refusedCall(tool: string, input: unknown, cwd: string | undefined): Hoo
   const program = shellCommand(fieldsOf(input));
   const unreadable = shellRefusal(program);
   if (unreadable) return deniedCall(unreadable);
+  if (namesHubSecret(program)) return deniedCall(hubSecretReason);
   const refusal = shellSearchRefusal(program, cwd);
   return refusal ? deniedCall(refusal) : undefined;
 }

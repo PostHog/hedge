@@ -103,7 +103,7 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
   hedge <command>    Run a command that one of your packs ships`;
 
 const changes = { packs: packsCommand, settings: settingsCommand, set: setCommand };
-export const builtins: Record<string, string[]> = { apply: [], doctor: [], update: [], packs: [], settings: [], set: [], hub: ["here", "status"], devbox: ["add", "remove", "address"], machine: ["add", "remove", "address"], run: [], credential: [], setup: [], "share-usage": ["on", "off", "send"], triage: [], source: ["inspect", "approve", "update", "remove", "list", "validate"] };
+export const builtins: Record<string, string[]> = { apply: [], doctor: [], update: [], packs: [], settings: [], set: [], hub: ["here", "status"], devbox: ["add", "remove", "address"], machine: ["add", "remove", "address"], run: [], credential: [], "hub-secret": [], setup: [], "share-usage": ["on", "off", "send"], triage: [], source: ["inspect", "approve", "update", "remove", "list", "validate"] };
 
 
 export async function main(argv: string[], options: CliOptions): Promise<number> {
@@ -124,6 +124,7 @@ export async function main(argv: string[], options: CliOptions): Promise<number>
     if (command === "devbox" || command === "machine") return await devbox(command, rest, options);
     if (command === "run") return await runItem(rest, options);
     if (command === "credential") return await credential(rest, options);
+    if (command === "hub-secret") return await hubSecret(rest, options);
     if (command === "setup") return await runSetup(rest, options);
     if (command === "triage") return await triage(rest, options);
     if (command === "share-usage") return await shareUsage(rest, options);
@@ -553,7 +554,7 @@ async function runItem(args: string[], options: CliOptions) {
 
 /** Fills this machine's credential for each served service in the list: the hub asks the service when its pack's secret store holds none, and a node pulls its own from the hub at every apply. A failed issue's finding copies nothing the service threw, since its error may hold its key. */
 async function issueCredentials(entries: CatalogEntry[], node: string, plan: Plan, sources: FetchedSource[], options: CliOptions): Promise<Finding[]> {
-  if (plan.pullsFromHub) return pullCredentials(entries, node, plan.hub!, options);
+  if (plan.pullsFromHub) return [...(await pullCredentials(entries, node, plan.hub!, options)), ...(await copyHubSecrets(plan, sources, plan.hub!, options))];
   const findings: Finding[] = [];
   for (const entry of entries) {
     const loaded = loadedPack(sources, entry.pack);
@@ -592,29 +593,80 @@ const pullLimitMs = 90_000;
 
 /** Asks the hub for this node's credential of each service and stores the answer. Each pull ends at a deadline, so a hub that connects but never answers cannot hold the apply. A failed pull keeps what the store holds, and its finding names the exit code and copies nothing the hub printed, since a service may print its key. */
 async function pullCredentials(entries: CatalogEntry[], node: string, hub: string, options: CliOptions): Promise<Finding[]> {
-  const capture = options.capture ?? spawnRunner;
-  const clock = options.clock ?? { now: Date.now, sleep: Bun.sleep };
   const findings: Finding[] = [];
   for (const entry of entries) {
     const service = `${entry.pack}/${entry.id}`;
     const store = secretStore(options.home, entry.pack);
     const name = credentialName(entry.id);
     const stored = await storedSecret(options.home, entry.pack, name);
-    const deadline = new AbortController();
-    void clock.sleep(pullLimitMs).then(() => deadline.abort());
-    const answer = await capture(onHub(hub, ["credential", service, node]), { signal: deadline.signal });
-    const late = deadline.signal.aborted;
-    deadline.abort();
+    const answer = await askHubWithinLimit(hub, ["credential", service, node], options);
     const value = answer.stdout.trim();
     if (answer.code === 0 && value) {
       if (stored !== value) await store.write(name, value);
       continue;
     }
-    const reason = late ? `it did not answer within ${pullLimitMs / 1000} seconds` : answer.code === 255 ? `ssh exited 255. Run ssh ${hub} true to see why` : `hedge credential exited ${answer.code} there. Run hedge credential ${service} ${node} on the hub to see why`;
-    const kept = stored instanceof Error ? stored.message : stored ? "Kept the one this machine has." : "Hedge tries again at the next apply.";
-    findings.push({ id: `credential:${service}`, pack: entry.pack, say: `Could not pull the credential of ${service} from the hub ${hub} (${reason}). ${kept}`, repair: "apply" });
+    const reason = answer.code === sshUnreachable || answer.late ? hubFailure(answer, hub, "credential") : `${hubFailure(answer, hub, "credential")}. Run hedge credential ${service} ${node} on the hub to see why`;
+    findings.push({ id: `credential:${service}`, pack: entry.pack, say: `Could not pull the credential of ${service} from the hub ${hub} (${reason}). ${keptNote(stored)}`, repair: "apply" });
   }
   return findings;
+}
+
+/** Copies each secret that a pack of this machine hands from the hub to its nodes, while the store holds none that the pack's check accepts. It replaces the stored one only with an answer that the check accepts, and its finding copies nothing the hub printed. */
+async function copyHubSecrets(plan: Plan, sources: FetchedSource[], hub: string, options: CliOptions): Promise<Finding[]> {
+  const findings: Finding[] = [];
+  for (const { pack, name, check } of handedOut(plan, sources)) {
+    const item = `${pack}/${name}`;
+    const accepts = async (value: string | Error | undefined) => typeof value === "string" && (await check(value).catch(() => "unchecked")) === undefined;
+    const stored = await storedSecret(options.home, pack, name);
+    if (await accepts(stored)) continue;
+    const answer = await askHubWithinLimit(hub, ["hub-secret", item], options);
+    const value = answer.stdout.trim();
+    if (answer.code === 0 && (await accepts(value))) {
+      await secretStore(options.home, pack).write(name, `${value}\n`);
+      continue;
+    }
+    const reason = answer.code === 0 && !answer.late ? `the hub's answer is not a valid ${item}` : hubFailure(answer, hub, "hub-secret");
+    findings.push({ id: `hub-secret:${item}`, pack, say: `Could not copy ${item} from the hub ${hub} (${reason}). ${keptNote(stored)}`, repair: "apply" });
+  }
+  return findings;
+}
+
+async function askHubWithinLimit(hub: string, args: string[], options: CliOptions) {
+  const clock = options.clock ?? { now: Date.now, sleep: Bun.sleep };
+  const deadline = new AbortController();
+  void clock.sleep(pullLimitMs).then(() => deadline.abort());
+  const answer = await (options.capture ?? spawnRunner)(onHub(hub, args), { signal: deadline.signal });
+  const late = deadline.signal.aborted;
+  deadline.abort();
+  return { ...answer, late };
+}
+
+const hubFailure = (answer: { code: number; late: boolean }, hub: string, command: string) =>
+  answer.late ? `it did not answer within ${pullLimitMs / 1000} seconds` : answer.code === sshUnreachable ? `ssh exited 255. Run ssh ${hub} true to see why` : `hedge ${command} exited ${answer.code} there`;
+
+const keptNote = (stored: string | Error | undefined) => (stored instanceof Error ? stored.message : stored ? "Kept the one this machine has." : "Hedge tries again at the next apply.");
+
+function handedOut(plan: Plan, sources: FetchedSource[]) {
+  const active = (workflow?: string) => workflow === undefined || plan.workflows.some((entry) => entry.id === workflow && entry.active);
+  return plan.packs
+    .filter((entry) => entry.available)
+    .flatMap(({ name: pack }) => Object.entries(loadedPack(sources, pack)?.code?.hubSecrets ?? {}).filter(([, secret]) => active(secret.workflow)).map(([name, secret]) => ({ pack, name, check: secret.check })));
+}
+
+/** On the hub: a secret that a pack hands to its nodes, printed for a node's apply, and never to a terminal. */
+async function hubSecret(args: string[], options: CliOptions) {
+  const [item = "", ...extra] = args;
+  const slash = item.indexOf("/");
+  if (slash < 1 || slash === item.length - 1 || extra.length) return options.print("Usage: hedge hub-secret <pack>/<name>"), 2;
+  if (options.tty) throw new Error("hedge hub-secret prints a secret for a node's hedge apply, so it refuses to print to a terminal.");
+  const { plan, sources } = await loadPlan(options, undefined, { fetch: false });
+  if (!plan.onHub) throw new Error(`hedge hub-secret runs on the hub${plan.hub ? `, ${plan.hub}` : ""}.`);
+  const [pack, name] = [item.slice(0, slash), item.slice(slash + 1)];
+  if (!handedOut(plan, sources).some((secret) => secret.pack === pack && secret.name === name)) throw new Error(`no pack of this machine hands ${item} to its nodes.`);
+  const value = await secretStore(options.home, pack).read(name);
+  if (value === undefined) throw new Error(`the hub holds no ${item}.`);
+  options.print(value.trimEnd());
+  return 0;
 }
 
 /** On the hub: the credential that a served service issues for a node of the profile, printed for that node's pull. */

@@ -6,6 +6,18 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### `hedge page` runs on every machine
+
+- `hedge page` and `hedge page setup` run on the machine where you type
+  them, so a page goes out also when the hub is down or SSH cannot reach it.
+- A node, or a Mac on a profile with a hub, that holds no valid alert source
+  copies the hub's at its next `hedge apply`. It saves the copy only when the
+  whole source is valid. A failed copy keeps what the machine has, and its
+  finding names only why.
+- The copy runs the new internal `hedge hub-secret` on the hub. It refuses to
+  print to a terminal, and the secret guard refuses an agent call of it.
+- A pack names such a secret with `hedge.hubSecret({ name, when, check })`.
+
 ### Steering from Slack repeats less text
 
 - A follow-up from Slack to a T3 thread now carries your message, its new
