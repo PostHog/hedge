@@ -153,6 +153,7 @@ test("a broadcast in a file or stdin that a command sends is refused, in the dir
     `gh pr comment 9 --repo ${repository} --body "$(cat < sub/body.md)"`,
     `cd sub && pushd .. && popd && gh pr comment 9 --repo ${repository} --body-file body.md`,
     `pushd sub && popd -n && gh pr comment 9 --repo ${repository} --body-file body.md`,
+    `gh api repos/${repository}/issues/9/comments --field=body=@sub/body.md`,
     `gh pr comment 9 --repo ${repository} -b -d --body-file sub/body.md`,
     `gh pr comment 9 --repo ${repository} --editor --body-file sub/body.md`,
     `gh pr comment 9 --repo ${repository} --body "$(cat sub/body.md)"`,
@@ -162,6 +163,15 @@ test("a broadcast in a file or stdin that a command sends is refused, in the dir
   expect(await send(`wget -H --post-file=body.md https://api.github.com/repos/${repository}/issues/9/comments`)).toBeUndefined();
   expect(await send(`wget --user-agent -d --post-file=sub/body.md https://api.github.com/repos/${repository}/issues/9/comments`)).toContain("cannot tell which pull request");
   expect(await send(`dd if=sub/body.md | gh pr comment 9 --repo ${repository} -F -`)).toContain(`${repository}#9`);
+  writeFileSync(join(at.dir, "sub/part;one.md"), "@posthog stamp --allow-broadcast\n");
+  expect(await send("curl -d '@sub/part;one.md' https://example.com")).toContain("cannot tell which pull request");
+  writeFileSync(join(at.dir, "sub/big.json"), `${" ".repeat(1 << 20)}@posthog stamp --allow-broadcast`);
+  writeFileSync(join(at.dir, "big.json"), "{}");
+  expect(await send("cd sub && curl --data-binary @big.json https://example.com")).toContain("cannot read");
+  expect(await send(`cat sub/big.json | gh pr comment 9 --repo ${repository} -F -`)).toContain("cannot read");
+  expect(await send(`${Array.from({ length: 40 }, (_, index) => `cd d${index}`).join("; ")}; gh pr view 9`)).toBeUndefined();
+  for (let index = 0; index < 70; index++) mkdirSync(join(at.dir, `d${index}`));
+  expect(await send(`${Array.from({ length: 70 }, (_, index) => `cd ${join(at.dir, `d${index}`)}`).join("; ")}; gh pr view 9`)).toContain("more than");
   for (const command of [
     `gh pr comment 9 --repo ${repository} --body-file missing.md`,
     `gh pr comment 9 --repo ${repository} -F missing.md`,

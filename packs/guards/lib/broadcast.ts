@@ -13,6 +13,7 @@ export const broadcastQuestion = ({ repository, pr }: Target) => `Broadcast [${r
 
 const flag = /allow[-_]broadcast/i;
 const readableBytes = 1 << 20;
+const maxDirs = 64;
 const repositoryName = /^[\w.-]+\/[\w.-]+$/;
 const pullUrl = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\/(\d+)\/?(?:[#?].*)?$/;
 const commentPath = /^\/?repos\/([\w.-]+\/[\w.-]+)\/(?:issues|pulls)\/(\d+)\/(?:comments|reviews)\/?$/;
@@ -121,42 +122,48 @@ function payloadFiles(command: Command): string[] {
   return [...named.filter((file) => file !== "-"), ...redirectedFrom(command)];
 }
 
-function readPayload(file: string, dir: string): string | undefined {
-  try {
-    const path = resolve(dir, file);
-    const stat = statSync(path);
-    return stat.isFile() && stat.size <= readableBytes ? readFileSync(path, "utf8") : undefined;
-  } catch {
-    return undefined;
-  }
+function fileAt(dir: string, name: string): string | null | undefined {
+  const path = resolve(dir, name);
+  let stat;
+  try { stat = statSync(path); } catch { return undefined; }
+  if (!stat.isFile()) return undefined;
+  try { return stat.size <= readableBytes ? readFileSync(path, "utf8") : null; } catch { return null; }
 }
 
 const scopeMoves = (scope: Scope | undefined): string[] => scope ? [...scopeMoves(scope.parent), ...(scope.chdir ? [scope.chdir] : [])] : [];
 
-function visitedDirs(commands: Command[], cwd: string): string[] {
+const isDir = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };
+
+function visitedDirs(commands: Command[], cwd: string): string[] | undefined {
   const visited = new Set([cwd]);
   for (const command of commands) {
     const name = basename(command.name);
     const moves = [...scopeMoves(command.scope), ...(command.chdir ? [command.chdir] : []), ...(name === "cd" || name === "pushd" ? [command.args.find((arg) => !arg.startsWith("-")) ?? "~"] : [])];
-    for (const move of moves) for (const dir of [...visited]) visited.add(resolve(dir, expandHome(move)));
+    for (const move of moves) for (const dir of [...visited]) { const next = resolve(dir, expandHome(move)); if (isDir(next)) visited.add(next); }
+    if (visited.size > maxDirs) return undefined;
   }
   return [...visited];
 }
 
-const fileNames = (word: string) => [word, expandHome(word), word.slice(word.indexOf("=") + 1), word.slice(2)].flatMap((name) => [name, name.replace(/^[@<]/, "").split(";")[0]!]);
+const fileNames = (word: string) => [word, expandHome(word), word.slice(2), ...[...word.matchAll(/[=@<]/g)].map((match) => word.slice(match.index + 1))].flatMap((name) => [name, name.split(";")[0]!]);
 
 function shellBroadcast(program: string, cwd: string): Broadcast {
   let commands: Command[];
   try { commands = commandsIn(program); }
   catch { return flag.test(program) || sendsMaybe.test(program) ? unclear("the guard cannot read the command") : none; }
-  const visited = visitedDirs(commands, cwd);
-  const readable = (file: string) => visited.some((dir) => readPayload(expandHome(file), dir) !== undefined);
   const sending = commands.filter((command) => senders.has(basename(command.name)));
-  const unread = sending.flatMap((command) => postsText(command) ? payloadFiles(command).filter((file) => !readable(file)) : [])[0];
-  const named = sending.length ? new Set(commands.flatMap((command) => [...command.args, ...redirectedFrom(command)]).flatMap(fileNames).filter(Boolean)) : new Set<string>();
-  const scanned = [...named].flatMap((name) => visited.flatMap((dir) => readPayload(name, dir) ?? []));
-  const words = [program, ...commands.flatMap((command) => [command.name, ...command.args]), ...scanned];
-  if (unread !== undefined) return unclear(`it sends the file ${unread}, which the guard cannot read`);
+  const words = [program, ...commands.flatMap((command) => [command.name, ...command.args])];
+  if (sending.length) {
+    const visited = visitedDirs(commands, cwd);
+    if (!visited) return unclear(`it moves through more than ${maxDirs} directories`);
+    const found = (name: string) => visited.map((dir) => fileAt(dir, name)).filter((text) => text !== undefined);
+    const unread = sending.flatMap((command) => postsText(command) ? payloadFiles(command).filter((file) => { const texts = found(expandHome(file)); return !texts.length || texts.includes(null); }) : [])[0];
+    if (unread !== undefined) return unclear(`it sends the file ${unread}, which the guard cannot read`);
+    const named = new Set(commands.flatMap((command) => [...command.args, ...redirectedFrom(command)]).flatMap(fileNames).filter(Boolean));
+    const scanned = [...named].flatMap(found);
+    if (scanned.includes(null)) return unclear("it names a file the guard cannot read");
+    words.push(...scanned as string[]);
+  }
   if (!flag.test(words.join("\n"))) return none;
   const targets = sending.map((command) => basename(command.name) === "gh" ? ghTarget(command.args) : undefined);
   return targets.length && targets.every((target) => target !== undefined) ? { kind: "targets", targets: targets as Target[] } : unclear("not every command in it names one pull request the guard can read");
