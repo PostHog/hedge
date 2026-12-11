@@ -614,6 +614,7 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
       if (await halted()) return;
       const confirmed = await chosen();
       if (!confirmed) return;
+      if (confirmed.seen !== message.seen) return await end("sent nothing: the message changed after the owner chose it", [{ text: failures.changed }]);
       const sentUpTo = threadSentUpTo(statePath, entry.target, entry.channel, message.rootTs, deps.now());
       const prompt = shortcutPrompt({ name: deps.owner.name, slackUserId: entry.user }, link.router, entry, confirmed, context, sentUpTo);
       if (prompt === undefined) return await end("sent nothing: the prompt is longer than T3 takes", [{ text: failures.tooLong }]);
