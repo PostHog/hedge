@@ -1,0 +1,14 @@
+{
+  "request": {
+    "tool": "slack_read_thread",
+    "args": {
+      "channel_id": "C0RELEASE",
+      "message_ts": "1795600000.000100",
+      "limit": 2,
+      "cursor": "bmV4dF90czoxNzk1NjAwMTAwMDAwMTAw"
+    }
+  },
+  "status": 200,
+  "contentType": "text/event-stream",
+  "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"messages\\\":\\\"Channel: #release-checks (C0RELEASE)\\\\n\\\\n=== THREAD PARENT MESSAGE ===\\\\nFrom: Tess Example <tess@example> (U0TESS)\\\\nTime: 2026-11-24 10:00:00 CET\\\\nMessage TS: 1795600000.000100\\\\n> what is left before the release:\\\\n> 1. keys rotated - <@U0OWNER|Nora Example>\\\\n> 2. the notice sent - <@U0KIM|Kim Example>\\\\n> Thread: 3 replies (latest: 2026-11-24 10:05:00 CET)\\\\n> Reactions: on-it (2)\\\\n\\\\n=== THREAD REPLIES (1 of 3 replies) ===\\\\n\\\\n--- Reply 1 of 1 ---\\\\nFrom: Kim Example <kim@example> (U0KIM)\\\\nTime: 2026-11-24 10:01:40 CET\\\\nMessage TS: 1795600100.000100\\\\n> keys rotated and done :white_check_mark: \\\\n\\\",\\\"pagination_info\\\":\\\"There are no more messages in this thread.\\\\n\\\"}\"}],\"isError\":false},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+}

@@ -50,6 +50,24 @@ test("reads a thread without replies as its parent alone", async () => {
   expect(await slackReads(recorded(["thread-single"])).thread("D0SAMDM", "1795513900.333409")).toMatchObject([{ user: "U0KIM", author: "Kim Example", ts: "1795513900.333409" }]);
 });
 
+test("reads the thread answers Slack gives today, which name the channel and count replies as shown of all", async () => {
+  const paged = await slackReads(recorded(["thread-of-page-1", "thread-of-page-2"])).thread("C0RELEASE", "1795600000.000100");
+  const whole = await slackReads(recorded(["thread-of-replies"])).thread("C0RELEASE", "1795600000.000100");
+  expect(paged).toEqual(whole);
+  expect(whole.map((said) => [said.user, said.ts])).toEqual([["U0TESS", "1795600000.000100"], ["U0KIM", "1795600100.000100"], ["U0OWNER", "1795600200.000200"], ["U0TESS", "1795600300.000300"]]);
+  expect(whole[3]!.text).toBe("a few clarifications:\n\n• item 1 is done\n• <@U0KIM|Kim Example> did the notice go out?");
+  expect(await slackReads(recorded(["thread-of-none"])).thread("D0SAMDM", "1795600600.000600")).toMatchObject([{ user: "U0KIM", author: "Kim Example", ts: "1795600600.000600" }]);
+});
+
+test.each<[string, string, Change]>([
+  ["fewer replies than it counts", "thread-of-replies", (body) => body.replace("(3 of 3 replies)", "(4 of 4 replies)")],
+  ["a channel line after the parent", "thread-of-none", (body) => `${body}Channel: DM (D0SAMDM)\n`],
+  ["a participants line without a channel line", "thread-of-none", (body) => body.replace(/^Channel: .*\n/, "")],
+])("a thread answer of today with %s fails", async (_, name, change) => {
+  const { channel_id, message_ts } = recordedAnswer(name).request.args as { channel_id: string; message_ts: string };
+  expect(await slackReads(recorded([name], { [name]: change })).thread(channel_id, message_ts).catch((error) => error)).toEqual(unreadable("a thread read"));
+});
+
 test("reads a channel newest page first, and says whether it read to the start", async () => {
   const reads = slackReads(recorded(["channel-page-1", "channel-page-2", "channel-page-3"]));
   const read = await reads.channel("C0INCIDENT", "1795512403", "1795513788.460319", { most: 3 });
