@@ -23,10 +23,13 @@ export type StoreContext = { home: string; env: Env; remote: string; machine: st
 
 export const storeDir = (home: string) => join(home, ".local/state/hedge/decisions");
 
+const repoVariables = new Set(["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_PREFIX"]);
+
 export async function run(command: string[], options: { env: Env; timeoutMs: number; input?: string; cwd?: string }): Promise<Run> {
+  const env = Object.fromEntries(Object.entries(options.env).filter(([name]) => !repoVariables.has(name)));
   try {
     const child = Bun.spawn(command, {
-      cwd: options.cwd, env: { ...options.env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" } as Record<string, string>,
+      cwd: options.cwd, env: { ...env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" } as Record<string, string>,
       stdin: options.input === undefined ? "ignore" : new Blob([options.input]), stdout: "pipe", stderr: "pipe", timeout: options.timeoutMs, killSignal: "SIGKILL",
     });
     const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);

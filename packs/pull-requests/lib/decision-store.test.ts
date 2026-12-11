@@ -23,7 +23,7 @@ async function world() {
   const bare = join(served, "git/example/profile.git");
   for (const path of [bare, bin, profile]) mkdirSync(path, { recursive: true });
   const ssh = join(root, "ssh");
-  writeFileSync(ssh, `#!/bin/sh\ncase "$1" in *@github.com) ;; *) exit 255;; esac\ncd "${served}/\${1%@*}" || exit 128\nexec sh -c "git \${2#git-}"\n`, { mode: 0o755 });
+  writeFileSync(ssh, `#!/bin/sh\ncase "$1" in *@github.com) ;; *) exit 255;; esac\ncd "${served}/\${1%@*}" 2>/dev/null || { echo "ssh: connect to host github.com port 22: Connection refused" >&2; exit 255; }\nexec sh -c "git \${2#git-}"\n`, { mode: 0o755 });
   const visibility = join(root, "visibility");
   writeFileSync(visibility, "PRIVATE\n");
   writeFileSync(join(bin, "gh"), `#!/bin/sh\n[ "$1 $2 $3" = "repo view example/profile" ] || exit 1\ncat "${visibility}"\n`, { mode: 0o755 });
@@ -212,7 +212,7 @@ test("when GitHub cannot be reached, a read uses the last fetched copy with its 
   shared.clock.at += 5 * 60_000;
   expect(await node.ledger.append(gate(2))).toEqual({ shared: false, why: expect.stringContaining("could not fetch") });
   expect(await node.ledger.read()).toEqual([gate(1, "hub"), gate(2)]);
-  expect(shared.notices.at(-1)).toContain("node: Could not fetch the shared decision ledger, so this reads the copy fetched 5 minutes ago");
+  expect(shared.notices.at(-1)).toBe("node: Could not fetch the shared decision ledger, so this reads the copy fetched 5 minutes ago: could not fetch git@github.com:example/profile.git: ssh: connect to host github.com port 22: Connection refused.");
 
   shared.clock.at += 24 * 60 * 60_000;
   await expect(node.ledger.read()).rejects.toThrow("last fetched 24 hours ago");
@@ -489,3 +489,21 @@ test("migrate refuses before it fences the old path when this machine cannot mak
   expect(statSync(ledgerPath(shared.hub.home)).isFile()).toBe(true);
   expect(await shared.branch()).toBeUndefined();
 });
+
+test("a ledger command that runs inside a git hook leaves the hook's repository alone", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, "");
+  await shared.migrate();
+  const hooked = join(shared.root, "product");
+  await shared.git(shared.root, "init", "-q", hooked);
+  const inHook = { ...shared.env, GIT_DIR: join(hooked, ".git"), GIT_INDEX_FILE: join(hooked, ".git/index"), GIT_WORK_TREE: hooked };
+  const node = gitLedger({ home: join(shared.root, "node"), env: inHook, remote, machine: "node", now: () => new Date(shared.clock.at), sleep: async () => {}, notice: () => {} });
+
+  expect(await node.append(gate(1))).toEqual({ shared: true });
+
+  expect(await node.read()).toEqual([gate(1)]);
+  expect(await shared.branch()).toBe(`${line(gate(1))}\n`);
+  await expect(shared.git(hooked, "rev-parse", "--verify", "--quiet", "refs/heads/hedge-decisions")).rejects.toThrow();
+  expect(await shared.git(hooked, "count-objects")).toBe("0 objects, 0 kilobytes");
+});
+
