@@ -1,7 +1,7 @@
 import type { Send } from "../usage/batch.ts";
 import { consentOf, doNotTrack, markActive, readInstall, usageDocs, recordHeartbeat, saveConsent, sendInstallEvents, type Consent, type InstallFacts } from "../usage/install.ts";
 
-export type Heartbeat = { facts: InstallFacts; properties: { packs: string[]; posthog_team_pack: boolean; slack_paired: boolean } };
+export type Heartbeat = { facts: InstallFacts; properties: { packs: string[]; posthog_team_pack: boolean; slack_paired: boolean; nodes: number } };
 
 export type ShareUsageIo = {
   home: string;

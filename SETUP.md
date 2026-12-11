@@ -483,7 +483,9 @@ the packs:
   "Do not share". Recommend neither. Say in one line what sharing sends:
   setup events and one heartbeat a day from the hub, under a random install
   ID, with no names, prompts, code, or machine names. PostHog drops the IP
-  address once it adds a country, region, and city.
+  address once it adds a country, region, and city. When the prompt has a
+  `Visit code` line, also say that sharing links the install to that visit
+  of the Hedge site, so the team sees which page led to it.
   [Usage data](https://github.com/PostHog/hedge/blob/main/docs/usage-data.md)
   lists every event.
 
@@ -597,6 +599,8 @@ Every command in this step runs on the hub over SSH. Wait until
    Add `--share-usage on` or `--share-usage off` from the **Usage** answer.
    When they skipped it, leave the flag out: Hedge shares nothing and asks
    again at the next `hedge setup`.
+   When the prompt has a `Visit code` line, add `--visit <code>` with that
+   code, whatever the answer: setup links the visit only when they share.
 
    Start it in the background and read its output as it comes. It waits for
    each sign-in that ends in the browser. While it runs:
@@ -1188,7 +1192,8 @@ When they picked exactly the Everyday four, `<id>` is `everyday`.
 Otherwise use `--preset starter`, add `--remove pull-requests` when they
 did not pick Quality gates, and add `--add <pack>` once per other pack they
 picked. Add `--share-usage on` or `--share-usage off` from the **Usage**
-answer, and leave it out when they skipped it.
+answer, and leave it out when they skipped it. Add `--visit <code>` as
+step 7 says.
 Start it in the background and read its output as it comes. It waits for
 each sign-in that ends in the browser:
 
@@ -1472,7 +1477,8 @@ Build the command from the answers, so setup asks nothing twice:
 ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge setup --chat --devbox skip --preset <id> --plan <claude|codex|both>'
 ```
 
-Pick `<id>` and the packs as Mac 5 says. Add the usage flag as Mac 5 says.
+Pick `<id>` and the packs as Mac 5 says. Add the usage and visit flags as
+Mac 5 says.
 Start it in the background, read its output as it comes, and handle each
 sign-in, each code `2`, and each line of `Check everything` as item 3 of
 step 7 and step 8 say, with `<ssh host>` in place of `coder.<hub>`. When

@@ -103,6 +103,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     send: options.send ?? fetch,
     terminal,
     ...(flags.shareUsage ? { answer: flags.shareUsage } : {}),
+    ...(flags.visit ? { visit: flags.visit } : {}),
     nonInteractive: flags.nonInteractive,
     besideHub: savedProfile !== undefined && besideTheHub(savedProfile, machine.name, machine.os),
     resumed: progress.done.includes(startedId),

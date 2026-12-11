@@ -15,9 +15,12 @@ export type SetupFlags = {
   /** Run by an agent in a chat: ask nothing, as --non-interactive, but wait for each sign-in that the browser finishes. */
   chat: boolean;
   shareUsage?: "on" | "off";
+  visit?: string;
 };
 
 export class FlagError extends Error {}
+
+export const isVisitCode = (text: string) => /^hv-[0-9a-f]{12}$/.test(text);
 
 const plans: AiPlan[] = ["claude", "codex", "both"];
 
@@ -52,6 +55,9 @@ export function parseSetupFlags(args: string[]): SetupFlags {
       const answer = value();
       if (answer !== "on" && answer !== "off") throw new FlagError("--share-usage takes on or off");
       flags.shareUsage = answer;
+    } else if (arg === "--visit") {
+      flags.visit = value();
+      if (!isVisitCode(flags.visit)) throw new FlagError("--visit takes the visit code from the Hedge site's setup prompt, such as hv-3f9a2c7d1b8e");
     } else if (arg === "--non-interactive") flags.nonInteractive = quiet = true;
     else if (arg === "--chat") flags.nonInteractive = flags.chat = true;
     else throw new FlagError(`unknown option ${arg}`);

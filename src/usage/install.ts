@@ -17,7 +17,7 @@ export const hedgeProject = "phc_vatpy5EiZbDrY3QfPsGc7mfsDZPPXevgxn9kDLd8Bc99";
 type Env = Record<string, string | undefined>;
 type Sleep = (ms: number) => Promise<void>;
 export type Consent = "on" | "off";
-export type InstallState = { shareUsage?: Consent; installId?: string; askedAt?: string; activeAt?: string; heartbeatOn?: string; setupStartedAt?: string };
+export type InstallState = { shareUsage?: Consent; installId?: string; askedAt?: string; activeAt?: string; heartbeatOn?: string; setupStartedAt?: string; linkedVisit?: string };
 export type InstallFacts = { role: "hub" | "single"; os: Os; engineVersion: string };
 type EventLine = { event: string; timestamp: string; properties: Record<string, unknown> };
 
@@ -71,7 +71,7 @@ export async function saveConsent(home: string, wanted: Consent, env: Env, sleep
   return consent;
 }
 
-type Entry = { event: string; properties: Record<string, unknown>; state: InstallState };
+type Entry = { event: string; properties: Record<string, unknown>; state: InstallState; person?: true };
 
 async function appendEvent(home: string, facts: InstallFacts, env: Env, now: Date, sleep: Sleep, entry: (state: InstallState) => Entry | undefined): Promise<boolean> {
   if (consentOf(home, env) !== "on") return false;
@@ -81,7 +81,7 @@ async function appendEvent(home: string, facts: InstallFacts, env: Env, now: Dat
     const state = readInstall(home);
     const next = entry(state);
     if (consentOf(home, env) !== "on" || !next) return false;
-    const line: EventLine = { event: next.event, timestamp: now.toISOString(), properties: { distinct_id: state.installId, engine_version: facts.engineVersion, os: facts.os, role: facts.role, ...next.properties, $lib: "hedge", $process_person_profile: false } };
+    const line: EventLine = { event: next.event, timestamp: now.toISOString(), properties: { distinct_id: state.installId, engine_version: facts.engineVersion, os: facts.os, role: facts.role, ...next.properties, $lib: "hedge", ...(next.person ? {} : { $process_person_profile: false }) } };
     appendFileSync(installSpoolPath(home), `${JSON.stringify(line)}\n`, { mode: 0o600 });
     writeInstall(home, next.state);
     return true;
@@ -103,6 +103,12 @@ export function recordHeartbeat(home: string, properties: Record<string, unknown
     return { event: "hedge heartbeat", properties: { ...properties, active }, state: { ...state, heartbeatOn: utcDate(now) } };
   });
 }
+
+export function recordVisitLink(home: string, visit: string, facts: InstallFacts, env: Env, now: Date, sleep: Sleep) {
+  return appendEvent(home, facts, env, now, sleep, (state) => (state.linkedVisit === visit ? undefined : { event: "$identify", properties: { $anon_distinct_id: visit }, state: { ...state, linkedVisit: visit }, person: true }));
+}
+
+export const nodeCount = (profile: { hub?: string; devboxes?: string[] }) => new Set((profile.devboxes ?? []).filter((name) => name !== profile.hub)).size;
 
 export async function sendInstallEvents(home: string, send: Send, env: Env, timeoutMs = 15_000): Promise<number> {
   const held = tryLock(lockPath(home));
