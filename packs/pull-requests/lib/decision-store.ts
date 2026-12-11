@@ -42,7 +42,7 @@ export async function run(command: string[], options: { env: Env; timeoutMs: num
 }
 
 const textLines = (text: string) => text.split("\n").filter((entry) => entry.trim() !== "");
-const withoutCredentials = (text: string) => text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1");
+const withoutCredentials = (text: string) => text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@]+@/gi, "$1");
 const gitError = (text: string) => withoutCredentials(text.split("\n").map((entry) => entry.trim()).find((entry) => entry !== "" && !entry.startsWith("To ")) ?? "");
 const joined = (base: string, added: string[]) => `${base}${base === "" || base.endsWith("\n") ? "" : "\n"}${added.map((entry) => `${entry}\n`).join("")}`;
 const isEvent = (entry: string) => parseEvents(entry).length === 1;

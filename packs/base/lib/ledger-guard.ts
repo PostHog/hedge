@@ -1402,8 +1402,7 @@ const text = (value: unknown) => (typeof value === "string" && value !== "" ? va
 
 const sharedBranch = "hedge-decisions";
 
-function unquotedText(joined: string) {
-  const program = joined.replace(/\\\r?\n/g, "");
+function unquotedText(program: string) {
   let out = "";
   for (let i = 0; i < program.length; i++) {
     const decoded = program.startsWith("$'", i) ? decodeAnsiC(program, i) : undefined;
@@ -1415,10 +1414,13 @@ function unquotedText(joined: string) {
   return out;
 }
 
-function touchesSharedLedger(program: string) {
-  const words = unquotedText(program);
+function namesSharedLedger(words: string) {
   if (!words.includes(sharedBranch)) return false;
   return (/\bgit\b/.test(words) && /\bpush\b/.test(words)) || (/\bgh\b/.test(words) && /\bapi\b/.test(words));
+}
+
+function touchesSharedLedger(program: string) {
+  return [program, program.replace(/\\\r?\n/g, "")].some((text) => namesSharedLedger(unquotedText(text)));
 }
 
 export function ledgerCallRisk({ tool_name, tool_input, cwd = "/" }: ToolCall, home: string): string | undefined {

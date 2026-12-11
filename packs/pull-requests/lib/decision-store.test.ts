@@ -448,16 +448,15 @@ test("an error names the profile repo without the credential its origin holds", 
   expect(`${failure} ${appended.shared ? "" : appended.why}`).not.toContain(secret);
 });
 
-test("an error leaves out the origin's credential when Git traces its commands", async () => {
+test.each([["not", "a", "real", "token"].join("-"), ["fixture", "secret"].join(" ")])("an error leaves out the origin's credential %p when Git traces its commands", async (secret) => {
   const shared = await world();
-  const secret = ["not", "a", "real", "token"].join("-");
   const node = gitLedger({ home: shared.root, env: { ...shared.env, GIT_TRACE: "1", GIT_CURL_VERBOSE: "1" }, remote: `https://the-user:${secret}@127.0.0.1:9/example/profile.git`, machine: "node", now: () => new Date(shared.clock.at), sleep: async () => {}, notice: () => {} });
 
   const failure = await node.read().then(() => undefined, (error: Error) => error.message);
   const appended = await node.append(gate(1));
 
   expect(failure).toContain("could not fetch https://127.0.0.1:9/example/profile.git");
-  expect(`${failure} ${appended.shared ? "" : appended.why}`).not.toContain(secret);
+  expect(`${failure} ${appended.shared ? "" : appended.why}`).not.toContain(secret.split(" ").at(-1)!);
 });
 
 test("the merge gate reads the branch from a fresh fetch, and refuses a failed fetch and lines this machine has not shared", async () => {

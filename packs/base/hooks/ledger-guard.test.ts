@@ -217,6 +217,8 @@ describe("the Base ledger guard on shell calls", () => {
     'printf x >> "$XDG_STATE_HOME/hedge/decisions/pending.jsonl"',
     "cp rows.jsonl $state/hedge//decisions/pending.jsonl",
     "git push origin HEAD:hedge-\\\ndecisions",
+    "# harmless\\\ngit push origin HEAD:hedge-decisions",
+    "# harmless\\\ngh api -X DELETE repos/example/profile/git/refs/heads/hedge-decisions",
     "git push origin HEAD:hedge-decisions",
     "git push --force git@github.com:example/profile.git main:refs/heads/hedge-decisions",
     "gh api -X PATCH repos/example/profile/git/refs/heads/hedge-decisions -f sha=abc",
