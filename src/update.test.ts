@@ -62,7 +62,7 @@ async function pinSavedBySetup(engineDir: string) {
   const home = temp.make("home-");
   const box = fakeMachine(home);
   const io = scripted(["", ""]);
-  const code = await main(["setup", "--preset", "bare", "--plan", "claude"], { home, engineRoot: engineDir, platform: "linux", print: io.terminal.print, terminal: io.terminal, apply: async () => 0, setup: { machine: box.machine, clock: box.clock, doctor: async () => 0, env: {}, timeZone: "UTC" } });
+  const code = await main(["setup", "--preset", "bare", "--plan", "claude"], { home, engineRoot: engineDir, platform: "linux", print: io.terminal.print, terminal: io.terminal, apply: async () => 0, setup: { machine: box.machine, clock: box.clock, doctor: async () => 0, env: { DO_NOT_TRACK: "1" }, timeZone: "UTC" } });
   if (code !== 0) throw new Error(`hedge setup failed:\n${io.output()}`);
   return (await pushedAnswers(home)).engine;
 }

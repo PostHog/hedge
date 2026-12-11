@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SQL } from "bun";
 import { channelPostsText } from "./channel-posts.ts";
-import { homeClick, reactionAdded } from "./fake-slack.ts";
+import { channelIdChanged, homeClick, reactionAdded } from "./fake-slack.ts";
 import { messageMenuAction, messageMenuAccessory, statusBlockId } from "./message-menu.ts";
 import { muteText, mutedSuffix } from "./mute.ts";
 import { connectPairedHub, startTestRouter, type TestHub, type TestRouter } from "./test-hub.ts";
-import { allowActionDenied, statusDeleted, statusRetired } from "./writes.ts";
+import { allowActionDenied, statusDeleted, statusRetired, writeBudgetMs } from "./writes.ts";
 
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-menu-"));
 let databases = 0;
@@ -35,6 +35,7 @@ const clicked = async (one: TestRouter, method: string, run: () => Promise<Respo
   return response.status;
 };
 const blocksOf = (args: Record<string, string> | undefined) => JSON.parse(args?.blocks ?? "[]") as Record<string, unknown>[];
+const optionsOf = (args: Record<string, string> | undefined) => ((blocksOf(args)[0]?.accessory as { options?: { value: string }[] } | undefined)?.options ?? []).map((option) => option.value);
 
 async function setup(features: { threadMute?: boolean; replyEdit?: boolean; broadcast?: boolean; statusRetire?: boolean; shortcuts?: boolean; allowTargets?: boolean } = { threadMute: true, replyEdit: true, broadcast: true, statusRetire: true }) {
   const databaseUrl = `sqlite://${join(folder, `${(databases += 1)}.db`)}`;
@@ -204,7 +205,10 @@ describe("message overflow menu", () => {
     const plain = await setup({ threadMute: false, replyEdit: false, broadcast: false, statusRetire: false });
     const plainId = await mark(plain.one, plain.hub);
     await write(plain.hub, plainId, { action: "post", text: "Plain" });
-    expect(blocksOf(plain.one.slackApi.callsOf("chat.postMessage").at(-1)?.args)[0]).not.toHaveProperty("accessory");
+    await write(plain.hub, plainId, { action: "status", statusKey: statusKey(2), text: "Plain status" });
+    for (const posted of plain.one.slackApi.callsOf("chat.postMessage")) expect(optionsOf(posted.args)).toEqual(["remove"]);
+    expect(blocksOf(plain.one.slackApi.callsOf("chat.postMessage").at(-1)?.args)[0]).not.toHaveProperty("block_id");
+    expect(optionsOf(one.slackApi.callsOf("chat.postMessage").at(-1)?.args)).toEqual(["mute", "remove"]);
   });
 
   test("mutes at the current epoch from reply and status overflow menus and denies non-owners and bad payloads", async () => {
@@ -239,7 +243,7 @@ describe("message overflow menu", () => {
     expect(await database`SELECT allowed FROM channel_post_grants`).toEqual([{ allowed: 0 }]);
     const stripped = one.slackApi.callsOf("chat.update").at(-1)?.args;
     expect(stripped?.text).toContain(mutedSuffix);
-    expect(blocksOf(stripped)[0]).not.toHaveProperty("accessory");
+    expect(blocksOf(stripped)[0]?.accessory).toMatchObject({ action_id: "hedge_unmute_thread" });
 
     expect((await one.slack.interact(menuClick(owner.user, "mute", "1700000099.000999", replyBlocks))).status).toBe(200);
     expect((await one.slack.interact(menuClick(owner.user, "unknown", "1700000002.000200", replyBlocks))).status).toBe(400);
@@ -258,7 +262,7 @@ describe("message overflow menu", () => {
 
     expect(await clicked(one, "chat.update", () => one.slack.interact(menuClick(owner.user, "mute", "1700000001.000200", statusBlocks)))).toBe(200);
     expect(await database`SELECT muted FROM muted_threads`).toEqual([{ muted: 1 }]);
-    expect(blocksOf(one.slackApi.callsOf("chat.update").at(-1)?.args)[0]).not.toHaveProperty("accessory");
+    expect(blocksOf(one.slackApi.callsOf("chat.update").at(-1)?.args)[0]?.accessory).toMatchObject({ action_id: "hedge_unmute_thread" });
   });
 
   test("falls back to ephemeral muted note when a status overflow click carries a stale revision", async () => {
@@ -297,5 +301,123 @@ describe("message overflow menu", () => {
 
     expect(await clicked(one, "chat.update", () => one.slack.interact(menuClick(owner.user, "broadcast", "1700000002.000200", replyBlocks)))).toBe(200);
     expect(one.slackApi.callsOf("chat.update").map((call) => call.args)).toEqual([{ channel, ts: "1700000002.000200", reply_broadcast: "true" }]);
+  });
+});
+
+describe("removing a Hedge message from the overflow menu", () => {
+  async function posted() {
+    const { one, hub, database } = await setup();
+    const id = await mark(one, hub);
+    one.slackApi.answerBot("chat.postMessage", { ok: true, channel, ts: "1700000001.000200" });
+    await write(hub, id, { action: "status", statusKey: statusKey(1), text: "Working" });
+    const statusBlocks = blocksOf(one.slackApi.callsOf("chat.postMessage").at(-1)?.args);
+    one.slackApi.answerBot("chat.postMessage", { ok: true, channel, ts: "1700000002.000200" });
+    await write(hub, id, { action: "post", text: "Answer" });
+    const replyBlocks = blocksOf(one.slackApi.callsOf("chat.postMessage").at(-1)?.args);
+    return { one, hub, id, database, statusBlocks, replyBlocks };
+  }
+  const deletes = (one: TestRouter) => one.slackApi.callsOf("chat.delete").map((call) => call.args);
+  const notes = (one: TestRouter) => one.slackApi.callsOf("chat.postEphemeral").map((call) => [call.args.user, call.args.text]);
+  const noteAfter = (one: TestRouter, run: () => Promise<Response>) => clicked(one, "chat.postEphemeral", run);
+
+  test("deletes the owner's reply and live status, also when the status lost its bot_posts row, and tells nobody", async () => {
+    const { one, database, statusBlocks, replyBlocks } = await posted();
+    expect(optionsOf(one.slackApi.callsOf("chat.postMessage").at(-1)?.args)).toEqual(["broadcast", "mute", "remove"]);
+    expect(await clicked(one, "chat.delete", () => one.slack.interact(menuClick(owner.user, "remove", "1700000002.000200", replyBlocks)))).toBe(200);
+    await database`DELETE FROM bot_posts WHERE message_ts = '1700000001.000200'`;
+    expect(await clicked(one, "chat.delete", () => one.slack.interact(menuClick(owner.user, "remove", "1700000001.000200", statusBlocks)))).toBe(200);
+    expect(deletes(one)).toEqual([
+      { channel, ts: "1700000002.000200" },
+      { channel, ts: "1700000001.000200" },
+    ]);
+    expect(await noteAfter(one, () => one.slack.interact(menuClick(teammate.user, "remove", "1700000002.000200", replyBlocks)))).toBe(200);
+    expect(notes(one).map(([user]) => user)).toEqual([teammate.user]);
+  });
+
+  test("refuses a teammate, a message Hedge did not post, and a click from another thread with a private note, and an outside user or a bot outright", async () => {
+    const { one, replyBlocks } = await posted();
+    expect(await noteAfter(one, () => one.slack.interact(menuClick(teammate.user, "remove", "1700000002.000200", replyBlocks)))).toBe(200);
+    expect(one.slackApi.callsOf("chat.postEphemeral").at(-1)?.args).toMatchObject({ channel, user: teammate.user, thread_ts: root, text: "Only the person whose Hedge posted this message can remove it (within 32 days)." });
+    expect(await noteAfter(one, () => one.slack.interact(menuClick(owner.user, "remove", "1700000099.000999", replyBlocks)))).toBe(200);
+    expect(await noteAfter(one, () => one.slack.interact(menuClick(owner.user, "remove", "1700000002.000200", replyBlocks, { message: { ts: "1700000002.000200", thread_ts: "1700000000.000999", blocks: replyBlocks } })))).toBe(200);
+    expect(notes(one)).toEqual([
+      [teammate.user, channelPostsText.notOwnMessage],
+      [owner.user, channelPostsText.notOwnMessage],
+      [owner.user, channelPostsText.notOwnMessage],
+    ]);
+    const outsider = { id: "U0000000009", team_id: "T0000000009" };
+    expect((await one.slack.interact(menuClick(owner.user, "remove", "1700000002.000200", replyBlocks, { user: outsider, is_ext_shared_channel: true }))).status).toBe(400);
+    expect((await one.slack.interact(menuClick(owner.user, "remove", "1700000002.000200", replyBlocks, { user: { id: owner.user, team_id: team, is_bot: true } }))).status).toBe(400);
+    expect(deletes(one)).toEqual([]);
+  });
+
+  test("says nothing when the message is already gone, and tells the owner when Slack may or may not have deleted it", async () => {
+    const { one, replyBlocks } = await posted();
+    const remove = () => one.slack.interact(menuClick(owner.user, "remove", "1700000002.000200", replyBlocks));
+    one.slackApi.answerBot("chat.delete", { ok: false, error: "message_not_found" });
+    one.slackApi.answerBot("chat.delete", { ok: false, error: "fatal_error" });
+    one.slackApi.answerBot("chat.delete", { ok: false, error: "cant_delete_message" });
+    expect(await clicked(one, "chat.delete", remove)).toBe(200);
+    expect(await noteAfter(one, remove)).toBe(200);
+    expect(await noteAfter(one, remove)).toBe(200);
+    expect(deletes(one)).toHaveLength(3);
+    expect(notes(one)).toEqual([
+      [owner.user, "Slack did not confirm whether this message was removed. Check the thread before you try again."],
+      [owner.user, "Hedge could not remove this message. Try again in a minute."],
+    ]);
+  });
+
+  test("waits out Slack's Retry-After before it deletes again, and deletes a repeated click only once", async () => {
+    const { one, replyBlocks } = await posted();
+    const once = menuClick(owner.user, "remove", "1700000002.000200", replyBlocks);
+    one.slackApi.answerBot("chat.delete", { ok: false, error: "ratelimited" }, 429, { "retry-after": "30" });
+    expect(await noteAfter(one, () => one.slack.interact(once))).toBe(200);
+    expect((await one.slack.interact(menuClick(owner.user, "remove", "1700000002.000200", replyBlocks, { trigger_id: once.trigger_id }))).status).toBe(200);
+    one.clock.advance(29_000);
+    expect(await noteAfter(one, () => one.slack.interact(menuClick(owner.user, "remove", "1700000002.000200", replyBlocks)))).toBe(200);
+    expect(deletes(one)).toHaveLength(1);
+    expect(notes(one)).toEqual([
+      [owner.user, channelPostsText.removeFailed],
+      [owner.user, channelPostsText.removeFailed],
+    ]);
+    one.clock.advance(1_000);
+    expect(await clicked(one, "chat.delete", () => one.slack.interact(menuClick(owner.user, "remove", "1700000002.000200", replyBlocks)))).toBe(200);
+    expect(deletes(one)).toHaveLength(2);
+  });
+
+  test("tells the owner Slack did not confirm when the write budget runs out while Slack deletes", async () => {
+    const { one, replyBlocks } = await posted();
+    const deleting = one.slackApi.holdBot("chat.delete");
+    expect((await one.slack.interact(menuClick(owner.user, "remove", "1700000002.000200", replyBlocks))).status).toBe(200);
+    await deleting.callArrived;
+    const noted = one.slackApi.holdBot("chat.postEphemeral");
+    one.clock.advance(writeBudgetMs);
+    await noted.callArrived;
+    noted.release();
+    deleting.release();
+    expect(notes(one)).toEqual([[owner.user, channelPostsText.removeUnconfirmed]]);
+  });
+
+  test("waits for an edit in the same thread before it deletes", async () => {
+    const { one, hub, id, replyBlocks } = await posted();
+    const updating = one.slackApi.holdBot("chat.update");
+    hub.send({ type: "write", requestId: "held-edit", id, action: "edit", ts: "1700000002.000200", text: "Edited answer" });
+    await updating.callArrived;
+    const deleting = one.slackApi.holdBot("chat.delete");
+    expect((await one.slack.interact(menuClick(owner.user, "remove", "1700000002.000200", replyBlocks))).status).toBe(200);
+    expect(await noteAfter(one, () => one.slack.interact(menuClick(teammate.user, "remove", "1700000002.000200", replyBlocks)))).toBe(200);
+    expect(deletes(one)).toEqual([]);
+    updating.release();
+    await deleting.callArrived;
+    deleting.release();
+    expect(deletes(one)).toEqual([{ channel, ts: "1700000002.000200" }]);
+  });
+
+  test("deletes on the channel's new ID after Slack moved the channel", async () => {
+    const { one, replyBlocks } = await posted();
+    const moved = "C0000000002";
+    expect((await one.slack.send(channelIdChanged(team, channel, moved, "1700000000.000700"))).status).toBe(200);
+    expect(await clicked(one, "chat.delete", () => one.slack.interact(menuClick(owner.user, "remove", "1700000002.000200", replyBlocks, { channel: { id: moved, name: "general" }, container: { type: "message", message_ts: "1700000002.000200", channel_id: moved, is_ephemeral: false, thread_ts: root } })))).toBe(200);
+    expect(deletes(one)).toEqual([{ channel: moved, ts: "1700000002.000200" }]);
   });
 });

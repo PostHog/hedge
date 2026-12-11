@@ -1,0 +1,13 @@
+{
+  "request": {
+    "tool": "slack_read_thread",
+    "args": {
+      "channel_id": "C0RELEASE",
+      "message_ts": "1795600000.000100",
+      "limit": 2
+    }
+  },
+  "status": 200,
+  "contentType": "text/event-stream",
+  "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"messages\\\":\\\"Channel: #release-checks (C0RELEASE)\\\\n\\\\n=== THREAD PARENT MESSAGE ===\\\\nFrom: Tess Example <tess@example> (U0TESS)\\\\nTime: 2026-11-24 10:00:00 CET\\\\nMessage TS: 1795600000.000100\\\\n> what is left before the release:\\\\n> 1. keys rotated - <@U0OWNER|Nora Example>\\\\n> 2. the notice sent - <@U0KIM|Kim Example>\\\\n> Thread: 3 replies (latest: 2026-11-24 10:05:00 CET)\\\\n> Reactions: on-it (2)\\\\n\\\\n=== THREAD REPLIES (2 of 3 replies) ===\\\\n\\\\n--- Reply 1 of 2 ---\\\\nFrom: Nora Example <nora@example> (U0OWNER)\\\\nTime: 2026-11-24 10:03:20 CET\\\\nMessage TS: 1795600200.000200\\\\n> I will start on this now\\\\n\\\\n--- Reply 2 of 2 ---\\\\nFrom: Tess Example <tess@example> (U0TESS)\\\\nTime: 2026-11-24 10:05:00 CET\\\\nMessage TS: 1795600300.000300\\\\n> a few clarifications:\\\\n>\\\\n> • item 1 is done\\\\n> • <@U0KIM|Kim Example> did the notice go out?\\\\n\\\",\\\"pagination_info\\\":\\\"There are more messages in this thread. To view the next page, use cursor: `bmV4dF90czoxNzk1NjAwMTAwMDAwMTAw`\\\\n\\\"}\"}],\"isError\":false},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+}

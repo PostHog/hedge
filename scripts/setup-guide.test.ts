@@ -851,6 +851,20 @@ describe("the end of each setup path in the agent setup guide", () => {
   });
 });
 
+test("the hub, Mac, and Linux paths ask the usage question with no recommended answer, and pass the answer as a flag setup takes", () => {
+  expect(words(step(6))).toContain('- **Usage.** "Share anonymous usage with the Hedge team?", with "Share" and "Do not share". Recommend neither.');
+  expect(words(step(2))).toContain("**Usage**, with the options of step 6.");
+  for (const path of [macPath(), linuxPath()]) expect(words(path)).toContain("Also ask the **Usage** question of step 6.");
+  for (const path of [step(7), macPath()]) expect(words(path)).toContain("Add `--share-usage on` or `--share-usage off` from the **Usage**");
+  expect(words(linuxPath())).toContain("Add the usage and visit flags as Mac 5 says.");
+});
+
+test("the hub, Mac, and Linux paths pass a visit code from the prompt to setup, whatever the usage answer", () => {
+  expect(words(step(6))).toContain("When the prompt has a `Visit code` line, also say that sharing links the install to that visit of the Hedge site");
+  expect(words(step(7))).toContain("When the prompt has a `Visit code` line, add `--visit <code>` with that code, whatever the answer: setup links the visit only when they share.");
+  expect(words(macPath())).toContain("Add `--visit <code>` as step 7 says.");
+});
+
 describe("the Linux path of the agent setup guide", () => {
   const linuxStep = (title: string) => {
     const from = linuxPath().indexOf(`\n### ${title}\n`);

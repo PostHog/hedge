@@ -4,6 +4,9 @@ export type HookResult = { code: number; stdout: string; stderr: string };
 export type ReadInput = () => Promise<string>;
 export type Hook = (provider: string, readInput: ReadInput, home: string) => HookResult | Promise<HookResult>;
 
+const newSessions = new Set(["startup", "clear", "fork"]);
+export const startsNewSession = (source: unknown, env: Record<string, string | undefined>) => env.HEDGE_HEADLESS !== "1" && typeof source === "string" && newSessions.has(source);
+
 export const quiet: HookResult = { code: 0, stdout: "", stderr: "" };
 export const printing = (answer: object | undefined): HookResult => (answer ? { ...quiet, stdout: `${JSON.stringify(answer)}\n` } : quiet);
 export const blocking = (reason: string | undefined): HookResult => (reason ? { code: 2, stdout: "", stderr: `${reason}\n` } : quiet);

@@ -3,7 +3,7 @@ import type { Counts } from "./counts.ts";
 import { allowRevokeElement, allowRevokeKeyOf } from "./allow-button.ts";
 import { allowEventPrefix, dmShortcutEventPrefix, isSlackTs, shortcutEventPrefix } from "./events.ts";
 import { channelPostsElement, channelPostsKeyOf } from "./channel-posts-button.ts";
-import { messageMenuAccessory, statusBlockId } from "./message-menu.ts";
+import { messageMenuAccessory, removeOnlyMenu, statusBlockId } from "./message-menu.ts";
 import { issuedAtOf, muteElement } from "./mute-button.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import { retrySecondsOf, type SlackAnswer, type SlackCall } from "./slack-api.ts";
@@ -485,7 +485,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
       return live.lapsed();
     }
     const isAllow = isAllowMark(id);
-    const accessory = isAllow ? undefined : replyMenu(features, broadcast);
+    const accessory = isAllow ? removeOnlyMenu() : replyMenu(features, broadcast);
     attempt.sent = unknownDelivery;
     const answer = await slack("chat.postMessage", { channel: gate.muteChannel, ...(rootTs ? { thread_ts: rootTs, reply_broadcast: broadcast } : {}), ...quiet, ...messageOf(text, footerOf(writer, link), accessory) }, signal);
     if (!answer.ok) return (attempt.sent = sentOrNot(answer));
@@ -545,7 +545,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
   const statusMessage = (writer: Writer, { text, link }: { text: string; link: string }, revision: number | undefined) => {
     const seconds = Math.floor(now() / 1000);
     const asOf = `<!date^${seconds}^{time}|${new Date(seconds * 1000).toISOString()}>`;
-    return messageOf(text, `Sent from <@${writer.user}>'s ${hedgeLink}${link ? ` · ${link}` : ""} · as of ${asOf}`, revision === undefined ? undefined : messageMenuAccessory({ broadcast: false, mute: true }), revision === undefined ? undefined : statusBlockId(revision));
+    return messageOf(text, `Sent from <@${writer.user}>'s ${hedgeLink}${link ? ` · ${link}` : ""} · as of ${asOf}`, messageMenuAccessory({ broadcast: false, mute: revision !== undefined }), revision === undefined ? undefined : statusBlockId(revision));
   };
 
   const threadOfStatus = ({ team, user, channel, rootTs }: StatusPlace): ThreadPlace => ({ team, user, channel, rootTs });
@@ -732,7 +732,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     const gate = target.rootTs ? await visibleGateAt(writer, id, target.rootTs, signal, live) : fresh;
     if ("ok" in gate) return gate;
     if (gate.muteChannel !== queuedChannel) return unavailable;
-    return editPost(writer, id, gate, target, prepared, signal, attempt, live);
+    return editPost(writer, id, gate, target, prepared, signal, attempt, live, removeOnlyMenu());
   };
 
   const editTarget = async (writer: Writer, id: string, mark: WriteMark, thread: string, lookIn: string, prepared: Extract<Prepared, { action: "edit" }>, features: WriteFeatures, signal: AbortSignal, live: Live, attempt: Attempt): Promise<Written> => {

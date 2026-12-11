@@ -89,7 +89,7 @@ function addFixtureHook(home: string, event: string) {
 }
 
 async function fire(home: string, command: string, input: unknown) {
-  const child = Bun.spawn(["sh", "-c", command], { env: { ...Bun.env, HOME: home }, stdin: new Blob([JSON.stringify(input)]), stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn(["sh", "-c", command], { env: { ...Bun.env, HOME: home, DO_NOT_TRACK: "1" }, stdin: new Blob([JSON.stringify(input)]), stdout: "pipe", stderr: "pipe" });
   const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
   return { code, stdout };
 }

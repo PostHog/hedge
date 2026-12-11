@@ -929,6 +929,18 @@ Hedge posts no copy. It needs no **Allow channel posts** choice, since you send
 your own reply. After that, an edit of the reply needs **Allow channel posts**,
 as for any reply that went to the channel.
 
+To remove a message your Hedge posted, choose **Remove message** from the `...`
+menu on it. The menu has it on every visible reply, status message, and post of
+an **Allow Hedge to post here** grant. A muted status message shows **Unmute**
+in place of its menu, and gets **Remove message** back once you unmute. Only you
+can remove your Hedge's messages, for 32 days after Hedge posted them, and a
+status message also while Hedge still updates it. Slack
+deletes the message, and Hedge does not post it again: when a later edit of that
+reply reaches Slack, it is refused with `the message is gone from Slack`, and a
+later status update with `the status message is gone from Slack, so the router does not post
+it again`. A message posted before this release gets **Remove message** only
+when the T3 thread edits it.
+
 A follow-up in the same Slack thread gives the T3 thread a new token, and its
 prompt says to use it. When the router refuses a write as `denied` or
 `rate_limited` and the trigger holds a newer token for the same Slack thread,
@@ -1115,13 +1127,24 @@ When visible replies are on and the router takes thread mute, the private
 `Started` reply that only you see has a **Mute** button, and each visible live
 status message or threaded reply (outside **Allow Hedge to post here** grants)
 carries a `...` overflow menu with **Mute in this thread** (and **Send reply to
-channel** on replies not yet shared to the channel). Only you can use it. Mute
+channel** on replies not yet shared to the channel), next to **Remove message**.
+Only you can use it. Mute
 stops every post, reaction, and status that a T3 thread sends to that Slack
 thread, and the router answers the thread with `muted by owner`. The prompt and
 the skill tell the thread to stop posting in Slack then, until you tell it to
 unmute.
 
-To turn the posts back on, tell the T3 thread to unmute. It runs:
+To turn the posts back on from Slack, click **Unmute**. A muted status message
+shows the button in place of its `...` menu, and so does the private note that
+confirms a mute. Only you can use it, also after your mark's 25 hours. The
+status message gets its line and its `...` menu back. The T3 thread does not
+learn of the click: mention Hedge in the original Slack thread, not in a
+direct message, to have it post again. When the private note is
+gone, choose **Mute in this thread** again from the `...` menu of a Hedge reply
+in the thread: the router answers with a new note that has the button. A
+status message muted by a router of the release before has no button.
+
+You can also tell the T3 thread to unmute. It runs:
 
 ```sh
 hedge slack-reply unmute --token-file ~/.local/state/hedge/reply-tokens/<from the prompt>.txt [--key <key>]

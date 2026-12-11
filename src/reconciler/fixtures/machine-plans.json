@@ -218,6 +218,7 @@
   "files .config/hedge/hooks/PreToolUse/secret-guard.ts",
   "files .config/hedge/hooks/PreToolUse/settle-guard.ts",
   "files .config/hedge/hooks/SessionStart/memory-index.ts",
+  "files .config/hedge/hooks/SessionStart/share-usage.ts",
   "files .config/hedge/hooks/SessionStart/whats-new.ts",
   "files .config/hedge/hooks/Stop/ask-guard.ts",
   "files .config/hedge/hooks/UserPromptSubmit/context-recall.ts",
@@ -278,6 +279,7 @@
   "jobs base hedge-update",
   "jobs base source-refresh",
   "jobs base usage-flush",
+  "jobs base usage-heartbeat",
   "jobs base worktree-prune",
   "jobs hub secret-sweep",
   "jobs memory context-sync",
@@ -433,6 +435,7 @@
   "workflow t3-tuned on",
   "workflow updates on",
   "workflow usage-events on",
+  "workflow usage-heartbeat on",
   "workflow voice on",
   "workflow wiz on",
   "workflow worktree-cleanup on"

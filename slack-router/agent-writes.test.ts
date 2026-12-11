@@ -13,6 +13,8 @@ import { muteKeyOf } from "./mute-button.ts";
 import { createWrites, statusDeleted, statusLimits, statusUnknown, writeLimits } from "./writes.ts";
 import type { Written } from "./wire.ts";
 
+const removeOnly = { type: "overflow", action_id: "hedge_message_menu", options: [{ text: { type: "plain_text", text: "Remove message" }, value: "remove" as const }] };
+
 const folder = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "slack-router-agent-writes-"));
 let databases = 0;
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
@@ -208,7 +210,7 @@ describe("a sticky status", () => {
     const { blocks, ...args } = one.slackApi.callsOf("chat.postMessage")[0]?.args ?? {};
     expect(args).toEqual({ channel: "C0000000001", thread_ts: "1700000000.000100", reply_broadcast: "false", ...quiet, text: `working &amp; &lt;!here&gt;\n${footer}` });
     expect(JSON.parse(blocks ?? "[]")).toEqual([
-      { type: "section", expand: true, text: { type: "mrkdwn", text: "working &amp; &lt;!here&gt;", verbatim: true } },
+      { type: "section", expand: true, text: { type: "mrkdwn", text: "working &amp; &lt;!here&gt;", verbatim: true }, accessory: removeOnly },
       { type: "context", elements: [{ type: "mrkdwn", text: footer, verbatim: true }] },
     ]);
     expect(await rows(database)).toEqual([{ channel: "C0000000001", root_ts: "1700000000.000100", status_key: statusKey(), status_ts: "1700000001.000200", state: "live", edits: 0 }]);
