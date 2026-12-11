@@ -100,6 +100,8 @@ test("a call that names the option but no single pull request is refused even wi
     shell(`gh pr comment 9 --repo ${repository} --repo example/other --body '@posthog stamp --allow-broadcast'`),
     shell(`curl -X POST https://api.github.com/repos/${repository}/issues/9/comments -d '{"body":"@posthog stamp --allow-broadcast"}'`),
     shell(`git commit -m 'gate allow_broadcast' && gh pr view 9 --repo ${repository}`),
+    shell(`gh pr comment 9 --repo ${repository} --body '@posthog stamp --allow-broadcast' && gh pr view 9 --repo ${repository}`),
+    shell(`gh pr comment 9 --repo ${repository} --body "@posthog stamp --allow-broadcast`),
     shell("echo '@posthog stamp --allow-broadcast' > note.md"),
     exec({ repository, allow_broadcast: true }),
     exec({ repository, pr_number: 9, "allow-broadcast": true }),
@@ -109,7 +111,7 @@ test("a call that names the option but no single pull request is refused even wi
 });
 
 test("any value of the option but false asks for the card", async () => {
-  for (const value of [true, "true", 1, "false"]) expect(await refusal(exec({ repository, pr_number: 9, allow_broadcast: value }), where())).toContain(refused);
+  for (const value of [true, "true", 1, "false", 0, "", null]) expect(await refusal(exec({ repository, pr_number: 9, allow_broadcast: value }), where())).toContain(refused);
 });
 
 test("the latest answer to the card wins, and a yes lasts 24 hours", async () => {

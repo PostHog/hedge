@@ -143,7 +143,7 @@ function shellBroadcast(program: string, cwd: string): Broadcast {
   const payloads = sending.flatMap(({ command, dir }) => payloadFiles(command).map((file) => ({ file, text: readPayload(file, dir), posts: postsText(command) })));
   const fed = sending.length ? commands.flatMap((command, index) => senders.has(basename(command.name)) ? [] : command.args.flatMap((arg) => readPayload(arg, dirs[index]!) ?? [])) : [];
   const unread = payloads.find((payload) => payload.text === undefined && payload.posts);
-  const words = [program, ...commands.flatMap((command) => [command.name, ...command.args, command.stdin?.body ?? ""]), ...payloads.map((payload) => payload.text ?? ""), ...fed];
+  const words = [program, ...commands.flatMap((command) => [command.name, ...command.args]), ...payloads.map((payload) => payload.text ?? ""), ...fed];
   if (unread) return unclear(`it sends the file ${unread.file}, which the guard cannot read`);
   if (!flag.test(words.join("\n"))) return none;
   const targets = sending.map(({ command }) => basename(command.name) === "gh" ? ghTarget(command.args) : undefined);
