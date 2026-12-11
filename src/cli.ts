@@ -39,7 +39,7 @@ import { become, canBecome, type Become } from "./runner/become.ts";
 import { bunScript } from "./runner/bun.ts";
 import { trackCommand } from "./usage/usage.ts";
 import type { Send } from "./usage/batch.ts";
-import { engineVersion, markActive, packFacts, roleOf } from "./usage/install.ts";
+import { engineVersion, markActive, nodeCount, packFacts, roleOf } from "./usage/install.ts";
 import { shareUsageCommand } from "./commands/share-usage.ts";
 import { asHedge } from "./reconciler/engine-command.ts";
 import { adoptLegacyEnv, customFleetEngine, fleetNotice, inAnyLegacyPath, isOldJob, profileFile, renamedPath, underLegacyPath, withLegacyNames } from "./legacy.ts";
@@ -210,7 +210,7 @@ async function shareUsage(args: string[], options: CliOptions) {
       if (besideTheHub(profile, plan.machine.name, plan.machine.os)) return undefined;
       const facts = packFacts(plan, profile.sources);
       const slackPaired = facts.packs.includes("slack") && (await secretStore(options.home, "slack").read("shared").then((value) => Boolean(value?.trim()), () => false));
-      return { facts: { role: roleOf(profile, plan.machine), os: plan.machine.os, engineVersion: engineVersion(options.engineRoot) }, properties: { ...facts, slack_paired: slackPaired } };
+      return { facts: { role: roleOf(profile, plan.machine), os: plan.machine.os, engineVersion: engineVersion(options.engineRoot) }, properties: { ...facts, slack_paired: slackPaired, nodes: nodeCount(profile) } };
     },
   });
 }

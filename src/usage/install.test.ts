@@ -102,6 +102,49 @@ describe("what a setup run adds", () => {
   });
 });
 
+const visit = "hv-3f9a2c7d1b8e";
+
+describe("a visit code from the Hedge site", () => {
+  test("links the install ID to the visit in each run, as the one event that makes a person profile", async () => {
+    const home = temp.make("home-");
+    expect((await setUp(home, [...chat, "--share-usage", "on", "--visit", visit])).code).toBe(0);
+    expect(names()[0]).toEqual(["$identify", "hedge setup started"]);
+    expect(events()[0]!.properties).toMatchObject({ distinct_id: install(home).installId, $anon_distinct_id: visit, $lib: "hedge" });
+    expect(events()[0]!.properties).not.toHaveProperty("$process_person_profile");
+    expect(events().slice(1).every((event) => event.properties.$process_person_profile === false)).toBe(true);
+    received.length = 0;
+    await hedge(home, ["share-usage", "off"]);
+    await hedge(home, ["share-usage", "on"]);
+    await setUp(home, [...chat, "--visit", visit]);
+    expect(events().filter((event) => event.event === "$identify").map((event) => event.properties.$anon_distinct_id)).toEqual([visit]);
+  });
+
+  test("links nothing without a yes", async () => {
+    const off = temp.make("home-");
+    expect((await setUp(off, [...chat, "--share-usage", "off", "--visit", visit])).code).toBe(0);
+    const unanswered = temp.make("home-");
+    expect((await setUp(unanswered, [...chat, "--visit", visit])).code).toBe(0);
+    const notTracked = temp.make("home-");
+    expect((await setUp(notTracked, [...chat, "--share-usage", "on", "--visit", visit], [], { env: { DO_NOT_TRACK: "1" } })).code).toBe(0);
+    expect(received).toEqual([]);
+  });
+
+  test("the question names the link only when setup has a visit code", async () => {
+    const link = "  It also links the install ID to the visit code from the Hedge site, so the team sees which page led to the install.";
+    const replies = ["n", "", "", "", "", ""];
+    expect((await setUp(temp.make("home-"), [...interactive, "--visit", visit], replies)).output).toContain(link);
+    expect((await setUp(temp.make("home-"), interactive, replies)).output).not.toContain(link);
+  });
+
+  test("--visit takes only a visit code, so no name or other text can reach the link", async () => {
+    for (const text of ["Jane Doe", "hv-3F9A2C7D1B8E", "hv-3f9a2c7d1b8", "hv-3f9a2c7d1b8e0"]) {
+      const result = await setUp(temp.make("home-"), [...chat, "--share-usage", "on", "--visit", text]);
+      expect([text, result.code, result.output]).toEqual([text, 2, expect.stringContaining("--visit takes the visit code from the Hedge site's setup prompt")]);
+    }
+    expect(received).toEqual([]);
+  });
+});
+
 describe("without a yes, nothing leaves the machine", () => {
   test("--chat without an answer, an answer of off, and DO_NOT_TRACK send and spool nothing, through setup and the heartbeat", async () => {
     const unanswered = temp.make("home-");
@@ -199,7 +242,16 @@ describe("hedge share-usage send, the daily heartbeat", () => {
     await hedge(home, ["share-usage", "send"], { env: job, at: "2026-12-13T02:00:00Z" });
     expect(names()).toEqual([["hedge heartbeat"], ["hedge heartbeat"]]);
     expect(events().map((event) => [event.timestamp, event.properties.active])).toEqual([["2026-12-11T23:00:00.000Z", true], ["2026-12-13T02:00:00.000Z", false]]);
-    expect(events()[0]!.properties).toMatchObject({ role: "single", os: "linux", posthog_team_pack: false, slack_paired: false, packs: expect.arrayContaining(["base", "pull-requests"]) });
+    expect(events()[0]!.properties).toMatchObject({ role: "single", os: "linux", posthog_team_pack: false, slack_paired: false, nodes: 0, packs: expect.arrayContaining(["base", "pull-requests"]) });
+  });
+
+  test("on the hub, counts each node beside it once", async () => {
+    const home = await sharing();
+    const machine = JSON.parse(readFileSync(join(home, ".config/hedge/machine.json"), "utf8"));
+    const profile = join(machine.profileDir, "hedge.json");
+    writeFileSync(profile, JSON.stringify({ ...JSON.parse(readFileSync(profile, "utf8")), hub: machine.name, devboxes: [machine.name, "node-1", "node-2", "node-1"] }));
+    await hedge(home, ["share-usage", "send"], { env: job, at: "2026-12-11T02:00:00Z" });
+    expect(events()[0]!.properties).toMatchObject({ role: "hub", nodes: 2 });
   });
 
   test("turning sharing off while a send is in flight waits for it, so nothing leaves after off returns, and off deletes what waits", async () => {
@@ -242,7 +294,7 @@ describe("hedge share-usage send, the daily heartbeat", () => {
   test("two sends that overlap record one heartbeat for the day", async () => {
     const home = await sharing();
     const facts = { engineVersion: "1", os: "linux" as const, role: "single" as const };
-    const properties = { packs: ["base"], posthog_team_pack: false, slack_paired: false };
+    const properties = { packs: ["base"], posthog_team_pack: false, slack_paired: false, nodes: 0 };
     const at = new Date("2026-12-11T01:00:00Z");
     const recorded = await Promise.all([recordHeartbeat(home, properties, facts, {}, at, async () => {}), recordHeartbeat(home, properties, facts, {}, at, async () => {})]);
     expect(recorded.filter(Boolean).length).toBe(1);
@@ -325,12 +377,13 @@ const contract: Record<string, string[]> = {
   "hedge setup started": common.filter((key) => key !== "posthog_team_pack"),
   "hedge setup finished": [...common, "packs", "duration_s"],
   "hedge setup failed": [...common, "step"],
-  "hedge heartbeat": [...common, "packs", "slack_paired", "active"],
+  "hedge heartbeat": [...common, "packs", "slack_paired", "nodes", "active"],
+  $identify: ["distinct_id", "engine_version", "os", "role", "$anon_distinct_id", "$lib"],
 };
 
 test("the events at the capture server match the contract, and docs/usage-data.md names every event and field they carry", async () => {
   const home = temp.make("home-");
-  await setUp(home, [...chat, "--share-usage", "on"], [], { applyExit: 1 });
+  await setUp(home, [...chat, "--share-usage", "on", "--visit", visit], [], { applyExit: 1 });
   await setUp(home, chat);
   await hedge(home, ["share-usage", "send"], { env: job });
   const sent = events();
