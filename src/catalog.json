@@ -12,6 +12,14 @@
       ]
     },
     {
+      "id": "posthog",
+      "name": "PostHog",
+      "blurb": "Your agents read your PostHog project through PostHog's MCP server. It needs a PostHog account.",
+      "default": false,
+      "parts": ["posthog-self-driving"],
+      "switches": []
+    },
+    {
       "id": "hub",
       "name": "Hub",
       "blurb": "An always-on Linux box that links your other boxes and keeps your pack secrets. Slack threads, the MCP gateway, and incident.io paging are switches inside it.",

@@ -538,7 +538,7 @@ describe("a rerun that changes picks", () => {
   test("one by one turns on a pack that another picked pack needs, by the profile's workflow switches, and names it", async () => {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--add", "hub", "--add", "mcp-gateway", "--add", "security", "--workflows", "mcp-gateway=off", "--plan", "claude", "--devbox", "skip", "--set", "hub.alias=my-hub"])).code).toBe(0);
-    const declineGateway = ["e", "2", ...Array(7).fill(""), "n", ...Array(20).fill("")];
+    const declineGateway = ["e", "2", ...Array(8).fill(""), "n", ...Array(20).fill("")];
     const edited = await hedgeSetup(home, ["--add", "communication"], declineGateway);
     expect(edited.output).toContain("  MCP gateway: The hub signs in to your MCP servers once, and agents on every machine reach them through it.\n  Turn it on? (Y/n) n\n");
     expect([edited.code, edited.output.includes("  Security needs MCP gateway, so it is on too.")]).toEqual([0, true]);
@@ -549,7 +549,7 @@ describe("a rerun that changes picks", () => {
     const home = temp.make("home-");
     const gatewayOn = await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--add", "hub", "--plan", "claude", "--devbox", "skip", "--set", "hub.alias=my-hub"]);
     expect([gatewayOn.code, gatewayOn.output.includes("The mcp-gateway pack needs this.")]).toEqual([2, true]);
-    const edited = await hedgeSetup(home, ["--add", "communication"], ["e", "2", ...Array(7).fill(""), "n", ...Array(20).fill("")]);
+    const edited = await hedgeSetup(home, ["--add", "communication"], ["e", "2", ...Array(8).fill(""), "n", ...Array(20).fill("")]);
     expect([edited.code, edited.output.includes("  MCP gateway comes with Hub, so Hedge turns its mcp-gateway workflow off.\n")]).toEqual([0, true]);
     expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "communication", "hub"], workflows: { "mcp-gateway": false } });
   });
@@ -563,7 +563,7 @@ describe("a rerun that changes picks", () => {
     const org = () => fakeMachine(home, {}, { org: true });
     expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--add", "coder", "--plan", "claude", "--devbox", "skip"], [], org(), fetched)).code).toBe(0);
     expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "posthog", "coder"]);
-    const declineCoder = ["e", "2", ...Array(10).fill(""), "n", ...Array(20).fill("")];
+    const declineCoder = ["e", "2", ...Array(11).fill(""), "n", ...Array(20).fill("")];
     const edited = await hedgeSetup(home, ["--add", "communication"], declineCoder, org(), fetched);
     expect(edited.output).toContain("  Coder: Your devboxes are Coder workspaces, and the hub keeps each one signed in to Coder.\n  Turn it on? (Y/n) n\n");
     expect([edited.code, edited.output.includes("  Coder comes with Posthog, so it stays on while Posthog is on.")]).toEqual([0, true]);

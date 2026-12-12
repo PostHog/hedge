@@ -88,7 +88,7 @@ describe("hedge packs", () => {
     const { home, pushed } = await machineWithProfile();
     const listed = (await hedge(home, ["packs"])).output;
     const headers = listed.split("\n").filter((line) => /^[A-Z]/.test(line) && !line.startsWith("Change them"));
-    expect(headers.map((line) => line.split(":")[0])).toEqual(["Your packs", "Base", "Hub, on the hub", "Compute"]);
+    expect(headers.map((line) => line.split(":")[0])).toEqual(["Your packs", "Base", "PostHog", "Hub, on the hub", "Compute"]);
     expect(listed.indexOf("  ✓ base  ")).toBeGreaterThan(listed.indexOf("\nBase: "));
     expect(listed.indexOf("  · coder  ")).toBeGreaterThan(listed.indexOf("\nCompute: "));
     expect(listed).not.toContain(" security  ");

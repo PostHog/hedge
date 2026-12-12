@@ -38,10 +38,10 @@ describe("the catalog", () => {
     }
   });
 
-  test("groups every part but the hidden ones in Base, Hub, or Compute, once, and hides Security", () => {
+  test("groups every part but the hidden ones in Base, PostHog, Hub, or Compute, once, and hides Security", () => {
     const names = manifests.map((manifest) => manifest.name);
     const grouped = catalogOrder();
-    expect(packCatalog.groups.map((group) => group.name)).toEqual(["Base", "Hub", "Compute"]);
+    expect(packCatalog.groups.map((group) => group.name)).toEqual(["Base", "PostHog", "Hub", "Compute"]);
     expect(packCatalog.hidden).toEqual(["security"]);
     expect(grouped.filter((name, index) => grouped.indexOf(name) !== index)).toEqual([]);
     expect(names.filter((name) => !grouped.includes(name) && !isHidden(name))).toEqual([]);

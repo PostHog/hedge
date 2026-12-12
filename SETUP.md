@@ -508,6 +508,7 @@ command only once step 7 has named the hub.
 | `guards` | Hooks stop an agent's shell commands from running network code, using GitHub outside your owners, or pushing past review. | Always | `packs/guards/SETUP.md` |
 | `slack` | Your own reaction or @Hedge mention in Slack starts a T3 thread about it, through the shared Hedge Slack app. Mention @Hedge again in that Slack thread to follow up. | Always | `packs/slack/SETUP.md` |
 | `incident-io` | An agent that watches a risky change pages you, and only you, through incident.io when it goes wrong. | Always | `packs/incident-io/SETUP.md` |
+| `posthog-self-driving` | Claude Code and Codex reach your PostHog project through PostHog's MCP server, and each signs in to PostHog on its own. | Always | `packs/posthog-self-driving/SETUP.md` |
 | `hub` | The hub links your boxes, cleans their disks, and keeps your pack secrets. Turn on recovery, and threads go on after a usage limit. | Step 9 | `packs/hub/SETUP.md` |
 | `mcp-gateway` | The hub signs in to your MCP servers once, and agents on every machine reach them through it. | Step 9 | `packs/mcp-gateway/SETUP.md` |
 | `security` | Agents on every machine read your Wiz findings, threats and inventory through the hub, and cannot change them. | Step 9 | `packs/security/SETUP.md` |

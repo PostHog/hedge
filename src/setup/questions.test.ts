@@ -178,7 +178,7 @@ describe("the one-by-one pack picker", () => {
     await packsStep({ terminal, flags: parseSetupFlags([]), catalog, draft, defaultPlan: "claude", timeZone: undefined, answer: async (fields) => void Object.assign(draft, fields) }).run();
     return { packs: draft.packs, workflows: draft.workflows, output: lines.join("\n") };
   }
-  const untilGateway = Array(7).fill("");
+  const untilGateway = Array(8).fill("");
 
   test("offers a gateway that Hub carries as on, so keeping every answer keeps it on", async () => {
     const result = await oneByOne({ packs: ["pull-requests", "hub"], workflows: {} }, []);
@@ -194,7 +194,7 @@ describe("the one-by-one pack picker", () => {
   });
 
   test("turns the gateway off when the person turns Hub on and declines the gateway in the same pass", async () => {
-    const result = await oneByOne({ packs: ["pull-requests"], workflows: {} }, [...Array(6).fill(""), "y", "n"]);
+    const result = await oneByOne({ packs: ["pull-requests"], workflows: {} }, [...Array(7).fill(""), "y", "n"]);
     expect(result.output).toContain("  MCP gateway comes with Hub, so Hedge turns its mcp-gateway workflow off.");
     expect(result).toMatchObject({ packs: ["pull-requests", "hub"], workflows: { "mcp-gateway": false } });
   });

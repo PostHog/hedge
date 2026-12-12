@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ProfileFile } from "../pack/types.ts";
 import { defaultSources } from "../setup/defaults.ts";
-import { isolateGit, spawnGit, template, tempDirs } from "../testing/git.ts";
-import { isMacMember, linuxMembers, loadMachine, loadProfile, macNodeHub, picksTurnOn, ProfileError, saveAnswers, saveMachine, thisMachine } from "./profile.ts";
+import { gitEnv, isolateGit, spawnGit, template, tempDirs } from "../testing/git.ts";
+import { isMacMember, linuxMembers, loadMachine, loadProfile, macNodeHub, picksTurnOn, ProfileError, pushFailed, saveAnswers, saveMachine, thisMachine } from "./profile.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -377,6 +377,27 @@ describe("saving answers", () => {
     expect((error as Error).message).toBe(`${dir}: could not take the changes another machine pushed. ${dir} and its remote both have changes the other lacks. Run git -C ${dir} pull --rebase, then try again.`);
     expect(await spawnGit(dir, "status", "--porcelain")).toBe("");
     expect(JSON.parse(readFileSync(join(dir, "hedge.json"), "utf8")).plan).toBe("codex");
+  });
+
+  test("the signing command a refused push prints runs as printed in a profile whose path holds a space", async () => {
+    const dir = join(temp.make("parent-"), "my profile");
+    mkdirSync(dir);
+    await spawnGit(dir, "init", "-q", "-b", "main");
+    writeFileSync(join(dir, "hedge.json"), JSON.stringify(profile));
+    await spawnGit(dir, "add", ".");
+    await spawnGit(dir, "commit", "-q", "-m", "Start");
+    const key = join(temp.make("key-"), "signing-key");
+    expect(Bun.spawnSync(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", key]).exitCode).toBe(0);
+    await spawnGit(dir, "config", "gpg.format", "ssh");
+    await spawnGit(dir, "config", "user.signingKey", key);
+    const refused = "remote: error: GH013: Repository rule violations found for refs/heads/main.\nremote: - Commits must have verified signatures.\n";
+    const message = pushFailed(dir, refused, false).message;
+    const command = /as one commit with (.+), and try again\.$/.exec(message)?.[1] ?? "";
+    expect(Bun.spawnSync(["sh", "-c", command], { cwd: temp.make("elsewhere-"), env: gitEnv }).exitCode).toBe(0);
+    writeFileSync(`${key}.allowed`, `test@example.com ${readFileSync(`${key}.pub`, "utf8")}`);
+    await spawnGit(dir, "-c", `gpg.ssh.allowedSignersFile=${key}.allowed`, "verify-commit", "HEAD");
+    expect(await spawnGit(dir, "log", "-1", "--format=%s")).toBe("Sign my Hedge profile");
+    expect(message).toContain(`Run hedge apply --profile '${dir}' and fix`);
   });
 
   test("a profile with changes it has not committed takes nothing and saves nothing, and says to commit or discard them", async () => {

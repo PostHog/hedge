@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadPacks, parseManifest } from "../pack/manifest.ts";
-import type { AvailableSource, FetchedSource, KnownMachine, MachineRole, PackManifest, Plan, Profile } from "../pack/types.ts";
+import type { AvailableSource, FetchedSource, KnownMachine, MachineRole, PackManifest, Plan, Profile, Workflow } from "../pack/types.ts";
 import { tempDirs } from "../testing/git.ts";
 import { engineSource, resolveEngine, skillSources } from "../testing/packs.ts";
 import { apply, check } from "./apply.ts";
@@ -1035,6 +1035,61 @@ describe("resolve", () => {
     expect(chat({ workflows: { bridge: true } })).toEqual([]);
     expect(result({ workflows: { bridge: true } }).dropped).toContainEqual({ pack: "native", item: "config claude:enabledPlugins.chat@market", reason: "gives way to workflow bridge" });
     expect(plan({ packs: ["native"] }, mac, [engine, bridge, native]).config.filter((entry) => entry.pack === "native")).toHaveLength(1);
+  });
+
+  test("leaves PostHog's MCP routes to the staff posthog pack when the profile picks both, also when it turns the public routes on", async () => {
+    const flow = (id: string, more: Partial<Workflow> = {}) => ({ id, name: id, sentence: `${id}.`, default: true, ...more });
+    const packDir = join(import.meta.dir, "..", "..", "packs", "posthog-self-driving");
+    const upstream = readFileSync(join(packDir, "mcp-upstreams", "posthog.json"), "utf8");
+    const real = parseManifest(JSON.parse(readFileSync(join(packDir, "pack.json"), "utf8")), "posthog-self-driving");
+    const weekly = { ...real, workflows: [...(real.workflows ?? []), flow("self-driving-weekly")], config: [...(real.config ?? []), { provider: "claude" as const, key: "env.WEEKLY", value: "1", workflow: "self-driving-weekly" }] };
+    const gate = withPack({ schema: 1, name: "gate", summary: "Gate.", workflows: [flow("mcp-gateway")] });
+    const staff = withPack(
+      {
+        schema: 1,
+        name: "posthog",
+        summary: "Staff.",
+        aliases: [{ name: "staff-posthog", workflows: ["posthog-tools", "posthog-hub"] }],
+        workflows: [flow("posthog-tools"), flow("posthog-hub", { requires: ["mcp-gateway"] })],
+        config: [{ provider: "codex", key: "mcp_servers.posthog", value: { url: "https://mcp.posthog.com/mcp" }, workflow: "posthog-tools", unless: ["posthog-hub"] }],
+        files: [{ path: "mcp-upstreams/posthog.json", target: ".config/hedge/mcp-gateway/upstreams/posthog.json", workflow: "posthog-hub" }],
+      },
+      { "mcp-upstreams/posthog.json": upstream },
+    );
+    const sources = [{ ...engine, packs: engine.packs.filter((pack) => pack.manifest.name !== "posthog") }, gate, staff, withPack(weekly, { "mcp-upstreams/posthog.json": upstream })];
+    const owners = (fields: Partial<Profile>, from: FetchedSource[] = sources) => {
+      const resolved = plan(fields, mac, from);
+      return {
+        states: resolved.workflows.filter((state) => state.id.startsWith("posthog") || state.id === "self-driving-weekly").map(({ id, pack, active }) => `${pack}:${id}:${active ? "on" : "off"}`),
+        config: resolved.config.filter((entry) => entry.key.includes("posthog") || entry.key === "env.WEEKLY").map((entry) => `${entry.pack}:${entry.provider}:${entry.key}`),
+        human: resolved.human.map((step) => `${step.pack}:${step.id}`),
+        upstreams: resolved.files.filter((item) => item.target.endsWith("upstreams/posthog.json")).map((item) => ("source" in item ? item.source.split("/packs/")[1]?.split("/")[0] : "content")),
+      };
+    };
+    expect(owners({ packs: ["posthog-self-driving"] })).toEqual({
+      states: ["posthog-self-driving:posthog-mcp:on", "posthog-self-driving:posthog-hub:off", "posthog-self-driving:self-driving-weekly:on"],
+      config: ["posthog-self-driving:claude:mcpServers.posthog", "posthog-self-driving:codex:mcp_servers.posthog", "posthog-self-driving:claude:env.WEEKLY"],
+      human: ["posthog-self-driving:posthog-sign-in-claude", "posthog-self-driving:posthog-sign-in-codex"],
+      upstreams: [],
+    });
+    expect(owners({ packs: ["gate", "posthog-self-driving"] })).toEqual({
+      states: ["posthog-self-driving:posthog-mcp:on", "posthog-self-driving:posthog-hub:on", "posthog-self-driving:self-driving-weekly:on"],
+      config: ["posthog-self-driving:claude:env.WEEKLY"],
+      human: [],
+      upstreams: ["posthog-self-driving"],
+    });
+    const beside = {
+      states: ["posthog:posthog-tools:on", "posthog:posthog-hub:on", "posthog-self-driving:self-driving-weekly:on"],
+      config: ["posthog-self-driving:claude:env.WEEKLY"],
+      human: [],
+      upstreams: ["posthog"],
+    };
+    expect(owners({ packs: ["gate", "posthog", "posthog-self-driving"] })).toEqual(beside);
+    expect(owners({ packs: ["gate", "posthog", "posthog-self-driving"], workflows: { "posthog-mcp": true, "posthog-hub": true } })).toEqual(beside);
+    expect(owners({ packs: ["gate", "staff-posthog", "posthog-self-driving"] })).toEqual(beside);
+    expect(owners({ packs: ["posthog", "posthog-self-driving"], workflows: { "posthog-mcp": true } })).toEqual({ ...beside, states: ["posthog:posthog-tools:on", "posthog:posthog-hub:off", "posthog-self-driving:self-driving-weekly:on"], config: ["posthog:codex:mcp_servers.posthog", "posthog-self-driving:claude:env.WEEKLY"], upstreams: [] });
+    const unreachable = { ref: { name: "posthog", repo: "staff", ref: "v1" }, error: "unreachable" };
+    expect(owners({ packs: ["gate", "posthog", "posthog-self-driving"] }, [...sources.filter((source) => source !== staff), unreachable])).toEqual({ states: ["posthog-self-driving:self-driving-weekly:on"], config: ["posthog-self-driving:claude:env.WEEKLY"], human: [], upstreams: [] });
   });
 
   test("refuses an item that gives way to a workflow no pack of any source declares, but not while a source that may declare it is unreachable", () => {
