@@ -223,9 +223,10 @@ async function oneByOne(terminal: Terminal, catalog: Catalog, current: { packs: 
   }
   const workflows = { ...current.workflows };
   const carried = () => carriedPacks({ packs, workflows }, packsNamed(aliases, packs));
-  const switchedOff = carried().flatMap((item) => (off.includes(item.pack) && switchOf(item.pack)?.workflow ? [{ ...item, workflow: switchOf(item.pack)!.workflow! }] : []));
+  const carries = () => carriedPacks({ packs: [...packs, ...wanted], workflows }, []);
+  const switchedOff = carries().flatMap((item) => (off.includes(item.pack) && switchOf(item.pack)?.workflow ? [{ ...item, workflow: switchOf(item.pack)!.workflow! }] : []));
   for (const item of switchedOff) workflows[item.workflow] = false;
-  packs.push(...wanted.filter((name) => !carried().some((item) => item.pack === name)));
+  packs.push(...wanted.filter((name) => !carries().some((item) => item.pack === name)));
   for (const unmet of unmetNeeds(packs, workflows, catalog)) {
     terminal.print(`  ${title(unmet.pack, catalog.packs)} needs ${unmet.needs.map((name) => title(name, catalog.packs)).join(", ")}, so ${unmet.needs.length === 1 ? "it is" : "they are"} on too.`);
     for (const name of unmet.needs) {
