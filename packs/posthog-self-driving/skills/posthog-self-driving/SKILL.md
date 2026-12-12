@@ -79,8 +79,9 @@ holds:
 5. **Pick.** Ask the inbox agent to `pick`, followed by the last 100 IDs in
    `skipped`. When it returns no report, end the run: nothing to fix. Write
    the report ID to `claims/<hash>`. Then ask it to `claim` that report. When
-   the claim answers that the report has an owner or is not found, delete the
-   file and stop with its reason. When it fails in another way, the claim may
+   it answers `ok: false` (its check failed before the claim), or the claim
+   answers that the report has an owner or is not found, delete the file and
+   stop with the reason. When it fails in another way, the claim may
    have gone through: keep the file for step 4 and stop. Else add the claim
    ID to the file.
 6. **Branch.** When the branch is already on GitHub, another run has the
