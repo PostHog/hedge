@@ -478,13 +478,12 @@ describe("a second hedge setup", () => {
   });
 
   test("re-picking Everything, by flag or in the picker, keeps every workflow the profile turned off", async () => {
-    const sets = ["--set", `orchestration.loops=${JSON.stringify([{ project: "~/code/app", qualityArea: "src/api" }])}`, "--set", "orchestration.digestProject=~/code/app", "--set", "orchestration.ledgerRepo=me/ledger", "--set", "slack.userId=U012ABCDEF"];
-    const kept = { "shell-guards": true, "package-age": true, "context-library": true, "quality-loop": false, "signal-loop": false, "pr-digest": false };
+    const kept = { "shell-guards": true, "package-age": true, "context-library": true, maps: false, "side-threads": false };
     const home = temp.make("home-");
     const fewer = ["--remove", "slack", "--remove", "incident-io"];
-    await onMac(home, ["--non-interactive", "--preset", "everything", ...fewer, "--plan", "claude", "--devbox", "skip", ...sets]);
+    await onMac(home, ["--non-interactive", "--preset", "everything", ...fewer, "--plan", "claude", "--devbox", "skip", "--set", "slack.userId=U012ABCDEF"]);
     const io = scripted([]);
-    expect(await main(["packs", "--workflows", "quality-loop=off,signal-loop=off,pr-digest=off"], { home, engineRoot, platform: "darwin", print: io.terminal.print, terminal: io.terminal, apply: async () => 0, setup: { machine: fakeMachine(home).machine } })).toBe(0);
+    expect(await main(["packs", "--workflows", "maps=off,side-threads=off"], { home, engineRoot, platform: "darwin", print: io.terminal.print, terminal: io.terminal, apply: async () => 0, setup: { machine: fakeMachine(home).machine } })).toBe(0);
     expect((await pushedAnswers(home)).workflows).toEqual(kept);
     await onMac(home, ["--non-interactive", "--preset", "everything", ...fewer]);
     expect((await pushedAnswers(home)).workflows).toEqual(kept);

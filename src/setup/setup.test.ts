@@ -100,7 +100,7 @@ describe("hedge setup questions", () => {
     expect(savedAnswers(home)).toMatchObject({
       settings: { "pull-requests.reviewCeiling": 3 },
       packs: ["pull-requests", "orchestration", "communication", "integrations", "memory", "guards"],
-      workflows: { "quality-loop": true, "signal-loop": true },
+      workflows: {},
       plan: "claude",
     });
 
@@ -131,20 +131,17 @@ describe("hedge setup questions", () => {
     expect(missing.code).toBe(2);
     expect(missing.prompts).toEqual([]);
     expect(missing.output).toContain("hedge setup --non-interactive needs these answers and sign-ins. Add the answers to the command and run it again:");
-    expect(missing.output).toContain("  --set orchestration.loops=<value>");
-    expect(missing.output).toContain("  --set orchestration.digestProject=<value>");
-    expect(missing.output).toContain("  --set orchestration.ledgerRepo=<value>");
     expect(missing.output).toContain("  --set slack.userId=<value>");
-    expect(missing.output).not.toContain("memory.repo");
+    for (const key of ["orchestration.loops", "orchestration.digestProject", "orchestration.ledgerRepo", "memory.repo"]) expect(missing.output).not.toContain(key);
     expect(machine(home).setup.done).toEqual(["bootstrap", "github", "packs", "plans"]);
     expect(machine(home).profileDir).toBeUndefined();
 
-    const sets = ["--set", `orchestration.loops=${JSON.stringify([{ project: "~/code/app", qualityArea: "src/api" }])}`, "--set", "orchestration.digestProject=~/code/app", "--set", "orchestration.ledgerRepo=me/ledger", "--set", "slack.userId=U012ABCDEF"];
+    const sets = ["--set", "slack.userId=U012ABCDEF"];
     const answered = await hedgeSetup(home, ["--non-interactive", "--preset", "everything", "--workflows", "page-owner=off", ...sets]);
     expect(answered.code).toBe(0);
     expect(answered.prompts).toEqual([]);
     expect(answered.output).toContain("Set up this machine");
-    expect(savedAnswers(home).settings).toEqual({ "orchestration.loops": [{ project: "~/code/app", qualityArea: "src/api" }], "orchestration.digestProject": "~/code/app", "orchestration.ledgerRepo": "me/ledger", "slack.userId": "U012ABCDEF", "context.repo": "nora/nora-hedge" });
+    expect(savedAnswers(home).settings).toEqual({ "slack.userId": "U012ABCDEF", "context.repo": "nora/nora-hedge" });
   });
 
   test("--non-interactive names the command that starts each sign-in it cannot wait for, so an agent can run it", async () => {
