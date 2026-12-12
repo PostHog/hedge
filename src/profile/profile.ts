@@ -158,7 +158,7 @@ function ruleViolations(stderr: string) {
 }
 
 const signingFix = (dir: string, tracked: boolean) =>
-  `Run hedge apply --profile ${dir} and fix what it says about your Git identity. Then sign what is not pushed yet as one commit with git -C ${dir} reset -q --soft "$(git -C ${dir} commit-tree -S ${tracked ? "-p @{upstream} " : ""}-m 'Sign my Hedge profile' HEAD^{tree})", and try again.`;
+  `Run hedge apply --profile ${dir} and fix what it says about your Git identity. Then sign ${tracked ? "the commits that are not pushed yet" : `what is not pushed yet as one commit with git -C ${dir} reset -q --soft "$(git -C ${dir} commit-tree -S -m 'Sign my Hedge profile' HEAD^{tree})"`}, and try again.`;
 
 function gitReason(stderr: string) {
   const line = stderr.split("\n").map((text) => withoutCredentials(text).replace(/\s+/g, " ").trim()).find((text) => text && !text.startsWith("To ") && !text.startsWith("hint:"));

@@ -25,7 +25,7 @@ function teamSource(): (ref: SourceRef) => Promise<FetchedSource> {
 
 const teamSetup = (home: string, args: string[], replies: string[], options: { createFails?: string; createFailsAfterMaking?: string; lookupFails?: string; publicRepos?: string[] } = {}) => hedgeSetup(home, args, replies, fakeMachine(home, {}, { org: true, ...options }), teamSource());
 
-const signedSetup = (home: string, signed: SignedGitHub = {}) => inSigningHome(home, () => hedgeSetup(home, starter, ["", "", ""], fakeMachine(home, {}, { org: true, signed }), teamSource()));
+const signedSetup = (home: string, signed: SignedGitHub = {}, args = starter) => inSigningHome(home, () => hedgeSetup(home, args, ["", "", ""], fakeMachine(home, {}, { org: true, signed }), teamSource()));
 
 describe("hedge setup in an org that requires signed commits", () => {
   test("signs the first profile commits with a key it registers on GitHub, so the org takes the push", async () => {
@@ -53,6 +53,18 @@ describe("hedge setup in an org that requires signed commits", () => {
     expect(fixed.code).toBe(0);
     expect((await pushedAnswers(home, "acme/nora-hedge")).packs).toContain("posthog");
     expect(await pushedFiles(home, "acme/nora-hedge")).toEqual(["README.md", "about-me.md", "hedge.json", "install.sh"]);
+  });
+
+  test("names the rule but gives no command when the refused commits sit on a pushed branch, which another machine may have moved", async () => {
+    const home = temp.make("home-");
+    expect((await signedSetup(home)).code).toBe(0);
+    rmSync(join(home, "github-remotes", "signing-keys"));
+    const dir = profilePath(home);
+
+    const refused = await signedSetup(home, { keysRefused: true }, ["--preset", "starter", "--plan", "codex"]);
+
+    expect(refused.code).not.toBe(0);
+    expect(refused.output).toContain(`${dir}: could not push answers: GitHub's rules for refs/heads/main refused the push: Commits must have verified signatures. Run hedge apply --profile ${dir} and fix what it says about your Git identity. Then sign the commits that are not pushed yet, and try again.`);
   });
 });
 
