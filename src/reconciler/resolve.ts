@@ -26,6 +26,7 @@ import type {
   SettingEntry,
   SettingValue,
   T3ProjectScript,
+  Workflow,
 } from "../pack/types.ts";
 import { signerSetting } from "../adapters/identity/signers.ts";
 import { hubOnlySetting, wholeRoutes } from "../adapters/provider-config/proxy-route.ts";
@@ -407,7 +408,7 @@ function choosePacks(profile: Profile, sources: FetchedSource[], orphans: string
   const available = (name: string) => packs.some((pack) => pack.name === name && pack.available);
   const orphaned = unreachable.length ? [] : carried.filter((move) => move.ahead && available(move.pack) && !available(move.by)).map((move) => move.pack);
   if (orphaned.length) return choosePacks(profile, sources, [...orphans, ...orphaned]);
-  return { order, packs, aliases, byOldName: oldNameOnly(aliases, profile.packs) };
+  return { order: leaveRoutesToStaff(order), packs, aliases, byOldName: oldNameOnly(aliases, profile.packs) };
 }
 
 type ChosenPacks = { order: Candidate[]; packs: ResolvedPack[]; aliases: PackAliases; byOldName: ByOldName };
@@ -431,6 +432,18 @@ export function keptPacks(profile: Pick<Profile, "packs" | "workflows">) {
 }
 
 export const carriedPacks = (profile: Pick<Profile, "packs" | "workflows">, listed: string[]) => keptPacks(profile).filter((move) => !listed.includes(move.pack));
+
+const staffRoutes = { pack: "posthog-self-driving", by: "posthog", workflows: ["posthog-mcp", "posthog-hub"] };
+
+function leaveRoutesToStaff(order: Candidate[]): Candidate[] {
+  if (!order.some((candidate) => candidate.manifest.name === staffRoutes.by)) return order;
+  const routed = (item: unknown) => staffRoutes.workflows.includes((item as { workflow?: string } | null)?.workflow ?? "");
+  return order.map((candidate) => {
+    if (candidate.manifest.name !== staffRoutes.pack) return candidate;
+    const fields = Object.entries(candidate.manifest).map(([key, value]) => [key, key === "workflows" ? (value as Workflow[]).filter((workflow) => !staffRoutes.workflows.includes(workflow.id)) : Array.isArray(value) ? value.filter((item) => !routed(item)) : value]);
+    return { ...candidate, manifest: Object.fromEntries(fields) as PackManifest };
+  });
+}
 
 type ByOldName = Map<string, Set<string>>;
 
