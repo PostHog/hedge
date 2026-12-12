@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, w
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import type { FetchedSource, SourceRef } from "../pack/types.ts";
-import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
+import { gitEnv, isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
+import { inSigningHome, signingHome, type SignedGitHub } from "../testing/signed-github.ts";
 import { defaultSources } from "./defaults.ts";
 import { profileGuide, profilePath } from "./profile.ts";
 import { fakeMachine, hedgeSetup, fakeGitHubHostKeys, githubRepo, machineFile, markRepo, ownedRepos, pushedAnswers, repoTopics } from "./testing.ts";
@@ -23,6 +24,32 @@ function teamSource(): (ref: SourceRef) => Promise<FetchedSource> {
 }
 
 const teamSetup = (home: string, args: string[], replies: string[], options: { createFails?: string; createFailsAfterMaking?: string; lookupFails?: string; publicRepos?: string[] } = {}) => hedgeSetup(home, args, replies, fakeMachine(home, {}, { org: true, ...options }), teamSource());
+
+const signedSetup = (home: string, signed: SignedGitHub = {}) => inSigningHome(home, () => hedgeSetup(home, starter, ["", "", ""], fakeMachine(home, {}, { org: true, signed }), teamSource()));
+
+describe("hedge setup in an org that requires signed commits", () => {
+  test("signs the first profile commits with a key it registers on GitHub, so the org takes the push", async () => {
+    const home = temp.make("home-");
+    const result = await signedSetup(home);
+    expect(result.code).toBe(0);
+    expect(await pushedFiles(home, "acme/nora-hedge")).toEqual(["README.md", "about-me.md", "hedge.json", "install.sh"]);
+    expect((await pushedAnswers(home, "acme/nora-hedge")).packs).toContain("posthog");
+  });
+
+  test("names the rule and the fix when GitHub still refuses the push, and the fix lets the next run push", async () => {
+    const home = temp.make("home-");
+    const refused = await signedSetup(home, { keysRefused: true });
+    const dir = profilePath(home);
+    expect(refused.code).not.toBe(0);
+    expect(refused.output).toContain(`${dir}: could not push answers: GitHub's rules for refs/heads/main refused the push: Commits must have verified signatures. Run hedge apply --profile ${dir} and fix what it says about your Git identity. Then sign the commits that are not pushed yet with git -C ${dir} rebase --exec 'git commit --amend --no-edit -S' --root, and try again.`);
+    expect(existsSync(join(githubRepo(home, "acme/nora-hedge"), "refs/heads/main"))).toBe(false);
+    const signAgain = /sign the commits that are not pushed yet with (git -C .*?), and try again/.exec(refused.output)![1]!;
+    expect(Bun.spawnSync(["sh", "-c", signAgain], { env: { ...gitEnv, ...signingHome(home) } }).exitCode).toBe(0);
+    const fixed = await signedSetup(home);
+    expect(fixed.code).toBe(0);
+    expect((await pushedAnswers(home, "acme/nora-hedge")).packs).toContain("posthog");
+  });
+});
 
 describe("hedge setup profile", () => {
   test("asks once, creates the private profile repo, and pushes the answers, the shim, about me, and the guide", async () => {

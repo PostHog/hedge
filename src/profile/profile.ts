@@ -138,13 +138,27 @@ export async function pushProfile(dir: string) {
   if (!retried.ok) throw pushFailed(dir, retried.stderr);
 }
 
-export function pushFailed(dir: string, stderr: string) {
+export function pushFailed(dir: string, stderr: string, unpushed = "@{upstream}") {
+  const refused = ruleViolations(stderr);
+  if (refused) return new ProfileError(`${dir}: could not push answers: ${refused.reason} ${refused.signatures ? signingFix(dir, unpushed) : `Ask an admin of the repo to let you push there${refused.review ? ` (${refused.review})` : ""}, then try again.`}`);
   const reason = gitReason(stderr);
   const recovery = pushedBehind(stderr) ? ` ${bothChanged(dir, "its remote")} Run git -C ${dir} pull --rebase, then try again.` : reason ? " Fix that, then try again." : "";
   return new ProfileError(`${dir}: could not push answers${reason ? `: ${reason}.` : "."}${recovery}`);
 }
 
 export const pushedBehind = (stderr: string) => /\((fetch first|non-fast-forward)\)|cannot lock ref .*: is at [0-9a-f]+ but expected [0-9a-f]+/.test(stderr);
+
+function ruleViolations(stderr: string) {
+  const lines = stderr.split("\n").map((line) => withoutCredentials(line.replace(/^remote:/, "")).trim());
+  const ref = lines.map((line) => /^error: GH013: Repository rule violations found for (\S+?)\.?$/.exec(line)?.[1]).find(Boolean);
+  if (!ref) return undefined;
+  const rules = lines.filter((line) => line.startsWith("- ")).map((line) => line.slice(2).replace(/\.?$/, "."));
+  const review = lines.map((line) => /^Review all repository rules at (\S+)$/.exec(line)?.[1]).find(Boolean);
+  return { reason: `GitHub's rules for ${ref} refused the push${rules.length ? `: ${rules.join(" ")}` : "."}`, review, signatures: rules.some((rule) => /signature/i.test(rule)) };
+}
+
+const signingFix = (dir: string, unpushed: string) =>
+  `Run hedge apply --profile ${dir} and fix what it says about your Git identity. Then sign the commits that are not pushed yet with git -C ${dir} rebase --exec 'git commit --amend --no-edit -S' ${unpushed}, and try again.`;
 
 function gitReason(stderr: string) {
   const line = stderr.split("\n").map((text) => withoutCredentials(text).replace(/\s+/g, " ").trim()).find((text) => text && !text.startsWith("To ") && !text.startsWith("hint:"));
