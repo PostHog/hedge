@@ -10,8 +10,8 @@ metadata:
 ---
 # Council
 
-Ask independent delegates which decision they would change and why.
-Give them the question, evidence and your recommendation. For an audit,
+Give independent delegates the request and evidence. For a decision,
+include your recommendation and ask what would change it. For an audit,
 first resolve known issues and run the relevant checks, unless the user
 wants to replace the implementation.
 

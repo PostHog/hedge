@@ -22,11 +22,11 @@ Run `ship-it` to its Merge stop on the approval bot's stamp, as "stamp it, ship 
 - **Decide alone.** Decide every proof gap and design choice yourself, and record it with `hedge decision record --mark 🤖`. Ask the user nothing during autonomous work beyond the merge cards above and a broadcast card below.
 - **Review level.** Where step 3 of the PR workflow sets another level, set it yourself with `hedge proof level set <level> --reason '<why>'`.
 - **Never solicit a read or a gate override.** During autonomous work, never ask the user for a review-round `--override` card or an "Override the gate" card. Triage each finding by the triage rule that `hedge proof respond --help` prints. No agent read runs past the cap that `hedge proof review --help` sets, except one closing read: when the latest read found blockers, commit a fix and a test for each, answer each blocker fixed or rejected, and run `hedge proof review --scope final` on that commit before you push it. At the cap, revert or cut the unread commit, list non-blocking majors under `## Known issues` as `hedge proof` prints, and never close and recreate a PR to reset a spent budget. When the closing read is spent or does not apply and a blocker stays open, end the pull request as the refusal says: close it with a follow-up issue that reopens it. Never end a turn on a question about it.
-- **Brief, shaping, grilling, and prototypes.** Run **Brief** in `build` when installed. You sign the brief, answer each round and accept or reject prototypes. Record decisions and the dated go as yours on the issue, map or thread. Close each prototype ticket and open your final report with the brief and decisions.
+- **Brief, shaping, grilling, and prototypes.** Ask the user nothing here. Run **Brief** in `build` when installed. You sign the brief, answer each round and accept or reject prototypes. Record decisions and the dated go as yours on the issue, map or thread. Close each prototype ticket and open your final report with the brief and decisions.
 
 ## The council
 
-Check the request, prior decisions and existing contracts first. Decide reversible details inside them yourself, such as how many optional dates fit in a summary.
+Check the request, prior decisions and existing contracts first. Decide reversible details inside them yourself, such as how many examples fit in an existing layout.
 
 Ask `council` before choosing between alternatives that materially change scope, user outcomes, access, risk, ownership, contracts or rollback. Apply this test to the brief, critical points, grilling and prototypes. Always consult it for a critical PR's gaps or merge, a one-way door or an explicit council request.
 
