@@ -43,6 +43,6 @@ describe("the weekly Inbox fix", () => {
     expect(planFor({ packs: ["posthog-self-driving"], plan: "claude" }).plan.files.map((file) => file.target)).toContain(target);
     const codex = planFor({ packs: ["posthog-self-driving"], plan: "codex" });
     expect(codex.dropped).toContain(`file ${target}: not for plan codex`);
-    expect(JSON.stringify(codex.plan.skills ?? codex.plan.files)).toContain("posthog-self-driving");
+    expect(codex.plan.files.map((file) => file.target)).toContain(".agents/skills/posthog-self-driving");
   });
 });
