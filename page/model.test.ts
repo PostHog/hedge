@@ -98,7 +98,7 @@ describe("the install prompt", () => {
     const guide = "https://raw.githubusercontent.com/PostHog/hedge/main/SETUP.md";
     expect(installPrompt(data, select("guards", "memory", "communication"))).toBe(
       [
-        "Add these Hedge packs to my setup with me: Communication, Guards, and Memory.",
+        "Add these Hedge packs to my setup with me: Communication, Memory, and Guards.",
         "",
         `Hedge runs on this machine, or on my hub. Begin each command with the \`PATH\` line of ${guide}, also over SSH. Ask me each choice with your question tool, and run every command yourself.`,
         "",
@@ -106,10 +106,10 @@ describe("the install prompt", () => {
         "2. Run `hedge update` there, so it has the newest engine, packs, and profile. Then run `hedge hub status` there again. When it now names a hub that step 1 did not use, go on with that hub as step 1 says. Then run `hedge packs` there, and leave out each pack that is already on.",
         '3. Read the setup note of each pack. Ask me what it asks, and collect the flags that it names. Where a note names "the setup command" or "the command in item 2 of step 9", use the `hedge packs` command of this prompt. Do not run a step that a note puts after that command yet.',
         "   - Communication: ~/.local/share/hedge/engine/packs/communication/SETUP.md",
-        "   - Guards: ~/.local/share/hedge/engine/packs/guards/SETUP.md",
         "   - Memory: ~/.local/share/hedge/engine/packs/memory/SETUP.md",
+        "   - Guards: ~/.local/share/hedge/engine/packs/guards/SETUP.md",
         "4. Turn the packs on with one command there, and add the flags that the notes name:",
-        "   hedge packs --add communication --add guards --add memory",
+        "   hedge packs --add communication --add memory --add guards",
         "5. Do the steps that each note puts after the command.",
         "6. Run `hedge doctor` there, and explain each line. Do each `To do:` line with me, and say what a sign-in is for before it opens.",
         "7. With a hub, my other machines take the change at their next `hedge update`. To give it to one now, run `hedge update` there.",
@@ -160,11 +160,11 @@ describe("the install prompt", () => {
     const guide = "https://raw.githubusercontent.com/PostHog/hedge/main/SETUP.md";
     const offer = "offer to make it the hub: run `hedge hub here <SSH name>` on it, with the SSH name that my other machines use for it.";
     const offered = data.packs.filter((pack) => /an always-on Linux hub\./.test(step(installPrompt(data, select(pack.name)), "Find where my Hedge runs") ?? "")).map((pack) => pack.name);
-    expect(offered).toEqual(["slack", "incident-io", "mcp-gateway", "hub"]);
+    expect(offered).toEqual(["hub", "mcp-gateway", "slack", "incident-io"]);
     expect(step(installPrompt(data, select("communication", "memory")), "Find where my Hedge runs")).not.toContain("hedge hub here");
     expect(step(installPrompt(data, select("memory", "slack")), "Find where my Hedge runs")).toContain(`Slack needs an always-on Linux hub. When no hub is named, tell me. When my Hedge runs on a Linux machine that stays on, ${offer} Otherwise offer to set up a hub first with ${guide}. Before a command that adds Slack, run \`hedge hub status\` there, and go on with it only when it names the hub. When \`hedge hub here\` fails, stop and show me what it printed, also when \`hedge hub status\` names the hub after its local commit. When I turn both down, or no hub is named, leave Slack out of every command of this prompt, and stop when no pack is left.`);
-    expect(step(installPrompt(data, select("slack", "mcp-gateway")), "Find where my Hedge runs")).toContain("Slack and MCP gateway need an always-on Linux hub.");
-    expect(step(installPrompt(data, select("slack", "mcp-gateway")), "Find where my Hedge runs")).toContain("leave Slack and MCP gateway out of every command of this prompt");
+    expect(step(installPrompt(data, select("slack", "mcp-gateway")), "Find where my Hedge runs")).toContain("MCP gateway and Slack need an always-on Linux hub.");
+    expect(step(installPrompt(data, select("slack", "mcp-gateway")), "Find where my Hedge runs")).toContain("leave MCP gateway and Slack out of every command of this prompt");
     const box = await hubWithHedge();
     expect(await box.hedge(["hub", "here", "my-linux-vm"])).toBe(0);
     expect(await box.hedge(["hub", "status"])).toBe(0);

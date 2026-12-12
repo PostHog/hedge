@@ -441,6 +441,7 @@ html.js .prompt[data-collapsed="true"] .prompt-body::after { content: ""; positi
 .picker > *, .pack-groups > *, .tray > *, .chooser > *, .hero-in > *, .lesson-watch > *, .add-grid > *, .step1-grid > *, .step3-grid > * { min-width: 0; }
 .pack-groups { display: grid; gap: 30px; }
 .pack-group .group-head { margin: 0 0 14px; font: 600 0.76rem/1.2 var(--f-mono); letter-spacing: 0.11em; text-transform: uppercase; color: var(--muted); }
+.pack-group .group-blurb { margin: -6px 0 16px; max-width: 64ch; color: var(--muted); }
 .pack-grid { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 224px), 1fr)); gap: 16px; }
 .pack-card { position: relative; display: grid; gap: 10px; align-content: start; padding: 12px 12px 14px; background: var(--surface); border: 1.5px solid var(--line-strong); border-radius: 18px; transition: transform 0.16s, box-shadow 0.16s, border-color 0.16s; }
 .pack-card:hover { border-color: var(--edge); transform: translateY(-2px); }

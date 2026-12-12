@@ -19,7 +19,7 @@ source_engine=${HEDGE_PROOF_ENGINE:-}
 user_a=${HEDGE_PROOF_USER_A:-hedgeproofa}
 user_b=${HEDGE_PROOF_USER_B:-hedgeproofb}
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
-setup_flags="--non-interactive --preset everyday --plan both"
+setup_flags="--non-interactive --plan both"
 jobs="hedge-update agent-update worktree-prune"
 t3_unit=t3code.service
 
