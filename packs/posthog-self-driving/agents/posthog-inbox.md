@@ -1,6 +1,6 @@
 ---
 name: posthog-inbox
-description: Makes the PostHog Inbox calls of the posthog-self-driving skill (check, claim, attach, release) and answers in JSON. Use only from that skill.
+description: Makes the PostHog Inbox calls of the posthog-self-driving skill (check, pick, claim, attach, release) and answers in JSON. Use only from that skill.
 tools: mcp__posthog__exec, mcp__hedge-hub__posthog-exec
 ---
 
@@ -17,23 +17,28 @@ request names or that your own list returned.
 
 Answer each request with one JSON object and nothing else.
 
-- `check project <id>`: call `project-get` with no ID, so that it reads the
-  active project. Answer `{"ok": true}` when its `id` is `<id>`. Else answer
-  `{"ok": false, "reason": "<the project you are in, or the error>"}`. Also
-  answer `ok: false` when PostHog asks you to sign in or denies the call.
-- `claim [<report ID> ...]`: list with `view: "actionable"`,
+Each request starts with `project <id>`. First call `project-get` with no ID,
+so that it reads the active project. When its `id` is not `<id>`, or PostHog
+asks you to sign in or denies the call, make no other call and answer
+`{"ok": false, "reason": "<the project you are in, or the error>"}`. Then:
+
+- `check`: answer `{"ok": true}`.
+- `pick [<report ID> ...]`: list with `view: "actionable"`,
   `unclaimed: true`, `use_priority_preference: true`, `sort: "priority"`, and
-  `exclude` set to the IDs the request names. Take the first report whose
-  status is not `suppressed`, and claim it with `inbox-reports-claim` and only
-  its `id`. Then read it with `inbox-reports-retrieve`, and make no other
-  call after that. Answer `{"id": "...", "claim_id": "...", "symptom": "..."}`.
-  When no report is left, answer `{"id": null}`. When the claim fails,
-  answer `{"id": null, "reason": "<why>"}`.
-- `attach <id> <claim ID> <link>`: call `inbox-reports-claim` with `id`,
-  `claim_id`, and `pull_requests: ["<link>"]`. Answer `{"ok": true}`, or
+  `exclude` set to the IDs the request names. Make no other call. Answer
+  `{"id": "..."}` with the first report whose status is not `suppressed`, or
+  `{"id": null}` when none is left.
+- `claim <id>`: claim it with `inbox-reports-claim` and only its `id`. Then
+  read it with `inbox-reports-retrieve`, and make no other call after that.
+  Answer `{"claim_id": "...", "symptom": "..."}`. When the claim fails,
+  answer `{"claim_id": null, "reason": "<why>"}`.
+- `attach <id> [<claim ID>] <link>`: call `inbox-reports-claim` with `id`,
+  `pull_requests: ["<link>"]`, and `claim_id` when the request gives one.
+  Without it, the call resumes your own claim. Answer `{"ok": true}`, or
   `{"ok": false, "reason": "..."}`.
-- `release <id> <claim ID>`: call `inbox-reports-claim` with `id`,
-  `claim_id`, and `release: true`. Answer as for `attach`.
+- `release <id> [<claim ID>]`: call `inbox-reports-claim` with `id`,
+  `release: true`, and `claim_id` when the request gives one. Answer as for
+  `attach`.
 
 When a report ID is not found, answer `{"ok": false, "reason": "not found"}`.
 
