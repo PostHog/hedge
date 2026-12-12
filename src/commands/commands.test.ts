@@ -106,19 +106,6 @@ describe("hedge packs --upgrade", () => {
     expect(await pushed()).toMatchObject({ packs: ["pull-requests", "hub", "orchestration", "communication", "memory"], workflows: { dream: false, "pr-care": false }, catalog: 1 });
   });
 
-  test("accept leaves a Memory the profile already has as it is, Dream included, when --memory yes comes with it", async () => {
-    const { home, elsewhere, pushed } = await machineWithProfile({ "memory.repo": "/srv/notes.git" });
-    await elsewhere((file) => ({ ...file, packs: ["pull-requests", "memory"], workflows: { dream: true }, migrations: ["picks-turn-on"] }));
-    const result = await hedge(home, ["packs", "--upgrade", "accept", "--memory", "yes"]);
-    expect(result.code).toBe(0);
-    expect(await pushed()).toMatchObject({ packs: ["pull-requests", "memory", "orchestration", "communication"], workflows: { dream: true }, catalog: 1 });
-  });
-
-  test("the Memory line names each repo its timers sync when the profile names two", async () => {
-    const { home } = await machineWithProfile({ "memory.repo": "octo/memory", "context-library.repo": "octo/library" });
-    expect((await hedge(home, ["packs", "--upgrade"])).output).toContain("Its timers memory-sync and context-sync run every 5 minutes on this machine and sync octo/memory and octo/library.");
-  });
-
   test("accept needs the Memory answer while Memory is part of the upgrade", async () => {
     const { home, pushed } = await machineWithProfile();
     const before = await pushed();

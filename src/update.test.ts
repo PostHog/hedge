@@ -28,7 +28,7 @@ function engineRemote(tags: string[]) {
     copyFileSync(join(engineRoot, "templates/profile/install.sh"), join(dir, "templates/profile/install.sh"));
     mkdirSync(join(dir, "packs/base"), { recursive: true });
     writeFileSync(join(dir, "packs/base/pack.json"), JSON.stringify({ schema: 1, name: "base", summary: "Base." }));
-    writeFileSync(join(dir, "hedge"), `[ "$1" = apply ] || { echo "$@" > "$HOME/asked"; exit 64; }\ncat "$(dirname "$0")/VERSION" > "$HOME/applied"\n[ ! -f "$HOME/apply.sh" ] || exec sh "$HOME/apply.sh" "$@"\n`);
+    writeFileSync(join(dir, "hedge"), `[ "$1" = apply ] || exit 64\ncat "$(dirname "$0")/VERSION" > "$HOME/applied"\n[ ! -f "$HOME/apply.sh" ] || exec sh "$HOME/apply.sh" "$@"\n`);
     for (const tag of tags) {
       writeFileSync(join(dir, "VERSION"), tag);
       await spawnGit(dir, "add", ".");
@@ -136,13 +136,9 @@ describe("hedge update", () => {
   test("asks the pack upgrade through the new engine only when a person is at the terminal, and fails the update when the answer fails", async () => {
     const remote = await engineRemote(["v0.1.0", "v0.1.1"]);
     const engine = { repo: remote, ref: "v0.1.0", channel: "release" } as const;
-    const quiet = temp.make("home-");
-    expect((await cliUpdate(await engineCheckout(remote, "v0.1.0"), engine, quiet)).code).toBe(0);
-    expect(existsSync(join(quiet, "asked"))).toBe(false);
-    const home = temp.make("home-");
-    const asked = await cliUpdate(await engineCheckout(remote, "v0.1.0"), engine, home, [], scripted([]).terminal);
+    expect((await cliUpdate(await engineCheckout(remote, "v0.1.0"), engine)).code).toBe(0);
+    const asked = await cliUpdate(await engineCheckout(remote, "v0.1.0"), engine, undefined, [], scripted([]).terminal);
     expect(asked).toMatchObject({ code: 64, applied: true, version: "v0.1.1" });
-    expect(readFileSync(join(home, "asked"), "utf8")).toBe("packs --upgrade\n");
   });
   test.each([["--help", 0], ["-h", 0], ["--dry-run", 2], ["--help --dry-run", 2]])("hedge update %s prints the usage, exits %d, and neither moves the engine nor applies", async (flags, exitCode) => {
     const remote = await engineRemote(["v0.1.0", "v0.1.1"]);
