@@ -247,7 +247,8 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       devboxes: machine.devboxes ?? [],
       doctor: () => (machine.profileDir && options.doctor ? options.doctor(machine.profileDir) : Promise.resolve(1)),
     });
-  const steps = () => [...usage.steps(), ...setupSteps(context, machine, savedProfile, options, human, addTeamSources, (codexOnly) => [...profile(), ...applySteps(appliedWhole ? [] : codexOnly)], devbox), later(check())];
+  const topology: Topology = { ...savedProfile, devboxes: [...(savedProfile?.devboxes ?? []), ...(machine.devboxes ?? [])] };
+  const steps = () => [...usage.steps(), ...setupSteps(context, machine, topology, options, human, addTeamSources, (codexOnly) => [...profile(), ...applySteps(appliedWhole ? [] : codexOnly)], devbox), later(check())];
   if (steps().some((step) => step.id === "inbox" && !progress.done.includes(step.id))) progress.done = reopen(progress.done, answersChanged);
   const timings = openTimings(options.home, clock.now(), unfinished);
   let failedStep: string | undefined;
@@ -329,7 +330,7 @@ function planFor(context: QuestionContext, machine: KnownMachine) {
   return { profile, plan: resolve(profile, machine, [...context.catalog.sources, ...profile.sources.filter((ref) => !fetched.has(ref.name)).map(notFetched)]) };
 }
 
-function setupSteps(context: QuestionContext, machine: KnownMachine, saved: Topology | undefined, options: SetupOptions, human: HumanContext, signedIn: () => Promise<void>, machineSteps: (codexOnly: string[]) => Step[], devbox: Devbox): Step[] {
+function setupSteps(context: QuestionContext, machine: KnownMachine, topology: Topology, options: SetupOptions, human: HumanContext, signedIn: () => Promise<void>, machineSteps: (codexOnly: string[]) => Step[], devbox: Devbox): Step[] {
   const { profile, plan } = planFor(context, machine);
   const box = human.machine;
   const sshDevbox = !makesOwnDevbox(profile.packs) && (machine.role === "mac" || machine.role === "linux");
@@ -342,7 +343,7 @@ function setupSteps(context: QuestionContext, machine: KnownMachine, saved: Topo
     humanStep(githubSignIn(box, signedIn), human),
     packsStep(context),
     plansStep(context),
-    ...inboxSteps(context, plan, heldNeeds({ ...saved, devboxes: [...(saved?.devboxes ?? []), ...(machine.devboxes ?? [])] }, machine, new Set(profile.packs))),
+    ...inboxSteps(context, plan, heldNeeds(topology, machine, new Set(profile.packs))),
     ...settingSteps(context, plan.ask),
     ...machineSteps(codexOnly),
     ...plan.human.map((step) => humanStep(packSignIn(step, plan.steps, human, plan.engineRoot), human)).map((step) => (devboxAsked ? later(step) : step)),

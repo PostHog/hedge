@@ -8,7 +8,7 @@ import { inboxSteps } from "./inbox.ts";
 import type { Catalog, Draft } from "./questions.ts";
 import { git, isolateGit, tempDirs } from "../testing/git.ts";
 import { profilePath } from "./profile.ts";
-import { engineRoot, hedgeSetup, savedAnswers } from "./testing.ts";
+import { engineRoot, fakeMachine, hedgeSetup, pushedAnswers, savedAnswers } from "./testing.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -115,6 +115,16 @@ describe("hedge setup with the PostHog pack", () => {
     expect(result.prompts).not.toContain("Press ↵ for On demand, or type a number: ");
     expect(result.output).toContain("  ✓ On demand. Weekly needs an always-on devbox or hub, and your Hedge has none.");
     expect(savedAnswers(home).workflows).toEqual({ "context-library": true });
+  });
+
+  test("a machine that picks its devbox in this run says on demand once, and the next run asks and pushes weekly", async () => {
+    const home = temp.make("home-");
+    const first = await hedgeSetup(home, ["--add", "posthog-self-driving", "--plan", "claude", "--devbox", "node-1"], ["", "", "", "", ""], fakeMachine(home));
+    expect(first.prompts).not.toContain("Press ↵ for On demand, or type a number: ");
+    expect(first.output.split("Weekly needs an always-on devbox or hub, and your Hedge has none.").length).toBe(2);
+    const again = await hedgeSetup(home, [], ["2", "12", "~/code/app", "", "", ""], fakeMachine(home));
+    expect(again.prompts).toContain("Press ↵ for On demand, or type a number: ");
+    expect(await pushedAnswers(home)).toMatchObject({ workflows: { "self-driving-weekly": true }, settings: { "posthog-self-driving.project": "12", "posthog-self-driving.repo": "~/code/app" } });
   });
 
   test("asks again once the saved Hedge lists a Linux devbox, also on a machine that set up before it had one", async () => {
