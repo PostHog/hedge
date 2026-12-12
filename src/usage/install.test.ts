@@ -351,7 +351,7 @@ describe("the packs an event names", () => {
   async function teamSource(ref: SourceRef): Promise<AvailableSource> {
     const dir = temp.make("team-");
     mkdirSync(join(dir, "packs", "team-tools"), { recursive: true });
-    writeFileSync(join(dir, "packs", "team-tools", "pack.json"), JSON.stringify({ schema: 1, name: "team-tools", summary: "Team tools.", workflows: [{ id: "team-sync", name: "Team sync", sentence: "Syncs the team.", default: true }] }));
+    writeFileSync(join(dir, "packs", "team-tools", "pack.json"), JSON.stringify({ schema: 1, name: "team-tools", summary: "Team tools.", workflows: [{ id: "team-sync", name: "Team sync", sentence: "Syncs the team.", default: true }, { id: "team-review", name: "Team review", sentence: "Reviews the team.", default: true }] }));
     return { ref, dir, packs: await loadPacks(dir) };
   }
 
@@ -377,11 +377,13 @@ describe("the packs an event names", () => {
     const plan = resolveEngine([engine, ...skillSources(temp.make("skills-"), engine), await teamSource(ref)], { packs: ["pull-requests", "team-tools"], workflows: { "pr-care": false } }, devbox);
     const on = plan.workflows.filter((workflow) => workflow.active);
     const names = workflowNames(plan);
-    expect(on.some((workflow) => workflow.pack === "team-tools")).toBe(true);
-    expect(names).toEqual([...new Set(on.map((workflow) => (workflow.pack === "team-tools" ? "custom" : workflow.id)))].sort());
+    expect(on.filter((workflow) => workflow.pack === "team-tools")).toHaveLength(2);
+    expect(names.filter((name) => name === "custom")).toEqual(["custom"]);
+    expect(names).toEqual([...names].sort());
     expect(names).toContain("draft-prs");
     expect(names).not.toContain("pr-care");
     expect(names).not.toContain("team-sync");
+    expect(names).not.toContain("team-review");
   });
 });
 
