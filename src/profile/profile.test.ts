@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ProfileFile } from "../pack/types.ts";
 import { defaultSources } from "../setup/defaults.ts";
-import { isolateGit, spawnGit, template, tempDirs } from "../testing/git.ts";
+import { gitEnv, isolateGit, spawnGit, template, tempDirs } from "../testing/git.ts";
 import { isMacMember, linuxMembers, loadMachine, loadProfile, macNodeHub, picksTurnOn, ProfileError, pushFailed, saveAnswers, saveMachine, thisMachine } from "./profile.ts";
 
 isolateGit();
@@ -393,8 +393,10 @@ describe("saving answers", () => {
     const refused = "remote: error: GH013: Repository rule violations found for refs/heads/main.\nremote: - Commits must have verified signatures.\n";
     const message = pushFailed(dir, refused, false).message;
     const command = /as one commit with (.+), and try again\.$/.exec(message)?.[1] ?? "";
-    expect(Bun.spawnSync(["sh", "-c", command], { cwd: temp.make("elsewhere-") }).exitCode).toBe(0);
-    expect(await spawnGit(dir, "cat-file", "commit", "HEAD")).toMatch(/^gpgsig -----BEGIN SSH SIGNATURE-----$[\s\S]*^Sign my Hedge profile$/m);
+    expect(Bun.spawnSync(["sh", "-c", command], { cwd: temp.make("elsewhere-"), env: gitEnv }).exitCode).toBe(0);
+    writeFileSync(`${key}.allowed`, `test@example.com ${readFileSync(`${key}.pub`, "utf8")}`);
+    await spawnGit(dir, "-c", `gpg.ssh.allowedSignersFile=${key}.allowed`, "verify-commit", "HEAD");
+    expect(await spawnGit(dir, "log", "-1", "--format=%s")).toBe("Sign my Hedge profile");
     expect(message).toContain(`Run hedge apply --profile '${dir}' and fix`);
   });
 
