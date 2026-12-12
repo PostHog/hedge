@@ -2,6 +2,12 @@
 name: blast-radius
 description: "Find what a change could break outside its diff before it ships, and prove the one fact that makes it safe by running real code. Use for 'blast radius of X', 'what could this break', or a review of a small diff you do not trust."
 disable-model-invocation: true
+metadata:
+  credits:
+    - skill: blast-radius
+      author: Lauren Tan
+      license: MIT
+      url: "https://github.com/cursor/plugins/tree/main/pstack"
 ---
 
 # Blast radius
