@@ -509,7 +509,7 @@ describe("T3 adapter with a running server", () => {
     server.state.tasks.set("hedge:weekly", { ...answer!, id, title, prompt, projectId, workspaceStrategy, modelSelection });
     const again = await apply(plan("linux", [], [weekly]), { home, adapters: [adapter, jobs] });
     expect(again.actions).toEqual([]);
-    expect(server.tags().filter((tag) => tag === "scheduledTasks.upsert")).toHaveLength(1);
+    expect(server.state.tasks.get("hedge:weekly")).toMatchObject({ nextRunAt: answer!.nextRunAt, schedule: answer!.schedule });
   });
 
   test("keeps the loop task from before entries on while T3 refuses its replacement in the same project, and turns it off once the replacement is in", async () => {
