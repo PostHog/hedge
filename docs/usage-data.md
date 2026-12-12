@@ -172,12 +172,17 @@ reach the link.
 | `hedge setup started` | Right after you say yes in `hedge setup`, or when a later `hedge setup` starts. A setup that resumes after a stop or a pause sends no second one. | Only the fields every CLI event carries, without `posthog_team_pack`, since setup can turn on the team pack after this. |
 | `hedge setup finished` | `hedge setup` ends with every step done. | `packs`: the packs the machine uses. `duration_s`: the seconds since the run's `hedge setup started`. |
 | `hedge setup failed` | A setup step stops with an error. A setup that stops for an answer it still needs, or that you stop, sends none. | `step`: what kind of step failed: `profile`, `signin`, `devbox`, `packs`, `apply`, or `other`. Never the step's own name, since that can hold a host name or a pack name. |
-| `hedge heartbeat` | Once a day per UTC date, from the `usage-heartbeat` job of the Usage heartbeat workflow, between 00:00 and 05:59 UTC. | `packs`: the packs the machine uses. `slack_paired`: whether the Slack pack is on and paired with the shared Hedge Slack app. `nodes`: how many nodes the profile names beside the hub, a count only, never their names. `active`: whether a person or an agent ran a `hedge` command on the machine in the last 24 hours. |
+| `hedge heartbeat` | Once a day per UTC date, from the `usage-heartbeat` job of the Usage heartbeat workflow, between 00:00 and 05:59 UTC. | `packs`: the packs the machine uses. `workflows`: the names of the workflows that are on. `slack_paired`: whether the Slack pack is on and paired with the shared Hedge Slack app. `nodes`: how many nodes the profile names beside the hub, a count only, never their names. `active`: whether a person or an agent ran a `hedge` command on the machine in the last 24 hours. |
 | `$identify` | `hedge setup` runs with `--visit`, in each run. | `$anon_distinct_id`: the visit code. It carries no `posthog_team_pack` and no `$process_person_profile`. |
 
 `packs` lists the name of each pack that comes with Hedge itself, such as
 `base` or `slack`. Every pack from another source, such as a team pack or
 your own, counts as one entry, `custom`.
+
+`workflows` lists the name of each workflow that is on, from a pack that
+comes with Hedge itself, such as `draft-prs` or `maps`. It holds names only,
+never a setting, a repo, or a path. Every workflow of a pack from another
+source counts as one entry, `custom`.
 
 `active` comes from a time stamp that Hedge writes when a `hedge` command
 starts, at most once an hour. A command that a scheduled job runs, and a
