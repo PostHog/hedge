@@ -1042,7 +1042,7 @@ describe("resolve", () => {
     const packDir = join(import.meta.dir, "..", "..", "packs", "posthog-self-driving");
     const upstream = readFileSync(join(packDir, "mcp-upstreams", "posthog.json"), "utf8");
     const real = parseManifest(JSON.parse(readFileSync(join(packDir, "pack.json"), "utf8")), "posthog-self-driving");
-    const weekly = { ...real, workflows: [...(real.workflows ?? []), flow("self-driving-weekly")], config: [...(real.config ?? []), { provider: "claude" as const, key: "env.WEEKLY", value: "1", workflow: "self-driving-weekly" }] };
+    const weekly = { ...real, workflows: [...(real.workflows ?? []), flow("stays-on")], config: [...(real.config ?? []), { provider: "claude" as const, key: "env.WEEKLY", value: "1", workflow: "stays-on" }] };
     const gate = withPack({ schema: 1, name: "gate", summary: "Gate.", workflows: [flow("mcp-gateway")] });
     const staff = withPack(
       {
@@ -1060,26 +1060,26 @@ describe("resolve", () => {
     const owners = (fields: Partial<Profile>, from: FetchedSource[] = sources) => {
       const resolved = plan(fields, mac, from);
       return {
-        states: resolved.workflows.filter((state) => state.id.startsWith("posthog") || state.id === "self-driving-weekly").map(({ id, pack, active }) => `${pack}:${id}:${active ? "on" : "off"}`),
+        states: resolved.workflows.filter((state) => state.id.startsWith("posthog") || state.id === "stays-on").map(({ id, pack, active }) => `${pack}:${id}:${active ? "on" : "off"}`),
         config: resolved.config.filter((entry) => entry.key.includes("posthog") || entry.key === "env.WEEKLY").map((entry) => `${entry.pack}:${entry.provider}:${entry.key}`),
         human: resolved.human.map((step) => `${step.pack}:${step.id}`),
         upstreams: resolved.files.filter((item) => item.target.endsWith("upstreams/posthog.json")).map((item) => ("source" in item ? item.source.split("/packs/")[1]?.split("/")[0] : "content")),
       };
     };
     expect(owners({ packs: ["posthog-self-driving"] })).toEqual({
-      states: ["posthog-self-driving:posthog-mcp:on", "posthog-self-driving:posthog-hub:off", "posthog-self-driving:self-driving-weekly:on"],
+      states: ["posthog-self-driving:posthog-mcp:on", "posthog-self-driving:posthog-hub:off", "posthog-self-driving:stays-on:on"],
       config: ["posthog-self-driving:claude:mcpServers.posthog", "posthog-self-driving:codex:mcp_servers.posthog", "posthog-self-driving:claude:env.WEEKLY"],
       human: ["posthog-self-driving:posthog-sign-in-claude", "posthog-self-driving:posthog-sign-in-codex"],
       upstreams: [],
     });
     expect(owners({ packs: ["gate", "posthog-self-driving"] })).toEqual({
-      states: ["posthog-self-driving:posthog-mcp:on", "posthog-self-driving:posthog-hub:on", "posthog-self-driving:self-driving-weekly:on"],
+      states: ["posthog-self-driving:posthog-mcp:on", "posthog-self-driving:posthog-hub:on", "posthog-self-driving:stays-on:on"],
       config: ["posthog-self-driving:claude:env.WEEKLY"],
       human: [],
       upstreams: ["posthog-self-driving"],
     });
     const beside = {
-      states: ["posthog:posthog-tools:on", "posthog:posthog-hub:on", "posthog-self-driving:self-driving-weekly:on"],
+      states: ["posthog:posthog-tools:on", "posthog:posthog-hub:on", "posthog-self-driving:stays-on:on"],
       config: ["posthog-self-driving:claude:env.WEEKLY"],
       human: [],
       upstreams: ["posthog"],
@@ -1087,9 +1087,9 @@ describe("resolve", () => {
     expect(owners({ packs: ["gate", "posthog", "posthog-self-driving"] })).toEqual(beside);
     expect(owners({ packs: ["gate", "posthog", "posthog-self-driving"], workflows: { "posthog-mcp": true, "posthog-hub": true } })).toEqual(beside);
     expect(owners({ packs: ["gate", "staff-posthog", "posthog-self-driving"] })).toEqual(beside);
-    expect(owners({ packs: ["posthog", "posthog-self-driving"], workflows: { "posthog-mcp": true } })).toEqual({ ...beside, states: ["posthog:posthog-tools:on", "posthog:posthog-hub:off", "posthog-self-driving:self-driving-weekly:on"], config: ["posthog:codex:mcp_servers.posthog", "posthog-self-driving:claude:env.WEEKLY"], upstreams: [] });
+    expect(owners({ packs: ["posthog", "posthog-self-driving"], workflows: { "posthog-mcp": true } })).toEqual({ ...beside, states: ["posthog:posthog-tools:on", "posthog:posthog-hub:off", "posthog-self-driving:stays-on:on"], config: ["posthog:codex:mcp_servers.posthog", "posthog-self-driving:claude:env.WEEKLY"], upstreams: [] });
     const unreachable = { ref: { name: "posthog", repo: "staff", ref: "v1" }, error: "unreachable" };
-    expect(owners({ packs: ["gate", "posthog", "posthog-self-driving"] }, [...sources.filter((source) => source !== staff), unreachable])).toEqual({ states: ["posthog-self-driving:self-driving-weekly:on"], config: ["posthog-self-driving:claude:env.WEEKLY"], human: [], upstreams: [] });
+    expect(owners({ packs: ["gate", "posthog", "posthog-self-driving"] }, [...sources.filter((source) => source !== staff), unreachable])).toEqual({ states: ["posthog-self-driving:stays-on:on"], config: ["posthog-self-driving:claude:env.WEEKLY"], human: [], upstreams: [] });
   });
 
   test("refuses an item that gives way to a workflow no pack of any source declares, but not while a source that may declare it is unreachable", () => {
