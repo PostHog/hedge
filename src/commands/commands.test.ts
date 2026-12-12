@@ -81,7 +81,7 @@ describe("hedge packs --upgrade", () => {
     const result = await hedge(home, ["packs", "--upgrade"]);
     expect(result.code).toBe(0);
     expect(result.output).toContain("Accepting turns on Orchestration and Communication.");
-    expect(result.output).toContain("Memory is a separate answer: it syncs octo/notes on this machine every 5 minutes, with the timers memory-sync and context-sync.");
+    expect(result.output).toContain("Memory is a separate answer. Its timers memory-sync and context-sync run every 5 minutes on this machine and sync octo/notes.");
     expect(result.output).toContain("hedge packs --upgrade accept --memory yes");
     expect(result.output).toContain("hedge packs --upgrade decline");
     expect(result.output).toContain("Nothing turns off, and no scheduled agent run turns on.");

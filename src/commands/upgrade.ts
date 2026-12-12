@@ -64,8 +64,8 @@ function memoryLine(context: ChangeContext) {
   const timers = timersOf(manifests(context).find((manifest) => manifest.name === "memory"));
   const intervals = [...new Set(timers.map((timer) => timer.every))];
   const repo = namedMemory(context.profile.settings).named;
-  const where = typeof repo === "string" && repo ? repo : "a private repo of yours, which accepting names or makes";
-  return `Memory is a separate answer: it syncs ${where} on this machine every ${spokenList(intervals)}, with the timers ${spokenList(timers.map((timer) => timer.id))}.`;
+  const where = typeof repo === "string" && repo ? repo : "your profile repo when it is private, or else a new private repo";
+  return `Memory is a separate answer. Its timers ${spokenList(timers.map((timer) => timer.id))} run every ${spokenList(intervals)} on this machine and sync ${where}.`;
 }
 
 function printAnswers(context: ChangeContext, upgrade: Upgrade) {
