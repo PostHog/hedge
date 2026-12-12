@@ -14,6 +14,7 @@ import { fakeMachine, hedgeSetup, pushedAnswers, repoTopics, savedAnswers, scrip
 import { isolateGit, spawnGit, tempDirs } from "../src/testing/git.ts";
 import { fakeCoder } from "../src/testing/coder.ts";
 import { needsHubPacks } from "../src/setup/defaults.ts";
+import { defaultParts, isHidden } from "../src/catalog.ts";
 import { neededTools } from "../src/setup/preflight.ts";
 import { macLine, promptLabels, startPrompt } from "../page/model.ts";
 import { pageData } from "./build-page.ts";
@@ -117,7 +118,10 @@ function flagValues(flag: string) {
   return [...code.matchAll(new RegExp(`${flag} (\\S+)`, "g"))].map((match) => match[1]!.replace(/'$/, "")).filter((value) => !value.startsWith("<"));
 }
 
-const presets = () => JSON.parse(readFileSync(join(root, "presets.json"), "utf8")) as Array<{ id: string; packs: string[] }>;
+const recommended = defaultParts();
+const pickFlags = (picks: string[]) => [...recommended.filter((pack) => !picks.includes(pack)).flatMap((pack) => ["--remove", pack]), ...picks.filter((pack) => !recommended.includes(pack)).flatMap((pack) => ["--add", pack])];
+const everyPick = [...recommended, "integrations", "guards", "slack", "incident-io"];
+const firstPicks = () => [recommended, ["pull-requests"], everyPick];
 
 function packRows() {
   return [...guide().matchAll(/^\| `([a-z-]+)` \| ([^|]+) \| ([^|]+) \| ([^|]+) \|$/gm)].map((match) => ({ name: match[1]!, summary: match[2]!, note: match[4]! }));
@@ -154,16 +158,16 @@ describe("the agent setup guide", () => {
     expect(keys.filter((key) => !settings.has(key))).toEqual([]);
   });
 
-  test("its hedge setup command sets up each preset to the end, or stops only at a step that a note of its packs walks through", async () => {
+  test("its hedge setup command sets up the recommended packs and any picks to the end, or stops only at a step that a note of its packs walks through", async () => {
     const noteAnswers: Record<string, string[]> = { slack: ["--set", "slack.userId=U012ABCDEF"] };
     const noteSteps: Record<string, string> = { slack: "Pair this machine with the shared Hedge Slack app" };
-    for (const preset of presets()) {
+    for (const picks of firstPicks()) {
       const home = temp.make("home-");
-      const args = [...setupArgs().replace("<id>", preset.id).replace("<claude|codex|both>", "both").split(" "), ...preset.packs.flatMap((pack) => noteAnswers[pack] ?? [])];
+      const args = [...setupArgs().replace("<claude|codex|both>", "both").split(" "), ...pickFlags(picks), ...picks.flatMap((pack) => noteAnswers[pack] ?? [])];
       const result = await hedgeSetup(home, args, [], fakeMachine(home));
-      const stops = preset.packs.flatMap((pack) => (noteSteps[pack] ? [noteSteps[pack]] : []));
+      const stops = picks.flatMap((pack) => (noteSteps[pack] ? [noteSteps[pack]] : []));
       const needs = [...result.output.matchAll(/^ {2}Needs you: (.+)$/gm)].map((match) => match[1]!);
-      expect({ code: result.code, prompts: result.prompts, packs: savedAnswers(home).packs, needs: needs.map((line) => stops.find((stop) => line.startsWith(stop)) ?? line) }).toEqual({ code: stops.length ? 2 : 0, prompts: [], packs: preset.packs, needs: stops });
+      expect({ code: result.code, prompts: result.prompts, packs: savedAnswers(home).packs.toSorted(), needs: needs.map((line) => stops.find((stop) => line.startsWith(stop)) ?? line) }).toEqual({ code: stops.length ? 2 : 0, prompts: [], packs: picks.toSorted(), needs: stops });
     }
   });
 
@@ -182,7 +186,7 @@ describe("the agent setup guide", () => {
       const io = scripted([]);
       const env = { CODER: "true", CODER_AGENT_URL: "https://coder.example.com", CODER_WORKSPACE_NAME: "hedge-hub" };
       const onHub = (args: string[], stdin?: string) => main(args, { home, engineRoot: root, platform: "linux", env, hostname: () => "hedge-hub", print: io.terminal.print, fail: io.terminal.print, terminal: io.terminal, apply: async () => 0, stdin: () => new Response(stdin ?? "").body!, setup: { machine: box.machine, clock: box.clock, doctor: async () => 0, env, timeZone: "UTC" } });
-      const args = setupArgs().replace("<id>", "starter").replace("<claude|codex|both>", "codex").split(" ");
+      const args = [...setupArgs().replace("<claude|codex|both>", "codex").split(" "), ...pickFlags(["pull-requests"])];
       const setUp = await onHub(["setup", ...args, "--add", "incident-io", "--workflows", "page-owner=on"]);
       const needs = [...io.output().matchAll(/^ {2}Needs you: (.+)$/gm)].map((match) => match[1]!);
       if (order === "guide") expect(await onHub(["hub", "here"])).toBe(0);
@@ -205,7 +209,7 @@ describe("the agent setup guide", () => {
 
   test("on the hub, its hedge setup command waits for GitHub and ChatGPT in the browser, stops for Claude, and finishes after the guide's Claude sign-in in a terminal", async () => {
     const home = temp.make("home-");
-    const args = setupArgs().replace("<id>", "everyday").replace("<claude|codex|both>", "both").split(" ");
+    const args = setupArgs().replace("<claude|codex|both>", "both").split(" ");
     const hub = fakeMachine(home, { github: 5, claude: 1, chatgpt: 4 });
     const first = await hedgeSetup(home, args, [], hub);
     expect(first.code).toBe(2);
@@ -219,7 +223,7 @@ describe("the agent setup guide", () => {
 
   test("offers every pack setup can turn on, in the words of its own summary", async () => {
     const rows = packRows();
-    const packs = (await loadPacks(root)).map((pack) => pack.manifest).filter((manifest) => manifest.name !== "base");
+    const packs = (await loadPacks(root)).map((pack) => pack.manifest).filter((manifest) => manifest.name !== "base" && !isHidden(manifest.name));
     expect(rows.map((row) => row.name).sort()).toEqual(packs.map((manifest) => manifest.name).sort());
     expect(rows.filter((row) => row.summary !== packs.find((manifest) => manifest.name === row.name)?.summary)).toEqual([]);
   });
@@ -230,7 +234,7 @@ describe("the agent setup guide", () => {
     expect(notes.length).toBeGreaterThan(0);
     expect(rows.filter((row) => !row.note.startsWith("`") && row.note !== "None")).toEqual([]);
     expect(notes.filter(({ name, path }) => path !== `packs/${name}/SETUP.md` || !existsSync(join(root, path)))).toEqual([]);
-    const held = readdirSync(join(root, "packs")).filter((pack) => existsSync(join(root, "packs", pack, "SETUP.md")));
+    const held = readdirSync(join(root, "packs")).filter((pack) => existsSync(join(root, "packs", pack, "SETUP.md")) && !isHidden(pack));
     expect(notes.map((note) => note.name).sort()).toEqual(held.sort());
   });
 
@@ -617,7 +621,8 @@ describe("the agent setup guide", () => {
 
   test("offers in step 9 the packs the page keeps for a hub, and every other pack on the first setup", () => {
     const offer = (name: string) => guide().match(new RegExp(`^\\| \`${name}\` \\| [^|]+ \\| ([^|]+) \\|`, "m"))?.[1];
-    expect(needsHubPacks.map(offer)).toEqual(needsHubPacks.map(() => "Step 9"));
+    const hubPacks = needsHubPacks.filter((name) => !isHidden(name));
+    expect(hubPacks.map(offer)).toEqual(hubPacks.map(() => "Step 9"));
     const others = packRows().map((row) => row.name).filter((name) => !needsHubPacks.includes(name));
     expect(others.map(offer)).toEqual(others.map(() => "Always"));
   });
@@ -678,16 +683,16 @@ describe("the agent setup guide", () => {
     expect(readFileSync(join(home, ".claude/rules/hedge.md"), "utf8")).toContain("I like small diffs.");
   });
 
-  test("a second setup without --preset, as the guide says, reuses the profile and keeps its packs, workflows, and settings", async () => {
-    expect(words(step(1))).toContain("In the step 7 command, leave out `--preset`, and name only what changes with `--add`, `--remove`, and `--workflows`.");
+  test("a second setup without the picks of the first, as the guide says, reuses the profile and keeps its packs, workflows, and settings", async () => {
+    expect(words(step(1))).toContain("In the step 7 command, leave out the packs of step 6, and name only what changes with `--add`, `--remove`, and `--workflows`.");
     const command = setupArgs().replace("<claude|codex|both>", "codex");
     const home = temp.make("home-");
     const box = fakeMachine(home);
-    const first = await hedgeSetup(home, [...command.replace("<id>", "everyday").split(" "), "--add", "guards", "--workflows", "oom-survival=on", "--set", "orchestration.tracker=nora/maps"], [], box);
-    const again = await hedgeSetup(home, [...command.replace("--preset <id> ", "").split(" "), "--add", "integrations"], [], box);
+    const first = await hedgeSetup(home, [...command.split(" "), "--add", "guards", "--workflows", "oom-survival=on", "--set", "orchestration.tracker=nora/maps"], [], box);
+    const again = await hedgeSetup(home, [...command.split(" "), "--add", "integrations"], [], box);
     expect({ first: first.code, again: again.code }).toEqual({ first: 0, again: 0 });
     expect(again.output).toContain("Reusing your repo nora/nora-hedge");
-    expect(savedAnswers(home).packs).toEqual([...presets().find((preset) => preset.id === "everyday")!.packs, "guards", "integrations"]);
+    expect(savedAnswers(home).packs).toEqual([...recommended, "guards", "integrations"]);
     expect(savedAnswers(home).workflows["oom-survival"]).toBe(true);
     expect(savedAnswers(home).settings["orchestration.tracker"]).toBe("nora/maps");
   });
@@ -775,15 +780,8 @@ describe("the path the agent setup guide picks", () => {
 });
 
 const macPacks = ["pull-requests", "orchestration", "communication", "memory", "guards", "integrations"];
-const pickSets = () => [[], ["guards"], ["pull-requests", "orchestration", "integrations"], presets().find((preset) => preset.id === "everyday")!.packs, macPacks];
-function setupFor(command: string, picks: string[]) {
-  const everyday = presets().find((preset) => preset.id === "everyday")!.packs;
-  const rest = picks.filter((pack) => pack !== "pull-requests").flatMap((pack) => ["--add", pack]);
-  const preset = picks.length === everyday.length && everyday.every((pack) => picks.includes(pack)) ? ["--preset", "everyday"] : ["--preset", "starter", ...(picks.includes("pull-requests") ? [] : ["--remove", "pull-requests"]), ...rest];
-  const args = command.replace("<claude|codex|both>", "claude").split(" ");
-  const at = args.indexOf("--preset");
-  return [...args.slice(0, at), ...preset, ...args.slice(at + 2)];
-}
+const pickSets = () => [[], ["guards"], ["pull-requests", "orchestration", "integrations"], recommended, macPacks];
+const setupFor = (command: string, picks: string[]) => [...command.replace("<claude|codex|both>", "claude").split(" "), ...pickFlags(picks)];
 
 describe("the learning and the pack picks of the agent setup guide", () => {
 
@@ -796,7 +794,7 @@ describe("the learning and the pack picks of the agent setup guide", () => {
       order: macPath().indexOf("### Mac 2.") < macPath().indexOf("### Mac 3.") && macPath().indexOf("### Mac 3.") < macPath().indexOf("### Mac 4. Pick the packs"),
       afterInstall: pick.includes("Ask this once the install is done and the person has read the **Packs** explainer"),
       multiSelect: pick.includes('Ask a multi-select question with your question tool, "Which packs do you want on this Mac?"'),
-      recommends: pick.includes("Recommend the Everyday four: Quality gates, Orchestration, Communication, and Memory."),
+      recommends: pick.includes("Recommend the four that Base turns on: Quality gates, Orchestration, Communication, and Memory."),
       offered,
       later: pick.includes("Hub, Slack, Paging (incident.io), and MCP gateway need an always-on Linux hub"),
       planOnlyWithCodex: pick.includes("ask the **AI plan** question of step 6 only when `command -v codex` finds Codex here. Otherwise the plan is `claude`."),
@@ -805,7 +803,7 @@ describe("the learning and the pack picks of the agent setup guide", () => {
   });
 
   test("builds a hedge setup command that setup takes for any multi-select of the Mac packs", async () => {
-    expect(words(macStep("Mac 5. Set up Hedge"))).toContain("When they picked exactly the Everyday four, `<id>` is `everyday`. Otherwise use `--preset starter`, add `--remove pull-requests` when they did not pick Quality gates, and add `--add <pack>` once per other pack they picked.");
+    expect(words(macStep("Mac 5. Set up Hedge"))).toContain("Add `--remove <pack>` once per pack of the four that Base turns on that they did not pick, and `--add <pack>` once per other pack they picked.");
     for (const picks of pickSets()) {
       const home = temp.make("home-");
       const result = await hedgeSetup(home, setupFor(macSetupArgs(), picks), [], fakeMachine(home), undefined, 0, "darwin");
@@ -906,7 +904,7 @@ describe("the Linux path of the agent setup guide", () => {
 
   test("its hedge setup command sets up each multi-select of Linux 5 on a plain Linux machine without a question or a devbox", async () => {
     const linuxSetupArgs = linuxPath().match(/; hedge setup (--chat [^']+)'/)![1]!;
-    expect([linuxSetupArgs, words(linuxStep("Linux 6. Set up Hedge")).includes("Pick `<id>` and the packs as Mac 5 says.")]).toEqual(["--chat --devbox skip --preset <id> --plan <claude|codex|both>", true]);
+    expect([linuxSetupArgs, words(linuxStep("Linux 6. Set up Hedge")).includes("Add the packs as Mac 5 says.")]).toEqual(["--chat --devbox skip --plan <claude|codex|both>", true]);
     for (const picks of pickSets()) {
       const home = temp.make("home-");
       const result = await hedgeSetup(home, setupFor(linuxSetupArgs, picks), [], fakeMachine(home), undefined, 0, "linux");
@@ -945,23 +943,23 @@ describe("the Mac path of the agent setup guide", () => {
     expect(codeIn(macPath()).filter((line) => /\bssh |\bcoder |\bt3 (up|connect|pair)\b/.test(line))).toEqual([]);
   });
 
-  test("its hedge setup command sets up each preset on a Mac without a question, a devbox or a hub", async () => {
-    for (const preset of presets()) {
+  test("its hedge setup command sets up the recommended packs and any picks on a Mac without a question, a devbox or a hub", async () => {
+    for (const picks of firstPicks()) {
       const home = temp.make("home-");
-      const args = macSetupArgs().replace("<id>", preset.id).replace("<claude|codex|both>", "claude").split(" ");
-      const result = await hedgeSetup(home, [...args, ...(preset.packs.includes("slack") ? ["--set", "slack.userId=U012ABCDEF"] : [])], [], fakeMachine(home), undefined, 0, "darwin");
+      const args = [...macSetupArgs().replace("<claude|codex|both>", "claude").split(" "), ...pickFlags(picks)];
+      const result = await hedgeSetup(home, [...args, ...(picks.includes("slack") ? ["--set", "slack.userId=U012ABCDEF"] : [])], [], fakeMachine(home), undefined, 0, "darwin");
       const pairing = "Pair this machine with the shared Hedge Slack app";
       const needs = [...result.output.matchAll(/^ {2}Needs you: (.+)$/gm)].map((match) => (match[1]!.startsWith(pairing) ? pairing : match[1]!));
-      expect({ code: result.code, prompts: result.prompts, packs: savedAnswers(home).packs, devbox: result.output.includes("No devbox for now"), needs }).toEqual({ code: preset.packs.includes("slack") ? 2 : 0, prompts: [], packs: preset.packs, devbox: true, needs: preset.packs.includes("slack") ? [pairing] : [] });
+      expect({ code: result.code, prompts: result.prompts, packs: savedAnswers(home).packs.toSorted(), devbox: result.output.includes("No devbox for now"), needs }).toEqual({ code: picks.includes("slack") ? 2 : 0, prompts: [], packs: picks.toSorted(), devbox: true, needs: picks.includes("slack") ? [pairing] : [] });
     }
   });
 
   test("a Mac where Hedge is set up already reruns its setup command without what Mac 1 leaves out, and keeps its profile's packs and AI plan", async () => {
     const home = temp.make("home-");
-    const firstRun = macSetupArgs().replace("<id>", "starter").replace("<claude|codex|both>", "codex").split(" ");
+    const firstRun = [...macSetupArgs().replace("<claude|codex|both>", "codex").split(" "), ...pickFlags(["pull-requests"])];
     expect((await hedgeSetup(home, firstRun, [], fakeMachine(home), undefined, 0, "darwin")).code).toBe(0);
     const leftOut = [...(words(macStep("Mac 1. Check this Mac")).match(/in Mac 5 leave out ([^.:]+)/)?.[1] ?? "").matchAll(/`(--[a-z-]+)`/g)].map((match) => match[1]!);
-    const asked = macSetupArgs().replace("<id>", "everyday").replace("<claude|codex|both>", "claude").split(" ");
+    const asked = macSetupArgs().replace("<claude|codex|both>", "claude").split(" ");
     const rerun = await hedgeSetup(home, asked.filter((arg, index) => !leftOut.includes(arg) && !leftOut.includes(asked[index - 1]!)), [], fakeMachine(home), undefined, 0, "darwin");
     expect({ code: rerun.code, prompts: rerun.prompts, packs: savedAnswers(home).packs, plan: savedAnswers(home).plan }).toEqual({ code: 0, prompts: [], packs: ["pull-requests"], plan: "codex" });
   });
@@ -969,11 +967,11 @@ describe("the Mac path of the agent setup guide", () => {
   test("follows Mac 1's profile lookup into Mac 4 on a new Mac: a found profile gets setup without what Mac 1 leaves out and keeps its packs and AI plan, and none found gets the picks", async () => {
     const check = words(macStep("Mac 1. Check this Mac"));
     const leftOut = [...(check.match(/in Mac 5 leave out ([^.:]+)/)?.[1] ?? "").matchAll(/`(--[a-z-]+)`/g)].map((match) => match[1]!);
-    const picked = macSetupArgs().replace("<id>", "everyday").replace("<claude|codex|both>", "claude").split(" ");
+    const picked = macSetupArgs().replace("<claude|codex|both>", "claude").split(" ");
     const newMac = async (withProfile: boolean) => {
       const home = temp.make("home-");
       if (withProfile) {
-        const firstRun = macSetupArgs().replace("<id>", "starter").replace("<claude|codex|both>", "codex").split(" ");
+        const firstRun = [...macSetupArgs().replace("<claude|codex|both>", "codex").split(" "), ...pickFlags(["pull-requests"])];
         expect((await hedgeSetup(home, firstRun, [], fakeMachine(home), undefined, 0, "darwin")).code).toBe(0);
         rmSync(join(home, ".config/hedge"), { recursive: true });
         rmSync(profilePath(home), { recursive: true });
@@ -984,7 +982,7 @@ describe("the Mac path of the agent setup guide", () => {
       const run = await hedgeSetup(home, found.length ? picked.filter((arg, index) => !leftOut.includes(arg) && !leftOut.includes(picked[index - 1]!)) : picked, [], fakeMachine(home), undefined, 0, "darwin");
       return { found: [...new Set(found)], code: run.code, prompts: run.prompts, pushed: await pushedAnswers(home), saved: { packs: savedAnswers(home).packs, plan: savedAnswers(home).plan } };
     };
-    const everyday = presets().find((preset) => preset.id === "everyday")!.packs;
+    const everyday = recommended;
     expect({ foundLeavesOut: check.includes("Each line it prints is a profile of theirs. Then leave out the same questions and flags as on a Mac where Hedge is set up"), found: await newMac(true), none: await newMac(false) }).toMatchObject({
       foundLeavesOut: true,
       found: { found: ["nora/nora-hedge"], code: 0, prompts: [], pushed: { packs: ["pull-requests"], plan: "codex" }, saved: { packs: ["pull-requests"], plan: "codex" } },
@@ -1094,7 +1092,7 @@ describe("the Mac path of the agent setup guide", () => {
       const text = note.includes(heading) ? note.slice(note.indexOf(heading) + heading.length) : "";
       return { name, sections: note.split(heading).length - 1, last: !text.includes("\n#"), code: text.includes("```"), words: text.split(/\s+/).filter(Boolean).length, design: /\b(modes?|autonomy|standing orders?|brake|arbiter|council|bloat judge)\b/i.test(text) };
     });
-    const turnedOn = (await loadPacks(root)).map(({ manifest }) => manifest.name).filter((name) => name !== "base");
+    const turnedOn = (await loadPacks(root)).map(({ manifest }) => manifest.name).filter((name) => name !== "base" && !isHidden(name));
     expect(explainers.map(({ name }) => name).toSorted()).toEqual(turnedOn.toSorted());
     expect(explainers.filter((item) => item.sections !== 1 || !item.last || item.code || item.words < 20 || item.words > 90 || item.design)).toEqual([]);
   });
@@ -1105,14 +1103,13 @@ describe("the Mac path of the agent setup guide", () => {
     const sentences = (text: string, word: RegExp) => text.split(/(?<=\.) /).filter((line) => word.test(line));
     const each = (lines: string[], claim: RegExp) => lines.length > 0 && lines.every((line) => claim.test(line));
     const loop = JSON.parse(readFileSync(join(root, "packs/pull-requests/pack.json"), "utf8")).workflows.find((workflow: { id: string }) => workflow.id === "quality-loop");
-    const presets = JSON.parse(readFileSync(join(root, "presets.json"), "utf8")) as Array<{ name: string; workflows?: Record<string, boolean> }>;
-    const loopText = sentences(explainer("pull-requests"), /loop|Mac|Everything/).join(" ");
+    const loopText = sentences(explainer("pull-requests"), /loop|Mac/).join(" ");
     expect({
       preview: each(sentences(explainer("communication"), /preview/), /private/),
       injection: each(sentences(explainer("guards"), /injection/), /risky command/),
       loopNeeds: loop.needs.length > 0 && loop.needs.every((need: string) => loopText.includes(`needs an ${need}`)),
       notOnMacAlone: /a Mac alone does not run it/.test(loopText),
-      loopPresets: presets.filter((preset) => preset.workflows?.["quality-loop"]).every((preset) => loopText.includes(preset.name)),
-    }).toEqual({ preview: true, injection: true, loopNeeds: true, notOnMacAlone: true, loopPresets: true });
+      offByDefault: /setup leaves the loop off/.test(loopText),
+    }).toEqual({ preview: true, injection: true, loopNeeds: true, notOnMacAlone: true, offByDefault: true });
   });
 });

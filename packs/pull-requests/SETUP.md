@@ -9,4 +9,4 @@ You ask for a fix. Later you find a draft pull request with its tests, its
 proof of what ran, and a review from a second model. A risky change gets
 the QA swarm: several reviewers, one per lens. Each review spends usage. A
 nightly loop can improve one area of a repo. The loop needs an always-on
-devbox, so a Mac alone does not run it. Everything turns it on there.
+devbox, so a Mac alone does not run it, and setup leaves the loop off.

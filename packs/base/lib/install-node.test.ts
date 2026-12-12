@@ -62,7 +62,7 @@ async function machine(arch: string, options: { corrupt?: boolean } = {}) {
 
 function throughLauncher(box: Awaited<ReturnType<typeof machine>>) {
   const engine = temp.make("engine-");
-  for (const path of ["src", "packs", "hedge", "package.json", "presets.json"]) cpSync(join(engineRoot, path), join(engine, path), { recursive: true });
+  for (const path of ["src", "packs", "hedge", "package.json"]) cpSync(join(engineRoot, path), join(engine, path), { recursive: true });
   symlinkSync(join(engineRoot, "node_modules"), join(engine, "node_modules"));
   copyFileSync(join(box.lib, "node.release"), join(engine, "packs/base/lib/node.release"));
   const tools = sandbox("Linux");

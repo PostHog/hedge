@@ -1,3 +1,5 @@
+import { catalogOrder, packCatalog } from "../src/catalog.ts";
+
 export type Tone = "blue" | "red" | "yellow" | "sky" | "peach" | "lilac" | "mint" | "cream";
 
 export type Art = { file: string; alt: string };
@@ -37,12 +39,7 @@ export const videoFiles = () => Object.values(packVideos).flatMap((video) => [vi
 
 export const emojiFiles = () => ["hedge.png"];
 
-export const packGroups: Array<{ title: string; packs: string[] }> = [
-  { title: "How your agents work", packs: ["pull-requests", "orchestration", "communication", "guards"] },
-  { title: "What your agents know", packs: ["memory"] },
-  { title: "What your agents reach", packs: ["slack", "incident-io", "mcp-gateway", "security"] },
-  { title: "For many machines", packs: ["hub", "coder"] },
-];
+export const packGroups = packCatalog.groups.map((group) => ({ title: group.name, blurb: group.blurb, packs: catalogOrder({ ...packCatalog, groups: [group] }) }));
 
 export const teamRole = (line: string): Role => ({ art: hog("heart-hog"), tone: "yellow", line });
 

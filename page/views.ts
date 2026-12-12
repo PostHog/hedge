@@ -384,15 +384,14 @@ ${videoBand(root)}
   };
 
   const groupedPacks = () => {
-    const always = data.packs.filter((pack) => pack.always);
     const team = data.packs.filter((pack) => data.teamPacks.includes(pack.name));
-    const grouped = packGroups.map(({ title, packs }) => ({ title, packs: packs.flatMap((name) => data.packs.filter((pack) => pack.name === name && !pack.always)) }));
-    const placed = new Set([...always, ...team, ...grouped.flatMap((group) => group.packs)]);
-    return [{ title: "In every Hedge", packs: always }, ...grouped, { title: "Your team's packs", packs: team }, { title: "More packs", packs: data.packs.filter((pack) => !placed.has(pack)) }].filter((group) => group.packs.length);
+    const grouped = packGroups.map(({ title, blurb, packs }) => ({ title, blurb, packs: packs.flatMap((name) => data.packs.filter((pack) => pack.name === name)) }));
+    const placed = new Set([...team, ...grouped.flatMap((group) => group.packs)]);
+    return [...grouped, { title: "Your team's packs", packs: team }, { title: "More packs", packs: data.packs.filter((pack) => !placed.has(pack)) }].filter((group) => group.packs.length);
   };
 
-  const packGroup = (root: string, group: { title: string; packs: PagePack[] }, index: number) =>
-    `<section class="pack-group" aria-labelledby="group-${index}"><h2 class="group-head" id="group-${index}">${esc(group.title)}</h2><ul class="pack-grid">${group.packs.map((pack) => packCard(root, pack)).join("")}</ul></section>`;
+  const packGroup = (root: string, group: { title: string; blurb?: string; packs: PagePack[] }, index: number) =>
+    `<section class="pack-group" aria-labelledby="group-${index}"><h2 class="group-head" id="group-${index}">${esc(group.title)}</h2>${group.blurb ? `<p class="group-blurb">${esc(group.blurb)}</p>` : ""}<ul class="pack-grid">${group.packs.map((pack) => packCard(root, pack)).join("")}</ul></section>`;
 
   const packs = () => {
     const root = "../";

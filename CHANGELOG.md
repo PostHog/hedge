@@ -6,6 +6,19 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### Packs come in groups
+
+- Setup, the site, and `hedge packs` offer packs in groups from one
+  catalog, `src/catalog.json`: Base, Hub, and Compute. Setup asks
+  "Recommended" or "One by one". Recommended turns on Quality gates,
+  Orchestration, Communication, and Memory.
+- `hedge packs --add compute` takes a group by its name.
+- The Starter, Everyday, and Everything presets and `presets.json` are gone
+  from setup, the guide, and the site. `hedge setup --preset` still takes
+  the three names, so a command copied before keeps working.
+- The Security pack is hidden. A profile that lists it keeps it.
+- A new profile records the catalog revision it started from.
+
 ### `hedge page` runs on every machine
 
 - `hedge page` and `hedge page setup` run on the machine where you type
