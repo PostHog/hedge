@@ -150,6 +150,7 @@ export type StopDeps = { threadId?: string; processes?: ProcessTable; deadline?:
 
 export async function guardBackground(event: StopEvent & StopHookEvent, home: string, threadId: string | undefined): Promise<StopBlock | undefined> {
   if (event.stop_hook_active || !threadId || !event.transcript_path || !event.background_tasks?.length) return undefined;
+  if (asksForDecision((await finalMessage(event)) ?? "")) return undefined;
   const ids = unwaitedBackgroundTasks(currentTurn(await readFile(event.transcript_path, "utf8")), event.background_tasks);
   return ids.length ? { decision: "block", reason: backgroundReason(ids, personName(home)) } : undefined;
 }
