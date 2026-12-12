@@ -41,15 +41,18 @@ describe("hedge setup in an org that requires signed commits", () => {
     const refused = await signedSetup(home, { keysRefused: true });
     const dir = profilePath(home);
     expect(refused.code).not.toBe(0);
-    expect(refused.output).toContain(`${dir}: could not push answers: GitHub's rules for refs/heads/main refused the push: Commits must have verified signatures. Run hedge apply --profile ${dir} and fix what it says about your Git identity. Then sign what is not pushed yet as one commit with git -C ${dir} update-ref -d HEAD && git -C ${dir} commit -q -S -m 'Sign my Hedge profile', and try again.`);
+    expect(refused.output).toContain(`${dir}: could not push answers: GitHub's rules for refs/heads/main refused the push: Commits must have verified signatures. Run hedge apply --profile ${dir} and fix what it says about your Git identity. Then sign what is not pushed yet as one commit with git -C ${dir} reset -q --soft "$(git -C ${dir} commit-tree -S -m 'Sign my Hedge profile' HEAD^{tree})", and try again.`);
     expect(existsSync(join(githubRepo(home, "acme/nora-hedge"), "refs/heads/main"))).toBe(false);
     const refusedAgain = await signedSetup(home, { keysRefused: true });
-    expect(refusedAgain.output).toContain(`with git -C ${dir} update-ref -d HEAD && git -C ${dir} commit`);
+    expect(refusedAgain.output).toContain(`commit-tree -S -m 'Sign my Hedge profile' HEAD^{tree})", and try again.`);
+    writeFileSync(join(dir, "staged.txt"), "not for the profile\n");
+    await spawnGit(dir, "add", "staged.txt");
     const signAgain = /sign what is not pushed yet as one commit with (git -C .*?), and try again/.exec(refusedAgain.output)![1]!;
     expect(Bun.spawnSync(["sh", "-c", signAgain], { env: signingEnv(home, gitEnv) }).exitCode).toBe(0);
     const fixed = await signedSetup(home);
     expect(fixed.code).toBe(0);
     expect((await pushedAnswers(home, "acme/nora-hedge")).packs).toContain("posthog");
+    expect(await pushedFiles(home, "acme/nora-hedge")).toEqual(["README.md", "about-me.md", "hedge.json", "install.sh"]);
   });
 });
 
