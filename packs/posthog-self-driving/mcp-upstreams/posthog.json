@@ -1,0 +1,7 @@
+{
+  "kind": "oauth",
+  "name": "posthog",
+  "title": "PostHog",
+  "url": "https://mcp.posthog.com/mcp",
+  "loopback": true
+}
