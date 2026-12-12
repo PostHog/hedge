@@ -30,7 +30,6 @@ function setup(replies: string[], { draft = {} as Draft, args = [] as string[] }
     const ran: string[] = [];
     const next = () => inboxSteps(context, plan, held).find((item) => !ran.includes(item.id));
     for (let step = next(); step; step = next()) ran.push(step.id), await step.run();
-    return ran;
   };
   return { draft, prompts, output: () => lines.join("\n"), run };
 }
@@ -38,7 +37,8 @@ function setup(replies: string[], { draft = {} as Draft, args = [] as string[] }
 describe("the PostHog pack asks weekly or on demand", () => {
   test("says plainly what the loop does, and on demand names the skill to run by hand", async () => {
     const asked = setup([""]);
-    expect(await asked.run(withPack, alwaysOn)).toEqual(["inbox"]);
+    await asked.run(withPack, alwaysOn);
+    expect(asked.prompts).toEqual(["Press ↵ for On demand, or type a number: "]);
     expect(asked.output()).toContain("? Weekly or on demand?");
     expect(asked.output()).toContain("It opens draft pull requests only, runs with your own agent and GitHub credentials, and your repo's CI runs on its pushes.");
     expect(asked.output()).toContain("  1) On demand  You ask Claude Code to run the posthog-self-driving skill. (default)");
@@ -49,7 +49,10 @@ describe("the PostHog pack asks weekly or on demand", () => {
 
   test("weekly turns on self-driving-weekly and asks the project and repo it runs on", async () => {
     const asked = setup(["2", "12", "~/code/app"]);
-    expect(await asked.run(withPack, alwaysOn)).toEqual(["inbox", "setting:posthog-self-driving.project", "setting:posthog-self-driving.repo"]);
+    await asked.run(withPack, alwaysOn);
+    expect(asked.prompts).toEqual(["Press ↵ for On demand, or type a number: ", "Press ↵ to skip, or type a value: ", "Press ↵ to skip, or type a value: "]);
+    expect(asked.output()).toContain("? Which PostHog project do Inbox fixes come from?");
+    expect(asked.output()).toContain("? Which repo do Inbox fixes go to?");
     expect(asked.output()).toContain("  ✓ Weekly. It needs an always-on devbox or hub, which your Hedge has.");
     expect(asked.draft.workflows).toEqual({ "self-driving-weekly": true });
     expect(asked.draft.settings).toEqual({ "posthog-self-driving.project": "12", "posthog-self-driving.repo": "~/code/app" });
@@ -64,7 +67,7 @@ describe("the PostHog pack asks weekly or on demand", () => {
 
   test("does not offer weekly where no always-on machine can run it, and says why", async () => {
     const asked = setup([]);
-    expect(await asked.run(withPack, noDevbox)).toEqual(["inbox:without-devbox"]);
+    await asked.run(withPack, noDevbox);
     expect(asked.prompts).toEqual([]);
     expect(asked.output()).toContain("It opens draft pull requests only");
     expect(asked.output()).toContain("  ✓ On demand. Weekly needs an always-on devbox or hub, and your Hedge has none. To fix a report, ask Claude Code to run the posthog-self-driving skill. To run it weekly, add a devbox with hedge devbox add, then run hedge setup again.");
@@ -88,8 +91,11 @@ describe("the PostHog pack asks weekly or on demand", () => {
   });
 
   test("asks nothing without the PostHog pack, or on a ChatGPT-only plan, since the loop needs Claude Code", async () => {
-    expect(await setup([]).run({ ai: "claude", workflows: [] }, alwaysOn)).toEqual([]);
-    expect(await setup([]).run({ ...withPack, ai: "codex" }, alwaysOn)).toEqual([]);
+    for (const plan of [{ ai: "claude" as const, workflows: [] }, { ...withPack, ai: "codex" as const }]) {
+      const asked = setup([]);
+      await asked.run(plan, alwaysOn);
+      expect(asked.output()).toBe("");
+    }
   });
 });
 
