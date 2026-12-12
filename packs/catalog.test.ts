@@ -53,7 +53,11 @@ describe("the catalog", () => {
   test("no preset turns on an opt-in workflow that needs settings of its own", () => {
     const waiting = new Set(workflows().filter((workflow) => !workflow.default && (workflow.settings ?? []).length > 0).map((workflow) => workflow.id));
     expect(waiting.size).toBeGreaterThan(0);
-    expect(presets.flatMap((preset) => Object.keys(preset.workflows).filter((id) => preset.workflows[id] && waiting.has(id)).map((id) => `${preset.id}/${id}`))).toEqual([]);
+    const on = presets.flatMap((preset) => {
+      const plan = resolveEngine([engine, ...skillSources(temp.make("skills-"), engine)], { packs: [...preset.packs, ...(preset.hubPacks ?? [])], workflows: preset.workflows }, devbox);
+      return plan.workflows.filter((workflow) => workflow.active && waiting.has(workflow.id)).map((workflow) => `${preset.id}/${workflow.id}`);
+    });
+    expect(on).toEqual([]);
   });
 
   test("Everything names every pack but Coder, on the first machine or once a hub runs, and each preset's hub packs need a hub", () => {
