@@ -62,6 +62,7 @@ describe("the PR body guard", () => {
     "cat body.md && gh pr edit 12 --body-file body.md",
     "gh pr edit 12 --body-file body.md > body.md",
     "gh pr edit 12 --body-file body.md | tail -1",
+    "cd . > body.md && gh pr edit 12 --body-file body.md",
   ])("refuses a body file published in a call that runs other commands, since the guard reads it before they run: %s", (command) => {
     expect(refusal(command, { "body.md": prose(10) })).toContain("run the gh command alone");
   });
@@ -72,8 +73,20 @@ describe("the PR body guard", () => {
     `gh pr edit 12 --body="$(cat <<'EOF'\nText\nEOF\n)"`,
     `gh pr edit 12 --body-file "$FILE"`,
     `gh pr edit 12 -F "$(ls *.md | head -1)"`,
+    `gh pr edit 12 -b"$(cat body.md)"`,
+    `gh pr edit 12 -F"$FILE"`,
   ])("refuses a body or body file that a shell expansion makes: %s", (command) => {
     expect(refusal(command, { "body.md": "" })).toContain("comes from a shell expansion");
+  });
+
+  test("refuses to publish a body it cannot count on a Bun without Markdown, and names the upgrade", () => {
+    const markdown = Bun.markdown;
+    Object.assign(Bun, { markdown: undefined });
+    try {
+      expect(refusal("gh pr edit 12 --body-file body.md", { "body.md": prose(10) })).toContain("Run bun upgrade to Bun 1.3.8 or newer");
+    } finally {
+      Object.assign(Bun, { markdown });
+    }
   });
 
   test("refuses a relative body file after a cd the guard cannot follow", () => {
