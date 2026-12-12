@@ -62,8 +62,9 @@ describe("the catalog", () => {
     }
   });
 
-  test("every skill that an engine pack's own skill names is a skill some engine pack links", () => {
-    const linked = new Set(manifests.flatMap((manifest) => (manifest.skills ?? []).map((path) => path.split("/").at(-1)!)));
+  test("a setup with every engine pack links every skill that an engine pack's own skill names", () => {
+    const plan = resolveEngine([engine, ...skillSources(temp.make("skills-"), engine)], { packs: manifests.map((manifest) => manifest.name).filter((name) => name !== "base") }, devbox);
+    const linked = new Set(plan.files.filter((item) => item.target.startsWith(".claude/skills/")).map((item) => item.target.slice(".claude/skills/".length)));
     const own = engine.packs.flatMap((pack) => (pack.manifest.skills ?? []).filter((path) => !path.includes(":")).map((path) => join(pack.dir, path, "SKILL.md")));
     const named = own.flatMap((file) => [...readFileSync(file, "utf8").matchAll(/`([a-z0-9-]+)` skill/g)].map((match) => ({ file: file.slice(root.length + 1), skill: match[1]! })));
     expect(named.length).toBeGreaterThan(0);
