@@ -1,0 +1,111 @@
+{
+  "schema": 1,
+  "name": "posthog-self-driving",
+  "title": "PostHog",
+  "summary": "Claude Code and Codex reach your PostHog project through PostHog's MCP server, and each signs in to PostHog on its own.",
+  "day": "You ask an agent what broke for users this week, and it reads your PostHog project: errors, insights, and the reports in your Inbox.",
+  "cost": "You need a PostHog account. Claude Code and Codex each sign in to PostHog once on each machine, or the hub signs in once for all of them when its MCP gateway is on.",
+  "risk": "Agents act in PostHog as you, with the access your sign-in grants, on every machine that signed in. Hedge stores no PostHog token: each tool keeps its own sign-in.",
+  "onSite": false,
+  "workflows": [
+    {
+      "id": "posthog-mcp",
+      "name": "PostHog MCP",
+      "default": true,
+      "sentence": "Claude Code and Codex reach PostHog's MCP server, and each signs in to PostHog once on each machine."
+    },
+    {
+      "id": "posthog-hub",
+      "name": "PostHog through the hub",
+      "default": true,
+      "requires": [
+        "mcp-gateway"
+      ],
+      "sentence": "Agents on every machine reach PostHog through the hub's MCP gateway, which signs in to PostHog once."
+    }
+  ],
+  "config": [
+    {
+      "provider": "claude",
+      "key": "mcpServers.posthog",
+      "value": {
+        "type": "http",
+        "url": "https://mcp.posthog.com/mcp"
+      },
+      "workflow": "posthog-mcp",
+      "unless": [
+        "posthog-hub"
+      ],
+      "plans": [
+        "claude",
+        "both"
+      ]
+    },
+    {
+      "provider": "codex",
+      "key": "mcp_servers.posthog",
+      "value": {
+        "url": "https://mcp.posthog.com/mcp"
+      },
+      "workflow": "posthog-mcp",
+      "unless": [
+        "posthog-hub"
+      ],
+      "plans": [
+        "codex",
+        "both"
+      ]
+    }
+  ],
+  "files": [
+    {
+      "path": "mcp-upstreams/posthog.json",
+      "target": ".config/hedge/mcp-gateway/upstreams/posthog.json",
+      "roles": [
+        "hub",
+        "solo"
+      ],
+      "workflow": "posthog-hub"
+    }
+  ],
+  "human": [
+    {
+      "id": "posthog-sign-in-claude",
+      "say": "Sign Claude Code in to PostHog on this machine. Run the command, open the address it prints, and approve. When your browser is on another computer, its last page does not load: copy that page's address and paste it into the command.",
+      "command": "claude mcp login posthog --no-browser",
+      "interactive": true,
+      "probe": [
+        "hedge",
+        "posthog-sign-in",
+        "claude"
+      ],
+      "workflow": "posthog-mcp",
+      "unless": [
+        "posthog-hub"
+      ],
+      "plans": [
+        "claude",
+        "both"
+      ]
+    },
+    {
+      "id": "posthog-sign-in-codex",
+      "say": "Sign Codex in to PostHog on this machine. Run the command, open the address it prints, and approve. When your browser is on another computer, its last page does not load: copy that page's address and paste it into the command.",
+      "command": "codex mcp login posthog --no-browser",
+      "interactive": true,
+      "probe": [
+        "hedge",
+        "posthog-sign-in",
+        "codex"
+      ],
+      "workflow": "posthog-mcp",
+      "unless": [
+        "posthog-hub"
+      ],
+      "plans": [
+        "codex",
+        "both"
+      ]
+    }
+  ]
+}

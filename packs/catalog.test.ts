@@ -53,7 +53,7 @@ describe("the catalog", () => {
 
   test("Everything names every pack but Coder, on the first machine or once a hub runs, and each preset's hub packs need a hub", () => {
     const everything = presets.find((preset) => preset.id === "everything")!;
-    const optional = manifests.map((manifest) => manifest.name).filter((name) => name !== "base" && name !== "coder");
+    const optional = manifests.map((manifest) => manifest.name).filter((name) => !["base", "coder", "posthog-self-driving"].includes(name));
     expect(presets.filter((preset) => [...preset.packs, ...(preset.hubPacks ?? [])].includes("coder"))).toEqual([]);
     expect([...everything.packs, ...(everything.hubPacks ?? [])].toSorted()).toEqual(optional.toSorted());
     for (const preset of presets) {
