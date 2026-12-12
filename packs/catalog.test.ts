@@ -64,7 +64,8 @@ describe("the catalog", () => {
     for (const [id, preset] of [recommended, ...Object.entries(packCatalog.presets)]) {
       const plan = resolveEngine([engine, ...skillSources(temp.make("skills-"), engine)], { packs: preset.parts, workflows: preset.workflows }, devbox);
       expect([id, plan.packs.filter((pack) => !pack.available)]).toEqual([id, []]);
-      expect([id, Object.keys(preset.workflows).filter((workflow) => preset.workflows[workflow])]).toEqual([id, []]);
+      const defaults = workflowDefaults(manifests);
+      expect([id, plan.workflows.filter((workflow) => workflow.active && !defaults[workflow.id]).map((workflow) => workflow.id)]).toEqual([id, []]);
     }
   });
 
