@@ -24,6 +24,7 @@ import { ttyTerminal, type Terminal } from "./setup/terminal.ts";
 import { FlagError } from "./setup/flags.ts";
 import type { ChangeContext } from "./commands/change.ts";
 import { packsCommand } from "./commands/packs.ts";
+import { upgradeCommand } from "./commands/upgrade.ts";
 import { sourceCommand, type SourceIo } from "./commands/source.ts";
 import { setCommand, settingsCommand } from "./commands/settings.ts";
 import { asksAddress, devboxCommand, printAddress } from "./commands/devbox.ts";
@@ -67,6 +68,8 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
                      update the files, skills, guides, and instructions of your packs
   hedge packs [--add <pack>]... [--remove <pack>]... [--workflows <id=on|off,...>] [--set <pack.key=value>]...
                      List your packs, or turn packs and workflows on and off
+  hedge packs --upgrade [accept [--memory yes|no] | decline]
+                     Show or answer the question that a newer pack catalog asks of your profile
   hedge settings     List the settings of your packs
   hedge set [--set] <pack.key=value>...
                      Change settings
@@ -102,7 +105,8 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
                      Explain packs, your profile, or one pack as text, or as a card for the chat
   hedge <command>    Run a command that one of your packs ships`;
 
-const changes = { packs: packsCommand, settings: settingsCommand, set: setCommand };
+const packsOrUpgrade = (args: string[], context: ChangeContext) => (args[0] === "--upgrade" ? upgradeCommand(args.slice(1), context) : packsCommand(args, context));
+const changes = { packs: packsOrUpgrade, settings: settingsCommand, set: setCommand };
 export const builtins: Record<string, string[]> = { apply: [], doctor: [], update: [], packs: [], settings: [], set: [], hub: ["here", "status"], devbox: ["add", "remove", "address"], machine: ["add", "remove", "address"], run: [], credential: [], "hub-secret": [], setup: [], "share-usage": ["on", "off", "send"], triage: [], source: ["inspect", "approve", "update", "remove", "list", "validate"] };
 
 
@@ -306,6 +310,7 @@ async function change(command: keyof typeof changes | "hub", args: string[], opt
     print: options.print,
     apply: () => applyProfile(profileDir, options),
     humanLeft: () => humanStepsLeft(plan, { home: options.home, run: options.run, sleep: options.clock?.sleep }),
+    terminal: options.terminal ?? (options.tty && process.stdin.isTTY ? { ...ttyTerminal(), print: options.print } : undefined),
   };
   try {
     return await (command === "hub" ? hubCommand(args, { ...context, home: options.home }) : changes[command](args, context));
@@ -330,7 +335,12 @@ async function runUpdate(args: string[], options: CliOptions) {
     profileDir,
     engine: profile.engine,
     print: options.print,
-    runApply: () => Bun.spawn(["sh", join(options.engineRoot, "hedge"), "apply", "--profile", profileDir], { stdio: ["inherit", "inherit", "inherit"], env: { ...Bun.env, HOME: options.home } }).exited,
+    runApply: async () => {
+      const newEngine = (args: string[]) => Bun.spawn(["sh", join(options.engineRoot, "hedge"), ...args], { stdio: ["inherit", "inherit", "inherit"], env: { ...Bun.env, HOME: options.home } }).exited;
+      const applied = await newEngine(["apply", "--profile", profileDir]);
+      if (applied === 0 && options.tty && process.stdin.isTTY) await newEngine(["packs", "--upgrade"]);
+      return applied;
+    },
   });
 }
 

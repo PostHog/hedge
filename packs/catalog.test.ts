@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { catalogOrder, defaultParts, hubParts, isHidden, packCatalog, type LegacyPreset } from "../src/catalog.ts";
+import { catalogOrder, defaultParts, hubParts, isHidden, packCatalog, pendingUpgrade, type LegacyPreset } from "../src/catalog.ts";
 import { needValues, type AvailableSource, type PackManifest } from "../src/pack/types.ts";
 import { workflowDefaults } from "../src/profile/profile.ts";
 import { carriedPacks } from "../src/reconciler/resolve.ts";
@@ -23,6 +23,21 @@ const workflows = () => manifests.flatMap((manifest) => (manifest.workflows ?? [
 const workflowFields = ["id", "name", "sentence", "needs", "requires", "default", "settings", "offUntilSet", "instructions", "risk"];
 
 describe("the catalog", () => {
+  test("keeps every job that starts a model run in a workflow that is off by default, so no upgrade turns one on", () => {
+    const startsModel = (job: { runner?: string; command: string[] }) => job.runner === "t3" || ["hedge dream run", "hedge recover"].includes(job.command.join(" "));
+    const runs = manifests.flatMap((manifest) => (manifest.jobs ?? []).filter(startsModel).map((job) => ({ job: job.id, on: (manifest.workflows ?? []).find((workflow) => workflow.id === job.workflow)?.default ?? true })));
+    expect(runs.map((run) => run.job).toSorted()).toEqual(["dream", "pr-digest", "quality-loop", "recover", "signal-loop"]);
+    expect(runs.filter((run) => run.on)).toEqual([]);
+  });
+
+  test("an upgrade is pending while the profile's revision is behind and Base turns on a part it lacks, with Memory apart", () => {
+    expect(pendingUpgrade({ packs: ["pull-requests", "security"] })).toEqual({ revision: packCatalog.revision, adds: ["orchestration", "communication"], memory: true });
+    expect(pendingUpgrade({ packs: ["pull-requests", "orchestration", "communication"] })).toEqual({ revision: packCatalog.revision, adds: [], memory: true });
+    expect(pendingUpgrade({ packs: ["pull-requests", "orchestration", "communication", "memory"] })).toBeUndefined();
+    expect(pendingUpgrade({ packs: ["pull-requests"], catalog: packCatalog.revision })).toBeUndefined();
+    expect(pendingUpgrade({ packs: ["old-name"] }, (name) => (name === "old-name" ? "orchestration" : name))?.adds).toEqual(["pull-requests", "communication"]);
+  });
+
   test("every pack says what it adds to a day and what it costs", () => {
     for (const manifest of manifests) {
       expect({ pack: manifest.name, day: typeof manifest.day, cost: typeof manifest.cost }).toEqual({ pack: manifest.name, day: "string", cost: "string" });

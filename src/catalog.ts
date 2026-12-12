@@ -23,3 +23,13 @@ export const groupOf = (part: string, catalog = packCatalog) => catalog.groups.f
 export const switchOf = (part: string, catalog = packCatalog) => catalog.groups.flatMap((group) => group.switches).find((item) => item.part === part);
 
 export const isHidden = (part: string, catalog = packCatalog) => catalog.hidden.includes(part);
+
+export type Upgrade = { revision: number; adds: string[]; memory: boolean };
+
+export function pendingUpgrade(profile: { packs: string[]; catalog?: number }, partOf = (name: string) => name, catalog = packCatalog): Upgrade | undefined {
+  if ((profile.catalog ?? 0) >= catalog.revision) return undefined;
+  const listed = new Set(profile.packs.map(partOf));
+  const missing = defaultParts(catalog).filter((part) => !listed.has(part));
+  if (!missing.length) return undefined;
+  return { revision: catalog.revision, adds: missing.filter((part) => part !== "memory"), memory: missing.includes("memory") };
+}

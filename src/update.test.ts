@@ -863,6 +863,24 @@ describe("what changed in Hedge", () => {
     expect(result.output).not.toContain("A review level");
   });
 
+  test("every new session names a pending pack upgrade, and says to ask only in a thread the person writes in, until the profile answers it", async () => {
+    const home = temp.make("home-");
+    const profileDir = join(home, "profile");
+    mkdirSync(join(home, ".config/hedge"), { recursive: true });
+    mkdirSync(profileDir);
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", profileDir }));
+    const saveProfile = (extra: Record<string, unknown>) => writeFileSync(join(profileDir, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: [], packs: ["pull-requests"], plan: "claude", settings: {}, workflows: {}, ...extra }));
+    saveProfile({});
+    for (const _ of [1, 2]) {
+      const said = (await startSession(engineRoot, home))?.additionalContext ?? "";
+      expect(said).toContain("A pack upgrade waits for the person's answer: it turns on Orchestration and Communication, and asks about Memory apart.");
+      expect(said).toContain("Ask it only in a thread the person writes in, never in a scheduled or delegated session.");
+      expect(said).toContain("hedge packs --upgrade");
+    }
+    saveProfile({ catalog: 1 });
+    expect((await startSession(engineRoot, home))?.additionalContext ?? "").not.toContain("pack upgrade");
+  });
+
   test("after hedge update, the next new session tells the agent what changed, once", async () => {
     const { remote, engineDir, home } = await engineOn(changelog(reviewLevel));
     expect(await startSession(engineDir, home)).toBeUndefined();
