@@ -15,6 +15,7 @@ export const packCast: Record<string, Role> = {
   communication: { art: hog("microphone-hog"), tone: "peach", line: "Agents write short, outcome-first updates in a voice you can make yours." },
   memory: { art: hog("reading-hog"), tone: "mint", line: "Every machine reads what your agents learn and what you save. Turn on Dream, and it tidies the notes each night." },
   guards: { art: hog("police-hog"), tone: "lilac", line: "Hooks refuse risky shell commands and too-new packages." },
+  "posthog-self-driving": { art: hog("robot-hog"), tone: "red", line: "Agents read your PostHog project, and turn a report from your Inbox into a draft pull request, weekly or when you ask." },
   slack: { art: hog("phone-pair-hogs"), tone: "cream", line: "Your own Slack reaction or mention starts a thread." },
   "incident-io": { art: hog("warning-hog"), tone: "red", line: "An agent that watches a risky change rings your phone." },
   hub: { art: hog("space-hog"), tone: "sky", line: "The hub links your machines and keeps your pack secrets. Turn on recovery, and it continues threads after a usage limit." },
@@ -96,6 +97,8 @@ export const scenes = {
 };
 
 export const logos = { light: "posthog-logo-light.svg", dark: "posthog-logo-dark.svg" };
+
+export const logoPacks = new Set(["posthog-self-driving"]);
 
 export const artFiles = () => [
   ...new Set([

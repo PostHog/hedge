@@ -6,7 +6,6 @@
   "day": "You ask an agent what broke for users this week, and it reads your PostHog project: errors, insights, and the reports in your Inbox.",
   "cost": "You need a PostHog account. Claude Code and Codex each sign in to PostHog once on each machine, or the hub signs in once for all of them when its MCP gateway is on.",
   "risk": "Agents act in PostHog as you, with the access your sign-in grants, on every machine that signed in. Hedge stores no PostHog token: each tool keeps its own sign-in.",
-  "onSite": false,
   "settings": [
     {
       "key": "posthog-self-driving.project",

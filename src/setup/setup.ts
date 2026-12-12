@@ -6,11 +6,12 @@ import { trustClassOf } from "../pack/source-gate.ts";
 import type { AiPlan, AvailableSource, FetchedSource, KnownMachine, PackSetting, Plan, Profile, ProfileSource, SetupProgress, SourceRef } from "../pack/types.ts";
 import { asDevbox, besideTheHub, divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
 import { anchoredProfileSource } from "../profile/profile-source.ts";
-import { resolve } from "../reconciler/resolve.ts";
+import { heldNeeds, resolve } from "../reconciler/resolve.ts";
 import { defaultPlan, defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
 import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
 import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, skippable, waitsForTeams, teamPicks, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
 import { realMachine, type Machine } from "./commands.ts";
+import { inboxSteps } from "./inbox.ts";
 import { humanStep, optionalStep, packSignIn, type HumanContext, type SignIn } from "./human.ts";
 import { devboxQuestion, devboxSteps, hubSteps, overSsh, profileForBox, type DevboxContext } from "./devbox.ts";
 import { preflight } from "./preflight.ts";
@@ -336,6 +337,7 @@ function setupSteps(context: QuestionContext, machine: KnownMachine, options: Se
     humanStep(githubSignIn(box, signedIn), human),
     packsStep(context),
     plansStep(context),
+    ...inboxSteps(context, plan, heldNeeds(profile, machine, new Set(profile.packs))),
     ...settingSteps(context, plan.ask),
     ...machineSteps(codexOnly),
     ...plan.human.map((step) => humanStep(packSignIn(step, plan.steps, human, plan.engineRoot), human)).map((step) => (devboxAsked ? later(step) : step)),

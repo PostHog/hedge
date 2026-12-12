@@ -79,7 +79,7 @@ function localTargets(path: string, html: string) {
 describe("the site build", () => {
   test("writes one page for the landing, one for the start route, one for the packs, one for every pack, one for extending, one for Slack, one for the FAQ, one for the changelog, one for the lessons, and one for every lesson", () => {
     expect(pagesOf(files).map(([path]) => path)).toEqual(["index.html", "start/index.html", "packs/index.html", ...data.packs.map((pack) => `packs/${pack.name}/index.html`), "extend/index.html", "slack/index.html", "faq/index.html", "changelog/index.html", "learn/index.html", "learn/tour/index.html"]);
-    expect(data.packs.map((pack) => pack.name)).toEqual(["base", "pull-requests", "orchestration", "communication", "memory", "guards", "hub", "mcp-gateway", "slack", "incident-io", "coder"]);
+    expect(data.packs.map((pack) => pack.name)).toEqual(["base", "pull-requests", "orchestration", "communication", "memory", "guards", "posthog-self-driving", "hub", "mcp-gateway", "slack", "incident-io", "coder"]);
   });
 
   test("every link and asset on every page leads to a file of the site, from any folder the site is served under", () => {
@@ -270,8 +270,8 @@ describe("the site build", () => {
   test("the start route lists no pack beyond the switches of step 2", () => {
     const html = page("start/index.html");
     const others = data.packs.filter((pack) => !data.startPacks.includes(pack.name));
-    expect(others.map((pack) => pack.title)).toEqual(["Base", "Guards", "Hub", "MCP gateway", "Slack", "Paging (incident.io)", "Coder"]);
-    const text = visibleText(html);
+    expect(others.map((pack) => pack.title)).toEqual(["Base", "Guards", "PostHog", "Hub", "MCP gateway", "Slack", "Paging (incident.io)", "Coder"]);
+    const text = visibleText(html.replace(/<footer[\s\S]*?<\/footer>/, "")).replaceAll(`${data.engineRepo.split("/")[0]}/`, "");
     expect(others.filter((pack) => new RegExp(`\\b${pack.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(text)).map((pack) => pack.title)).toEqual([]);
   });
 
@@ -279,7 +279,7 @@ describe("the site build", () => {
     expect(page("learn/index.html")).toContain('<meta name="description" content="Video lessons that show how Hedge works: packs, your profile, building features, and shipping safely. Each lesson has its full text.">');
   });
 
-  test("the packs page shows the catalog's groups with their blurbs, Base without a switch, leaves Integrations, Security and the PostHog group, whose pack is off the site, off it, and lets a visitor add Hub from its page", async () => {
+  test("the packs page shows the catalog's groups with their blurbs, Base without a switch, leaves Integrations and Security off it, and lets a visitor add Hub from its page", async () => {
     const groupsOf = (html: string) =>
       [...html.matchAll(/<section[^>]*aria-labelledby="(group-\d+)"[^>]*>([\s\S]*?)<\/section>/g)].map(([, id, body]) => [
         visibleText(body!.match(new RegExp(`<h2[^>]*id="${id}"[^>]*>([\\s\\S]*?)</h2>`))![1]!).trim(),
@@ -287,10 +287,11 @@ describe("the site build", () => {
       ]);
     expect(groupsOf(page("packs/index.html"))).toEqual([
       ["Base", ["Base", "Quality gates (switch)", "Orchestration (switch)", "Communication (switch)", "Memory (switch)", "Guards (switch)"]],
+      ["PostHog", ["PostHog (switch)"]],
       ["Hub", ["Hub (switch)", "MCP gateway (switch)", "Slack (switch)", "Paging (incident.io) (switch)"]],
       ["Compute", ["Coder (switch)"]],
     ]);
-    expect(packCatalog.groups.filter((group) => !page("packs/index.html").includes(`<p class="group-blurb">${group.blurb}</p>`)).map((group) => group.name)).toEqual(["PostHog"]);
+    expect(packCatalog.groups.filter((group) => !unescaped(page("packs/index.html")).includes(`<p class="group-blurb">${group.blurb}</p>`)).map((group) => group.name)).toEqual([]);
     const hub = page("packs/hub/index.html");
     expect([visibleText(hub).includes("You add nothing"), visibleText(hub).includes("Add to your Hedge")]).toEqual([false, true]);
     const copied = promptOn(hub, "install");
@@ -332,6 +333,7 @@ describe("the site build", () => {
       communication: "hedge packs --add communication",
       memory: "hedge packs --add memory",
       guards: "hedge packs --add guards",
+      "posthog-self-driving": "hedge packs --add posthog-self-driving",
       hub: "hedge packs --add hub",
       "mcp-gateway": "hedge packs --add mcp-gateway",
       slack: "hedge packs --add slack",
@@ -437,7 +439,7 @@ describe("the site build", () => {
   });
 
   test("every pack shows its own icon and its own hedgehog, the same on its card and on its page, and a team pack gets the team's", async () => {
-    const iconOf = (html: string) => html.match(/<span class="icon [^"]*">([\s\S]*?)<\/span>/)![1]!;
+    const iconOf = (html: string) => html.match(/<span class="icon [^"]*">([\s\S]*?)<\/span>/)![1]!.replace(/(\.\.\/)+assets\//g, "assets/");
     const hogOf = (html: string) => html.match(/<div class="stage tone-\w+"><img src="[^"]*assets\/art\/([\w.-]+)"/)![1]!;
     const cardsOf = (html: string) => html.split('<li class="pack-card').slice(1);
     const cards = cardsOf(page("packs/index.html"));
