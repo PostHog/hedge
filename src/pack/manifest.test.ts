@@ -244,7 +244,17 @@ describe("loadPacks", () => {
     expect((await loadPacks(sourceWith({ base: { ...base, jobs: [service] } })))[0]?.manifest.jobs?.[0]).toEqual(service);
     expect(loadPacks(sourceWith({ base: { ...base, jobs: [{ ...service, schedule: { every: "always", at: "03:00" } }] } }))).rejects.toThrow("jobs listen: a job that runs always has no schedule.at");
     expect(loadPacks(sourceWith({ base: { ...base, jobs: [{ ...service, runner: "t3", task }] } }))).rejects.toThrow("jobs listen: a job that runs always runs on the machine, not on t3");
-    expect(loadPacks(sourceWith({ base: { ...base, jobs: [{ ...service, schedule: { every: "forever" } }] } }))).rejects.toThrow("jobs listen: schedule.every must be 5m, 15m, 1h, 1d, or always");
+    expect(loadPacks(sourceWith({ base: { ...base, jobs: [{ ...service, schedule: { every: "forever" } }] } }))).rejects.toThrow("jobs listen: schedule.every must be 5m, 15m, 1h, 1d, 1w, or always");
+  });
+
+  test("accepts a weekly job only as a T3 task with a weekday, and a weekday only on a weekly job", async () => {
+    const task = { prompt: "Run.", projectSetting: "base.project", modelRole: "worker", workspaceStrategy: "worktree", runtimeMode: "auto" };
+    const weekly = { id: "weekly", command: [], schedule: { every: "1w" as const, at: "06:30", weekday: "monday" as const }, runner: "t3" as const, task: { ...task, workspaceStrategy: "worktree" as const, runtimeMode: "auto" as const } };
+    expect((await loadPacks(sourceWith({ base: { ...base, jobs: [weekly] } })))[0]?.manifest.jobs?.[0]).toEqual(weekly);
+    expect(loadPacks(sourceWith({ base: { ...base, jobs: [{ ...weekly, runner: "os", task: undefined }] } }))).rejects.toThrow("jobs weekly: a job that runs every 1w runs on t3");
+    expect(loadPacks(sourceWith({ base: { ...base, jobs: [{ ...weekly, schedule: { every: "1w", at: "06:30" } }] } }))).rejects.toThrow("jobs weekly: schedule.weekday names the day of a 1w job, such as monday, and only a 1w job has one");
+    expect(loadPacks(sourceWith({ base: { ...base, jobs: [{ ...weekly, schedule: { every: "1w", weekday: "mon" } }] } }))).rejects.toThrow("jobs weekly: schedule.weekday names the day of a 1w job");
+    expect(loadPacks(sourceWith({ base: { ...base, jobs: [{ ...weekly, schedule: { every: "1d", weekday: "monday" } }] } }))).rejects.toThrow("jobs weekly: schedule.weekday names the day of a 1w job");
   });
 
   test("rejects a step that runs on machines its human step does not", async () => {

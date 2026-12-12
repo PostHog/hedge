@@ -182,6 +182,7 @@ function schedule(job: PackJob) {
   const { every, at = defaultTime } = job.schedule;
   if (every === "1d") return `every day at ${at}`;
   if (every === "1h") return `every hour at :${at.split(":")[1]}`;
+  if (every === "1w") return `every ${job.schedule.weekday[0]!.toUpperCase()}${job.schedule.weekday.slice(1)} at ${at}`;
   return everyWords[every];
 }
 

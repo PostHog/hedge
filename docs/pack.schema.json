@@ -1086,34 +1086,72 @@
             "15m",
             "1h",
             "1d",
+            "1w",
             "always"
           ],
-          "description": "How often the job runs. always runs it as a service that stays on."
+          "description": "How often the job runs. 1w runs a T3 task once a week, on its weekday. always runs it as a service that stays on."
         },
         "at": {
           "type": "string",
           "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
           "description": "The time it runs, as HH:MM. A job that runs always has none."
+        },
+        "weekday": {
+          "enum": [
+            "sunday",
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday"
+          ],
+          "description": "The day a 1w job runs. Only a 1w job has one."
         }
       },
       "required": [
         "every"
       ],
       "additionalProperties": false,
-      "if": {
-        "properties": {
-          "every": {
-            "const": "always"
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "every": {
+                "const": "always"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "at"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "every": {
+                "const": "1w"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "weekday"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "weekday"
+              ]
+            }
           }
         }
-      },
-      "then": {
-        "not": {
-          "required": [
-            "at"
-          ]
-        }
-      }
+      ]
     },
     "t3Task": {
       "type": "object",
@@ -1264,6 +1302,29 @@
                 "task"
               ]
             }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "schedule": {
+                "properties": {
+                  "every": {
+                    "const": "1w"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "runner": {
+                "const": "t3"
+              }
+            },
+            "required": [
+              "runner"
+            ]
           }
         }
       ]
