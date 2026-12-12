@@ -1,0 +1,45 @@
+{
+  "tasks": [
+    {
+      "id": "hedge:weekly-proof",
+      "title": "Hedge: weekly-proof",
+      "prompt": "Run",
+      "enabled": true,
+      "schedule": {
+        "type": "fixed_time",
+        "timeOfDay": "06:30",
+        "weekdays": [
+          1
+        ]
+      },
+      "projectId": "10ef3594-b648-44ba-ab21-e8cff653a6be",
+      "threadId": null,
+      "threadMode": "new_thread",
+      "workspaceStrategy": {
+        "type": "root"
+      },
+      "modelSelection": {
+        "instanceId": "claudeAgent",
+        "model": "claude-opus-5-5",
+        "options": [
+          {
+            "id": "effort",
+            "value": "high"
+          }
+        ]
+      },
+      "runtimeMode": "full-access",
+      "interactionMode": "default",
+      "createdBy": "user",
+      "creationSource": "web",
+      "createdAt": "2026-12-12T08:34:33.525Z",
+      "updatedAt": "2026-12-12T08:34:33.525Z",
+      "nextRunAt": "2026-12-14T06:30:00.000Z",
+      "lastRunAt": null,
+      "lastRunStatus": "never",
+      "lastRunError": null,
+      "runCount": 0
+    }
+  ],
+  "timeZone": "UTC"
+}

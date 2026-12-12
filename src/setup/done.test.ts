@@ -65,6 +65,11 @@ describe("the done screen", () => {
     expect(lines).toEqual(["nightly-update, every day at 03:17", "sweep, every hour at :17", "quality-loop, every day at 03:17, on box-1"]);
   });
 
+  test("lists a weekly job on its weekday", () => {
+    const plan = { jobs: [{ id: "self-driving", schedule: { every: "1w", at: "06:30", weekday: "monday" } }] } as unknown as Plan;
+    expect(runsByItself(plan, [])).toEqual(["self-driving, every Monday at 06:30"]);
+  });
+
   test("lists a service as running all the time", () => {
     const plan = { jobs: [{ id: "slack-trigger", schedule: { every: "always" }, workflow: "slack-thread" }] } as unknown as Plan;
     expect(runsByItself(plan, [{ workflows: [{ id: "slack-thread", name: "Start a thread from Slack" }] } as unknown as PackManifest])).toEqual(["Start a thread from Slack, all the time"]);

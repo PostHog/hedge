@@ -11,6 +11,7 @@ import { jobsAdapter } from "../jobs/adapter.ts";
 import type { CommandRunner } from "../run.ts";
 import { t3Adapter } from "./adapter.ts";
 import type { T3Rpc, T3Server } from "./port.ts";
+import weeklyAnswer from "./fixtures/weekly-task.json";
 import { t3Tasks } from "./tasks.ts";
 
 const temp = tempDirs();
@@ -493,6 +494,21 @@ describe("T3 adapter with a running server", () => {
     await apply(plan("linux", [], [loop]), { home, adapters: [adapter, jobs] });
     expect(server.state.tasks.get("hedge:quality-loop")).toMatchObject({ projectId: "project-0", enabled: true });
     await apply(plan("linux", [], [loop]), { home, adapters: [adapter, jobs] });
+    expect(server.tags().filter((tag) => tag === "scheduledTasks.upsert")).toHaveLength(1);
+  });
+
+  test("adds a weekly task with its weekday, and keeps it once T3 Code reads it back", async () => {
+    const home = temp.make("home-");
+    const { server, commands, adapter } = setup();
+    const jobs = jobsAdapter({ run: commands.run, engineRoot: engine, t3: adapter.tasks });
+    const weekly: Owned<PackJob> = { ...loop, id: "weekly", schedule: { every: "1w", at: "06:30", weekday: "monday" } };
+    await apply(plan("linux", [], [weekly]), { home, adapters: [adapter, jobs] });
+    const [answer] = weeklyAnswer.tasks;
+    const { id, title, prompt, projectId, workspaceStrategy, modelSelection, schedule } = server.state.tasks.get("hedge:weekly")!;
+    expect(schedule).toEqual(answer!.schedule);
+    server.state.tasks.set("hedge:weekly", { ...answer!, id, title, prompt, projectId, workspaceStrategy, modelSelection });
+    const again = await apply(plan("linux", [], [weekly]), { home, adapters: [adapter, jobs] });
+    expect(again.actions).toEqual([]);
     expect(server.tags().filter((tag) => tag === "scheduledTasks.upsert")).toHaveLength(1);
   });
 
