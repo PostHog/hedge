@@ -79,8 +79,10 @@ holds:
 5. **Pick.** Ask the inbox agent to `pick`, followed by the last 100 IDs in
    `skipped`. When it returns no report, end the run: nothing to fix. Write
    the report ID to `claims/<hash>`. Then ask it to `claim` that report. When
-   the claim fails, delete the file and stop with its reason. Else add the
-   claim ID to the file.
+   the claim answers that the report has an owner or is not found, delete the
+   file and stop with its reason. When it fails in another way, the claim may
+   have gone through: keep the file for step 4 and stop. Else add the claim
+   ID to the file.
 6. **Branch.** When the branch is already on GitHub, another run has the
    report: stop and open nothing. Else run
    `git switch -C <branch> origin/<default branch>`.
@@ -96,6 +98,8 @@ holds:
 8. **Check and open.** Read every commit that the push would send, with its
    message: `git log -p origin/<default branch>..<branch>`. Give up on the
    report when the writer committed nothing, or when the commits:
+   - hold a merge commit (`git log --merges origin/<default branch>..<branch>`
+     prints one);
    - change no test;
    - change CI or build files, package scripts, dependencies, or lock files;
    - hold a name, email, company, amount, address, or ID from outside the
@@ -118,11 +122,12 @@ holds:
 
 ## Branches
 
-A report's branch is `hedge/inbox-<hash>`. To get the hash, write
-`<project>:<report ID>` with no line break to the file `hash-input` in the
-state folder, with the Write tool. Then take the first 12 characters of
-`git hash-object <state folder>/hash-input`. The name is the same in every
-run and tells nobody what the report says.
+A report's branch is `hedge/inbox-<hash>`. To get the hash, make a file of
+your own with `mktemp <state folder>/hash-input.XXXXXX`, and write
+`<project>:<report ID>` with no line break to it with the Write tool. Then
+take the first 12 characters of `git hash-object <that file>`, and delete the
+file. The name is the same in every run and tells nobody what the report
+says.
 
 ## Asking the inbox agent
 

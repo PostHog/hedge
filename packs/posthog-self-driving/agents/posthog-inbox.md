@@ -18,7 +18,8 @@ request names or that your own list returned.
 Answer each request with one JSON object and nothing else.
 
 Each request starts with `project <id>`. First call `project-get` with no ID,
-so that it reads the active project. When its `id` is not `<id>`, or PostHog
+so that it reads the active project. Make every later call of the request
+with the same tool as that check. When its `id` is not `<id>`, or PostHog
 asks you to sign in or denies the call, make no other call and answer
 `{"ok": false, "reason": "<the project you are in, or the error>"}`. Then:
 
