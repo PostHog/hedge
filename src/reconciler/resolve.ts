@@ -492,9 +492,9 @@ function unsetGates(profile: Profile, machine: MachineFile, order: Candidate[], 
 
 const activeIds = (states: Plan["workflows"]) => new Set(states.filter((state) => state.active).map((state) => state.id));
 
-function workflowStates(profile: Profile, machine: MachineFile, order: Candidate[], names: Set<string>, byOldName: ByOldName, held = new Map<string, string>()): Plan["workflows"] {
+export function heldNeeds(profile: Pick<Profile, "hub" | "devboxes" | "systems">, machine: Pick<MachineFile, "role">, names: Set<string>): Record<Need, boolean> {
   const devbox = linuxMembers(profile).length > 0 || machine.role === "devbox" || machine.role === "hub";
-  const holds: Record<Need, boolean> = {
+  return {
     gh: true,
     devbox,
     "always-on devbox": devbox,
@@ -502,6 +502,10 @@ function workflowStates(profile: Profile, machine: MachineFile, order: Candidate
     coder: names.has("coder"),
     "posthog-org": names.has("posthog"),
   };
+}
+
+function workflowStates(profile: Profile, machine: MachineFile, order: Candidate[], names: Set<string>, byOldName: ByOldName, held = new Map<string, string>()): Plan["workflows"] {
+  const holds = heldNeeds(profile, machine, names);
   const workflows = order.flatMap(({ manifest }) => (manifest.workflows ?? []).map((workflow) => ({ workflow, pack: manifest.name })));
   const own = workflows.map(({ workflow, pack }) => {
     const chosen = (byOldName.get(pack)?.has(workflow.id) ?? true) && (profile.workflows[workflow.id] ?? workflow.default);
