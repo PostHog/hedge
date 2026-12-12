@@ -74,6 +74,7 @@ function github(home: string, account: Account) {
       return { code: 0, stdout: "" };
     }
     if (tool === "/bin/sh" && verb === `${engine}/scripts/coder-git-key.sh` && path === "public") return { code: 0, stdout: `${coderKey}\n` };
+    if (tool === "/bin/sh" && verb === `${engine}/scripts/secretive-git-key.sh` && path === "keys") return { code: 0, stdout: `${sshKey} secretive\n` };
     return { code: 127, stdout: "" };
   };
   return { keys, calls, run, adapter: identityAdapter({ run, engineRoot: engine, hostname: host }) };
@@ -401,11 +402,41 @@ describe("the 1Password signer", () => {
   });
 });
 
+describe("the Secretive signer", () => {
+  test("writes Git config that fetches and signs through the Secretive wrapper on a Mac, and keeps the Coder signer in a Coder workspace", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, ".config/hedge"), { recursive: true });
+    writeFileSync(join(home, ".config/hedge/secretive-key.pub"), `${coderKey}\n`);
+    const missing = await apply(plan("darwin", { "identity.signer": "secretive" }), { home, adapters: [github(home, octo).adapter] });
+    expect(missing.findings).toContainEqual({ id: "identity:key", pack: "engine", say: "Secretive does not hold the key in ~/.config/hedge/secretive-key.pub. Open Secretive, check that the key is there, then run hedge apply.", repair: "human" });
+    expect(existsSync(join(home, ".config/hedge/gitconfig"))).toBe(false);
+    writeFileSync(join(home, ".config/hedge/secretive-key.pub"), `${sshKey} my secretive key\n`);
+    const gh = github(home, octo);
+
+    await apply(plan("darwin", { "identity.signer": "secretive" }), { home, adapters: [gh.adapter] });
+
+    const script = `${engine}/scripts/secretive-git-key.sh`;
+    const config = read(home, ".config/hedge/gitconfig");
+    expect(config).toContain(`\tsigningkey = "${home}/.config/hedge/secretive-key.pub"\n`);
+    expect(config).toContain(`\tprogram = "${script}"\n`);
+    expect(config).toContain(`\tsshCommand = "'${script}' ssh"\n`);
+    expect(gh.keys).toEqual({ authentication: [sshKey], signing: [sshKey] });
+
+    const linux = temp.make("home-");
+    const coder = plan("linux", { "identity.signer": "secretive" });
+    await apply({ ...coder, machine: { ...coder.machine, coder: true } }, { home: linux, adapters: [github(linux, octo).adapter] });
+    expect(read(linux, ".config/hedge/gitconfig")).toContain(`\tsigningkey = "${linux}/.ssh/hedge-coder-git.pub"\n`);
+    const plain = temp.make("home-");
+    await apply(plan("linux", { "identity.signer": "secretive" }), { home: plain, adapters: [github(plain, octo).adapter] });
+    expect(read(plain, ".config/hedge/gitconfig")).toContain(`\tsigningkey = "${plain}/.ssh/hedge_ed25519.pub"\n`);
+  });
+});
+
 describe("guards", () => {
   test("an unknown signer is a finding", async () => {
     const home = temp.make("home-");
     const report = await apply(plan("linux", { "identity.signer": "gpg" }), { home, adapters: [github(home, octo).adapter] });
-    expect(report.findings).toContainEqual({ id: "identity:signer", pack: "engine", say: "identity.signer is gpg. Use ssh, coder, or 1password.", repair: "human" });
+    expect(report.findings).toContainEqual({ id: "identity:signer", pack: "engine", say: "identity.signer is gpg. Use ssh, coder, 1password, or secretive.", repair: "human" });
   });
 
   test("leaves the GitHub account alone when HOME is not the user's home and no runner is given", async () => {

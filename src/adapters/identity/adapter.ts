@@ -9,7 +9,7 @@ import { linkOnPath, readState, withLock, writeWithBackups, type Write } from ".
 import { skipOtherHome, spawnRunner, type CommandRunner } from "../run.ts";
 import { allowedSigners, hedgeGitconfig, gitconfig, withInclude } from "./gitconfig.ts";
 import { githubIdentity, keyFields, registeredKeys, registerKey, workflowScopeMissing } from "./github.ts";
-import { coderScript, signer, signerNames, signerSetting, sshKeyTarget, type Signer, type SignerName } from "./signers.ts";
+import { coderScript, secretiveScript, signer, signerNames, signerSetting, sshKeyTarget, type Signer, type SignerName } from "./signers.ts";
 
 export { signerSetting } from "./signers.ts";
 
@@ -30,7 +30,8 @@ export function identityAdapter(options: IdentityOptions = {}): Adapter {
       const result: AdapterResult = { actions: [], findings: [] };
       const skipped = await skipOtherHome("identity", "your git identity", home, options);
       if (skipped) return skipped;
-      const name = String(plan.settings[signerSetting] ?? "ssh");
+      const setting = String(plan.settings[signerSetting] ?? "ssh");
+      const name = setting === "secretive" && plan.os !== "darwin" ? (plan.machine.coder ? "coder" : "ssh") : setting;
       if (!signerNames.includes(name as SignerName)) {
         result.findings.push(finding("signer", `${signerSetting} is ${name}. Use ${signerNames.slice(0, -1).join(", ")}, or ${signerNames.at(-1)}.`, "human"));
         return result;
@@ -106,10 +107,13 @@ async function signingKey(signer: Signer, { home, dryRun, run, result, engineRoo
     return { fields, write: { target: signer.publicKey, after: `${fields}\n` } };
   }
   const text = await readState(home, signer.publicKey);
-  if (signer.name === "1password") {
-    if (text === undefined) return result.findings.push(finding("key", `Save the public key of your 1Password SSH key to ~/${signer.publicKey}, then run hedge apply.`, "human")), null;
+  if (signer.name === "1password" || signer.name === "secretive") {
+    const source = signer.name === "1password" ? "your 1Password SSH key" : 'a key you made in Secretive 4.0.1 or later with the protection level "Allow While Locked and Notify"';
+    if (text === undefined) return result.findings.push(finding("key", `Save the public key of ${source} to ~/${signer.publicKey}, then run hedge apply.`, "human")), null;
     const fields = keyFields(text);
     if (!fields) return result.findings.push(finding("key", `~/${signer.publicKey} must hold one SSH public key. Hedge never reads private keys.`, "human")), null;
+    const held = signer.name === "secretive" ? await run(["/bin/sh", secretiveScript(engineRoot), "keys"]) : undefined;
+    if (held && !held.stdout.split("\n").some((line) => keyFields(line) === fields)) return result.findings.push(finding("key", `Secretive does not hold the key in ~/${signer.publicKey}. Open Secretive, check that the key is there, then run hedge apply.`, "human")), null;
     return { fields };
   }
   if (text !== undefined) {

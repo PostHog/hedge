@@ -103,6 +103,7 @@ path reaches it now. The Mac install will use it again.
 | `accountHome` with `dscacheutil` in `src/adapters/run.ts` | Looked up the account's home folder. |
 | `serverCli` in `src/adapters/t3/session.ts`, `darwinServerCommand` in `src/integrations/t3/server.ts` | Found the T3 Code app's server. |
 | The 1Password signer path in `src/adapters/identity/signers.ts` | Signed commits with 1Password's Mac app. |
+| The Secretive signer in `src/adapters/identity/signers.ts` and `scripts/secretive-git-key.sh` | Routes GitHub fetches and commit signing through Secretive's agent socket. |
 | `open` in `realMachine.openUrl` in `src/setup/commands.ts` | Opened sign-in pages in the Mac's browser. |
 | `packs/hub/lib/hub-tunnel.ts` | Kept the Mac's own tunnel to the hub as a launchd agent. |
 | The `darwin` branches in `packs/base/lib/prune.ts`, `packs/guards/lib/package-age.ts`, `src/lock.ts`, and `src/commands/triage.ts` | Used `lsof`, `rm -x`, `~/Library/Preferences`, `libSystem`, and `sw_vers`. |

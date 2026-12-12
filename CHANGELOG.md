@@ -408,6 +408,18 @@ _2026-12-08 · [#645](https://github.com/PostHog/hedge/pull/645) · [42c88d0](ht
   upgrading any deployment that used the old list to revoke access, or when
   offboarding someone whose hub must stop immediately.
 
+### A Secretive signer for Git on a Mac
+
+- `identity.signer` takes `secretive`. On a Mac, Git then fetches, pushes,
+  and signs commits through Secretive's agent socket, so jobs that run while
+  the Mac is locked keep working. Make the key in Secretive 4.0.1 or later
+  with the protection level "Allow While Locked and Notify", save its public
+  key to `~/.config/hedge/secretive-key.pub`, then run
+  `hedge set identity.signer=secretive`. Hedge checks that Secretive holds
+  the key before it changes Git. Only GitHub remotes go through Secretive. Linux
+  machines of the same profile keep their own signer: coder in a Coder
+  workspace, ssh elsewhere.
+
 ### `hedge proof gate` prints the exact merge question
 
 _2026-12-07 · [#621](https://github.com/PostHog/hedge/pull/621) · [0e32a4c](https://github.com/PostHog/hedge/commit/0e32a4cd349227b989bb87af7106aafd7c84958a)_
