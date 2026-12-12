@@ -279,7 +279,7 @@ describe("the site build", () => {
     expect(page("learn/index.html")).toContain('<meta name="description" content="Video lessons that show how Hedge works: packs, your profile, building features, and shipping safely. Each lesson has its full text.">');
   });
 
-  test("the packs page shows the catalog's groups with their blurbs, Base without a switch, leaves Integrations and Security off the site, and lets a visitor add Hub from its page", async () => {
+  test("the packs page shows the catalog's groups with their blurbs, Base without a switch, leaves Integrations, Security and the PostHog group, whose pack is off the site, off it, and lets a visitor add Hub from its page", async () => {
     const groupsOf = (html: string) =>
       [...html.matchAll(/<section[^>]*aria-labelledby="(group-\d+)"[^>]*>([\s\S]*?)<\/section>/g)].map(([, id, body]) => [
         visibleText(body!.match(new RegExp(`<h2[^>]*id="${id}"[^>]*>([\\s\\S]*?)</h2>`))![1]!).trim(),
@@ -290,7 +290,7 @@ describe("the site build", () => {
       ["Hub", ["Hub (switch)", "MCP gateway (switch)", "Slack (switch)", "Paging (incident.io) (switch)"]],
       ["Compute", ["Coder (switch)"]],
     ]);
-    expect(packCatalog.groups.every((group) => page("packs/index.html").includes(`<p class="group-blurb">${group.blurb}</p>`))).toBe(true);
+    expect(packCatalog.groups.filter((group) => !page("packs/index.html").includes(`<p class="group-blurb">${group.blurb}</p>`)).map((group) => group.name)).toEqual(["PostHog"]);
     const hub = page("packs/hub/index.html");
     expect([visibleText(hub).includes("You add nothing"), visibleText(hub).includes("Add to your Hedge")]).toEqual([false, true]);
     const copied = promptOn(hub, "install");

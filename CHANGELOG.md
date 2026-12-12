@@ -9,7 +9,7 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 ### Packs come in groups
 
 - Setup, the site, and `hedge packs` offer packs in groups from one
-  catalog, `src/catalog.json`: Base, Hub, and Compute. Setup asks
+  catalog, `src/catalog.json`: Base, PostHog, Hub, and Compute. Setup asks
   "Recommended" or "One by one". Recommended turns on Quality gates,
   Orchestration, Communication, and Memory.
 - `hedge packs --add compute` takes a group by its name.
