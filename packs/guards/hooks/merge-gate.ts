@@ -4,7 +4,7 @@ import { type Hook, printing, runHook } from "../../base/lib/hook.ts";
 import { shellCommand } from "../../base/lib/shell-words.ts";
 import type { Env } from "../../pull-requests/lib/decision-ledger.ts";
 import type { ReadThreads } from "../../pull-requests/lib/mode.ts";
-import { beforeDeadline, exemptList, mergeCardRisk, roundCardRisk, mergeGateRisk, mergeIntent, realGateIO, realIntentIO, unreadBody, unreadBodyNote, type CardAsk, type GateIO, type IntentIO, type ToolCall } from "../lib/merge-gate.ts";
+import { beforeDeadline, sharedEvents, exemptList, mergeCardRisk, roundCardRisk, mergeGateRisk, mergeIntent, realGateIO, realIntentIO, unreadBody, unreadBodyNote, type CardAsk, type GateIO, type IntentIO, type ToolCall } from "../lib/merge-gate.ts";
 import { settingsIn } from "../../pull-requests/lib/merge-card-question.ts";
 
 export type Denial = { hookSpecificOutput: { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string } };
@@ -71,7 +71,7 @@ export async function mergeGate(call: ToolCall, where: Where): Promise<Denial | 
   const explained = (reason: string) => deny(unreadBody(intent) ? `${unreadBodyNote} ${reason}` : reason);
   if (!settings) return explained(`Hedge blocked this merge: the merge gate could not read its settings (${problem}), so it cannot tell which repositories skip the gate. Fix that file.`);
   const env = { ...where.env, HEDGE_SETTINGS: where.env.HEDGE_SETTINGS ?? settings.text };
-  const io = where.gate ?? { ...realGateIO(where.home, env, where.threads), ...where.github };
+  const io = where.gate ?? { ...realGateIO(where.home, env, where.threads, () => sharedEvents(where.home, env)), ...where.github };
   const refusal = await beforeDeadline(() => mergeGateRisk(intent, io, settings.person), where.deadline);
   return refusal ? explained(refusal) : undefined;
 }

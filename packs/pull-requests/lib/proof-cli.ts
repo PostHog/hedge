@@ -5,7 +5,8 @@ import { askGap, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFin
 import { answerNumbers, earlierAnswers, triageRule, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
-import { HubUnreachable, fold, keptOwed, refText, tierOf, usersAcceptance, thisMachine, type Decision, type LedgerEvent, type Ssh } from "./decision-ledger.ts";
+import { fold, keptOwed, refText, tierOf, usersAcceptance, thisMachine, type Decision, type LedgerEvent } from "./decision-ledger.ts";
+import { LedgerUnavailable } from "./decision-store.ts";
 import { autonomyOf, gradeOf, type Grade } from "./proof-autonomy.ts";
 import { NoMode, t3Threads, type Mode, type Modes, type ReadThreads } from "./mode.ts";
 import { ciOf, readComment, readPullRequest, restJson, runIn, type PullRequest } from "./pr-ci.ts";
@@ -43,7 +44,7 @@ export type { RunIO };
 export type ProofContext = {
   home: string; cwd: string; env: Record<string, string | undefined>; print: (text: string) => void; now?: () => Date; threadWords?: ThreadWords;
   detach?: (args: string[], log: string) => Promise<number>; pause?: (ms?: number) => Promise<void>; github?: GitHub; runIO?: RunIO;
-  ssh?: Ssh; pid?: number; startTime?: StartTime; threads?: ReadThreads; modes?: Modes; mergeQuestionDeadline?: (ms: number, signal: AbortSignal) => Promise<void>;
+  pid?: number; startTime?: StartTime; threads?: ReadThreads; modes?: Modes; mergeQuestionDeadline?: (ms: number, signal: AbortSignal) => Promise<void>;
 };
 type Result = { code: number; stdout: string; stderr: string };
 type Run = (command: string[]) => Result;
@@ -87,8 +88,8 @@ answer lands in the decision ledger as a 👤 review decision; one answer record
 The round keeps the decision. List decisions with hedge decision list.
 A round starts only once its decision is in the ledger. A round that holds a decision stays reserved until the
 ledger holds another decision for the same answer. A round of another commit whose decision is still not in the
-ledger is dropped when the next round starts: its decision never counted. It stays reserved while the hub is down or
-while another command works on it, and the next round starts anyway. When the hub fails or the command stops
+ledger is dropped when the next round starts: its decision never counted. It stays reserved while the decision ledger
+cannot be read or another command works on it, and the next round starts anyway. When the ledger cannot be read or the command stops
 before the decision is recorded, run the same command again: it records the same decision, appends it only when the
 ledger does not hold it yet, asks for no new answer, and goes on with that round. A panel whose lenses never started
 starts them on the same command or on --wait, with or without --round, and each lens starts once. A single-reviewer
@@ -240,7 +241,7 @@ bytes, the page leaves out the raw lens answers, then the judge reasons, then no
 hedge refuses an empty body read, a body that changed between its read and the write,
 broken markers, a write that would change the merge-risk callout, and a body that reads back different. It warns about each proof without a line and each screenshot
 without a caption or a published URL, which hedge proof publish gives it. Exit 0 when the receipt is current or written; 1 when publishing or GitHub
-fails, or the page is still over the budget; 2 when the guard refuses a field; 3 when the hub ledger cannot be reached. --comment records a comment you
+fails, or the page is still over the budget; 2 when the guard refuses a field; 3 when the decision ledger cannot be read. --comment records a comment you
 posted on the PR as its receipt instead: GitHub must show the comment on this PR. hedge proof gate --json and hedge
 decision report link the receipt.`,
     examples: ["hedge proof receipt --not-checked 'Safari' --not-checked 'the mobile layout'", "hedge proof receipt", "hedge proof receipt --comment https://github.com/owner/name/pull/7#issuecomment-1"],
@@ -365,7 +366,7 @@ of their answer with --message, and --thread when they answered in another threa
 plain owner/repo#n, not a Markdown link; hedge records the level as a 👤 decision. A level the user set uses the same
 budget rules and exceptions as hedge proof review --help describes. It never grades an ungraded PR.
 ${dangerHelp}
-Before the first read, while the hub is unreachable hedge cannot read a set level, so no review runs. The first read
+Before the first read, while the decision ledger cannot be read, hedge cannot read a set level, so no review runs. The first read
 pins the level: after it, a level set, a regrade or a voided level decision changes nothing on the PR, and level set
 refuses. A PR whose callout loses its grade or Tier line is still refused until it is graded again. Setting a level voids the gate pass of the head and of the pushed head
 before and after it records the level; run hedge proof gate and hedge proof receipt again.`,
@@ -575,8 +576,8 @@ inputs stops, names the process that holds it, and shares nothing to the decisio
 --kind judge) lets the gate pass once a decision in the ledger accepts it: the user's answer, recorded with hedge
 decision record --mark 👤, or your own 🤖 decision in mode auto or full. A refusal or a typed message never
 accepts it. The judge reads the condition of each accepted gap and fails one that HEAD breaks; the setting
-pull-requests.criticalPathFiles gives it the repository's critical-path list. The gate reads the decision ledger on
-the hub and the Tier from the merge-risk callout at HEAD; with the hub unreachable, no ledger decision counts and the
+pull-requests.criticalPathFiles gives it the repository's critical-path list. The gate reads the decision ledger from
+a fresh fetch and the Tier from the merge-risk callout at HEAD; without a fresh fetch, no ledger decision counts and the
 gate fails closed. It prints each 🤖 acceptance that lapsed. The setting
 pull-requests.reviewTimeoutMinutes limits the judge, and spent quota stops it early, as for hedge proof review.
 HEDGE_PROOF_JUDGE replaces its command, and HEDGE_PROOF_JUDGE_MODEL its model.
@@ -634,8 +635,8 @@ code and the reason. The gate's lines and hedge decision report come from the sa
         throw waited?.failedRead ? new Error(message) : error;
       }
       if (unshared?.failed) gate = unsharedGate(gate, `${gate.reason}. --wait did not wait: the decision ledger may not have taken the failure (${unshared.error})`);
-      const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, landed, { ...onEnd, ...heldGaps(gate) });
-      if (gate.code === 0 && sharing?.failed) gate = unsharedGate(gate, `the gate passed, but the decision ledger may not have taken the pass (${sharing.error}), and the merge gate counts only passes in the ledger`);
+      const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, landed, { ...onEnd, ...heldGaps(gate) }, gate.judged);
+      if (gate.code === 0 && sharing?.failed) gate = unsharedGate(gate, `the gate passed, but its pass is not shared (${sharing.error}), and the merge gate counts only shared passes`);
       const shared = sharing?.line;
       const waitLine = waited?.failedRead ? `ci: --wait stopped early at a failed read of GitHub: ${waited.failedRead}` : undefined;
       const card = gate.code === 0 ? gate.cardOf?.() : undefined;
@@ -652,8 +653,7 @@ other head with exit 1 and a line that names this command, the first gate of a P
 outside the trial and never refused. HEAD must be the PR's head on GitHub. Wait for the final CI and ask the approval
 bot only on a candidate. Each mark is one file, ${candidateMarks}, holding the time of the mark; it is written to a
 temporary name and renamed into place. To count the heads that a gate checked after the first review, print the gate rows
-of the decision ledger that every gate run shares with hedge decision gates --since <start> --json, which reads them on the hub or on this machine
-without one. Read them by repository, pr, commit, passed, at (when the gate checked the head; --wait checks at pending CI and again at the end) and landed, join at with the PR's review rounds, count only the rows with landed false, as a --landed gate
+of the decision ledger that every gate run shares with hedge decision gates --since <start> --json, which reads them from the decision ledger. Read them by repository, pr, commit, passed, at (when the gate checked the head; --wait checks at pending CI and again at the end) and landed, join at with the PR's review rounds, count only the rows with landed false, as a --landed gate
 writes true and older builds write none, and count each commit once: a gate that waits with --wait can share two rows
 for one head. Compare repository in lower case, start from every reviewed PR, so one with no counted head counts as
 zero, and start both samples once every machine that gates writes landed. A refused gate writes no row.
@@ -701,7 +701,7 @@ ${overrideHelp}`,
 printed. --reviewer names the model that wrote them; the gate prints it. The findings file must not be empty; write
 "No findings." when the reviewer found none. A panel round of hedge proof review --lens takes no findings here: Hedge
 saves them once every lens is done. When the round's decision is not recorded yet, review-finish records it first and
-needs the hub; a round whose decision is recorded finishes without it.`,
+needs the decision ledger; a round whose decision is recorded finishes without it.`,
     examples: ["hedge proof review-finish --round 1 --reviewer gpt-6.2-sol findings.md", "hedge proof review-finish --round final-1 --reviewer claude-opus-5-5 findings.md"],
     options: ["--round", "--findings", "--reviewer"],
     run: async ({ options, files }, identity, context) => {
@@ -974,7 +974,7 @@ async function settleStrandedRounds(head: ProofIdentity, context: CommandContext
       if (!decision) return;
       if (await ledgerHolds(ledgerOf(context), decision.id)) await markRecorded(directory);
       else await rm(directory, { recursive: true, force: true });
-    }).catch(unless(RoundBusy, HubUnreachable, RoundGone));
+    }).catch(unless(RoundBusy, LedgerUnavailable, RoundGone));
   }
 }
 
@@ -1474,13 +1474,20 @@ async function mergeQuestion(head: ProofIdentity, { pull, events }: FinalGate, s
 }
 
 function unsharedGate(gate: FinalGate, reason: string): FinalGate {
-  return { ...gate, code: 1, reason, summary: { ...gate.summary, code: 1 }, verdict: `gate: fail (exit 1): ${reason}. Fix the ledger's reach, such as the hub connection, then run the gate again` };
+  return { ...gate, code: 1, reason, summary: { ...gate.summary, code: 1 }, verdict: `gate: fail (exit 1): ${reason}. Fix the ledger's reach, such as the fetch of the profile repo, then run the gate again` };
 }
 
-async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, landed: boolean, held: { onEnd?: true; agentGaps?: string[]; seenGaps?: string[] } = {}): Promise<Shared | undefined> {
+async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, landed: boolean, held: { onEnd?: true; agentGaps?: string[]; seenGaps?: string[] } = {}, judged?: string[]): Promise<Shared | undefined> {
   try {
     const event: LedgerEvent = { type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), landed, ...passed ? held : {} };
-    await ledgerOf(context).append(event);
+    const ledger = ledgerOf(context);
+    if (passed && ledger.publish) {
+      const published = await ledger.publish(event, judged ?? []);
+      if (!published.shared) return { line: `merge gate: the pass is not shared (${published.why})`, failed: true, error: published.why };
+    } else {
+      const appended = await ledger.append(event);
+      if (appended && !appended.shared) throw new Error(appended.why);
+    }
     return passed ? { line: "merge gate: pass recorded in the decision ledger", failed: false, event } : undefined;
   } catch (failure) {
     const error = String((failure as Error).message ?? failure).split(/[\r\n]/)[0]!;

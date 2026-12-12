@@ -540,8 +540,14 @@ describe("the gate pass each layer needs", () => {
     expect(await risk(one(100), { ...deep, pullFor: async () => 100 })).toContain("loops back to #100");
   });
 
+  test("an unreadable ledger refuses a direct merge of a PR with no open layer, and names why", async () => {
+    const closed = { ...gate({ hubDown: true }), pull: async (): Promise<Pull> => ({ head, base: "main", defaultBranch: "main", open: false }) };
+    const merge: MergeIntent = { targets: [{ repository: "example/product", pr: 9, via: "gh pr merge", direct: { head } }] };
+    expect(await risk(merge, closed)).toContain("the decision ledger could not be read (EISDIR: illegal operation on a directory, read), so no gate pass counts");
+  });
+
   test("an unreadable ledger refuses a merge, since the ledger holds every gate pass and every gap an agent accepted", async () => {
-    expect(await risk(one(9), gate({ hubDown: true }))).toContain("the decision ledger could not be read, so no gate pass counts, and the merge gate cannot tell whether an agent accepted a proof gap in example/product itself");
+    expect(await risk(one(9), gate({ hubDown: true }))).toContain("the decision ledger could not be read (EISDIR: illegal operation on a directory, read), so no gate pass counts, and the merge gate cannot tell whether an agent accepted a proof gap in example/product itself");
   });
 
   test("GitHub not answering refuses the merge; a comment on an issue GitHub shows as no PR passes, and one it hides does not", async () => {
@@ -726,7 +732,7 @@ describe("the PreToolUse hook", () => {
 
   test("in an exempt repository, a ledger the hook cannot read refuses the merge, since a gap an agent accepted may hold it", async () => {
     const where = { home: homeWith({ "guards.merge-gate-exempt": "own/*" }), env: {}, gate: gate({ hubDown: true }), intent: io };
-    expect((await mergeGate(call(merging(9, "own/tooling")), where))?.hookSpecificOutput.permissionDecisionReason).toContain("the decision ledger could not be read, so no gate pass counts, and the merge gate cannot tell");
+    expect((await mergeGate(call(merging(9, "own/tooling")), where))?.hookSpecificOutput.permissionDecisionReason).toContain("the decision ledger could not be read (EISDIR: illegal operation on a directory, read), so no gate pass counts, and the merge gate cannot tell");
   });
 
   test("settings it cannot read refuse a merge rather than skip the gate, and leave other calls alone", async () => {
@@ -999,7 +1005,7 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     mkdirSync(ledger);
     for (const [pr, commit] of [[9, head], [7, head], [6, lower]] as const) await olderEngineRecord(hook.home, pr, commit, { code: 0, reason: "every proof is in", startedAt: "2026-11-16T09:00:00Z" });
     for (const command of [merging(9, "example/product"), merging(7, "example/product")]) {
-      expect(await hook(command)).toContain("the decision ledger could not be read, so no gate pass counts");
+      expect(await hook(command)).toContain("the decision ledger could not be read (EISDIR: illegal operation on a directory, read), so no gate pass counts");
     }
   });
 

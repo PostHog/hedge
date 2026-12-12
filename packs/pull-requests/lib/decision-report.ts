@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { optionalStringSetting } from "../../base/lib/settings.ts";
 import { findThread, questionCard, withT3Session } from "../../base/lib/t3/index.ts";
-import { covers, decisionLine, refText, type DecisionState, type Env, type Ledger, type Mark, type PrRef, type Ssh } from "./decision-ledger.ts";
+import { covers, decisionLine, refText, type DecisionState, type Env, type Ledger, type Mark, type PrRef } from "./decision-ledger.ts";
 import { readPullRequest, runIn, type PullRequest } from "./pr-ci.ts";
 import { receiptOf, summaryGaps, type ProofSummary } from "./proof.ts";
 import { endTable } from "./proof-end-table.ts";
@@ -10,7 +10,7 @@ import { literal } from "./proof-receipt.ts";
 import { currentSummary } from "./proof-gate.ts";
 import type { LaneReport } from "../../hub/lib/secret-store.ts";
 
-export type ReportContext = { home: string; cwd: string; env: Env; now?: () => Date; ssh?: Ssh; pendingCard?: (thread: string) => Promise<boolean>; laneSecrets: (lane: string) => Promise<LaneReport> };
+export type ReportContext = { home: string; cwd: string; env: Env; now?: () => Date; pendingCard?: (thread: string) => Promise<boolean>; laneSecrets: (lane: string) => Promise<LaneReport> };
 
 export const rolloutLogSetting = "orchestration.rolloutLog";
 
@@ -28,11 +28,11 @@ const listed = (lines: string[]) => lines.length ? lines : ["None."];
 const sameThread = (a: string, b: string) => a === b || a.endsWith(`:${b}`) || b.endsWith(`:${a}`);
 
 async function lanePr(ref: PrRef, ledger: Ledger, context: ReportContext): Promise<Row> {
-  const { home, cwd, env, now, ssh } = context;
+  const { home, cwd, env, now } = context;
   try {
     const run = runIn(cwd, env);
     const pull = readPullRequest({ ...ref, commit: "" }, run);
-    const summary = await currentSummary(ref, pull, ledger, { home, cwd, env, run, now, ssh });
+    const summary = await currentSummary(ref, pull, ledger, { home, cwd, env, run, now });
     if (summary) return { ref, summary, state: pull.state };
     const receipt = await receiptOf(home, ref);
     return { ref, ungated: pull.head, state: pull.state, ...receipt ? { receipt } : {} };
