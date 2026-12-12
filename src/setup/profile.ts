@@ -265,7 +265,7 @@ async function makeProfile(context: ProfileContext) {
   const target = await saveTarget(machine, dir);
   await context.signCommits();
   await git(machine, dir, "config", "user.name", login);
-  await git(machine, dir, "config", "user.email", `${login}@users.noreply.github.com`);
+  await git(machine, dir, "config", "user.email", `${await gh("api", "user", "--jq", ".id")}+${login}@users.noreply.github.com`);
   await startFiles(dir, context, same(profileRepo, team) ? org : undefined);
   const started = await untracked(machine, dir, startFileNames);
   if (found && draft.plan === undefined && existsSync(profileFile(dir))) Object.assign(draft, { plan: (await loadProfile(dir)).plan });
@@ -301,13 +301,13 @@ export async function pushAnswers(machine: Machine, dir: string, target: PushTar
     const result = await machine.exec(["git", "-C", dir, ...args]);
     return { ok: result.code === 0, output: result.output };
   };
-  const unpushed = target.args[0] === "-u" ? "--root" : "@{upstream}";
+  const unpushed = async () => ((await runGit(["rev-parse", "--verify", "-q", "@{upstream}"])).ok ? "@{upstream}" : "--root");
   const pushed = await runGit(["push", "-q", ...target.args]);
   if (pushed.ok) return;
-  if (!pushedBehind(pushed.output)) throw pushFailed(dir, pushed.output, unpushed);
+  if (!pushedBehind(pushed.output)) throw pushFailed(dir, pushed.output, await unpushed());
   if (!(await rebaseNonProfileChanges(dir, target.remoteRef, runGit))) throw new Error(pushedFirst(dir, committed));
   const retried = await runGit(["push", "-q", ...target.args]);
-  if (!retried.ok) throw pushedBehind(retried.output) ? new Error(pushedFirst(dir, committed)) : pushFailed(dir, retried.output, unpushed);
+  if (!retried.ok) throw pushedBehind(retried.output) ? new Error(pushedFirst(dir, committed)) : pushFailed(dir, retried.output, await unpushed());
 }
 
 async function clonedProfile(machine: Machine, dir: string, login: string) {

@@ -6,16 +6,24 @@ import type { Plan } from "../pack/types.ts";
 
 export const ruleRefusal = join(import.meta.dir, "..", "setup", "fixtures", "gh013-required-signatures.txt");
 
-export const signingHome = (home: string) => ({ HOME: home, GIT_CONFIG_GLOBAL: join(home, ".gitconfig") });
+export const verifiedEmail = "1+nora@users.noreply.github.com";
+
+const forcedIdentity = ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"];
+
+export function signingEnv(home: string, env: Record<string, string | undefined>) {
+  const kept = Object.fromEntries(Object.entries(env).filter(([key]) => !forcedIdentity.includes(key)));
+  return { ...kept, HOME: home, GIT_CONFIG_GLOBAL: join(home, ".gitconfig") };
+}
 
 export async function inSigningHome<T>(home: string, work: () => Promise<T>) {
-  const kept = { HOME: process.env.HOME, GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL };
-  Object.assign(process.env, signingHome(home));
+  const kept = { ...process.env };
+  for (const key of Object.keys(process.env)) delete process.env[key];
+  Object.assign(process.env, signingEnv(home, kept));
   try {
     return await work();
   } finally {
-    for (const [key, value] of Object.entries(kept)) if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
+    for (const key of Object.keys(process.env)) delete process.env[key];
+    Object.assign(process.env, kept);
   }
 }
 
@@ -44,10 +52,9 @@ export function signedGitHub(home: string, options: SignedGitHub = {}) {
   return {
     signs: (plan: Plan) => identity.apply(plan, { home, dryRun: false, adopt: [] }),
     requireSignatures(bare: string) {
-      const verify = `git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile='${signingKeys}' verify-commit "$commit" >/dev/null 2>&1`;
+      const verify = `[ "$(git log -1 --format=%ce "$commit")" = '${verifiedEmail}' ] && git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile='${signingKeys}' verify-commit "$commit" >/dev/null 2>&1`;
       const hook = ["#!/bin/sh", "while read old new ref; do", '  for commit in $(git rev-list "$new" --not --all); do', `    ${verify} || { cat '${ruleRefusal}' >&2; exit 1; }`, "  done", "done", ""].join("\n");
       writeFileSync(join(bare, "hooks", "pre-receive"), hook, { mode: 0o755 });
     },
-    environment: signingHome(home),
   };
 }

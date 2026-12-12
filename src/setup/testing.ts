@@ -6,7 +6,7 @@ import type { FetchedSource, SourceRef } from "../pack/types.ts";
 import type { ExecResult, Machine } from "./commands.ts";
 import { quote } from "../hub/ssh.ts";
 import { gitEnv, spawnGit } from "../testing/git.ts";
-import { signedGitHub, type SignedGitHub } from "../testing/signed-github.ts";
+import { signedGitHub, signingEnv, type SignedGitHub } from "../testing/signed-github.ts";
 import { profilePath } from "./profile.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
 import { remoteLauncher } from "../hub/ssh.ts";
@@ -57,9 +57,9 @@ export const ownedRepos = (home: string, owner: string) => {
 };
 
 /** Git with github.com rewritten to the bare repos; a clone keeps the rewrite, so later pushes from any code reach them too. */
-async function realGit(home: string, args: string[], cwd?: string, environment: Record<string, string> = {}): Promise<ExecResult> {
+async function realGit(home: string, args: string[], cwd?: string, env: Record<string, string | undefined> = gitEnv): Promise<ExecResult> {
   const run = async (command: string[]) => {
-    const child = Bun.spawn(command, { cwd, env: { ...gitEnv, ...environment }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const child = Bun.spawn(command, { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
     return { code, output: `${stdout}${stderr}`, stdout };
   };
@@ -431,6 +431,7 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
       if (line === "hogli devbox:status") return result(devbox);
       if (line === "hogli devbox:start") return (devbox = true), result(true, "up");
       if (line === "gh api user --jq .login") return result(true, "nora\n");
+      if (line === "gh api user --jq .id") return result(true, "1\n");
       if (line === "gh api --hostname github.com meta --jq .ssh_keys[]") return result(true, `${fakeGitHubHostKeys.join("\n")}\n`);
       if (line === "gh api meta --jq .ssh_keys[]") return result(true, `${enterpriseHostKeys.join("\n")}\n`);
       if (line.startsWith("gh repo view ") && existsSync(githubRepo(home, command[3]!)) && command[3]!.split("/")[0] === options.lookupFails) return result(false, "HTTP 502: Bad Gateway");
@@ -447,7 +448,7 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
         signed?.requireSignatures(bare);
         return owner === options.createFailsAfterMaking ? result(false, "HTTP 502: Bad Gateway") : made;
       }
-      if (command[0] === "git") return realGit(home, command.slice(1), run.cwd, signed?.environment);
+      if (command[0] === "git") return realGit(home, command.slice(1), run.cwd, signed ? signingEnv(home, gitEnv) : gitEnv);
       return t3(command.map(quote).join(" "), pairingCodes.here, run.input, { name: "here", home, linked: Boolean(options.connectHere), tunnel: tunnels.here, sessions: hereSessions }) ?? result(false, `unexpected ${line}`);
     },
     start(command) {
