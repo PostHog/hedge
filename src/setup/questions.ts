@@ -206,7 +206,9 @@ async function askPacks(context: QuestionContext): Promise<StepOutcome> {
 
 async function oneByOne(terminal: Terminal, catalog: Catalog, current: { packs: string[]; workflows: Record<string, boolean> }) {
   const aliases = catalogAliases(catalog);
+  const carriedNow = carriedPacks(current, packsNamed(aliases, current.packs)).map((item) => item.pack);
   const packs: string[] = [];
+  const wanted: string[] = [];
   const off: string[] = [];
   for (const manifest of choosablePacks(catalog)) {
     const listed = current.packs.filter((name) => packNamed(aliases, name) === manifest.name);
@@ -215,19 +217,25 @@ async function oneByOne(terminal: Terminal, catalog: Catalog, current: { packs: 
       continue;
     }
     terminal.print(`  ${packTitle(manifest)}: ${manifest.summary}`);
-    if (await yesNo(terminal, "  Turn it on?", listed.length > 0)) packs.push(...(listed.length ? listed : [manifest.name]));
-    else off.push(manifest.name);
-  }
-  for (const unmet of unmetNeeds(packs, current.workflows, catalog)) {
-    terminal.print(`  ${title(unmet.pack, catalog.packs)} needs ${unmet.needs.map((name) => title(name, catalog.packs)).join(", ")}, so ${unmet.needs.length === 1 ? "it is" : "they are"} on too.`);
-    packs.push(...unmet.needs.filter((name) => !packs.includes(name)));
+    if (!(await yesNo(terminal, "  Turn it on?", listed.length > 0 || carriedNow.includes(manifest.name)))) off.push(manifest.name);
+    else if (listed.length) packs.push(...listed);
+    else wanted.push(manifest.name);
   }
   const workflows = { ...current.workflows };
-  for (const carried of carriedPacks({ packs, workflows: current.workflows }, packsNamed(aliases, packs))) {
-    const workflow = off.includes(carried.pack) ? switchOf(carried.pack)?.workflow : undefined;
-    if (workflow) workflows[workflow] = false;
-    terminal.print(workflow ? `  ${title(carried.pack, catalog.packs)} comes with ${title(carried.by, catalog.packs)}, so Hedge turns its ${workflow} workflow off.` : `  ${title(carried.pack, catalog.packs)} comes with ${title(carried.by, catalog.packs)}, so it stays on while ${title(carried.by, catalog.packs)} is on.`);
+  const carried = () => carriedPacks({ packs, workflows }, packsNamed(aliases, packs));
+  const switchedOff = carried().flatMap((item) => (off.includes(item.pack) && switchOf(item.pack)?.workflow ? [{ ...item, workflow: switchOf(item.pack)!.workflow! }] : []));
+  for (const item of switchedOff) workflows[item.workflow] = false;
+  packs.push(...wanted.filter((name) => !carried().some((item) => item.pack === name)));
+  for (const unmet of unmetNeeds(packs, workflows, catalog)) {
+    terminal.print(`  ${title(unmet.pack, catalog.packs)} needs ${unmet.needs.map((name) => title(name, catalog.packs)).join(", ")}, so ${unmet.needs.length === 1 ? "it is" : "they are"} on too.`);
+    for (const name of unmet.needs) {
+      const turnedOff = switchedOff.find((item) => item.pack === name);
+      if (turnedOff) workflows[turnedOff.workflow] = true;
+      else if (!packs.includes(name)) packs.push(name);
+    }
   }
+  for (const item of carried()) terminal.print(`  ${title(item.pack, catalog.packs)} comes with ${title(item.by, catalog.packs)}, so it stays on while ${title(item.by, catalog.packs)} is on.`);
+  for (const item of switchedOff.filter((entry) => workflows[entry.workflow] === false)) terminal.print(`  ${title(item.pack, catalog.packs)} comes with ${title(item.by, catalog.packs)}, so Hedge turns its ${item.workflow} workflow off.`);
   return { packs, workflows: keptWorkflows(current.workflows, workflows, catalog.packs.map((pack) => pack.manifest)) };
 }
 

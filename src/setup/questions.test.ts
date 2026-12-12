@@ -7,7 +7,7 @@ import type { FetchedSource, PackSetting, SourceRef } from "../pack/types.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { parseSetupFlags } from "./flags.ts";
 import { profilePath } from "./profile.ts";
-import { packList, settingSteps, type Catalog, type Draft } from "./questions.ts";
+import { packList, packsStep, settingSteps, type Catalog, type Draft } from "./questions.ts";
 import { engineRoot, fakeMachine, githubRepo, machineFile, pushedAnswers, scripted } from "./testing.ts";
 
 isolateGit();
@@ -165,5 +165,37 @@ describe("a pack's name in setup", () => {
   test("is its title, or its capitalised name without one", () => {
     const packs = [{ dir: "/team/packs/posthog", manifest: { schema: 1 as const, name: "posthog", title: "PostHog", summary: "Team rules." } }, { dir: "/packs/memory", manifest: { schema: 1 as const, name: "memory", summary: "Memory." } }];
     expect(packList(["posthog", "memory", "later"], { packs } as Catalog)).toBe("PostHog, Memory, later");
+  });
+});
+
+describe("the one-by-one pack picker", () => {
+  async function oneByOne(saved: Draft, answers: string[]) {
+    const lines: string[] = [];
+    const draft: Draft = { ...saved };
+    const queue = ["e", "2", ...answers];
+    const terminal = { print: (line: string) => void lines.push(line), ask: async () => queue.shift() ?? "" };
+    const catalog = { packs: await loadPacks(engineRoot), teamPacks: [], teamsKnown: true } as unknown as Catalog;
+    await packsStep({ terminal, flags: parseSetupFlags([]), catalog, draft, defaultPlan: "claude", timeZone: undefined, answer: async (fields) => void Object.assign(draft, fields) }).run();
+    return { packs: draft.packs, workflows: draft.workflows, output: lines.join("\n") };
+  }
+  const untilGateway = Array(7).fill("");
+
+  test("offers a gateway that Hub carries as on, so keeping every answer keeps it on", async () => {
+    const result = await oneByOne({ packs: ["pull-requests", "hub"], workflows: {} }, []);
+    expect(result.output).toContain("  MCP gateway comes with Hub, so it stays on while Hub is on.");
+    expect(result).toMatchObject({ packs: ["pull-requests", "hub"], workflows: {} });
+  });
+
+  test("keeps the gateway on when a pack the profile keeps, such as Security, needs it", async () => {
+    const result = await oneByOne({ packs: ["pull-requests", "hub", "security"], workflows: {} }, [...untilGateway, "n"]);
+    expect(result.output).toContain("  Security needs MCP gateway, so it is on too.");
+    expect(result.output).not.toContain("turns its mcp-gateway workflow off");
+    expect(result).toMatchObject({ packs: ["pull-requests", "hub", "security"], workflows: {} });
+  });
+
+  test("turns a declined gateway off by its workflow when nothing needs it", async () => {
+    const result = await oneByOne({ packs: ["pull-requests", "hub"], workflows: {} }, [...untilGateway, "n"]);
+    expect(result.output).toContain("  MCP gateway comes with Hub, so Hedge turns its mcp-gateway workflow off.");
+    expect(result).toMatchObject({ packs: ["pull-requests", "hub"], workflows: { "mcp-gateway": false } });
   });
 });
