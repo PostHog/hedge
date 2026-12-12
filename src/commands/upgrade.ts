@@ -1,8 +1,8 @@
 import { pendingUpgrade, type Upgrade } from "../catalog.ts";
 import type { PackManifest } from "../pack/types.ts";
 import { saveAnswers } from "../profile/profile.ts";
+import { contextRepoSetting } from "../reconciler/resolve.ts";
 import { FlagError } from "../setup/flags.ts";
-import { namedMemory } from "../setup/profile.ts";
 import { catalogAliases, title, yesNo } from "../setup/questions.ts";
 import { manifests, type ChangeContext } from "./change.ts";
 import { packsCommand } from "./packs.ts";
@@ -10,7 +10,6 @@ import { packsCommand } from "./packs.ts";
 const usage = "hedge packs --upgrade [accept [--memory yes|no] | decline]";
 const upToDate = "Your packs follow the pack catalog. There is no upgrade to answer.";
 
-/** Shows or answers the question that a newer pack catalog asks of this profile. */
 export async function upgradeCommand(args: string[], context: ChangeContext): Promise<number> {
   const answer = parseAnswer(args);
   const aliases = catalogAliases(context);
@@ -19,7 +18,7 @@ export async function upgradeCommand(args: string[], context: ChangeContext): Pr
   if (answer.kind === "decline") return decline(context, upgrade);
   if (answer.kind === "accept") {
     if (upgrade.memory && answer.memory === undefined) throw new FlagError(`Memory is part of this upgrade, so add --memory yes or --memory no. Usage: ${usage}`);
-    return accept(context, upgrade, upgrade.adds, Boolean(answer.memory));
+    return accept(context, upgrade, upgrade.adds, upgrade.memory && Boolean(answer.memory));
   }
   for (const line of preview(context, upgrade)) context.print(line);
   if (!context.terminal) return printAnswers(context, upgrade), 0;
@@ -63,10 +62,13 @@ function preview(context: ChangeContext, upgrade: Upgrade) {
 }
 
 function memoryLine(context: ChangeContext) {
-  const timers = timersOf(manifests(context).find((manifest) => manifest.name === "memory"));
+  const memory = manifests(context).find((manifest) => manifest.name === "memory");
+  const timers = timersOf(memory);
   const intervals = [...new Set(timers.map((timer) => timer.every))];
-  const repo = namedMemory(context.profile.settings).named;
-  const where = typeof repo === "string" && repo ? repo : "your profile repo when it is private, or else a new private repo";
+  const settings = context.profile.settings;
+  const repoSettings = (memory?.settings ?? []).filter((setting) => setting.fromContext?.value === "{repo}");
+  const repos = [...new Set(repoSettings.map((setting) => settings[setting.key] ?? settings[contextRepoSetting]).filter((repo): repo is string => typeof repo === "string" && repo !== ""))];
+  const where = repos.length ? spokenList(repos) : "your profile repo when it is private, or else a new private repo";
   return `Memory is a separate answer. Its timers ${spokenList(timers.map((timer) => timer.id))} run every ${spokenList(intervals)} on this machine and sync ${where}.`;
 }
 
