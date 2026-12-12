@@ -1,0 +1,7 @@
+posthog:
+  Scope: User config (available in all your projects)
+  Status: ! Needs authentication
+  Type: http
+  URL: https://mcp.posthog.com/mcp
+
+To remove this server, run: claude mcp remove posthog -s user
