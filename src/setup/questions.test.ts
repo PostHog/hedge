@@ -205,6 +205,11 @@ describe("the one-by-one pack picker", () => {
     expect(result).toMatchObject({ packs: ["pull-requests", "hub"], workflows: { "mcp-gateway": true } });
   });
 
+  test("turns the gateway back on also when the profile lists it and switched it off", async () => {
+    const result = await oneByOne({ packs: ["pull-requests", "hub", "mcp-gateway"], workflows: { "mcp-gateway": false } }, [...untilGateway, "y"]);
+    expect(result).toMatchObject({ packs: ["pull-requests", "hub", "mcp-gateway"], workflows: { "mcp-gateway": true } });
+  });
+
   test("turns a declined gateway off by its workflow when nothing needs it", async () => {
     const result = await oneByOne({ packs: ["pull-requests", "hub"], workflows: {} }, [...untilGateway, "n"]);
     expect(result.output).toContain("  MCP gateway comes with Hub, so Hedge turns its mcp-gateway workflow off.");

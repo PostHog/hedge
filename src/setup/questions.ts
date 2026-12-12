@@ -210,6 +210,7 @@ async function oneByOne(terminal: Terminal, catalog: Catalog, current: { packs: 
   const packs: string[] = [];
   const wanted: string[] = [];
   const off: string[] = [];
+  const chosen: string[] = [];
   for (const manifest of choosablePacks(catalog)) {
     const listed = current.packs.filter((name) => packNamed(aliases, name) === manifest.name);
     if (isHidden(manifest.name)) {
@@ -218,11 +219,14 @@ async function oneByOne(terminal: Terminal, catalog: Catalog, current: { packs: 
     }
     terminal.print(`  ${packTitle(manifest)}: ${manifest.summary}`);
     if (!(await yesNo(terminal, "  Turn it on?", listed.length > 0 || carriedNow.includes(manifest.name)))) off.push(manifest.name);
-    else if (listed.length) packs.push(...listed);
-    else wanted.push(manifest.name);
+    else {
+      chosen.push(manifest.name);
+      if (listed.length) packs.push(...listed);
+      else wanted.push(manifest.name);
+    }
   }
   const workflows = { ...current.workflows };
-  for (const name of wanted) {
+  for (const name of chosen) {
     const workflow = switchOf(name)?.workflow;
     if (workflow && workflows[workflow] === false) workflows[workflow] = true;
   }
