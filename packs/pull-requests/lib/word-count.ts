@@ -29,13 +29,9 @@ function rawBlock(raw: string) {
   return `${media.test(shown) ? pictureMark : ""} ${text}\n\n`;
 }
 
-type Shape = { text: string; visible: string; topLevelItems: number };
-
-function shapeOf(markdown: string): Shape {
+function proseOf(markdown: string): string {
   let inReceipt = false;
   let closingsAhead = markdown.match(/<!-- \/(fleet|hedge)-proof-receipt -->/g)?.length ?? 0;
-  let afterRollout = false;
-  let topLevelItems = 0;
   const kept = (text: string) => inReceipt ? "" : text;
   const block = (children: string) => kept(`${children}\n\n`);
   const rendered = Bun.markdown.render(markdown, {
@@ -53,14 +49,8 @@ function shapeOf(markdown: string): Shape {
     codespan: (children: string) => kept(`${codeOpen}${children.replace(rawChunk, "$1")}${codeClose}`),
     code: (_children: string, meta?: { language?: string }) => kept(/^mermaid\b/.test(meta?.language ?? "") ? `${pictureMark}\n\n` : "\n\n"),
     image: () => kept(pictureMark),
-    heading: (children: string) => {
-      if (!inReceipt && /^Rollout\b/i.test(children.trim())) afterRollout = true;
-      return block(children);
-    },
-    listItem: (children: string, meta?: { depth?: number }) => {
-      if (!inReceipt && !afterRollout && meta?.depth === 0) topLevelItems += 1;
-      return kept(`${children}\n`);
-    },
+    heading: block,
+    listItem: (children: string) => kept(`${children}\n`),
     paragraph: block,
     th: (children: string) => kept(` ${children} `),
     td: (children: string) => kept(` ${children} `),
@@ -68,8 +58,7 @@ function shapeOf(markdown: string): Shape {
     hr: () => "\n\n",
   });
   const text = rendered.replace(rawChunk, (_chunk, raw: string) => /^<(img|video)\b/i.test(raw) ? pictureMark : " ");
-  const visible = text.replace(new RegExp(`${codeOpen}[^${codeClose}]*${codeClose}`, "g"), " ");
-  return { text: text.replaceAll(codeOpen, "").replaceAll(codeClose, "").replaceAll(pictureMark, " "), visible, topLevelItems };
+  return text.replaceAll(codeOpen, "").replaceAll(codeClose, "").replaceAll(pictureMark, " ");
 }
 
 const writtenWords = (text: string) => text.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
@@ -83,7 +72,7 @@ export function countWords(body: string): WordCount {
   const withoutReceipt = body.replace(receiptBlock, "\n");
   const withoutCode = withoutReceipt.replace(preformatted, "\n");
   return {
-    counted: writtenWords(shapeOf(body.replace(templateLine, "\n")).text),
+    counted: writtenWords(proseOf(body.replace(templateLine, "\n"))),
     total: words(body),
     receipt: matched(body, receiptBlock),
     code: matched(withoutReceipt, preformatted),

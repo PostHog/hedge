@@ -954,7 +954,7 @@ describe("the gh guard", () => {
     'gh repo rename "$NEW_NAME" --repo acme/app',
     "(gh repo view site)",
     "gh api $'repos/acme/app'",
-    "gh pr create -t title --body \"$(cat <<'EOF'\nIt's done (mostly).\nEOF\n)\"",
+    "gh issue create -t title --body \"$(cat <<'EOF'\nIt's done (mostly).\nEOF\n)\"",
   ])("allows spelled-out allowed owners and gh placeholders: %s", (command) => {
     expect(refusal(command)).toBeUndefined();
   });

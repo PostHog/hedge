@@ -57,8 +57,27 @@ describe("the PR body guard", () => {
     "sed -i 's/a/#b/' body.md && gh pr edit 12 --body-file body.md",
     "printf '%s' \"$text\" > body.md; gh pr edit 12 --body-file body.md",
     "cat draft.md | tee body.md && gh pr create --title t --body-file ./body.md",
-  ])("refuses a body file another command in the same call writes, since the guard reads it first: %s", (command) => {
-    expect(refusal(command, { "body.md": prose(10) })).toContain("in a call of its own");
+    "python3 fill_body.py && gh pr edit 12 --body-file body.md",
+    "awk -i inplace '{print}' body.md && gh pr edit 12 --body-file body.md",
+    "cat body.md && gh pr edit 12 --body-file body.md",
+    "gh pr edit 12 --body-file body.md > body.md",
+    "gh pr edit 12 --body-file body.md | tail -1",
+  ])("refuses a body file published in a call that runs other commands, since the guard reads it before they run: %s", (command) => {
+    expect(refusal(command, { "body.md": prose(10) })).toContain("run the gh command alone");
+  });
+
+  test.each([
+    `gh pr edit 12 --body "$(cat body.md)"`,
+    `gh pr create --title t --body "$BODY"`,
+    `gh pr edit 12 --body="$(cat <<'EOF'\nText\nEOF\n)"`,
+    `gh pr edit 12 --body-file "$FILE"`,
+    `gh pr edit 12 -F "$(ls *.md | head -1)"`,
+  ])("refuses a body or body file that a shell expansion makes: %s", (command) => {
+    expect(refusal(command, { "body.md": "" })).toContain("comes from a shell expansion");
+  });
+
+  test("refuses a relative body file after a cd the guard cannot follow", () => {
+    expect(refusal(`cd "$DIR" && gh pr edit 12 --body-file body.md`, { "body.md": prose(10) })).toContain("Pass the body file as an absolute path");
   });
 
   test.each([
@@ -70,8 +89,9 @@ describe("the PR body guard", () => {
     ["gh issue comment 12 --body-file body.md", ""],
     ["gh pr comment 12 --body-file body.md", ""],
     ["gh pr edit 12 --title 'New title'", ""],
-    ["cat body.md && gh pr edit 12 --body-file body.md", prose(20)],
-    ["bun word-count.ts body.md && gh pr edit 12 --body-file body.md", prose(20)],
+    ["gh pr edit 12 --body-file body.md > /dev/null 2>&1", prose(20)],
+    ["cd notes && gh pr edit 12 --body-file ../body.md", prose(20)],
+    [`gh pr edit 12 --body 'A literal $5 body'`, ""],
   ])("lets a body through when it is filled and within the cap: %s", (command, body) => {
     expect(refusal(command, { "body.md": body })).toBeUndefined();
   });
