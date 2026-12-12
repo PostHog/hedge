@@ -179,15 +179,104 @@ test("balance reserves team-plan Claude and Codex subscriptions for security/ mo
   expect(quiet).toContain("Codex subscription 5 (security pool): priority 1, 7d 10% resets in 3d 0h, 5h 10% resets in 2h");
 });
 
+test("a team plan stays in the shared pool while its provider has no personal subscription that works, so plain models keep a subscription", async () => {
+  const files = [
+    { name: "claude-team.json", provider: "claude", auth_index: "1", priority: 0, prefix: "security" },
+    { name: "claude-max.json", provider: "claude", auth_index: "2", priority: 0, status: "error", unavailable: true, status_message: "invalid_grant: refresh token revoked" },
+    { name: "codex-team.json", provider: "codex", auth_index: "5", priority: 0, prefix: "security" },
+    { name: "codex-team-2.json", provider: "codex", auth_index: "6", priority: 0 },
+  ];
+  const profiles = { "1": { organization: { organization_type: "claude_team" } }, "2": { organization: { organization_type: "claude_max" } } };
+  const codexUsage = { "5": { plan_type: "team", rate_limit: codexLimit(10, 10) }, "6": { plan_type: "team", rate_limit: codexLimit(10, 10) } };
+  const api = managementApi({ strategy: "fill-first", files, profiles, codexUsage });
+  const lines: string[] = [];
+  await balance({ fetch: api.fetch, managementKey, now, dryRun: false, log: (line) => lines.push(line) });
+  expect(await api.storedPrefixes()).toEqual({ "claude-team.json": "", "claude-max.json": "", "codex-team.json": "", "codex-team-2.json": "" });
+  expect(lines).toContain("Claude subscription 1: back in the shared pool, since no personal Claude subscription works to serve the other models");
+  expect(lines).toContain("Codex subscription 5: back in the shared pool, since no personal Codex subscription works to serve the other models");
+});
+
+test("a team plan keeps its pool while the plan of a signed-in subscription of its provider is unknown", async () => {
+  const files = [
+    { name: "claude-team.json", provider: "claude", auth_index: "1", priority: 0, prefix: "security" },
+    { name: "claude-max.json", provider: "claude", auth_index: "2", priority: 0 },
+    { name: "codex-team.json", provider: "codex", auth_index: "5", priority: 0, prefix: "security" },
+    { name: "codex-plus.json", provider: "codex", auth_index: "6", priority: 0 },
+  ];
+  const profiles = { "1": { organization: { organization_type: "claude_team" } } };
+  const codexUsage = { "5": { plan_type: "team", rate_limit: codexLimit(10, 10) }, "6": { rate_limit: codexLimit(10, 10) } };
+  const api = managementApi({ strategy: "fill-first", files, profiles, codexUsage });
+  const lines: string[] = [];
+  await balance({ fetch: api.fetch, managementKey, now, dryRun: false, log: (line) => lines.push(line) });
+  expect(await api.storedPrefixes()).toEqual({ "claude-team.json": "security", "claude-max.json": "", "codex-team.json": "security", "codex-plus.json": "" });
+  expect(lines.filter((line) => line.includes("shared pool"))).toEqual([]);
+});
+
+test("a team plan in the shared pool stays there while the plan of a signed-in subscription of its provider is unknown", async () => {
+  const files = [
+    { name: "codex-team.json", provider: "codex", auth_index: "5", priority: 0 },
+    { name: "codex-plus.json", provider: "codex", auth_index: "6", priority: 0 },
+  ];
+  const codexUsage = { "5": { plan_type: "team", rate_limit: codexLimit(10, 10) }, "6": { rate_limit: codexLimit(10, 10) } };
+  const api = managementApi({ strategy: "fill-first", files, codexUsage });
+  const lines: string[] = [];
+  await balance({ fetch: api.fetch, managementKey, now, dryRun: false, log: (line) => lines.push(line) });
+  expect(await api.storedPrefixes()).toEqual({ "codex-team.json": "", "codex-plus.json": "" });
+  expect(lines.filter((line) => line.includes("reserved for security/"))).toEqual([]);
+});
+
+test("a personal subscription that the proxy skips until its billing is fixed does not keep a team plan reserved", async () => {
+  const unpaid = { status: "error", unavailable: true, status_message: JSON.stringify({ error: { type: "payment_required", message: "plan lapsed" } }) };
+  const files = [
+    { name: "codex-team.json", provider: "codex", auth_index: "5", priority: 0, prefix: "security" },
+    { name: "codex-plus.json", provider: "codex", auth_index: "6", priority: 0, ...unpaid },
+  ];
+  const codexUsage = { "5": { plan_type: "team", rate_limit: codexLimit(10, 10) }, "6": { plan_type: "plus", rate_limit: codexLimit(10, 10) } };
+  const api = managementApi({ strategy: "fill-first", files, codexUsage });
+  const lines: string[] = [];
+  await balance({ fetch: api.fetch, managementKey, now, dryRun: false, log: (line) => lines.push(line) });
+  expect(await api.storedPrefixes()).toEqual({ "codex-team.json": "", "codex-plus.json": "" });
+  expect(lines).toContain("Codex subscription 5: back in the shared pool, since no personal Codex subscription works to serve the other models");
+});
+
+test("a subscription that only waits out a transient error keeps holding a team plan's pool while its plan is unknown", async () => {
+  const waiting = { status: "error", unavailable: true, status_message: JSON.stringify({ error: { type: "transient_error", message: "upstream 503" } }) };
+  const files = [
+    { name: "codex-team.json", provider: "codex", auth_index: "5", priority: 0, prefix: "security" },
+    { name: "codex-plus.json", provider: "codex", auth_index: "6", priority: 0, ...waiting },
+  ];
+  const codexUsage = { "5": { plan_type: "team", rate_limit: codexLimit(10, 10) } };
+  const api = managementApi({ strategy: "fill-first", files, codexUsage });
+  const lines: string[] = [];
+  await balance({ fetch: api.fetch, managementKey, now, dryRun: false, log: (line) => lines.push(line) });
+  expect(await api.storedPrefixes()).toEqual({ "codex-team.json": "security", "codex-plus.json": "" });
+  expect(lines.filter((line) => line.includes("shared pool"))).toEqual([]);
+});
+
+test("a revoked subscription with an unknown plan does not hold a team plan in the security pool", async () => {
+  const revoked = { status: "error", unavailable: true, status_message: JSON.stringify({ error: { type: "authentication_error", message: "unauthorized" } }) };
+  const files = [
+    { name: "codex-team.json", provider: "codex", auth_index: "5", priority: 0, prefix: "security" },
+    { name: "codex-revoked.json", provider: "codex", auth_index: "6", priority: 0, ...revoked },
+  ];
+  const codexUsage = { "5": { plan_type: "team", rate_limit: codexLimit(10, 10) } };
+  const api = managementApi({ strategy: "fill-first", files, codexUsage });
+  const lines: string[] = [];
+  await balance({ fetch: api.fetch, managementKey, now, dryRun: false, log: (line) => lines.push(line) });
+  expect(await api.storedPrefixes()).toEqual({ "codex-team.json": "", "codex-revoked.json": "" });
+  expect(lines).toContain("Codex subscription 5: back in the shared pool, since no personal Codex subscription works to serve the other models");
+});
+
 test("a paused subscription keeps its pool, because the proxy lists no models for it, and one failed pool change does not stop the run", async () => {
   const files = [
     { name: "paused-team.json", provider: "claude", auth_index: "1", priority: 0, disabled: true },
     { name: "paused-left.json", provider: "claude", auth_index: "2", priority: 0, disabled: true, prefix: "security" },
     { name: "gone.json", provider: "codex", auth_index: "5", priority: 1, vanished: true },
     { name: "codex-team.json", provider: "codex", auth_index: "6", priority: 2 },
+    { name: "codex-plus.json", provider: "codex", auth_index: "7", priority: 1 },
   ];
   const profiles = { "1": { organization: { organization_type: "claude_team" } }, "2": { organization: { organization_type: "claude_max" } } };
-  const codexUsage = { "5": { plan_type: "team", rate_limit: codexLimit(10, 10) }, "6": { plan_type: "team", rate_limit: codexLimit(10, 10) } };
+  const codexUsage = { "5": { plan_type: "team", rate_limit: codexLimit(10, 10) }, "6": { plan_type: "team", rate_limit: codexLimit(10, 10) }, "7": { plan_type: "plus", rate_limit: codexLimit(10, 10) } };
   const full = { seven_day: { utilization: 100, resets_at: new Date(now + day).toISOString() } };
   const pausedPath = join(temp.make("hedge-paused-"), "cli-proxy-paused.json");
   writeFileSync(pausedPath, JSON.stringify(["paused-left.json", "paused-team.json"]));
@@ -195,7 +284,7 @@ test("a paused subscription keeps its pool, because the proxy lists no models fo
   const lines: string[] = [];
   await balance({ fetch: api.fetch, managementKey, now, dryRun: false, pausedPath, log: (line) => lines.push(line) });
   expect((await api.subscriptions()).files.filter((file) => file.disabled).map((file) => file.name)).toEqual(["paused-team.json", "paused-left.json"]);
-  expect(await api.storedPrefixes()).toEqual({ "paused-team.json": "", "paused-left.json": "security", "gone.json": "", "codex-team.json": "security" });
+  expect(await api.storedPrefixes()).toEqual({ "paused-team.json": "", "paused-left.json": "security", "gone.json": "", "codex-team.json": "security", "codex-plus.json": "" });
   expect(lines).toContain("Codex subscription 5: could not change its pool: The CLI proxy management API auth-files/fields returned 404.");
 });
 
