@@ -301,13 +301,13 @@ export async function pushAnswers(machine: Machine, dir: string, target: PushTar
     const result = await machine.exec(["git", "-C", dir, ...args]);
     return { ok: result.code === 0, output: result.output };
   };
-  const unpushed = async () => ((await runGit(["rev-parse", "--verify", "-q", "@{upstream}"])).ok ? "@{upstream}" : "--root");
+  const tracked = async () => (await runGit(["rev-parse", "--verify", "-q", "@{upstream}"])).ok;
   const pushed = await runGit(["push", "-q", ...target.args]);
   if (pushed.ok) return;
-  if (!pushedBehind(pushed.output)) throw pushFailed(dir, pushed.output, await unpushed());
+  if (!pushedBehind(pushed.output)) throw pushFailed(dir, pushed.output, await tracked());
   if (!(await rebaseNonProfileChanges(dir, target.remoteRef, runGit))) throw new Error(pushedFirst(dir, committed));
   const retried = await runGit(["push", "-q", ...target.args]);
-  if (!retried.ok) throw pushedBehind(retried.output) ? new Error(pushedFirst(dir, committed)) : pushFailed(dir, retried.output, await unpushed());
+  if (!retried.ok) throw pushedBehind(retried.output) ? new Error(pushedFirst(dir, committed)) : pushFailed(dir, retried.output, await tracked());
 }
 
 async function clonedProfile(machine: Machine, dir: string, login: string) {
@@ -372,8 +372,8 @@ export async function takeFetched(machine: Machine, dir: string) {
 }
 
 async function emptyOrigin(machine: Machine, dir: string) {
-  const branches = await machine.exec(["git", "-C", dir, "for-each-ref", "--count=1", "refs/remotes/origin/"]);
-  return branches.code === 0 && branches.output.trim() === "";
+  const heads = await machine.exec(["git", "-C", dir, "ls-remote", "--heads", "origin"]);
+  return heads.code === 0 && heads.output.trim() === "";
 }
 
 export async function saveTarget(machine: Machine, dir: string): Promise<PushTarget> {

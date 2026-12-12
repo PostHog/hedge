@@ -138,9 +138,9 @@ export async function pushProfile(dir: string) {
   if (!retried.ok) throw pushFailed(dir, retried.stderr);
 }
 
-export function pushFailed(dir: string, stderr: string, unpushed = "@{upstream}") {
+export function pushFailed(dir: string, stderr: string, tracked = true) {
   const refused = ruleViolations(stderr);
-  if (refused) return new ProfileError(`${dir}: could not push answers: ${refused.reason} ${refused.signatures ? signingFix(dir, unpushed) : `Ask an admin of the repo to let you push there${refused.review ? ` (${refused.review})` : ""}, then try again.`}`);
+  if (refused) return new ProfileError(`${dir}: could not push answers: ${refused.reason} ${refused.signatures ? signingFix(dir, tracked) : `${refused.review ? `See the rules at ${refused.review}. ` : ""}Fix that, then try again.`}`);
   const reason = gitReason(stderr);
   const recovery = pushedBehind(stderr) ? ` ${bothChanged(dir, "its remote")} Run git -C ${dir} pull --rebase, then try again.` : reason ? " Fix that, then try again." : "";
   return new ProfileError(`${dir}: could not push answers${reason ? `: ${reason}.` : "."}${recovery}`);
@@ -157,8 +157,8 @@ function ruleViolations(stderr: string) {
   return { reason: `GitHub's rules for ${ref} refused the push${rules.length ? `: ${rules.join(" ")}` : "."}`, review, signatures: rules.some((rule) => /signature/i.test(rule)) };
 }
 
-const signingFix = (dir: string, unpushed: string) =>
-  `Run hedge apply --profile ${dir} and fix what it says about your Git identity. Then sign the commits that are not pushed yet with git -C ${dir} rebase --exec 'git commit --amend --no-edit -S' ${unpushed}, and try again.`;
+const signingFix = (dir: string, tracked: boolean) =>
+  `Run hedge apply --profile ${dir} and fix what it says about your Git identity. Then sign what is not pushed yet as one commit with git -C ${dir} ${tracked ? "reset -q --soft @{upstream}" : "update-ref -d HEAD"} && git -C ${dir} commit -q -S -m 'Sign my Hedge profile', and try again.`;
 
 function gitReason(stderr: string) {
   const line = stderr.split("\n").map((text) => withoutCredentials(text).replace(/\s+/g, " ").trim()).find((text) => text && !text.startsWith("To ") && !text.startsWith("hint:"));
