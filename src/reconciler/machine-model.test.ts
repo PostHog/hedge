@@ -44,7 +44,7 @@ function profileFor({ placement, listed, recorded }: Case): Profile {
     sources: sources.filter((source) => source.ref.name !== "engine").map((source) => source.ref),
     packs: sources[0]!.packs.map((pack) => pack.manifest.name),
     plan: "both",
-    settings: { "context-library.repo": "example/context" },
+    settings: { "context-library.repo": "example/context", "posthog-self-driving.project": "2", "posthog-self-driving.repo": "~/code/app" },
     workflows,
     ...(placement === "the hub" ? { hub: "alpha" } : placement === "another hub" ? { hub: "omega" } : {}),
     ...(listed ? { devboxes: ["alpha", "beta"] } : {}),

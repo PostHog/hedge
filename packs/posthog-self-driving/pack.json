@@ -7,6 +7,22 @@
   "cost": "You need a PostHog account. Claude Code and Codex each sign in to PostHog once on each machine, or the hub signs in once for all of them when its MCP gateway is on.",
   "risk": "Agents act in PostHog as you, with the access your sign-in grants, on every machine that signed in. Hedge stores no PostHog token: each tool keeps its own sign-in.",
   "onSite": false,
+  "settings": [
+    {
+      "key": "posthog-self-driving.project",
+      "question": "Which PostHog project do Inbox fixes come from? Give its project ID, the number after /project/ in its address.",
+      "type": "string",
+      "ask": "never",
+      "optional": true
+    },
+    {
+      "key": "posthog-self-driving.repo",
+      "question": "Which repo do Inbox fixes go to? Give the folder of the repo as you opened it in T3 Code, such as ~/code/app.",
+      "type": "string",
+      "ask": "never",
+      "optional": true
+    }
+  ],
   "workflows": [
     {
       "id": "posthog-mcp",
@@ -22,7 +38,28 @@
         "mcp-gateway"
       ],
       "sentence": "Agents on every machine reach PostHog through the hub's MCP gateway, which signs in to PostHog once."
+    },
+    {
+      "id": "self-driving-weekly",
+      "name": "Weekly Inbox fix",
+      "default": false,
+      "needs": [
+        "always-on devbox"
+      ],
+      "settings": [
+        "posthog-self-driving.project",
+        "posthog-self-driving.repo"
+      ],
+      "offUntilSet": [
+        "posthog-self-driving.project",
+        "posthog-self-driving.repo"
+      ],
+      "sentence": "Each week, an agent takes one actionable report from your PostHog Inbox, fixes it in your repo, and opens a draft pull request that you review.",
+      "risk": "Spends your Claude plan's usage each week, and claims a report in your PostHog Inbox and links the pull request to it."
     }
+  ],
+  "skills": [
+    "skills/posthog-self-driving"
   ],
   "config": [
     {
@@ -66,6 +103,43 @@
         "solo"
       ],
       "workflow": "posthog-hub"
+    },
+    {
+      "path": "agents/posthog-inbox.md",
+      "target": ".claude/agents/posthog-inbox.md",
+      "plans": [
+        "claude",
+        "both"
+      ]
+    }
+  ],
+  "jobs": [
+    {
+      "id": "self-driving-weekly",
+      "command": [],
+      "runner": "t3",
+      "schedule": {
+        "every": "1w",
+        "at": "06:00",
+        "weekday": "monday"
+      },
+      "workflow": "self-driving-weekly",
+      "plans": [
+        "claude",
+        "both"
+      ],
+      "roles": [
+        "devbox",
+        "hub"
+      ],
+      "oncePerHedge": true,
+      "task": {
+        "prompt": "Run one round of the posthog-self-driving skill. Read posthog-self-driving.project and posthog-self-driving.repo in ~/.agents/guides/skill-settings.md first. This thread's project is the repo. Open at most one draft pull request and stop there: never mark it ready, merge it, or ask a question, because nobody is watching. When a setting, a sign-in, or a permission is missing, end with NEEDS_HUMAN: <what is missing>.",
+        "projectSetting": "posthog-self-driving.repo",
+        "modelRole": "implementation",
+        "workspaceStrategy": "worktree",
+        "runtimeMode": "full-access"
+      }
     }
   ],
   "human": [
