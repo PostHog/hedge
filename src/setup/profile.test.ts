@@ -83,6 +83,7 @@ describe("hedge setup profile", () => {
       settings: {},
       workflows: {},
       migrations: ["picks-turn-on"],
+      catalog: 1,
       packs: ["pull-requests"],
       plan: "claude",
     });

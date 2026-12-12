@@ -1,5 +1,6 @@
 import { packAliases, packNamed, packsNamed } from "../pack/aliases.ts";
-import type { AiPlan, AvailableSource, LoadedPack, PackManifest, PackSetting, Preset, ProfileFile, SettingValue } from "../pack/types.ts";
+import type { AiPlan, AvailableSource, LoadedPack, PackManifest, PackSetting, ProfileFile, SettingValue } from "../pack/types.ts";
+import { catalogOrder, defaultParts, isHidden, packCatalog, switchOf, type LegacyPreset } from "../catalog.ts";
 import { keptWorkflows, workflowDefaults } from "../profile/profile.ts";
 import { carriedPacks, keptPacks } from "../reconciler/resolve.ts";
 import { settingText } from "../pack/entries.ts";
@@ -18,7 +19,6 @@ export function answered(draft: Draft, settings: Record<string, SettingValue>): 
 }
 
 export type Catalog = {
-  presets: Preset[];
   /** The engine source first, then each team source. */
   sources: AvailableSource[];
   packs: LoadedPack[];
@@ -67,8 +67,6 @@ export function timeZoneDefault(setting: PackSetting, timeZone: string | undefin
   return prefix === undefined ? undefined : setting.defaultByTimeZone![prefix];
 }
 
-export const defaultPreset = "everyday";
-
 /** Settings that setup fills itself, so it never asks them. */
 export const filledBySetup = new Set(["memory.repo"]);
 
@@ -88,10 +86,13 @@ export function settingSteps(context: QuestionContext, asked: PackSetting[]): St
     .map((setting) => ({ id: `setting:${setting.key}`, title: setting.question, minutes: 0.5, kind: "question" as const, run: () => askSetting(context, setting) }));
 }
 
-const presetWorkflows = (preset: Preset | undefined, saved: Draft) => ({ ...preset?.workflows, ...saved.workflows });
+const recommended: LegacyPreset = { parts: defaultParts(), workflows: {} };
 
-function presetPacks(preset: Preset, catalog: Catalog, removed: string[]) {
-  return [...new Set([...preset.packs, ...teamPicks(catalog.teamPacks, catalog, removed)])];
+const presetWorkflows = (preset: LegacyPreset | undefined, saved: Draft) => ({ ...preset?.workflows, ...saved.workflows });
+
+function presetPacks(preset: LegacyPreset, catalog: Catalog, removed: string[]) {
+  const loaded = new Set(catalog.packs.map((pack) => pack.manifest.name));
+  return [...new Set([...preset.parts.filter((name) => loaded.has(name)), ...teamPicks(catalog.teamPacks, catalog, removed)])];
 }
 
 export const catalogAliases = (catalog: Pick<Catalog, "packs">) => packAliases(catalog.packs.map((pack) => pack.manifest));
@@ -100,8 +101,8 @@ export function changedPacks(current: string[], add: string[], remove: string[])
   return [...new Set([...current, ...add])].filter((name) => !remove.includes(name));
 }
 
-export function choosablePacks(catalog: Catalog) {
-  const order = [...new Set(catalog.presets.flatMap((preset) => preset.packs))];
+export function choosablePacks(catalog: Pick<Catalog, "packs">) {
+  const order = catalogOrder();
   const rank = (name: string) => (order.includes(name) ? order.indexOf(name) : order.length);
   return catalog.packs
     .map((pack) => pack.manifest)
@@ -109,11 +110,10 @@ export function choosablePacks(catalog: Catalog) {
     .sort((left, right) => rank(left.name) - rank(right.name));
 }
 
-/** Turns --add, --remove and --workflows into packs and workflow overrides, on top of the saved picks, or of a preset on the first run or with --preset. Checks every name. */
+/** Turns --add, --remove and --workflows into packs and workflow overrides, on top of the saved picks, or of the recommended parts on the first run, or of an old --preset. Checks every name. */
 export function picksFrom(flags: SetupFlags, catalog: Catalog, saved: Draft = {}): Required<Pick<Draft, "packs" | "workflows">> {
-  const presetId = flags.preset ?? defaultPreset;
-  const preset = catalog.presets.find((item) => item.id === presetId);
-  if (!preset) throw new FlagError(`--preset ${presetId}: choose ${catalog.presets.map((item) => item.id).join(", ")}`);
+  const preset = flags.preset === undefined ? recommended : Object.hasOwn(packCatalog.presets, flags.preset) ? packCatalog.presets[flags.preset] : undefined;
+  if (!preset) throw new FlagError(`--preset ${flags.preset}: choose ${Object.keys(packCatalog.presets).join(", ")}, or leave it out for the recommended packs`);
   const kept = saved.packs && flags.preset === undefined;
   const aliases = catalogAliases(catalog);
   const names = new Set([...choosablePacks(catalog).map((manifest) => manifest.name), ...aliases.keys(), ...teamSources.map((team) => team.source.name)]);
@@ -198,31 +198,46 @@ async function askPacks(context: QuestionContext): Promise<StepOutcome> {
     const reply = await askUntil(terminal, "Press ↵ to keep them, or e to change them: ", (text) => (text === "" ? "keep" : text.toLowerCase() === "e" ? "edit" : undefined));
     if (reply === "keep") return context.answer(picked).then(() => show(picked));
   }
-  const presets = [...catalog.presets].sort((left, right) => Number(right.id === defaultPreset) - Number(left.id === defaultPreset));
-  const lines = [...presets.map((preset) => `${preset.name}  ${packList(presetPacks(preset, catalog, []), catalog)}`), "One by one"];
-  const fallback = presets.findIndex((preset) => preset.id === defaultPreset);
-  const index = await chooseFrom(terminal, lines, fallback, presets[fallback]!.name);
-  const chosen = index < presets.length ? { packs: presetPacks(presets[index]!, catalog, []), workflows: keptWorkflows(draft.workflows ?? {}, presetWorkflows(presets[index], draft), catalog.packs.map((pack) => pack.manifest)) } : { packs: await oneByOne(terminal, catalog, picked), workflows: picked.workflows };
+  const index = await chooseFrom(terminal, [`Recommended  ${packList(presetPacks(recommended, catalog, []), catalog)}`, "One by one"], 0, "Recommended");
+  const chosen = index === 0 ? { packs: presetPacks(recommended, catalog, []), workflows: keptWorkflows(draft.workflows ?? {}, presetWorkflows(recommended, draft), catalog.packs.map((pack) => pack.manifest)) } : await oneByOne(terminal, catalog, picked);
   await context.answer(chosen);
   show(chosen);
 }
 
 async function oneByOne(terminal: Terminal, catalog: Catalog, current: { packs: string[]; workflows: Record<string, boolean> }) {
   const aliases = catalogAliases(catalog);
+  const carriedNow = carriedPacks(current, packsNamed(aliases, current.packs)).map((item) => item.pack);
   const packs: string[] = [];
+  const wanted: string[] = [];
+  const off: string[] = [];
   for (const manifest of choosablePacks(catalog)) {
     const listed = current.packs.filter((name) => packNamed(aliases, name) === manifest.name);
+    if (isHidden(manifest.name)) {
+      packs.push(...listed);
+      continue;
+    }
     terminal.print(`  ${packTitle(manifest)}: ${manifest.summary}`);
-    if (await yesNo(terminal, "  Turn it on?", listed.length > 0)) packs.push(...(listed.length ? listed : [manifest.name]));
+    if (!(await yesNo(terminal, "  Turn it on?", listed.length > 0 || carriedNow.includes(manifest.name)))) off.push(manifest.name);
+    else if (listed.length) packs.push(...listed);
+    else wanted.push(manifest.name);
   }
-  for (const unmet of unmetNeeds(packs, current.workflows, catalog)) {
+  const workflows = { ...current.workflows };
+  const carried = () => carriedPacks({ packs, workflows }, packsNamed(aliases, packs));
+  const carries = () => carriedPacks({ packs: [...packs, ...wanted], workflows }, []);
+  const switchedOff = carries().flatMap((item) => (off.includes(item.pack) && switchOf(item.pack)?.workflow ? [{ ...item, workflow: switchOf(item.pack)!.workflow! }] : []));
+  for (const item of switchedOff) workflows[item.workflow] = false;
+  packs.push(...wanted.filter((name) => !carries().some((item) => item.pack === name)));
+  for (const unmet of unmetNeeds(packs, workflows, catalog)) {
     terminal.print(`  ${title(unmet.pack, catalog.packs)} needs ${unmet.needs.map((name) => title(name, catalog.packs)).join(", ")}, so ${unmet.needs.length === 1 ? "it is" : "they are"} on too.`);
-    packs.push(...unmet.needs.filter((name) => !packs.includes(name)));
+    for (const name of unmet.needs) {
+      const turnedOff = switchedOff.find((item) => item.pack === name);
+      if (turnedOff) workflows[turnedOff.workflow] = true;
+      else if (!packs.includes(name)) packs.push(name);
+    }
   }
-  for (const carried of carriedPacks({ packs, workflows: current.workflows }, packsNamed(aliases, packs))) {
-    terminal.print(`  ${title(carried.pack, catalog.packs)} comes with ${title(carried.by, catalog.packs)}, so it stays on while ${title(carried.by, catalog.packs)} is on.`);
-  }
-  return packs;
+  for (const item of carried()) terminal.print(`  ${title(item.pack, catalog.packs)} comes with ${title(item.by, catalog.packs)}, so it stays on while ${title(item.by, catalog.packs)} is on.`);
+  for (const item of switchedOff.filter((entry) => workflows[entry.workflow] === false)) terminal.print(`  ${title(item.pack, catalog.packs)} comes with ${title(item.by, catalog.packs)}, so Hedge turns its ${item.workflow} workflow off.`);
+  return { packs, workflows: keptWorkflows(current.workflows, workflows, catalog.packs.map((pack) => pack.manifest)) };
 }
 
 async function askPlan(context: QuestionContext): Promise<StepOutcome> {

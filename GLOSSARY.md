@@ -13,8 +13,12 @@ The public Hedge installer and CLI that puts packs and a profile onto a machine.
 _Avoid_: Core, framework, starter
 
 **Pack**:
-An opt-in bundle of instruction fragments, guides, skills, skill settings, provider config, jobs, and steps that adds one way of working. It is a `pack.json` plus files.
+One of the groups that setup, the site, and `hedge packs` offer: Base, Hub, and Compute. `src/catalog.json` names the parts of each pack: the parts that come with it, and the parts that are switches inside it. A part that the catalog hides, such as Security, is in no pack, and a profile that lists it keeps it.
 _Avoid_: Module, plugin, add-on, extension, group
+
+**Part**:
+One opt-in bundle of instruction fragments, guides, skills, skill settings, provider config, jobs, and steps that adds one way of working: a `pack.json` or `pack.ts` plus files. A profile lists parts by name in `packs`, so a profile keeps working when the catalog moves a part to another pack. Code and older docs call a part a pack, such as "the Slack pack".
+_Avoid_: Module, component, sub-pack
 
 **Base pack**:
 The one pack every user gets.
@@ -65,7 +69,7 @@ One way of working a pack offers, described in one plain sentence. It is on when
 _Avoid_: Feature, capability
 
 **Preset**:
-A named choice of packs and workflows, such as Starter or Everyday, that setup and the page offer.
+A named choice of parts from before the catalog: Starter, Everyday, or Everything. Setup and the site no longer offer one. `hedge setup --preset` still takes the three, so a command copied before keeps working.
 _Avoid_: Template, bundle
 
 **Model table**:

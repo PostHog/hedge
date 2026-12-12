@@ -10,6 +10,7 @@ import { profileFile } from "../legacy.ts";
 import { knowGitHub } from "./known-hosts.ts";
 import { withoutCredentials } from "../credentials.ts";
 import { releaseIn, releaseRefsAtHead } from "../update.ts";
+import { packCatalog } from "../catalog.ts";
 import { answered, chooseFrom, type Draft } from "./questions.ts";
 import type { Step, StepOutcome } from "./runner.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
@@ -274,7 +275,7 @@ async function makeProfile(context: ProfileContext) {
   const { inferred: _inferred, ...picked } = draft;
   const memorySetting = shareProfile ? { "context.repo": profileRepo } : memory && memory.repo !== shared?.named ? { [memory.key]: memory.repo } : undefined;
   const answers: Partial<ProfileFile> = {
-    ...(existsSync(profileFile(dir)) ? {} : { schema: 1, engine: await enginePin(context), sources: defaultSources, plan: context.defaultPlan, settings: {}, workflows: {} }),
+    ...(existsSync(profileFile(dir)) ? {} : { schema: 1, engine: await enginePin(context), sources: defaultSources, plan: context.defaultPlan, settings: {}, workflows: {}, catalog: packCatalog.revision }),
     ...picked,
     ...(memorySetting ? { settings: { ...draft.settings, ...memorySetting } } : {}),
   };
