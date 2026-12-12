@@ -34,6 +34,7 @@ export type ProfileContext = {
   current?: string;
   packs(): PackManifest[];
   answer(fields: Draft): Promise<void>;
+  signCommits(): Promise<unknown>;
   /** Called once hedge.json holds every answer and is pushed: the draft is no longer needed. */
   saved(dir: string, source: ProfileSource): Promise<void>;
 };
@@ -262,8 +263,9 @@ async function makeProfile(context: ProfileContext) {
 
   if (!found) await checkout(machine, home, dir, profileRepo);
   const target = await saveTarget(machine, dir);
+  await context.signCommits();
   await git(machine, dir, "config", "user.name", login);
-  await git(machine, dir, "config", "user.email", `${login}@users.noreply.github.com`);
+  await git(machine, dir, "config", "user.email", `${await gh("api", "user", "--jq", ".id")}+${login}@users.noreply.github.com`);
   await startFiles(dir, context, same(profileRepo, team) ? org : undefined);
   const started = await untracked(machine, dir, startFileNames);
   if (found && draft.plan === undefined && existsSync(profileFile(dir))) Object.assign(draft, { plan: (await loadProfile(dir)).plan });
@@ -299,12 +301,13 @@ export async function pushAnswers(machine: Machine, dir: string, target: PushTar
     const result = await machine.exec(["git", "-C", dir, ...args]);
     return { ok: result.code === 0, output: result.output };
   };
+  const tracked = async () => (await runGit(["rev-parse", "--verify", "-q", "@{upstream}"])).ok;
   const pushed = await runGit(["push", "-q", ...target.args]);
   if (pushed.ok) return;
-  if (!pushedBehind(pushed.output)) throw pushFailed(dir, pushed.output);
+  if (!pushedBehind(pushed.output)) throw pushFailed(dir, pushed.output, await tracked());
   if (!(await rebaseNonProfileChanges(dir, target.remoteRef, runGit))) throw new Error(pushedFirst(dir, committed));
   const retried = await runGit(["push", "-q", ...target.args]);
-  if (!retried.ok) throw pushedBehind(retried.output) ? new Error(pushedFirst(dir, committed)) : pushFailed(dir, retried.output);
+  if (!retried.ok) throw pushedBehind(retried.output) ? new Error(pushedFirst(dir, committed)) : pushFailed(dir, retried.output, await tracked());
 }
 
 async function clonedProfile(machine: Machine, dir: string, login: string) {
@@ -361,11 +364,16 @@ export async function takeFetched(machine: Machine, dir: string) {
   if (!merge) return undefined;
   const fetched = await machine.exec(["git", "-C", dir, "rev-parse", "@{upstream}"]);
   if (fetched.code !== 0) {
-    if ((await machine.exec(["git", "-C", dir, "rev-parse", "--verify", "-q", "HEAD"])).code !== 0) return undefined;
+    if ((await machine.exec(["git", "-C", dir, "rev-parse", "--verify", "-q", "HEAD"])).code !== 0 || (await emptyOrigin(machine, dir))) return undefined;
     throw new Error(`could not find ${merge} of origin in ${dir} after fetching origin: ${withoutCredentials(fetched.output.split("\n").find((line) => line.startsWith("fatal:")) ?? lastLine(fetched.output)).replace(/\.$/, "")}. Run git -C ${dir} pull, then run hedge setup again.`);
   }
   const merged = await machine.exec(["git", "-C", dir, "merge", "-q", "--ff-only", fetched.output.trim()]);
   return merged.code === 0 ? undefined : merged;
+}
+
+async function emptyOrigin(machine: Machine, dir: string) {
+  const heads = await machine.exec(["git", "-C", dir, "ls-remote", "--heads", "origin"]);
+  return heads.code === 0 && heads.output.trim() === "";
 }
 
 export async function saveTarget(machine: Machine, dir: string): Promise<PushTarget> {

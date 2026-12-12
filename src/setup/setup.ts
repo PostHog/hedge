@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { identityAdapter } from "../adapters/identity/adapter.ts";
 import { loadPacks } from "../pack/manifest.ts";
 import { branchRef, cachedSource, fetchSource } from "../pack/sources.ts";
 import { trustClassOf } from "../pack/source-gate.ts";
@@ -33,6 +34,7 @@ export type SetupOptions = {
   fetchSource?: (ref: SourceRef, cacheRoot: string) => Promise<FetchedSource>;
   /** Runs hedge apply with this profile, leaving the skipped steps (pack/id) for a later apply, and prints its report. */
   apply?: (profileDir: string, skip?: string[]) => Promise<number>;
+  signs?: (plan: Plan) => Promise<unknown>;
   /** Runs hedge doctor with this profile and prints its report. */
   doctor?: (profileDir: string) => Promise<number>;
   /** This machine's IANA time zone, which picks a setting's time-zone default. */
@@ -157,6 +159,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
     await context.answer({ ...saved, ...(hasPicks(flags) ? picksFrom(flags, catalog, saved) : {}), plan: flags.plan ?? progress.draft.plan ?? saved.plan, sources, settings: { ...existing.settings, ...progress.draft.settings } });
   };
+  const signs = options.signs ?? ((plan: Plan) => identityAdapter({ engineRoot: options.engineRoot }).apply(plan, { home: options.home, dryRun: false, adopt: [] }));
   const profile = () => profileSteps({
     terminal,
     machine: box,
@@ -168,6 +171,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     ...(machine.profileDir ? { current: machine.profileDir } : {}),
     packs: () => catalog.packs.map((pack) => pack.manifest),
     answer: context.answer,
+    signCommits: () => signs(planFor(context, machine).plan),
     async saved(dir, source) {
       machine.profileDir = dir;
       machine.profileSource = source;
