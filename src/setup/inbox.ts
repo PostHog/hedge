@@ -14,7 +14,7 @@ export function inboxSteps(context: QuestionContext, plan: Pick<Plan, "ai" | "wo
   const workflow = manifest?.workflows?.find((item) => item.id === weekly);
   if (!manifest || !workflow || plan.ai === "codex" || !plan.workflows.some((state) => state.id === weekly)) return [];
   const runnable = (workflow.needs ?? []).every((need) => held[need]);
-  const question: Step = { id: "inbox", title: "Weekly or on demand?", minutes: 0.5, kind: "question", run: () => askCadence(context, runnable) };
+  const question: Step = { id: runnable ? "inbox" : "inbox:without-devbox", title: "Weekly or on demand?", minutes: 0.5, kind: "question", run: () => askCadence(context, runnable) };
   if (!runnable || context.draft.workflows?.[weekly] !== true) return [question];
   const settings = (manifest.settings ?? []).filter((setting) => workflow.offUntilSet?.includes(setting.key));
   return [question, ...settingSteps(context, settings)];

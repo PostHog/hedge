@@ -49,6 +49,8 @@ export type SetupOptions = {
 /** Steps that run again when the command changes an answer: the profile saves it, apply puts it on this machine, and the check confirms it. */
 const answersChanged = ["profile", "apply", "apply-codex", "check"];
 
+const reopen = (done: string[], steps: string[]) => done.filter((id) => !steps.some((step) => id === step || id.startsWith(`${step}:`)));
+
 const checked = (done: string[] = []) => done.some((id) => id === "check" || id.startsWith("check:"));
 
 export const sourceCache = (home: string) => join(home, ".local", "share", "hedge", "sources");
@@ -90,7 +92,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       ...(flags.plan && flags.plan !== saved.plan ? ["plans"] : []),
     ];
     if (reopened.length || Object.entries(fromFlags).some(([key, value]) => saved.settings?.[key] !== value)) reopened.push(...answersChanged);
-    progress.done = progress.done.filter((id) => !reopened.some((step) => id === step || id.startsWith(`${step}:`)));
+    progress.done = reopen(progress.done, reopened);
     if (Object.keys(fromFlags).length && !waitsForTeams(flags, catalog)) {
       Object.assign(progress.draft, answered(progress.draft, fromFlags));
       await remember();
@@ -245,7 +247,8 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       devboxes: machine.devboxes ?? [],
       doctor: () => (machine.profileDir && options.doctor ? options.doctor(machine.profileDir) : Promise.resolve(1)),
     });
-  const steps = () => [...usage.steps(), ...setupSteps(context, machine, options, human, addTeamSources, (codexOnly) => [...profile(), ...applySteps(appliedWhole ? [] : codexOnly)], devbox), later(check())];
+  const steps = () => [...usage.steps(), ...setupSteps(context, machine, savedProfile, options, human, addTeamSources, (codexOnly) => [...profile(), ...applySteps(appliedWhole ? [] : codexOnly)], devbox), later(check())];
+  if (steps().some((step) => step.id === "inbox" && !progress.done.includes(step.id))) progress.done = reopen(progress.done, answersChanged);
   const timings = openTimings(options.home, clock.now(), unfinished);
   let failedStep: string | undefined;
   try {
@@ -315,6 +318,8 @@ function usesTeamPack(context: QuestionContext, machine: KnownMachine) {
   }
 }
 
+type Topology = Pick<Profile, "hub" | "devboxes" | "systems">;
+
 type Devbox = { question: Step; pushed(step: Step): Step; steps(host: string, plan: { ai: DevboxContext["plan"]; models: DevboxContext["models"] }): Step[] };
 
 function planFor(context: QuestionContext, machine: KnownMachine) {
@@ -324,7 +329,7 @@ function planFor(context: QuestionContext, machine: KnownMachine) {
   return { profile, plan: resolve(profile, machine, [...context.catalog.sources, ...profile.sources.filter((ref) => !fetched.has(ref.name)).map(notFetched)]) };
 }
 
-function setupSteps(context: QuestionContext, machine: KnownMachine, options: SetupOptions, human: HumanContext, signedIn: () => Promise<void>, machineSteps: (codexOnly: string[]) => Step[], devbox: Devbox): Step[] {
+function setupSteps(context: QuestionContext, machine: KnownMachine, saved: Topology | undefined, options: SetupOptions, human: HumanContext, signedIn: () => Promise<void>, machineSteps: (codexOnly: string[]) => Step[], devbox: Devbox): Step[] {
   const { profile, plan } = planFor(context, machine);
   const box = human.machine;
   const sshDevbox = !makesOwnDevbox(profile.packs) && (machine.role === "mac" || machine.role === "linux");
@@ -337,7 +342,7 @@ function setupSteps(context: QuestionContext, machine: KnownMachine, options: Se
     humanStep(githubSignIn(box, signedIn), human),
     packsStep(context),
     plansStep(context),
-    ...inboxSteps(context, plan, heldNeeds(profile, machine, new Set(profile.packs))),
+    ...inboxSteps(context, plan, heldNeeds({ ...saved, devboxes: [...(saved?.devboxes ?? []), ...(machine.devboxes ?? [])] }, machine, new Set(profile.packs))),
     ...settingSteps(context, plan.ask),
     ...machineSteps(codexOnly),
     ...plan.human.map((step) => humanStep(packSignIn(step, plan.steps, human, plan.engineRoot), human)).map((step) => (devboxAsked ? later(step) : step)),

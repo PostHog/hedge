@@ -6,7 +6,8 @@ import type { LoadedPack, Need, Plan } from "../pack/types.ts";
 import { parseSetupFlags } from "./flags.ts";
 import { inboxSteps } from "./inbox.ts";
 import type { Catalog, Draft } from "./questions.ts";
-import { isolateGit, tempDirs } from "../testing/git.ts";
+import { git, isolateGit, tempDirs } from "../testing/git.ts";
+import { profilePath } from "./profile.ts";
 import { engineRoot, hedgeSetup, savedAnswers } from "./testing.ts";
 
 isolateGit();
@@ -63,7 +64,7 @@ describe("the PostHog pack asks weekly or on demand", () => {
 
   test("does not offer weekly where no always-on machine can run it, and says why", async () => {
     const asked = setup([]);
-    expect(await asked.run(withPack, noDevbox)).toEqual(["inbox"]);
+    expect(await asked.run(withPack, noDevbox)).toEqual(["inbox:without-devbox"]);
     expect(asked.prompts).toEqual([]);
     expect(asked.output()).toContain("It opens draft pull requests only");
     expect(asked.output()).toContain("  ✓ On demand. Weekly needs an always-on devbox or hub, and your Hedge has none. To fix a report, ask Claude Code to run the posthog-self-driving skill. To run it weekly, add a devbox with hedge devbox add, then run hedge setup again.");
@@ -108,5 +109,18 @@ describe("hedge setup with the PostHog pack", () => {
     expect(result.prompts).not.toContain("Press ↵ for On demand, or type a number: ");
     expect(result.output).toContain("  ✓ On demand. Weekly needs an always-on devbox or hub, and your Hedge has none.");
     expect(savedAnswers(home).workflows).toEqual({ "context-library": true });
+  });
+
+  test("asks again once the saved Hedge lists a Linux devbox, also on a machine that set up before it had one", async () => {
+    const home = temp.make("home-");
+    const first = await hedgeSetup(home, ["--add", "posthog-self-driving", "--plan", "claude"], ["", ""]);
+    expect(first.output).toContain("Weekly needs an always-on devbox or hub, and your Hedge has none.");
+    const answers = join(profilePath(home), "hedge.json");
+    writeFileSync(answers, JSON.stringify({ ...savedAnswers(home), devboxes: ["box1"], systems: { box1: "linux" } }, null, 2));
+    git(profilePath(home), "commit", "-q", "-am", "add a devbox");
+    const result = await hedgeSetup(home, [], ["2", "12", "~/code/app", ""]);
+    expect(result.prompts).toContain("Press ↵ for On demand, or type a number: ");
+    expect(result.output).toContain("  ✓ Weekly. It needs an always-on devbox or hub, which your Hedge has.");
+    expect(savedAnswers(home)).toMatchObject({ workflows: { "self-driving-weekly": true }, settings: { "posthog-self-driving.project": "12", "posthog-self-driving.repo": "~/code/app" } });
   });
 });
