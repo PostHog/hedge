@@ -561,7 +561,7 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     await stopped.admit(mention(root));
     let starts = 0;
     const threads = { start: async () => { starts += 1; return { id: "thread-9", url: urlOf("thread-9") }; }, send: async () => true, title: async () => "Title" };
-    const here = rig([said(root, "why?")], { statePath, launch: launchHere(threads, () => ({ critical: false }) as never) });
+    const here = rig([said(root, "why?")], { statePath, launch: launchHere(threads, () => ({ critical: false }) as never, temp.make("home-")) });
 
     here.later(60_000);
     await here.source.retry();

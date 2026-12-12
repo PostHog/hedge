@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { resolvedSettings } from "../../base/lib/settings.ts";
+import { slackStarted } from "../../base/lib/slack-started.ts";
 import { answeredCap, matchThread, t3CliRunner, withT3Session, type ShellThread } from "../../base/lib/t3/index.ts";
 import { sameThread, validEvent, type Env, type LedgerEvent, type ModeGrant, type RepoGrant } from "./decision-ledger.ts";
 import { normalized } from "./proof-answers.ts";
@@ -199,17 +200,48 @@ export type ThreadMode = { of: (repository?: string) => ResolvedMode };
 
 export const noGrant: ResolvedMode = { mode: "supervised", from: "no grant for this thread or its repository" };
 
-export function threadMode(own: ResolvedMode | undefined, { events = [] }: { events?: LedgerEvent[] } = {}): ThreadMode {
-  return { of: (repository?: string) => own ?? repoGrantOf(events, repository) ?? noGrant };
+export const slackCeiling: Mode = "auto";
+const heldFromSlack = `held at mode ${slackCeiling}, because Slack started this thread or a thread before it`;
+export const overSlackCeiling = (mode: Mode) => stricter(mode, slackCeiling) !== mode;
+export const slackHeld = (mode: Mode, fromSlack: boolean): Mode => fromSlack ? stricter(mode, slackCeiling) : mode;
+
+export const slackStartedAmong = async (home: string, chain: string[]) => chain.some((await slackStarted(home)).has);
+
+export async function startedFromSlack(home: string, events: LedgerEvent[], thread: string | undefined, threads: ReadThreads): Promise<boolean> {
+  if (!thread || !events.some((event) => event.type === "mode" && overSlackCeiling(event.mode))) return false;
+  const started = await slackStarted(home);
+  return started.size > 0 && (started.has(thread) || (await chainOf(thread, threads)).some(started.has));
+}
+
+export function threadMode(own: ResolvedMode | undefined, { events = [], fromSlack }: { events?: LedgerEvent[]; fromSlack: boolean }): ThreadMode {
+  return {
+    of: (repository?: string) => {
+      const resolved = own ?? repoGrantOf(events, repository) ?? noGrant;
+      const mode = slackHeld(resolved.mode, fromSlack);
+      return mode === resolved.mode ? resolved : { ...resolved, mode, from: `${resolved.from}, ${heldFromSlack}` };
+    },
+  };
+}
+
+export function rememberingThreads(read: ReadThreads): ReadThreads {
+  const seen = new Map<string | undefined, ReturnType<ReadThreads>>();
+  return (thread) => { const known = seen.get(thread) ?? read(thread); seen.set(thread, known); return known; };
+}
+
+export async function threadModeOf(home: string, events: LedgerEvent[], thread: string | undefined, threads: ReadThreads): Promise<ThreadMode> {
+  const listed = rememberingThreads(threads);
+  const own = await grantOf(events, thread, listed);
+  const fromSlack = (!own || overSlackCeiling(own.mode)) && await startedFromSlack(home, events, thread, listed);
+  return threadMode(own, { events, fromSlack });
 }
 
 export type Modes = (repository?: string) => Promise<ResolvedMode>;
 
-export function commandModes(env: Env, ledger: () => Promise<LedgerEvent[]>, threads: ReadThreads): Modes {
+export function commandModes(env: Env, ledger: () => Promise<LedgerEvent[]>, threads: ReadThreads, home: string): Modes {
   const thread = env.T3CODE_THREAD_ID || undefined;
-  let read: Promise<{ events: LedgerEvent[]; own?: ResolvedMode }> | undefined;
-  const grants = () => read ??= readModeLedger(env, ledger).then(async (events) => ({ events, own: await grantOf(events, thread, threads) }));
-  return async (repository) => { const { events, own } = await grants(); return threadMode(own, { events }).of(repository); };
+  let read: Promise<ThreadMode> | undefined;
+  const mode = () => read ??= readModeLedger(env, ledger).then((events) => threadModeOf(home, events, thread, threads));
+  return async (repository) => (await mode()).of(repository);
 }
 
 const strictness = (mode: Mode) => modes.indexOf(mode);

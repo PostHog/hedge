@@ -12,7 +12,7 @@ import type { ThreadWord } from "./proof-answers.ts";
 
 const disclosure = "Full merges pull requests in every repository this scope covers on its own, also where a repository wants your approval for each one.";
 
-const modeOf = async (events: LedgerEvent[], threads: ShellThread[], at: string, repository?: string) => threadMode(await grantOf(events, at, async () => threads)).of(repository);
+const modeOf = async (events: LedgerEvent[], threads: ShellThread[], at: string, repository?: string) => threadMode(await grantOf(events, at, async () => threads), { fromSlack: false }).of(repository);
 
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
@@ -109,14 +109,14 @@ describe("where a mode comes from", () => {
 });
 
 describe("the mode of a proof or decision command", () => {
-  const modesIn = (home: string, env: Env, threads: () => Promise<ShellThread[]>) => commandModes({ ...env, T3CODE_THREAD_ID: "lane" }, () => localLedger(home).read(), threads);
+  const modesIn = (home: string, env: Env, threads: () => Promise<ShellThread[]>) => commandModes({ ...env, T3CODE_THREAD_ID: "lane" }, () => localLedger(home).read(), threads, home);
 
   test("goes by the thread's grant, never by a mode the settings the environment names bring in", async () => {
     const env = settings({ "pull-requests.mode": "full", "pull-requests.repoModes": "own/tools=full", "pull-requests.autonomy": "end", "pull-requests.threadMode": "full" });
     expect((await modesIn(ledgerHome([grant("supervised", "lane")]), env, async () => [thread("lane")])()).mode).toBe("supervised");
     expect((await modesIn(ledgerHome([]), env, async () => [thread("lane")])("own/tools")).mode).toBe("supervised");
     const unreadable = ledgerHome("unreadable");
-    await expect(commandModes(env, () => localLedger(unreadable).read(), async () => [])()).rejects.toThrow("No mode: the decision ledger could not be read");
+    await expect(commandModes(env, () => localLedger(unreadable).read(), async () => [], unreadable)()).rejects.toThrow("No mode: the decision ledger could not be read");
   });
 
   test("is read at the first call that asks, kept for the run, and needs no T3 for a thread with its own grant", async () => {
@@ -525,7 +525,7 @@ describe("hedge mode", () => {
       const home = temp.make("bad-row-");
       mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
       writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify(bad)}\n`);
-      expect((await commandModes({ ...env, T3CODE_THREAD_ID: "lane" }, () => localLedger(home).read(), async () => [thread("lane")])("own/tools")).mode).toBe("supervised");
+      expect((await commandModes({ ...env, T3CODE_THREAD_ID: "lane" }, () => localLedger(home).read(), async () => [thread("lane")], home)("own/tools")).mode).toBe("supervised");
     }
   });
 
@@ -918,7 +918,7 @@ describe("hedge mode", () => {
       const run = grantStrict({ ...context([], threads, []), now: () => new Date(cachedAt) });
       await show(run);
       breakLedger(run);
-      await expect(commandModes({ ...run.env, T3CODE_THREAD_ID: "side-fix" }, () => localLedger(run.home).read(), async () => threads)("own/strict")).rejects.toThrow(`No mode: the decision ledger could not be read (${unreadable})`);
+      await expect(commandModes({ ...run.env, T3CODE_THREAD_ID: "side-fix" }, () => localLedger(run.home).read(), async () => threads, run.home)("own/strict")).rejects.toThrow(`No mode: the decision ledger could not be read (${unreadable})`);
     });
   });
 

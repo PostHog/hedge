@@ -1,7 +1,7 @@
 import type { ThreadWord } from "./proof-answers.ts";
 import { fold, gateOverride, isMergeCard, keepOpenChoice, keptOpenSince, live, mergeCardChoice, mergeCardCondition, mergeCardQuestion, namesId, prRef, sameThread, type DecisionState, type Env, type LedgerEvent, type PrRef } from "./decision-ledger.ts";
 import { isTextList, latestGateResult, type GateResult } from "./proof.ts";
-import { grantFor, grantOf, noGrant, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "./mode.ts";
+import { grantFor, grantOf, noGrant, rememberingThreads, slackHeld, startedFromSlack, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "./mode.ts";
 import { normalized } from "./proof-answers.ts";
 import { answeredCap } from "../../base/lib/t3/index.ts";
 
@@ -178,9 +178,13 @@ export const githubApi = (env: Env, signal?: AbortSignal) => async (path: string
   } finally { signal?.removeEventListener("abort", stop); }
 };
 
-export function githubGateIO(env: Env, threads: ReadThreads, api: (path: string) => Promise<unknown>, ledger: () => Promise<LedgerEvent[]>): GateIO {
+export function githubGateIO(env: Env, threads: ReadThreads, api: (path: string) => Promise<unknown>, ledger: () => Promise<LedgerEvent[]>, home: string): GateIO {
   const thread = env.T3CODE_THREAD_ID || undefined;
+  const listed = rememberingThreads(threads);
   let own: Promise<ResolvedMode | undefined> | undefined;
+  let slack: Promise<boolean> | undefined;
+  const granted = (events: LedgerEvent[]) => own ??= grantOf(events, thread, listed);
+  const startedBySlack = (events: LedgerEvent[]) => slack ??= startedFromSlack(home, events, thread, listed);
   let login: Promise<unknown> | undefined;
   return {
     pull: async (repository, pr) => {
@@ -200,15 +204,16 @@ export function githubGateIO(env: Env, threads: ReadThreads, api: (path: string)
       return issue !== undefined && issue.pull_request === undefined;
     },
     ledger,
-    mode: async (repository, events) => {
-      const granted = await (own ??= grantOf(events, thread, threads));
-      return threadMode(granted, { events }).of(repository).mode;
+    mode: async (repository, events) => threadMode(await granted(events), { events, fromSlack: await startedBySlack(events) }).of(repository).mode,
+    grants: async (repository, events) => {
+      const fromSlack = await startedBySlack(events);
+      const held = (mode: Mode | undefined) => mode && slackHeld(mode, fromSlack);
+      return {
+        own: held(thread ? grantFor(events, [thread])?.mode : undefined),
+        granted: held((await granted(events))?.mode),
+        repository: threadMode(undefined, { events, fromSlack }).of(repository),
+      };
     },
-    grants: async (repository, events) => ({
-      own: thread ? grantFor(events, [thread])?.mode : undefined,
-      granted: (await (own ??= grantOf(events, thread, threads)))?.mode,
-      repository: threadMode(undefined, { events }).of(repository),
-    }),
     login: async () => (await (login ??= api("user")) as { login?: string } | undefined)?.login,
     thread,
   };
