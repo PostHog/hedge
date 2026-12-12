@@ -12,8 +12,9 @@ start off. Ask with your question tool, in one call:
     from base64 or hex and run, packages the project lacks, GitHub owners
     outside their list, `pkill -f`, skipped Git hooks, force pushes without
     a lease, pushes to `main`, a push past a PR's review budget that will not
-    carry its last read, an agent's write to the decision ledger, and an
-    agent's `hedge set` of a `guards.` setting. To leave it off, add
+    carry its last read, a PR body that is empty or over 800 words, an
+    agent's write to the decision ledger, and an agent's `hedge set` of a
+    `guards.` setting. To leave it off, add
     `--workflows shell-guards=off`.
   - `package-age`: installs only package versions at least three days old.
     To leave it off, add `--workflows package-age=off`.
