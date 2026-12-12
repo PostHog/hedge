@@ -22,11 +22,11 @@ onLinux("runs a leading hedge in the command with this engine's launcher, though
   expect(served.stdout).toStartWith("Hedge: one setup");
 });
 
-onLinux("gives a service this shell's PATH, HOME, Hedge profile, memory, and XDG folders, though the systemd user manager starts it with its own environment", async () => {
+onLinux("gives a service this shell's PATH, HOME, Hedge profile, memory, XDG folders, and the commit a PostHog server reports, though the systemd user manager starts it with its own environment", async () => {
   const { bin } = stubs();
   const profile = temp.make("profile-");
-  const folders = { HEDGE_PROFILE_DIR: profile, HEDGE_MEMORY_DIR: `${profile}/memory`, XDG_STATE_HOME: `${profile}/state`, XDG_CONFIG_HOME: `${profile}/config` };
-  const served = await heavyWith(folders, bin, roomy, "--service", "preview-a", "--", "sh", "-c", 'command -v bun >/dev/null && echo "$HOME" "$HEDGE_PROFILE_DIR" "$HEDGE_MEMORY_DIR" "$XDG_STATE_HOME" "$XDG_CONFIG_HOME"');
+  const folders = { HEDGE_PROFILE_DIR: profile, HEDGE_MEMORY_DIR: `${profile}/memory`, XDG_STATE_HOME: `${profile}/state`, XDG_CONFIG_HOME: `${profile}/config`, POSTHOG_GIT_COMMIT: "0f392be".padEnd(40, "0") };
+  const served = await heavyWith(folders, bin, roomy, "--service", "preview-a", "--", "sh", "-c", 'command -v bun >/dev/null && echo "$HOME" "$HEDGE_PROFILE_DIR" "$HEDGE_MEMORY_DIR" "$XDG_STATE_HOME" "$XDG_CONFIG_HOME" "$POSTHOG_GIT_COMMIT"');
   expect(served.stdout).toMatch(new RegExp(`^/\\S*home-\\S+ ${Object.values(folders).join(" ")}\n`));
 });
 
