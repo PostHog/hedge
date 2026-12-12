@@ -222,6 +222,10 @@ async function oneByOne(terminal: Terminal, catalog: Catalog, current: { packs: 
     else wanted.push(manifest.name);
   }
   const workflows = { ...current.workflows };
+  for (const name of wanted) {
+    const workflow = switchOf(name)?.workflow;
+    if (workflow && workflows[workflow] === false) workflows[workflow] = true;
+  }
   const carried = () => carriedPacks({ packs, workflows }, packsNamed(aliases, packs));
   const carries = () => carriedPacks({ packs: [...packs, ...wanted], workflows }, []);
   const switchedOff = carries().flatMap((item) => (off.includes(item.pack) && switchOf(item.pack)?.workflow ? [{ ...item, workflow: switchOf(item.pack)!.workflow! }] : []));
