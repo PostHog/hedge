@@ -23,7 +23,6 @@ function engineRemote(tags: string[]) {
     await spawnGit(dir, "init", "-q", "-b", "main");
     writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "engine" }));
     writeFileSync(join(dir, ".gitignore"), "node_modules/\n");
-    writeFileSync(join(dir, "presets.json"), JSON.stringify([{ id: "bare", name: "Bare", blurb: "Base only.", packs: [], workflows: {} }]));
     mkdirSync(join(dir, "templates/profile"), { recursive: true });
     copyFileSync(join(engineRoot, "templates/profile/install.sh"), join(dir, "templates/profile/install.sh"));
     mkdirSync(join(dir, "packs/base"), { recursive: true });
@@ -62,7 +61,7 @@ async function pinSavedBySetup(engineDir: string) {
   const home = temp.make("home-");
   const box = fakeMachine(home);
   const io = scripted(["", ""]);
-  const code = await main(["setup", "--preset", "bare", "--plan", "claude"], { home, engineRoot: engineDir, platform: "linux", print: io.terminal.print, terminal: io.terminal, apply: async () => 0, setup: { machine: box.machine, clock: box.clock, doctor: async () => 0, env: { DO_NOT_TRACK: "1" }, timeZone: "UTC" } });
+  const code = await main(["setup", "--plan", "claude"], { home, engineRoot: engineDir, platform: "linux", print: io.terminal.print, terminal: io.terminal, apply: async () => 0, setup: { machine: box.machine, clock: box.clock, doctor: async () => 0, env: { DO_NOT_TRACK: "1" }, timeZone: "UTC" } });
   if (code !== 0) throw new Error(`hedge setup failed:\n${io.output()}`);
   return (await pushedAnswers(home)).engine;
 }

@@ -3,7 +3,7 @@ import { identityAdapter } from "../adapters/identity/adapter.ts";
 import { loadPacks } from "../pack/manifest.ts";
 import { branchRef, cachedSource, fetchSource } from "../pack/sources.ts";
 import { trustClassOf } from "../pack/source-gate.ts";
-import type { AiPlan, AvailableSource, FetchedSource, KnownMachine, PackSetting, Plan, Preset, Profile, ProfileSource, SetupProgress, SourceRef } from "../pack/types.ts";
+import type { AiPlan, AvailableSource, FetchedSource, KnownMachine, PackSetting, Plan, Profile, ProfileSource, SetupProgress, SourceRef } from "../pack/types.ts";
 import { asDevbox, besideTheHub, divergedFromOrigin, loadMachine, loadProfile, saveMachine, thisMachine } from "../profile/profile.ts";
 import { anchoredProfileSource } from "../profile/profile-source.ts";
 import { resolve } from "../reconciler/resolve.ts";
@@ -424,10 +424,8 @@ function notFetched(ref: SourceRef): FetchedSource {
 
 /** The engine's packs plus each team source this machine has fetched, such as an org's private pack. */
 export async function loadCatalog(engineRoot: string, team: SourceRef[], home: string): Promise<Catalog> {
-  const presets = (await Bun.file(join(engineRoot, "presets.json")).json()) as Preset[];
   const engine: AvailableSource = { ref: { name: "engine", repo: engineRepo, ref: "main" }, dir: engineRoot, packs: await loadPacks(engineRoot) };
   const catalog: Catalog = {
-    presets,
     sources: [engine],
     packs: [...engine.packs],
     teamPacks: [],

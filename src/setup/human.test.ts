@@ -192,7 +192,7 @@ describe("hedge setup sign-ins", () => {
     const result = await hedgeSetup(home, ["--plan", "claude"], ["", "", ""], box, teamSource());
     expect(result.code).toBe(0);
     expect(result.output).toContain("  ✓ You are in the PostHog org, so the Posthog pack is ticked");
-    expect(result.output).toContain("  1) Everyday  Quality gates, Orchestration, Communication, Memory, Posthog (default)");
+    expect(result.output).toContain("  1) Recommended  Quality gates, Orchestration, Communication, Memory, Posthog (default)");
     expect(savedAnswers(home).packs).toEqual(["pull-requests", "orchestration", "communication", "memory", "posthog"]);
     expect(savedAnswers(home).sources.map((source: SourceRef) => source.name)).toEqual(["agent-skills", "mattpocock-skills", "posthog"]);
     expect(box.starts).toContainEqual(["sh", "-c", "coder login"]);
@@ -207,7 +207,7 @@ describe("hedge setup sign-ins", () => {
     const home = temp.make("home-");
     const first = await hedgeSetup(home, ["--plan", "claude"], ["", "", ""], fakeMachine(home, { coder: 1 }, { org: true }), teamSource({}, requiring));
     expect(first.code).toBe(0);
-    expect(first.output).toContain("  1) Everyday  Quality gates, Orchestration, Communication, Memory, Guards, Posthog (default)");
+    expect(first.output).toContain("  1) Recommended  Quality gates, Orchestration, Communication, Memory, Guards, Posthog (default)");
     expect(savedAnswers(home).packs).toEqual(["pull-requests", "orchestration", "communication", "memory", "guards", "posthog"]);
 
     const laterHome = temp.make("home-");
@@ -396,7 +396,7 @@ describe("hedge setup sign-ins", () => {
     const box = fakeMachine(home, {}, { org: true });
     const result = await hedgeSetup(home, ["--non-interactive", "--preset", "everything"], [], box, teamSource());
     expect(result.code).toBe(2);
-    expect(result.output).toContain("  --set orchestration.loops=<value>");
+    expect(result.output).toContain("  --set slack.userId=<value>");
     expect(box.calls.map((call) => call.command.join(" "))).not.toContain("hogli devbox:start");
   });
 

@@ -1,0 +1,41 @@
+{
+  "revision": 1,
+  "groups": [
+    {
+      "id": "base",
+      "name": "Base",
+      "blurb": "Every Hedge: safe agent rules, tuned T3 defaults, quality gates, maps of tickets and side threads, agents that write in your voice, and one memory that every box shares.",
+      "parts": ["base", "pull-requests", "orchestration", "communication", "memory"],
+      "switches": [
+        { "part": "guards", "default": false },
+        { "part": "integrations", "default": false }
+      ]
+    },
+    {
+      "id": "hub",
+      "name": "Hub",
+      "blurb": "An always-on Linux box that links your other boxes and keeps your pack secrets. Slack threads, the MCP gateway, and incident.io paging are switches inside it.",
+      "onHub": true,
+      "parts": ["hub"],
+      "switches": [
+        { "part": "mcp-gateway", "workflow": "mcp-gateway", "default": true },
+        { "part": "slack", "default": false },
+        { "part": "incident-io", "default": false }
+      ]
+    },
+    {
+      "id": "compute",
+      "name": "Compute",
+      "blurb": "Your devboxes are Coder workspaces. It needs a Coder deployment of yours.",
+      "default": false,
+      "parts": ["coder"],
+      "switches": []
+    }
+  ],
+  "hidden": ["security"],
+  "presets": {
+    "starter": { "parts": ["pull-requests"], "workflows": {} },
+    "everyday": { "parts": ["pull-requests", "orchestration", "communication", "memory"], "workflows": {} },
+    "everything": { "parts": ["pull-requests", "orchestration", "communication", "integrations", "memory", "guards", "slack", "incident-io"], "workflows": {} }
+  }
+}

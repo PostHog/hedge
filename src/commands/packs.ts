@@ -5,6 +5,7 @@ import { FlagError, parseSetupFlags } from "../setup/flags.ts";
 import { memoryRepo, namedMemory, newMemoryRepo, shareableProfileOrigin } from "../setup/profile.ts";
 import { catalogAliases, changedPacks, refuseKeptRemoval, settingsFrom, title, unmetNeeds } from "../setup/questions.ts";
 import { activePacks, type ChangeContext, manifests, saveAndApply } from "./change.ts";
+import { catalogOrder, groupOf, isHidden, packCatalog } from "../catalog.ts";
 
 const usage = "hedge packs [--add <pack>]... [--remove <pack>]... [--workflows <id=on|off,...>] [--set <pack.key=value>]...";
 
@@ -17,6 +18,9 @@ export async function packsCommand(args: string[], context: ChangeContext): Prom
   const known = manifests(context);
   const aliases = catalogAliases(context);
   const names = new Set(known.filter((manifest) => manifest.name !== "base").map((manifest) => manifest.name));
+  const partsOf = (name: string) => (known.some((manifest) => manifest.name === name) || aliases.has(name) ? [name] : (packCatalog.groups.find((group) => group.id === name)?.parts ?? [name]));
+  flags.add = flags.add.flatMap(partsOf);
+  flags.remove = flags.remove.flatMap(partsOf);
   for (const name of [...flags.add, ...flags.remove]) {
     if (name === "base") throw new FlagError("the base pack is always on");
     if (!names.has(name) && !aliases.has(name)) throw new FlagError(`no pack named ${name}. Packs: ${[...names].join(", ")}`);
@@ -110,8 +114,7 @@ async function listPacks(context: ChangeContext) {
     if (uncheckedWorkflows.has(workflow.id)) return "not checked";
     return "on";
   };
-  context.print("Your packs:");
-  for (const manifest of manifests(context)) {
+  const printPack = (manifest: ReturnType<typeof manifests>[number]) => {
     const needsSetup = on.has(manifest.name) && failingPacks.has(manifest.name);
     const notChecked = on.has(manifest.name) && !needsSetup && uncheckedPacks.has(manifest.name);
     const mark =
@@ -125,7 +128,18 @@ async function listPacks(context: ChangeContext) {
     const workflows = context.plan.workflows.filter((workflow) => workflow.pack === manifest.name);
     if (on.has(manifest.name) && workflows.length) context.print(`      Workflows: ${workflows.map((workflow) => `${workflow.id} ${workflowState(workflow)}`).join(", ")}`);
     if (on.has(manifest.name)) for (const workflow of manifest.workflows ?? []) if (workflow.risk) context.print(`      Terms note for ${workflow.id}: ${workflow.risk}`);
+  };
+  const all = manifests(context);
+  context.print("Your packs:");
+  for (const group of packCatalog.groups) {
+    const parts = all.filter((manifest) => groupOf(manifest.name)?.id === group.id).sort((left, right) => catalogOrder().indexOf(left.name) - catalogOrder().indexOf(right.name));
+    if (!parts.length) continue;
+    context.print(`${group.name}${group.onHub ? ", on the hub" : ""}: ${group.blurb}`);
+    parts.forEach(printPack);
   }
+  const others = all.filter((manifest) => !groupOf(manifest.name) && (!isHidden(manifest.name) || on.has(manifest.name)));
+  if (others.length) context.print("Other packs:");
+  others.forEach(printPack);
   for (const pack of missing) context.print(`  ! ${pack.name}  is in your profile, but ${pack.reason ?? "its source is not here"}`);
   if (left.failing.length) context.print("Some packs still need setup on this machine. Run hedge doctor to see what is left.");
   if (left.unchecked.length) context.print("Some setup checks did not finish in time. Run hedge doctor to check them.");

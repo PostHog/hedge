@@ -477,20 +477,19 @@ describe("a second hedge setup", () => {
     expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "hub", "memory"], workflows: { "pr-digest": true, "merge-gate": true }, plan: "both" });
   });
 
-  test("re-picking Everything, by flag or in the picker, keeps every workflow the profile turned off", async () => {
-    const sets = ["--set", `orchestration.loops=${JSON.stringify([{ project: "~/code/app", qualityArea: "src/api" }])}`, "--set", "orchestration.digestProject=~/code/app", "--set", "orchestration.ledgerRepo=me/ledger", "--set", "slack.userId=U012ABCDEF"];
-    const kept = { "shell-guards": true, "package-age": true, "context-library": true, "quality-loop": false, "signal-loop": false, "pr-digest": false };
+  test("re-picking Everything by flag, or Recommended in the picker, keeps every workflow the profile turned off", async () => {
+    const kept = { "shell-guards": true, "package-age": true, "context-library": true, maps: false, "side-threads": false };
     const home = temp.make("home-");
     const fewer = ["--remove", "slack", "--remove", "incident-io"];
-    await onMac(home, ["--non-interactive", "--preset", "everything", ...fewer, "--plan", "claude", "--devbox", "skip", ...sets]);
+    await onMac(home, ["--non-interactive", "--preset", "everything", ...fewer, "--plan", "claude", "--devbox", "skip", "--set", "slack.userId=U012ABCDEF"]);
     const io = scripted([]);
-    expect(await main(["packs", "--workflows", "quality-loop=off,signal-loop=off,pr-digest=off"], { home, engineRoot, platform: "darwin", print: io.terminal.print, terminal: io.terminal, apply: async () => 0, setup: { machine: fakeMachine(home).machine } })).toBe(0);
+    expect(await main(["packs", "--workflows", "maps=off,side-threads=off"], { home, engineRoot, platform: "darwin", print: io.terminal.print, terminal: io.terminal, apply: async () => 0, setup: { machine: fakeMachine(home).machine } })).toBe(0);
     expect((await pushedAnswers(home)).workflows).toEqual(kept);
     await onMac(home, ["--non-interactive", "--preset", "everything", ...fewer]);
     expect((await pushedAnswers(home)).workflows).toEqual(kept);
-    const picked = await onMac(home, ["--add", "slack"], ["e", "3", ...Array(16).fill("")]);
-    expect(picked.output).toContain("  3) Everything");
-    expect(await pushedAnswers(home)).toMatchObject({ packs: expect.arrayContaining(["integrations", "slack"]), workflows: kept });
+    const picked = await onMac(home, ["--add", "slack"], ["e", "1", ...Array(16).fill("")]);
+    expect(picked.output).toContain("  1) Recommended");
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "orchestration", "communication", "memory"], workflows: kept });
   });
 
   test("with --preset picks that preset again, in place of the profile's packs", async () => {
@@ -531,7 +530,7 @@ describe("a rerun that changes picks", () => {
   test("one by one keeps the profile's workflow switches", async () => {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--add", "guards", "--workflows", "oom-survival=on", "--plan", "claude", "--devbox", "skip"])).code).toBe(0);
-    const edited = await hedgeSetup(home, ["--add", "communication"], ["e", "4", ...Array(16).fill("")]);
+    const edited = await hedgeSetup(home, ["--add", "communication"], ["e", "2", ...Array(16).fill("")]);
     expect(edited.code).toBe(0);
     expect(await pushedAnswers(home)).toMatchObject({ packs: expect.arrayContaining(["pull-requests", "guards", "communication"]), workflows: { "oom-survival": true } });
   });
@@ -539,11 +538,20 @@ describe("a rerun that changes picks", () => {
   test("one by one turns on a pack that another picked pack needs, by the profile's workflow switches, and names it", async () => {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--add", "hub", "--add", "mcp-gateway", "--add", "security", "--workflows", "mcp-gateway=off", "--plan", "claude", "--devbox", "skip", "--set", "hub.alias=my-hub"])).code).toBe(0);
-    const declineGateway = ["e", "4", ...Array(10).fill(""), "n", ...Array(20).fill("")];
+    const declineGateway = ["e", "2", ...Array(7).fill(""), "n", ...Array(20).fill("")];
     const edited = await hedgeSetup(home, ["--add", "communication"], declineGateway);
     expect(edited.output).toContain("  MCP gateway: The hub signs in to your MCP servers once, and agents on every machine reach them through it.\n  Turn it on? (Y/n) n\n");
     expect([edited.code, edited.output.includes("  Security needs MCP gateway, so it is on too.")]).toEqual([0, true]);
     expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "communication", "hub", "security", "mcp-gateway"]);
+  });
+
+  test("one by one turns the gateway switch off in the Hub group by its workflow, and keeps Hub", async () => {
+    const home = temp.make("home-");
+    const gatewayOn = await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--add", "hub", "--plan", "claude", "--devbox", "skip", "--set", "hub.alias=my-hub"]);
+    expect([gatewayOn.code, gatewayOn.output.includes("The mcp-gateway pack needs this.")]).toEqual([2, true]);
+    const edited = await hedgeSetup(home, ["--add", "communication"], ["e", "2", ...Array(7).fill(""), "n", ...Array(20).fill("")]);
+    expect([edited.code, edited.output.includes("  MCP gateway comes with Hub, so Hedge turns its mcp-gateway workflow off.\n")]).toEqual([0, true]);
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "communication", "hub"], workflows: { "mcp-gateway": false } });
   });
 
   test("one by one says that Coder stays on with the posthog team pack that keeps it, and leaves it to that pack", async () => {
@@ -555,7 +563,7 @@ describe("a rerun that changes picks", () => {
     const org = () => fakeMachine(home, {}, { org: true });
     expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--add", "coder", "--plan", "claude", "--devbox", "skip"], [], org(), fetched)).code).toBe(0);
     expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "posthog", "coder"]);
-    const declineCoder = ["e", "4", ...Array(8).fill(""), "n", ...Array(20).fill("")];
+    const declineCoder = ["e", "2", ...Array(10).fill(""), "n", ...Array(20).fill("")];
     const edited = await hedgeSetup(home, ["--add", "communication"], declineCoder, org(), fetched);
     expect(edited.output).toContain("  Coder: Your devboxes are Coder workspaces, and the hub keeps each one signed in to Coder.\n  Turn it on? (Y/n) n\n");
     expect([edited.code, edited.output.includes("  Coder comes with Posthog, so it stays on while Posthog is on.")]).toEqual([0, true]);
