@@ -7,7 +7,7 @@ import { engineRoot, fakeMachine, scripted } from "../setup/testing.ts";
 import { loadPacks } from "../pack/manifest.ts";
 import type { AvailableSource, SourceRef } from "../pack/types.ts";
 import { devbox, engineSource, resolveEngine, skillSources } from "../testing/packs.ts";
-import { captureHost, hedgeProject, installSpoolPath, installStatePath, packFacts, recordHeartbeat } from "./install.ts";
+import { captureHost, hedgeProject, installSpoolPath, installStatePath, packFacts, recordHeartbeat, workflowNames } from "./install.ts";
 import { captureServer, installState } from "./testing.ts";
 import { takeShareUsageAsk } from "./ask.ts";
 
@@ -242,7 +242,7 @@ describe("hedge share-usage send, the daily heartbeat", () => {
     await hedge(home, ["share-usage", "send"], { env: job, at: "2026-12-13T02:00:00Z" });
     expect(names()).toEqual([["hedge heartbeat"], ["hedge heartbeat"]]);
     expect(events().map((event) => [event.timestamp, event.properties.active])).toEqual([["2026-12-11T23:00:00.000Z", true], ["2026-12-13T02:00:00.000Z", false]]);
-    expect(events()[0]!.properties).toMatchObject({ role: "single", os: "linux", posthog_team_pack: false, slack_paired: false, nodes: 0, packs: expect.arrayContaining(["base", "pull-requests"]) });
+    expect(events()[0]!.properties).toMatchObject({ role: "single", os: "linux", posthog_team_pack: false, slack_paired: false, nodes: 0, packs: expect.arrayContaining(["base", "pull-requests"]), workflows: expect.arrayContaining(["agent-rules", "draft-prs"]) });
   });
 
   test("on the hub, counts each node beside it once", async () => {
@@ -351,7 +351,7 @@ describe("the packs an event names", () => {
   async function teamSource(ref: SourceRef): Promise<AvailableSource> {
     const dir = temp.make("team-");
     mkdirSync(join(dir, "packs", "team-tools"), { recursive: true });
-    writeFileSync(join(dir, "packs", "team-tools", "pack.json"), JSON.stringify({ schema: 1, name: "team-tools", summary: "Team tools." }));
+    writeFileSync(join(dir, "packs", "team-tools", "pack.json"), JSON.stringify({ schema: 1, name: "team-tools", summary: "Team tools.", workflows: [{ id: "team-sync", name: "Team sync", sentence: "Syncs the team.", default: true }] }));
     return { ref, dir, packs: await loadPacks(dir) };
   }
 
@@ -370,6 +370,19 @@ describe("the packs an event names", () => {
   test("keep the engine's pack names and collapse every other pack into one custom entry", async () => {
     expect((await facts({ name: "posthog", repo: "PostHog/fleet-posthog", ref: "main" })).packs).toEqual(["base", "custom", "pull-requests"]);
   });
+
+  test("name each engine workflow that is on, once and sorted, and collapse every other pack's workflows into one custom entry", async () => {
+    const ref = { name: "posthog", repo: "PostHog/fleet-posthog", ref: "main" };
+    const engine = await engineSource();
+    const plan = resolveEngine([engine, ...skillSources(temp.make("skills-"), engine), await teamSource(ref)], { packs: ["pull-requests", "team-tools"], workflows: { "pr-care": false } }, devbox);
+    const on = plan.workflows.filter((workflow) => workflow.active);
+    const names = workflowNames(plan);
+    expect(on.some((workflow) => workflow.pack === "team-tools")).toBe(true);
+    expect(names).toEqual([...new Set(on.map((workflow) => (workflow.pack === "team-tools" ? "custom" : workflow.id)))].sort());
+    expect(names).toContain("draft-prs");
+    expect(names).not.toContain("pr-care");
+    expect(names).not.toContain("team-sync");
+  });
 });
 
 const common = ["distinct_id", "engine_version", "os", "role", "posthog_team_pack", "$lib", "$process_person_profile"];
@@ -377,7 +390,7 @@ const contract: Record<string, string[]> = {
   "hedge setup started": common.filter((key) => key !== "posthog_team_pack"),
   "hedge setup finished": [...common, "packs", "duration_s"],
   "hedge setup failed": [...common, "step"],
-  "hedge heartbeat": [...common, "packs", "slack_paired", "nodes", "active"],
+  "hedge heartbeat": [...common, "packs", "workflows", "slack_paired", "nodes", "active"],
   $identify: ["distinct_id", "engine_version", "os", "role", "$anon_distinct_id", "$lib"],
 };
 
