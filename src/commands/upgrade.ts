@@ -40,9 +40,14 @@ function parseAnswer(args: string[]): Answer {
 async function accept(context: ChangeContext, upgrade: Upgrade, adds: string[], memory: boolean) {
   const parts = [...adds, ...(memory ? ["memory"] : [])];
   if (!parts.length) return decline(context, upgrade);
-  const keptOff = parts.flatMap((part) => (manifests(context).find((manifest) => manifest.name === part)?.workflows ?? []).filter((workflow) => !workflow.default && context.profile.workflows[workflow.id] === true).map((workflow) => `${workflow.id}=off`));
-  const workflows = keptOff.length ? ["--workflows", keptOff.join(",")] : [];
+  const off = Object.keys(keptOff(context, parts)).map((id) => `${id}=off`);
+  const workflows = off.length ? ["--workflows", off.join(",")] : [];
   return packsCommand([...parts.flatMap((part) => ["--add", part]), ...workflows], context, { catalog: upgrade.revision });
+}
+
+function keptOff(context: ChangeContext, parts: string[]) {
+  const workflows = parts.flatMap((part) => manifests(context).find((manifest) => manifest.name === part)?.workflows ?? []);
+  return Object.fromEntries(workflows.filter((workflow) => !workflow.default && context.profile.workflows[workflow.id] === true).map((workflow) => [workflow.id, false]));
 }
 
 async function decline(context: ChangeContext, upgrade: Upgrade) {
@@ -64,9 +69,10 @@ async function preview(context: ChangeContext, upgrade: Upgrade) {
 async function memoryLine(context: ChangeContext) {
   const memory = manifests(context).find((manifest) => manifest.name === "memory");
   const chosen = await chosenMemorySettings(context);
-  const plan = chosen && context.preview({ packs: [...context.profile.packs, "memory"], settings: { ...context.profile.settings, ...chosen } });
+  const plan = chosen && context.preview({ packs: [...context.profile.packs, "memory"], workflows: { ...context.profile.workflows, ...keptOff(context, ["memory"]) }, settings: { ...context.profile.settings, ...chosen } });
   const jobs = plan ? plan.jobs.filter((job) => job.pack === "memory") : (memory?.jobs ?? []).filter((job) => workflowOn(memory, job.workflow));
   const timers = timersFrom(jobs);
+  if (!timers.length) return "Memory is a separate answer. Your profile keeps its syncs off, so it adds no timer on this machine.";
   const intervals = [...new Set(timers.map((timer) => timer.every))];
   const repos = plan ? [...new Set(jobs.flatMap((job) => repoKeys(memory, job.workflow)).map((key) => plan.settings[key]).filter((repo): repo is string => typeof repo === "string" && repo !== ""))] : [];
   const where = repos.length ? spokenList(repos) : "your hedge-memory repo when you have one, else your profile repo when it is private, or else a new private repo";

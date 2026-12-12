@@ -35,12 +35,12 @@ function profileTemplate(settings: Record<string, unknown>) {
   return built;
 }
 
-async function machineWithProfile(settings: Record<string, unknown> = {}) {
+async function machineWithProfile(settings: Record<string, unknown> = {}, role = "linux") {
   const home = await profileTemplate(settings)(temp.make("home-"));
   const remote = join(home, "remote.git");
   const dir = join(home, "profile");
   mkdirSync(join(home, ".config/hedge"), { recursive: true });
-  writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", profileDir: dir }));
+  writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role, profileDir: dir }));
   const elsewhere = async (change: (file: ProfileFile) => ProfileFile) => {
     const other = temp.make("other-");
     await spawnGit(other, "clone", "-q", remote, ".");
@@ -116,6 +116,18 @@ describe("hedge packs --upgrade", () => {
     const before = await scheduled();
     expect((await hedge(home, ["packs", "--upgrade", "accept", "--memory", "yes"])).code).toBe(0);
     expect((await scheduled()).filter((id) => !before.includes(id))).toEqual(["memory-sync"]);
+  });
+
+  test("the Memory line on a hub profile that kept Dream on names only the sync timer, as accepting turns Dream off", async () => {
+    const { home, elsewhere } = await machineWithProfile({ "memory.repo": "/srv/notes.git" }, "hub");
+    await elsewhere((file) => ({ ...file, packs: ["pull-requests", "hub"], workflows: { dream: true } }));
+    expect((await hedge(home, ["packs", "--upgrade"])).output).toContain("Memory is a separate answer. Its timer memory-sync runs every 5 minutes on this machine and syncs /srv/notes.git.");
+  });
+
+  test("the Memory line says it adds no timer when the profile turned both syncs off", async () => {
+    const { home, elsewhere } = await machineWithProfile({ "memory.repo": "/srv/notes.git" });
+    await elsewhere((file) => ({ ...file, workflows: { "shared-memory": false, "context-library": false } }));
+    expect((await hedge(home, ["packs", "--upgrade"])).output).toContain("Memory is a separate answer. Your profile keeps its syncs off, so it adds no timer on this machine.");
   });
 
   test("accept leaves a Memory the profile already has as it is, Dream included, when --memory yes comes with it", async () => {
