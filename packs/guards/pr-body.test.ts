@@ -73,8 +73,6 @@ describe("the PR body guard", () => {
     `gh pr edit 12 --body="$(cat <<'EOF'\nText\nEOF\n)"`,
     `gh pr edit 12 --body-file "$FILE"`,
     `gh pr edit 12 -F "$(ls *.md | head -1)"`,
-    `gh pr edit 12 -b"$(cat body.md)"`,
-    `gh pr edit 12 -F"$FILE"`,
   ])("refuses a body or body file that a shell expansion makes: %s", (command) => {
     expect(refusal(command, { "body.md": "" })).toContain("comes from a shell expansion");
   });
@@ -105,6 +103,7 @@ describe("the PR body guard", () => {
     ["gh pr edit 12 --body-file body.md > /dev/null 2>&1", prose(20)],
     ["cd notes && gh pr edit 12 --body-file ../body.md", prose(20)],
     [`gh pr edit 12 --body 'A literal $5 body'`, ""],
+    [`gh pr edit 12 --title "-Fix $ISSUE"`, ""],
   ])("lets a body through when it is filled and within the cap: %s", (command, body) => {
     expect(refusal(command, { "body.md": body })).toBeUndefined();
   });

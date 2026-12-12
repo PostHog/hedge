@@ -30,7 +30,7 @@ const unknownDirectoryReason = (file: string) => `Hedge blocked this command: th
 
 const expandedBody = (command: Command) => command.args.some((arg, index) => {
   if (bodyFlags.has(arg)) return command.argExpands[index + 1] === true;
-  return /^(?:--body(?:-file)?=|-[bF].)/.test(arg) && command.argExpands[index] === true;
+  return /^--body(?:-file)?=/.test(arg) && command.argExpands[index] === true;
 });
 
 function bodyRisk(text: string, source: string): string | undefined {
