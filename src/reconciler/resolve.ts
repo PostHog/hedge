@@ -408,7 +408,7 @@ function choosePacks(profile: Profile, sources: FetchedSource[], orphans: string
   const available = (name: string) => packs.some((pack) => pack.name === name && pack.available);
   const orphaned = unreachable.length ? [] : carried.filter((move) => move.ahead && available(move.pack) && !available(move.by)).map((move) => move.pack);
   if (orphaned.length) return choosePacks(profile, sources, [...orphans, ...orphaned]);
-  return { order: leaveRoutesToStaff(order, profile.packs), packs, aliases, byOldName: oldNameOnly(aliases, profile.packs) };
+  return { order: leaveRoutesToStaff(order, listed), packs, aliases, byOldName: oldNameOnly(aliases, profile.packs) };
 }
 
 type ChosenPacks = { order: Candidate[]; packs: ResolvedPack[]; aliases: PackAliases; byOldName: ByOldName };

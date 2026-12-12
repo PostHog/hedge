@@ -1049,6 +1049,7 @@ describe("resolve", () => {
         schema: 1,
         name: "posthog",
         summary: "Staff.",
+        aliases: [{ name: "staff-posthog", workflows: ["posthog-tools", "posthog-hub"] }],
         workflows: [flow("posthog-tools"), flow("posthog-hub", { requires: ["mcp-gateway"] })],
         config: [{ provider: "codex", key: "mcp_servers.posthog", value: { url: "https://mcp.posthog.com/mcp" }, workflow: "posthog-tools", unless: ["posthog-hub"] }],
         files: [{ path: "mcp-upstreams/posthog.json", target: ".config/hedge/mcp-gateway/upstreams/posthog.json", workflow: "posthog-hub" }],
@@ -1085,6 +1086,7 @@ describe("resolve", () => {
     };
     expect(owners({ packs: ["gate", "posthog", "posthog-self-driving"] })).toEqual(beside);
     expect(owners({ packs: ["gate", "posthog", "posthog-self-driving"], workflows: { "posthog-mcp": true, "posthog-hub": true } })).toEqual(beside);
+    expect(owners({ packs: ["gate", "staff-posthog", "posthog-self-driving"] })).toEqual(beside);
     expect(owners({ packs: ["posthog", "posthog-self-driving"], workflows: { "posthog-mcp": true } })).toEqual({ ...beside, states: ["posthog:posthog-tools:on", "posthog:posthog-hub:off", "posthog-self-driving:self-driving-weekly:on"], config: ["posthog:codex:mcp_servers.posthog", "posthog-self-driving:claude:env.WEEKLY"], upstreams: [] });
     const unreachable = { ref: { name: "posthog", repo: "staff", ref: "v1" }, error: "unreachable" };
     expect(owners({ packs: ["gate", "posthog", "posthog-self-driving"] }, [...sources.filter((source) => source !== staff), unreachable])).toEqual({ states: ["posthog-self-driving:self-driving-weekly:on"], config: ["posthog-self-driving:claude:env.WEEKLY"], human: [], upstreams: [] });
