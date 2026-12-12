@@ -1,8 +1,8 @@
 import { pendingUpgrade, type Upgrade } from "../catalog.ts";
-import type { PackManifest } from "../pack/types.ts";
+import type { PackJob, PackManifest } from "../pack/types.ts";
 import { saveAnswers } from "../profile/profile.ts";
 import { FlagError } from "../setup/flags.ts";
-import { namedMemory } from "../setup/profile.ts";
+import { memoryDestination, namedMemory } from "../setup/profile.ts";
 import { catalogAliases, title, yesNo } from "../setup/questions.ts";
 import { manifests, type ChangeContext } from "./change.ts";
 import { packsCommand } from "./packs.ts";
@@ -10,7 +10,6 @@ import { packsCommand } from "./packs.ts";
 const usage = "hedge packs --upgrade [accept [--memory yes|no] | decline]";
 const upToDate = "Your packs follow the pack catalog. There is no upgrade to answer.";
 
-/** Shows or answers the question that a newer pack catalog asks of this profile. */
 export async function upgradeCommand(args: string[], context: ChangeContext): Promise<number> {
   const answer = parseAnswer(args);
   const aliases = catalogAliases(context);
@@ -19,9 +18,9 @@ export async function upgradeCommand(args: string[], context: ChangeContext): Pr
   if (answer.kind === "decline") return decline(context, upgrade);
   if (answer.kind === "accept") {
     if (upgrade.memory && answer.memory === undefined) throw new FlagError(`Memory is part of this upgrade, so add --memory yes or --memory no. Usage: ${usage}`);
-    return accept(context, upgrade, upgrade.adds, Boolean(answer.memory));
+    return accept(context, upgrade, upgrade.adds, upgrade.memory && Boolean(answer.memory));
   }
-  for (const line of preview(context, upgrade)) context.print(line);
+  for (const line of await preview(context, upgrade)) context.print(line);
   if (!context.terminal) return printAnswers(context, upgrade), 0;
   const adds = upgrade.adds.length && (await yesNo(context.terminal, `Turn on ${spokenList(titles(upgrade.adds, context))}?`, false)) ? upgrade.adds : [];
   const memory = upgrade.memory && (await yesNo(context.terminal, "Turn on Memory?", false));
@@ -52,22 +51,40 @@ async function decline(context: ChangeContext, upgrade: Upgrade) {
   return 0;
 }
 
-function preview(context: ChangeContext, upgrade: Upgrade) {
+async function preview(context: ChangeContext, upgrade: Upgrade) {
   const lines = ["A pack upgrade waits for your answer."];
   if (upgrade.adds.length) lines.push(`Accepting turns on ${spokenList(titles(upgrade.adds, context))}.`);
   const timers = upgrade.adds.flatMap((part) => timersOf(manifests(context).find((manifest) => manifest.name === part)));
   if (timers.length) lines.push(`Timers that come with them: ${spokenList(timers.map((timer) => `${timer.id} every ${timer.every}`))}.`);
-  if (upgrade.memory) lines.push(memoryLine(context));
+  if (upgrade.memory) lines.push(await memoryLine(context));
   lines.push("Nothing turns off, and no scheduled agent run turns on. Declining keeps every pack as it is, Security included.");
   return lines;
 }
 
-function memoryLine(context: ChangeContext) {
-  const timers = timersOf(manifests(context).find((manifest) => manifest.name === "memory"));
+async function memoryLine(context: ChangeContext) {
+  const memory = manifests(context).find((manifest) => manifest.name === "memory");
+  const chosen = await chosenMemorySettings(context);
+  const plan = chosen && context.preview({ packs: [...context.profile.packs, "memory"], settings: { ...context.profile.settings, ...chosen } });
+  const jobs = plan ? plan.jobs.filter((job) => job.pack === "memory") : (memory?.jobs ?? []).filter((job) => workflowOn(memory, job.workflow));
+  const timers = timersFrom(jobs);
   const intervals = [...new Set(timers.map((timer) => timer.every))];
-  const repo = namedMemory(context.profile.settings).named;
-  const where = typeof repo === "string" && repo ? repo : "your profile repo when it is private, or else a new private repo";
-  return `Memory is a separate answer. Its timers ${spokenList(timers.map((timer) => timer.id))} run every ${spokenList(intervals)} on this machine and sync ${where}.`;
+  const repos = plan ? [...new Set(jobs.flatMap((job) => repoKeys(memory, job.workflow)).map((key) => plan.settings[key]).filter((repo): repo is string => typeof repo === "string" && repo !== ""))] : [];
+  const where = repos.length ? spokenList(repos) : "your hedge-memory repo when you have one, else your profile repo when it is private, or else a new private repo";
+  const [noun, run, sync] = timers.length === 1 ? ["timer", "runs", "syncs"] : ["timers", "run", "sync"];
+  return `Memory is a separate answer. Its ${noun} ${spokenList(timers.map((timer) => timer.id))} ${run} every ${spokenList(intervals)} on this machine and ${sync} ${where}.`;
+}
+
+async function chosenMemorySettings(context: ChangeContext) {
+  if (namedMemory(context.profile.settings).named !== undefined) return {};
+  return await memoryDestination(context.machine, context.profileDir, context.profile.settings).then(
+    (destination) => destination.settings,
+    () => undefined,
+  );
+}
+
+function repoKeys(manifest: PackManifest | undefined, workflow: string | undefined) {
+  const keys = (manifest?.workflows ?? []).find((item) => item.id === workflow)?.settings ?? [];
+  return (manifest?.settings ?? []).filter((setting) => keys.includes(setting.key) && setting.fromContext?.value === "{repo}").map((setting) => setting.key);
 }
 
 function printAnswers(context: ChangeContext, upgrade: Upgrade) {
@@ -79,9 +96,15 @@ function printAnswers(context: ChangeContext, upgrade: Upgrade) {
 const spokenEvery: Record<string, string> = { "5m": "5 minutes", "15m": "15 minutes", "1h": "hour", "1d": "day", "1w": "week" };
 
 function timersOf(manifest: PackManifest | undefined) {
-  if (!manifest) return [];
-  const on = (workflow: string | undefined) => !workflow || (manifest.workflows ?? []).find((item) => item.id === workflow)?.default !== false;
-  return (manifest.jobs ?? []).flatMap((job) => (job.runner !== "t3" && job.schedule.every !== "always" && on(job.workflow) ? [{ id: job.id, every: spokenEvery[job.schedule.every] ?? job.schedule.every }] : []));
+  return timersFrom((manifest?.jobs ?? []).filter((job) => workflowOn(manifest, job.workflow)));
+}
+
+function workflowOn(manifest: PackManifest | undefined, workflow: string | undefined) {
+  return !workflow || (manifest?.workflows ?? []).find((item) => item.id === workflow)?.default !== false;
+}
+
+function timersFrom(jobs: PackJob[]) {
+  return jobs.flatMap((job) => (job.runner !== "t3" && job.schedule.every !== "always" ? [{ id: job.id, every: spokenEvery[job.schedule.every] ?? job.schedule.every }] : []));
 }
 
 const titles = (parts: string[], context: ChangeContext) => parts.map((part) => title(part, context.packs));
