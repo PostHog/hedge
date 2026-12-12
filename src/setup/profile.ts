@@ -125,6 +125,16 @@ export async function memoryRepo(machine: Machine, named: unknown, login?: strin
   return { repo: typeof named === "string" && /:\/\/|@/.test(named) ? named : slug, slug, key, missing, make };
 }
 
+export async function memoryDestination(machine: Machine, profileDir: string, settings: Record<string, unknown>): Promise<{ settings: Record<string, string>; make: (print: (line: string) => void) => Promise<void> }> {
+  const { named, kind } = namedMemory(settings);
+  const existing = await memoryRepo(machine, named, undefined, kind);
+  if (existing) return { settings: existing.repo !== named ? { [existing.key]: existing.repo } : {}, make: existing.make };
+  const profile = await shareableProfileOrigin(machine, profileDir);
+  if (profile) return { settings: { "context.repo": profile }, make: async (print) => print(`✓ Using ${profile} for memory and context`) };
+  const created = await newMemoryRepo(machine);
+  return { settings: { [created.key]: created.repo }, make: created.make };
+}
+
 export async function newMemoryRepo(machine: Machine, login?: string): Promise<MemoryTarget> {
   const { gh, login: signedIn } = github(machine);
   const slug = `${login ?? (await signedIn())}/${memoryRepoName}`;

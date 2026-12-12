@@ -5,8 +5,8 @@ import { main } from "../cli.ts";
 import type { AvailableSource, ProfileFile } from "../pack/types.ts";
 import { defaultSources } from "../setup/defaults.ts";
 import { cachedCheckout, isolateGit, sealCheckout, spawnGit, template, tempDirs } from "../testing/git.ts";
-import { engineSource, resolveEngine } from "../testing/packs.ts";
-import { scripted } from "../setup/testing.ts";
+import { engineSource, resolveEngine, skillSources } from "../testing/packs.ts";
+import { fakeMachine, githubRepo, scripted } from "../setup/testing.ts";
 import { settingsCommand } from "./settings.ts";
 
 isolateGit();
@@ -35,12 +35,12 @@ function profileTemplate(settings: Record<string, unknown>) {
   return built;
 }
 
-async function machineWithProfile(settings: Record<string, unknown> = {}) {
+async function machineWithProfile(settings: Record<string, unknown> = {}, role = "linux") {
   const home = await profileTemplate(settings)(temp.make("home-"));
   const remote = join(home, "remote.git");
   const dir = join(home, "profile");
   mkdirSync(join(home, ".config/hedge"), { recursive: true });
-  writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", profileDir: dir }));
+  writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role, profileDir: dir }));
   const elsewhere = async (change: (file: ProfileFile) => ProfileFile) => {
     const other = temp.make("other-");
     await spawnGit(other, "clone", "-q", remote, ".");
@@ -66,11 +66,11 @@ async function withYieldingPack(home: string) {
   await spawnGit(dir, "push", "-q");
 }
 
-async function hedge(home: string, args: string[], applyCode = 0) {
+async function hedge(home: string, args: string[], applyCode = 0, box?: ReturnType<typeof fakeMachine>) {
   const lines: string[] = [];
   const applied: string[] = [];
   const apply = async (dir: string) => (applied.push(dir), applyCode);
-  const code = await main(args, { home, engineRoot, platform: "linux", print: (line) => lines.push(line), apply });
+  const code = await main(args, { home, engineRoot, platform: "linux", print: (line) => lines.push(line), apply, ...(box ? { setup: { machine: box.machine } } : {}) });
   return { code, output: lines.join("\n"), applied };
 }
 
@@ -78,23 +78,24 @@ describe("hedge packs --upgrade", () => {
   test("without a terminal shows what accepting turns on, asks Memory apart with its timers and repo, and names both answers", async () => {
     const { home, pushed } = await machineWithProfile({ "context.repo": "octo/notes" });
     const before = await pushed();
-    const result = await hedge(home, ["packs", "--upgrade"]);
+    const result = await hedge(home, ["packs", "--upgrade"], 1);
     expect(result.code).toBe(0);
     expect(result.output).toContain("Accepting turns on Orchestration and Communication.");
     expect(result.output).toContain("Memory is a separate answer. Its timers memory-sync and context-sync run every 5 minutes on this machine and sync octo/notes.");
     expect(result.output).toContain("hedge packs --upgrade accept --memory yes");
     expect(result.output).toContain("hedge packs --upgrade decline");
     expect(result.output).toContain("Nothing turns off, and no scheduled agent run turns on.");
-    expect([await pushed(), result.applied]).toEqual([before, []]);
+    expect(await pushed()).toEqual(before);
+    expect(result.output).not.toContain("run hedge apply");
   });
 
-  test("accept turns on the parts through the packs change path, leaves Memory off when the answer is no, and records the revision", async () => {
+  test("accept turns on the parts through the packs change path, applies them here, leaves Memory off when the answer is no, and records the revision", async () => {
     const { home, pushed } = await machineWithProfile();
-    const result = await hedge(home, ["packs", "--upgrade", "accept", "--memory", "no"]);
-    expect(result.code).toBe(0);
+    const result = await hedge(home, ["packs", "--upgrade", "accept", "--memory", "no"], 1);
+    expect(result.code).toBe(1);
     expect(result.output).toContain("✓ Saved your packs in your profile and pushed it.");
+    expect(result.output).toEndWith("The change is saved. Fix what it says above, then run hedge apply.");
     expect(await pushed()).toMatchObject({ packs: ["pull-requests", "orchestration", "communication"], catalog: 1 });
-    expect(result.applied).toHaveLength(1);
     expect((await hedge(home, ["packs", "--upgrade"])).output).toBe("Your packs follow the pack catalog. There is no upgrade to answer.");
   });
 
@@ -104,6 +105,66 @@ describe("hedge packs --upgrade", () => {
     const result = await hedge(home, ["packs", "--upgrade", "accept", "--memory", "yes"]);
     expect([result.code, result.output]).toEqual([0, expect.stringContaining("✓ Saved your packs")]);
     expect(await pushed()).toMatchObject({ packs: ["pull-requests", "hub", "orchestration", "communication", "memory"], workflows: { dream: false, "pr-care": false }, catalog: 1 });
+  });
+
+  test("accept on a hub profile that kept Dream on schedules only the Memory sync, and no model run", async () => {
+    const { home, elsewhere, pushed } = await machineWithProfile({ "memory.repo": "/srv/notes.git" });
+    await elsewhere((file) => ({ ...file, packs: ["pull-requests", "hub"], workflows: { dream: true } }));
+    const engine = await engineSource();
+    const sources = [engine, ...skillSources(temp.make("skills-"), engine)];
+    const scheduled = async () => resolveEngine(sources, await pushed(), { schema: 1, role: "hub", os: "linux" }).jobs.map((job) => job.id);
+    const before = await scheduled();
+    expect((await hedge(home, ["packs", "--upgrade", "accept", "--memory", "yes"])).code).toBe(0);
+    expect((await scheduled()).filter((id) => !before.includes(id))).toEqual(["memory-sync"]);
+  });
+
+  test("the Memory line on a hub profile that kept Dream on names only the sync timer, as accepting turns Dream off", async () => {
+    const { home, elsewhere } = await machineWithProfile({ "memory.repo": "/srv/notes.git" }, "hub");
+    await elsewhere((file) => ({ ...file, packs: ["pull-requests", "hub"], workflows: { dream: true } }));
+    expect((await hedge(home, ["packs", "--upgrade"])).output).toContain("Memory is a separate answer. Its timer memory-sync runs every 5 minutes on this machine and syncs /srv/notes.git.");
+  });
+
+  test("the Memory line says it adds no timer when the profile turned both syncs off", async () => {
+    const { home, elsewhere } = await machineWithProfile({ "memory.repo": "/srv/notes.git" });
+    await elsewhere((file) => ({ ...file, workflows: { "shared-memory": false, "context-library": false } }));
+    expect((await hedge(home, ["packs", "--upgrade"])).output).toContain("Memory is a separate answer. Your profile keeps its syncs off, so it adds no timer on this machine.");
+  });
+
+  test("accept leaves a Memory the profile already has as it is, Dream included, when --memory yes comes with it", async () => {
+    const { home, elsewhere, pushed } = await machineWithProfile({ "memory.repo": "/srv/notes.git" });
+    await elsewhere((file) => ({ ...file, packs: ["pull-requests", "memory"], workflows: { dream: true }, migrations: ["picks-turn-on"] }));
+    const result = await hedge(home, ["packs", "--upgrade", "accept", "--memory", "yes"]);
+    expect(result.code).toBe(0);
+    expect(await pushed()).toMatchObject({ packs: ["pull-requests", "memory", "orchestration", "communication"], workflows: { dream: true }, catalog: 1 });
+  });
+
+  test("the Memory line names each repo its timers sync when the profile names two", async () => {
+    const { home } = await machineWithProfile({ "memory.repo": "octo/memory", "context-library.repo": "octo/library" });
+    expect((await hedge(home, ["packs", "--upgrade"])).output).toContain("Its timers memory-sync and context-sync run every 5 minutes on this machine and sync octo/memory and octo/library.");
+  });
+
+  test("with no repo saved, the Memory line names the hedge-memory repo the person has, and accepting syncs that one", async () => {
+    const { home, pushed } = await machineWithProfile();
+    const box = fakeMachine(home);
+    mkdirSync(githubRepo(home, "nora/hedge-memory"), { recursive: true });
+    expect((await hedge(home, ["packs", "--upgrade"], 0, box)).output).toContain("Memory is a separate answer. Its timer memory-sync runs every 5 minutes on this machine and syncs nora/hedge-memory.");
+    const accepted = await hedge(home, ["packs", "--upgrade", "accept", "--memory", "yes"], 0, box);
+    expect([accepted.code, accepted.output]).toEqual([0, expect.stringContaining("✓ Reusing your repo nora/hedge-memory")]);
+    expect((await pushed()).settings).toEqual({ "memory.repo": "nora/hedge-memory" });
+  });
+
+  test("with no repo saved and none to reuse, the Memory line names the private repo that accepting makes, and the preview makes none", async () => {
+    const { home } = await machineWithProfile();
+    expect((await hedge(home, ["packs", "--upgrade"], 0, fakeMachine(home))).output).toContain("Memory is a separate answer. Its timer memory-sync runs every 5 minutes on this machine and syncs nora/hedge-memory.");
+    expect(existsSync(githubRepo(home, "nora/hedge-memory"))).toBe(false);
+  });
+
+  test("the Memory line says how Hedge picks the repo when GitHub does not answer the lookup", async () => {
+    const { home } = await machineWithProfile();
+    mkdirSync(githubRepo(home, "nora/hedge-memory"), { recursive: true });
+    const result = await hedge(home, ["packs", "--upgrade"], 0, fakeMachine(home, {}, { lookupFails: "nora" }));
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("on this machine and sync your hedge-memory repo when you have one, else your profile repo when it is private, or else a new private repo.");
   });
 
   test("accept needs the Memory answer while Memory is part of the upgrade", async () => {
@@ -118,11 +179,10 @@ describe("hedge packs --upgrade", () => {
   test("decline records only the revision and keeps every pack, Security included", async () => {
     const { home, elsewhere, pushed } = await machineWithProfile();
     await elsewhere((file) => ({ ...file, packs: ["pull-requests", "security"], workflows: { "pr-care": false } }));
-    const result = await hedge(home, ["packs", "--upgrade", "decline"]);
+    const result = await hedge(home, ["packs", "--upgrade", "decline"], 1);
     expect(result.code).toBe(0);
     expect(result.output).toContain("✓ Kept your packs as they are.");
     expect(await pushed()).toMatchObject({ packs: ["pull-requests", "security"], workflows: { "pr-care": false }, catalog: 1 });
-    expect(result.applied).toEqual([]);
   });
 
   test("an answer finds nothing to do once another machine answered first", async () => {

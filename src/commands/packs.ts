@@ -2,7 +2,7 @@ import type { HumanStep, Owned, Plan, ProfileFile } from "../pack/types.ts";
 import { oldNameOnly } from "../pack/aliases.ts";
 import { keptWorkflows, workflowDefaults } from "../profile/profile.ts";
 import { FlagError, parseSetupFlags } from "../setup/flags.ts";
-import { memoryRepo, namedMemory, newMemoryRepo, shareableProfileOrigin } from "../setup/profile.ts";
+import { memoryDestination } from "../setup/profile.ts";
 import { catalogAliases, changedPacks, refuseKeptRemoval, settingsFrom, title, unmetNeeds } from "../setup/questions.ts";
 import { activePacks, type ChangeContext, manifests, saveAndApply } from "./change.ts";
 import { catalogOrder, groupOf, isHidden, packCatalog } from "../catalog.ts";
@@ -46,22 +46,9 @@ export async function packsCommand(args: string[], context: ChangeContext, alsoS
   const addsMemory = flags.add.includes("memory") && packs.includes("memory");
   const readSettings = addsMemory ? savedMemoryKeysRead(context.profile.settings, settings) : [];
   if (addsMemory) {
-    const { named, kind } = namedMemory({ ...context.profile.settings, ...settings });
-    const existing = await memoryRepo(context.machine, named, undefined, kind);
-    if (existing) {
-      await existing.make(context.print);
-      if (existing.repo !== named) settings[existing.key] = existing.repo;
-    } else {
-      const profile = await shareableProfileOrigin(context.machine, context.profileDir);
-      if (profile) {
-        context.print(`✓ Using ${profile} for memory and context`);
-        settings["context.repo"] = profile;
-      } else {
-        const created = await newMemoryRepo(context.machine);
-        await created.make(context.print);
-        settings[created.key] = created.repo;
-      }
-    }
+    const destination = await memoryDestination(context.machine, context.profileDir, { ...context.profile.settings, ...settings });
+    await destination.make(context.print);
+    Object.assign(settings, destination.settings);
   }
   const after = context.preview({ packs, workflows, settings: { ...context.profile.settings, ...settings } }).workflows;
   for (const [id, on] of Object.entries(flags.workflows)) {
