@@ -141,6 +141,7 @@
   "files .agents/skills/mode-supervised",
   "files .agents/skills/modernize-pr",
   "files .agents/skills/orchestration-wayfinder",
+  "files .agents/skills/posthog-self-driving",
   "files .agents/skills/pr-description",
   "files .agents/skills/prototype",
   "files .agents/skills/qa-swarm",
@@ -165,6 +166,8 @@
   "files .agents/skills/usage-brief",
   "files .agents/skills/wayfinder",
   "files .agents/skills/writing-voice",
+  "files .claude/agents/posthog-inbox-writer.md",
+  "files .claude/agents/posthog-inbox.md",
   "files .claude/rules/hedge.md",
   "files .claude/skills/add-hedge-machine",
   "files .claude/skills/audit-prs",
@@ -191,6 +194,7 @@
   "files .claude/skills/mode-supervised",
   "files .claude/skills/modernize-pr",
   "files .claude/skills/orchestration-wayfinder",
+  "files .claude/skills/posthog-self-driving",
   "files .claude/skills/pr-description",
   "files .claude/skills/prototype",
   "files .claude/skills/qa-swarm",
@@ -260,6 +264,7 @@
   "files .gemini/config/skills/mode-supervised",
   "files .gemini/config/skills/modernize-pr",
   "files .gemini/config/skills/orchestration-wayfinder",
+  "files .gemini/config/skills/posthog-self-driving",
   "files .gemini/config/skills/pr-description",
   "files .gemini/config/skills/prototype",
   "files .gemini/config/skills/qa-swarm",
@@ -611,6 +616,7 @@
    "dropped memory job dream: not on a mac",
    "dropped memory step context-upstream: not on darwin",
    "dropped posthog-self-driving file .config/hedge/mcp-gateway/upstreams/posthog.json: not on a mac",
+   "dropped posthog-self-driving job self-driving-weekly: not on a mac",
    "dropped pull-requests job pr-digest: not on a mac",
    "dropped pull-requests job quality-loop: not on a mac",
    "dropped pull-requests job signal-loop: not on a mac",
@@ -632,6 +638,7 @@
    "workflow oom-survival needs devbox",
    "workflow pr-digest needs always-on devbox",
    "workflow quality-loop needs always-on devbox",
+   "workflow self-driving-weekly needs always-on devbox",
    "workflow signal-loop needs always-on devbox"
   ],
   [
@@ -714,6 +721,7 @@
    "dropped slack job slack-trigger: your profile names no hub. Run hedge hub here on the machine that should be the hub.",
    "human hub hub-https-trust",
    "human mcp-gateway mcp-gateway-client",
+   "jobs posthog-self-driving self-driving-weekly",
    "jobs pull-requests pr-digest",
    "jobs pull-requests quality-loop",
    "jobs pull-requests signal-loop",
@@ -723,6 +731,8 @@
    "owners codex:mcp_servers.hedge-hub \"mcp-gateway\"",
    "owners t3:linkedEnvironmentsEnabled \"base\"",
    "settings identity.signer \"ssh\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps hub hub-tunnel",
    "unanswered hub hub.alias",
    "unanswered pull-requests orchestration.digestProject",
@@ -734,6 +744,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -810,6 +821,7 @@
    "jobs hub peers-restore",
    "jobs hub recover",
    "jobs memory dream",
+   "jobs posthog-self-driving self-driving-weekly",
    "jobs pull-requests pr-digest",
    "jobs pull-requests quality-loop",
    "jobs pull-requests signal-loop",
@@ -825,6 +837,8 @@
    "owners t3:linkedEnvironmentsEnabled \"base\"",
    "settings hub.alias \"alpha\"",
    "settings identity.signer \"ssh\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps hub claude-wrapper",
    "steps hub cli-proxy",
    "steps hub hub-https",
@@ -840,6 +854,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -896,6 +911,7 @@
    "dropped mcp-gateway job mail-watch: not on darwin",
    "dropped mcp-gateway job review-wait: not on darwin",
    "dropped memory step context-upstream: not on darwin",
+   "dropped posthog-self-driving job self-driving-weekly: runs on one of your machines only, beta",
    "dropped pull-requests job pr-digest: runs on one of your machines only, beta",
    "dropped pull-requests job quality-loop: runs on one of your machines only, beta",
    "dropped pull-requests job signal-loop: runs on one of your machines only, beta",
@@ -931,6 +947,8 @@
    "owners t3:linkedEnvironmentsEnabled \"base\"",
    "settings hub.alias \"alpha\"",
    "settings identity.signer \"ssh\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps hub claude-wrapper",
    "steps hub cli-proxy",
    "steps hub hub-https",
@@ -946,6 +964,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -1020,6 +1039,7 @@
    "dropped memory job dream: not on a mac",
    "dropped memory step context-upstream: not on darwin",
    "dropped posthog-self-driving file .config/hedge/mcp-gateway/upstreams/posthog.json: not on a mac",
+   "dropped posthog-self-driving job self-driving-weekly: runs on one of your machines only, omega",
    "dropped pull-requests job pr-digest: runs on one of your machines only, omega",
    "dropped pull-requests job quality-loop: runs on one of your machines only, omega",
    "dropped pull-requests job signal-loop: runs on one of your machines only, omega",
@@ -1043,6 +1063,7 @@
    "workflow oom-survival needs devbox",
    "workflow pr-digest needs always-on devbox",
    "workflow quality-loop needs always-on devbox",
+   "workflow self-driving-weekly needs always-on devbox",
    "workflow signal-loop needs always-on devbox"
   ],
   [
@@ -1126,6 +1147,7 @@
    "hub \"omega\"",
    "human hub hub-https-trust",
    "human mcp-gateway mcp-gateway-client",
+   "jobs posthog-self-driving self-driving-weekly",
    "jobs pull-requests pr-digest",
    "jobs pull-requests quality-loop",
    "jobs pull-requests signal-loop",
@@ -1137,6 +1159,8 @@
    "pullsFromHub true",
    "settings hub.alias \"omega\"",
    "settings identity.signer \"ssh\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps hub hub-tunnel",
    "unanswered pull-requests orchestration.digestProject",
    "unanswered pull-requests orchestration.ledgerRepo",
@@ -1147,6 +1171,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -1221,6 +1246,7 @@
    "dropped memory job dream: not on a mac",
    "dropped memory step context-upstream: not on darwin",
    "dropped posthog-self-driving file .config/hedge/mcp-gateway/upstreams/posthog.json: not on a mac",
+   "dropped posthog-self-driving job self-driving-weekly: not on a mac",
    "dropped pull-requests job pr-digest: not on a mac",
    "dropped pull-requests job quality-loop: not on a mac",
    "dropped pull-requests job signal-loop: not on a mac",
@@ -1242,6 +1268,7 @@
    "workflow oom-survival needs devbox",
    "workflow pr-digest needs always-on devbox",
    "workflow quality-loop needs always-on devbox",
+   "workflow self-driving-weekly needs always-on devbox",
    "workflow signal-loop needs always-on devbox"
   ],
   [
@@ -1324,6 +1351,7 @@
    "dropped slack job slack-trigger: your profile names no hub. Run hedge hub here on the machine that should be the hub.",
    "human hub hub-https-trust",
    "human mcp-gateway mcp-gateway-client",
+   "jobs posthog-self-driving self-driving-weekly",
    "jobs pull-requests pr-digest",
    "jobs pull-requests quality-loop",
    "jobs pull-requests signal-loop",
@@ -1333,6 +1361,8 @@
    "owners codex:mcp_servers.hedge-hub \"mcp-gateway\"",
    "owners t3:linkedEnvironmentsEnabled \"base\"",
    "settings identity.signer \"coder\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps hub hub-tunnel",
    "unanswered hub hub.alias",
    "unanswered pull-requests orchestration.digestProject",
@@ -1344,6 +1374,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -1420,6 +1451,7 @@
    "jobs hub peers-restore",
    "jobs hub recover",
    "jobs memory dream",
+   "jobs posthog-self-driving self-driving-weekly",
    "jobs pull-requests pr-digest",
    "jobs pull-requests quality-loop",
    "jobs pull-requests signal-loop",
@@ -1435,6 +1467,8 @@
    "owners t3:linkedEnvironmentsEnabled \"base\"",
    "settings hub.alias \"alpha\"",
    "settings identity.signer \"coder\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps hub claude-wrapper",
    "steps hub cli-proxy",
    "steps hub hub-https",
@@ -1450,6 +1484,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -1506,6 +1541,7 @@
    "dropped mcp-gateway job mail-watch: not on darwin",
    "dropped mcp-gateway job review-wait: not on darwin",
    "dropped memory step context-upstream: not on darwin",
+   "dropped posthog-self-driving job self-driving-weekly: runs on one of your machines only, beta",
    "dropped pull-requests job pr-digest: runs on one of your machines only, beta",
    "dropped pull-requests job quality-loop: runs on one of your machines only, beta",
    "dropped pull-requests job signal-loop: runs on one of your machines only, beta",
@@ -1541,6 +1577,8 @@
    "owners t3:linkedEnvironmentsEnabled \"base\"",
    "settings hub.alias \"alpha\"",
    "settings identity.signer \"coder\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps hub claude-wrapper",
    "steps hub cli-proxy",
    "steps hub hub-https",
@@ -1556,6 +1594,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -1630,6 +1669,7 @@
    "dropped memory job dream: not on a mac",
    "dropped memory step context-upstream: not on darwin",
    "dropped posthog-self-driving file .config/hedge/mcp-gateway/upstreams/posthog.json: not on a mac",
+   "dropped posthog-self-driving job self-driving-weekly: runs on one of your machines only, omega",
    "dropped pull-requests job pr-digest: runs on one of your machines only, omega",
    "dropped pull-requests job quality-loop: runs on one of your machines only, omega",
    "dropped pull-requests job signal-loop: runs on one of your machines only, omega",
@@ -1653,6 +1693,7 @@
    "workflow oom-survival needs devbox",
    "workflow pr-digest needs always-on devbox",
    "workflow quality-loop needs always-on devbox",
+   "workflow self-driving-weekly needs always-on devbox",
    "workflow signal-loop needs always-on devbox"
   ],
   [
@@ -1736,6 +1777,7 @@
    "hub \"omega\"",
    "human hub hub-https-trust",
    "human mcp-gateway mcp-gateway-client",
+   "jobs posthog-self-driving self-driving-weekly",
    "jobs pull-requests pr-digest",
    "jobs pull-requests quality-loop",
    "jobs pull-requests signal-loop",
@@ -1747,6 +1789,8 @@
    "pullsFromHub true",
    "settings hub.alias \"omega\"",
    "settings identity.signer \"coder\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps hub hub-tunnel",
    "unanswered pull-requests orchestration.digestProject",
    "unanswered pull-requests orchestration.ledgerRepo",
@@ -1757,6 +1801,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -1832,6 +1877,7 @@
    "jobs hub peers-renew",
    "jobs hub peers-restore",
    "jobs hub recover",
+   "jobs posthog-self-driving self-driving-weekly",
    "jobs pull-requests pr-digest",
    "jobs pull-requests quality-loop",
    "jobs pull-requests signal-loop",
@@ -1847,6 +1893,8 @@
    "owners t3:linkedEnvironmentsEnabled \"base\"",
    "owners t3:providerInstances.antigravity \"integrations\"",
    "settings identity.signer \"ssh\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps base cargo-git-cli",
    "steps base node-runtime",
    "steps base shell-session",
@@ -1865,6 +1913,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -1940,6 +1989,7 @@
    "jobs hub peers-renew",
    "jobs hub peers-restore",
    "jobs hub recover",
+   "jobs posthog-self-driving self-driving-weekly",
    "jobs pull-requests pr-digest",
    "jobs pull-requests quality-loop",
    "jobs pull-requests signal-loop",
@@ -1955,6 +2005,8 @@
    "owners t3:linkedEnvironmentsEnabled \"base\"",
    "owners t3:providerInstances.antigravity \"integrations\"",
    "settings identity.signer \"ssh\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps base cargo-git-cli",
    "steps base node-runtime",
    "steps base shell-session",
@@ -1973,6 +2025,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -2045,6 +2098,7 @@
    "jobs mcp-gateway mail-watch",
    "jobs mcp-gateway review-wait",
    "jobs memory dream",
+   "jobs posthog-self-driving self-driving-weekly",
    "jobs pull-requests pr-digest",
    "jobs pull-requests quality-loop",
    "jobs pull-requests signal-loop",
@@ -2063,6 +2117,8 @@
    "owners t3:providerInstances.antigravity \"integrations\"",
    "settings hub.alias \"alpha\"",
    "settings identity.signer \"ssh\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps base cargo-git-cli",
    "steps base node-runtime",
    "steps base shell-session",
@@ -2083,6 +2139,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -2116,6 +2173,7 @@
    "dropped hub config codex:model_providers.hedge-proxy: not on a hub",
    "dropped hub human hub-https-trust: not on a hub",
    "dropped hub step hub-tunnel: not on a hub",
+   "dropped posthog-self-driving job self-driving-weekly: runs on one of your machines only, beta",
    "dropped pull-requests job pr-digest: runs on one of your machines only, beta",
    "dropped pull-requests job quality-loop: runs on one of your machines only, beta",
    "dropped pull-requests job signal-loop: runs on one of your machines only, beta",
@@ -2173,6 +2231,8 @@
    "owners t3:providerInstances.antigravity \"integrations\"",
    "settings hub.alias \"alpha\"",
    "settings identity.signer \"ssh\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps base cargo-git-cli",
    "steps base node-runtime",
    "steps base shell-session",
@@ -2193,6 +2253,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -2251,6 +2312,7 @@
    "dropped memory job dream: not on a devbox",
    "dropped memory step context-upstream: not on a devbox",
    "dropped posthog-self-driving file .config/hedge/mcp-gateway/upstreams/posthog.json: not on a devbox",
+   "dropped posthog-self-driving job self-driving-weekly: runs on one of your machines only, omega",
    "dropped pull-requests job pr-digest: runs on one of your machines only, omega",
    "dropped pull-requests job quality-loop: runs on one of your machines only, omega",
    "dropped pull-requests job signal-loop: runs on one of your machines only, omega",
@@ -2285,6 +2347,8 @@
    "owners t3:providerInstances.antigravity \"integrations\"",
    "settings hub.alias \"omega\"",
    "settings identity.signer \"ssh\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps base cargo-git-cli",
    "steps base node-runtime",
    "steps base shell-session",
@@ -2302,6 +2366,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -2379,6 +2444,7 @@
    "jobs hub peers-renew",
    "jobs hub peers-restore",
    "jobs hub recover",
+   "jobs posthog-self-driving self-driving-weekly",
    "jobs pull-requests pr-digest",
    "jobs pull-requests quality-loop",
    "jobs pull-requests signal-loop",
@@ -2397,6 +2463,8 @@
    "reachesHub true",
    "settings hub.alias \"omega\"",
    "settings identity.signer \"ssh\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps base cargo-git-cli",
    "steps base node-runtime",
    "steps base shell-session",
@@ -2414,6 +2482,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -2489,6 +2558,7 @@
    "jobs hub peers-renew",
    "jobs hub peers-restore",
    "jobs hub recover",
+   "jobs posthog-self-driving self-driving-weekly",
    "jobs pull-requests pr-digest",
    "jobs pull-requests quality-loop",
    "jobs pull-requests signal-loop",
@@ -2504,6 +2574,8 @@
    "owners t3:linkedEnvironmentsEnabled \"base\"",
    "owners t3:providerInstances.antigravity \"integrations\"",
    "settings identity.signer \"coder\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps base cargo-git-cli",
    "steps base node-runtime",
    "steps base shell-session",
@@ -2522,6 +2594,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -2597,6 +2670,7 @@
    "jobs hub peers-renew",
    "jobs hub peers-restore",
    "jobs hub recover",
+   "jobs posthog-self-driving self-driving-weekly",
    "jobs pull-requests pr-digest",
    "jobs pull-requests quality-loop",
    "jobs pull-requests signal-loop",
@@ -2612,6 +2686,8 @@
    "owners t3:linkedEnvironmentsEnabled \"base\"",
    "owners t3:providerInstances.antigravity \"integrations\"",
    "settings identity.signer \"coder\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps base cargo-git-cli",
    "steps base node-runtime",
    "steps base shell-session",
@@ -2630,6 +2706,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -2702,6 +2779,7 @@
    "jobs mcp-gateway mail-watch",
    "jobs mcp-gateway review-wait",
    "jobs memory dream",
+   "jobs posthog-self-driving self-driving-weekly",
    "jobs pull-requests pr-digest",
    "jobs pull-requests quality-loop",
    "jobs pull-requests signal-loop",
@@ -2720,6 +2798,8 @@
    "owners t3:providerInstances.antigravity \"integrations\"",
    "settings hub.alias \"alpha\"",
    "settings identity.signer \"coder\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps base cargo-git-cli",
    "steps base node-runtime",
    "steps base shell-session",
@@ -2740,6 +2820,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -2773,6 +2854,7 @@
    "dropped hub config codex:model_providers.hedge-proxy: not on a hub",
    "dropped hub human hub-https-trust: not on a hub",
    "dropped hub step hub-tunnel: not on a hub",
+   "dropped posthog-self-driving job self-driving-weekly: runs on one of your machines only, beta",
    "dropped pull-requests job pr-digest: runs on one of your machines only, beta",
    "dropped pull-requests job quality-loop: runs on one of your machines only, beta",
    "dropped pull-requests job signal-loop: runs on one of your machines only, beta",
@@ -2830,6 +2912,8 @@
    "owners t3:providerInstances.antigravity \"integrations\"",
    "settings hub.alias \"alpha\"",
    "settings identity.signer \"coder\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps base cargo-git-cli",
    "steps base node-runtime",
    "steps base shell-session",
@@ -2850,6 +2934,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -2908,6 +2993,7 @@
    "dropped memory job dream: not on a devbox",
    "dropped memory step context-upstream: not on a devbox",
    "dropped posthog-self-driving file .config/hedge/mcp-gateway/upstreams/posthog.json: not on a devbox",
+   "dropped posthog-self-driving job self-driving-weekly: runs on one of your machines only, omega",
    "dropped pull-requests job pr-digest: runs on one of your machines only, omega",
    "dropped pull-requests job quality-loop: runs on one of your machines only, omega",
    "dropped pull-requests job signal-loop: runs on one of your machines only, omega",
@@ -2942,6 +3028,8 @@
    "owners t3:providerInstances.antigravity \"integrations\"",
    "settings hub.alias \"omega\"",
    "settings identity.signer \"coder\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps base cargo-git-cli",
    "steps base node-runtime",
    "steps base shell-session",
@@ -2959,6 +3047,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -3036,6 +3125,7 @@
    "jobs hub peers-renew",
    "jobs hub peers-restore",
    "jobs hub recover",
+   "jobs posthog-self-driving self-driving-weekly",
    "jobs pull-requests pr-digest",
    "jobs pull-requests quality-loop",
    "jobs pull-requests signal-loop",
@@ -3054,6 +3144,8 @@
    "reachesHub true",
    "settings hub.alias \"omega\"",
    "settings identity.signer \"coder\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps base cargo-git-cli",
    "steps base node-runtime",
    "steps base shell-session",
@@ -3071,6 +3163,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -3143,6 +3236,7 @@
    "dropped memory job dream: not on a linux",
    "dropped memory step context-upstream: not on a linux",
    "dropped posthog-self-driving file .config/hedge/mcp-gateway/upstreams/posthog.json: not on a linux",
+   "dropped posthog-self-driving job self-driving-weekly: not on a linux",
    "dropped pull-requests job pr-digest: not on a linux",
    "dropped pull-requests job quality-loop: not on a linux",
    "dropped pull-requests job signal-loop: not on a linux",
@@ -3167,6 +3261,7 @@
    "workflow oom-survival needs devbox",
    "workflow pr-digest needs always-on devbox",
    "workflow quality-loop needs always-on devbox",
+   "workflow self-driving-weekly needs always-on devbox",
    "workflow signal-loop needs always-on devbox"
   ],
   [
@@ -3246,6 +3341,7 @@
    "human guards earlyoom",
    "human guards git-allowlist",
    "human mcp-gateway mcp-gateway-client",
+   "jobs posthog-self-driving self-driving-weekly",
    "jobs pull-requests pr-digest",
    "jobs pull-requests quality-loop",
    "jobs pull-requests signal-loop",
@@ -3256,6 +3352,8 @@
    "owners t3:linkedEnvironmentsEnabled \"base\"",
    "owners t3:providerInstances.antigravity \"integrations\"",
    "settings identity.signer \"ssh\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps base cargo-git-cli",
    "steps base node-runtime",
    "steps base shell-session",
@@ -3270,6 +3368,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -3342,6 +3441,7 @@
    "dropped memory job dream: not on a linux",
    "dropped memory step context-upstream: not on a linux",
    "dropped posthog-self-driving file .config/hedge/mcp-gateway/upstreams/posthog.json: not on a linux",
+   "dropped posthog-self-driving job self-driving-weekly: runs on one of your machines only, omega",
    "dropped pull-requests job pr-digest: runs on one of your machines only, omega",
    "dropped pull-requests job quality-loop: runs on one of your machines only, omega",
    "dropped pull-requests job signal-loop: runs on one of your machines only, omega",
@@ -3367,6 +3467,7 @@
    "workflow oom-survival needs devbox",
    "workflow pr-digest needs always-on devbox",
    "workflow quality-loop needs always-on devbox",
+   "workflow self-driving-weekly needs always-on devbox",
    "workflow signal-loop needs always-on devbox"
   ],
   [
@@ -3448,6 +3549,7 @@
    "human guards git-allowlist",
    "human mcp-gateway mcp-gateway-client",
    "jobs engine hub-forward",
+   "jobs posthog-self-driving self-driving-weekly",
    "jobs pull-requests pr-digest",
    "jobs pull-requests quality-loop",
    "jobs pull-requests signal-loop",
@@ -3461,6 +3563,8 @@
    "reachesHub true",
    "settings hub.alias \"omega\"",
    "settings identity.signer \"ssh\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps base cargo-git-cli",
    "steps base node-runtime",
    "steps base shell-session",
@@ -3474,6 +3578,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -3545,6 +3650,7 @@
    "jobs mcp-gateway mail-watch",
    "jobs mcp-gateway review-wait",
    "jobs memory dream",
+   "jobs posthog-self-driving self-driving-weekly",
    "jobs pull-requests pr-digest",
    "jobs pull-requests quality-loop",
    "jobs pull-requests signal-loop",
@@ -3562,6 +3668,8 @@
    "owners t3:linkedEnvironmentsEnabled \"base\"",
    "owners t3:providerInstances.antigravity \"integrations\"",
    "settings identity.signer \"ssh\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps base cargo-git-cli",
    "steps base node-runtime",
    "steps base shell-session",
@@ -3583,6 +3691,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -3654,6 +3763,7 @@
    "jobs mcp-gateway mail-watch",
    "jobs mcp-gateway review-wait",
    "jobs memory dream",
+   "jobs posthog-self-driving self-driving-weekly",
    "jobs pull-requests pr-digest",
    "jobs pull-requests quality-loop",
    "jobs pull-requests signal-loop",
@@ -3671,6 +3781,8 @@
    "owners t3:linkedEnvironmentsEnabled \"base\"",
    "owners t3:providerInstances.antigravity \"integrations\"",
    "settings identity.signer \"coder\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps base cargo-git-cli",
    "steps base node-runtime",
    "steps base shell-session",
@@ -3692,6 +3804,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -3767,6 +3880,7 @@
    "jobs hub peers-restore",
    "jobs hub recover",
    "jobs memory dream",
+   "jobs posthog-self-driving self-driving-weekly",
    "jobs pull-requests pr-digest",
    "jobs pull-requests quality-loop",
    "jobs pull-requests signal-loop",
@@ -3781,6 +3895,8 @@
    "owners codex:model_providers.hedge-proxy \"hub\"",
    "owners t3:linkedEnvironmentsEnabled \"base\"",
    "settings identity.signer \"ssh\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps hub claude-wrapper",
    "steps hub cli-proxy",
    "steps hub hub-https",
@@ -3797,6 +3913,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -3872,6 +3989,7 @@
    "jobs hub peers-restore",
    "jobs hub recover",
    "jobs memory dream",
+   "jobs posthog-self-driving self-driving-weekly",
    "jobs pull-requests pr-digest",
    "jobs pull-requests quality-loop",
    "jobs pull-requests signal-loop",
@@ -3886,6 +4004,8 @@
    "owners codex:model_providers.hedge-proxy \"hub\"",
    "owners t3:linkedEnvironmentsEnabled \"base\"",
    "settings identity.signer \"ssh\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps hub claude-wrapper",
    "steps hub cli-proxy",
    "steps hub hub-https",
@@ -3902,6 +4022,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -3977,6 +4098,7 @@
    "jobs hub peers-restore",
    "jobs hub recover",
    "jobs memory dream",
+   "jobs posthog-self-driving self-driving-weekly",
    "jobs pull-requests pr-digest",
    "jobs pull-requests quality-loop",
    "jobs pull-requests signal-loop",
@@ -3991,6 +4113,8 @@
    "owners codex:model_providers.hedge-proxy \"hub\"",
    "owners t3:linkedEnvironmentsEnabled \"base\"",
    "settings identity.signer \"coder\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps hub claude-wrapper",
    "steps hub cli-proxy",
    "steps hub hub-https",
@@ -4007,6 +4131,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -4082,6 +4207,7 @@
    "jobs hub peers-restore",
    "jobs hub recover",
    "jobs memory dream",
+   "jobs posthog-self-driving self-driving-weekly",
    "jobs pull-requests pr-digest",
    "jobs pull-requests quality-loop",
    "jobs pull-requests signal-loop",
@@ -4096,6 +4222,8 @@
    "owners codex:model_providers.hedge-proxy \"hub\"",
    "owners t3:linkedEnvironmentsEnabled \"base\"",
    "settings identity.signer \"coder\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps hub claude-wrapper",
    "steps hub cli-proxy",
    "steps hub hub-https",
@@ -4112,6 +4240,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -4189,6 +4318,7 @@
    "dropped memory job dream: your profile names no hub. Run hedge hub here on the machine that should be the hub.",
    "dropped memory step context-upstream: not on darwin",
    "dropped posthog-self-driving file .config/hedge/mcp-gateway/upstreams/posthog.json: your profile names no hub. Run hedge hub here on the machine that should be the hub.",
+   "dropped posthog-self-driving job self-driving-weekly: runs on one of your machines only, beta",
    "dropped pull-requests job pr-digest: runs on one of your machines only, beta",
    "dropped pull-requests job quality-loop: runs on one of your machines only, beta",
    "dropped pull-requests job signal-loop: runs on one of your machines only, beta",
@@ -4203,6 +4333,8 @@
    "owners codex:mcp_servers.hedge-hub \"mcp-gateway\"",
    "owners t3:linkedEnvironmentsEnabled \"base\"",
    "settings identity.signer \"ssh\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps hub hub-tunnel",
    "unanswered hub hub.alias",
    "unanswered pull-requests orchestration.digestProject",
@@ -4214,6 +4346,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ],
   [
@@ -4291,6 +4424,7 @@
    "dropped memory job dream: not on a mac",
    "dropped memory step context-upstream: not on darwin",
    "dropped posthog-self-driving file .config/hedge/mcp-gateway/upstreams/posthog.json: not on a mac",
+   "dropped posthog-self-driving job self-driving-weekly: runs on one of your machines only, beta",
    "dropped pull-requests job pr-digest: runs on one of your machines only, beta",
    "dropped pull-requests job quality-loop: runs on one of your machines only, beta",
    "dropped pull-requests job signal-loop: runs on one of your machines only, beta",
@@ -4313,6 +4447,8 @@
    "pullsFromHub true",
    "settings hub.alias \"omega\"",
    "settings identity.signer \"ssh\"",
+   "settings posthog-self-driving.project \"12\"",
+   "settings posthog-self-driving.repo \"~/code/app\"",
    "steps hub hub-tunnel",
    "unanswered pull-requests orchestration.digestProject",
    "unanswered pull-requests orchestration.ledgerRepo",
@@ -4323,6 +4459,7 @@
    "workflow oom-survival on",
    "workflow pr-digest on",
    "workflow quality-loop on",
+   "workflow self-driving-weekly on",
    "workflow signal-loop on"
   ]
  ]
