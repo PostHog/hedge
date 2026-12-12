@@ -160,11 +160,11 @@ describe("the install prompt", () => {
     const guide = "https://raw.githubusercontent.com/PostHog/hedge/main/SETUP.md";
     const offer = "offer to make it the hub: run `hedge hub here <SSH name>` on it, with the SSH name that my other machines use for it.";
     const offered = data.packs.filter((pack) => /an always-on Linux hub\./.test(step(installPrompt(data, select(pack.name)), "Find where my Hedge runs") ?? "")).map((pack) => pack.name);
-    expect(offered).toEqual(["slack", "incident-io", "mcp-gateway", "security", "hub"]);
+    expect(offered).toEqual(["slack", "incident-io", "mcp-gateway", "hub"]);
     expect(step(installPrompt(data, select("communication", "memory")), "Find where my Hedge runs")).not.toContain("hedge hub here");
     expect(step(installPrompt(data, select("memory", "slack")), "Find where my Hedge runs")).toContain(`Slack needs an always-on Linux hub. When no hub is named, tell me. When my Hedge runs on a Linux machine that stays on, ${offer} Otherwise offer to set up a hub first with ${guide}. Before a command that adds Slack, run \`hedge hub status\` there, and go on with it only when it names the hub. When \`hedge hub here\` fails, stop and show me what it printed, also when \`hedge hub status\` names the hub after its local commit. When I turn both down, or no hub is named, leave Slack out of every command of this prompt, and stop when no pack is left.`);
-    expect(step(installPrompt(data, select("security")), "Find where my Hedge runs")).toContain("MCP gateway and Security need an always-on Linux hub.");
-    expect(step(installPrompt(data, select("security")), "Find where my Hedge runs")).toContain("leave MCP gateway and Security out of every command of this prompt");
+    expect(step(installPrompt(data, select("slack", "mcp-gateway")), "Find where my Hedge runs")).toContain("Slack and MCP gateway need an always-on Linux hub.");
+    expect(step(installPrompt(data, select("slack", "mcp-gateway")), "Find where my Hedge runs")).toContain("leave Slack and MCP gateway out of every command of this prompt");
     const box = await hubWithHedge();
     expect(await box.hedge(["hub", "here", "my-linux-vm"])).toBe(0);
     expect(await box.hedge(["hub", "status"])).toBe(0);

@@ -84,6 +84,23 @@ describe("hedge packs", () => {
     expect(result.output).toEndWith("Change them with hedge packs [--add <pack>]... [--remove <pack>]... [--workflows <id=on|off,...>] [--set <pack.key=value>]....");
   });
 
+  test("lists the packs in the catalog's groups, Security only once it is on, and takes a group's name such as compute for its parts", async () => {
+    const { home, pushed } = await machineWithProfile();
+    const listed = (await hedge(home, ["packs"])).output;
+    const headers = listed.split("\n").filter((line) => /^[A-Z]/.test(line) && !line.startsWith("Change them"));
+    expect(headers.map((line) => line.split(":")[0])).toEqual(["Your packs", "Base", "Hub, on the hub", "Compute"]);
+    expect(listed.indexOf("  ✓ base  ")).toBeGreaterThan(listed.indexOf("\nBase: "));
+    expect(listed.indexOf("  · coder  ")).toBeGreaterThan(listed.indexOf("\nCompute: "));
+    expect(listed).not.toContain(" security  ");
+
+    expect((await hedge(home, ["packs", "--add", "compute", "--add", "security", "--add", "mcp-gateway"])).code).toBe(0);
+    expect(await pushed()).toMatchObject({ packs: ["pull-requests", "coder", "security", "mcp-gateway"] });
+    const again = (await hedge(home, ["packs"])).output;
+    expect(again.slice(again.indexOf("\nOther packs:"))).toContain("  ✓ security  ");
+    expect((await hedge(home, ["packs", "--remove", "compute"])).code).toBe(0);
+    expect((await pushed()).packs).toEqual(["pull-requests", "security", "mcp-gateway"]);
+  });
+
   test("turns packs and workflows on and off, pushes the profile, and applies here", async () => {
     const { home, pushed } = await machineWithProfile();
     const result = await hedge(home, ["packs", "--add", "communication", "--workflows", "quality-loop=on,pr-care=off"]);

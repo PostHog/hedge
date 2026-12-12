@@ -298,6 +298,7 @@ function checkProfile(file: Record<string, unknown>, path: string): ProfileFile 
   if (!isRecord(file.settings) || !Object.values(file.settings).every((value) => ["string", "number", "boolean"].includes(typeof value) || isEntryList(value))) fail("settings must map keys to text, numbers, true and false, or lists of entries with text fields");
   if (!isRecord(file.workflows) || !Object.values(file.workflows).every((value) => typeof value === "boolean")) fail("workflows must map ids to true or false");
   if (file.migrations !== undefined && !(Array.isArray(file.migrations) && file.migrations.every((item) => typeof item === "string"))) fail("migrations must list names");
+  if (file.catalog !== undefined && !(Number.isInteger(file.catalog) && (file.catalog as number) >= 0)) fail("catalog must be the catalog revision, a whole number");
   if (file.hub !== undefined && !(typeof file.hub === "string" && validHost(file.hub))) fail("hub must be the SSH name of a machine");
   if (file.systems !== undefined && !(isRecord(file.systems) && Object.entries(file.systems).every(([name, os]) => validHost(name) && (os === "darwin" || os === "linux")))) fail("systems must map SSH names to darwin or linux");
   if (file.overrides !== undefined && !isRecord(file.overrides)) fail("overrides must be an object");

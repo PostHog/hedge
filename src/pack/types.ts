@@ -8,7 +8,6 @@ export type SettingValue = string | number | boolean | SettingEntry[];
 export const needValues = ["gh", "devbox", "always-on devbox", "hub", "coder", "posthog-org"] as const;
 export type Need = (typeof needValues)[number];
 
-export type Preset = { id: string; name: string; blurb: string; packs: string[]; hubPacks?: string[]; workflows: Record<string, boolean> };
 
 export type PackSetting = {
   key: string;
@@ -221,6 +220,7 @@ export type ProfileFile = {
   settings: Record<string, SettingValue>;
   workflows: Record<string, boolean>;
   migrations?: string[];
+  catalog?: number;
   devboxes?: string[];
   /** The SSH name of the machine that runs the hub's items. */
   hub?: string;

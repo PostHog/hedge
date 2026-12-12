@@ -9,11 +9,12 @@ import { changelogArtFiles, loadChangelog } from "./changelog.ts";
 import type { ChangelogEntry } from "../page/changelog.ts";
 import { site, type ArtSizes } from "../page/views.ts";
 import { engineSettings, loadPacks } from "../src/pack/manifest.ts";
-import type { Audience, LoadedPack, Need, PackManifest, PackSetting, Preset, Workflow } from "../src/pack/types.ts";
+import type { Audience, LoadedPack, Need, PackManifest, PackSetting, Workflow } from "../src/pack/types.ts";
+import { defaultParts, hubParts, isHidden } from "../src/catalog.ts";
 import { engineRepo, needsHubPacks } from "../src/setup/defaults.ts";
 import { packNamed } from "../src/pack/aliases.ts";
 import { asksAtSetup } from "../src/reconciler/resolve.ts";
-import { catalogAliases, choosablePacks, defaultPreset, filledBySetup, packTitle, type Catalog } from "../src/setup/questions.ts";
+import { catalogAliases, choosablePacks, filledBySetup, packTitle } from "../src/setup/questions.ts";
 
 const engineRoot = join(import.meta.dir, "..");
 const artDir = join(engineRoot, "page/art");
@@ -42,11 +43,10 @@ const visible = (audience: Audience) => (item: { audience?: Audience }) => !item
 export async function pageData({ audience, team = [] }: PageOptions): Promise<PageData> {
   if (audience === "public" && team.length) throw new Error("the public build lists no pack from a private source");
   const engine = await loadPacks(engineRoot);
-  const presets = (await Bun.file(join(engineRoot, "presets.json")).json()) as Preset[];
   const shown = visible(audience);
   const base = engine.filter((pack) => pack.manifest.name === "base").map((pack) => pack.manifest);
   const teamManifests = team.map((pack) => pack.manifest).filter(shown);
-  const manifests = [...base, ...choosablePacks({ presets, packs: engine } as Catalog), ...teamManifests].filter(shown).filter((manifest) => manifest.onSite !== false);
+  const manifests = [...base, ...choosablePacks({ packs: engine }), ...teamManifests].filter(shown).filter((manifest) => manifest.onSite !== false && !isHidden(manifest.name));
   const names = new Set(manifests.map((manifest) => manifest.name));
   const aliases = catalogAliases({ packs: [...engine, ...team] });
   const loaded = new Map([...engine, ...team].map((pack) => [pack.manifest.name, pack.manifest]));
@@ -63,14 +63,13 @@ export async function pageData({ audience, team = [] }: PageOptions): Promise<Pa
   const rank = (name: string) => (name === "base" ? -1 : grouped.includes(name) ? grouped.indexOf(name) : grouped.length);
   const packs = manifests.toSorted((left, right) => rank(left.name) - rank(right.name)).map((manifest) => pagePack(manifest, holds, [...needed(manifest.requires ?? [])].filter((name) => name !== manifest.name), manifest.name === "base", setupNotes[manifest.name], [...loaded.values()].filter(shown)));
   const used = new Set(packs.flatMap((pack) => pack.workflows.flatMap((workflow) => workflow.needs)));
-  const start = presets.find((preset) => preset.id === defaultPreset)!;
   const shownNames = (list: string[]) => list.filter((name) => names.has(name));
   return {
     engineRepo,
     packs,
     teamPacks: shownNames(teamManifests.map((manifest) => manifest.name)),
-    startPacks: shownNames(start.packs),
-    hubStartPacks: shownNames(start.hubPacks ?? []),
+    startPacks: shownNames(defaultParts()),
+    hubStartPacks: shownNames(hubParts()),
     needsHubPacks: [...loaded.keys(), ...aliases.keys()].filter((name) => (names.has(name) || packs.some((pack) => pack.requires.includes(name))) && [...needed([name])].some((need) => hubRooted.has(packNamed(aliases, need)))),
     needLabels: Object.fromEntries(Object.entries(needLabels).filter(([need]) => used.has(need as Need))),
   };

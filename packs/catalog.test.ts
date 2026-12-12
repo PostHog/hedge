@@ -1,7 +1,10 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { needValues, type AvailableSource, type PackManifest, type Preset } from "../src/pack/types.ts";
+import { catalogOrder, defaultParts, hubParts, isHidden, packCatalog, type LegacyPreset } from "../src/catalog.ts";
+import { needValues, type AvailableSource, type PackManifest } from "../src/pack/types.ts";
+import { workflowDefaults } from "../src/profile/profile.ts";
+import { carriedPacks } from "../src/reconciler/resolve.ts";
 import { needsHubPacks } from "../src/setup/defaults.ts";
 import { tempDirs } from "../src/testing/git.ts";
 import { skillSources, devbox, engineSource, resolveEngine } from "../src/testing/packs.ts";
@@ -11,11 +14,9 @@ const temp = tempDirs();
 afterEach(() => temp.cleanup());
 let engine: AvailableSource;
 let manifests: PackManifest[];
-let presets: Preset[];
 beforeAll(async () => {
   engine = await engineSource();
   manifests = engine.packs.map((pack) => pack.manifest);
-  presets = await Bun.file(join(root, "presets.json")).json();
 });
 
 const workflows = () => manifests.flatMap((manifest) => (manifest.workflows ?? []).map((workflow) => ({ ...workflow, pack: manifest.name })));
@@ -37,28 +38,33 @@ describe("the catalog", () => {
     }
   });
 
-  test("offers Starter, Everyday, and Everything, each resolving with every pack it names", () => {
-    expect(presets.map((preset) => preset.id)).toEqual(["starter", "everyday", "everything"]);
+  test("groups every part but the hidden ones in Base, Hub, or Compute, once, and hides Security", () => {
     const names = manifests.map((manifest) => manifest.name);
-    for (const preset of presets) {
-      expect([preset.id, preset.packs.filter((pack) => !names.includes(pack))]).toEqual([preset.id, []]);
-      const offered = workflows().filter((workflow) => workflow.pack === "base" || preset.packs.includes(workflow.pack)).map((workflow) => workflow.id);
-      expect([preset.id, Object.keys(preset.workflows).filter((id) => !offered.includes(id))]).toEqual([preset.id, []]);
-      const plan = resolveEngine([engine, ...skillSources(temp.make("skills-"), engine)], { packs: preset.packs, workflows: preset.workflows }, devbox);
-      expect([preset.id, plan.packs.filter((pack) => !pack.available)]).toEqual([preset.id, []]);
-      const on = new Set(plan.workflows.filter((workflow) => workflow.active).map((workflow) => workflow.id));
-      expect([preset.id, Object.keys(preset.workflows).filter((id) => preset.workflows[id] && !on.has(id))]).toEqual([preset.id, []]);
+    const grouped = catalogOrder();
+    expect(packCatalog.groups.map((group) => group.name)).toEqual(["Base", "Hub", "Compute"]);
+    expect(packCatalog.hidden).toEqual(["security"]);
+    expect(grouped.filter((name, index) => grouped.indexOf(name) !== index)).toEqual([]);
+    expect(names.filter((name) => !grouped.includes(name) && !isHidden(name))).toEqual([]);
+    expect([...grouped, ...packCatalog.hidden].filter((name) => !names.includes(name) || (isHidden(name) && grouped.includes(name)))).toEqual([]);
+  });
+
+  test("puts the parts that need a hub in the Hub group only, and each workflow switch on a part that the group's parts carry", () => {
+    expect(packCatalog.groups.filter((group) => !group.onHub).flatMap((group) => [...group.parts, ...group.switches.map((item) => item.part)]).filter((name) => needsHubPacks.includes(name))).toEqual([]);
+    expect(packCatalog.groups.filter((group) => group.onHub).map((group) => group.id)).toEqual(["hub"]);
+    for (const group of packCatalog.groups) {
+      for (const item of group.switches.filter((each) => each.workflow)) {
+        const carried = carriedPacks({ packs: group.parts, workflows: {} }, group.parts).map((move) => move.pack);
+        expect([item.part, carried.includes(item.part), Object.hasOwn(workflowDefaults(manifests.filter((manifest) => manifest.name === item.part)), item.workflow!)]).toEqual([item.part, true, true]);
+      }
     }
   });
 
-  test("Everything names every pack but Coder, on the first machine or once a hub runs, and each preset's hub packs need a hub", () => {
-    const everything = presets.find((preset) => preset.id === "everything")!;
-    const optional = manifests.map((manifest) => manifest.name).filter((name) => name !== "base" && name !== "coder");
-    expect(presets.filter((preset) => [...preset.packs, ...(preset.hubPacks ?? [])].includes("coder"))).toEqual([]);
-    expect([...everything.packs, ...(everything.hubPacks ?? [])].toSorted()).toEqual(optional.toSorted());
-    for (const preset of presets) {
-      expect([preset.id, (preset.hubPacks ?? []).filter((name) => !needsHubPacks.includes(name))]).toEqual([preset.id, []]);
-      expect([preset.id, preset.packs.filter((name) => needsHubPacks.includes(name))]).toEqual([preset.id, []]);
+  test("the recommended parts and each old preset resolve with every part, and turn on no workflow that is off by default", () => {
+    const recommended: [string, LegacyPreset] = ["recommended", { parts: [...defaultParts(), ...hubParts()], workflows: {} }];
+    for (const [id, preset] of [recommended, ...Object.entries(packCatalog.presets)]) {
+      const plan = resolveEngine([engine, ...skillSources(temp.make("skills-"), engine)], { packs: preset.parts, workflows: preset.workflows }, devbox);
+      expect([id, plan.packs.filter((pack) => !pack.available)]).toEqual([id, []]);
+      expect([id, Object.keys(preset.workflows).filter((workflow) => preset.workflows[workflow])]).toEqual([id, []]);
     }
   });
 
@@ -80,10 +86,10 @@ describe("the catalog", () => {
     expect(plan.files.filter((item) => item.target === ".claude/skills/blast-radius")).toEqual([{ target: ".claude/skills/blast-radius", source: join(root, "packs/base/skills/blast-radius") }]);
   });
 
-  test("turns on each preset's default workflows, and names the need that holds one back", () => {
-    const everyday = presets.find((preset) => preset.id === "everyday")!;
-    const plan = resolveEngine([engine, ...skillSources(temp.make("skills-"), engine)], { packs: everyday.packs, workflows: everyday.workflows }, devbox);
+  test("turns on the recommended default workflows, and names the need that holds one back", () => {
+    const plan = resolveEngine([engine, ...skillSources(temp.make("skills-"), engine)], { packs: defaultParts(), workflows: {} }, devbox);
     const state = (id: string) => plan.workflows.find((workflow) => workflow.id === id);
+    expect(defaultParts()).toEqual(["pull-requests", "orchestration", "communication", "memory"]);
     expect(["maps", "side-threads", "voice", "updates"].map((id) => state(id)?.active)).toEqual([true, true, true, true]);
     expect(state("previews")).toMatchObject({ active: false, reason: "needs coder" });
   });

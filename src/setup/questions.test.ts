@@ -130,7 +130,7 @@ describe("a time-zone default that setup saved before it stopped", () => {
     expect(await unattendedSetup(home, "Europe/Lisbon", { settings: [teamRegion, teamName], set: ["posthog.team=web"] })).toBe(0);
     const pushed = await pushedAnswers(home);
     expect(pushed.settings).toEqual({ "posthog.region": "eu", "posthog.team": "web" });
-    expect(Object.keys(pushed).sort()).toEqual(["engine", "migrations", "packs", "plan", "schema", "settings", "sources", "workflows"]);
+    expect(Object.keys(pushed).sort()).toEqual(["catalog", "engine", "migrations", "packs", "plan", "schema", "settings", "sources", "workflows"]);
   });
 
   test("gives way there too when a devbox setting is pushed after the profile is saved", async () => {
