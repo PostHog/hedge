@@ -9,6 +9,7 @@ import { main } from "./cli.ts";
 import { spawnRunner, type CommandRunner } from "./adapters/run.ts";
 import { engineRoot, fakeMachine, pushedAnswers, scripted } from "./setup/testing.ts";
 import { getShHarness } from "./testing/get-sh.ts";
+import type { Terminal } from "./setup/terminal.ts";
 
 isolateGit();
 const { sandbox } = getShHarness();
@@ -121,17 +122,24 @@ async function updateOnMac(engineRoot: string, profile?: object | string) {
   return { code, output: lines.join("\n") };
 }
 
-async function cliUpdate(engineDir: string, engine: ProfileFile["engine"], home = temp.make("home-"), args: string[] = []) {
+async function cliUpdate(engineDir: string, engine: ProfileFile["engine"], home = temp.make("home-"), args: string[] = [], terminal?: Terminal) {
   const profileDir = temp.make("profile-");
   writeFileSync(join(profileDir, "hedge.json"), JSON.stringify({ schema: 1, engine, sources: [], packs: [], plan: "both", settings: {}, workflows: {} }));
   mkdirSync(join(home, ".config/hedge"), { recursive: true });
   writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "devbox", profileDir }));
   const lines: string[] = [];
-  const code = await main(["update", ...args], { home, engineRoot: engineDir, platform: "linux", env: {}, print: (line) => lines.push(line) });
+  const code = await main(["update", ...args], { home, engineRoot: engineDir, platform: "linux", env: {}, print: (line) => lines.push(line), ...(terminal ? { terminal } : {}) });
   return { code, output: lines.join("\n"), applied: existsSync(join(home, "applied")), version: await Bun.file(join(engineDir, "VERSION")).text() };
 }
 
 describe("hedge update", () => {
+  test("asks the pack upgrade through the new engine only when a person is at the terminal, and fails the update when the answer fails", async () => {
+    const remote = await engineRemote(["v0.1.0", "v0.1.1"]);
+    const engine = { repo: remote, ref: "v0.1.0", channel: "release" } as const;
+    expect((await cliUpdate(await engineCheckout(remote, "v0.1.0"), engine)).code).toBe(0);
+    const asked = await cliUpdate(await engineCheckout(remote, "v0.1.0"), engine, undefined, [], scripted([]).terminal);
+    expect(asked).toMatchObject({ code: 64, applied: true, version: "v0.1.1" });
+  });
   test.each([["--help", 0], ["-h", 0], ["--dry-run", 2], ["--help --dry-run", 2]])("hedge update %s prints the usage, exits %d, and neither moves the engine nor applies", async (flags, exitCode) => {
     const remote = await engineRemote(["v0.1.0", "v0.1.1"]);
     const engineDir = await engineCheckout(remote, "v0.1.0");

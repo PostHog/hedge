@@ -338,8 +338,8 @@ async function runUpdate(args: string[], options: CliOptions) {
     runApply: async () => {
       const newEngine = (args: string[]) => Bun.spawn(["sh", join(options.engineRoot, "hedge"), ...args], { stdio: ["inherit", "inherit", "inherit"], env: { ...Bun.env, HOME: options.home } }).exited;
       const applied = await newEngine(["apply", "--profile", profileDir]);
-      if (applied === 0 && options.tty && process.stdin.isTTY) await newEngine(["packs", "--upgrade"]);
-      return applied;
+      const personAtTerminal = options.terminal !== undefined || (options.tty && process.stdin.isTTY);
+      return applied === 0 && personAtTerminal ? await newEngine(["packs", "--upgrade"]) : applied;
     },
   });
 }

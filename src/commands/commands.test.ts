@@ -98,6 +98,14 @@ describe("hedge packs --upgrade", () => {
     expect((await hedge(home, ["packs", "--upgrade"])).output).toBe("Your packs follow the pack catalog. There is no upgrade to answer.");
   });
 
+  test("accept keeps the off-by-default workflows of the parts it turns on off, also a Dream that a hub profile kept on from before", async () => {
+    const { home, elsewhere, pushed } = await machineWithProfile({ "memory.repo": "/srv/notes.git" });
+    await elsewhere((file) => ({ ...file, packs: ["pull-requests", "hub"], workflows: { dream: true, "pr-care": false } }));
+    const result = await hedge(home, ["packs", "--upgrade", "accept", "--memory", "yes"]);
+    expect([result.code, result.output]).toEqual([0, expect.stringContaining("✓ Saved your packs")]);
+    expect(await pushed()).toMatchObject({ packs: ["pull-requests", "hub", "orchestration", "communication", "memory"], workflows: { dream: false, "pr-care": false }, catalog: 1 });
+  });
+
   test("accept needs the Memory answer while Memory is part of the upgrade", async () => {
     const { home, pushed } = await machineWithProfile();
     const before = await pushed();

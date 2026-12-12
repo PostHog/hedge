@@ -41,7 +41,9 @@ function parseAnswer(args: string[]): Answer {
 async function accept(context: ChangeContext, upgrade: Upgrade, adds: string[], memory: boolean) {
   const parts = [...adds, ...(memory ? ["memory"] : [])];
   if (!parts.length) return decline(context, upgrade);
-  return packsCommand(parts.flatMap((part) => ["--add", part]), context, { catalog: upgrade.revision });
+  const keptOff = parts.flatMap((part) => (manifests(context).find((manifest) => manifest.name === part)?.workflows ?? []).filter((workflow) => !workflow.default && context.profile.workflows[workflow.id] === true).map((workflow) => `${workflow.id}=off`));
+  const workflows = keptOff.length ? ["--workflows", keptOff.join(",")] : [];
+  return packsCommand([...parts.flatMap((part) => ["--add", part]), ...workflows], context, { catalog: upgrade.revision });
 }
 
 async function decline(context: ChangeContext, upgrade: Upgrade) {
