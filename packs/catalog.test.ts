@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { needValues, type AvailableSource, type PackManifest, type Preset } from "../src/pack/types.ts";
 import { needsHubPacks } from "../src/setup/defaults.ts";
@@ -59,6 +60,23 @@ describe("the catalog", () => {
       expect([preset.id, (preset.hubPacks ?? []).filter((name) => !needsHubPacks.includes(name))]).toEqual([preset.id, []]);
       expect([preset.id, preset.packs.filter((name) => needsHubPacks.includes(name))]).toEqual([preset.id, []]);
     }
+  });
+
+  test("every skill that an engine pack's own skill names is a skill some engine pack links", () => {
+    const linked = new Set(manifests.flatMap((manifest) => (manifest.skills ?? []).map((path) => path.split("/").at(-1)!)));
+    const own = engine.packs.flatMap((pack) => (pack.manifest.skills ?? []).filter((path) => !path.includes(":")).map((path) => join(pack.dir, path, "SKILL.md")));
+    const named = own.flatMap((file) => [...readFileSync(file, "utf8").matchAll(/`([a-z0-9-]+)` skill/g)].map((match) => ({ file: file.slice(root.length + 1), skill: match[1]! })));
+    expect(named.length).toBeGreaterThan(0);
+    expect(named.filter((name) => !linked.has(name.skill))).toEqual([]);
+  });
+
+  test("a fresh setup links the blast-radius skill that pr-description requires", () => {
+    const dir = temp.make("skills-");
+    const sources = skillSources(dir, engine);
+    writeFileSync(join(dir, "agent-skills/skills/pull-requests/pr-description/SKILL.md"), "---\nname: pr-description\nmetadata:\n  requires: blast-radius\n---\n");
+    const plan = resolveEngine([engine, ...sources], { packs: ["pull-requests"] }, devbox);
+    expect(plan.dropped.filter((item) => item.item.includes("blast-radius"))).toEqual([]);
+    expect(plan.files.filter((item) => item.target === ".claude/skills/blast-radius")).toEqual([{ target: ".claude/skills/blast-radius", source: join(root, "packs/base/skills/blast-radius") }]);
   });
 
   test("turns on each preset's default workflows, and names the need that holds one back", () => {

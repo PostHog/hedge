@@ -315,7 +315,7 @@ describe("hedge apply", () => {
   test("--dry-run previews without writing machine state", async () => {
     const home = temp.make("home-");
     const result = await hedge(["apply", "--dry-run", "--profile", profileDir()], home);
-    expect(result.output).toContain("Preview: 27 changes to apply. Nothing was written.");
+    expect(result.output).toContain("Preview: 33 changes to apply. Nothing was written.");
     expect(readdirSync(home)).toEqual([]);
   });
 
