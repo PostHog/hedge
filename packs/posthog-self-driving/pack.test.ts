@@ -1,9 +1,12 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { AiPlan, AvailableSource, Profile } from "../../src/pack/types.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { devbox, engineSource, resolveEngine, skillSources } from "../../src/testing/packs.ts";
 
 const temp = tempDirs();
+const read = (path: string) => readFileSync(join(import.meta.dir, path), "utf8");
 afterEach(() => temp.cleanup());
 let engine: AvailableSource;
 beforeAll(async () => (engine = await engineSource()));
@@ -44,5 +47,21 @@ describe("the weekly Inbox fix", () => {
     const codex = planFor({ packs: ["posthog-self-driving"], plan: "codex" });
     expect(codex.dropped).toEqual(expect.arrayContaining(targets.map((target) => `file ${target}: not for plan codex`)));
     expect(codex.plan.files.map((file) => file.target)).toContain(".agents/skills/posthog-self-driving");
+  });
+
+  test("keeps PostHog's tool for the inbox agent alone, and the skill starts both agents by name", () => {
+    const tools = (agent: string) => /^tools: (.+)$/m.exec(read(`agents/${agent}.md`))![1]!.split(", ");
+    expect(tools("posthog-inbox")).toEqual(["mcp__posthog__exec", "mcp__hedge-hub__posthog-exec"]);
+    expect(tools("posthog-inbox-writer").filter((tool) => /posthog|^mcp__/.test(tool))).toEqual([]);
+    const skill = read("skills/posthog-self-driving/SKILL.md");
+    expect([skill.includes("The `posthog-inbox` agent"), skill.includes("Start the `posthog-inbox-writer` agent"), skill.includes("Start the `posthog-inbox` agent")]).toEqual([true, true, true]);
+  });
+
+  test("the setup note names the weekly workflow, its settings, and the draft pull requests it opens", () => {
+    const manifest = JSON.parse(read("pack.json")) as { workflows: Array<{ id: string; settings?: string[] }> };
+    const weekly = manifest.workflows.find((workflow) => workflow.id === "self-driving-weekly")!;
+    const setup = read("SETUP.md");
+    expect([weekly.id, ...weekly.settings!].filter((word) => !setup.includes(`\`${word}\``))).toEqual([]);
+    expect(setup.split("## What this pack does for you")[1]).toContain("draft pull request");
   });
 });

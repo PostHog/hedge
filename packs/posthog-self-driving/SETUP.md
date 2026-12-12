@@ -1,7 +1,7 @@
 # Setup note: PostHog
 
 Read this when the person picks the PostHog pack in step 6. It asks no
-questions unless the person wants Inbox fixes.
+questions.
 
 Hedge adds PostHog's MCP server to Claude Code and Codex. Hedge stores no
 PostHog token: each tool signs in to PostHog on its own, on each machine.
