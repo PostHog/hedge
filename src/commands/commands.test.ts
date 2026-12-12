@@ -6,6 +6,7 @@ import type { AvailableSource, ProfileFile } from "../pack/types.ts";
 import { defaultSources } from "../setup/defaults.ts";
 import { cachedCheckout, isolateGit, sealCheckout, spawnGit, template, tempDirs } from "../testing/git.ts";
 import { engineSource, resolveEngine } from "../testing/packs.ts";
+import { scripted } from "../setup/testing.ts";
 import { settingsCommand } from "./settings.ts";
 
 isolateGit();
@@ -72,6 +73,75 @@ async function hedge(home: string, args: string[], applyCode = 0) {
   const code = await main(args, { home, engineRoot, platform: "linux", print: (line) => lines.push(line), apply });
   return { code, output: lines.join("\n"), applied };
 }
+
+describe("hedge packs --upgrade", () => {
+  test("without a terminal shows what accepting turns on, asks Memory apart with its timers and repo, and names both answers", async () => {
+    const { home, pushed } = await machineWithProfile({ "context.repo": "octo/notes" });
+    const before = await pushed();
+    const result = await hedge(home, ["packs", "--upgrade"]);
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("Accepting turns on Orchestration and Communication.");
+    expect(result.output).toContain("Memory is a separate answer. Its timers memory-sync and context-sync run every 5 minutes on this machine and sync octo/notes.");
+    expect(result.output).toContain("hedge packs --upgrade accept --memory yes");
+    expect(result.output).toContain("hedge packs --upgrade decline");
+    expect(result.output).toContain("Nothing turns off, and no scheduled agent run turns on.");
+    expect([await pushed(), result.applied]).toEqual([before, []]);
+  });
+
+  test("accept turns on the parts through the packs change path, leaves Memory off when the answer is no, and records the revision", async () => {
+    const { home, pushed } = await machineWithProfile();
+    const result = await hedge(home, ["packs", "--upgrade", "accept", "--memory", "no"]);
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("✓ Saved your packs in your profile and pushed it.");
+    expect(await pushed()).toMatchObject({ packs: ["pull-requests", "orchestration", "communication"], catalog: 1 });
+    expect(result.applied).toHaveLength(1);
+    expect((await hedge(home, ["packs", "--upgrade"])).output).toBe("Your packs follow the pack catalog. There is no upgrade to answer.");
+  });
+
+  test("accept keeps the off-by-default workflows of the parts it turns on off, also a Dream that a hub profile kept on from before", async () => {
+    const { home, elsewhere, pushed } = await machineWithProfile({ "memory.repo": "/srv/notes.git" });
+    await elsewhere((file) => ({ ...file, packs: ["pull-requests", "hub"], workflows: { dream: true, "pr-care": false } }));
+    const result = await hedge(home, ["packs", "--upgrade", "accept", "--memory", "yes"]);
+    expect([result.code, result.output]).toEqual([0, expect.stringContaining("✓ Saved your packs")]);
+    expect(await pushed()).toMatchObject({ packs: ["pull-requests", "hub", "orchestration", "communication", "memory"], workflows: { dream: false, "pr-care": false }, catalog: 1 });
+  });
+
+  test("accept needs the Memory answer while Memory is part of the upgrade", async () => {
+    const { home, pushed } = await machineWithProfile();
+    const before = await pushed();
+    const result = await hedge(home, ["packs", "--upgrade", "accept"]);
+    expect(result.code).toBe(2);
+    expect(result.output).toContain("--memory yes or --memory no");
+    expect(await pushed()).toEqual(before);
+  });
+
+  test("decline records only the revision and keeps every pack, Security included", async () => {
+    const { home, elsewhere, pushed } = await machineWithProfile();
+    await elsewhere((file) => ({ ...file, packs: ["pull-requests", "security"], workflows: { "pr-care": false } }));
+    const result = await hedge(home, ["packs", "--upgrade", "decline"]);
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("✓ Kept your packs as they are.");
+    expect(await pushed()).toMatchObject({ packs: ["pull-requests", "security"], workflows: { "pr-care": false }, catalog: 1 });
+    expect(result.applied).toEqual([]);
+  });
+
+  test("an answer finds nothing to do once another machine answered first", async () => {
+    const { home, elsewhere, pushed } = await machineWithProfile();
+    await elsewhere((file) => ({ ...file, catalog: 1 }));
+    const result = await hedge(home, ["packs", "--upgrade", "accept", "--memory", "yes"]);
+    expect([result.code, result.output]).toEqual([0, "Your packs follow the pack catalog. There is no upgrade to answer."]);
+    expect((await pushed()).packs).toEqual(["pull-requests"]);
+  });
+
+  test("in a terminal asks the parts and Memory one by one, and a no to both declines", async () => {
+    const { home, pushed } = await machineWithProfile();
+    const { terminal, prompts } = scripted(["n", "n"]);
+    const code = await main(["packs", "--upgrade"], { home, engineRoot, platform: "linux", print: () => {}, terminal, apply: async () => 0 });
+    expect(code).toBe(0);
+    expect(prompts).toEqual(["Turn on Orchestration and Communication? (y/N) ", "Turn on Memory? (y/N) "]);
+    expect(await pushed()).toMatchObject({ packs: ["pull-requests"], catalog: 1 });
+  });
+});
 
 describe("hedge packs", () => {
   test("lists every pack, marks the ones that are on, and shows their workflows", async () => {

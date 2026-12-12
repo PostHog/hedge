@@ -1,4 +1,4 @@
-import type { HumanStep, Owned, Plan } from "../pack/types.ts";
+import type { HumanStep, Owned, Plan, ProfileFile } from "../pack/types.ts";
 import { oldNameOnly } from "../pack/aliases.ts";
 import { keptWorkflows, workflowDefaults } from "../profile/profile.ts";
 import { FlagError, parseSetupFlags } from "../setup/flags.ts";
@@ -10,7 +10,7 @@ import { catalogOrder, groupOf, isHidden, packCatalog } from "../catalog.ts";
 const usage = "hedge packs [--add <pack>]... [--remove <pack>]... [--workflows <id=on|off,...>] [--set <pack.key=value>]...";
 
 /** Lists the packs, or turns packs and workflows on and off. */
-export async function packsCommand(args: string[], context: ChangeContext): Promise<number> {
+export async function packsCommand(args: string[], context: ChangeContext, alsoSave: Partial<ProfileFile> = {}): Promise<number> {
   const flags = parseSetupFlags(args);
   if (flags.preset !== undefined || flags.plan !== undefined || flags.devbox !== undefined || flags.nonInteractive) throw new FlagError(`usage: ${usage}`);
   if (!flags.add.length && !flags.remove.length && !Object.keys(flags.workflows).length && !Object.keys(flags.set).length) return await listPacks(context), 0;
@@ -68,7 +68,7 @@ export async function packsCommand(args: string[], context: ChangeContext): Prom
     const state = after.find((workflow) => workflow.id === id);
     if (on && state && !state.active && state.reason) context.print(`${id} is on in your profile, but stays off: ${state.reason}.`);
   }
-  return saveAndApply(context, { packs, workflows, settings }, "your packs", readSettings);
+  return saveAndApply(context, { packs, workflows, settings, ...alsoSave }, "your packs", readSettings);
 }
 
 function savedMemoryKeysRead(saved: Record<string, unknown>, given: Record<string, unknown>) {

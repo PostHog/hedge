@@ -6,6 +6,18 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### An older profile gets one question about the new packs
+
+- A profile from before the pack groups gets one question: turn on the
+  Base parts it lacks, and, as its own answer, Memory with its two sync
+  timers and the repo they sync. `hedge update` in a terminal asks at once.
+  Otherwise the next agent session says it waits, and the agent asks in a
+  thread you write in.
+- Answer with `hedge packs --upgrade accept --memory yes|no`, or
+  `hedge packs --upgrade decline`, which keeps every pack, Security
+  included. Hedge asks again only when the pack catalog changes.
+- No upgrade turns on a scheduled agent run.
+
 ### Packs come in groups
 
 - Setup, the site, and `hedge packs` offer packs in groups from one

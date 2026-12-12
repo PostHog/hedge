@@ -2,6 +2,7 @@ import type { LoadedPack, Plan, ProfileFile } from "../pack/types.ts";
 import type { HumanStepsResult } from "../reconciler/apply.ts";
 import { saveAnswers } from "../profile/profile.ts";
 import type { Machine } from "../setup/commands.ts";
+import type { Terminal } from "../setup/terminal.ts";
 
 /** What hedge packs, hedge settings and hedge set work on: the profile on this machine and every pack its sources offer. */
 export type ChangeContext = {
@@ -15,6 +16,7 @@ export type ChangeContext = {
   print(line: string): void;
   apply(): Promise<number>;
   humanLeft?: () => Promise<HumanStepsResult>;
+  terminal?: Terminal;
 };
 
 /** Commits and pushes the change, then applies it here; other machines take it at their next update. */
