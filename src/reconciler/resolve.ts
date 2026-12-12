@@ -408,7 +408,7 @@ function choosePacks(profile: Profile, sources: FetchedSource[], orphans: string
   const available = (name: string) => packs.some((pack) => pack.name === name && pack.available);
   const orphaned = unreachable.length ? [] : carried.filter((move) => move.ahead && available(move.pack) && !available(move.by)).map((move) => move.pack);
   if (orphaned.length) return choosePacks(profile, sources, [...orphans, ...orphaned]);
-  return { order: leaveRoutesToStaff(order), packs, aliases, byOldName: oldNameOnly(aliases, profile.packs) };
+  return { order: leaveRoutesToStaff(order, profile.packs), packs, aliases, byOldName: oldNameOnly(aliases, profile.packs) };
 }
 
 type ChosenPacks = { order: Candidate[]; packs: ResolvedPack[]; aliases: PackAliases; byOldName: ByOldName };
@@ -435,8 +435,8 @@ export const carriedPacks = (profile: Pick<Profile, "packs" | "workflows">, list
 
 const staffRoutes = { pack: "posthog-self-driving", by: "posthog", workflows: ["posthog-mcp", "posthog-hub"] };
 
-function leaveRoutesToStaff(order: Candidate[]): Candidate[] {
-  if (!order.some((candidate) => candidate.manifest.name === staffRoutes.by)) return order;
+function leaveRoutesToStaff(order: Candidate[], listed: string[]): Candidate[] {
+  if (!listed.includes(staffRoutes.by)) return order;
   const routed = (item: unknown) => staffRoutes.workflows.includes((item as { workflow?: string } | null)?.workflow ?? "");
   return order.map((candidate) => {
     if (candidate.manifest.name !== staffRoutes.pack) return candidate;

@@ -86,8 +86,7 @@
       "plans": [
         "claude",
         "both"
-      ],
-      "undo": "Run claude mcp logout posthog to remove Claude Code's PostHog sign-in from this machine."
+      ]
     },
     {
       "id": "posthog-sign-in-codex",
@@ -106,8 +105,7 @@
       "plans": [
         "codex",
         "both"
-      ],
-      "undo": "Run codex mcp logout posthog to remove Codex's PostHog sign-in from this machine."
+      ]
     }
   ]
 }

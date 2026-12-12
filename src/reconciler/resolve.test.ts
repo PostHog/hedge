@@ -1056,8 +1056,8 @@ describe("resolve", () => {
       { "mcp-upstreams/posthog.json": upstream },
     );
     const sources = [{ ...engine, packs: engine.packs.filter((pack) => pack.manifest.name !== "posthog") }, gate, staff, withPack(weekly, { "mcp-upstreams/posthog.json": upstream })];
-    const owners = (fields: Partial<Profile>) => {
-      const resolved = plan(fields, mac, sources);
+    const owners = (fields: Partial<Profile>, from: FetchedSource[] = sources) => {
+      const resolved = plan(fields, mac, from);
       return {
         states: resolved.workflows.filter((state) => state.id.startsWith("posthog") || state.id === "self-driving-weekly").map(({ id, pack, active }) => `${pack}:${id}:${active ? "on" : "off"}`),
         config: resolved.config.filter((entry) => entry.key.includes("posthog") || entry.key === "env.WEEKLY").map((entry) => `${entry.pack}:${entry.provider}:${entry.key}`),
@@ -1086,6 +1086,8 @@ describe("resolve", () => {
     expect(owners({ packs: ["gate", "posthog", "posthog-self-driving"] })).toEqual(beside);
     expect(owners({ packs: ["gate", "posthog", "posthog-self-driving"], workflows: { "posthog-mcp": true, "posthog-hub": true } })).toEqual(beside);
     expect(owners({ packs: ["posthog", "posthog-self-driving"], workflows: { "posthog-mcp": true } })).toEqual({ ...beside, states: ["posthog:posthog-tools:on", "posthog:posthog-hub:off", "posthog-self-driving:self-driving-weekly:on"], config: ["posthog:codex:mcp_servers.posthog", "posthog-self-driving:claude:env.WEEKLY"], upstreams: [] });
+    const unreachable = { ref: { name: "posthog", repo: "staff", ref: "v1" }, error: "unreachable" };
+    expect(owners({ packs: ["gate", "posthog", "posthog-self-driving"] }, [...sources.filter((source) => source !== staff), unreachable])).toEqual({ states: ["posthog-self-driving:self-driving-weekly:on"], config: ["posthog-self-driving:claude:env.WEEKLY"], human: [], upstreams: [] });
   });
 
   test("refuses an item that gives way to a workflow no pack of any source declares, but not while a source that may declare it is unreachable", () => {
