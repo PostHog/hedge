@@ -26,7 +26,7 @@ describe("the catalog", () => {
   test("keeps every job that starts a model run in a workflow that is off by default, so no upgrade turns one on", () => {
     const startsModel = (job: { runner?: string; command: string[] }) => job.runner === "t3" || ["hedge dream run", "hedge recover"].includes(job.command.join(" "));
     const runs = manifests.flatMap((manifest) => (manifest.jobs ?? []).filter(startsModel).map((job) => ({ job: job.id, on: (manifest.workflows ?? []).find((workflow) => workflow.id === job.workflow)?.default ?? true })));
-    expect(runs.map((run) => run.job).toSorted()).toEqual(["dream", "pr-digest", "quality-loop", "recover", "signal-loop"]);
+    expect(runs.map((run) => run.job).toSorted()).toEqual(["dream", "pr-digest", "quality-loop", "recover", "self-driving-weekly", "signal-loop"]);
     expect(runs.filter((run) => run.on)).toEqual([]);
   });
 
