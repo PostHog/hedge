@@ -57,8 +57,10 @@ test("a final read after a conflicting base merge that keeps the PR's side is re
 
   const refused = await pr.hedge("review", "--scope", "final", "--base", reviewed).then(() => "", (error: Error) => error.message);
 
-  expect(refused).toBe(`HEAD needs no final read: the commits since ${reviewed.slice(0, 7)} change no file of the PR, so the read would see nothing. hedge proof gate carries the review of ${reviewed.slice(0, 7)} across a resolved merge of the base`);
-  expect((await pr.hedge("gate")).output).toContain(`review: HEAD carried forward from the review of ${reviewed.slice(0, 7)} across a resolved merge of the base`);
+  expect(refused).toBe(`HEAD needs no final read: the commits since ${reviewed.slice(0, 7)} change no file of the PR, so the read would see nothing. hedge proof gate carries the review of ${reviewed.slice(0, 7)} across a resolved merge of the base (reviewed files take precedence over base edits)`);
+  const gate = await pr.hedge("gate");
+  expect(gate.code).toBe(0);
+  expect(gate.output).toContain(`review: HEAD carried forward from the review of ${reviewed.slice(0, 7)} across a resolved merge of the base (reviewed files take precedence over base edits)`);
   expect(reviewer.prompts()).toEqual([]);
 });
 
@@ -180,6 +182,26 @@ test("a rename between paths that decode to the same text needs review", async (
   renameSync(path(0xff), path(0xfe));
   await pr.git("add", "-A", "--", "name*");
   await pr.git("commit", "-qm", "Rename file");
+  expect((await pr.hedge("gate")).output).toContain("review: HEAD not reviewed");
+});
+
+test("a file imported from the parent before a final read stays outside the PR after a squash", async () => {
+  const { pr, reviewed } = await reviewedPr();
+  await pr.git("branch", "trunk", "main");
+  await pr.advanceBase("imported.txt", "parent only\n");
+  await pr.git("merge", "-q", "--no-edit", "main");
+  await pr.commit("feature.txt", "greet again\n");
+  await pr.hedge("review-start", "--scope", "final", "--base", reviewed);
+  await pr.hedge("review-finish", "--round", "final-1", "--reviewer", "gpt-6.1-sol", "findings.md");
+
+  await pr.git("checkout", "-q", "trunk");
+  const squash = await pr.commit("shared.txt", "squashed parent\n");
+  await pr.git("update-ref", "refs/remotes/origin/trunk", squash);
+  pr.pullRequestState({ base: "trunk", baseSha: squash });
+  await pr.git("checkout", "-q", "feature");
+  await pr.git("merge", "-q", "--no-edit", "trunk");
+  await pr.git("checkout", "HEAD", "--", "shared.txt");
+  await pr.git("commit", "-qm", "Include the old parent file");
   expect((await pr.hedge("gate")).output).toContain("review: HEAD not reviewed");
 });
 

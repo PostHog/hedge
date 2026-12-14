@@ -1,7 +1,7 @@
 import { freshPull, type PullReader, type Run } from "./pr-ci.ts";
 import { plainDiff, reviewedDiff } from "./proof-review.ts";
 import { gitCommitReader, isTestFile } from "./proof-delta.ts";
-import type { CleanBaseMerge, ProofIdentity } from "./proof.ts";
+import type { CleanBaseMerge, ProofIdentity, ReviewedBase } from "./proof.ts";
 
 const short = (commit: string) => commit.slice(0, 7);
 const firstLine = (text: string) => text.trim().split("\n")[0] ?? "";
@@ -130,10 +130,14 @@ export function remotesOf(repository: string, run: Run) {
   return remotes.filter((remote) => onGithub.test(run(["git", "remote", "get-url", remote]).stdout.trim()));
 }
 
-function keepsReviewedFiles(run: Run, from: string, reviewed: string, base: string, merge: string) {
+function keepsReviewedFiles(run: Run, { from, commit: reviewed, linearSince }: ReviewedBase, base: string, merge: string) {
   const reader = gitCommitReader(run, () => []);
-  if (!reader.isAncestor(from, reviewed)) return false;
-  const fork = run(["git", "merge-base", "--all", reviewed, from, base]);
+  if (linearSince) {
+    if (!reader.isAncestor(from, linearSince) || !reader.isAncestor(linearSince, reviewed)) return false;
+    const merges = run(["git", "rev-list", "--merges", "-1", `${linearSince}..${reviewed}`]);
+    if (merges.code !== 0 || merges.stdout.trim()) return false;
+  }
+  const fork = run(["git", "merge-base", "--all", reviewed, from]);
   const [start, ...others] = fork.stdout.trim().split("\n");
   if (fork.code !== 0 || !start || others.length) return false;
   const before = reader.changes(start, reviewed);
@@ -159,6 +163,6 @@ export function cleanBaseMerge(identity: ProofIdentity, run: Run, conflicted = f
     if (!remerge.stdout.trim()) return reviewedSide;
     if (!/^remerge CONFLICT /m.test(remerge.stdout)) return undefined;
     if (conflicted) return reviewedSide;
-    return review?.commit === reviewedSide && keepsReviewedFiles(run, review.from, reviewedSide, baseSide, commit) ? reviewedSide : undefined;
+    return review?.commit === reviewedSide && keepsReviewedFiles(run, review, baseSide, commit) ? reviewedSide : undefined;
   };
 }
