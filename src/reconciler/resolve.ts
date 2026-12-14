@@ -183,7 +183,10 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
     const rules = (manifest.codexRules ?? []).filter((entry) => fits(pack, { ...entry, plans: entry.plans ?? codexPlans }, `codex rules ${entry.path}`));
     if (rules.length) packFiles.push({ target: `.codex/rules/hedge-${pack}.rules`, content: rules.map((entry) => readFileSync(within(dir, entry.path, pack), "utf8").replace(/\n?$/, "\n")).join("") });
     for (const job of manifest.jobs ?? []) {
-      if (pack === "coder" && job.id === "devbox-grants" && profile.packs.includes("posthog")) continue;
+      if (pack === "coder" && job.id === "devbox-grants" && profile.packs.includes("posthog")) {
+        plan.dropped.push({ pack, item: `job ${job.id}`, reason: "PostHog profiles disable remote Coder sign-in and renewal", shown: true });
+        continue;
+      }
       if (fits(pack, job, `job ${job.id}`)) plan.jobs.push({ ...job, pack });
     }
     for (const step of manifest.human ?? []) if (fits(pack, step, `human ${step.id}`)) plan.human.push({ ...step, ...(step.command ? { command: asHedgeLine(step.command) } : {}), pack });

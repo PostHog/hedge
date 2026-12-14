@@ -12,6 +12,7 @@ const coderOf = (here: Machine) => new Coder({ home: homedir(), env: Bun.env, co
 const packs = profileFileOf(Bun.env).packs;
 await runCommand(() => boxCommand(Bun.argv.slice(2), {
   posthog: Array.isArray(packs) && packs.includes("posthog"),
+  peer: () => peerMachine(),
   machine: () => withoutMacPeers(thisMachine()),
   coder: coderOf,
   tokens: () => ({ here: withoutMacPeers(peerMachine()), hub: stringSetting("hub.alias"), coder: new Coder({ home: homedir(), env: Bun.env, coderUrl: stringSetting("hub.coderUrl"), template: optionalStringSetting("hub.boxTemplate") ?? "" }) }),

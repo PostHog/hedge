@@ -3,8 +3,8 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync
 import { join } from "node:path";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { profilePath } from "./profile.ts";
-import { devboxSteps, overSsh } from "./devbox.ts";
-import { boxHome, coderToken, fakeMachine, machineFile, personCoderToken, processRunning, scripted, setUpToAdd, stopFakeProcesses, throughSsh, until } from "./testing.ts";
+import { overSsh } from "./devbox.ts";
+import { boxHome, coderToken, fakeMachine, machineFile, personCoderToken, processRunning, setUpToAdd, stopFakeProcesses, throughSsh, until } from "./testing.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -64,11 +64,18 @@ const notReached = (address: string) => `${node} does not reach Coder at ${addre
 
 describe("hedge devbox add signs the workspace in to Coder", () => {
   test.each([["posthog"], ["coder", "posthog"], ["posthog", "coder"]].map((packs) => ({ packs })))("skips remote Coder sign-in with $packs", async ({ packs }) => {
-    const home = temp.make("home-");
-    const machine = { ...fakeMachine(home).machine, has: () => true };
-    const steps = devboxSteps(node, { machine, packs, nonInteractive: false, terminal: scripted([]).terminal, plan: "codex", models: [], profile: async () => ({ url: "", engineRef: "" }) });
-    expect(steps.some((step) => step.id === `devbox:${node}:coder`)).toBe(false);
-    expect(steps.some((step) => step.id === `devbox:${node}:profile`)).toBe(true);
+    const { home, add } = await signedUp();
+    const profile = profilePath(home);
+    const path = join(profile, "hedge.json");
+    const answers = JSON.parse(readFileSync(path, "utf8"));
+    writeFileSync(path, JSON.stringify({ ...answers, packs: [...answers.packs, ...packs] }));
+    await spawnGit(profile, "commit", "-q", "-am", "Use the team pack");
+    await spawnGit(profile, "push", "-q");
+    const box = fakeMachine(home, { "box:coder": 1 });
+    expect(await add(box)).toBe(0);
+    expect(existsSync(coderFile(home, "session"))).toBe(false);
+    expect(box.coderArgv()).not.toContain("login");
+    expect(machineFile(home).devboxes).toContain(node);
   });
 
   test("at this machine's Coder address with its own coder login, which keeps the token out of every argv and writes it where only its owner can read it", async () => {

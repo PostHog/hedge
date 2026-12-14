@@ -9,7 +9,7 @@ import * as registry from "./pool.ts";
 export type CommandCoder = BoxCoder & Pick<Coder, "env" | "token" | "sessionFrom" | "sessionKey">;
 export type TokenCoder = Pick<Coder, "env" | "token" | "sessionFrom" | "sessionKey">;
 export type TokenDeps = { here: PeerMachine; hub: string; coder: TokenCoder };
-export type BoxDeps = { posthog?: boolean; machine(): Machine; coder(here: Machine): CommandCoder; tokens(): TokenDeps; print(line: string): void; readStdin(): Promise<string>; hooks: BoxHooks };
+export type BoxDeps = { posthog?: boolean; peer?(): PeerMachine; machine(): Machine; coder(here: Machine): CommandCoder; tokens(): TokenDeps; print(line: string): void; readStdin(): Promise<string>; hooks: BoxHooks };
 
 const usage = `Usage: hedge box spawn [<name>] [--new]
                                    Claim a stopped box from the pool, or create box-<name>; set it up like a devbox,
@@ -91,12 +91,17 @@ export async function boxCommand(args: string[], deps: BoxDeps): Promise<number>
     return 1;
   }
   if (deps.posthog && (["spawn", "start", "release", "sweep", "nightly", "reap"].includes(command!) || (command === "pool" && plain[1] === "refresh"))) {
-    deps.print("PostHog manages devboxes through hogli. Use hedge worktree-box or hogli devbox:start.");
+    deps.print("PostHog manages devboxes through hogli. Use hedge worktree-box or hogli devbox:start. For old pool boxes, run hedge box unlink <box> on each linked machine and retire the workspace in the Coder dashboard.");
     return 1;
   }
   if (tokenCommands.includes(command!)) return tokenCommand(plain, deps.tokens());
-  const here = deps.machine();
   const [, name, ...rest] = plain;
+  if (command === "unlink") {
+    const peer = deps.peer?.() ?? deps.machine();
+    assertBox(name!);
+    return (await withBoxLock(peer.home, name!, lockWait(peer, name!, userWaitMs), () => unlink(peer, name!))) ? 0 : 1;
+  }
+  const here = deps.machine();
   if (onHub.includes(command!) && !here.isHub) return here.toHub(["box", ...plain, "--for", devbox ?? here.self]);
   if (hubOnly.includes(command!)) requireHub(here.home, command!);
   const coder = () => deps.coder(here);
@@ -121,7 +126,6 @@ export async function boxCommand(args: string[], deps: BoxDeps): Promise<number>
     case "idle": return idle(here);
     case "threads": return threads(here);
     case "restore": return restoreForwards(coder(), here);
-    case "unlink": return (await holding(name!, () => unlink(here, name!))) ? 0 : 1;
     case "list": return list(coder(), here);
     case "sweep": return sweep(coder(), here, deps.hooks);
     case "pool":

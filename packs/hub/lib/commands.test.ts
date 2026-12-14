@@ -37,6 +37,21 @@ test("PostHog owns box management even when the profile lists Coder and turns on
   }
 });
 
+test("a PostHog profile can remove a box link after the Boxes workflow turns off", async () => {
+  const home = await hubProfile({}, { "hub.alias": "my-hub" }, ["hub", "posthog"]);
+  const bin = join(home, ".local/bin");
+  const dir = join(home, ".config/hedge/boxes");
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(dir, { recursive: true });
+  const record = join(dir, "box-old.json");
+  writeFileSync(record, JSON.stringify({ environmentId: "old", port: 5000 }));
+  for (const name of ["t3", "systemctl"]) writeFileSync(join(bin, name), '#!/bin/sh\necho "$*" >> "$HOME/actions"\n', { mode: 0o755 });
+  const result = await runHedge(["box", "unlink", "box-old"], { HOME: home, PATH: bin + ":" + Bun.env.PATH });
+  expect(result).toMatchObject({ code: 0 });
+  expect(existsSync(record)).toBe(false);
+  expect(readFileSync(join(home, "actions"), "utf8")).toContain("environment unlink old");
+});
+
 test("through hedge, sweep refuses on a machine that is not the hub", async () => {
   const home = await hubProfile();
   const refused = await runHedge(["box", "sweep"], { HOME: home });
