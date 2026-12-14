@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { localLedger, type DecisionState, type GateResult } from "./decision-ledger.ts";
-import { checkout, cleanFixtures, fakeModel, graded, hubAt, inMode, ledgerDecisions, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, fakeModel, graded, hubAt, inMode, ledgerDecisions, strand, type Checkout } from "./proof-testing.ts";
 import { derivedLevel, reviewLevel } from "./review-level.ts";
 
 afterEach(cleanFixtures);
@@ -197,10 +197,10 @@ test("a spelling of the repository that cannot be listed fails the level, and ne
   finally { chmodSync(hidden, 0o700); }
 });
 
-function firstReadElsewhere(pr: Checkout, level: string) {
+function firstReadElsewhere(pr: Checkout, level: string, user = false) {
   const round = join(pr.pullRequest, "reviews/final-1");
   mkdirSync(round, { recursive: true });
-  writeFileSync(join(round, "round.json"), JSON.stringify({ startedAt: "2026-10-25T11:00:00.000Z", pin: { level, source: "derived: merge-risk grade high, Tier non-critical" } }));
+  writeFileSync(join(round, "round.json"), JSON.stringify({ startedAt: "2026-10-25T11:00:00.000Z", pin: { level, source: "derived: merge-risk grade high, Tier non-critical", ...user ? { user: true } : {} } }));
 }
 
 test("a first read that another command reserves while a review resolves its level wins, and the review fails", async () => {
@@ -210,22 +210,13 @@ test("a first read that another command reserves while a review resolves its lev
   otherHub.state.afterRead = () => { firstReadElsewhere(other.pr, "high"); };
   await expect(other.pr.hedge("review")).rejects.toThrow("The review level of example/product#42 is high now: another command set or pinned it while this one resolved medium");
   expect(existsSync(join(other.pr.pullRequest, "reviews/1"))).toBe(false);
-
-  const third = await pullRequestAt(graded("non-critical", "medium"));
-  const thirdHub = hubAt(third.pr);
-  inMode(third.pr, "auto");
-  const set = { type: "decide", decision: { id: "d-raced", at: "2026-10-25T11:59:00.000Z", class: "review", mark: "🤖", question: "Which review level does example/product#42 get?", answer: "high", rejected: "Keep medium", reason: "set while the review ran", scope: { prs: ["example/product#42"] }, where: { thread: "t", machine: "m" } } };
-  thirdHub.state.afterRead = () => { appendFileSync(join(thirdHub.remote, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify(set)}\n`); thirdHub.state.afterRead = undefined; };
-  await expect(third.pr.hedge("review")).rejects.toThrow("The review level of example/product#42 is high now: another command set or pinned it while this one resolved medium");
-  expect(existsSync(join(third.pr.pullRequest, "reviews/1"))).toBe(false);
 });
 
 test("a user's level set to the derived level while a review resolves it fails the review, so the pin never drops who set it", async () => {
   const { pr } = await pullRequestAt(graded("non-critical", "medium"));
   const hub = hubAt(pr);
   inMode(pr, "auto");
-  const set = { type: "decide", decision: { id: "d-raced", at: "2026-10-25T11:59:00.000Z", class: "review", mark: "👤", question: "Which review level does example/product#42 get?", answer: '2026-10-25 "medium"', scope: { prs: ["example/product#42"] }, where: { thread: "t", message: "request-1:0", machine: "m" } } };
-  hub.state.afterRead = () => { appendFileSync(join(hub.remote, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify(set)}\n`); hub.state.afterRead = undefined; };
+  hub.state.afterRead = () => { hub.state.afterRead = undefined; firstReadElsewhere(pr, "medium", true); };
   await expect(pr.hedge("review")).rejects.toThrow("The review level of example/product#42 is medium, set by the user, now: another command set or pinned it while this one resolved medium");
   expect(jsonLine((await pr.hedge("review")).output)).toMatchObject({ round: 1 });
 });
@@ -250,25 +241,15 @@ test("a level set voids a pass at a head pushed while it records the level", asy
   const hub = hubAt(pr);
   inMode(pr, "auto");
   const moved = "c".repeat(40);
-  const hubLedger = join(hub.remote, ".local/state/hedge/decisions.jsonl");
-  const events = () => readFileSync(hubLedger, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const events = () => hub.lines().map((line) => JSON.parse(line));
   hub.state.afterAppend = () => {
     if (!events().some((event) => event.type === "decide")) return;
     hub.state.afterAppend = undefined;
     pr.githubHead(moved);
-    appendFileSync(hubLedger, `${JSON.stringify({ type: "gate", repository: "example/product", pr: 42, commit: moved, passed: true, machine: "box", at: "2026-10-25T11:59:00.000Z" })}\n`);
+    hub.append({ type: "gate", repository: "example/product", pr: 42, commit: moved, passed: true, machine: "box", at: "2026-10-25T11:59:00.000Z" });
   };
   expect((await pr.hedge("level", "set", "low", "--reason", "seam check")).code).toBe(0);
   expect(events().filter((event) => event.type === "gate" && event.commit === moved).at(-1)).toMatchObject({ passed: false });
-});
-
-test("a level set voids the gate pass before it records the level, so a hub that drops the next write leaves no level beside an old pass", async () => {
-  const { pr } = await pullRequestAt(graded("non-critical", "medium"));
-  const hub = hubAt(pr);
-  inMode(pr, "auto");
-  hub.state.afterAppend = () => { hub.state.hub = "drops appends"; };
-  await expect(pr.hedge("level", "set", "low", "--reason", "seam check")).rejects.toThrow("Not recorded");
-  expect((await pr.hedge("level")).output).toBe("Review level: medium (derived: merge-risk grade medium, Tier non-critical)");
 });
 
 test("at review level low the first read is one combined lens, the cap is 2 reads, and only the user's --override runs a read past it", async () => {
@@ -394,10 +375,11 @@ test("a pin held only by a final read the CLI dropped still holds the level", as
   pr.env.HEDGE_PROOF_REVIEWER = working;
   pr.pullRequestState({ body: graded("non-critical", "high") });
   await pr.commit("feature.ts", "greet 2\n");
-  hubAt(pr, "drops appends");
   pr.choose("Run one more round");
 
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", reviewed, "--override", override)).rejects.toThrow("Not recorded");
+  const started = await pr.hedge("review-start", "--scope", "final", "--base", reviewed, "--override", override);
+  expect(started.code).toBe(0);
+  strand(pr, JSON.parse(started.output).id);
   await pr.commit("feature.ts", "greet 3\n");
   reviewer.answer(clean);
 

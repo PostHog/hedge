@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fold, type LedgerEvent } from "./decision-ledger.ts";
-import { acceptGap, checkout, clean, cleanFixtures, exitedPid, fakeModel, graded, noDecisions, hubAt, inMode, inRepoMode, ledgerDecisions, reviewHead, reviewHeadFixed, settings, ungradedBody, type Checkout, reviewJson } from "./proof-testing.ts";
+import { acceptGap, checkout, clean, cleanFixtures, exitedPid, fakeModel, graded, noDecisions, hubAt, inMode, inRepoMode, ledgerDecisions, reviewHead, reviewHeadFixed, settings, strand, ungradedBody, type Checkout, reviewJson } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -146,62 +146,43 @@ test("a legacy acceptance in the gap file still counts, and survives a new reaso
   expect(lineOf((await pr.hedge("gate")).output, "prod-shape:")).toBe(`prod-shape: gap from ${head.slice(0, 7)}, accepted ("2026-10-20 "Accept the gap""): The sandbox has no production rows`);
 });
 
-test("off the hub the ledger is read and appended over SSH to the hub alias", async () => {
+test("with a hub, the ledger is the hedge-decisions branch of the profile repo: a decision lands there and the gate reads it", async () => {
   const pr = await checkout();
   await owing(pr, "prod-shape");
-  const { remote, hosts } = hubAt(pr);
+  const hub = hubAt(pr);
   pr.chooseGap("prod-shape", "No sandbox");
   const id = idIn((await acceptGap(pr, "prod-shape")).output);
 
   expect(existsSync(join(pr.home, ".local/state/hedge/decisions.jsonl"))).toBe(false);
-  const lines = readFileSync(join(remote, ".local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n");
-  expect(lines.map((line) => JSON.parse(line).decision.id)).toEqual([id]);
-  expect((statSync(join(remote, ".local/state/hedge/decisions.jsonl")).mode & 0o777).toString(8)).toBe("600");
+  expect(hubLines(hub)).toEqual([id]);
+  expect(readFileSync(join(pr.home, ".local/state/hedge/decisions/pending.jsonl"), "utf8")).toBe("");
   const gate = await pr.hedge("gate");
   expect(gate.code).toBe(0);
   expect(lineOf(gate.output, "prod-shape:")).toContain(`accepted by 👤 decision ${id}`);
-  expect(new Set(hosts)).toEqual(new Set(["hedge-hub"]));
 });
 
-test("on the hub the ledger is the local file, even when the hub alias does not answer", async () => {
+test("a shared ledger that was never fetched fails the gate closed with exit 3, and a record waits on this machine until it is shared", async () => {
   const pr = await checkout();
   await owing(pr, "prod-shape");
-  const { remote } = hubAt(pr, false);
-  const seeded = (home: string, id: string) => {
-    const decision = { id, at: "2026-10-25T12:00:00.000Z", class: "status", mark: "🤖", question: "Post the status?", answer: "Post it", rejected: "Wait", reason: "CI is green", scope: { prs: ["example/product#42"] }, where: { thread: "thread-1", machine: "box" } };
-    mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
-    writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), JSON.stringify({ type: "decide", decision }) + "\n");
-  };
-  seeded(pr.home, "d-10ca1000");
-  seeded(remote, "d-0e307e00");
-  mkdirSync(join(pr.home, ".config/hedge"), { recursive: true });
-  writeFileSync(join(pr.home, ".config/hedge/machine.json"), JSON.stringify({ role: "hub" }));
-
-  const listed = (await pr.decide("list")).output;
-  expect(listed).toContain("[d-10ca1000]");
-  expect(listed).not.toContain("d-0e307e00");
-  pr.chooseGap("prod-shape", "No sandbox");
-  const id = idIn((await acceptGap(pr, "prod-shape")).output);
-  expect(ledgerDecisions(pr).map((decision) => decision.id)).toEqual(["d-10ca1000", id]);
-});
-
-test("an unreachable hub fails the gate closed with exit 3, and a record says it was not recorded", async () => {
-  const pr = await checkout();
-  await owing(pr, "prod-shape");
-  pr.chooseGap("prod-shape", "No sandbox");
-  await acceptGap(pr, "prod-shape");
-  hubAt(pr, false);
+  const hub = hubAt(pr, false);
 
   const gate = await pr.hedge("gate");
   expect(gate.code).toBe(3);
   expect(gate.output.split("\n")[0]).toBe("Review level: medium (derived: merge-risk grade medium, Tier non-critical, pinned at the PR's first read)");
-  expect(lineOf(gate.output, "prod-shape:")).toContain("not accepted: hub unreachable (hub hedge-hub unreachable over SSH (ssh: connect to host hedge-hub port 22: Connection refused)): No sandbox");
-  await expect(acceptGap(pr, "prod-shape")).rejects.toThrow("Not recorded: hub hedge-hub unreachable over SSH");
+  expect(lineOf(gate.output, "prod-shape:")).toContain("not accepted: the decision ledger cannot be read (the gate judges on a fresh fetch of the shared decision ledger and could not get one: could not fetch git@github.com:example/profile.git: ssh: connect to host github.com port 22: Connection refused): No sandbox");
+  pr.chooseGap("prod-shape", "No sandbox");
+  await expect(acceptGap(pr, "prod-shape")).rejects.toThrow("The shared decision ledger cannot be read: could not fetch git@github.com:example/profile.git: ssh: connect to host github.com port 22: Connection refused");
   const fresh = await checkout();
   await fresh.commit("feature.txt", "new\n");
   await fresh.hedge("require", "--none", "--reason", "docs only");
   hubAt(fresh, false);
   expect((await fresh.hedge("gate")).output.split("\n")[0]).toBe("Review level: unknown: the decision ledger cannot be read, so hedge cannot tell whether a level is set");
+
+  hub.state.hub = "up";
+  expect(hub.lines()).toEqual([]);
+  pr.chooseGap("prod-shape", "No sandbox");
+  const id = idIn((await acceptGap(pr, "prod-shape")).output);
+  expect(hubLines(hub)).toEqual([id]);
 });
 
 test("in mode auto the gate counts an agent's acceptance on a graded PR, a critical one included, and lapses it on an ungraded PR", async () => {
@@ -293,7 +274,7 @@ test("the user's keep-owed outranks an agent's acceptance and no void lifts it; 
   expect((await pr.hedge("gate")).code).toBe(0);
 });
 
-test("an unreachable hub hides no keep-owed: a standing rule never accepts the gap while the ledger cannot be read", async () => {
+test("a ledger the gate cannot fetch hides no keep-owed: a standing rule never accepts the gap while the ledger cannot be read", async () => {
   const pr = await checkout();
   const rule = "Until 2026-11-02, I accept each owed Prod shape gap.";
   writeFileSync(join(pr.home, ".agents/guides/standing-rules.md"), `- ${rule} \`hedge proof standing --kind prod-shape --until 2026-11-02 --rule "${rule}"\`\n`);
@@ -306,7 +287,7 @@ test("an unreachable hub hides no keep-owed: a standing rule never accepts the g
 
   state.hub = "down";
   const gate = await pr.hedge("gate");
-  expect(lineOf(gate.output, "prod-shape:")).toContain("not accepted: hub unreachable");
+  expect(lineOf(gate.output, "prod-shape:")).toContain("not accepted: the decision ledger cannot be read");
   expect(gate.code).toBe(3);
 });
 
@@ -320,70 +301,22 @@ test("record without --message takes the latest answer that names each PR and ea
   expect((await pr.hedge("gate")).code).toBe(0);
 });
 
-for (const where of ["this machine", "the hub"]) test(`a record after a torn last line on ${where} still lands on its own line, and the torn line costs only itself`, async () => {
+for (const where of ["this machine", "the shared branch"]) test(`a record after a torn last line on ${where} still lands on its own line, and the torn line costs only itself`, async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical") });
   await owing(pr, "prod-shape");
-  const home = where === "the hub" ? hubAt(pr).remote : pr.home;
+  const hub = where === "the shared branch" ? hubAt(pr) : undefined;
   inMode(pr, "auto");
   const agents = idIn((await agent(pr, "prod-shape")).output);
-  appendFileSync(join(home, ".local/state/hedge/decisions.jsonl"), `{"type":"decide","decision":{"id":"d-70`);
+  const torn = `{"type":"decide","decision":{"id":"d-70`;
+  if (hub) hub.rewrite(`${hub.lines().map((line) => `${line}\n`).join("")}${torn}`);
+  else appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), torn);
 
   pr.chooseGap("prod-shape", "No sandbox", "Keep the gap open");
   const kept = idIn((await acceptGap(pr, "prod-shape", "--keep-owed")).output);
   const gate = await pr.hedge("gate");
   expect(lineOf(gate.output, "prod-shape:")).toContain(`not accepted (🤖 decision ${agents} lapsed: the user keeps it owed, decision ${kept})`);
   expect(gate.code).toBe(3);
-});
-
-test("a record fails unless its decision is in the ledger when it re-reads it", async () => {
-  const pr = await checkout();
-  inMode(pr, "auto");
-  pr.pullRequestState({ body: graded("non-critical") });
-  await owing(pr, "prod-shape");
-  hubAt(pr, "drops appends");
-  inMode(pr, "auto");
-  await expect(agent(pr, "prod-shape")).rejects.toThrow("is not in the decision ledger when Hedge reads it back");
-  pr.chooseGap("prod-shape", "No sandbox");
-  await expect(acceptGap(pr, "prod-shape")).rejects.toThrow("is not in the decision ledger when Hedge reads it back");
-});
-
-test("a review override the hub wrote, but whose acknowledgement SSH lost, keeps its round", async () => {
-  const pr = await checkout();
-  await pr.commit("feature.txt", "new\n");
-  const { remote } = hubAt(pr, "loses the acknowledgement of appends");
-  pr.choose("Run one more round");
-  const started = await pr.hedge("review-start", "--scope", "full", "--override", `2026-10-25 "Run one more round"`);
-  expect(started.code).toBe(0);
-  const round = JSON.parse(readFileSync(join(pr.pullRequest, "reviews/1/round.json"), "utf8"));
-  const hub = readFileSync(join(remote, ".local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line).decision.id);
-  expect(hub).toEqual([round.decision.id]);
-});
-
-test("an agent decision the hub wrote while it went down says it may be recorded and asks to look for its id before a retry", async () => {
-  const pr = await checkout();
-  pr.pullRequestState({ body: graded("non-critical") });
-  const hub = hubAt(pr, "stalls after it lands an append");
-  inMode(pr, "auto");
-  const first = pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", "Cut the parser?", "--answer", "Cut it", "--rejected", "Fix it again", "--reason", "Each read finds a new case").then(() => "", (error: Error) => error.message);
-  await hub.appendStalled;
-  hub.state.hub = "down";
-  hub.releaseAppends();
-  const [id] = hubLines(hub.remote).map((line) => JSON.parse(line).decision.id);
-  const maybe = await first;
-  expect(maybe).toStartWith(`Maybe recorded: hedge sent decision ${id} but cannot reach the hub to confirm it (hub hedge-hub unreachable over SSH`);
-  expect(maybe).toEndWith(`Once the hub is back, look for ${id} with hedge decision list before you run the command again`);
-});
-
-test("an agent decision the hub acknowledged before it went down says it may be recorded, not that it is not", async () => {
-  const pr = await checkout();
-  pr.pullRequestState({ body: graded("non-critical") });
-  const hub = hubAt(pr);
-  hub.state.afterAppend = () => { hub.state.hub = "down"; };
-  inMode(pr, "auto");
-  const refused = await pr.decide("record", "--mark", "🤖", "--class", "scope", "--pr", "example/product#42", "--question", "Cut the parser?", "--answer", "Cut it", "--rejected", "Fix it again", "--reason", "Each read finds a new case").then(() => "", (error: Error) => error.message);
-  const [id] = hubLines(hub.remote).map((line) => JSON.parse(line).decision.id);
-  expect(refused).toStartWith(`Maybe recorded: hedge sent decision ${id} but cannot reach the hub to confirm it`);
 });
 
 const overrideStart = ["review-start", "--scope", "full", "--override", `2026-10-25 "Run one more round"`];
@@ -393,64 +326,27 @@ const finishRound = (pr: Checkout) => {
 };
 const roundDecision = (pr: Checkout) => JSON.parse(readFileSync(join(pr.pullRequest, "reviews/1/round.json"), "utf8")).decision.id as string;
 
-test("a review-start that dies before its decision reaches the ledger records that decision before review-finish saves the round", async () => {
+test("a round whose decision never reached the ledger keeps its round, and the same command records that decision", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
-  const hub = hubAt(pr, "stalls on appends");
   pr.choose("Run one more round");
-  void pr.hedgeAs(await exitedPid(), ...overrideStart);
-  await hub.appendStalled;
-  hub.state.hub = "up";
+  expect((await pr.hedge(...overrideStart)).code).toBe(0);
+  const decision = strand(pr);
 
-  expect((await finishRound(pr)).code).toBe(0);
-  expect((await pr.decide("list", "--pr", "example/product#42")).output).toContain(`[${roundDecision(pr)}]`);
-});
-
-test("a review-start whose process is gone and whose append fails after review-finish saved the round keeps the round and its findings", async () => {
-  const pr = await checkout();
-  await pr.commit("feature.txt", "new\n");
-  const hub = hubAt(pr, "stalls on appends");
-  pr.choose("Run one more round");
-  const starting = pr.hedgeAs(await exitedPid(), ...overrideStart);
-  await hub.appendStalled;
-  hub.state.hub = "up";
-  expect((await finishRound(pr)).code).toBe(0);
-
-  hub.state.hub = "down";
-  hub.releaseAppends();
-  await expect(starting).rejects.toThrow("Maybe recorded");
-  hub.state.hub = "up";
-  expect(readFileSync(join(pr.pullRequest, "reviews/1/findings.md"), "utf8")).toBe("No findings.\n");
-  const listed = (await pr.decide("list", "--pr", "example/product#42")).output.split("\n").filter((line) => line.startsWith("- "));
-  expect(listed).toEqual([expect.stringContaining(`[${roundDecision(pr)}]`)]);
-});
-
-test("a review-start whose decision the hub drops keeps its round, and the same command records that decision", async () => {
-  const pr = await checkout();
-  await pr.commit("feature.txt", "new\n");
-  const hub = hubAt(pr, "drops appends");
-  pr.choose("Run one more round");
-  await expect(pr.hedge(...overrideStart)).rejects.toThrow("is not in the decision ledger when Hedge reads it back. Run the same command again");
-  const decision = roundDecision(pr);
-
-  hub.state.hub = "up";
   const started = await pr.hedge(...overrideStart);
   expect(started.code).toBe(0);
   expect(JSON.parse(started.output)).toMatchObject({ round: 1, id: "1" });
   expect(roundDecision(pr)).toBe(decision);
   expect((await finishRound(pr)).code).toBe(0);
-  const listed = (await pr.decide("list", "--pr", "example/product#42")).output.split("\n").filter((line) => line.startsWith("- "));
-  expect(listed).toEqual([expect.stringContaining(`[${decision}]`)]);
+  expect(await listedDecisions(pr)).toEqual([expect.stringContaining(`[${decision}]`)]);
 });
 
 test("a review-start with another scope refuses the round whose decision is not recorded yet and names it, and the same command still takes it", async () => {
   const pr = await checkout();
   const reviewed = await pr.commit("feature.txt", "new\n");
-  const hub = hubAt(pr, "drops appends");
   pr.choose("Run one more round");
-  await expect(pr.hedge(...overrideStart)).rejects.toThrow("Not recorded");
-  const decision = roundDecision(pr);
-  hub.state.hub = "up";
+  expect((await pr.hedge(...overrideStart)).code).toBe(0);
+  const decision = strand(pr);
 
   const round = join(pr.pullRequest, "reviews/1");
   await expect(pr.hedge("review-start", "--scope", "final", "--base", reviewed)).rejects.toThrow(`Review round 1 at this HEAD is reserved with --scope full, and its decision is not recorded yet. Run its command again with --scope full to record it, or remove ${round} to drop it`);
@@ -466,15 +362,14 @@ test("a review-start for a final read in another phase refuses the final read wh
   await pr.hedge("require", "--none", "--reason", "docs only");
   const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "new");
   await pr.commit("feature.txt", "newer\n");
-  const hub = hubAt(pr, "drops appends");
   pr.choose("Run one more round");
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", reviewed, "--override", `2026-10-25 "Run one more round"`)).rejects.toThrow("Not recorded");
-  hub.state.hub = "up";
+  expect((await pr.hedge("review-start", "--scope", "final", "--base", reviewed, "--override", `2026-10-25 "Run one more round"`)).code).toBe(0);
+  strand(pr, "final-1");
 
   await expect(pr.hedge("review-start", "--scope", "final", "--base", reviewed, "--phase", "babysit")).rejects.toThrow("Review round final-1 at this HEAD is reserved with --scope final --base");
 });
 
-test("review-finish saves a round whose decision is recorded while the hub is down", async () => {
+test("review-finish saves a round whose decision is recorded while the shared ledger cannot be read", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
   const hub = hubAt(pr);
@@ -482,44 +377,73 @@ test("review-finish saves a round whose decision is recorded while the hub is do
   expect((await pr.hedge(...overrideStart)).code).toBe(0);
 
   hub.state.hub = "down";
+  hub.forget();
   expect((await finishRound(pr)).code).toBe(0);
   expect(readFileSync(join(pr.pullRequest, "reviews/1/findings.md"), "utf8")).toBe("No findings.\n");
 });
 
-test("review-finish refuses a round whose decision is not recorded while the hub is down, and saves it once the hub is back", async () => {
+test("review-finish refuses a round whose decision is not recorded while the shared ledger cannot be read, and saves it once it can", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
-  const hub = hubAt(pr, "drops appends");
+  const hub = hubAt(pr);
   pr.choose("Run one more round");
-  await expect(pr.hedge(...overrideStart)).rejects.toThrow("Not recorded");
+  expect((await pr.hedge(...overrideStart)).code).toBe(0);
+  const decision = strand(pr, "1", { hub });
 
   hub.state.hub = "down";
-  await expect(finishRound(pr)).rejects.toThrow("Run the same command again once the hub is back");
+  await expect(finishRound(pr)).rejects.toThrow("The shared decision ledger cannot be read: could not fetch git@github.com:example/profile.git: ssh: connect to host github.com port 22: Connection refused");
   expect(existsSync(join(pr.pullRequest, "reviews/1/findings.md"))).toBe(false);
   hub.state.hub = "up";
   expect((await finishRound(pr)).code).toBe(0);
-  expect((await pr.decide("list", "--pr", "example/product#42")).output).toContain(`[${roundDecision(pr)}]`);
+  expect(hubLines(hub)).toEqual([decision]);
+});
+
+test("a round of an older commit whose decision is not recorded stays reserved while the shared ledger cannot be read, and the command stops on its mode, not on that round", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "new\n");
+  const hub = hubAt(pr);
+  pr.choose("Run one more round");
+  expect((await pr.hedge(...overrideStart)).code).toBe(0);
+  strand(pr, "1", { hub });
+  await pr.commit("feature.txt", "newer\n");
+
+  hub.state.hub = "down";
+  hub.forget();
+  await expect(pr.hedge(...overrideStart)).rejects.toThrow("No mode: the decision ledger could not be read (The shared decision ledger cannot be read: could not fetch");
+
+  expect(JSON.parse(readFileSync(join(pr.pullRequest, "reviews/1/round.json"), "utf8")).recorded).toBe(false);
+});
+
+test("the proof commands' help says they read the decision ledger, not the hub", async () => {
+  const pr = await checkout();
+  const help = async (command: string) => (await pr.hedge(command, "--help")).output.replace(/\s+/g, " ");
+
+  expect(await help("review")).toContain("It stays reserved while the decision ledger cannot be read or another command works on it, and the next round starts anyway. When the ledger cannot be read or the command stops");
+  expect(await help("receipt")).toContain("2 when the guard refuses a field; 3 when the decision ledger cannot be read.");
+  expect(await help("level")).toContain("Before the first read, while the decision ledger cannot be read, hedge cannot read a set level, so no review runs.");
+  expect(await help("gate")).toContain("The gate reads the decision ledger from a fresh fetch and the Tier from the merge-risk callout at HEAD; without a fresh fetch, no ledger decision counts");
+  expect(await help("candidate")).toContain("hedge decision gates --since <start> --json, which reads them from the decision ledger. Read them by repository");
+  expect(await help("review-finish")).toContain("needs the decision ledger; a round whose decision is recorded finishes without it.");
 });
 
 const listedDecisions = async (pr: Checkout) => (await pr.decide("list", "--pr", "example/product#42")).output.split("\n").filter((line) => line.startsWith("- "));
-const hubLines = (remote: string) => readFileSync(join(remote, ".local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n").filter((line) => JSON.parse(line).type !== "mode");
+const hubLines = (hub: ReturnType<typeof hubAt>) => hub.lines().map((line) => JSON.parse(line)).filter((event) => event.type === "decide").map((event) => event.decision.id);
 
 test("a second command on a round that a running command works on stops and names that process, and runs once that command ends", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
-  const hub = hubAt(pr, "stalls on appends");
+  const hub = hubAt(pr);
+  const push = hub.stall("append");
   pr.choose("Run one more round");
   const first = pr.hedge(...overrideStart);
-  await hub.appendStalled;
-  hub.state.hub = "up";
+  await push.stalled;
 
   const round = join(pr.pullRequest, "reviews/1");
   await expect(pr.hedge(...overrideStart)).rejects.toThrow(`Process ${process.pid}, another hedge proof command, works on ${round} and holds its lock ${join(round, "round.lock")}. Wait for it to end, then run this command again`);
   await expect(finishRound(pr)).rejects.toThrow(`Process ${process.pid}`);
-  hub.releaseAppends();
-  await expect(first).rejects.toThrow("Not recorded");
+  push.release("lose");
+  expect((await first).code).toBe(0);
 
-  expect((await pr.hedge(...overrideStart)).code).toBe(0);
   expect((await finishRound(pr)).code).toBe(0);
   expect(await listedDecisions(pr)).toEqual([expect.stringContaining(`[${roundDecision(pr)}]`)]);
 });
@@ -527,26 +451,27 @@ test("a second command on a round that a running command works on stops and name
 test("a round whose command died is taken over: the same command records its decision and goes on", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
-  const hub = hubAt(pr, "stalls on appends");
+  const hub = hubAt(pr);
+  const push = hub.stall("append");
   pr.choose("Run one more round");
-  void pr.hedgeAs(await exitedPid(), ...overrideStart);
-  await hub.appendStalled;
-  hub.state.hub = "up";
+  const dying = pr.hedgeAs(await exitedPid(), ...overrideStart);
+  await push.stalled;
 
   const started = await pr.hedge(...overrideStart);
   expect(started.code).toBe(0);
   expect(JSON.parse(started.output)).toMatchObject({ round: 1, id: "1" });
   expect((await finishRound(pr)).code).toBe(0);
+  push.release("lose");
+  await dying.catch(() => undefined);
   expect(await listedDecisions(pr)).toEqual([expect.stringContaining(`[${roundDecision(pr)}]`)]);
 });
 
 test("a lock file that a crashed command left empty holds the round only for a short grace, then the same command takes it over", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
-  const hub = hubAt(pr, "drops appends");
   pr.choose("Run one more round");
-  await expect(pr.hedge(...overrideStart)).rejects.toThrow("Not recorded");
-  hub.state.hub = "up";
+  expect((await pr.hedge(...overrideStart)).code).toBe(0);
+  strand(pr);
   const round = join(pr.pullRequest, "reviews/1");
   const lock = join(round, "round.lock");
   writeFileSync(lock, "");
@@ -563,17 +488,17 @@ test("a lock file that a crashed command left empty holds the round only for a s
 test("a round whose holder's process id now names a process that started later is taken over", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
-  const hub = hubAt(pr, "stalls on appends");
+  const hub = hubAt(pr);
+  const push = hub.stall("append");
   pr.choose("Run one more round");
   const first = pr.hedge(...overrideStart);
-  await hub.appendStalled;
-  hub.state.hub = "up";
+  await push.stalled;
 
   pr.startTimes.set(process.pid, "Mon Nov  2 08:00:00 2026");
   const started = await pr.hedge(...overrideStart);
   expect(started.code).toBe(0);
   expect(JSON.parse(started.output)).toMatchObject({ round: 1, id: "1" });
-  hub.releaseAppends();
+  push.release("lose");
   await first.catch(() => undefined);
   expect((await finishRound(pr)).code).toBe(0);
   expect(await listedDecisions(pr)).toEqual([expect.stringContaining(`[${roundDecision(pr)}]`)]);
@@ -587,52 +512,30 @@ test("review-finish and --wait on a round that is not reserved say so", async ()
   await expect(pr.hedge("review", "--wait", "--round", "3")).rejects.toThrow("Review round 3 is not reserved. Reserve it with review-start first");
 });
 
-test("while the hub is down, a round at an older commit whose decision is not recorded keeps its reservation, and a review at the pinned level that records no decision still runs", async () => {
-  const pr = await checkout();
-  await pr.commit("feature.txt", "new\n");
-  await pr.hedge("require", "--none", "--reason", "docs only");
-  const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "new");
-  await pr.commit("feature.txt", "newer\n");
-  const hub = hubAt(pr, "drops appends");
-  pr.choose("Run one more round");
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", reviewed, "--override", `2026-10-25 "Run one more round"`)).rejects.toThrow("Not recorded");
-  const stranded = readFileSync(join(pr.pullRequest, "reviews/final-1/round.json"), "utf8");
-  const head = await pr.commit("feature.txt", "newest\n");
-  hub.state.hub = "down";
-  fakeModel(pr, "REVIEWER", "No findings.");
-
-  const review = await pr.hedge("review", "--scope", "fixes", "--base", reviewed);
-  expect(review.code).toBe(0);
-  expect(reviewJson(review.output)).toMatchObject({ round: 2, id: "2" });
-  expect(JSON.parse(readFileSync(join(pr.pullRequest, "reviews/2/round.json"), "utf8"))).toMatchObject({ commit: head });
-  expect(readFileSync(join(pr.pullRequest, "reviews/final-1/round.json"), "utf8")).toBe(stranded);
-});
-
 test("a rerun whose decision is already in the ledger appends it no second time", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
-  const hub = hubAt(pr, "stalls after it lands an append");
+  const hub = hubAt(pr);
   pr.choose("Run one more round");
-  void pr.hedgeAs(await exitedPid(), ...overrideStart);
-  await hub.appendStalled;
-  hub.state.hub = "up";
+  expect((await pr.hedge(...overrideStart)).code).toBe(0);
+  strand(pr, "1", { hub, keep: true });
 
   expect((await pr.hedge(...overrideStart)).code).toBe(0);
   expect((await finishRound(pr)).code).toBe(0);
-  expect(hubLines(hub.remote).map((line) => JSON.parse(line).decision.id)).toEqual([roundDecision(pr)]);
+  expect(hubLines(hub)).toEqual([roundDecision(pr)]);
 });
 
 test("a late command that marks the round recorded keeps the reviewer that review-finish saved", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
-  const hub = hubAt(pr, "stalls after it lands an append");
+  const hub = hubAt(pr);
+  const push = hub.stall("append");
   pr.choose("Run one more round");
   const late = pr.hedgeAs(await exitedPid(), ...overrideStart);
-  await hub.appendStalled;
-  hub.state.hub = "up";
+  await push.stalled;
   expect((await finishRound(pr)).code).toBe(0);
 
-  hub.releaseAppends();
+  push.release("lose");
   expect((await late).code).toBe(0);
   expect((await pr.hedge("show")).output.split("\n")).toEqual([
     expect.stringMatching(/^round 1 on \w+: finished by gpt-6\.1-sol, saved by the author: /),
@@ -643,11 +546,10 @@ test("a late command that marks the round recorded keeps the reviewer that revie
 test("a round whose decision never reached the ledger, reserved for an older commit, gives way to the next round", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
-  const hub = hubAt(pr, "drops appends");
   pr.choose("Run one more round");
-  await expect(pr.hedge(...overrideStart)).rejects.toThrow("Not recorded");
+  expect((await pr.hedge(...overrideStart)).code).toBe(0);
+  strand(pr);
   const fixed = await pr.commit("feature.txt", "newer\n");
-  hub.state.hub = "up";
 
   const started = await pr.hedge(...overrideStart);
   expect(started.code).toBe(0);
@@ -906,29 +808,15 @@ test("a reversal takes the time the user wrote their words, not the time the age
   expect((await pr.decide("reverse", id, "--words", `2026-09-01 "Wrong call"`, "--thread", "thread-1")).output).toContain("(reversed 2026-09-01 from ~~🤖 Keep one module");
 });
 
-test("a reversal fails unless it is in the ledger when Hedge reads it back", async () => {
-  const pr = await checkout();
-  inMode(pr, "auto");
-  pr.pullRequestState({ body: graded("non-critical") });
-  const { state } = hubAt(pr);
-  inMode(pr, "auto");
-  const design = (question: string) => pr.decide("record", "--mark", "🤖", "--class", "design", "--pr", "example/product#42", "--question", question, "--answer", "Keep one module", "--rejected", "Split it", "--reason", "Small change");
-  const ids = [idIn((await design("Where does the parser go?")).output), idIn((await design("Where does the printer go?")).output), idIn((await design("Where does the report go?")).output)];
-  pr.say("Wrong call");
-  await pr.decide("reverse", ids[0]!, "--words", `2026-10-25 "Wrong call"`, "--thread", "thread-1");
-
-  state.hub = "drops appends";
-  pr.say("Also wrong");
-  await expect(pr.decide("reverse", ids[1]!, "--words", `2026-10-25 "Also wrong"`, "--thread", "thread-1")).rejects.toThrow("Not recorded: the event is not in the decision ledger when Hedge reads it back");
-  expect((await pr.decide("list", "--live")).output).toContain(ids[1]);
-
-  state.hub = "up";
-  expect((await pr.decide("reverse", ids[1]!, "--words", `2026-10-25 "Also wrong"`, "--thread", "thread-1")).output).toContain("(reversed 2026-10-25 from");
-});
-
 test("report --lane reads the lane's revoke lines and late puts from the hub's secret log, under still yours and in their own section", async () => {
   const pr = await checkout();
-  const { remote } = hubAt(pr);
+  hubAt(pr);
+  const remote = join(pr.home, "..", "hub-home");
+  pr.hub.ssh = async (_host, command, stdin) => {
+    const child = Bun.spawn(["bash", "-c", command], { env: { HOME: remote, PATH: process.env.PATH }, stdin: stdin === undefined ? "ignore" : new Blob([stdin]), stdout: "pipe", stderr: "pipe" });
+    const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    return { code, stdout, stderr };
+  };
   mkdirSync(join(remote, ".config/hedge"), { recursive: true });
   writeFileSync(join(remote, ".config/hedge/machine.json"), JSON.stringify({ role: "hub" }));
   mkdirSync(join(remote, ".local/share/hedge/engine"), { recursive: true });
