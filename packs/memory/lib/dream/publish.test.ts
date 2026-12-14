@@ -31,7 +31,7 @@ function dreamTemplate(subtree: string) {
     git(home, "clone", "-q", origin, checkout);
     if (subtree) symlinkSync(join(checkout, subtree), join(home, ".agents/memory"));
     writeHome(home, { ".config/hedge/machine.json": JSON.stringify({ schema: 1, role: "hub" }) });
-    git(checkout, "worktree", "add", "-q", join(home, ".local/state/hedge/dream/2026-11-05/memory"), "-b", "dream/2026-11-05", "origin/main");
+    git(checkout, "worktree", "add", "-q", join(home, "dev/dream/2026-11-05"), "-b", "dream/2026-11-05", "origin/main");
   });
   dreamTemplates.set(subtree, built);
   return built;
@@ -41,15 +41,16 @@ async function dreamWorktree(subtree = "memory") {
   const home = await dreamTemplate(subtree)(temp.make("hedge-dream-publish-"));
   const laptop = join(home, "laptop");
   const prefix = subtree ? `${subtree}/` : "";
-  const worktree = join(home, ".local/state/hedge/dream/2026-11-05/memory");
+  const checkout = join(home, subtree ? ".agents/memory-repo" : ".agents/memory");
+  const worktree = join(home, "dev/dream/2026-11-05");
   const settings = { ...dreamSettings, "memory.subtree": subtree };
-  return { home, laptop, worktree, prefix, io: () => quietIo(home, { git: realGit, env: { HEDGE_SETTINGS: JSON.stringify(settings) } }) };
+  return { home, laptop, checkout, worktree, prefix, io: () => quietIo(home, { git: realGit, env: { HEDGE_SETTINGS: JSON.stringify(settings) } }) };
 }
 
 const mainOf = (home: string, ...args: string[]) => git(home, "--git-dir", join(home, "origin.git"), ...args);
 
-test("publish rebases the Dream's commits onto the memory repo's newer main and pushes them", async () => {
-  const { home, laptop, worktree, prefix, io } = await dreamWorktree();
+test("publish rebases the Dream's commits onto the memory repo's newer main, pushes them, and removes the worktree", async () => {
+  const { home, laptop, checkout, worktree, prefix, io } = await dreamWorktree();
   commit(worktree, "Condense: rule", { "memory/tech/rule.md": note("rule", {}, "Shorter.") });
   commit(worktree, "Report: 2026-11-05", { "dreams/2026-11-05.md": "1 session from hub.\n" });
   commit(laptop, "memory: laptop", { [`${prefix}tech/new.md`]: note("new") });
@@ -58,14 +59,16 @@ test("publish rebases the Dream's commits onto the memory repo's newer main and 
 
   expect(await dreamCommand(["publish", worktree], dream)).toBe(0);
 
-  expect(printed).toEqual([`Hedge dream: pushed ${git(worktree, "rev-parse", "--short", "HEAD")} to main.`]);
+  expect(printed).toEqual([`Hedge dream: pushed ${mainOf(home, "rev-parse", "--short", "main")} to main. Removed the worktree ${worktree}.`]);
+  expect(existsSync(worktree)).toBe(false);
+  expect(git(checkout, "worktree", "list", "--porcelain")).not.toContain(worktree);
   expect(mainOf(home, "log", "--format=%s", "main")).toBe(["Report: 2026-11-05", "Condense: rule", "memory: laptop", "memory: laptop"].join("\n"));
   expect(mainOf(home, "show", "main:memory/tech/rule.md")).toContain("Shorter.");
   expect(mainOf(home, "show", "main:memory/tech/new.md")).toContain("name: new");
 });
 
 test("publish signs the commits it rebases onto main, as the checkout's signing settings say", async () => {
-  const { home, laptop, worktree, io } = await dreamWorktree();
+  const { home, laptop, checkout, worktree, io } = await dreamWorktree();
   commit(worktree, "Condense: rule", { "memory/tech/rule.md": note("rule", {}, "Shorter.") });
   commit(worktree, "Report: 2026-11-05", { "dreams/2026-11-05.md": "1 session from hub.\n" });
   commit(laptop, "memory: laptop", { "memory/tech/new.md": note("new") });
@@ -75,13 +78,13 @@ test("publish signs the commits it rebases onto main, as the checkout's signing 
 
   expect(await dreamCommand(["publish", worktree], dream)).toBe(0);
 
-  git(worktree, "fetch", "-q", "origin", "main");
+  git(checkout, "fetch", "-q", "origin", "main");
   expect(mainOf(home, "log", "--format=%s", "-2", "main")).toBe("Report: 2026-11-05\nCondense: rule");
-  expect([isSigned(worktree, "origin/main"), isSigned(worktree, "origin/main~1")]).toEqual([true, true]);
+  expect([isSigned(checkout, "origin/main"), isSigned(checkout, "origin/main~1")]).toEqual([true, true]);
 });
 
 test("publish rebases once more when signing times out, and stops with a clear line when it times out again", async () => {
-  const { home, laptop, worktree, io } = await dreamWorktree();
+  const { home, laptop, checkout, worktree, io } = await dreamWorktree();
   commit(worktree, "Condense: rule", { "memory/tech/rule.md": note("rule", {}, "Shorter.") });
   commit(laptop, "memory: laptop", { "memory/tech/new.md": note("new") });
   git(laptop, "push", "-q", "origin", "HEAD:main");
@@ -100,9 +103,9 @@ test("publish rebases once more when signing times out, and stops with a clear l
 
   expect(await dreamCommand(["publish", worktree], second.io)).toBe(0);
 
-  git(worktree, "fetch", "-q", "origin", "main");
+  git(checkout, "fetch", "-q", "origin", "main");
   expect(mainOf(home, "log", "-1", "--format=%s", "main")).toBe("Condense: rule");
-  expect(isSigned(worktree, "origin/main")).toBe(true);
+  expect(isSigned(checkout, "origin/main")).toBe(true);
 });
 
 test("publish names a signing failure that is not a timeout, and leaves the worktree on its branch", async () => {
@@ -168,18 +171,20 @@ test("publish stops on a rebase conflict, names the file, and leaves the worktre
   expect(mainOf(home, "show", "main:memory/tech/rule.md")).toContain("Laptop's version.");
 });
 
-test("publish refuses uncommitted changes, and says when there is nothing to publish", async () => {
+test("publish refuses uncommitted changes and keeps the worktree, and says when there is nothing to publish and removes it", async () => {
   const { worktree, io } = await dreamWorktree();
-  const first = io();
-  expect(await dreamCommand(["publish", worktree], first.io)).toBe(0);
-  expect(first.printed).toEqual(["Hedge dream: nothing to publish."]);
   writeHome(worktree, { "memory/tech/draft.md": "draft\n" });
-  const second = io();
+  const first = io();
 
-  expect(await dreamCommand(["publish", worktree], second.io)).toBe(1);
+  expect(await dreamCommand(["publish", worktree], first.io)).toBe(1);
 
-  expect(second.said).toEqual(["Hedge dream: the worktree has uncommitted changes. Commit each change first."]);
+  expect(first.said).toEqual(["Hedge dream: the worktree has uncommitted changes. Commit each change first."]);
   expect(existsSync(join(worktree, "memory/tech/draft.md"))).toBe(true);
+  rmSync(join(worktree, "memory/tech/draft.md"));
+  const second = io();
+  expect(await dreamCommand(["publish", worktree], second.io)).toBe(0);
+  expect(second.printed).toEqual([`Hedge dream: nothing to publish. Removed the worktree ${worktree}.`]);
+  expect(existsSync(worktree)).toBe(false);
 });
 
 test("publish with no worktree prints its usage and exits 2", async () => {
@@ -322,7 +327,8 @@ test("publish pushes the commit it checked, not one made in the worktree after t
   expect(await dreamCommand(["publish", worktree], { ...dream, git: lateCommit })).toBe(0);
 
   expect(mainOf(home, "rev-parse", "main")).toBe(checked);
-  expect(printed).toEqual([`Hedge dream: pushed ${checked.slice(0, 7)} to main.`]);
+  expect(printed).toEqual([`Hedge dream: pushed ${checked.slice(0, 7)} to main. Kept the worktree ${worktree}: it has commits after ${checked.slice(0, 7)}.`]);
+  expect(git(worktree, "log", "-1", "--format=%s")).toBe("Change: late");
 });
 
 test("publish accepts memory.subtree with a trailing slash, as the memory sync does", async () => {

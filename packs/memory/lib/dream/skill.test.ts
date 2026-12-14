@@ -5,14 +5,15 @@ import { join } from "node:path";
 const skill = (name: string) => readFileSync(join(import.meta.dir, "../../..", name === "dream" ? "memory" : "hub", "skills", name, "SKILL.md"), "utf8");
 const memoryDir = "${HEDGE_MEMORY_DIR:-$HOME/.agents/memory}";
 
-test("the dream skill works out the memory checkout from HEDGE_MEMORY_DIR once, and uses it for fetch, worktree, and cleanup", () => {
+test("the dream skill works out the memory checkout from HEDGE_MEMORY_DIR once, works in the worktree that prepare adds, and removes it from the checkout", () => {
   const text = skill("dream");
   expect(text).toContain(`echo "${memoryDir}"`);
   expect(text.split(memoryDir).length).toBe(2);
   expect(text).not.toMatch(/~\/\.agents\/memory|\$HOME\/\.agents\/memory(?!\})/);
-  expect(text).toContain('git -C <memory> fetch --quiet origin');
-  expect(text).toContain('git -C <memory> worktree add <run>/memory -b dream/<date> origin/main');
-  expect(text).toContain('git -C <memory> worktree remove <run>/memory');
+  expect(text).not.toContain("worktree add");
+  expect(text).not.toContain("<run>/memory");
+  expect(text).toContain("`~/dev/dream/<date>`");
+  expect(text).toContain("git -C <memory> worktree remove <worktree>");
 });
 
 test("the hedge-hub skill names no memory checkout path", () => {

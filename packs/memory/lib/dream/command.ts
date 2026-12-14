@@ -11,6 +11,7 @@ import { searchSessions } from "./search.ts";
 import { collect, collectedDir, dateOf, type DreamBoxes } from "./collect.ts";
 import { digestLines, dreamIsOn, dreamPromptStart, dreamSessionsKey, localDigests, memoryCheckout, parseSince, redactDigest, sessionKeepDays, stateDir } from "./digest.ts";
 import { scorecardText } from "./scorecard.ts";
+import { addDreamWorktree } from "./worktree.ts";
 
 export { dreamPeers } from "./collect.ts";
 
@@ -31,14 +32,14 @@ const usage = `Usage:
   hedge dream collect [--since 2d]                      On the hub: gather the digests of every machine and running box
   hedge dream analyze [<run>] [--limit n] [--jobs 6]    Ask one analyst per collected session for findings
   hedge dream audit [<run>] [--limit 40]                Check each note the sync wrote since the last audit against its session
-  hedge dream prepare [--since 2d]                      collect, analyze, then audit; prints the run directory
+  hedge dream prepare [--since 2d]                      collect, analyze, audit, then add the dream's worktree; prints the run directory and the worktree
   hedge dream run                                       On the hub: prepare, then start the T3 thread that follows the dream skill
   hedge dream budget [<memory checkout>] [--json]       Check the memory size limits; exit 1 when one fails
   hedge dream scorecard [<memory checkout>]             On the hub: print the memory scorecard
   hedge dream logs [--since 7d]                         Print this machine's Dream sessions, for the deep dream
   hedge dream commit "<Verb>: <name>" --why <text> --prevalence <text> --evidence <text> --topics <text> [--co-author <who>] <path>...
                                                         Commit the named memories and their index lines in the Dream's format
-  hedge dream publish <worktree>                        Push a Dream worktree's commits to main, with the memory sync's guards
+  hedge dream publish <worktree>                        Push a Dream worktree's commits to main, with the memory sync's guards, then remove the worktree
   hedge dream search <word>...
                                                         Find the sessions of the last 30 days that name every word`;
 const searchUsage = "Usage: hedge dream search <word>...";
@@ -68,7 +69,9 @@ async function auditRun(run: string, args: string[], io: DreamIo): Promise<strin
   return audit(run, { home: io.home, env: io.env, now: io.now, limit: Number(limit), git: io.git, checker: io.checker(), say: io.say });
 }
 
-async function prepareRun(args: string[], io: DreamIo): Promise<string> {
+type Prepared = { run: string; worktree: string };
+
+async function prepareRun(args: string[], io: DreamIo): Promise<Prepared> {
   const run = await analyzeRun(await collectNow(args, io), args, io);
   try {
     await auditRun(run, [], io);
@@ -76,7 +79,7 @@ async function prepareRun(args: string[], io: DreamIo): Promise<string> {
     io.say(`Hedge dream: audit failed: ${(error as Error).message}`);
   }
   rmSync(collectedDir(run), { recursive: true, force: true });
-  return run;
+  return { run, worktree: await addDreamWorktree(io.home, memoryCheckout(io.home, io.env), dateOf(io.now()), io.git) };
 }
 
 function logs(args: string[], io: DreamIo): number {
@@ -124,15 +127,16 @@ async function commitMemory(args: string[], io: DreamIo): Promise<number> {
 }
 
 async function nightly(args: string[], io: DreamIo): Promise<number> {
-  let run: string;
+  let prepared: Prepared;
   try {
-    run = await prepareRun(args, io);
+    prepared = await prepareRun(args, io);
   } catch (error) {
     io.say(`Hedge dream: prepare failed: ${(error as Error).message}`);
     return 1;
   }
   try {
-    const thread = await io.launch(`Dream ${dateOf(io.now())}`, `${dreamPromptStart} with the run directory ${run}.`);
+    const { run, worktree } = prepared;
+    const thread = await io.launch(`Dream ${dateOf(io.now())}`, `${dreamPromptStart} with the run directory ${run} and the worktree ${worktree}.`);
     io.print(`Started the dream thread ${thread} for ${run}`);
     return 0;
   } catch (error) {
@@ -176,7 +180,10 @@ export async function dreamCommand(args: string[], io: DreamIo): Promise<number>
   }
   if (hubOnly.includes(command)) requireHub(io, command);
   if (command === "collect") return io.print(await collectNow(rest, io)), 0;
-  if (command === "prepare") return printRun(command, () => prepareRun(rest, io), io);
+  if (command === "prepare") return printRun(command, async () => {
+    const { run, worktree } = await prepareRun(rest, io);
+    return `Run: ${run}\nWorktree: ${worktree}`;
+  }, io);
   if (command === "analyze") return printRun(command, () => analyzeRun(positional(rest) ?? join(state, dateOf(io.now())), rest, io), io);
   if (command === "audit") return printRun(command, () => auditRun(positional(rest) ?? join(state, dateOf(io.now())), rest, io), io);
   if (command === "logs") return logs(rest, io);
