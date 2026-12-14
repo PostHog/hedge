@@ -165,7 +165,7 @@ describe("hedge update", () => {
 
     const result = await run(engineDir, { repo, ref: "v1.0.0", channel: "release" });
 
-    expect(result).toMatchObject({ code: 1, applied: 0, version: "v1.0.0", output: expect.stringContaining("No eligible") });
+    expect(result).toMatchObject({ code: 0, applied: 1, version: "v1.0.0", output: expect.stringContaining("Waiting for the first verified stable release") });
     expect(await originOf(engineDir)).toBe(hedge);
   });
 

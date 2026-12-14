@@ -18,6 +18,8 @@ const pin = (tag: string) => ({ tag, commit });
 
 test("legacy installs take the newest stable, then stay on the same major until an explicit switch", () => {
   expect(() => chooseRelease(legacy)).toThrow("No eligible");
+  expect(chooseRelease(available, pin("v1.10.0"), undefined, "v1.2.0").tag).toBe("v1.10.0");
+  expect(chooseRelease(available, pin("nightly-202612140600"), undefined, "v1.2.0").tag).toBe("nightly-202612141200");
   expect(chooseRelease(available).tag).toBe("v2.0.0");
   expect(chooseRelease(available, pin("v1.2.0"))).toMatchObject({ tag: "v1.10.0", newMajor: "v2.0.0" });
   expect(chooseRelease(available, pin("v1.2.0"), "stable").tag).toBe("v2.0.0");
@@ -42,7 +44,7 @@ async function fixture() {
   mkdirSync(assets);
   const git = (...args: string[]) => spawnGit(engine, ...args);
   await git("init", "-q", "-b", "main");
-  writeFileSync(join(engine, "hedge"), "old");
+  writeFileSync(join(engine, "hedge"), `echo "$*" > "$HOME/applied"\nexit 0\n`);
   writeFileSync(join(engine, "package.json"), '{"name":"test"}');
   await git("add", ".");
   await git("commit", "-qm", "old");
@@ -59,7 +61,7 @@ async function fixture() {
   write(manifest);
   const stub = (name: string, body: string) => writeFileSync(join(root, name), "#!/bin/sh\n" + body + "\n", { mode: 0o755 });
   stub("curl", 'cp "' + assets + '/${2##*/}" "$4"');
-  stub("gh", 'echo "$*" > "' + root + '/verify"\ntest -s manifest.sigstore.json');
+  stub("gh", '[ "$3" != --help ] || { echo "--bundle --signer-workflow --signer-digest --source-ref --source-digest --deny-self-hosted-runners"; exit 0; }\necho "$*" > "' + root + '/verify"\ntest -s manifest.sigstore.json');
   await git("tag", "v1.2.3", sha);
   await git("config", `url.${engine}.insteadOf`, "https://github.com/PostHog/hedge.git");
   const env = { ...Bun.env, HOME: root, PATH: root + ":" + Bun.env.PATH };
@@ -74,7 +76,7 @@ test("install binds the workflow, source and bundle to the selected tag before i
   expect(await run()).toMatchObject({ tag: "v1.2.3", commit: sha });
   const args = readFileSync(join(root, "verify"), "utf8");
   expect(args).toContain("attestation verify manifest --repo PostHog/hedge --bundle manifest.sigstore.json");
-  expect(args).toContain("--signer-workflow PostHog/hedge/.github/workflows/sign-stable.yml --signer-digest 8952e84cd52fd170c7740a00bdf653f0b9f3bbbb");
+  expect(args).toContain("--signer-workflow PostHog/hedge/.github/workflows/sign-stable.yml --signer-digest 2fba9c2c37d023d2397a06e34feef6678cd5c9e5");
   expect(args).toContain("--source-ref refs/heads/main --source-digest " + sha + " --deny-self-hosted-runners");
   expect(await git("rev-parse", "HEAD")).toBe(sha);
   expect(await git("config", "--local", "hedge.release")).toBe("v1.2.3 " + sha);
@@ -117,7 +119,7 @@ test("an empty or duplicate local pin cannot turn into a fresh install", async (
   expect(await git("rev-parse", "HEAD")).toBe(old);
 });
 
-test("the legacy apply handoff verifies stable and later channel switches stay local", async () => {
+async function client() {
   const { git, root, engine, env, manifest, write, sha } = await fixture();
   await git("remote", "add", "origin", "https://github.com/PostHog/hedge.git");
   const profile = join(root, "profile");
@@ -128,9 +130,40 @@ test("the legacy apply handoff verifies stable and later channel switches stay l
   writeFileSync(join(root, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", profileDir: profile }));
   const cli = (args: string[]) => spawnAsync([process.execPath, "-e", `import { main } from ${JSON.stringify(join(import.meta.dir, "cli.ts"))};
     process.exitCode = await main(${JSON.stringify(args)}, { home: Bun.env.HOME, engineRoot: process.cwd(), platform: "linux", print: console.log });`], { cwd: engine, env });
+  return { root, cli, git, sha, manifest, write, answers, profile };
+}
+
+test("the legacy apply handoff verifies stable", async () => {
+  const { root, cli, profile } = await client();
   expect(await cli(["apply", "--profile", profile])).toMatchObject({ exitCode: 0, stdout: expect.stringContaining("migrated to verified v1.2.3") });
   expect(readFileSync(join(root, "applied"), "utf8")).toBe("apply --profile " + profile + "\n");
+});
+
+test("the updater refuses main as a channel", async () => {
+  const { cli } = await client();
   expect((await cli(["update", "--channel", "main"])).exitCode).toBe(2);
+});
+
+test("waiting for the first release continues to apply the profile on the next update", async () => {
+  const { cli, git, root, profile } = await client();
+  await git("tag", "-d", "v1.2.3");
+  await git("tag", "v1.0.0");
+  expect(await cli(["update"])).toMatchObject({ exitCode: 0, stdout: expect.stringContaining("Waiting for the first verified") });
+  expect(readFileSync(join(root, "applied"), "utf8")).toBe("apply --profile " + profile + "\n");
+});
+
+test("the first stable release requires the dedicated source branch", async () => {
+  const { cli, git, sha, root, manifest, write } = await client();
+  await git("tag", "-d", "v1.2.3");
+  await git("tag", "v1.1.0", sha);
+  write(manifest.replace("v1.2.3", "v1.1.0"));
+  expect((await cli(["update"])).exitCode).toBe(0);
+  expect(readFileSync(join(root, "verify"), "utf8")).toContain("--source-ref refs/heads/first-stable");
+});
+
+test("switching channels checks the signer and leaves the shared profile unchanged", async () => {
+  const { cli, root, git, sha, answers, profile, write, manifest } = await client();
+  expect((await cli(["update"])).exitCode).toBe(0);
   const tag = "nightly-202612140600";
   await git("tag", tag, sha);
   expect((await cli(["update", "--channel", "nightly"])).exitCode).toBe(1);

@@ -5,24 +5,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const repo = "PostHog/hedge";
-const signer = "8952e84cd52fd170c7740a00bdf653f0b9f3bbbb";
+const signer = "2fba9c2c37d023d2397a06e34feef6678cd5c9e5";
 const stable = /^v(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})$/;
 const nightly = /^nightly-[0-9]{12}$/;
 export class AwaitingFirstRelease extends Error {}
 
 type Pin = { tag: string; commit: string };
 const major = (tag: string) => Number(stable.exec(tag)?.[1]);
-const compare = (a: string, b: string) => {
-  if (nightly.test(a)) return a.localeCompare(b);
-  const left = a.slice(1).split(".").map(Number);
-  const right = b.slice(1).split(".").map(Number);
-  return left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
-};
+const compare = (a: string, b: string) => nightly.test(a) ? a.localeCompare(b) : Bun.semver.order(a, b);
 
 export function chooseRelease(list: string, current?: Pin, request?: string, profileRef?: string) {
   const channel = request ?? (current && nightly.test(current.tag) ? "nightly" : "stable");
-  const exact = stable.test(channel) ? channel : undefined;
-  if (!exact && channel !== "stable" && channel !== "nightly") throw new Error("Choose stable, nightly or a stable version tag.");
+  if (channel !== "stable" && channel !== "nightly") throw new Error("Choose stable or nightly.");
   const tags = new Map<string, string>();
   for (const line of list.split("\n")) {
     const match = /^([a-f0-9]{40})\trefs\/tags\/(.+)$/.exec(line);
@@ -34,9 +28,9 @@ export function chooseRelease(list: string, current?: Pin, request?: string, pro
   }
   if (!request && !current && !tags.size && list.includes("\trefs/tags/v1.0.0\n")) throw new AwaitingFirstRelease("No eligible stable release yet.");
   const versions = [...tags.keys()].sort(compare);
+  if (profileRef !== undefined && !stable.test(profileRef)) throw new Error("Invalid stable profile pin.");
   const floor = request || channel === "nightly" ? undefined : current?.tag ?? profileRef;
-  if (floor !== undefined && !stable.test(floor)) throw new Error("Invalid stable profile pin.");
-  const tag = exact ?? versions.findLast((v) => !floor || major(v) === major(floor));
+  const tag = versions.findLast((v) => !floor || major(v) === major(floor));
   if (!tag || !tags.has(tag)) throw new Error("No eligible Hedge release. The installed engine stays in place.");
   const commit = tags.get(tag)!;
   if (floor && compare(tag, floor) < 0) throw new Error("Refusing an older release.");
@@ -61,7 +55,7 @@ async function installLocked(dir: string, request: string | undefined, profileRe
     const child = Bun.spawn(args, { cwd, env: { ...env, GIT_TERMINAL_PROMPT: "0", GIT_NO_REPLACE_OBJECTS: "1" }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 300_000 });
     const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
     if (code !== 0 && !(optional && code === 1)) {
-      if (args[0] === "gh") throw new Error("Hedge attestation verification failed. Check your GitHub CLI version and network connection.");
+      if (args[0] === "gh") throw new Error(args.includes("--help") ? "Upgrade GitHub CLI for gh attestation verify, then retry." : "Hedge attestation verification failed. Check the release and your network connection.");
       throw new Error(`${args[0]} ${args[1]} failed. ${err.trim().slice(-500)}`);
     }
     return out;
@@ -92,9 +86,14 @@ async function installLocked(dir: string, request: string | undefined, profileRe
     const digest = manifest.toString().split(" ")[3]?.trim();
     if (!digest || !/^[a-f0-9]{64}$/.test(digest) || !manifest.equals(Buffer.from(`${channel} ${tag} ${commit} ${digest}\n`))) throw new Error("Invalid Hedge release manifest.");
     await download("manifest.sigstore.json");
+    const help = await run(work, ["gh", "attestation", "verify", "--help"]);
+    for (const flag of ["--bundle", "--signer-workflow", "--signer-digest", "--source-ref", "--source-digest", "--deny-self-hosted-runners"]) {
+      if (!help.includes(flag)) throw new Error(`GitHub CLI lacks ${flag}. Upgrade gh and retry the Hedge update.`);
+    }
+    const source = tag === "v1.1.0" ? "refs/heads/first-stable" : "refs/heads/main";
     await run(work, ["gh", "attestation", "verify", "manifest", "--repo", repo, "--bundle", "manifest.sigstore.json",
       "--signer-workflow", `${repo}/.github/workflows/sign-${channel}.yml`, "--signer-digest", signer,
-      "--source-ref", "refs/heads/main", "--source-digest", commit, "--deny-self-hosted-runners"]);
+      "--source-ref", source, "--source-digest", commit, "--deny-self-hosted-runners"]);
     await download("hedge.bundle");
     const bundle = join(work, "hedge.bundle");
     if (createHash("sha256").update(readFileSync(bundle)).digest("hex") !== digest) throw new Error("Hedge release checksum mismatch.");
@@ -105,7 +104,7 @@ async function installLocked(dir: string, request: string | undefined, profileRe
     await git("checkout", "-q", "--detach", commit);
     try {
       await packages();
-      await git("update-ref", "refs/hedge/releases/" + tag, commit);
+      if (channel === "stable") await git("update-ref", "refs/hedge/releases/" + tag, commit);
       await git("config", "--local", "hedge.release", tag + " " + commit);
     } catch (error) {
       if (before) {
@@ -122,7 +121,7 @@ async function installLocked(dir: string, request: string | undefined, profileRe
 
 if (import.meta.main) {
   try {
-    console.log((await installRelease(process.argv[2]!, process.argv[3])).tag);
+    console.log((await installRelease(process.argv[2]!, undefined, process.argv[3])).tag);
   } catch (error) {
     console.error("Hedge release verification or install failed. Use a current GitHub CLI with attestation support.", (error as Error).message);
     process.exitCode = 1;

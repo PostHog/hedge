@@ -1,4 +1,4 @@
-import { installRelease } from "./release.ts";
+import { AwaitingFirstRelease, installRelease } from "./release.ts";
 import { randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -38,7 +38,7 @@ export async function readNotice(home: string): Promise<string | undefined> {
   const file = Bun.file(noticePath(home));
   if (!(await file.exists())) return undefined;
   const notice = (await file.json()) as { newMajor?: string };
-  return notice.newMajor ? `Hedge ${notice.newMajor} is out. It is a new major version, so hedge update does not apply it. Read its changelog, then run hedge update --channel stable.` : undefined;
+  return notice.newMajor ? `Hedge ${notice.newMajor} is out. It is a new major version, so hedge update does not apply it. Read its changelog before switching major versions.` : undefined;
 }
 
 export async function update(given: UpdateOptions): Promise<number> {
@@ -62,6 +62,10 @@ async function moveEngine(options: UpdateOptions) {
       if (!(await saveOrigin(options, origin))) return 1;
       return await applyProfile(options);
     } catch (error) {
+      if (error instanceof AwaitingFirstRelease) {
+        options.print("Waiting for the first verified stable release. Applying the installed engine.");
+        return applyProfile(options);
+      }
       options.print(`hedge update: ${(error as Error).message}`);
       return 1;
     }
