@@ -4,12 +4,13 @@ import type { LoadedPack } from "../pack/types.ts";
 import { FlagError } from "../setup/flags.ts";
 import { explainerCard } from "../explain/card.ts";
 import type { Explainer } from "../explain/explainer.ts";
+import { hubExplainer } from "../explain/hub.ts";
 import { packExplainer } from "../explain/pack.ts";
 import { packsExplainer, profileExplainer } from "../explain/packs.ts";
 import { explainerText } from "../explain/text.ts";
 import { explainTopics } from "../explain/topics.ts";
 
-const usage = "hedge explain packs [<pack>...] | profile [--profile <owner/repo>] | pack <pack>, each with [--card]";
+const usage = "hedge explain packs [<pack>...] | profile [--profile <owner/repo>] | pack <pack> | hub, each with [--card]";
 
 export type ExplainOptions = { engineRoot: string; color: boolean; print: (text: string) => void; fail: (text: string) => void };
 
@@ -28,7 +29,7 @@ function parseFlags(args: string[]) {
     const arg = rest[index]!;
     if (arg === "--profile" && topic === "profile") flags.profile = profileRepo(rest[++index]);
     else if (arg === "--card") flags.card = true;
-    else if (arg.startsWith("-") || topic === "profile") throw new FlagError(`unknown option ${arg}. usage: ${usage}`);
+    else if (arg.startsWith("-") || topic === "profile" || topic === "hub") throw new FlagError(`unknown option ${arg}. usage: ${usage}`);
     else flags.names.push(arg);
   }
   if (topic === "pack" && flags.names.length !== 1) throw new FlagError(`name one pack. usage: ${usage}`);
@@ -45,6 +46,7 @@ function picked(packs: LoadedPack[], names: string[]) {
 
 async function explainer({ topic, names, profile }: ExplainFlags, engineRoot: string): Promise<Explainer> {
   if (topic === "profile") return profileExplainer(profile);
+  if (topic === "hub") return hubExplainer();
   const packs = await loadPacks(engineRoot);
   if (topic === "pack") return packExplainer(picked(packs, names)[0]!);
   const aliases = packAliases(packs.map((pack) => pack.manifest));

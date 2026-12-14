@@ -169,3 +169,32 @@ describe("hedge explain pack", () => {
     for (const name of ["base", "made-up", "recovery"]) expect(await explain(["pack", name])).toMatchObject({ code: 2, output: expect.stringContaining(`no pack named ${name}. Packs: `) });
   });
 });
+
+describe("hedge explain hub", () => {
+  const hub = (args: string[] = [], terminal: { tty?: boolean } = {}) => explain(["hub", ...args], terminal);
+  const flat = (text: string) => text.replace(/[\s│]+/g, " ").toLowerCase();
+
+  test("the terminal text says what a hub is, that a Mac cannot be the hub yet, and how to place it", async () => {
+    const { code, output } = await hub();
+    expect(code).toBe(0);
+    expect(output.split("\n").slice(0, 3)).toEqual(["Hedge · as you add your second machine", "", "One of your machines is the hub"]);
+    expect(branches(output)).toEqual(["The hub", "Nodes"]);
+    expect(flat(output)).toContain("a mac cannot be the hub yet.");
+    expect(output.split("\n")).toContain("hedge hub place <ssh name> here, or hedge hub here");
+    expect(output).toEndWith("How the hub works\nhttps://posthog.github.io/hedge/packs/hub/");
+    expect((await hub([], { tty: true })).output).toContain("\u001b[33mOne of your machines is the hub\u001b[0m");
+  });
+
+  test("the card carries the hub's hedgehogs as the bytes of their files in page/art, under the list of your machines", async () => {
+    const { html, document } = await card(["hub"]);
+    expect(html).toStartWith("<!doctype html>");
+    expect(hedgehogs(document)).toEqual(art(scenes.hedge.file, scenes.hub.file, scenes.vm.file));
+    const list = document.querySelector("ul[aria-labelledby]")!;
+    expect(document.getElementById(list.getAttribute("aria-labelledby")!)!.textContent).toBe("Your machines");
+    expect([...list.children].map((item) => item.querySelector("b")!.textContent)).toEqual(["The hub", "Nodes"]);
+  });
+
+  test("anything but nothing or one --card is a usage error, an empty argument too", async () => {
+    for (const args of [["--profile", "ada/ada-hedge"], ["", "--profile", "ada/ada-hedge"], [""], ["memory"]]) expect(await hub(args)).toMatchObject({ code: 2, output: expect.stringContaining("unknown option") });
+  });
+});

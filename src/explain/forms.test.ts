@@ -17,7 +17,7 @@ afterAll(async () => {
 
 const packs = (await loadPacks(repoRoot)).map((pack) => pack.manifest.name).filter((name) => name !== "base");
 
-const topics = [["packs", ...packs], ["packs"], ["profile", "--profile", "ada/ada-hedge"], ["profile"], ...packs.map((name) => ["pack", name])];
+const topics = [["packs", ...packs], ["packs"], ["profile", "--profile", "ada/ada-hedge"], ["profile"], ["hub"], ...packs.map((name) => ["pack", name])];
 
 async function explain(args: string[], engineRoot = repoRoot) {
   const lines: string[] = [];
