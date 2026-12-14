@@ -2,7 +2,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { stringSetting } from "../../base/lib/settings.ts";
-import { covers, hubLedger } from "./decision-ledger.ts";
+import { covers } from "./decision-ledger.ts";
+import { decisionLedger } from "./decision-store.ts";
 import { readPullRequest, type PullRequest } from "./pr-ci.ts";
 import { receiptOf, prDirectory, readDecisions, readJson, recordReceipt, reviewRecords, writeJson, type ProofIdentity } from "./proof.ts";
 import { displayEntry, readDisplay, readNotChecked, recordNotChecked } from "./proof-display.ts";
@@ -48,12 +49,12 @@ async function receiptReviews(head: ProofIdentity, home: string): Promise<Receip
 }
 
 export async function runReceipt(head: ProofIdentity, items: string[] | undefined, context: ReceiptContext) {
-  const { home, env, print, ssh } = context;
+  const { home, env, print } = context;
   const first: PullRequest = readBody(head, context);
   if (first.head !== head.commit) throw new Error(`${short(head.commit)} is not the PR's head on GitHub (${short(first.head) || "none"}); push it, then run the receipt again`);
-  const ledger = hubLedger(home, env, ssh);
+  const ledger = decisionLedger(home, env);
   const decisions = await readDecisions(ledger);
-  if (!Array.isArray(decisions)) { print(`receipt: the hub ledger cannot be reached (${decisions.unreachable}); nothing written`); return 3; }
+  if (!Array.isArray(decisions)) { print(`receipt: the decision ledger cannot be read (${decisions.unreachable}); nothing written`); return 3; }
   const heading = stringSetting("pull-requests.receiptHeading", env);
   checkPlacement(first.body, heading);
   const { summary, gated } = await receiptSummary(head, first, ledger, context);

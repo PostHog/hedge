@@ -7,7 +7,7 @@ import { asLedger } from "../reconciler/ledger.ts";
 import { checkParents } from "../files/install.ts";
 import { defaultSources, engineRepo } from "../setup/defaults.ts";
 import { parseManifest } from "../pack/manifest.ts";
-import { profileRepoName } from "../setup/profile.ts";
+import { profileRepoName, profileRepoPrompt } from "../setup/profile.ts";
 import { shareUsagePrompt } from "../setup/share-usage.ts";
 import { usageDocs } from "../usage/install.ts";
 import { contextRepoSetting } from "../reconciler/resolve.ts";
@@ -24,7 +24,7 @@ const publicRepos = new Set([engineRepo, ...defaultSources.map((source) => sourc
 const githubHosts = new Set(["github.com", "www.github.com", "ssh.github.com", "raw.githubusercontent.com"]);
 const onGitHub = (host: string, slug: string, also: string) => githubHosts.has(host.toLowerCase()) && (publicRepos.has(slug) || slug === also);
 
-const hedgePrompts = ["  Turn it on? (Y/n) ", "  Turn it on? (y/N) ", "  Go ahead? (Y/n) ", "  Go ahead? (Y/n, or type another name for your profile repo) ", shareUsagePrompt];
+const hedgePrompts = ["  Turn it on? (Y/n) ", "  Turn it on? (y/N) ", "  Go ahead? (Y/n) ", "  Go ahead? (Y/n, or type another name for your profile repo) ", profileRepoPrompt, shareUsagePrompt];
 const answeredHedgePrompt = (line: string) => hedgePrompts.some((prompt) => line.startsWith(prompt) && /^(?:y|yes|n|no)?$/i.test(line.slice(prompt.length)));
 const hedgeLines = new Set([`  Every event and field: ${usageDocs}`]);
 const withoutHedgeLines = (log: string) => log.split("\n").map((line) => (answeredHedgePrompt(line) || hedgeLines.has(line) ? "" : line)).join("\n");

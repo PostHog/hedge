@@ -104,6 +104,7 @@ test("local digests leave out sessions without the person's words, the dream's o
   claudeSession(home, cwd, [{ ...assistant(cwd, [{ type: "text", text: "no user" }], 0), sessionId: "s-2" }], "s-2");
   claudeSession(home, join(home, ".agents/memory"), [{ ...user(join(home, ".agents/memory"), "tidy", 0), sessionId: "s-3" }], "s-3");
   claudeSession(home, join(home, ".t3/scratch/a"), [{ ...user(join(home, ".t3/scratch/a"), "Follow the dream skill with the run directory /x.", 0), sessionId: "s-4" }], "s-4");
+  claudeSession(home, join(home, "dev/dream/2026-11-05"), [{ ...user(join(home, "dev/dream/2026-11-05"), "Drop change 2", 0), sessionId: "s-5" }], "s-5");
   const digests = localDigests(home, "devbox-1", now - 86_400_000, {});
   expect(digests.map((digest) => [digest.session, digest.entries.map((entry) => entry.text)])).toEqual([["s-1", ["new words"]]]);
 });

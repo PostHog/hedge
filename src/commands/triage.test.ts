@@ -1389,7 +1389,7 @@ describe("a newcomer on Hedge's defaults whose setup made a profile, answered it
     expect(git(profileDir, "remote", "get-url", "origin")).toBe("https://github.com/nora/nora-hedge.git");
     expect(JSON.parse(readFileSync(join(profileDir, "hedge.json"), "utf8")).settings["context.repo"]).toBe("nora/nora-hedge");
     const log = readFileSync(join(logs(home), "setup.log"), "utf8");
-    for (const line of ["  Hedge creates the private repo nora/nora-hedge in your GitHub account and pushes your answers, memory, and context there.", "  Go ahead? (Y/n, or type another name for your profile repo) ", "  ✓ Created the private repo nora/nora-hedge", "  ✓ Saved your answers in nora/nora-hedge. Every machine of yours reads it."]) expect(log.split("\n")).toContain(line);
+    for (const line of ["  Hedge creates the private repo nora/nora-hedge in your GitHub account and pushes your answers, memory, and context there.", "  Go ahead? (Y/n, or type another name, or owner/name of a profile repo that exists) ", "  ✓ Created the private repo nora/nora-hedge", "  ✓ Saved your answers in nora/nora-hedge. Every machine of yours reads it."]) expect(log.split("\n")).toContain(line);
     expect(log).toContain("error sending request for url (https://auth.openai.com/oauth/token): operation timed out.");
     return { home, profileDir, log };
   }
@@ -1530,8 +1530,8 @@ describe("a newcomer on Hedge's defaults whose setup made a profile, answered it
     ["a private repo before the profile repo and a slash", "✓ Created the private repo nora/nora-hedge\n", "✓ Created the private repo acme/nora/nora-hedge\n"],
     ["a private repo glued to the profile repo by a dot", "✓ Created the private repo nora/nora-hedge\n", "✓ Created the private repo nora/nora-hedge.acme/team-pack\n"],
     ["a private repo after the profile repo and a comma", "in nora/nora-hedge. Every", "in nora/nora-hedge, acme/team-pack. Every"],
-    ["a private repo typed at the profile prompt", "for your profile repo) \n", "for your profile repo) acme/team-pack\n"],
-    ["another profile repo name typed at the profile prompt", "for your profile repo) \n", "for your profile repo) team-pack\n"],
+    ["a private repo typed at the profile prompt", "of a profile repo that exists) \n", "of a profile repo that exists) acme/team-pack\n"],
+    ["another profile repo name typed at the profile prompt", "of a profile repo that exists) \n", "of a profile repo that exists) team-pack\n"],
     ["a private Git URL where Codex names its endpoint", "(https://auth.openai.com/oauth/token)", "(https://git.example.org/acme/team-pack)"],
     ["a private repo after the Codex endpoint", "(https://auth.openai.com/oauth/token)", "(https://auth.openai.com/oauth/token/acme/team-pack)"],
     ["the Codex endpoint inside a private URL", "for url (https://auth.openai.com/oauth/token)", "for url https://git.example.org?repo=acme%2Fteam-pack&next=(https://auth.openai.com/oauth/token)"],

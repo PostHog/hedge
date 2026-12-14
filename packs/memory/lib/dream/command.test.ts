@@ -167,12 +167,12 @@ test("analyze lists an analyst that failed and does not mark its session as seen
   expect(JSON.parse(readFileSync(join(home, ".local/state/hedge/dream/seen.json"), "utf8"))).toEqual({});
 });
 
-test("run prepares, then starts one T3 thread that follows the dream skill with the run directory, and exits 0", async () => {
+test("run prepares, then starts one T3 thread that follows the dream skill with the run directory and the worktree, and exits 0", async () => {
   const home = hubHome();
   const { io: dream, launched, printed } = io(home);
   expect(await dreamCommand(["run"], dream)).toBe(0);
   const run = join(home, ".local/state/hedge/dream/2026-11-05");
-  expect(launched).toEqual([{ title: "Dream 2026-11-05", prompt: `Follow the dream skill with the run directory ${run}.` }]);
+  expect(launched).toEqual([{ title: "Dream 2026-11-05", prompt: `Follow the dream skill with the run directory ${run} and the worktree ${join(home, "dev/dream/2026-11-05")}.` }]);
   expect(printed.at(-1)).toBe(`Started the dream thread thread-1 for ${run}`);
 });
 
