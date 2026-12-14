@@ -12,10 +12,10 @@ case "$ref" in
 esac
 script=$(mktemp)
 trap 'rm -f "$script"' EXIT
-url="https://raw.githubusercontent.com/$engine_slug/5feaedbebf05eeddfc62e388bfa4223b3dd0589b/get.sh"
+url="https://raw.githubusercontent.com/$engine_slug/cc416cc9a3004a000206334f561fc0ca516ef896/get.sh"
 if ! curl -fsSL "$url" -o "$script"; then
   # While the engine repository is private, a signed-in gh can still fetch it.
-  if ! command -v gh >/dev/null 2>&1 || ! gh api "repos/$engine_slug/contents/get.sh?ref=5feaedbebf05eeddfc62e388bfa4223b3dd0589b" --jq '.content | @base64d' >"$script"; then
+  if ! command -v gh >/dev/null 2>&1 || ! gh api "repos/$engine_slug/contents/get.sh?ref=cc416cc9a3004a000206334f561fc0ca516ef896" --jq '.content | @base64d' >"$script"; then
     echo "Hedge: could not download $url." >&2
     exit 1
   fi

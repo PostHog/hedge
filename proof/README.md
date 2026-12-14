@@ -23,7 +23,7 @@ sudo sh proof/fresh-linux.sh
    with no environment from the box owner:
 
    ```sh
-   curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/5feaedbebf05eeddfc62e388bfa4223b3dd0589b/get.sh | sh -s -- -- --non-interactive --plan both
+   curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/cc416cc9a3004a000206334f561fc0ca516ef896/get.sh | sh -s -- -- --non-interactive --plan both
    ```
 
    The first run installs Bun, gh, and T3 Code, then stops at the GitHub

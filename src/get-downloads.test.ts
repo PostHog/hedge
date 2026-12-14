@@ -114,7 +114,7 @@ describe("profile install.sh shim", () => {
     const result = Bun.spawnSync(["sh", join(dir, "install.sh")], { cwd: box.home, env: { PATH: box.bin, HOME: box.home } });
     expect(result.exitCode).toBe(0);
     const calls = readFileSync(box.log, "utf8");
-    expect(calls).toContain("curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/5feaedbebf05eeddfc62e388bfa4223b3dd0589b/get.sh -o ");
+    expect(calls).toContain("curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/cc416cc9a3004a000206334f561fc0ca516ef896/get.sh -o ");
     expect(calls).toContain(`get.sh --ref v0.1.0 --profile ${dir}`);
   });
 
@@ -128,13 +128,23 @@ describe("profile install.sh shim", () => {
 test("the bootstrap rejects a substituted verifier before it can install any engine", () => {
   const box = sandbox("Linux");
   const env = { HEDGE_ENGINE_REPO: "https://github.com/PostHog/hedge.git" };
+  box.stub("gh", "echo --deny-self-hosted-runners");
   const revision = readFileSync(join(repoRoot, "get.sh"), "utf8").match(/engine_slug\/([a-f0-9]{40})\/src/)![1];
   const base = "https://raw.githubusercontent.com/PostHog/hedge/" + revision;
   box.serve(base + "/src/release.ts", join(repoRoot, "get.sh"));
   box.serve(base + "/src/lock.ts", join(repoRoot, "src/lock.ts"));
   const rejected = getSh(box, ["--install-only"], { env });
   expect(rejected).toMatchObject({ code: 1, output: expect.stringContaining("verifier checksum mismatch") });
-  expect(rejected.calls).not.toContain("bun install");
+  expect(existsSync(join(box.home, ".local/share/hedge/engine/hedge"))).toBe(false);
+});
+
+test("a second ref is ambiguous", () => {
+  const box = sandbox("Linux");
+  const env = { HEDGE_ENGINE_REPO: "https://github.com/PostHog/hedge.git" };
   expect(getSh(box, ["--ref", "main", "--ref", "stable"], { env }).code).toBe(1);
+});
+
+test("a remote fork cannot replace the bootstrap source", () => {
+  const box = sandbox("Linux");
   expect(getSh(box, ["--install-only"], { env: { HEDGE_ENGINE_REPO: "https://example.invalid/engine.git" } }).code).toBe(1);
 });

@@ -21,7 +21,7 @@ describe("the getting-started guide", () => {
 
   test("walks from the install line to a linked devbox", () => {
     const guide = read(guidePath);
-    expect(guide).toContain("curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/5feaedbebf05eeddfc62e388bfa4223b3dd0589b/get.sh | sh");
+    expect(guide).toContain("curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/cc416cc9a3004a000206334f561fc0ca516ef896/get.sh | sh");
     expect(guide).toContain("hedge devbox add");
     expect(guide).toContain("t3 up --connect");
   });
@@ -47,7 +47,7 @@ describe("the getting-started guide", () => {
       const at = lines.map((line) => block.code.split("\n").indexOf(line));
       return at.every((index, n) => index >= 0 && (n === 0 || index > at[n - 1]!));
     })?.at ?? -1;
-    const getSh = "curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/5feaedbebf05eeddfc62e388bfa4223b3dd0589b/get.sh |";
+    const getSh = "curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/cc416cc9a3004a000206334f561fc0ca516ef896/get.sh |";
     const linuxSection = guide.indexOf("\n## 2. Install Hedge on a Linux VM\n");
     const linuxInstall = blocks.find((block) => block.at > linuxSection && block.code.includes(`${getSh} sh`))?.at ?? -1;
     const order = [first('export PATH="$HOME/.t3/bin:$PATH"', `${getSh} sh`), linuxInstall, first("t3 up --connect"), first("ssh -o BatchMode=yes <hub name> true"), first("hedge hub here <hub name>")];

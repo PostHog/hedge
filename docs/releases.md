@@ -7,7 +7,7 @@ a commit that already has a nightly tag. Both jobs start disabled.
 ## Before the first release
 
 1. In the repository settings, create the `Release` environment. Allow
-   deployments from `main` only. Require a maintainer to review each run.
+   deployments from `main` and the protected `first-stable` branch. Require a maintainer to review each run.
    Enable **Prevent self-review** and disable administrator bypass. Have
    another maintainer available to approve the run. A new environment
    has no required reviewers until you configure them.
@@ -18,13 +18,32 @@ a commit that already has a nightly tag. Both jobs start disabled.
    tag that old clients would install without verifying it. Check for old
    clients that follow tags and pause their scheduled updates until they
    can run the pinned installer. Keep creation blocked during this step.
-   Do not enable release jobs until the verified client has landed.
+   Keep scheduled releases disabled throughout the cutover.
 3. Confirm the signing workflows in `release.yml` point to the reviewed
    commit and the installer trusts the same commit. Keep that commit in
    the repository history. Use a merge commit to land changes to the signer.
 4. After approval, set the repository variable `HEDGE_STABLE_RELEASES` to
    `enabled`. Enable `HEDGE_NIGHTLY_RELEASES` separately when the nightly
    channel is ready.
+
+## First stable only
+
+Land the disabled publisher first. Keep the installer pull request open.
+After approval to publish, create the protected `first-stable` branch at
+the reviewed installer head. Require a second maintainer to check that
+exact commit in the Release environment. Run **Release Hedge** on that
+branch with version `v1.1.0`. Only this version accepts that branch as
+the source. All other versions require `main`.
+
+Keep the installer pull request at that commit. Target it at `main` and
+run its cutover checks on Linux and macOS. Each check installs the release
+into a temporary checkout and compares its verified commit with the pull
+request head. Require both checks and rollout approval before merging.
+If verification fails, stop the cutover. Keep the previous links and
+investigate the signed release. Never edit or replace published assets.
+
+Remove `first-stable` from the environment's allowed branches after the
+cutover. Leave only `main`.
 
 ## Publish
 
@@ -63,7 +82,7 @@ change before the first byte runs. The bootstrap checks the SHA-256 of
 the release verifier and its lock helper before it runs either file.
 
 The verifier uses GitHub CLI to check the manifest against the expected
-signing workflow, its revision, the source commit and the main branch.
+signing workflow, its revision, the source commit and the required branch.
 It rejects self-hosted runners. It checks the Git bundle checksum and
 commit before checkout. Use a current GitHub CLI with attestation support.
 The verification needs network access to the Sigstore trust roots.
