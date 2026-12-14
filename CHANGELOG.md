@@ -26,7 +26,8 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 - The note and the other records get none of these. The same names in any
   other place still save the report.
 - After a refusal, the saved message says to send the file in a private
-  message, not in a public issue.
+  message, not in a public issue. A person who set up Hedge alone opens an
+  issue without the file and asks the maintainer for a private channel.
 
 ### An older profile gets one question about the new packs
 

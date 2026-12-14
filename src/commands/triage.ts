@@ -222,7 +222,7 @@ async function send(report: TriageReport, context: TriageContext) {
 
 async function save(report: TriageReport, context: TriageContext, chosen?: string) {
   const path = await write(report, context, chosen);
-  context.terminal.print(`✓ Saved the report to ${path}. ${report.teamFree ? `Send it to the Hedge maintainer, or open ${issueUrl} and paste it.` : "It may name private repos, so do not post it in a public issue. Send the file in a private message to the person who set up Hedge for your team. If you set up Hedge alone, or your team lets you share those names, send it to the Hedge maintainer in a private message."}`);
+  context.terminal.print(`✓ Saved the report to ${path}. ${report.teamFree ? `Send it to the Hedge maintainer, or open ${issueUrl} and paste it.` : `It may name private repos, so do not post it in a public issue. Send the file in a private message to the person who set up Hedge for your team. If you set up Hedge alone, or your team lets you share those names, open ${issueUrl} and ask the Hedge maintainer for a private channel. Do not attach the file there.`}`);
   return 0;
 }
 

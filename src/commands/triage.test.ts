@@ -7,6 +7,7 @@ import type { Clock } from "../runner/context.ts";
 import { git, gitEnv, isolateGit, tempDirs } from "../testing/git.ts";
 import { defaultSources } from "../setup/defaults.ts";
 import { shareUsagePrompt } from "../setup/share-usage.ts";
+import { redact } from "./triage-redact.ts";
 import { usageDocs } from "../usage/install.ts";
 import { engineRoot, fakeMachine, githubRewrite, hedgeSetup, machineFile, scripted } from "../setup/testing.ts";
 
@@ -180,7 +181,7 @@ async function triageOn(home: string, args: string[], replies: string[] = [], en
 }
 
 const refusal = "Hedge cannot prove this report holds no private names, so it saves it to a file.";
-const privateRoute = "It may name private repos, so do not post it in a public issue. Send the file in a private message to the person who set up Hedge for your team. If you set up Hedge alone, or your team lets you share those names, send it to the Hedge maintainer in a private message.";
+const privateRoute = "It may name private repos, so do not post it in a public issue. Send the file in a private message to the person who set up Hedge for your team. If you set up Hedge alone, or your team lets you share those names, open https://github.com/PostHog/hedge/issues/new and ask the Hedge maintainer for a private channel. Do not attach the file there.";
 const teamSource = { name: "acme-tools", repo: "acme/acme-tools", ref: "main" };
 
 describe("hedge triage", () => {
@@ -1340,6 +1341,22 @@ describe("hedge setup and triage", () => {
   });
 });
 
+const equals = "=";
+
+describe("redaction order", () => {
+  test("a known name that spells words of a private key header leaves the whole key removed", () => {
+    const key = ["-----BEGIN RSA ", "PRIVATE KEY-----\n", "c29tZSBrZXkgYm9keQ", "\n-----END RSA ", "PRIVATE KEY-----"].join("");
+    expect(redact(`key:\n${key}\n`, "/home/nora", [{ text: "RSA Private", as: "<name>" }])).toBe("key:\n<private key>\n");
+  });
+
+  test("a secret that holds the profile repo slug is removed whole", () => {
+    const secret = ["very", "secret"].join("");
+    for (const line of [`PASSWORD${equals}abc/nora/nora-hedge/${secret}`, `Authorization: Bearer abc/nora/nora-hedge/${secret}`]) {
+      expect({ line, shown: redact(line, "/home/nora", [{ text: "nora/nora-hedge", as: "<profile repo>" }]).includes(secret) }).toEqual({ line, shown: false });
+    }
+  });
+});
+
 describe("a newcomer on Hedge's defaults whose setup made a profile, answered its prompts and hit a Codex token timeout", () => {
   const codexTimeout = "ERROR: Failed to refresh token: error sending request for url (https://auth.openai.com/oauth/token): operation timed out\n";
   const realOrigin: CommandRunner = (command, options) => (command[0] === "git" && (command.includes("get-url") || command.includes("remote.origin.url")) ? spawnRunner(command, options) : capture([])(command, options));
@@ -1470,6 +1487,23 @@ describe("a newcomer on Hedge's defaults whose setup made a profile, answered it
     expect(sent.opened[0]!.toLowerCase()).not.toContain("nora-hedge");
   });
 
+  test("a secret or an email next to a known name in a note leaves no part of either in the issue", async () => {
+    const { home } = await setUp();
+    const password = ["hunter", "2pass"].join("");
+    const notes: Array<[string, string]> = [
+      [`proxy http://nora-hedge:${password}@proxy says 407`, password],
+      [`call failed with token${equals}nora-hedge.${password}`, password],
+      [`PASSWORD${equals}nora-hedge.${password}`, password],
+      ["codex session: Nora Quill's login expired", "Quill"],
+      ["mail nora+nora-hedge@example.com bounced", "example.com"],
+      ["Contact nora-hedge@private-company.example.com", "private-company"],
+    ];
+    for (const [note, part] of notes) {
+      const sent = await triageOn(home, ["--send", "--note", note], [], {}, undefined, undefined, realOrigin);
+      expect({ note, opened: sent.opened.length, leaked: sent.opened.join("").includes(part) }).toEqual({ note, opened: 1, leaked: false });
+    }
+  });
+
   test("a note gets none of the setup records' allowances", async () => {
     const { home } = await setUp();
     for (const note of ["nora/nora-hedge does not load", "Failed to refresh token: error sending request for url (https://auth.openai.com/oauth/token): operation timed out"]) {
@@ -1500,6 +1534,18 @@ describe("a newcomer on Hedge's defaults whose setup made a profile, answered it
       const result = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
       expect({ case: private_, opened: result.opened.length, refused: result.output.includes(refusal) }).toEqual({ case: private_, opened: 0, refused: true });
     }
+  });
+
+  test("refuses the public route when the profile checkout's origin is a team repo in the form setup clones and the transcript names that repo", async () => {
+    const { home, profileDir, log } = await setUp();
+    git(profileDir, "remote", "set-url", "origin", "https://github.com/nora/team-pack.git");
+    writeFileSync(join(logs(home), "setup.log"), log.replaceAll("nora/nora-hedge", "nora/team-pack"));
+    const profilePath = join(profileDir, "hedge.json");
+    const profile = JSON.parse(readFileSync(profilePath, "utf8"));
+    writeJson(profilePath, { ...profile, settings: { ...profile.settings, "context.repo": "nora/team-pack" } });
+    const result = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+    expect(result.opened).toEqual([]);
+    expect(result.output).toContain(refusal);
   });
 
   test("refuses the public route when the profile checkout's origin is not the HTTPS GitHub URL setup clones, not Hedge's default profile repo, only an enclosing checkout's, only a Git hook's repository's, only a rewritten URL, one of two URLs from any config file, a URL with spaces, Git variables that hide a URL, or gone with an origin in the global Git config", async () => {

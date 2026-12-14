@@ -324,7 +324,9 @@ which setup writes when your memory and context live in the profile.
 When Hedge saves a report that it cannot prove is safe, do not post it in a
 public issue. Send the file in a private message to the person who set up
 Hedge for your team. If you set up Hedge alone, or your team lets you share
-the names in it, send it to the Hedge maintainer in a private message.
+the names in it, open a
+[new issue](https://github.com/PostHog/hedge/issues/new) and ask the Hedge
+maintainer for a private channel. Do not attach the file there.
 
 An agent can run `hedge triage --print` to show you the report in the chat,
 and `hedge triage --send` once you say yes. `--save <file>` writes it to a

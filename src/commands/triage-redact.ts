@@ -5,8 +5,10 @@ type Rule = [RegExp, string | ((match: string, ...groups: Array<string | number 
 
 const secretKey = String.raw`[A-Za-z_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIALS?|SESSION)[A-Za-z_]*`;
 
-const rules: Rule[] = [
-  [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, "<private key>"],
+const privateKey: Rule = [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, "<private key>"];
+
+const secretRules: Rule[] = [
+  privateKey,
   [/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g, "<token>"],
   [/\bsk-[A-Za-z0-9_-]{16,}/g, "<key>"],
   [/\bxox[abposr]-[A-Za-z0-9-]{10,}|\bxapp-[A-Za-z0-9-]{10,}/g, "<token>"],
@@ -17,6 +19,9 @@ const rules: Rule[] = [
   [/([?&#][A-Za-z_]*(?:token|key|secret|password|auth|code|sig)[A-Za-z_]*=)[^\s&#"']+/gi, "$1<redacted>"],
   [new RegExp(String.raw`\b(${secretKey})(["']?\s*[:=]\s*)(?:(")(?:[^"\\]|\\.){0,4096}"|(')[^']{0,4096}'|[^\s"']+)`, "gi"), (_match, key, separator, double, single) => `${key}${separator}${double ?? single ?? ""}<redacted>${double ?? single ?? ""}`],
   [/(?<![\w.+%-])[\w.+%-]+(?:@|%40)[A-Za-z0-9-]+(?:(?:\.|%2E)[A-Za-z0-9-]+)*(?:\.|%2E)[A-Za-z]{2,}\b/gi, (email, offset, text) => (email.startsWith("git@") && String(text)[Number(offset) + email.length] === ":" ? email : "<email>")],
+];
+
+const nameRules: Rule[] = [
   [/(?<![\w.-])[\w.-]+\/(?:hedge|fleet)-(profile|memory)(?:-[\w-]+)?\b/g, "<$1 repo>"],
   [/(private repos? )[\w.-]+\/[\w.-]+(?: and [\w.-]+\/[\w.-]+)?/g, "$1<private repo>"],
   [/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, (ip: string) => (ip === "127.0.0.1" || ip === "0.0.0.0" ? ip : "<ip>")],
@@ -63,14 +68,20 @@ function evenCases({ letters, upper }: Tally) {
  * hostname and its devboxes.
  */
 export function redact(text: string, home: string, known: KnownName[] = []): string {
-  let result = text;
   const spellings = known.filter((entry) => entry.text.length >= 2).flatMap((entry) => [...new Set([entry.text, encodeURIComponent(entry.text), entry.text.replace(/ /g, "+")])].map((text) => ({ text, as: entry.as })));
-  for (const name of spellings.sort((a, b) => b.text.length - a.text.length)) {
-    result = result.replace(new RegExp(`(?<![\\w-])${escape(name.text)}(?![\\w-])`, name.text.length < 4 ? "g" : "gi"), name.as);
-  }
+  const spaced = spellings.filter((name) => /\s/.test(name.text));
+  let result = applied(namesOut(applied(text, [privateKey]), spaced), secretRules);
+  result = namesOut(result, spellings.filter((name) => !spaced.includes(name)));
   if (home.length > 1) result = result.split(home.replace(/\/$/, "")).join("~");
-  for (const [pattern, replacement] of rules) result = result.replace(pattern, replacement as string);
-  return result;
+  return applied(result, [...secretRules, ...nameRules]);
+}
+
+function namesOut(text: string, names: KnownName[]) {
+  return [...names].sort((a, b) => b.text.length - a.text.length).reduce((result, name) => result.replace(new RegExp(`(?<![\\w-])${escape(name.text)}(?![\\w-])`, name.text.length < 4 ? "g" : "gi"), name.as), text);
+}
+
+function applied(text: string, rules: Rule[]) {
+  return rules.reduce((result, [pattern, replacement]) => result.replace(pattern, replacement as string), text);
 }
 
 export function escape(text: string) {
