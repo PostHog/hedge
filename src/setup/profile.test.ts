@@ -828,6 +828,17 @@ describe("hedge setup with a profile repo typed as owner/name", () => {
     expect(await spawnGit(githubRepo(home, "team-org/hedge-profile"), "show", "main:about-me.md")).toContain("I keep my profile with my team.");
   });
 
+  test("saves the typed profile as the machine's profile source in place of an old one", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, ".config/hedge"), { recursive: true });
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", profileSource: { repoKey: "github:nora/old-hedge", destination: "github:nora/old-hedge", branch: "main" } }));
+    await seededRepo(home, "team-org/hedge-profile", { packs: ["pull-requests"] });
+
+    await adopt(home, "team-org/hedge-profile");
+
+    expect(machineFile(home).profileSource).toEqual({ repoKey: "github:team-org/hedge-profile", destination: "github:team-org/hedge-profile", branch: "main" });
+  });
+
   test("the next run asks a setting the typed profile's workflows need and saves it there", async () => {
     const home = temp.make("home-");
     await seededRepo(home, "team-org/hedge-profile", { workflows: { "pr-digest": true } });

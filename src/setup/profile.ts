@@ -38,7 +38,7 @@ export type ProfileContext = {
   signCommits(): Promise<unknown>;
   /** Called once hedge.json holds every answer and is pushed: the draft is no longer needed. */
   saved(dir: string, source: ProfileSource): Promise<void>;
-  adopted(dir: string): Promise<void>;
+  adopted(dir: string, source: ProfileSource): Promise<void>;
 };
 
 export function profileSteps(context: ProfileContext): Step[] {
@@ -314,15 +314,17 @@ async function makeProfile(context: ProfileContext): Promise<void> {
 
 async function adoptProfile({ terminal, machine, home, adopted }: ProfileContext, repo: string, dir: string): Promise<void> {
   const fresh = !existsSync(dir);
+  let target: PushTarget;
   try {
     await checkout(machine, home, dir, repo);
     refuseLinks(dir, repo);
     await loadProfile(dir);
+    target = await saveTarget(machine, dir);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw fresh && existsSync(dir) ? new Error(`${message} Setup left the clone in ${dir}. Move it away before you run hedge setup again.`) : error;
   }
-  await adopted(dir);
+  await adopted(dir, profileSourceOf(repo, target.remoteRef.replace(/^refs\/heads\//, "")));
   terminal.print(`  ✓ Hedge uses ${repo} from now on, cloned to ${dir}. The next run asks your questions again with its answers and sets this machine up from it.`);
   throw new Stopped();
 }

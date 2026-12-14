@@ -188,8 +188,9 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       machine.profileSource = source;
       await remember();
     },
-    async adopted(dir) {
+    async adopted(dir, source) {
       machine.profileDir = dir;
+      machine.profileSource = source;
       progress.done = progress.done.filter((id) => !isAskedAgain(id));
       await remember();
     },
