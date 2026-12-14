@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
+import { takeSlot } from "./skills/posthog-self-driving/reserve.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 
 const temp = tempDirs();
@@ -28,6 +29,19 @@ test("the default slot survives a restart and the weekly scan has its own turn",
   const home = temp.make("inbox-");
   expect(await reserve(home, crypto.randomUUID())).toStartWith("hedge/inbox-");
   expect(await reserve(home, crypto.randomUUID())).toBe("full");
-  expect(await reserve(home, "scan")).toBe("scan");
-  expect(await reserve(home, "scan")).toBe("busy");
+  const scan = (date: string) => takeSlot(home, "example/app", "12", 1, "scan", new Date(date));
+  expect(scan("2026-12-07")).toBe("scan");
+  expect(scan("2026-12-13")).toBe("busy");
+  expect(scan("2026-12-14")).toBe("scan");
+});
+
+test("invalid requests cannot reserve a slot", () => {
+  const home = temp.make("inbox-");
+  const take = (repo: string, project: string, limit: number, id: string) => takeSlot(home, repo, project, limit, id, new Date(0));
+  const id = crypto.randomUUID();
+  expect(() => take("../app", "12", 1, id)).toThrow();
+  expect(() => take("example/app", "../12", 1, id)).toThrow();
+  expect(() => take("example/app", "12", 0.5, id)).toThrow();
+  expect(() => take("example/app", "12", 1, "not an id")).toThrow();
+  expect(take("example/app", "12", 1, id)).toStartWith("hedge/inbox-");
 });

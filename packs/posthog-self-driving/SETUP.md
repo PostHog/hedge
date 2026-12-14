@@ -37,6 +37,8 @@ dry run of `posthog-self-driving` to check the next pick without claiming it.
 
 Use `hedge set` to adjust these settings.
 
+- `posthog-self-driving.priorities` overrides your Inbox threshold with a
+  list like `P0,P1,P2`. The loop still works in priority order.
 - `posthog-self-driving.scope` restricts fixes to comma-separated paths.
   The default is the whole repository.
 - `posthog-self-driving.limit` caps active fixes, including open drafts.

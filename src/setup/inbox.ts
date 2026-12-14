@@ -8,8 +8,12 @@ const workflowId = "self-driving-weekly";
 const cadence = `${pack}.cadence`;
 const byHand = `To fix a report, ask Claude Code to run the ${pack} skill.`;
 const title = "How often should Claude Code work your PostHog Inbox?";
-const names = ["On demand", "Weekly", "Daily", "Hourly"];
-const choices = [`On demand  You ask Claude Code to run the ${pack} skill.`, "Weekly  Each Monday at 06:00.", "Daily  Every day at 06:00.", "Hourly  Check for free slots every hour."];
+const choices = [
+  { name: "On demand", detail: `You ask Claude Code to run the ${pack} skill.` },
+  { name: "Weekly", detail: "Each Monday at 06:00." },
+  { name: "Daily", detail: "Every day at 06:00." },
+  { name: "Hourly", detail: "Check for free slots every hour." },
+];
 
 export function inboxSteps(context: QuestionContext, plan: Pick<Plan, "ai" | "workflows">, held: Record<Need, boolean>): Step[] {
   const manifest = context.catalog.packs.find((loaded) => loaded.manifest.name === pack)?.manifest;
@@ -29,13 +33,14 @@ async function askCadence(context: QuestionContext, runnable: boolean): Promise<
   terminal.print("  Runs use your Claude plan, GitHub access and CI. Optional weekly scans file reports. Repository mode can merge fixes where allowed.");
   if (!runnable) return terminal.print(`  ✓ On demand. Scheduled runs need an always-on devbox or hub, and your Hedge has none. ${byHand}`);
   const saved = flags.set[cadence] ?? draft.settings?.[cadence] ?? "weekly";
-  const current = draft.workflows?.[workflowId] ? names.findIndex((name) => name.toLowerCase() === saved) : 0;
-  const preset = flags.nonInteractive || Object.hasOwn(flags.workflows, workflowId) || Object.hasOwn(flags.set, cadence);
-  const index = preset ? current : await chooseFrom(terminal, choices, current, names[current]);
+  const current = draft.workflows?.[workflowId] ? choices.findIndex(({ name }) => name.toLowerCase() === saved) : 0;
+  const preset = flags.nonInteractive || Object.hasOwn(flags.workflows, workflowId);
+  const index = preset ? current : await chooseFrom(terminal, choices.map(({ name, detail }) => `${name}  ${detail}`), current, choices[current]?.name);
+  const selected = choices[index]!.name;
   if (!preset) {
     const workflows = keptWorkflows(draft.workflows ?? {}, { [workflowId]: index !== 0 }, context.catalog.packs.map((loaded) => loaded.manifest));
-    const settings = index && (index !== 1 || draft.settings?.[cadence]) ? answered(draft, { [cadence]: names[index]!.toLowerCase() }) : {};
+    const settings = index ? answered(draft, { [cadence]: selected.toLowerCase() }) : {};
     await context.answer({ workflows, ...settings });
   }
-  terminal.print(index ? `  ✓ ${names[index]}. It needs an always-on devbox or hub, which your Hedge has.` : `  ✓ On demand. ${byHand}`);
+  terminal.print(index ? `  ✓ ${selected}. It needs an always-on devbox or hub, which your Hedge has.` : `  ✓ On demand. ${byHand}`);
 }

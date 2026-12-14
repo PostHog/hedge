@@ -21,7 +21,7 @@ function planFor(fields: Partial<Profile> & { plan?: AiPlan }) {
   return { plan, job, dropped };
 }
 
-describe("the weekly Inbox fix", () => {
+describe("the self-driving Inbox", () => {
   test("daily and hourly reuse the one scheduled job and its repository", () => {
     for (const [cadence, schedule] of [["daily", { every: "1d", at: "06:00" }], ["hourly", { every: "1h" }]] as const) {
       const { plan } = planFor({ ...weekly, settings: { ...settings, "posthog-self-driving.cadence": cadence } });
@@ -37,6 +37,14 @@ describe("the weekly Inbox fix", () => {
     expect(job?.task?.project).toBe("~/code/app");
     expect(job?.task?.prompt).toContain("posthog-self-driving skill");
     expect(plan.human.map((step) => step.id)).toContain("posthog-sign-in-claude");
+  });
+
+  test("the scheduled agent gets the configured priorities, scope and scan with the default draft limit", () => {
+    const { plan } = planFor({ ...weekly, settings: { ...settings, "posthog-self-driving.priorities": "P0,P1,P2", "posthog-self-driving.scope": "app/", "posthog-self-driving.scan": "checkout latency" } });
+    expect(plan.settings).toMatchObject({
+      "posthog-self-driving.priorities": "P0,P1,P2", "posthog-self-driving.scope": "app/", "posthog-self-driving.scan": "checkout latency",
+      "posthog-self-driving.limit": 1, "posthog-self-driving.delivery": "draft",
+    });
   });
 
   test("stays off until both settings are set, and on a Codex plan", () => {

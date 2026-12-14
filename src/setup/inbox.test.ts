@@ -65,7 +65,7 @@ describe("the PostHog pack asks how often to run", () => {
     expect(asked.output()).toContain("? Which repo do Inbox fixes go to?");
     expect(asked.output()).toContain("  ✓ Weekly. It needs an always-on devbox or hub, which your Hedge has.");
     expect(asked.draft.workflows).toEqual({ "self-driving-weekly": true });
-    expect(asked.draft.settings).toEqual({ "posthog-self-driving.project": "12", "posthog-self-driving.repo": "~/code/app" });
+    expect(asked.draft.settings).toEqual({ "posthog-self-driving.project": "12", "posthog-self-driving.repo": "~/code/app", "posthog-self-driving.cadence": "weekly" });
   });
 
   test("on demand turns weekly off again after an earlier weekly answer", async () => {

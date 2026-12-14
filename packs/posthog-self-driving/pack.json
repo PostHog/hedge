@@ -50,6 +50,13 @@
       ]
     },
     {
+      "key": "posthog-self-driving.priorities",
+      "question": "Which priorities can the loop claim, such as P0,P1,P2? Leave empty for your Inbox preference.",
+      "type": "string",
+      "ask": "never",
+      "optional": true
+    },
+    {
       "key": "posthog-self-driving.scope",
       "question": "Which repository paths can an Inbox fix touch? Separate them with commas. Leave empty for the whole repository.",
       "type": "string",
