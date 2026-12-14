@@ -130,11 +130,14 @@ yet, and offer the nearest step that works:
      else the new machine.
    - **This machine.** Follow step 3.
    - **The new machine.** First check that both machines' profiles track
-     the same branch. Run `git -C <dir> rev-parse --abbrev-ref '@{upstream}'`
+     the same branch. The add cloned this machine's profile repository
+     there, so compare only the branch each one tracks, whatever its remote
+     is called. Run
+     `git -C <dir> config --get "branch.$(git -C <dir> branch --show-current).merge"`
      here, with the `profileDir` of `~/.config/hedge/machine.json` as
      `<dir>`, and
-     `ssh -a <ssh host> 'git -C "$HOME/.local/share/hedge/profile" rev-parse --abbrev-ref "@{upstream}"'`.
-     When the two differ, place nothing: tell the person that the new
+     `ssh -a <ssh host> 'p="$HOME/.local/share/hedge/profile"; git -C "$p" config --get "branch.$(git -C "$p" branch --show-current).merge"'`.
+     Each prints a ref such as `refs/heads/main`. When the two differ, place nothing: tell the person that the new
      machine's profile tracks another branch, so a hub placed there does
      not reach this machine. Otherwise ask the person to run this in a terminal
      of their own on the machine that ran the add, and to tell you when it
