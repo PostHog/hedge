@@ -191,10 +191,11 @@ describe("the Base pack", () => {
     let usage = "";
     await main(["help"], { home: "/nonexistent", engineRoot: engine.dir, platform: "linux", print: (line) => (usage += `${line}\n`) });
     const known = [...usage.matchAll(/^ {2}(hedge [a-z][a-z-]*(?: [a-z][a-z-]*)?)/gm)].map((match) => match[1]!);
+    const choices = [...usage.matchAll(/^ {2}(hedge [a-z][a-z-]*) \[([a-z|-]+)/gm)].flatMap((match) => match[2]!.split("|").map((choice) => `${match[1]} ${choice}`));
     const named = [...new Set([...skill.matchAll(/hedge ([a-z][a-z-]*)(?: ([a-z][a-z-]*))?/g)].map((match) => match[0]!))];
     expect(named).toContain("hedge explain hub");
-    expect(skill.split("\n").filter((line) => /ssh .*hedge hub here/.test(line)).map((line) => /ssh -a /.test(line))).toEqual([true]);
-    expect(named.filter((command) => !known.some((line) => line === command || line.startsWith(`${command} `) || command.startsWith(`${line} `)))).toEqual([]);
+    expect(skill.split("\n").filter((line) => /ssh .*(hedge hub here|branch --show-current)/.test(line)).map((line) => /ssh -a /.test(line))).toEqual([true, true]);
+    expect(named.filter((command) => ![...known, ...choices].some((line) => line === command || line.startsWith(`${command} `)))).toEqual([]);
   });
 
   test("its hedge skill runs only hedge commands that exist, sends learning to learn-hedge and machines to add-hedge-machine, and links only lessons the engine has", async () => {

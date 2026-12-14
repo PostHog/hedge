@@ -129,15 +129,23 @@ yet, and offer the nearest step that works:
      this machine when the line says that the profile does not list it,
      else the new machine.
    - **This machine.** Follow step 3.
-   - **The new machine.** Ask the person to run this in a terminal of
-     their own on the machine that ran the add, and to tell you when it is
-     done:
+   - **The new machine.** First check that both machines use the same
+     profile branch. Run `git -C <dir> branch --show-current` here, with
+     the `profileDir` of `~/.config/hedge/machine.json` as `<dir>`, and
+     `ssh -a <ssh host> 'git -C "$HOME/.local/share/hedge/profile" branch --show-current'`.
+     When the two differ, place nothing: tell the person that the new
+     machine's profile is on another branch, so a hub placed there does not
+     reach this machine. Otherwise ask the person to run this in a terminal
+     of their own on the machine that ran the add, and to tell you when it
+     is done:
 
      ```sh
      ssh -a -t <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"; hedge hub here <ssh host>'
      ```
 
-     Then run `hedge update` here, so this machine takes the hub.
+     Then run `hedge update` here, then `hedge hub status`: it prints
+     `<ssh host>` as the hub. When it does not, tell the person that the
+     hub did not reach this machine's profile.
    - **Not now.** Place nothing. Tell the person that
      `hedge hub here <its SSH name>`, run on the machine that should be the
      hub, names it later, and that `hedge update` on each other machine
