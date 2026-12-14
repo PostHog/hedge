@@ -6,6 +6,8 @@ import { spawnRunner, type CommandRunner } from "../adapters/run.ts";
 import type { Clock } from "../runner/context.ts";
 import { git, gitEnv, isolateGit, tempDirs } from "../testing/git.ts";
 import { defaultSources } from "../setup/defaults.ts";
+import { shareUsagePrompt } from "../setup/share-usage.ts";
+import { usageDocs } from "../usage/install.ts";
 import { engineRoot, fakeMachine, githubRewrite, hedgeSetup, machineFile, scripted } from "../setup/testing.ts";
 
 isolateGit();
@@ -1349,7 +1351,7 @@ describe("a newcomer on Hedge's defaults whose setup made a profile, answered it
   async function setUpTemplate() {
     const home = setupTemps.make("home-");
     const box = fakeMachine(home, { chatgpt: 99 }, { codexProbe: { output: codexTimeout, loggedIn: true } });
-    expect((await hedgeSetup(home, ["--preset", "everyday", "--plan", "codex"], ["", ""], box)).code).toBe(2);
+    expect((await hedgeSetup(home, ["--plan", "codex"], ["", ""], box)).code).toBe(2);
     git(machineFile(home).profileDir, "config", "--remove-section", githubRewrite(home).split("=")[0]!.replace(/\.insteadOf$/, ""));
     return home;
   }
@@ -1382,6 +1384,29 @@ describe("a newcomer on Hedge's defaults whose setup made a profile, answered it
     const picked = await triageOn(home, [], ["", "1"], {}, undefined, undefined, realOrigin);
     expect(picked.output).toContain("  1) Open a public issue on github.com/PostHog/hedge with it");
     expect(picked.opened).toHaveLength(1);
+  });
+
+  test("the share-usage question keeps the public route with an empty, yes or no answer and its own docs line, and refuses a typed name or another URL", async () => {
+    const { home, log } = await setUp();
+    const [header, ...rest] = log.split("\n");
+    const withConsent = (answer: string) => [header, "? Share anonymous usage with the Hedge team?", `  Every event and field: ${usageDocs}`, `${shareUsagePrompt}${answer}`, ...rest].join("\n");
+    for (const answer of ["", "y", "Yes", "n", "NO"]) {
+      writeFileSync(join(logs(home), "setup.log"), withConsent(answer));
+      const result = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+      expect({ answer, opened: result.opened.length }).toEqual({ answer, opened: 1 });
+    }
+    for (const answer of ["acme/team-pack", "y acme/team-pack"]) {
+      writeFileSync(join(logs(home), "setup.log"), withConsent(answer));
+      const result = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+      expect({ answer, opened: result.opened.length, refused: result.output.includes(refusal) }).toEqual({ answer, opened: 0, refused: true });
+    }
+    for (const docs of [`${usageDocs} acme/team-pack`, "https://github.com/acme/team-pack/blob/main/docs/usage-data.md", `${usageDocs}/../../../../acme/team-pack`]) {
+      writeFileSync(join(logs(home), "setup.log"), withConsent("y").replace(`field: ${usageDocs}`, `field: ${docs}`));
+      const result = await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin);
+      expect({ docs, opened: result.opened.length, refused: result.output.includes(refusal) }).toEqual({ docs, opened: 0, refused: true });
+    }
+    writeFileSync(join(logs(home), "setup.log"), `${withConsent("y")}\n  ${usageDocs}\n`);
+    expect((await triageOn(home, ["--send"], [], {}, undefined, undefined, realOrigin)).opened).toEqual([]);
   });
 
   test("a Codex refresh error that ends at the endpoint keeps the public route", async () => {

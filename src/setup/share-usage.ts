@@ -85,6 +85,8 @@ export function setupUsage(options: SetupUsageOptions) {
   };
 }
 
+export const shareUsagePrompt = "  Share usage? (y/n, or ↵ to decide later) ";
+
 async function askConsent(terminal: Terminal, visit: boolean): Promise<Consent | undefined> {
   terminal.print("? Share anonymous usage with the Hedge team?");
   terminal.print("  Hedge sends when setup starts, finishes, or fails, and one heartbeat a day, under a random install ID.");
@@ -93,7 +95,7 @@ async function askConsent(terminal: Terminal, visit: boolean): Promise<Consent |
   terminal.print("  This is apart from the Usage events workflow, which sends to an analytics project of your own.");
   terminal.print(`  Every event and field: ${usageDocs}`);
   for (;;) {
-    const reply = (await terminal.ask("  Share usage? (y/n, or ↵ to decide later) ")).trim().toLowerCase();
+    const reply = (await terminal.ask(shareUsagePrompt)).trim().toLowerCase();
     if (reply === "") return undefined;
     if (reply === "y" || reply === "yes") return "on";
     if (reply === "n" || reply === "no") return "off";

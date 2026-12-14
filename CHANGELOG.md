@@ -6,6 +6,28 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### A newcomer on Hedge's defaults can open the public triage issue again
+
+- A newcomer on Hedge's defaults whose setup made the profile, answered
+  Hedge's prompts and hit a Codex token refresh timeout gets the public
+  issue from `hedge triage` again.
+- The setup transcript may name the profile repo as a whole word when Git
+  finds one origin URL for the profile checkout, in its own config, and it
+  is the one `hedge setup` clones,
+  `https://github.com/<login>/<login>-hedge.git`. The report shows it as
+  `<profile repo>`.
+- The transcript may hold Hedge's own prompts, the share-usage question
+  included, with an empty, yes or no answer, the usage docs link that the
+  share-usage question prints, and the Codex token endpoint in the token
+  refresh error that starts setup's own line about the failed Codex test
+  request.
+- The profile's `context.repo` setting may be that same profile repo, as
+  setup writes it when memory and context live in the profile.
+- The note and the other records get none of these. The same names in any
+  other place still save the report.
+- After a refusal, the saved message says to send the file in a private
+  message, not in a public issue.
+
 ### An older profile gets one question about the new packs
 
 - A profile from before the pack groups gets one question: turn on the
@@ -1101,21 +1123,10 @@ _2026-12-02 · [#466](https://github.com/PostHog/hedge/pull/466) · [6ef5a73](ht
   `HEDGE_PROFILE_DIR` must be unset or name the same profile.
 - In every other case, and when one of these files does not read or parse,
   it says that it cannot prove the report holds no private names and saves
-  the report to a file. `--send` then exits 1.
-- A newcomer on Hedge's defaults whose setup made the profile, answered
-  Hedge's yes/no prompts and hit a Codex token refresh timeout still gets the
-  public issue. The setup transcript may name the profile repo as a whole
-  word when Git finds one origin URL for the profile checkout, in its own
-  config, and it is the one `hedge setup` clones,
-  `https://github.com/<login>/<login>-hedge.git`; the report shows it as
-  `<profile repo>`. They may hold Hedge's own prompts with an empty, yes or
-  no answer, and the Codex token endpoint in the token refresh error that
-  starts setup's own line about the failed Codex test request. The
-  profile's `context.repo` setting may be that same profile repo, as the
-  Everyday preset writes it. The note and the other records get none of
-  these, and the same names in any other place still save the report.
-- After a refusal, the saved message says to send the file in a private
-  message, not in a public issue.
+  the report to a file. `--send` then exits 1. A newcomer whose first setup
+  failed before its transcript named the profile repo still gets the public
+  issue. Once the transcript names that repo, triage always saves the report
+  to a file.
 - Each report file is written for its owner only. A report that triage
   names itself never takes the place of an earlier one; `--save <file>`
   replaces the file it names.

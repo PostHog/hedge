@@ -8,6 +8,8 @@ import { checkParents } from "../files/install.ts";
 import { defaultSources, engineRepo } from "../setup/defaults.ts";
 import { parseManifest } from "../pack/manifest.ts";
 import { profileRepoName } from "../setup/profile.ts";
+import { shareUsagePrompt } from "../setup/share-usage.ts";
+import { usageDocs } from "../usage/install.ts";
 import { contextRepoSetting } from "../reconciler/resolve.ts";
 import { escape } from "./triage-redact.ts";
 import { failurePath, timingsPath, transcriptPath, type SetupFailure, type SetupTimings, type TimedStep } from "./triage-record.ts";
@@ -22,9 +24,10 @@ const publicRepos = new Set([engineRepo, ...defaultSources.map((source) => sourc
 const githubHosts = new Set(["github.com", "www.github.com", "ssh.github.com", "raw.githubusercontent.com"]);
 const onGitHub = (host: string, slug: string, also: string) => githubHosts.has(host.toLowerCase()) && (publicRepos.has(slug) || slug === also);
 
-const hedgePrompts = ["  Turn it on? (Y/n) ", "  Turn it on? (y/N) ", "  Go ahead? (Y/n) ", "  Go ahead? (Y/n, or type another name for your profile repo) "];
+const hedgePrompts = ["  Turn it on? (Y/n) ", "  Turn it on? (y/N) ", "  Go ahead? (Y/n) ", "  Go ahead? (Y/n, or type another name for your profile repo) ", shareUsagePrompt];
 const answeredHedgePrompt = (line: string) => hedgePrompts.some((prompt) => line.startsWith(prompt) && /^(?:y|yes|n|no)?$/i.test(line.slice(prompt.length)));
-const withoutHedgePrompts = (log: string) => log.split("\n").map((line) => (answeredHedgePrompt(line) ? "" : line)).join("\n");
+const hedgeLines = new Set([`  Every event and field: ${usageDocs}`]);
+const withoutHedgeLines = (log: string) => log.split("\n").map((line) => (answeredHedgePrompt(line) || hedgeLines.has(line) ? "" : line)).join("\n");
 const codexRefreshEndpoint = /(?<=^  (?:Codex is signed in, but its test request failed|Codex's test request failed): Failed to refresh token: error sending request for url \()https:\/\/auth\.openai\.com\/oauth\/token(?=\)[.:,]?(?:\s|$))/gm;
 const wholeWord = (repo: string) => new RegExp(`(?<=^|\\s)${escape(repo)}(?=[.,;:!?'"\`)\\]}>]*(?:\\s|$))`, "gi");
 const setupOrigin = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\.git$/;
@@ -96,7 +99,7 @@ export function defaultProfileRepo(origin: string | undefined) {
 }
 
 export function transcriptNamesOnlyPublicRepos(transcript: string[], profileRepo: string | undefined) {
-  const log = withoutHedgePrompts(transcript.join("\n"));
+  const log = withoutHedgeLines(transcript.join("\n"));
   return !/--team/i.test(log) && namesOnlyPublicRepos((profileRepo ? log.replace(wholeWord(profileRepo), "") : log).replace(codexRefreshEndpoint, ""));
 }
 
