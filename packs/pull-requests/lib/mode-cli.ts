@@ -35,9 +35,9 @@ Words they type, such as "mode full", start the mode's skill, which asks this qu
 thread. A thread that another thread started inherits its mode until a grant of its own. A thread that starts on its
 own, such as a side fix, takes the repository grant. An older answer never replaces a newer grant.
 
-A thread that Slack started, and each thread it starts, starts in mode auto whatever the repository grant, until the
-user's answer grants it a mode: supervised, auto, or full. show and set then add a line that starts with "approval:":
-each merge there waits on the user's merge card, also in mode full.
+A thread that Slack started, and each thread it starts, runs in mode auto where a repository grant gives mode full,
+until the user's answer grants it a mode: supervised, auto, or full. A Slack start never raises a mode. show and set
+add a line that starts with "approval:": each merge there waits on the user's merge card, also in mode full.
 
 --repo records the user's answer for a repository scope: owner/name, owner/* or *. Ask "Which mode should repository
 \`<scope>\` run in? Full merges pull requests in every repository this scope covers on its own, also where a repository

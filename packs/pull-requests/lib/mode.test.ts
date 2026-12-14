@@ -121,7 +121,7 @@ describe("a thread that Slack started", () => {
     expect(await startedFromSlack(home, undefined, down)).toBe(false);
   });
 
-  test("a launch-shaped id alone requires a card but cannot grant Auto", async () => {
+  test("a launch-shaped id alone requires a card and changes no mode", async () => {
     const home = temp.make("slack-");
     const id = slackThreadId("unrecorded");
     const read = async () => [thread(id)];
@@ -130,15 +130,17 @@ describe("a thread that Slack started", () => {
     expect(await startedFromSlack(home, id, read)).toBe(true);
   });
 
-  test("an unrecorded launch ID cannot hide the recorded ancestor's Auto mode", async () => {
+  test("an unrecorded launch ID cannot hide the recorded ancestor's cap at Auto", async () => {
     const home = temp.make("slack-");
     const root = slackThreadId("root");
     const child = slackThreadId("child");
     await recordSlackStart(home, root);
     const read = async () => [thread(root), thread(child, root), thread("lane", child)];
     for (const id of [child, "lane"]) {
-      const mode = commandModes({ HEDGE_SETTINGS: "{}", T3CODE_THREAD_ID: id }, async () => [], read, home);
-      expect((await mode()).mode).toBe("auto");
+      const everywhere: LedgerEvent = { type: "mode", mode: "full", repo: "*", words: '2026-10-25 "mode full"', thread: "other", message: "m", machine: "box", at: "2026-10-25T08:00:00.000Z" };
+      const mode = commandModes({ HEDGE_SETTINGS: "{}", T3CODE_THREAD_ID: id }, async () => [everywhere], read, home);
+      expect((await mode("own/tools")).mode).toBe("auto");
+      expect((await commandModes({ HEDGE_SETTINGS: "{}", T3CODE_THREAD_ID: id }, async () => [], read, home)()).mode).toBe("supervised");
     }
   });
 

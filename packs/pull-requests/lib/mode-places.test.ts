@@ -231,12 +231,14 @@ async function slackPlaces(given: Machine) {
 
 const shown = (mode: Mode, from: string, ...rest: string[]) => [`Mode: ${mode[0]!.toUpperCase()}${mode.slice(1)} label: mode:${mode}`, from, ...rest];
 
-describe("a thread that Slack started, and each thread it started, start in mode auto until the user's answer", () => {
+describe("a thread that Slack started, and each thread it started, run in mode auto at most until the user's answer", () => {
   test.each<[string, Machine, { show: string | string[]; commands: string; hook: string }]>([
     ["over a full grant for its repository", { slackStarted: ["thread-1"], events: [repoGrant("full", "example/product")] }, { show: shown("auto", slackSelf, mergeCard(slackSelf)), commands: "auto", hook: "auto" }],
-    ["over a supervised grant for its repository", { slackStarted: ["thread-1"], events: [repoGrant("supervised", "example/product")] }, { show: shown("auto", slackSelf, mergeCard(slackSelf)), commands: "auto", hook: "auto" }],
-    ["without any grant", { slackStarted: ["thread-1"] }, { show: shown("auto", slackSelf, mergeCard(slackSelf)), commands: "auto", hook: "auto" }],
-    ["without any grant, also while T3 is down", { slackStarted: ["thread-1"], threads: "unreadable", events: [repoGrant("full", "example/product")] }, { show: shown("auto", slackSelf, mergeCard(slackSelf)), commands: "auto", hook: "auto" }],
+    ["a supervised grant for its repository stays supervised", { slackStarted: ["thread-1"], events: [repoGrant("supervised", "example/product")] }, { show: shown("supervised", forRepo("example/product"), mergeCard(slackSelf)), commands: "supervised", hook: "supervised" }],
+    ["an auto grant for its repository keeps its own source", { slackStarted: ["thread-1"], events: [repoGrant("auto", "example/product")] }, { show: shown("auto", forRepo("example/product"), mergeCard(slackSelf)), commands: "auto", hook: "auto" }],
+    ["without any grant it stays supervised, so a forged start raises nothing", { slackStarted: ["thread-1"] }, { show: shown("supervised", "no grant for this thread or its repository", mergeCard(slackSelf)), commands: "supervised", hook: "supervised" }],
+    ["a lane it started stays supervised without any grant", { slackStarted: ["conductor"], threads: slackLane }, { show: shown("supervised", "no grant for this thread or its repository", mergeCard(slackFrom("conductor"))), commands: "supervised", hook: "supervised" }],
+    ["over a full grant for its repository, also while T3 is down", { slackStarted: ["thread-1"], threads: "unreadable", events: [repoGrant("full", "example/product")] }, { show: shown("auto", slackSelf, mergeCard(slackSelf)), commands: "auto", hook: "auto" }],
     ["a lane it started, over a full grant for the repository", { slackStarted: ["conductor"], threads: slackLane, events: [repoGrant("full", "example/product")] }, { show: shown("auto", slackFrom("conductor"), mergeCard(slackFrom("conductor"))), commands: "auto", hook: "auto" }],
     ["its own full answer counts", { slackStarted: ["thread-1"], ...heard("full") }, { show: shown("full", granted(), mergeCard(slackSelf)), commands: "full", hook: "card" }],
     ["its own full answer counts while T3 is down", { slackStarted: ["thread-1"], threads: "unreadable", cards: "unreadable", grants: [grant("full")] }, { show: shown("full", granted(), mergeCard(slackSelf)), commands: "full", hook: "card" }],

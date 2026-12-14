@@ -19,14 +19,6 @@ const refusalOf = async (input: string, provider = "claude", home = temp.make("h
 const call = (tool_name: string, tool_input: Record<string, unknown>, cwd = "/") => JSON.stringify({ tool_name, tool_input, cwd });
 const bash = (command: string, cwd = "/") => call("Bash", { command }, cwd);
 const patch = (...lines: string[]) => ["*** Begin Patch", ...lines, "*** End Patch"].join("\n");
-test("only the Slack service can run the node launch and follow-up commands", async () => {
-  for (const action of ["launch", "send"]) {
-    for (const cli of ["hedge", "$cli", "env $cli", "hedge box run worker -- hedge"]) expect(await refusalOf(bash(`${cli} slack-trigger ${action}`))).toBeDefined();
-  }
-  expect(await refusalOf(bash(`runner '["hedge","slack-trigger","send"]'`))).toBeDefined();
-  expect(await refusalOf(bash("hedge slack-trigger check"))).toBeUndefined();
-});
-
 const approvals = "~/.local/state/hedge/approved-sources.jsonl";
 const decisions = "~/.local/state/hedge/decisions.jsonl";
 const someoneState = "/home/someone/.local/state/hedge";

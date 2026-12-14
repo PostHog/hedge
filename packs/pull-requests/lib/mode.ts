@@ -156,17 +156,18 @@ export function threadMode(own: ResolvedMode | undefined, { events = [] }: { eve
 
 export type Modes = (repository?: string) => Promise<ResolvedMode>;
 
-export const slackStartMode = (start: SlackStart): ResolvedMode => ({ mode: "auto", from: start.from });
+function cappedAtAuto(uncapped: ThreadMode, start: SlackStart): ThreadMode {
+  return { of: (repository) => { const resolved = uncapped.of(repository); return resolved.mode === "full" ? { mode: "auto", from: start.from } : resolved; } };
+}
 
 export async function threadModeOf(home: string, events: LedgerEvent[], thread: string | undefined, threads: ReadThreads): Promise<ThreadMode> {
   const listed = rememberingThreads(threads);
-  const resolved = async () => {
-    if (!thread || grantFor(events, [thread])) return grantOf(events, thread, listed);
-    const start = await slackStartOf(home, thread, listed, true);
-    if (start && sameThread(start.thread, thread)) return slackStartMode(start);
-    return (await grantOf(events, thread, listed)) ?? (start && slackStartMode(start));
-  };
-  return threadMode(await resolved(), { events });
+  if (!thread || grantFor(events, [thread])) return threadMode(await grantOf(events, thread, listed), { events });
+  const start = await slackStartOf(home, thread, listed, true);
+  const byRepository = threadMode(undefined, { events });
+  if (start && sameThread(start.thread, thread)) return cappedAtAuto(byRepository, start);
+  const inherited = await grantOf(events, thread, listed);
+  return inherited ? threadMode(inherited, { events }) : start ? cappedAtAuto(byRepository, start) : byRepository;
 }
 
 export function commandModes(env: Env, ledger: () => Promise<LedgerEvent[]>, threads: ReadThreads, home: string): Modes {

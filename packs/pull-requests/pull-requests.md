@@ -30,8 +30,8 @@ The work is done when the **lane gate** is green locally, the repo's **full gate
 
 ## Merging
 
-A thread started from Slack runs in mode auto until the user changes it
-by card. That thread and its descendants need a T3 merge card for each
+A thread started from Slack runs in mode auto at most until the user
+changes it by card. A Slack start never raises a mode. That thread and its descendants need a T3 merge card for each
 pull request, even in mode full, in exempt repositories, and for an
 enqueue. A message in Slack never approves a merge. Ask the exact question
 from `hedge decision --help` in the thread that will merge. Record the answer
