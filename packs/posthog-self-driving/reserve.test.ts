@@ -77,6 +77,18 @@ test("the default slot survives a restart and the weekly scan has its own turn",
   expect(scan("2026-12-14")).toBe("scan 2026-12-14");
 });
 
+test("only the first recovery of a stopped scan can reopen its week", () => {
+  const home = temp.make("inbox-");
+  const run = (input: string, time: number) => takeSlot(home, "example/app", "12", 1, input, new Date(time), "thread:reused");
+  expect(run("scan", 0)).toBe("scan 1969-12-29");
+  const record = readFileSync(join(state(home), "scans/1969-12-29.running"), "utf8");
+  const recovery = `recover 1969-12-29\n${record}`;
+  expect(run(recovery, 1)).toBe("recover");
+  expect(run("scan", 2)).toBe("scan 1969-12-29");
+  expect(run(recovery, 3)).toBe("busy");
+  expect(run("scan", 4)).toBe("busy");
+});
+
 test("invalid requests cannot reserve a slot", () => {
   const home = temp.make("inbox-");
   const take = (repo: string, project: string, limit: number, id: string) => takeSlot(home, repo, project, limit, id, new Date(0));

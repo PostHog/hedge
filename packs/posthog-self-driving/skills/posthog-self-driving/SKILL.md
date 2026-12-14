@@ -89,9 +89,11 @@ slot feed `clear` on a line followed by the exact record you verified. Only
    to `scan` the named sources with those verified findings. This runs once
    per week, starting Monday UTC. Feed `complete <week>` after success.
    On confirmed failure before any write, feed `retry <week>` so the next
-   run can try again. A leftover `scans/<week>.running` names its owner.
-   Check that thread as above. Only after it stopped and you verified zero
-   filings may you remove its unchanged pending marker. If any write could
+   run can try again. A leftover `scans/<week>.running` records its thread
+   and start time. Check that run as above. Only after it stopped and you
+   verified zero filings, feed `recover <week>` on a line followed by the
+   exact marker you checked. Only `recover` allows a fresh scan attempt.
+   Never remove markers by hand. If any write could
    have succeeded, report the partial scan and keep the weekly cap of three.
    Report unavailable sources. Never start
    work directly from a scan. New findings compete in the same Inbox.

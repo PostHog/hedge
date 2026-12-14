@@ -28,10 +28,13 @@ your own results. Only these operations are allowed.
   repository and scope. Return only unclaimed, matching saved claim,
   another claim or uncertain. Never return a new claim ID from a lookup.
 - `pick` lists `view: "actionable"`, `unclaimed: true`, `already_addressed: false`,
+  `status: "ready"`, `actionability: "immediately_actionable"`, `has_implementation_pr: false`,
   `sort: "priority"` and the given `exclude` IDs. Set `priority` to the
   requested comma-separated priorities or `use_priority_preference: true`
-  when none were specified. Exclude at most 100 distinct IDs. Read at most
-  250 rows in order, using smaller pages if needed. Keep only ready, immediately
+  when none were specified. Exclude at most 100 distinct IDs. Page in
+  priority order with `limit` and `offset` until a match or the end. Use
+  smaller pages for large replies. If a page fails or stops advancing, report
+  an incomplete search instead of an empty queue. Keep only ready, immediately
   actionable reports for this exact repository and scope. Skip assignees,
   PRs, active tasks, duplicates, tracked work and unclear ownership.
   Read `inbox-reports-retrieve` and `inbox-report-artefacts-list` for the

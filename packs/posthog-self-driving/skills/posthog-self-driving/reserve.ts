@@ -11,7 +11,7 @@ export function takeSlot(home: string, repo: string, project: string, limit: num
   const lock = tryLock(join(root, "reserve.lock"));
   if (!lock) return "busy";
   try {
-    if (input === "scan" || /^(complete|retry) \d{4}-\d{2}-\d{2}$/.test(input)) return scan(join(root, "scans"), input, today, owner);
+    if (input === "scan" || /^(complete|retry|recover) \d{4}-\d{2}-\d{2}(\n[^\n]+)?$/.test(input)) return scan(join(root, "scans"), input, today, owner);
     const claims = join(root, "claims");
     mkdirSync(claims, { recursive: true, mode: 0o700 });
     const active = readdirSync(claims);
@@ -40,17 +40,20 @@ function scan(folder: string, input: string, today: Date, owner: string) {
   if (owner === "manual") throw new Error("Weekly scans need a scheduled T3 thread");
   const monday = new Date(today);
   monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
-  const [action, week = monday.toISOString().slice(0, 10)] = input.split(" ");
+  const [command, snapshot] = input.split("\n");
+  const [action, week = monday.toISOString().slice(0, 10)] = command!.split(" ");
   const done = join(folder, week);
   const pending = `${done}.running`;
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   if (existsSync(done)) return "busy";
   if (action === "scan") {
     if (existsSync(pending)) return "busy";
-    writeFileSync(pending, owner, { flag: "wx", mode: 0o600 });
+    writeFileSync(pending, `${owner} ${today.toISOString()}`, { flag: "wx", mode: 0o600 });
     return `scan ${week}`;
   }
-  if (!existsSync(pending) || readFileSync(pending, "utf8") !== owner) return "busy";
+  if (!existsSync(pending)) return "busy";
+  const marker = readFileSync(pending, "utf8");
+  if (action === "recover" ? marker !== snapshot : marker.split(" ")[0] !== owner) return "busy";
   if (action === "complete") renameSync(pending, done);
   else unlinkSync(pending);
   return action;
