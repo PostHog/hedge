@@ -10,7 +10,8 @@ jobs:
   publish:
     if: >-
       github.repository == 'PostHog/hedge' &&
-      github.ref == 'refs/heads/main' &&
+      ((github.ref == 'refs/heads/main' && github.event.inputs.version != 'v1.1.0') ||
+       (github.ref == 'refs/heads/first-stable' && github.event.inputs.version == 'v1.1.0')) &&
       github.event_name == 'workflow_dispatch' &&
       vars.HEDGE_STABLE_RELEASES == 'enabled'
     runs-on: ubuntu-24.04
