@@ -1,9 +1,9 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { secretKinds } from "../../../base/hooks/secret-guard.ts";
 import type { Result } from "../../../hub/lib/process.ts";
 import { onceMoreOnSigningTimeout, signingTimedOut } from "./signing.ts";
-import { removeDreamWorktree } from "./worktree.ts";
+import { removeDreamWorktree, sameRepo } from "./worktree.ts";
 
 type Git = (...args: string[]) => Promise<Result>;
 type Must = (...args: string[]) => Promise<string>;
@@ -49,23 +49,14 @@ async function outgoingProblem(must: Must, subtree: string, base: string, head: 
   return kinds.size ? `the commits hold a secret (${[...kinds].join(", ")}), in this or an earlier commit. Remove it and rewrite the commits.` : undefined;
 }
 
-const sameRepo = async (g: Git, memory: string, git: (args: string[]) => Promise<Result>) => {
-  const common = async (answer: Promise<Result>) => {
-    const path = (await answer).stdout.trim();
-    return path && existsSync(path) ? realpathSync(path) : undefined;
-  };
-  const worktree = await common(g("rev-parse", "--path-format=absolute", "--git-common-dir"));
-  return worktree !== undefined && worktree === await common(git(["-C", memory, "rev-parse", "--path-format=absolute", "--git-common-dir"]));
-};
-
-export async function publish(worktree: string, subtree: string, memory: string, git: (args: string[]) => Promise<Result>): Promise<Published> {
+export async function publish(worktree: string, subtree: string, memory: string, dreams: string, git: (args: string[]) => Promise<Result>): Promise<Published> {
   const g: Git = (...args) => git(["-C", worktree, ...args]);
   const must: Must = async (...args) => {
     const answer = await g(...args);
     if (answer.code !== 0) throw new Error(`git ${args[0]} failed`);
     return answer.stdout;
   };
-  if (!(await sameRepo(g, memory, git))) return { code: 1, message: `${worktree} is not a worktree of the memory checkout ${memory}.` };
+  if (!(await sameRepo(worktree, memory, git))) return { code: 1, message: `${worktree} is not a worktree of the memory checkout ${memory}.` };
   const markers = (await g("rev-parse", ...operations.flatMap((name) => ["--git-path", name]))).stdout.split("\n").filter(Boolean);
   if (markers.length !== operations.length || markers.some((path) => existsSync(resolve(worktree, path)))) return { code: 1, message: "the worktree is in the middle of a rebase, merge, cherry-pick or revert. Finish or abort it, then publish again." };
   if ((await g("status", "--porcelain", "--untracked-files=all")).stdout.trim()) return { code: 1, message: "the worktree has uncommitted changes. Commit each change first." };
@@ -91,13 +82,13 @@ export async function publish(worktree: string, subtree: string, memory: string,
     try {
       const base = (await must("rev-parse", "--verify", "origin/main^{commit}")).trim();
       head = (await must("rev-parse", "--verify", "HEAD^{commit}")).trim();
-      if (base === head) return { code: 0, message: `nothing to publish.${await removeDreamWorktree(worktree, memory, head, git)}` };
+      if (base === head) return { code: 0, message: `nothing to publish.${await removeDreamWorktree(worktree, memory, head, dreams, git)}` };
       refused = await outgoingProblem(must, subtree, base, head);
     } catch (error) {
       refused = `cannot check the outgoing commits: ${(error as Error).message}.`;
     }
     if (refused) return { code: 1, message: refused };
-    if ((await g("push", "--quiet", "origin", `${head}:refs/heads/main`)).code === 0) return { code: 0, message: `pushed ${head.slice(0, 7)} to main.${await removeDreamWorktree(worktree, memory, head, git)}` };
+    if ((await g("push", "--quiet", "origin", `${head}:refs/heads/main`)).code === 0) return { code: 0, message: `pushed ${head.slice(0, 7)} to main.${await removeDreamWorktree(worktree, memory, head, dreams, git)}` };
   }
   return { code: 1, message: `the push failed ${attempts} times; another machine kept pushing first. Publish again.` };
 }

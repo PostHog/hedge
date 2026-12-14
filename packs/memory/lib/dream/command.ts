@@ -9,7 +9,7 @@ import { commitChange, commitUsage, parseChange } from "./commit.ts";
 import { publish } from "./publish.ts";
 import { searchSessions } from "./search.ts";
 import { collect, collectedDir, dateOf, type DreamBoxes } from "./collect.ts";
-import { digestLines, dreamIsOn, dreamPromptStart, dreamSessionsKey, localDigests, memoryCheckout, parseSince, redactDigest, sessionKeepDays, stateDir } from "./digest.ts";
+import { digestLines, dreamIsOn, dreamWorktrees, dreamPromptStart, dreamSessionsKey, localDigests, memoryCheckout, parseSince, redactDigest, sessionKeepDays, stateDir } from "./digest.ts";
 import { scorecardText } from "./scorecard.ts";
 import { addDreamWorktree } from "./worktree.ts";
 
@@ -107,7 +107,7 @@ async function publishWorktree(args: string[], io: DreamIo): Promise<number> {
   const worktree = positional(args);
   if (!worktree) return io.say(publishUsage), 2;
   const subtree = settingsOf(io.env)["memory.subtree"];
-  const answer = await publish(worktree, typeof subtree === "string" ? subtree.replace(/^\/+|\/+$/g, "") : "", memoryCheckout(io.home, io.env), io.git);
+  const answer = await publish(worktree, typeof subtree === "string" ? subtree.replace(/^\/+|\/+$/g, "") : "", memoryCheckout(io.home, io.env), dreamWorktrees(io.home), io.git);
   (answer.code ? io.say : io.print)(`Hedge dream: ${answer.message}`);
   return answer.code;
 }

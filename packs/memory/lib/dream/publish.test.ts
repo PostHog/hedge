@@ -331,6 +331,27 @@ test("publish pushes the commit it checked, not one made in the worktree after t
   expect(git(worktree, "log", "-1", "--format=%s")).toBe("Change: late");
 });
 
+test("publish leaves a worktree outside ~/dev/dream, and keeps a dream worktree that holds an ignored file", async () => {
+  const { home, checkout, worktree, io } = await dreamWorktree();
+  const other = join(home, "notes-draft");
+  git(checkout, "worktree", "add", "-q", other, "-b", "draft", "origin/main");
+  commit(other, "Change: other", { "memory/tech/other.md": note("other") });
+  const first = io();
+
+  expect(await dreamCommand(["publish", other], first.io)).toBe(0);
+
+  expect(first.printed).toEqual([`Hedge dream: pushed ${git(other, "rev-parse", "--short", "HEAD")} to main.`]);
+  expect(existsSync(other)).toBe(true);
+  writeHome(join(checkout, ".git/info"), { exclude: "*.draft\n" });
+  writeHome(worktree, { "memory/tech/rule.draft": "unpublished\n" });
+  const second = io();
+
+  expect(await dreamCommand(["publish", worktree], second.io)).toBe(0);
+
+  expect(second.printed).toEqual([`Hedge dream: nothing to publish. Kept the worktree ${worktree}: it holds ignored files: memory/tech/rule.draft.`]);
+  expect(readFileSync(join(worktree, "memory/tech/rule.draft"), "utf8")).toBe("unpublished\n");
+});
+
 test("publish accepts memory.subtree with a trailing slash, as the memory sync does", async () => {
   const { home, worktree } = await dreamWorktree();
   commit(worktree, "Change: new", { "memory/tech/new.md": note("new") });
