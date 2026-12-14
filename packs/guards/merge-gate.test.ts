@@ -442,6 +442,8 @@ describe("which calls enqueue or merge", () => {
       ["echo merge | xargs -0I{} gh pr {} 7", "xargs"],
       ["echo '-X PUT https://api.github.com/repos/example/product/pulls/7/merge' | xargs curl", "xargs"],
       ["cat > s.sh <<'EOF'\ngh pr merge 7 --admin\nEOF\n$SHELL s.sh", "$SHELL"],
+      ["cat > s.sh <<'EOF'\ngh pr merge 7 --admin\nEOF\n$SHELL ./s.sh", "$SHELL"],
+      ["echo merge | xargs --repl=X gh pr X 7", "xargs"],
       [`source "/dev/stdin" <<< 'gh pr merge 7'`, "source"],
       [`"$GH" pr comment 7 --body '/trunk merge'`, '"$GH"'],
       ['echo "gh pr merge 7" | while read -r c; do $c; done', "$c"],
@@ -482,6 +484,10 @@ describe("which calls enqueue or merge", () => {
 
   test("a run-time merge after 2,500 runs of one variable, each after a new value, is still refused", () => {
     expect(bash(`${Array.from({ length: 2_500 }, (_, index) => `C="echo x${index}"; $C`).join("; ")}; C=gh; $C pr merge 7`).refusal).toBe(runTimeNameReason("$C"));
+  });
+
+  test("a run-time merge after 4,000 written files beside a function is still refused", () => {
+    expect(bash(`${Array.from({ length: 4_000 }, (_, index) => `echo x > f${index}`).join("; ")}; f() { :; }; f f1; X=gh; $X pr merge 7`).refusal).toBe(runTimeNameReason("f"));
   });
 
   test("an alias refusal names the alias, points to gh alias list, and never prints what the alias stands for", () => {

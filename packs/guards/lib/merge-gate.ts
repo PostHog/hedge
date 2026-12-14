@@ -1,6 +1,6 @@
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, normalize, resolve } from "node:path";
 import { fold, keepOpenChoice, isMergeCard, mergeCardChoice, mergeCardQuestion, overrideChoice, gateOverride, parseEvents, type DecisionState, type Env, type LedgerEvent } from "../../pull-requests/lib/decision-ledger.ts";
 import { decisionLedger } from "../../pull-requests/lib/decision-store.ts";
 import { roundQuestion, type GateResult } from "../../pull-requests/lib/proof.ts";
@@ -418,8 +418,8 @@ function xargsScan(args: string[]): { program?: string; replacement?: string } |
     if (arg.startsWith("--")) {
       const [name, value] = arg.slice(2).split(/=(.*)/s);
       if (name === "replace") replacement = value || "{}";
+      else if (!xargsLongValued.has(name!) && !xargsLongFlags.has(name!)) return undefined;
       else if (value === undefined && xargsLongValued.has(name!)) index++;
-      else if (value === undefined && !xargsLongFlags.has(name!)) return undefined;
       continue;
     }
     for (let at = 1; at < arg.length; at++) {
@@ -504,12 +504,12 @@ function assignedValues(commands: Command[]) {
 }
 
 const writtenBy = (found: Command) => [...found.writes, ...basename(found.name) === "tee" ? found.args : []];
-const filesWritten = (commands: Command[]) => new Set(commands.flatMap(writtenBy));
+const filesWritten = (commands: Command[]) => new Set(commands.flatMap(writtenBy).map(normalize));
 
 type Reach = { signs: Signs; unknownName: boolean };
 
 function reachOf(found: Command, piped: boolean, call: RunTimeCall, valueSigns: Map<string, Signs>): Reach | "everything" {
-  if (piped || found.args.some((arg) => call.written.has(arg))) return "everything";
+  if (piped || found.args.some((arg) => call.written.has(normalize(arg)))) return "everything";
   const refs = [found.rawName, ...found.rawArgs, found.stdin?.body ?? ""].flatMap((word) => [...word.matchAll(reference)]);
   if (refs.some(([, indirect, name]) => indirect || !/^[A-Za-z_]/.test(name!) || call.setOtherwise.has(name!) || call.computed.has(name!))) return "everything";
   const own = splitSigns([found.rawName, ...found.rawArgs.filter((arg) => /[$`]|[<>]\(/.test(arg)), found.stdin?.body ?? ""], call.mergeAliases);
@@ -521,8 +521,11 @@ function reachOf(found: Command, piped: boolean, call: RunTimeCall, valueSigns: 
 function runTimeName(call: RunTimeCall): string | undefined {
   let everything: boolean | undefined;
   const runs = (found: Command) => builtName(found) || call.functions.has(found.name) || stdinReaders.has(basename(found.name));
-  const feedsRun = (found: Command) => writtenBy(found).some((file) => call.commands.some((other) => runs(other) && other.args.includes(file)));
-  const read = () => [...call.commands.flatMap(wordsOf), ...call.commands.filter((found) => runs(found) || feedsRun(found)).map((found) => found.stdin?.body ?? ""), ...[...call.assigned.values()].flatMap((values) => [...values])];
+  const read = () => {
+    const runArgs = new Set(call.commands.filter(runs).flatMap((found) => found.args.map(normalize)));
+    const feedsRun = (found: Command) => writtenBy(found).some((file) => runArgs.has(normalize(file)));
+    return [...call.commands.flatMap(wordsOf), ...call.commands.filter((found) => runs(found) || feedsRun(found)).map((found) => found.stdin?.body ?? ""), ...[...call.assigned.values()].flatMap((values) => [...values])];
+  };
   const mergesAnywhere = () => everything ??= merges(splitSigns(read(), call.mergeAliases), true);
   if (call.functions.size && mergesAnywhere()) return [...call.functions][0];
   const valueSigns = new Map([...call.assigned].map(([name, values]) => [name, splitSigns([...values], call.mergeAliases)]));
