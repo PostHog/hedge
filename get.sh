@@ -345,10 +345,10 @@ fetch_engine() {
   if [ -z "$local_engine" ]; then
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
-    source_url="https://raw.githubusercontent.com/$engine_slug/ce12c79e2b3912b9eebd61aac20ce2e8630bfc3a/src"
+    source_url="https://raw.githubusercontent.com/$engine_slug/d8713b7ee4e0f27aca98cebc570fc25da42fef0f/src"
     fetch "$source_url/release.ts" -o "$work/release.ts" || fail "could not download the verifier."
     fetch "$source_url/lock.ts" -o "$work/lock.ts" || fail "could not download the release lock."
-    [ "$(sha256 "$work/release.ts")" = "f575ed57cc86f4a1b121abd1a6d108d2c033aaa923f5d8b81ce6fbbcc199d406" ] || fail "release verifier checksum mismatch."
+    [ "$(sha256 "$work/release.ts")" = "0b05a1f7b6618eb8b0ee51b0cc2418729d28f5df710544e308f70a0af886175c" ] || fail "release verifier checksum mismatch."
     [ "$(sha256 "$work/lock.ts")" = "20e89c70391b01720e5baeb55846d2e06fbfbb74199fcfc0568972e381afdae7" ] || fail "release lock checksum mismatch."
     if [ "$ref" = stable ]; then
       ref=$(bun --no-env-file --config=/dev/null "$work/release.ts" "$engine_dir") || fail "could not install a verified release."
@@ -457,11 +457,18 @@ if [ -z "$local_engine" ]; then
   printf '%s\n' "$installed_bun" | grep -Eq '^[1-9][0-9]*\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' ||
     fail "Hedge needs Bun 1.3.3 or newer. Run bun upgrade, then retry."
 fi
-if [ -z "$local_engine" ] && ! gh attestation verify --help 2>/dev/null | grep -q -- '--deny-self-hosted-runners'; then
+supports_attestations() {
+  help=$(GH_HOST=github.com gh attestation verify --help 2>/dev/null) || return 1
+  for flag in --bundle --signer-workflow --signer-digest --source-ref --source-digest --deny-self-hosted-runners; do
+    printf '%s\n' "$help" | grep -Eq "(^|[[:space:]])$flag([[:space:]]|$)" || return 1
+  done
+}
+if [ -z "$local_engine" ] && ! supports_attestations; then
   if [ -e "$HOME/.local/bin/gh" ] || [ -L "$HOME/.local/bin/gh" ]; then
     fail "Upgrade ~/.local/bin/gh to a version with gh attestation verify, then retry."
   fi
   if [ "$os" = Darwin ]; then mac_gh; else linux_gh; fi
+  hash -r
 fi
 has git || fail "git is missing."
 fetch_engine
