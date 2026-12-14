@@ -12,8 +12,8 @@ const spellOutReason = (owner: string) => `Hedge blocked this command: the repos
   + "A shell variable, substitution, or pattern can name any owner. Write the owner as plain text, such as `gh api repos/<owner>/<repo>/...` or `--repo <owner>/<repo>`. "
   + "In place of a loop or a function over repositories, write one command per repository, joined with `&&`.";
 
-const commandReason = (word: string, args?: string[]) => `Hedge blocked this command: the gh command word \`${word}\` is not spelled out, so the guard cannot tell what it runs. A shell variable, substitution, or pattern can stand for any command. `
-  + (args ? `Write the program's name in place of \`${word}\`, such as \`${["gh", ...args].join(" ")}\` when it stands for gh.` : "Write gh, its command group, and its action as plain text, such as `gh pr view <number> --repo <owner>/<repo>`.");
+const commandReason = (word: string, name = false) => `Hedge blocked this command: the gh command word \`${word}\` is not spelled out, so the guard cannot tell what it runs. A shell variable, substitution, or pattern can stand for any command. `
+  + (name ? `Write the program's name in place of \`${word}\`, such as \`gh\` when it stands for gh, and keep the rest of the command as it is.` : "Write gh, its command group, and its action as plain text, such as `gh pr view <number> --repo <owner>/<repo>`.");
 
 export type Gh = { group: string; action: string; operands: string[]; flags: Map<string, string[]> };
 
@@ -373,7 +373,7 @@ export function ownerList(value: unknown): Set<string> | null {
  * `inheritedRepo` is the GH_REPO the agent's shell inherits. */
 export function ghRisk(command: string, allowed: ReadonlySet<string> | null, person: string, inheritedRepo?: string, allowRules: ReadonlySet<string> = new Set()): string | undefined {
   for (const { name, args, env, bare, writes } of commandsIn(command)) {
-    if ((/[$`]/.test(name) || expansionPattern.test(bare[0] ?? "")) && ghGroups.has(parseGh(args).group)) return commandReason(name, args);
+    if ((/[$`]/.test(name) || expansionPattern.test(bare[0] ?? "")) && ghGroups.has(parseGh(args).group)) return commandReason(name, true);
     const ghArgs = name === "gh" ? args : name === "xargs" && args.includes("gh") ? args.slice(args.indexOf("gh") + 1) : undefined;
     if (!ghArgs) continue;
     const braced = bare.slice(1).find((word) => brace.test(word));

@@ -24,23 +24,19 @@ const restMerge = /\/pulls\/[^/\s]+\/merge\b/i;
 
 const oneShape = "`gh pr comment <number> --repo <owner>/<repo> --body '/trunk merge'`";
 export const cliReason = `Hedge blocked this command: an agent enters the Trunk merge queue only with ${oneShape}, which the merge gate checks, and never runs the \`trunk\` CLI's merge commands. Use that form. `
-  + "To read the queue state, read Trunk's comment on the PR: `gh api repos/<owner>/<repo>/issues/<number>/comments --jq '.[] | select(.user.login == \"trunk-io[bot]\") | .body'`.";
+  + "To read the queue state, read Trunk's comment on the PR: `gh api --paginate repos/<owner>/<repo>/issues/<number>/comments --jq '.[] | select(.user.login == \"trunk-io[bot]\") | .body'`.";
 export const graphqlReason = `Hedge blocked this call: a GraphQL merge, auto-merge, enqueue, or comment that posts \`/trunk merge\` skips the merge gate, and a query read from piped input or an unreadable file, a query built from a shell variable or substitution, or a variable built that way for a mutation that posts a comment or review, may be one. Write the query as literal text and pass run-time values as its variables, such as \`-F n="$n"\`. A mutation that posts a comment or review takes only literal variables, such as a body file by its literal path, \`-F b=@body.md\`, written in a call of its own. Enqueue with ${oneShape}, or merge with \`gh pr merge <number> --repo <owner>/<repo> --squash --match-head-commit <full head sha>\`.`;
 export const encodedEndpointReason = "Hedge blocked this call: its GitHub API endpoint holds a percent-encoded `/` or `\\`, such as `%2F`, so the merge gate cannot tell which route it writes to. Write the endpoint path with plain `/`, such as `repos/<owner>/<repo>/pulls/<number>`.";
 export const rawReason = `Hedge blocked this command: it merges a PR or posts \`/trunk merge\` straight to the GitHub API, or sends GitHub a payload the merge gate cannot read, which skips the merge gate. Enqueue with ${oneShape}.`;
 export const otherEndpointReason = `Hedge blocked this call: it writes \`/trunk merge\` somewhere other than a new PR comment, such as an edited comment or a review. Enqueue with ${oneShape}.`;
-const bodyRewrite = "Write the body to a file in an earlier call, then pass it by its literal path in a call of its own, such as `gh pr comment <number> --repo <owner>/<repo> --body-file body.md` or `gh api repos/<owner>/<repo>/issues/<number>/comments -F body=@body.md`";
+const bodyRewrite = "Write the body to a file in an earlier call, then pass it by its literal path in a call of its own, with the same command and target: `--body-file body.md` for a gh command, or `-F body=@body.md` for `gh api`";
 export const unreadPayloadReason = `Hedge blocked this call: the merge gate cannot read what it sends, such as a body built from a shell variable or substitution, a file that this command writes before the call, or a path it cannot open, so it cannot tell whether the call posts \`/trunk merge\`. ${bodyRewrite}, or give the body as literal text.`;
 export const splitStringReason = "Hedge blocked this command: `env -S` runs a command line that the merge gate cannot read. Write the gh, trunk, or curl command out as its own words, such as `env GH_REPO=<owner>/<repo> gh pr view <number>` in place of `env -S 'GH_REPO=<owner>/<repo> gh pr view <number>'`.";
 export const ghConfigReason = "Hedge blocked this command: the merge gate cannot read gh's config.yml with its strict reader, so it cannot tell which gh aliases run, and it refuses every gh call until it can. Write each alias as a plain `name: expansion` line under one top-level `aliases:` key, without quotes around the name.";
 const shown = (word: string) => word.length > 60 ? `${word.slice(0, 59)}…` : word;
 export const runTimeNameReason = (word: string) => `Hedge blocked this command: \`${shown(word)}\` runs a command whose name or words are built at run time, such as from a variable, a substitution, a pattern, \`eval\`, \`xargs\`, \`"$@"\`, or a function or alias defined in the same call, and those words name a gh merge or a merge endpoint, so the merge gate cannot see whether it merges. `
   + `Write that command out as literal words, with the program's name in place of \`${shown(word)}\`, such as \`hedge\` or \`bun\`. To merge, run \`gh pr merge <number> --repo <owner>/<repo> --squash --match-head-commit <full head sha>\` in a call of its own.`;
-export const shellAliasReason = ([name, expansion]: [string, string]) => {
-  const command = expansion.startsWith("!") ? expansion.slice(1) : `gh ${expansion}`;
-  const filled = /\$\d|\$@/.test(expansion) ? ", with the alias's arguments in place of `$1`, `$2` and the rest" : "";
-  return `Hedge blocked this command: it runs the gh alias \`${name}\`, which the merge gate cannot read: a shell alias, one with arguments, quotes or a backslash, or a name of more than one word. Write what it stands for out as its own words: \`${command}\`${filled}.`;
-};
+export const shellAliasReason = (name: string) => `Hedge blocked this command: it runs the gh alias \`${name}\`, which the merge gate cannot read: a shell alias, one with arguments, quotes or a backslash, or a name of more than one word. Write what it stands for out as its own words. \`gh alias list\` prints it.`;
 const unreadVia = " (unread body)";
 export const unreadBodyNote = `The merge gate could not read the body of this comment, such as a piped body, a body built from a shell variable or substitution, or a file named by a shell variable, so it checks the comment as a \`/trunk merge\` enqueue. If the comment does not post \`/trunk merge\`, ${bodyRewrite[0]!.toLowerCase()}${bodyRewrite.slice(1)}, or give the body as literal text, and it posts without this check.`;
 export const strictMergeReason = "Hedge blocked this merge: an agent merges only with `gh pr merge <number> --repo <owner>/<repo> --squash --match-head-commit <full head sha>`, with `--merge` or `--rebase` in place of `--squash` where the repository needs it, or the PR URL in place of the number and `--repo`, and no other flag or word but `--disable-auto`: no `--auto`, `--admin` or `--delete-branch`, so GitHub merges only the head the merge gate checked, and no `--body`, `--body-file`, `--subject` or `--author-email`, so no text the gate did not check goes into the merge commit. "
@@ -239,11 +235,10 @@ function ghArguments({ name, args }: Command) {
   return name === "xargs" && args.includes("gh") ? args.slice(args.indexOf("gh") + 1) : undefined;
 }
 
-function unreadAlias(args: string[], io: IntentIO): [string, string] {
-  const aliases = io.aliases?.() ?? {};
+function unreadAlias(args: string[], io: IntentIO) {
   const said = `${args.join(" ")} `;
-  const spaced = Object.entries(aliases).find(([name]) => /\s/.test(name) && said.startsWith(`${name.trim().split(/\s+/).join(" ")} `));
-  return spaced ?? [args[0] ?? "", aliases[args[0] ?? ""] ?? ""];
+  const spaced = Object.keys(io.aliases?.() ?? {}).find((name) => /\s/.test(name) && said.startsWith(`${name.trim().split(/\s+/).join(" ")} `));
+  return spaced ?? args[0] ?? "";
 }
 
 function expandAlias(args: string[], io: IntentIO): string[] | undefined {
@@ -406,30 +401,84 @@ const decides = (verbs: RegExp) => (found: Command) => [found.name, ...found.arg
 const writesDecision = decides(/^(?:record|void|reverse)$/);
 const runsAround = (found: Command) => decides(/^(?:void|reverse)$/)(found) || [found.name, ...found.args].some((word) => /[$`]/.test(found.name) && /^(?:merge|void|reverse)$/.test(word));
 
+const programRunners = new Set([...shells, "eval", "source", ".", "env", "sudo", "doas", "exec", "command", "builtin", "nohup", "nice", "timeout", "time", "stdbuf", "setsid", "xargs"]);
+
+function xargsProgram(args: string[]) {
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]!;
+    if (arg === "--") return args[index + 1];
+    if (!arg.startsWith("-")) return arg;
+    if (/^-[adEeILlnPs]$/.test(arg)) index++;
+  }
+  return undefined;
+}
+
+function xargsReplacement(args: string[]) {
+  const index = args.findIndex((arg) => /^(?:-[IiJ]|--replace)/.test(arg));
+  if (index < 0) return undefined;
+  const arg = args[index]!;
+  if (arg === "-I" || arg === "-J") return args[index + 1] ?? "";
+  return arg.replace(/^(?:-[IiJ]|--replace=?)/, "") || "{}";
+}
+
 const xargsBuildsCommand = (found: Command) => {
   if (basename(found.name) !== "xargs") return false;
+  const replacement = xargsReplacement(found.args);
   const gh = ghArguments(found);
-  return !gh || !ghGroups.has(parseGh(inOrder(gh)).group) || !parseGh(inOrder(gh)).action;
+  if (gh) return replacement !== undefined || !ghGroups.has(parseGh(inOrder(gh)).group) || !parseGh(inOrder(gh)).action;
+  const program = xargsProgram(found.args);
+  return program !== undefined && (program === replacement || /[$`{]/.test(program) || ghWord(basename(program)) || programRunners.has(basename(program)));
 };
-const sourcesUnread = (found: Command) => ["source", "."].includes(basename(found.name)) && found.rawArgs.some((arg) => /[$`]/.test(arg) || stdinPath.test(arg) || arg.startsWith("<("));
+const sourcesUnread = (found: Command) => ["source", "."].includes(basename(found.name)) && (found.rawArgs.some((arg) => /[$`]/.test(arg) || arg.startsWith("<(")) || found.args.some((arg) => stdinPath.test(arg)));
 const shellPositional = (found: Command) => shells.has(basename(found.name)) && found.args.some((arg) => /\$(?:0|@|\*|\{[0@*])/.test(arg));
 const builtName = (found: Command) => /[$`]/.test(found.rawName) || expansionPattern.test(found.bare[0] ?? "") || xargsBuildsCommand(found) || sourcesUnread(found) || shellPositional(found);
-const wordsOf = (found: Command) => [found.rawName, ...found.rawPrefix, ...found.rawArgs, ...found.args, found.stdin?.body ?? ""];
+const wordsOf = (found: Command) => [found.rawName, ...found.rawArgs, ...found.args];
+const stdinReaders = new Set(["read", "mapfile", "readarray", "done", "}", ")", "fi", "esac"]);
 const textRunners = new Set(["eval", "source", ".", ...shells]);
 const reference = /\$\{?([!]?)([A-Za-z_]\w*|[@*0-9])/g;
 const mergeEndpoint = (text: string) => /pulls\/[^/\s]+\/merge/i.test(text) || graphqlMerge.test(text) || restMerge.test(text) || mentionsEnqueue.test(text);
 const tokensOf = (text: string) => text.toLowerCase().replace(/['"\\]/g, "").split(/(?:[\s;&|()<>{}`$=,]|:[-=+?]?)+/).filter(Boolean);
-const ghWord = (word: string) => word === "gh" || word === "pr" || word.endsWith("/gh");
+function ghWord(word: string) { return /(?:^|\/)gh(?:-[\w-]+)?$/.test(word); }
+const httpClients = new Set(["curl", "wget", "http", "https", "xh"]);
 
-type Reach = { split: string[]; whole: string[] };
-type RunTimeCall = { commands: Command[]; functions: Set<string>; mergeAliases: Set<string>; setOtherwise: Set<string>; assigned: Map<string, Set<string>> };
+type Signs = { gh: boolean; group: boolean; client: boolean; merge: boolean; endpoint: boolean; runner: boolean };
+const noSigns: Signs = { gh: false, group: false, client: false, merge: false, endpoint: false, runner: false };
+const joined = (one: Signs, other: Signs): Signs => ({ gh: one.gh || other.gh, group: one.group || other.group, client: one.client || other.client, merge: one.merge || other.merge, endpoint: one.endpoint || other.endpoint, runner: one.runner || other.runner });
+const merges = (signs: Signs, unknownName: boolean) => ((signs.gh || (unknownName && signs.group)) && signs.merge) || (signs.endpoint && (signs.gh || signs.client || unknownName));
 
-const ghMergeIn = ({ split, whole }: Reach, mergeAliases: Set<string>) => {
-  const words = [...split.flatMap(tokensOf), ...whole.map((word) => word.toLowerCase())];
-  return (words.some(ghWord) && words.some((word) => word === "merge" || mergeAliases.has(word))) || [...split, ...whole].some(mergeEndpoint);
+type RunTimeCall = {
+  commands: Command[];
+  functions: Set<string>;
+  mergeAliases: Set<string>;
+  setOtherwise: Set<string>;
+  computed: Set<string>;
+  written: Set<string>;
+  assigned: Map<string, Set<string>>;
+  nestedMerges: (text: string) => boolean;
 };
 
+const signsOf = (words: string[], text: string, mergeAliases: Set<string>): Signs => ({
+  gh: words.some(ghWord),
+  group: words.includes("pr"),
+  client: words.some((word) => httpClients.has(basename(word))),
+  merge: words.some((word) => word === "merge" || mergeAliases.has(word)),
+  endpoint: mergeEndpoint(text),
+  runner: words.some((word) => textRunners.has(basename(word))),
+});
+const splitSigns = (texts: string[], mergeAliases: Set<string>) => texts.reduce((signs, text) => joined(signs, signsOf(tokensOf(text), text, mergeAliases)), noSigns);
+const wholeSigns = (words: string[], mergeAliases: Set<string>) => words.reduce((signs, word) => joined(signs, signsOf([word.toLowerCase()], word, mergeAliases)), noSigns);
+
 const namesSetOtherwise = (raw: string) => new Set([...raw.matchAll(/(?<![\w$!{#/.-])([A-Za-z_]\w*)(?!\w|=(?!\())/g)].map(([, name]) => name!));
+const declarers = new Set(["declare", "typeset", "local"]);
+
+function namesComputed(commands: Command[]) {
+  const computed = new Set<string>();
+  for (const found of commands) {
+    if (declarers.has(basename(found.name)) && found.args.some((arg) => /^-\w*n/.test(arg))) for (const arg of found.args) computed.add(arg.replace(/=.*$/s, ""));
+    for (const [name, value] of found.env) if (/[$`]/.test(value)) computed.add(name);
+  }
+  return computed;
+}
 
 function assignedValues(commands: Command[]) {
   const assigned = new Map<string, Set<string>>();
@@ -437,23 +486,31 @@ function assignedValues(commands: Command[]) {
   return assigned;
 }
 
-function reachOf(found: Command, piped: boolean, call: RunTimeCall): Reach | "everything" {
-  if (piped || call.functions.size > 0) return "everything";
-  const refs = [found.rawName, ...found.rawArgs].flatMap((word) => [...word.matchAll(reference)]);
-  if (refs.some(([, indirect, name]) => indirect || !/^[A-Za-z_]/.test(name!) || call.setOtherwise.has(name!))) return "everything";
-  const values = refs.flatMap(([, , name]) => [...call.assigned.get(name!) ?? []]);
-  const split = [found.rawName, ...found.rawArgs.filter((arg) => /[$`]/.test(arg)), ...values, found.stdin?.body ?? ""];
-  if (split.flatMap(tokensOf).some((word) => textRunners.has(basename(word)))) return "everything";
-  return { split, whole: found.args };
+const filesWritten = (commands: Command[]) => new Set(commands.flatMap((found) => [...found.writes, ...basename(found.name) === "tee" ? found.args : []]));
+
+type Reach = { signs: Signs; unknownName: boolean };
+
+function reachOf(found: Command, piped: boolean, call: RunTimeCall, valueSigns: Map<string, Signs>): Reach | "everything" {
+  if (piped || found.args.some((arg) => call.written.has(arg))) return "everything";
+  const refs = [found.rawName, ...found.rawArgs, found.stdin?.body ?? ""].flatMap((word) => [...word.matchAll(reference)]);
+  if (refs.some(([, indirect, name]) => indirect || !/^[A-Za-z_]/.test(name!) || call.setOtherwise.has(name!) || call.computed.has(name!))) return "everything";
+  const own = splitSigns([found.rawName, ...found.rawArgs.filter((arg) => /[$`]|[<>]\(/.test(arg)), found.stdin?.body ?? ""], call.mergeAliases);
+  const signs = refs.reduce((all, [, , name]) => joined(all, valueSigns.get(name!) ?? noSigns), own);
+  const named = /^"?\$\{?([A-Za-z_]\w*)\}?"?$/.exec(found.rawName)?.[1];
+  return signs.runner ? "everything" : { signs: joined(signs, wholeSigns(found.args, call.mergeAliases)), unknownName: !named || !call.assigned.has(named) };
 }
 
 function runTimeName(call: RunTimeCall): string | undefined {
   let everything: boolean | undefined;
-  const mergesAnywhere = () => everything ??= ghMergeIn({ split: call.commands.flatMap(wordsOf), whole: [] }, call.mergeAliases);
+  const runs = (found: Command) => builtName(found) || call.functions.has(found.name) || stdinReaders.has(basename(found.name));
+  const read = () => [...call.commands.flatMap(wordsOf), ...call.commands.filter(runs).map((found) => found.stdin?.body ?? ""), ...[...call.assigned.values()].flatMap((values) => [...values])];
+  const mergesAnywhere = () => everything ??= merges(splitSigns(read(), call.mergeAliases), true);
+  if (call.functions.size && mergesAnywhere()) return [...call.functions][0];
+  const valueSigns = new Map([...call.assigned].map(([name, values]) => [name, splitSigns([...values], call.mergeAliases)]));
   for (const [index, found] of call.commands.entries()) {
-    if (!builtName(found) && !call.functions.has(found.name)) continue;
-    const reach = reachOf(found, call.commands[index - 1]?.after === "|", call);
-    if (reach === "everything" ? mergesAnywhere() : ghMergeIn(reach, call.mergeAliases)) return found.rawName;
+    if (!builtName(found)) continue;
+    const reach = reachOf(found, call.commands[index - 1]?.after === "|", call, valueSigns);
+    if (reach === "everything" ? mergesAnywhere() : merges(reach.signs, reach.unknownName) || [found.args.join(" "), ...found.args].some((text) => /[\s;&|`$()<>]/.test(text) && call.nestedMerges(text))) return found.rawName;
   }
   return undefined;
 }
@@ -464,7 +521,20 @@ const definedName = (found: Command) => {
   return found.name === "alias" ? found.args.map((arg) => arg.replace(/=.*$/s, "")) : [];
 };
 const functionsIn = (commands: Command[]) => new Set(commands.flatMap(definedName));
-const mergeAliasesIn = (io: IntentIO) => new Set(Object.entries(io.aliases?.() ?? {}).flatMap(([name, expansion]) => tokensOf(expansion).includes("merge") ? [name.toLowerCase()] : []));
+const mergeAliasesIn = (io: IntentIO) => new Set(Object.entries(io.aliases?.() ?? {}).flatMap(([name, expansion]) => tokensOf(expansion).includes("merge") || mergeEndpoint(expansion) || expansion.startsWith("!") ? [name.toLowerCase()] : []));
+
+function runTimeIn(call: ToolCall, command: string, commands: Command[], exempt: string[], io: IntentIO) {
+  const functions = functionsIn(commands);
+  if (!functions.size && !commands.some(builtName)) return undefined;
+  const mergeAliases = mergeAliasesIn(io);
+  const nestedMerges = (text: string) => {
+    try { commandsIn(text); }
+    catch { return merges(splitSigns([text], mergeAliases), true); }
+    const inner = mergeIntent({ ...call, tool_input: { ...call.tool_input, command: text } }, text, exempt, io);
+    return inner.targets.length > 0 || (inner.exempt?.length ?? 0) > 0 || inner.refusal !== undefined;
+  };
+  return runTimeName({ commands, functions, mergeAliases, setOtherwise: namesSetOtherwise(command), computed: namesComputed(commands), written: filesWritten(commands), assigned: assignedValues(commands), nestedMerges });
+}
 
 export type ToolCall = { tool_name?: string; tool_input?: Record<string, unknown>; cwd?: string };
 
@@ -502,7 +572,7 @@ export function mergeIntent(call: ToolCall, command: string, exempt: string[], i
     }
     if (parts > 0 && parts === unreadParts) intent.unreadOnly = true;
     if (intent.targets.some((target) => target.direct) && commands.some(writesDecision)) return { targets: [], refusal: batchReason };
-    const runTime = intent.refusal ? undefined : runTimeName({ commands, functions: functionsIn(commands), mergeAliases: mergeAliasesIn(io), setOtherwise: namesSetOtherwise(command), assigned: assignedValues(commands) });
+    const runTime = intent.refusal ? undefined : runTimeIn(call, command, commands, exempt, io);
     if (runTime) return { targets: [], refusal: runTimeNameReason(runTime) };
   } else if (/github/i.test(tool) || t3Tool.test(tool)) intent = mcpIntent(tool, call.tool_input ?? {});
   const skipping = intent.targets.filter((target) => isExempt(target.repository, exempt));
