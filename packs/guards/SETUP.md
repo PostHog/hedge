@@ -1,6 +1,7 @@
 # Setup note: Guards
 
-Read this when the person picks the Guards pack.
+Read this when the person keeps the Guards pack on or picks it. Base turns
+it on by default. To leave the whole pack off, add `--remove guards`.
 
 Guards are hooks that check each shell command an agent runs and refuse the
 risky ones, such as code piped from the network into a shell. A refusal tells

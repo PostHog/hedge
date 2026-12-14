@@ -6,6 +6,17 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### Base turns on Guards
+
+- A new setup turns on Guards with the rest of Base: the shell guards and
+  the rule that installs only package versions at least three days old. The
+  merge gate and the other guards stay off until you turn them on. Add
+  `--remove guards` to leave the pack off.
+- `--preset starter` and `--preset everyday` turn on Guards too.
+- A profile that answered the pack question before gets one more question,
+  about Guards alone. It is not asked about Memory or another part again.
+  Declining keeps Guards off.
+
 ### The decision ledger moves from the hub to the profile repo
 
 - With a hub, the decision ledger is now `decisions.jsonl` on the

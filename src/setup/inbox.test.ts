@@ -114,7 +114,7 @@ describe("hedge setup with the PostHog pack", () => {
     const result = await hedgeSetup(home, ["--add", "posthog-self-driving", "--plan", "claude"], ["", ""]);
     expect(result.prompts).not.toContain("Press ↵ for On demand, or type a number: ");
     expect(result.output).toContain("  ✓ On demand. Weekly needs an always-on devbox or hub, and your Hedge has none.");
-    expect(savedAnswers(home).workflows).toEqual({ "context-library": true });
+    expect(savedAnswers(home).workflows).toEqual({ "context-library": true, "shell-guards": true, "package-age": true });
   });
 
   test("a machine that picks its devbox in this run says on demand once, and the next run asks and pushes weekly", async () => {
