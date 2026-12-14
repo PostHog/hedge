@@ -10,10 +10,14 @@ const nameOf = (thread: string) => digest(threadKey(thread));
 
 export const slackThreadId = (commandId: string) => `slack:launch:${digest(commandId).slice(0, 40)}`;
 
-export async function recordSlackStart(home: string, thread: string): Promise<void> {
+async function record(home: string, name: string): Promise<void> {
   await mkdir(folder(home), { recursive: true, mode: 0o700 });
-  await writeFile(join(folder(home), nameOf(thread)), "", { mode: 0o600 });
+  await writeFile(join(folder(home), name), "", { mode: 0o600 });
 }
+
+export const recordSlackStart = (home: string, thread: string) => record(home, nameOf(thread));
+const followUp = (thread: string) => `follow-up-${nameOf(thread)}`;
+export const recordSlackFollowUp = (home: string, thread: string) => record(home, followUp(thread));
 
 const absent = (error: NodeJS.ErrnoException) => {
   if (error.code === "ENOENT") return undefined;
@@ -24,4 +28,6 @@ export async function recordedSlackStart(home: string, thread: string): Promise<
   return (await stat(join(folder(home), nameOf(thread))).catch(absent)) !== undefined;
 }
 
-export const isSlackStart = (home: string, thread: string) => launchId.test(thread) || recordedSlackStart(home, thread);
+export async function isSlackStart(home: string, thread: string): Promise<boolean> {
+  return launchId.test(thread) || await recordedSlackStart(home, thread) || (await stat(join(folder(home), followUp(thread))).catch(absent)) !== undefined;
+}

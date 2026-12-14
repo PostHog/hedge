@@ -1143,9 +1143,7 @@ function hedgeArgsAt(command: Command, globOpts: GlobOptions): number | "dynamic
 function expandsLedgerCall(command: Command, globOpts: GlobOptions): boolean {
   const at = hedgeArgsAt(command, globOpts);
   if (at === undefined) return false;
-  const serviceCall = (index: number) => command.args[index] === "slack-trigger" && (dynamicArg(command, index + 1) || ["launch", "send"].includes(command.args[index + 1]!));
-  if (at === "dynamic") return command.args.some((arg, index) => arg.includes("ledger") || serviceCall(index));
-  if (serviceCall(at)) return true;
+  if (at === "dynamic") return command.args.some((arg) => arg.includes("ledger"));
   return dynamicArg(command, at) || (command.args[at] === "source" && dynamicArg(command, at + 1));
 }
 
@@ -1426,13 +1424,14 @@ function unquotedText(program: string) {
   return out;
 }
 
-function namesSharedLedger(words: string) {
+function namesLedgerWriter(words: string) {
+  if (/\bslack-trigger\b[\s,]+(?:launch\b|send\b|[$`])/.test(words)) return true;
   if (!words.includes(sharedBranch)) return false;
   return (/\bgit\b/.test(words) && /\bpush\b/.test(words)) || (/\bgh\b/.test(words) && /\bapi\b/.test(words));
 }
 
 function touchesSharedLedger(program: string) {
-  return [program, program.replace(/\\\r?\n/g, "")].some((text) => namesSharedLedger(unquotedText(text)));
+  return [program, program.replace(/\\\r?\n/g, "")].some((text) => namesLedgerWriter(unquotedText(text)));
 }
 
 export function ledgerCallRisk({ tool_name, tool_input, cwd = "/" }: ToolCall, home: string): string | undefined {

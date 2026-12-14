@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { recordSlackStart } from "../../base/lib/slack-started.ts";
+import { recordSlackFollowUp } from "../../base/lib/slack-started.ts";
 import { freeBytes, startRoom } from "../../base/lib/disk.ts";
 import { optionalStringSetting } from "../../base/lib/settings.ts";
 import { readLinkedThread, runT3CliAsync, sendLinkedMessage, steerScopes, steerThread, T3ToolError, withT3Session, type T3HttpClient } from "../../../src/integrations/t3/index.ts";
@@ -545,7 +545,7 @@ async function launchFromStdin(deps: SlackCommandDeps): Promise<number> {
 async function sendFromStdin(deps: SlackCommandDeps, openOnlyFlagged: boolean): Promise<number> {
   const { threadId, commandId, text, openOnly } = JSON.parse(await deps.readStdin()) as Partial<SendRequest>;
   if (typeof threadId !== "string" || !threadId || typeof commandId !== "string" || !commandId || typeof text !== "string") throw new Error("hedge slack-trigger send reads {\"threadId\", \"commandId\", \"text\"} as JSON on standard input");
-  if (!openOnlyFlagged && openOnly !== true) await recordSlackStart(deps.home, threadId);
+  if (!openOnlyFlagged && openOnly !== true) await recordSlackFollowUp(deps.home, threadId);
   const answer = await sendHere(deps)({ threadId, commandId, text, ...(openOnlyFlagged || openOnly === true ? { openOnly: true as const } : {}) });
   deps.print(JSON.stringify(answer));
   return "failed" in answer ? 1 : 0;

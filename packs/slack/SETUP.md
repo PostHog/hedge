@@ -68,8 +68,8 @@ A separate thread without a parent link starts its own work. On another
 machine the ID still requires approval. Only the launch record can grant
 Auto. Update T3 and Hedge on the hub and all workers together. Use a T3
 version that honors caller-supplied launch IDs. The listener restores saved
-local starts. A node restores an old start before it delivers the next
-Slack follow-up. Start fresh for older remote threads without that record.
+local starts. A node restores the card requirement before it delivers the next
+Slack follow-up. A follow-up cannot grant Auto. Start fresh for older remote threads without that record.
 
 ## What this pack does for you
 
