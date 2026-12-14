@@ -125,9 +125,21 @@ describe("profile install.sh shim", () => {
   });
 });
 
+test.each([["1.3.2", "stable"], ["1.2.9", "v1.1.0"], ["1.3.2-canary", "stable"], ["", "stable"]])("the bootstrap stops before verification with Bun %s and ref %s", (version, ref) => {
+  const box = sandbox("Linux");
+  box.stub("gh", "echo --deny-self-hosted-runners");
+  box.stub("bun", `[ "$1" = --version ] && echo "${version}"`);
+  const env = { HEDGE_ENGINE_REPO: "https://github.com/PostHog/hedge.git" };
+  const result = getSh(box, ["--install-only", "--ref", ref], { env });
+  expect(result).toMatchObject({ code: 1, output: expect.stringContaining("Bun 1.3.3 or newer") });
+  expect(result.calls).not.toContain("/src/release.ts");
+  expect(existsSync(join(box.home, ".local/share/hedge/engine/hedge"))).toBe(false);
+});
+
 test("the bootstrap rejects a substituted verifier before it can install any engine", () => {
   const box = sandbox("Linux");
   const env = { HEDGE_ENGINE_REPO: "https://github.com/PostHog/hedge.git" };
+  box.stub("bun", '[ "$1" = --version ] && echo 1.3.3');
   box.stub("gh", "echo --deny-self-hosted-runners");
   const revision = readFileSync(join(repoRoot, "get.sh"), "utf8").match(/engine_slug\/([a-f0-9]{40})\/src/)![1];
   const base = "https://raw.githubusercontent.com/PostHog/hedge/" + revision;

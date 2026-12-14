@@ -449,6 +449,14 @@ else
   t3_cli
 fi
 ended t3
+if [ -z "$local_engine" ]; then
+  installed_bun=$(bun --version) || installed_bun=
+  case "$installed_bun" in
+    0.* | 1.[0-2].* | 1.3.[0-2] | *[!0-9.]*) installed_bun= ;;
+  esac
+  printf '%s\n' "$installed_bun" | grep -Eq '^[1-9][0-9]*\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' ||
+    fail "Hedge needs Bun 1.3.3 or newer. Run bun upgrade, then retry."
+fi
 if [ -z "$local_engine" ] && ! gh attestation verify --help 2>/dev/null | grep -q -- '--deny-self-hosted-runners'; then
   if [ -e "$HOME/.local/bin/gh" ] || [ -L "$HOME/.local/bin/gh" ]; then
     fail "Upgrade ~/.local/bin/gh to a version with gh attestation verify, then retry."
