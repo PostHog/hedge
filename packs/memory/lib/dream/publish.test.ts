@@ -49,7 +49,7 @@ async function dreamWorktree(subtree = "memory") {
 
 const mainOf = (home: string, ...args: string[]) => git(home, "--git-dir", join(home, "origin.git"), ...args);
 
-test("publish rebases the Dream's commits onto the memory repo's newer main, pushes them, and removes the worktree and its branch", async () => {
+test("publish rebases the Dream's commits onto the memory repo's newer main, pushes them, and removes the worktree", async () => {
   const { home, laptop, checkout, worktree, prefix, io } = await dreamWorktree();
   commit(worktree, "Condense: rule", { "memory/tech/rule.md": note("rule", {}, "Shorter.") });
   commit(worktree, "Report: 2026-11-05", { "dreams/2026-11-05.md": "1 session from hub.\n" });
@@ -61,7 +61,7 @@ test("publish rebases the Dream's commits onto the memory repo's newer main, pus
 
   expect(printed).toEqual([`Hedge dream: pushed ${mainOf(home, "rev-parse", "--short", "main")} to main. Removed the worktree ${worktree}.`]);
   expect(existsSync(worktree)).toBe(false);
-  expect(git(checkout, "branch", "--list", "dream/*")).toBe("");
+  expect(git(checkout, "worktree", "list", "--porcelain")).not.toContain(worktree);
   expect(mainOf(home, "log", "--format=%s", "main")).toBe(["Report: 2026-11-05", "Condense: rule", "memory: laptop", "memory: laptop"].join("\n"));
   expect(mainOf(home, "show", "main:memory/tech/rule.md")).toContain("Shorter.");
   expect(mainOf(home, "show", "main:memory/tech/new.md")).toContain("name: new");
@@ -329,23 +329,6 @@ test("publish pushes the commit it checked, not one made in the worktree after t
   expect(mainOf(home, "rev-parse", "main")).toBe(checked);
   expect(printed).toEqual([`Hedge dream: pushed ${checked.slice(0, 7)} to main. Kept the worktree ${worktree}: it has commits after ${checked.slice(0, 7)}.`]);
   expect(git(worktree, "log", "-1", "--format=%s")).toBe("Change: late");
-});
-
-test("publish keeps the dream branch when a commit lands on it after the worktree's check, so the commit keeps its branch", async () => {
-  const { home, checkout, worktree, io } = await dreamWorktree();
-  commit(worktree, "Change: rule", { "memory/tech/rule.md": note("rule", {}, "Checked.") });
-  const checked = git(worktree, "rev-parse", "HEAD");
-  const { io: dream, printed } = io();
-  const lateCommit = async (args: string[]) => {
-    if (args.includes("remove")) commit(worktree, "Change: late", { "memory/tech/late.md": note("late") });
-    return realGit(args);
-  };
-
-  expect(await dreamCommand(["publish", worktree], { ...dream, git: lateCommit })).toBe(0);
-
-  expect(printed).toEqual([`Hedge dream: pushed ${checked.slice(0, 7)} to main. Removed the worktree ${worktree}, and kept dream/2026-11-05: it has commits after ${checked.slice(0, 7)}.`]);
-  expect(mainOf(home, "rev-parse", "main")).toBe(checked);
-  expect(git(checkout, "log", "-1", "--format=%s", "dream/2026-11-05")).toBe("Change: late");
 });
 
 test("publish accepts memory.subtree with a trailing slash, as the memory sync does", async () => {

@@ -23,9 +23,7 @@ export async function removeDreamWorktree(worktree: string, memory: string, publ
   const [own, common] = [await read("rev-parse", "--path-format=absolute", "--git-dir"), await read("rev-parse", "--path-format=absolute", "--git-common-dir")];
   if (!own || own === common) return "";
   if ((await read("rev-parse", "--verify", "HEAD^{commit}")) !== published) return ` Kept the worktree ${worktree}: it has commits after ${published.slice(0, 7)}.`;
-  const branch = await read("symbolic-ref", "--quiet", "--short", "HEAD");
   const removed = await git(["-C", memory, "worktree", "remove", worktree]);
   if (removed.code !== 0) return ` Kept the worktree ${worktree}: ${lastLine(removed)}.`;
-  if (branch && (await git(["-C", memory, "update-ref", "-d", `refs/heads/${branch}`, published])).code !== 0) return ` Removed the worktree ${worktree}, and kept ${branch}: it has commits after ${published.slice(0, 7)}.`;
   return ` Removed the worktree ${worktree}.`;
 }
