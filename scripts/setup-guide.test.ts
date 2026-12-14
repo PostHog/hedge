@@ -257,7 +257,7 @@ describe("the agent setup guide", () => {
   test("checks each new workspace with the engine's own check, given only the parameters the guide sets and no private value, and replaces a workspace whose fixed parameter is wrong before setup", () => {
     const code = codeIn(step(5));
     const fetched = code.find((line) => line.includes("/scripts/check-workspace.sh -o "))!;
-    const script = fetched.match(/main\/(scripts\/check-workspace\.sh)/)![1]!;
+    const script = fetched.match(/[0-9a-f]{40}\/(scripts\/check-workspace\.sh)/)![1]!;
     expect(existsSync(join(root, script))).toBe(true);
     expect(code).toContain("sh ~/.cache/hedge-setup/check-workspace.sh <name> <parameter>=<value> <parameter>=<value>\n");
     expect(code.join("\n")).not.toMatch(/\$dir\/session|Coder-Session-Token/);
@@ -322,7 +322,7 @@ describe("the agent setup guide", () => {
       curl: `for url; do :; done\n[ "$(cat)" = "Coder-Session-Token: $CODER_ACCEPTS" ] || exit 22\n[ "$url" = https://coder.example.com/api/v2/templateversions/v-active/rich-parameters ] || exit 22\nprintf '%s ' "$@" > "${fixtures}/curl-args"\ncat "${fixtures}/parameters.json"`,
     });
     const code = codeIn(step(5));
-    expect(code).toContainEqual(expect.stringContaining("https://raw.githubusercontent.com/PostHog/hedge/main/scripts/template-parameters.sh -o ~/.cache/hedge-setup/template-parameters.sh"));
+    expect(code).toContainEqual(expect.stringContaining("https://raw.githubusercontent.com/PostHog/hedge/2ab86c7b07a9e6997085f732d77e387c395ca11c/scripts/template-parameters.sh -o ~/.cache/hedge-setup/template-parameters.sh"));
     const command = code.find((line) => line.startsWith("sh ~/.cache/hedge-setup/template-parameters.sh "))!.trim().replace("~/.cache/hedge-setup/template-parameters.sh", join(root, "scripts/template-parameters.sh")).replace("<template>", "dev");
     const env = { PATH: `${bin}:${process.env.PATH}`, HOME: fixtures };
 
@@ -748,7 +748,7 @@ describe("the agent setup guide", () => {
   });
 
   test("fetches only files that are in the repo", () => {
-    const paths = [...guide().matchAll(/https:\/\/raw\.githubusercontent\.com\/PostHog\/hedge\/main\/(\S+?)[`)\s]/g)].map((match) => match[1]!);
+    const paths = [...guide().matchAll(/https:\/\/raw\.githubusercontent\.com\/PostHog\/hedge\/[0-9a-f]{40}\/(\S+?)[`)\s]/g)].map((match) => match[1]!);
     expect(paths.length).toBeGreaterThan(0);
     expect(paths.filter((path) => !existsSync(join(root, path)))).toEqual([]);
   });

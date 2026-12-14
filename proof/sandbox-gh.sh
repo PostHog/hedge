@@ -8,6 +8,7 @@ set -eu
 
 state=__STATE__
 engine_git=__ENGINE_GIT__
+if [ "${1:-}" = attestation ] && [ "${2:-}" = verify ]; then exec "$HOME/.proof/real/gh" "$@"; fi
 login=hedge-proof
 email=hedge-proof@users.noreply.github.com
 scopes="'repo', 'read:org', 'admin:public_key', 'admin:ssh_signing_key', 'workflow'"

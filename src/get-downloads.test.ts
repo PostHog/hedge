@@ -114,7 +114,7 @@ describe("profile install.sh shim", () => {
     const result = Bun.spawnSync(["sh", join(dir, "install.sh")], { cwd: box.home, env: { PATH: box.bin, HOME: box.home } });
     expect(result.exitCode).toBe(0);
     const calls = readFileSync(box.log, "utf8");
-    expect(calls).toContain("curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/v0.1.0/get.sh -o ");
+    expect(calls).toContain("curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/2ab86c7b07a9e6997085f732d77e387c395ca11c/get.sh -o ");
     expect(calls).toContain(`get.sh --ref v0.1.0 --profile ${dir}`);
   });
 
@@ -123,4 +123,66 @@ describe("profile install.sh shim", () => {
     expect(failed).toMatchObject({ code: 1, output: expect.stringContaining("could not download") });
     expect(shim('{"engine":{"repo":"x"}}', "exit 0")).toMatchObject({ code: 1, output: expect.stringContaining("needs an engine ref") });
   });
+});
+
+test.each([["1.3.2", "stable"], ["1.2.9", "v1.1.0"], ["1.3.2-canary", "stable"], ["", "stable"]])("the bootstrap stops before verification with Bun %s and ref %s", (version, ref) => {
+  const box = sandbox("Linux");
+  box.stub("gh", "echo --deny-self-hosted-runners");
+  box.stub("bun", `[ "$1" = --version ] && echo "${version}"`);
+  const env = { HEDGE_ENGINE_REPO: "https://github.com/PostHog/hedge.git" };
+  const result = getSh(box, ["--install-only", "--ref", ref], { env });
+  expect(result).toMatchObject({ code: 1, output: expect.stringContaining("Bun 1.3.3 or newer") });
+  expect(result.calls).not.toContain("/src/release.ts");
+  expect(existsSync(join(box.home, ".local/share/hedge/engine/hedge"))).toBe(false);
+});
+
+test("the bootstrap installs a compatible GitHub CLI when the system version lacks signer digest checks", () => {
+  const box = sandbox("Linux");
+  box.stub("gh", "echo --bundle --signer-workflow --source-ref --source-digest --deny-self-hosted-runners");
+  getSh(box, ["--install-only"], { env: { HEDGE_ENGINE_REPO: "https://github.com/PostHog/hedge.git" } });
+  expect(existsSync(join(box.home, ".local/bin/gh"))).toBe(true);
+});
+
+test("the bootstrap rejects a substituted verifier before it can install any engine", () => {
+  const box = sandbox("Linux");
+  const env = { HEDGE_ENGINE_REPO: "https://github.com/PostHog/hedge.git" };
+  box.stub("bun", '[ "$1" = --version ] && echo 1.3.3');
+  box.stub("gh", "echo --bundle --signer-workflow --signer-digest --source-ref --source-digest --deny-self-hosted-runners");
+  const revision = readFileSync(join(repoRoot, "get.sh"), "utf8").match(/engine_slug\/([a-f0-9]{40})\/src/)![1];
+  const base = "https://raw.githubusercontent.com/PostHog/hedge/" + revision;
+  box.serve(base + "/src/release.ts", join(repoRoot, "get.sh"));
+  box.serve(base + "/src/lock.ts", join(repoRoot, "src/lock.ts"));
+  const rejected = getSh(box, ["--install-only"], { env });
+  expect(rejected).toMatchObject({ code: 1, output: expect.stringContaining("verifier checksum mismatch") });
+  expect(existsSync(join(box.home, ".local/share/hedge/engine/hedge"))).toBe(false);
+});
+
+test("a second ref is ambiguous", () => {
+  const box = sandbox("Linux");
+  const env = { HEDGE_ENGINE_REPO: "https://github.com/PostHog/hedge.git" };
+  const result = getSh(box, ["--ref", "main", "--ref", "stable"], { env });
+  expect(result.code).toBe(1);
+  expect(result.output.trim()).toBe("Hedge: Give --ref only once.");
+  expect(result.calls).not.toContain("curl ");
+  expect(existsSync(join(box.home, ".local/share/hedge/engine"))).toBe(false);
+});
+
+test("a remote fork cannot replace the bootstrap source", () => {
+  const box = sandbox("Linux");
+  const result = getSh(box, ["--install-only"], { env: { HEDGE_ENGINE_REPO: "https://example.invalid/engine.git" } });
+  expect(result.code).toBe(1);
+  expect(result.output.trim()).toBe("Hedge: Remote engine installs require verified PostHog/hedge releases.");
+  expect(result.calls).not.toContain("curl ");
+  expect(existsSync(join(box.home, ".local/share/hedge/engine"))).toBe(false);
+});
+
+test("the bootstrap leaves an unsupported user-installed GitHub CLI untouched", () => {
+  const box = sandbox("Linux");
+  const gh = join(box.home, ".local/bin/gh");
+  mkdirSync(join(box.home, ".local/bin"), { recursive: true });
+  const original = "#!/bin/sh\nexit 1\n";
+  writeFileSync(gh, original, { mode: 0o755 });
+  const result = getSh(box, ["--install-only"], { env: { HEDGE_ENGINE_REPO: "https://github.com/PostHog/hedge.git" } });
+  expect(result).toMatchObject({ code: 1, output: expect.stringContaining("Upgrade ~/.local/bin/gh") });
+  expect(readFileSync(gh, "utf8")).toBe(original);
 });

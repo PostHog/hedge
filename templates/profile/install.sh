@@ -1,6 +1,4 @@
 #!/bin/sh
-# Installs Hedge from this profile: runs the engine's get.sh at the engine ref
-# pinned in hedge.json, then applies this profile.
 set -eu
 dir=$(cd "$(dirname "$0")" && pwd -P)
 file=hedge.json
@@ -14,10 +12,10 @@ case "$ref" in
 esac
 script=$(mktemp)
 trap 'rm -f "$script"' EXIT
-url="https://raw.githubusercontent.com/$engine_slug/$ref/get.sh"
+url="https://raw.githubusercontent.com/$engine_slug/2ab86c7b07a9e6997085f732d77e387c395ca11c/get.sh"
 if ! curl -fsSL "$url" -o "$script"; then
   # While the engine repository is private, a signed-in gh can still fetch it.
-  if ! command -v gh >/dev/null 2>&1 || ! gh api -H "Accept: application/vnd.github.raw" "repos/$engine_slug/contents/get.sh?ref=$ref" >"$script"; then
+  if ! command -v gh >/dev/null 2>&1 || ! gh api "repos/$engine_slug/contents/get.sh?ref=2ab86c7b07a9e6997085f732d77e387c395ca11c" --jq '.content | @base64d' >"$script"; then
     echo "Hedge: could not download $url." >&2
     exit 1
   fi

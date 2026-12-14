@@ -261,7 +261,7 @@ When the packs are "One by one", ask the multi-select of step 6 right after.
 ## 3. Show what Hedge is
 
 Fetch the picture from
-`https://raw.githubusercontent.com/PostHog/hedge/main/docs/hedge.svg`
+`https://raw.githubusercontent.com/PostHog/hedge/2ab86c7b07a9e6997085f732d77e387c395ca11c/docs/hedge.svg`
 and show it. Then say: Hedge runs your agents in the cloud, not on your Mac.
 It installs agent rules, skills, and workflows on your hub and your nodes. A
 **workflow** is one way of working that agents follow, such as a draft pull
@@ -327,7 +327,7 @@ says what to do with a template parameter that holds one.
    Download the script once, and read it:
 
    ```sh
-   mkdir -p ~/.cache/hedge-setup && curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/scripts/template-parameters.sh -o ~/.cache/hedge-setup/template-parameters.sh && cat ~/.cache/hedge-setup/template-parameters.sh
+   mkdir -p ~/.cache/hedge-setup && curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/2ab86c7b07a9e6997085f732d77e387c395ca11c/scripts/template-parameters.sh -o ~/.cache/hedge-setup/template-parameters.sh && cat ~/.cache/hedge-setup/template-parameters.sh
    ```
 
    Then run it:
@@ -442,7 +442,7 @@ says what to do with a template parameter that holds one.
    and read it:
 
    ```sh
-   mkdir -p ~/.cache/hedge-setup && curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/scripts/check-workspace.sh -o ~/.cache/hedge-setup/check-workspace.sh && cat ~/.cache/hedge-setup/check-workspace.sh
+   mkdir -p ~/.cache/hedge-setup && curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/2ab86c7b07a9e6997085f732d77e387c395ca11c/scripts/check-workspace.sh -o ~/.cache/hedge-setup/check-workspace.sh && cat ~/.cache/hedge-setup/check-workspace.sh
    ```
 
    Then run it for each workspace, with those parameters of its create:
@@ -472,7 +472,7 @@ the packs:
 
 - **Packs.** "Recommended" and "One by one". Recommended is the Base group
   of the catalog,
-  `https://raw.githubusercontent.com/PostHog/hedge/main/src/catalog.json`:
+  `https://raw.githubusercontent.com/PostHog/hedge/2ab86c7b07a9e6997085f732d77e387c395ca11c/src/catalog.json`:
   give its `blurb`, and name the parts it turns on: Quality gates,
   Orchestration, Communication, and Memory. For one by one, ask a
   multi-select question with the packs below whose row says "Always". A pack
@@ -494,7 +494,7 @@ the packs:
 
 For each pack they pick whose row names a setup note, read that note from
 the engine repo, such as
-`https://raw.githubusercontent.com/PostHog/hedge/main/packs/slack/SETUP.md`
+`https://raw.githubusercontent.com/PostHog/hedge/2ab86c7b07a9e6997085f732d77e387c395ca11c/packs/slack/SETUP.md`
 for the Slack pack, and follow it in step 7. Read only the notes of the
 packs they picked. Ask the questions of all the notes together, in one call,
 before step 7. A `hedge` command in a note runs on the hub over SSH, with the
@@ -572,7 +572,7 @@ Every command in this step runs on the hub over SSH. Wait until
    in view, because a pipe into `sh` hides what runs:
 
    ```sh
-   ssh coder.<hub> 'mkdir -p ~/.cache/hedge-setup && curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh -o ~/.cache/hedge-setup/get.sh && cat ~/.cache/hedge-setup/get.sh'
+   ssh coder.<hub> 'mkdir -p ~/.cache/hedge-setup && curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/2ab86c7b07a9e6997085f732d77e387c395ca11c/get.sh -o ~/.cache/hedge-setup/get.sh && cat ~/.cache/hedge-setup/get.sh'
    ```
 
    Tell the person in two lines what it adds on the hub when missing: the
@@ -1129,7 +1129,7 @@ Start this step right after the answer. Download the install script and
 read it. Keep it in view, because a pipe into `sh` hides what runs:
 
 ```sh
-export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; mkdir -p ~/.cache/hedge-setup && curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh -o ~/.cache/hedge-setup/get.sh && cat ~/.cache/hedge-setup/get.sh
+export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; mkdir -p ~/.cache/hedge-setup && curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/2ab86c7b07a9e6997085f732d77e387c395ca11c/get.sh -o ~/.cache/hedge-setup/get.sh && cat ~/.cache/hedge-setup/get.sh
 ```
 
 Tell the person in two lines what it adds when missing: Bun, the GitHub
@@ -1416,7 +1416,7 @@ machine and read it. Keep it in view, because a pipe into `sh` hides what
 runs:
 
 ```sh
-ssh <ssh host> 'mkdir -p ~/.cache/hedge-setup && curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh -o ~/.cache/hedge-setup/get.sh && cat ~/.cache/hedge-setup/get.sh'
+ssh <ssh host> 'mkdir -p ~/.cache/hedge-setup && curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/2ab86c7b07a9e6997085f732d77e387c395ca11c/get.sh -o ~/.cache/hedge-setup/get.sh && cat ~/.cache/hedge-setup/get.sh'
 ```
 
 Tell the person in two lines what it adds when missing: the GitHub CLI, Bun,

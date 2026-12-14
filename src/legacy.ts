@@ -1,3 +1,4 @@
+import { bootstrapRevision } from "./setup/defaults.ts";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
@@ -46,9 +47,9 @@ export const oldJob = (argv: string[]) => oldJobCommands.find((command) => comma
 
 export const isOldJob = (argv: string[]) => oldJob(argv) !== undefined;
 
-export const fleetIsHedge = "Fleet is now Hedge. Run: curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh";
+export const fleetIsHedge = `Fleet is now Hedge. Run: curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/${bootstrapRevision}/get.sh | sh`;
 
-const fleetOnMac = "Fleet is now Hedge. Hedge does not move an earlier Fleet on a Mac yet. To stop the jobs of the earlier Fleet on this Mac, run: curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh";
+const fleetOnMac = `Fleet is now Hedge. Hedge does not move an earlier Fleet on a Mac yet. To stop the jobs of the earlier Fleet on this Mac, run: curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/${bootstrapRevision}/get.sh | sh`;
 
 export const fleetNotice = (platform: NodeJS.Platform) => (platform === "darwin" ? fleetOnMac : fleetIsHedge);
 

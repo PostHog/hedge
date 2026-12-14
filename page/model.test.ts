@@ -95,7 +95,7 @@ describe("the install prompt", () => {
   });
 
   test("names the selected packs, finds where Hedge runs first, runs every command there, and names each setup note and one hedge packs command that adds them", () => {
-    const guide = "https://raw.githubusercontent.com/PostHog/hedge/main/SETUP.md";
+    const guide = "https://raw.githubusercontent.com/PostHog/hedge/c3857a8e732a57433755a9e039f7b1883447fe43/SETUP.md";
     expect(installPrompt(data, select("guards", "memory", "communication"))).toBe(
       [
         "Add these Hedge packs to my setup with me: Communication, Memory, and Guards.",
@@ -157,7 +157,7 @@ describe("the install prompt", () => {
   });
 
   test("for the packs that need a hub, offers to make a Linux machine that runs Hedge the hub or to set one up, and leaves those packs out when I turn both down", async () => {
-    const guide = "https://raw.githubusercontent.com/PostHog/hedge/main/SETUP.md";
+    const guide = "https://raw.githubusercontent.com/PostHog/hedge/c3857a8e732a57433755a9e039f7b1883447fe43/SETUP.md";
     const offer = "offer to make it the hub: run `hedge hub here <SSH name>` on it, with the SSH name that my other machines use for it.";
     const offered = data.packs.filter((pack) => /an always-on Linux hub\./.test(step(installPrompt(data, select(pack.name)), "Find where my Hedge runs") ?? "")).map((pack) => pack.name);
     expect(offered).toEqual(["hub", "mcp-gateway", "slack", "incident-io"]);
