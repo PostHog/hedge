@@ -193,6 +193,7 @@ describe("the Base pack", () => {
     const known = [...usage.matchAll(/^ {2}(hedge [a-z][a-z-]*(?: [a-z][a-z-]*)?)/gm)].map((match) => match[1]!);
     const named = [...new Set([...skill.matchAll(/hedge ([a-z][a-z-]*)(?: ([a-z][a-z-]*))?/g)].map((match) => match[0]!))];
     expect(named).toContain("hedge explain hub");
+    expect(skill.split("\n").filter((line) => /ssh .*hedge hub here/.test(line)).map((line) => /ssh -a /.test(line))).toEqual([true]);
     expect(named.filter((command) => !known.some((line) => line === command || line.startsWith(`${command} `) || command.startsWith(`${line} `)))).toEqual([]);
   });
 

@@ -134,7 +134,7 @@ yet, and offer the nearest step that works:
      done:
 
      ```sh
-     ssh -t <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"; hedge hub here <ssh host>'
+     ssh -a -t <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"; hedge hub here <ssh host>'
      ```
 
      Then run `hedge update` here, so this machine takes the hub.
