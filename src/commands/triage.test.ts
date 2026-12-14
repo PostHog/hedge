@@ -1349,6 +1349,11 @@ describe("redaction order", () => {
     expect(redact(`key:\n${key}\n`, "/home/nora", [{ text: "RSA Private", as: "<name>" }])).toBe("key:\n<private key>\n");
   });
 
+  test("a profile repo slug that a key rule cuts keeps its owner out through the owner's own name", () => {
+    const names = [{ text: "sk-abcdefghijk/sk-abcdefghijk-hedge", as: "<profile repo>" }, { text: "sk-abcdefghijk-hedge", as: "<profile repo>" }, { text: "sk-abcdefghijk", as: "<profile owner>" }];
+    expect(redact("cloned sk-abcdefghijk/sk-abcdefghijk-hedge", "/home/nora", names)).not.toContain("sk-abcdefghijk");
+  });
+
   test("a secret that holds the profile repo slug is removed whole", () => {
     const secret = ["very", "secret"].join("");
     for (const line of [`PASSWORD${equals}abc/nora/nora-hedge/${secret}`, `Authorization: Bearer abc/nora/nora-hedge/${secret}`]) {
@@ -1502,6 +1507,13 @@ describe("a newcomer on Hedge's defaults whose setup made a profile, answered it
       const sent = await triageOn(home, ["--send", "--note", note], [], {}, undefined, undefined, realOrigin);
       expect({ note, opened: sent.opened.length, leaked: sent.opened.join("").includes(part) }).toEqual({ note, opened: 1, leaked: false });
     }
+  });
+
+  test("the issue names the profile repo's owner only as <profile owner>", async () => {
+    const { home } = await setUp();
+    const sent = await triageOn(home, ["--send", "--note", "nora cannot finish setup"], [], {}, undefined, undefined, realOrigin);
+    expect(sent.opened).toHaveLength(1);
+    expect(sent.opened[0]).toContain("<profile owner> cannot finish setup");
   });
 
   test("a note gets none of the setup records' allowances", async () => {

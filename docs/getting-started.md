@@ -311,7 +311,8 @@ the report removes them. Your note and the other records get none of them.
 - Your profile repo, when Git finds one origin URL for your profile checkout,
   in its own config, and it is the one `hedge setup` clones,
   `https://github.com/<login>/<login>-hedge.git`.
-  The report shows it as `<profile repo>`.
+  The report shows it as `<profile repo>`, and its owner as
+  `<profile owner>`.
 - Hedge's own yes/no prompts, the share-usage question included, when the
   answer is empty, a yes or a no, and the usage docs link that the
   share-usage question prints.

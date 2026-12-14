@@ -15,7 +15,7 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   finds one origin URL for the profile checkout, in its own config, and it
   is the one `hedge setup` clones,
   `https://github.com/<login>/<login>-hedge.git`. The report shows it as
-  `<profile repo>`.
+  `<profile repo>`, and its owner as `<profile owner>`.
 - The transcript may hold Hedge's own prompts, the share-usage question
   included, with an empty, yes or no answer, the usage docs link that the
   share-usage question prints, and the Codex token endpoint in the token

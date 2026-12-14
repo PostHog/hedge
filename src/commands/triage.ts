@@ -185,6 +185,8 @@ function knownNames(hostname: string, { machine, profile, sources }: Snapshot, g
   const names: KnownName[] = [];
   const profileRepo = origin?.match(/github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?$/)?.[1];
   for (const repo of [profileRepo, ownRepo, ownRepo?.split("/")[1]]) if (repo) names.push({ text: repo, as: "<profile repo>" });
+  const owner = ownRepo?.split("/")[0];
+  if (owner) names.push({ text: owner, as: "<profile owner>" });
   const settings = { ...machine?.setup?.draft?.settings, ...profile?.settings };
   for (const value of Object.values(settings)) {
     const repo = typeof value === "string" ? value.match(/^(?:https:\/\/github\.com\/|git@github\.com:)?([\w.-]+\/[\w.-]+?)(?:\.git)?$/)?.[1] : undefined;
