@@ -1173,18 +1173,19 @@ describe("hedge setup with a profile repo typed as owner/name", () => {
   });
 
   test.each([
-    { name: "", fails: undefined },
-    { name: " even when GitHub cannot look the repo up", fails: "acme" },
-  ])("with base.profileOwner=own, refuses an org repo and asks again$name", async ({ fails }) => {
+    { name: "an org repo", typed: "acme/shared", fails: undefined },
+    { name: "an org repo GitHub cannot look up", typed: "acme/shared", fails: "acme" },
+    { name: "a repo in the person's own account", typed: "nora/old-hedge", fails: undefined },
+  ])("with base.profileOwner=own, refuses $name typed as owner/name and asks again", async ({ typed, fails }) => {
     const home = temp.make("home-");
-    await seededRepo(home, "acme/shared");
+    await seededRepo(home, typed);
 
-    const result = await hedgeSetup(home, [...starter, "--set", "base.profileOwner=own"], ["", "acme/shared", ""], fakeMachine(home, {}, { org: true, ...(fails ? { lookupFails: fails } : {}) }), teamSource());
+    const result = await hedgeSetup(home, [...starter, "--set", "base.profileOwner=own"], ["", typed, ""], fakeMachine(home, {}, { org: true, ...(fails ? { lookupFails: fails } : {}) }), teamSource());
 
     expect(result.code).toBe(0);
-    expect(result.output).toContain("  acme/shared is not in your own account, where base.profileOwner=own puts your profile. Type a repo in your account, or press ↵ for nora/nora-hedge.");
-    expect(ownedRepos(home, "nora")).toEqual(["nora/nora-hedge"]);
-    expect(await remoteLog(home, "acme/shared")).toBe("My profile");
+    expect(result.output).toContain("  With base.profileOwner=own, Hedge makes your profile in your own account and takes no owner/name. Type a name for a new repo, or press ↵ for nora/nora-hedge.");
+    expect(ownedRepos(home, "nora")).toEqual(typed.startsWith("nora/") ? ["nora/nora-hedge", typed] : ["nora/nora-hedge"]);
+    expect(await remoteLog(home, typed)).toBe("My profile");
   });
 
   test("refuses a typed profile whose own settings keep it in its owner's own account, and saves no profile", async () => {
