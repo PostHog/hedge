@@ -276,3 +276,25 @@ test("a Slack descendant needs its own card but an unrelated thread can still us
   expect((await check("parent"))?.hookSpecificOutput.permissionDecisionReason).toContain(mergeCardQuestion(ref, head));
   expect(await check(null)).toBeUndefined();
 });
+
+test("a Slack enqueue needs a card on every open layer, with or without the optional gate", async () => {
+  const lower = { repository: ref.repository, pr: 8 };
+  const pulls = { 9: { ...top, base: "first" }, 8: { ...top, head: lowerHead, branch: "first" } };
+  const approved = card(mergeCardQuestion(ref, head));
+  const first = card(mergeCardQuestion(lower, lowerHead));
+  if (first.type !== "decide") throw new Error("Expected a decision");
+  first.decision.id = "c-first";
+  first.decision.where.message = "m-first";
+  first.decision.scope = { prs: ["example/product#8"], condition: lowerHead + ": merge card" };
+  for (const check of [mergeGate, slackMergeGate]) {
+    const attempt = async (ledger: LedgerEvent[]) => {
+      const at = where({ pulls, ledger, mode: "full", exempt: "example/*" });
+      await recordSlackStart(at.home, thread);
+      const gate = { ...at.gate, fromSlack: async () => true };
+      return (await check(enqueue, { ...at, gate, intent }))?.hookSpecificOutput.permissionDecisionReason;
+    };
+    expect(await attempt([approved])).toContain(mergeCardQuestion(lower, lowerHead));
+    expect(await attempt([first])).toContain(mergeCardQuestion(ref, head));
+    expect(await attempt([first, approved])).toBeUndefined();
+  }
+});

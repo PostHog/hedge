@@ -1,5 +1,5 @@
 import { resolvedSettings } from "../../base/lib/settings.ts";
-import { isSlackStart } from "../../base/lib/slack-started.ts";
+import { isSlackStart, recordedSlackStart } from "../../base/lib/slack-started.ts";
 import { answeredCap, matchThread, t3CliRunner, withT3Session, type ShellThread } from "../../base/lib/t3/index.ts";
 import { sameThread, type Env, type LedgerEvent, type ModeGrant, type RepoGrant } from "./decision-ledger.ts";
 import { normalized } from "./proof-answers.ts";
@@ -156,6 +156,7 @@ export async function threadModeOf(home: string, events: LedgerEvent[], thread: 
   const resolved = async () => {
     if (!thread || grantFor(events, [thread])) return grantOf(events, thread, listed);
     const start = await slackStartOf(home, thread, listed);
+    if (start && !await recordedSlackStart(home, start.thread)) return grantOf(events, thread, listed);
     if (start && sameThread(start.thread, thread)) return slackStartMode(start);
     return (await grantOf(events, thread, listed)) ?? (start && slackStartMode(start));
   };

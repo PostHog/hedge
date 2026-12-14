@@ -441,17 +441,21 @@ export function mergeIntent(call: ToolCall, command: string, exempt: string[], i
   return { ...intent, targets: intent.targets.filter((target) => !skipping.includes(target)), ...skipping.length ? { exempt: skipping } : {} };
 }
 
-export async function slackCardRisk(targets: MergeTarget[], gate: GateIO, person: string): Promise<string | undefined> {
-  const io = { ...gate, fromSlack: async () => true };
-  const events = await io.ledger();
+export async function slackCardRisk(targets: MergeTarget[], gate: GateIO, person: string, known?: LedgerEvent[]): Promise<string | undefined> {
+  const io = { ...gate, pull: once(gate.pull), fromSlack: async () => true };
+  const events = known ?? await io.ledger();
   const decisions = fold(events);
   for (const target of targets) {
     if (target.direct?.refusal) return target.direct.refusal;
     const pull = await io.pull(target.repository, target.pr);
     if (!pull && !target.direct && await io.isIssue(target.repository, target.pr)) continue;
     if (!pull?.open) return `Hedge blocked this merge: cannot confirm an open PR for ${target.repository}#${target.pr}.`;
-    const refusal = await directRisk(target, pull, io, events, decisions, person);
-    if (refusal) return refusal;
+    const layers = target.direct ? [target] : (await layersOf(target, io)).reverse();
+    for (const layer of layers) {
+      const current = await io.pull(layer.repository, layer.pr);
+      const refusal = await directRisk({ ...target, pr: layer.pr }, current!, io, events, decisions, person);
+      if (refusal) return refusal;
+    }
   }
 }
 
@@ -517,6 +521,13 @@ export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: 
       if (hubError !== undefined) return unreadReason([...new Set((intent.exempt ?? []).map((one) => one.repository))], hubError);
       if (!decisions.some((decision) => agentGap(decision) && inRepository(decision, target.repository))) continue;
       for (const layer of await layersOf(target, io)) hold(resultsAt(layer), layer, await modeOf(layer.repository));
+    }
+    if (!missing.length && !held.length) {
+      const queued = [...intent.targets, ...intent.exempt ?? []].filter((target) => !target.direct);
+      if (queued.length && await io.fromSlack?.()) {
+        const refusal = await slackCardRisk(queued, io, person, events);
+        if (refusal) return refusal;
+      }
     }
     if (!missing.length && !held.length) for (const target of direct) {
       await readLedger();

@@ -8,6 +8,7 @@ import { t3CliRunner, t3Threads, UnansweredLaunch, type ShellThread } from "../.
 import { startT3Stub, type T3Stub } from "../../src/integrations/t3/testing.ts";
 import type { Threads } from "../../src/sdk/index.ts";
 import { secretStore } from "../../src/runner/context.ts";
+import { restoreSlackStarts } from "./lib/trigger.ts";
 import { startedFromSlack } from "../pull-requests/lib/mode.ts";
 import { reactionAdded } from "../../slack-router/fake-slack.ts";
 import { startTestRouter } from "../../slack-router/test-hub.ts";
@@ -1149,6 +1150,31 @@ describe("a launch that fails", () => {
     expect(asked.map(({ recorded }) => recorded)).toEqual([true, true]);
     expect(asked[1]!.threadId).toBe(asked[0]!.threadId!);
     expect(started).toEqual({ threadId: asked[0]!.threadId!, url: undefined, where: "this machine" });
+  });
+
+  test("restores local Slack starts saved by an older trigger", async () => {
+    const home = temp.make("home-");
+    const state = join(home, "trigger.json");
+    const target = { threadId: "existing", title: "Existing", where: "this machine", updatedAt: 1, statusKey: "a".repeat(32) };
+    await Bun.write(state, JSON.stringify({ threads: { previous: target } }));
+    chmodSync(state, 0o600);
+    await restoreSlackStarts(state, home);
+    expect(await startedFromSlack(home, "existing", down)).toBe(true);
+  });
+
+  test("replays a launch from before the upgrade with the original command and no new id", async () => {
+    const home = temp.make("home-");
+    const threads: Threads = {
+      start: async ({ key, threadId }) => {
+        if (threadId !== undefined || key !== "older-command") throw new Error("T3 RPC request failed: Failed to launch thread");
+        return { id: "original" };
+      },
+      send: async () => true,
+      title: async () => "Title",
+    };
+    const launch = launchHere(threads, () => ({ critical: false, message: "" }), home);
+    expect(await launch({ title: "test", prompt: "test", commandId: "older-command", replay: true })).toMatchObject({ threadId: "original" });
+    expect(await startedFromSlack(home, "original", down)).toBe(true);
   });
 
   test("records the thread id T3 answers when T3 chose its own", async () => {

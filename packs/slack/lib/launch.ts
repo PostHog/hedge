@@ -3,7 +3,7 @@ import { onHost } from "../../../src/hub/ssh.ts";
 import { threadUrl, UnansweredLaunch, type Steered, type SteerRequest, type SteerState } from "../../../src/integrations/t3/index.ts";
 import type { Threads } from "../../../src/sdk/index.ts";
 import type { DiskStatus } from "../../base/lib/disk.ts";
-import { recordSlackStart, slackThreadId } from "../../base/lib/slack-started.ts";
+import { recordedSlackStart, recordSlackStart, slackThreadId } from "../../base/lib/slack-started.ts";
 import type { Started } from "./trigger.ts";
 
 export type Run = (argv: string[], input?: string, options?: { timeoutMs?: number }) => Promise<{ code: number; stdout: string; stderr: string }>;
@@ -59,14 +59,20 @@ export function launchHere(threads: Threads, room: () => DiskStatus, home: strin
     const disk = replay ? undefined : room();
     if (disk?.critical) return { failed: disk.message.replaceAll("\n", " "), noRoom: true };
     const chosen = slackThreadId(commandId);
-    try { await recordSlackStart(home, chosen); } catch (error) { return { failed: `Hedge could not record the Slack start: ${(error as Error).message}` }; }
+    let threadId: string | undefined;
+    try {
+      if (!replay || await recordedSlackStart(home, chosen)) {
+        threadId = chosen;
+        await recordSlackStart(home, chosen);
+      }
+    } catch (error) { return { failed: `Hedge could not record the Slack start: ${(error as Error).message}` }; }
     let started: { id: string; url?: string };
     try {
-      started = await threads.start({ key: commandId, threadId: chosen, title, prompt, modelRole, generateTitle: true, runtimeMode: "auto" });
+      started = await threads.start({ key: commandId, threadId, title, prompt, modelRole, generateTitle: true, runtimeMode: "auto" });
     } catch (error) {
       return error instanceof UnansweredLaunch ? { failed: error.message, reachedT3: true } : { failed: (error as Error).message };
     }
-    try { await recordSlackStart(home, started.id); } catch (error) { return { failed: `Hedge could not record the Slack start of thread ${started.id}: ${(error as Error).message}`, reachedT3: true }; }
+    try { if (started.id !== threadId) await recordSlackStart(home, started.id); } catch (error) { return { failed: `Hedge could not record the Slack start of thread ${started.id}: ${(error as Error).message}`, reachedT3: true }; }
     return { threadId: started.id, url: started.url, where: thisMachine };
   };
   launch.title = ({ threadId }) => threads.title({ id: threadId, waitMs: titleWaitMs });

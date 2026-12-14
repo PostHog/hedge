@@ -36,6 +36,8 @@ pull request, even in mode full, in exempt repositories, and for an
 enqueue. A message in Slack never approves a merge. Ask the exact question
 from `hedge decision --help` in the thread that will merge. Record the answer
 there. Merge only on "Merge" for the current head. Ask again after a push.
+For a queue, ask for each open layer, starting with the lowest one.
+Keep Slack work in this thread or a child with a T3 parent link.
 
 Merge as the `rollout` skill says. When `pull-requests.mergeCommand` is set, use it in repos that name no other method.
 

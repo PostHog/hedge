@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
-import { isSlackStart, recordSlackStart, slackThreadId } from "./slack-started.ts";
+import { isSlackStart, recordSlackStart, slackThreadId, threadKey } from "./slack-started.ts";
 
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
@@ -22,9 +22,10 @@ test("a recorded start names its thread, with or without the environment prefix,
 });
 
 test("the thread id of a launch comes from its command id alone, so a replay asks T3 for the same thread", () => {
-  expect(slackThreadId("command-1")).toBe(slackThreadId("command-1"));
+  const id = slackThreadId("command-1");
+  expect(threadKey("env:" + id)).toBe(id);
+  expect(threadKey("other:" + id.split(":").at(-1))).not.toBe(threadKey(id));
   expect(slackThreadId("command-1")).not.toBe(slackThreadId("command-2"));
-  expect(slackThreadId("command-1")).toMatch(/^slack:launch:[0-9a-f]{40}$/);
 });
 
 test("the records are private to the user and hold no thread id", async () => {

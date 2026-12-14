@@ -752,6 +752,8 @@ test("the merge-gate workflow installs the hook, and the installed script refuse
     const file = files.find((item) => item.target === ".config/hedge/hooks/PreToolUse/merge-gate.ts");
     return file && "source" in file ? file.source : undefined;
   };
+  const forSlack = (on: boolean) => plan(on).files.some((file) => file.target.endsWith("/slack-merge.ts"));
+  expect([forSlack(false), forSlack(true)]).toEqual([true, false]);
   expect(hookSource(plan(false).files)).toBeUndefined();
   const source = hookSource(plan(true).files);
   expect(source).toEndWith("packs/guards/hooks/merge-gate.ts");

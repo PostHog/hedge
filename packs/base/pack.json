@@ -708,7 +708,8 @@
     },
     {
       "path": "hooks/slack-merge.ts",
-      "target": ".config/hedge/hooks/PreToolUse/slack-merge.ts"
+      "target": ".config/hedge/hooks/PreToolUse/slack-merge.ts",
+      "unless": ["merge-gate"]
     },
     {
       "path": "hooks/ledger-guard.ts",

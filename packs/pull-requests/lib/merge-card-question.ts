@@ -184,6 +184,7 @@ export const githubApi = (env: Env, signal?: AbortSignal) => async (path: string
 export function githubGateIO(env: Env, read: ReadThreads, api: (path: string) => Promise<unknown>, ledger: () => Promise<LedgerEvent[]>, home: string): GateIO {
   const thread = env.T3CODE_THREAD_ID || undefined;
   const threads = rememberingThreads(read);
+  let slack: Promise<boolean> | undefined;
   let selected: Promise<ThreadMode> | undefined;
   let own: Promise<ResolvedMode | undefined> | undefined;
   let login: Promise<unknown> | undefined;
@@ -205,7 +206,7 @@ export function githubGateIO(env: Env, read: ReadThreads, api: (path: string) =>
       return issue !== undefined && issue.pull_request === undefined;
     },
     ledger,
-    fromSlack: () => startedFromSlack(home, thread, threads),
+    fromSlack: () => slack ??= startedFromSlack(home, thread, threads),
     mode: async (repository, events) => (await (selected ??= threadModeOf(home, events, thread, threads))).of(repository).mode,
     grants: async (repository, events) => ({
       own: thread ? grantFor(events, [thread])?.mode : undefined,

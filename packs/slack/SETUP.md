@@ -63,7 +63,10 @@ mode card. You still approve each merge or enqueue on a T3 merge card in
 the thread that merges, including a child thread. A reply in Slack never
 approves a merge. This rule also applies when the merge gate is off.
 Hedge follows the Slack launch ID and the parent links T3 reports.
-A separate thread without a parent link starts its own work.
+Keep follow-up work in this thread or a child with a T3 parent link.
+A separate thread without a parent link starts its own work. On another
+machine the ID still requires approval. Only the launch record can grant
+Auto. Use a T3 version that honors caller-supplied launch IDs.
 
 ## What this pack does for you
 

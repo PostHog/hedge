@@ -9,8 +9,8 @@ export const hedgeHook: Hook = async (_provider, readInput, home) => {
   try {
     const { slackMergeGate } = await import("../../guards/hooks/merge-gate.ts");
     return printing(await slackMergeGate(call, { home, env: Bun.env }));
-  } catch {
-    return printing({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "Hedge could not run the Slack merge check." } });
+  } catch (error) {
+    return printing({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `Hedge could not run the Slack merge check: ${(error as Error).message}` } });
   }
 };
 

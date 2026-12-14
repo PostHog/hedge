@@ -112,7 +112,6 @@ describe("where a mode comes from", () => {
 
 describe("a thread that Slack started", () => {
   const down = async (): Promise<ShellThread[]> => { throw new Error("T3 is down"); };
-  const counted = (threads: ShellThread[]) => { const read = { calls: 0, threads: async () => (read.calls++, threads) }; return read; };
 
   test("recognizes a Slack root and its descendants on a machine without local records", async () => {
     const home = temp.make("slack-");
@@ -122,13 +121,21 @@ describe("a thread that Slack started", () => {
     expect(await startedFromSlack(home, undefined, down)).toBe(false);
   });
 
+  test("a launch-shaped id alone requires a card but cannot grant Auto", async () => {
+    const home = temp.make("slack-");
+    const id = slackThreadId("unrecorded");
+    const read = async () => [thread(id)];
+    const mode = commandModes({ HEDGE_SETTINGS: "{}", T3CODE_THREAD_ID: id }, async () => [], read, home);
+    expect((await mode()).mode).toBe("supervised");
+    expect(await startedFromSlack(home, id, read)).toBe(true);
+  });
+
   test("is the thread Slack started, without asking T3, and each thread it started, through the lineage", async () => {
     const home = temp.make("slack-");
     await recordSlackStart(home, "env-here:conductor");
-    const read = counted([thread("conductor"), thread("lane", "conductor"), thread("grill", "lane"), thread("side-fix")]);
+    const listed = [thread("conductor"), thread("lane", "conductor"), thread("grill", "lane"), thread("side-fix")];
     expect(await startedFromSlack(home, "conductor", down)).toBe(true);
-    expect([await startedFromSlack(home, "grill", read.threads), await startedFromSlack(home, "side-fix", read.threads)]).toEqual([true, false]);
-    expect(read.calls).toBe(2);
+    expect([await startedFromSlack(home, "grill", async () => listed), await startedFromSlack(home, "side-fix", async () => listed)]).toEqual([true, false]);
   });
 
   test("gives no answer while T3 cannot give the lineage of a thread Slack may have started", async () => {

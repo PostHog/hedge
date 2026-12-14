@@ -16,7 +16,7 @@ import { ackEmoji, clockSkewMs } from "./marker.ts";
 import { authTest, slackApiBase, type Sleep } from "./slack.ts";
 import { Interrupted, secretReader, type ReadSecret, type SecretReader } from "./secret.ts";
 import { mentionPager, pagerSettingsProblem, type Page, type Pager, type PagerSettings } from "./pager.ts";
-import { upgradeOwnAppState, takeTurn, trustStoredTokens, UnsafeTriggerState, type Capture, type Owner, type Share, type Shared, type Upgrade } from "./trigger.ts";
+import { restoreSlackStarts, upgradeOwnAppState, takeTurn, trustStoredTokens, UnsafeTriggerState, type Capture, type Owner, type Share, type Shared, type Upgrade } from "./trigger.ts";
 import { checkedPairing, liveGrant, sharedLink, sharedSecret, shownTeam, shownUser, type Deadline, type Link, type PairingSettings, type SharedLinkDeps } from "./shared-link.ts";
 import { pairAgain, pairWithRouter, PairingEnded, routerAddress, type Pairing as RouterGrant, type PairingEvent, type Refusal } from "./router-client.ts";
 import { codeFiles, type CodeFiles } from "./code-file.ts";
@@ -335,6 +335,7 @@ export async function listen(deps: SlackCommandDeps): Promise<void> {
   const log = (line: string) => deps.print(`${new Date(now()).toISOString()} ${line}`);
   const statePath = triggerState(deps);
   tellOwnAppLeftovers(deps, { owner, now, log }, statePath);
+  await restoreSlackStarts(statePath, deps.home);
   const stop = deps.stop ?? new AbortController().signal;
   const pager = pagerFor(deps, { owner, now, log }, run, stop);
   const active = new Set<Promise<void>>();

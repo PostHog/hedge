@@ -8,7 +8,7 @@ import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHold
 import { fold, keptOwed, refText, tierOf, usersAcceptance, thisMachine, type Decision, type LedgerEvent } from "./decision-ledger.ts";
 import { LedgerUnavailable } from "./decision-store.ts";
 import { autonomyOf, gradeOf, type Grade } from "./proof-autonomy.ts";
-import { NoMode, t3Threads, type Mode, type Modes, type ReadThreads } from "./mode.ts";
+import { NoMode, rememberingThreads, t3Threads, type Mode, type Modes, type ReadThreads } from "./mode.ts";
 import { ciOf, readComment, readPullRequest, restJson, runIn, type PullRequest } from "./pr-ci.ts";
 import { isCommitSha } from "./proof-end-table.ts";
 import { askModel, family, isQuotaExhausted, otherFamily, modelLabel, quotaExitCode, readRubric, reviewerRow, sessionFamily, skillReferences, verifyRow, type Family, type Usage } from "./proof-models.ts";
@@ -1378,7 +1378,7 @@ export async function proofCommand(args: string[], context: ProofContext): Promi
   const own = split < 0 ? args : args.slice(0, split);
   if (own.includes("--help") || own.includes("-h")) { context.print(help(name, command)); return 0; }
   const json = own.includes("--json");
-  const { threads, known } = rememberedThreads(context.threads ?? t3Threads(context.home));
+  const threads = rememberingThreads(context.threads ?? t3Threads(context.home));
   const modes = modesOf({ ...context, threads });
   const execute = () => {
     if (split >= 0 && !command.takesCommand) throw usageError(name, "Unknown option --");
@@ -1386,7 +1386,7 @@ export async function proofCommand(args: string[], context: ProofContext): Promi
     const parsed = { ...parse(name, command, own), ...split >= 0 ? { command: args.slice(split + 1) } : {} };
     let identity: ProofIdentity | undefined;
     let lock: Promise<RoundLock> | undefined;
-    return command.run(parsed, () => identity ??= resolveIdentity(parsed.options, run), { ...context, threads, run, lock: () => lock ??= roundLock(lockOwner(context)), modes, knownThreads: known });
+    return command.run(parsed, () => identity ??= resolveIdentity(parsed.options, run), { ...context, threads, run, lock: () => lock ??= roundLock(lockOwner(context)), modes, knownThreads: threads });
   };
   return name === "gate" ? gateReporting(json, context, execute) : execute();
 }
@@ -1441,14 +1441,6 @@ const timeLimit = (ms: number, signal: AbortSignal) => new Promise<void>((resolv
   timer.unref();
   signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
 });
-
-function rememberedThreads(read: ReadThreads) {
-  const seen = new Map<string | undefined, ReturnType<ReadThreads>>();
-  return {
-    threads: (thread?: string) => { const known = seen.get(thread) ?? read(thread); seen.set(thread, known); return known; },
-    known: (thread?: string) => seen.get(thread) ?? Promise.reject(new Error("the gate did not read the T3 lineage of this thread")),
-  };
-}
 
 function gateIOOf(context: CommandContext, signal: AbortSignal, events: LedgerEvent[]): GateIO {
   const read = githubApi(context.env, signal);
