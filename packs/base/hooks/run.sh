@@ -17,7 +17,7 @@ while [ -L "$runner" ]; do
   case "$link" in /*) runner=$link ;; *) runner=$(dirname -- "$runner")/$link ;; esac
 done
 if in_fleet_path "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -L)" || in_fleet_path "$(CDPATH='' cd -- "$(dirname -- "$runner")" && pwd -P)"; then
-  echo "Fleet is now Hedge. Run: curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/cc416cc9a3004a000206334f561fc0ca516ef896/get.sh | sh" >&2
+  echo "Fleet is now Hedge. Run: curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/defe922f191463c8e33e437be5750fa4f43bf1aa/get.sh | sh" >&2
   case "${2:-}" in PreToolUse | PostToolUse | UserPromptSubmit) exit 2 ;; esac
   exit 0
 fi
