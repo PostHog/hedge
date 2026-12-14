@@ -194,7 +194,7 @@ describe("the Base pack", () => {
     const choices = [...usage.matchAll(/^ {2}(hedge [a-z][a-z-]*) \[([a-z|-]+)/gm)].flatMap((match) => match[2]!.split("|").map((choice) => `${match[1]} ${choice}`));
     const named = [...new Set([...skill.matchAll(/hedge ([a-z][a-z-]*)(?: ([a-z][a-z-]*))?/g)].map((match) => match[0]!))];
     expect(named).toContain("hedge explain hub");
-    expect(skill.split("\n").filter((line) => /ssh .*(hedge hub here|branch --show-current)/.test(line)).map((line) => /ssh -a /.test(line))).toEqual([true, true]);
+    expect(skill.split("\n").filter((line) => /ssh .*(hedge hub here|@\{upstream\})/.test(line)).map((line) => /ssh -a /.test(line))).toEqual([true, true]);
     expect(named.filter((command) => ![...known, ...choices].some((line) => line === command || line.startsWith(`${command} `)))).toEqual([]);
   });
 
