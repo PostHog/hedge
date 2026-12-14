@@ -18,7 +18,7 @@ start off. Ask with your question tool, in one call:
     `--workflows shell-guards=off`.
   - `package-age`: sets a three-day minimum age when Bun and pnpm select
     versions. A lockfile can still install a newer version it already pins.
-    To leave it off, add `--workflows package-age=off`.
+    To leave it off, add `--workflows package-age=off`. Turning it off removes only unchanged entries marked by Hedge.
 - **Their first name**, for the refusal message. Add
   `--set guards.person=<name>`.
 - **Which GitHub owners agents may use**: their login and their orgs,

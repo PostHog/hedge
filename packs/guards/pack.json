@@ -212,6 +212,8 @@
         "package-age",
         "--check"
       ],
+      "left": ["hedge", "package-age", "--left"],
+      "undo": ["hedge", "package-age", "--undo"],
       "workflow": "package-age"
     },
     {
