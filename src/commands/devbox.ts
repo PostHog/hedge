@@ -1,16 +1,15 @@
-import type { MachineFile, Plan } from "../pack/types.ts";
-import { saveMachine, validHost } from "../profile/profile.ts";
+import type { KnownMachine, MachineFile, Plan } from "../pack/types.ts";
+import { hubHolder, loadProfile, ProfileError, saveMachine, validHost } from "../profile/profile.ts";
 import type { Machine } from "../setup/commands.ts";
 import { balanceThreads } from "../setup/devbox-balance.ts";
 import { removeDevbox } from "../setup/devbox-remove.ts";
 import { addressHere, devboxSteps, hubSteps, isStepOf, type LeftStep, linkId, nameBox, overSsh, printLeftForYou, profileForBox, startedId, stepHost } from "../setup/devbox.ts";
-import { askFirstHub, hubState, hubUnknown, placeFirstHub, sayWhenNoHub } from "../setup/first-hub.ts";
 import { FlagError, refuseUnusableDevbox } from "../setup/flags.ts";
 import { preflight } from "../setup/preflight.ts";
 import { runSteps, type Step } from "../setup/runner.ts";
 import { Stopped, type Terminal } from "../setup/terminal.ts";
 
-export type DevboxCommandContext = { home: string; terminal: Terminal; machine: Machine; machineFile: MachineFile; plan: Plan; typed?: string; asksHub?: { color: boolean } };
+export type DevboxCommandContext = { home: string; terminal: Terminal; machine: Machine; machineFile: MachineFile; plan: Plan; typed?: string };
 
 const usage = (typed: string) => `usage: hedge ${typed}, hedge ${typed} add <ssh host>, hedge ${typed} remove <ssh host>, or hedge ${typed} address`;
 
@@ -31,14 +30,6 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
   const box = overSsh(context.machine, host);
   const checks = { rerun: `hedge machine add ${host}`, profileUrl: (await profileForBox(context.machine, machineFile.profileDir)).url };
   await preflight(box, host, checks);
-  const offersHub = context.plan.machine.name !== host;
-  let placesHub: { branch: string; repo: string } | undefined;
-  try {
-    if (context.asksHub && offersHub) placesHub = await offerHub(context, host, context.asksHub.color);
-  } catch (error) {
-    if (!(error instanceof Stopped)) throw error;
-    return stopped(terminal, host);
-  }
   await nameBox(box, host);
   const remember = () => saveMachine(context.home, machineFile);
   const unsettled = new Set<string>();
@@ -76,32 +67,37 @@ export async function devboxCommand(args: string[], context: DevboxCommandContex
     terminal.print("");
     terminal.print(`${host} is your devbox now. It runs your profile, and T3 Code here and there can reach each other.`);
     await balanceThreads(context);
-    if (placesHub !== undefined) return await placeFirstHub({ terminal, machine: context.machine, here: context.plan.machine, host, asked: placesHub });
-    if (!context.asksHub && offersHub) await sayWhenNoHub(terminal, context.plan.machine, context.machine, host);
+    await sayWhenNoHub(terminal, context.plan.machine);
     return 0;
   } catch (error) {
     if (!(error instanceof Stopped)) throw error;
-    return stopped(terminal, host);
+    terminal.print("");
+    terminal.print(`Stopped. Run hedge machine add ${host} again; it starts again from the start.`);
+    return 130;
   } finally {
     printLeftForYou(terminal, host, left);
   }
 }
 
-async function offerHub(context: DevboxCommandContext, host: string, color: boolean) {
-  const state = await hubState(context.plan.machine, context.machine);
-  if ("unknown" in state) context.terminal.print(`${hubUnknown}: ${state.unknown}`);
-  return "none" in state && (await askFirstHub(context.terminal, context.plan.machine, state.none.devboxes, host, color)) ? { branch: state.none.branch, repo: state.none.repo } : undefined;
+const noHubYet = "· No hub is named yet. hedge explain hub says what the hub is. To name one, run hedge hub here <its SSH name> on the always-on Linux machine that should be the hub, then hedge update on each of your other machines.";
+
+const noHubYetUnlisted = "· No hub is named yet, and your profile does not list this Linux machine among your machines. hedge explain hub says what the hub is. When this machine stays on, make it the hub: run hedge hub here <its SSH name> on it, then hedge update on each of your other machines.";
+
+async function sayWhenNoHub(terminal: Terminal, here: KnownMachine) {
+  if (!here.profileDir) return;
+  try {
+    const profile = await loadProfile(here.profileDir);
+    if (hubHolder(profile)) return;
+    const unlistedLinux = here.os === "linux" && !(here.name && profile.devboxes?.includes(here.name));
+    terminal.print(unlistedLinux ? noHubYetUnlisted : noHubYet);
+  } catch (error) {
+    if (!(error instanceof ProfileError)) throw error;
+  }
 }
 
-function stopped(terminal: Terminal, host: string) {
-  terminal.print("");
-  terminal.print(`Stopped. Run hedge machine add ${host} again; it starts again from the start.`);
-  return 130;
-}
+const notAddedYet = (host: string) => `${host} is not added yet. Run hedge machine add ${host} to finish adding it.`;
 
-export const notAddedYet = (host: string) => `${host} is not added yet. Run hedge machine add ${host} to finish adding it.`;
-
-export function unfinishedAdds(machineFile: MachineFile) {
+function unfinishedAdds(machineFile: MachineFile) {
   const done = machineFile.setup?.done ?? [];
   const hosts = new Set(done.flatMap((id) => stepHost(id) ?? []));
   return [...hosts].filter((host) => !done.includes(linkId(host)));

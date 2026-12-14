@@ -79,11 +79,8 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
                      The same as hedge machine
   hedge machine address
                      Print this machine's T3 Connect address
-  hedge hub here [<ssh name>] [--branch <branch>]
-                     Make this machine the hub of your profile, when it names none yet.
-                     With --branch, only when its profile tracks that branch
-  hedge hub place <ssh name>
-                     Make a machine you added the hub, when your profile names none yet
+  hedge hub here [<ssh name>]
+                     Make this machine the hub of your profile
   hedge hub status   Show this machine's name and the hub
   hedge run <pack>/<id> [--repair]
                      Run a pack's service, test one of its checks, or run its repair
@@ -111,7 +108,7 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
 
 const packsOrUpgrade = (args: string[], context: ChangeContext) => (args[0] === "--upgrade" ? upgradeCommand(args.slice(1), context) : packsCommand(args, context));
 const changes = { packs: packsOrUpgrade, settings: settingsCommand, set: setCommand };
-export const builtins: Record<string, string[]> = { apply: [], doctor: [], update: [], packs: [], settings: [], set: [], hub: ["here", "place", "status"], devbox: ["add", "remove", "address"], machine: ["add", "remove", "address"], run: [], credential: [], "hub-secret": [], setup: [], "share-usage": ["on", "off", "send"], triage: [], source: ["inspect", "approve", "update", "remove", "list", "validate"] };
+export const builtins: Record<string, string[]> = { apply: [], doctor: [], update: [], packs: [], settings: [], set: [], hub: ["here", "status"], devbox: ["add", "remove", "address"], machine: ["add", "remove", "address"], run: [], credential: [], "hub-secret": [], setup: [], "share-usage": ["on", "off", "send"], triage: [], source: ["inspect", "approve", "update", "remove", "list", "validate"] };
 
 
 export async function main(argv: string[], options: CliOptions): Promise<number> {
@@ -284,8 +281,7 @@ async function devbox(command: string, args: string[], options: CliOptions) {
   if (asksAddress(args)) return await printAddress({ terminal, machine });
   const { plan } = await loadPlan(options, undefined, { fetch: false });
   try {
-    const asksHub = (options.terminal ? options.interactive === true : Boolean(process.stdin.isTTY)) ? { color: colorTerminal(options) } : undefined;
-    return await devboxCommand(args, { home: options.home, terminal, machine, machineFile: plan.machine, plan, typed: command, ...(asksHub ? { asksHub } : {}) });
+    return await devboxCommand(args, { home: options.home, terminal, machine, machineFile: plan.machine, plan, typed: command });
   } catch (error) {
     if (!(error instanceof FlagError)) throw error;
     options.print(`hedge ${command}: ${error.message}`);
@@ -294,7 +290,7 @@ async function devbox(command: string, args: string[], options: CliOptions) {
 }
 
 function changesProfile(command: keyof typeof changes | "hub", args: string[]) {
-  return command === "set" || (command === "packs" && args.length > 0) || (command === "hub" && args[0] === "here" && !args.includes("--branch"));
+  return command === "set" || (command === "packs" && args.length > 0) || (command === "hub" && args[0] === "here");
 }
 
 function applyProfile(dir: string, options: CliOptions, skip: string[] = []) {

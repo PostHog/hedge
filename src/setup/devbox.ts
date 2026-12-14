@@ -559,7 +559,7 @@ export function hubSteps(host: string, context: HubContext & { profileDir: strin
   return { register, link };
 }
 
-export const hubUpdateLimitMs = 15 * 60_000;
+const hubUpdateLimitMs = 15 * 60_000;
 const hubLinkLimitMs = 5 * 60_000;
 const sshFailed = 255;
 

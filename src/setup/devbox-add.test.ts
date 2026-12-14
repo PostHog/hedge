@@ -3,11 +3,52 @@ import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSy
 import { join } from "node:path";
 import { main } from "../cli.ts";
 import { git, isolateGit, tempDirs } from "../testing/git.ts";
+import { loadMachine, saveMachine } from "../profile/profile.ts";
 import { boxHome, coderToken, engineRoot, fakeMachine, hedgeSetup, machineFile, personCoderToken, scripted } from "./testing.ts";
 
 isolateGit();
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
+
+const added = "node-2 is your devbox now. It runs your profile, and T3 Code here and there can reach each other.";
+const noHub = "· No hub is named yet. hedge explain hub says what the hub is. To name one, run hedge hub here <its SSH name> on the always-on Linux machine that should be the hub, then hedge update on each of your other machines.";
+const noHubUnlisted = "· No hub is named yet, and your profile does not list this Linux machine among your machines. hedge explain hub says what the hub is. When this machine stays on, make it the hub: run hedge hub here <its SSH name> on it, then hedge update on each of your other machines.";
+
+describe("the hub line after hedge machine add", () => {
+  async function setUp(change: (profile: Record<string, unknown>) => Record<string, unknown> = (profile) => profile, machine: { name?: string; role?: "hub"; os?: "darwin" } = {}) {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""])).code).toBe(0);
+    await saveMachine(home, { ...(await loadMachine(home))!, ...machine });
+    const answers = join(machineFile(home).profileDir, "hedge.json");
+    writeFileSync(answers, JSON.stringify(change(JSON.parse(readFileSync(answers, "utf8"))), null, 2) + "\n");
+    git(machineFile(home).profileDir, "commit", "-q", "--allow-empty", "-am", "change the profile");
+    return home;
+  }
+
+  async function add(home: string, platform: NodeJS.Platform = "linux") {
+    const io = scripted([]);
+    const code = await main(["machine", "add", "node-2"], { home, engineRoot, platform, print: io.terminal.print, terminal: io.terminal, setup: { machine: fakeMachine(home).machine } });
+    return { code, output: io.output() };
+  }
+
+  test("a Linux machine that the profile lists, with no hub named, says how to name one and where the explainer is", async () => {
+    const home = await setUp((profile) => ({ ...profile, devboxes: ["home-1"] }), { name: "home-1" });
+    const { code, output } = await add(home);
+    expect([code, output.endsWith(`${added}\n${noHub}`)]).toEqual([0, true]);
+  });
+
+  test("a Mac says the same, even when the profile does not list it", async () => {
+    const { code, output } = await add(await setUp(undefined, { os: "darwin" }), "darwin");
+    expect([code, output.includes(added), output.endsWith(`\n${noHub}`)]).toEqual([0, true, true]);
+  });
+
+  test("with a hub named, or only the Hub pack's hub.alias, the add says nothing about the hub", async () => {
+    for (const [change, machine] of [[(profile: Record<string, unknown>) => ({ ...profile, hub: "home-1", devboxes: ["home-1"] }), { name: "home-1", role: "hub" as const }], [(profile: Record<string, unknown>) => ({ ...profile, packs: [...(profile.packs as string[]), "hub"], settings: { ...(profile.settings as object), "hub.alias": "home-1" }, devboxes: ["home-1"] }), { name: "home-1", role: "hub" as const }]] as const) {
+      const { code, output } = await add(await setUp(change, machine));
+      expect([code, output.includes("No hub is named yet"), output.endsWith(added)]).toEqual([0, false, true]);
+    }
+  });
+});
 
 describe("hedge devbox add", () => {
   const addNode2 = async (home: string, box: ReturnType<typeof fakeMachine>) => {
@@ -58,7 +99,7 @@ describe("hedge devbox add", () => {
 
     const box = fakeMachine(home);
     expect(await main(["devbox", "add", "node-2"], { ...options, setup: { machine: box.machine } })).toBe(0);
-    expect(io.output()).toEndWith(`node-2 is your devbox now. It runs your profile, and T3 Code here and there can reach each other.\n· This Linux machine does the hub's work while no hub is named, and your profile does not list it among your machines, so a hub elsewhere would leave it without that work. To keep it, make this machine the hub: run hedge hub here <its SSH name> here.`);
+    expect(io.output()).toEndWith(`node-2 is your devbox now. It runs your profile, and T3 Code here and there can reach each other.\n${noHubUnlisted}`);
     expect(machineFile(home).devboxes).toEqual(["node-2"]);
 
     expect(await main(["devbox"], { ...options, setup: { machine: box.machine } })).toBe(0);
