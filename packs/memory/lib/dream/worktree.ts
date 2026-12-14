@@ -6,7 +6,8 @@ import { dreamWorktrees } from "./digest.ts";
 type GitIn = (args: string[]) => Promise<Result>;
 
 const lastLine = (answer: Result) => answer.stderr.trim().split("\n").at(-1) || `git exited ${answer.code}`;
-const within = (path: string, root: string) => path.startsWith(`${root}/`);
+const canonical = (path: string) => (existsSync(path) ? realpathSync(path) : path);
+const within = (path: string, root: string) => canonical(path).startsWith(`${canonical(root)}/`);
 
 async function commonDir(path: string, git: GitIn): Promise<string | undefined> {
   const found = (await git(["-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"])).stdout.trim();
