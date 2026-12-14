@@ -1,3 +1,4 @@
+import { fullGateInstalled } from "../base/hooks/slack-merge.ts";
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -752,11 +753,15 @@ test("the merge-gate workflow installs the hook, and the installed script refuse
     const file = files.find((item) => item.target === ".config/hedge/hooks/PreToolUse/merge-gate.ts");
     return file && "source" in file ? file.source : undefined;
   };
-  const forSlack = (on: boolean) => plan(on).files.some((file) => file.target.endsWith("/slack-merge.ts"));
-  expect([forSlack(false), forSlack(true)]).toEqual([true, false]);
+  const home = temp.make("hook-");
+  expect(fullGateInstalled(home)).toBe(false);
   expect(hookSource(plan(false).files)).toBeUndefined();
   const source = hookSource(plan(true).files);
   expect(source).toEndWith("packs/guards/hooks/merge-gate.ts");
+  const hooks = join(home, ".config/hedge/hooks/PreToolUse");
+  mkdirSync(hooks, { recursive: true });
+  symlinkSync(source!, join(hooks, "merge-gate.ts"));
+  expect(fullGateInstalled(home)).toBe(true);
   const child = Bun.spawn([process.execPath, source!, "claude"], {
     env: { ...process.env, HOME: temp.make("home-") }, stdin: new Blob([JSON.stringify({ tool_name: "Bash", tool_input: { command: "trunk merge 7" }, cwd: "/" })]), stdout: "pipe",
   });
