@@ -11,8 +11,9 @@ import { guardSettingRisk } from "../lib/guard-setting.ts";
 import { carryRisk } from "../lib/carry.ts";
 import { roundRisk } from "../lib/round.ts";
 import { shellCommand, shellRefusal, shellTools } from "../../base/lib/shell-words.ts";
+import { backgroundWaitRisk, isBackgroundWait } from "../lib/wait.ts";
 
-export type ToolCall = { tool_name?: string; tool_input?: Record<string, unknown>; cwd?: string };
+export type ToolCall = { tool_name?: string; tool_input?: Record<string, unknown>; cwd?: string; transcript_path?: string; agent_id?: unknown };
 export type Answer = {
   hookSpecificOutput: { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string };
 };
@@ -44,7 +45,8 @@ const unreadableReason = (problem: string, person: string) => `Hedge blocked thi
 const uncheckedReason = (error: unknown, person: string) => `Hedge blocked this call: the shell guards could not check it (${error instanceof Error ? error.message : String(error)}). `
   + `Split it into simpler commands, or stop and ask ${person}.`;
 
-function check(call: ToolCall, home: string, { person, owners, mainPushRepos, allowRules, unreadable }: Settings): string | undefined {
+function check(call: ToolCall, home: string, provider: string, { person, owners, mainPushRepos, allowRules, unreadable }: Settings): string | undefined {
+  if (isBackgroundWait(call.tool_name)) return backgroundWaitRisk(call, provider);
   if (!shellTools.has(call.tool_name ?? "")) return undefined;
   if (unreadable) return unreadableReason(unreadable, person);
   const command = shellCommand(call.tool_input);
@@ -53,35 +55,35 @@ function check(call: ToolCall, home: string, { person, owners, mainPushRepos, al
     ?? gitRisk(command, cwd, person, mainPushRepos) ?? guardSettingRisk(command, person) ?? roundRisk(command, cwd, person, home);
 }
 
-export function guard(call: ToolCall, home: string, root = "/"): Answer | undefined {
+export function guard(call: ToolCall, home: string, root = "/", provider = ""): Answer | undefined {
   const settings = guardSettings(home);
   try {
     const checked = { ...settings, owners: installedOwners(root) ?? settings.owners };
-    const risk = check(call, home, checked);
+    const risk = check(call, home, provider, checked);
     return risk ? deny(risk) : undefined;
   } catch (error) {
     return deny(uncheckedReason(error, settings.person));
   }
 }
 
-export async function guardCall(call: ToolCall, home: string, root = "/"): Promise<Answer | undefined> {
-  const refused = guard(call, home, root);
+export async function guardCall(call: ToolCall, home: string, root = "/", provider = ""): Promise<Answer | undefined> {
+  const refused = guard(call, home, root, provider);
   if (refused || !shellTools.has(call.tool_name ?? "") || guardSettings(home).unreadable) return refused;
   const risk = await carryRisk(shellCommand(call.tool_input), call.cwd ?? "/", home).catch(() => undefined);
   return risk ? deny(risk) : undefined;
 }
 
-async function answer(input: string, home: string): Promise<Answer | undefined> {
+async function answer(input: string, home: string, provider: string): Promise<Answer | undefined> {
   let call: ToolCall;
   try {
     call = JSON.parse(input);
   } catch {
     return deny(uncheckedReason(new Error("the hook input is not JSON"), guardSettings(home).person));
   }
-  return guardCall(call, home);
+  return guardCall(call, home, "/", provider);
 }
 
-export const hook: Hook = async (_provider, readInput, home) => printing(await answer(await readInput(), home));
+export const hook: Hook = async (provider, readInput, home) => printing(await answer(await readInput(), home, provider));
 
 export { hook as hedgeHook };
 
