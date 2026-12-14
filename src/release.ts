@@ -8,6 +8,8 @@ const repo = "PostHog/hedge";
 const signer = "8952e84cd52fd170c7740a00bdf653f0b9f3bbbb";
 const stable = /^v(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})$/;
 const nightly = /^nightly-[0-9]{12}$/;
+export class AwaitingFirstRelease extends Error {}
+
 type Pin = { tag: string; commit: string };
 const major = (tag: string) => Number(stable.exec(tag)?.[1]);
 const compare = (a: string, b: string) => {
@@ -30,6 +32,7 @@ export function chooseRelease(list: string, current?: Pin, request?: string, pro
     if (tags.has(name)) throw new Error("Duplicate release tag.");
     tags.set(name, sha);
   }
+  if (!request && !current && !tags.size && list.includes("\trefs/tags/v1.0.0\n")) throw new AwaitingFirstRelease("No eligible stable release yet.");
   const versions = [...tags.keys()].sort(compare);
   const floor = request || channel === "nightly" ? undefined : current?.tag ?? profileRef;
   if (floor !== undefined && !stable.test(floor)) throw new Error("Invalid stable profile pin.");
