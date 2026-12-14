@@ -26,6 +26,7 @@ export const dreamPromptStart = "Follow the dream skill";
 export const stateDir = (home: string, env: Env) => join(env.XDG_STATE_HOME || join(home, ".local/state"), "hedge/dream");
 export const inboxDir = (home: string, env: Env) => join(stateDir(home, env), "inbox");
 export const memoryCheckout = (home: string, env: Env) => env.HEDGE_MEMORY_DIR || join(home, ".agents/memory");
+export const dreamWorktrees = (home: string) => join(home, "dev/dream");
 export const clip = (text: string, limit: number) => text.length <= limit ? text : `${text.slice(0, limit)} […${text.length - limit} more]`;
 const keep = (text: string, limit: number) => clip(redactCredentials(text), limit);
 const failure = (call: string | undefined, output: string) => clip(`${call ?? "tool"} → ${redactCredentials(output.trim())}`, errorLimit);
@@ -211,7 +212,7 @@ const within = (path: string, root: string) => path === root || path.startsWith(
 
 function belongsToDream(digest: Digest, home: string, env: Env): boolean {
   const opening = digest.entries.find((entry) => entry.role === "user")?.text ?? "";
-  return within(digest.cwd, memoryCheckout(home, env)) || within(digest.cwd, stateDir(home, env)) || opening.startsWith(dreamPromptStart);
+  return within(digest.cwd, memoryCheckout(home, env)) || within(digest.cwd, stateDir(home, env)) || within(digest.cwd, dreamWorktrees(home)) || opening.startsWith(dreamPromptStart);
 }
 
 export function localDigests(home: string, machine: string, since: number, env: Env, dreams = false): Digest[] {

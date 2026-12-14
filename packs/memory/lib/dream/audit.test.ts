@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git, gitEnv, template, tempDirs } from "../../../../src/testing/git.ts";
 import { writeHome } from "../../../hub/lib/testing.ts";
@@ -201,19 +201,56 @@ test("audit exits 1 and writes no audit when the memory checkout cannot fetch", 
   expect(existsSync(join(run, "audit.md"))).toBe(false);
 });
 
-test("prepare collects, analyzes, then audits, and prints the run", async () => {
+test("prepare collects, analyzes, audits, adds the dream's worktree outside the state folder, and prints the run and the worktree", async () => {
   const { home, run } = await hubWithSyncedNotes();
   const { check } = checker();
   const analyst = async () => ({ taskType: "fix", findings: [] });
   const { io, printed } = quietIo(home, { git: realGit, checker: () => check, analyst: () => analyst });
+  const worktree = join(home, "dev/dream/2026-11-05");
 
   expect(await dreamCommand(["prepare"], io)).toBe(0);
 
-  expect(printed).toEqual([run]);
+  expect(printed).toEqual([`Run: ${run}\nWorktree: ${worktree}`]);
   expect(readFileSync(join(run, "audit.md"), "utf8")).toContain("3 notes changed by sessions since");
+  expect(git(worktree, "rev-parse", "--abbrev-ref", "HEAD")).toBe("dream/2026-11-05");
+  expect(git(worktree, "rev-parse", "HEAD")).toBe(git(worktree, "rev-parse", "origin/main"));
+  writeFileSync(join(worktree, "draft.md"), "kept\n");
+  const again = quietIo(home, { git: realGit, checker: () => check, analyst: () => analyst });
+
+  expect(await dreamCommand(["prepare"], again.io)).toBe(0);
+
+  expect(again.printed).toEqual([`Run: ${run}\nWorktree: ${worktree}`]);
+  expect(readFileSync(join(worktree, "draft.md"), "utf8")).toBe("kept\n");
 });
 
-test("prepare still prints the run when the audit fails, and says why", async () => {
+test("prepare checks out a dream branch that outlived its worktree, so its commits stay", async () => {
+  const { home } = await hubWithSyncedNotes();
+  const memory = join(home, ".agents/memory");
+  const analyst = async () => ({ taskType: "fix", findings: [] });
+  const worktree = join(home, "dev/dream/2026-11-05");
+  git(memory, "worktree", "add", "-q", worktree, "-b", "dream/2026-11-05", "origin/main");
+  git(worktree, "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "Update: rule");
+  git(memory, "worktree", "remove", worktree);
+
+  expect(await dreamCommand(["prepare"], quietIo(home, { git: realGit, checker: () => checker().check, analyst: () => analyst }).io)).toBe(0);
+
+  expect(git(worktree, "log", "-1", "--format=%s")).toBe("Update: rule");
+});
+
+test("prepare refuses a ~/dev/dream/<date> folder that is not a worktree of the memory checkout", async () => {
+  const { home } = await hubWithSyncedNotes();
+  const analyst = async () => ({ taskType: "fix", findings: [] });
+  const folder = join(home, "dev/dream/2026-11-05");
+  writeHome(folder, { "MEMORY.md": "# Another repo\n" });
+  const { io, printed, said } = quietIo(home, { git: realGit, checker: () => checker().check, analyst: () => analyst });
+
+  expect(await dreamCommand(["prepare"], io)).toBe(1);
+
+  expect(printed).toEqual([]);
+  expect(said.at(-1)).toBe(`Hedge dream: prepare failed: ${folder} is not a worktree of the memory checkout ${join(home, ".agents/memory")}. Move it away, then prepare again.`);
+});
+
+test("prepare still prints the run and adds the worktree from the last fetched main when the audit fails, and says why", async () => {
   const { home, run } = await hubWithSyncedNotes();
   rmSync(join(home, "origin.git"), { recursive: true });
   const analyst = async () => ({ taskType: "fix", findings: [] });
@@ -221,7 +258,7 @@ test("prepare still prints the run when the audit fails, and says why", async ()
 
   expect(await dreamCommand(["prepare"], io)).toBe(0);
 
-  expect(printed).toEqual([run]);
+  expect(printed).toEqual([`Run: ${run}\nWorktree: ${join(home, "dev/dream/2026-11-05")}`]);
   expect(said).toContain(`Hedge dream: audit failed: cannot fetch the memory repo in ${join(home, ".agents/memory")}`);
 });
 

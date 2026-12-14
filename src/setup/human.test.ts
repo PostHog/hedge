@@ -140,7 +140,7 @@ describe("hedge setup sign-ins", () => {
       expect(github.gitProtocol()).toBe("https");
       expect(github.opened).toEqual(["https://github.com/login/device"]);
       expect(result.printedAt("  ✓ Sign in to GitHub: done")! - github.personDoneAt()!).toBeLessThanOrEqual(2000);
-      expect(result.prompts).toEqual(["Press ↵ to keep them, or e to change them: ", "  Go ahead? (Y/n, or type another name for your profile repo) "]);
+      expect(result.prompts).toEqual(["Press ↵ to keep them, or e to change them: ", "  Go ahead? (Y/n, or type another name, or owner/name of a profile repo that exists) "]);
       expect(result.output).toContain("  Waiting for you. Nothing to press here: setup notices when you are done.");
       expect(result.output).toContain("  ✓ Sign in to GitHub: done");
       expect(machineFile(home).setup.done).toContain("github");

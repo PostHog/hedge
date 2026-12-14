@@ -110,22 +110,22 @@ test("one answer of the user's reverses one decision, and an answer already reco
 test("when two machines reverse two decisions with one answer at once, the one that loses writes no void for older readers", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical") });
-  hubAt(pr);
+  const hub = hubAt(pr);
   inMode(pr, "auto");
   on(pr, "2026-10-20");
   const first = idIn((await decideAlone(pr, "design", "First design call?")).output);
   const second = idIn((await decideAlone(pr, "design", "Second design call?")).output);
   on(pr, "2026-10-21");
   pr.say("Undo that one");
-  const ssh = pr.hub.ssh!;
-  let raced = false;
-  pr.hub.ssh = async (host, command, stdin) => {
-    if (!raced && stdin?.includes('"type":"reverse"')) { raced = true; await ssh(host, command, stdin.replaceAll(second, first)); }
-    return ssh(host, command, stdin);
+  hub.state.afterRead = () => {
+    const ours = readFileSync(join(pr.home, ".local/state/hedge/decisions/pending.jsonl"), "utf8").split("\n").find((line) => line.includes('"type":"reverse"'));
+    if (!ours) return;
+    hub.state.afterRead = undefined;
+    hub.append(JSON.parse(ours.replaceAll(second, first)));
   };
 
   await expect(reverse(pr, second, "2026-10-21", "Undo that one")).rejects.toThrow(`Not reversed: That answer already reversed decision ${first}`);
-  const events = readFileSync(join(pr.home, "hub-home/.local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const events = hub.lines().map((line) => JSON.parse(line));
   expect(events.filter((event) => event.type === "void" && event.id === second)).toEqual([]);
   expect((await pr.decide("list", "--live")).output).toContain(second);
 });
@@ -133,7 +133,7 @@ test("when two machines reverse two decisions with one answer at once, the one t
 test("a reversal of a decision that another machine voids while it is heard counts nowhere", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical") });
-  hubAt(pr);
+  const hub = hubAt(pr);
   inMode(pr, "auto");
   on(pr, "2026-10-20");
   const first = idIn((await decideAlone(pr, "design", "First design call?")).output);
@@ -142,34 +142,28 @@ test("a reversal of a decision that another machine voids while it is heard coun
   pr.say("Undo the first one");
   expect((await reverse(pr, first, "2026-10-21", "Undo the first one")).code).toBe(0);
   pr.say("Undo the second one");
-  const ssh = pr.hub.ssh!;
-  let raced = false;
-  pr.hub.ssh = async (host, command, stdin) => {
-    if (!raced && stdin?.includes('"type":"reverse"')) { raced = true; await ssh(host, command, `${JSON.stringify({ type: "void", id: second, reason: "recorded twice", at: "2026-10-21T09:59:00.000Z" })}\n`); }
-    return ssh(host, command, stdin);
+  hub.state.afterRead = () => {
+    hub.state.afterRead = undefined;
+    hub.append({ type: "void", id: second, reason: "recorded twice", at: "2026-10-21T09:59:00.000Z" });
   };
 
   await expect(reverse(pr, second, "2026-10-21", "Undo the second one")).rejects.toThrow(`Not reversed: decision ${second} was voided first`);
 });
 
-test("when the hub drops a reversal's void for older readers, running the same reversal again writes it", async () => {
+test("when the ledger lacks a reversal's void for older readers, running the same reversal again writes it", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical") });
-  hubAt(pr);
+  const hub = hubAt(pr);
   inMode(pr, "auto");
   on(pr, "2026-10-20");
   const id = idIn((await decideAlone(pr, "design", "First design call?")).output);
   on(pr, "2026-10-21");
   pr.say("Undo that one");
-  const ssh = pr.hub.ssh!;
-  let dropped = false;
-  pr.hub.ssh = async (host, command, stdin) => {
-    if (!dropped && stdin?.includes('"type":"void"')) { dropped = true; return { code: 255, stdout: "", stderr: "ssh: connect to host hedge-hub port 22: Connection refused\n" }; }
-    return ssh(host, command, stdin);
-  };
-  const voids = () => readFileSync(join(pr.home, "hub-home/.local/state/hedge/decisions.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line)).filter((event) => event.type === "void" && event.id === id);
+  const isVoid = (line: string) => { const event = JSON.parse(line); return event.type === "void" && event.id === id; };
+  const voids = () => hub.lines().filter(isVoid).map((line) => JSON.parse(line));
 
-  await expect(reverse(pr, id, "2026-10-21", "Undo that one")).rejects.toThrow();
+  expect((await reverse(pr, id, "2026-10-21", "Undo that one")).code).toBe(0);
+  hub.rewrite(hub.lines().filter((line) => !isVoid(line)).map((line) => `${line}\n`).join(""));
   expect(voids()).toEqual([]);
   expect((await reverse(pr, id, "2026-10-21", "Undo that one")).output).toContain(`Hedge wrote the void of the reversal of ${id} for older readers`);
   expect(voids()).toEqual([{ type: "void", id, reason: 'reversed by the user: 2026-10-21 "Undo that one"', at: "2026-10-21T10:00:00.000Z" }]);
