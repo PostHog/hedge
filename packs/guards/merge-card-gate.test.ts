@@ -298,3 +298,35 @@ test("a Slack enqueue needs a card on every open layer, with or without the opti
     expect(await attempt([first, approved])).toBeUndefined();
   }
 });
+
+test("a remote delegation with no local parent link still needs a card", async () => {
+  const at = where({ ledger: [], mode: "full" });
+  const remote = { id: thread, projectId: "p", title: thread, status: "idle", delegatedFrom: { environmentId: "there", threadId: "parent" } };
+  for (const call of [enqueue, direct]) {
+    const refusal = await slackMergeGate(call, { ...at, intent, threads: async () => [remote] });
+    expect(refusal?.hookSpecificOutput.permissionDecisionReason).toContain(mergeCardQuestion(ref, head));
+  }
+});
+
+test("a Slack queue submission must run alone even when an earlier step changes a comment file", async () => {
+  const at = where({ ledger: [card(mergeCardQuestion(ref, head))], exempt: "example/*" });
+  await recordSlackStart(at.home, thread);
+  for (const command of [
+    "git push && " + enqueue.tool_input.command,
+    "printf '/trunk merge' > note.md && gh pr comment 9 --repo example/product --body-file note.md",
+  ]) {
+    for (const check of [mergeGate, slackMergeGate]) {
+      const refusal = await check({ tool_name: "Bash", tool_input: { command } }, { ...at, intent: { ...intent, readText: () => "Note" }, gate: { ...at.gate, fromSlack: async () => true } });
+      expect(refusal?.hookSpecificOutput.permissionDecisionReason).toContain("on its own");
+    }
+  }
+});
+
+test("checking a Slack stack reads the base branch once across proof and approval", async () => {
+  const at = where({ ledger: [pass(), pass("low", 8, lowerHead)], mode: "full", pulls: { 9: { ...top, base: "first" }, 8: { ...top, head: lowerHead, branch: "first" } } });
+  let reads = 0;
+  const gate = { ...at.gate, fromSlack: async () => true, pullFor: async (repo: string, branch: string) => { reads++; return at.gate.pullFor(repo, branch); } };
+  const refusal = await mergeGate(enqueue, { ...at, intent, gate });
+  expect(refusal?.hookSpecificOutput.permissionDecisionReason).toContain("merge card");
+  expect(reads).toBe(1);
+});

@@ -15,7 +15,7 @@ import { commandsIn, shellRefusal, shellTools, type Command, type Scope } from "
 export type { GateIO, Grants, Pull } from "../../pull-requests/lib/merge-card-question.ts";
 export { exemptList, isExempt } from "../../pull-requests/lib/merge-card-question.ts";
 
-export type MergeTarget = { repository: string; pr: number; via: string; direct?: { head?: string; refusal?: string } };
+export type MergeTarget = { repository: string; pr: number; via: string; compound?: true; direct?: { head?: string; refusal?: string } };
 export type MergeIntent = { targets: MergeTarget[]; exempt?: MergeTarget[]; refusal?: string; unreadOnly?: true };
 
 const enqueueLine = /(?:^|\n)[ \t]*\/trunk[ \t]+merge\b/i;
@@ -413,6 +413,9 @@ export function mergeIntent(call: ToolCall, command: string, exempt: string[], i
     let commands: Command[];
     try { commands = commandsIn(command); }
     catch { return mentionsEnqueue.test(command) || graphqlMerge.test(command) || restMerge.test(command) ? { targets: [], refusal: rawReason } : intent; }
+    const compound = commands.length > 1;
+    const mayEdit = commands.slice(0, -1).some((step) => step.writes.length || !["printf", "echo", "cd"].includes(step.name));
+    const payload = mayEdit ? { ...io, readText: () => undefined } : io;
     const dirs = new Map<Scope, string[]>();
     const cwdIn = (scope: Scope | undefined): string | undefined => scope === undefined ? call.cwd : dirs.get(scope)?.at(-1) ?? cwdIn(scope.parent);
     let parts = 0;
@@ -428,11 +431,12 @@ export function mergeIntent(call: ToolCall, command: string, exempt: string[], i
         dirs.set(found.scope, stack);
         continue;
       }
-      const read = commandIntent(found, command, cwdIn(found.scope), io);
+      const read = commandIntent(found, command, cwdIn(found.scope), payload);
       const one = found.heavy && (read.targets.length || read.refusal || runsAround(found)) ? { targets: [], refusal: heavyReason } : read;
       if (one.targets.length || one.refusal) { parts++; if (one.unreadOnly) unreadParts++; }
       intent = { targets: [...intent.targets, ...one.targets], refusal: intent.refusal ?? one.refusal };
     }
+    if (compound) for (const target of intent.targets) if (!target.direct) target.compound = true;
     if (parts > 0 && parts === unreadParts) intent.unreadOnly = true;
     if (intent.targets.some((target) => target.direct) && commands.some(writesDecision)) return { targets: [], refusal: batchReason };
     if (!intent.refusal && (commands.some(builtName) || definesFunction.test(command) || startsBuilt.test(command)) && namesMergeIn([...new Set(commands.flatMap(wordsOf))].join(" "))) return { targets: [], refusal: runTimeNameReason };
@@ -446,6 +450,7 @@ export async function slackCardRisk(targets: MergeTarget[], gate: GateIO, person
   const events = known ?? await io.ledger();
   const decisions = fold(events);
   for (const target of targets) {
+    if (target.compound) return "Hedge blocked this enqueue. Submit the queue command on its own so the head and the comment cannot change within the call.";
     if (target.direct?.refusal) return target.direct.refusal;
     const pull = await io.pull(target.repository, target.pr);
     if (!pull && !target.direct && await io.isIssue(target.repository, target.pr)) continue;
@@ -489,7 +494,7 @@ export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: 
   const direct = [...intent.targets, ...intent.exempt ?? []].filter((target) => target.direct);
   const loose = intent.refusal ?? direct.find((target) => target.direct?.refusal)?.direct?.refusal;
   if (loose) return loose;
-  const io = { ...given, pull: once(given.pull) };
+  const io = { ...given, pull: once(given.pull), pullFor: once(given.pullFor) };
   let events: LedgerEvent[] | undefined;
   let decisions: DecisionState[] = [];
   let hubError: string | undefined;
@@ -650,9 +655,9 @@ export async function mergeCardRisk(asks: CardAsk[], given: GateIO, exempt: stri
   return { ...refusals.length ? { refusal: refusals.join(" ") } : {}, ...unchecked.length ? { unchecked: unchecked.join("; ") } : {} };
 }
 
-function once<R>(read: (repository: string, pr: number) => Promise<R>) {
+function once<K extends number | string, R>(read: (repository: string, pr: K) => Promise<R>) {
   const reads = new Map<string, Promise<R>>();
-  return (repository: string, pr: number) => {
+  return (repository: string, pr: K) => {
     const key = `${repository.toLowerCase()}#${pr}`;
     if (!reads.has(key)) reads.set(key, read(repository, pr));
     return reads.get(key)!;
