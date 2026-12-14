@@ -322,7 +322,7 @@ describe("the agent setup guide", () => {
       curl: `for url; do :; done\n[ "$(cat)" = "Coder-Session-Token: $CODER_ACCEPTS" ] || exit 22\n[ "$url" = https://coder.example.com/api/v2/templateversions/v-active/rich-parameters ] || exit 22\nprintf '%s ' "$@" > "${fixtures}/curl-args"\ncat "${fixtures}/parameters.json"`,
     });
     const code = codeIn(step(5));
-    expect(code).toContainEqual(expect.stringContaining("https://raw.githubusercontent.com/PostHog/hedge/defe922f191463c8e33e437be5750fa4f43bf1aa/scripts/template-parameters.sh -o ~/.cache/hedge-setup/template-parameters.sh"));
+    expect(code).toContainEqual(expect.stringContaining("https://raw.githubusercontent.com/PostHog/hedge/2ab86c7b07a9e6997085f732d77e387c395ca11c/scripts/template-parameters.sh -o ~/.cache/hedge-setup/template-parameters.sh"));
     const command = code.find((line) => line.startsWith("sh ~/.cache/hedge-setup/template-parameters.sh "))!.trim().replace("~/.cache/hedge-setup/template-parameters.sh", join(root, "scripts/template-parameters.sh")).replace("<template>", "dev");
     const env = { PATH: `${bin}:${process.env.PATH}`, HOME: fixtures };
 

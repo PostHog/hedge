@@ -28,10 +28,10 @@ Lessons: [What Hedge is](https://posthog.github.io/hedge/learn/what-hedge-is/) Â
 1. **Download [T3 Code](https://t3.codes)** on your Mac, and open it. Its
    Welcome page sets up one agent, Claude Code or Codex, and signs you in.
 2. **Paste this prompt** into a new thread in T3 Code, or
-   [open it in T3 Code](https://app.t3.codes/new?prompt=Set%20up%20Hedge%20with%20me.%20Read%20https%3A%2F%2Fraw.githubusercontent.com%2FPostHog%2Fhedge%2Fad5f0cc24eda6ba9b21a033fb3ca5c1d382af841%2FSETUP.md%20and%20follow%20it%20step%20by%20step.%0AWhere%20Hedge%20runs%3A%20this%20Mac):
+   [open it in T3 Code](https://app.t3.codes/new?prompt=Set%20up%20Hedge%20with%20me.%20Read%20https%3A%2F%2Fraw.githubusercontent.com%2FPostHog%2Fhedge%2Fc3857a8e732a57433755a9e039f7b1883447fe43%2FSETUP.md%20and%20follow%20it%20step%20by%20step.%0AWhere%20Hedge%20runs%3A%20this%20Mac):
 
    ```text
-   Set up Hedge with me. Read https://raw.githubusercontent.com/PostHog/hedge/ad5f0cc24eda6ba9b21a033fb3ca5c1d382af841/SETUP.md and follow it step by step.
+   Set up Hedge with me. Read https://raw.githubusercontent.com/PostHog/hedge/c3857a8e732a57433755a9e039f7b1883447fe43/SETUP.md and follow it step by step.
    Where Hedge runs: this Mac
    ```
 
@@ -144,7 +144,7 @@ jobs and installs nothing.
 
 ```sh
 export PATH="$HOME/.t3/bin:$PATH"
-curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/defe922f191463c8e33e437be5750fa4f43bf1aa/get.sh | sh
+curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/2ab86c7b07a9e6997085f732d77e387c395ca11c/get.sh | sh
 ```
 
 **On any Linux VM**, x64 or arm64, with `curl`, `git`, `tar`, `sha256sum`,
@@ -153,7 +153,7 @@ you log out, an administrator runs `sudo loginctl enable-linger <your user>`
 once.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/defe922f191463c8e33e437be5750fa4f43bf1aa/get.sh | sh
+curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/2ab86c7b07a9e6997085f732d77e387c395ca11c/get.sh | sh
 ```
 
 [`get.sh`](get.sh) installs the GitHub CLI and Bun when they are missing,
