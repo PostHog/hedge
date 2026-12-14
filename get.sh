@@ -345,10 +345,10 @@ fetch_engine() {
   if [ -z "$local_engine" ]; then
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
-    source_url="https://raw.githubusercontent.com/$engine_slug/de2a027fe501071e712c791223a12b1eb0894a9c/src"
+    source_url="https://raw.githubusercontent.com/$engine_slug/963ba3361dd8886a7910f46afc3bfbd10cb5a4e9/src"
     fetch "$source_url/release.ts" -o "$work/release.ts" || fail "could not download the verifier."
     fetch "$source_url/lock.ts" -o "$work/lock.ts" || fail "could not download the release lock."
-    [ "$(sha256 "$work/release.ts")" = "a843f61e670ef58262c3089828f80ebe759eb276dfc9631a9bedd67dff24bef3" ] || fail "release verifier checksum mismatch."
+    [ "$(sha256 "$work/release.ts")" = "bc25c3c6465583e3c262e6e6bfbf7e22b71ba93f7ef2526d072c76fa5e9ce3a9" ] || fail "release verifier checksum mismatch."
     [ "$(sha256 "$work/lock.ts")" = "20e89c70391b01720e5baeb55846d2e06fbfbb74199fcfc0568972e381afdae7" ] || fail "release lock checksum mismatch."
     if [ "$ref" = stable ]; then
       ref=$(bun --no-env-file --config=/dev/null "$work/release.ts" "$engine_dir") || fail "could not install a verified release."
