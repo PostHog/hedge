@@ -17,6 +17,7 @@ type Calls = { starts: Set<string>; stops: Set<string>; agents: Set<string>; sta
 const chunkSize = 64 * 1024;
 const subagentShape = /^a[0-9a-f]{16}$/;
 const delegatedShape = /^(?:node|thread|run):/;
+const printableId = /^[\w:%.-]{1,200}$/;
 const notificationStart = "<task-notification>";
 const stoppedStart = "Successfully stopped task: ";
 const endedStatuses = new Set(["completed", "failed", "killed", "stopped"]);
@@ -129,19 +130,21 @@ function seenIn(path: string | undefined): Seen {
   return seen;
 }
 
+const named = (id: string) => (printableId.test(id) ? `\`${id}\`` : "An ID with characters that no task ID has");
+
 function problemWith(id: string, seen: Seen, knowsEveryStart: boolean): string | undefined {
   if (delegatedShape.test(id)) {
-    return `\`${id}\` is a delegated task. T3 wakes this thread when it ends: follow the \`next\` step its \`delegate_task\` answer gave and end the turn, `
+    return `${named(id)} is a delegated task. T3 wakes this thread when it ends: follow the \`next\` step its \`delegate_task\` answer gave and end the turn, `
       + "or call `t3_thread_wait` on its child thread when this turn needs the result.";
   }
   if (seen.subagents.has(id) || subagentShape.test(id)) {
-    return `\`${id}\` is a subagent. Claude Code tells this thread when it ends, so keep working or end the turn; `
+    return `${named(id)} is a subagent. Claude Code tells this thread when it ends, so keep working or end the turn; `
       + "start a subagent with `run_in_background: false` when this turn needs its result.";
   }
   const done = seen.finished.get(id);
-  if (done) return `That task finished: \`${id}\` ended (${done.status}). Read its output now${done.outputFile ? ` in ${done.outputFile}` : ""}; there is nothing to wait for.`;
+  if (done) return `That task finished: ${named(id)} ended (${done.status}). Read its output now${done.outputFile ? ` in ${done.outputFile}` : ""}; there is nothing to wait for.`;
   if (!knowsEveryStart || seen.started.has(id)) return undefined;
-  return `\`${id}\` is no task this session started: no Bash or Monitor call here returned that ID. `
+  return `${named(id)} is no task this session started: no Bash or Monitor call here returned that ID. `
     + "Take the ID from the result of the call that started the task, after that call returns. "
     + "A command put in the background with `&` registers no task: start it with `run_in_background: true`, or wait for it in one blocking call.";
 }
