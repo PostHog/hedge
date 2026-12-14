@@ -92,7 +92,7 @@
       "id": "package-age",
       "name": "Package age",
       "default": true,
-      "sentence": "Package installs through pnpm and Bun take only versions at least three days old, unless a project or you set another age."
+      "sentence": "When pnpm and Bun select package versions, they require a minimum age of three days unless you or the project set another age. A lockfile can still pin a newer version."
     },
     {
       "id": "oom-survival",

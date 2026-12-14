@@ -16,7 +16,8 @@ start off. Ask with your question tool, in one call:
     carry its last read, an agent's write to the decision ledger, and an
     agent's `hedge set` of a `guards.` setting. To leave it off, add
     `--workflows shell-guards=off`.
-  - `package-age`: installs only package versions at least three days old.
+  - `package-age`: sets a three-day minimum age when Bun and pnpm select
+    versions. A lockfile can still install a newer version it already pins.
     To leave it off, add `--workflows package-age=off`.
 - **Their first name**, for the refusal message. Add
   `--set guards.person=<name>`.
