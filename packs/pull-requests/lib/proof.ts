@@ -1069,6 +1069,7 @@ const kindStatusOf = (kind: ProofKind, problem: Status["problem"], state: KindSt
   ({ problem, proof: { kind, line: kindLine(kind, state), ...state } as KindProof, evidence });
 
 async function kindStatus(weigh: Weigh, kind: ProofKind, landed: boolean, cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit, sameTree?: SameTree): Promise<KindStatus> {
+  if (!proofKinds.includes(kind)) return { problem: "missing", proof: { kind, state: "missing", line: `${kind}: unknown proof kind; run hedge proof require --kinds <kind,kind> to record the owed proofs again` } };
   const { home, identity, decisions } = weigh;
   const status = (problem: Status["problem"], state: KindState, evidence?: string) => kindStatusOf(kind, problem, state, evidence);
   if (kind === "post-deploy-watch" && !landed) return status(undefined, { state: "pending" });
