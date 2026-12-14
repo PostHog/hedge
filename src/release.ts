@@ -52,7 +52,8 @@ export async function installRelease(dir: string, request?: string, profileRef?:
 
 async function installLocked(dir: string, request: string | undefined, profileRef: string | undefined, env: NodeJS.ProcessEnv) {
   async function run(cwd: string, args: string[], optional = false) {
-    const child = Bun.spawn(args, { cwd, env: { ...env, GIT_TERMINAL_PROMPT: "0", GIT_NO_REPLACE_OBJECTS: "1" }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 300_000 });
+    const childEnv = args[0] === "gh" ? { ...env, GH_HOST: "github.com" } : env;
+    const child = Bun.spawn(args, { cwd, env: { ...childEnv, GIT_TERMINAL_PROMPT: "0", GIT_NO_REPLACE_OBJECTS: "1" }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 300_000 });
     const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
     if (code !== 0 && !(optional && code === 1)) {
       if (args[0] === "gh") throw new Error(args.includes("--help") ? "Upgrade GitHub CLI for gh attestation verify, then retry." : "Hedge attestation verification failed. Check the release and your network connection.");
@@ -86,7 +87,7 @@ async function installLocked(dir: string, request: string | undefined, profileRe
     const digest = manifest.toString().split(" ")[3]?.trim();
     if (!digest || !/^[a-f0-9]{64}$/.test(digest) || !manifest.equals(Buffer.from(`${channel} ${tag} ${commit} ${digest}\n`))) throw new Error("Invalid Hedge release manifest.");
     await download("manifest.sigstore.json");
-    const help = await run(work, ["gh", "attestation", "verify", "--help"]);
+    const help = (await run(work, ["gh", "attestation", "verify", "--help"])).split(/\s+/);
     for (const flag of ["--bundle", "--signer-workflow", "--signer-digest", "--source-ref", "--source-digest", "--deny-self-hosted-runners"]) {
       if (!help.includes(flag)) throw new Error(`GitHub CLI lacks ${flag}. Upgrade gh and retry the Hedge update.`);
     }

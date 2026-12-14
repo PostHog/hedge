@@ -86,6 +86,14 @@ test("install binds the workflow, source and bundle to the selected tag before i
   expect(await git("config", "--local", "hedge.release")).toBe("v1.2.3 " + sha);
 });
 
+test("official attestations use github.com even when the default host is an enterprise server", async () => {
+  const { root, engine, env, sha } = await fixture();
+  const gh = join(root, "gh");
+  writeFileSync(gh, readFileSync(gh, "utf8").replace("#!/bin/sh", '#!/bin/sh\n[ "$GH_HOST" = github.com ] || exit 1'));
+  const release = await installRelease(engine, undefined, undefined, { ...env, GH_HOST: "enterprise.example.invalid" });
+  expect(release.commit).toBe(sha);
+});
+
 test("a GitHub CLI without signer digest support stops the update before checkout", async () => {
   const { run, root, git, old } = await fixture();
   writeFileSync(join(root, "gh"), "#!/bin/sh\necho --bundle --signer-workflow\n");
