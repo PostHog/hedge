@@ -1494,11 +1494,11 @@ describe("a newcomer on Hedge's defaults whose setup made a profile, answered it
 
   test("a secret or an email next to a known name in a note leaves no part of either in the issue", async () => {
     const { home } = await setUp();
-    const password = ["hunter", "2pass"].join("");
+    const hidden = ["hunter", "2pass"].join("");
     const notes: Array<[string, string]> = [
-      [`proxy http://nora-hedge:${password}@proxy says 407`, password],
-      [`call failed with token${equals}nora-hedge.${password}`, password],
-      [`PASSWORD${equals}nora-hedge.${password}`, password],
+      [`proxy http://nora-hedge:${hidden}@proxy says 407`, hidden],
+      [`call failed with token${equals}nora-hedge.${hidden}`, hidden],
+      [`PASSWORD${equals}nora-hedge.${hidden}`, hidden],
       ["codex session: Nora Quill's login expired", "Quill"],
       ["mail nora+nora-hedge@example.com bounced", "example.com"],
       ["Contact nora-hedge@private-company.example.com", "private-company"],
