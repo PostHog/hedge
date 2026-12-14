@@ -3,7 +3,6 @@
 # ref, installs its packages, puts hedge on the login PATH, then runs
 # hedge setup, or hedge apply when --profile names a profile.
 #
-#   curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh
 #   sh get.sh [--ref <ref>] [--profile <dir> | --install-only] [-- <flags for hedge>]
 #
 # Running it again picks up where it stopped: every step skips what is done.
@@ -23,7 +22,7 @@ ref_flag=
 ref_given=
 while [ $# -gt 0 ]; do
   case "$1" in
-    --ref) [ $# -ge 2 ] && [ -n "$2" ] && [ "${2#-}" = "$2" ] || fail "--ref needs a value. Put flags for hedge after --."; ref_flag=$2; ref_given=1; shift 2 ;;
+    --ref) [ -z "$ref_given" ] || fail "Give --ref only once."; [ $# -ge 2 ] && [ -n "$2" ] && [ "${2#-}" = "$2" ] || fail "--ref needs a value. Put flags for hedge after --."; ref_flag=$2; ref_given=1; shift 2 ;;
     --profile) [ $# -ge 2 ] && [ -n "$2" ] && [ "${2#-}" = "$2" ] || fail "--profile needs a directory. Put flags for hedge after --."; profile=$2; shift 2 ;;
     --install-only) install_only=1; shift ;;
     --) shift; break ;;
@@ -185,9 +184,24 @@ fi
 
 setting ENGINE_REPO "https://github.com/$engine_slug.git"
 engine_repo=$value
-setting ENGINE_REF main
+local_engine=
+case "$engine_repo" in
+  "https://github.com/$engine_slug.git") ;;
+  /*|file:///*) [ -d "${engine_repo#file://}" ] || fail "Missing local engine checkout."; local_engine=yes ;;
+  *) fail "Remote engine installs require verified PostHog/hedge releases." ;;
+esac
+setting ENGINE_REF stable
 ref=$value
 [ -z "$ref_given" ] || ref=$ref_flag
+if [ -n "$local_engine" ]; then
+  [ "$ref" != stable ] || ref=main
+else
+  case "$ref" in
+    main|v1.0.0) ref=stable ;;
+    stable|v*) ;;
+    *) fail "Choose a stable Hedge release. To opt in to nightly, run hedge update --channel nightly." ;;
+  esac
+fi
 setting ENGINE_DIR "$default_engine_dir"
 engine_dir=$value
 case "$engine_dir" in /*) ;; *) engine_dir="$PWD/$engine_dir" ;; esac
@@ -328,9 +342,30 @@ fetch_engine() {
   engine_dir=$(CDPATH='' cd -- "$engine_dir" && pwd)
   [ -d "$engine_dir/.git" ] || git -C "$engine_dir" init -q
   [ -z "$(git -C "$engine_dir" status --porcelain)" ] || fail "$engine_dir has local changes. Save them elsewhere and remove them, then run this again."
-  if ! origin=$(git -C "$engine_dir" remote get-url origin 2>/dev/null); then
+  if [ -z "$local_engine" ]; then
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    source_url="https://raw.githubusercontent.com/$engine_slug/de2a027fe501071e712c791223a12b1eb0894a9c/src"
+    fetch "$source_url/release.ts" -o "$work/release.ts" || fail "could not download the verifier."
+    fetch "$source_url/lock.ts" -o "$work/lock.ts" || fail "could not download the release lock."
+    [ "$(sha256 "$work/release.ts")" = "a843f61e670ef58262c3089828f80ebe759eb276dfc9631a9bedd67dff24bef3" ] || fail "release verifier checksum mismatch."
+    [ "$(sha256 "$work/lock.ts")" = "20e89c70391b01720e5baeb55846d2e06fbfbb74199fcfc0568972e381afdae7" ] || fail "release lock checksum mismatch."
+    if [ "$ref" = stable ]; then
+      ref=$(bun --no-env-file --config=/dev/null "$work/release.ts" "$engine_dir") || fail "could not install a verified release."
+    else
+      ref=$(bun --no-env-file --config=/dev/null "$work/release.ts" "$engine_dir" "$ref") || fail "could not install the verified release."
+    fi
+    git -C "$engine_dir" remote get-url origin >/dev/null 2>&1 || git -C "$engine_dir" remote add origin "$engine_repo"
+    git -C "$engine_dir" remote set-url origin "$engine_repo"
+    rm -rf "$work"
+    trap - EXIT
+    return
+  fi
+  if git -C "$engine_dir" config --local --get hedge.release >/dev/null; then fail "Use a separate directory for a local checkout."; fi
+  if ! origin=$(git -C "$engine_dir" config --local --get remote.origin.url 2>/dev/null); then
     git -C "$engine_dir" remote add origin "$engine_repo"
   elif [ "$origin" != "$engine_repo" ]; then
+    case "$origin" in /*|file:///*) ;; *) fail "Use a separate directory for a local checkout." ;; esac
     say "The engine now comes from $engine_repo instead of $origin."
     git -C "$engine_dir" remote set-url origin "$engine_repo"
   fi
@@ -417,7 +452,7 @@ ended t3
 has git || fail "git is missing."
 fetch_engine
 ended engine
-install_packages
+[ -z "$local_engine" ] || install_packages
 ended packages
 launcher="$engine_dir/hedge"
 [ -e "$launcher" ] || launcher="$engine_dir/fleet"
