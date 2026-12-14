@@ -10,7 +10,7 @@ afterEach(() => temp.cleanup());
 
 const answered = { "hub.alias": "my-hub", "hub.coderUrl": "https://coder.example.com", "hub.boxTemplate": "linux-box" };
 
-async function hubProfile(workflows: Record<string, boolean> = { boxes: true }, settings: Record<string, string> = answered, packs = ["hub", "posthog"]) {
+async function hubProfile(workflows: Record<string, boolean> = { boxes: true }, settings: Record<string, string> = answered, packs = ["hub", "coder"]) {
   const home = temp.make("hedge-hub-cli-");
   const profile = await hedgeMachine(home, settings);
   const hedge = JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8"));
@@ -24,6 +24,18 @@ async function hubProfile(workflows: Record<string, boolean> = { boxes: true }, 
   writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...hedge, sources, packs, workflows, devboxes: ["devbox-2"] }));
   return home;
 }
+
+test("PostHog owns box management even when the profile lists Coder and turns on Boxes", async () => {
+  for (const packs of [["hub", "posthog"], ["hub", "coder", "posthog"], ["hub", "posthog", "coder"]]) {
+    const home = await hubProfile({ boxes: true }, answered, packs);
+    const refused = await runHedge(["box", "start", "box-1"], { HOME: home });
+    expect(refused.code).toBe(1);
+    expect(refused.stdout).toContain("hogli devbox:start");
+    const grant = await runHedge(["box", "grant", "coder.devbox-1"], { HOME: home });
+    expect(grant.code).toBe(1);
+    expect(grant.stdout).toContain("token renewal are disabled");
+  }
+});
 
 test("through hedge, sweep refuses on a machine that is not the hub", async () => {
   const home = await hubProfile();

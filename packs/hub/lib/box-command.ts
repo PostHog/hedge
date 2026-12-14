@@ -9,7 +9,7 @@ import * as registry from "./pool.ts";
 export type CommandCoder = BoxCoder & Pick<Coder, "env" | "token" | "sessionFrom" | "sessionKey">;
 export type TokenCoder = Pick<Coder, "env" | "token" | "sessionFrom" | "sessionKey">;
 export type TokenDeps = { here: PeerMachine; hub: string; coder: TokenCoder };
-export type BoxDeps = { machine(): Machine; coder(here: Machine): CommandCoder; tokens(): TokenDeps; print(line: string): void; readStdin(): Promise<string>; hooks: BoxHooks };
+export type BoxDeps = { posthog?: boolean; machine(): Machine; coder(here: Machine): CommandCoder; tokens(): TokenDeps; print(line: string): void; readStdin(): Promise<string>; hooks: BoxHooks };
 
 const usage = `Usage: hedge box spawn [<name>] [--new]
                                    Claim a stopped box from the pool, or create box-<name>; set it up like a devbox,
@@ -86,6 +86,14 @@ export async function boxCommand(args: string[], deps: BoxDeps): Promise<number>
   if (command === "help" || command === "--help" || command === "-h") return deps.print(usage), 0;
   const { plain, devbox, valid: validCaller } = caller(args);
   if (!validCaller || !valid(plain)) return deps.print(usage), 2;
+  if (deps.posthog && (command === "grant" || command === "grants")) {
+    deps.print("Remote Coder sign-in and token renewal are disabled for PostHog profiles.");
+    return 1;
+  }
+  if (deps.posthog && (["spawn", "start", "release", "sweep", "nightly", "reap"].includes(command!) || (command === "pool" && plain[1] === "refresh"))) {
+    deps.print("PostHog manages devboxes through hogli. Use hedge worktree-box or hogli devbox:start.");
+    return 1;
+  }
   if (tokenCommands.includes(command!)) return tokenCommand(plain, deps.tokens());
   const here = deps.machine();
   const [, name, ...rest] = plain;

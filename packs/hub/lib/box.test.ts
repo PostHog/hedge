@@ -452,6 +452,19 @@ describe("hedge box grants, while Boxes is off", () => {
     return { deps, created, lines, reached };
   }
 
+  test("a staff profile refuses generic grants and pool operations", async () => {
+    const { deps, created, reached } = grantsOn();
+    const staff = { ...deps, posthog: true };
+    expect(await boxCommand(["grant", "coder.devbox-1"], staff)).toBe(1);
+    expect(await boxCommand(["grant", "coder.devbox-1", "--if-expiring"], staff)).toBe(1);
+    expect(await boxCommand(["grants"], staff)).toBe(1);
+    for (const command of [["spawn"], ["start", "box-test"], ["release", "box-test"], ["nightly"], ["sweep"], ["pool", "refresh"], ["reap"]]) {
+      expect(await boxCommand(command, staff)).toBe(1);
+    }
+    expect(created).toEqual([]);
+    expect(reached).toEqual([]);
+  });
+
   test("grants no token to the hub, under its alias or its own name, nor to a box, when the profile lists them as devboxes", async () => {
     const { deps, created, lines, reached } = grantsOn({ devboxes: ["coder.devbox-1", "coder.hub", "coder.my-hub", "box-lane", "coder.devbox-2"] });
     expect(await boxCommand(["grants"], deps)).toBe(0);

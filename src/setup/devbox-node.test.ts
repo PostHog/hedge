@@ -3,8 +3,8 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync
 import { join } from "node:path";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { profilePath } from "./profile.ts";
-import { overSsh } from "./devbox.ts";
-import { boxHome, coderToken, fakeMachine, machineFile, personCoderToken, processRunning, setUpToAdd, stopFakeProcesses, throughSsh, until } from "./testing.ts";
+import { devboxSteps, overSsh } from "./devbox.ts";
+import { boxHome, coderToken, fakeMachine, machineFile, personCoderToken, processRunning, scripted, setUpToAdd, stopFakeProcesses, throughSsh, until } from "./testing.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -63,6 +63,14 @@ const keepsOwnSsh = (home: string) => {
 const notReached = (address: string) => `${node} does not reach Coder at ${address} over HTTPS, so Hedge makes no Coder token for it and sends none. Sign ${node} in to Coder yourself: install the Coder CLI there from your Coder deployment, run coder login there with an HTTPS address it reaches, and paste a token from ${address}/cli-auth. Then run hedge machine add ${node} again.`;
 
 describe("hedge devbox add signs the workspace in to Coder", () => {
+  test.each([["posthog"], ["coder", "posthog"], ["posthog", "coder"]].map((packs) => ({ packs })))("skips remote Coder sign-in with $packs", async ({ packs }) => {
+    const home = temp.make("home-");
+    const machine = { ...fakeMachine(home).machine, has: () => true };
+    const steps = devboxSteps(node, { machine, packs, nonInteractive: false, terminal: scripted([]).terminal, plan: "codex", models: [], profile: async () => ({ url: "", engineRef: "" }) });
+    expect(steps.some((step) => step.id === `devbox:${node}:coder`)).toBe(false);
+    expect(steps.some((step) => step.id === `devbox:${node}:profile`)).toBe(true);
+  });
+
   test("at this machine's Coder address with its own coder login, which keeps the token out of every argv and writes it where only its owner can read it", async () => {
     const { home, add } = await signedUp();
     const box = fakeMachine(home, { "box:coder": 1 });

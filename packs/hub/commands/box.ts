@@ -4,12 +4,14 @@ import { optionalStringSetting, stringSetting } from "../../base/lib/settings.ts
 import { boxCommand } from "../lib/box-command.ts";
 import { Coder } from "../../coder/lib/coder.ts";
 import { dreamHooks } from "../../memory/lib/dream/digest.ts";
-import { withoutMacPeers } from "../lib/hub-transport.ts";
+import { profileFileOf, withoutMacPeers } from "../lib/hub-transport.ts";
 import { peerMachine, thisMachine, type Machine } from "../lib/machine.ts";
 
 const coderOf = (here: Machine) => new Coder({ home: homedir(), env: Bun.env, coderUrl: here.settings.coderUrl, template: here.settings.template });
 
+const packs = profileFileOf(Bun.env).packs;
 await runCommand(() => boxCommand(Bun.argv.slice(2), {
+  posthog: Array.isArray(packs) && packs.includes("posthog"),
   machine: () => withoutMacPeers(thisMachine()),
   coder: coderOf,
   tokens: () => ({ here: withoutMacPeers(peerMachine()), hub: stringSetting("hub.alias"), coder: new Coder({ home: homedir(), env: Bun.env, coderUrl: stringSetting("hub.coderUrl"), template: optionalStringSetting("hub.boxTemplate") ?? "" }) }),

@@ -147,6 +147,10 @@ holds passes at once. `hedge update` runs again every night by itself.
 
 ## Coder workspaces (only when asked or using a Coder-backed team pack)
 
+With the PostHog staff pack, use `hogli devbox:setup` and `hogli devbox:start`.
+Hedge skips remote Coder sign-in and refuses token grants for these profiles.
+Skip the standalone Coder instructions below, even when both packs are on.
+
 Follow steps 1 to 11 only on the Coder path at the top of this guide. Never
 start them for a plain setup prompt.
 
