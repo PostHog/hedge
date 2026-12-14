@@ -14,7 +14,7 @@
     {
       "id": "posthog",
       "name": "PostHog",
-      "blurb": "Your agents read your PostHog project through PostHog's MCP server. It needs a PostHog account.",
+      "blurb": "Work your PostHog Inbox on demand, weekly, daily or hourly. Claude Code claims reports in priority order. You need a PostHog account.",
       "default": false,
       "parts": ["posthog-self-driving"],
       "switches": []
