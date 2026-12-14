@@ -1,3 +1,4 @@
+import { installRelease } from "./release.ts";
 import { randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -15,6 +16,7 @@ export type UpdateOptions = {
   engineDir: string;
   profileDir: string;
   engine: ProfileFile["engine"];
+  channel?: "nightly" | "stable";
   print: (line: string) => void;
   runApply: () => Promise<number>;
 };
@@ -36,7 +38,7 @@ export async function readNotice(home: string): Promise<string | undefined> {
   const file = Bun.file(noticePath(home));
   if (!(await file.exists())) return undefined;
   const notice = (await file.json()) as { newMajor?: string };
-  return notice.newMajor ? `Hedge ${notice.newMajor} is out. It is a new major version, so hedge update does not apply it. Read its changelog, then change the engine ref in your profile.` : undefined;
+  return notice.newMajor ? `Hedge ${notice.newMajor} is out. It is a new major version, so hedge update does not apply it. Read its changelog, then run hedge update --channel stable.` : undefined;
 }
 
 export async function update(given: UpdateOptions): Promise<number> {
@@ -48,6 +50,23 @@ async function moveEngine(options: UpdateOptions) {
   if (!origin) return 1;
   if (!(await stateFolderReady(options))) return 1;
   const before = (await git(options.engineDir, "rev-parse", "HEAD")).out;
+  const local = origin.url.startsWith("/") || origin.url.startsWith("file:///");
+  if (!local) {
+    const ref = options.engine.ref;
+    const floor = options.engine.channel === "track" || ref === "main" || ref === "stable" ? undefined : ref;
+    try {
+      const release = await installRelease(options.engineDir, options.channel, floor, promptlessGitEnv());
+      options.print(`Engine is at verified ${release.tag}.`);
+      if (release.newMajor) options.print(`Hedge ${release.newMajor} is out. Run hedge update --channel stable to take the new major.`);
+      if (before !== release.commit) await printWhatChanged(options, before, release.commit);
+      await saveNotice(options, release.newMajor);
+      if (!(await saveOrigin(options, origin))) return 1;
+      return await applyProfile(options);
+    } catch (error) {
+      options.print(`hedge update: ${(error as Error).message}`);
+      return 1;
+    }
+  }
   const moved = options.engine.channel === "track" ? await trackMain(options, origin.url) : await followRelease(options, origin.url, origin.switched);
   if (!moved) return 1;
   const failed = await installPackages(options.engineDir);
@@ -56,6 +75,10 @@ async function moveEngine(options: UpdateOptions) {
   if (moved.notice) await saveNotice(options, moved.notice.newMajor);
   if (!(await recordRelease(options, moved))) return 1;
   if (!(await saveOrigin(options, origin))) return 1;
+  return applyProfile(options);
+}
+
+async function applyProfile(options: UpdateOptions) {
   const profileMoved = await pullProfile(options);
   const applied = await options.runApply();
   return applied === 0 && !profileMoved ? 1 : applied;
@@ -91,6 +114,12 @@ async function ready(options: UpdateOptions): Promise<false | Origin> {
   if (status.out) return options.print(`hedge update: ${options.engineDir} has local changes. Save them elsewhere and remove them, then run hedge update again.`), false;
   const wanted = repoUrl(options.engine.repo);
   const origin = await git(options.engineDir, "config", "--get", "remote.origin.url");
+  const local = (url: string) => url.startsWith("/") || url.startsWith("file:///");
+  const official = githubRepo(wanted) === engineRepo.toLowerCase() || namesThisEngine(wanted, origin.out);
+  if (!official && !(local(wanted) && local(origin.out) && !options.channel)) {
+    options.print("hedge update: could not fetch the engine. Remote engines need verified PostHog/hedge releases.");
+    return false;
+  }
   if (origin.ok && (origin.out === wanted || namesThisEngine(wanted, origin.out))) return { url: origin.out, switched: false, exists: true };
   return { url: wanted, switched: true, exists: origin.ok };
 }

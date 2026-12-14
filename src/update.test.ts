@@ -159,14 +159,13 @@ describe("hedge update", () => {
   });
 
   test.each(["PostHog/fleet-engine", "Silthus/fleet-engine", "https://github.com/PostHog/fleet-engine"])("keeps the Hedge origin when the profile still names %s, this engine's repository from before the rename", async (repo) => {
-    const remote = await engineRemote(["v0.1.0", "v0.1.1"]);
-    const engineDir = await engineCheckout(remote, "v0.1.0");
+    const remote = await engineRemote(["v1.0.0"]);
+    const engineDir = await engineCheckout(remote, "v1.0.0");
     const hedge = await onGithub(engineDir, "PostHog/hedge", remote);
 
-    const result = await run(engineDir, { repo, ref: "v0.1.0", channel: "release" });
+    const result = await run(engineDir, { repo, ref: "v1.0.0", channel: "release" });
 
-    expect(result.code).toBe(0);
-    expect(result.version).toBe("v0.1.1");
+    expect(result).toMatchObject({ code: 1, applied: 0, version: "v1.0.0", output: expect.stringContaining("No eligible") });
     expect(await originOf(engineDir)).toBe(hedge);
   });
 
@@ -199,23 +198,13 @@ describe("hedge update", () => {
     expect(result.applied).toBe(false);
   });
 
-  test("follows a fork that the profile names, such as Acme/fleet-engine, away from the Hedge origin", async () => {
-    const remote = await engineRemote(["v0.1.0", "v0.1.1"]);
-    const fork = temp.make("fork-");
-    await spawnGit(fork, "clone", "-q", remote, ".");
-    writeFileSync(join(fork, "VERSION"), "v0.1.3");
-    await spawnGit(fork, "commit", "-q", "-am", "fork release");
-    await spawnGit(fork, "tag", "v0.1.3");
+  test.each(["Acme/fleet-engine", "/tmp/engine", "file:///tmp/engine", "ssh://git@github.com/other/engine.git"])("a profile cannot redirect a Hedge install to %s", async (repo) => {
+    const remote = await engineRemote(["v0.1.0"]);
     const engineDir = await engineCheckout(remote, "v0.1.0");
-    await onGithub(engineDir, "PostHog/hedge", remote);
-    await spawnGit(engineDir, "config", `url.${fork}.insteadOf`, "https://github.com/Acme/fleet-engine.git");
-
-    const result = await run(engineDir, { repo: "Acme/fleet-engine", ref: "v0.1.0", channel: "release" });
-
-    expect(result.output).toContain("The engine now comes from Acme/fleet-engine.");
-    expect(result.code).toBe(0);
-    expect(result.version).toBe("v0.1.3");
-    expect(await originOf(engineDir)).toBe("https://github.com/Acme/fleet-engine.git");
+    const origin = await onGithub(engineDir, "PostHog/hedge", remote);
+    const result = await run(engineDir, { repo, ref: "main", channel: "track" });
+    expect(result).toMatchObject({ code: 1, applied: 0, version: "v0.1.0" });
+    expect(await originOf(engineDir)).toBe(origin);
   });
 
   async function hedgeReleaseWithOlderFork() {
@@ -227,17 +216,15 @@ describe("hedge update", () => {
     await spawnGit(fork, "tag", "v0.1.2");
     const engineDir = await engineCheckout(remote, "v0.1.5");
     await spawnGit(engineDir, "fetch", "-q", "--tags", "origin");
-    await onGithub(engineDir, "PostHog/hedge", remote);
     return { engineDir, fork };
   }
 
   test("follows a fork whose newest release is older than the Hedge release it ran", async () => {
     const { engineDir, fork } = await hedgeReleaseWithOlderFork();
-    await spawnGit(engineDir, "config", `url.${fork}.insteadOf`, "https://github.com/Acme/fleet-engine.git");
 
-    const result = await run(engineDir, { repo: "Acme/fleet-engine", ref: "v0.1.0", channel: "release" });
+    const result = await run(engineDir, { repo: fork, ref: "v0.1.0", channel: "release" });
 
-    expect(result.output).toContain("The engine now comes from Acme/fleet-engine.");
+    expect(result.output).toContain(`The engine now comes from ${fork}.`);
     expect(result.code).toBe(0);
     expect(result.version).toBe("fork v0.1.2");
   });
@@ -245,25 +232,21 @@ describe("hedge update", () => {
   test("after the fork cannot be fetched, keeps the Hedge origin, and the next update still moves to the fork's release", async () => {
     const { engineDir, fork } = await hedgeReleaseWithOlderFork();
     const hedge = await originOf(engineDir);
-    await spawnGit(engineDir, "config", `url.${join(fork, "gone")}.insteadOf`, "https://github.com/Acme/fleet-engine.git");
 
-    const failed = await run(engineDir, { repo: "Acme/fleet-engine", ref: "v0.1.0", channel: "release" });
+    const failed = await run(engineDir, { repo: join(fork, "gone"), ref: "v0.1.0", channel: "release" });
 
     expect(failed).toMatchObject({ code: 1, version: "v0.1.5" });
     expect(await originOf(engineDir)).toBe(hedge);
 
-    await spawnGit(engineDir, "config", "--remove-section", `url.${join(fork, "gone")}`);
-    await spawnGit(engineDir, "config", `url.${fork}.insteadOf`, "https://github.com/Acme/fleet-engine.git");
-    const retried = await run(engineDir, { repo: "Acme/fleet-engine", ref: "v0.1.0", channel: "release" });
+    const retried = await run(engineDir, { repo: fork, ref: "v0.1.0", channel: "release" });
 
     expect(retried).toMatchObject({ code: 0, version: "fork v0.1.2" });
-    expect(await originOf(engineDir)).toBe("https://github.com/Acme/fleet-engine.git");
+    expect(await originOf(engineDir)).toBe(fork);
   });
 
   test("after the fork's packages do not install, keeps the Hedge origin, and the next update moves to the fork's fixed release", async () => {
     const { engineDir, fork } = await hedgeReleaseWithOlderFork();
     const hedge = await originOf(engineDir);
-    await spawnGit(engineDir, "config", `url.${fork}.insteadOf`, "https://github.com/Acme/fleet-engine.git");
     const forkRelease = async (version: string, packageJson: object) => {
       writeFileSync(join(fork, "package.json"), JSON.stringify(packageJson));
       writeFileSync(join(fork, "VERSION"), `fork ${version}`);
@@ -272,16 +255,16 @@ describe("hedge update", () => {
     };
     await forkRelease("v0.1.3", { name: "engine", dependencies: { missing: "file:./missing" } });
 
-    const failed = await run(engineDir, { repo: "Acme/fleet-engine", ref: "v0.1.0", channel: "release" });
+    const failed = await run(engineDir, { repo: fork, ref: "v0.1.0", channel: "release" });
 
     expect(failed).toMatchObject({ code: 1, version: "v0.1.5", output: expect.stringContaining("so the update was rolled back") });
     expect(await originOf(engineDir)).toBe(hedge);
 
     await forkRelease("v0.1.4", { name: "engine" });
-    const retried = await run(engineDir, { repo: "Acme/fleet-engine", ref: "v0.1.0", channel: "release" });
+    const retried = await run(engineDir, { repo: fork, ref: "v0.1.0", channel: "release" });
 
     expect(retried).toMatchObject({ code: 0, version: "fork v0.1.4" });
-    expect(await originOf(engineDir)).toBe("https://github.com/Acme/fleet-engine.git");
+    expect(await originOf(engineDir)).toBe(fork);
   });
 
   test("leaves a tag the user made with the name of the release it moves to on the user's commit, and hedge setup saves that release as the engine pin", async () => {
@@ -302,17 +285,15 @@ describe("hedge update", () => {
   test("after a fork's release with the same version does not install, hedge setup still saves the release that stays installed", async () => {
     const remote = await engineRemote(["v0.1.0", "v0.1.1"]);
     const engineDir = await engineCheckout(remote, "v0.1.0");
-    await onGithub(engineDir, "PostHog/hedge", remote);
-    expect(await run(engineDir, { repo: "PostHog/hedge", ref: "v0.1.0", channel: "release" })).toMatchObject({ code: 0, version: "v0.1.1" });
+    expect(await run(engineDir, { repo: remote, ref: "v0.1.0", channel: "release" })).toMatchObject({ code: 0, version: "v0.1.1" });
     const fork = temp.make("fork-");
     await spawnGit(fork, "clone", "-q", remote, ".");
     writeFileSync(join(fork, "package.json"), JSON.stringify({ name: "engine", dependencies: { missing: "file:./missing" } }));
     writeFileSync(join(fork, "VERSION"), "fork v0.1.1");
     await spawnGit(fork, "commit", "-q", "-am", "fork v0.1.1");
     await spawnGit(fork, "tag", "-f", "v0.1.1");
-    await spawnGit(engineDir, "config", `url.${fork}.insteadOf`, "https://github.com/Acme/fleet-engine.git");
 
-    const failed = await run(engineDir, { repo: "Acme/fleet-engine", ref: "v0.1.0", channel: "release" });
+    const failed = await run(engineDir, { repo: fork, ref: "v0.1.0", channel: "release" });
 
     expect(failed).toMatchObject({ code: 1, version: "v0.1.1", output: expect.stringContaining("so the update was rolled back") });
     expect(await pinSavedBySetup(engineDir)).toEqual({ repo: "PostHog/hedge", ref: "v0.1.1", channel: "release" });
@@ -338,19 +319,18 @@ describe("hedge update", () => {
   test("after hedge update cannot save the fork as the engine's origin, the next update saves it before it reports success", async () => {
     const { engineDir, fork } = await hedgeReleaseWithOlderFork();
     const hedge = await originOf(engineDir);
-    await spawnGit(engineDir, "config", `url.${fork}.insteadOf`, "https://github.com/Acme/fleet-engine.git");
     const lock = join(engineDir, ".git/config.lock");
     writeFileSync(lock, "");
 
-    const failed = await run(engineDir, { repo: "Acme/fleet-engine", ref: "v0.1.0", channel: "release" });
+    const failed = await run(engineDir, { repo: fork, ref: "v0.1.0", channel: "release" });
 
     expect(failed).toMatchObject({ code: 1, version: "fork v0.1.2", output: expect.stringMatching(/the engine's packages are installed, but could not point the engine at .*\. Run hedge update again to finish the update\.$/) });
     expect(await originOf(engineDir)).toBe(hedge);
     rmSync(lock);
-    const retried = await run(engineDir, { repo: "Acme/fleet-engine", ref: "v0.1.0", channel: "release" });
+    const retried = await run(engineDir, { repo: fork, ref: "v0.1.0", channel: "release" });
 
     expect(retried).toMatchObject({ code: 0, version: "fork v0.1.2" });
-    expect(await originOf(engineDir)).toBe("https://github.com/Acme/fleet-engine.git");
+    expect(await originOf(engineDir)).toBe(fork);
   });
 
   async function withFetchRightAfterHedgesFetch<T>(competing: string, work: () => Promise<T>) {
@@ -561,7 +541,7 @@ describe("hedge update", () => {
     expect(result.version).toBe("v0.2.0");
   });
 
-  test("keeps a token in the profile's engine URL out of its messages when it follows that repository", async () => {
+  test("keeps a token in the profile's engine URL out of its messages when it refuses the remote", async () => {
     const original = await engineRemote(["v0.1.0"]);
     const engineDir = await engineCheckout(original, "v0.1.0");
     const moved = temp.make("engine-moved-");
@@ -572,8 +552,7 @@ describe("hedge update", () => {
     const withToken = "https://hedge:s3cret-token@git.example.invalid/engine.git";
     await spawnGit(engineDir, "config", `url.${moved}.insteadOf`, withToken);
     const result = await run(engineDir, { repo: withToken, ref: "v0.1.0", channel: "release" });
-    expect(result.version).toBe("v0.2.0");
-    expect(result.output).toContain("The engine now comes from https://git.example.invalid/engine.git.");
+    expect(result).toMatchObject({ code: 1, version: "v0.1.0", applied: 0 });
     expect(result.output).not.toContain("s3cret-token");
   });
 

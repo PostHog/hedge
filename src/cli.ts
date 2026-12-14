@@ -63,7 +63,7 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
   hedge doctor [--profile <dir>] [--to-do]
                      Check this machine against your profile without changing it,
                      or print the steps left for you as JSON
-  hedge update       Move the engine and your profile forward, then apply
+  hedge update [--channel stable|nightly]       Move the engine and your profile forward, then apply
   hedge refresh      Fetch the pack sources that follow a branch, and when one moved,
                      update the files, skills, guides, and instructions of your packs
   hedge packs [--add <pack>]... [--remove <pack>]... [--workflows <id=on|off,...>] [--set <pack.key=value>]...
@@ -121,6 +121,7 @@ export async function main(argv: string[], options: CliOptions): Promise<number>
   try {
     if (command === "import-fleet") return await bringOverFleet(options);
     if (command === "retire-fleet") return await retireFleet(rest, options);
+    if (command === "apply" && rest.length === 2 && rest[0] === "--profile" && await needsReleaseMigration(options, rest[1]!)) return await runUpdate([], options);
     if (command === "apply" || command === "doctor") return await reconcile(command, rest, options);
     if (command === "update") return await runUpdate(rest, options);
     if (command === "refresh") return await runRefresh(rest, options);
@@ -323,8 +324,17 @@ async function change(command: keyof typeof changes | "hub", args: string[], opt
 
 const asksHelp = (args: string[]) => args.length === 1 && (args[0] === "--help" || args[0] === "-h");
 
+async function needsReleaseMigration(options: CliOptions, profileDir: string) {
+  if (options.engineRoot !== join(options.home, ".local/share/hedge/engine")) return false;
+  if (await gitValue(options.engineRoot, "config", "--local", "--get", "hedge.release")) return false;
+  const origin = await gitValue(options.engineRoot, "config", "--local", "--get", "remote.origin.url");
+  if (!origin || !/^(?:https:\/\/|ssh:\/\/git@|git@)github\.com[:/]PostHog\/hedge(?:\.git)?\/?$/i.test(origin)) return false;
+  return (await loadMachine(options.home))?.profileDir === profileDir;
+}
+
 async function runUpdate(args: string[], options: CliOptions) {
-  if (args.length) return options.print("Usage: hedge update"), asksHelp(args) ? 0 : 2;
+  const channel = args[1];
+  if (args.length && (args.length !== 2 || args[0] !== "--channel" || (channel !== "stable" && channel !== "nightly"))) return options.print("Usage: hedge update [--channel stable|nightly]"), asksHelp(args) ? 0 : 2;
   const machine = await loadMachine(options.home);
   if (!machine?.profileDir) throw new Error(noProfile("hedge apply --profile <dir>"));
   const profileDir = hedgeProfile(options, machine.profileDir);
@@ -333,6 +343,7 @@ async function runUpdate(args: string[], options: CliOptions) {
     home: options.home,
     engineDir: options.engineRoot,
     profileDir,
+    channel: channel === "stable" || channel === "nightly" ? channel : undefined,
     engine: profile.engine,
     print: options.print,
     runApply: async () => {
