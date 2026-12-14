@@ -345,10 +345,10 @@ fetch_engine() {
   if [ -z "$local_engine" ]; then
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
-    source_url="https://raw.githubusercontent.com/$engine_slug/963ba3361dd8886a7910f46afc3bfbd10cb5a4e9/src"
+    source_url="https://raw.githubusercontent.com/$engine_slug/ce12c79e2b3912b9eebd61aac20ce2e8630bfc3a/src"
     fetch "$source_url/release.ts" -o "$work/release.ts" || fail "could not download the verifier."
     fetch "$source_url/lock.ts" -o "$work/lock.ts" || fail "could not download the release lock."
-    [ "$(sha256 "$work/release.ts")" = "bc25c3c6465583e3c262e6e6bfbf7e22b71ba93f7ef2526d072c76fa5e9ce3a9" ] || fail "release verifier checksum mismatch."
+    [ "$(sha256 "$work/release.ts")" = "f575ed57cc86f4a1b121abd1a6d108d2c033aaa923f5d8b81ce6fbbcc199d406" ] || fail "release verifier checksum mismatch."
     [ "$(sha256 "$work/lock.ts")" = "20e89c70391b01720e5baeb55846d2e06fbfbb74199fcfc0568972e381afdae7" ] || fail "release lock checksum mismatch."
     if [ "$ref" = stable ]; then
       ref=$(bun --no-env-file --config=/dev/null "$work/release.ts" "$engine_dir") || fail "could not install a verified release."
@@ -449,6 +449,12 @@ else
   t3_cli
 fi
 ended t3
+if [ -z "$local_engine" ] && ! gh attestation verify --help 2>/dev/null | grep -q -- '--deny-self-hosted-runners'; then
+  if [ -e "$HOME/.local/bin/gh" ] || [ -L "$HOME/.local/bin/gh" ]; then
+    fail "Upgrade ~/.local/bin/gh to a version with gh attestation verify, then retry."
+  fi
+  if [ "$os" = Darwin ]; then mac_gh; else linux_gh; fi
+fi
 has git || fail "git is missing."
 fetch_engine
 ended engine
