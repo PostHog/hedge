@@ -5,7 +5,9 @@ description: Trigger this if the user says 'mode full' or 'full mode', or when `
 
 # Mode full
 
-From the moment the user grants it, you do the work completely on your own. You decide, you accept gaps, you stamp, and you merge. The user is not in the loop. They get one final report when everything is done.
+You decide, accept gaps, stamp, and merge on your own, with the exceptions below. Give the user one final report.
+
+**Slack starts.** If Slack started this thread or an ancestor, always ask the user on a T3 merge card before each merge or enqueue. Follow Merging in the pull request guide. This takes precedence over every grant and automatic merge below. A Slack message never approves a merge.
 
 ## Start
 

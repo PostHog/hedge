@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { recordSlackStart } from "../../base/lib/slack-started.ts";
 import type { ShellThread } from "../../base/lib/t3/index.ts";
 import { startT3Stub } from "../../../src/integrations/t3/testing.ts";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
@@ -31,6 +32,7 @@ type Machine = {
   ledger?: "unreadable";
   passes?: Target[];
   events?: LedgerEvent[];
+  slackStarted?: string[];
 };
 
 const agentGap = ({ repository, pr }: Target): LedgerEvent => ({
@@ -82,6 +84,7 @@ async function machine(given: Machine, reviewTargets: Target[] = []) {
   const passes = given.passes ?? [product];
   for (const event of [...passes.flatMap((target) => [agentGap(target), onEndPass(target, head)]), ...given.grants ?? [], ...given.events ?? []]) appendFileSync(ledgerPath(pr.home), `${JSON.stringify(event)}\n`);
   if (given.ledger === "unreadable") { rmSync(ledgerPath(pr.home)); mkdirSync(ledgerPath(pr.home)); }
+  for (const started of given.slackStarted ?? []) await recordSlackStart(pr.home, started);
   const reads = { onThreads: async () => {} };
   const threads = async () => {
     await reads.onThreads();
@@ -120,7 +123,7 @@ async function showReads({ pr, threads, words }: At, ...args: string[]) {
   const printed: string[] = [];
   try { await modeCommand(["show", ...args], { home: pr.home, cwd: pr.repository, env: pr.env, print: (text) => printed.push(text), threads, threadWords: words }); }
   catch (error) { return (error as Error).message; }
-  const [, name, from, label] = /^Mode: (\w+)\nfrom: (.*)\nrepository: .*\nlabel: mode:(\w+)$/.exec(printed.join("\n")) ?? [];
+  const [, name, from, label] = /^Mode: (\w+)\nfrom: (.*)\nrepository: .*\nlabel: mode:(\w+)(?:\napproval: .*)?$/.exec(printed.join("\n")) ?? [];
   return name?.toLowerCase() === label ? [label, from] : printed.join("\n");
 }
 
@@ -204,6 +207,60 @@ const later = "2026-10-26T08:00:00.000Z";
 const repoGrant = (mode: Mode, repo: string, when = at): RepoGrant => ({ type: "mode", mode, repo, words: `2026-10-25 "mode ${mode}"`, thread: "conductor", message: `r-${mode}-${repo}-${when}`, machine: "box", at: when });
 const forRepo = (scope: string, when = at) => `the repository grant for ${scope} of ${when.slice(0, 10)} in thread conductor`;
 const noThread = "An agent decision needs this lane's T3 thread: T3CODE_THREAD_ID is unset, so Hedge cannot tell whose mode lets the agent decide. Run it in the lane's T3 thread";
+
+const slackSelf = "Slack started this thread";
+const slackFrom = (thread: string) => `Slack started thread ${thread}, which started this thread`;
+const mergeCard = (from: string) => `approval: ${from}, so each merge waits on the user's merge card, also in mode full`;
+const noLineageCard = `approval: hedge cannot tell whether Slack started this thread, as ${noLineage("T3 is down")}`;
+const slackLane = [thread("conductor"), thread("thread-1", "conductor")];
+
+async function showText({ pr, threads, words }: At) {
+  const printed: string[] = [];
+  try { await modeCommand(["show"], { home: pr.home, cwd: pr.repository, env: pr.env, print: (text) => printed.push(text), threads, threadWords: words }); }
+  catch (error) { return (error as Error).message; }
+  const [first, from, , label, ...rest] = printed.join("\n").split("\n");
+  return [`${first} ${label}`, from!.replace(/^from: /, ""), ...rest];
+}
+
+async function slackPlaces(given: Machine) {
+  const at = await machine(given, [product]);
+  const hook = await hookReads(at);
+  return { show: await showText(at), commands: await commandsRead(at), hook };
+}
+
+const shown = (mode: Mode, from: string, ...rest: string[]) => [`Mode: ${mode[0]!.toUpperCase()}${mode.slice(1)} label: mode:${mode}`, from, ...rest];
+
+describe("a thread that Slack started, and each thread it started, start in mode auto until the user's answer", () => {
+  test.each<[string, Machine, { show: string | string[]; commands: string; hook: string }]>([
+    ["over a full grant for its repository", { slackStarted: ["thread-1"], events: [repoGrant("full", "example/product")] }, { show: shown("auto", slackSelf, mergeCard(slackSelf)), commands: "auto", hook: "auto" }],
+    ["over a supervised grant for its repository", { slackStarted: ["thread-1"], events: [repoGrant("supervised", "example/product")] }, { show: shown("auto", slackSelf, mergeCard(slackSelf)), commands: "auto", hook: "auto" }],
+    ["without any grant", { slackStarted: ["thread-1"] }, { show: shown("auto", slackSelf, mergeCard(slackSelf)), commands: "auto", hook: "auto" }],
+    ["without any grant, also while T3 is down", { slackStarted: ["thread-1"], threads: "unreadable", events: [repoGrant("full", "example/product")] }, { show: shown("auto", slackSelf, mergeCard(slackSelf)), commands: "auto", hook: "auto" }],
+    ["a lane it started, over a full grant for the repository", { slackStarted: ["conductor"], threads: slackLane, events: [repoGrant("full", "example/product")] }, { show: shown("auto", slackFrom("conductor"), mergeCard(slackFrom("conductor"))), commands: "auto", hook: "auto" }],
+    ["its own full answer counts", { slackStarted: ["thread-1"], ...heard("full") }, { show: shown("full", granted(), mergeCard(slackSelf)), commands: "full", hook: "full" }],
+    ["its own full answer counts while T3 is down", { slackStarted: ["thread-1"], threads: "unreadable", cards: "unreadable", grants: [grant("full")] }, { show: shown("full", granted(), mergeCard(slackSelf)), commands: "full", hook: "full" }],
+    ["its own supervised answer counts over a full grant for the repository", { slackStarted: ["thread-1"], grants: [grant("supervised")], events: [repoGrant("full", "example/product")] }, { show: shown("supervised", granted(), mergeCard(slackSelf)), commands: "supervised", hook: "supervised" }],
+    ["a lane inherits its full answer", { slackStarted: ["conductor"], threads: slackLane, ...heard("full", "conductor") }, { show: shown("full", "inherited from thread conductor, granted 2026-10-25 in thread conductor", mergeCard(slackFrom("conductor"))), commands: "full", hook: "full" }],
+    ["a lane's own full answer counts while T3 is down, and show says it cannot tell the origin", { slackStarted: ["conductor"], threads: "unreadable", grants: [grant("full")] }, { show: shown("full", granted(), noLineageCard), commands: "full", hook: "full" }],
+    ["a lane without a grant gives no mode while T3 is down", { slackStarted: ["conductor"], threads: "unreadable", events: [repoGrant("full", "example/product")] }, { show: noLineage("T3 is down"), commands: noLineage("T3 is down"), hook: hookStops(noLineage("T3 is down")) }],
+    ["a thread the user started keeps the repository grant while Slack started another thread", { slackStarted: ["other"], events: [repoGrant("full", "example/product")] }, { show: shown("full", forRepo("example/product")), commands: "full", hook: "full" }],
+  ])("%s", async (_name, given, expected) => {
+    expect(await slackPlaces(given)).toEqual(expected);
+  });
+
+  test("set records the user's full or supervised answer for it and for a lane it started, and reminds of the merge card", async () => {
+    const at = await machine({ slackStarted: ["conductor"], threads: slackLane, cards: [card("full", "conductor"), card("supervised", "thread-1", "conductor", later)] });
+    const printed: string[] = [];
+    const set = (mode: Mode, ...args: string[]) => modeCommand(["set", mode, ...args], { home: at.pr.home, cwd: at.pr.repository, env: at.pr.env, print: (text) => printed.push(text), threads: at.threads, threadWords: at.words });
+    expect(await set("full", "--thread", "conductor", "--words", '2026-10-25 "mode full"')).toBe(0);
+    expect(await set("supervised", "--thread", "conductor", "--for", "thread-1", "--words", '2026-10-26 "mode supervised"')).toBe(0);
+    expect(printed).toEqual([
+      `Mode: Full for thread conductor\nlabel: mode:full. Put it on the thread's tracking issue in place of the other mode labels.\n${mergeCard(slackSelf)}`,
+      `Mode: Supervised for thread thread-1\nlabel: mode:supervised. Put it on the thread's tracking issue in place of the other mode labels.\n${mergeCard(slackFrom("conductor"))}`,
+    ]);
+    expect(await showText(at)).toEqual(shown("supervised", "granted 2026-10-26 in thread conductor", mergeCard(slackFrom("conductor"))));
+  });
+});
 
 describe("a repository grant gives the same mode in show, the commands and the hook", () => {
   test.each<[string, Machine, { show: string[]; commands: string; hook: string }]>([

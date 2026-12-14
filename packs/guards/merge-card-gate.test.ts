@@ -5,7 +5,8 @@ import { ledgerPath, localLedger, mergeCardQuestion, type LedgerEvent } from "..
 import { githubGateIO } from "../pull-requests/lib/merge-card-question.ts";
 import type { Mode } from "../pull-requests/lib/mode.ts";
 import { tempDirs } from "../../src/testing/git.ts";
-import { cardLog, hook, mergeCardGate, mergeGate } from "./hooks/merge-gate.ts";
+import { recordSlackStart } from "../base/lib/slack-started.ts";
+import { cardLog, hook, mergeCardGate, mergeGate, slackMergeGate } from "./hooks/merge-gate.ts";
 import type { GateIO, IntentIO, Pull } from "./lib/merge-gate.ts";
 import type { ThreadWord } from "../pull-requests/lib/proof-answers.ts";
 
@@ -212,7 +213,7 @@ const word = (source: ThreadWord["source"], text: string): ThreadWord => ({ thre
 const grant = (mode: Mode, place: { for: string } | { repo: string }) => ({ type: "mode", mode, ...place, words: `2026-11-16 "mode ${mode}"`, thread, message: `m-${mode}`, machine: "hub", at: "2026-11-16T08:00:00.000Z" }) as LedgerEvent;
 function granted(grants: LedgerEvent[], words: ThreadWord[] = []) {
   const at = where({ ledger: grants });
-  return { ...at, gate: { ...githubGateIO(at.env, async () => [{ id: thread, title: thread, projectId: "product", status: "idle" }], async () => undefined, at.gate.ledger), words: async () => words } };
+  return { ...at, gate: { ...githubGateIO(at.env, async () => [{ id: thread, title: thread, projectId: "product", status: "idle" }], async () => undefined, at.gate.ledger, at.home), words: async () => words } };
 }
 
 test("in mode auto or full, from the thread's own or the repository's grant, a review-round card is refused until the user's latest word in the thread is a message they typed", async () => {
@@ -242,4 +243,36 @@ test("a review-round card goes out unchecked, and the log says so, when the mode
   const at = where({ hubDown: true });
   expect(await reason(ask(roundCard, roundChoices), at)).toBeUndefined();
   expect(readFileSync(join(at.home, cardLog), "utf8")).toContain("the review-round card could not be checked");
+});
+
+const direct = { tool_name: "Bash", tool_input: { command: `gh pr merge 9 --repo example/product --squash --match-head-commit ${head}` } };
+const enqueue = { tool_name: "Bash", tool_input: { command: "gh pr comment 9 --repo example/product --body '/trunk merge'" } };
+const t3Merge = { tool_name: "mcp__t3_code__pull_request_merge", tool_input: { repository: ref.repository, number: ref.pr, expectedHeadSha: head } };
+
+test("Slack starts require this thread's merge card at the current head even in Full, with the proof gate off", async () => {
+  const approved = card(mergeCardQuestion(ref, head));
+  for (const call of [direct, enqueue, t3Merge]) {
+    const check = async (ledger: LedgerEvent[], current = head, inThread = thread) => {
+      const at = where({ ledger, mode: "full", exempt: "example/*", pulls: { 9: { ...top, head: current } } });
+      await recordSlackStart(at.home, inThread);
+      return (await slackMergeGate(call, { ...at, env: { T3CODE_THREAD_ID: inThread }, gate: { ...at.gate, thread: inThread }, intent }))?.hookSpecificOutput.permissionDecisionReason;
+    };
+    expect(await check([])).toContain(mergeCardQuestion(ref, head));
+    expect(await check([approved])).toBeUndefined();
+    expect(await check([approved], lowerHead)).toBeDefined();
+    expect(await check([approved], head, "other")).toBeDefined();
+    expect(await check([grant("full", { for: thread })])).toContain(mergeCardQuestion(ref, head));
+    expect(await check([card(mergeCardQuestion(ref, head), "Keep it open")])).toBeDefined();
+  }
+});
+
+test("a Slack descendant needs its own card but an unrelated thread can still use its grant", async () => {
+  const at = where({ ledger: [grant("full", { for: thread })] });
+  await recordSlackStart(at.home, "parent");
+  const check = (parentThreadId: string | null) => slackMergeGate(enqueue, { ...at, intent, threads: async () => [
+    { id: thread, projectId: "p", title: thread, status: "idle", lineage: { parentThreadId } },
+    { id: "parent", projectId: "p", title: "parent", status: "idle" },
+  ] });
+  expect((await check("parent"))?.hookSpecificOutput.permissionDecisionReason).toContain(mergeCardQuestion(ref, head));
+  expect(await check(null)).toBeUndefined();
 });

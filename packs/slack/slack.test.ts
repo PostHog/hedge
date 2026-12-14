@@ -4,10 +4,11 @@ import { dirname, join } from "node:path";
 import type { AvailableSource, ModelRow } from "../../src/pack/types.ts";
 import { gitEnv, spawnGit, tempDirs } from "../../src/testing/git.ts";
 import { devbox, engineSource, mac, resolveEngine, skillSources } from "../../src/testing/packs.ts";
-import { t3CliRunner, t3Threads } from "../../src/integrations/t3/index.ts";
+import { t3CliRunner, t3Threads, UnansweredLaunch, type ShellThread } from "../../src/integrations/t3/index.ts";
 import { startT3Stub, type T3Stub } from "../../src/integrations/t3/testing.ts";
 import type { Threads } from "../../src/sdk/index.ts";
 import { secretStore } from "../../src/runner/context.ts";
+import { startedFromSlack } from "../pull-requests/lib/mode.ts";
 import { reactionAdded } from "../../slack-router/fake-slack.ts";
 import { startTestRouter } from "../../slack-router/test-hub.ts";
 import type { RouterWriteAction } from "../../slack-router/wire.ts";
@@ -1103,25 +1104,74 @@ describe("a launch that fails", () => {
     const rows = fixture.rows ?? [...models];
     let disk = { critical: false, message: "" };
     const { deps, mark, retry, replies, later } = rig([]);
-    deps.launch = launchHere(t3Threads(rows, { home: t3.home }), () => disk);
+    deps.launch = launchHere(t3Threads(rows, { home: t3.home }), () => disk, t3.home);
     await mark("1.1");
     fixture.repair?.(rows);
     disk = { critical: true, message: "3.0G free, below the 25G floor." };
     later(60_000);
     await retry();
-    return { threads: t3.threads, replies };
+    return { threads: t3.threads, replies, launches: t3.rpcCalls.filter((call) => call.tag === "orchestration.launchThread").map((call) => (call.payload as { threadId?: string }).threadId) };
   }
 
-  test("still reports a thread T3 started before its answer was lost, after the disk fell below the start floor", async () => {
-    const { threads, replies } = await retryBelowTheFloor({ firstLaunch: "lost" });
+  test("still reports a thread T3 started before its answer was lost, after the disk fell below the start floor, and asks T3 for the same thread id both times", async () => {
+    const { threads, replies, launches } = await retryBelowTheFloor({ firstLaunch: "lost" });
     expect(threads.map((thread) => thread.id)).toEqual(["thread-1"]);
     expect(replies.at(-1)).toBe("Started <https://app.t3.codes/threads/env-here/thread-1|Slack: why?> on this machine.");
+    expect(launches).toHaveLength(2);
+    expect(launches[0]).toMatch(/^slack:launch:/);
+    expect(launches[1]).toBe(launches[0]);
   });
 
   test("checks the start floor again on a retry whose launch failed before it reached T3", async () => {
     const { threads, replies } = await retryBelowTheFloor({ rows: [], firstLaunch: "fine", repair: (rows) => rows.push(...models) });
     expect(threads).toEqual([]);
     expect(replies).toEqual(["Could not start a T3 thread. Hedge retries every minute for a day."]);
+  });
+
+  const down = async (): Promise<ShellThread[]> => { throw new Error("T3 is down"); };
+
+  test("records the thread id it asks T3 for before T3 sees the launch, so the thread's first turn reads as Slack-started also when T3's answer is lost", async () => {
+    const home = temp.make("home-");
+    const asked: { threadId?: string; recorded: boolean }[] = [];
+    const threads: Threads = {
+      start: async ({ threadId }) => {
+        asked.push({ threadId, recorded: await startedFromSlack(home, threadId, down) });
+        if (asked.length === 1) throw new UnansweredLaunch("T3 did not answer");
+        return { id: threadId! };
+      },
+      send: async () => true,
+      title: async () => "Title",
+    };
+    const launch = launchHere(threads, () => ({ critical: false, message: "" }), home);
+    const request = { title: "Slack: why?", prompt: "why?", commandId: "command-9" };
+    expect(await launch(request)).toEqual({ failed: "T3 did not answer", reachedT3: true });
+    const started = await launch({ ...request, replay: true });
+    expect(asked.map(({ recorded }) => recorded)).toEqual([true, true]);
+    expect(asked[1]!.threadId).toBe(asked[0]!.threadId!);
+    expect(started).toEqual({ threadId: asked[0]!.threadId!, url: undefined, where: "this machine" });
+  });
+
+  test("records the thread id T3 answers when T3 chose its own", async () => {
+    const home = temp.make("home-");
+    const threads: Threads = { start: async () => ({ id: "thread-old" }), send: async () => true, title: async () => "Title" };
+    await launchHere(threads, () => ({ critical: false, message: "" }), home)({ title: "Slack: why?", prompt: "why?", commandId: "command-1" });
+    expect(await startedFromSlack(home, "thread-old", down)).toBe(true);
+  });
+
+  test("records nothing for a launch the disk floor stops", async () => {
+    const home = temp.make("home-");
+    const threads: Threads = { start: async () => ({ id: "thread-1" }), send: async () => true, title: async () => "Title" };
+    const launched = await launchHere(threads, () => ({ critical: true, message: "3.0G free" }), home)({ title: "Slack: why?", prompt: "why?", commandId: "command-1" });
+    expect([launched, existsSync(join(home, ".local/state/hedge/slack-started"))]).toEqual([{ failed: "3.0G free", noRoom: true }, false]);
+  });
+
+  test("hedge slack-trigger launch on a node records the start in that node's home", async () => {
+    const home = temp.make("node-home-");
+    const threads: Threads = { start: async ({ threadId }) => ({ id: threadId! }), send: async () => true, title: async () => "Title" };
+    const deps = commandDeps(home, { threads, readStdin: async () => JSON.stringify({ title: "Slack: why?", prompt: "why?", commandId: "command-3" }) });
+    expect(await slackTrigger(["launch"], deps)).toBe(0);
+    const { threadId } = JSON.parse(deps.printed.at(-1)!) as { threadId: string };
+    expect(await startedFromSlack(home, threadId, down)).toBe(true);
   });
 
   test("checks the start floor again on a retry whose launch T3 refused", async () => {
@@ -1638,7 +1688,7 @@ describe("the reply waits for the title T3 writes", () => {
           timers.add(timer);
           return { cancel: () => void timers.delete(timer) };
         },
-        launch: launchHere(real ? real({ now: () => now, sleep: later }) : threads, () => ({ critical: false, message: "" })),
+        launch: launchHere(real ? real({ now: () => now, sleep: later }) : threads, () => ({ critical: false, message: "" }), temp.make("home-")),
       },
       {
         said: (ts) => ({ user: ownerId, ts, text: `why ${ts}? :t3code:` }),

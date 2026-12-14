@@ -613,6 +613,8 @@ code and the reason. The gate's lines and hedge decision report come from the sa
           return 1;
         }
       }
+      const thread = context.env.T3CODE_THREAD_ID;
+      if (thread && !landed && !flags.has("--json")) void context.threads?.(thread).catch(() => {});
       let gate: FinalGate;
       let gatedAt = startedAt;
       let waited: Waited | undefined;
@@ -1455,7 +1457,7 @@ function gateIOOf(context: CommandContext, signal: AbortSignal, events: LedgerEv
     if (found === undefined) throw new Error(`GitHub answered 404 for ${path}`);
     return found;
   };
-  return githubGateIO(context.env, context.knownThreads, api, () => Promise.resolve(events));
+  return githubGateIO(context.env, context.knownThreads, api, () => Promise.resolve(events), context.home);
 }
 
 const seedOf = (pull: PullRequest): Pull => ({ head: pull.head, base: pull.base, defaultBranch: pull.defaultBranch ?? "", open: pull.state === "open", labels: pull.labels, ...pull.branch ? { branch: pull.branch } : {}, ...pull.author ? { author: pull.author } : {} });

@@ -7,7 +7,8 @@ import { startT3Stub, writeT3EventStore } from "../../../src/integrations/t3/tes
 import { gitEnv, tempDirs } from "../../../src/testing/git.ts";
 import { ledgerPath, localLedger, type Env, type LedgerEvent, type ModeGrant } from "./decision-ledger.ts";
 import { modeCommand, type ModeContext } from "./mode-cli.ts";
-import { chainOf, commandModes, grantedBy, grantOf, lineage, modeQuestion, t3Threads, threadMode } from "./mode.ts";
+import { chainOf, commandModes, grantedBy, grantOf, lineage, modeQuestion, startedFromSlack, t3Threads, threadMode } from "./mode.ts";
+import { slackThreadId, recordSlackStart } from "../../base/lib/slack-started.ts";
 import type { ThreadWord } from "./proof-answers.ts";
 import { cleanFixtures, profileRemote } from "./proof-testing.ts";
 
@@ -109,15 +110,43 @@ describe("where a mode comes from", () => {
   });
 });
 
+describe("a thread that Slack started", () => {
+  const down = async (): Promise<ShellThread[]> => { throw new Error("T3 is down"); };
+  const counted = (threads: ShellThread[]) => { const read = { calls: 0, threads: async () => (read.calls++, threads) }; return read; };
+
+  test("recognizes a Slack root and its descendants on a machine without local records", async () => {
+    const home = temp.make("slack-");
+    const root = slackThreadId("start");
+    expect(await startedFromSlack(home, root, down)).toBe(true);
+    expect(await startedFromSlack(home, "lane", async () => [thread(root), thread("lane", root)])).toBe(true);
+    expect(await startedFromSlack(home, undefined, down)).toBe(false);
+  });
+
+  test("is the thread Slack started, without asking T3, and each thread it started, through the lineage", async () => {
+    const home = temp.make("slack-");
+    await recordSlackStart(home, "env-here:conductor");
+    const read = counted([thread("conductor"), thread("lane", "conductor"), thread("grill", "lane"), thread("side-fix")]);
+    expect(await startedFromSlack(home, "conductor", down)).toBe(true);
+    expect([await startedFromSlack(home, "grill", read.threads), await startedFromSlack(home, "side-fix", read.threads)]).toEqual([true, false]);
+    expect(read.calls).toBe(2);
+  });
+
+  test("gives no answer while T3 cannot give the lineage of a thread Slack may have started", async () => {
+    const home = temp.make("slack-");
+    await recordSlackStart(home, "conductor");
+    await expect(startedFromSlack(home, "lane", down)).rejects.toThrow(noLineage("T3 is down"));
+  });
+});
+
 describe("the mode of a proof or decision command", () => {
-  const modesIn = (home: string, env: Env, threads: () => Promise<ShellThread[]>) => commandModes({ ...env, T3CODE_THREAD_ID: "lane" }, () => localLedger(home).read(), threads);
+  const modesIn = (home: string, env: Env, threads: () => Promise<ShellThread[]>) => commandModes({ ...env, T3CODE_THREAD_ID: "lane" }, () => localLedger(home).read(), threads, home);
 
   test("goes by the thread's grant, never by a mode the settings the environment names bring in", async () => {
     const env = settings({ "pull-requests.mode": "full", "pull-requests.repoModes": "own/tools=full", "pull-requests.autonomy": "end", "pull-requests.threadMode": "full" });
     expect((await modesIn(ledgerHome([grant("supervised", "lane")]), env, async () => [thread("lane")])()).mode).toBe("supervised");
     expect((await modesIn(ledgerHome([]), env, async () => [thread("lane")])("own/tools")).mode).toBe("supervised");
     const unreadable = ledgerHome("unreadable");
-    await expect(commandModes(env, () => localLedger(unreadable).read(), async () => [])()).rejects.toThrow("No mode: the decision ledger could not be read");
+    await expect(commandModes(env, () => localLedger(unreadable).read(), async () => [], unreadable)()).rejects.toThrow("No mode: the decision ledger could not be read");
   });
 
   test("is read at the first call that asks, kept for the run, and needs no T3 for a thread with its own grant", async () => {
@@ -498,7 +527,7 @@ describe("hedge mode", () => {
       const home = temp.make("bad-row-");
       mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
       writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify(bad)}\n`);
-      expect((await commandModes({ ...env, T3CODE_THREAD_ID: "lane" }, () => localLedger(home).read(), async () => [thread("lane")])("own/tools")).mode).toBe("supervised");
+      expect((await commandModes({ ...env, T3CODE_THREAD_ID: "lane" }, () => localLedger(home).read(), async () => [thread("lane")], home)("own/tools")).mode).toBe("supervised");
     }
   });
 

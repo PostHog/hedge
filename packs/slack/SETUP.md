@@ -58,6 +58,13 @@ no hub, the trigger runs on that Mac while it is awake; run steps 3 and 4
 [Start a thread from Slack](https://github.com/PostHog/hedge/blob/main/docs/slack.md)
 explains the rest.
 
+Slack starts a T3 thread in mode auto. You can switch to mode full on a
+mode card. You still approve each merge or enqueue on a T3 merge card in
+the thread that merges, including a child thread. A reply in Slack never
+approves a merge. This rule also applies when the merge gate is off.
+Hedge follows the Slack launch ID and the parent links T3 reports.
+A separate thread without a parent link starts its own work.
+
 ## What this pack does for you
 
 A teammate reports a bug in a Slack thread. You react with your trigger

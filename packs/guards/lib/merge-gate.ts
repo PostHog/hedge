@@ -441,6 +441,20 @@ export function mergeIntent(call: ToolCall, command: string, exempt: string[], i
   return { ...intent, targets: intent.targets.filter((target) => !skipping.includes(target)), ...skipping.length ? { exempt: skipping } : {} };
 }
 
+export async function slackCardRisk(targets: MergeTarget[], gate: GateIO, person: string): Promise<string | undefined> {
+  const io = { ...gate, fromSlack: async () => true };
+  const events = await io.ledger();
+  const decisions = fold(events);
+  for (const target of targets) {
+    if (target.direct?.refusal) return target.direct.refusal;
+    const pull = await io.pull(target.repository, target.pr);
+    if (!pull && !target.direct && await io.isIssue(target.repository, target.pr)) continue;
+    if (!pull?.open) return `Hedge blocked this merge: cannot confirm an open PR for ${target.repository}#${target.pr}.`;
+    const refusal = await directRisk(target, pull, io, events, decisions, person);
+    if (refusal) return refusal;
+  }
+}
+
 async function directRisk(target: MergeTarget, pull: Pull, io: GateIO, events: LedgerEvent[], decisions: DecisionState[], person: string): Promise<string | undefined> {
   const layer = { repository: target.repository, pr: target.pr, head: pull.head };
   const ref = `${target.repository}#${target.pr}`;
@@ -451,6 +465,7 @@ async function directRisk(target: MergeTarget, pull: Pull, io: GateIO, events: L
   if (!need.card) return undefined;
   if (need.why === "unread-hold") return `Hedge blocked this merge: ${person}'s "${keepOpenChoice}" for ${ref} (${need.hold}) has a time the hook cannot read, so no merge card counts as newer. Fix its time in the decision ledger, then ask again. ${card}`;
   if (need.why === "kept") return `Hedge blocked this merge: ${person} chose "${keepOpenChoice}" for ${ref} (${need.hold}). Only their newer "${mergeCardChoice}" on a merge card at its head, asked in this thread, lifts that. ${card}`;
+  if (need.why === "slack") return `Hedge blocked this merge: Slack started this thread or an ancestor. Even in mode full, a Slack message cannot approve a merge or enqueue. ${card}`;
   if (need.why === "dream") return `Hedge blocked this merge: ${ref} is a dream PR, with a dream/ or deep/ branch or a dream or deep-dream label. It merges only on ${person}'s "${mergeCardChoice}" at its head in this thread, or in a thread ${person} granted mode full itself, not by inheritance or a default. ${card}`;
   return `Hedge blocked this merge: ${ref} needs ${person}'s word. This thread runs in mode ${need.mode}${need.grants.granted ? "" : ` (${need.grants.repository.from})`}. An agent merges on its own only in a thread granted mode full, or in mode auto or full in a repository with its own grant at mode full, not the grant for *, when the GitHub login of this machine opened the PR and it is no dream PR. ${card}`;
 }
@@ -662,5 +677,5 @@ export async function sharedEvents(home: string, env: Env): Promise<LedgerEvent[
 
 export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Threads(home), ledger: () => Promise<LedgerEvent[]> = () => decisionLedger(home, env).read()): GateIO {
   const thread = env.T3CODE_THREAD_ID;
-  return { ...githubGateIO(env, threads, githubApi(env), ledger), words: async () => thread ? t3ThreadWords(home, true)(thread) : [] };
+  return { ...githubGateIO(env, threads, githubApi(env), ledger, home), words: async () => thread ? t3ThreadWords(home, true)(thread) : [] };
 }

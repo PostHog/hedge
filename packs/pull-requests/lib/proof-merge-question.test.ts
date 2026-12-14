@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { mergeCardGate } from "../../guards/hooks/merge-gate.ts";
+import { recordSlackStart } from "../../base/lib/slack-started.ts";
 import { ledgerPath, mergeCardQuestion, type LedgerEvent } from "./decision-ledger.ts";
 import { checkout, cleanFixtures, graded, hubAt, inMode, inRepoMode, reviewHead, verdict, type Checkout } from "./proof-testing.ts";
 
@@ -101,6 +102,20 @@ test("the person's Keep it open on the PR still prints the exact merge question,
     `merge question (thread thread-1): ${mergeCardQuestion(ref, head)}`,
     `merge hold: "Keep it open" holds example/product#42 (${hold}): only a newer "Merge" answer to this exact card, asked in this thread, lifts it, in mode full too`,
   ]);
+});
+
+test("a Slack thread in Full still prints the card until the user answers it in T3", async () => {
+  const { pr, head } = await withoutGaps();
+  await recordSlackStart(pr.home, "thread-1");
+  inMode(pr, "full");
+  const question = mergeCardQuestion(ref, head);
+  const record = () => pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`);
+  pr.say("Merge", question);
+  await expect(record()).rejects.toThrow("No answer");
+  expect(afterCard((await pr.hedge("gate")).output)).toEqual([`merge question (thread thread-1): ${question}`]);
+  pr.choose("Merge", question);
+  expect((await record()).code).toBe(0);
+  expect(afterCard((await pr.hedge("gate")).output)).toEqual([]);
 });
 
 test("a thread granted mode full itself prints no merge question", async () => {

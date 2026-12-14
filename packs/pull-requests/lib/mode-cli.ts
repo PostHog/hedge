@@ -1,7 +1,7 @@
 import { appendHeard, answeredAt, heardInThread, ledgerOf, type DecisionContext } from "./decision-cli.ts";
 import { runIn } from "./pr-ci.ts";
 import { isScope, sameThread, thisMachine, type ModeGrant, type RepoGrant } from "./decision-ledger.ts";
-import { askedFor, chainOf, covers, grantedBy, grantFor, grantOf, isMode, isRepoGrant, modeChoices, modeLabel, modeLine, modeQuestion, modes, newerGrant, NoMode, readModeLedger, newestRepoGrants, repoAskedFor, repoFullDisclosure, repoModeQuestion, repoQuestionStart, disclosesFull, stricter, t3Threads, threadMode, type Mode, type ReadThreads } from "./mode.ts";
+import { askedFor, chainOf, covers, grantedBy, grantFor, grantOf, isMode, isRepoGrant, modeChoices, modeLabel, modeLine, modeQuestion, modes, newerGrant, NoMode, readModeLedger, newestRepoGrants, rememberingThreads, repoAskedFor, repoFullDisclosure, repoModeQuestion, repoQuestionStart, disclosesFull, slackStartOf, stricter, t3Threads, threadMode, threadModeOf, type Mode, type ReadThreads } from "./mode.ts";
 
 export type ModeContext = DecisionContext & { threads?: ReadThreads; repository?: () => string | undefined };
 
@@ -26,7 +26,7 @@ cannot be read, or the decision ledger cannot be read, the thread has no mode: s
 set records the user's answer. Only the user switches a mode, and only on your question tool: ask
 "Which mode should thread <id> run in?" with the options "mode supervised", "mode auto", and "mode full", where <id>
 is the thread the mode is for. Describe "mode full" as "Merges every pull request on its own, also in repositories that
-want your approval for each one, unless your own instructions say otherwise", so that the answer is an informed
+want your approval for each one, unless Slack started the work or your instructions say otherwise", so that the answer is an informed
 approval. Then quote their whole choice with the date they gave it, such as --words '<date> "mode full (Recommended)"',
 and add --message with its id from hedge thread read <thread> --words when the same choice was given twice that day.
 Go by the mode that set prints on its first line, not by their choice: a newer grant can decide over it.
@@ -34,6 +34,10 @@ Words they type, such as "mode full", start the mode's skill, which asks this qu
 --for applies the answer to a thread that thread --thread started, such as a lane, and the question must name that
 thread. A thread that another thread started inherits its mode until a grant of its own. A thread that starts on its
 own, such as a side fix, takes the repository grant. An older answer never replaces a newer grant.
+
+A thread that Slack started, and each thread it starts, starts in mode auto whatever the repository grant, until the
+user's answer grants it a mode: supervised, auto, or full. show and set then add a line that starts with "approval:":
+each merge there waits on the user's merge card, also in mode full.
 
 --repo records the user's answer for a repository scope: owner/name, owner/* or *. Ask "Which mode should repository
 \`<scope>\` run in? Full merges pull requests in every repository this scope covers on its own, also where a repository
@@ -77,13 +81,25 @@ async function show(parsed: Parsed, context: ModeContext) {
   const thread = parsed.options.get("--thread") ?? context.env.T3CODE_THREAD_ID;
   const notes: string[] = [];
   const events = await readModeLedger(context.env, () => ledgerOf({ ...context, warn: (note) => notes.push(note) }).read());
-  const own = await grantOf(events, thread, threadsOf(context));
+  const threads = rememberingThreads(threadsOf(context));
+  const mode = await threadModeOf(context.home, events, thread, threads);
   const named = parsed.options.get("--repo");
   if (named !== undefined && (!isScope(named) || named.includes("*"))) throw new Error(`--repo takes owner/name, not ${named}. Run hedge mode --help`);
   const repository = named ?? checkoutRepository(context);
-  const resolved = threadMode(own, { events }).of(repository);
-  context.print(`${modeLine(resolved.mode)}\nfrom: ${resolved.from}\nrepository: ${repository ?? "unknown"}\nlabel: ${modeLabel(resolved.mode)}${notes.length ? `\nledger: ${notes.join(" ")}` : ""}`);
+  const resolved = mode.of(repository);
+  const approval = await approvalLine(context.home, thread, threads);
+  context.print(`${modeLine(resolved.mode)}\nfrom: ${resolved.from}\nrepository: ${repository ?? "unknown"}\nlabel: ${modeLabel(resolved.mode)}${approval}${notes.length ? `\nledger: ${notes.join(" ")}` : ""}`);
   return 0;
+}
+
+async function approvalLine(home: string, thread: string | undefined, threads: ReadThreads) {
+  try {
+    const start = await slackStartOf(home, thread, threads);
+    return start ? `\napproval: ${start.from}, so each merge waits on the user's merge card, also in mode full` : "";
+  } catch (error) {
+    if (!(error instanceof NoMode)) throw error;
+    return `\napproval: hedge cannot tell whether Slack started this thread, as ${error.message}`;
+  }
 }
 
 async function heardAnswer(mode: Mode, words: string, thread: string, question: string, answers: (answered: string) => boolean, parsed: Parsed, context: ModeContext, start = question) {
@@ -105,7 +121,8 @@ async function set(parsed: Parsed, context: ModeContext) {
   const target = parsed.options.get("--for") ?? thread;
   const { heard, ask } = await heardAnswer(mode, words, thread, modeQuestion(target), (answered) => { const asked = askedFor(answered); return asked !== undefined && sameThread(asked, target); }, parsed, context);
   let lost = false;
-  const chain = await chainOf(target, threadsOf(context)).catch((error) => { if (!(error instanceof NoMode) || !sameThread(target, thread)) throw error; lost = true; return [target]; });
+  const threads = rememberingThreads(threadsOf(context));
+  const chain = await chainOf(target, threads).catch((error) => { if (!(error instanceof NoMode) || !sameThread(target, thread)) throw error; lost = true; return [target]; });
   if (!sameThread(target, thread) && !chain.some((link) => sameThread(link, thread))) {
     throw new Error(`Thread ${target} was not started by thread ${thread}, so the user's answer there does not reach it. Ask in thread ${target}`);
   }
@@ -117,8 +134,9 @@ async function set(parsed: Parsed, context: ModeContext) {
   if (newer && lost) throw new Error(`T3 gives no lineage for thread ${target}, and the ledger holds a grant for thread ${newer.for} in mode ${newer.mode}, as new as this answer or newer. Without the lineage hedge cannot tell an ancestor's grant from another, so only an answer newer than every grant switches it; ${ask}`);
   if (newer) throw new Error(`Thread ${target} runs in mode ${newer.mode} on an answer of ${newer.at.slice(0, 10)} in thread ${newer.thread}, newer than this one or as new and stricter. Only a newer answer switches it; ${ask}`);
   const recorded = same ? events : await appendHeard(ledger, grant);
-  const now = grantFor(recorded, chain)?.mode ?? threadMode(await grantOf(recorded, target, threadsOf(context))).of().mode;
-  context.print(`${modeLine(now)} for thread ${target}${same ? `, the answer for mode ${mode} already recorded` : now === mode ? "" : `, as a grant recorded while this answer was written decides over the answer for mode ${mode}`}\nlabel: ${modeLabel(now)}. Put it on the thread's tracking issue in place of the other mode labels.`);
+  const now = grantFor(recorded, chain)?.mode ?? threadMode(await grantOf(recorded, target, threads)).of().mode;
+  const approval = await approvalLine(context.home, target, threads);
+  context.print(`${modeLine(now)} for thread ${target}${same ? `, the answer for mode ${mode} already recorded` : now === mode ? "" : `, as a grant recorded while this answer was written decides over the answer for mode ${mode}`}\nlabel: ${modeLabel(now)}. Put it on the thread's tracking issue in place of the other mode labels.${approval}`);
   return 0;
 }
 
