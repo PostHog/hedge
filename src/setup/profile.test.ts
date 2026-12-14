@@ -1187,16 +1187,31 @@ describe("hedge setup with a profile repo typed as owner/name", () => {
     expect(await remoteLog(home, "acme/shared")).toBe("My profile");
   });
 
-  test("the next run refuses a typed profile whose own settings keep it in its owner's own account", async () => {
+  test("refuses a typed profile whose own settings keep it in its owner's own account, and saves no profile", async () => {
     const home = temp.make("home-");
     await seededRepo(home, "team-org/hedge-profile", { settings: { "base.profileOwner": "own" } });
-    await adopt(home, "team-org/hedge-profile");
 
-    const next = await hedgeSetup(home, ["--non-interactive"]);
+    const result = await hedgeSetup(home, starter, ["", "team-org/hedge-profile", ""]);
 
-    expect(next.code).toBe(1);
-    expect(next.output).toContain("hedge: team-org/hedge-profile is not in your own account, where base.profileOwner=own puts your profile.");
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("team-org/hedge-profile is not in your own account, where base.profileOwner=own puts your profile.");
+    expect(result.output).toContain(`Setup left the clone in ${profilePath(home)}. Move it away before you run hedge setup again.`);
+    expect(machineFile(home).profileDir).toBeUndefined();
     expect(await remoteLog(home, "team-org/hedge-profile")).toBe("My profile");
     expect(ownedRepos(home, "nora")).toEqual([]);
+  });
+
+  test("the next run asks weekly or on demand again against the typed profile", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, ".config/hedge"), { recursive: true });
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "devbox" }) + "\n");
+    await seededRepo(home, "team-org/hedge-profile", { packs: ["pull-requests", "posthog-self-driving"], workflows: { "self-driving-weekly": true } });
+    const first = await hedgeSetup(home, ["--add", "posthog-self-driving", "--plan", "claude"], ["", "", "team-org/hedge-profile", ""]);
+    expect(first.prompts).toContain("Press ↵ for On demand, or type a number: ");
+    expect(first.code).toBe(130);
+
+    const next = await hedgeSetup(home, [], ["", "", "", "", "", ""]);
+
+    expect(next.prompts).toContain("Press ↵ for Weekly, or type a number: ");
   });
 });

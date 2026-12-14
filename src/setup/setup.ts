@@ -49,10 +49,9 @@ export type SetupOptions = {
 /** Steps that run again when the command changes an answer: the profile saves it, apply puts it on this machine, and the check confirms it. */
 const answersChanged = ["profile", "apply", "apply-codex", "check"];
 
-const reopen = (done: string[], steps: string[]) => done.filter((id) => !steps.some((step) => id === step || id.startsWith(`${step}:`)));
-const askedAgain = ["packs", "plans", "setting"];
-
-const isAskedAgain = (id: string) => askedAgain.some((step) => id === step || id.startsWith(`${step}:`));
+const isStepOf = (id: string, steps: string[]) => steps.some((step) => id === step || id.startsWith(`${step}:`));
+const reopen = (done: string[], steps: string[]) => done.filter((id) => !isStepOf(id, steps));
+const askedAgain = ["packs", "plans", "setting", "inbox"];
 
 const checked = (done: string[] = []) => done.some((id) => id === "check" || id.startsWith("check:"));
 
@@ -78,7 +77,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   if (profileSource) machine.profileSource = profileSource;
   const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft, profileSource), options.home);
   const doneAtStart = [...progress.done];
-  const kept = () => (machine.profileDir ? progress.done.filter((id) => progress.done.includes("profile") || doneAtStart.includes(id) || !isAskedAgain(id)) : progress.done);
+  const kept = () => (machine.profileDir ? progress.done.filter((id) => progress.done.includes("profile") || doneAtStart.includes(id) || !isStepOf(id, askedAgain)) : progress.done);
   const remember = () => saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: kept() } : { done: progress.done, ...withoutInferred(progress.draft) } });
   const fetchTeam = async (ref: SourceRef): Promise<FetchedSource> => ({ ...(await (options.fetchSource ?? fetchSource)(branchRef(ref), sourceCache(options.home))), ref });
   if (progress.done.includes("github")) {
@@ -191,7 +190,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     async adopted(dir, source) {
       machine.profileDir = dir;
       machine.profileSource = source;
-      progress.done = progress.done.filter((id) => !isAskedAgain(id));
+      progress.done = reopen(progress.done, askedAgain);
       await remember();
     },
   });
