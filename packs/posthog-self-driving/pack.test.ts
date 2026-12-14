@@ -22,6 +22,15 @@ function planFor(fields: Partial<Profile> & { plan?: AiPlan }) {
 }
 
 describe("the weekly Inbox fix", () => {
+  test("daily and hourly reuse the one scheduled job and its repository", () => {
+    for (const [cadence, schedule] of [["daily", { every: "1d", at: "06:00" }], ["hourly", { every: "1h" }]] as const) {
+      const { plan } = planFor({ ...weekly, settings: { ...settings, "posthog-self-driving.cadence": cadence } });
+      expect(plan.jobs.filter((item) => item.pack === "posthog-self-driving")).toEqual([
+        expect.objectContaining({ id: "self-driving-weekly", schedule, task: expect.objectContaining({ project: "~/code/app" }) }),
+      ]);
+    }
+  });
+
   test("runs one T3 thread a week in the repo, beside the step that signs Claude Code in to PostHog", () => {
     const { job, plan } = planFor(weekly);
     expect(job).toMatchObject({ id: "self-driving-weekly", runner: "t3", schedule: { every: "1w", weekday: "monday" } });

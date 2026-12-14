@@ -34,15 +34,25 @@ function setup(replies: string[], { draft = {} as Draft, args = [] as string[] }
   return { draft, prompts, output: () => lines.join("\n"), run };
 }
 
-describe("the PostHog pack asks weekly or on demand", () => {
+describe("the PostHog pack asks how often to run", () => {
+  test("changing the cadence updates the same job and keeps unrelated settings", async () => {
+    const draft: Draft = { settings: { "other.key": "keep" } };
+    for (const [choice, cadence] of [["3", "daily"], ["4", "hourly"], ["2", "weekly"]] as const) {
+      const asked = setup([choice, "12", "~/code/app"], { draft });
+      await asked.run(withPack, alwaysOn);
+      expect(draft.workflows).toEqual({ "self-driving-weekly": true });
+      expect(draft.settings).toMatchObject({ "other.key": "keep", "posthog-self-driving.cadence": cadence });
+    }
+  });
+
   test("says plainly what the loop does, and on demand names the skill to run by hand", async () => {
     const asked = setup([""]);
     await asked.run(withPack, alwaysOn);
     expect(asked.prompts).toEqual(["Press ↵ for On demand, or type a number: "]);
-    expect(asked.output()).toContain("? Weekly or on demand?");
-    expect(asked.output()).toContain("It opens draft pull requests only, runs with your own agent and GitHub credentials, and your repo's CI runs on its pushes.");
+    expect(asked.output()).toContain("? How often should Claude Code work your PostHog Inbox?");
+    expect(asked.output()).toContain("Claude Code claims unowned reports in priority order and opens one draft pull request at a time by default.");
     expect(asked.output()).toContain("  1) On demand  You ask Claude Code to run the posthog-self-driving skill. (default)");
-    expect(asked.output()).toContain("  2) Weekly  Each Monday, a T3 thread on your always-on devbox or hub runs it and spends your Claude plan's usage.");
+    expect(asked.output()).toContain("  2) Weekly  Each Monday at 06:00.");
     expect(asked.output()).toContain("  ✓ On demand. To fix a report, ask Claude Code to run the posthog-self-driving skill.");
     expect(asked.draft.workflows ?? {}).toEqual({});
   });
@@ -69,8 +79,8 @@ describe("the PostHog pack asks weekly or on demand", () => {
     const asked = setup([]);
     await asked.run(withPack, noDevbox);
     expect(asked.prompts).toEqual([]);
-    expect(asked.output()).toContain("It opens draft pull requests only");
-    expect(asked.output()).toContain("  ✓ On demand. Weekly needs an always-on devbox or hub, and your Hedge has none. To fix a report, ask Claude Code to run the posthog-self-driving skill. To run it weekly, add a devbox with hedge devbox add, then run hedge setup again.");
+    expect(asked.output()).toContain("one draft pull request at a time by default");
+    expect(asked.output()).toContain("  ✓ On demand. Scheduled runs need an always-on devbox or hub, and your Hedge has none. To fix a report, ask Claude Code to run the posthog-self-driving skill.");
     expect(asked.draft.workflows ?? {}).toEqual({});
   });
 
@@ -113,7 +123,7 @@ describe("hedge setup with the PostHog pack", () => {
     const home = temp.make("home-");
     const result = await hedgeSetup(home, ["--add", "posthog-self-driving", "--plan", "claude"], ["", ""]);
     expect(result.prompts).not.toContain("Press ↵ for On demand, or type a number: ");
-    expect(result.output).toContain("  ✓ On demand. Weekly needs an always-on devbox or hub, and your Hedge has none.");
+    expect(result.output).toContain("  ✓ On demand. Scheduled runs need an always-on devbox or hub, and your Hedge has none.");
     expect(savedAnswers(home).workflows).toEqual({ "context-library": true });
   });
 
@@ -121,7 +131,7 @@ describe("hedge setup with the PostHog pack", () => {
     const home = temp.make("home-");
     const first = await hedgeSetup(home, ["--add", "posthog-self-driving", "--plan", "claude", "--devbox", "node-1"], ["", "", "", "", ""], fakeMachine(home));
     expect(first.prompts).not.toContain("Press ↵ for On demand, or type a number: ");
-    expect(first.output.split("Weekly needs an always-on devbox or hub, and your Hedge has none.").length).toBe(2);
+    expect(first.output.split("Scheduled runs need an always-on devbox or hub, and your Hedge has none.").length).toBe(2);
     const again = await hedgeSetup(home, [], ["2", "12", "~/code/app", "", "", ""], fakeMachine(home));
     expect(again.prompts).toContain("Press ↵ for On demand, or type a number: ");
     expect(await pushedAnswers(home)).toMatchObject({ workflows: { "self-driving-weekly": true }, settings: { "posthog-self-driving.project": "12", "posthog-self-driving.repo": "~/code/app" } });
@@ -130,7 +140,7 @@ describe("hedge setup with the PostHog pack", () => {
   test("asks again once the saved Hedge lists a Linux devbox, also on a machine that set up before it had one", async () => {
     const home = temp.make("home-");
     const first = await hedgeSetup(home, ["--add", "posthog-self-driving", "--plan", "claude"], ["", ""]);
-    expect(first.output).toContain("Weekly needs an always-on devbox or hub, and your Hedge has none.");
+    expect(first.output).toContain("Scheduled runs need an always-on devbox or hub, and your Hedge has none.");
     const answers = join(profilePath(home), "hedge.json");
     writeFileSync(answers, JSON.stringify({ ...savedAnswers(home), devboxes: ["box1"], systems: { box1: "linux" } }, null, 2));
     git(profilePath(home), "commit", "-q", "-am", "add a devbox");

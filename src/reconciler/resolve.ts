@@ -592,6 +592,11 @@ function withProject(job: Owned<PackJob>, plan: Plan, settings: PackSetting[]): 
   const value = task && plan.settings[task.projectSetting];
   const declared = task && settings.find((setting) => setting.key === task.projectSetting);
   if (!task || value === undefined) return [job];
+  if (job.pack === "posthog-self-driving" && job.id === "self-driving-weekly") {
+    const cadence = plan.settings["posthog-self-driving.cadence"];
+    if (cadence === "daily") job = { ...job, schedule: { every: "1d", at: job.schedule.at } };
+    if (cadence === "hourly") job = { ...job, schedule: { every: "1h" } };
+  }
   if (!Array.isArray(value) && declared?.type === "entries") return plan.dropped.push({ pack: job.pack, item: `job ${job.id}`, reason: entriesProblem({ key: task.projectSetting, fields: declared.fields }, value)!, shown: true }), [];
   if (!Array.isArray(value)) return [{ ...job, task: { ...task, project: String(value) } }];
   if (!value.length) return plan.dropped.push({ pack: job.pack, item: `job ${job.id}`, reason: `${task.projectSetting} lists no entry` }), [];
