@@ -63,3 +63,21 @@ test("a shallow checkout cannot publish a bundle that needs missing history", as
   });
   expect(existsSync(out)).toBe(false);
 });
+
+test("a second nightly for the same commit skips publishing", async () => {
+  const { dir, out, build } = await engine();
+  await spawnGit(dir, "tag", "nightly-202612140000");
+  expect(await build("nightly", "nightly-202612140600")).toMatchObject({ exitCode: 0 });
+  expect(existsSync(out)).toBe(false);
+  expect(await build("stable", "v1.2.3")).toMatchObject({ exitCode: 0 });
+});
+
+test("a stable release cannot reuse a tag on a different commit", async () => {
+  const { dir, out, build } = await engine();
+  await spawnGit(dir, "tag", "v1.2.3");
+  await spawnGit(dir, "commit", "--allow-empty", "-qm", "next");
+  expect(await build("stable", "v1.2.3", await spawnGit(dir, "rev-parse", "HEAD"))).toMatchObject({
+    exitCode: 1, stderr: "Release tag v1.2.3 already exists.\n",
+  });
+  expect(existsSync(out)).toBe(false);
+});

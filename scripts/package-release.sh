@@ -21,6 +21,17 @@ if [[ $(git rev-parse --is-shallow-repository) != false ]]; then
   echo "The release needs a full checkout." >&2
   exit 1
 fi
+if [[ $channel == nightly ]]; then
+  tags=$(git tag --points-at "$commit" --list 'nightly-*')
+  if [[ -n $tags ]]; then
+    echo "A nightly already exists for $commit."
+    exit 0
+  fi
+fi
+if git show-ref --verify --quiet "refs/tags/$tag"; then
+  echo "Release tag $tag already exists." >&2
+  exit 1
+fi
 mkdir "$out"
 git bundle create "$out/hedge.bundle" HEAD
 git bundle verify "$out/hedge.bundle" >/dev/null
