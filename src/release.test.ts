@@ -28,6 +28,10 @@ test("legacy installs take the newest stable, then stay on the same major until 
   expect(chooseRelease(available, pin("nightly-202612140600"), "stable").tag).toBe("v2.0.0");
 });
 
+test("a shared profile on an older major cannot undo a local major upgrade", () => {
+  expect(chooseRelease(available, pin("v2.0.0"), undefined, "v1.2.0").tag).toBe("v2.0.0");
+});
+
 test("missing, ambiguous, moved or older releases cannot replace an installed release", () => {
   for (const list of ["", legacy, tags("v1.1.1"), tags("v1.2.0", "v1.2.0"), tags("v1.2.0").replace(commit, "b".repeat(40))])
     expect(() => chooseRelease(list, pin("v1.2.0"))).toThrow();
@@ -80,6 +84,13 @@ test("install binds the workflow, source and bundle to the selected tag before i
   expect(args).toContain("--source-ref refs/heads/main --source-digest " + sha + " --deny-self-hosted-runners");
   expect(await git("rev-parse", "HEAD")).toBe(sha);
   expect(await git("config", "--local", "hedge.release")).toBe("v1.2.3 " + sha);
+});
+
+test("a GitHub CLI without signer digest support stops the update before checkout", async () => {
+  const { run, root, git, old } = await fixture();
+  writeFileSync(join(root, "gh"), "#!/bin/sh\necho --bundle --signer-workflow\n");
+  await expect(run()).rejects.toThrow("GitHub CLI lacks --signer-digest");
+  expect(await git("rev-parse", "HEAD")).toBe(old);
 });
 
 test("malformed or mismatched manifests, rejected attestations and changed bytes leave HEAD unchanged", async () => {

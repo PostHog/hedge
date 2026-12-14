@@ -141,10 +141,25 @@ test("the bootstrap rejects a substituted verifier before it can install any eng
 test("a second ref is ambiguous", () => {
   const box = sandbox("Linux");
   const env = { HEDGE_ENGINE_REPO: "https://github.com/PostHog/hedge.git" };
-  expect(getSh(box, ["--ref", "main", "--ref", "stable"], { env }).code).toBe(1);
+  const result = getSh(box, ["--ref", "main", "--ref", "stable"], { env });
+  expect(result).toMatchObject({ code: 1, output: expect.stringContaining("Give --ref only once.") });
+  expect(existsSync(join(box.home, ".local/share/hedge/engine"))).toBe(false);
 });
 
 test("a remote fork cannot replace the bootstrap source", () => {
   const box = sandbox("Linux");
-  expect(getSh(box, ["--install-only"], { env: { HEDGE_ENGINE_REPO: "https://example.invalid/engine.git" } }).code).toBe(1);
+  const result = getSh(box, ["--install-only"], { env: { HEDGE_ENGINE_REPO: "https://example.invalid/engine.git" } });
+  expect(result).toMatchObject({ code: 1, output: expect.stringContaining("Remote engine installs require verified PostHog/hedge releases.") });
+  expect(existsSync(join(box.home, ".local/share/hedge/engine"))).toBe(false);
+});
+
+test("the bootstrap leaves an unsupported user-installed GitHub CLI untouched", () => {
+  const box = sandbox("Linux");
+  const gh = join(box.home, ".local/bin/gh");
+  mkdirSync(join(box.home, ".local/bin"), { recursive: true });
+  const original = "#!/bin/sh\nexit 1\n";
+  writeFileSync(gh, original, { mode: 0o755 });
+  const result = getSh(box, ["--install-only"], { env: { HEDGE_ENGINE_REPO: "https://github.com/PostHog/hedge.git" } });
+  expect(result).toMatchObject({ code: 1, output: expect.stringContaining("Upgrade ~/.local/bin/gh") });
+  expect(readFileSync(gh, "utf8")).toBe(original);
 });
