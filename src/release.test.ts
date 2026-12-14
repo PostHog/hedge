@@ -1,3 +1,4 @@
+import { spawnAsync } from "./testing/spawn.ts";
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -35,9 +36,9 @@ test("missing, ambiguous, moved or older releases cannot replace an installed re
 
 async function fixture() {
   const root = temp.make("release-");
-  const engine = join(root, "engine");
+  const engine = join(root, ".local/share/hedge/engine");
   const assets = join(root, "assets");
-  mkdirSync(engine);
+  mkdirSync(engine, { recursive: true });
   mkdirSync(assets);
   const git = (...args: string[]) => spawnGit(engine, ...args);
   await git("init", "-q", "-b", "main");
@@ -46,7 +47,7 @@ async function fixture() {
   await git("add", ".");
   await git("commit", "-qm", "old");
   const old = await git("rev-parse", "HEAD");
-  writeFileSync(join(engine, "hedge"), "new");
+  writeFileSync(join(engine, "hedge"), `echo "$*" > "$HOME/applied"\n`);
   await git("commit", "-qam", "new");
   const sha = await git("rev-parse", "HEAD");
   const bundle = join(assets, "hedge.bundle");
@@ -61,10 +62,11 @@ async function fixture() {
   stub("gh", 'echo "$*" > "' + root + '/verify"\ntest -s manifest.sigstore.json');
   await git("tag", "v1.2.3", sha);
   await git("config", `url.${engine}.insteadOf`, "https://github.com/PostHog/hedge.git");
-  const run = () => installRelease(engine, undefined, undefined, { ...Bun.env, HOME: root, PATH: root + ":" + Bun.env.PATH });
+  const env = { ...Bun.env, HOME: root, PATH: root + ":" + Bun.env.PATH };
+  const run = () => installRelease(engine, undefined, undefined, env);
   const signature = join(assets, "manifest.sigstore.json");
   writeFileSync(signature, "fixture");
-  return { run, root, git, write, manifest, old, sha, signature, bundle };
+  return { run, root, git, write, manifest, old, sha, signature, bundle, engine, env };
 }
 
 test("install binds the workflow, source and bundle to the selected tag before it records a pin", async () => {
@@ -97,7 +99,7 @@ test("malformed or mismatched manifests, rejected attestations and changed bytes
 
 test("an interrupted pin write restores the earlier checkout and a retry can finish", async () => {
   const { run, root, git, old, sha } = await fixture();
-  const lock = join(root, "engine/.git/config.lock");
+  const lock = join(root, ".local/share/hedge/engine/.git/config.lock");
   writeFileSync(lock, "");
   await expect(run()).rejects.toThrow("git config");
   expect(await git("rev-parse", "HEAD")).toBe(old);
@@ -113,4 +115,32 @@ test("an empty or duplicate local pin cannot turn into a fresh install", async (
   await git("config", "--add", "hedge.release", "v1.2.0 " + old);
   await expect(run()).rejects.toThrow("Invalid local");
   expect(await git("rev-parse", "HEAD")).toBe(old);
+});
+
+test("the legacy apply handoff verifies stable and later channel switches stay local", async () => {
+  const { git, root, engine, env, manifest, write, sha } = await fixture();
+  await git("remote", "add", "origin", "https://github.com/PostHog/hedge.git");
+  const profile = join(root, "profile");
+  mkdirSync(profile);
+  const answers = JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: [], packs: [], plan: "both", settings: {}, workflows: {} });
+  writeFileSync(join(profile, "hedge.json"), answers);
+  mkdirSync(join(root, ".config/hedge"), { recursive: true });
+  writeFileSync(join(root, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", profileDir: profile }));
+  const cli = (args: string[]) => spawnAsync([process.execPath, "-e", `import { main } from ${JSON.stringify(join(import.meta.dir, "cli.ts"))};
+    process.exitCode = await main(${JSON.stringify(args)}, { home: Bun.env.HOME, engineRoot: process.cwd(), platform: "linux", print: console.log });`], { cwd: engine, env });
+  expect(await cli(["apply", "--profile", profile])).toMatchObject({ exitCode: 0, stdout: expect.stringContaining("migrated to verified v1.2.3") });
+  expect(readFileSync(join(root, "applied"), "utf8")).toBe("apply --profile " + profile + "\n");
+  expect((await cli(["update", "--channel", "main"])).exitCode).toBe(2);
+  const tag = "nightly-202612140600";
+  await git("tag", tag, sha);
+  expect((await cli(["update", "--channel", "nightly"])).exitCode).toBe(1);
+  expect(await git("config", "hedge.release")).toBe("v1.2.3 " + sha);
+  write(manifest.replace("stable v1.2.3", "nightly " + tag));
+  expect((await cli(["update", "--channel", "nightly"])).exitCode).toBe(0);
+  expect(readFileSync(join(root, "verify"), "utf8")).toContain("sign-nightly.yml");
+  expect((await cli(["update"])).stdout).toContain("verified " + tag);
+  write(manifest);
+  expect((await cli(["update", "--channel", "stable"])).exitCode).toBe(0);
+  expect(await git("config", "hedge.release")).toBe("v1.2.3 " + sha);
+  expect(readFileSync(join(profile, "hedge.json"), "utf8")).toBe(answers);
 });

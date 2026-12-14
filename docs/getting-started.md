@@ -35,7 +35,7 @@ Setup needs that command. Then, on your Mac, run this as yourself, not with
 
 ```sh
 export PATH="$HOME/.t3/bin:$PATH"
-curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/9e20f79e8f9547f77e3d7b12ce948fa50e5c6b77/get.sh | sh
+curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/5feaedbebf05eeddfc62e388bfa4223b3dd0589b/get.sh | sh
 ```
 
 When Apple's Command Line Tools are missing, `get.sh` asks macOS
@@ -63,7 +63,7 @@ Open a shell on the VM with `ssh <ssh host>`, and run this as yourself, not
 with `sudo`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/9e20f79e8f9547f77e3d7b12ce948fa50e5c6b77/get.sh | sh
+curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/5feaedbebf05eeddfc62e388bfa4223b3dd0589b/get.sh | sh
 ```
 
 `get.sh` installs the GitHub CLI, Bun, and the `t3` command when they are

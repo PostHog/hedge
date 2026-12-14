@@ -1,3 +1,4 @@
+import { bootstrapRevision, setupRevision } from "../src/setup/defaults.ts";
 import type { Need, PackSetting } from "../src/pack/types.ts";
 
 export type PageWorkflow = { id: string; name: string; sentence: string; needs: Need[]; default: boolean; risk?: string };
@@ -94,7 +95,7 @@ export function setupSplit(data: PromptData, start: Start) {
 export function startPrompt(data: PromptData, start: Start) {
   const { first, later } = setupSplit(data, start);
   return [
-    `Set up Hedge with me. Read https://raw.githubusercontent.com/${data.engineRepo}/0bd447cec419d43b293a88e8580624c2aeb3d961/SETUP.md and follow it step by step.`,
+    `Set up Hedge with me. Read https://raw.githubusercontent.com/${data.engineRepo}/${setupRevision}/SETUP.md and follow it step by step.`,
     macLine,
     "",
     promptLabels.intro,
@@ -109,7 +110,7 @@ export const startStatus = (data: PromptData, start: Start) => {
   return `The prompt now sets up ${titles.length ? listed(titles) : "no pack"} first.`;
 };
 
-export const installLine = (engineRepo: string) => `curl -fsSL https://raw.githubusercontent.com/${engineRepo}/9e20f79e8f9547f77e3d7b12ce948fa50e5c6b77/get.sh | sh`;
+export const installLine = (engineRepo: string) => `curl -fsSL https://raw.githubusercontent.com/${engineRepo}/${bootstrapRevision}/get.sh | sh`;
 
 export const installCommand = (selected: string[]) => `hedge packs ${selected.map((name) => `--add ${name}`).join(" ")}`;
 
@@ -139,7 +140,7 @@ export function installPrompt(data: PromptData, picks: string[]) {
   const named = installNames(data, picks);
   const packs = data.packs.filter((pack) => named.includes(pack.name));
   if (!named.length) return "";
-  const guide = `https://raw.githubusercontent.com/${data.engineRepo}/0bd447cec419d43b293a88e8580624c2aeb3d961/SETUP.md`;
+  const guide = `https://raw.githubusercontent.com/${data.engineRepo}/${setupRevision}/SETUP.md`;
   const notes = packs.filter((pack) => pack.setupNote);
   const steps = [
     findWhere(data, named, guide, notes.length > 0),

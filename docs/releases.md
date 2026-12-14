@@ -53,6 +53,10 @@ verified client that trusts the new signer through the old signing workflow.
 
 ## Install and update
 
+Use a merge commit for the installer and signer changes. A squash or
+rebase can leave the pinned files outside the history of the main branch.
+The full-history CI job checks that the pinned files match the tested ones.
+
 The one-line command in the README pins the bootstrap to a full commit ID.
 Use a copy of that command you trust. A link to the default branch can
 change before the first byte runs. The bootstrap checks the SHA-256 of
@@ -67,8 +71,9 @@ The verification needs network access to the Sigstore trust roots.
 New machines follow stable. An old tracking client takes one last update
 from main using its old code. The apply step starts the new updater. It
 selects the newest stable release and records the verified tag and commit
-in the local engine checkout. It leaves the shared profile alone. If no
-eligible release exists, the update stops and the next run retries.
+in the local engine checkout. It leaves the shared profile alone. While only the old
+unsigned release exists, the handoff applies the installed engine and
+the next update retries. A failed verification stops the update.
 The first stable release must include this updater. Do not direct users
 to the new install command until that release has passed verification.
 The older v1.0.0 release has no signed assets and is ineligible.

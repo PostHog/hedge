@@ -7,7 +7,7 @@ import { branchRef, sourceCache, unpinnedSources, withoutUserinfo } from "./pack
 import { gatedSource, trustClassOf, vouchFor, type ExemptSources, type SourceGate, type Vouch } from "./pack/source-gate.ts";
 import { normalizeRepoKey } from "./pack/source-policy.ts";
 import { anchoredProfileSource, gitValue } from "./profile/profile-source.ts";
-import { defaultSources } from "./setup/defaults.ts";
+import { defaultSources, profileRelease } from "./setup/defaults.ts";
 import { teamSources } from "./setup/signins.ts";
 import { cannotTell } from "./pack/types.ts";
 import type { AvailableSource, CatalogEntry, FetchedSource, Finding, KnownMachine, LoadedPack, Plan, Profile, ProfileFile, Report, SourceOrigin, SourceRef } from "./pack/types.ts";
@@ -18,7 +18,9 @@ import { apply, check, filesAdapter, humanStepsLeft, type Adapter, type Issuer, 
 import { refresh } from "./refresh.ts";
 import { listedPack, resolve, undoSettings } from "./reconciler/resolve.ts";
 import { undoingPack, undoVariable } from "./reconciler/ledger.ts";
-import { readNotice, update } from "./update.ts";
+import { installRelease, AwaitingFirstRelease } from "./release.ts";
+import { promptlessGitEnv } from "./repo-env.ts";
+import { officialEngine, readNotice, update } from "./update.ts";
 import { setup, type SetupOptions } from "./setup/setup.ts";
 import { ttyTerminal, type Terminal } from "./setup/terminal.ts";
 import { FlagError } from "./setup/flags.ts";
@@ -121,7 +123,6 @@ export async function main(argv: string[], options: CliOptions): Promise<number>
   try {
     if (command === "import-fleet") return await bringOverFleet(options);
     if (command === "retire-fleet") return await retireFleet(rest, options);
-    if (command === "apply" && rest.length === 2 && rest[0] === "--profile" && await needsReleaseMigration(options, rest[1]!)) return await runUpdate([], options);
     if (command === "apply" || command === "doctor") return await reconcile(command, rest, options);
     if (command === "update") return await runUpdate(rest, options);
     if (command === "refresh") return await runRefresh(rest, options);
@@ -249,6 +250,10 @@ async function reconcile(command: "apply" | "doctor", args: string[], options: C
   const holds = () => fleetOf(options).holds(options.home, options.platform);
   const held = await holds();
   if (held.length && !preview) return printReport({ ok: false, actions: [], findings: held, humanLeft: [] }, command, options.print, false), 1;
+  if (!preview && flags.profile) {
+    const migrated = await migrateRelease(options, flags.profile, args);
+    if (migrated !== undefined) return migrated;
+  }
   const { plan, sources, vouch, remember } = await loadPlan(options, flags.profile, { fetch: !preview, inherit: preview }).catch((error: unknown) => {
     printFindings(held, options.print);
     throw error;
@@ -324,12 +329,23 @@ async function change(command: keyof typeof changes | "hub", args: string[], opt
 
 const asksHelp = (args: string[]) => args.length === 1 && (args[0] === "--help" || args[0] === "-h");
 
-async function needsReleaseMigration(options: CliOptions, profileDir: string) {
-  if (options.engineRoot !== join(options.home, ".local/share/hedge/engine")) return false;
-  if (await gitValue(options.engineRoot, "config", "--local", "--get", "hedge.release")) return false;
-  const origin = await gitValue(options.engineRoot, "config", "--local", "--get", "remote.origin.url");
-  if (!origin || !/^(?:https:\/\/|ssh:\/\/git@|git@)github\.com[:/]PostHog\/hedge(?:\.git)?\/?$/i.test(origin)) return false;
-  return (await loadMachine(options.home))?.profileDir === profileDir;
+async function migrateRelease(options: CliOptions, profile: string, args: string[]) {
+  const dir = options.engineRoot;
+  if (dir !== join(options.home, ".local/share/hedge/engine")) return;
+  if (await gitValue(dir, "config", "--local", "--get", "hedge.release")) return;
+  if (!officialEngine(await gitValue(dir, "config", "--local", "--get", "remote.origin.url") ?? "")) return;
+  const saved = (await loadMachine(options.home))?.profileDir;
+  if (!saved || resolvePath(hedgeProfile(options, saved)) !== resolvePath(profile)) return;
+  const ref = profileRelease((await loadProfile(profile)).engine);
+  try {
+    const release = await installRelease(dir, undefined, ref === "stable" ? undefined : ref, promptlessGitEnv());
+    options.print(`Engine migrated to verified ${release.tag}.`);
+  } catch (error) {
+    if (!(error instanceof AwaitingFirstRelease)) throw error;
+    options.print("Waiting for the first verified stable release. Applying the installed engine.");
+    return;
+  }
+  return Bun.spawn(["sh", join(dir, "hedge"), "apply", ...args], { stdio: ["inherit", "inherit", "inherit"], env: { ...Bun.env, HOME: options.home } }).exited;
 }
 
 async function runUpdate(args: string[], options: CliOptions) {

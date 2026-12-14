@@ -66,6 +66,24 @@ jobs:
           git merge-base --is-ancestor "$pin" HEAD
           git diff --exit-code "$pin" HEAD -- .github/workflows/sign-*.yml .github/actions/publish scripts/package-release.sh
       - run: sh scripts/install-gitleaks.sh "$HOME/.local/bin" && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Check that the pinned installer and verifier match the tested files
+        run: |
+          bootstrap=$(sed -n 's/^export const bootstrapRevision = "\(.*\)";/\1/p' src/setup/defaults.ts)
+          guide=$(sed -n 's/^export const setupRevision = "\(.*\)";/\1/p' src/setup/defaults.ts)
+          client=$(sed -n 's|.*engine_slug/\([a-f0-9]*\)/src"$|\1|p' get.sh)
+          for pin in "$bootstrap" "$guide" "$client"; do
+            [[ $pin =~ ^[a-f0-9]{40}$ ]]
+            git merge-base --is-ancestor "$pin" HEAD
+          done
+          git diff --exit-code "$client" HEAD -- src/release.ts src/lock.ts
+          git diff --exit-code "$bootstrap" HEAD -- get.sh
+          git diff --exit-code "$guide" HEAD -- SETUP.md
+          for script in src/release.ts src/lock.ts; do
+            grep -Fq "$(sha256sum "$script" | cut -c1-64)" get.sh
+          done
+          for file in README.md SETUP.md templates/profile/install.sh docs/getting-started.md packs/base/hooks/run.sh; do
+            grep -Fq "/$bootstrap/get.sh" "$file"
+          done
       - name: Pick the base commit
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}

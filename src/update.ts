@@ -7,7 +7,7 @@ import { checkParents } from "./files/install.ts";
 import { refuseLegacyPath } from "./legacy.ts";
 import { repoUrl, withoutUserinfo } from "./pack/sources.ts";
 import type { ProfileFile } from "./pack/types.ts";
-import { engineRepo } from "./setup/defaults.ts";
+import { engineRepo, profileRelease } from "./setup/defaults.ts";
 import { promptlessGitEnv } from "./repo-env.ts";
 import { addedEntries, whatChanged } from "./whats-new.ts";
 
@@ -50,10 +50,9 @@ async function moveEngine(options: UpdateOptions) {
   if (!origin) return 1;
   if (!(await stateFolderReady(options))) return 1;
   const before = (await git(options.engineDir, "rev-parse", "HEAD")).out;
-  const local = origin.url.startsWith("/") || origin.url.startsWith("file:///");
-  if (!local) {
-    const ref = options.engine.ref;
-    const floor = options.engine.channel === "track" || ref === "main" || ref === "stable" ? undefined : ref;
+  if (!localEngine(origin.url)) {
+    const ref = profileRelease(options.engine);
+    const floor = ref === "stable" ? undefined : ref;
     try {
       const release = await installRelease(options.engineDir, options.channel, floor, promptlessGitEnv());
       options.print(`Engine is at verified ${release.tag}.`);
@@ -104,7 +103,9 @@ async function pullProfile(options: UpdateOptions) {
 
 const formerEngines = new Set(["posthog/fleet-engine", "silthus/fleet-engine"]);
 const githubRepo = (url: string) => url.match(/^(?:https:\/\/|ssh:\/\/git@|git@)github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i)?.slice(1, 3).join("/").toLowerCase();
-const namesThisEngine = (wanted: string, origin: string) => formerEngines.has(githubRepo(wanted) ?? "") && githubRepo(origin) === engineRepo.toLowerCase();
+export const officialEngine = (url: string) => githubRepo(url) === engineRepo.toLowerCase();
+const localEngine = (url: string) => url.startsWith("/") || url.startsWith("file:///");
+const namesThisEngine = (wanted: string, origin: string) => formerEngines.has(githubRepo(wanted) ?? "") && officialEngine(origin);
 
 type Origin = { url: string; switched: boolean; exists: boolean };
 
@@ -114,9 +115,8 @@ async function ready(options: UpdateOptions): Promise<false | Origin> {
   if (status.out) return options.print(`hedge update: ${options.engineDir} has local changes. Save them elsewhere and remove them, then run hedge update again.`), false;
   const wanted = repoUrl(options.engine.repo);
   const origin = await git(options.engineDir, "config", "--get", "remote.origin.url");
-  const local = (url: string) => url.startsWith("/") || url.startsWith("file:///");
-  const official = githubRepo(wanted) === engineRepo.toLowerCase() || namesThisEngine(wanted, origin.out);
-  if (!official && !(local(wanted) && local(origin.out) && !options.channel)) {
+  const official = officialEngine(wanted) || namesThisEngine(wanted, origin.out);
+  if (!official && !(localEngine(wanted) && localEngine(origin.out) && !options.channel)) {
     options.print("hedge update: could not fetch the engine. Remote engines need verified PostHog/hedge releases.");
     return false;
   }

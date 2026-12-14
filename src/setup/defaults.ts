@@ -1,7 +1,10 @@
-import type { AiPlan, SourceRef } from "../pack/types.ts";
+import type { AiPlan, ProfileFile, SourceRef } from "../pack/types.ts";
 import type { Machine } from "./commands.ts";
 
 export const engineRepo = "PostHog/hedge";
+export const bootstrapRevision = "5feaedbebf05eeddfc62e388bfa4223b3dd0589b";
+export const setupRevision = "ad2f68a8bbd61d438a9951ac78b4a7da3a1735f7";
+export const profileRelease = (engine: ProfileFile["engine"]) => engine.channel === "track" || ["main", "v1.0.0"].includes(engine.ref) ? "stable" : engine.ref;
 
 export const ownDevboxPacks = ["posthog"];
 
