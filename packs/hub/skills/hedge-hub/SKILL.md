@@ -27,9 +27,8 @@ change in the profile, push it, and roll it out from the hub.
 ## Roll out a change
 
 1. **Push.** Commit the profile change in the profile checkout and push it.
-   An engine change needs no commit here: it reaches a machine through
-   `hedge update` once it is on the engine's main branch, or in a release for
-   the release channel. Done when `git status` in the profile checkout is
+   For an engine change, wait for a verified stable release. A machine
+   that opted into nightly takes the next verified nightly instead. Done when `git status` in the profile checkout is
    clean and its branch matches its remote.
 2. **Hub.** Run `hedge update`, then `hedge doctor`. Done when both exit 0.
 3. **Devboxes.** For each devbox in turn, run the same two commands in a

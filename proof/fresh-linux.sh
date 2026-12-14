@@ -526,7 +526,7 @@ if [ -n "$source_engine" ]; then
   url="file://$work/get.sh"
   note "local mode: get.sh and the engine come from a local copy at $commit (ref $ref)"
 else
-  url="https://raw.githubusercontent.com/PostHog/hedge/$ref/get.sh"
+  url="https://raw.githubusercontent.com/PostHog/hedge/9e20f79e8f9547f77e3d7b12ce948fa50e5c6b77/get.sh"
   note "public mode: get.sh and the engine come from $url"
 fi
 get_args=

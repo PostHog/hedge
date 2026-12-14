@@ -557,11 +557,10 @@ async function startFiles(dir: string, context: ProfileContext, sharedWith: stri
   await write("README.md", (path) => writeFile(path, profileGuide(context.packs(), sharedWith)));
 }
 
-/** The engine ref this profile pins: the release tag the engine runs on, or main on the track channel. */
 async function enginePin({ machine, engineRoot }: ProfileContext): Promise<ProfileFile["engine"]> {
   const refs = await machine.exec(releaseRefsAtHead(engineRoot));
   const ref = refs.code === 0 ? releaseIn(refs.output) : undefined;
-  return ref ? { repo: engineRepo, ref, channel: "release" } : { repo: engineRepo, ref: "main", channel: "track" };
+  return { repo: engineRepo, ref: ref ?? "stable", channel: "release" };
 }
 
 async function git(machine: Machine, dir: string, ...args: string[]) {

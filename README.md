@@ -31,7 +31,7 @@ Lessons: [What Hedge is](https://posthog.github.io/hedge/learn/what-hedge-is/) Â
    [open it in T3 Code](https://app.t3.codes/new?prompt=Set%20up%20Hedge%20with%20me.%20Read%20https%3A%2F%2Fraw.githubusercontent.com%2FPostHog%2Fhedge%2Fmain%2FSETUP.md%20and%20follow%20it%20step%20by%20step.%0AWhere%20Hedge%20runs%3A%20this%20Mac):
 
    ```text
-   Set up Hedge with me. Read https://raw.githubusercontent.com/PostHog/hedge/main/SETUP.md and follow it step by step.
+   Set up Hedge with me. Read https://raw.githubusercontent.com/PostHog/hedge/0bd447cec419d43b293a88e8580624c2aeb3d961/SETUP.md and follow it step by step.
    Where Hedge runs: this Mac
    ```
 
@@ -118,8 +118,16 @@ yet.
 
 ## Status
 
-Hedge is early. No release is tagged yet, so `get.sh` installs `main`. On
-every pull request, CI runs the install, `hedge setup`, and `hedge doctor` as
+The commands below pin the bootstrap to a reviewed commit. It verifies
+the signed release manifest, bundle checksum and engine commit. An update
+stops if it cannot verify a release. See [releases](docs/releases.md).
+
+Run `hedge update` to stay on the same stable major version. Run
+`hedge update --channel nightly` to try a build every six hours when the
+code changes. Run `hedge update --channel stable` to take the latest
+stable version on this machine.
+
+On every pull request, CI runs the install, `hedge setup`, and `hedge doctor` as
 a new Linux user, and the install and `hedge setup` on a fresh macOS runner.
 The real sign-ins, T3 Connect, a real Mac, and a live Linux VM need a
 person, so CI does not prove them yet. The [changelog](CHANGELOG.md)
@@ -136,7 +144,7 @@ jobs and installs nothing.
 
 ```sh
 export PATH="$HOME/.t3/bin:$PATH"
-curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh
+curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/9e20f79e8f9547f77e3d7b12ce948fa50e5c6b77/get.sh | sh
 ```
 
 **On any Linux VM**, x64 or arm64, with `curl`, `git`, `tar`, `sha256sum`,
@@ -145,7 +153,7 @@ you log out, an administrator runs `sudo loginctl enable-linger <your user>`
 once.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh
+curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/9e20f79e8f9547f77e3d7b12ce948fa50e5c6b77/get.sh | sh
 ```
 
 [`get.sh`](get.sh) installs the GitHub CLI and Bun when they are missing,

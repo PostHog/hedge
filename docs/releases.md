@@ -11,12 +11,14 @@ a commit that already has a nightly tag. Both jobs start disabled.
    Enable **Prevent self-review** and disable administrator bypass. Have
    another maintainer available to approve the run. A new environment
    has no required reviewers until you configure them.
-2. Restrict creation, updates and deletion of release tags to the release
-   process. Enable immutable releases. Do not give the entire GitHub
-   Actions app a tag ruleset exception and assume it protects one workflow.
-   Older clients trust version tags without checking any signature until
-   they run the updated installer or updater. The first stable release
-   must contain the verified updater. Treat its tag as a deployment.
+2. Enable immutable releases and block updates and deletion of release
+   tags. The default Actions token can create a tag. A tag creation rule
+   that exempts the GitHub Actions app applies to all workflows. It cannot
+   limit creation to the release job. A writer can still create a version
+   tag that old clients would install without verifying it. Check for old
+   clients that follow tags and pause their scheduled updates until they
+   can run the pinned installer. Keep creation blocked during this step.
+   Do not enable release jobs until the verified client has landed.
 3. Confirm the signing workflows in `release.yml` point to the reviewed
    commit and the installer trusts the same commit. Keep that commit in
    the repository history. Use a merge commit to land changes to the signer.
@@ -48,3 +50,38 @@ Unset the variable for the affected channel and cancel any run in progress.
 This leaves existing releases available. Ship a fix under a new version.
 Never move an existing tag. Before changing a signer pin, distribute a
 verified client that trusts the new signer through the old signing workflow.
+
+## Install and update
+
+The one-line command in the README pins the bootstrap to a full commit ID.
+Use a copy of that command you trust. A link to the default branch can
+change before the first byte runs. The bootstrap checks the SHA-256 of
+the release verifier and its lock helper before it runs either file.
+
+The verifier uses GitHub CLI to check the manifest against the expected
+signing workflow, its revision, the source commit and the main branch.
+It rejects self-hosted runners. It checks the Git bundle checksum and
+commit before checkout. Use a current GitHub CLI with attestation support.
+The verification needs network access to the Sigstore trust roots.
+
+New machines follow stable. An old tracking client takes one last update
+from main using its old code. The apply step starts the new updater. It
+selects the newest stable release and records the verified tag and commit
+in the local engine checkout. It leaves the shared profile alone. If no
+eligible release exists, the update stops and the next run retries.
+The first stable release must include this updater. Do not direct users
+to the new install command until that release has passed verification.
+The older v1.0.0 release has no signed assets and is ineligible.
+
+Run `hedge update` to take fixes within the installed major version.
+Run `hedge update --channel nightly` on one machine to try nightly builds.
+Run `hedge update --channel stable` to return to the latest stable release
+or accept a new major version. A failed switch leaves the previous choice.
+
+Existing profile repositories may have a copy of an older `install.sh`.
+Before using one as dotfiles on another machine, compare it with
+`templates/profile/install.sh` from the verified checkout. Replace the old
+bootstrap link and keep any custom steps. Profile pulls, approved external
+pack sources and third-party tools have their own trust policies. Remote
+engine forks cannot use the official release channel. Use a separate local
+checkout for development.

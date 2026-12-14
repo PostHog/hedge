@@ -75,7 +75,7 @@ export async function profileForBox(machine: Machine, profileDir: string | undef
   const origin = await machine.exec(["git", "-C", profileDir, "config", "--get", "remote.origin.url"]);
   if (origin.code !== 0) throw new Error(`${profileDir} has no origin to clone on the devbox`);
   const { engine } = await loadProfile(profileDir);
-  return { url: origin.output.trim(), engineRef: engine.channel === "track" ? "main" : engine.ref };
+  return { url: origin.output.trim(), engineRef: engine.channel === "track" || engine.ref === "main" || engine.ref === "v1.0.0" ? "stable" : engine.ref };
 }
 
 /** Asks which SSH host is the devbox, or takes it from --devbox. Skipping leaves a plan for this machine only. */
@@ -150,7 +150,7 @@ function auto(host: string, id: string, title: string, minutes: number, terminal
 /** Installs Hedge on the devbox and names it by the SSH host this machine reaches it by, the name the profile lists it by. */
 async function install(box: Machine, host: string, context: DevboxContext) {
   const { engineRef } = await context.profile();
-  const getSh = `https://raw.githubusercontent.com/${engineRepo}/${engineRef}/get.sh`;
+  const getSh = `https://raw.githubusercontent.com/${engineRepo}/9e20f79e8f9547f77e3d7b12ce948fa50e5c6b77/get.sh`;
   await nameBox(box, host);
   const hedgeOnly = `{ grep -qF '/.local/share/hedge/engine' "$installer" || { rm -f "$installer"; exit ${refused}; }; }`;
   const download = `installer=$(mktemp) && { curl -fsSL ${quote(getSh)} -o "$installer" && ${hedgeOnly} && sh "$installer" --ref ${quote(engineRef)} --install-only; s=$?; rm -f "$installer"; exit $s; }`;
