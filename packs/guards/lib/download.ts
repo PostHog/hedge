@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { withDirectories } from "./directories.ts";
-import { pipelinesIn, shellInput, shells, type Command } from "./shell-words.ts";
+import { pipelinesIn, shellInput, shells, type Command } from "../../base/lib/shell-words.ts";
 
 const downloaders = new Set(["curl", "wget"]);
 const stdinInterpreters = new Set(["python", "python3", "node", "bun", "deno", "perl", "ruby", "php", "pwsh"]);

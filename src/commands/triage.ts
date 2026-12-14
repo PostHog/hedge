@@ -80,7 +80,7 @@ export async function triageReport(context: TriageContext, snapshot: Snapshot, n
   ]);
   const ownRepo = defaultProfileRepo(ownOrigin);
   const known = knownNames(context.hostname, snapshot, gitName, origin, ownRepo);
-  const clean = (text: string) => redact(text, context.home, known);
+  const clean = (text: string) => redact(scrubHeld(text), context.home, known);
   const described = note?.trim() ? clean(note.trim()) : "Not described.";
   const facts = clean([...setupLines(machine, failure, timings), "", "## Versions", "", ...versions].join("\n"));
   const checked = clean(doctor.map(scrubUnpinnedAdvisory).join("\n")).split("\n");
@@ -173,6 +173,12 @@ function scrubUnpinnedAdvisory(line: string): string {
     /^(\s*Note: The pack source )([a-z0-9][a-z0-9-]*)( is not pinned to a commit SHA\. Pin its ref in hedge\.json, so each apply loads the same packs, even offline\.)$/,
     (match, prefix, name, suffix) => (publicSourceNames.has(name) ? match : `${prefix}<private source>${suffix}`),
   );
+}
+
+const heldLine = /^(\s*(?:To do|Note|Fix): ).*Hedge holds.*$/;
+
+function scrubHeld(text: string): string {
+  return text.split("\n").map((line) => line.replace(heldLine, "$1Hedge holds a pack source outside your defaults, team, and profile until someone approves it.")).join("\n");
 }
 
 function knownNames(hostname: string, { machine, profile, sources }: Snapshot, gitName: string | undefined, origin: string | undefined, ownRepo: string | undefined): KnownName[] {

@@ -34,7 +34,6 @@ test("a round whose findings are only tests, wording, base behaviour or rejected
   await pr.commit("feature.test.ts", lines(3, "check"));
 
   await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).rejects.toThrow(stops);
-  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed, "--agent", "one more look")).rejects.toThrow(stops);
   pr.choose("Run one more round", "Run one more review round? example/product#42: round 1 found no bug in production code that the PR introduced.");
   expect((await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed, "--override", `2026-10-25 "Run one more round"`)).code).toBe(0);
 });

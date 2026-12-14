@@ -1,0 +1,56 @@
+{
+  "position": 66,
+  "visibility": "local",
+  "sourceThreadId": "mcp:00000000-0000-4000-8000-000000000001",
+  "sourceItemId": "turn-item:runtime-request:runtime-request%3Aprovider%3AclaudeAgent%3Aprovider-turn%3Aprovider-turn%253Aprovider%253AclaudeAgent%253Anative-turn%253Aturn%25253Arun-attempt%25253Arun%25253Arun%2525253Athread%2525253Amcp%252525253A00000000-0000-4000-8000-000000000001%2525253Aordinal%2525253A298%25253Aattempt%25253A1%3Anative-request%3Atoolu_00000000000000000000000000%3A00000000-0000-4000-8000-000000000002",
+  "item": {
+    "id": "turn-item:runtime-request:runtime-request%3Aprovider%3AclaudeAgent%3Aprovider-turn%3Aprovider-turn%253Aprovider%253AclaudeAgent%253Anative-turn%253Aturn%25253Arun-attempt%25253Arun%25253Arun%2525253Athread%2525253Amcp%252525253A00000000-0000-4000-8000-000000000001%2525253Aordinal%2525253A298%25253Aattempt%25253A1%3Anative-request%3Atoolu_00000000000000000000000000%3A00000000-0000-4000-8000-000000000002",
+    "threadId": "mcp:00000000-0000-4000-8000-000000000001",
+    "runId": "run:thread:mcp%3A00000000-0000-4000-8000-000000000001:ordinal:298",
+    "nodeId": "node:runtime-request:runtime-request%3Aprovider%3AclaudeAgent%3Aprovider-turn%3Aprovider-turn%253Aprovider%253AclaudeAgent%253Anative-turn%253Aturn%25253Arun-attempt%25253Arun%25253Arun%2525253Athread%2525253Amcp%252525253A00000000-0000-4000-8000-000000000001%2525253Aordinal%2525253A298%25253Aattempt%25253A1%3Anative-request%3Atoolu_00000000000000000000000000%3A00000000-0000-4000-8000-000000000002",
+    "providerThreadId": "provider-thread:provider:claudeAgent:native-thread:pending%3Arun%3Athread%3Amcp%253A00000000-0000-4000-8000-000000000001%3Aordinal%3A1",
+    "providerTurnId": "provider-turn:provider:claudeAgent:native-turn:turn%3Arun-attempt%3Arun%3Arun%253Athread%253Amcp%25253A00000000-0000-4000-8000-000000000001%253Aordinal%253A298%3Aattempt%3A1",
+    "nativeItemRef": {
+      "driver": "claudeAgent",
+      "nativeId": "toolu_00000000000000000000000000",
+      "strength": "strong"
+    },
+    "parentItemId": null,
+    "ordinal": 298000039,
+    "status": "completed",
+    "title": null,
+    "startedAt": "2026-12-07T10:00:00.000Z",
+    "completedAt": "2026-12-07T10:05:00.000Z",
+    "updatedAt": "2026-12-07T10:05:00.000Z",
+    "type": "user_input_request",
+    "requestId": "runtime-request:provider:claudeAgent:provider-turn:provider-turn%3Aprovider%3AclaudeAgent%3Anative-turn%3Aturn%253Arun-attempt%253Arun%253Arun%25253Athread%25253Amcp%2525253A00000000-0000-4000-8000-000000000001%25253Aordinal%25253A298%253Aattempt%253A1:native-request:toolu_00000000000000000000000000:00000000-0000-4000-8000-000000000002",
+    "questions": [
+      {
+        "id": "QUESTION",
+        "header": "Pack source",
+        "question": "QUESTION",
+        "options": [
+          {
+            "label": "Approve pack source",
+            "description": "APPROVE"
+          },
+          {
+            "label": "Cancel",
+            "description": "CANCEL"
+          }
+        ],
+        "multiSelect": false
+      }
+    ],
+    "questionAnswer": {
+      "requestId": "runtime-request:provider:claudeAgent:provider-turn:provider-turn%3Aprovider%3AclaudeAgent%3Anative-turn%3Aturn%253Arun-attempt%253Arun%253Arun%25253Athread%25253Amcp%2525253A00000000-0000-4000-8000-000000000001%25253Aordinal%25253A298%253Aattempt%253A1:native-request:toolu_00000000000000000000000000:00000000-0000-4000-8000-000000000002",
+      "questionTextById": {
+        "QUESTION": "QUESTION"
+      },
+      "answers": {
+        "QUESTION": "Approve pack source"
+      },
+      "attachmentsByQuestionId": {}
+    }
+  }
+}

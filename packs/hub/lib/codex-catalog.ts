@@ -15,6 +15,7 @@ export const ultrafastModels = ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "
 export const earlyModels: Record<string, { from: string; name: string; plans: string[] }> = {
   "gpt-6.2-sol": { from: "gpt-6.1-sol", name: "GPT-6.2-Sol", plans: ["codex-pro"] },
   "gpt-6.2-astra": { from: "gpt-6-astra", name: "GPT-6.2-Astra", plans: ["codex-pro"] },
+  "claude-mythos-5-2": { from: "claude-fable-5-2", name: "Claude Mythos 5.2", plans: ["claude"] },
 };
 const ultrafast = { id: "ultrafast", name: "Ultrafast", description: "Even faster, more expensive" };
 const refreshEvery = 3 * 3_600_000;
@@ -25,15 +26,15 @@ type Registry = Record<string, unknown>;
 type Early = [string, { from: string; name: string }][];
 export type CatalogRefresh = { path: string; registryPath?: string; fetch: Fetch; now(): number; log(line: string): void; force?: boolean };
 
-const withEarly = (models: Model[], key: string, early: Early, displayName: (name: string) => string) =>
-  models.flatMap((model): Model[] => [...early.filter(([, { from }]) => from === model[key]).map(([id, { name }]) => ({ ...model, [key]: id, display_name: displayName(name) })), model]);
+const withEarly = (models: Model[], key: string, early: Early, copy: (model: Model, name: string) => Model) =>
+  models.flatMap((model): Model[] => [...early.filter(([, { from }]) => from === model[key]).map(([id, { name }]) => ({ ...copy(model, name), [key]: id })), model]);
 
 export function servedCatalog(raw: unknown): Catalog {
   const catalog = raw as Partial<Catalog> | null;
   if (!catalog || !Array.isArray(catalog.models) || catalog.models.length === 0) throw new Error("the catalog lists no models");
   const listed = new Set(catalog.models.map((model) => String(model.slug)));
   const early = Object.entries(earlyModels).filter(([slug, { from }]) => !listed.has(slug) && listed.has(from));
-  const models = withEarly(catalog.models, "slug", early, (name) => name).map((model) => {
+  const models = withEarly(catalog.models, "slug", early, (model, name) => ({ ...model, display_name: name })).map((model) => {
     if (!ultrafastModels.includes(String(model.slug))) return model;
     const tiers = Array.isArray(model.service_tiers) ? (model.service_tiers as Array<{ id?: unknown }>) : [];
     return tiers.some((tier) => tier.id === ultrafast.id) ? model : { ...model, service_tiers: [...tiers, ultrafast] };
@@ -46,11 +47,11 @@ export function servedRegistry(raw: unknown): Registry {
   const plans = registry ? Object.keys(registry).filter((key) => key.startsWith("codex-") && Array.isArray(registry[key])) : [];
   if (!registry || plans.length === 0) throw new Error("the registry lists no Codex plans");
   const served: Registry = { ...registry };
-  for (const plan of plans) {
+  for (const plan of Object.keys(registry).filter((key) => Array.isArray(registry[key]))) {
     const models = registry[plan] as Model[];
     const listed = new Set(models.map((model) => String(model.id)));
     const early = Object.entries(earlyModels).filter(([id, model]) => model.plans.includes(plan) && !listed.has(id) && listed.has(model.from));
-    served[plan] = withEarly(models, "id", early, (name) => name.replace(/-/g, " "));
+    served[plan] = withEarly(models, "id", early, ({ description: _, ...model }, name) => ({ ...model, display_name: name.replace(/-/g, " ") }));
   }
   return served;
 }

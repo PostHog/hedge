@@ -71,6 +71,7 @@ test("install on the hub downloads the pinned release, checks it, and writes a l
   expect(calls.some((call) => call.startsWith("install -m 0755 ") && call.endsWith(join(dataDir(home), "cli-proxy-api")))).toBe(true);
   const config = readFileSync(join(dataDir(home), "config.yaml"), "utf8");
   expect(config.split("\n")[0]).toBe("# Managed by Hedge CLI proxy.");
+  expect(config).toContain(`routing:\n  strategy: "fill-first"\n  session-affinity: true\n  session-affinity-ttl: "1h"\n  force-model-prefix: true\n`);
   for (const line of ['host: "127.0.0.1"', "port: 8317", "  allow-remote: false", "  disable-control-panel: true", `  - "${clientKey}"`, '  strategy: "fill-first"', "  session-affinity: true", "usage-statistics-enabled: true", "redis-usage-queue-retention-seconds: 3600", `auth-dir: "${join(dataDir(home), "auth")}"`]) expect(config).toContain(`${line}\n`);
   expect(Bun.YAML.parse(config)).toMatchObject({ "usage-statistics-enabled": true, "redis-usage-queue-retention-seconds": 3600 });
   const unit = readFileSync(unitFile(home), "utf8");
@@ -217,6 +218,17 @@ test("the doctor passes with enough of your own subscriptions, and prints how to
   expect(doctor.printed.join("\n")).toContain(`Connect devbox-1: ssh devbox-1 'sh "$HOME/.local/share/hedge/engine/hedge" cli-proxy connect && sh "$HOME/.local/share/hedge/engine/hedge" apply' < ~/.config/hedge/cli-proxy.key`);
   expect(doctor.printed.join("\n")).not.toContain("box-lane");
   expect(doctor.printed.join("\n")).not.toContain(clientKey);
+});
+
+test("the doctor tells each Mac member to fetch the key from the hub over SSH itself, since the hub never dials a Mac, and holds no key", async () => {
+  const { machine, home } = hubMachine();
+  await cliProxy("install", machine);
+  const doctor = hubMachine({ home, macMembers: { hub: "hub-1", names: ["laptop"] } });
+  expect(await cliProxy("doctor", doctor.machine)).toBe(0);
+  const lines = doctor.printed.join("\n");
+  expect(lines).toContain(`Connect laptop: on that Mac, run ssh -x -o ForwardAgent=no -o ClearAllForwardings=yes hub-1 'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`);
+  expect(lines).not.toContain("ssh laptop");
+  expect(lines).not.toContain(clientKey);
 });
 
 const login = (home: string, agent: string) => `${join(dataDir(home), "cli-proxy-api")} -config ${join(dataDir(home), "config.yaml")} -${agent}-login -no-browser`;

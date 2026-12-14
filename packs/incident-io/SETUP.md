@@ -5,7 +5,8 @@ Read this when the person picks the incident.io pack in step 6.
 An agent that watches a change they name pages them, and only them, through
 their own incident.io alert source, with `hedge page`. The alert route on
 that source decides who is paged, so most of the setup is in incident.io.
-The token lives on the hub, and every node pages through it.
+Save the source on the hub. Each other machine copies it at its next
+`hedge apply`, then pages on its own, also when the hub is down.
 
 [Page you through incident.io](https://github.com/PostHog/hedge/blob/main/docs/incident-io.md)
 explains how it works and its risks. Tell them the risks before step 3.
@@ -52,7 +53,9 @@ explains how it works and its risks. Tell them the risks before step 3.
    ```
 
    The token travels on SSH standard input only. The dry run checks the
-   saved source. It sends nothing.
+   saved source. It sends nothing. Each other machine copies the source at
+   its next `hedge apply`. Without a hub, run both commands on the machine
+   itself.
 
    `setup` refuses a URL that is not an incident.io alert events URL, and
    a token that is not one line. Ask for that value again.

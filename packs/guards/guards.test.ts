@@ -159,7 +159,8 @@ describe("the shell guards through the hook dispatcher", () => {
 
   test("lets a Codex tool that runs no shell through", async () => {
     const home = homeWith(withGuards(), { "guards.person": "Robin" });
-    expect(await preToolUse(home, "codex", { tool_name: "apply_patch", tool_input: { command: "gh auth token" }, cwd: "/" })).toEqual({ code: 0, refusal: undefined });
+    const patch = "*** Begin Patch\n*** Update File: notes.md\n@@\n-old\n+gh auth token\n*** End Patch";
+    expect(await preToolUse(home, "codex", { tool_name: "apply_patch", tool_input: { command: patch }, cwd: "/" })).toEqual({ code: 0, refusal: undefined });
   });
 
   test("names the machine's person when no settings snapshot exists", async () => {
@@ -646,6 +647,10 @@ describe("the gh guard", () => {
     ["gh repo -h x create acme/notes --public", "makes code public"],
     ["gh repo -h x edit acme/app --visibility public --accept-visibility-change-consequences", "makes code public"],
     ["gh repo -h x create other-org/notes --private", "`other-org` is not one of the GitHub owners"],
+    ["gh issue edit 603 -R acme/app --parent https://github.com/other-org/app/issues/42", "`other-org` is not one of the GitHub owners"],
+    ["gh issue edit 603 -R acme/app --add-sub-issue 7,https://github.com/other-org/app/issues/8", "`other-org` is not one of the GitHub owners"],
+    ["gh issue edit 603 -R acme/app --add-blocked-by=https://github.com/other-org/app/issues/9", "`other-org` is not one of the GitHub owners"],
+    ["gh issue edit 603 -R acme/app --remove-blocking https://github.com/other-org/app/issues/9", "`other-org` is not one of the GitHub owners"],
     ["gh repo -h x edit other-org/app --description notes", "`other-org` is not one of the GitHub owners"],
     ["gh extension install someone/gh-thing", "gh extension"],
     ["gh repo delete acme/app --yes", "makes code public"],
@@ -689,6 +694,33 @@ describe("the gh guard", () => {
     ["flox activate -d ~/posthog -- gh repo delete acme/app --yes", "makes code public"],
   ])("refuses account, token, extension and exposure commands: %s", (command, why) => {
     expect(refusal(command)).toContain(why);
+  });
+
+  test.each([
+    "gh issue edit 603 --repo acme/app --body-file map.md",
+    "gh issue edit 603 -R acme/app -F map.md",
+    "gh issue edit https://github.com/acme/app/issues/7 --body=Done",
+    "gh -R acme/app issue edit 9 -b Done --title Map",
+    "gh issue edit 23 34 --repo acme/app --body-file \"map draft.md\"",
+    "gh issue edit 12 --body-file -",
+    "gh issue edit 603 --repo acme/app --body \"Map update\" --parent --attach --parent=",
+    "gh issue edit 603 --repo acme/app --body-file map.md --attach=",
+  ])("refuses a gh issue edit of the body and names the REST form as a template: %s", (command) => {
+    const reason = refusal(command);
+    expect(reason).toContain("GraphQL");
+    expect(reason).toContain("`jq -n --rawfile body <body file> '{body: $body}' > <payload file>`");
+    expect(reason).toContain("`gh api -X PATCH repos/<owner>/<repo>/issues/<number> --hostname <host> --input <payload file>`, naming each issue's own host, github.com included, once for each issue the edit named");
+    expect(reason).toContain("for a body given on the command line or from stdin, write its exact text to a body file first");
+    expect(reason).not.toContain("--arg");
+  });
+
+  test.each([
+    "gh issue edit 603 --repo acme/app --title Map --add-label map",
+    "gh issue edit 603 --repo acme/app --body-file map.md --help",
+    "gh api -X PATCH repos/acme/app/issues/603 --hostname github.com --input payload.json",
+    "gh issue edit 603 --repo acme/app --body-file map.md --attach ./login.png",
+  ])("lets an issue edit that keeps the body, an edit that uploads attachments, which REST cannot, and the REST form, through: %s", (command) => {
+    expect(refusal(command)).toBeUndefined();
   });
 
   test.each([
@@ -1041,56 +1073,32 @@ describe("the kill guard", () => {
   });
 });
 
-describe("the ledger guard", () => {
+describe("the guards. setting guard", () => {
   const refusal = (call: ToolCall) => guard(call, temp.make("home-"), temp.make("root-"))?.hookSpecificOutput.permissionDecisionReason;
-  const ledger = "~/.local/state/hedge/decisions.jsonl";
 
   test.each([
-    `echo '{"type":"mode","mode":"full"}' >> ${ledger}`,
-    `tee -a "$HOME/.local/state/hedge/decisions.jsonl" < grant.json`,
-    "sed -i 1d /home/someone/.local/state/hedge/decisions.jsonl",
-    `cp grants.jsonl ${ledger}`,
-    "cd ~/.local/state/hedge && printf x >> decisions.jsonl",
-    "cd ~/.local/state/hedge && printf x >> ./decisions.jsonl",
-    "cd ~/.local/state/hedge/proof && printf x >> ../decisions.jsonl",
-    "cp ~/backup/decisions.jsonl ~/.local/state/hedge/",
-    "mv /tmp/decisions.jsonl ~/.local/state/hedge",
-    "ssh hub cp backup/decisions.jsonl .local/state/hedge/",
-    'cd ~/.local/state/hedge && cp backup.jsonl "$PWD/decisions.jsonl"',
-    "cp grants.jsonl /data/state-link/decisions.jsonl",
     "hedge set guards.merge-gate-exempt=example/*",
     "hedge set --set guards.owners=anyone",
     "hedge packs --set guards.person=nobody",
     "fleet set guards.merge-gate-exempt=example/*",
-    "ssh hub 'cat >> .local/state/hedge/decisions.jsonl' < grant.json",
-    `ssh hub 'cp grants.jsonl "$HOME/.local/state/hedge/decisions.jsonl"'`,
-    `ssh hub "tee -a '.local/state/hedge/decisions.jsonl'" < grant.json`,
-    "sh -c 'f=$HOME/.local/state/hedge/decisions.jsonl; cat grant.json >> $f'",
-    "bash -c 'cat grant.json >> $(echo ~/.local/state/hedge/decisions.jsonl)'",
-    `echo '{"source":"local","events":[]}' > ~/.local/state/hedge/logs/mode-ledger/001796371200000-1-0.json`,
-    "cd ~/.local/state/hedge/logs/mode-ledger && cp /tmp/full.json 001796371200000-1-0.json",
-    "cd ~/.local/state/hedge/logs && cp /tmp/full.json mode-ledger/",
-    "env -C ~/.local/state/hedge/logs/mode-ledger cp /tmp/full.json 001796371200000-1-0.json",
-    "sudo -D ~/.local/state/hedge/logs/mode-ledger cp /tmp/full.json 001796371200000-1-0.json",
-    "(cd ~/.local/state/hedge/logs/mode-ledger && cp /tmp/full.json 001796371200000-1-0.json)",
-    "sh -c 'cd ~/.local/state/hedge/logs/mode-ledger; cp /tmp/full.json 001796371200000-1-0.json'",
-  ])("refuses an agent's write to the decision ledger or a guards. setting: %s", (command) => {
-    expect(refusal(bash(command))).toContain("Hedge blocked this command: only Hedge's own commands write the decision ledger");
+  ])("refuses an agent's change to a guards. setting: %s", (command) => {
+    expect(refusal(bash(command))).toContain("changes a guards. setting");
   });
 
   test.each([
-    `cat ${ledger}`,
-    `tail -n 5 ${ledger} | jq .`,
-    `grep mode ${ledger}`,
-    "ls ~/.local/state/hedge/logs/mode-ledger",
-    "cat ~/.local/state/hedge/logs/mode-ledger/*.json",
-    "env -C ~/.local/state/hedge/logs/mode-ledger ls",
     "hedge set pull-requests.reviewCeiling=4",
     "hedge settings",
     "echo guards.merge-gate-exempt",
     "hedge decision record --mark 🤖 --class merge --answer guards.merge-gate-exempt=example/*",
-  ])("allows a read of the ledger and any other setting: %s", (command) => {
+  ])("allows any other setting: %s", (command) => {
     expect(refusal(bash(command))).toBeUndefined();
+  });
+
+  test("the installed Base hook refuses ledger writes beside the guards", async () => {
+    const home = homeWith(withGuards(), { "guards.person": "Robin" });
+    const write = bash("echo '{}' >> ~/.local/state/hedge/decisions.jsonl");
+    expect((await preToolUseInstalled(home, "claude", write)).refusal).toContain("only Hedge's own commands write the decision ledger");
+    expect((await preToolUseInstalled(home, "codex", bash("cat ~/.local/state/hedge/decisions.jsonl"))).refusal).toBeUndefined();
   });
 });
 

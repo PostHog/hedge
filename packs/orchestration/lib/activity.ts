@@ -9,7 +9,7 @@ export type Work = {
   id: string; title: string; project: string; status: string; branch: string | null;
   pullRequests: ShellPullRequest[]; messages: string[];
 };
-export type OpenWork = Work & { snoozedUntil: string | null; waiting: boolean; updatedAt: string };
+export type OpenWork = Work & { snoozedUntil: string | null; waiting: boolean; updatedAt: string; runtimeMode?: string };
 export type Activity = {
   id: string; title: string; project: string; status: string; busy: boolean; updatedAt: string;
   archived: boolean; worktree: string | null; model: string | null; error: string | null; latestMessage: string | null;
@@ -82,7 +82,7 @@ export async function readOpenWork(client: T3Client): Promise<OpenWork[]> {
     id: thread.id, title: thread.title, project: projects.get(thread.projectId) ?? thread.projectId,
     status: thread.activityRunStatus ?? thread.status, branch: thread.branch ?? null,
     pullRequests: uniqueByUrl([...linkedPullRequests(thread), ...childPullRequests.get(thread.id) ?? []]),
-    messages: [], snoozedUntil: thread.snoozedUntil ?? null, waiting: Boolean(thread.pendingRuntimeRequest), updatedAt: lastActivityAt(thread),
+    messages: [], snoozedUntil: thread.snoozedUntil ?? null, waiting: Boolean(thread.pendingRuntimeRequest), updatedAt: lastActivityAt(thread), runtimeMode: thread.runtimeMode,
   }));
 }
 
@@ -138,7 +138,7 @@ export async function readLinkedOpenWork(client: T3HttpClient, environmentId: st
     id: thread.threadId, title: thread.title, project: projects.get(thread.projectId) ?? thread.projectId,
     status: thread.status, branch: null,
     pullRequests: uniqueByUrl([thread, ...childPullRequests.get(thread.threadId) ?? []].flatMap((member) => member.pullRequests ?? [])),
-    messages: [], snoozedUntil: thread.snoozedUntil, waiting: thread.status === "waiting", updatedAt: thread.updatedAt,
+    messages: [], snoozedUntil: thread.snoozedUntil, waiting: thread.status === "waiting", updatedAt: thread.updatedAt, runtimeMode: thread.runtimeMode,
   }));
 }
 

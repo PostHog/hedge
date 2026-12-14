@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cachedCheckout, tempDirs } from "../../../src/testing/git.ts";
+import { teamSources } from "../../../src/setup/signins.ts";
+import { cachedCheckout, sealCheckout, tempDirs } from "../../../src/testing/git.ts";
 import { hedgeMachine, runHedge } from "../../orchestration/lib/testing.ts";
 
 const temp = tempDirs();
@@ -14,10 +15,11 @@ async function hubProfile(workflows: Record<string, boolean> = { boxes: true }, 
   const profile = await hedgeMachine(home, settings);
   const hedge = JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8"));
   const team = join(home, ".local/share/hedge/sources/team");
-  const ref = { name: "team", repo: "example/team-packs", ref: "main" };
+  const ref = { ...teamSources[0]!.source, name: "team" };
   await cachedCheckout(team, ref);
   mkdirSync(join(team, "packs/posthog"), { recursive: true });
   writeFileSync(join(team, "packs/posthog/pack.json"), JSON.stringify({ schema: 1, name: "posthog", summary: "A team pack that brings Coder." }));
+  await sealCheckout(team);
   const sources = [...hedge.sources, ref];
   writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...hedge, sources, packs, workflows, devboxes: ["devbox-2"] }));
   return home;
@@ -36,7 +38,7 @@ test("through hedge, box says how to turn Boxes on to use or release boxes while
   expect(refused).toMatchObject({ code: 1, stderr: "hedge box: Boxes is off. To use boxes, or to release boxes that still run, turn it on with hedge packs --workflows boxes=on, then run hedge apply.\n" });
 });
 
-const notReady = "hedge box: Boxes is on, but not ready here. It needs a team pack that brings Coder, and its settings answered: hedge apply names each unanswered setting.\n";
+const notReady = "hedge box: Boxes is on, but not ready here. It needs the Coder pack, and its settings answered: hedge apply names each unanswered setting.\n";
 
 test("through hedge, box says Boxes is not ready, not off, while the workflow is on and its box template is unanswered", async () => {
   const { "hub.boxTemplate": _, ...unanswered } = answered;
@@ -78,8 +80,9 @@ test("through hedge, the hub pack's undo probe runs after the pack leaves the pr
   const home = temp.make("hedge-hub-undo-");
   await hedgeMachine(home, {});
   mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
-  const step = { pack: "hub", id: "hub-https", check: ["hedge", "hub-https", "left"], undo: ["hedge", "hub-https", "remove"] };
-  const peers = { pack: "hub", id: "peers", check: ["hedge", "peers", "left"], undo: ["hedge", "peers", "remove"] };
+  const origin = { trustClass: "engine", repoKey: "github:acme/fleet-engine", commitSha: "" };
+  const step = { pack: "hub", id: "hub-https", check: ["hedge", "hub-https", "left"], undo: ["hedge", "hub-https", "remove"], origin };
+  const peers = { pack: "hub", id: "peers", check: ["hedge", "peers", "left"], undo: ["hedge", "peers", "remove"], origin };
   writeFileSync(join(home, ".local/state/hedge/steps.json"), JSON.stringify({ version: 1, steps: [step, peers] }));
   expect((await runHedge(["hub-https", "left"], { HOME: home })).code).toBe(2);
   expect((await runHedge(["hub-https", "left"], { HOME: home, HEDGE_UNDO: "hub/hub-https" })).code).toBe(1);

@@ -1,12 +1,14 @@
-import { grantedScopes } from "./fake-slack.ts";
 import { realEvery, startRouter } from "./router.ts";
 
 const app = JSON.parse(process.argv[2] ?? "{}") as { clientId: string; clientSecret: string; redirectUri: string; apiBase: string };
-const router = startRouter({
+const router = await startRouter({
+  databaseUrl: ":memory:",
   signingSecret: ["test", "signing", "secret"].join("-"),
   credentialKey: ["test", "credential", "key", "of", "enough", "length"].join("-"),
-  slackApp: { ...app, userScopes: grantedScopes },
-  allow: { team: "T0000000001", users: ["U0000000001"] },
+  slackApp: app,
+  slackBotApi: app.apiBase,
+  botToken: ["xoxb", "0000000000", "test", "bot"].join("-"),
+  team: "T0000000001",
   now: Date.now,
   monotonic: () => performance.now(),
   every: realEvery,

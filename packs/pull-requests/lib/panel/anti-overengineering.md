@@ -53,6 +53,7 @@ prevents data loss, compatibility that protects stored data, a deploy
 boundary, or a contract read outside the repository, security controls,
 accessibility, and everything the goal asks for.
 
-Grade a finding by what the cut removes: a dependency, a contract, or a
-layer is `major`, a helper, a branch, or a parameter is `minor`, and lines
-alone are a `nit`. Rank findings by that payoff.
+A cut is no bug, so grade it `minor` unless it also fixes a bug or a
+contract break of the brief, and grade lines alone a `nit`. Rank findings by
+what the cut removes: a dependency, a contract, or a layer first, then a
+helper, a branch, or a parameter.

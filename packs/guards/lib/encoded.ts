@@ -1,6 +1,6 @@
 import { basename } from "node:path";
 import { lastProgramArgument } from "./download.ts";
-import { output, pipelinesIn, shellInput, shells, type Command } from "./shell-words.ts";
+import { output, pipelinesIn, shellInput, shells, type Command } from "../../base/lib/shell-words.ts";
 
 const interpreter = /^(?:python[\d.]*|pypy[\d.]*)$/;
 const valuedLetters = "WX";

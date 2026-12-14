@@ -1,5 +1,5 @@
 import { canBeDevbox, isBoxName } from "../../../src/hub/names.ts";
-import { checkSession, grant, reap, type Coder } from "./coder.ts";
+import { checkSession, grant, reap, type Coder } from "../../coder/lib/coder.ts";
 import { assertBox, link, restoreForwards, unlink, type BoxCoder } from "./links.ts";
 import { quote, requireHub, type Machine, type PeerMachine } from "./machine.ts";
 import { LockBusy, userWaitMs, withBoxLock } from "./box-lock.ts";

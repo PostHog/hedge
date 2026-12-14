@@ -1,7 +1,7 @@
 import { readSessions, type SessionRow } from "../../../base/lib/cost-log.ts";
 import type { ShellThread } from "../../../base/lib/t3/index.ts";
 import { linkedPullRequests, readT3Threads } from "../../../pull-requests/lib/pr-owners.ts";
-import type { Env } from "../coder.ts";
+import type { Env } from "../process.ts";
 
 export type SessionsDeps = { home: string; env: Env; now(): number; print(text: string): void; warn(line: string): void };
 export type PullRequestLink = { url: string; state?: string };

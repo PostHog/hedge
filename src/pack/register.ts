@@ -27,7 +27,7 @@ export function recordPack(exported: unknown): { manifest: Record<string, unknow
     if (found?.kind !== kind) throw new Error(`${label} names a ${kind} that the ${fields.name} pack did not declare`);
     return found.id;
   };
-  const code: PackCode = { settingKey: (handle) => own(handle, "setting", "ctx.get"), serviceId: (handle) => own(handle, "service", "ctx.use"), workflowId: (handle) => own(handle, "workflow", "ctx.isOn"), commands: Object.create(null), services: Object.create(null), checks: Object.create(null), credentials: Object.create(null), repairs: Object.create(null) };
+  const code: PackCode = { settingKey: (handle) => own(handle, "setting", "ctx.get"), serviceId: (handle) => own(handle, "service", "ctx.use"), workflowId: (handle) => own(handle, "workflow", "ctx.isOn"), commands: Object.create(null), services: Object.create(null), checks: Object.create(null), credentials: Object.create(null), repairs: Object.create(null), hubSecrets: Object.create(null) };
   const servedId = (handle: Service, label: string) => {
     const id = own(handle, "service", label);
     if (!served.some((service) => service.id === id)) throw new Error(`${label}: served names ${id}, which serves no port`);
@@ -58,11 +58,11 @@ export function recordPack(exported: unknown): { manifest: Record<string, unknow
       workflows.push({ ...def, ...(handles ? { settings: handles.map((handle) => own(handle, "setting", `workflow ${def.id}`)) } : {}) });
       return declare("workflow", def.id);
     },
-    command(name, { run, on, when, subcommands }) {
+    command(name, { run, on, when, subcommands, checkArgs, prepareHubArgs }) {
       if (code.commands[name]) throw new Error(`command ${name} is declared twice`);
       if (on !== undefined && on !== "hub") throw new Error(`command ${name}: on takes only "hub"`);
       if (subcommands !== undefined && !(Array.isArray(subcommands) && subcommands.every((word) => typeof word === "string" && /^[a-z][a-z-]{0,23}$/.test(word)))) throw new Error(`command ${name}: subcommands must list lowercase words`);
-      code.commands[name] = { run, ...(on === "hub" ? { on } : {}), ...(when ? { workflow: own(when, "workflow", `command ${name}`) } : {}), ...(subcommands?.length ? { subcommands } : {}) };
+      code.commands[name] = { run, ...(checkArgs ? { checkArgs } : {}), ...(prepareHubArgs ? { prepareHubArgs } : {}), ...(on === "hub" ? { on } : {}), ...(when ? { workflow: own(when, "workflow", `command ${name}`) } : {}), ...(subcommands?.length ? { subcommands } : {}) };
     },
     service({ id, run, serve, ...scope }) {
       const label = `service ${id}`;
@@ -98,6 +98,13 @@ export function recordPack(exported: unknown): { manifest: Record<string, unknow
       if (repair?.run) code.repairs[id] = repair.run;
       return declare("check", id);
     },
+    hubSecret({ name, when, check }) {
+      const label = `hub secret ${name}`;
+      if (!isSecretName(name)) throw new Error(`${label}: a secret's name is lowercase words joined by dashes or dots`);
+      if (code.hubSecrets[name]) throw new Error(`${label} is declared twice`);
+      if (typeof check !== "function") throw new Error(`${label}: check must be a function`);
+      code.hubSecrets[name] = { check, ...(when ? { workflow: own(when, "workflow", label) } : {}) };
+    },
   };
   const registered: unknown = exported.register(hedge);
   if (registered instanceof Promise) {
@@ -107,7 +114,7 @@ export function recordPack(exported: unknown): { manifest: Record<string, unknow
   return { manifest: { schema: 1, ...fields, settings, workflows, jobs, human, ...(served.length ? { served } : {}), ...(config.length ? { config } : {}) }, code };
 }
 
-const namedFields: Record<Exclude<keyof Pack, "sdk" | "register">, true> = { name: true, summary: true, title: true, day: true, cost: true, risk: true, requires: true, instructions: true };
+const namedFields: Record<Exclude<keyof Pack, "sdk" | "register">, true> = { name: true, summary: true, title: true, day: true, cost: true, risk: true, requires: true, instructions: true, skills: true };
 const packFields = Object.keys(namedFields);
 
 function isPack(value: unknown): value is { sdk: 1; name: string; register(hedge: Hedge): void } & Record<string, unknown> {

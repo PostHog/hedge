@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { main } from "./cli.ts";
 import { filesAdapter } from "./reconciler/apply.ts";
 import { repoRoot } from "./testing/cli.ts";
-import { isolateGit, spawnGit, tempDirs } from "./testing/git.ts";
+import { isolateGit, spawnGit, tempDirs, tracksAsProfile } from "./testing/git.ts";
 import { stateLock, tryLock } from "./lock.ts";
 
 isolateGit();
@@ -38,6 +38,7 @@ async function machine(ref = "main") {
   const repo = await teamRepo();
   const home = temp.make("home-");
   const profile = temp.make("profile-");
+  await tracksAsProfile(profile, repo);
   writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: [{ name: "team", repo, ref }], packs: ["team"], plan: "both", settings: {}, workflows: {} }));
   const steps: string[][] = [];
   const lines: string[] = [];
@@ -91,16 +92,6 @@ describe("hedge refresh", () => {
     expect(await box.hedge("refresh")).toBe(0);
 
     expect(existsSync(join(box.home, guide))).toBe(false);
-  });
-
-  test("leaves a source pinned to a tag alone, even when the tag moves", async () => {
-    const box = await machine("v1");
-    await v2(box.repo);
-    await spawnGit(box.repo, "tag", "-f", "v1");
-
-    expect(await box.hedge("refresh")).toBe(0);
-
-    expect(box.read(guide)).toBe("Rules v1.\n");
   });
 
   test("waits for another Hedge operation's lock and applies at the next run, though nothing new arrives", async () => {
@@ -203,18 +194,23 @@ describe("hedge refresh", () => {
     expect(box.lines.join("\n")).toContain("could not reach");
   });
 
-  test("leaves a SHA-pinned source alone even when FETCH_HEAD names a branch matching the SHA", async () => {
+  test.each([["a tag", "v1"], ["a commit SHA", "sha"]])("fetches no source pinned to %s: Hedge holds it until someone approves it, and refresh leaves it alone", async (_, pin) => {
     const repo = await teamRepo();
-    const sha1 = (await spawnGit(repo, "rev-parse", "HEAD")).trim();
+    const ref = pin === "sha" ? (await spawnGit(repo, "rev-parse", "HEAD")).trim() : pin;
     const home = temp.make("home-");
     const profile = temp.make("profile-");
-    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: [{ name: "team", repo, ref: sha1 }], packs: ["team"], plan: "both", settings: {}, workflows: {} }));
-    const run = (...args: string[]) => main(args, { home, engineRoot: repoRoot, platform: "linux", env: {}, print: () => {}, run: async () => 0, adapters: () => [filesAdapter] });
-    expect(await run("apply", "--profile", profile)).toBe(0);
+    await tracksAsProfile(profile, repo);
+    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: [{ name: "team", repo, ref }], packs: ["team"], plan: "both", settings: {}, workflows: {} }));
+    const lines: string[] = [];
+    const run = (...args: string[]) => main(args, { home, engineRoot: repoRoot, platform: "linux", env: {}, print: (line) => lines.push(line), run: async () => 0, adapters: () => [filesAdapter] });
+    await run("apply", "--profile", profile);
     await v2(repo);
-    await spawnGit(repo, "branch", sha1, "HEAD");
-    writeFileSync(join(home, ".local/share/hedge/sources/team/.git/FETCH_HEAD"), `${sha1}\t\tbranch '${sha1}' of ${repo}\n`);
+    await spawnGit(repo, "tag", "-f", "v1");
+
     expect(await run("refresh")).toBe(0);
-    expect(readFileSync(join(home, guide), "utf8")).toBe("Rules v1.\n");
+
+    expect(lines.join("\n")).toContain("Hedge holds team");
+    expect(existsSync(join(home, guide))).toBe(false);
+    expect(existsSync(join(home, ".local/share/hedge/sources/team"))).toBe(false);
   });
 });

@@ -3,14 +3,14 @@ import { chmodSync, lstatSync, mkdirSync, readFileSync, statSync, symlinkSync, w
 import { join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { LockBusy, boxLocks, lockBox, withBoxLock } from "./box-lock.ts";
-import { capture, orphanGraceSeconds } from "./coder.ts";
+import { capture, orphanGraceSeconds } from "./process.ts";
 import { appeared } from "./testing.ts";
 
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
 
 const helper = join(import.meta.dir, "box-lock.ts");
-const coderHelper = join(import.meta.dir, "coder.ts");
+const processHelper = join(import.meta.dir, "process.ts");
 
 function holderIn(home: string, box: string) {
   const code = `const { withBoxLock } = await import(${JSON.stringify(helper)});
@@ -83,7 +83,7 @@ test("round 5, finding 2: the box lock outlives a crashed operation until the co
   const forward = stub(dir, "forward", `tail -f /dev/null < /dev/null > /dev/null 2>&1 &\n${announce("forward.pid", "$!")}`);
   const act = stub(dir, "act", `${announce("act.pid", "$$")}\nexec tail -f /dev/null`);
   const code = `const { withBoxLock } = await import(${JSON.stringify(helper)});
-const { capture } = await import(${JSON.stringify(coderHelper)});
+const { capture } = await import(${JSON.stringify(processHelper)});
 await withBoxLock(${JSON.stringify(home)}, "box-a", { waitMs: 0 }, async () => {
   await capture([${JSON.stringify(forward)}], { timeoutMs: 600_000 });
   await capture([${JSON.stringify(act)}], { timeoutMs: 600_000 });

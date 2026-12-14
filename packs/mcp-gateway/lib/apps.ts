@@ -21,6 +21,8 @@ export type CodexApp = {
   skinTones?: boolean;
 };
 
+export const secretDigestsHome = "/hedge-secret-digests";
+
 /**
  * A stdio MCP server that the gateway runs from a script on the hub. The gateway bundles the script for Node, and
  * mounts each folder of mounts read-only at its target, so the server reads only what its pack names.
@@ -137,7 +139,7 @@ export function parseUpstream(value: unknown): Upstream {
 }
 
 export const localTarget = /^\/hedge-[a-z0-9][a-z0-9-]*$/;
-const reservedTargets = ["/hedge-local"];
+const reservedTargets = ["/hedge-local", "/hedge-secrets", secretDigestsHome];
 
 function localProblem(value: Field): string | undefined {
   const mounts = value.mounts ?? [];

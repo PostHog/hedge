@@ -14,7 +14,7 @@ set -eu
 
 source_engine=${HEDGE_PROOF_ENGINE:-}
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
-setup_flags="--non-interactive --preset everyday --plan both"
+setup_flags="--non-interactive --plan both"
 uid=$(id -u)
 domain="gui/$uid"
 base_path=/usr/bin:/bin:/usr/sbin:/sbin
@@ -395,7 +395,7 @@ check_first_run() {
   mv "$accounts/hedge-proof" "$accounts/hedge-proof.main"
   mkdir "$accounts/hedge-proof"
   note "the sandbox account has no profile repo yet, and no codex is on the PATH"
-  first_run="curl -fsSL file://$work/get.sh | sh -s -- -- --non-interactive --preset everyday"
+  first_run="curl -fsSL file://$work/get.sh | sh -s -- -- --non-interactive"
   note "\$ $first_run"
   code=$(logged "$work/first-run" in_home "$home" sh -c "$first_run")
   note "exit $code"

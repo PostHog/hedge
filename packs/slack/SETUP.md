@@ -2,52 +2,58 @@
 
 Read this when the person picks the Slack pack in step 6.
 
-Their own Slack message or reaction with their trigger emoji (default
-`:t3code:`, set by `slack.emoji`), or a mention of their Slack app, starts a
-T3 thread. It needs their own Slack app. With the context library of the Memory pack on,
-their own `:brain:` reaction (set by `slack.captureEmoji`) saves the message's
-thread, its canvases, and the Wispr Flow meeting held with it to their context
-library, and sends its context to the open threads that need it.
-The trigger runs on the hub, so it runs while the Mac sleeps, and the Slack
-app step below runs on the hub.
+Their own reaction with their trigger emoji (default `:t3code:`, set by
+`slack.emoji`), or their own message that mentions the shared Hedge Slack
+app, starts a T3 thread. The shared app passes their marks to their hub
+through a router. With the context library of the Memory pack on, their own
+`:brain:` reaction (set by `slack.captureEmoji`) saves the message's thread
+and the Wispr Flow meeting held with it to their context library, and sends
+its context to the open threads that need it.
+The **Send to Hedge thread** message shortcut sends a message and its thread
+to any open T3 thread they pick. It is off by default. To turn it on, they
+set `slack.shortcuts` on the hub to the exact `https://` address of their
+router, the same as `slack.router`. Tell them what this trusts: the router's
+operator can then read the titles of their open T3 threads and send
+instructions to them, full-access threads included. When they change
+`slack.router`, the shortcut stays off until they set `slack.shortcuts` again.
+The trigger runs on the hub, so it runs while the Mac sleeps, and the
+pairing step below runs on the hub. When a Mac is alone in its profile with
+no hub, the trigger runs on that Mac while it is awake; run steps 3 and 4
+(and step 5, if used) directly on that Mac instead of over SSH.
 
 1. The workflow starts on with the pack. To leave it off, add
    `--workflows slack-thread=off` to the setup command.
 2. Setup asks `slack.userId` as a `--set` line. Tell them where to find it:
    in Slack, open their profile, then **More**, then **Copy member ID**.
-3. Setup then stops at the Slack app step, which needs the app's two
-   tokens. Make the app and take the tokens in the chat, not in Terminal:
+3. Set the router's address and the shared app's Slack member ID on the hub
+   (or directly on the Mac when there is no hub), with the values the router's
+   operator gives:
 
-   1. Get the link that creates the app in their workspace. It is on the
-      first line that this command prints:
+   ```sh
+   ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge set slack.router=<router address> slack.sharedBotId=<member ID>'
+   ```
 
-      ```sh
-      ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge slack-trigger manifest'
-      ```
+4. Setup then stops at the pairing step. Pair the hub (or the lone Mac) in the
+   chat, not in Terminal: the `slack-pair` skill says how. The person signs in
+   to Slack with the button of a secret card, copies the pairing code that
+   Slack's page shows, and pastes it into that card.
 
-      Give them the link, and ask them to pick their workspace and create
-      the app.
-   2. Ask them to generate an app-level token with the `connections:write`
-      scope, under **Basic Information**, then **App-Level Tokens**. Ask for
-      it with the secret prompt, delivered as a file.
-   3. Ask them to install the app under **Install App**, and to copy the
-      **User OAuth Token** from the same page. Ask for it with the secret
-      prompt, delivered as a file.
-   4. Give both tokens to setup on its standard input, the app-level token
-      first:
+   Without a secret card, run `hedge slack-trigger pair` in a Terminal
+   window instead (over `ssh -t coder.<hub>` when you have a hub, or directly
+   on a lone Mac). It gives the link and asks for the pairing code itself.
 
-      ```sh
-      printf '%s\n%s\n' "$(cat <app token file>)" "$(cat <user token file>)" | ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge slack-trigger setup'
-      ```
-
-   It checks each token with Slack, and keeps them where only they can
-   read them. When a token is wrong, it says which one and why, and ends
-   with code 130 without saving either. Ask for that token again, and give
-   both to setup again.
-
-   Without a secret prompt, run `hedge slack-trigger setup` in a Terminal
-   window instead, as `ssh -t coder.<hub>`. It gives the link and asks for
-   both tokens itself.
+5. Optional: to use `:hedge:` as the trigger emoji (the default is `:t3code:`),
+   check whether the workspace already has it. If not, one person downloads
+   [`hedge.png`](https://posthog.github.io/hedge/assets/emoji/hedge.png)
+   (128 x 128 PNG, upload steps on
+   [Hedge in Slack](https://posthog.github.io/hedge/slack/#emoji)) and adds it
+   once from Slack desktop's emoji picker (**Add Emoji** -> **Upload Image**,
+   name it `hedge`, and click **Save**), or from the workspace name menu
+   (**Tools & settings** -> **Customize workspace** -> **Emoji** -> **Add Custom
+   Emoji**, upload `hedge.png`, name it `hedge`, and click **Save**). If you do
+   not see the option, ask a workspace owner or admin to upload it. Then run
+   `hedge set slack.emoji=hedge` on the hub (or directly on the Mac when there
+   is no hub), unless the profile already sets it through a team pack.
 
 [Start a thread from Slack](https://github.com/PostHog/hedge/blob/main/docs/slack.md)
 explains the rest.
@@ -56,6 +62,7 @@ explains the rest.
 
 A teammate reports a bug in a Slack thread. You react with your trigger
 emoji. While `slack-thread` is on, a T3 thread starts, with the Slack
-thread as its context. It needs your own Slack app. It runs on your hub, or
-on your Mac when Hedge runs only there, and it answers while that machine is
-awake.
+thread as its context. The shared Hedge Slack app passes your reaction to
+your hub. It runs on your hub, which stays on, so it answers while your
+Mac sleeps. Hedge runs it on a Mac only when that Mac is alone in its
+profile, with no hub, and then it answers only while the Mac is awake.

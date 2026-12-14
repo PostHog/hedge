@@ -45,6 +45,14 @@ describe("the Base pack", () => {
     for (const ai of plans) expect(plan(ai).models.map((row) => row.role)).toEqual(expect.arrayContaining(["lookup", "survey", "research", "implementation", "review"]));
   });
 
+  test("casts every Codex review row on gpt-6.1-sol and keeps deep security review on gpt-6.2-astra", () => {
+    for (const ai of ["codex", "both"] as const) {
+      const codexRows = plan(ai).models.filter((row) => row.provider === "codex");
+      expect(codexRows.filter((row) => row.role === "review").map((row) => row.model)).toEqual(["gpt-6.1-sol"]);
+      expect(codexRows.filter((row) => row.role === "security").map((row) => row.model)).toEqual(["gpt-6.2-astra"]);
+    }
+  });
+
   test("asks nothing at setup and declares the settings the Base commands read", () => {
     for (const ai of plans) {
       const result = plan(ai, devbox);
@@ -130,20 +138,16 @@ describe("the Base pack", () => {
     expect(model("both")).toEqual(["claudeAgent"]);
   });
 
-  const checkedTools = {
-    claude: ["Bash", "Agent", "Task", "AskUserQuestion", "mcp__t3-code__t3_thread_organize", "mcp__github__merge_pull_request", "mcp__playwright__browser_click"],
-    codex: ["Bash", "exec_command", "shell", "shell_command", "local_shell", "request_user_input", "mcp__t3-code__t3_thread_organize", "mcp__github__merge_pull_request"],
+  const plannedMatchers = {
+    claude: "^(Bash|Read|Grep|Glob|Agent|Task|AskUserQuestion|Write|Edit|MultiEdit|NotebookEdit|mcp__.*)$",
+    codex: "^(Bash|exec_command|shell|shell_command|local_shell|request_user_input|apply_patch|mcp__.*)$",
   };
-  const unchecked = ["Read", "Edit", "Write", "MultiEdit", "NotebookEdit", "Glob", "Grep", "LS", "WebFetch", "WebSearch", "TodoWrite", "apply_patch", "update_plan", "view_image", "Bashful", "XBash", "Agents"];
 
-  test.each(["claude", "codex"] as const)("starts %s's PreToolUse hooks only for shell, agent, question, and MCP tools", (provider) => {
+  test.each(["claude", "codex"] as const)("plans every %s PreToolUse hook group with the matcher that names the shell, file-read, file-edit, agent, question, and MCP tools", (provider) => {
     const entry = plan("both").config.find((item) => item.provider === provider && item.key === "hooks.PreToolUse");
     const groups = entry?.value as Array<{ matcher?: string }>;
     expect(groups.length).toBeGreaterThan(0);
-    expect(groups.every((group) => typeof group.matcher === "string" && group.matcher.length > 0)).toBe(true);
-    const starts = (tool: string) => groups.some((group) => group.matcher === undefined || new RegExp(group.matcher).test(tool));
-    expect(checkedTools[provider].filter(starts)).toEqual(checkedTools[provider]);
-    expect(unchecked.filter(starts)).toEqual([]);
+    expect(groups.map((group) => group.matcher)).toEqual(groups.map(() => plannedMatchers[provider]));
   });
 
   test("links hooks everywhere and the heavy slice only on a devbox", () => {
@@ -152,18 +156,19 @@ describe("the Base pack", () => {
     expect(linked(plan("both"))).not.toContain(".config/systemd/user/hedge-heavy.slice");
     expect(linked(plan("codex"))).not.toContain(".config/hedge/hooks/PreToolUse/name-a-model.ts");
     expect(linked(plan("claude"))).toEqual(expect.arrayContaining([".config/hedge/hooks/run.sh", ".config/hedge/hooks/PostToolUse/secret-guard.ts", ".config/hedge/hooks/PreToolUse/name-a-model.ts"]));
+    for (const provider of ["claude", "codex"] as const) expect(linked(plan(provider))).toContain(".config/hedge/hooks/PreToolUse/ledger-guard.ts");
   });
 
   test("runs the update and prune jobs on every machine and keeps linked machines to devboxes", () => {
-    for (const machine of [mac, devbox]) expect(plan("both", machine).jobs.map((job) => job.id)).toEqual(["hedge-update", "agent-update", "source-refresh", "worktree-prune"]);
+    for (const machine of [mac, devbox]) expect(plan("both", machine).jobs.map((job) => job.id)).toEqual(["hedge-update", "agent-update", "source-refresh", "worktree-prune", "usage-heartbeat"]);
     expect(plan("both").workflows.find((workflow) => workflow.id === "linked-machines")).toMatchObject({ active: false, reason: "needs devbox" });
     expect(plan("both", devbox).config.some((entry) => entry.key === "linkedEnvironmentsEnabled")).toBe(true);
   });
 
-  test("links its add-hedge-machine, hedge, and learn-hedge skills for every agent on a Mac and on a devbox", () => {
+  test("links its add-hedge-machine, blast-radius, council, hedge, and learn-hedge skills for every agent on a Mac and on a devbox", () => {
     const roots = [".agents/skills/", ".claude/skills/", ".gemini/config/skills/"];
     const linked = (result: Plan) => result.files.filter((item) => roots.some((root) => item.target.startsWith(root)));
-    const expected = roots.flatMap((root) => ["add-hedge-machine", "hedge", "learn-hedge"].map((name) => ({ target: `${root}${name}`, source: join(engine.dir, `packs/base/skills/${name}`) })));
+    const expected = roots.flatMap((root) => ["add-hedge-machine", "blast-radius", "council", "hedge", "learn-hedge"].map((name) => ({ target: `${root}${name}`, source: join(engine.dir, `packs/base/skills/${name}`) })));
     for (const machine of [mac, devbox]) expect(linked(plan("both", machine)).sort((a, b) => a.target.localeCompare(b.target))).toEqual(expected.sort((a, b) => a.target.localeCompare(b.target)));
   });
 

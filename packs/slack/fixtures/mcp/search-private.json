@@ -1,0 +1,17 @@
+{
+  "request": {
+    "tool": "slack_search_public_and_private",
+    "args": {
+      "filters": "mentions:<@U0OWNER>",
+      "channel_types": "private_channel,im,mpim",
+      "after": "1795513500",
+      "sort": "timestamp",
+      "limit": 20,
+      "include_context": false,
+      "include_bots": false
+    }
+  },
+  "status": 200,
+  "contentType": "text/event-stream",
+  "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"results\\\":\\\"# Search Results for: \\\\n\\\\n## Messages (3 results)\\\\n### Result 1 of 3\\\\nChannel: DM (ID: D0DASHDM)\\\\nParticipants: Nora Example (ID: U0OWNER), -dash Example (ID: U0DASH)\\\\nFrom: -dash Example <dash@example> (ID: U0DASH) \\\\nTime: 2026-11-24 10:51:40 CET\\\\nMessage_ts: 1795513900.001400\\\\nPermalink: [link](https://example.slack.com/archives/D0DASHDM/p1795513900001400)\\\\nText: \\\\n> <@U0OWNER|Nora Example> quick question about the rollout\\\\n\\\\n---\\\\n\\\\n### Result 2 of 3\\\\nChannel: #launch-planning (ID: C0LAUNCHPLAN)\\\\nFrom: Sam Example <sam@example> (ID: U0SAM) \\\\nTime: 2026-11-24 10:48:20 CET\\\\nMessage_ts: 1795513700.001600\\\\nPermalink: [link](https://example.slack.com/archives/C0LAUNCHPLAN/p1795513700001600?thread_ts=1795513690.000600&cid=C0LAUNCHPLAN)\\\\nText: \\\\n> <@U0OWNER|Nora Example> launch checklist needs your sign-off\\\\n\\\\n---\\\\n\\\\n### Result 3 of 3\\\\nChannel: DM (ID: D0SAMDM)\\\\nParticipants: Nora Example (ID: U0OWNER), Sam Example (ID: U0SAM)\\\\nFrom: Sam Example <sam@example> (ID: U0SAM) \\\\nTime: 2026-11-24 10:20:00 CET\\\\nMessage_ts: 1795512000.001500\\\\nPermalink: [link](https://example.slack.com/archives/D0SAMDM/p1795512000001500)\\\\nText: \\\\n> <@U0OWNER|Nora Example> older question from earlier\\\\n\\\\n---\\\\n\\\\n\\\",\\\"pagination_info\\\":\\\"End of results - No more pages available.\\\\n\\\"}\"}],\"isError\":false},\"jsonrpc\":\"2.0\",\"id\":3}\n\n"
+}

@@ -453,7 +453,7 @@ test("a review-start with another scope refuses the round whose decision is not 
   hub.state.hub = "up";
 
   const round = join(pr.pullRequest, "reviews/1");
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", reviewed, "--agent", "one last read")).rejects.toThrow(`Review round 1 at this HEAD is reserved with --scope full, and its decision is not recorded yet. Run its command again with --scope full to record it, or remove ${round} to drop it`);
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", reviewed)).rejects.toThrow(`Review round 1 at this HEAD is reserved with --scope full, and its decision is not recorded yet. Run its command again with --scope full to record it, or remove ${round} to drop it`);
   expect(roundDecision(pr)).toBe(decision);
   expect((await pr.hedge(...overrideStart)).code).toBe(0);
   expect((await finishRound(pr)).code).toBe(0);
@@ -471,7 +471,7 @@ test("a review-start for a final read in another phase refuses the final read wh
   await expect(pr.hedge("review-start", "--scope", "final", "--base", reviewed, "--override", `2026-10-25 "Run one more round"`)).rejects.toThrow("Not recorded");
   hub.state.hub = "up";
 
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", reviewed, "--phase", "babysit", "--agent", "babysit read")).rejects.toThrow("Review round final-1 at this HEAD is reserved with --scope final --base");
+  await expect(pr.hedge("review-start", "--scope", "final", "--base", reviewed, "--phase", "babysit")).rejects.toThrow("Review round final-1 at this HEAD is reserved with --scope final --base");
 });
 
 test("review-finish saves a round whose decision is recorded while the hub is down", async () => {
@@ -950,76 +950,39 @@ test("report --lane reads the lane's revoke lines and late puts from the hub's s
   expect((await pr.decide("report", "--pr", "example/product#43")).output).not.toContain("### Late secret puts");
 });
 
-test("a review round an agent decided in mode auto while the hub dropped it is not recorded while the thread reads as mode supervised, and is kept for a later read", async () => {
+test("a review-round card answer recorded as a decision refuses: a run names the --override command and stays free for that read, a stop says to stop", async () => {
   const pr = await checkout();
-  inMode(pr, "auto");
   await pr.commit("feature.txt", "new\n");
-  pr.pullRequestState({ body: graded("non-critical") });
-  await pr.hedge("require", "--none", "--reason", "docs only");
-  const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "new");
-  await pr.commit("feature.txt", "newer\n");
-  const hub = hubAt(pr, "drops appends");
-  inMode(pr, "auto");
-  const agentRead = ["review-start", "--scope", "final", "--base", reviewed, "--agent", "one last read"];
-  await expect(pr.hedge(...agentRead)).rejects.toThrow("Not recorded");
-  const round = join(pr.pullRequest, "reviews/final-1");
-  expect((await pr.hedge("show", "--round", "final-1")).output).toContain("decided by 🤖 decision");
+  pr.choose("Run one more round");
 
-  hub.state.hub = "up";
-  inMode(pr, "supervised");
-  await expect(pr.hedge(...agentRead)).rejects.toThrow(`the thread runs in mode supervised (hedge mode show), where an agent decides no review round alone, so the round the agent reserved in ${round} is not recorded`);
-  expect((await pr.hedge("show", "--round", "final-1")).output).toContain("decided by 🤖 decision");
-  expect((await listedDecisions(pr)).filter((line) => line.includes("Run another review round"))).toEqual([]);
-  inMode(pr, "auto");
-  expect((await pr.hedge(...agentRead)).code).toBe(0);
-  expect((await listedDecisions(pr)).filter((line) => line.includes("Run another review round"))).toHaveLength(1);
+  for (const mark of ["👤", "👍"]) {
+    await expect(pr.decide("record", "--mark", mark, "--class", "review", "--pr", "example/product#42"))
+      .rejects.toThrow(`answers a review-round card, and hedge decision record keeps no review round. Pass it to the read instead: hedge proof review --repo example/product --pr 42 --override '2026-10-25 "Run one more round"' --thread mcp:thread-1`);
+  }
+  await expect(pr.decide("record", "--mark", "👤", "--class", "scope", "--pr", "example/product#42", "--words", `2026-10-25 "Run one more round"`)).rejects.toThrow("answers a review-round card");
+  expect(ledgerDecisions(pr)).toEqual([]);
+  expect((await pr.hedge(...overrideStart)).code).toBe(0);
+  const afterRead = ledgerDecisions(pr).length;
+
+  pr.choose("Stop here (Recommended)");
+  const stop = pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42");
+  await expect(stop).rejects.toThrow("They declined another round of example/product#42: run no read, and do what the hedge proof refusal that led to the card says for a stop");
+  await expect(stop).rejects.not.toThrow("--override");
+
+  for (const words of ["Only fix the blocker", "Run one more round only after CI passes", "Stop here and keep all commits"]) {
+    pr.choose(words);
+    const other = pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42");
+    await expect(other).rejects.toThrow(`Only "Run one more round" runs a read, through hedge proof review --override. Act on their words`);
+    await expect(other).rejects.not.toThrow("--repo example/product");
+  }
+  expect(ledgerDecisions(pr)).toHaveLength(afterRead);
 });
 
-test("an agent's round whose decision the hub already holds is taken as recorded while T3 cannot give the thread's lineage", async () => {
+test("a typed reply to a message that starts with the round question is no card answer, and meets the typed-message check, not the --override hint", async () => {
   const pr = await checkout();
-  inRepoMode(pr.home, "auto");
   await pr.commit("feature.txt", "new\n");
-  pr.pullRequestState({ body: graded("non-critical") });
-  await pr.hedge("require", "--none", "--reason", "docs only");
-  const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "new");
-  await pr.commit("feature.txt", "newer\n");
-  const hub = hubAt(pr, "stalls after it lands an append");
-  inRepoMode(hub.remote, "auto");
-  void pr.hedgeAs(await exitedPid(), "review-start", "--scope", "final", "--base", reviewed, "--agent", "one last read");
-  await hub.appendStalled;
-  hub.state.hub = "up";
-  const lane = pr.t3.threads;
-  pr.t3.threads = async () => { throw new Error("T3 is restarting"); };
-  try {
-    writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
-    expect((await pr.hedge("review-finish", "--round", "final-1", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
-  } finally { pr.t3.threads = lane; }
-  expect(hubLines(hub.remote)).toHaveLength(1);
-});
-
-test("in mode supervised, an agent's round whose decision the hub already holds is taken as recorded, and the round stays while the hub is down", async () => {
-  const pr = await checkout();
-  inMode(pr, "auto");
-  await pr.commit("feature.txt", "new\n");
-  pr.pullRequestState({ body: graded("non-critical") });
-  await pr.hedge("require", "--none", "--reason", "docs only");
-  const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "new");
-  await pr.commit("feature.txt", "newer\n");
-  const hub = hubAt(pr, "stalls after it lands an append");
-  inMode(pr, "auto");
-  const agentRead = ["review-start", "--scope", "final", "--base", reviewed, "--agent", "one last read"];
-  void pr.hedgeAs(await exitedPid(), ...agentRead);
-  await hub.appendStalled;
-
-  inMode(pr, "supervised");
-  hub.state.hub = "down";
-  await expect(pr.hedge(...agentRead)).rejects.toThrow("unreachable");
-  expect((await pr.hedge("show", "--round", "final-1")).output).toContain("decided by 🤖 decision");
-
-  hub.state.hub = "up";
-  expect((await pr.hedge(...agentRead)).code).toBe(0);
-  hub.state.hub = "down";
-  writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
-  expect((await pr.hedge("review-finish", "--round", "final-1", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
-  expect(hubLines(hub.remote)).toHaveLength(1);
+  pr.say("Keep the scope to the guard", "Run one more review round? example/product#42: the review budget is spent.");
+  const typed = pr.decide("record", "--mark", "👤", "--class", "scope", "--pr", "example/product#42", "--message", "message-1");
+  await expect(typed).rejects.toThrow(`"Keep the scope to the guard" is a message the user typed. Only their answer to your question tool counts`);
+  await expect(typed).rejects.not.toThrow("review-round card");
 });

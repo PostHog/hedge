@@ -277,6 +277,71 @@ describe("hedge packs --add memory", () => {
     expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "memory"], settings: { "context.repo": "nora/nora-hedge" } });
   });
 
+  async function packsWhileElsewhere(args: string[], settings: Record<string, string>, saved: Record<string, string> = {}) {
+    const { home } = await packsAfterSetup();
+    const checkout = profilePath(home);
+    const answers = JSON.parse(readFileSync(join(checkout, "hedge.json"), "utf8"));
+    writeFileSync(join(checkout, "hedge.json"), JSON.stringify({ ...answers, settings: { ...answers.settings, ...saved } }, null, 2) + "\n");
+    await spawnGit(checkout, "commit", "-q", "--allow-empty", "-am", "Save memory settings");
+    await spawnGit(checkout, "push", "-q");
+    const elsewhere = temp.make("elsewhere-");
+    await spawnGit(elsewhere, "clone", "-q", githubRepo(home, "nora/nora-hedge"), ".");
+    const box = fakeMachine(home);
+    let raced = false;
+    const exec: typeof box.machine.exec = async (command, options) => {
+      if (!raced && command[0] === "gh") {
+        raced = true;
+        const file = join(elsewhere, "hedge.json");
+        const profile = JSON.parse(readFileSync(file, "utf8"));
+        writeFileSync(file, JSON.stringify({ ...profile, settings: { ...profile.settings, ...settings } }, null, 2) + "\n");
+        await spawnGit(elsewhere, "commit", "-q", "-am", "Name a memory repo");
+        await spawnGit(elsewhere, "push", "-q");
+      }
+      return box.machine.exec(command, options);
+    };
+    const io = scripted([]);
+    const code = await main(["packs", ...args], { home, engineRoot, platform: "darwin", print: io.terminal.print, terminal: io.terminal, apply: async () => 0, setup: { machine: { ...box.machine, exec } } });
+    return { code, output: io.output(), pushed: await pushedAnswers(home) };
+  }
+
+  test("refuses to share the profile repo when another machine names a memory repo while it looks for one, and saves nothing", async () => {
+    const { code, output, pushed } = await packsWhileElsewhere(["--add", "memory"], { "memory.repo": "nora/team-notes" });
+    expect(code).toBe(1);
+    expect(output).toContain("another machine changed memory.repo in your profile while this command ran. Run the command again, so it starts from that change.");
+    expect(pushed).toMatchObject({ packs: ["pull-requests"], settings: { "memory.repo": "nora/team-notes" } });
+    expect(pushed.settings).not.toHaveProperty("context.repo");
+  });
+
+  test("saves the memory repo named on the command line when another machine changes the saved memory settings meanwhile, since the choice read none of them", async () => {
+    const { code, pushed } = await packsWhileElsewhere(["--add", "memory", "--set", "memory.repo=nora/chosen-notes"], { "memory.repo": "nora/team-notes", "context.repo": "nora/team-context" });
+    expect(code).toBe(0);
+    expect(pushed).toMatchObject({ packs: ["pull-requests", "memory"], settings: { "memory.repo": "nora/chosen-notes", "context.repo": "nora/team-context" } });
+  });
+
+  test("saves the context repo named on the command line over another machine's context.repo, and refuses when another machine names a memory.repo that would win", async () => {
+    const overridden = await packsWhileElsewhere(["--add", "memory", "--set", "context.repo=nora/chosen-context"], { "context.repo": "nora/team-context" });
+    expect(overridden.code).toBe(0);
+    expect(overridden.pushed).toMatchObject({ packs: ["pull-requests", "memory"], settings: { "context.repo": "nora/chosen-context" } });
+
+    const outranked = await packsWhileElsewhere(["--add", "memory", "--set", "context.repo=nora/chosen-context"], { "memory.repo": "nora/team-notes" });
+    expect(outranked.code).toBe(1);
+    expect(outranked.output).toContain("another machine changed memory.repo in your profile while this command ran.");
+    expect(outranked.pushed).toMatchObject({ packs: ["pull-requests"], settings: { "memory.repo": "nora/team-notes" } });
+  });
+
+  test("saves the memory repo the saved memory.repo names when another machine changes context.repo meanwhile, since memory.repo decided", async () => {
+    const { code, pushed } = await packsWhileElsewhere(["--add", "memory"], { "context.repo": "nora/team-context" }, { "memory.repo": "nora/saved-notes" });
+    expect(code).toBe(0);
+    expect(pushed).toMatchObject({ packs: ["pull-requests", "memory"], settings: { "memory.repo": "nora/saved-notes", "context.repo": "nora/team-context" } });
+  });
+
+  test("refuses when another machine changes the saved context.repo that picked the memory repo, and saves nothing", async () => {
+    const { code, output, pushed } = await packsWhileElsewhere(["--add", "memory"], { "context.repo": "nora/team-context" }, { "context.repo": "nora/saved-context" });
+    expect(code).toBe(1);
+    expect(output).toContain("another machine changed context.repo in your profile while this command ran. Run the command again, so it starts from that change.");
+    expect(pushed).toMatchObject({ packs: ["pull-requests"], settings: { "context.repo": "nora/team-context" } });
+  });
+
   test("reuses an existing hedge-memory repo via memory.repo", async () => {
     const { home, packs } = await packsAfterSetup();
     await spawnGit(home, "init", "-q", "--bare", githubRepo(home, "nora/hedge-memory"));
@@ -412,20 +477,19 @@ describe("a second hedge setup", () => {
     expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "hub", "memory"], workflows: { "pr-digest": true, "merge-gate": true }, plan: "both" });
   });
 
-  test("re-picking Everything, by flag or in the picker, keeps every workflow the profile turned off", async () => {
-    const sets = ["--set", `orchestration.loops=${JSON.stringify([{ project: "~/code/app", qualityArea: "src/api" }])}`, "--set", "orchestration.digestProject=~/code/app", "--set", "orchestration.ledgerRepo=me/ledger", "--set", "slack.userId=U012ABCDEF"];
-    const kept = { "shell-guards": true, "package-age": true, "context-library": true, "quality-loop": false, "signal-loop": false, "pr-digest": false };
+  test("re-picking Everything by flag, or Recommended in the picker, keeps every workflow the profile turned off", async () => {
+    const kept = { "shell-guards": true, "package-age": true, "context-library": true, maps: false, "side-threads": false };
     const home = temp.make("home-");
     const fewer = ["--remove", "slack", "--remove", "incident-io"];
-    await onMac(home, ["--non-interactive", "--preset", "everything", ...fewer, "--plan", "claude", "--devbox", "skip", ...sets]);
+    await onMac(home, ["--non-interactive", "--preset", "everything", ...fewer, "--plan", "claude", "--devbox", "skip", "--set", "slack.userId=U012ABCDEF"]);
     const io = scripted([]);
-    expect(await main(["packs", "--workflows", "quality-loop=off,signal-loop=off,pr-digest=off"], { home, engineRoot, platform: "darwin", print: io.terminal.print, terminal: io.terminal, apply: async () => 0, setup: { machine: fakeMachine(home).machine } })).toBe(0);
+    expect(await main(["packs", "--workflows", "maps=off,side-threads=off"], { home, engineRoot, platform: "darwin", print: io.terminal.print, terminal: io.terminal, apply: async () => 0, setup: { machine: fakeMachine(home).machine } })).toBe(0);
     expect((await pushedAnswers(home)).workflows).toEqual(kept);
     await onMac(home, ["--non-interactive", "--preset", "everything", ...fewer]);
     expect((await pushedAnswers(home)).workflows).toEqual(kept);
-    const picked = await onMac(home, ["--add", "slack"], ["e", "3", ...Array(16).fill("")]);
-    expect(picked.output).toContain("  3) Everything");
-    expect(await pushedAnswers(home)).toMatchObject({ packs: expect.arrayContaining(["integrations", "slack"]), workflows: kept });
+    const picked = await onMac(home, ["--add", "slack"], ["e", "1", ...Array(16).fill("")]);
+    expect(picked.output).toContain("  1) Recommended");
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "orchestration", "communication", "memory"], workflows: kept });
   });
 
   test("with --preset picks that preset again, in place of the profile's packs", async () => {
@@ -466,9 +530,61 @@ describe("a rerun that changes picks", () => {
   test("one by one keeps the profile's workflow switches", async () => {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--add", "guards", "--workflows", "oom-survival=on", "--plan", "claude", "--devbox", "skip"])).code).toBe(0);
-    const edited = await hedgeSetup(home, ["--add", "communication"], ["e", "4", ...Array(16).fill("")]);
+    const edited = await hedgeSetup(home, ["--add", "communication"], ["e", "2", ...Array(16).fill("")]);
     expect(edited.code).toBe(0);
     expect(await pushedAnswers(home)).toMatchObject({ packs: expect.arrayContaining(["pull-requests", "guards", "communication"]), workflows: { "oom-survival": true } });
+  });
+
+  test("one by one turns on a pack that another picked pack needs, by the profile's workflow switches, and names it", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--add", "hub", "--add", "mcp-gateway", "--add", "security", "--workflows", "mcp-gateway=off", "--plan", "claude", "--devbox", "skip", "--set", "hub.alias=my-hub"])).code).toBe(0);
+    const declineGateway = ["e", "2", ...Array(8).fill(""), "n", ...Array(20).fill("")];
+    const edited = await hedgeSetup(home, ["--add", "communication"], declineGateway);
+    expect(edited.output).toContain("  MCP gateway: The hub signs in to your MCP servers once, and agents on every machine reach them through it.\n  Turn it on? (Y/n) n\n");
+    expect([edited.code, edited.output.includes("  Security needs MCP gateway, so it is on too.")]).toEqual([0, true]);
+    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "communication", "hub", "security", "mcp-gateway"]);
+  });
+
+  test("one by one turns the gateway switch off in the Hub group by its workflow, and keeps Hub", async () => {
+    const home = temp.make("home-");
+    const gatewayOn = await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--add", "hub", "--plan", "claude", "--devbox", "skip", "--set", "hub.alias=my-hub"]);
+    expect([gatewayOn.code, gatewayOn.output.includes("The mcp-gateway pack needs this.")]).toEqual([2, true]);
+    const edited = await hedgeSetup(home, ["--add", "communication"], ["e", "2", ...Array(8).fill(""), "n", ...Array(20).fill("")]);
+    expect([edited.code, edited.output.includes("  MCP gateway comes with Hub, so Hedge turns its mcp-gateway workflow off.\n")]).toEqual([0, true]);
+    expect(await pushedAnswers(home)).toMatchObject({ packs: ["pull-requests", "communication", "hub"], workflows: { "mcp-gateway": false } });
+  });
+
+  test("one by one says that Coder stays on with the posthog team pack that keeps it, and leaves it to that pack", async () => {
+    const home = temp.make("home-");
+    const team = temp.make("team-");
+    mkdirSync(join(team, "packs/posthog"), { recursive: true });
+    writeFileSync(join(team, "packs/posthog/pack.json"), JSON.stringify({ schema: 1, name: "posthog", summary: "Team rules." }));
+    const fetched = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, dir: team, packs: await loadPacks(team) });
+    const org = () => fakeMachine(home, {}, { org: true });
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", "--add", "coder", "--plan", "claude", "--devbox", "skip"], [], org(), fetched)).code).toBe(0);
+    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "posthog", "coder"]);
+    const declineCoder = ["e", "2", ...Array(11).fill(""), "n", ...Array(20).fill("")];
+    const edited = await hedgeSetup(home, ["--add", "communication"], declineCoder, org(), fetched);
+    expect(edited.output).toContain("  Coder: Your devboxes are Coder workspaces, and the hub keeps each one signed in to Coder.\n  Turn it on? (Y/n) n\n");
+    expect([edited.code, edited.output.includes("  Coder comes with Posthog, so it stays on while Posthog is on.")]).toEqual([0, true]);
+    expect((await pushedAnswers(home)).packs).toEqual(["pull-requests", "communication", "posthog"]);
+  });
+
+  test("a rerun that removes a team pack that requires Coder drops the Coder pack it brought, and keeps a Coder pack the person picked", async () => {
+    const team = temp.make("team-");
+    mkdirSync(join(team, "packs/posthog"), { recursive: true });
+    writeFileSync(join(team, "packs/posthog/pack.json"), JSON.stringify({ schema: 1, name: "posthog", summary: "Team rules.", requires: ["coder"] }));
+    const fetched = async (ref: SourceRef): Promise<FetchedSource> => ({ ref, dir: team, packs: await loadPacks(team) });
+    const packsAfter = async (picks: string[]) => {
+      const home = temp.make("home-");
+      const org = () => fakeMachine(home, {}, { org: true });
+      expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter", ...picks, "--plan", "claude", "--devbox", "skip"], [], org(), fetched)).code).toBe(0);
+      const first = (await pushedAnswers(home)).packs;
+      expect((await hedgeSetup(home, ["--non-interactive", "--remove", "posthog"], [], org(), fetched)).code).toBe(0);
+      return [first, (await pushedAnswers(home)).packs];
+    };
+    expect(await packsAfter([])).toEqual([["pull-requests", "posthog"], ["pull-requests"]]);
+    expect(await packsAfter(["--add", "coder"])).toEqual([["pull-requests", "posthog", "coder"], ["pull-requests", "coder"]]);
   });
 });
 

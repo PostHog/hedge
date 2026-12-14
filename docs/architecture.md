@@ -112,7 +112,11 @@ flowchart LR
   as an item with no `roles`, `roles` that name `hub`, or an elected
   `oncePerHedge` item. `notOnHub` leaves out only the machine that is the
   hub. A solo machine, which has no hub, still plans the item when its
-  other scopes match.
+  other scopes match. `"besideHub": true` leaves out the hub too, and
+  keeps the item only on a member that the profile lists beside a hub it
+  names. A Mac counts only once the profile's `systems` records it as
+  `darwin`, the same test that gives it a hub tunnel. The Mac's proxy route
+  uses it.
 - **Node facts for a `pack.ts`.** `MachineRole` mixes three questions. A
   `pack.ts` asks them apart: `os`, `isHub`, and `name`.
 
@@ -269,7 +273,9 @@ and Hedge does not wrap it in a unit.
   beside its hub, and records as `darwin` in `systems`, is a Mac member:
   its launchd agent dials the hub with plain `ssh -L` instead. A Mac that
   has a Coder tunnel keeps it until the person moves it with
-  `hedge hub-tunnel remove`, then `hedge hub-tunnel install`. The hub opens
+  `hedge hub-tunnel remove`, then `hedge hub-tunnel install`. While
+  own-account balancing is on, either tunnel also forwards the model proxy
+  port, 8317, and a Mac needs its tunnel for that port alone. The hub opens
   no tunnel to a Mac member, and a Mac member gets no `hub-forward`, which
   is for Linux nodes only. v1 supports one topology
   in full: a Linux hub and Linux devboxes. **The node dials the hub with
@@ -364,6 +370,50 @@ and Hedge does not wrap it in a unit.
     person: its check exits 4, so apply shows the check's `To do:`, which
     names the hub step that adds a subscription, and not a `Fix:`. The first apply whose probe passes writes both keys
     again. Between applies nothing changes the route.
+  - *A Mac has no fallback:* a Mac member of a profile that names a hub gets its
+    own copy of the route, scoped `roles: ["mac"]` and `besideHub`, with no
+    `after`. So `hedge apply` writes it whether or not the proxy answers,
+    and Claude Code and Codex there never fall back to the Mac's own
+    sign-in. Its key helper is `hedge cli-proxy key claude` or
+    `hedge cli-proxy key codex`, not `cat`: it prints
+    the key only once the proxy answers with it, and otherwise exits 1 with
+    one line on standard error that says what is missing and how to fix
+    it, without the key. Each agent then stops with that line. The Mac's own
+    checks, `cli-proxy-mac` and `cli-proxy-mac-codex`, say the same in
+    `hedge doctor`. The hub never dials a Mac, so a Mac fetches its key
+    itself: `ssh -x -o ForwardAgent=no -o ClearAllForwardings=yes <hub>
+    'cat "$HOME/.config/hedge/cli-proxy.key"' | hedge cli-proxy connect`, which the hub's `hedge cli-proxy doctor`
+    prints for each Mac member. `hedge cli-proxy disconnect` refuses on such
+    a Mac: only turning the workflow off takes the route away. `wholeRoutes`
+    counts a route part as gone only when no entry for its key is left, so
+    the Mac's copy and the Linux one never take each other out. The Mac's
+    tunnel is the `hub-tunnel` step of Hub links. While Hub links is off and
+    balancing is on, the Mac keeps the route and has no tunnel, so its
+    agents stop; the check `hub-tunnel-proxy`, scoped `unless:
+    ["linked-hub"]`, says to turn Hub links on. `hedge cli-proxy key`
+    resolves its plan from the engine's packs alone, so it never waits on
+    a pack source's lock while another run fetches. The Claude check also
+    fails while a provider switch that Claude Code reads as on, such as
+    `CLAUDE_CODE_USE_BEDROCK`, sends Claude Code to another provider, and
+    while a Claude credential or socket comes ahead of the key command. The
+    Claude check fails while `CLAUDE_CONFIG_DIR` is set, and the Codex check
+    while `CODEX_HOME` is set. Each check fails while an HTTP proxy covers
+    127.0.0.1. The key command checks the agent that calls it: that agent's
+    settings, the base URL in Claude's user settings and the one that
+    Claude Code hands it, which must both be the proxy, and the agent's
+    environment. It also refuses while any Claude setting or Codex provider
+    holds a copy of Hedge's key command with another base URL. The proxy checks read the caller's own
+    `NO_PROXY` and `no_proxy`, which `packEnvironment` passes as
+    `HEDGE_CALLER_NO_PROXY`, since it widens both for Hedge's own commands.
+    The key file stays readable to the person, so the key command guards
+    against a copied route, not against a rewritten command or a program
+    that reads the file.
+  - *An outage does not hold a route that left:* while a pack source cannot
+    be fetched, apply keeps the settings that left the plan, since the
+    missing pack may own them. Only the Hub pack may bring the proxy route,
+    so a part of that route is not one of them unless the Hub pack itself
+    is missing: apply removes it when the Hub pack loaded or left the
+    profile.
   *Reason:* today the adapter writes the keys and then a step removes them
   (`route`, `packs/hub/lib/cli-proxy.ts:198-204`): two writers of one key.
 
@@ -383,7 +433,17 @@ hedge.command("box", { on: "hub", summary: "Borrow, run on, and return boxes", r
 
 On the hub the engine runs it. On a node that the profile names the engine
 runs `ssh <hub> hedge box ...` with this terminal and returns the hub's exit
-code. Any other machine is told to run it on the hub. Resolve collects every command
+code. A command can also carry `checkArgs`. The node runs it before SSH:
+when it returns a message, the node prints the message, exits 2, and sends
+nothing to the hub. `slack-reply` uses it so that a status typed as an
+argument never reaches an SSH command line. A command can also carry
+`prepareHubArgs`, which the node runs after `checkArgs`. It returns the words
+to send, and a `noteFailure` that the node prints when the hub call fails.
+When `noteFailure` is set, the node captures stdout and stderr instead of
+inheriting the terminal so it can print the hub output and inspect it before
+deciding whether to append the note.
+`slack-reply unmute` uses it to make its unmute key before SSH, so a failed
+SSH call can still name the key to retry with. Any other machine is told to run it on the hub. Resolve collects every command
 before it filters items for the local machine, as `packCommands` does today
 (`resolve.ts:360`), so every node knows the name. `on` only selects where
 the command runs. Pack code no longer calls `requireHub` or builds
@@ -423,8 +483,9 @@ check's repair moves a key from today's client file into the store once.
 `hedge mcp-gateway` runs on the hub, also when you type it on a node. A profile that lists the Hub pack gets this
 pack too, until it turns the `mcp-gateway` workflow off.
 
-**The Slack trigger** (pack `slack`, section 5.3) serves nothing: it opens
-a socket to Slack. Placement on the hub means that one runs. **An API** (a
+**The Slack trigger** (pack `slack`, section 5.3) serves nothing on the
+network: it opens a WebSocket to the router of the shared Hedge Slack app.
+Placement on the hub means that one runs. **An API** (a
 future pack) is one hub service with `serve` that answers HTTP. Access from
 outside the hedge is that pack's concern.
 
@@ -537,28 +598,28 @@ import type { Pack } from "hedge/sdk";
 
 export default {
   sdk: 1, name: "slack", title: "Slack",
-  summary: "Your own message, reaction, or mention in Slack starts a T3 thread about it.",
-  risk: "Your Slack messages become agent prompts. Only your own messages start a thread.",
+  summary: "Your own reaction or mention in Slack starts a T3 thread about it, through the shared Hedge Slack app.",
+  risk: "Your Slack messages become agent prompts. Only your own reactions and mentions start a thread.",
 
   register(hedge) {
     const userId = hedge.setting({ key: "slack.userId", type: "string", question: "What is your Slack member ID?" });
     const threads = hedge.workflow({
       id: "slack-thread", name: "Start a thread from Slack", default: false, settings: [userId],
-      sentence: "Your own Slack message with your trigger emoji (default :t3code:) starts a T3 thread, and Slack shows you its link.",
+      sentence: "Your own reaction with your trigger emoji (default :t3code:) starts a T3 thread, and Slack shows you its link.",
     });
     const hub = { on: "hub", when: threads } as const;
-    const app = hedge.check({
-      ...hub, id: "slack-app",
-      say: "Make your own Slack app, then paste its two tokens.",
-      test: async (ctx) => (await ctx.secrets.read("app")) !== undefined,
-      repair: { ask: "Run this command and follow its steps.", command: "hedge slack-trigger setup", interactive: true },
+    hedge.check({
+      ...hub, id: "slack-pair",
+      say: "Pair this machine with the shared Hedge Slack app.",
+      test: async (ctx) => (await ctx.secrets.read("shared")) !== undefined,
+      repair: { ask: "Run this command and follow its steps.", command: "hedge slack-trigger pair", interactive: true },
     });
     hedge.command("slack-trigger", {
-      summary: "Set up or check your Slack app",
+      summary: "Pair with the shared Slack app, or check the pairing",
       run: async (args, ctx) => (await import("./lib/command.ts")).slackTrigger(args, await commandDeps(ctx, userId)),
     });
     hedge.service({
-      ...hub, after: app, id: "slack-trigger",
+      ...hub, id: "slack-trigger",
       run: async (ctx) => (await import("./lib/command.ts")).listen(await commandDeps(ctx, userId)),
     });
   },
@@ -585,9 +646,8 @@ stores for each Slack message before it starts a thread
 - **`slack.userId` belongs to the workflow** through `settings`, as in
   today's `pack.json`, so resolve asks for it only while the workflow is
   on (`activeSettings`, `resolve.ts:226`).
-- **The service restarts when the tokens change.** It watches the secret
-  store entry and stops when the entry changes, so the OS starts it again,
-  as `waitForTokens` and `watchTokens` do today with the token file.
+- **The service restarts when the pairing changes.** It watches the secret
+  store entry and stops when the entry changes, so the OS starts it again.
 - **The service restarts when a setting of its pack changes,** such as
   `slack.emoji`. The Jobs adapter writes a hash of the pack's settings into
   the service's launcher, so the apply after `hedge set` rewrites the
@@ -659,7 +719,7 @@ what the port changes. The Hub pack is gone after step 4.
 | Hub: devbox Coder tokens | `devbox-tokens` | The nightly `hedge box grants` job and the Coder session check: hub. It grants each devbox in the profile and on this machine, but never the hub or a box. | Devbox token grants leave the boxes nightly job, so they run while Boxes is off. |
 | Hub: SSH tunnels to devboxes | The engine's forwards, and `peers` | Step 3: each devbox dials the hub with one engine `ssh -L` unit that carries the catalog's ports. `tunnelUnit` keeps the rest (D13). | A devbox has its own forward to the hub, and the hub's `ssh -R` unit no longer carries the gateway port. |
 | Hub: T3 links between nodes, the box forward, the Mac's hub tunnel, private HTTPS | `peers`, schema 1 | `peers.ts`, `links.ts`, `hub-tunnel.ts`, `https.ts`, unchanged in v1 | None |
-| Slack | `slack` | Section 5.3. Check and service: hub. Command: no placement. | The service waits for the tokens. `ctx.threads.start` replaces only `launchHere`. With `hub.boxTemplate` set, the pack's own `launchOnBox` still launches on a box, unchanged until `boxes` ports in step 4, and the `launch` subcommand still runs on that box. |
+| Slack | `slack` | Section 5.3. Check and service: hub. Command: no placement. | The service runs before the hub is paired, and takes marks once it is. `ctx.threads.start` replaces only `launchHere`. With `hub.boxTemplate` set, the pack's own `launchOnBox` still launches on a box, unchanged until `boxes` ports in step 4, and the `launch` subcommand still runs on that box. |
 | The private team pack | Stays private | Setup checks, a T3 project script, gated MCP entries, a file, a provider for `pull-requests/review-bot` | Its own port, in step 5 |
 
 **The split keeps three contracts** until their consumers move:
@@ -694,8 +754,8 @@ PRs that merges as one unit, and it holds everything that it uses:
 3. **Runner, context, and secret store.** `hedge <command>` and
    `hedge run <pack>/<id>` call handlers with a real `Context`.
 4. **Readiness gate.** `apply` gets the readiness gate.
-5. **The Slack port.** `pack.json` goes. The tokens live in the secret
-   store only. No machine runs the engine's Slack pack yet, so no token
+5. **The Slack port.** `pack.json` goes. The pairing lives in the secret
+   store only. No machine runs the engine's Slack pack yet, so no secret
    file moves.
 
 The slice reads no `profile.hub`: the dog-food hub is solo in step 1, so
@@ -704,12 +764,11 @@ The slice reads no `profile.hub`: the dog-food hub is solo in step 1, so
 
 **Proof, through the CLI only.** One outside-in test uses a temporary home,
 a fake Slack, and a fake T3. The same four steps then run by hand on the
-dog-food hub, with its own Slack app (section 8.2):
+dog-food hub (section 8.2):
 
-1. *Setup.* `hedge apply` with the workflow on and no tokens writes no unit
-   and lists the To do. `hedge slack-trigger setup` stores the tokens and
-   exits 0, so the engine applies and starts the unit. A second apply
-   keeps the service running. An apply without the tokens removes it.
+1. *Pairing.* `hedge apply` with the workflow on starts the unit, and the
+   pairing check fails until `hedge slack-trigger pair` pairs the hub. A
+   second apply keeps the service running.
 2. *Event.* The owner's Slack message causes exactly one thread start.
 3. *Thread.* Slack shows the thread's link.
 4. *Restart.* T3's first answer is lost and the service restarts. It sends
@@ -720,8 +779,7 @@ confirm that the second answer names the first thread. The fake T3 then
 deduplicates by command id in the same way, so the restart proof does not
 test a fake that ignores the key.
 
-**What a person gains:** only the setup: today the service starts before
-the tokens exist. The rest is the base for step 2, which follows at once.
+**What a person gains:** only the pairing check. The rest is the base for step 2, which follows at once.
 
 ### 8.2 Cutover from the private Fleet
 

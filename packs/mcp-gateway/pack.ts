@@ -53,6 +53,7 @@ export default {
       id: "slack-bridge",
       name: "Slack bridge",
       default: false,
+      requires: ["mcp-gateway"],
       sentence: "Agents read Slack as you through the MCP gateway, and leave only unsent drafts and canvases.",
       risk: "The bridge acts as your Slack account. It reads what you can read, and writes only drafts you send yourself and canvases. Native Codex turns its Slack app off on every machine, so agents reach Slack only through the bridge.",
     });

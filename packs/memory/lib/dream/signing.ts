@@ -1,4 +1,4 @@
-import type { Result } from "../../../hub/lib/coder.ts";
+import type { Result } from "../../../hub/lib/process.ts";
 
 export const signingTimedOut = ({ code, stderr }: Result) => code !== 0 && /timed out/i.test(stderr);
 

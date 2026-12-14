@@ -8,7 +8,6 @@ export type SettingValue = string | number | boolean | SettingEntry[];
 export const needValues = ["gh", "devbox", "always-on devbox", "hub", "coder", "posthog-org"] as const;
 export type Need = (typeof needValues)[number];
 
-export type Preset = { id: string; name: string; blurb: string; packs: string[]; hubPacks?: string[]; workflows: Record<string, boolean> };
 
 export type PackSetting = {
   key: string;
@@ -44,26 +43,32 @@ export type Workflow = {
   risk?: string;
 };
 
+export type RuntimeMode = "full-access" | "auto" | "approval-required";
+
 /**
  * The payload of T3's scheduledTasks.upsert. The enclosing PackJob's id and
  * schedule are the task's: the Jobs adapter owns the task as hedge:<job id>
- * and maps { every, at } to T3's interval or fixed_time trigger.
+ * and maps { every, at, weekday } to T3's interval or fixed_time trigger.
  */
 export type T3Task = {
   prompt: string;
   projectSetting: string;
   modelRole: string;
   workspaceStrategy: "worktree";
-  runtimeMode: "full-access" | "auto" | "approval-required";
+  runtimeMode: RuntimeMode;
   /** Set by resolve from the projectSetting's value; packs leave it out. */
   project?: string;
 };
 
-/** Limits an item to some machines, plans, or one workflow. An item without a field fits every value. The role solo fits the only machine: it is not a devbox, the Hub pack is off, and the profile lists no devboxes. oncePerHedge keeps the item on one machine: the first Linux node the profile lists, else the hub, else the first member. A member is Linux unless the profile's systems records it as darwin. */
+/** Limits an item to some machines, plans, or one workflow. An item without a field fits every value. The role solo fits the only machine: it is not a devbox, the Hub pack is off, and the profile lists no devboxes. oncePerHedge keeps the item on one machine: the first Linux node the profile lists, else the hub, else the first member. A member is Linux unless the profile's systems records it as darwin. besideHub keeps the item on a member the profile lists beside its hub, a Mac only once the profile records it as darwin. */
 /** unless: workflows of any pack that the item gives way to: it stays out of the plan while one of them is on. */
-export type Scope = { on?: Os[]; roles?: Array<MachineRole | "solo">; oncePerHedge?: boolean; oncePerFleet?: boolean; notOnHub?: boolean; whenServed?: string; plans?: AiPlan[]; workflow?: string; unless?: string[] };
+export type Scope = { on?: Os[]; roles?: Array<MachineRole | "solo">; oncePerHedge?: boolean; oncePerFleet?: boolean; notOnHub?: boolean; besideHub?: boolean; whenServed?: string; plans?: AiPlan[]; workflow?: string; unless?: string[] };
 
-export type TimerSchedule = { every: "5m" | "15m" | "1h" | "1d"; at?: string };
+export const weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
+
+export type Weekday = (typeof weekdays)[number];
+
+export type TimerSchedule = { every: "5m" | "15m" | "1h" | "1d"; at?: string; weekday?: undefined } | { every: "1w"; at?: string; weekday: Weekday };
 
 /** every always makes the job a service that runs all the time: a systemd user service on Linux, a launchd agent kept alive on a Mac. */
 export type PackJob = Scope & {
@@ -188,22 +193,27 @@ export type PackHandler = Scope & { seam: HandlerSeam; path: string; /** The hed
 
 export type SourceRef = { name: string; repo: string; ref: string };
 
+export const trustClasses = ["engine", "default", "profile", "team", "third-party"] as const;
+export type TrustClass = (typeof trustClasses)[number];
+export type SourceOrigin = { trustClass: TrustClass; repoKey: string; commitSha: string };
+
 export type PackCode = {
   settingKey(handle: unknown): string;
   serviceId(handle: unknown): string;
   workflowId(handle: unknown): string;
   repairs: Record<string, (ctx: Context) => Promise<void>>;
-  commands: Record<string, { run(args: string[], ctx: Context): Promise<number>; on?: "hub"; workflow?: string; subcommands?: string[] }>;
+  commands: Record<string, { run(args: string[], ctx: Context): Promise<number>; checkArgs?(args: string[]): Promise<string | undefined>; prepareHubArgs?(args: string[], io: HubIo): Promise<HubArgs | HubRefusal>; on?: "hub"; workflow?: string; subcommands?: string[] }>;
   services: Record<string, (ctx: Context) => Promise<void>>;
   credentials: Record<string, (ctx: Context, node: string) => Promise<string>>;
   checks: Record<string, (ctx: Context) => Promise<boolean>>;
+  hubSecrets: Record<string, { workflow?: string; check(value: string): Promise<string | undefined> }>;
 };
 
 export type LoadedPack = { manifest: PackManifest; dir: string; code?: PackCode };
 
-export type AvailableSource = { ref: SourceRef; dir: string; packs: LoadedPack[]; stale?: string };
+export type AvailableSource = { ref: SourceRef; dir: string; packs: LoadedPack[]; stale?: string; origin?: SourceOrigin };
 
-export type FetchedSource = AvailableSource | { ref: SourceRef; error: string };
+export type FetchedSource = AvailableSource | { ref: SourceRef; error: string; gated?: { repoKey: string }; todo?: true };
 
 export type ProfileFile = {
   schema: 1;
@@ -214,6 +224,7 @@ export type ProfileFile = {
   settings: Record<string, SettingValue>;
   workflows: Record<string, boolean>;
   migrations?: string[];
+  catalog?: number;
   devboxes?: string[];
   /** The SSH name of the machine that runs the hub's items. */
   hub?: string;
@@ -226,18 +237,26 @@ export type Profile = ProfileFile & { dir: string; aboutMe?: string };
 export type SetupProgress = { done: string[]; draft?: Partial<ProfileFile>; inferred?: Record<string, SettingValue> };
 
 /** coder: this machine is a Coder workspace. Saved once seen, because cron and services lack the Coder variables. name: this machine's SSH name, which the profile's hub names. */
-export type MachineFile = { schema: 1; role: MachineRole; os?: Os; name?: string; coder?: true; profileDir?: string; devboxes?: string[]; t3Environments?: Record<string, string>; setup?: SetupProgress };
+export type ProfileSource = { repoKey: string; destination?: string; branch: string };
+
+export type MachineFile = { schema: 1; role: MachineRole; os?: Os; name?: string; coder?: true; profileDir?: string; profileSource?: ProfileSource; devboxes?: string[]; t3Environments?: Record<string, string>; setup?: SetupProgress };
 
 export type KnownMachine = MachineFile & { os: Os };
 
 import type { Action, DesiredFile } from "../files/install.ts";
-import type { Context } from "../sdk/index.ts";
+import type { Context, HubArgs, HubIo, HubRefusal } from "../sdk/index.ts";
 
 export type { Action, DesiredFile };
 
 export type Owned<T> = T & { pack: string };
 
-export type ResolvedPack = { name: string; source: string; ref: string; available: boolean; reason?: string };
+export type ResolvedPack = { name: string; source: string; ref: string; available: boolean; reason?: string; origin?: SourceOrigin };
+
+export type GatedSource = { source: string; repoKey: string; reason: string };
+
+export type Quarantine = { packs: string[]; retiredPacks?: string[]; sources?: string[]; retired?: string[]; dirs: string[]; repoDirs?: string[]; keepDirs?: string[]; targets?: string[]; composite?: string[]; upstreams?: string[]; jobs: string[]; cronJobs?: string[]; serviceJobs?: string[]; taskJobs?: string[]; scripts: string[]; pruneOnly?: true };
+
+export type ThirdPartySource = { source: string; dir: string; origin: SourceOrigin; destination?: string; skillsOnly?: true };
 
 export type Plan = {
   machine: KnownMachine;
@@ -255,7 +274,7 @@ export type Plan = {
   ai: AiPlan;
   packs: ResolvedPack[];
   aliases?: Record<string, string>;
-  workflows: Array<{ id: string; pack: string; active: boolean; reason?: string; unset?: string }>;
+  workflows: Array<{ id: string; pack: string; active: boolean; reason?: string; unset?: string; needs?: string[]; adds?: Array<{ workflow: string; packs: string[] }> }>;
   files: DesiredFile[];
   config: Array<Owned<ConfigEntry>>;
   owners: Record<string, string>;
@@ -275,6 +294,14 @@ export type Plan = {
   ask: PackSetting[];
   dropped: Array<{ pack: string; item: string; reason: string; check?: string; shown?: true }>;
   repeatedHeadings?: Array<{ pack: string; guide: string; section: string; heading: string; owner: string }>;
+  gated?: GatedSource[];
+  unreachable?: Array<{ source: string; repoKey: string; destination?: string }>;
+  thirdPartySources?: ThirdPartySource[];
+  packSkills?: Record<string, string[]>;
+  packComposite?: Record<string, string[]>;
+  packUpstreams?: Record<string, string[]>;
+  unloaded?: Array<{ source: string; reason: string }>;
+  quarantine?: Quarantine;
 };
 
 export type Finding = { id: string; pack: string; say: string; repair?: "apply" | "human"; todo?: true };

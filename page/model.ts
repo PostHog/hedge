@@ -2,9 +2,15 @@ import type { Need, PackSetting } from "../src/pack/types.ts";
 
 export type PageWorkflow = { id: string; name: string; sentence: string; needs: Need[]; default: boolean; risk?: string };
 
+export type SettingWhen = "on-add" | "by-setup" | "with-pack" | "with-workflow" | "to-turn-on" | "optional";
+
+export type SettingNeed = { when: SettingWhen; packs?: string[]; workflows?: string[]; optionalWorkflows?: boolean };
+
+export type PageSetting = PackSetting & { need: SettingNeed };
+
 export type PromptPack = { name: string; title: string; requires: string[]; always: boolean; setupNote?: string };
 
-export type PagePack = PromptPack & { summary: string; cost?: string; risk?: string; workflows: PageWorkflow[]; settings: PackSetting[] };
+export type PagePack = PromptPack & { summary: string; cost?: string; risk?: string; workflows: PageWorkflow[]; settings: PageSetting[] };
 
 export type PromptData<Pack extends PromptPack = PromptPack> = {
   engineRepo: string;
@@ -68,16 +74,21 @@ export function installNames(data: PromptData, picks: string[]): string[] {
   return [...[...names].filter((name) => !onPage.has(name)), ...inPageOrder(data, names)];
 }
 
-export const startPacksOn = (data: PromptData, start: Start) => data.startPacks.filter((name) => !start.off.includes(name));
+const requiredBy = (data: PromptData, names: string[]) => names.flatMap((name) => [...(data.packs.find((pack) => pack.name === name)?.requires ?? []), name]);
+
+export const heldOnStart = (data: PromptData) => data.startPacks.filter((name) => requiredBy(data, data.teamPacks).includes(name));
+
+export const startPacksOn = (data: PromptData, start: Start) => data.startPacks.filter((name) => !start.off.includes(name) || heldOnStart(data).includes(name));
 
 export function toggleStart(data: PromptData, start: Start, name: string): Start {
-  if (!data.startPacks.includes(name)) return start;
+  if (!data.startPacks.includes(name) || heldOnStart(data).includes(name)) return start;
   const on = toggleSelected(data, startPacksOn(data, start), name);
   return { ...start, off: data.startPacks.filter((pack) => !on.includes(pack)) };
 }
 
 export function setupSplit(data: PromptData, start: Start) {
-  return { first: inPageOrder(data, [...startPacksOn(data, start), ...data.teamPacks]), later: inPageOrder(data, data.hubStartPacks) };
+  const later = inPageOrder(data, data.hubStartPacks);
+  return { first: inPageOrder(data, [...startPacksOn(data, start), ...requiredBy(data, data.teamPacks)]).filter((name) => !later.includes(name)), later };
 }
 
 export function startPrompt(data: PromptData, start: Start) {

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { costDir, jsonRows, keptSince, stateHome, utcDay, type SessionRow } from "../../../base/lib/cost-log.ts";
-import type { Env, Result } from "../coder.ts";
+import type { Env, Result } from "../process.ts";
 import { requireHubRole, underLock } from "../hub-job.ts";
 import { quote, remoteHedge } from "../machine.ts";
 import type { RequestRow } from "./collect.ts";
@@ -189,7 +189,7 @@ function gapsBetween(rows: DrainRow[], from: number, to: number): Span[] {
 const requestsOf = (home: string, env: Env, day: string) => jsonRows<RequestRow>(join(costDir(home, env), "requests", `${day}.jsonl`));
 type Loaded = { day: string; requests: RequestRow[]; previous: RequestRow[] };
 const tokensOf = (row: RequestRow): Tokens => ({ input: row.input, cacheRead: row.cacheRead, cacheWrite: row.cacheWrite, output: row.output, unclassified: row.unclassified });
-const roundedSpend = <T extends Spend>(spend: T): T => ({ ...spend, pp: rounded(spend.pp) });
+export const roundedSpend = <T extends Spend>(spend: T): T => ({ ...spend, pp: rounded(spend.pp) });
 
 function build(deps: ReportDeps, { day, requests }: Loaded, baseline: Baseline, gathered: Gathered, drainRows: DrainRow[]): Daily {
   const from = Date.parse(day);

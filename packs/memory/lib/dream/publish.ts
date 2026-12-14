@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { secretKinds } from "../../../base/hooks/secret-guard.ts";
-import type { Result } from "../../../hub/lib/coder.ts";
+import type { Result } from "../../../hub/lib/process.ts";
 import { onceMoreOnSigningTimeout, signingTimedOut } from "./signing.ts";
 
 type Git = (...args: string[]) => Promise<Result>;

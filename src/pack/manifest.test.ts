@@ -244,7 +244,17 @@ describe("loadPacks", () => {
     expect((await loadPacks(sourceWith({ base: { ...base, jobs: [service] } })))[0]?.manifest.jobs?.[0]).toEqual(service);
     expect(loadPacks(sourceWith({ base: { ...base, jobs: [{ ...service, schedule: { every: "always", at: "03:00" } }] } }))).rejects.toThrow("jobs listen: a job that runs always has no schedule.at");
     expect(loadPacks(sourceWith({ base: { ...base, jobs: [{ ...service, runner: "t3", task }] } }))).rejects.toThrow("jobs listen: a job that runs always runs on the machine, not on t3");
-    expect(loadPacks(sourceWith({ base: { ...base, jobs: [{ ...service, schedule: { every: "forever" } }] } }))).rejects.toThrow("jobs listen: schedule.every must be 5m, 15m, 1h, 1d, or always");
+    expect(loadPacks(sourceWith({ base: { ...base, jobs: [{ ...service, schedule: { every: "forever" } }] } }))).rejects.toThrow("jobs listen: schedule.every must be 5m, 15m, 1h, 1d, 1w, or always");
+  });
+
+  test("accepts a weekly job only as a T3 task with a weekday, and a weekday only on a weekly job", async () => {
+    const task = { prompt: "Run.", projectSetting: "base.project", modelRole: "worker", workspaceStrategy: "worktree", runtimeMode: "auto" };
+    const weekly = { id: "weekly", command: [], schedule: { every: "1w" as const, at: "06:30", weekday: "monday" as const }, runner: "t3" as const, task: { ...task, workspaceStrategy: "worktree" as const, runtimeMode: "auto" as const } };
+    expect((await loadPacks(sourceWith({ base: { ...base, jobs: [weekly] } })))[0]?.manifest.jobs?.[0]).toEqual(weekly);
+    expect(loadPacks(sourceWith({ base: { ...base, jobs: [{ ...weekly, runner: "os", task: undefined }] } }))).rejects.toThrow("jobs weekly: a job that runs every 1w runs on t3");
+    expect(loadPacks(sourceWith({ base: { ...base, jobs: [{ ...weekly, schedule: { every: "1w", at: "06:30" } }] } }))).rejects.toThrow("jobs weekly: schedule.weekday names the day of a 1w job, such as monday, and only a 1w job has one");
+    expect(loadPacks(sourceWith({ base: { ...base, jobs: [{ ...weekly, schedule: { every: "1w", weekday: "mon" } }] } }))).rejects.toThrow("jobs weekly: schedule.weekday names the day of a 1w job");
+    expect(loadPacks(sourceWith({ base: { ...base, jobs: [{ ...weekly, schedule: { every: "1d", weekday: "monday" } }] } }))).rejects.toThrow("jobs weekly: schedule.weekday names the day of a 1w job");
   });
 
   test("rejects a step that runs on machines its human step does not", async () => {
@@ -257,6 +267,8 @@ describe("loadPacks", () => {
     const human = [{ id: "trust", say: "Trust the hub", probe: ["trusted"], roles: ["devbox"], notOnHub: true }];
     await expect(loadPacks(sourceWith({ base: { ...base, human, steps: [{ id: "tunnel", run: ["tunnel"], after: "trust", roles: ["devbox"], notOnHub: true }] } }))).resolves.toHaveLength(1);
     await expect(loadPacks(sourceWith({ base: { ...base, human, steps: [{ id: "tunnel", run: ["tunnel"], after: "trust", roles: ["devbox"] }] } }))).rejects.toThrow("steps tunnel: runs where its human step trust does not; give it the same notOnHub");
+    await expect(loadPacks(sourceWith({ base: { ...base, human: [{ ...human[0], besideHub: true }], steps: [{ id: "tunnel", run: ["tunnel"], after: "trust", roles: ["devbox"], notOnHub: true }] } }))).rejects.toThrow("steps tunnel: runs where its human step trust does not; give it the same besideHub");
+    await expect(loadPacks(sourceWith({ base: { ...base, human, steps: [{ id: "tunnel", run: ["tunnel"], after: "trust", roles: ["devbox"], besideHub: true }] } }))).resolves.toHaveLength(1);
     const anywhere = [{ ...human[0], notOnHub: false }];
     for (const notOnHub of [undefined, false, true]) await expect(loadPacks(sourceWith({ base: { ...base, human: anywhere, steps: [{ id: "tunnel", run: ["tunnel"], after: "trust", roles: ["devbox"], ...(notOnHub === undefined ? {} : { notOnHub }) }] } }))).resolves.toHaveLength(1);
   });
@@ -299,6 +311,8 @@ describe("loadPacks", () => {
       [{ steps: [{ id: "cli", run: ["true"], plans: ["gemini"] }] }, "steps cli: plans must list claude, codex, or both"],
       [{ jobs: [{ ...base.jobs[0], oncePerHedge: "yes" }] }, "oncePerHedge must be true or false"],
       [{ steps: [{ id: "cli", run: ["true"], notOnHub: "yes" }] }, "notOnHub must be true or false"],
+      [{ config: [{ provider: "claude", key: "model", value: "opus", besideHub: "yes" }] }, "besideHub must be true or false"],
+      [{ served: [{ id: "api", port: 4600, health: "/health", besideHub: true }] }, "a served service runs on the hub, so it takes no besideHub"],
       [{ config: [{ provider: "codex", key: "mcp_servers.x", value: {}, whenServed: "no-slash" }] }, "whenServed must name a served service as pack/id"],
       [{ served: [{ id: "api", port: 4600, health: "/health", roles: ["hub"], notOnHub: true }] }, "a served service runs on the hub, so it takes no notOnHub"],
       [{ files: [{ path: "hook.ts" }] }, "files [0]: needs a path and a target"],

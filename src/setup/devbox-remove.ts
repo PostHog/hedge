@@ -1,5 +1,5 @@
 import type { MachineFile } from "../pack/types.ts";
-import { loadProfile, pullProfile, saveAnswers, saveMachine } from "../profile/profile.ts";
+import { loadProfile, ProfileError, pullProfile, saveAnswers, saveMachine } from "../profile/profile.ts";
 import type { Machine } from "./commands.ts";
 import { forgetWeight } from "./devbox-balance.ts";
 import { boxEnvironmentId, isStepOf, t3Links, type T3Link as Link } from "./devbox.ts";
@@ -24,7 +24,9 @@ export async function removeDevbox(host: string, context: RemoveContext) {
     const unlinked = await context.machine.exec(["t3", "environment", "unlink", id]);
     if (unlinked.code !== 0) throw new Error(`T3 Code here could not unlink ${host}: ${unlinked.output.trim().split("\n").at(-1) ?? ""} Fix that, then run hedge machine remove ${host} again.`);
   }
-  if (profileDir) await saveAnswers(profileDir, { devboxes: (profile?.devboxes ?? []).filter((name) => name !== host) }, { push: true });
+  if (profileDir && profile) await saveAnswers(profileDir, { devboxes: (profile.devboxes ?? []).filter((name) => name !== host) }, { push: true, decidedOn: { profile, keys: ["hub"] } }).catch((error: unknown) => {
+    throw linked ? new ProfileError(`${error instanceof Error ? error.message : String(error)} T3 Code here unlinked ${host} before the save stopped. Link it again in T3 Code here if it should stay linked.`) : error;
+  });
   const { [host]: _, ...kept } = recorded;
   machineFile.devboxes = (machineFile.devboxes ?? []).filter((name) => name !== host);
   machineFile.t3Environments = kept;

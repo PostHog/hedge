@@ -4,11 +4,11 @@ import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { KnownMachine, MachineFile, MachineRole, Os, PackManifest, Profile, ProfileFile, SourceRef } from "../pack/types.ts";
 import { isEntryList } from "../pack/entries.ts";
-import { configEntryProblem, isModelRow } from "../pack/manifest.ts";
-import { sourceName } from "../pack/sources.ts";
+import { configEntryProblem, isModelRow, sourceName } from "../pack/manifest.ts";
 import { withoutCredentials } from "../credentials.ts";
 import { writePrivateFile } from "../files/private.ts";
 import { isKeptForBoxes } from "../hub/names.ts";
+import { quote } from "../hub/ssh.ts";
 import { legacyProfileFileName, profileFile, profileFileName, refuseLegacyPath } from "../legacy.ts";
 import { followCurrentDefaults } from "../setup/defaults.ts";
 import { withoutRepoEnv } from "../repo-env.ts";
@@ -49,17 +49,18 @@ async function rebasing(dir: string) {
   return paths.stdout.split("\n").some((path) => existsSync(resolve(dir, path)));
 }
 
+export type DecidedOn = { profile: ProfileFile; keys?: Array<keyof ProfileFile>; settings?: string[] };
+
 /**
  * Saves answers to hedge.json and commits only that file. Settings merge key by
  * key; every other field, workflows included, replaces the saved one, so a
  * caller removes a workflow override by saving the full override set.
  */
-export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, options: { push?: boolean } = {}) {
+export async function saveAnswers(dir: string, answers: Partial<ProfileFile>, options: { push?: boolean; decidedOn?: DecidedOn } = {}) {
   refuseLegacyPath(dir);
+  if (options.push) await pullUnder(dir, answers, options.decidedOn);
   const path = profileFile(dir);
   const name = basename(path);
-  refuseLegacyPath(path);
-  if (options.push) await pullUnder(dir, path, answers);
   refuseLegacyPath(path);
   const current = withPicksOn((await readJson(path)) ?? { schema: 1, migrations: [picksTurnOn] });
   if (current.schema !== 1) throw new ProfileError(`${path}: unknown schema ${String(current.schema)}`);
@@ -89,14 +90,22 @@ export const divergedFromOrigin = (dir: string) => `${bothChanged(dir, "origin")
 
 export const pushedFirst = (dir: string, committed: boolean) => `another machine pushed to your profile before setup could. ${bringUpToDate(dir, committed)}`;
 
-export const pullAnswers = (dir: string, answers: Partial<ProfileFile>) => pullUnder(dir, profileFile(dir), answers);
+export const pullAnswers = (dir: string, answers: Partial<ProfileFile>) => pullUnder(dir, answers);
 
-async function pullUnder(dir: string, path: string, answers: Partial<ProfileFile>) {
-  const before = await readJson(path);
+async function pullUnder(dir: string, answers: Partial<ProfileFile>, decidedOn?: DecidedOn) {
+  const local = await readJson(profileFile(dir));
   await pullProfile(dir);
-  const after = await readJson(path);
-  const changed = Object.keys(answers).filter((key) => key !== "settings" && JSON.stringify(before?.[key]) !== JSON.stringify(after?.[key]));
-  if (changed.length) throw new ProfileError(`${dir}: another machine changed ${changed.join(" and ")} in your profile while this command ran. Run the command again to change them on top of that.`);
+  const pulled = await readJson(profileFile(dir));
+  if (decidedOn && pulled === undefined) throw new ProfileError(`${dir}: another machine removed your profile while this command ran. Run the command again, so it starts from that change.`);
+  const [before, after]: Array<Record<string, unknown> | undefined> = decidedOn ? [decidedOn.profile, profileFrom(pulled ?? {}, dir)] : [local, pulled];
+  const differs = (was: unknown, now: unknown) => !Bun.deepEquals(was, now);
+  const keys = new Set([...Object.keys(answers).filter((key) => key !== "settings"), ...(decidedOn?.keys ?? [])]);
+  const settingsOf = (file: Record<string, unknown> | undefined) => (isRecord(file?.settings) ? file.settings : {});
+  const changed = [
+    ...[...keys].filter((key) => differs(before?.[key], after?.[key])),
+    ...(decidedOn?.settings ?? []).filter((key) => differs(settingsOf(before)[key], settingsOf(after)[key])),
+  ];
+  if (changed.length) throw new ProfileError(`${dir}: another machine changed ${changed.join(" and ")} in your profile while this command ran. Run the command again, so it starts from that change.`);
 }
 
 export function bothChanged(dir: string, other: string) {
@@ -130,13 +139,27 @@ export async function pushProfile(dir: string) {
   if (!retried.ok) throw pushFailed(dir, retried.stderr);
 }
 
-export function pushFailed(dir: string, stderr: string) {
+export function pushFailed(dir: string, stderr: string, tracked = true) {
+  const refused = ruleViolations(stderr);
+  if (refused) return new ProfileError(`${dir}: could not push answers: ${refused.reason} ${refused.signatures ? signingFix(dir, tracked) : `${refused.review ? `See the rules at ${refused.review}. ` : ""}Fix that, then try again.`}`);
   const reason = gitReason(stderr);
   const recovery = pushedBehind(stderr) ? ` ${bothChanged(dir, "its remote")} Run git -C ${dir} pull --rebase, then try again.` : reason ? " Fix that, then try again." : "";
   return new ProfileError(`${dir}: could not push answers${reason ? `: ${reason}.` : "."}${recovery}`);
 }
 
 export const pushedBehind = (stderr: string) => /\((fetch first|non-fast-forward)\)|cannot lock ref .*: is at [0-9a-f]+ but expected [0-9a-f]+/.test(stderr);
+
+function ruleViolations(stderr: string) {
+  const lines = stderr.split("\n").map((line) => withoutCredentials(line.replace(/^remote:/, "")).trim());
+  const ref = lines.map((line) => /^error: GH013: Repository rule violations found for (\S+?)\.?$/.exec(line)?.[1]).find(Boolean);
+  if (!ref) return undefined;
+  const rules = lines.filter((line) => line.startsWith("- ")).map((line) => line.slice(2).replace(/\.?$/, "."));
+  const review = lines.map((line) => /^Review all repository rules at (\S+)$/.exec(line)?.[1]).find(Boolean);
+  return { reason: `GitHub's rules for ${ref} refused the push${rules.length ? `: ${rules.join(" ")}` : "."}`, review, signatures: rules.some((rule) => /signature/i.test(rule)) };
+}
+
+const signingFix = (dir: string, tracked: boolean) =>
+  `Run hedge apply --profile ${quote(dir)} and fix what it says about your Git identity. Then sign ${tracked ? "the commits that are not pushed yet" : `what is not pushed yet as one commit with git -C ${quote(dir)} reset -q --soft "$(git -C ${quote(dir)} commit-tree -S -m 'Sign my Hedge profile' HEAD^{tree})"`}, and try again.`;
 
 function gitReason(stderr: string) {
   const line = stderr.split("\n").map((text) => withoutCredentials(text).replace(/\s+/g, " ").trim()).find((text) => text && !text.startsWith("To ") && !text.startsWith("hint:"));
@@ -231,6 +254,8 @@ export const isMember = (profile: Pick<Profile, "devboxes">, machine: MachineFil
 
 export const isMacMember = (profile: Pick<ProfileFile, "hub" | "devboxes" | "systems">, name: string) => name !== profile.hub && Boolean(profile.devboxes?.includes(name)) && profile.systems?.[name] === "darwin";
 
+export const besideTheHub = (profile: Pick<ProfileFile, "hub" | "devboxes" | "systems">, name: string | undefined, os: Os) => Boolean(profile.hub) && name !== undefined && (os === "darwin" ? isMacMember(profile, name) : name !== profile.hub && Boolean(profile.devboxes?.includes(name)));
+
 export const linuxMembers = (profile: Pick<ProfileFile, "hub" | "devboxes" | "systems">) => (profile.devboxes ?? []).filter((name) => !isMacMember(profile, name));
 
 export const macNodeHub = (profile: Pick<ProfileFile, "hub" | "devboxes" | "systems">, name: string | undefined) => (name !== undefined && isMacMember(profile, name) ? profile.hub : undefined);
@@ -282,11 +307,13 @@ function checkProfile(file: Record<string, unknown>, path: string): ProfileFile 
   }
   for (const source of file.sources as SourceRef[]) {
     if (!sourceName.test(source.name)) fail(`source name ${JSON.stringify(source.name)} must be lowercase words joined by dashes`);
+    if (source.name === "engine") fail('source name "engine" is reserved for Hedge itself');
     if (source.repo.startsWith("-") || source.ref.startsWith("-")) fail(`source ${source.name}: repo and ref must not start with -`);
   }
   if (!isRecord(file.settings) || !Object.values(file.settings).every((value) => ["string", "number", "boolean"].includes(typeof value) || isEntryList(value))) fail("settings must map keys to text, numbers, true and false, or lists of entries with text fields");
   if (!isRecord(file.workflows) || !Object.values(file.workflows).every((value) => typeof value === "boolean")) fail("workflows must map ids to true or false");
   if (file.migrations !== undefined && !(Array.isArray(file.migrations) && file.migrations.every((item) => typeof item === "string"))) fail("migrations must list names");
+  if (file.catalog !== undefined && !(Number.isInteger(file.catalog) && (file.catalog as number) >= 0)) fail("catalog must be the catalog revision, a whole number");
   if (file.hub !== undefined && !(typeof file.hub === "string" && validHost(file.hub))) fail("hub must be the SSH name of a machine");
   if (file.systems !== undefined && !(isRecord(file.systems) && Object.entries(file.systems).every(([name, os]) => validHost(name) && (os === "darwin" || os === "linux")))) fail("systems must map SSH names to darwin or linux");
   if (file.overrides !== undefined && !isRecord(file.overrides)) fail("overrides must be an object");
@@ -310,6 +337,9 @@ export function checkMachine(file: Record<string, unknown>, path: string): Machi
   if (file.name !== undefined && !(typeof file.name === "string" && validHost(file.name))) fail("name must be this machine's SSH name");
   if (file.coder !== undefined && file.coder !== true) fail("coder must be true or left out");
   if (file.profileDir !== undefined && typeof file.profileDir !== "string") fail("profileDir must be a path");
+  const source = file.profileSource;
+  const named = (value: unknown): value is string => typeof value === "string" && value !== "";
+  if (source !== undefined && !(isRecord(source) && named(source.repoKey) && named(source.branch) && (source.destination === undefined || named(source.destination)))) fail("profileSource needs the repoKey and branch of your profile, and a fetch address when it names one");
   if (file.devboxes !== undefined && !(Array.isArray(file.devboxes) && file.devboxes.every((host) => typeof host === "string"))) fail("devboxes must list SSH hosts");
   if (file.t3Environments !== undefined && !(isRecord(file.t3Environments) && Object.values(file.t3Environments).every((id) => typeof id === "string"))) fail("t3Environments must map SSH hosts to T3 environment ids");
   const setup = file.setup;

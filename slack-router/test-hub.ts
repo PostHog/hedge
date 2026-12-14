@@ -1,9 +1,15 @@
+import { Window } from "happy-dom";
 import { credentialClaims, fingerprintOf, issueCredential } from "./credential.ts";
-import { fakeSlack, grantedScopes, startFakeSlackApi } from "./fake-slack.ts";
+import { fakeSlack, startFakeSlackApi } from "./fake-slack.ts";
 import { startRouter } from "./router.ts";
 import { openToken } from "./seal.ts";
+import type { Analytics } from "./hour-report.ts";
+import type { IntroLimit } from "./intro-limit.ts";
 import type { LimitPerMinute } from "./source-limit.ts";
+import { writeBudgetMs, type StatusLimits } from "./writes.ts";
 import { fromBase64Url, toBase64Url, type HubToRouter, type RouterToHub, type SealedToken } from "./wire.ts";
+
+const BunWebSocket = WebSocket as unknown as new (url: URL, options: Bun.WebSocketOptions) => WebSocket;
 
 export type HubKeys = { signing: CryptoKeyPair; signingKey: string; encryption: CryptoKeyPair; encryptionKey: string };
 
@@ -46,10 +52,10 @@ export class TestHub {
     });
   }
 
-  static async connect(routerUrl: URL, keys?: HubKeys) {
+  static async connect(routerUrl: URL, keys?: HubKeys, source?: string | Record<string, string>) {
     const url = new URL("/hub", routerUrl);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-    const socket = new WebSocket(url);
+    const socket = new BunWebSocket(url, { headers: typeof source === "string" ? { [testSourceHeader]: source } : source });
     await new Promise<void>((resolve, reject) => {
       socket.onopen = () => resolve();
       socket.onerror = () => reject(new Error("the router refused the hub socket"));
@@ -82,8 +88,8 @@ export class TestHub {
     this.send({ type: "proof", signature: await signNonce(this.keys, challenge.nonce) });
   }
 
-  async reconnect(credential: string) {
-    this.send({ type: "hello", credential, signingKey: this.keys.signingKey });
+  async reconnect(credential: string, { writes = false, shortcuts = false, threadMute = false, replyEdit = false, broadcast = false, statusRetire = false, allowTargets = false, channelThreads = false } = {}) {
+    this.send({ type: "hello", credential, signingKey: this.keys.signingKey, ...(writes ? { writes: true } : {}), ...(shortcuts ? { shortcuts: true } : {}), ...(threadMute ? { threadMute: true } : {}), ...(replyEdit ? { replyEdit: true } : {}), ...(broadcast ? { broadcast: true } : {}), ...(statusRetire ? { statusRetire: true } : {}), ...(allowTargets ? { allowTargets: true } : {}), ...(channelThreads ? { channelThreads: true } : {}) });
     await this.prove();
     return this.next();
   }
@@ -94,12 +100,16 @@ export class TestHub {
     return this.next();
   }
 
-  typeCode(code: string) {
+  pasteCode(code: string) {
     this.send({ type: "code", code });
   }
 
   ack(id: string) {
     this.send({ type: "ack", id });
+  }
+
+  claim(id: string) {
+    this.send({ type: "claim", id });
   }
 
   close() {
@@ -117,6 +127,15 @@ export class TestHub {
 export function testClock(start: number) {
   type Timer = { intervalMs: number; due: number; run: () => void };
   const timers: Timer[] = [];
+  type Change = "scheduled" | "cleared";
+  const watchers: { change: Change; intervalMs: number; wake: () => void }[] = [];
+  const notify = (change: Change, intervalMs: number) => {
+    for (const watcher of watchers.filter((one) => one.change === change && one.intervalMs === intervalMs)) {
+      watchers.splice(watchers.indexOf(watcher), 1);
+      watcher.wake();
+    }
+  };
+  const watch = (change: Change) => (intervalMs: number) => new Promise<void>((wake) => watchers.push({ change, intervalMs, wake }));
   let elapsed = start;
   let wallOffset = 0;
   const clock = {
@@ -131,8 +150,15 @@ export function testClock(start: number) {
     every(intervalMs: number, run: () => void) {
       const timer = { intervalMs, due: elapsed + intervalMs, run };
       timers.push(timer);
-      return () => void timers.splice(timers.indexOf(timer) >>> 0, 1);
+      notify("scheduled", intervalMs);
+      return () => {
+        if (!timers.includes(timer)) return;
+        timers.splice(timers.indexOf(timer), 1);
+        notify("cleared", intervalMs);
+      };
     },
+    scheduled: watch("scheduled"),
+    cleared: watch("cleared"),
     advance(ms: number) {
       const target = elapsed + ms;
       for (;;) {
@@ -148,30 +174,89 @@ export function testClock(start: number) {
   return clock;
 }
 
-type TestRouterSettings = { start?: number; signingSecret?: string; log?: (line: string) => unknown; userScopes?: string[]; clientAddressHeader?: string; limitPerMinute?: LimitPerMinute };
+type TestRouterSettings = { start?: number; signingSecret?: string; log?: (line: string) => unknown; clientAddressHeader?: string; limitPerMinute?: LimitPerMinute; databaseUrl?: string; team?: string; botTeam?: string; allowVisibleReplies?: boolean; linkHosts?: string[]; introLimit?: IntroLimit; statusLimits?: Partial<StatusLimits>; analytics?: Analytics };
 
-export function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), signingSecret = ["test", "signing", "secret"].join("-"), log, userScopes = grantedScopes, clientAddressHeader, limitPerMinute = { hub: 10_000, callback: 10_000, sources: 10_000 } }: TestRouterSettings = {}) {
+export const testSourceHeader = "x-forwarded-for";
+
+export const testBotToken = ["xoxb", "0000000000", "test", "bot"].join("-");
+
+export async function startTestRouter({ start = Date.parse("2026-12-05T10:00:00Z"), signingSecret = ["test", "signing", "secret"].join("-"), log, clientAddressHeader, limitPerMinute = { hub: 10_000, callback: 10_000, sources: 10_000 }, databaseUrl = ":memory:", team = "T0000000001", botTeam, allowVisibleReplies, linkHosts, introLimit, statusLimits, analytics }: TestRouterSettings = {}) {
   const clock = testClock(start);
   const logs: string[] = [];
   const credentialKey = ["test", "credential", "key", "of", "enough", "length"].join("-");
   const app = { clientId: "1234.5678", clientSecret: ["test", "client", "secret"].join("-"), redirectUri: "https://router.example/slack/oauth/callback" };
-  const slackApi = startFakeSlackApi(app);
-  const allow = { team: "T0000000001", users: ["U0000000001", "U0000000002"] };
-  const slackApp = { ...app, userScopes, apiBase: slackApi.apiBase.href };
-  const router = startRouter({ signingSecret, credentialKey, slackApp, allow, now: clock.now, monotonic: clock.monotonic, every: clock.every, log: log ?? ((line) => void logs.push(line)), clientAddressHeader, limitPerMinute });
+  const slackApi = startFakeSlackApi(app, { token: testBotToken, team: botTeam ?? team }, clock.monotonic);
+  const slackApp = { ...app, apiBase: slackApi.apiBase.href };
+  const router = await startRouter({ signingSecret, credentialKey, slackApp, botToken: testBotToken, slackBotApi: slackApi.apiBase.href, allowVisibleReplies, linkHosts, team, databaseUrl, now: clock.now, monotonic: clock.monotonic, every: clock.every, log: log ?? ((line) => void logs.push(line)), clientAddressHeader, limitPerMinute, introLimit, statusLimits, analytics }).catch((error: unknown) => {
+    slackApi.stop();
+    throw error;
+  });
   const stop = () => {
     router.stop();
     slackApi.stop();
   };
-  return { router, stop, clock, logs, credentialKey, slack: fakeSlack(router.url, signingSecret, clock), slackApi, allow };
+  return { router, stop, clock, logs, credentialKey, slack: fakeSlack(router.url, signingSecret, clock), slackApi, team };
 }
 
-export type TestRouter = ReturnType<typeof startTestRouter>;
+export type TestRouter = Awaited<ReturnType<typeof startTestRouter>>;
 
-export async function connectPairedHub(router: TestRouter, person: { team: string; user: string; generation?: number; keys?: HubKeys }) {
+export const credentialFor = (router: TestRouter, person: { team: string; user: string; generation?: number }, keys: { signingKey: string }) =>
+  issueCredential(router.credentialKey, credentialClaims({ team: person.team, user: person.user, fingerprint: fingerprintOf(keys.signingKey), generation: person.generation ?? 1 }, router.clock.now()));
+
+export async function connectPairedHub(router: TestRouter, person: { team: string; user: string; generation?: number; keys?: HubKeys; writes?: boolean; shortcuts?: boolean; threadMute?: boolean; replyEdit?: boolean; broadcast?: boolean; statusRetire?: boolean; allowTargets?: boolean; channelThreads?: boolean }) {
   const keys = person.keys ?? (await createHubKeys());
-  const credential = issueCredential(router.credentialKey, credentialClaims({ team: person.team, user: person.user, fingerprint: fingerprintOf(keys.signingKey), generation: person.generation ?? 1 }, router.clock.now()));
+  const credential = credentialFor(router, person, keys);
   const hub = await TestHub.connect(router.router.url, keys);
-  const first = await hub.reconnect(credential);
-  return { hub, credential, first };
+  const first = await hub.reconnect(credential, { writes: person.writes, shortcuts: person.shortcuts, threadMute: person.threadMute, replyEdit: person.replyEdit, broadcast: person.broadcast, statusRetire: person.statusRetire, allowTargets: person.allowTargets, channelThreads: person.channelThreads });
+  const permissions = person.writes && first.type === "ready" ? (await hub.nextOf("permissions")).permissions : undefined;
+  return { hub, credential, first, permissions };
+}
+
+export async function arrivedAfter<T>(router: TestRouter, act: () => Promise<T>, method = "chat.postMessage") {
+  const held = router.slackApi.holdBot(method);
+  const acted = await act();
+  await held.callArrived;
+  const answered = router.clock.cleared(writeBudgetMs);
+  held.release();
+  await answered;
+  await new Promise((settled) => setImmediate(settled));
+  return acted;
+}
+
+export async function pairThroughSlack(router: TestRouter, person: { team: string; user: string }, label = "laptop") {
+  const hub = await TestHub.connect(router.router.url);
+  const registered = await hub.register(label);
+  if (registered.type !== "registered") throw new Error(`expected registered, got ${JSON.stringify(registered)}`);
+  const state = new URL(registered.signInUrl).searchParams.get("state") ?? "";
+  const approval = router.slackApi.approve(person.team, person.user);
+  const page = await (await fetch(new URL(`/slack/oauth/callback?${new URLSearchParams({ code: approval.code, state })}`, router.router.url))).text();
+  const window = new Window();
+  window.document.write(page);
+  const code = window.document.getElementById("code")?.textContent ?? "";
+  await window.happyDOM.close();
+  hub.pasteCode(code);
+  const paired = await hub.nextOf("paired");
+  return { keys: hub.keys, credential: paired.credential };
+}
+
+export function startCaptureServer() {
+  const requests: { path: string; contentType: string | null; body: unknown }[] = [];
+  let status = 200;
+  let arrived: () => void = () => undefined;
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      requests.push({ path: new URL(request.url).pathname, contentType: request.headers.get("content-type"), body: await request.json() });
+      arrived();
+      return Response.json({ status: 1 }, { status });
+    },
+  });
+  return {
+    url: new URL("/batch/", server.url).href,
+    requests,
+    answerWith: (next: number) => void (status = next),
+    nextRequest: () => new Promise<void>((resolve) => (arrived = resolve)),
+    stop: () => server.stop(true),
+  };
 }

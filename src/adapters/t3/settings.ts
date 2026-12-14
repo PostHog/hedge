@@ -2,15 +2,15 @@ import { join } from "node:path";
 import type { Finding, Plan } from "../../pack/types.ts";
 import type { AdapterResult } from "../../reconciler/apply.ts";
 import { readFieldRecord, type FieldRecord } from "../provider-config/adapter.ts";
-import { checkPath, get, json, same, samePath, type Document, type Field } from "../provider-config/fields.ts";
+import { checkPath, get, isDocument, json, same, samePath, type Document, type Field } from "../provider-config/fields.ts";
 import { readState, writeWithBackups, type Write } from "../provider-config/store.ts";
-import { holds, isProviderInstance, reconcileKeys, type Reconciled } from "./keys.ts";
+import { holds, isProjectProviderOverride, isProviderInstance, reconcileKeys, type Reconciled } from "./keys.ts";
 import type { T3Rpc } from "./port.ts";
 
 export const settingsTarget = ".t3/userdata/settings.json";
 export const recordTarget = ".config/hedge/t3-settings.json";
 
-type Options = { adopt: string[]; dryRun: boolean; outage: boolean; rpc?: T3Rpc };
+type Options = { adopt: string[]; dryRun: boolean; outage: boolean; released?: (pack: string | undefined) => boolean; rpc?: T3Rpc };
 
 const finding = (id: string, say: string, repair?: Finding["repair"]): Finding => ({ id, pack: "engine", say, ...(repair ? { repair } : {}) });
 
@@ -34,10 +34,19 @@ export async function readT3Settings(rpc: T3Rpc): Promise<Document> {
   return (await rpc.call<{ settings: Document }>("server.getConfig", {})).settings;
 }
 
+export async function hasHeldT3Settings(home: string, released: (pack: string | undefined) => boolean): Promise<boolean> {
+  const previous = await readFieldRecord(home, recordTarget).catch(() => undefined);
+  if (!previous) return true;
+  return (previous[settingsTarget] ?? []).some((field) => released(field.pack));
+}
+
 export async function reconcileSettings(plan: Plan, home: string, options: Options): Promise<AdapterResult> {
   const result: AdapterResult = { actions: [], findings: [] };
   const previous = await readFieldRecord(home, recordTarget);
   const { record, write } = await reconcileSettingsFile(plan, home, previous[settingsTarget] ?? [], options, result);
+  if (record.some((field) => isProviderInstance(field.path) && field.value === null && plan.packs.some((pack) => pack.name === field.pack && pack.origin?.trustClass === "third-party"))) {
+    result.unconfirmed = true;
+  }
   const next: FieldRecord = record.length ? { [settingsTarget]: record } : {};
   if (options.dryRun) {
     if (write) result.findings.push(finding(`t3:${settingsTarget}`, `${settingsTarget} needs an update: ${write.reason}.`, "apply"));
@@ -62,30 +71,43 @@ async function reconcileSettingsFile(plan: Plan, home: string, old: Field[], opt
     before = await readState(home, settingsTarget);
     current = before === undefined ? {} : json.decode(before);
   } catch (error) {
-    result.findings.push(finding(`kept:${settingsTarget}`, `Kept ${settingsTarget} as it is: Hedge cannot read it (${(error as Error).message}). Fix the file, then run hedge apply.`, "human"));
+    const held = old.some((field) => options.released?.(field.pack));
+    if (held) result.failed = true;
+    result.findings.push({ ...finding(`kept:${settingsTarget}`, `Kept ${settingsTarget} as it is: Hedge cannot read it (${(error as Error).message}). Fix the file, then run hedge apply.`, "human"), ...(held ? { todo: true as const } : {}) });
     return { record: old };
   }
   const adopt = options.adopt.includes(settingsTarget);
   if (options.rpc) {
     const effective = await readT3Settings(options.rpc);
-    const merged = reconcileKeys(effectiveView(current, old, effective), old, fields, { adopt, outage: options.outage, matches: holds });
+    const merged = reconcileKeys(effectiveView(current, old, effective), old, fields, { adopt, outage: options.outage, ...(options.released ? { released: options.released } : {}), matches: holds });
     keptFinding(settingsTarget, merged, result);
     const refused = await throughServer(options.rpc, merged, effective, options.dryRun, result);
-    return {
-      record: merged.record.flatMap((field) => {
-        if (!refused.includes(field)) return [field];
-        return isProviderInstance(field.path) ? old.filter((item) => samePath(item.path, field.path)) : heldBefore(field, effective);
-      }),
-    };
+    const refusedReleased = (field: Field) =>
+      merged.disabled.includes(field) ||
+      (isProviderInstance(field.path) && old.some((item) => samePath(item.path, field.path) && options.released?.(item.pack)));
+    if (refused.some(refusedReleased)) result.failed = true;
+    const refusedInstance = (id: string) =>
+      refused.some((field) => (isProviderInstance(field.path) && field.path[1] === id) || (isProjectProviderOverride(field.path) && field.path[3] === id));
+    const retained = merged.record.flatMap((field) => {
+      if (isProviderInstance(field.path) ? !refusedInstance(field.path[1]!) : !refused.some((item) => samePath(item.path, field.path))) return [field];
+      return isProviderInstance(field.path) ? old.filter((item) => samePath(item.path, field.path)) : heldBefore(field, effective);
+    });
+    const retryDisabled = old.filter(
+      (item) =>
+        isProviderInstance(item.path) &&
+        refusedInstance(item.path[1]!) &&
+        !retained.some((field) => samePath(field.path, item.path)),
+    );
+    return { record: [...retained, ...retryDisabled] };
   }
-  const merged = reconcileKeys(current, old, fields, { adopt, outage: options.outage });
+  const merged = reconcileKeys(current, old, fields, { adopt, outage: options.outage, ...(options.released ? { released: options.released } : {}) });
   keptFinding(settingsTarget, merged, result);
   const reason = [merged.changed.length ? `set ${merged.changed.join(", ")}` : "", merged.removed.length ? `remove ${merged.removed.join(", ")}` : ""].filter(Boolean).join("; ");
   return { record: merged.record, ...(reason ? { write: { target: settingsTarget, before, after: json.encode(merged.document), reason } } : {}) };
 }
 
 function effectiveView(file: Document, old: Field[], effective: Document): Document {
-  const keys = new Set([...Object.keys(file), ...old.map((field) => field.path[0]!)]);
+  const keys = new Set([...Object.keys(file), ...old.map((field) => field.path[0]!), ...("projectSettingsOverrides" in effective ? ["projectSettingsOverrides"] : [])]);
   return Object.fromEntries([...keys].map((key) => [key, key in effective ? effective[key] : file[key]]).filter(([, value]) => value !== undefined));
 }
 
@@ -111,13 +133,20 @@ async function throughServer(rpc: T3Rpc, merged: Reconciled, effective: Document
     return [];
   }
   if (!changed.length) return [];
-  const patch = changed.filter((field) => !isProviderInstance(field.path));
+  const patch = changed.filter((field) => !isProviderInstance(field.path) && !isProjectProviderOverride(field.path));
+  const projectOverrides = changed.filter((field) => isProjectProviderOverride(field.path));
   const sent: Field[] = [];
   let failure: unknown;
   try {
     if (patch.length) {
       await rpc.call("server.updateSettings", { patch: Object.fromEntries(patch.map((field) => [name(field), field.value])) });
       sent.push(...patch);
+    }
+    if (projectOverrides.length) {
+      const updated = isDocument(merged.document.projectSettingsOverrides) ? merged.document.projectSettingsOverrides : {};
+      const ids = [...new Set(projectOverrides.map((field) => field.path[1]!))];
+      await rpc.call("server.updateSettings", { patch: { projectSettingsOverrides: Object.fromEntries(ids.map((projectId) => [projectId, updated[projectId]])) } });
+      sent.push(...projectOverrides);
     }
     for (const field of changed.filter((item) => isProviderInstance(item.path))) {
       await upsertInstance(rpc, instanceId(field), field.value);
@@ -131,7 +160,7 @@ async function throughServer(rpc: T3Rpc, merged: Reconciled, effective: Document
     lost = error;
     return undefined;
   });
-  const refused = changed.filter((field) => (after ? !takes(field, get(after, field.path)) : !sent.includes(field)));
+  const refused = changed.filter((field) => (after ? !takes(field, get(after, field.path)) : !sent.includes(field) || merged.disabled.includes(field)));
   const taken = changed.filter((field) => !refused.includes(field));
   if (taken.length) result.actions.push({ target: "t3 settings", operation: "replace", reason: `set ${taken.map(name).join(", ")}` });
   if (refused.length) result.findings.push(finding("t3:settings", `T3 Code did not take ${refused.map(name).join(", ")}. Run hedge apply again; if it stays, set it in T3 Code's settings.`, "apply"));

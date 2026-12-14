@@ -3,7 +3,7 @@ import { isAbsolute, join } from "node:path";
 import { freeBytes, freeInodeShare, inodeFloorShare, shownInodes } from "../../base/lib/disk.ts";
 import { trimLog } from "../../base/lib/prune.ts";
 import { numberSetting } from "../../base/lib/settings.ts";
-import type { Env, Result } from "./coder.ts";
+import type { Env, Result } from "./process.ts";
 import { spawnText } from "./hub-job.ts";
 
 const gigabyte = 1024 ** 3;

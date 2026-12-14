@@ -54,9 +54,10 @@ links, escapes HTML, and shows code and diagram blocks as plain text, so
 opening the note sends nothing new to another host.
 
 With the Slack pack's trigger on, their own `:brain:` reaction on a Slack
-message saves its thread as a note. The reaction shows `:eyes:` while it runs
-and goes away once the note is saved. After that, the note updates by itself
-when the thread gets new replies and then stays quiet for 30 minutes. A
+message saves its thread as a note. The shared app reacts with `:brain:` as
+soon as the hub takes it, then replies with the note's link. After that, the
+note updates by itself when the thread gets new replies and then stays quiet
+for 30 minutes. A
 thread with no reply for a month stops updating; a second `:brain:` updates the
 note at once and follows the thread again. A capture that a restart of the
 service cuts off runs again when the service starts.

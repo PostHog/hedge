@@ -1,8 +1,11 @@
 import { openRounds, type OpenRound, type PullHead } from "../../pull-requests/lib/proof-store.ts";
 import { pushesIn, type Pushed } from "./git.ts";
 
-const updates = (pushed: Pushed) => (head: PullHead) => pushed.destinations.includes(head.branch)
-  && (pushed.unplaced || head.repository === null || pushed.repositories.some((repository) => repository.toLowerCase() === head.repository?.toLowerCase()));
+const named = (pushed: Pushed, head: PullHead) => pushed.repositories.some((repository) => repository.toLowerCase() === head.repository?.toLowerCase());
+
+export const updates = (pushed: Pushed) => (head: PullHead) => pushed.destinations.includes(head.branch) && (pushed.unplaced || head.repository === null || named(pushed, head));
+
+export const pushesTo = (pushed: Pushed) => (head: PullHead) => !pushed.unplaced && named(pushed, head);
 
 const target = (round: OpenRound) => `--repo ${round.repository} --pr ${round.pr}`;
 
@@ -11,8 +14,7 @@ const finish = (round: OpenRound) => round.state === "unreadable"
   : round.state === "unfinished"
   ? (round.panel
     ? `has no findings yet. Wait for its reviewers with \`hedge proof review --wait ${target(round)} --round ${round.round}\`, or run a failed review again with \`hedge proof review ${target(round)} --commit ${round.commit}\`. `
-    : `has no findings yet. Run a failed review again with \`hedge proof review ${target(round)} --commit ${round.commit}${round.confirmation && round.base ? ` --scope final --base ${round.base}${round.phase ? ` --phase ${round.phase}` : ""}` : ""}\``
-      + (round.confirmation ? ". " : `, or save the findings of a review you ran yourself with \`hedge proof review-finish ${target(round)} --commit ${round.commit} --round ${round.round} --reviewer <model> <findings.md>\`. `))
+    : `has no findings yet. Run a failed review again with \`hedge proof review ${target(round)} --commit ${round.commit}\`, or save the findings of a review you ran yourself with \`hedge proof review-finish ${target(round)} --commit ${round.commit} --round ${round.round} --reviewer <model> <findings.md>\`. `)
     + "Then fix or answer each finding that is not minor or nit"
   : `leaves findings ${round.findings.join(", ")} unanswered. Fix each in a local commit, or reject it, and answer each with \`hedge proof respond ${target(round)} --round ${round.round} <responses.md>\``;
 

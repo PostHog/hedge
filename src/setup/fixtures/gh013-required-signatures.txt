@@ -1,0 +1,8 @@
+error: GH013: Repository rule violations found for refs/heads/main.        
+Review all repository rules at https://github.com/acme/nora-hedge/rules?ref=refs%2Fheads%2Fmain        
+
+- Commits must have verified signatures.        
+  Found 1 violation:        
+
+  283f141fdc764499aca7646784a88e3a4b32da25        
+

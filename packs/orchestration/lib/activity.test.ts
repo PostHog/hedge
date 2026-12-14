@@ -19,7 +19,7 @@ async function stub(fixture: T3Fixture): Promise<T3Stub> {
 }
 
 const linkedThreads: LinkedThreadFixture[] = [
-  linkedThread("mcp:linked-busy", { status: "running", updatedAt: minutesAgo(5), pullRequests: [{ host: "github.com", repository: "acme/app", number: 7, url: "https://github.com/acme/app/pull/7", source: "agent", state: null }] }),
+  linkedThread("mcp:linked-busy", { status: "running", runtimeMode: "auto", updatedAt: minutesAgo(5), pullRequests: [{ host: "github.com", repository: "acme/app", number: 7, url: "https://github.com/acme/app/pull/7", source: "agent", state: null }] }),
   linkedThread("mcp:linked-done", { status: "completed", updatedAt: minutesAgo(90), branch: "feature/done", items: [
     linkedItem("user_message", "Old ask", { updatedAt: minutesAgo(200) }),
     linkedItem("assistant_message", "Done."),
@@ -35,7 +35,7 @@ function fixture(links = [linkedEnvironment]): T3Fixture {
     shell: {
       projects: [{ id: "project-local", title: "Local project", workspaceRoot: "/work/local" }],
       threads: [
-        shellThread("mcp:local-busy", { status: "running", activeRunId: "run-1", latestRunStartedAt: minutesAgo(2), modelSelection: { model: "model-b" } }),
+        shellThread("mcp:local-busy", { status: "running", runtimeMode: "full-access", activeRunId: "run-1", latestRunStartedAt: minutesAgo(2), modelSelection: { model: "model-b" } }),
         shellThread("mcp:local-idle", { status: "completed", latestRunCompletedAt: minutesAgo(30), latestUserAuthoredMessageAt: minutesAgo(40) }),
       ],
     },
@@ -91,8 +91,9 @@ test("--open lists the open top-level threads of every machine with the PRs thei
     ["this-box", ["mcp:local-busy", "mcp:local-idle"]],
     ["devbox-2", ["mcp:linked-busy", "mcp:linked-done"]],
   ]);
+  expect(reports[0].work[0].runtimeMode).toBe("full-access");
   expect(reports[1].work[0]).toMatchObject({
-    title: "Thread mcp:linked-busy", project: "Linked project", status: "running", waiting: false, updatedAt: minutesAgo(5),
+    title: "Thread mcp:linked-busy", project: "Linked project", status: "running", runtimeMode: "auto", waiting: false, updatedAt: minutesAgo(5),
     pullRequests: [{ repository: "acme/app", number: 7, url: "https://github.com/acme/app/pull/7" }, { repository: "acme/app", number: 8, url: "https://github.com/acme/app/pull/8" }],
   });
 });

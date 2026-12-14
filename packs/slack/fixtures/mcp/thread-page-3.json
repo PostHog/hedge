@@ -1,0 +1,14 @@
+{
+  "request": {
+    "tool": "slack_read_thread",
+    "args": {
+      "channel_id": "C0INCIDENT",
+      "message_ts": "1795513600.565209",
+      "limit": 3,
+      "cursor": "bmV4dF90czoxNzk1NTEzNjg3NjI1MTI5"
+    }
+  },
+  "status": 200,
+  "contentType": "text/event-stream",
+  "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"messages\\\":\\\"=== THREAD PARENT MESSAGE ===\\\\nFrom: -dash Example <dash@example> (U0DASH)\\\\nTime: 2026-11-24 10:46:40 CET\\\\nMessage TS: 1795513600.565209\\\\n> line 1 of the conversation\\\\n>\\\\n> line 2 of the conversation\\\\n\\\\n=== THREAD REPLIES (1 total) ===\\\\n\\\\n--- Reply 1 of 1 ---\\\\nFrom: Nora Example <nora@example> (U0OWNER)\\\\nTime: 2026-11-24 10:48:07 CET\\\\nMessage TS: 1795513687.625129\\\\n> line 3 of the conversation\\\\n> Reactions: eyes (1)\\\\n\\\",\\\"pagination_info\\\":\\\"There are no more messages in this thread.\\\\n\\\"}\"}],\"isError\":false},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+}

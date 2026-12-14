@@ -3,12 +3,13 @@ import { join, resolve } from "node:path";
 import { entriesProblem } from "./entries.ts";
 import { recordPack } from "./register.ts";
 import { isRowProvider, isT3Slug } from "./t3-slug.ts";
-import { handlerSeams, needValues, type EntryField, type LoadedPack, type ModelRow, type PackManifest, type Workflow } from "./types.ts";
+import { handlerSeams, needValues, weekdays, type EntryField, type LoadedPack, type ModelRow, type PackManifest, type Weekday, type Workflow } from "./types.ts";
 
 export class PackError extends Error {}
 
 const settingTypes = ["string", "number", "boolean", "choice", "entries"];
 export const packName = /^[a-z][a-z0-9-]*$/;
+export const sourceName = /^[a-z0-9][a-z0-9-]*$/;
 
 /** Settings the engine reads, which any pack may declare to set their default. */
 export const engineSettings = ["identity.signer", "context.repo", "context.path"];
@@ -58,6 +59,7 @@ export function parseManifest(raw: unknown, where: string): PackManifest {
   if (!isRecord(raw)) return fail("not a JSON object");
   if (raw.schema !== 1) return fail(`unknown schema ${String(raw.schema)}`);
   if (typeof raw.name !== "string" || !packName.test(raw.name)) return fail("name must be lowercase words joined by dashes");
+  if (raw.name === "profile") return fail("profile is reserved by the engine");
   if (raw.title !== undefined && !filled(raw.title)) return fail("title must be the name people read");
   if (typeof raw.summary !== "string" || raw.summary === "") return fail("summary must be one plain sentence");
   for (const field of ["aliases", "settingPrefixes", "requires", "guides", "skills", "config", "settings", "workflows", "jobs", "human", "steps", "checks", "files", "codexRules", "t3ProjectScripts", "handlers", "served"]) {
@@ -72,7 +74,7 @@ export function parseManifest(raw: unknown, where: string): PackManifest {
 
 const oses = ["darwin", "linux"];
 const roles = ["mac", "devbox", "linux", "hub", "solo"];
-const intervals = ["5m", "15m", "1h", "1d", "always"];
+const intervals = ["5m", "15m", "1h", "1d", "1w", "always"];
 const runtimeModes = ["full-access", "auto", "approval-required"];
 const providers = ["claude", "codex", "t3"];
 const plans = ["claude", "codex", "both"];
@@ -84,6 +86,7 @@ function scopeProblem(item: Record<string, unknown>) {
   if (item.oncePerHedge !== undefined && typeof item.oncePerHedge !== "boolean") return "oncePerHedge must be true or false";
   if (item.oncePerFleet !== undefined && typeof item.oncePerFleet !== "boolean") return "oncePerFleet must be true or false";
   if (item.notOnHub !== undefined && typeof item.notOnHub !== "boolean") return "notOnHub must be true or false";
+  if (item.besideHub !== undefined && typeof item.besideHub !== "boolean") return "besideHub must be true or false";
   if (item.whenServed !== undefined && !(typeof item.whenServed === "string" && /^[a-z0-9-]+\/[a-z0-9.-]+$/.test(item.whenServed))) return "whenServed must name a served service as pack/id";
   if (item.plans !== undefined && !isListOf(item.plans, plans)) return "plans must list claude, codex, or both";
   if (item.workflow !== undefined && typeof item.workflow !== "string") return "workflow must be an id";
@@ -140,8 +143,8 @@ function checkShapes(raw: Record<string, unknown>, fail: (message: string) => ne
     const check = orCheck && !human ? listed("checks").find((step) => step.id === item.after) : undefined;
     const waited = human ?? check;
     need(item.after === undefined || (typeof item.after === "string" && waited !== undefined), `${label}: after must name a human step${orCheck ? " or a check" : ""} of this pack`);
-    for (const scope of ["on", "roles", "notOnHub", "plans", "workflow"]) {
-      const wider = scope === "notOnHub" ? waited?.notOnHub === true && item.notOnHub !== true : waited?.[scope] !== undefined && (Array.isArray(waited[scope]) ? !(Array.isArray(item[scope]) && (item[scope] as unknown[]).every((value) => (waited[scope] as unknown[]).includes(value))) : item[scope] !== waited[scope]);
+    for (const scope of ["on", "roles", "notOnHub", "besideHub", "plans", "workflow"]) {
+      const wider = scope === "notOnHub" || scope === "besideHub" ? waited?.[scope] === true && item[scope] !== true && !(scope === "notOnHub" && item.besideHub === true) : waited?.[scope] !== undefined && (Array.isArray(waited[scope]) ? !(Array.isArray(item[scope]) && (item[scope] as unknown[]).every((value) => (waited[scope] as unknown[]).includes(value))) : item[scope] !== waited[scope]);
       need(!wider, `${label}: runs where its ${check ? "check" : "human step"} ${String(item.after)} does not; give it the same ${scope}`);
     }
   };
@@ -173,6 +176,7 @@ function checkShapes(raw: Record<string, unknown>, fail: (message: string) => ne
   each("served", (item, label) => {
     need(typeof item.id === "string" && Number.isInteger(item.port) && typeof item.health === "string", `${label}: needs an id, a port, and a health path`);
     need(item.notOnHub === undefined, `${label}: a served service runs on the hub, so it takes no notOnHub`);
+    need(item.besideHub === undefined, `${label}: a served service runs on the hub, so it takes no besideHub`);
     waitsWithin(item, label);
     filters(item, label);
   });
@@ -205,7 +209,9 @@ function checkShapes(raw: Record<string, unknown>, fail: (message: string) => ne
     need(!String(item.id).includes(":"), `${label}: a job id has no colon, which Hedge adds to name each entry's task`);
     need(item.runner === undefined || item.runner === "os" || item.runner === "t3", `${label}: runner must be os or t3`);
     const schedule = isRecord(item.schedule) ? item.schedule : undefined;
-    need(intervals.includes(schedule?.every as string), `${label}: schedule.every must be 5m, 15m, 1h, 1d, or always`);
+    need(intervals.includes(schedule?.every as string), `${label}: schedule.every must be 5m, 15m, 1h, 1d, 1w, or always`);
+    need(schedule?.every === "1w" ? weekdays.includes(schedule.weekday as Weekday) : schedule?.weekday === undefined, `${label}: schedule.weekday names the day of a 1w job, such as monday, and only a 1w job has one`);
+    need(schedule?.every !== "1w" || item.runner === "t3", `${label}: a job that runs every 1w runs on t3`);
     need(schedule?.at === undefined || /^([01]\d|2[0-3]):[0-5]\d$/.test(String(schedule.at)), `${label}: schedule.at must be HH:MM`);
     need(schedule?.every !== "always" || schedule.at === undefined, `${label}: a job that runs always has no schedule.at`);
     need(schedule?.every !== "always" || (item.runner !== "t3" && item.task === undefined), `${label}: a job that runs always runs on the machine, not on t3`);

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, mkdirSync, openSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { modelFor } from "../../base/lib/models.ts";
-import type { Env, Result } from "./coder.ts";
+import type { Env, Result } from "./process.ts";
 import { quote, readRole } from "./machine.ts";
 
 export type JobContext = { home: string; env: Env; self: string; now(): number; log(line: string): void };

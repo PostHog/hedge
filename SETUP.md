@@ -131,8 +131,8 @@ repeat one. Skip a topic that does not fit their picks:
 
 - **T3 Code's inbox.** A thread that finishes or waits for them shows up in
   the inbox. They answer it there, on the Mac or the phone.
-- **The Slack trigger.** With the Slack pack, their own Slack message with
-  `:t3code:` starts a thread about it.
+- **The Slack trigger.** With the Slack pack, their own `:t3code:` reaction
+  on a Slack message starts a thread about it.
 - **Threads on nodes.** T3 Code starts each new thread on a node. The thread
   keeps working while the Mac sleeps or is closed.
 - **What runs each night.** The hub and each node run `hedge update` every
@@ -206,8 +206,8 @@ When a hub answers, show its packs with `hedge packs` there, and ask:
   `mcp-gateway=off`, that would change what they did not name. Everything
   else stays as it is.
 - **Run setup again**: setup reuses their profile repo and starts from its
-  packs, workflows, and settings. In the step 7 command, leave out
-  `--preset`, and name only what changes with `--add`, `--remove`, and
+  packs, workflows, and settings. In the step 7 command, leave out the
+  packs of step 6, and name only what changes with `--add`, `--remove`, and
   `--workflows`. Everything else stays as it is. Files they changed by hand
   are kept, and step 8 shows them. Skip step 5 for the hub.
 
@@ -243,9 +243,10 @@ question: setup starts from the packs in their profile.
 2. **Nodes**, with the options of step 4.
 3. **Packs**, with the options of step 6.
 4. **AI plan**, with the options of step 6.
+5. **Usage**, with the options of step 6.
 
 Also find their GitHub login: run `gh api user --jq .login` when `gh` works
-here, and otherwise add it as a fifth question. Step 5 needs it.
+here, and otherwise add it as a sixth question. Step 5 needs it.
 
 Each pick in question 1 adds an explainer to a later step:
 
@@ -469,15 +470,27 @@ says what to do with a template parameter that holds one.
 Step 2 asks these. Skip the packs question when the picks from the page name
 the packs:
 
-- **Packs.** One option per preset in
-  `https://raw.githubusercontent.com/PostHog/hedge/main/presets.json`, with
-  its `blurb`, and "One by one". For one by one, ask a multi-select question
-  with the packs below whose row says "Always". A pack whose row says
-  "Step 9" needs a hub that runs, so step 9 offers it. Base is always on.
+- **Packs.** "Recommended" and "One by one". Recommended is the Base group
+  of the catalog,
+  `https://raw.githubusercontent.com/PostHog/hedge/main/src/catalog.json`:
+  give its `blurb`, and name the parts it turns on: Quality gates,
+  Orchestration, Communication, and Memory. For one by one, ask a
+  multi-select question with the packs below whose row says "Always". A pack
+  whose row says "Step 9" needs a hub that runs, so step 9 offers it. Base
+  is always on.
   [The Hedge page](https://posthog.github.io/hedge/) shows what each pack
   does.
 - **AI plan.** Claude, ChatGPT, or both: it decides the sign-ins and the
   model defaults. Recommend the agent they set up in T3 Code.
+- **Usage.** "Share anonymous usage with the Hedge team?", with "Share" and
+  "Do not share". Recommend neither. Say in one line what sharing sends:
+  setup events and one heartbeat a day from the hub, under a random install
+  ID, with no names, prompts, code, or machine names. PostHog drops the IP
+  address once it adds a country, region, and city. When the prompt has a
+  `Visit code` line, also say that sharing links the install to that visit
+  of the Hedge site, so the team sees which page led to it.
+  [Usage data](https://github.com/PostHog/hedge/blob/main/docs/usage-data.md)
+  lists every event.
 
 For each pack they pick whose row names a setup note, read that note from
 the engine repo, such as
@@ -496,11 +509,12 @@ command only once step 7 has named the hub.
 | `integrations` | Claude Code and Codex get the official GitHub, Context7, and Convex plugins, and Claude can hand work to Codex. | Always | `packs/integrations/SETUP.md` |
 | `memory` | One private repo holds what your agents learn and what you save, and every box reads it. | Always | `packs/memory/SETUP.md` |
 | `guards` | Hooks stop an agent's shell commands from running network code, using GitHub outside your owners, or pushing past review. | Always | `packs/guards/SETUP.md` |
-| `slack` | Your own message, reaction, or mention in Slack starts a T3 thread about it. | Always | `packs/slack/SETUP.md` |
+| `slack` | Your own reaction or @Hedge mention in Slack starts a T3 thread about it, through the shared Hedge Slack app. Mention @Hedge again in that Slack thread to follow up. | Always | `packs/slack/SETUP.md` |
 | `incident-io` | An agent that watches a risky change pages you, and only you, through incident.io when it goes wrong. | Always | `packs/incident-io/SETUP.md` |
+| `posthog-self-driving` | Claude Code and Codex reach your PostHog project through PostHog's MCP server, and each signs in to PostHog on its own. | Always | `packs/posthog-self-driving/SETUP.md` |
 | `hub` | The hub links your boxes, cleans their disks, and keeps your pack secrets. Turn on recovery, and threads go on after a usage limit. | Step 9 | `packs/hub/SETUP.md` |
 | `mcp-gateway` | The hub signs in to your MCP servers once, and agents on every machine reach them through it. | Step 9 | `packs/mcp-gateway/SETUP.md` |
-| `security` | Agents on every machine read your Wiz findings, threats and inventory through the hub, and cannot change them. | Step 9 | `packs/security/SETUP.md` |
+| `coder` | Your devboxes are Coder workspaces, and the hub keeps each one signed in to Coder. | Always | `packs/coder/SETUP.md` |
 
 ## 7. Set up Hedge on the hub
 
@@ -578,12 +592,17 @@ Every command in this step runs on the hub over SSH. Wait until
    twice:
 
    ```sh
-   ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge setup --chat --preset <id> --plan <claude|codex|both>'
+   ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge setup --chat --plan <claude|codex|both>'
    ```
 
-   For one by one, use `--preset starter`, add `--remove pull-requests` when
-   they did not pick it, and add `--add <pack>` once per other pack they
-   picked.
+   For one by one, add `--remove <pack>` once per recommended pack they did
+   not pick, and `--add <pack>` once per other pack they picked.
+
+   Add `--share-usage on` or `--share-usage off` from the **Usage** answer.
+   When they skipped it, leave the flag out: Hedge shares nothing and asks
+   again at the next `hedge setup`.
+   When the prompt has a `Visit code` line, add `--visit <code>` with that
+   code, whatever the answer: setup links the visit only when they share.
 
    Start it in the background and read its output as it comes. It waits for
    each sign-in that ends in the browser. While it runs:
@@ -614,8 +633,8 @@ Every command in this step runs on the hub over SSH. Wait until
      delete or move it. `own` keeps it in their own GitHub account.
    - **A line `Needs you: <sign-in>`, then `In a terminal, run: <command>`.**
      Say what it is for. When the pack's setup note says how to give the
-     command its secrets, such as `hedge slack-trigger setup` in the Slack
-     note, follow the note: ask with the secret prompt and give the files to
+     command its secrets, such as the pairing in the Slack note, follow the
+     note: ask with the secret prompt and give the files to
      the command over SSH. Only a command that draws its own terminal screen
      runs in a Terminal window (see "Terminal only for a terminal screen").
      Claude's sign-in is one: it prints a link, and the person pastes the
@@ -624,6 +643,10 @@ Every command in this step runs on the hub over SSH. Wait until
      ```sh
      ssh -t coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; claude auth login'
      ```
+
+   - **A line `Needs you: <step>` with no command to run.** Do what it
+     says. When it names a pack's setup note, such as the incident.io note,
+     walk that note now.
 
    With code `2`, or with code `1` at setup's last step, `Check everything`,
    a line `To do: This machine cannot reach the MCP gateway` or
@@ -654,8 +677,8 @@ Every command in this step runs on the hub over SSH. Wait until
    | ChatGPT | Codex on the hub uses their ChatGPT plan. A code to type at a ChatGPT page. Setup checks it with a real request. When the request fails for another reason, such as a spend cap, setup prints the reason and keeps the sign-in. When device code sign-in is off, setup says how to turn it on, or how to sign in in the browser of this machine over an SSH port forward instead. With own-account balancing on, setup does not need it, because Codex goes through the hub's proxy: setup leaves a `To do:` line instead. This sign-in is only for Codex on the box. The MCP gateway's ChatGPT sign-ins only let agents reach apps such as Slack, and the proxy keeps its own subscriptions. |
 
 4. **Name the hub.** Run this right after setup ends, before any step that a
-   pack's setup note puts after the setup command. The Slack and incident.io
-   notes run commands that work only on the hub:
+   pack's setup note puts after the setup command. The Slack note runs
+   commands that work only on the hub:
 
    ```sh
    ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge hub here'
@@ -808,21 +831,20 @@ step 1).
 
 2. **Hub packs.** Ask with a multi-select question which of these to turn
    on, unless the picks from the page name the packs for once the hub runs.
-   Recommend the `hubPacks` of the preset they chose in step 6, from
-   `presets.json`, or Hub alone for one by one. Read the setup note of each
-   one they pick, now:
+   Recommend Hub alone. Read the setup note of each one they pick, now:
 
    - **Hub**: the hub links the boxes, watches their disks, and with
      provider recovery continues threads after a usage limit.
      `packs/hub/SETUP.md`
    - **MCP gateway**: the hub signs in to their MCP servers once.
      `packs/mcp-gateway/SETUP.md`
-   - **Security**: agents read their Wiz findings through the MCP gateway,
-     read-only. `packs/security/SETUP.md`
 
    Start from this command, add `--add <pack>` for each other pack they
-   picked, and change or add the flags their notes name. With picks from the
-   page, leave out `--add hub` when the line does not name `hub`:
+   picked, and change or add the flags their notes name. When the Coder pack
+   is on, also add `--set hub.coderUrl=<coder address>`, with the address
+   that `coder whoami` on the hub names, so Hedge on the hub calls the Coder
+   its own sign-in from step 7 is for. With picks from the page, leave out
+   `--add hub` when the line does not name `hub`:
 
    ```sh
    ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge packs --add hub --workflows mcp-gateway=off'
@@ -1068,8 +1090,8 @@ a Mac. Then ask "Where should Hedge run?" with the Linux options at the top
 of this guide, and follow [Hedge on a Linux machine](#hedge-on-a-linux-machine).
 
 When `~/.config/hedge/machine.json` names a `profileDir`, Hedge is set up
-here already. Then skip Mac 4, and in Mac 5 leave out `--preset` and
-`--plan`: setup starts from the packs and
+here already. Then skip Mac 4, and in Mac 5 leave out `--plan` and the
+packs: setup starts from the packs and
 the plan in this Mac's profile, and `--add` and `--remove` name only what
 changes.
 
@@ -1137,8 +1159,8 @@ the page name the packs.
 
 Ask a multi-select question with your question tool, "Which packs do you
 want on this Mac?", with one option per pack below, each with its summary
-from step 6. Say that Base is always on. Recommend the Everyday four:
-Quality gates, Orchestration, Communication, and Memory.
+from step 6. Say that Base is always on. Recommend the four that Base turns
+on: Quality gates, Orchestration, Communication, and Memory.
 
 - Quality gates (`pull-requests`)
 - Orchestration (`orchestration`), which needs Quality gates
@@ -1153,7 +1175,8 @@ machine. When they pick Orchestration without Quality gates, say that
 Orchestration needs it, and add it.
 
 In the same call, ask the **AI plan** question of step 6 only when
-`command -v codex` finds Codex here. Otherwise the plan is `claude`.
+`command -v codex` finds Codex here. Otherwise the plan is `claude`. Also
+ask the **Usage** question of step 6.
 
 For each pack they pick whose row in step 6 names a setup note, read that
 note, and ask its questions in a second call right after this one. Run its
@@ -1164,13 +1187,13 @@ note, and ask its questions in a second call right after this one. Run its
 Build the command from the answers, so setup asks nothing twice:
 
 ```sh
-export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge setup --chat --devbox skip --preset <id> --plan <claude|codex|both>
+export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge setup --chat --devbox skip --plan <claude|codex|both>
 ```
 
-When they picked exactly the Everyday four, `<id>` is `everyday`.
-Otherwise use `--preset starter`, add `--remove pull-requests` when they
-did not pick Quality gates, and add `--add <pack>` once per other pack they
-picked.
+Add `--remove <pack>` once per pack of the four that Base turns on that they
+did not pick, and `--add <pack>` once per other pack they picked. Add `--share-usage on` or `--share-usage off` from the **Usage**
+answer, and leave it out when they skipped it. Add `--visit <code>` as
+step 7 says.
 Start it in the background and read its output as it comes. It waits for
 each sign-in that ends in the browser:
 
@@ -1220,53 +1243,57 @@ them only in text before another tool call. When the download fails, give
 the page link only.
 
 Then give the explainers that match their picks, one or two at each wait,
-in this order: **Hedge**, **Packs**, **Your profile**, **T3 Code**. Give
-each one as it is written, under its title, and give none twice. When the
-install ends before the explainers do, give the rest before Mac 5, and
-**Packs** before Mac 4. With no pick, show no lesson, and say only what the
-step does and whether it runs once.
+and give none twice. **Hedge** and **T3 Code** come first, while the
+install runs: give each as it is written below, under its title. **Packs**
+and **Your profile** come from `hedge`, so they wait until the install is
+done: **Packs** right after it, before Mac 4, and **Your profile** at the
+first wait of Mac 5. When the install ends before you gave Hedge and T3
+Code, give them right after it, before Packs. Give each explainer that is
+left when setup ends before the hand over. With no pick, show no lesson,
+and say only what the step does and whether it runs once.
 
 When they picked Packs, the pack explainers come next in the same queue,
-after the explainers above that they picked: for each pack the person
-picks, in the order of the step 6 table, the section "What this pack does
-for you" at the end of its setup note, as it is written, under the pack's
-name. Start them at the first wait after the pick, in Mac 5 or Linux 6,
-and give the ones left when setup ends before the hand over. For a hub pack picked in Linux 7, give its section while its
-`hedge packs` command runs. Send each one with `send_to_user`, or in the
-final message of your turn, as "While something runs" says for the video.
+one for each pack the person picks, in the order of the step 6 table. Start
+them at the first wait after the pick, in Mac 5 or Linux 6. For a hub pack
+picked in Linux 7, give its explainer while its `hedge packs` command runs.
+
+Show each of these with its command, as "Show an explainer" says:
+
+- **Packs**: `hedge explain packs pull-requests orchestration communication memory guards integrations`,
+  with the packs of Mac 4.
+- **Your profile**: `hedge explain profile --profile <owner>/<repo>`, with
+  their profile when you know it, such as from the lookup in Mac 1 or from
+  the output of setup. Leave out `--profile` when you do not.
+- **A pack**: `hedge explain pack <pack>`, such as
+  `hedge explain pack memory`.
+
+#### Show an explainer
+
+Hedge makes each of these explainers in two forms from the same words: a
+card for the chat, and plain text for a terminal. In T3 Code, write the
+card to a new file, in a new folder, so no other thread writes over it. The
+command prints the full path of the file:
+
+```sh
+export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; dir="$(mkdir -p ~/.cache && mktemp -d "$HOME/.cache/explainer.XXXXXX")" && hedge explain pack memory --card > "$dir/explainer.html" && echo "$dir/explainer.html"
+```
+
+Then call T3's `html_preview` tool with that path. Then call `html_render` with the same path, the headline of the
+card as `title`, and the `contentHeight` that `html_preview` returned as
+`height`. The card shows in the chat, so do not repeat its words. When you
+have no such tools, or a call fails, run the same `hedge explain` command
+without `--card`, and send its text in a code block with `send_to_user`,
+or in the final message of your turn, as "While something runs" says for
+the video. When `hedge explain` fails in both forms, tell the person in
+one line which explainer failed, with the last line of its error, show no
+more explainers, and go on with setup. An engine older than this guide
+fails this way, and so does a bug in the engine.
 
 #### Hedge: the setup around your agents
 
 Hedge is the setup around your agents. It installs their rules, skills and
 workflows on this Mac. So every thread starts the same way. With what you
 picked. Your agents run here, on this Mac. So they stop while it sleeps.
-
-#### Packs: ways of working you turn on
-
-A workflow is one way of working that agents follow. Such as a draft pull
-request for every fix. A pack is a set of workflows. You turn it on as a
-whole. Base is always on. Next, you pick the others:
-
-- **Quality gates.** Every change passes proof and a second-model review
-  before it merges.
-- **Orchestration.** Type /build and say what you want. Small work goes
-  straight to a pull request. Big work becomes a map of tickets.
-- **Communication.** Agents write in your voice, give short updates, and
-  share plans as links.
-- **Memory.** One private repo holds what your agents learn.
-- **Guards.** Hooks stop risky shell commands, such as a push past review.
-- **Integrations.** Claude Code and Codex get the GitHub, Context7, and
-  Convex plugins.
-
-Hub, Slack, Paging and the MCP gateway need an always-on Linux hub. You add
-them later. You can change your packs any time with `hedge packs`.
-
-#### Your profile: one private repo for your answers
-
-Your answers go to your profile. That is a private GitHub repo, named
-`<login>-hedge`. Setup makes it and pushes your answers there. This Mac
-reads it. So does every machine you add later. So they all get the same
-setup. To change something, open a thread in your profile and say what.
 
 #### T3 Code: threads, worktrees and the inbox
 
@@ -1365,7 +1392,7 @@ user-session support on the machine, then run the check again.
 
 When `~/.config/hedge/machine.json` on the machine names a `profileDir`,
 Hedge is set up there already. Then skip Linux 5, and in Linux 6 leave out
-`--preset` and `--plan`:
+`--plan` and the packs:
 setup starts from its profile, and `--add` and `--remove` name only what
 changes.
 
@@ -1411,6 +1438,16 @@ without a question, then the explainers they picked. Say "this machine"
 for "this Mac", and say that agents there keep working while the Mac
 sleeps.
 
+Show each explainer that comes from `hedge explain` as "Show an explainer"
+says. On this Linux machine, run its command as it is written there. On
+another Linux machine over SSH, run `hedge explain` there, and write the
+file here:
+
+```sh
+dir="$(mkdir -p ~/.cache && mktemp -d "$HOME/.cache/explainer.XXXXXX")"
+ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge explain pack memory --card' > "${dir:?}/explainer.html" && echo "$dir/explainer.html"
+```
+
 ### Linux 5. Pick the packs
 
 Ask this once the install is done and the person has read the **Packs**
@@ -1419,14 +1456,14 @@ the page name the packs.
 
 Ask a multi-select question with your question tool, "Which packs do you
 want on this machine?", with the options of Mac 4, each with its summary
-from step 6. Say that Base is always on. Recommend the Everyday four:
-Quality gates, Orchestration, Communication, and Memory. Say in one line
+from step 6. Say that Base is always on. Recommend the four that Base turns
+on: Quality gates, Orchestration, Communication, and Memory. Say in one line
 that Hub, Slack, Paging (incident.io), and MCP gateway need a hub, so
 Linux 7 offers them. When they pick Orchestration without Quality gates,
 say that Orchestration needs it, and add it.
 
 In the same call, ask the **AI plan** question of step 6. Recommend the
-agent they set up in T3 Code.
+agent they set up in T3 Code. Also ask the **Usage** question of step 6.
 
 For each pack they pick whose row in step 6 names a setup note, read that
 note, and ask its questions in a second call right after this one. Run its
@@ -1437,10 +1474,11 @@ note, and ask its questions in a second call right after this one. Run its
 Build the command from the answers, so setup asks nothing twice:
 
 ```sh
-ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge setup --chat --devbox skip --preset <id> --plan <claude|codex|both>'
+ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge setup --chat --devbox skip --plan <claude|codex|both>'
 ```
 
-Pick `<id>` and the packs as Mac 5 says.
+Add the packs as Mac 5 says. Add the usage and visit flags as
+Mac 5 says.
 Start it in the background, read its output as it comes, and handle each
 sign-in, each code `2`, and each line of `Check everything` as item 3 of
 step 7 and step 8 say, with `<ssh host>` in place of `coder.<hub>`. When
@@ -1498,8 +1536,8 @@ machine. Offer to set it up as Linux 1 does, on the machine.
 Then ask with a multi-select question which hub packs to turn on: Hub
 (recommended), Slack, and Paging (incident.io), each with its summary from
 step 6. When the picks from the page have `Packs once the hub runs`, ask
-nothing: take Hub, Slack, and Paging from it, and say that the MCP gateway
-and Security, when it names them, wait, for the reason below. Read the
+nothing: take Hub, Slack, and Paging from it, and say that the MCP gateway,
+when it names it, waits, for the reason below. Read the
 setup note of each pack they pick, and ask its questions in one call. Turn
 them on in one command, with the `--set` values and the `--workflows`
 choices the notes asked for:
@@ -1512,7 +1550,7 @@ Repeat `--add` for each pack and `--set` for each value, and put every
 workflow choice in one `--workflows`, joined by commas. Leave out
 `--workflows` when the notes asked none. Then run the steps
 that each note puts after the setup command, with `<ssh host>` in place of
-`coder.<hub>`. The MCP gateway and Security wait: on a hub outside Coder,
+`coder.<hub>`. The MCP gateway waits: on a hub outside Coder,
 the gateway's sign-in prints a Coder port forward, which does not work
 there.
 

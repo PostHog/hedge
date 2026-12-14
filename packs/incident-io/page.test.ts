@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { saveAnswers } from "../../src/profile/profile.ts";
 import { isolateGit, spawnGit, tempDirs } from "../../src/testing/git.ts";
 import { spawnAsync } from "../../src/testing/spawn.ts";
+import { copiedSourceProblem } from "./lib/page.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -81,26 +82,18 @@ function solo() {
   return { home, hedge, setup };
 }
 
-function linked(workflow = true, hubWorkflow = workflow) {
-  const copy = (on: boolean) => profile({ hub: "hub-1", devboxes: ["node-2"], workflows: { "page-owner": on } });
-  const shared = copy(workflow);
-  const nodeHome = machineHome(shared, { role: "devbox", coder: true, name: "node-2" });
-  const hubHome = machineHome(hubWorkflow === workflow ? shared : copy(hubWorkflow), { role: "linux", name: "hub-1" });
+function linked(workflow = true) {
+  const nodeHome = machineHome(profile({ hub: "hub-1", devboxes: ["node-2"], workflows: { "page-owner": workflow } }), { role: "devbox", coder: true, name: "node-2" });
   const bin = temp.make("bin-");
   const sshLog = join(bin, "ssh-args.log");
   const path = `${bin}:/usr/bin:/bin`;
-  mkdirSync(join(hubHome, ".local/share/hedge/engine"), { recursive: true });
-  writeFileSync(join(hubHome, ".local/share/hedge/engine/hedge"), `exec "${process.execPath}" "${cli}" "$@"\n`);
-  const reach = `for line; do :; done\nexec env HOME="${hubHome}" PATH="${path}" BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 sh -c "$line"`;
-  writeFileSync(join(bin, "ssh"), `#!/bin/sh\nfor word; do printf '%s\\n' "$word"; done >> "${sshLog}"\necho --- >> "${sshLog}"\n${reach}\n`, { mode: 0o755 });
-  const sshCalls = () => (existsSync(sshLog) ? readFileSync(sshLog, "utf8").split("---\n").filter(Boolean) : []);
+  symlinkSync(process.execPath, join(bin, "bun"));
+  writeFileSync(join(bin, "ssh"), `#!/bin/sh\necho "$@" >> "${sshLog}"\nexit 255\n`, { mode: 0o755 });
   return {
     nodeHome,
-    hubHome,
-    sshCalls,
+    sshCalls: () => (existsSync(sshLog) ? readFileSync(sshLog, "utf8").split("\n").filter(Boolean) : []),
     node: (...args: string[]) => spawnHedge(nodeHome, path, args),
     nodeSetup: (url: string) => spawnHedge(nodeHome, path, ["page", "setup", url], `${token}\n`),
-    hubSetup: (url: string) => spawnHedge(hubHome, path, ["page", "setup", url], `${token}\n`),
   };
 }
 
@@ -217,6 +210,28 @@ test("--help and -h print the usage and exit 0, and no flags at all print it and
     expect([help, ran.code, ran.output.split("\n")[0]]).toEqual([help, 0, "Usage: hedge page --key <key> --title <title> [--description <text>] [--source-url <url>] [--dry-run]"]);
   }
   expect(await hedge("page")).toMatchObject({ code: 2, output: expect.stringMatching(/^Usage: hedge page/) });
+  const usage = (await hedge("page", "--help")).output;
+  expect(usage).toContain("Each machine sends from its own saved source. With a hub, save it on the hub:\nthe next hedge apply on each other machine copies it.");
+  expect(usage).toEndWith("Exit 0: incident.io accepted the event. 1: it did not, the source is not set up,\nor the page-owner workflow is off. 2: wrong input.");
+});
+
+test("a saved source that is not JSON, has no token, or has a token with whitespace in it sends nothing and says what is wrong", async () => {
+  const { home, hedge, setup } = solo();
+  await setup(closedPort());
+  const url = `https://api.incident.io/v2/alert_events/http/${sourceId}`;
+  const cases = [["not a source", "is not readable"], [JSON.stringify({ url }), "has no URL or no token"], [JSON.stringify({ url, token: "" }), "has no URL or no token"], [JSON.stringify({ url, token: `${token} x` }), "has no URL or no token"]];
+  for (const [saved, problem] of cases) {
+    writeFileSync(storeFile(home), saved!, { mode: 0o600 });
+    expect(await hedge(...fire)).toEqual({ code: 1, output: `hedge page: the saved alert source ${problem}. Save it again: hedge page setup <alert source URL> < <token file>` });
+  }
+});
+
+test("the copy's check names why it refuses a hub answer, and accepts only an https source", async () => {
+  const path = `/v2/alert_events/http/${sourceId}`;
+  expect(await copiedSourceProblem("not a source")).toBe("the alert source is not readable");
+  expect(await copiedSourceProblem(JSON.stringify({ url: `https://api.incident.io${path}` }))).toBe("the alert source has no URL or no token");
+  expect(await copiedSourceProblem(JSON.stringify({ url: `http://127.0.0.1:9${path}`, token }))).toBe("the alert source is a loopback URL, which on another machine reaches another listener");
+  expect(await copiedSourceProblem(JSON.stringify({ url: `https://api.incident.io${path}`, token }))).toBeUndefined();
 });
 
 test("wrong input exits 2 before it reads the source", async () => {
@@ -250,17 +265,12 @@ test("an accepted event with an empty answer still exits 0", async () => {
   expect(await hedge(...fire)).toEqual({ code: 0, output: "hedge page: sent rollout-errors. HTTP 202" });
 });
 
-test("with a hub, the hub's copy of the profile decides whether a page goes out, whatever the node's copy says", async () => {
+test("on a node, its own copy of the profile decides whether a page goes out", async () => {
   const incident = fakeIncidentIo();
-  const refusal = "hedge: hedge page belongs to the page-owner workflow, which is off. Turn it on with hedge packs --workflows page-owner=on.";
-  const hubOff = linked(true, false);
-  await hubOff.hubSetup(incident.url);
-  expect(await hubOff.node(...fire)).toEqual({ code: 1, output: refusal });
+  const off = linked(false);
+  expect(await off.node(...fire)).toEqual({ code: 1, output: "hedge: hedge page belongs to the page-owner workflow, which is off. Turn it on with hedge packs --workflows page-owner=on." });
   expect(incident.received).toEqual([]);
-  const hubOn = linked(false, true);
-  await hubOn.hubSetup(incident.url);
-  expect(await hubOn.node(...fire)).toEqual({ code: 0, output: "hedge page: sent rollout-errors. HTTP 202: accepted: Event accepted for processing" });
-  expect(incident.received).toHaveLength(1);
+  expect(off.sshCalls()).toEqual([]);
 });
 
 test("picking the pack turns paging on, with no workflow to switch on", async () => {
@@ -275,14 +285,12 @@ test("picking the pack turns paging on, with no workflow to switch on", async ()
   expect(incident.received).toHaveLength(1);
 });
 
-test("setup from a node saves the token on the hub over SSH standard input, never in ssh's arguments or the node's home", async () => {
+test("on a node whose ssh to the hub fails, setup saves the source on the node, and a page goes out from it without a call to the hub", async () => {
   const incident = fakeIncidentIo();
-  const { node, nodeSetup, nodeHome, hubHome, sshCalls } = linked();
+  const { node, nodeSetup, nodeHome, sshCalls } = linked();
   expect(await nodeSetup(incident.url)).toMatchObject({ code: 0 });
-  expect(await node(...fire)).toMatchObject({ code: 0 });
+  expect(await node(...fire)).toEqual({ code: 0, output: "hedge page: sent rollout-errors. HTTP 202: accepted: Event accepted for processing" });
   expect(incident.received).toHaveLength(1);
-  expect(sshCalls().filter((call) => call.includes(token))).toEqual([]);
-  expect(filesHolding(nodeHome, token)).toEqual([]);
-  expect(filesHolding(hubHome, token)).toEqual([storeFile(hubHome)]);
+  expect(sshCalls()).toEqual([]);
+  expect(filesHolding(nodeHome, token)).toEqual([storeFile(nodeHome)]);
 });
-

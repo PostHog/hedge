@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "name": "starter",
+  "title": "Starter",
+  "summary": "Adds short team instructions and a skill that writes standup notes.",
+  "day": "Ask your agent for standup notes, and it writes them from your recent commits and pull requests.",
+  "cost": "No cost beyond the model use of the notes it writes.",
+  "risk": "None: it adds only text that agents read.",
+  "instructions": "AGENTS.md",
+  "skills": ["skills/standup-notes"],
+  "workflows": [
+    {
+      "id": "standup-notes",
+      "name": "Standup notes",
+      "sentence": "Your agent writes short standup notes when you ask for them.",
+      "default": true,
+      "settings": ["starter.team-name"]
+    }
+  ],
+  "settings": [
+    {
+      "key": "starter.team-name",
+      "question": "Which team name goes at the top of your standup notes?",
+      "type": "string",
+      "default": "My team",
+      "ask": "setup"
+    }
+  ]
+}

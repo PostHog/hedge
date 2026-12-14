@@ -59,7 +59,7 @@ export const namesId = (text: string, id: string) => new RegExp(`(?<![\\w-])${id
 export { HubUnreachable, type Env, type Ssh, type SshResult };
 
 export type Ledger = { read(): Promise<LedgerEvent[]>; append(...events: LedgerEvent[]): Promise<void> };
-const lines = (events: LedgerEvent[]) => events.map((event) => JSON.stringify(event) + "\n").join("");
+export const eventLines = (events: LedgerEvent[]) => events.map((event) => JSON.stringify(event) + "\n").join("");
 
 const relativePath = ".local/state/hedge/decisions.jsonl";
 export const ledgerPath = (home: string) => join(home, relativePath);
@@ -92,7 +92,7 @@ export function validEvent(value: unknown): value is LedgerEvent {
   return isTexts(scope?.prs) && scope.prs.length > 0 && scope.prs.every(isRef) && (scope.kinds === undefined || isTexts(scope.kinds)) && isText(where?.thread);
 }
 
-function parseEvents(text: string): LedgerEvent[] {
+export function parseEvents(text: string): LedgerEvent[] {
   return text.split("\n").flatMap((line) => {
     if (!line.trim()) return [];
     try {
@@ -112,7 +112,7 @@ export function localLedger(home: string): Ledger {
     append: async (...events) => {
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
       const torn = await readFile(path, "utf8").then((text) => text !== "" && !text.endsWith("\n"), () => false);
-      await appendFile(path, (torn ? "\n" : "") + lines(events), { mode: 0o600 });
+      await appendFile(path, (torn ? "\n" : "") + eventLines(events), { mode: 0o600 });
     },
   };
 }
@@ -128,7 +128,7 @@ function sshLedger(hub: string, ssh: Ssh): Ledger {
       return parseEvents(result.stdout);
     },
     append: async (...events) => {
-      const result = await ssh(hub, `umask 077 && f=${remoteFile} && mkdir -p "$(dirname "$f")" && t=$(mktemp "$f.XXXXXX") && { [ ! -s "$f" ] || [ -z "$(tail -c 1 "$f")" ] || printf '\\n' >> "$t"; } && cat >> "$t" && cat "$t" >> "$f"; s=$?; rm -f "$t"; exit $s`, lines(events));
+      const result = await ssh(hub, `umask 077 && f=${remoteFile} && mkdir -p "$(dirname "$f")" && t=$(mktemp "$f.XXXXXX") && { [ ! -s "$f" ] || [ -z "$(tail -c 1 "$f")" ] || printf '\\n' >> "$t"; } && cat >> "$t" && cat "$t" >> "$f"; s=$?; rm -f "$t"; exit $s`, eventLines(events));
       if (result.code !== 0) throw unreachable(result);
     },
   };

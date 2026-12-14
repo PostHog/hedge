@@ -2,13 +2,14 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { closeSync, constants, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ProfileFile } from "./pack/types.ts";
-import { isolateGit, spawnGit, template, tempDirs } from "./testing/git.ts";
+import { isolateGit, servedOnlyThroughWrapper, spawnGit, template, tempDirs } from "./testing/git.ts";
 import { spawnAsync } from "./testing/spawn.ts";
 import { noticePath, readNotice, update } from "./update.ts";
 import { main } from "./cli.ts";
 import { spawnRunner, type CommandRunner } from "./adapters/run.ts";
 import { engineRoot, fakeMachine, pushedAnswers, scripted } from "./setup/testing.ts";
 import { getShHarness } from "./testing/get-sh.ts";
+import type { Terminal } from "./setup/terminal.ts";
 
 isolateGit();
 const { sandbox } = getShHarness();
@@ -23,12 +24,11 @@ function engineRemote(tags: string[]) {
     await spawnGit(dir, "init", "-q", "-b", "main");
     writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "engine" }));
     writeFileSync(join(dir, ".gitignore"), "node_modules/\n");
-    writeFileSync(join(dir, "presets.json"), JSON.stringify([{ id: "bare", name: "Bare", blurb: "Base only.", packs: [], workflows: {} }]));
     mkdirSync(join(dir, "templates/profile"), { recursive: true });
     copyFileSync(join(engineRoot, "templates/profile/install.sh"), join(dir, "templates/profile/install.sh"));
     mkdirSync(join(dir, "packs/base"), { recursive: true });
     writeFileSync(join(dir, "packs/base/pack.json"), JSON.stringify({ schema: 1, name: "base", summary: "Base." }));
-    writeFileSync(join(dir, "hedge"), `[ "$1" = apply ] || exit 64\ncat "$(dirname "$0")/VERSION" > "$HOME/applied"\n[ ! -f "$HOME/apply.sh" ] || exec sh "$HOME/apply.sh" "$@"\n`);
+    writeFileSync(join(dir, "hedge"), `[ "$1" = apply ] || { echo "$@" > "$HOME/asked"; exit 64; }\ncat "$(dirname "$0")/VERSION" > "$HOME/applied"\n[ ! -f "$HOME/apply.sh" ] || exec sh "$HOME/apply.sh" "$@"\n`);
     for (const tag of tags) {
       writeFileSync(join(dir, "VERSION"), tag);
       await spawnGit(dir, "add", ".");
@@ -62,7 +62,7 @@ async function pinSavedBySetup(engineDir: string) {
   const home = temp.make("home-");
   const box = fakeMachine(home);
   const io = scripted(["", ""]);
-  const code = await main(["setup", "--preset", "bare", "--plan", "claude"], { home, engineRoot: engineDir, platform: "linux", print: io.terminal.print, terminal: io.terminal, apply: async () => 0, setup: { machine: box.machine, clock: box.clock, doctor: async () => 0, env: {}, timeZone: "UTC" } });
+  const code = await main(["setup", "--plan", "claude"], { home, engineRoot: engineDir, platform: "linux", print: io.terminal.print, terminal: io.terminal, apply: async () => 0, setup: { machine: box.machine, clock: box.clock, doctor: async () => 0, env: { DO_NOT_TRACK: "1" }, timeZone: "UTC" } });
   if (code !== 0) throw new Error(`hedge setup failed:\n${io.output()}`);
   return (await pushedAnswers(home)).engine;
 }
@@ -80,6 +80,19 @@ async function releaseWithDependency(remote: string, version: string) {
   await spawnGit(remote, "add", ".");
   await spawnGit(remote, "commit", "-q", "-m", version);
   await spawnGit(remote, "tag", version);
+}
+
+async function profileBehindItsRemote() {
+  const profileRemote = temp.make("profile-remote-");
+  await spawnGit(profileRemote, "init", "-q", "-b", "main");
+  writeFileSync(join(profileRemote, "hedge.json"), "{}\n");
+  await spawnGit(profileRemote, "add", ".");
+  await spawnGit(profileRemote, "commit", "-q", "-m", "start");
+  const profileDir = temp.make("profile-");
+  await spawnGit(profileDir, "clone", "-q", profileRemote, ".");
+  writeFileSync(join(profileRemote, "hedge.json"), '{"plan":"claude"}\n');
+  await spawnGit(profileRemote, "commit", "-q", "-am", "answers");
+  return { profileRemote, profileDir };
 }
 
 async function run(engineDir: string, engine: ProfileFile["engine"], profileDir = temp.make("profile-"), home = temp.make("home-")) {
@@ -109,17 +122,28 @@ async function updateOnMac(engineRoot: string, profile?: object | string) {
   return { code, output: lines.join("\n") };
 }
 
-async function cliUpdate(engineDir: string, engine: ProfileFile["engine"], home = temp.make("home-"), args: string[] = []) {
+async function cliUpdate(engineDir: string, engine: ProfileFile["engine"], home = temp.make("home-"), args: string[] = [], terminal?: Terminal) {
   const profileDir = temp.make("profile-");
   writeFileSync(join(profileDir, "hedge.json"), JSON.stringify({ schema: 1, engine, sources: [], packs: [], plan: "both", settings: {}, workflows: {} }));
   mkdirSync(join(home, ".config/hedge"), { recursive: true });
   writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "devbox", profileDir }));
   const lines: string[] = [];
-  const code = await main(["update", ...args], { home, engineRoot: engineDir, platform: "linux", env: {}, print: (line) => lines.push(line) });
+  const code = await main(["update", ...args], { home, engineRoot: engineDir, platform: "linux", env: {}, print: (line) => lines.push(line), ...(terminal ? { terminal } : {}) });
   return { code, output: lines.join("\n"), applied: existsSync(join(home, "applied")), version: await Bun.file(join(engineDir, "VERSION")).text() };
 }
 
 describe("hedge update", () => {
+  test("asks the pack upgrade through the new engine only when a person is at the terminal, and fails the update when the answer fails", async () => {
+    const remote = await engineRemote(["v0.1.0", "v0.1.1"]);
+    const engine = { repo: remote, ref: "v0.1.0", channel: "release" } as const;
+    const quiet = temp.make("home-");
+    expect((await cliUpdate(await engineCheckout(remote, "v0.1.0"), engine, quiet)).code).toBe(0);
+    expect(existsSync(join(quiet, "asked"))).toBe(false);
+    const home = temp.make("home-");
+    const asked = await cliUpdate(await engineCheckout(remote, "v0.1.0"), engine, home, [], scripted([]).terminal);
+    expect(asked).toMatchObject({ code: 64, applied: true, version: "v0.1.1" });
+    expect(readFileSync(join(home, "asked"), "utf8")).toBe("packs --upgrade\n");
+  });
   test.each([["--help", 0], ["-h", 0], ["--dry-run", 2], ["--help --dry-run", 2]])("hedge update %s prints the usage, exits %d, and neither moves the engine nor applies", async (flags, exitCode) => {
     const remote = await engineRemote(["v0.1.0", "v0.1.1"]);
     const engineDir = await engineCheckout(remote, "v0.1.0");
@@ -470,17 +494,25 @@ describe("hedge update", () => {
 
   test("fast-forwards the profile before it applies", async () => {
     const remote = await engineRemote(["v0.1.0"]);
-    const profileRemote = temp.make("profile-remote-");
-    await spawnGit(profileRemote, "init", "-q", "-b", "main");
-    writeFileSync(join(profileRemote, "hedge.json"), "{}\n");
-    await spawnGit(profileRemote, "add", ".");
-    await spawnGit(profileRemote, "commit", "-q", "-m", "start");
-    const profileDir = temp.make("profile-");
-    await spawnGit(profileDir, "clone", "-q", profileRemote, ".");
-    writeFileSync(join(profileRemote, "hedge.json"), '{"plan":"claude"}\n');
-    await spawnGit(profileRemote, "commit", "-q", "-am", "answers");
+    const { profileDir } = await profileBehindItsRemote();
     await run(await engineCheckout(remote, "v0.1.0"), { repo: remote, ref: "v0.1.0", channel: "release" }, profileDir);
     expect(await Bun.file(join(profileDir, "hedge.json")).text()).toBe('{"plan":"claude"}\n');
+  });
+
+  test.each([
+    ["the SSH command the machine sets, such as the gitssh wrapper of a Coder devbox", "inherited"],
+    ["the SSH command the machine's Git config sets, as Hedge sets it for cron on a Coder devbox", "git-config"],
+  ] as const)("fast-forwards the profile through %s", async (_, route) => {
+    const remote = await engineRemote(["v0.1.0"]);
+    const { profileRemote, profileDir } = await profileBehindItsRemote();
+    const served = await servedOnlyThroughWrapper(profileRemote, temp.make("ssh-"), route);
+    try {
+      await spawnGit(profileDir, "remote", "set-url", "origin", served.url);
+      const result = await run(await engineCheckout(remote, "v0.1.0"), { repo: remote, ref: "v0.1.0", channel: "release" }, profileDir);
+      expect(result).toMatchObject({ code: 0, appliedProfile: '{"plan":"claude"}\n' });
+    } finally {
+      served.restore();
+    }
   });
 
   test("applies the last profile but fails when the profile does not fast-forward", async () => {
@@ -841,6 +873,24 @@ describe("what changed in Hedge", () => {
     expect(result.code).toBe(0);
     expect(result.output).toContain("What changed in Hedge:\n- A merge card asks once");
     expect(result.output).not.toContain("A review level");
+  });
+
+  test("every new session names a pending pack upgrade, and says to ask only in a thread the person writes in, until the profile answers it", async () => {
+    const home = temp.make("home-");
+    const profileDir = join(home, "profile");
+    mkdirSync(join(home, ".config/hedge"), { recursive: true });
+    mkdirSync(profileDir);
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", profileDir }));
+    const saveProfile = (extra: Record<string, unknown>) => writeFileSync(join(profileDir, "hedge.json"), JSON.stringify({ schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: [], packs: ["pull-requests"], plan: "claude", settings: {}, workflows: {}, ...extra }));
+    saveProfile({});
+    for (const _ of [1, 2]) {
+      const said = (await startSession(engineRoot, home))?.additionalContext ?? "";
+      expect(said).toContain("A pack upgrade waits for the person's answer: it turns on Orchestration and Communication, and asks about Memory apart.");
+      expect(said).toContain("Ask it only in a thread the person writes in, never in a scheduled or delegated session.");
+      expect(said).toContain("hedge packs --upgrade");
+    }
+    saveProfile({ catalog: 1 });
+    expect((await startSession(engineRoot, home))?.additionalContext ?? "").not.toContain("pack upgrade");
   });
 
   test("after hedge update, the next new session tells the agent what changed, once", async () => {

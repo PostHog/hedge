@@ -8,9 +8,10 @@ const noFinding = /^(?:#.*|no findings\.?|findings:?|\(none\))$/i;
 
 const findingsBlock = /^\s*FINDINGS\b:?/;
 const testsBlock = /^\s*(?:#+\s*)?\**TESTS\b/;
+const testsHeading = /^\s*(?:#+\s*)?\**TESTS\**:?\**\s*$/;
 const listItem = /^\s*(?:[-*]|\d+[.)])\s+(.*)/;
 const severityField = /^\**(blocker|major|minor|nit)\**$/i;
-const severityShorthand = /^\**(?:minor|nit)(?:[,:]\**|\**[,:])\s/i;
+const severityShorthand = /^\**(minor|nit)(?:[,:]\**|\**[,:])\s/i;
 
 function closingRun(line: string, size: number, from: number) {
   let at = from;
@@ -43,6 +44,8 @@ export const fieldsOutsideCode = (text: string) => {
 
 const itemFields = (text: string) => listItem.exec(text.split("\n")[0]!)?.[1]?.split("|").map((field) => field.trim());
 
+export const shorthandSeverity = (fields: string[]) => severityShorthand.exec(fields.join("|"))?.[1]?.toLowerCase();
+
 export const statedSeverity = (fields: string[]) => fields.slice(0, Math.min(2, fields.length - 1)).map((field) => severityField.exec(field)?.[1]?.toLowerCase()).find(Boolean);
 
 function flooredItem(text: string) {
@@ -55,7 +58,7 @@ function flooredItem(text: string) {
 const anchorIntro = /^(?:fleet|hedge) compared each finding's anchor with the diff and with earlier reviews of this PR\.$/;
 const anchorNote = /^- (?:Not in the diff, so check it before triage: \S|Seen before in [^:\n]+: \S|\d+ findings? quotes? no anchor\.$)/;
 
-type ReviewedLine = { text: string; note: boolean };
+type ReviewedLine = { text: string; note: boolean; headed?: boolean };
 
 function anchorCheckLines(lines: string[]) {
   const notes = new Set<number>();
@@ -74,17 +77,19 @@ function reviewedLines(findings: string) {
   const lines = findings.replace(/\r\n?/g, "\n").split("\n");
   const notes = anchorCheckLines(lines);
   const lensAnswer = lines.some((line) => findingsBlock.test(line));
+  const blockEnd = lines[0]?.trim() === "VERIFY:" ? /^(?:COVERED\b|NOTES:|VERIFY:)/ : /^COVERED\b/;
   let inside = !lensAnswer;
   let tests = false;
+  let headed = false;
   const kept: ReviewedLine[] = [];
   const tested: ReviewedLine[] = [];
   lines.forEach((line, index) => {
     const note = notes.has(index);
-    if (testsBlock.test(line)) { tests = true; inside = false; return; }
+    if (testsBlock.test(line)) { tests = true; headed = testsHeading.test(line); inside = false; return; }
     if (findingsBlock.test(line)) { tests = false; inside = true; kept.push({ text: line.replace(findingsBlock, ""), note }); return; }
-    if (/^COVERED\b/.test(line)) { tests = false; inside = false; }
+    if (blockEnd.test(line)) { tests = false; inside = false; }
     else if (/^#/.test(line)) { tests = false; if (!lensAnswer) inside = true; }
-    if (tests) tested.push({ text: line, note });
+    if (tests) tested.push({ text: line, note, headed });
     else if (inside) kept.push({ text: line, note });
   });
   return { kept, tested };
@@ -114,10 +119,14 @@ type ReviewedItem = ReviewedLine & { test?: boolean };
 function listedItems(reviewed: ReviewedLine[]): { items: ReviewedItem[]; recovered: ReviewedItem[] } {
   const items: ReviewedLine[] = [];
   let open = false;
-  for (const { text: line, note } of reviewed) {
+  for (const { text: line, note, headed } of reviewed) {
     const joins: boolean = items.length > 0 && (continued.test(line) || (open && lazyContinued.test(line)));
-    if (findingItem.test(line)) items.push({ text: line.trim(), note });
-    else if (joins) items[items.length - 1]!.text += `\n${line.trim()}`;
+    if (findingItem.test(line)) items.push({ text: line.trim(), note, ...headed ? { headed } : {} });
+    else if (joins) {
+      const last = items[items.length - 1]!;
+      last.text += `\n${line.trim()}`;
+      if (!headed) delete last.headed;
+    }
     open = Boolean(line.trim()) && (findingItem.test(line) || joins);
   }
   const text = reviewed.flatMap(({ text: line, note }) => note || !line.trim() ? [] : [line.trim()]);
@@ -130,11 +139,20 @@ export type Answer = { verdict: "fixed" | "rejected" | "known"; text: string };
 
 const listMark = /^[^\S\n]*(?:[-*]|\d+[.)])[^\S\n]+/;
 
+export const triageRule = `Triage each finding by this rule:
+- Fix only a blocker or major whose trigger a normal user meets, such as at a security boundary or on hostile input the code reaches. Name the trigger.
+- Reject every other finding in one line that says why its trigger does not hold. No fix, no test.
+- A round-1 TESTS item asks to rewrite or delete a test. Fix it when that is cheap, and never reject it only because it has no severity. It is never a blocker.
+- After read 2, add no new mechanism for a finding: revert the fix, cut the scope, or answer known.
+- Fix everything from one read, get CI green on it, then run one verify read.
+- NOTES, minors, nits, and TESTS items after round 1 need no answer.
+- At the cap, revert the failed fix or list the major under Known issues; an open blocker is one question to the user, and in mode full gets one closing read, then a close. After a revert, answer the original finding again.`;
+
 export function answerNumbers(findings: string) {
   const items = reviewedItems(findings);
   if (!items.length) return "";
   const lines = items.map(({ text, test, note }, index) => `${index + 1}. ${note ? "anchor check note, no answer needed: " : test ? "TESTS: " : ""}${text.replace(listMark, "").split("\n").join("\n   ")}`);
-  return ["Answer each finding by these numbers, in hedge proof respond:", ...lines].join("\n");
+  return ["Answer each finding by these numbers, in hedge proof respond:", ...lines, triageRule].join("\n");
 }
 
 export function numbersPast(findings: string, responses: string) {
@@ -169,7 +187,7 @@ export function answeredFindings(findings: string, responses: string) {
     else if (!match && last && continued.test(line)) last.text += `\n${line.trim()}`;
     else if (line.trim()) { last = undefined; other.push(line.trim()); }
   }
-  return { findings: items.map(({ text, note, test }, index) => ({ text, ...note ? { note } : {}, ...test ? { test } : {}, ...answers.has(index + 1) ? { answer: answers.get(index + 1)! } : {} })), other: other.join("\n") };
+  return { findings: items.map(({ text, note, test, headed }, index) => ({ text, ...note ? { note } : {}, ...test ? { test } : {}, ...test && headed ? { headed } : {}, ...answers.has(index + 1) ? { answer: answers.get(index + 1)! } : {} })), other: other.join("\n") };
 }
 
 export type FinishedRead = { name: string; findings: string; responses?: string };
@@ -194,17 +212,21 @@ export function earlierAnswers(reads: FinishedRead[], cap: number) {
 const majorItem = /^\s*(?:[-*]|\d+[.)])\s+(?:[^|\n]*\|)?\s*\**major\**\s*\|/i;
 
 export const knownBlockers = (findings: string, responses: string) =>
-  answeredFindings(findings, responses).findings.flatMap((finding, index) => finding.answer?.verdict === "known" && !majorItem.test(finding.text) && !needsNoAnswer(finding) ? [index + 1] : []);
+  answeredFindings(findings, responses).findings.flatMap((finding, index) => finding.answer?.verdict === "known" && !finding.headed && !majorItem.test(finding.text) && !answerFree(finding) ? [index + 1] : []);
 
-const locations = (text: string) => [...text.matchAll(/(?<![\w./-])([\w./-]+:\d+)(?![\w:])/g)].map((match) => match[1]!);
+export const locations = (text: string) => [...text.matchAll(/(?<![\w./-])([\w./-]+:\d+)(?![\w:])/g)].map((match) => match[1]!);
 
 export const unlistedKnown = (findings: string, responses: string, listed: string[]) =>
-  answeredFindings(findings, responses).findings.flatMap(({ text, answer }, index) => {
+  answeredFindings(findings, responses).findings.flatMap(({ text, headed, answer }, index) => {
     const location = locations(text)[0];
-    return answer?.verdict === "known" && !(location && listed.some((item) => locations(item).includes(location))) ? [index + 1] : [];
+    return answer?.verdict === "known" && !headed && !(location && listed.some((item) => locations(item).includes(location))) ? [index + 1] : [];
   });
 
-const needsNoAnswer = ({ text, note, test }: { text: string; note?: boolean; test?: boolean }) => note || (!test && flooredItem(text));
+type Item = { text: string; note?: boolean; test?: boolean; headed?: boolean };
 
-export const unanswered = (findings: string, responses: string) =>
-  answeredFindings(findings, responses).findings.flatMap((finding, index) => finding.answer || needsNoAnswer(finding) ? [] : [index + 1]);
+const answerFree = ({ text, note, test }: Item) => note || (!test && flooredItem(text));
+
+const needsNoAnswer = (finding: Item, round: string) => answerFree(finding) || (Boolean(finding.headed) && round !== "1");
+
+export const unanswered = (findings: string, responses: string, round: string) =>
+  answeredFindings(findings, responses).findings.flatMap((finding, index) => finding.answer || needsNoAnswer(finding, round) ? [] : [index + 1]);

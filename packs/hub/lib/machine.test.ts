@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { hubCallLimitMs, peerMachine, peerSsh, peersOf, profileDevboxes, quote, readBoxSettings, remoteHedge, requireHub, shellLimitMs, shellsWith, thisMachine } from "./machine.ts";
-import { captureWith, type Capture, type Timer } from "./coder.ts";
+import { captureWith, type Capture, type Timer } from "./process.ts";
 import { appeared } from "./testing.ts";
 import { fakeSsh, type Host } from "../../../src/testing/ssh.ts";
 import { boxSettings } from "./testing.ts";

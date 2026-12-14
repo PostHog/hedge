@@ -1,18 +1,17 @@
 import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import type { Explainer } from "./explainer.ts";
+import type { Explainer, Item } from "./explainer.ts";
 import { repoRoot } from "../testing/cli.ts";
 import { explainerCard } from "./card.ts";
 import { explainerText } from "./text.ts";
 
-const explainer = (tick: string, items: Explainer["items"] = []): Explainer => ({
+const explainer = (tick: string, items: Item[] = []): Explainer => ({
   moment: "while a test runs",
   headline: { lead: "A test", mark: "explains" },
   art: "list-hog.png",
   tone: "sky",
   strip: "A strip.",
-  diagramRoot: "ada/ada-hedge",
-  items,
+  diagram: items.length ? { root: "ada/ada-hedge", items } : undefined,
   ticks: [tick],
   link: { label: "All packs", url: "https://posthog.github.io/hedge/packs/" },
 });

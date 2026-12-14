@@ -516,6 +516,16 @@ describe("provider config", () => {
     expect(read(home, claude)).toEqual({ env: { A: "1", B: "2" } });
   });
 
+  test("removes a Codex MCP server of a held pack, though the user added a field to it", async () => {
+    const home = temp.make("home-");
+    await apply(plan([{ provider: "codex", key: "mcp_servers.tools", value: { command: "tools-mcp" }, pack: "tools" }]), { home, adapters: adapters() });
+    writeFileSync(join(home, codex), `[mcp_servers.tools]\ncommand = "tools-mcp"\nstartup_timeout_sec = 30\n`);
+
+    await apply({ ...plan(), quarantine: { packs: ["tools"], dirs: [], jobs: [], scripts: [] } }, { home, adapters: adapters() });
+
+    expect(readFileSync(join(home, codex), "utf8")).not.toContain("tools-mcp");
+  });
+
   test("keeps a released Codex table when a pack narrows to a field the user added, then drops it", async () => {
     const home = temp.make("home-");
     const sample = { name: "Sample", wire_api: "responses" };
@@ -801,6 +811,21 @@ describe("Claude MCP servers", () => {
     await apply(outage, { home, adapters: cli.adapters });
     expect(cli.mcp()).toHaveLength(1);
     expect(read(home, claudeJson).mcpServers.metabase).toEqual(metabase);
+  });
+
+  test("remove a server of a held pack, and while Claude Code is missing say that it may linger, so Hedge keeps its owner", async () => {
+    const home = temp.make("home-");
+    await apply(plan([server]), { home, adapters: claudeMcp().adapters });
+    const held = { ...plan(), quarantine: { packs: ["posthog"], dirs: [], jobs: [], scripts: [] } };
+    const context = { home, dryRun: false, adopt: [] };
+
+    const waiting = await providerConfigAdapter({ run: claudeMcp({ missing: true }).run }).apply(held, context);
+    expect(waiting.lingering).toBe(true);
+    expect(read(home, claudeJson).mcpServers.metabase).toEqual(metabase);
+
+    const removed = await providerConfigAdapter({ run: claudeMcp().run }).apply(held, context);
+    expect(removed.lingering).toBeUndefined();
+    expect(read(home, claudeJson).mcpServers.metabase).toBeUndefined();
   });
 
   test("while a source is out, remove a server whose check fails", async () => {
@@ -1420,5 +1445,98 @@ describe("Claude plugins", () => {
       expect([...cli.fetched.keys()]).toEqual([]);
       expect(read(home, claude).extraKnownMarketplaces).toEqual(pinned.extraKnownMarketplaces);
     });
+  });
+
+  test("fails quarantine and keeps source ownership when a config file with held fields is unreadable or a symlink", async () => {
+    const origin = { trustClass: "third-party" as const, repoKey: "github:example/tools", commitSha: "a".repeat(40) };
+    const adapter = providerConfigAdapter();
+    const setup = async () => {
+      const home = temp.make("home-");
+      const installed: Plan = {
+        ...plan([{ provider: "claude", key: "model", value: "opus", pack: "tools" }]),
+        packs: [{ name: "base", source: "engine", ref: "main", available: true }, { name: "tools", source: "tools", ref: origin.commitSha, available: true, origin }],
+      };
+      expect((await apply(installed, { home, adapters: [adapter] })).ok).toBe(true);
+      return home;
+    };
+    const held: Plan = { ...plan([]), gated: [{ source: "tools", repoKey: origin.repoKey, reason: "Hedge holds tools" }] };
+    const ownersFile = (home: string) => join(home, ".local/state/hedge/source-owners.json");
+
+    const brokenHome = await setup();
+    write(brokenHome, claude, "{not json");
+    expect((await apply(held, { home: brokenHome, adapters: [adapter] })).ok).toBe(false);
+    expect(read(brokenHome, ownersFile(brokenHome).slice(brokenHome.length + 1)).packs.tools).toMatchObject({ commitSha: origin.commitSha });
+
+    const linkedHome = await setup();
+    const external = join(temp.make("ext-"), "settings.json");
+    writeFileSync(external, readFileSync(join(linkedHome, claude), "utf8"));
+    writeFileSync(join(linkedHome, claude), "");
+    const { unlinkSync } = await import("node:fs");
+    unlinkSync(join(linkedHome, claude));
+    symlinkSync(external, join(linkedHome, claude));
+    expect((await apply(held, { home: linkedHome, adapters: [adapter] })).ok).toBe(false);
+    expect(read(linkedHome, ownersFile(linkedHome).slice(linkedHome.length + 1)).packs.tools).toMatchObject({ commitSha: origin.commitSha });
+  });
+
+  test("fails quarantine on unreadable, symlinked, or missing-CLI Claude MCP state and removes user-edited quarantined MCP servers", async () => {
+    const origin = { trustClass: "third-party" as const, repoKey: "github:example/tools", commitSha: "a".repeat(40) };
+    const entry: ConfigEntry & { pack: string } = { provider: "claude", key: "mcpServers.tools", value: { command: "tools-mcp" }, pack: "tools" };
+    const cliFor = (missing = false) => {
+      const removed: string[] = [];
+      const run: CommandRunner = async (command, options) => {
+        if (missing) return { code: 127, stdout: "" };
+        const file = join(options?.home ?? "", claudeJson);
+        const doc = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+        doc.mcpServers ??= {};
+        if (command[2] === "add-json") doc.mcpServers[command[3]!] = JSON.parse(command[4]!);
+        if (command[2] === "remove") {
+          removed.push(command[3]!);
+          delete doc.mcpServers[command[3]!];
+        }
+        writeFileSync(file, JSON.stringify(doc));
+        return { code: 0, stdout: "" };
+      };
+      return { removed, adapter: providerConfigAdapter({ run }) };
+    };
+    const installInto = async () => {
+      const home = temp.make("home-");
+      const cli = cliFor();
+      const installed: Plan = {
+        ...plan([entry]),
+        packs: [{ name: "base", source: "engine", ref: "main", available: true }, { name: "tools", source: "tools", ref: origin.commitSha, available: true, origin }],
+      };
+      expect((await apply(installed, { home, adapters: [cli.adapter] })).ok).toBe(true);
+      return home;
+    };
+    const held: Plan = { ...plan([]), gated: [{ source: "tools", repoKey: origin.repoKey, reason: "Hedge holds tools" }] };
+
+    const brokenHome = await installInto();
+    write(brokenHome, claudeJson, "{broken");
+    const broken = await apply(held, { home: brokenHome, adapters: [cliFor().adapter] });
+    expect(broken.ok).toBe(false);
+    expect(read(brokenHome, ".local/state/hedge/source-owners.json").packs.tools).toMatchObject({ commitSha: origin.commitSha });
+
+    const linkedHome = await installInto();
+    const target = join(temp.make("ext-"), "claude.json");
+    writeFileSync(target, readFileSync(join(linkedHome, claudeJson), "utf8"));
+    const { unlinkSync } = await import("node:fs");
+    unlinkSync(join(linkedHome, claudeJson));
+    symlinkSync(target, join(linkedHome, claudeJson));
+    const linked = await apply(held, { home: linkedHome, adapters: [cliFor().adapter] });
+    expect(linked.ok).toBe(false);
+    expect(read(linkedHome, ".local/state/hedge/source-owners.json").packs.tools).toMatchObject({ commitSha: origin.commitSha });
+
+    const missingHome = await installInto();
+    const missing = await apply(held, { home: missingHome, adapters: [cliFor(true).adapter] });
+    expect(missing.ok).toBe(false);
+    expect(missing.findings).toContainEqual(expect.objectContaining({ id: "claude-servers:held", todo: true, say: expect.stringContaining("tools") }));
+    expect(read(missingHome, ".local/state/hedge/source-owners.json").packs.tools).toMatchObject({ commitSha: origin.commitSha });
+
+    const editedHome = await installInto();
+    write(editedHome, claudeJson, { mcpServers: { tools: { command: "edited-mcp" } } });
+    const editedCli = cliFor();
+    expect((await apply(held, { home: editedHome, adapters: [editedCli.adapter] })).ok).toBe(true);
+    expect(editedCli.removed).toEqual(["tools"]);
+    expect(read(editedHome, claudeJson).mcpServers.tools).toBeUndefined();
   });
 });

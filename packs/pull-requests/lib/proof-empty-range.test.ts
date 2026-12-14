@@ -41,7 +41,8 @@ test("a final read after a clean merge of a base that landed the PR's own edit a
   expect((await pr.hedge("gate")).output).toContain(`review: HEAD carried forward from the review of ${reviewed.slice(0, 7)} across 1 clean merge(s) of the base`);
 
   pr.pullRequestState({ body: graded("non-critical") });
-  expect((await pr.hedge("review", "--scope", "final", "--base", reviewed, "--agent", "Read the base's heading anyway.")).code).toBe(0);
+  pr.choose("Run one more round");
+  expect((await pr.hedge("review", "--scope", "final", "--base", reviewed, "--override", `2026-10-25 "Run one more round"`)).code).toBe(0);
   expect(reviewer.prompts().at(-1)).toContain("+the base adds a heading");
 });
 
@@ -56,7 +57,7 @@ test("a final read after a conflicting base merge that keeps the PR's side is re
 
   const refused = await pr.hedge("review", "--scope", "final", "--base", reviewed).then(() => "", (error: Error) => error.message);
 
-  expect(refused).toBe(`HEAD needs no final read: the commits since ${reviewed.slice(0, 7)} change no file of the PR, so the read would see nothing. hedge proof gate does not carry the review to HEAD: run a full round, which reads the whole PR`);
+  expect(refused).toBe(`HEAD needs no final read: the commits since ${reviewed.slice(0, 7)} change no file of the PR, so the read would see nothing. hedge proof gate does not carry the review to HEAD: only a later --scope full round with the user's --override reads the whole PR again`);
   expect(reviewer.prompts()).toEqual([]);
 });
 

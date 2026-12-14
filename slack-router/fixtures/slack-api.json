@@ -1,0 +1,419 @@
+{
+  "recorded": "2026-12-06, from https://slack.com/api/ through slack-api.ts, with a bot token holding app_mentions:read, chat:write, reactions:read and reactions:write",
+  "replaced": "IDs, names, URLs, text, block IDs, view hash and metadata, and timestamps; the probe did not keep bot_profile, so it holds a placeholder",
+  "channels": {
+    "C01CHAN0001": "a public channel the bot joined",
+    "C01CHAN0002": "a public channel the bot did not join",
+    "C01CHAN0003": "a private channel without the bot",
+    "D01CHAN0001": "the bot's direct message with its owner",
+    "D01CHAN0002": "a direct message between two other people",
+    "C01CHAN0009": "a channel that does not exist"
+  },
+  "answers": {
+    "authTest": {
+      "method": "auth.test",
+      "body": {
+        "ok": true,
+        "url": "https://example.slack.com/",
+        "team": "Example",
+        "user": "hedge",
+        "team_id": "T01TEAM0001",
+        "user_id": "U01BOT00001",
+        "bot_id": "B01BOT00001",
+        "is_enterprise_install": false
+      }
+    },
+    "reactionsGetTopLevel": {
+      "method": "reactions.get",
+      "body": {
+        "ok": true,
+        "type": "message",
+        "message": {
+          "user": "U01BOT00001",
+          "type": "message",
+          "ts": "1700000000.000100",
+          "bot_id": "B01BOT00001",
+          "app_id": "A01APP00001",
+          "text": "example text",
+          "team": "T01TEAM0001",
+          "bot_profile": {
+            "sanitized": true
+          },
+          "blocks": [
+            {
+              "type": "rich_text",
+              "block_id": "b0001",
+              "elements": [
+                {
+                  "type": "rich_text_section",
+                  "elements": [
+                    {
+                      "type": "text",
+                      "text": "example text"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "language": {
+            "locale": "en",
+            "is_reliable": true
+          },
+          "reactions": [
+            {
+              "name": "eyes",
+              "users": [
+                "U01BOT00001"
+              ],
+              "count": 1
+            }
+          ]
+        },
+        "channel": "D01CHAN0001",
+        "warning": "superfluous_charset",
+        "response_metadata": {
+          "warnings": [
+            "superfluous_charset"
+          ]
+        }
+      }
+    },
+    "reactionsGetReply": {
+      "method": "reactions.get",
+      "body": {
+        "ok": true,
+        "type": "message",
+        "message": {
+          "user": "U01BOT00001",
+          "type": "message",
+          "ts": "1700000001.000100",
+          "bot_id": "B01BOT00001",
+          "app_id": "A01APP00001",
+          "text": "example text",
+          "team": "T01TEAM0001",
+          "bot_profile": {
+            "sanitized": true
+          },
+          "thread_ts": "1700000000.000100",
+          "parent_user_id": "U01BOT00001",
+          "blocks": [
+            {
+              "type": "section",
+              "block_id": "b0002",
+              "text": {
+                "type": "mrkdwn",
+                "text": "example text",
+                "verbatim": true
+              }
+            },
+            {
+              "type": "context",
+              "block_id": "b0003",
+              "elements": [
+                {
+                  "type": "mrkdwn",
+                  "text": "example text",
+                  "verbatim": true
+                }
+              ]
+            }
+          ],
+          "language": {
+            "locale": "en",
+            "is_reliable": true
+          }
+        },
+        "channel": "D01CHAN0001",
+        "warning": "superfluous_charset",
+        "response_metadata": {
+          "warnings": [
+            "superfluous_charset"
+          ]
+        }
+      }
+    },
+    "reactionsGetNotInChannel": {
+      "method": "reactions.get",
+      "body": {
+        "ok": false,
+        "error": "not_in_channel"
+      }
+    },
+    "reactionsGetChannelNotFound": {
+      "method": "reactions.get",
+      "body": {
+        "ok": false,
+        "error": "channel_not_found"
+      }
+    },
+    "reactionsGetMessageNotFound": {
+      "method": "reactions.get",
+      "body": {
+        "ok": false,
+        "error": "message_not_found"
+      }
+    },
+    "reactionsAdd": {
+      "method": "reactions.add",
+      "body": {
+        "ok": true,
+        "warning": "superfluous_charset",
+        "response_metadata": {
+          "warnings": [
+            "superfluous_charset"
+          ]
+        }
+      }
+    },
+    "reactionsAddAlreadyReacted": {
+      "method": "reactions.add",
+      "body": {
+        "ok": false,
+        "error": "already_reacted"
+      }
+    },
+    "reactionsAddNotInChannel": {
+      "method": "reactions.add",
+      "body": {
+        "ok": false,
+        "error": "not_in_channel"
+      }
+    },
+    "reactionsAddChannelNotFound": {
+      "method": "reactions.add",
+      "body": {
+        "ok": false,
+        "error": "channel_not_found"
+      }
+    },
+    "reactionsRemove": {
+      "method": "reactions.remove",
+      "body": {
+        "ok": true,
+        "warning": "superfluous_charset",
+        "response_metadata": {
+          "warnings": [
+            "superfluous_charset"
+          ]
+        }
+      }
+    },
+    "reactionsRemoveNoReaction": {
+      "method": "reactions.remove",
+      "body": {
+        "ok": false,
+        "error": "no_reaction"
+      }
+    },
+    "chatPostEphemeral": {
+      "method": "chat.postEphemeral",
+      "body": {
+        "ok": true,
+        "message_ts": "1700000003.000100",
+        "warning": "superfluous_charset",
+        "response_metadata": {
+          "warnings": [
+            "superfluous_charset"
+          ]
+        }
+      }
+    },
+    "chatPostEphemeralNotInChannel": {
+      "method": "chat.postEphemeral",
+      "body": {
+        "ok": false,
+        "error": "not_in_channel"
+      }
+    },
+    "chatPostEphemeralChannelNotFound": {
+      "method": "chat.postEphemeral",
+      "body": {
+        "ok": false,
+        "error": "channel_not_found"
+      }
+    },
+    "chatPostEphemeralUserNotInChannel": {
+      "method": "chat.postEphemeral",
+      "body": {
+        "ok": false,
+        "error": "user_not_in_channel"
+      }
+    },
+    "chatPostMessageDirect": {
+      "method": "chat.postMessage",
+      "body": {
+        "ok": true,
+        "channel": "D01CHAN0001",
+        "ts": "1700000002.000100",
+        "message": {
+          "user": "U01BOT00001",
+          "type": "message",
+          "ts": "1700000002.000100",
+          "bot_id": "B01BOT00001",
+          "app_id": "A01APP00001",
+          "text": "example text",
+          "team": "T01TEAM0001",
+          "bot_profile": {
+            "sanitized": true
+          },
+          "blocks": [
+            {
+              "type": "rich_text",
+              "block_id": "b0004",
+              "elements": [
+                {
+                  "type": "rich_text_section",
+                  "elements": [
+                    {
+                      "type": "text",
+                      "text": "example text"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "language": {
+            "locale": "en",
+            "is_reliable": true
+          }
+        },
+        "warning": "superfluous_charset",
+        "response_metadata": {
+          "warnings": [
+            "superfluous_charset"
+          ]
+        }
+      }
+    },
+    "chatPostMessageThreaded": {
+      "method": "chat.postMessage",
+      "body": {
+        "ok": true,
+        "channel": "D01CHAN0001",
+        "ts": "1700000004.000100",
+        "message": {
+          "user": "U01BOT00001",
+          "type": "message",
+          "ts": "1700000004.000100",
+          "bot_id": "B01BOT00001",
+          "app_id": "A01APP00001",
+          "text": "example text",
+          "team": "T01TEAM0001",
+          "bot_profile": {
+            "sanitized": true
+          },
+          "thread_ts": "1700000000.000100",
+          "parent_user_id": "U01BOT00001",
+          "blocks": [
+            {
+              "type": "section",
+              "block_id": "b0002",
+              "text": {
+                "type": "mrkdwn",
+                "text": "example text",
+                "verbatim": true
+              }
+            },
+            {
+              "type": "context",
+              "block_id": "b0003",
+              "elements": [
+                {
+                  "type": "mrkdwn",
+                  "text": "example text",
+                  "verbatim": true
+                }
+              ]
+            }
+          ],
+          "language": {
+            "locale": "en",
+            "is_reliable": true
+          }
+        },
+        "warning": "superfluous_charset",
+        "response_metadata": {
+          "warnings": [
+            "superfluous_charset"
+          ]
+        }
+      }
+    },
+    "viewsPublish": {
+      "method": "views.publish",
+      "body": {
+        "ok": true,
+        "view": {
+          "id": "V01VIEW0001",
+          "team_id": "T01TEAM0001",
+          "app_id": "A01APP00001",
+          "app_installed_team_id": "T01TEAM0001",
+          "bot_id": "B01BOT00001",
+          "type": "home",
+          "blocks": [
+            {
+              "type": "section",
+              "block_id": "b0005",
+              "text": {
+                "type": "mrkdwn",
+                "text": "example text",
+                "verbatim": true
+              }
+            },
+            {
+              "type": "section",
+              "block_id": "b0006",
+              "text": {
+                "type": "mrkdwn",
+                "text": "example text",
+                "verbatim": true
+              }
+            },
+            {
+              "type": "actions",
+              "block_id": "b0007",
+              "elements": [
+                {
+                  "type": "button",
+                  "text": {
+                    "type": "plain_text",
+                    "text": "example text",
+                    "emoji": true
+                  },
+                  "action_id": "hedge_visible_replies",
+                  "value": "on"
+                }
+              ]
+            }
+          ],
+          "state": {
+            "values": {}
+          },
+          "hash": "1700000000.00000000",
+          "private_metadata": "",
+          "callback_id": "",
+          "root_view_id": "V01VIEW0001",
+          "external_id": "",
+          "title": {
+            "type": "plain_text",
+            "text": "example text",
+            "emoji": true
+          },
+          "close": null,
+          "submit": null,
+          "previous_view_id": null,
+          "clear_on_close": false,
+          "notify_on_close": false
+        },
+        "warning": "superfluous_charset",
+        "response_metadata": {
+          "warnings": [
+            "superfluous_charset"
+          ]
+        }
+      }
+    }
+  }
+}

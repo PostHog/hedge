@@ -476,3 +476,24 @@ test("recheck finding 3: token counts that are not a finite, non-negative number
   const digest = JSON.parse(digestLines(home, "devbox-1", now - 86_400_000, now, {}));
   expect([digest.tokens, digest.effort.tokens]).toEqual([25, 25]);
 });
+
+test("hedge dream digest writes the same digests to a pipe as to a file", async () => {
+  const home = temp.make("hedge-dream-");
+  const cwd = join(home, "dev/app");
+  const at = new Date().toISOString();
+  for (let index = 0; index < 20; index++) {
+    const said = Array.from({ length: 10 }, (_, turn) => ({ type: "user", sessionId: `s-${index}`, cwd, timestamp: at, message: { role: "user", content: `turn ${turn} ${"word ".repeat(380)}` } }));
+    claudeSession(home, cwd, said, `s-${index}`);
+  }
+  const command = [join(import.meta.dir, "../../commands/dream.ts"), "digest", "--since", "1d"];
+  const env = { PATH: process.env.PATH, HOME: home };
+  const toFile = join(home, "digest.jsonl");
+  expect(await Bun.spawn(["bun", ...command], { env, stdin: "ignore", stdout: Bun.file(toFile) }).exited).toBe(0);
+  const child = Bun.spawn(["bash", "-o", "pipefail", "-c", 'bun "$@" | cat', "bash", ...command], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
+  const written = readFileSync(toFile, "utf8");
+  expect(written.trimEnd().split("\n").map((line) => JSON.parse(line).session).sort()).toEqual(Array.from({ length: 20 }, (_, index) => `s-${index}`).sort());
+  expect(stdout.length).toBe(written.length);
+  expect(stdout === written).toBe(true);
+});

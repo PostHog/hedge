@@ -3,12 +3,14 @@ import { dirname } from "node:path";
 import { checkParents, inside } from "../files/install.ts";
 import { writePrivateFile } from "../files/private.ts";
 import { asHedge } from "./engine-command.ts";
+import { isFullCommitSha } from "../pack/source-policy.ts";
+import { trustClasses, type SourceOrigin } from "../pack/types.ts";
 
 /** A step with an undo that held on this machine, as it was when it last applied, so Hedge can undo it after it leaves the plan. */
-export type LedgerStep = { pack: string; id: string; check: string[]; undo: string[]; after?: string; prerequisite?: string[] };
+export type LedgerStep = { pack: string; id: string; check: string[]; undo: string[]; after?: string; prerequisite?: string[]; origin?: SourceOrigin };
 
 /** A human step with an undo text whose probe passed on this machine, so doctor can say what a person removes after it leaves the plan. */
-export type LedgerHuman = { pack: string; id: string; probe: string[]; undo: string };
+export type LedgerHuman = { pack: string; id: string; probe: string[]; undo: string; origin?: SourceOrigin };
 export type Ledger = { steps: LedgerStep[]; human: LedgerHuman[] };
 
 const ledgerPath = ".local/state/hedge/steps.json";
@@ -20,17 +22,26 @@ export const ledgerKey = (step: { pack: string; id: string }) => `${step.pack}/$
 export const undoVariable = "HEDGE_UNDO";
 
 /** The pack whose command line this is, when it is the undo, check or prerequisite of the ledger step that HEDGE_UNDO names, or the probe of its human step. */
-export async function undoingPack(home: string, env: Record<string, string | undefined>, command: string[], packOf: (name: string) => string): Promise<string | undefined> {
+export async function undoingPack(home: string, env: Record<string, string | undefined>, command: string[], packOf: (name: string) => string): Promise<{ pack: string; id: string; origin?: SourceOrigin } | undefined> {
   const key = env[undoVariable];
   if (!key) return undefined;
   const ledger = currentNames(await readLedger(home), packOf);
   const typed = asHedge(command);
   const same = (line: string[] | undefined) => line?.length === typed.length && asHedge(line).every((part, index) => part === typed[index]);
   const step = ledger.steps.find((item) => ledgerKey(item) === key);
-  if (step && [step.undo, step.check, step.prerequisite].some(same)) return step.pack;
   const human = ledger.human.find((item) => ledgerKey(item) === key);
-  return human && same(human.probe) ? human.pack : undefined;
+  const row = step && [step.undo, step.check, step.prerequisite].some(same) ? step : human && same(human.probe) ? human : undefined;
+  return row ? { pack: row.pack, id: row.id, ...(row.origin ? { origin: row.origin } : {}) } : undefined;
 }
+
+export const referencedThirdParty = (ledger: Ledger) =>
+  [...new Map([...ledger.steps, ...ledger.human].flatMap((row) => (row.origin?.trustClass === "third-party" ? [[`${row.origin.repoKey}@${row.origin.commitSha}`, { repoKey: row.origin.repoKey, commitSha: row.origin.commitSha }] as const] : []))).values()];
+
+const isOrigin = (value: unknown): value is SourceOrigin => {
+  const origin = value as Partial<SourceOrigin> | null;
+  return typeof origin === "object" && origin !== null && trustClasses.includes(origin.trustClass as never) && typeof origin.repoKey === "string" && origin.repoKey !== ""
+    && typeof origin.commitSha === "string" && (origin.trustClass === "third-party" ? isFullCommitSha(origin.commitSha) : origin.commitSha === "" || isFullCommitSha(origin.commitSha));
+};
 
 export async function readLedger(home: string): Promise<Ledger> {
   await checkParents(home, ledgerPath);
@@ -49,8 +60,8 @@ export async function readLedger(home: string): Promise<Ledger> {
 export function asLedger(parsed: unknown): Ledger | undefined {
   const value = (parsed ?? {}) as { version?: unknown; steps?: unknown; human?: unknown };
   const valid = (step: Partial<LedgerStep>) =>
-    typeof step.pack === "string" && typeof step.id === "string" && isStrings(step.check) && isStrings(step.undo) && (step.after === undefined || typeof step.after === "string") && (step.prerequisite === undefined || isStrings(step.prerequisite));
-  const validHuman = (step: Partial<LedgerHuman>) => typeof step.pack === "string" && typeof step.id === "string" && isStrings(step.probe) && typeof step.undo === "string";
+    typeof step.pack === "string" && typeof step.id === "string" && isStrings(step.check) && isStrings(step.undo) && (step.after === undefined || typeof step.after === "string") && (step.prerequisite === undefined || isStrings(step.prerequisite)) && (step.origin === undefined || isOrigin(step.origin));
+  const validHuman = (step: Partial<LedgerHuman>) => typeof step.pack === "string" && typeof step.id === "string" && isStrings(step.probe) && typeof step.undo === "string" && (step.origin === undefined || isOrigin(step.origin));
   const human = value.human ?? [];
   const records = (list: unknown, check: (item: never) => boolean) => Array.isArray(list) && list.every((item) => item && typeof item === "object" && check(item as never));
   if (value.version !== 1 || !records(value.steps, valid) || !records(human, validHuman)) return undefined;

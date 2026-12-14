@@ -5,6 +5,7 @@
   "scripts": {
     "start": "bun main.ts",
     "test": "bun test",
+    "test:postgres": "bun test ./postgres.integration.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

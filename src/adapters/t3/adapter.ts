@@ -4,13 +4,14 @@ import type { Finding, Plan } from "../../pack/types.ts";
 import type { Adapter, AdapterResult } from "../../reconciler/apply.ts";
 import type { T3Tasks } from "../jobs/adapter.ts";
 import { sourceOutage } from "../provider-config/adapter.ts";
+import { quarantinedPack } from "../../reconciler/quarantine.ts";
 import { withLock } from "../provider-config/store.ts";
 import { skipOtherHome, spawnRunner, type CommandRunner } from "../run.ts";
 import type { T3Rpc, T3Server } from "./port.ts";
 import { onUserBus, reconcileClaudeToken, reconcileService, reconcileTimeZone, timeZoneSetting, type Environment, type Wait } from "./service.ts";
 import { reconcileScripts, settingProblems, waitingScripts } from "./scripts.ts";
 import { localT3Server } from "./session.ts";
-import { reconcileSettings, settingsFields, settingsTarget } from "./settings.ts";
+import { hasHeldT3Settings, reconcileSettings, settingsFields, settingsTarget } from "./settings.ts";
 import { activeProjects, expandHome, realPath, t3Tasks } from "./tasks.ts";
 
 export { recordTarget, settingsTarget } from "./settings.ts";
@@ -35,32 +36,75 @@ export function t3Adapter(options: T3Options = {}): T3Adapter {
       live = undefined;
       const result: AdapterResult = { actions: [], findings: [] };
       const skipped = await skipOtherHome("t3", "T3 Code", home, options);
-      if (skipped) return skipped;
+      if (skipped) {
+        const heldPacks = [...(plan.quarantine?.packs ?? []), ...(plan.quarantine?.retiredPacks ?? [])];
+        const hasHeld = Boolean(plan.quarantine?.scripts.length) || (heldPacks.length > 0 && (await hasHeldT3Settings(home, quarantinedPack(plan))));
+        if (skipped.findings.length && hasHeld) {
+          skipped.failed = true;
+          skipped.lingering = true;
+          skipped.findings = skipped.findings.map((item) => ({ ...item, todo: true as const }));
+        }
+        return skipped;
+      }
       const reconcile = async () => {
-        const settings = { adopt, dryRun, outage: sourceOutage(plan) };
+        const settings = { adopt, dryRun, outage: sourceOutage(plan), released: quarantinedPack(plan) };
+        const pruning = Boolean(plan.quarantine?.pruneOnly);
+        const unreached = () => {
+          if (!plan.quarantine?.scripts.length) return;
+          result.lingering = true;
+          result.failed = true;
+          result.findings.push({ ...finding("held-scripts", `T3 Code is not running, so Hedge could not take off the worktree scripts of held packs: ${plan.quarantine.scripts.join(", ")}. The next hedge apply after T3 Code starts takes them off.`, "apply"), todo: true });
+        };
         const seeded = !(await server.answering(home));
         if (seeded) merge(result, await reconcileSettings(plan, home, settings));
+        if (pruning) {
+          if (seeded) unreached();
+          else if (!(await server.answering(home))) {
+            merge(result, await reconcileSettings(plan, home, settings));
+            unreached();
+          } else {
+            await server.session(home, async (rpc) => {
+              merge(result, await reconcileSettings(plan, home, { ...settings, rpc }));
+              await reconcileScripts(rpc, plan, home, dryRun, result);
+            });
+            live = { home, plan };
+          }
+          return result;
+        }
         if (plan.os === "linux") await reconcileTimeZone(run, home, String(plan.settings[timeZoneSetting] ?? "").trim(), dryRun, result, options.zoneInfo);
         if (plan.os === "linux") await reconcileService(run, wait, user, dryRun, result);
         if (plan.os === "linux") await reconcileClaudeToken(run, home, options.env ?? process.env, dryRun, result);
         result.findings.push(...settingProblems(plan));
+        const tracksThirdParty = () => plan.packs.some((pack) => pack.origin?.trustClass === "third-party") || Boolean(plan.thirdPartySources?.length) || Boolean(plan.quarantine);
         if (!(await server.answering(home))) {
+          if (tracksThirdParty()) result.unconfirmed = true;
           if (!seeded) merge(result, await reconcileSettings(plan, home, settings));
           const waiting = [...new Set(taskProjects(plan).map((item) => item.path))];
           if (waiting.length) result.findings.push(finding("projects", `T3 Code is not running, so ${waiting.join(", ")} ${waiting.length === 1 ? "waits to be added as a project" : "wait to be added as projects"}. The next hedge apply after T3 Code starts adds ${waiting.length === 1 ? "it" : "them"}.`, "apply"));
           result.findings.push(...waitingScripts(plan));
+          unreached();
           return result;
         }
+        let settingsDone = false;
         try {
           await server.session(home, async (rpc) => {
             merge(result, await reconcileSettings(plan, home, { ...settings, rpc }));
+            settingsDone = true;
             await reconcileProjects(rpc, plan, home, run, dryRun, result);
             await reconcileScripts(rpc, plan, home, dryRun, result);
             await checkLinks(rpc, result);
           });
           live = { home, plan };
         } catch (error) {
+          if (tracksThirdParty()) result.unconfirmed = true;
           result.findings.push(finding("server", `T3 Code did not answer (${(error as Error).message}). Run hedge apply again.`, "apply"));
+          const heldPacks = [...(plan.quarantine?.packs ?? []), ...(plan.quarantine?.retiredPacks ?? [])];
+          if (!settingsDone && heldPacks.length && (await hasHeldT3Settings(home, settings.released))) {
+            result.failed = true;
+            result.lingering = true;
+            result.findings.push({ ...finding("held-settings", `T3 Code did not answer, so Hedge could not turn off T3 Code settings for held packs: ${heldPacks.join(", ")}. The next hedge apply retries once T3 Code answers.`, "apply"), todo: true });
+          }
+          unreached();
         }
         return result;
       };
@@ -74,6 +118,7 @@ function merge(into: AdapterResult, from: AdapterResult) {
   into.actions.push(...from.actions);
   into.findings.push(...from.findings);
   if (from.failed) into.failed = true;
+  if (from.unconfirmed) into.unconfirmed = true;
 }
 
 type Owner = { who: string; off: string };

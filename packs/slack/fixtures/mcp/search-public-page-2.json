@@ -1,0 +1,18 @@
+{
+  "request": {
+    "tool": "slack_search_public_and_private",
+    "args": {
+      "filters": "mentions:<@U0OWNER>",
+      "channel_types": "public_channel",
+      "after": "1795513500",
+      "sort": "timestamp",
+      "limit": 2,
+      "include_context": false,
+      "include_bots": false,
+      "cursor": "Q1VSUkVOVF9QQUdFOjI="
+    }
+  },
+  "status": 200,
+  "contentType": "text/event-stream",
+  "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"results\\\":\\\"# Search Results for: \\\\n\\\\n## Messages (3 results)\\\\n### Result 1 of 3\\\\nChannel: #team-billing (ID: C0BILLING)\\\\nFrom: Sam Example <sam@example> (ID: U0SAM) \\\\nTime: 2026-11-24 10:47:30 CET\\\\nMessage_ts: 1795513650.001300\\\\nPermalink: [link](https://example.slack.com/archives/C0BILLING/p1795513650001300?thread_ts=1795513640.000700&cid=C0BILLING)\\\\nText: \\\\n> <@U0OWNER|Nora Example> invoices look wrong for one plan\\\\n\\\\n---\\\\n\\\\n### Result 2 of 3\\\\nChannel: #team-billing (ID: C0BILLING)\\\\nFrom: Build Bot (ID: U0CIBOT)  [BOT]\\\\nTime: 2026-11-24 10:47:10 CET\\\\nMessage_ts: 1795513630.001700\\\\nReply count: 2\\\\nPermalink: [link](https://example.slack.com/archives/C0BILLING/p1795513630001700?thread_ts=1795513630.001700&cid=C0BILLING)\\\\nText: \\\\n> Build finished, reviewers: <@U0OWNER|Nora Example>\\\\n> All checks passed.\\\\n> Nothing to do.\\\\n>\\\\n> ok\\\\n> ok\\\\n> ok\\\\n> ok\\\\n> ok\\\\n> ok\\\\n> ok\\\\n> ok\\\\n> ok\\\\n> ok\\\\n> ok\\\\n> ok\\\\n> ok\\\\n> ok\\\\n>\\\\n> ok\\\\n>\\\\n> ok\\\\n> ok\\\\n> ok\\\\n> ok\\\\n> ok\\\\n>\\\\n> ok\\\\n>\\\\n> ok\\\\n> ok\\\\n> ok\\\\n> ok\\\\n> ok\\\\n> ok\\\\n> ok\\\\n> ok\\\\n> ok\\\\n>\\\\n> ok\\\\n> ok\\\\n> ok\\\\n> ok\\\\n> ok\\\\n> ok\\\\n>\\\\n> ok\\\\n> ok\\\\n> ok\\\\n>\\\\n> ok\\\\n> ok\\\\n\\\\n---\\\\n\\\\n### Result 3 of 3\\\\nChannel: #team-billing (ID: C0BILLING)\\\\nFrom: Nora Example <nora@example> (ID: U0OWNER) \\\\nTime: 2026-11-24 10:47:00 CET\\\\nMessage_ts: 1795513620.001800\\\\nPermalink: [link](https://example.slack.com/archives/C0BILLING/p1795513620001800)\\\\nText: \\\\n> Note to self <@U0OWNER|Nora Example>\\\\n> Follow up later.\\\\n\\\\n---\\\\n\\\\n\\\",\\\"pagination_info\\\":\\\"End of results - No more pages available.\\\\n\\\"}\"}],\"isError\":false},\"jsonrpc\":\"2.0\",\"id\":2}\n\n"
+}

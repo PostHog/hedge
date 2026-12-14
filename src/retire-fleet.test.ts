@@ -80,6 +80,7 @@ function packSource(home: string) {
   const profile = profileDir(["watcher"]);
   const answers = JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8"));
   writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...answers, sources: [{ name: "extra", repo, ref: "main" }] }));
+  tracks(profile, repo, "main");
   const cacheLock = holdLock(join(home, ".local/share/hedge/sources/extra.lock"));
   return { profile, release: () => cacheLock.release() };
 }
@@ -102,9 +103,17 @@ function sourceWithCommand() {
     const dir = profileDir(["extra"]);
     const answers = JSON.parse(readFileSync(join(dir, "hedge.json"), "utf8"));
     writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...answers, sources: [{ name: "extra", repo: url, ref }] }));
+    tracks(dir, url, ref);
     return dir;
   };
   return { repo, profile };
+}
+
+function tracks(profile: string, repo: string, branch: string) {
+  git(profile, "init", "-q", "-b", branch);
+  git(profile, "remote", "add", "origin", repo);
+  git(profile, "config", `branch.${branch}.remote`, "origin");
+  git(profile, "config", `branch.${branch}.merge`, `refs/heads/${branch}`);
 }
 
 function startsFleetDuringFetch(linux: ReturnType<typeof machine>) {
@@ -820,7 +829,7 @@ describe("hedge apply while Fleet still runs", () => {
     expect(existsSync(hello)).toBe(false);
   });
 
-  test("after an apply falls back to the last good checkout because the new ref does not fetch, the new profile's pack commands run that checkout", async () => {
+  test("when the new ref does not fetch, the apply loads no other ref of the source, and the new profile's pack commands do not run the old checkout", async () => {
     const linux = machine("linux");
     const source = sourceWithCommand();
     expect((await linux.hedge(["apply", "--profile", source.profile("main")])).code).toBe(0);
@@ -828,10 +837,11 @@ describe("hedge apply while Fleet still runs", () => {
     const moved = await linux.hedge(["apply", "--profile", source.profile("gone")]);
     const ran = await linux.hedge(["hello"]);
 
-    expect(moved.code).toBe(0);
-    expect(moved.output).toContain("using main instead");
-    expect(ran.code).toBe(0);
-    expect(readFileSync(join(linux.home, "hello.txt"), "utf8")).toBe("saved");
+    expect(moved.output).toContain("unreachable sources: extra");
+    expect(moved.output).not.toContain("instead");
+    expect(ran.code).not.toBe(0);
+    expect(ran.output).toContain("The pack source extra at gone did not load");
+    expect(existsSync(join(linux.home, "hello.txt"))).toBe(false);
   });
 
   test("a source URL with a token in it stays out of apply, refresh, and the unknown-command message", async () => {
@@ -841,16 +851,14 @@ describe("hedge apply while Fleet still runs", () => {
     expect((await linux.hedge(["apply", "--profile", saved])).code).toBe(0);
     const token = ["ghp", "q".repeat(30)].join("_");
     const secretUrl = `https://hedge:${token}@127.0.0.1:9/extra.git`;
-    const profile = JSON.parse(readFileSync(join(saved, "hedge.json"), "utf8"));
-    writeFileSync(join(saved, "hedge.json"), JSON.stringify({ ...profile, sources: [{ name: "extra", repo: secretUrl, ref: "main" }] }));
 
-    const refreshed = await linux.hedge(["refresh"]);
     const applied = await linux.hedge(["apply", "--profile", source.profile("main", secretUrl)]);
+    const refreshed = await linux.hedge(["refresh"]);
     const unknown = await linux.hedge(["no-such-command"]);
 
     for (const output of [applied.output, unknown.output, refreshed.output]) expect(output).not.toContain(token);
-    expect(unknown.output).toContain("The pack source extra at main did not load: the cached checkout is not main; run hedge apply.");
-    expect(refreshed.output).toContain("https://127.0.0.1:9/extra.git");
+    expect(unknown.output).toContain("The pack source extra at main did not load");
+    expect(applied.output).toContain("https://127.0.0.1:9/extra.git");
   });
 
   test("a source URL whose password holds an @ stays out of apply, refresh, and the unknown-command message", async () => {
@@ -860,15 +868,13 @@ describe("hedge apply while Fleet still runs", () => {
     expect((await linux.hedge(["apply", "--profile", saved])).code).toBe(0);
     const [before, after] = [["ghp", "r".repeat(30)].join("_"), ["ghp", "s".repeat(30)].join("_")];
     const secretUrl = `https://hedge:${before}@${after}@127.0.0.1:9/extra.git`;
-    const profile = JSON.parse(readFileSync(join(saved, "hedge.json"), "utf8"));
-    writeFileSync(join(saved, "hedge.json"), JSON.stringify({ ...profile, sources: [{ name: "extra", repo: secretUrl, ref: "main" }] }));
 
-    const refreshed = await linux.hedge(["refresh"]);
     const applied = await linux.hedge(["apply", "--profile", source.profile("main", secretUrl)]);
+    const refreshed = await linux.hedge(["refresh"]);
     const unknown = await linux.hedge(["no-such-command"]);
 
     for (const output of [applied.output, unknown.output, refreshed.output]) for (const part of [before, after]) expect(output).not.toContain(part);
-    expect(refreshed.output).toContain("https://127.0.0.1:9/extra.git");
+    expect(applied.output).toContain("https://127.0.0.1:9/extra.git");
   });
 
   test("hedge doctor with no profile yet, as get.sh leaves a machine where an old job still runs, names that job before it says the profile is missing", async () => {

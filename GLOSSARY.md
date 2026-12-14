@@ -13,8 +13,12 @@ The public Hedge installer and CLI that puts packs and a profile onto a machine.
 _Avoid_: Core, framework, starter
 
 **Pack**:
-An opt-in bundle of instruction fragments, guides, skills, skill settings, provider config, jobs, and steps that adds one way of working. It is a `pack.json` plus files.
+One of the groups that setup, the site, and `hedge packs` offer: Base, PostHog, Hub, and Compute. `src/catalog.json` names the parts of each pack: the parts that come with it, and the parts that are switches inside it. A part that the catalog hides, such as Security, is in no pack, and a profile that lists it keeps it.
 _Avoid_: Module, plugin, add-on, extension, group
+
+**Part**:
+One opt-in bundle of instruction fragments, guides, skills, skill settings, provider config, jobs, and steps that adds one way of working: a `pack.json` or `pack.ts` plus files. A profile lists parts by name in `packs`, so a profile keeps working when the catalog moves a part to another pack. Code and older docs call a part a pack, such as "the Slack pack".
+_Avoid_: Module, component, sub-pack
 
 **Base pack**:
 The one pack every user gets.
@@ -36,6 +40,18 @@ _Avoid_: Import, install (for an outside pack), seeds (for packs)
 A Git repo that holds packs, fetched at a pinned ref. The engine repo is one, and a profile can list more, such as a private team repo.
 _Avoid_: Registry, marketplace, tap
 
+**Skills-only repo**:
+A pack source with no `packs/` folder that holds only skills, as `skills/<name>/SKILL.md` or `skills/<group>/<name>/SKILL.md`. It offers no pack to turn on. A profile links its skills through `overrides.skills`, or a linked skill names them in `metadata.requires`. The source gate checks, audits, and writes only its `skills/` folder and a top-level `SETUP.md`, and its approval records the digest of those files. It ignores every other file.
+_Avoid_: Skill pack, skill repo (for a pack source)
+
+**Source gate**:
+The check that stops an outside pack source before Hedge loads or links anything from it. Hedge fetches the source at one commit without running its code, builds its capability card, has an AI audit read it, and asks the person on a question card. Hedge uses the source at that commit only when the approvals ledger holds the person's approval of it. Only the installed engine, its default sources at the commits it knows, the person's own profile repo, and their team's sources skip the gate. Planned in ADR 0002: Hedge does not check outside sources yet.
+_Avoid_: Trust check, allowlist, sandbox
+
+**Capability card**:
+What the source gate reads from a pack source at one commit, built from its files alone without a model: whether the source is `content-only` or `executable`, and every hook, command, job, step, provider setting, file target, skill, and outside URL it brings. A source is `content-only` only when it brings instructions, guides, skills, and settings and nothing that runs. The question card shows it to the person.
+_Avoid_: Manifest summary, permissions list
+
 **Required skill**:
 A skill that a linked skill names in `metadata.requires` in its `SKILL.md`, as a space-separated string of skill names of lowercase letters, digits and hyphens. Hedge links it from `skills/<name>` or `skills/<group>/<name>` in the fetched skill sources at their pinned refs, even when no pack names it, and never from a `deprecated` or `in-progress` folder. A skill that a pack or the profile already links counts. Hedge reads `metadata.requires` only from a `SKILL.md` that is a plain file, and links a required skill only when its `SKILL.md` is one. `hedge doctor` names a required skill that no source has, or that the sources have more than one copy of.
 _Avoid_: Dependency, transitive skill
@@ -53,7 +69,7 @@ One way of working a pack offers, described in one plain sentence. It is on when
 _Avoid_: Feature, capability
 
 **Preset**:
-A named choice of packs and workflows, such as Starter or Everyday, that setup and the page offer.
+A named choice of parts from before the catalog: Starter, Everyday, or Everything. Setup and the site no longer offer one. `hedge setup --preset` still takes the three, so a command copied before keeps working.
 _Avoid_: Template, bundle
 
 **Model table**:
@@ -115,14 +131,22 @@ A question a thread asks the person with the question tool: `AskUserQuestion` in
 _Avoid_: Prompt, popup, dialog
 
 **Explainer**:
-A short lesson that Hedge shows while a long step runs, such as "Packs and your profile". One set of words makes two forms: a card in the look of the Hedge site for the chat of T3 Code, and plain text for a terminal. `hedge explain` prints either form.
+A short lesson that Hedge shows while a long step runs: packs, the profile, or one pack. One set of words makes two forms: a card in the look of the Hedge site for the chat of T3 Code, and plain text for a terminal. `hedge explain` prints either form. The words of a pack's explainer are the section "What this pack does for you" at the end of its setup note.
 _Avoid_: Tooltip, tutorial, info box
+
+**Changelog entry**:
+One release on the site's `/changelog/` page: a file `changelog/YYYY-MM-DD.json` with a few curated highlights, notable fixes, and the last commit it covers. `CHANGELOG.md` keeps every change; a changelog entry picks the biggest ones. `docs/changelog.md` has the format.
+_Avoid_: Release note, update post
 
 ## Decisions
 
 **Decision ledger**:
 The append-only log of every decision about a pull request's proof and process, at `~/.local/state/hedge/decisions.jsonl` on the hub. Other machines read and append it over SSH. `hedge decision` records, lists, and voids its decisions, and `hedge proof gate` reads it.
 _Avoid_: Claim file, answer log
+
+**Approvals ledger**:
+The append-only log of the person's approvals of outside pack sources, at `~/.local/state/hedge/approved-sources.jsonl`, owned by the engine and on the hub when the profile has one. Each `approve` row names one source, one commit, its capability, the audit verdict, and the source's revoke epoch. Each `revoke` row raises that epoch, and an approval from an earlier epoch no longer counts. Only `hedge source` commands write it, under one lock, and the Base pack refuses an agent's write to it. No command writes or reads it yet; the source gate will.
+_Avoid_: Allowlist, trust store, approved list
 
 **Ask class**:
 The kind of question a decision answers, such as a review round, a proof gap, or a status ask. Each decision names one.
@@ -133,8 +157,12 @@ The `Tier:` line of a pull request's merge-risk callout at HEAD: critical or non
 _Avoid_: Risk level, grade
 
 **Review level**:
-How much review a pull request gets: `low`, `medium`, or `high`. `hedge proof level` derives it from the merge-risk grade and the Tier line, and `hedge proof level set` records another one as a review decision. The first review read pins it. It picks the panel's lenses, the base read budget, and when the review loop ends. The base budget is 3 reads at low, 4 at medium, and 5 at high. Panel rounds and final reads count against it. Past the base budget, `--agent` in mode auto or full may run up to 2 narrow `--scope final` reads (capped at 5, 6, and 7 reads, subject to the three-failing-final-reads scope-cut brake), and the user's `--override` still runs a read in mode supervised or auto. These reads also run past any budget: at `low` the first panel of the pull request, a final read of a merge of the base that resolved a conflict, and a final read of a HEAD whose commits since the last read are only clean base merges and quiet commits.
+How much review a pull request gets: `low`, `medium`, or `high`. `hedge proof level` derives it from the merge-risk grade and the Tier line, and `hedge proof level set` records another one as a review decision. The first review read pins it. It picks the panel's lenses and the read cap: 2 reads at low, 3 at medium, and 4 at high. Every panel round and final read counts against it, round 1 included. No agent read runs past the cap in any mode, except mode full's one closing read, which checks the fixes of the latest read's blockers. Only the user's `--override` runs one more read when the user asks for it. A final read of a merge of the base that resolved a conflict counts nothing. Reads that a Hedge engine without the cap left count nothing: the PR's first read under the cap frees them once, and every read after it counts.
 _Avoid_: Review tier, review budget
+
+**Danger PR**:
+A pull request whose first review read finds a danger: the Tier is critical, a changed production file has a path segment with guard, scrub, redact, sanit, pars, auth, permission, secret, token, send, delete or purge in it, or a changed file matches a glob in a code block of the repository's critical-path file. It gets one more read than its review level and the high panel, whose correctness and security lenses list the bypass classes of a changed guard, scrubber or parser. The first read pins it with the level.
+_Avoid_: Risky PR, sensitive PR
 
 **Mode**:
 How far an agent takes a thread's work on its own: `supervised`, `auto`, or `full`, each a skill of the Pull requests pack. Supervised asks the user before scope, plan, detail, review, and proof decisions. Auto aligns on unsettled scope and architecture with the user up front, decides implementation details, review levels, review rounds, and proof gaps alone as 🤖 decisions, and brings each ready stack to the user's merge card. Full decides scope and architecture with the council on hard calls, accepts gaps, stamps, and merges alone, and reports once at the end. A thread takes its mode from the user's grant in it (`hedge mode set`), else from the nearest thread that started it with a grant, else from the most specific repository grant (`hedge mode set --repo`), else it runs in mode supervised. No setting gives a mode. A repository grant names a scope, `owner/name`, `owner/*` or `*`, and only the user's answer to "Which mode should repository `<scope>` run in?" grants it, for that exact scope; the newest grant of a scope counts. Only the user's answer to the question "Which mode should thread <id> run in?" grants a mode, and the grant is the decision ledger row that `hedge mode set` writes right after the answer. A thread without a grant of its own needs its lineage from T3. While the ledger cannot be read, `hedge mode show` goes by the last read of it on this machine, up to 24 hours old, and says how old it is; the proof and decision commands and the merge hook never do. While that lineage cannot be read, or the ledger cannot be read and no such read is left, the thread has no mode: `hedge mode show`, the proof and decision commands, and the merge hook stop and name the source. A thread that starts on its own, such as a side fix, takes the repository grant.
@@ -171,6 +199,10 @@ _Avoid_: Diff size, LOC
 **Candidate**:
 A pushed head that the author marks with `hedge proof candidate` after fixing every finding of a review round and pushing once. With the setting `pull-requests.gateOnCandidate` on, `hedge proof gate` and its judge run only on a candidate, and the final CI wait, the approval bot, and the ready mark wait for one. Each mark is one file, `~/.local/state/hedge/candidates/<owner>/<repo>/<pr>/<commit>`, with the repository name in lower case.
 _Avoid_: Release candidate, final head
+
+**Mutation sweep**:
+Proof that a test kills a mutant in each changed production hunk of a pull request. `hedge proof run --kind mutation-sweep` saves it at HEAD, one line `killed <path>:<line> by <test>` per mutant, or `equivalent <path>:<line> because <why>` for a hunk that no mutant can change. The first final read of a pull request that is critical or a one-way door refuses until the sweep covers every hunk.
+_Avoid_: Mutation test, coverage report
 
 **Stop rule**:
 A review round runs after another review only when the latest finished review, a round or a final read, found a bug in production code that the pull request introduced. Such a finding states its severity as blocker or major, and its location field names a production file or no file. It is not a TESTS item, none of its fields starts with `[base]`, and it is not answered rejected or known. Without one, `hedge proof review` refuses the round and prints what the review level allows next. The first panel of a pull request still runs, since the gate needs it. Fixes since the last round get a final read.

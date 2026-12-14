@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { Env, Result } from "../../../hub/lib/coder.ts";
+import type { Env, Result } from "../../../hub/lib/process.ts";
 import { quote, readRole, remoteHedge } from "../../../hub/lib/machine.ts";
 import { analyze, render, type Analyst } from "./analyze.ts";
 import { audit, type Checker } from "./audit.ts";

@@ -4,6 +4,7 @@ import type { AdapterResult } from "../../reconciler/apply.ts";
 import { settingProject } from "../../reconciler/resolve.ts";
 import { engineShellCommand } from "../../reconciler/engine-command.ts";
 import { sourceOutage } from "../provider-config/adapter.ts";
+import { quarantinedScript, t3ScriptId } from "../../reconciler/quarantine.ts";
 import { same } from "../provider-config/fields.ts";
 import type { T3Rpc } from "./port.ts";
 import { readT3Settings } from "./settings.ts";
@@ -15,7 +16,7 @@ type Project = ShellProject & { scripts?: Script[] };
 type Settings = { defaultProjectScripts?: Script[]; projectScriptOverrides?: Record<string, Script[] | null>; projectSettingsOverrides?: Record<string, Entry>; projectSettingsFolded?: boolean };
 
 const prefix = "hedge-";
-const scriptId = (script: Owned<T3ProjectScript>) => `${prefix}${script.pack}-${script.id}`;
+const scriptId = (script: Owned<T3ProjectScript>) => t3ScriptId(script.pack, script.id);
 const isHedge = (script: Script) => script.id.startsWith(prefix) || script.id.startsWith("fleet-");
 const finding = (id: string, say: string, repair: Finding["repair"]): Finding => ({ id: `t3:${id}`, pack: "engine", say, repair });
 
@@ -85,7 +86,8 @@ export async function reconcileScripts(rpc: T3Rpc, plan: Plan, home: string, dry
     const mine = wanted.filter((script) => script.projects.some((pattern) => matches(pattern, project.workspaceRoot, home)));
     const after = desired(before, mine, plan.engineRoot);
     if (same(before, after)) continue;
-    if (outage && before.some((script) => isHedge(script) && !after.some((item) => item.id === script.id))) continue;
+    const held = before.some((script) => isHedge(script) && quarantinedScript(plan)(script.id));
+    if (outage && !held && before.some((script) => isHedge(script) && !after.some((item) => item.id === script.id))) continue;
     const { defaultProjectScripts: _, ...rest } = settings.projectSettingsOverrides?.[project.id] ?? {};
     const { [project.id]: _derived, ...legacy } = settings.projectScriptOverrides ?? {};
     const inherited = effectiveScripts({ ...settings, projectSettingsOverrides: { ...settings.projectSettingsOverrides, [project.id]: rest }, projectScriptOverrides: legacy }, project);
@@ -107,6 +109,9 @@ export async function reconcileScripts(rpc: T3Rpc, plan: Plan, home: string, dry
   const now = (await readT3Settings(rpc)) as Settings;
   for (const { project, before, after } of changes) {
     if (same(effectiveScripts(now, project), after)) result.actions.push({ target: `t3 project ${project.workspaceRoot}`, operation: "replace", reason: change(before, after) });
-    else result.findings.push(finding(`script:${project.workspaceRoot}`, `T3 Code did not take the worktree scripts for ${project.workspaceRoot}. Run hedge apply again.`, "apply"));
+    else {
+      result.findings.push(finding(`script:${project.workspaceRoot}`, `T3 Code did not take the worktree scripts for ${project.workspaceRoot}. Run hedge apply again.`, "apply"));
+      if (before.some((script) => isHedge(script) && quarantinedScript(plan)(script.id))) result.failed = true;
+    }
   }
 }

@@ -1,0 +1,972 @@
+{
+  "projectionNotFound": {
+    "_tag": "Exit",
+    "requestId": "1",
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "OrchestrationV2GetThreadProjectionError",
+            "threadId": "00000000-0000-4000-8000-000000000000",
+            "message": "Failed to load orchestration V2 thread 00000000-0000-4000-8000-000000000000",
+            "cause": {
+              "name": "OrchestratorProjectionError",
+              "message": "Failed to load orchestration projection for thread 00000000-0000-4000-8000-000000000000.",
+              "cause": {
+                "name": "ProjectionStoreThreadNotFoundError",
+                "message": "No orchestration projection exists for thread 00000000-0000-4000-8000-000000000000."
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "projectionDeleted": {
+    "_tag": "Exit",
+    "requestId": "10",
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "OrchestrationV2GetThreadProjectionError",
+            "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000003",
+            "message": "Failed to load orchestration V2 thread thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000003",
+            "cause": {
+              "name": "OrchestratorProjectionError",
+              "message": "Failed to load orchestration projection for thread thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000003.",
+              "cause": {
+                "name": "ProjectionStoreThreadNotFoundError",
+                "message": "No orchestration projection exists for thread thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000003."
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "projectionSettled": {
+    "_tag": "Exit",
+    "requestId": "5",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "thread": {
+          "createdBy": "user",
+          "creationSource": "web",
+          "id": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000004",
+          "projectId": "00000000-0000-4000-8000-000000000002",
+          "title": "probe",
+          "providerInstanceId": "codex",
+          "modelSelection": {
+            "instanceId": "codex",
+            "model": "gpt-5"
+          },
+          "runtimeMode": "full-access",
+          "interactionMode": "default",
+          "branch": null,
+          "worktreePath": "/home/user/.t3/scratch/2026-12-07-probe-7b8186bf",
+          "pullRequests": [],
+          "activeProviderThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1",
+          "lineage": {
+            "parentThreadId": null,
+            "relationshipToParent": null,
+            "rootThreadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000004"
+          },
+          "forkedFrom": null,
+          "createdAt": "2026-12-07T19:48:37.198Z",
+          "updatedAt": "2026-12-07T19:48:41.239Z",
+          "archivedAt": null,
+          "settledOverride": "settled",
+          "settledAt": "2026-12-07T19:48:41.239Z",
+          "unsettledAt": null,
+          "snoozedUntil": null,
+          "snoozedAt": null,
+          "pinnedAt": null,
+          "pinOrderKey": null,
+          "activeOrderKey": null,
+          "activeOrderAt": null,
+          "lastVisitedAt": "2026-12-07T19:48:37.197Z",
+          "deletedAt": null
+        },
+        "runs": [
+          {
+            "id": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000004:ordinal:1",
+            "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000004",
+            "ordinal": 1,
+            "providerInstanceId": "codex",
+            "modelSelection": {
+              "instanceId": "codex",
+              "model": "gpt-5"
+            },
+            "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1",
+            "userMessageId": "message:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000004:ordinal:1:00000000-0000-4000-8000-000000000005",
+            "rootNodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1:root",
+            "activeAttemptId": "run-attempt:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1:attempt:1",
+            "status": "failed",
+            "queuePosition": null,
+            "requestedAt": "2026-12-07T19:48:37.199Z",
+            "startedAt": null,
+            "completedAt": "2026-12-07T19:48:38.818Z",
+            "checkpointId": null,
+            "contextHandoffId": null,
+            "workspacePreparation": {
+              "type": "existing_worktree",
+              "worktreePath": "/home/user/.t3/scratch/2026-12-07-probe-7b8186bf"
+            }
+          }
+        ],
+        "attempts": [
+          {
+            "id": "run-attempt:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1:attempt:1",
+            "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000004:ordinal:1",
+            "attemptOrdinal": 1,
+            "rootNodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1:root",
+            "providerInstanceId": "codex",
+            "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1",
+            "providerTurnId": null,
+            "reason": "initial",
+            "status": "failed",
+            "startedAt": null,
+            "completedAt": "2026-12-07T19:48:38.818Z"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1:root",
+            "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000004",
+            "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000004:ordinal:1",
+            "parentNodeId": null,
+            "rootNodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1:root",
+            "kind": "root_turn",
+            "status": "failed",
+            "countsForRun": true,
+            "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1",
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "runtimeRequestId": null,
+            "checkpointScopeId": "checkpoint-scope:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000004:name:root",
+            "startedAt": null,
+            "completedAt": "2026-12-07T19:48:38.818Z"
+          }
+        ],
+        "subagents": [],
+        "providerSessions": [],
+        "providerThreads": [
+          {
+            "id": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1",
+            "driver": "codex",
+            "providerInstanceId": "codex",
+            "providerSessionId": "provider-session:provider-instance:codex:shared",
+            "appThreadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000004",
+            "ownerNodeId": null,
+            "nativeThreadRef": null,
+            "nativeConversationHeadRef": null,
+            "status": "not_loaded",
+            "firstRunOrdinal": 1,
+            "lastRunOrdinal": 1,
+            "handoffIds": [],
+            "forkedFrom": null,
+            "pendingBackgroundTasks": [],
+            "contextUsage": null,
+            "nativeMetadata": null,
+            "goal": null,
+            "createdAt": "2026-12-07T19:48:37.199Z",
+            "updatedAt": "2026-12-07T19:48:37.199Z"
+          }
+        ],
+        "providerTurns": [],
+        "runtimeRequests": [],
+        "messages": [
+          {
+            "createdBy": "user",
+            "creationSource": "web",
+            "id": "message:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000004:ordinal:1:00000000-0000-4000-8000-000000000005",
+            "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000004",
+            "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000004:ordinal:1",
+            "nodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1:root",
+            "role": "user",
+            "text": "probe",
+            "attachments": [],
+            "streaming": false,
+            "createdAt": "2026-12-07T19:48:37.199Z",
+            "updatedAt": "2026-12-07T19:48:37.199Z"
+          }
+        ],
+        "plans": [],
+        "turnItems": [
+          {
+            "id": "turn-item:message:message%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1%3A00000000-0000-4000-8000-000000000005",
+            "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000004",
+            "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000004:ordinal:1",
+            "nodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1:root",
+            "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1",
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 1000001,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-12-07T19:48:37.199Z",
+            "completedAt": "2026-12-07T19:48:37.199Z",
+            "updatedAt": "2026-12-07T19:48:37.199Z",
+            "createdBy": "user",
+            "creationSource": "web",
+            "type": "user_message",
+            "messageId": "message:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000004:ordinal:1:00000000-0000-4000-8000-000000000005",
+            "inputIntent": "turn_start",
+            "text": "probe",
+            "attachments": []
+          },
+          {
+            "id": "turn-item:provider:codex:native-item:workspace-preparation%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1",
+            "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000004",
+            "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000004:ordinal:1",
+            "nodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1:root",
+            "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1",
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 1000002,
+            "status": "completed",
+            "title": "Workspace ready",
+            "startedAt": "2026-12-07T19:48:37.199Z",
+            "completedAt": "2026-12-07T19:48:37.239Z",
+            "updatedAt": "2026-12-07T19:48:37.239Z",
+            "type": "command_execution",
+            "input": "Preparing workspace",
+            "outputOmitted": true,
+            "exitCode": 0
+          },
+          {
+            "id": "turn-item:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1:signal:provider-session-open-failure",
+            "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000004",
+            "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000004:ordinal:1",
+            "nodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1:root",
+            "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1",
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 1000003,
+            "status": "failed",
+            "title": "Provider session failed to open",
+            "startedAt": "2026-12-07T19:48:38.818Z",
+            "completedAt": "2026-12-07T19:48:38.818Z",
+            "updatedAt": "2026-12-07T19:48:38.818Z",
+            "type": "error",
+            "failure": {
+              "class": "provider_error",
+              "message": "Failed to open codex provider session provider-session:provider-instance:codex:shared.",
+              "code": null,
+              "retryable": null
+            }
+          }
+        ],
+        "checkpointScopes": [
+          {
+            "id": "checkpoint-scope:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000004:name:root",
+            "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000004",
+            "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000004:ordinal:1",
+            "nodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1:root",
+            "parentScopeId": null,
+            "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1",
+            "kind": "root_run",
+            "ordinalWithinParent": 0,
+            "advancesAppRunCount": true,
+            "cwd": "/home/user/.t3/scratch/2026-12-07-probe-7b8186bf",
+            "createdAt": "2026-12-07T19:48:37.239Z"
+          }
+        ],
+        "checkpoints": [],
+        "contextHandoffs": [],
+        "contextTransfers": [],
+        "visibleTurnItems": [
+          {
+            "position": 0,
+            "visibility": "local",
+            "sourceThreadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000004",
+            "sourceItemId": "turn-item:message:message%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1%3A00000000-0000-4000-8000-000000000005",
+            "item": {
+              "id": "turn-item:message:message%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1%3A00000000-0000-4000-8000-000000000005",
+              "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000004",
+              "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000004:ordinal:1",
+              "nodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1:root",
+              "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1",
+              "providerTurnId": null,
+              "nativeItemRef": null,
+              "parentItemId": null,
+              "ordinal": 1000001,
+              "status": "completed",
+              "title": null,
+              "startedAt": "2026-12-07T19:48:37.199Z",
+              "completedAt": "2026-12-07T19:48:37.199Z",
+              "updatedAt": "2026-12-07T19:48:37.199Z",
+              "createdBy": "user",
+              "creationSource": "web",
+              "type": "user_message",
+              "messageId": "message:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000004:ordinal:1:00000000-0000-4000-8000-000000000005",
+              "inputIntent": "turn_start",
+              "text": "probe",
+              "attachments": []
+            }
+          },
+          {
+            "position": 1,
+            "visibility": "local",
+            "sourceThreadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000004",
+            "sourceItemId": "turn-item:provider:codex:native-item:workspace-preparation%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1",
+            "item": {
+              "id": "turn-item:provider:codex:native-item:workspace-preparation%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1",
+              "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000004",
+              "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000004:ordinal:1",
+              "nodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1:root",
+              "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1",
+              "providerTurnId": null,
+              "nativeItemRef": null,
+              "parentItemId": null,
+              "ordinal": 1000002,
+              "status": "completed",
+              "title": "Workspace ready",
+              "startedAt": "2026-12-07T19:48:37.199Z",
+              "completedAt": "2026-12-07T19:48:37.239Z",
+              "updatedAt": "2026-12-07T19:48:37.239Z",
+              "type": "command_execution",
+              "input": "Preparing workspace",
+              "outputOmitted": true,
+              "exitCode": 0
+            }
+          },
+          {
+            "position": 2,
+            "visibility": "local",
+            "sourceThreadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000004",
+            "sourceItemId": "turn-item:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1:signal:provider-session-open-failure",
+            "item": {
+              "id": "turn-item:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1:signal:provider-session-open-failure",
+              "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000004",
+              "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000004:ordinal:1",
+              "nodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1:root",
+              "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000004%3Aordinal%3A1",
+              "providerTurnId": null,
+              "nativeItemRef": null,
+              "parentItemId": null,
+              "ordinal": 1000003,
+              "status": "failed",
+              "title": "Provider session failed to open",
+              "startedAt": "2026-12-07T19:48:38.818Z",
+              "completedAt": "2026-12-07T19:48:38.818Z",
+              "updatedAt": "2026-12-07T19:48:38.818Z",
+              "type": "error",
+              "failure": {
+                "class": "provider_error",
+                "message": "Failed to open codex provider session provider-session:provider-instance:codex:shared.",
+                "code": null,
+                "retryable": null
+              }
+            }
+          }
+        ],
+        "updatedAt": "2026-12-07T19:48:41.239Z"
+      }
+    }
+  },
+  "projectionArchived": {
+    "_tag": "Exit",
+    "requestId": "11",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "thread": {
+          "createdBy": "user",
+          "creationSource": "web",
+          "id": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000006",
+          "projectId": "00000000-0000-4000-8000-000000000002",
+          "title": "probe",
+          "providerInstanceId": "codex",
+          "modelSelection": {
+            "instanceId": "codex",
+            "model": "gpt-5"
+          },
+          "runtimeMode": "full-access",
+          "interactionMode": "default",
+          "branch": null,
+          "worktreePath": "/home/user/.t3/scratch/2026-12-07-probe-e556b47d",
+          "pullRequests": [],
+          "activeProviderThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1",
+          "lineage": {
+            "parentThreadId": null,
+            "relationshipToParent": null,
+            "rootThreadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000006"
+          },
+          "forkedFrom": null,
+          "createdAt": "2026-12-07T19:47:38.165Z",
+          "updatedAt": "2026-12-07T19:47:41.312Z",
+          "archivedAt": "2026-12-07T19:47:41.312Z",
+          "settledOverride": null,
+          "settledAt": null,
+          "snoozedUntil": null,
+          "snoozedAt": null,
+          "guestShare": null,
+          "lastVisitedAt": "2026-12-07T19:47:38.168Z",
+          "titleRegeneration": null,
+          "deletedAt": null
+        },
+        "runs": [
+          {
+            "id": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000006:ordinal:1",
+            "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000006",
+            "ordinal": 1,
+            "providerInstanceId": "codex",
+            "modelSelection": {
+              "instanceId": "codex",
+              "model": "gpt-5"
+            },
+            "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1",
+            "userMessageId": "message:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000006:ordinal:1:00000000-0000-4000-8000-000000000007",
+            "rootNodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1:root",
+            "activeAttemptId": "run-attempt:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1:attempt:1",
+            "status": "failed",
+            "queuePosition": null,
+            "requestedAt": "2026-12-07T19:47:38.171Z",
+            "startedAt": null,
+            "completedAt": "2026-12-07T19:47:39.870Z",
+            "checkpointId": null,
+            "contextHandoffId": null,
+            "workspacePreparation": {
+              "type": "existing_worktree",
+              "worktreePath": "/home/user/.t3/scratch/2026-12-07-probe-e556b47d"
+            }
+          },
+          {
+            "id": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000006:ordinal:2",
+            "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000006",
+            "ordinal": 2,
+            "providerInstanceId": "codex",
+            "modelSelection": {
+              "instanceId": "codex",
+              "model": "gpt-5"
+            },
+            "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1",
+            "userMessageId": "00000000-0000-4000-8000-000000000008",
+            "rootNodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A2:root",
+            "activeAttemptId": "run-attempt:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A2:attempt:1",
+            "status": "starting",
+            "queuePosition": null,
+            "requestedAt": "2026-12-07T19:47:41.277Z",
+            "startedAt": null,
+            "completedAt": null,
+            "checkpointId": null,
+            "contextHandoffId": null
+          }
+        ],
+        "attempts": [
+          {
+            "id": "run-attempt:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1:attempt:1",
+            "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000006:ordinal:1",
+            "attemptOrdinal": 1,
+            "rootNodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1:root",
+            "providerInstanceId": "codex",
+            "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1",
+            "providerTurnId": null,
+            "reason": "initial",
+            "status": "failed",
+            "startedAt": null,
+            "completedAt": "2026-12-07T19:47:39.870Z"
+          },
+          {
+            "id": "run-attempt:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A2:attempt:1",
+            "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000006:ordinal:2",
+            "attemptOrdinal": 1,
+            "rootNodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A2:root",
+            "providerInstanceId": "codex",
+            "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1",
+            "providerTurnId": null,
+            "reason": "initial",
+            "status": "pending",
+            "startedAt": null,
+            "completedAt": null
+          }
+        ],
+        "nodes": [
+          {
+            "id": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1:root",
+            "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000006",
+            "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000006:ordinal:1",
+            "parentNodeId": null,
+            "rootNodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1:root",
+            "kind": "root_turn",
+            "status": "failed",
+            "countsForRun": true,
+            "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1",
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "runtimeRequestId": null,
+            "checkpointScopeId": "checkpoint-scope:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000006:name:root",
+            "startedAt": null,
+            "completedAt": "2026-12-07T19:47:39.870Z"
+          },
+          {
+            "id": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A2:root",
+            "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000006",
+            "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000006:ordinal:2",
+            "parentNodeId": null,
+            "rootNodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A2:root",
+            "kind": "root_turn",
+            "status": "pending",
+            "countsForRun": true,
+            "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1",
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "runtimeRequestId": null,
+            "checkpointScopeId": "checkpoint-scope:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000006:name:root",
+            "startedAt": null,
+            "completedAt": null
+          }
+        ],
+        "subagents": [],
+        "providerSessions": [],
+        "providerThreads": [
+          {
+            "id": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1",
+            "driver": "codex",
+            "providerInstanceId": "codex",
+            "providerSessionId": "provider-session:provider-instance:codex:shared",
+            "appThreadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000006",
+            "ownerNodeId": null,
+            "nativeThreadRef": null,
+            "nativeConversationHeadRef": null,
+            "status": "not_loaded",
+            "firstRunOrdinal": 1,
+            "lastRunOrdinal": 2,
+            "handoffIds": [],
+            "forkedFrom": null,
+            "pendingBackgroundTasks": [],
+            "contextUsage": null,
+            "nativeMetadata": null,
+            "goal": null,
+            "createdAt": "2026-12-07T19:47:38.171Z",
+            "updatedAt": "2026-12-07T19:47:41.277Z"
+          }
+        ],
+        "providerTurns": [],
+        "runtimeRequests": [],
+        "messages": [
+          {
+            "createdBy": "user",
+            "creationSource": "web",
+            "id": "message:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000006:ordinal:1:00000000-0000-4000-8000-000000000007",
+            "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000006",
+            "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000006:ordinal:1",
+            "nodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1:root",
+            "role": "user",
+            "text": "probe",
+            "attachments": [],
+            "streaming": false,
+            "createdAt": "2026-12-07T19:47:38.171Z",
+            "updatedAt": "2026-12-07T19:47:38.171Z"
+          },
+          {
+            "createdBy": "user",
+            "creationSource": "server",
+            "id": "00000000-0000-4000-8000-000000000008",
+            "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000006",
+            "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000006:ordinal:2",
+            "nodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A2:root",
+            "role": "user",
+            "text": "follow-up",
+            "attachments": [],
+            "streaming": false,
+            "createdAt": "2026-12-07T19:47:41.277Z",
+            "updatedAt": "2026-12-07T19:47:41.277Z"
+          }
+        ],
+        "plans": [],
+        "turnItems": [
+          {
+            "id": "turn-item:message:message%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1%3A00000000-0000-4000-8000-000000000007",
+            "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000006",
+            "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000006:ordinal:1",
+            "nodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1:root",
+            "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1",
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 1000001,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-12-07T19:47:38.171Z",
+            "completedAt": "2026-12-07T19:47:38.171Z",
+            "updatedAt": "2026-12-07T19:47:38.171Z",
+            "createdBy": "user",
+            "creationSource": "web",
+            "type": "user_message",
+            "messageId": "message:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000006:ordinal:1:00000000-0000-4000-8000-000000000007",
+            "inputIntent": "turn_start",
+            "text": "probe",
+            "attachments": []
+          },
+          {
+            "id": "turn-item:provider:codex:native-item:workspace-preparation%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1",
+            "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000006",
+            "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000006:ordinal:1",
+            "nodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1:root",
+            "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1",
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 1000002,
+            "status": "completed",
+            "title": "Workspace ready",
+            "startedAt": "2026-12-07T19:47:38.171Z",
+            "completedAt": "2026-12-07T19:47:38.268Z",
+            "updatedAt": "2026-12-07T19:47:38.268Z",
+            "type": "command_execution",
+            "input": "Preparing workspace",
+            "outputOmitted": true,
+            "exitCode": 0
+          },
+          {
+            "id": "turn-item:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1:signal:provider-session-open-failure",
+            "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000006",
+            "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000006:ordinal:1",
+            "nodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1:root",
+            "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1",
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 1000003,
+            "status": "failed",
+            "title": "Provider session failed to open",
+            "startedAt": "2026-12-07T19:47:39.870Z",
+            "completedAt": "2026-12-07T19:47:39.870Z",
+            "updatedAt": "2026-12-07T19:47:39.870Z",
+            "type": "error",
+            "failure": {
+              "class": "provider_error",
+              "message": "Failed to open codex provider session provider-session:provider-instance:codex:shared.",
+              "code": null,
+              "retryable": null
+            }
+          },
+          {
+            "id": "turn-item:message:00000000-0000-4000-8000-000000000008",
+            "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000006",
+            "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000006:ordinal:2",
+            "nodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A2:root",
+            "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1",
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 2000001,
+            "status": "completed",
+            "title": null,
+            "startedAt": "2026-12-07T19:47:41.277Z",
+            "completedAt": "2026-12-07T19:47:41.277Z",
+            "updatedAt": "2026-12-07T19:47:41.277Z",
+            "createdBy": "user",
+            "creationSource": "server",
+            "type": "user_message",
+            "messageId": "00000000-0000-4000-8000-000000000008",
+            "inputIntent": "turn_start",
+            "text": "follow-up",
+            "attachments": []
+          }
+        ],
+        "checkpointScopes": [
+          {
+            "id": "checkpoint-scope:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000006:name:root",
+            "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000006",
+            "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000006:ordinal:2",
+            "nodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A2:root",
+            "parentScopeId": null,
+            "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1",
+            "kind": "root_run",
+            "ordinalWithinParent": 0,
+            "advancesAppRunCount": true,
+            "cwd": "/home/user/.t3/scratch/2026-12-07-probe-e556b47d",
+            "createdAt": "2026-12-07T19:47:41.277Z"
+          }
+        ],
+        "checkpoints": [],
+        "contextHandoffs": [],
+        "contextTransfers": [],
+        "visibleTurnItems": [
+          {
+            "position": 0,
+            "visibility": "local",
+            "sourceThreadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000006",
+            "sourceItemId": "turn-item:message:message%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1%3A00000000-0000-4000-8000-000000000007",
+            "item": {
+              "id": "turn-item:message:message%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1%3A00000000-0000-4000-8000-000000000007",
+              "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000006",
+              "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000006:ordinal:1",
+              "nodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1:root",
+              "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1",
+              "providerTurnId": null,
+              "nativeItemRef": null,
+              "parentItemId": null,
+              "ordinal": 1000001,
+              "status": "completed",
+              "title": null,
+              "startedAt": "2026-12-07T19:47:38.171Z",
+              "completedAt": "2026-12-07T19:47:38.171Z",
+              "updatedAt": "2026-12-07T19:47:38.171Z",
+              "createdBy": "user",
+              "creationSource": "web",
+              "type": "user_message",
+              "messageId": "message:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000006:ordinal:1:00000000-0000-4000-8000-000000000007",
+              "inputIntent": "turn_start",
+              "text": "probe",
+              "attachments": []
+            }
+          },
+          {
+            "position": 1,
+            "visibility": "local",
+            "sourceThreadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000006",
+            "sourceItemId": "turn-item:provider:codex:native-item:workspace-preparation%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1",
+            "item": {
+              "id": "turn-item:provider:codex:native-item:workspace-preparation%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1",
+              "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000006",
+              "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000006:ordinal:1",
+              "nodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1:root",
+              "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1",
+              "providerTurnId": null,
+              "nativeItemRef": null,
+              "parentItemId": null,
+              "ordinal": 1000002,
+              "status": "completed",
+              "title": "Workspace ready",
+              "startedAt": "2026-12-07T19:47:38.171Z",
+              "completedAt": "2026-12-07T19:47:38.268Z",
+              "updatedAt": "2026-12-07T19:47:38.268Z",
+              "type": "command_execution",
+              "input": "Preparing workspace",
+              "outputOmitted": true,
+              "exitCode": 0
+            }
+          },
+          {
+            "position": 2,
+            "visibility": "local",
+            "sourceThreadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000006",
+            "sourceItemId": "turn-item:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1:signal:provider-session-open-failure",
+            "item": {
+              "id": "turn-item:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1:signal:provider-session-open-failure",
+              "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000006",
+              "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000006:ordinal:1",
+              "nodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1:root",
+              "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1",
+              "providerTurnId": null,
+              "nativeItemRef": null,
+              "parentItemId": null,
+              "ordinal": 1000003,
+              "status": "failed",
+              "title": "Provider session failed to open",
+              "startedAt": "2026-12-07T19:47:39.870Z",
+              "completedAt": "2026-12-07T19:47:39.870Z",
+              "updatedAt": "2026-12-07T19:47:39.870Z",
+              "type": "error",
+              "failure": {
+                "class": "provider_error",
+                "message": "Failed to open codex provider session provider-session:provider-instance:codex:shared.",
+                "code": null,
+                "retryable": null
+              }
+            }
+          },
+          {
+            "position": 3,
+            "visibility": "local",
+            "sourceThreadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000006",
+            "sourceItemId": "turn-item:message:00000000-0000-4000-8000-000000000008",
+            "item": {
+              "id": "turn-item:message:00000000-0000-4000-8000-000000000008",
+              "threadId": "thread:project:00000000-0000-4000-8000-000000000002:00000000-0000-4000-8000-000000000006",
+              "runId": "run:thread:thread%3Aproject%3A00000000-0000-4000-8000-000000000002%3A00000000-0000-4000-8000-000000000006:ordinal:2",
+              "nodeId": "node:run:run%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A2:root",
+              "providerThreadId": "provider-thread:provider:codex:native-thread:pending%3Arun%3Athread%3Athread%253Aproject%253A00000000-0000-4000-8000-000000000002%253A00000000-0000-4000-8000-000000000006%3Aordinal%3A1",
+              "providerTurnId": null,
+              "nativeItemRef": null,
+              "parentItemId": null,
+              "ordinal": 2000001,
+              "status": "completed",
+              "title": null,
+              "startedAt": "2026-12-07T19:47:41.277Z",
+              "completedAt": "2026-12-07T19:47:41.277Z",
+              "updatedAt": "2026-12-07T19:47:41.277Z",
+              "createdBy": "user",
+              "creationSource": "server",
+              "type": "user_message",
+              "messageId": "00000000-0000-4000-8000-000000000008",
+              "inputIntent": "turn_start",
+              "text": "follow-up",
+              "attachments": []
+            }
+          }
+        ],
+        "updatedAt": "2026-12-07T19:47:41.312Z"
+      }
+    }
+  },
+  "dispatchAccepted": {
+    "_tag": "Exit",
+    "requestId": "6",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "sequence": 28
+      }
+    }
+  },
+  "dispatchDuplicate": {
+    "_tag": "Exit",
+    "requestId": "7",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "sequence": 28
+      }
+    }
+  },
+  "dispatchInvalidMode": {
+    "_tag": "Exit",
+    "requestId": "8",
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Die",
+          "defect": "Expected { readonly \"type\": \"defer_start\", ... } | { readonly \"type\": \"steer_active\", ... } | { readonly \"type\": \"restart_active\", ... } | { readonly \"type\": \"queue_after_active\", ... } | { readonly \"type\": \"start_immediately\", ... }\n  at [\"dispatchMode\"]"
+        }
+      ]
+    }
+  },
+  "dispatchInvalidDeliveryIntent": {
+    "_tag": "Exit",
+    "requestId": "13",
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Die",
+          "defect": "Expected \"auto\" | \"steer\" | \"restart\"\n  at [\"deliveryIntent\"]"
+        }
+      ]
+    }
+  },
+  "dispatchMissingThread": {
+    "_tag": "Exit",
+    "requestId": "9",
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "OrchestrationV2DispatchCommandError",
+            "commandId": "00000000-0000-4000-8000-000000000009",
+            "commandType": "message.dispatch",
+            "message": "No orchestration projection exists for thread 00000000-0000-4000-8000-000000000000.",
+            "detail": "No orchestration projection exists for thread 00000000-0000-4000-8000-000000000000.",
+            "cause": {
+              "name": "OrchestratorProjectionError",
+              "message": "Failed to load orchestration projection for thread 00000000-0000-4000-8000-000000000000.",
+              "cause": {
+                "name": "ProjectionStoreThreadNotFoundError",
+                "message": "No orchestration projection exists for thread 00000000-0000-4000-8000-000000000000."
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "dispatchMissingKey": {
+    "_tag": "Exit",
+    "requestId": "3",
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Die",
+          "defect": "Missing key\n  at [\"text\"]"
+        }
+      ]
+    }
+  },
+  "dispatchRejected": {
+    "_tag": "Exit",
+    "requestId": "4",
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "OrchestrationV2DispatchCommandError",
+            "commandId": "00000000-0000-4000-8000-000000000020",
+            "commandType": "message.dispatch",
+            "message": "Message exceeds 120,000 characters after expanding quotes (it has 121,000). Shorten it and try again.",
+            "detail": "Message exceeds 120,000 characters after expanding quotes (it has 121,000). Shorten it and try again.",
+            "cause": {
+              "name": "OrchestratorCommandRejectedError",
+              "message": "Orchestration command message.dispatch (00000000-0000-4000-8000-000000000020) was rejected before commit.",
+              "cause": "Message exceeds 120,000 characters after expanding quotes (it has 121,000). Shorten it and try again."
+            }
+          }
+        }
+      ]
+    }
+  },
+  "dispatchPreviouslyRejected": {
+    "_tag": "Exit",
+    "requestId": "5",
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "OrchestrationV2DispatchCommandError",
+            "commandId": "00000000-0000-4000-8000-000000000020",
+            "commandType": "message.dispatch",
+            "message": "Command 00000000-0000-4000-8000-000000000020 was previously rejected: Message exceeds 120,000 characters after expanding quotes (it has 121,000). Shorten it and try again.",
+            "detail": "Command 00000000-0000-4000-8000-000000000020 was previously rejected: Message exceeds 120,000 characters after expanding quotes (it has 121,000). Shorten it and try again.",
+            "cause": {
+              "name": "OrchestratorCommandPreviouslyRejectedError",
+              "message": "Command 00000000-0000-4000-8000-000000000020 was previously rejected: Message exceeds 120,000 characters after expanding quotes (it has 121,000). Shorten it and try again."
+            }
+          }
+        }
+      ]
+    }
+  },
+  "dispatchCommandIdConflict": {
+    "_tag": "Exit",
+    "requestId": "9",
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "OrchestrationV2DispatchCommandError",
+            "commandId": "00000000-0000-4000-8000-000000000021",
+            "commandType": "message.dispatch",
+            "message": "Command 00000000-0000-4000-8000-000000000021 was already handled for thread thread:project:00000000-0000-4000-8000-000000000022:00000000-0000-4000-8000-000000000023 and cannot be replayed for thread:project:00000000-0000-4000-8000-000000000022:00000000-0000-4000-8000-000000000024.",
+            "detail": "Command 00000000-0000-4000-8000-000000000021 was already handled for thread thread:project:00000000-0000-4000-8000-000000000022:00000000-0000-4000-8000-000000000023 and cannot be replayed for thread:project:00000000-0000-4000-8000-000000000022:00000000-0000-4000-8000-000000000024.",
+            "cause": {
+              "name": "OrchestratorCommandIdConflictError",
+              "message": "Command 00000000-0000-4000-8000-000000000021 was already handled for thread thread:project:00000000-0000-4000-8000-000000000022:00000000-0000-4000-8000-000000000023 and cannot be replayed for thread:project:00000000-0000-4000-8000-000000000022:00000000-0000-4000-8000-000000000024."
+            }
+          }
+        }
+      ]
+    }
+  }
+}

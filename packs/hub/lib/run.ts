@@ -1,4 +1,4 @@
-import { capture, type Capture } from "./coder.ts";
+import { capture, type Capture } from "./process.ts";
 import { shellLimitMs } from "./machine.ts";
 import { gatewayPort } from "../../mcp-gateway/lib/client.ts";
 import type { Run } from "../../mcp-gateway/lib/hub.ts";

@@ -42,13 +42,15 @@ function gradeText(body: string) {
 const levelText = ({ reviewLevel, reads }: ProofSummary, { opened }: Timeline, until: string | undefined) =>
   `Review level ${reviewLevel ?? "n/a"} · reads ${reads ?? "n/a"} · ${opened && until ? minutes(opened, until) : "n/a"}`;
 
+const riskReport = ({ judge }: ProofSummary) => (judge?.lines ?? []).filter((line) => line.startsWith("judge risk: report: ")).map((line) => `risk report: ${line.slice("judge risk: report: ".length)}`);
+
 const listedIssues = (body: string) => knownIssues(body).map((line) => line.replace(/^[-*]\s+/, ""));
 
 export function mergeCardLine({ ref, summary, body, timeline, held = [] }: CardInput, now: Date) {
   const gaps = summaryGaps(summary).map(({ kind, gap }) => `${kind} (${acceptor(gap)})${gap.reason ? `: ${gap.reason.replace(/\s+/g, " ")}` : ""}`);
   const issues = listedIssues(body);
   return `merge card: ${refText(ref)}: ${[
-    gradeText(body), levelText(summary, timeline, now.toISOString()), `gaps: ${gaps.join("; ") || "none"}`, ...held.length ? [`held: ${held.join(", ")}`] : [],
+    gradeText(body), ...riskReport(summary), levelText(summary, timeline, now.toISOString()), `gaps: ${gaps.join("; ") || "none"}`, ...held.length ? [`held: ${held.join(", ")}`] : [],
     issues.length ? `${issues.length} known issue${issues.length === 1 ? "" : "s"}: ${issues.join("; ")}` : "no known issues",
     timesText(timeline, now),
   ].join(" · ")}`;

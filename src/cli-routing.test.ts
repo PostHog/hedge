@@ -252,7 +252,7 @@ describe("hedge routing", () => {
     expect(lines).not.toContain("To do: Greet with the chosen profile.");
   });
 
-  test("leaves hedge explain with a topic other than packs to an enabled pack's explain command", async () => {
+  test("leaves hedge explain with a topic other than packs, profile, or pack to an enabled pack's explain command", async () => {
     const home = temp.make("home-");
     const engine = engineWithCommands();
     writeFileSync(join(engine, "packs/tools/commands/explain.ts"), `await Bun.write(Bun.env.HOME + "/explain.txt", Bun.argv.slice(2).join(" "));\n`);

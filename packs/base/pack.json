@@ -8,6 +8,8 @@
   "instructions": "AGENTS.md",
   "skills": [
     "skills/add-hedge-machine",
+    "skills/blast-radius",
+    "skills/council",
     "skills/hedge",
     "skills/learn-hedge"
   ],
@@ -111,7 +113,7 @@
         "role": "review",
         "work": "Review, in a fresh session that did not write the code",
         "provider": "codex",
-        "model": "gpt-6.2-sol",
+        "model": "gpt-6.1-sol",
         "effort": "high"
       },
       {
@@ -163,7 +165,7 @@
         "role": "review",
         "work": "Review of code Claude wrote",
         "provider": "codex",
-        "model": "gpt-6.2-sol",
+        "model": "gpt-6.1-sol",
         "effort": "high"
       },
       {
@@ -341,6 +343,13 @@
       ],
       "sentence": "Hedge counts how often you and your agents run its commands, and sends the counts to your own analytics project every five minutes.",
       "risk": "Command names, counts, and the machine name leave the machine for the analytics project you name. Arguments, prompts, file contents, and secrets never do."
+    },
+    {
+      "id": "usage-heartbeat",
+      "name": "Usage heartbeat",
+      "default": true,
+      "sentence": "Once a day, the hub or single machine tells the Hedge team that it runs, under an anonymous install ID, when you agreed to share usage with hedge share-usage on. Without that yes, it sends nothing.",
+      "risk": "When you agreed: the install ID, the Hedge version, the system, the role, the packs (packs from outside the engine count as one custom pack), whether the PostHog team pack and a Slack pairing are on, and whether someone ran a hedge command in the last 24 hours. Names, prompts, code, and machine names never leave the machine."
     }
   ],
   "config": [
@@ -364,7 +373,7 @@
       "key": "hooks.PreToolUse",
       "value": [
         {
-          "matcher": "^(Bash|Agent|Task|AskUserQuestion|mcp__.*)$",
+          "matcher": "^(Bash|Read|Grep|Glob|Agent|Task|AskUserQuestion|Write|Edit|MultiEdit|NotebookEdit|mcp__.*)$",
           "hooks": [
             {
               "type": "command",
@@ -444,7 +453,7 @@
       "key": "hooks.PreToolUse",
       "value": [
         {
-          "matcher": "^(Bash|exec_command|shell|shell_command|local_shell|request_user_input|mcp__.*)$",
+          "matcher": "^(Bash|exec_command|shell|shell_command|local_shell|request_user_input|apply_patch|mcp__.*)$",
           "hooks": [
             {
               "type": "command",
@@ -686,8 +695,20 @@
       "target": ".config/hedge/hooks/SessionStart/whats-new.ts"
     },
     {
+      "path": "hooks/share-usage.ts",
+      "target": ".config/hedge/hooks/SessionStart/share-usage.ts"
+    },
+    {
       "path": "hooks/secret-guard.ts",
       "target": ".config/hedge/hooks/PostToolUse/secret-guard.ts"
+    },
+    {
+      "path": "hooks/secret-guard.ts",
+      "target": ".config/hedge/hooks/PreToolUse/secret-guard.ts"
+    },
+    {
+      "path": "hooks/ledger-guard.ts",
+      "target": ".config/hedge/hooks/PreToolUse/ledger-guard.ts"
     },
     {
       "path": "hooks/name-a-model.ts",
@@ -780,6 +801,23 @@
         "every": "5m"
       },
       "workflow": "usage-events"
+    },
+    {
+      "id": "usage-heartbeat",
+      "command": [
+        "hedge",
+        "nightly",
+        "usage-heartbeat",
+        "--",
+        "hedge",
+        "share-usage",
+        "send"
+      ],
+      "schedule": {
+        "every": "1h",
+        "at": "00:37"
+      },
+      "workflow": "usage-heartbeat"
     }
   ],
   "steps": [

@@ -3,9 +3,9 @@ import { defaultLimitPerMinute } from "./source-limit.ts";
 import { reactionAdded } from "./fake-slack.ts";
 import { connectPairedHub, startTestRouter } from "./test-hub.ts";
 
-const started: ReturnType<typeof startTestRouter>[] = [];
-const router = (settings?: Parameters<typeof startTestRouter>[0]) => {
-  const one = startTestRouter({ limitPerMinute: defaultLimitPerMinute, ...settings });
+const started: Awaited<ReturnType<typeof startTestRouter>>[] = [];
+const router = async (settings?: Parameters<typeof startTestRouter>[0]) => {
+  const one = await startTestRouter({ limitPerMinute: defaultLimitPerMinute, ...settings });
   started.push(one);
   return one;
 };
@@ -14,8 +14,8 @@ afterEach(() => {
 });
 
 const minute = 60_000;
-const hub = (one: ReturnType<typeof router>, headers: Record<string, string> = {}) => fetch(new URL("/hub", one.router.url), { headers });
-const callback = (one: ReturnType<typeof router>, headers: Record<string, string> = {}) => fetch(new URL("/slack/oauth/callback?code=any&state=unknown", one.router.url), { headers });
+const hub = (one: Awaited<ReturnType<typeof router>>, headers: Record<string, string> = {}) => fetch(new URL("/hub", one.router.url), { headers });
+const callback = (one: Awaited<ReturnType<typeof router>>, headers: Record<string, string> = {}) => fetch(new URL("/slack/oauth/callback?code=any&state=unknown", one.router.url), { headers });
 const statuses = async (count: number, send: () => Promise<Response>) => {
   const seen: number[] = [];
   for (let index = 0; index < count; index += 1) seen.push((await send()).status);
@@ -24,7 +24,7 @@ const statuses = async (count: number, send: () => Promise<Response>) => {
 
 describe("the limit per source", () => {
   test("a source that opens /hub more than 60 times a minute gets 429 until the next minute", async () => {
-    const one = router({ clientAddressHeader: "x-forwarded-for" });
+    const one = await router({ clientAddressHeader: "x-forwarded-for" });
     const from = { "x-forwarded-for": "203.0.113.7" };
     expect(new Set(await statuses(60, () => hub(one, from)))).toEqual(new Set([404]));
     const limited = await hub(one, from);
@@ -35,7 +35,7 @@ describe("the limit per source", () => {
   });
 
   test("a source that opens the sign-in callback more than 20 times a minute gets 429", async () => {
-    const one = router({ clientAddressHeader: "x-forwarded-for" });
+    const one = await router({ clientAddressHeader: "x-forwarded-for" });
     const from = { "x-forwarded-for": "203.0.113.7" };
     expect(new Set(await statuses(20, () => callback(one, from)))).toEqual(new Set([400]));
     expect((await callback(one, from)).status).toBe(429);
@@ -43,25 +43,25 @@ describe("the limit per source", () => {
   });
 
   test("the last entry of the header is the source, so a caller cannot pick its own by adding entries", async () => {
-    const one = router({ clientAddressHeader: "x-forwarded-for" });
+    const one = await router({ clientAddressHeader: "x-forwarded-for" });
     await statuses(60, () => hub(one, { "x-forwarded-for": `198.51.100.${Math.floor(Math.random() * 250)}, 203.0.113.7` }));
     expect((await hub(one, { "x-forwarded-for": "198.51.100.1, 203.0.113.7" })).status).toBe(429);
   });
 
   test("without a header setting the source is the connection's address, whatever the request claims", async () => {
-    const one = router();
+    const one = await router();
     let next = 0;
     await statuses(60, () => hub(one, { "x-forwarded-for": `198.51.100.${(next += 1)}` }));
     expect((await hub(one, { "x-forwarded-for": "198.51.100.200" })).status).toBe(429);
   });
 
   test("Slack's events have no limit per source, and each one reaches its hub", async () => {
-    const one = router({ clientAddressHeader: "x-forwarded-for" });
+    const one = await router({ clientAddressHeader: "x-forwarded-for" });
     const from = { "x-forwarded-for": "203.0.113.7" };
-    const { hub: paired } = await connectPairedHub(one, { team: one.allow.team, user: "U0000000001" });
+    const { hub: paired } = await connectPairedHub(one, { team: one.team, user: "U0000000001" });
     const sent: string[] = [];
     const post = () => {
-      const event = reactionAdded(one.allow.team, "U0000000001");
+      const event = reactionAdded(one.team, "U0000000001");
       sent.push(event.event_id);
       return one.slack.send(event, from);
     };
@@ -73,7 +73,7 @@ describe("the limit per source", () => {
   });
 
   test("a clock that steps back into an exhausted minute keeps it exhausted", async () => {
-    const one = router({ clientAddressHeader: "x-forwarded-for", start: Date.parse("2026-12-05T10:01:00Z") });
+    const one = await router({ clientAddressHeader: "x-forwarded-for", start: Date.parse("2026-12-05T10:01:00Z") });
     const from = { "x-forwarded-for": "203.0.113.7" };
     await statuses(60, () => hub(one, from));
     one.clock.time -= 30_000;
@@ -81,7 +81,7 @@ describe("the limit per source", () => {
   });
 
   test("a clock corrected back by minutes frees an exhausted source after one more minute", async () => {
-    const one = router({ clientAddressHeader: "x-forwarded-for" });
+    const one = await router({ clientAddressHeader: "x-forwarded-for" });
     const from = { "x-forwarded-for": "203.0.113.7" };
     await statuses(60, () => hub(one, from));
     one.clock.time -= 5 * minute;
@@ -91,7 +91,7 @@ describe("the limit per source", () => {
   });
 
   test("a wall clock stepped forward frees no exhausted source before a minute has passed", async () => {
-    const one = router({ clientAddressHeader: "x-forwarded-for" });
+    const one = await router({ clientAddressHeader: "x-forwarded-for" });
     const from = { "x-forwarded-for": "203.0.113.7" };
     await statuses(60, () => hub(one, from));
     one.clock.time += 5 * minute;
@@ -99,7 +99,7 @@ describe("the limit per source", () => {
   });
 
   test("a wall clock stepped back and then restored frees no exhausted source before a minute has passed", async () => {
-    const one = router({ clientAddressHeader: "x-forwarded-for" });
+    const one = await router({ clientAddressHeader: "x-forwarded-for" });
     const from = { "x-forwarded-for": "203.0.113.7" };
     await statuses(60, () => hub(one, from));
     one.clock.time -= minute;
@@ -109,7 +109,7 @@ describe("the limit per source", () => {
   });
 
   test("past its table of sources, the router counts every new source against one shared limit", async () => {
-    const one = router({ clientAddressHeader: "x-forwarded-for", limitPerMinute: { hub: 3, callback: 3, sources: 2 } });
+    const one = await router({ clientAddressHeader: "x-forwarded-for", limitPerMinute: { hub: 3, callback: 3, sources: 2 } });
     const from = (address: string) => ({ "x-forwarded-for": address });
     expect([(await hub(one, from("203.0.113.1"))).status, (await hub(one, from("203.0.113.2"))).status]).toEqual([404, 404]);
     let next = 0;
@@ -124,7 +124,7 @@ describe("the limit per source", () => {
   });
 
   test("past its table of sources, a source in the table keeps its own count on every path", async () => {
-    const one = router({ clientAddressHeader: "x-forwarded-for", limitPerMinute: { hub: 3, callback: 3, sources: 2 } });
+    const one = await router({ clientAddressHeader: "x-forwarded-for", limitPerMinute: { hub: 3, callback: 3, sources: 2 } });
     const from = (address: string) => ({ "x-forwarded-for": address });
     await hub(one, from("203.0.113.1"));
     await hub(one, from("203.0.113.2"));
@@ -133,8 +133,25 @@ describe("the limit per source", () => {
     expect(await statuses(3, () => callback(one, from("203.0.113.1")))).toEqual([400, 400, 400]);
   });
 
+  test("an IPv6 source is its /64 in any written form, and an IPv4-mapped address is its IPv4 address", async () => {
+    const one = await router({ clientAddressHeader: "x-forwarded-for", limitPerMinute: { hub: 3, callback: 3, sources: 10_000 } });
+    const from = (address: string) => ({ "x-forwarded-for": address });
+    const statusesFrom = async (addresses: string[]) => {
+      const seen: number[] = [];
+      for (const address of addresses) seen.push((await hub(one, from(address))).status);
+      return seen;
+    };
+    expect(await statusesFrom(["2001:db8:0:1::1", "2001:db8:0:1:ffff::2", "2001:0DB8:0000:0001:0:0:0:3", "2001:db8:0:1:abcd::4"])).toEqual([404, 404, 404, 429]);
+    expect(await statusesFrom(["2001:db8:0:2::1"])).toEqual([404]);
+    expect(await statusesFrom(["203.0.113.1", "::ffff:203.0.113.1", "203.0.113.1", "::FFFF:203.0.113.1"])).toEqual([404, 404, 404, 429]);
+    expect(await statusesFrom(["203.0.113.2"])).toEqual([404]);
+    expect(await statusesFrom(["::ffff:cb00:7102", "0:0:0:0:0:ffff:cb00:7102", "::ffff:cb00:7103", "203.0.113.2"])).toEqual([404, 404, 404, 429]);
+    expect(await statusesFrom(["fe80::1%eth0", "fe90::2%lo_test", "fe80::3%", "fe80::4%a%b"])).toEqual([404, 404, 404, 429]);
+    expect(await statusesFrom(["fe80::5", "fe90::6"])).toEqual([404, 404]);
+  });
+
   test("the hourly counts name the refused requests, never their source", async () => {
-    const one = router({ clientAddressHeader: "x-forwarded-for" });
+    const one = await router({ clientAddressHeader: "x-forwarded-for" });
     const from = { "x-forwarded-for": "203.0.113.7" };
     await statuses(62, () => hub(one, from));
     one.clock.advance(60 * minute);

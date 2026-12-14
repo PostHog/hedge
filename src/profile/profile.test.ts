@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ProfileFile } from "../pack/types.ts";
 import { defaultSources } from "../setup/defaults.ts";
-import { isolateGit, spawnGit, template, tempDirs } from "../testing/git.ts";
-import { isMacMember, linuxMembers, loadMachine, loadProfile, macNodeHub, picksTurnOn, ProfileError, saveAnswers, saveMachine, thisMachine } from "./profile.ts";
+import { gitEnv, isolateGit, spawnGit, template, tempDirs } from "../testing/git.ts";
+import { isMacMember, linuxMembers, loadMachine, loadProfile, macNodeHub, picksTurnOn, ProfileError, pushFailed, saveAnswers, saveMachine, thisMachine } from "./profile.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -98,10 +98,10 @@ describe("a source pinned by an older engine default", () => {
   });
 
   test("moves a profile on an earlier default pin to the current default pin", async () => {
-    for (const ref of ["9713b08d301b842be2d212e4f5eca304bcb5ef65", "0ac25c4d831d4c4fa7ea1787fd9d255a8f7bde1a", "23523e177e06d451584a28a2aeec097b26d1bc34", "48da841bccb84998bdba544b962792ffbf1848b5", "40a75848c12ecabed44f3e918241c17c5be476dc", "1412a75a2162931c08aff66e9c6b807c1d62fe7f", "0e872bd2f2955242639b9ae0a2502673df4902bc", "6fb60439c8edffd24948d146727e0189f7dcff15", "1dc9c8e74c382cee7ecabb2187ddde93a794d4c7", "55a57966df0edd78b4d96c44a0d9486c13a69947", "a1cd105a1d2fd78dd3d6c40138697e5477537c06", "012fa877079248614f9dfdfdeee8fe7557577fda"]) {
+    for (const ref of ["9713b08d301b842be2d212e4f5eca304bcb5ef65", "0ac25c4d831d4c4fa7ea1787fd9d255a8f7bde1a", "23523e177e06d451584a28a2aeec097b26d1bc34", "48da841bccb84998bdba544b962792ffbf1848b5", "40a75848c12ecabed44f3e918241c17c5be476dc", "1412a75a2162931c08aff66e9c6b807c1d62fe7f", "0e872bd2f2955242639b9ae0a2502673df4902bc", "6fb60439c8edffd24948d146727e0189f7dcff15", "1dc9c8e74c382cee7ecabb2187ddde93a794d4c7", "55a57966df0edd78b4d96c44a0d9486c13a69947", "a1cd105a1d2fd78dd3d6c40138697e5477537c06", "012fa877079248614f9dfdfdeee8fe7557577fda", "f6e69dea6f4415e38bec8f3352f0a472f50c4b23"]) {
       const previous = { name: "agent-skills", repo: "Silthus/agent-skills", ref };
       const dir = await profileRepo({ ...profile, sources: [previous] });
-      expect((await loadProfile(dir)).sources).toEqual([{ ...previous, ref: "f6e69dea6f4415e38bec8f3352f0a472f50c4b23" }]);
+      expect((await loadProfile(dir)).sources).toEqual([{ ...previous, ref: "1adad8aafc32ea21a5bc90b033c9f96cf22ab3f9" }]);
     }
   });
 
@@ -235,7 +235,7 @@ describe("saving answers", () => {
       await spawnGit(other, "commit", "-q", "-am", "Elsewhere");
       await spawnGit(other, "push", "-q");
     };
-    return { dir, remote, elsewhere };
+    return { dir, remote, other, elsewhere };
   }
 
   test("takes what another machine pushed before it saves, so a change here keeps the hub named on the hub", async () => {
@@ -252,8 +252,119 @@ describe("saving answers", () => {
     await elsewhere((file) => ({ ...file, packs: [...(file.packs as string[]), "memory"] }));
     const error = await saveAnswers(dir, { packs: [...loaded.packs, "hub"] }, { push: true }).catch((caught: Error) => caught);
     expect(error).toBeInstanceOf(ProfileError);
-    expect((error as Error).message).toBe(`${dir}: another machine changed packs in your profile while this command ran. Run the command again to change them on top of that.`);
+    expect((error as Error).message).toBe(`${dir}: another machine changed packs in your profile while this command ran. Run the command again, so it starts from that change.`);
     expect(JSON.parse(await spawnGit(remote, "show", "main:hedge.json")).packs).toEqual(["orchestration", "memory"]);
+    expect(await spawnGit(dir, "status", "--porcelain")).toBe("");
+  });
+
+  test("a change decided on a key it does not save refuses when another machine changed that key, also after a pull here took that change before the save", async () => {
+    const { dir, remote, elsewhere } = await profileBehind();
+    const decided = await loadProfile(dir);
+    await elsewhere((file) => ({ ...file, hub: "node-1" }));
+    await spawnGit(dir, "pull", "-q", "--rebase");
+    const error = await saveAnswers(dir, { devboxes: [] }, { push: true, decidedOn: { profile: decided, keys: ["hub"] } }).catch((caught: Error) => caught);
+    expect(error).toBeInstanceOf(ProfileError);
+    expect((error as Error).message).toBe(`${dir}: another machine changed hub in your profile while this command ran. Run the command again, so it starts from that change.`);
+    expect(JSON.parse(await spawnGit(remote, "show", "main:hedge.json"))).not.toHaveProperty("devboxes");
+    expect(await spawnGit(dir, "status", "--porcelain")).toBe("");
+  });
+
+  test("a change decided on the profile refuses when another machine changed a key it saves, also after a pull here took that change before the save", async () => {
+    const { dir, remote, elsewhere } = await profileBehind();
+    const listed = await loadProfile(dir);
+    await elsewhere((file) => ({ ...file, devboxes: ["node-2"] }));
+    await spawnGit(dir, "pull", "-q", "--rebase");
+    const error = await saveAnswers(dir, { devboxes: ["node-1"] }, { push: true, decidedOn: { profile: listed } }).catch((caught: Error) => caught);
+    expect((error as Error).message).toBe(`${dir}: another machine changed devboxes in your profile while this command ran. Run the command again, so it starts from that change.`);
+    expect(JSON.parse(await spawnGit(remote, "show", "main:hedge.json")).devboxes).toEqual(["node-2"]);
+  });
+
+  test("a change decided on the profile saves when another machine only reordered a saved key, also after a pull here took that change", async () => {
+    const { dir, remote, elsewhere } = await profileBehind();
+    await elsewhere((file) => ({ ...file, workflows: { "first-flow": true, "second-flow": false } }));
+    await spawnGit(dir, "pull", "-q", "--rebase");
+    const decided = await loadProfile(dir);
+    await elsewhere((file) => ({ ...file, workflows: { "second-flow": false, "first-flow": true } }));
+    await spawnGit(dir, "pull", "-q", "--rebase");
+    await saveAnswers(dir, { workflows: { ...decided.workflows, "third-flow": true } }, { push: true, decidedOn: { profile: decided } });
+    expect(JSON.parse(await spawnGit(remote, "show", "main:hedge.json")).workflows).toEqual({ "first-flow": true, "second-flow": false, "third-flow": true });
+  });
+
+  test("a change decided on the profile refuses a pulled profile file that holds null as one that does not load", async () => {
+    const { dir, other } = await profileBehind();
+    const decided = await loadProfile(dir);
+    writeFileSync(join(other, "hedge.json"), "null\n");
+    await spawnGit(other, "commit", "-q", "-am", "Empty the profile");
+    await spawnGit(other, "push", "-q");
+    const error = await saveAnswers(dir, { devboxes: ["node-1"] }, { push: true, decidedOn: { profile: decided } }).catch((caught: Error) => caught);
+    expect(error).toBeInstanceOf(ProfileError);
+    expect((error as Error).message).toBe(`${join(dir, "hedge.json")}: unknown schema undefined`);
+    expect(await spawnGit(dir, "status", "--porcelain")).toBe("");
+  });
+
+  test("a change decided on the profile refuses when another machine removed the profile, and writes nothing", async () => {
+    const { dir, remote, other } = await profileBehind();
+    const decided = await loadProfile(dir);
+    await spawnGit(other, "rm", "-q", "hedge.json");
+    await spawnGit(other, "commit", "-q", "-m", "Remove the profile");
+    await spawnGit(other, "push", "-q");
+    const error = await saveAnswers(dir, { settings: { "team.one": 1 } }, { push: true, decidedOn: { profile: decided } }).catch((caught: Error) => caught);
+    expect(error).toBeInstanceOf(ProfileError);
+    expect((error as Error).message).toBe(`${dir}: another machine removed your profile while this command ran. Run the command again, so it starts from that change.`);
+    expect(await spawnGit(remote, "ls-tree", "--name-only", "main")).toBe("");
+    expect(await spawnGit(dir, "status", "--porcelain")).toBe("");
+  });
+
+  test("a change decided on one setting refuses when another machine changed that setting, and saves over a change to any other setting", async () => {
+    const { dir, remote, elsewhere } = await profileBehind();
+    const decided = await loadProfile(dir);
+    await elsewhere((file) => ({ ...file, settings: { "team.other": 1 } }));
+    await saveAnswers(dir, { settings: { "team.one": 1 } }, { push: true, decidedOn: { profile: decided, settings: ["hub.alias"] } });
+    expect(JSON.parse(await spawnGit(remote, "show", "main:hedge.json")).settings).toEqual({ "team.other": 1, "team.one": 1 });
+
+    const raced = await profileBehind();
+    const before = await loadProfile(raced.dir);
+    await raced.elsewhere((file) => ({ ...file, settings: { "team.other": 1, "hub.alias": "node-1" } }));
+    const error = await saveAnswers(raced.dir, { packs: ["hub"], settings: { "team.one": 2 } }, { push: true, decidedOn: { profile: before, settings: ["team.one", "hub.alias"] } }).catch((caught: Error) => caught);
+    expect((error as Error).message).toBe(`${raced.dir}: another machine changed hub.alias in your profile while this command ran. Run the command again, so it starts from that change.`);
+    expect(JSON.parse(await spawnGit(raced.remote, "show", "main:hedge.json"))).toMatchObject({ packs: ["orchestration"], settings: { "team.other": 1, "hub.alias": "node-1" } });
+  });
+
+  test("a change decided on the profile refuses a pulled profile that does not load, and writes nothing", async () => {
+    const { dir, remote, elsewhere } = await profileBehind();
+    const decided = await loadProfile(dir);
+    await elsewhere((file) => ({ ...file, plan: "none" }));
+    const error = await saveAnswers(dir, { devboxes: ["node-1"] }, { push: true, decidedOn: { profile: decided } }).catch((caught: Error) => caught);
+    expect(error).toBeInstanceOf(ProfileError);
+    expect((error as Error).message).toContain("plan must be claude, codex, or both");
+    expect(await spawnGit(dir, "rev-parse", "HEAD")).toBe(await spawnGit(remote, "rev-parse", "main"));
+    expect(await spawnGit(dir, "status", "--porcelain")).toBe("");
+  });
+
+  test("a save after another machine renamed fleet.json to hedge.json lands in hedge.json, keeps the systems it added, and leaves no fleet.json", async () => {
+    const remote = temp.make("remote-");
+    await spawnGit(remote, "init", "-q", "--bare", "-b", "main");
+    const dir = temp.make("profile-");
+    await spawnGit(dir, "init", "-q", "-b", "main");
+    writeFileSync(join(dir, "fleet.json"), JSON.stringify({ ...profile, devboxes: ["node-1"], systems: { "node-1": "linux" } }, null, 2) + "\n");
+    await spawnGit(dir, "add", ".");
+    await spawnGit(dir, "commit", "-q", "-m", "Start");
+    await spawnGit(dir, "remote", "add", "origin", remote);
+    await spawnGit(dir, "push", "-q", "-u", "origin", "main");
+    const loaded = await loadProfile(dir);
+    const other = temp.make("other-");
+    await spawnGit(other, "clone", "-q", remote, ".");
+    await spawnGit(other, "mv", "fleet.json", "hedge.json");
+    const renamed = JSON.parse(readFileSync(join(other, "hedge.json"), "utf8"));
+    writeFileSync(join(other, "hedge.json"), JSON.stringify({ ...renamed, systems: { ...renamed.systems, "mac-1": "darwin" } }, null, 2) + "\n");
+    await spawnGit(other, "commit", "-q", "-am", "Rename fleet.json to hedge.json");
+    await spawnGit(other, "push", "-q");
+
+    await saveAnswers(dir, { devboxes: [...(loaded.devboxes ?? []), "node-2"] }, { push: true });
+
+    expect(await spawnGit(remote, "ls-tree", "--name-only", "main")).toBe("hedge.json");
+    expect(JSON.parse(await spawnGit(remote, "show", "main:hedge.json"))).toMatchObject({ devboxes: ["node-1", "node-2"], systems: { "node-1": "linux", "mac-1": "darwin" } });
+    expect(existsSync(join(dir, "fleet.json"))).toBe(false);
     expect(await spawnGit(dir, "status", "--porcelain")).toBe("");
   });
 
@@ -266,6 +377,27 @@ describe("saving answers", () => {
     expect((error as Error).message).toBe(`${dir}: could not take the changes another machine pushed. ${dir} and its remote both have changes the other lacks. Run git -C ${dir} pull --rebase, then try again.`);
     expect(await spawnGit(dir, "status", "--porcelain")).toBe("");
     expect(JSON.parse(readFileSync(join(dir, "hedge.json"), "utf8")).plan).toBe("codex");
+  });
+
+  test("the signing command a refused push prints runs as printed in a profile whose path holds a space", async () => {
+    const dir = join(temp.make("parent-"), "my profile");
+    mkdirSync(dir);
+    await spawnGit(dir, "init", "-q", "-b", "main");
+    writeFileSync(join(dir, "hedge.json"), JSON.stringify(profile));
+    await spawnGit(dir, "add", ".");
+    await spawnGit(dir, "commit", "-q", "-m", "Start");
+    const key = join(temp.make("key-"), "signing-key");
+    expect(Bun.spawnSync(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", key]).exitCode).toBe(0);
+    await spawnGit(dir, "config", "gpg.format", "ssh");
+    await spawnGit(dir, "config", "user.signingKey", key);
+    const refused = "remote: error: GH013: Repository rule violations found for refs/heads/main.\nremote: - Commits must have verified signatures.\n";
+    const message = pushFailed(dir, refused, false).message;
+    const command = /as one commit with (.+), and try again\.$/.exec(message)?.[1] ?? "";
+    expect(Bun.spawnSync(["sh", "-c", command], { cwd: temp.make("elsewhere-"), env: gitEnv }).exitCode).toBe(0);
+    writeFileSync(`${key}.allowed`, `test@example.com ${readFileSync(`${key}.pub`, "utf8")}`);
+    await spawnGit(dir, "-c", `gpg.ssh.allowedSignersFile=${key}.allowed`, "verify-commit", "HEAD");
+    expect(await spawnGit(dir, "log", "-1", "--format=%s")).toBe("Sign my Hedge profile");
+    expect(message).toContain(`Run hedge apply --profile '${dir}' and fix`);
   });
 
   test("a profile with changes it has not committed takes nothing and saves nothing, and says to commit or discard them", async () => {
@@ -395,6 +527,10 @@ describe("saving answers", () => {
     const muse = { provider: "t3" as const, key: "providerInstances.muse", value: { driver: "muse", enabled: true, config: { binaryPath: "~/.local/bin/muse" } } };
     expect((await loadProfile(await profileRepo({ ...profile, overrides: { config: [muse] } }))).overrides?.config).toEqual([muse]);
   });
+
+  test("refuses an external source named engine", async () => {
+    await expect(loadProfile(await profileRepo({ ...profile, sources: [{ name: "engine", repo: "example/fake", ref: "main" }] }))).rejects.toThrow('source name "engine" is reserved for Hedge itself');
+  });
 });
 
 describe("machine file", () => {
@@ -403,6 +539,22 @@ describe("machine file", () => {
     await saveMachine(home, { schema: 1, role: "linux" });
     writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "toaster" }));
     expect(loadMachine(home)).rejects.toThrow("role must be mac, devbox, linux, or hub");
+  });
+
+  test("keeps the profile's repository, fetch address, and branch, and rejects a record without them", async () => {
+    const home = temp.make("home-");
+    const source = { repoKey: "https://git.example/team/p", destination: "https://git.example/team/p.git", branch: "main" };
+    await saveMachine(home, { schema: 1, role: "linux", profileSource: source });
+    expect((await loadMachine(home))?.profileSource).toEqual(source);
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", profileSource: { repoKey: "github:me/profile" } }));
+    expect(loadMachine(home)).rejects.toThrow("profileSource needs the repoKey and branch of your profile, and a fetch address when it names one");
+  });
+
+  test("reads an older record without a fetch address as it is", async () => {
+    const home = temp.make("home-");
+    await saveMachine(home, { schema: 1, role: "linux" });
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", profileSource: { repoKey: "https://git.example/team/p", branch: "main" } }));
+    expect((await loadMachine(home))?.profileSource).toEqual({ repoKey: "https://git.example/team/p", branch: "main" });
   });
 
   test("round-trips setup progress and draft answers", async () => {

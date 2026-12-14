@@ -1,0 +1,14 @@
+{
+  "request": {
+    "tool": "slack_read_channel",
+    "args": {
+      "channel_id": "C0CHECKOUT",
+      "oldest": "1795513700.605859",
+      "latest": "1795515500",
+      "limit": 100
+    }
+  },
+  "status": 200,
+  "contentType": "text/event-stream",
+  "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"messages\\\":\\\"Channel: #team-checkout (C0CHECKOUT)\\\\n\\\\n\\\",\\\"pagination_info\\\":\\\"There are no more messages available.\\\\n\\\"}\"}],\"isError\":false},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+}

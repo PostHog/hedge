@@ -1,0 +1,13 @@
+{
+  "request": {
+    "tool": "slack_read_thread",
+    "args": {
+      "channel_id": "C0INCIDENT",
+      "message_ts": "1795513600.565209",
+      "limit": 3
+    }
+  },
+  "status": 200,
+  "contentType": "text/event-stream",
+  "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"messages\\\":\\\"=== THREAD PARENT MESSAGE ===\\\\nFrom: -dash Example <dash@example> (U0DASH)\\\\nTime: 2026-11-24 10:46:40 CET\\\\nMessage TS: 1795513600.565209\\\\n> line 1 of the conversation\\\\n>\\\\n> line 2 of the conversation\\\\n\\\\n=== THREAD REPLIES (3 total) ===\\\\n\\\\n--- Reply 1 of 3 ---\\\\nFrom: Deploy Bot <deploy-bot@example> (U0DEPLOYBOT)\\\\nTime: 2026-11-24 10:53:34 CET\\\\nMessage TS: 1795514014.205229\\\\n> <@U0OWNER|Nora Example> can you look at the failed checkout run?\\\\n> Reactions: eyes (1)\\\\n\\\\n--- Reply 2 of 3 ---\\\\nFrom: Deploy Bot <deploy-bot@example> (U0DEPLOYBOT)\\\\nTime: 2026-11-24 10:55:02 CET\\\\nMessage TS: 1795514102.958619\\\\n> line 3 of the conversation\\\\n> Reactions: eyes (1), pray (1)\\\\n\\\\n--- Reply 3 of 3 ---\\\\nFrom: Lee Example <lee@example> (U0LEE)\\\\nTime: 2026-11-24 10:55:37 CET\\\\nMessage TS: 1795514137.009979\\\\n> line 4 of the conversation\\\\n>\\\\n> line 5 of the conversation\\\\n> line 6 of the conversation\\\\n> line 7 of the conversation\\\\n> line 8 of the conversation\\\\n> line 9 of the conversation\\\\n> line 10 of the conversation\\\\n> line 11 of the conversation\\\\n> line 12 of the conversation\\\\n> line 13 of the conversation\\\\n>\\\\n> line 14 of the conversation\\\\n> line 15 of the conversation\\\\n\\\",\\\"pagination_info\\\":\\\"There are more messages in this thread. To view the next page, use cursor: `bmV4dF90czoxNzk1NTEzOTkwNDI1NjU5`\\\\n\\\"}\"}],\"isError\":false},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+}

@@ -21,7 +21,7 @@ const teamPack = {
   steps: [{ id: "devbox-start", run: ["hogli", "devbox:start"], check: ["hogli", "devbox:status"], after: "coder" }],
 };
 
-function teamSource(coder: { interactive?: true } = {}, manifest: typeof teamPack = teamPack): (ref: SourceRef) => Promise<FetchedSource> {
+function teamSource(coder: { interactive?: true } = {}, manifest: typeof teamPack & { requires?: string[] } = teamPack): (ref: SourceRef) => Promise<FetchedSource> {
   const dir = temp.make("team-");
   mkdirSync(join(dir, "packs/posthog"), { recursive: true });
   writeFileSync(join(dir, "packs/posthog/pack.json"), JSON.stringify({ ...manifest, human: [{ ...teamPack.human[0], ...coder }] }));
@@ -121,7 +121,7 @@ async function setupPrintingAt(home: string, args: string[], replies: string[], 
   const io = scripted(replies);
   const printedAt = new Map<string, number>();
   const print = (line: string) => (printedAt.has(line) || printedAt.set(line, box.clock.now()), io.terminal.print(line));
-  const code = await main(["setup", ...args], { home, engineRoot, platform: "linux", print, terminal: { ...io.terminal, print }, apply: async () => 0, setup: { machine: box.machine, clock: box.clock, doctor: async () => 0, env: {}, timeZone: "UTC" } });
+  const code = await main(["setup", ...args], { home, engineRoot, platform: "linux", print, terminal: { ...io.terminal, print }, apply: async () => 0, setup: { machine: box.machine, clock: box.clock, doctor: async () => 0, env: { DO_NOT_TRACK: "1" }, timeZone: "UTC" } });
   return { code, prompts: io.prompts, output: io.output(), printedAt: (line: string) => printedAt.get(line) };
 }
 
@@ -192,7 +192,7 @@ describe("hedge setup sign-ins", () => {
     const result = await hedgeSetup(home, ["--plan", "claude"], ["", "", ""], box, teamSource());
     expect(result.code).toBe(0);
     expect(result.output).toContain("  ✓ You are in the PostHog org, so the Posthog pack is ticked");
-    expect(result.output).toContain("  1) Everyday  Quality gates, Orchestration, Communication, Memory, Posthog (default)");
+    expect(result.output).toContain("  1) Recommended  Quality gates, Orchestration, Communication, Memory, Posthog (default)");
     expect(savedAnswers(home).packs).toEqual(["pull-requests", "orchestration", "communication", "memory", "posthog"]);
     expect(savedAnswers(home).sources.map((source: SourceRef) => source.name)).toEqual(["agent-skills", "mattpocock-skills", "posthog"]);
     expect(box.starts).toContainEqual(["sh", "-c", "coder login"]);
@@ -200,6 +200,34 @@ describe("hedge setup sign-ins", () => {
     expect(box.sleeps).toEqual([2000]);
     expect(box.calls.map((call) => call.command.join(" "))).toContain("hogli devbox:start");
     expect(machineFile(home).setup.done).toContain("human:posthog:coder");
+  });
+
+  test("a member of the PostHog org gets the packs its team pack requires ticked too, on a first run and on a run that picked packs before, but not Coder, which the team pack carries", async () => {
+    const requiring = { ...teamPack, requires: ["coder", "guards"] };
+    const home = temp.make("home-");
+    const first = await hedgeSetup(home, ["--plan", "claude"], ["", "", ""], fakeMachine(home, { coder: 1 }, { org: true }), teamSource({}, requiring));
+    expect(first.code).toBe(0);
+    expect(first.output).toContain("  1) Recommended  Quality gates, Orchestration, Communication, Memory, Guards, Posthog (default)");
+    expect(savedAnswers(home).packs).toEqual(["pull-requests", "orchestration", "communication", "memory", "guards", "posthog"]);
+
+    const laterHome = temp.make("home-");
+    const args = ["--non-interactive", "--preset", "starter", "--plan", "claude"];
+    expect((await hedgeSetup(laterHome, args, [], fakeMachine(laterHome, { github: 1 }, { org: true }), teamSource({}, requiring))).code).toBe(2);
+    await hedgeSetup(laterHome, args, [], fakeMachine(laterHome, { coder: 1 }, { org: true }), teamSource({}, requiring));
+    expect(savedAnswers(laterHome).packs).toEqual(["pull-requests", "guards", "posthog"]);
+
+    const optedOut = temp.make("home-");
+    const without = [...args, "--remove", "posthog"];
+    await hedgeSetup(optedOut, without, [], fakeMachine(optedOut, { github: 1 }, { org: true }), teamSource({}, requiring));
+    await hedgeSetup(optedOut, without, [], fakeMachine(optedOut, { coder: 1 }, { org: true }), teamSource({}, requiring));
+    expect(savedAnswers(optedOut).packs).toEqual(["pull-requests"]);
+  });
+
+  test("a team pack that requires itself stops setup with the cycle named", async () => {
+    const home = temp.make("home-");
+    const result = await hedgeSetup(home, ["--plan", "claude"], ["", "", ""], fakeMachine(home, { coder: 1 }, { org: true }), teamSource({}, { ...teamPack, requires: ["posthog"] }));
+    expect(result.output).not.toContain("Maximum call stack");
+    expect(result.output).toContain("cycle through posthog");
   });
 
   test("a run without a person that picked packs before the GitHub sign-in still ticks the team pack the sign-in finds", async () => {
@@ -368,7 +396,7 @@ describe("hedge setup sign-ins", () => {
     const box = fakeMachine(home, {}, { org: true });
     const result = await hedgeSetup(home, ["--non-interactive", "--preset", "everything"], [], box, teamSource());
     expect(result.code).toBe(2);
-    expect(result.output).toContain("  --set orchestration.loops=<value>");
+    expect(result.output).toContain("  --set slack.userId=<value>");
     expect(box.calls.map((call) => call.command.join(" "))).not.toContain("hogli devbox:start");
   });
 
@@ -641,6 +669,18 @@ describe("a pack's sign-in", () => {
     machine.exec = async (command: string[]) => (command.at(-1) === "start" && (started = true), run(command));
     await signIn.after!();
     expect(calls).toEqual(["/bin/sh /engine/hedge whoami", "/bin/sh /engine/hedge status", "/bin/sh /engine/hedge start", "/bin/sh /engine/hedge status"]);
+  });
+
+  test("in an agent's chat, one that starts no command and opens no page stops with what it needs, as nothing it waits for can happen while setup runs", async () => {
+    const lines: string[] = [];
+    let sleeps = 0;
+    const machine = { exec: async () => ({ code: 1, output: "" }), sleep: async () => {
+        if (++sleeps > 2) throw new Error("setup waited for a step that nothing can finish");
+      } } as unknown as Machine;
+    const context = { terminal: { print: (line: string) => void lines.push(line), ask: async () => "" }, machine, nonInteractive: true, chat: true };
+    const human = { id: "source", pack: "team", say: "Save your alert source. Follow the setup note.", probe: ["hedge", "source-saved"] };
+    expect(await humanStep(packSignIn(human, [], context, "/engine"), context).run()).toBe("unanswered");
+    expect(lines).toEqual(["  Needs you: Save your alert source. Follow the setup note.", "  The team pack needs this."]);
   });
 
   test("an interactive one reads the keyboard through a pseudo-terminal while setup's own input is not the terminal", async () => {

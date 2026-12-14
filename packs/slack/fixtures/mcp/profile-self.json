@@ -1,0 +1,9 @@
+{
+  "request": {
+    "tool": "slack_read_user_profile",
+    "args": {}
+  },
+  "status": 200,
+  "contentType": "text/event-stream",
+  "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"result\\\":\\\"User ID: U0OWNER\\\\nUsername: nora\\\\nDisplay Name: Nora\\\\nReal Name: Nora Example\\\\nPronouns: \\\\nTitle: Product Engineer\\\\nEmail: nora@example\\\\nOrganization Name: Example Co\\\\nPhone: \\\\nStatus:  \\\\nTimezone: Europe/Berlin\\\\nAdmin: No\\\\nOwner: No\\\\nBot: No\\\\nRestricted: No\\\\n\\\"}\"}],\"isError\":false},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+}

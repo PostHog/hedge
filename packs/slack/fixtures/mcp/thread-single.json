@@ -1,0 +1,13 @@
+{
+  "request": {
+    "tool": "slack_read_thread",
+    "args": {
+      "channel_id": "D0SAMDM",
+      "message_ts": "1795513900.333409",
+      "limit": 1000
+    }
+  },
+  "status": 200,
+  "contentType": "text/event-stream",
+  "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"messages\\\":\\\"=== THREAD PARENT MESSAGE ===\\\\nFrom: Kim Example <kim@example> (U0KIM)\\\\nTime: 2026-11-24 10:51:40 CET\\\\nMessage TS: 1795513900.333409\\\\n> line 1 of the conversation\\\\n> <@U0OWNER|Nora Example> can you look at the failed checkout run?\\\\n> line 2 of the conversation\\\\n> line 3 of the conversation\\\\n> line 4 of the conversation\\\\n> line 5 of the conversation\\\\n> line 6 of the conversation\\\\n> line 7 of the conversation\\\\n> line 8 of the conversation\\\\n\\\\nNo thread messsages\\\\n\\\",\\\"pagination_info\\\":\\\"There are no more messages in this thread.\\\\n\\\"}\"}],\"isError\":false},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+}

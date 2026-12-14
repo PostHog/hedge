@@ -1,14 +1,16 @@
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { captions, parseLesson, type Lesson } from "../page/lessons.ts";
 import { loadPacks } from "../src/pack/manifest.ts";
 import { builtLesson, lessonMedia, testVoice, tourSource } from "../src/testing/lessons.ts";
+import { closePages, parsePage, readText } from "../src/testing/page-dom.ts";
 import { buildSite, type SiteFiles } from "./build-page.ts";
 import { knownNames, lessonProblems, loadLessons, loadVoice, type Names } from "./lessons.ts";
 
 const root = join(import.meta.dir, "..");
+afterAll(closePages);
 let names: Names;
 let site: SiteFiles;
 beforeAll(async () => {
@@ -130,19 +132,17 @@ describe("lessons", () => {
 });
 
 describe("the lessons on the site", () => {
-  test("the landing page plays the first lesson, shows the next lessons once, links the library, and the start route plays the first lesson while setup runs", async () => {
-    const html = page("index.html");
-    expect(html).toContain('<a href="./learn/">Learn</a>');
-    const learnBand = (landing: string) => landing.match(/<section class="band" aria-labelledby="learn-h">[\s\S]*?<\/section>/)?.[0];
-    expect(learnBand(html)).toBeUndefined();
+  test("the landing page plays only the first lesson, links the library from its band, and the start route plays the first lesson while setup runs", async () => {
     const second = { ...builtLesson("second", tourSource.replace("title: The tour", "title: The second lesson").replace("shelf: start", "shelf: build")), cut: builtLesson().cut };
     const landing = (await buildSite({ audience: "public", lessons: [builtLesson(), second], lessonMedia }))["index.html"] as string;
-    expect(landing.match(/<section class="band band-ink" id="watch"[\s\S]*?<\/section>/)![0]).toContain('<video class="clip" src="./assets/lessons/tour.mp4"');
-    const band = learnBand(landing)!;
-    expect(band).toContain('href="./learn/second/"');
-    expect(band).toContain('src="./assets/lessons/second.jpg"');
-    expect(band).not.toContain('href="./learn/tour/"');
-    expect(band).toContain('href="./learn/"');
+    const base = "https://site.test/index.html";
+    const document = parsePage(landing, base).document;
+    const band = document.getElementById("watch")!;
+    expect([...band.querySelectorAll("video[src], source[src]")].map((media) => new URL(media.getAttribute("src")!, base).href)).toEqual(["https://site.test/assets/lessons/tour.mp4"]);
+    expect([...band.querySelectorAll("a[href]")].map((link) => [readText(link), new URL(link.getAttribute("href")!, base).href])).toEqual([["Read it as text", "https://site.test/learn/tour/"], ["All lessons", "https://site.test/learn/"]]);
+    const targetsInMain = [...document.querySelectorAll("main [href], main [src], main [poster]")].flatMap((element) => ["href", "src", "poster"].flatMap((name) => (element.hasAttribute(name) ? [new URL(element.getAttribute(name)!, base).pathname] : [])));
+    expect(targetsInMain).toContain("/assets/lessons/tour.mp4");
+    expect(targetsInMain.filter((path) => /\/learn\/second\/|\/assets\/lessons\/second\./.test(path))).toEqual([]);
     const howItWorks = page("start/index.html").match(/<li class="step" id="how-it-works">[\s\S]*?<\/li>\s*<\/ol>/)![0];
     expect(howItWorks).toContain('<video class="clip" src="../assets/lessons/tour.mp4" poster="../assets/lessons/tour.jpg"');
   });

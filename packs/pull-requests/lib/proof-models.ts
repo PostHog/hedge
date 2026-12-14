@@ -22,9 +22,17 @@ export const familyOf = (row: ModelRow): Family | undefined => row.provider === 
 
 export const otherFamily = (row: ModelRow, author: Family) => familyOf(row) !== undefined && familyOf(row) !== author;
 
+export const roleRow = (role: string, env: Record<string, string | undefined>) => modelTable(env).find((candidate) => candidate.role === role);
+
 export function reviewerRow(author: Family, env: Record<string, string | undefined>) {
-  const codexReviewer = author === "gpt" ? modelTable(env).find((row) => row.role === "review-codex") : undefined;
+  const codexReviewer = author === "gpt" ? roleRow("review-codex", env) : undefined;
   return codexReviewer ?? modelFor("review", env);
+}
+
+export function verifyRow(author: Family, env: Record<string, string | undefined>) {
+  const fallback = reviewerRow(author, env);
+  const row = roleRow("verify", env);
+  return row && familyOf(row) !== undefined && (otherFamily(row, author) || !otherFamily(fallback, author)) ? row : fallback;
 }
 
 export function sameFamilyRow(author: Family, env: Record<string, string | undefined>) {
@@ -33,7 +41,7 @@ export function sameFamilyRow(author: Family, env: Record<string, string | undef
 }
 
 export function securityRow(env: Record<string, string | undefined>): ModelRow | undefined {
-  const row = modelTable(env).find((candidate) => candidate.role === "security");
+  const row = roleRow("security", env);
   const model = env.HEDGE_PROOF_SECURITY_MODEL;
   if (!model) return row;
   return { ...(row ?? { role: "security", work: "Deep security review", effort: "xhigh" }), provider: model.startsWith("claude") ? "claude" : "codex", model };
@@ -49,7 +57,8 @@ const prefixOf = (role: Role) => prefixes[role];
 
 export function modelLabel(role: Role, row: ModelRow, env: Record<string, string | undefined>, pinned = false) {
   const replacement = env[prefixOf(role)];
-  return (!pinned && env[`${prefixOf(role)}_MODEL`]) || (replacement ? `command: ${replacement}` : row.model);
+  const override = env[`${prefixOf(role)}_MODEL`];
+  return replacement ? (override || `command: ${replacement}`) : ((!pinned && override) || row.model);
 }
 
 export async function askModel(role: Role, row: ModelRow, request: ModelRequest, env: Record<string, string | undefined>, limit: number, pinned = false): Promise<ModelAnswer> {

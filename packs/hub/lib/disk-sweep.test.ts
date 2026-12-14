@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "
 import { join } from "node:path";
 import { tempDirs } from "../../../src/testing/git.ts";
 import { pruneOptions } from "../../base/lib/prune.ts";
-import type { Result } from "./coder.ts";
+import type { Result } from "./process.ts";
 import { diskSweep, diskSweepCommand, sweepCleaners, type DiskSweepOptions } from "./disk-sweep.ts";
 
 const gigabyte = 1024 ** 3;

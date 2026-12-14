@@ -273,7 +273,7 @@ function parseValues(text: string) {
   return Object.fromEntries(text.split("\n").filter((line) => line.includes("=")).map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
 }
 
-function parseEnvFile(text: string) {
+export function parseEnvFile(text: string) {
   const values: Record<string, string> = {};
   for (const line of text.split("\n")) {
     const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line);

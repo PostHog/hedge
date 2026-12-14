@@ -1,15 +1,19 @@
 import { packAliases } from "../pack/aliases.ts";
 import { loadPacks } from "../pack/manifest.ts";
+import type { LoadedPack } from "../pack/types.ts";
 import { FlagError } from "../setup/flags.ts";
 import { explainerCard } from "../explain/card.ts";
-import { packsExplainer } from "../explain/packs.ts";
+import type { Explainer } from "../explain/explainer.ts";
+import { packExplainer } from "../explain/pack.ts";
+import { packsExplainer, profileExplainer } from "../explain/packs.ts";
 import { explainerText } from "../explain/text.ts";
+import { explainTopics } from "../explain/topics.ts";
 
-const usage = "hedge explain packs [<pack>...] --profile <owner/repo> [--card]";
+const usage = "hedge explain packs [<pack>...] | profile [--profile <owner/repo>] | pack <pack>, each with [--card]";
 
-export type ExplainOptions = { engineRoot: string; color: boolean; print: (text: string) => void };
+export type ExplainOptions = { engineRoot: string; color: boolean; print: (text: string) => void; fail: (text: string) => void };
 
-type ExplainFlags = { packs: string[]; profile?: string; card: boolean };
+type ExplainFlags = { topic: string; names: string[]; profile?: string; card: boolean };
 
 function profileRepo(value: string | undefined) {
   if (!value || !/^[\w.-]+\/[\w.-]+$/.test(value) || /\/\.{1,2}$/.test(value)) throw new FlagError(`--profile <owner/repo> names your profile repo. usage: ${usage}`);
@@ -18,34 +22,44 @@ function profileRepo(value: string | undefined) {
 
 function parseFlags(args: string[]) {
   const [topic, ...rest] = args;
-  if (topic !== "packs") throw new FlagError(`usage: ${usage}`);
-  const flags: ExplainFlags = { packs: [], card: false };
+  if (!topic || !explainTopics.includes(topic)) throw new FlagError(`usage: ${usage}`);
+  const flags: ExplainFlags = { topic, names: [], card: false };
   for (let index = 0; index < rest.length; index++) {
     const arg = rest[index]!;
-    if (arg === "--profile") flags.profile = profileRepo(rest[++index]);
+    if (arg === "--profile" && topic === "profile") flags.profile = profileRepo(rest[++index]);
     else if (arg === "--card") flags.card = true;
-    else if (arg.startsWith("-")) throw new FlagError(`unknown option ${arg}. usage: ${usage}`);
-    else flags.packs.push(arg);
+    else if (arg.startsWith("-") || topic === "profile") throw new FlagError(`unknown option ${arg}. usage: ${usage}`);
+    else flags.names.push(arg);
   }
-  if (!flags.profile) throw new FlagError(`--profile <owner/repo> names your profile repo. usage: ${usage}`);
-  return { ...flags, profile: flags.profile };
+  if (topic === "pack" && flags.names.length !== 1) throw new FlagError(`name one pack. usage: ${usage}`);
+  return flags;
+}
+
+function picked(packs: LoadedPack[], names: string[]) {
+  const choosable = packs.filter((pack) => pack.manifest.name !== "base");
+  const found = names.map((name) => choosable.find((pack) => pack.manifest.name === name) ?? name);
+  const unknown = found.filter((pick) => typeof pick === "string");
+  if (unknown.length) throw new FlagError(`no pack named ${unknown.join(", ")}. Packs: ${choosable.map((pack) => pack.manifest.name).join(", ")}`);
+  return [...new Set(found.filter((pick) => typeof pick !== "string"))];
+}
+
+async function explainer({ topic, names, profile }: ExplainFlags, engineRoot: string): Promise<Explainer> {
+  if (topic === "profile") return profileExplainer(profile);
+  const packs = await loadPacks(engineRoot);
+  if (topic === "pack") return packExplainer(picked(packs, names)[0]!);
+  const aliases = packAliases(packs.map((pack) => pack.manifest));
+  return packsExplainer(picked(packs, names.filter((name) => name !== "base" && !aliases.has(name))).map((pack) => pack.manifest));
 }
 
 export async function explainCommand(args: string[], options: ExplainOptions): Promise<number> {
   try {
-    const { packs, profile, card } = parseFlags(args);
-    const manifests = (await loadPacks(options.engineRoot)).map((pack) => pack.manifest);
-    const aliases = packAliases(manifests);
-    const names = [...new Set(packs)].filter((name) => name !== "base" && !aliases.has(name));
-    const picked = names.map((name) => manifests.find((manifest) => manifest.name === name) ?? name);
-    const unknown = picked.filter((pick) => typeof pick === "string");
-    if (unknown.length) throw new FlagError(`no pack named ${unknown.join(", ")}. Packs: ${manifests.map((manifest) => manifest.name).filter((name) => name !== "base").join(", ")}`);
-    const explainer = packsExplainer(picked.filter((pick) => typeof pick !== "string"), profile);
-    options.print(card ? explainerCard(explainer, options.engineRoot) : explainerText(explainer, options.color));
+    const flags = parseFlags(args);
+    const shown = await explainer(flags, options.engineRoot);
+    options.print(flags.card ? explainerCard(shown, options.engineRoot) : explainerText(shown, options.color));
     return 0;
   } catch (error) {
     if (!(error instanceof FlagError)) throw error;
-    options.print(`hedge explain: ${error.message}`);
+    options.fail(`hedge explain: ${error.message}`);
     return 2;
   }
 }

@@ -12,7 +12,7 @@
   "summary": "The hub links your boxes, cleans their disks, and keeps your pack secrets. Turn on recovery, and threads go on after a usage limit.",
   "day": "A thread on one devbox starts work on another, and the hub cleans a devbox that fills its disk before you notice.",
   "cost": "You need one devbox that stays on, and some setup on it. Every other machine keeps working when the hub is down.",
-  "risk": "The hub holds sign-ins for your MCP servers and reaches every devbox over SSH. Keep it as private as your laptop.",
+  "risk": "The hub holds sign-ins for your MCP servers and reaches every devbox over SSH. Keep it as private as your laptop. A Mac cannot be the hub yet, and you cannot move the hub to another machine yet.",
   "skills": [
     "skills/hedge-hub"
   ],
@@ -20,16 +20,6 @@
     {
       "key": "hub.alias",
       "question": "What is the SSH name of your hub, the always-on devbox that manages the others, such as my-hub?",
-      "type": "string"
-    },
-    {
-      "key": "hub.coderUrl",
-      "question": "What is the address of your Coder deployment, such as https://coder.example.com?",
-      "type": "string"
-    },
-    {
-      "key": "hub.boxTemplate",
-      "question": "Which Coder template do new boxes start from?",
       "type": "string"
     },
     {
@@ -150,21 +140,6 @@
       "risk": "Each box is a full devbox, and takes its CPUs from your cloud quota while it runs. A warm pool can use up the quota, so your own devboxes fail to start. It starts off. Turn it on when your quota has room for the pool, and your agents need clean machines that your devboxes and worktrees do not give them."
     },
     {
-      "id": "devbox-tokens",
-      "name": "Devbox Coder tokens",
-      "default": true,
-      "needs": [
-        "hub",
-        "coder"
-      ],
-      "settings": [
-        "hub.alias",
-        "hub.coderUrl"
-      ],
-      "sentence": "Each night, the hub checks its Coder session and gives each Coder devbox a fresh Coder token when the devbox's token expires within a week, so the devboxes keep reaching Coder while Boxes is off.",
-      "risk": "The hub mints Coder tokens with your Coder session and writes each one to a devbox over SSH, where only you can read it. It removes the older tokens it made for that devbox."
-    },
-    {
       "id": "disk-watch",
       "name": "Disk watch",
       "default": true,
@@ -206,8 +181,8 @@
         "hub.relayPort",
         "hub.proxyAccounts"
       ],
-      "sentence": "The hub holds your own Claude or Codex subscriptions in a local proxy, and Claude Code and Codex on the hub, your devboxes, and boxes go through it, putting the subscription whose quota resets first on top, with paid Codex plans ahead of free ones.",
-      "risk": "On the Claude and both plans, the hub keeps your Claude sign-ins in CLIProxyAPI, and every machine in the workflow sends Claude Code through it. On the Codex and both plans, it keeps your ChatGPT sign-ins there, and every machine sends Codex through it. The balancer ranks Claude subscriptions by weekly reset date and Codex subscriptions with paid plans ahead of free ones by reset date. Read Anthropic's terms first, and OpenAI's terms for your plan too. As read on 2026-11-05: the Anthropic Usage Policy, effective Nov 12, 2026, section \"Do Not Abuse Our Platform\" (https://www.anthropic.com/legal/aup), lists: \"Resell, proxy, or otherwise provide access to Claude through unauthorized means, including services that route requests through consumer subscriptions or misrepresent the product or client being used\". The Anthropic Consumer Terms, effective Oct 8, 2025, section 2 (https://www.anthropic.com/legal/consumer-terms), say: \"You may not share your Account login information, Anthropic API key, or Account credentials with anyone else. You also may not make your Account available to anyone else.\" Section 3, item 7 of the same terms lists: \"Except when you are accessing our Services via an Anthropic API Key or where we otherwise explicitly permit it, to access the Services through automated or non-human means, whether through a bot, script, or otherwise.\" Balancing is only for your own subscriptions, never for someone else's."
+      "sentence": "The hub holds your own Claude or Codex subscriptions in a local proxy, and Claude Code and Codex on the hub, your devboxes, boxes, and Macs go through it, putting the subscription whose quota resets first on top, with paid Codex plans ahead of free ones. Team-plan subscriptions serve only models asked for as security/<model>, such as security/claude-opus-5-5, so their budget stays for security work. T3 offers these models in its Claude and Codex pickers.",
+      "risk": "On the Claude and both plans, the hub keeps your Claude sign-ins in CLIProxyAPI, and every machine in the workflow sends Claude Code through it. On the Codex and both plans, it keeps your ChatGPT sign-ins there, and every machine sends Codex through it. A Mac beside the hub has no fallback to its own sign-in: while it cannot reach the hub's proxy, Claude Code and Codex there stop and say so. The balancer ranks Claude subscriptions by weekly reset date and Codex subscriptions with paid plans ahead of free ones by reset date. It reserves every Claude or Codex subscription on a team plan for security/ models: when only team plans have quota left, the other models stop until a personal subscription resets. Read Anthropic's terms first, and OpenAI's terms for your plan too. As read on 2026-11-05: the Anthropic Usage Policy, effective Nov 12, 2026, section \"Do Not Abuse Our Platform\" (https://www.anthropic.com/legal/aup), lists: \"Resell, proxy, or otherwise provide access to Claude through unauthorized means, including services that route requests through consumer subscriptions or misrepresent the product or client being used\". The Anthropic Consumer Terms, effective Oct 8, 2025, section 2 (https://www.anthropic.com/legal/consumer-terms), say: \"You may not share your Account login information, Anthropic API key, or Account credentials with anyone else. You also may not make your Account available to anyone else.\" Section 3, item 7 of the same terms lists: \"Except when you are accessing our Services via an Anthropic API Key or where we otherwise explicitly permit it, to access the Services through automated or non-human means, whether through a bot, script, or otherwise.\" Balancing is only for your own subscriptions, never for someone else's."
     },
     {
       "id": "proxy-panel",
@@ -325,6 +300,87 @@
       ],
       "workflow": "own-account-balancing",
       "after": "cli-proxy-codex"
+    },
+    {
+      "provider": "claude",
+      "key": "env.ANTHROPIC_BASE_URL",
+      "value": "http://127.0.0.1:8317",
+      "roles": [
+        "mac"
+      ],
+      "besideHub": true,
+      "plans": [
+        "claude",
+        "both"
+      ],
+      "workflow": "own-account-balancing"
+    },
+    {
+      "provider": "claude",
+      "key": "apiKeyHelper",
+      "value": "sh \"$HOME/.local/bin/hedge\" cli-proxy key claude",
+      "roles": [
+        "mac"
+      ],
+      "besideHub": true,
+      "plans": [
+        "claude",
+        "both"
+      ],
+      "workflow": "own-account-balancing"
+    },
+    {
+      "provider": "claude",
+      "key": "env.ANTHROPIC_DEFAULT_HAIKU_MODEL",
+      "value": "claude-haiku-5-5",
+      "roles": [
+        "mac"
+      ],
+      "besideHub": true,
+      "plans": [
+        "claude",
+        "both"
+      ],
+      "workflow": "own-account-balancing"
+    },
+    {
+      "provider": "codex",
+      "key": "model_provider",
+      "value": "hedge-proxy",
+      "roles": [
+        "mac"
+      ],
+      "besideHub": true,
+      "plans": [
+        "codex",
+        "both"
+      ],
+      "workflow": "own-account-balancing"
+    },
+    {
+      "provider": "codex",
+      "key": "model_providers.hedge-proxy",
+      "value": {
+        "name": "Hedge CLI proxy",
+        "base_url": "http://127.0.0.1:8317/v1",
+        "wire_api": "responses",
+        "auth": {
+          "command": "/bin/sh",
+          "args": [
+            "-c",
+            "sh \"$HOME/.local/bin/hedge\" cli-proxy key codex"
+          ]
+        }
+      },
+      "roles": [
+        "mac"
+      ],
+      "besideHub": true,
+      "plans": [
+        "codex",
+        "both"
+      ],
+      "workflow": "own-account-balancing"
     }
   ],
   "files": [
@@ -402,22 +458,6 @@
         "hub"
       ],
       "workflow": "boxes"
-    },
-    {
-      "id": "devbox-grants",
-      "command": [
-        "hedge",
-        "box",
-        "grants"
-      ],
-      "schedule": {
-        "every": "1d",
-        "at": "02:47"
-      },
-      "roles": [
-        "hub"
-      ],
-      "workflow": "devbox-tokens"
     },
     {
       "id": "box-restore",
@@ -522,6 +562,29 @@
       ],
       "schedule": {
         "every": "5m"
+      },
+      "roles": [
+        "hub"
+      ],
+      "workflow": "own-account-balancing",
+      "plans": [
+        "claude",
+        "codex",
+        "both"
+      ]
+    },
+    {
+      "id": "cost-report",
+      "command": [
+        "hedge",
+        "cost",
+        "report",
+        "--last",
+        "1"
+      ],
+      "schedule": {
+        "every": "1d",
+        "at": "01:17"
       },
       "roles": [
         "hub"
@@ -746,22 +809,31 @@
         "hub",
         "devbox"
       ]
+    },
+    {
+      "id": "security-models",
+      "run": [
+        "hedge",
+        "security-models",
+        "bind"
+      ],
+      "check": [
+        "hedge",
+        "security-models",
+        "check"
+      ],
+      "workflow": "own-account-balancing",
+      "plans": [
+        "claude",
+        "both"
+      ],
+      "roles": [
+        "hub",
+        "devbox"
+      ]
     }
   ],
   "checks": [
-    {
-      "id": "coder-session",
-      "run": [
-        "hedge",
-        "box",
-        "session"
-      ],
-      "say": "The hub's Coder session expires soon, has expired, or Coder did not answer, so devbox tokens and boxes stop working when it runs out. Run hedge box session on the hub to see which. Most often the fix is coder login <your Coder address> on the hub.",
-      "roles": [
-        "hub"
-      ],
-      "workflow": "devbox-tokens"
-    },
     {
       "id": "cli-proxy-accounts",
       "run": [
@@ -835,6 +907,63 @@
         "both"
       ],
       "workflow": "own-account-balancing"
+    },
+    {
+      "id": "hub-tunnel-proxy",
+      "run": [
+        "sh",
+        "-c",
+        "exit 4"
+      ],
+      "say": "Hub links is off, so this Mac keeps no tunnel to the hub, and Claude Code and Codex here, which use only the hub's model proxy, stop. Turn Hub links on with hedge packs --workflows linked-hub=on, then run hedge apply.",
+      "todo": "Hub links is off, so this Mac keeps no tunnel to the hub, and Claude Code and Codex here, which use only the hub's model proxy, stop. Turn Hub links on with hedge packs --workflows linked-hub=on, then run hedge apply.",
+      "roles": [
+        "mac"
+      ],
+      "besideHub": true,
+      "workflow": "own-account-balancing",
+      "unless": [
+        "linked-hub"
+      ]
+    },
+    {
+      "id": "cli-proxy-mac",
+      "run": [
+        "hedge",
+        "cli-proxy",
+        "check"
+      ],
+      "say": "Claude Code on this Mac does not reach the hub's model proxy, its only route: the proxy does not answer here or refuses this Mac's key, this Mac's settings do not reach it, CLAUDE_CONFIG_DIR is set, an HTTP proxy covers 127.0.0.1, a credential comes ahead of the proxy's key, or a provider switch sends Claude Code to another provider. Run hedge cli-proxy check here to see why, and hedge hub-tunnel doctor to check the forward to the hub.",
+      "todo": "Claude Code on this Mac goes only through the hub's model proxy, and stops until this Mac has a proxy key from the hub and the proxy lists a Claude model. Run hedge cli-proxy check here: it says which is missing, and prints the command that fetches the key from the hub over SSH.",
+      "roles": [
+        "mac"
+      ],
+      "besideHub": true,
+      "plans": [
+        "claude",
+        "both"
+      ],
+      "workflow": "own-account-balancing"
+    },
+    {
+      "id": "cli-proxy-mac-codex",
+      "run": [
+        "hedge",
+        "cli-proxy",
+        "check",
+        "codex"
+      ],
+      "say": "Codex on this Mac goes only through the hub's model proxy, and stops: the proxy does not answer here or refuses this Mac's key, this Mac's settings do not reach it, CODEX_HOME is set, or an HTTP proxy covers 127.0.0.1. Run hedge cli-proxy check codex here to see why, and hedge hub-tunnel doctor to check the forward to the hub.",
+      "todo": "Codex on this Mac goes only through the hub's model proxy, and stops until this Mac has a proxy key from the hub and the proxy lists a Codex model. Run hedge cli-proxy check codex here: it says which is missing, and prints the command that fetches the key from the hub over SSH.",
+      "roles": [
+        "mac"
+      ],
+      "besideHub": true,
+      "plans": [
+        "codex",
+        "both"
+      ],
+      "workflow": "own-account-balancing"
     }
   ],
   "subcommands": {
@@ -862,6 +991,10 @@
       "bind",
       "check"
     ],
+    "security-models": [
+      "bind",
+      "check"
+    ],
     "cli-proxy": [
       "plan",
       "install",
@@ -872,6 +1005,7 @@
       "connect",
       "disconnect",
       "check",
+      "key",
       "remove",
       "left"
     ],
@@ -922,7 +1056,8 @@
     "cost": [
       "collect",
       "sessions",
-      "report"
+      "report",
+      "prs"
     ]
   }
 }

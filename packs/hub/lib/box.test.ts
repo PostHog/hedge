@@ -7,7 +7,7 @@ import { spawnAsync } from "../../../src/testing/spawn.ts";
 import { claimScript, isIdle, nightly, nightlySteps, recycleScript, refreshPool, release, saveToken, setUpScript, spawn, startBox, sweep, threads, unfinishedThreads } from "./box.ts";
 import { boxCommand, type BoxDeps } from "./box-command.ts";
 import { LockBusy, lockBox } from "./box-lock.ts";
-import type { Box } from "./coder.ts";
+import type { Box } from "../../coder/lib/coder.ts";
 import { link, restoreForwards } from "./links.ts";
 import type { Machine } from "./machine.ts";
 import { poolFile, pooled } from "./pool.ts";

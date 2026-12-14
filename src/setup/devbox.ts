@@ -569,8 +569,8 @@ export async function listInProfile(profileDir: string | undefined, host: string
   await pullProfile(profileDir);
   const profile = await loadProfile(profileDir);
   const devboxes = profile.devboxes?.includes(host) ? profile.devboxes : [...(profile.devboxes ?? []), host];
-  await saveAnswers(profileDir, { devboxes }, { push: true });
-  return profile.hub;
+  await saveAnswers(profileDir, { devboxes }, { push: true, decidedOn: { profile } });
+  return (await loadProfile(profileDir)).hub;
 }
 
 /** Has the hub take the new node before the node applies its profile, so the hub serves the node's credentials, and its disk watch and tunnels include it. */

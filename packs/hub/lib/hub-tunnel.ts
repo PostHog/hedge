@@ -5,12 +5,12 @@ import { gatewayPort, localGatewayUrl, readGatewayClient, saveGatewayClient, typ
 import type { Run } from "../../mcp-gateway/lib/hub.ts";
 import { forwardArgs } from "../../../src/hub/ssh.ts";
 import { validHost } from "../../../src/profile/profile.ts";
-import { relayPortOf } from "./run.ts";
+import { proxyPort, relayPortOf } from "./run.ts";
 
 export type MacTunnelMode = "plan" | "install" | "doctor" | "remove" | "left";
 export type MacTunnel = {
-  /** gateway: the MCP gateway's workflow is on. httpsHost: hub HTTPS is on, and the browser reaches it through the relay port. node: the hub's SSH name, while the profile lists this Mac as a darwin member beside its hub. */
-  home: string; platform: NodeJS.Platform; uid: number; alias: string; relayPort: number; gateway: boolean; httpsHost?: string; coder?: string; node?: string;
+  /** gateway: the MCP gateway's workflow is on. proxy: own-account balancing is on, so this Mac's agents use the hub's model proxy. httpsHost: hub HTTPS is on, and the browser reaches it through the relay port. node: the hub's SSH name, while the profile lists this Mac as a darwin member beside its hub. */
+  home: string; platform: NodeJS.Platform; uid: number; alias: string; relayPort: number; gateway: boolean; proxy: boolean; httpsHost?: string; coder?: string; node?: string;
   run: Run; fetch: Fetch; sleep(ms: number): Promise<void>; print(line: string): void;
 };
 type Transport = { via: "ssh"; hub: string } | { via: "coder" };
@@ -90,9 +90,9 @@ export function gatewayOn(profile: { packs?: unknown; workflows?: unknown }): bo
   return (packs.includes("mcp-gateway") || packs.includes("hub")) && workflows["mcp-gateway"] !== false;
 }
 
-/** The hub ports this Mac forwards: the MCP gateway's while it is on, and the relay while hub HTTPS sends the browser through it. */
+/** The hub ports this Mac forwards: the MCP gateway's while it is on, the model proxy's while own-account balancing is on, and the relay while hub HTTPS sends the browser through it. */
 function forwardedPorts(mac: MacTunnel): number[] {
-  return [...(mac.gateway ? [gatewayPort] : []), ...(mac.httpsHost ? [relayPortOf(mac.relayPort)] : [])];
+  return [...(mac.gateway ? [gatewayPort] : []), ...(mac.proxy ? [proxyPort] : []), ...(mac.httpsHost ? [relayPortOf(mac.relayPort, mac.proxy)] : [])];
 }
 
 export async function hubTunnel(mode: MacTunnelMode, mac: MacTunnel): Promise<number> {
@@ -114,7 +114,7 @@ export async function hubTunnel(mode: MacTunnelMode, mac: MacTunnel): Promise<nu
   if (mode === "install") await install(mac, wanted, domain, loaded);
   else await requireInstalled(mac.home, [wanted], marker, "hub tunnel", "hedge hub-tunnel install");
   if (!(await loaded())) throw new Error("The launch agent is not loaded. Run hedge hub-tunnel install.");
-  for (let attempt = 1; mac.gateway && !(await answers(mac)); attempt++) {
+  for (let attempt = 1; mac.gateway && !(await gatewayAnswers(mac)); attempt++) {
     if (attempt === healthTries) throw new Error(`127.0.0.1:${gatewayPort} does not reach the MCP gateway on ${transport.via === "ssh" ? transport.hub : mac.alias}. Check ~/Library/Logs/hedge-hub-tunnel.log, and ${transport.via === "ssh" ? `check that ssh -o BatchMode=yes ${transport.hub} true connects` : "run coder login if the session expired"}.`);
     await mac.sleep(1000);
   }
@@ -186,7 +186,4 @@ async function install(mac: MacTunnel, wanted: Managed, domain: string, loaded: 
   }
 }
 
-async function answers(mac: MacTunnel) {
-  const response = await mac.fetch(`http://127.0.0.1:${gatewayPort}/health`, { signal: AbortSignal.timeout(5000) }).catch(() => undefined);
-  return response?.ok === true;
-}
+const gatewayAnswers = async (mac: MacTunnel) => (await mac.fetch(`http://127.0.0.1:${gatewayPort}/health`, { signal: AbortSignal.timeout(5000) }).catch(() => undefined))?.ok === true;

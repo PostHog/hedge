@@ -1,73 +1,65 @@
 import { randomBytes } from "node:crypto";
-import type { Counts, SignInOutcome } from "./counts.ts";
+import type { Counts } from "./counts.ts";
 import { credentialClaims, fingerprintOf, issueCredential } from "./credential.ts";
+import { sharedUserScopes } from "./scopes.ts";
 import { sealToken } from "./seal.ts";
-import { sendFrame, toBase64Url, type FrameSocket, type HubRegistration, type SealedToken } from "./wire.ts";
-import { isSameCode, pairingCode } from "./words.ts";
+import { sendFrame, toBase64Url, type FrameSocket, type HubRegistration, type SealedToken, type SignInFailure, codeTries, failureRefusal } from "./wire.ts";
+import { isSameCode, pairingCode } from "./code.ts";
+import { codePage, failurePage, pairAgain, type Refusal } from "./page.ts";
+import type { Person } from "./routes.ts";
+import { registrationSourceOf } from "./source-limit.ts";
 
 const registrationMs = 10 * 60_000;
 const pendingLimit = 100;
-const codeTries = 5;
+const registrationLimits = { perSource: 3, sparedMs: 2 * 60_000 };
 const exchangeTimeoutMs = 8_000;
 
-export type SlackAppConfig = { clientId: string; clientSecret: string; redirectUri: string; userScopes: string[]; apiBase?: string };
-export type Allowlist = { team: string; users: string[] };
+export type SlackAppConfig = { clientId: string; clientSecret: string; redirectUri: string; apiBase?: string };
 
-type SignedIn = { team: string; user: string; token: SealedToken; code: string[] };
-type Registration = HubRegistration & { socket: FrameSocket; expiresAt: number; triesLeft: number; exchange?: AbortController; signedIn?: SignedIn };
+type SignedIn = { team: string; user: string; token: SealedToken; code: string };
+type Registration = HubRegistration & { socket: FrameSocket; source: string; startedAt: number; expiresAt: number; triesLeft: number; exchange?: AbortController; signedIn?: SignedIn };
 type Grant = { team: string; user: string; token: string; scopes: unknown };
 type OAuthAccess = { ok?: boolean; team?: { id?: unknown }; authed_user?: { id?: unknown; scope?: unknown; access_token?: unknown; token_type?: unknown } };
 type After = (ms: number, run: () => void) => unknown;
-type PairingOptions = { slackApp: SlackAppConfig; allow: Allowlist; credentialKey: string; now: () => number; after: After; counts: Counts; nextGeneration: () => number };
+type PairingOptions = { slackApp: SlackAppConfig; team: string; credentialKey: string; now: () => number; monotonic: () => number; after: After; counts: Counts; issueGeneration: (person: Person) => Promise<number>; paired: (person: Person, label: string) => void };
 
 const isSameScopeSet = (granted: string, wanted: string[]) => {
   const scopes = new Set(granted.split(","));
   return scopes.size === new Set(wanted).size && wanted.every((scope) => scopes.has(scope));
 };
 
-export const isAllowed = (allow: Allowlist, person: { team: string; user: string }) => person.team === allow.team && allow.users.includes(person.user);
+const spentLink: Refusal = { cause: "This sign-in link is no longer valid: it was used already, or its 10 minutes ran out.", next: pairAgain };
 
-function page(status: number, body: string) {
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Hedge Slack sign-in</title></head><body>${body}</body></html>`;
-  const headers = { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "content-security-policy": "default-src 'none'", "x-frame-options": "DENY" };
-  return new Response(html, { status, headers });
-}
+const spentLinkPage = () => failurePage(400, spentLink);
 
-const codePage = (label: string, code: string[]) =>
-  page(
-    200,
-    [
-      "<h1>Signed in to Slack</h1>",
-      `<p>hedge slack-trigger pair on <strong>${Bun.escapeHTML(label)}</strong> asked for this sign-in. Type these six words into it:</p>`,
-      `<p id="code">${code.join(" ")}</p>`,
-      "<p>Type these only into the <code>hedge slack-trigger pair</code> you started yourself; never send them to anyone.</p>",
-    ].join(""),
-  );
-
-const failurePage = (status: number, message: string) => page(status, `<h1>Sign-in failed</h1><p>${message}</p>`);
-const spentLinkPage = () => failurePage(400, "This sign-in link is no longer valid. Run hedge slack-trigger pair again.");
-
-export function createPairing({ slackApp, allow, credentialKey, now, after, counts, nextGeneration }: PairingOptions) {
+export function createPairing({ slackApp, team: allowedTeam, credentialKey, now, monotonic, after, counts, issueGeneration, paired }: PairingOptions) {
+  const finishing = new Set<string>();
   const registrations = new Map<string, Registration>();
 
   const isLive = (state: string, registration: Registration) => registrations.get(state) === registration && registration.expiresAt > now();
-  const end = (state: string) => {
+  const end = (state: string, ended?: SignInFailure) => {
     const registration = registrations.get(state);
     if (!registration) return;
     registrations.delete(state);
     registration.exchange?.abort();
-    sendFrame(registration.socket, { type: "code-refused", triesLeft: 0 });
+    sendFrame(registration.socket, { type: "code-refused", triesLeft: 0, ...(ended ? { ended } : {}) });
     registration.socket.close(1000, "registration ended");
   };
   const endExpired = () => {
     for (const [state, registration] of registrations) if (registration.expiresAt <= now()) end(state);
   };
-  const makeRoom = () => {
+  const isSpared = (registration: Registration) => registration.exchange !== undefined || monotonic() - registration.startedAt < registrationLimits.sparedMs;
+  const hasRoomFor = (source: string) => [...registrations.values()].filter((registration) => registration.source === source).length < registrationLimits.perSource;
+  const makeRoom = (source: string) => {
     endExpired();
+    if (!hasRoomFor(source)) return false;
     if (registrations.size < pendingLimit) return true;
-    const waiting = [...registrations].find(([, registration]) => !registration.signedIn && !registration.exchange);
+    const waiting = [...registrations].find(([, registration]) => !isSpared(registration));
     if (waiting) end(waiting[0]);
     return waiting !== undefined;
+  };
+  const endOtherSignIns = (state: string, { team, user }: SignedIn) => {
+    for (const [other, registration] of registrations) if (other !== state && registration.signedIn?.team === team && registration.signedIn.user === user) end(other);
   };
 
   const exchange = async (code: string, signal: AbortSignal): Promise<Grant | "busy" | "slow" | undefined> => {
@@ -92,33 +84,36 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, coun
     return exchange(code, controller.signal).catch(() => (controller.signal.aborted ? "slow" : undefined));
   };
 
-  type Refusal = { outcome: SignInOutcome; page: Response };
-  const refused = (outcome: SignInOutcome, status: number, message: string): Refusal => ({ outcome, page: failurePage(status, message) });
+  type Refused = { outcome: SignInFailure; page: Response };
+  const wrongWorkspace = { cause: "The Slack account you signed in with belongs to another Slack workspace than the shared Hedge app.", next: `Sign in with your account in the workspace that has the shared Hedge app. ${pairAgain}` };
+  const refused = (outcome: SignInFailure, status: number): Refused => ({ outcome, page: failurePage(status, outcome === "notAllowed" ? wrongWorkspace : failureRefusal(outcome, pairAgain)) });
 
-  const signedInWith = async (registration: Registration, code: string): Promise<SignedIn | Refusal> => {
+  const signedInWith = async (registration: Registration, code: string): Promise<SignedIn | Refused> => {
     const grant = await exchangeFor(registration, code);
-    if (grant === "busy") return refused("slackBusy", 503, "Slack is busy. Run hedge slack-trigger pair again in a minute.");
-    if (grant === "slow") return refused("slackSlow", 504, "Slack took too long to answer. Run hedge slack-trigger pair again.");
-    if (!grant) return refused("slackUnconfirmed", 502, "Slack did not confirm the sign-in. Run hedge slack-trigger pair again.");
-    if (!isAllowed(allow, grant)) return refused("notAllowed", 403, "This Slack account may not use this app yet. Sign in with an account that may use it, and run hedge slack-trigger pair again.");
-    if (typeof grant.scopes !== "string" || !isSameScopeSet(grant.scopes, slackApp.userScopes)) return refused("otherScopes", 403, "Slack granted this app other permissions than it asks for. Remove the app from your Slack account's apps, then run hedge slack-trigger pair again.");
+    if (grant === "busy") return refused("slackBusy", 503);
+    if (grant === "slow") return refused("slackSlow", 504);
+    if (!grant) return refused("slackUnconfirmed", 502);
+    if (grant.team !== allowedTeam) return refused("notAllowed", 403);
+    if (typeof grant.scopes !== "string" || !isSameScopeSet(grant.scopes, sharedUserScopes)) return refused("otherScopes", 403);
     const token = await sealToken(registration.encryptionKey, grant.token).catch(() => undefined);
-    if (!token) return refused("unsealable", 400, "hedge slack-trigger pair sent a key the router cannot seal to. Run hedge slack-trigger pair again.");
+    if (!token) return refused("unsealable", 400);
     return { team: grant.team, user: grant.user, token, code: pairingCode() };
   };
 
   return {
-    register(socket: FrameSocket, hub: HubRegistration) {
-      if (!makeRoom()) {
+    register(socket: FrameSocket, hub: HubRegistration, address: string) {
+      const source = registrationSourceOf(address);
+      if (source === undefined || !makeRoom(source)) {
         sendFrame(socket, { type: "code-refused", triesLeft: 0 });
         socket.close(1000, "registration ended");
         return undefined;
       }
       const state = toBase64Url(randomBytes(32));
       const expiresAt = now() + registrationMs;
-      registrations.set(state, { ...hub, socket, expiresAt, triesLeft: codeTries });
+      registrations.set(state, { ...hub, socket, source, startedAt: monotonic(), expiresAt, triesLeft: codeTries });
+      counts.add("pairingsStarted");
       const signInUrl = new URL("https://slack.com/oauth/v2/authorize");
-      signInUrl.search = new URLSearchParams({ client_id: slackApp.clientId, user_scope: slackApp.userScopes.join(","), redirect_uri: slackApp.redirectUri, state, team: allow.team }).toString();
+      signInUrl.search = new URLSearchParams({ client_id: slackApp.clientId, user_scope: sharedUserScopes.join(","), redirect_uri: slackApp.redirectUri, state, team: allowedTeam }).toString();
       sendFrame(socket, { type: "registered", signInUrl: signInUrl.href, expiresAt: new Date(expiresAt).toISOString() });
       return state;
     },
@@ -130,32 +125,39 @@ export function createPairing({ slackApp, allow, credentialKey, now, after, coun
       if (!isLive(state, registration)) return end(state), spentLinkPage();
       if (registration.exchange) return spentLinkPage();
       const code = query.get("code");
-      const outcome = code ? await signedInWith(registration, code) : refused("declined", 400, "Slack did not sign you in. Run hedge slack-trigger pair again.");
+      const outcome = code ? await signedInWith(registration, code) : refused("declined", 400);
       if (!isLive(state, registration)) return end(state), spentLinkPage();
-      if ("page" in outcome) return end(state), counts.signIn(outcome.outcome), outcome.page;
+      if ("page" in outcome) return end(state, outcome.outcome), counts.signIn(outcome.outcome), outcome.page;
       counts.signIn("signedIn");
       registration.signedIn = outcome;
+      endOtherSignIns(state, outcome);
       return codePage(registration.label, outcome.code);
     },
-    code(state: string, typed: string) {
+    async code(state: string, pasted: string) {
       const registration = registrations.get(state);
       if (!registration) return;
       if (!isLive(state, registration)) return end(state);
       const { signedIn, socket } = registration;
-      if (!signedIn) return sendFrame(socket, { type: "code-refused", triesLeft: registration.triesLeft });
-      if (!isSameCode(signedIn.code, typed)) {
+      if (!signedIn) return sendFrame(socket, { type: "code-refused", triesLeft: registration.triesLeft, pending: true });
+      if (!isSameCode(signedIn.code, pasted)) {
         registration.triesLeft -= 1;
         if (registration.triesLeft === 0) return end(state);
         return sendFrame(socket, { type: "code-refused", triesLeft: registration.triesLeft });
       }
       registrations.delete(state);
+      finishing.add(state);
       const { team, user, token } = signedIn;
-      const credential = issueCredential(credentialKey, credentialClaims({ team, user, fingerprint: fingerprintOf(registration.signingKey), generation: nextGeneration() }, now()));
+      const generation = await issueGeneration({ team, user }).catch(() => undefined);
+      if (!finishing.delete(state)) return;
+      if (generation === undefined) return socket.close(1011, "store");
+      const credential = issueCredential(credentialKey, credentialClaims({ team, user, fingerprint: fingerprintOf(registration.signingKey), generation }, now()));
       counts.signIn("paired");
       sendFrame(socket, { type: "paired", team, user, token, credential });
       socket.close(1000, "paired");
+      paired({ team, user }, registration.label);
     },
     forget(state: string) {
+      finishing.delete(state);
       registrations.get(state)?.exchange?.abort();
       registrations.delete(state);
     },

@@ -146,7 +146,8 @@ describe("the library's upstream from before the Context library pack joined Mem
     expect(await installed.exited).toBe(0);
     const current = JSON.parse(readFileSync(declaration(home), "utf8"));
     writeFileSync(declaration(home), JSON.stringify({ ...current, script: join(engine, "packs/context-library/mcp/main.ts") }, null, 2));
-    await changeLedger(home, "steps", "context-library/context-upstream", { pack: "context-library", id: upstream.id, check: upstream.check, undo: upstream.undo });
+    const origin = { trustClass: "engine" as const, repoKey: "github:posthog/hedge", commitSha: "" };
+    await changeLedger(home, "steps", "context-library/context-upstream", { pack: "context-library", id: upstream.id, check: upstream.check, undo: upstream.undo, origin });
     const hedge = async (args: string[]) => {
       const child = Bun.spawn(["sh", join(engine, "hedge"), ...args, "--profile", profile], { stdout: "pipe", stderr: "pipe", env: launcherEnv(home) });
       const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
@@ -167,7 +168,7 @@ describe("the library's upstream from before the Context library pack joined Mem
       expect(readFileSync(ledgerFile(home), "utf8")).toBe(before);
     };
     await previews();
-    await changeLedger(home, "steps", "memory/context-upstream", { pack: "memory", id: upstream.id, check: upstream.check, undo: upstream.undo });
+    await changeLedger(home, "steps", "memory/context-upstream", { pack: "memory", id: upstream.id, check: upstream.check, undo: upstream.undo, origin: { trustClass: "engine", repoKey: "github:posthog/hedge", commitSha: "" } });
     await previews();
     expect((await hedge(["apply"])).code).toBe(0);
     expect(existsSync(declaration(home))).toBe(false);

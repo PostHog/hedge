@@ -10,7 +10,8 @@ export type T3CliResult = { status: number | null; stdout: string; stderr?: stri
 export type SpawnT3Cli = (command: string, args: string[], options: { encoding: "utf8"; env: NodeJS.ProcessEnv; timeout: number }) => {
   status: number | null; stdout: string; stderr: string; signal?: string | null; error?: Error & { code?: string };
 };
-export type RunT3Cli = (server: T3Server, args: string[]) => T3CliResult;
+export type RunT3CliSync = (server: T3Server, args: string[]) => T3CliResult;
+export type RunT3Cli = (server: T3Server, args: string[]) => T3CliResult | Promise<T3CliResult>;
 
 const scriptArg = /^(\/.*?\.[cm]?js)(?:\s|$)/;
 const orchestrationProtocol = "2";
@@ -87,7 +88,7 @@ function scriptArgs(candidate: string): string[] {
 
 const defaultCliTimeoutMs = 10_000;
 
-export function t3CliRunner({ timeoutMs = defaultCliTimeoutMs, spawn = spawnSync as SpawnT3Cli }: { timeoutMs?: number; spawn?: SpawnT3Cli } = {}): RunT3Cli {
+export function t3CliRunner({ timeoutMs = defaultCliTimeoutMs, spawn = spawnSync as SpawnT3Cli }: { timeoutMs?: number; spawn?: SpawnT3Cli } = {}): RunT3CliSync {
   return (server, argv) => {
     const { command, args } = server.cli;
     const env = args.length ? { ...process.env, ELECTRON_RUN_AS_NODE: "1" } : process.env;
@@ -98,7 +99,49 @@ export function t3CliRunner({ timeoutMs = defaultCliTimeoutMs, spawn = spawnSync
   };
 }
 
-export const runT3Cli: RunT3Cli = t3CliRunner();
+export const runT3Cli = t3CliRunner();
+
+export type SpawnT3CliAsync = (argv: string[], env: NodeJS.ProcessEnv) => { stdout: ReadableStream<Uint8Array>; stderr: ReadableStream<Uint8Array>; exited: Promise<number>; kill(signal?: number | NodeJS.Signals): void };
+export type CliTimer = (fire: () => void, ms: number) => () => void;
+
+const spawnAsync: SpawnT3CliAsync = (argv, env) => Bun.spawn(argv, { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+const realCliTimer: CliTimer = (fire, ms) => {
+  const timer = setTimeout(fire, ms);
+  return () => clearTimeout(timer);
+};
+
+export function t3CliRunnerAsync({ timeoutMs = defaultCliTimeoutMs, spawn = spawnAsync, timer = realCliTimer }: { timeoutMs?: number; spawn?: SpawnT3CliAsync; timer?: CliTimer } = {}): RunT3Cli {
+  return async (server, argv) => {
+    const { command, args } = server.cli;
+    const env = args.length ? { ...process.env, ELECTRON_RUN_AS_NODE: "1" } : process.env;
+    let child: ReturnType<SpawnT3CliAsync>;
+    try {
+      child = spawn([command, ...args, ...argv], env);
+    } catch (error) {
+      return { status: null, stdout: "", error: (error as Error).message };
+    }
+    let timedOut = false;
+    const cancel = timer(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, timeoutMs);
+    try {
+      const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+      if (timedOut) return { status: null, stdout, ...(stderr ? { stderr } : {}), error: `timed out after ${timeoutMs} ms` };
+      return { status: code, stdout, ...(stderr ? { stderr } : {}) };
+    } finally {
+      cancel();
+    }
+  };
+}
+
+export const runT3CliAsync = t3CliRunnerAsync();
+
+export function t3CliExit(result: T3CliResult): string {
+  if (result.error?.startsWith("timed out")) return "timed out";
+  if (result.status !== null) return `exit ${result.status}`;
+  return "did not run";
+}
 
 export function t3CliFailure(result: T3CliResult): string {
   if (result.error) return result.error;

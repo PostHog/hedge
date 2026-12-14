@@ -1,0 +1,12 @@
+{
+  "request": {
+    "tool": "slack_read_thread",
+    "args": {
+      "channel_id": "C0MISSING",
+      "message_ts": "1795513600.565209"
+    }
+  },
+  "status": 200,
+  "contentType": "text/event-stream",
+  "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"execution_failed: channel_not_found\\n\\nThe channel could not be found. It may not exist, may be in a different workspace than your app is installed on, or your app may lack permission to access it. Verify the channel ID is correct and belongs to a workspace where your app is installed. Do not retry with the same channel ID unless the underlying issue is resolved.\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+}

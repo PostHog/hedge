@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { isolateGit, tempDirs } from "../testing/git.ts";
+import { git, isolateGit, tempDirs } from "../testing/git.ts";
 import { profilePath } from "./profile.ts";
 import { fakeMachine, hedgeSetup, machineFile, pushedAnswers, savedAnswers } from "./testing.ts";
 
@@ -19,7 +19,7 @@ describe("hedge setup questions", () => {
     expect(result.code).toBe(0);
     expect(result.output).toContain("Hedge setup · 1 of 11 · about 16 min left");
     expect(result.output).toContain("Hedge setup · 4 of 11 · about 10 min left");
-    expect(result.output).toContain("  1) Everyday  Quality gates, Orchestration, Communication, Memory (default)");
+    expect(result.output).toContain("  1) Recommended  Quality gates, Orchestration, Communication, Memory (default)\n  2) One by one\n");
     expect(result.output).toContain("  ✓ Claude and ChatGPT");
     expect(machine(home)).toEqual({
       schema: 1,
@@ -27,6 +27,7 @@ describe("hedge setup questions", () => {
       os: "linux",
       name: hostname(),
       profileDir: profilePath(home),
+      profileSource: { repoKey: "github:nora/nora-hedge", destination: "github:nora/nora-hedge", branch: "main" },
       devboxes: [],
       setup: { done: ["bootstrap", "github", "packs", "plans", "profile", "apply", "devbox", "claude", "apply-codex", "chatgpt", "check"] },
     });
@@ -75,17 +76,17 @@ describe("hedge setup questions", () => {
 
   test("Ctrl-C keeps every answer, and a rerun picks up at the next question", async () => {
     const home = temp.make("home-");
-    const stopped = await hedgeSetup(home, [], ["2"]);
+    const stopped = await hedgeSetup(home, [], ["1"]);
     expect(stopped.code).toBe(130);
     expect(stopped.output).toEndWith("Stopped. Run hedge setup again to pick up at Your AI plans.");
-    expect(machine(home).setup).toEqual({ done: ["bootstrap", "github", "packs"], draft: { packs: ["pull-requests"], workflows: {} } });
+    expect(machine(home).setup).toEqual({ done: ["bootstrap", "github", "packs"], draft: { packs: ["pull-requests", "orchestration", "communication", "memory"], workflows: {} } });
 
     const resumed = await hedgeSetup(home, [], ["3", ""]);
     expect(resumed.code).toBe(0);
     expect(resumed.output).toContain("Welcome back. 3 of 11 done, picking up at Your AI plans.");
     expect(resumed.prompts).toHaveLength(2);
     expect(machine(home).setup).toEqual({ done: ["bootstrap", "github", "packs", "plans", "profile", "apply", "devbox", "chatgpt", "check"] });
-    expect(savedAnswers(home)).toMatchObject({ packs: ["pull-requests"], workflows: {}, plan: "codex" });
+    expect(savedAnswers(home)).toMatchObject({ packs: ["pull-requests", "orchestration", "communication", "memory"], workflows: {}, plan: "codex" });
   });
 
   test("keeps picks carried from the page with one key, or changes them with e", async () => {
@@ -99,25 +100,25 @@ describe("hedge setup questions", () => {
     expect(savedAnswers(home)).toMatchObject({
       settings: { "pull-requests.reviewCeiling": 3 },
       packs: ["pull-requests", "orchestration", "communication", "integrations", "memory", "guards"],
-      workflows: { "quality-loop": true, "signal-loop": true },
+      workflows: {},
       plan: "claude",
     });
 
     const other = temp.make("home-");
-    const changed = await hedgeSetup(other, args, ["e", "2", ""]);
+    const changed = await hedgeSetup(other, args, ["e", "1", ""]);
     expect(changed.code).toBe(0);
-    expect(savedAnswers(other)).toMatchObject({ packs: ["pull-requests"], workflows: {} });
+    expect(savedAnswers(other)).toMatchObject({ packs: ["pull-requests", "orchestration", "communication", "memory"], workflows: {} });
   });
 
   test("picks packs one by one", async () => {
     const home = temp.make("home-");
-    const result = await hedgeSetup(home, [], ["4", "y", "n", "", "y", "n", "n", "n", "n", "n", "n", "n", "", ""]);
+    const result = await hedgeSetup(home, [], ["2", "y", "n", "", "y", "n", "n", "n", "n", "n", "n", "n", "n", "", ""]);
     expect(result.code).toBe(0);
     expect(savedAnswers(home).packs).toEqual(["pull-requests", "communication", "memory"]);
     expect(result.output).toContain("The hub links your boxes");
 
     const needs = temp.make("home-");
-    const picked = await hedgeSetup(needs, [], ["4", "n", "y", "n", "n", "n", "n", "n", "n", "n", "n", "n", "", ""]);
+    const picked = await hedgeSetup(needs, [], ["2", "n", "y", "n", "n", "n", "n", "n", "n", "n", "n", "n", "n", "", ""]);
     expect(picked.output).toContain("  Orchestration needs Quality gates, so it is on too.");
     expect(savedAnswers(needs).packs).toEqual(["orchestration", "pull-requests"]);
   });
@@ -130,20 +131,17 @@ describe("hedge setup questions", () => {
     expect(missing.code).toBe(2);
     expect(missing.prompts).toEqual([]);
     expect(missing.output).toContain("hedge setup --non-interactive needs these answers and sign-ins. Add the answers to the command and run it again:");
-    expect(missing.output).toContain("  --set orchestration.loops=<value>");
-    expect(missing.output).toContain("  --set orchestration.digestProject=<value>");
-    expect(missing.output).toContain("  --set orchestration.ledgerRepo=<value>");
     expect(missing.output).toContain("  --set slack.userId=<value>");
-    expect(missing.output).not.toContain("memory.repo");
+    for (const key of ["orchestration.loops", "orchestration.digestProject", "orchestration.ledgerRepo", "memory.repo"]) expect(missing.output).not.toContain(key);
     expect(machine(home).setup.done).toEqual(["bootstrap", "github", "packs", "plans"]);
     expect(machine(home).profileDir).toBeUndefined();
 
-    const sets = ["--set", `orchestration.loops=${JSON.stringify([{ project: "~/code/app", qualityArea: "src/api" }])}`, "--set", "orchestration.digestProject=~/code/app", "--set", "orchestration.ledgerRepo=me/ledger", "--set", "slack.userId=U012ABCDEF"];
-    const answered = await hedgeSetup(home, ["--non-interactive", "--preset", "everything", ...sets]);
+    const sets = ["--set", "slack.userId=U012ABCDEF"];
+    const answered = await hedgeSetup(home, ["--non-interactive", "--preset", "everything", "--workflows", "page-owner=off", ...sets]);
     expect(answered.code).toBe(0);
     expect(answered.prompts).toEqual([]);
     expect(answered.output).toContain("Set up this machine");
-    expect(savedAnswers(home).settings).toEqual({ "orchestration.loops": [{ project: "~/code/app", qualityArea: "src/api" }], "orchestration.digestProject": "~/code/app", "orchestration.ledgerRepo": "me/ledger", "slack.userId": "U012ABCDEF", "context.repo": "nora/nora-hedge" });
+    expect(savedAnswers(home).settings).toEqual({ "slack.userId": "U012ABCDEF", "context.repo": "nora/nora-hedge" });
   });
 
   test("--non-interactive names the command that starts each sign-in it cannot wait for, so an agent can run it", async () => {
@@ -240,5 +238,29 @@ describe("hedge setup questions", () => {
     const again = await hedgeSetup(home, ["--set", "pull-requests.reviewCeiling=5"]);
     expect(again.code).toBe(0);
     expect((await pushedAnswers(home)).settings).toEqual({ "pull-requests.reviewCeiling": 5 });
+  });
+
+  test("rerunning setup without a saved profileSource reads it from the profile checkout, saves it, and skips third-party sources", async () => {
+    const home = temp.make("home-");
+    expect((await hedgeSetup(home, ["--non-interactive", "--preset", "starter"])).code).toBe(0);
+    const saved = machine(home);
+    const { profileSource: _omitted, ...legacy } = saved;
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ ...legacy, setup: { done: legacy.setup.done.filter((step: string) => step !== "check") } }, null, 2) + "\n");
+    const answersPath = join(profilePath(home), "hedge.json");
+    const answers = JSON.parse(readFileSync(answersPath, "utf8"));
+    const ownRef = { name: "mine", repo: "nora/nora-hedge", ref: "main" };
+    const thirdPartyRef = { name: "outsider", repo: "outsider/tools", ref: "a".repeat(40) };
+    writeFileSync(answersPath, JSON.stringify({ ...answers, sources: [...(answers.sources ?? []), ownRef, thirdPartyRef] }, null, 2) + "\n");
+    git(profilePath(home), "add", "hedge.json");
+    git(profilePath(home), "commit", "-m", "add sources");
+    git(profilePath(home), "push");
+    const fetched: string[] = [];
+    const rerun = await hedgeSetup(home, ["--non-interactive", "--preset", "starter"], [], fakeMachine(home), async (ref) => {
+      fetched.push(`${ref.name}:${ref.ref}`);
+      return { ref, error: "offline" };
+    });
+    expect(rerun.code).toBe(0);
+    expect(fetched).toEqual(["mine:refs/heads/main"]);
+    expect(machine(home).profileSource).toEqual(saved.profileSource);
   });
 });
