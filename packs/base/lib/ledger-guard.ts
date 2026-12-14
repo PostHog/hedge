@@ -1143,8 +1143,9 @@ function hedgeArgsAt(command: Command, globOpts: GlobOptions): number | "dynamic
 function expandsLedgerCall(command: Command, globOpts: GlobOptions): boolean {
   const at = hedgeArgsAt(command, globOpts);
   if (at === undefined) return false;
-  if (at === "dynamic") return command.args.some((arg) => arg.includes("ledger"));
-  if (command.args[at] === "slack-trigger" && (dynamicArg(command, at + 1) || ["launch", "send"].includes(command.args[at + 1]!))) return true;
+  const serviceCall = (index: number) => command.args[index] === "slack-trigger" && (dynamicArg(command, index + 1) || ["launch", "send"].includes(command.args[index + 1]!));
+  if (at === "dynamic") return command.args.some((arg, index) => arg.includes("ledger") || serviceCall(index));
+  if (serviceCall(at)) return true;
   return dynamicArg(command, at) || (command.args[at] === "source" && dynamicArg(command, at + 1));
 }
 

@@ -330,3 +330,14 @@ test("checking a Slack stack reads the base branch once across proof and approva
   expect(refusal?.hookSpecificOutput.permissionDecisionReason).toContain("merge card");
   expect(reads).toBe(1);
 });
+
+test("when ancestry is unavailable the Base hook accepts only a current card in this thread", async () => {
+  const threads = async () => { throw new Error("T3 is unavailable"); };
+  const approved = card(mergeCardQuestion(ref, head));
+  for (const call of [direct, enqueue]) {
+    const check = (ledger: LedgerEvent[]) => slackMergeGate(call, { ...where({ ledger, mode: "full" }), intent, threads });
+    expect(await check([])).toBeDefined();
+    expect(await check([approved])).toBeUndefined();
+    expect(await check([card(mergeCardQuestion(ref, lowerHead))])).toBeDefined();
+  }
+});

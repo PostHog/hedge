@@ -20,7 +20,9 @@ const call = (tool_name: string, tool_input: Record<string, unknown>, cwd = "/")
 const bash = (command: string, cwd = "/") => call("Bash", { command }, cwd);
 const patch = (...lines: string[]) => ["*** Begin Patch", ...lines, "*** End Patch"].join("\n");
 test("only the Slack service can run the node launch and follow-up commands", async () => {
-  for (const action of ["launch", "send"]) expect(await refusalOf(bash("hedge slack-trigger " + action))).toBeDefined();
+  for (const action of ["launch", "send"]) {
+    for (const cli of ["hedge", "$cli", "env $cli"]) expect(await refusalOf(bash(`${cli} slack-trigger ${action}`))).toBeDefined();
+  }
   expect(await refusalOf(bash("hedge slack-trigger check"))).toBeUndefined();
 });
 

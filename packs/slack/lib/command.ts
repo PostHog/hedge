@@ -145,7 +145,7 @@ export async function slackTrigger(args: string[], deps: SlackCommandDeps): Prom
   const flagged = rest.length === 1 && ((mode === "pair" && rest[0] === "--agent") || (mode === "send" && rest[0] === openOnlyFlag));
   const agent = flagged && mode === "pair";
   if ((rest.length && !flagged) || !["pair", "check", "launch", "title", "send"].includes(mode)) return deps.print(usage), 2;
-  if ((mode === "launch" || mode === "send") && deps.env?.T3CODE_THREAD_ID) return deps.print("Only the Slack listener can launch or resume a Slack thread."), 1;
+  if ((mode === "launch" || mode === "send") && deps.env?.T3CODE_THREAD_ID !== undefined) return deps.print("Only the Slack listener can launch or resume a Slack thread."), 1;
   if (mode === "launch") return launchFromStdin(deps);
   if (mode === "title") return titleFromStdin(deps);
   if (mode === "send") return sendFromStdin(deps, flagged);

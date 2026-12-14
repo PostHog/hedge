@@ -19,6 +19,10 @@ test("the Base hook checks Slack work without a local launch record or the Guard
     expect(run("Bash", { command: "git status" })).toBe("");
     expect(JSON.parse(run("mcp__t3_code__t3_thread_launch", {})).hookSpecificOutput.permissionDecision).toBe("deny");
     expect(run("mcp__t3_code__delegate_task", {})).toBe("");
+    expect(run("mcp__t3_code__t3_thread_send", { threadId: slackThreadId("other") })).toBe("");
+    expect(run("Bash", { command: "hedge thread list" })).toBe("");
+    expect(JSON.parse(run("mcp__t3_code__t3_thread_send", { threadId: "unknown" })).hookSpecificOutput.permissionDecision).toBe("deny");
+    expect(JSON.parse(run("Bash", { command: "hedge thread send other hello" })).hookSpecificOutput.permissionDecision).toBe("deny");
     const result = run("Bash", { command: "gh pr merge 9 --repo example/product --auto" });
     expect(JSON.parse(result).hookSpecificOutput.permissionDecision).toBe("deny");
   } finally { temp.cleanup(); }
