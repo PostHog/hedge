@@ -9,7 +9,7 @@ import * as registry from "./pool.ts";
 export type CommandCoder = BoxCoder & Pick<Coder, "env" | "token" | "sessionFrom" | "sessionKey">;
 export type TokenCoder = Pick<Coder, "env" | "token" | "sessionFrom" | "sessionKey">;
 export type TokenDeps = { here: PeerMachine; hub: string; coder: TokenCoder };
-export type BoxDeps = { posthog?: boolean; peer?(): PeerMachine; machine(): Machine; coder(here: Machine): CommandCoder; tokens(): TokenDeps; print(line: string): void; readStdin(): Promise<string>; hooks: BoxHooks };
+export type BoxDeps = { posthog?: boolean; home: string; workspaces(): Promise<{ name: string; id: string }[]>; peer?(): PeerMachine; machine(): Machine; coder(here: Machine): CommandCoder; tokens(): TokenDeps; print(line: string): void; readStdin(): Promise<string>; hooks: BoxHooks };
 
 const usage = `Usage: hedge box spawn [<name>] [--new]
                                    Claim a stopped box from the pool, or create box-<name>; set it up like a devbox,
@@ -31,7 +31,7 @@ const usage = `Usage: hedge box spawn [<name>] [--new]
        hedge box sweep             Stop idle boxes, keep busy ones up, and finish what a crashed operation left (hub, every 15 minutes)
        hedge box reap [--days <n>] [--dry-run]
                                    Delete boxes stopped for n days, hub.boxReapDays by default (hub)
-       hedge box pool [list | refresh]
+       hedge box pool [list | refresh | --check-retired]
                                    The hub's pool of stopped boxes; refresh starts, cleans, warms and stops
                                    each free box (hub)
        hedge box grant <devbox> [--if-expiring]
@@ -75,7 +75,7 @@ function valid(args: string[]): boolean {
     case "reap":
       return args.slice(1).every((arg, index, all) => arg === "--dry-run" || (arg === "--days" && /^\d+$/.test(all[index + 1] ?? "")) || all[index - 1] === "--days");
     case "pool":
-      return (name === undefined || name === "list" || name === "refresh") && !rest.length;
+      return (name === undefined || name === "list" || name === "refresh" || name === "--check-retired") && !rest.length;
     default:
       return false;
   }
@@ -86,6 +86,21 @@ export async function boxCommand(args: string[], deps: BoxDeps): Promise<number>
   if (command === "help" || command === "--help" || command === "-h") return deps.print(usage), 0;
   const { plain, devbox, valid: validCaller } = caller(args);
   if (!validCaller || !valid(plain)) return deps.print(usage), 2;
+  if (command === "pool" && plain[1] === "--check-retired") {
+    try {
+      const ids = new Set(Object.values(registry.recorded(registry.poolFile(deps.home))).map((entry) => entry.id));
+      if (!ids.size) return 0;
+      const workspaces = await deps.workspaces();
+      const invalid = (id: string) => typeof id !== "string" || !id.trim();
+      if ([...ids].some(invalid) || workspaces.some((box) => invalid(box.id))) throw new Error("Missing workspace ID");
+      const remaining = workspaces.find((box) => ids.has(box.id));
+      if (!remaining) return 0;
+      deps.print(`Retire the old pool workspace in Coder before applying this profile: ${remaining.name}. Save your work and unlink it first. Then run hedge apply again.`);
+    } catch {
+      deps.print("Hedge could not verify pool retirement. Check the hub's pool records and Coder connection, then run hedge apply again.");
+    }
+    return 1;
+  }
   if (deps.posthog && (command === "grant" || command === "grants")) {
     deps.print("Remote Coder sign-in and token renewal are disabled for PostHog profiles.");
     return 1;

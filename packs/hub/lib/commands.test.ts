@@ -25,6 +25,36 @@ async function hubProfile(workflows: Record<string, boolean> = { boxes: true }, 
   return home;
 }
 
+test("PostHog pool retirement blocks apply until Coder confirms every recorded ID is gone", async () => {
+  const home = await hubProfile({ boxes: true }, answered, ["hub", "posthog", "coder"]);
+  const dir = join(home, ".config/hedge");
+  const machine = join(dir, "machine.json");
+  writeFileSync(machine, JSON.stringify({ ...JSON.parse(readFileSync(machine, "utf8")), role: "hub", name: "my-hub" }));
+  writeFileSync(join(dir, "box-pool.json"), JSON.stringify({ free: ["box-free"], boxes: { "box-free": { id: "free" }, "box-active": { id: "active", claim: "held" } } }));
+  const bin = join(home, "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "coder"), '#!/bin/sh\n[ "$*" = "list -o json" ] || exit 2\ncat "$HOME/workspaces"\n', { mode: 0o755 });
+  const env = { HOME: home, PATH: bin + ":" + Bun.env.PATH };
+  const check = () => runHedge(["apply", "--dry-run"], env);
+  const listed = (name: string, id: string, status: string) => writeFileSync(join(home, "workspaces"), JSON.stringify([{ name, id, latest_build: { status } }]));
+  for (const [name, id, status] of [["renamed", "active", "running"], ["box-free", "free", "stopped"]] as const) {
+    listed(name, id, status);
+    const held = await check();
+    expect(held.code).toBe(1);
+    expect(held.stderr + held.stdout).toContain(`Retire the old pool workspace in Coder before applying this profile: ${name}`);
+  }
+  writeFileSync(join(home, "workspaces"), "unavailable");
+  const unknown = await check();
+  expect(unknown.code).toBe(1);
+  expect(unknown.stderr + unknown.stdout).toContain("could not verify pool retirement");
+  listed("box-active", "replacement", "running");
+  expect((await check()).code).toBe(0);
+  writeFileSync(join(home, "workspaces"), '[{"name":"box-active"}]');
+  expect((await check()).code).toBe(1);
+  writeFileSync(join(dir, "box-pool.json"), JSON.stringify({ free: [], boxes: {} }));
+  expect((await check()).code).toBe(0);
+});
+
 test("PostHog owns box management even when the profile lists Coder and turns on Boxes", async () => {
   for (const packs of [["hub", "posthog"], ["hub", "coder", "posthog"], ["hub", "posthog", "coder"]]) {
     const home = await hubProfile({ boxes: true }, answered, packs);

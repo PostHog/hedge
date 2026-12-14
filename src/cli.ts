@@ -254,6 +254,9 @@ async function reconcile(command: "apply" | "doctor", args: string[], options: C
   });
   const stillHeld = preview ? [] : await holds();
   if (stillHeld.length) return printReport({ ok: false, actions: [], findings: stillHeld, humanLeft: [] }, command, options.print, false), 1;
+  if (plan.machine.role === "hub" && plan.commands.box?.pack === "hub" && plan.packs.some((pack) => pack.name === "posthog")) {
+    if (await spawnPackCommand(plan.commands.box.path, ["pool", "--check-retired"], plan, options)) return 1;
+  }
   if (!preview) await remember();
   const adapters = (options.adapters ?? engineAdapters)();
   const issue: Issuer = (entries, node) => issueCredentials(entries, node, plan, sources, options);

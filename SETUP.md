@@ -153,11 +153,11 @@ will use. If that is unclear, ask first. With the PostHog staff pack, use
 Hedge skips remote Coder sign-in and refuses token grants for these profiles.
 Skip the standalone Coder instructions below, even when both packs are on.
 
-Before upgrading a PostHog profile that used Boxes, check the Coder dashboard
-for old pool workspaces. Save any work you need. Run `hedge box unlink <box>`
-on each linked machine and retire those workspaces in the dashboard. Hedge
-will no longer stop or delete them. Revoke any previous grants in Coder.
-Existing tokens stay valid until revoked or expired.
+On a PostHog hub, `hedge apply` and `hedge doctor` check whether Coder still
+lists a workspace that the old pool recorded. If the check fails, Hedge stops
+before removing the cleanup jobs. Report the workspace to its owner. Hedge
+does not retire it automatically. Generic grants and box commands stay
+disabled. Existing tokens stay valid until revoked or expired.
 
 Follow steps 1 to 11 only on the Coder path at the top of this guide. Never
 start them for a plain setup prompt.
