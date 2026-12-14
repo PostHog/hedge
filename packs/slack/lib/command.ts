@@ -129,6 +129,7 @@ export function launcher(deps: SlackCommandDeps, run: Run): Launch {
 export const revokeDiagnostic = (exits: string[]) => `T3 auth session revoke failed: ${exits.join(", ")}`;
 
 export const sendHere = (deps: Pick<SlackCommandDeps, "home" | "print">): Send => async (request) => {
+  await recordSlackFollowUp(deps.home, request.threadId);
   let dispatching = false;
   const watched = (client: T3HttpClient) => ({
     call: <T>(tag: string, payload: unknown, timeoutMs?: number) => {
@@ -545,7 +546,6 @@ async function launchFromStdin(deps: SlackCommandDeps): Promise<number> {
 async function sendFromStdin(deps: SlackCommandDeps, openOnlyFlagged: boolean): Promise<number> {
   const { threadId, commandId, text, openOnly } = JSON.parse(await deps.readStdin()) as Partial<SendRequest>;
   if (typeof threadId !== "string" || !threadId || typeof commandId !== "string" || !commandId || typeof text !== "string") throw new Error("hedge slack-trigger send reads {\"threadId\", \"commandId\", \"text\"} as JSON on standard input");
-  if (!openOnlyFlagged && openOnly !== true) await recordSlackFollowUp(deps.home, threadId);
   const answer = await sendHere(deps)({ threadId, commandId, text, ...(openOnlyFlagged || openOnly === true ? { openOnly: true as const } : {}) });
   deps.print(JSON.stringify(answer));
   return "failed" in answer ? 1 : 0;

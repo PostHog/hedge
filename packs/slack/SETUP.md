@@ -68,8 +68,8 @@ Keep follow-up work in this thread or a child with a T3 parent link.
 A separate thread without a parent link starts its own work. On another
 machine the ID still requires approval. Update T3 and Hedge on the hub and all workers together. Use a T3
 version that honors caller-supplied launch IDs. The listener restores saved
-local starts. A node restores the card requirement before it delivers the next
-Slack follow-up. Start fresh for older remote threads without that record.
+local starts. Each message that Slack sends to a thread, a follow-up or Send to Hedge
+thread, leaves the card requirement on that thread before delivery. Start fresh for older remote threads without that record.
 
 ## What this pack does for you
 

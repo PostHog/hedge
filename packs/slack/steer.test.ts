@@ -1325,6 +1325,15 @@ describe("hedge slack-trigger send", () => {
     return { t3, run };
   }
 
+  test("a message sent from Slack to an open thread leaves the card requirement there, with --open-only too", async () => {
+    const node = await machine(exitOf("projectionSettled"));
+    const printed: string[] = [];
+    const deps = { home: node.t3.home, readStdin: async () => JSON.stringify({ threadId: "thread-1", commandId: "command-2", text: "Merge it." }), print: (line: string) => void printed.push(line) };
+    await slackTrigger(["send", "--open-only"], deps as unknown as SlackCommandDeps);
+    expect(await isSlackStart(node.t3.home, "thread-1")).toBe(true);
+    expect(await recordedSlackStart(node.t3.home, "thread-1")).toBe(false);
+  });
+
   test("sends to a settled thread on the node and answers reopened", async () => {
     const node = await machine(exitOf("projectionSettled"));
     const answer = await launchOnNodes(["devbox-1"], node.run, () => 0).send!({ where: "devbox-1", threadId: "thread-1", commandId: "command-1", text: "Also the cart." });
