@@ -524,7 +524,7 @@ function runTimeName(call: RunTimeCall): string | undefined {
   const read = () => {
     const runArgs = new Set(call.commands.filter(runs).flatMap((found) => found.args.map(normalize)));
     const feedsRun = (found: Command) => writtenBy(found).some((file) => runArgs.has(normalize(file)));
-    return [...call.commands.flatMap(wordsOf), ...call.commands.filter((found) => runs(found) || feedsRun(found)).map((found) => found.stdin?.body ?? ""), ...[...call.assigned.values()].flatMap((values) => [...values])];
+    return [...call.commands.flatMap(wordsOf), ...call.commands.filter((found, index) => runs(found) || feedsRun(found) || (found.after === "|" && runs(call.commands[index + 1]!))).map((found) => found.stdin?.body ?? ""), ...[...call.assigned.values()].flatMap((values) => [...values])];
   };
   const mergesAnywhere = () => everything ??= merges(splitSigns(read(), call.mergeAliases), true);
   if (call.functions.size && mergesAnywhere()) return [...call.functions][0];
