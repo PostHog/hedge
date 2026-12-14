@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { secretKinds } from "../../../base/hooks/secret-guard.ts";
 import type { Result } from "../../../hub/lib/process.ts";
 import { onceMoreOnSigningTimeout, signingTimedOut } from "./signing.ts";
+import { removeDreamWorktree } from "./worktree.ts";
 
 type Git = (...args: string[]) => Promise<Result>;
 type Must = (...args: string[]) => Promise<string>;
@@ -90,13 +91,13 @@ export async function publish(worktree: string, subtree: string, memory: string,
     try {
       const base = (await must("rev-parse", "--verify", "origin/main^{commit}")).trim();
       head = (await must("rev-parse", "--verify", "HEAD^{commit}")).trim();
-      if (base === head) return { code: 0, message: "nothing to publish." };
+      if (base === head) return { code: 0, message: `nothing to publish.${await removeDreamWorktree(worktree, memory, head, git)}` };
       refused = await outgoingProblem(must, subtree, base, head);
     } catch (error) {
       refused = `cannot check the outgoing commits: ${(error as Error).message}.`;
     }
     if (refused) return { code: 1, message: refused };
-    if ((await g("push", "--quiet", "origin", `${head}:refs/heads/main`)).code === 0) return { code: 0, message: `pushed ${head.slice(0, 7)} to main.` };
+    if ((await g("push", "--quiet", "origin", `${head}:refs/heads/main`)).code === 0) return { code: 0, message: `pushed ${head.slice(0, 7)} to main.${await removeDreamWorktree(worktree, memory, head, git)}` };
   }
   return { code: 1, message: `the push failed ${attempts} times; another machine kept pushing first. Publish again.` };
 }
