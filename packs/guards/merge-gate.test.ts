@@ -173,10 +173,10 @@ describe("which calls enqueue or merge", () => {
     ["env --split-string='gh pr merge 7 -R example/product'", splitStringReason],
     ["/usr/bin/env -S 'gh pr merge 7 -R example/product --squash'", splitStringReason],
     ["env -uFOO -S'gh pr merge 7 -R example/product'", splitStringReason],
-    ["gh x", shellAliasReason],
-    ["gh c 7 --body '/trunk merge'", shellAliasReason],
-    ["gh ready 7 -R example/product", shellAliasReason],
-    ["gh pr land 7 -R example/product", shellAliasReason],
+    ["gh x", shellAliasReason(["x", "!gh pr merge 7"])],
+    ["gh c 7 --body '/trunk merge'", shellAliasReason(["c", "pr comment $1"])],
+    ["gh ready 7 -R example/product", shellAliasReason(["ready", "pr comment --body '/trunk merge'"])],
+    ["gh pr land 7 -R example/product", shellAliasReason(["pr land", "pr merge"])],
     ["curl -X POST https://api.github.com/repos/example/product/issues/7/comments -d @missing.json", rawReason],
     ["curl https://api.github.com/repos/example/product/issues/7/comments --data-binary @payload.json", rawReason],
     ["curl https://api.github.com/graphql --json @query.json", rawReason],
@@ -361,6 +361,105 @@ describe("which calls enqueue or merge", () => {
     const checkoutRepo = (cwd: string) => cwd.startsWith(`${homedir()}/dev/product`) ? "example/product" : io.checkoutRepo(cwd);
     const command = "cd ~/dev/product && gh pr merge 7 --squash";
     expect(mergeIntent({ tool_name: "Bash", tool_input: { command }, cwd: "/tooling" }, command, exempt, { ...io, checkoutRepo })).toEqual({ targets: [target("example/product", 7)] });
+  });
+
+  test("a command name built at run time is refused when the words it can run merge, and names the word to write out", () => {
+    const refused: [string, string][] = [
+      ['C="gh pr merge 7"; $C', "$C"],
+      ['C="gh pr merge 7"; "$C"', '"$C"'],
+      ['C="gh pr merge 7"; ${C}', "${C}"],
+      ['export C="gh pr merge 7"; $C', "$C"],
+      ['declare C="gh pr merge 7"; $C', "$C"],
+      ['C="GH PR MERGE 7"; ${C,,}', "${C,,}"],
+      ["C=gh; $C pr merge 7", "$C"],
+      ['C=gh; $C pr "merge" 7', "$C"],
+      ["C=/opt/gh; $C stack merge", "$C"],
+      ["G=gh; $G pr ${M:-merge} 7", "$G"],
+      ['if true; then C="gh pr merge 7"; fi; $C', "$C"],
+      ["{gh,} pr merge 7", "{gh,}"],
+      ["/usr/bin/g? pr merge 7", "/usr/bin/g?"],
+      ["shopt -s expand_aliases; alias g=gh; g pr merge 7", "g"],
+      ["echo pr merge 7 | xargs gh", "xargs"],
+      ["echo merge 7 | xargs gh pr", "xargs"],
+      ['G=gh; M="pr merge 7"; $G $M', "$G"],
+      ["$TOOL pr merge 7", "$TOOL"],
+      ["C=gh; $C stack merge", "$C"],
+      ["C=gh; $C m 7", "$C"],
+      ["$(echo gh pr merge 7)", "$(echo gh pr merge 7)"],
+      ["`echo gh` pr merge 7", "`echo gh`"],
+      ["${C:-gh pr merge 7}", "${C:-gh pr merge 7}"],
+      ['C="gh pr merge 7"; eval "$C"', "$C"],
+      [`C="gh pr me''rge 7"; eval "$C"`, "$C"],
+      ['S=eval; $S "gh pr merge 7"', "$S"],
+      ['S=bash; $S -c "gh pr merge 7"', "$S"],
+      ["set -- gh pr merge 7; \"$@\"", '"$@"'],
+      ["set -- gh; $1 pr merge 7", "$1"],
+      ["bash -c '$0 \"$@\"' gh pr merge 7", "$0"],
+      ["bash -c 'gh pr \"$@\"' _ merge 7", "bash"],
+      ["source /dev/stdin <<< 'gh pr merge 7'", "source"],
+      ["source <(echo gh pr merge 7)", "source"],
+      ['C="gh pr merge 7"; R=C; ${!R}', "${!R}"],
+      ['m() { gh pr "$@"; }; m merge 7', "m"],
+      ["function m { gh pr merge 7; }; m", "m"],
+      ["function m { gh pr merge 7; }; F=m; $F", "$F"],
+      ['echo "gh pr merge 7" | while read -r c; do $c; done', "$c"],
+      ['read -r C <<< "gh pr merge 7"; $C', "$C"],
+      ["printf -v C 'gh pr merge 7'; $C", "$C"],
+      ['A=(gh pr merge 7); "${A[@]}"', '"${A[@]}"'],
+      ["for c in gh; do $c pr merge 7; done", "$c"],
+      ['echo "gh pr merge 7" | $SH', "$SH"],
+      ["$SH <<'EOF'\ngh pr merge 7\nEOF", "$SH"],
+      ['$C <<< "pr merge 7"', "$C"],
+      ["env $C pr merge 7", "$C"],
+      ['sudo "$G" pr merge 7', '"$G"'],
+      ["exec $C pr merge 7", "$C"],
+      ["timeout 5 $C pr merge 7", "$C"],
+      ["C=curl; $C -X PUT https://api.github.com/repos/example/product/pulls/7/merge", "$C"],
+      ["C=gh; $C api -X PUT repos/example/product/pulls/7/merge-async", "$C"],
+      ["C=gh; $C api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}'", "$C"],
+      ["C=gh; $C pr comment 7 --body '/trunk merge'", "$C"],
+    ];
+    for (const [command, word] of refused) expect({ command, refusal: bash(command).refusal }).toEqual({ command, refusal: runTimeNameReason(word) });
+  });
+
+  test("a run-time merge after 20,000 other run-time names, each with its own variable, is still refused", () => {
+    expect(bash(`${Array.from({ length: 20_000 }, (_, index) => `$V${index} a`).join("; ")}; $X pr merge 7`).refusal).toBe(runTimeNameReason("$X"));
+  });
+
+  test("20,000 piped run-time names beside no merge words pass", () => {
+    expect(bash(Array(20_000).fill("$X a").join(" | "))).toEqual({ targets: [] });
+  });
+
+  test("a run-time merge after 2,500 assignments is still refused", () => {
+    expect(bash(`${Array.from({ length: 2_500 }, (_, index) => `A${index}=x`).join("; ")}; X=gh; $X pr merge 7`).refusal).toBe(runTimeNameReason("$X"));
+  });
+
+  test("a command name built at run time beside merge words it cannot run passes", () => {
+    const passes = [
+      '"$BUN" test && grep -n merge packs/guards/lib/merge-gate.ts && gh pr view 7 --repo example/product',
+      '"$HEDGE" dream commit "Merge: gh pr merge refusals" && gh pr view 7 --repo example/product',
+      '"$HEDGE" context search merge && gh pr list --repo example/product',
+      'git commit -m "Merge: gate fix" && "$H" status && gh pr view 7 --repo example/product',
+      "gh pr view 7 --repo example/product --json mergeable,mergeStateStatus,mergeCommit | \"$JQ\" .mergeable",
+      "C=gh; $C pr view 7 --repo example/product --json mergeable && grep merge notes.md",
+      "python3 - <<'EOF'\nprint()\nEOF\ngit commit -m \"merge gate: fix\" && gh pr view 7 --repo example/product",
+      "cat > body.md <<'EOF'\n$ gh pr merge 7 --squash\nEOF\n\"$BUN\" --version",
+      '"$GIT" merge --ff-only origin/main',
+      "source .venv/bin/activate && gh pr view 7 --repo example/product --json mergeable",
+      "trunk_status() { echo ok; }; trunk_status && gh pr view 7 --repo example/product",
+      "git branch --merged | xargs git branch -d && gh pr view 7 --repo example/product",
+      "gh pr list --repo example/product --json number --jq '.[].number' | xargs -n1 gh pr view --repo example/product",
+    ];
+    for (const command of passes) expect({ command, intent: bash(command) }).toEqual({ command, intent: { targets: [] } });
+  });
+
+  test("every command a shape refusal prints as its rewrite passes the shape checks once its placeholders are filled", () => {
+    const reasons = [cliReason, graphqlReason, encodedEndpointReason, rawReason, otherEndpointReason, unreadPayloadReason, splitStringReason, runTimeNameReason("$C"), shellAliasReason(["v", "!gh pr view 7 --repo example/product"]), strictMergeReason, stackMergeReason, bash("gh pr merge --squash").refusal!];
+    const filled = (span: string) => span.replaceAll("<number>", "7").replaceAll("<owner>/<repo>", "example/product").replaceAll("<owner>", "example").replaceAll("<repo>", "product").replaceAll("<full head sha>", "a".repeat(40));
+    const rewrites = reasons.flatMap((reason) => [...reason.matchAll(/`([^`]+)`/g)].map(([, span]) => span!).filter((span) => /^(?:gh|env [A-Z_]+=\S+ gh) /.test(span)).map(filled));
+    expect(rewrites.length).toBeGreaterThan(10);
+    const refusalOf = (intent: MergeIntent) => intent.refusal ?? intent.targets.find((one) => one.direct?.refusal)?.direct?.refusal;
+    for (const command of rewrites) expect({ command, refusal: refusalOf(bash(command)) }).toEqual({ command, refusal: undefined });
   });
 
   test("a merge or enqueue that names no PR is refused, since the gate cannot check it", () => {
@@ -885,7 +984,7 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     writeFileSync(config, "git_protocol: https\naliases:\n    m: pr merge\n    pr land: 'pr merge 9 --repo example/product'\nother: 1\n");
     const hook = machine({ "repos/example/product/pulls/9": pull(head) }, [], ghAliases(config) ?? "unreadable");
     expect(await hook(`gh m 9 --repo example/product --squash --match-head-commit ${head}`)).toContain("has not passed at the head of example/product#9");
-    expect(await hook("gh pr land")).toBe(shellAliasReason);
+    expect(await hook("gh pr land")).toBe(shellAliasReason(["pr land", "pr merge 9 --repo example/product"]));
     expect(await hook("gh pr view 9 --repo example/product")).toBeUndefined();
   });
 
@@ -935,7 +1034,7 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     const { dir, hook } = bodyEdits();
     const reason = await hook(command, dir);
     expect(reason).toContain("the merge gate cannot read what it sends");
-    expect(reason).toContain("write a file in one call, then send it with a call of its own.");
+    expect(reason).toContain("Write the body to a file in an earlier call, then pass it by its literal path in a call of its own");
   });
 
   test.each([
@@ -1044,7 +1143,7 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     const held = machine({ "repos/example/product/pulls/9": pull(head) }, [heldGap, pass("example/product", 9, head)]);
     const lane = await held(`R=${dir}/report.md; gh pr comment 9 --repo example/product --body-file $R > post.log 2>&1; echo post=$?`, dir);
     expect(lane).toStartWith(opensWithNote);
-    expect(lane).toContain("give the body by its literal file path");
+    expect(lane).toContain("write the body to a file in an earlier call, then pass it by its literal path");
     expect(lane).toContain("an agent accepted proof gaps of example/product#9");
     const unpassed = machine({ "repos/example/product/pulls/9": pull(head) });
     for (const command of ["gh pr comment 9 --repo example/product --body-file missing.md", "cat report.md | gh pr comment 9 --repo example/product -F -", "cat report.md | gh api repos/example/product/issues/9/comments -F body=@-", "gh api repos/example/product/issues/9/comments --input missing.json", "cat report.md | gh api repos/example/product/issues/9/comments --input - -f body='/trunk merge'", "cat report.md | gh api -X GET --method POST repos/example/product/issues/9/comments --input -", "cat report.md | gh api --method PATCH -X POST repos/example/product/issues/9/comments --input -"]) {
@@ -1464,11 +1563,11 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await hook({ ...own, command: "curl -X PUT https://api.github.com/repos/example/product/pulls/9/merge-async -d '{}'" })).toBe(rawReason);
     expect(await hook({ ...own, command: "gh api repos/example/product/pulls/9/merge-async" })).toBeUndefined();
     const strictMerge = merging(9, "example/product");
-    for (const command of [`C="${strictMerge} --admin"; $C`, `C="${strictMerge} --admin"; eval "$C"`, `$(echo ${strictMerge} --admin)`, `set -- ${strictMerge} --admin; "$@"`, `m() { ${strictMerge} --admin; }; m`, `function m { ${strictMerge} --admin; }; m`, `bash -c '$0 "$@"' ${strictMerge} --admin`, `C=curl; $C -X PUT https://api.github.com/repos/example/product/pulls/9/merge`, `bash <<'EOF'\nC="${strictMerge} --admin"; $C\nEOF`]) expect(await hook({ ...own, command })).toBe(runTimeNameReason);
+    for (const command of [`C="${strictMerge} --admin"; $C`, `C="${strictMerge} --admin"; eval "$C"`, `$(echo ${strictMerge} --admin)`, `set -- ${strictMerge} --admin; "$@"`, `m() { ${strictMerge} --admin; }; m`, `function m { ${strictMerge} --admin; }; m`, `bash -c '$0 "$@"' ${strictMerge} --admin`, `C=curl; $C -X PUT https://api.github.com/repos/example/product/pulls/9/merge`, `bash <<'EOF'\nC="${strictMerge} --admin"; $C\nEOF`]) expect(await hook({ ...own, command })).toContain("built at run time");
     expect(await hook({ ...own, command: "C=9; echo $C; gh pr view 9 --repo example/product" })).toBeUndefined();
-    expect(await hook({ ...own, tool: ["exec_command", { cmd: ["bash", "-c", '$0 "$@"', ...argv, "--admin"] }] })).toBe(runTimeNameReason);
+    expect(await hook({ ...own, tool: ["exec_command", { cmd: ["bash", "-c", '$0 "$@"', ...argv, "--admin"] }] })).toContain("built at run time");
     expect(await hook({ ...own, tool: ["exec_command", { cmd: ["bash", "-lc", `${strictMerge} --admin`] }] })).toBe(strictMergeReason);
-    for (const mutation of ["mergePullRequest", "enablePullRequestAutoMerge"]) expect(await hook({ ...own, command: `C=gh; $C api graphql -f query='mutation{${mutation}(input:{pullRequestId:"x"}){clientMutationId}}'` })).toBe(runTimeNameReason);
+    for (const mutation of ["mergePullRequest", "enablePullRequestAutoMerge"]) expect(await hook({ ...own, command: `C=gh; $C api graphql -f query='mutation{${mutation}(input:{pullRequestId:"x"}){clientMutationId}}'` })).toContain("built at run time");
     for (const path of ["repos/example/product/pulls/9%2Fmerge", "repos/example/product/pulls/9%2fmerge", "repos%2Fexample%2Fproduct/pulls/9/merge", "repos/example/product/pulls/9%5Cmerge"]) expect(await hook({ ...own, command: `gh api -X PUT ${path} -f sha=${head}` })).toBe(encodedEndpointReason);
     expect(await hook({ ...own, command: "gh api repos/example/product/contents/a%2Fb" })).toBeUndefined();
     expect(await hook({ ...own, command: "\"$BUN\" --version && gh pr view 9 --repo example/product --json mergeStateStatus,mergeCommit" })).toBeUndefined();

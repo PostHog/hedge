@@ -7,9 +7,9 @@ import { NoMode, t3Threads, type Mode, type ReadThreads } from "../../pull-reque
 import { normalized, t3ThreadWords } from "../../pull-requests/lib/proof-answers.ts";
 import { answeredCap } from "../../base/lib/t3/index.ts";
 import { agentGap, cardLayers, cardNames, directNeed, exactQuestion, fits, gateCommand, githubApi, githubGateIO, isExempt, heldGaps, heldName, inRepository, keptOpen, latestPassed, layersOf, overrideIn, sharedResults, tooLongLayer, type GateIO, type HeldLayer, type Layer, type Pull } from "../../pull-requests/lib/merge-card-question.ts";
-import { endpointOf, fieldName, ghGroups, inOrder, parseGh, values, type Gh } from "./gh.ts";
+import { endpointOf, expansionPattern, fieldName, ghGroups, inOrder, parseGh, values, type Gh } from "./gh.ts";
 import { aliasesIn, githubSlug, operandsOf, stackArgs } from "./git.ts";
-import { commandsIn, shellRefusal, shellTools, type Command, type Scope } from "../../base/lib/shell-words.ts";
+import { commandsIn, shellRefusal, shells, shellTools, type Command, type Scope } from "../../base/lib/shell-words.ts";
 
 export type { GateIO, Grants, Pull } from "../../pull-requests/lib/merge-card-question.ts";
 export { exemptList, isExempt } from "../../pull-requests/lib/merge-card-question.ts";
@@ -23,23 +23,31 @@ const graphqlMerge = /\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePu
 const restMerge = /\/pulls\/[^/\s]+\/merge\b/i;
 
 const oneShape = "`gh pr comment <number> --repo <owner>/<repo> --body '/trunk merge'`";
-export const cliReason = `Hedge blocked this command: an agent enters the Trunk merge queue only with ${oneShape}, which the merge gate checks. Use that form.`;
-export const graphqlReason = `Hedge blocked this call: a GraphQL merge, auto-merge, enqueue, or comment that posts \`/trunk merge\` skips the merge gate, and a query read from piped input or an unreadable file, a query built from a shell variable or substitution, or a variable built that way for a mutation that posts a comment or review, may be one. Write the query as literal text and pass run-time values as its variables, such as \`-F n="$n"\`. A mutation that posts a comment or review takes only literal variables, such as a body file by its literal path, \`-F b=@body.md\`, written in a call of its own. Enqueue with ${oneShape}, or merge with \`gh pr merge <number> --repo <owner>/<repo>\`.`;
-export const encodedEndpointReason = "Hedge blocked this call: its GitHub API endpoint holds a percent-encoded `/` or `\\`, such as `%2F`, so the merge gate cannot tell which route it writes to. Write the endpoint path with plain `/`.";
+export const cliReason = `Hedge blocked this command: an agent enters the Trunk merge queue only with ${oneShape}, which the merge gate checks, and never runs the \`trunk\` CLI's merge commands. Use that form. `
+  + "To read the queue state, read Trunk's comment on the PR: `gh api repos/<owner>/<repo>/issues/<number>/comments --jq '.[] | select(.user.login == \"trunk-io[bot]\") | .body'`.";
+export const graphqlReason = `Hedge blocked this call: a GraphQL merge, auto-merge, enqueue, or comment that posts \`/trunk merge\` skips the merge gate, and a query read from piped input or an unreadable file, a query built from a shell variable or substitution, or a variable built that way for a mutation that posts a comment or review, may be one. Write the query as literal text and pass run-time values as its variables, such as \`-F n="$n"\`. A mutation that posts a comment or review takes only literal variables, such as a body file by its literal path, \`-F b=@body.md\`, written in a call of its own. Enqueue with ${oneShape}, or merge with \`gh pr merge <number> --repo <owner>/<repo> --squash --match-head-commit <full head sha>\`.`;
+export const encodedEndpointReason = "Hedge blocked this call: its GitHub API endpoint holds a percent-encoded `/` or `\\`, such as `%2F`, so the merge gate cannot tell which route it writes to. Write the endpoint path with plain `/`, such as `repos/<owner>/<repo>/pulls/<number>`.";
 export const rawReason = `Hedge blocked this command: it merges a PR or posts \`/trunk merge\` straight to the GitHub API, or sends GitHub a payload the merge gate cannot read, which skips the merge gate. Enqueue with ${oneShape}.`;
 export const otherEndpointReason = `Hedge blocked this call: it writes \`/trunk merge\` somewhere other than a new PR comment, such as an edited comment or a review. Enqueue with ${oneShape}.`;
-export const unreadPayloadReason = "Hedge blocked this call: the merge gate cannot read what it sends, such as a body built from a shell variable or substitution, a file that this command writes before the call, or a path it cannot open, so it cannot tell whether the call posts `/trunk merge`. Give the body as literal text or by its literal file path, and write a file in one call, then send it with a call of its own.";
-export const splitStringReason = "Hedge blocked this command: `env -S` runs a command line that the merge gate cannot read. Write the gh, trunk, or curl command out as its own words.";
+const bodyRewrite = "Write the body to a file in an earlier call, then pass it by its literal path in a call of its own, such as `gh pr comment <number> --repo <owner>/<repo> --body-file body.md` or `gh api repos/<owner>/<repo>/issues/<number>/comments -F body=@body.md`";
+export const unreadPayloadReason = `Hedge blocked this call: the merge gate cannot read what it sends, such as a body built from a shell variable or substitution, a file that this command writes before the call, or a path it cannot open, so it cannot tell whether the call posts \`/trunk merge\`. ${bodyRewrite}, or give the body as literal text.`;
+export const splitStringReason = "Hedge blocked this command: `env -S` runs a command line that the merge gate cannot read. Write the gh, trunk, or curl command out as its own words, such as `env GH_REPO=<owner>/<repo> gh pr view <number>` in place of `env -S 'GH_REPO=<owner>/<repo> gh pr view <number>'`.";
 export const ghConfigReason = "Hedge blocked this command: the merge gate cannot read gh's config.yml with its strict reader, so it cannot tell which gh aliases run, and it refuses every gh call until it can. Write each alias as a plain `name: expansion` line under one top-level `aliases:` key, without quotes around the name.";
-export const runTimeNameReason = "Hedge blocked this command: it names a gh merge or a merge endpoint and runs a command whose name is built at run time, such as from a variable, `eval`, a substitution, `\"$@\"`, a function defined in the same call or `bash -c` with `$0`, so the merge gate cannot see what it runs. Write the gh command out as its own words.";
-export const shellAliasReason = "Hedge blocked this command: it runs a gh alias that the merge gate cannot read, a shell alias or one with arguments. Write the gh command out.";
+const shown = (word: string) => word.length > 60 ? `${word.slice(0, 59)}…` : word;
+export const runTimeNameReason = (word: string) => `Hedge blocked this command: \`${shown(word)}\` runs a command whose name or words are built at run time, such as from a variable, a substitution, a pattern, \`eval\`, \`xargs\`, \`"$@"\`, or a function or alias defined in the same call, and those words name a gh merge or a merge endpoint, so the merge gate cannot see whether it merges. `
+  + `Write that command out as literal words, with the program's name in place of \`${shown(word)}\`, such as \`hedge\` or \`bun\`. To merge, run \`gh pr merge <number> --repo <owner>/<repo> --squash --match-head-commit <full head sha>\` in a call of its own.`;
+export const shellAliasReason = ([name, expansion]: [string, string]) => {
+  const command = expansion.startsWith("!") ? expansion.slice(1) : `gh ${expansion}`;
+  const filled = /\$\d|\$@/.test(expansion) ? ", with the alias's arguments in place of `$1`, `$2` and the rest" : "";
+  return `Hedge blocked this command: it runs the gh alias \`${name}\`, which the merge gate cannot read: a shell alias, one with arguments, quotes or a backslash, or a name of more than one word. Write what it stands for out as its own words: \`${command}\`${filled}.`;
+};
 const unreadVia = " (unread body)";
-export const unreadBodyNote = "The merge gate could not read the body of this comment, such as a piped body, a body built from a shell variable or substitution, or a file named by a shell variable, so it checks the comment as a `/trunk merge` enqueue. If the comment does not post `/trunk merge`, give the body by its literal file path or as literal text, and it posts without this check.";
+export const unreadBodyNote = `The merge gate could not read the body of this comment, such as a piped body, a body built from a shell variable or substitution, or a file named by a shell variable, so it checks the comment as a \`/trunk merge\` enqueue. If the comment does not post \`/trunk merge\`, ${bodyRewrite[0]!.toLowerCase()}${bodyRewrite.slice(1)}, or give the body as literal text, and it posts without this check.`;
 export const strictMergeReason = "Hedge blocked this merge: an agent merges only with `gh pr merge <number> --repo <owner>/<repo> --squash --match-head-commit <full head sha>`, with `--merge` or `--rebase` in place of `--squash` where the repository needs it, or the PR URL in place of the number and `--repo`, and no other flag or word but `--disable-auto`: no `--auto`, `--admin` or `--delete-branch`, so GitHub merges only the head the merge gate checked, and no `--body`, `--body-file`, `--subject` or `--author-email`, so no text the gate did not check goes into the merge commit. "
   + "The REST merge endpoint needs the full head sha as `-f sha=<full head sha>`, without `--input` and with no shell expansion in the call, and a GitHub MCP merge only as the GitHub server's `merge_pull_request` with the full head as `expectedHeadSha`. T3's merge tool merges one PR at its full `expectedHeadSha`, without `auto` or `stack`. Use one of those forms.";
 export const batchReason = "Hedge blocked this command: it writes a decision with `hedge decision record`, `void` or `reverse` and merges in the same call, but the merge gate reads the ledger once, before the call runs. Write the decision in one call, then merge in a call of its own.";
-export const stackMergeReason = "Hedge blocked this command: `gh stack merge` merges a whole stack, and the merge gate checks one PR at a time. Merge each PR on its own with `gh pr merge <number> --repo <owner>/<repo> --squash --match-head-commit <full head sha>`.";
-export const heavyReason = "Hedge blocked this command: `hedge heavy --` runs builds and tests. A merge, a `/trunk merge` enqueue, or `hedge decision void` or `reverse` inside it skips the checks those calls get on their own. Run it on its own.";
+export const stackMergeReason = "Hedge blocked this command: the `merge` of gh stack merges a whole stack, and the merge gate checks one PR at a time. Merge each PR on its own with `gh pr merge <number> --repo <owner>/<repo> --squash --match-head-commit <full head sha>`.";
+export const heavyReason = "Hedge blocked this command: `hedge heavy --` runs builds and tests. A merge, a `/trunk merge` enqueue, or `hedge decision void` or `reverse` inside it skips the checks those calls get on their own. Run `hedge heavy -- <build or test>` in one call, and the merge, enqueue or decision in a call of its own.";
 const fullSha = /^[0-9a-f]{40}$/;
 const strictMergeFlags = new Set(["-R", "--repo", "-m", "--merge", "-s", "--squash", "-r", "--rebase", "--match-head-commit", "--disable-auto"]);
 const directMerge = (head: string | undefined, loose: boolean) => ({ ...head === undefined ? {} : { head }, ...loose || !fullSha.test(head ?? "") ? { refusal: strictMergeReason } : {} });
@@ -231,6 +239,13 @@ function ghArguments({ name, args }: Command) {
   return name === "xargs" && args.includes("gh") ? args.slice(args.indexOf("gh") + 1) : undefined;
 }
 
+function unreadAlias(args: string[], io: IntentIO): [string, string] {
+  const aliases = io.aliases?.() ?? {};
+  const said = `${args.join(" ")} `;
+  const spaced = Object.entries(aliases).find(([name]) => /\s/.test(name) && said.startsWith(`${name.trim().split(/\s+/).join(" ")} `));
+  return spaced ?? [args[0] ?? "", aliases[args[0] ?? ""] ?? ""];
+}
+
 function expandAlias(args: string[], io: IntentIO): string[] | undefined {
   const [first = "", ...rest] = args;
   const aliases = io.aliases ? io.aliases() : {};
@@ -261,7 +276,7 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
   if (!written) return { targets: [] };
   if (io.aliases && !io.aliases()) return { targets: [], refusal: ghConfigReason };
   const args = expandAlias(written, io);
-  if (!args) return { targets: [], refusal: shellAliasReason };
+  if (!args) return { targets: [], refusal: shellAliasReason(unreadAlias(written, io)) };
   if (mergesStack(args)) return { targets: [], refusal: stackMergeReason };
   const gh = parseGh(inOrder(args));
   const offset = found.args.length - written.length;
@@ -391,12 +406,65 @@ const decides = (verbs: RegExp) => (found: Command) => [found.name, ...found.arg
 const writesDecision = decides(/^(?:record|void|reverse)$/);
 const runsAround = (found: Command) => decides(/^(?:void|reverse)$/)(found) || [found.name, ...found.args].some((word) => /[$`]/.test(found.name) && /^(?:merge|void|reverse)$/.test(word));
 
-const namesMergeIn = (command: string) => (/\bgh\b/.test(command) && /\bmerge\b/i.test(command)) || /pulls\/[^/\s]+\/merge/i.test(command) || graphqlMerge.test(command) || restMerge.test(command);
-const builtName = (found: Command) => /[$`]/.test(found.name) || (["eval", "source", "."].includes(basename(found.name)) && found.rawArgs.some((arg) => /[$`]/.test(arg)))
-  || (/^(?:ba|da|k|z)?sh$/.test(basename(found.name)) && found.args.some((arg) => /\$(?:0|@|\{0|\{@)/.test(arg)));
-const wordsOf = (found: Command) => [found.name, ...found.rawPrefix, ...found.rawArgs, ...found.args, ...found.env.values(), ...found.substitutions];
-const definesFunction = /(?:^|[\s;&|(){}])(?:function\s+[\w.:-]+|[\w.:-]+\s*\(\s*\))/;
-const startsBuilt = /(?:^|[;&|(){}\n])\s*(?:\w+=\S*\s+)*(?:\$|`|"\$)/;
+const xargsBuildsCommand = (found: Command) => {
+  if (basename(found.name) !== "xargs") return false;
+  const gh = ghArguments(found);
+  return !gh || !ghGroups.has(parseGh(inOrder(gh)).group) || !parseGh(inOrder(gh)).action;
+};
+const sourcesUnread = (found: Command) => ["source", "."].includes(basename(found.name)) && found.rawArgs.some((arg) => /[$`]/.test(arg) || stdinPath.test(arg) || arg.startsWith("<("));
+const shellPositional = (found: Command) => shells.has(basename(found.name)) && found.args.some((arg) => /\$(?:0|@|\*|\{[0@*])/.test(arg));
+const builtName = (found: Command) => /[$`]/.test(found.rawName) || expansionPattern.test(found.bare[0] ?? "") || xargsBuildsCommand(found) || sourcesUnread(found) || shellPositional(found);
+const wordsOf = (found: Command) => [found.rawName, ...found.rawPrefix, ...found.rawArgs, ...found.args, found.stdin?.body ?? ""];
+const textRunners = new Set(["eval", "source", ".", ...shells]);
+const reference = /\$\{?([!]?)([A-Za-z_]\w*|[@*0-9])/g;
+const mergeEndpoint = (text: string) => /pulls\/[^/\s]+\/merge/i.test(text) || graphqlMerge.test(text) || restMerge.test(text) || mentionsEnqueue.test(text);
+const tokensOf = (text: string) => text.toLowerCase().replace(/['"\\]/g, "").split(/(?:[\s;&|()<>{}`$=,]|:[-=+?]?)+/).filter(Boolean);
+const ghWord = (word: string) => word === "gh" || word === "pr" || word.endsWith("/gh");
+
+type Reach = { split: string[]; whole: string[] };
+type RunTimeCall = { commands: Command[]; functions: Set<string>; mergeAliases: Set<string>; setOtherwise: Set<string>; assigned: Map<string, Set<string>> };
+
+const ghMergeIn = ({ split, whole }: Reach, mergeAliases: Set<string>) => {
+  const words = [...split.flatMap(tokensOf), ...whole.map((word) => word.toLowerCase())];
+  return (words.some(ghWord) && words.some((word) => word === "merge" || mergeAliases.has(word))) || [...split, ...whole].some(mergeEndpoint);
+};
+
+const namesSetOtherwise = (raw: string) => new Set([...raw.matchAll(/(?<![\w$!{#/.-])([A-Za-z_]\w*)(?!\w|=(?!\())/g)].map(([, name]) => name!));
+
+function assignedValues(commands: Command[]) {
+  const assigned = new Map<string, Set<string>>();
+  for (const { env } of commands) for (const [name, value] of env) assigned.set(name, (assigned.get(name) ?? new Set()).add(value));
+  return assigned;
+}
+
+function reachOf(found: Command, piped: boolean, call: RunTimeCall): Reach | "everything" {
+  if (piped || call.functions.size > 0) return "everything";
+  const refs = [found.rawName, ...found.rawArgs].flatMap((word) => [...word.matchAll(reference)]);
+  if (refs.some(([, indirect, name]) => indirect || !/^[A-Za-z_]/.test(name!) || call.setOtherwise.has(name!))) return "everything";
+  const values = refs.flatMap(([, , name]) => [...call.assigned.get(name!) ?? []]);
+  const split = [found.rawName, ...found.rawArgs.filter((arg) => /[$`]/.test(arg)), ...values, found.stdin?.body ?? ""];
+  if (split.flatMap(tokensOf).some((word) => textRunners.has(basename(word)))) return "everything";
+  return { split, whole: found.args };
+}
+
+function runTimeName(call: RunTimeCall): string | undefined {
+  let everything: boolean | undefined;
+  const mergesAnywhere = () => everything ??= ghMergeIn({ split: call.commands.flatMap(wordsOf), whole: [] }, call.mergeAliases);
+  for (const [index, found] of call.commands.entries()) {
+    if (!builtName(found) && !call.functions.has(found.name)) continue;
+    const reach = reachOf(found, call.commands[index - 1]?.after === "|", call);
+    if (reach === "everything" ? mergesAnywhere() : ghMergeIn(reach, call.mergeAliases)) return found.rawName;
+  }
+  return undefined;
+}
+
+const definedName = (found: Command) => {
+  if (found.definesFunction) return [found.name];
+  if (found.name === "function" && found.args[0]) return [found.args[0].replace(/\(\)$/, "")];
+  return found.name === "alias" ? found.args.map((arg) => arg.replace(/=.*$/s, "")) : [];
+};
+const functionsIn = (commands: Command[]) => new Set(commands.flatMap(definedName));
+const mergeAliasesIn = (io: IntentIO) => new Set(Object.entries(io.aliases?.() ?? {}).flatMap(([name, expansion]) => tokensOf(expansion).includes("merge") ? [name.toLowerCase()] : []));
 
 export type ToolCall = { tool_name?: string; tool_input?: Record<string, unknown>; cwd?: string };
 
@@ -434,7 +502,8 @@ export function mergeIntent(call: ToolCall, command: string, exempt: string[], i
     }
     if (parts > 0 && parts === unreadParts) intent.unreadOnly = true;
     if (intent.targets.some((target) => target.direct) && commands.some(writesDecision)) return { targets: [], refusal: batchReason };
-    if (!intent.refusal && (commands.some(builtName) || definesFunction.test(command) || startsBuilt.test(command)) && namesMergeIn([...new Set(commands.flatMap(wordsOf))].join(" "))) return { targets: [], refusal: runTimeNameReason };
+    const runTime = intent.refusal ? undefined : runTimeName({ commands, functions: functionsIn(commands), mergeAliases: mergeAliasesIn(io), setOtherwise: namesSetOtherwise(command), assigned: assignedValues(commands) });
+    if (runTime) return { targets: [], refusal: runTimeNameReason(runTime) };
   } else if (/github/i.test(tool) || t3Tool.test(tool)) intent = mcpIntent(tool, call.tool_input ?? {});
   const skipping = intent.targets.filter((target) => isExempt(target.repository, exempt));
   return { ...intent, targets: intent.targets.filter((target) => !skipping.includes(target)), ...skipping.length ? { exempt: skipping } : {} };

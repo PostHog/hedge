@@ -938,6 +938,11 @@ describe("the gh guard", () => {
     expect(refusal(command)).toContain("is not spelled out");
   });
 
+  test("a gh command name that is not spelled out is refused with the command written out", () => {
+    expect(refusal("gh pr $(echo view) 1")).toContain("Write gh, its command group, and its action as plain text, such as `gh pr view <number> --repo <owner>/<repo>`.");
+    expect(refusal("g=gh; $g pr view 1 --repo example/app")).toContain("Write the program's name in place of `$g`, such as `gh pr view 1 --repo example/app` when it stands for gh.");
+  });
+
   test.each([
     "gh api repos/{owner}/{repo}/pulls",
     "gh api repos/:owner/:repo/pulls",
