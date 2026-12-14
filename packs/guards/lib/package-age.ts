@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { cannotTell } from "../../../src/pack/types.ts";
 
 const days = 3;
 const minutes = days * 24 * 60;
@@ -11,7 +12,13 @@ export type PackageAgeInputs = { home: string; platform: NodeJS.Platform; xdgCon
 
 type Config = { path: string; key: string; age: number; line: string; read: (text: string) => Record<string, unknown> | undefined; add: (text: string) => string };
 
-const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : "");
+function read(path: string): string {
+  try { return readFileSync(path, "utf8"); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+    throw error;
+  }
+}
 const withNewline = (text: string) => (text && !text.endsWith("\n") ? `${text}\n` : text);
 const isMapping = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -64,16 +71,18 @@ function judge(config: Config): Verdict {
   return config.read(next)?.minimumReleaseAge === config.age ? { config, text, state: "missing", next } : { config, text, state: "unsafe" };
 }
 
-function removeAge(config: Config, write: boolean): boolean {
+function removeAge(config: Config, write: boolean): boolean | undefined {
   const text = read(config.path);
-  if (config.read(text)?.minimumReleaseAge !== config.age) return false;
+  const current = config.read(text);
+  if (!current) return undefined;
+  if (current.minimumReleaseAge !== config.age) return false;
   const lines = text.split("\n");
   const index = lines.findIndex((line) => line.replace(/\r$/, "") === config.line);
   if (index < 0) return false;
   lines.splice(index, 1);
   const next = lines.join("\n");
   const after = config.read(next);
-  if (!after || after.minimumReleaseAge !== undefined) return false;
+  if (!after || after.minimumReleaseAge !== undefined) return undefined;
   if (write) writeFileSync(config.path, next);
   return true;
 }
@@ -81,9 +90,18 @@ function removeAge(config: Config, write: boolean): boolean {
 export function packageAgeCommand(args: string[], inputs: PackageAgeInputs): number {
   if (args.length > 1 || (args.length === 1 && !["--check", "--left", "--undo"].includes(args[0]!))) throw new Error("usage: hedge package-age [--check|--left|--undo]");
   const configs = [pnpm(inputs), bun(inputs)];
-  if (args[0] === "--left") return configs.some((config) => removeAge(config, false)) ? 0 : 1;
+  if (args[0] === "--left") {
+    try {
+      const owned = configs.map((config) => removeAge(config, false));
+      return owned.includes(undefined) ? cannotTell : owned.includes(true) ? 0 : 1;
+    } catch { return cannotTell; }
+  }
   if (args[0] === "--undo") {
-    for (const config of configs) if (removeAge(config, true)) inputs.print(`Removed the Hedge minimum release age from ${config.path}.`);
+    for (const config of configs) {
+      const removed = removeAge(config, true);
+      if (removed === undefined) return cannotTell;
+      if (removed) inputs.print(`Removed the Hedge minimum release age from ${config.path}.`);
+    }
     return 0;
   }
   const verdicts = configs.map(judge);

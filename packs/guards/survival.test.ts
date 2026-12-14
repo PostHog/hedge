@@ -87,8 +87,24 @@ describe("the package age workflow", () => {
       else write(toml, "[install\n");
       expect(hedge(home).code).toBe(1);
       expect(existsSync(invalid === "pnpm" ? toml : yaml)).toBe(false);
-      expect(hedge(home, "--left").code).toBe(1);
     }
+  });
+
+  test("an unreadable or broken config keeps the undo pending until it can be checked", () => {
+    const home = temp.make("home-");
+    const toml = join(home, ".bunfig.toml");
+    expect(hedge(home).code).toBe(0);
+    const saved = readFileSync(toml, "utf8");
+    write(toml, saved + "[unfinished");
+    expect(hedge(home, "--left").code).toBe(3);
+    rmSync(toml);
+    mkdirSync(toml);
+    expect(hedge(home, "--left").code).toBe(3);
+    rmSync(toml, { recursive: true });
+    write(toml, saved);
+    expect(hedge(home, "--left").code).toBe(0);
+    expect(hedge(home, "--undo").code).toBe(0);
+    expect(hedge(home, "--left").code).toBe(1);
   });
 
   test("never changes an age the person chose", () => {
