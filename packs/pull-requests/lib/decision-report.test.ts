@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import beforeShape from "./fixtures/gate-key-643a76e5d.json";
+import beforeShape from "./fixtures/proof-643a76e5d/gate-key.json";
 import withShape from "./fixtures/proof-6e6ede459/gate-key.json";
 import { acceptGap, checkout, cleanFixtures, fakeModel, fixture, graded, markPanel, reviewHead, reviewHeadFixed, verdict, inMode, type Checkout } from "./proof-testing.ts";
 
@@ -34,11 +34,12 @@ test("a gate pass saved under an older key format counts as no gate until the ga
   await pr.hedge("require", "--none", "--reason", "Docs only");
   fakeModel(pr, "JUDGE", verdict());
   expect((await pr.hedge("gate")).code).toBe(0);
+  expect((await reportOf(pr)).proofs).toEqual(["| example/product#42 | none owed (Docs only) | none | none | none yet |"]);
   const saved = join(pr.pullRequest, "gate-outcome", `${head}.json`);
-  const { key: { baseSha, callout, fingerprint }, ...outcome } = JSON.parse(readFileSync(saved, "utf8"));
+  const { key: { format, ...checkoutFields }, ...outcome } = JSON.parse(readFileSync(saved, "utf8"));
   const reports = [];
   for (const captured of [withShape, beforeShape]) {
-    const key = { ...captured, head, baseSha, callout, fingerprint };
+    const key = { ...captured, ...checkoutFields };
     writeFileSync(saved, JSON.stringify({ ...outcome, key }));
     reports.push(await reportOf(pr));
   }
