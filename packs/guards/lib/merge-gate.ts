@@ -30,7 +30,7 @@ export const graphqlReason = `Hedge blocked this call: a GraphQL merge, auto-mer
 export const encodedEndpointReason = "Hedge blocked this call: its GitHub API endpoint holds a percent-encoded `/` or `\\`, such as `%2F`, so the merge gate cannot tell which route it writes to. Write the endpoint path with plain `/`, such as `repos/<owner>/<repo>/pulls/<number>`.";
 export const rawReason = `Hedge blocked this command: it merges a PR or posts \`/trunk merge\` straight to the GitHub API, or sends GitHub a payload the merge gate cannot read, which skips the merge gate. Enqueue with ${oneShape}.`;
 export const otherEndpointReason = `Hedge blocked this call: it writes \`/trunk merge\` somewhere other than a new PR comment, such as an edited comment or a review. Enqueue with ${oneShape}.`;
-const bodyRewrite = "Write the body to a file in an earlier call, then pass it by its literal path in a call of its own, with the same command and target: `--body-file body.md` for a gh command, or `-F body=@body.md` for `gh api`";
+const bodyRewrite = "Write the body to a file in an earlier call, then pass it by its literal path in a call of its own, with the same command and target: `--body-file body.md` for a gh command, or `-F body=@body.md` for `gh api`, or `--input payload.json` when `gh api` sends a whole JSON payload";
 export const unreadPayloadReason = `Hedge blocked this call: the merge gate cannot read what it sends, such as a body built from a shell variable or substitution, a file that this command writes before the call, or a path it cannot open, so it cannot tell whether the call posts \`/trunk merge\`. ${bodyRewrite}, or give the body as literal text.`;
 export const splitStringReason = "Hedge blocked this command: `env -S` runs a command line that the merge gate cannot read. Write the gh, trunk, or curl command out as its own words, such as `env GH_REPO=<owner>/<repo> gh pr view <number>` in place of `env -S 'GH_REPO=<owner>/<repo> gh pr view <number>'`.";
 export const ghConfigReason = "Hedge blocked this command: the merge gate cannot read gh's config.yml with its strict reader, so it cannot tell which gh aliases run, and it refuses every gh call until it can. Write each alias as a plain `name: expansion` line under one top-level `aliases:` key, without quotes around the name.";
@@ -404,31 +404,47 @@ const runsAround = (found: Command) => decides(/^(?:void|reverse)$/)(found) || [
 
 const programRunners = new Set([...shells, "eval", "source", ".", "env", "sudo", "doas", "exec", "command", "builtin", "nohup", "nice", "timeout", "time", "stdbuf", "setsid", "xargs"]);
 
-function xargsProgram(args: string[]) {
+const xargsValued = new Set([..."adEIJLnPRsS"]);
+const xargsOptional = new Set([..."eil"]);
+const xargsLongValued = new Set(["arg-file", "delimiter", "max-args", "max-chars", "max-procs", "process-slot-var"]);
+const xargsLongFlags = new Set(["null", "no-run-if-empty", "verbose", "interactive", "open-tty", "exit", "show-limits", "version", "help", "max-lines", "eof"]);
+
+function xargsScan(args: string[]): { program?: string; replacement?: string } | undefined {
+  let replacement: string | undefined;
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!;
-    if (arg === "--") return args[index + 1];
-    if (!arg.startsWith("-")) return arg;
-    if (/^-[adEeILlnPs]$/.test(arg)) index++;
+    if (arg === "--") return { program: args[index + 1], replacement };
+    if (!arg.startsWith("-") || arg === "-") return { program: arg, replacement };
+    if (arg.startsWith("--")) {
+      const [name, value] = arg.slice(2).split(/=(.*)/s);
+      if (name === "replace") replacement = value || "{}";
+      else if (value === undefined && xargsLongValued.has(name!)) index++;
+      else if (value === undefined && !xargsLongFlags.has(name!)) return undefined;
+      continue;
+    }
+    for (let at = 1; at < arg.length; at++) {
+      const letter = arg[at]!;
+      const rest = arg.slice(at + 1);
+      if (xargsOptional.has(letter)) { if (letter === "i") replacement = rest || "{}"; break; }
+      if (!xargsValued.has(letter)) continue;
+      const value = rest || args[++index] || "";
+      if (letter === "I" || letter === "J") replacement = value;
+      break;
+    }
   }
-  return undefined;
-}
-
-function xargsReplacement(args: string[]) {
-  const index = args.findIndex((arg) => /^(?:-[IiJ]|--replace)/.test(arg));
-  if (index < 0) return undefined;
-  const arg = args[index]!;
-  if (arg === "-I" || arg === "-J") return args[index + 1] ?? "";
-  return arg.replace(/^(?:-[IiJ]|--replace=?)/, "") || "{}";
+  return { replacement };
 }
 
 const xargsBuildsCommand = (found: Command) => {
   if (basename(found.name) !== "xargs") return false;
-  const replacement = xargsReplacement(found.args);
+  const scan = xargsScan(found.args);
+  if (!scan) return true;
+  const { program, replacement } = scan;
   const gh = ghArguments(found);
   if (gh) return replacement !== undefined || !ghGroups.has(parseGh(inOrder(gh)).group) || !parseGh(inOrder(gh)).action;
-  const program = xargsProgram(found.args);
-  return program !== undefined && (program === replacement || /[$`{]/.test(program) || ghWord(basename(program)) || programRunners.has(basename(program)));
+  if (program === undefined) return false;
+  const name = basename(program);
+  return (!!replacement && program.includes(replacement)) || /[$`{]/.test(program) || ghWord(name) || programRunners.has(name) || httpClients.has(name);
 };
 const sourcesUnread = (found: Command) => ["source", "."].includes(basename(found.name)) && (found.rawArgs.some((arg) => /[$`]/.test(arg) || arg.startsWith("<(")) || found.args.some((arg) => stdinPath.test(arg)));
 const shellPositional = (found: Command) => shells.has(basename(found.name)) && found.args.some((arg) => /\$(?:0|@|\*|\{[0@*])/.test(arg));
@@ -487,7 +503,8 @@ function assignedValues(commands: Command[]) {
   return assigned;
 }
 
-const filesWritten = (commands: Command[]) => new Set(commands.flatMap((found) => [...found.writes, ...basename(found.name) === "tee" ? found.args : []]));
+const writtenBy = (found: Command) => [...found.writes, ...basename(found.name) === "tee" ? found.args : []];
+const filesWritten = (commands: Command[]) => new Set(commands.flatMap(writtenBy));
 
 type Reach = { signs: Signs; unknownName: boolean };
 
@@ -504,7 +521,8 @@ function reachOf(found: Command, piped: boolean, call: RunTimeCall, valueSigns: 
 function runTimeName(call: RunTimeCall): string | undefined {
   let everything: boolean | undefined;
   const runs = (found: Command) => builtName(found) || call.functions.has(found.name) || stdinReaders.has(basename(found.name));
-  const read = () => [...call.commands.flatMap(wordsOf), ...call.commands.filter(runs).map((found) => found.stdin?.body ?? ""), ...[...call.assigned.values()].flatMap((values) => [...values])];
+  const feedsRun = (found: Command) => writtenBy(found).some((file) => call.commands.some((other) => runs(other) && other.args.includes(file)));
+  const read = () => [...call.commands.flatMap(wordsOf), ...call.commands.filter((found) => runs(found) || feedsRun(found)).map((found) => found.stdin?.body ?? ""), ...[...call.assigned.values()].flatMap((values) => [...values])];
   const mergesAnywhere = () => everything ??= merges(splitSigns(read(), call.mergeAliases), true);
   if (call.functions.size && mergesAnywhere()) return [...call.functions][0];
   const valueSigns = new Map([...call.assigned].map(([name, values]) => [name, splitSigns([...values], call.mergeAliases)]));
