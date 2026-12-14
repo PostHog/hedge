@@ -185,9 +185,10 @@ test("a rename between paths that decode to the same text needs review", async (
   expect((await pr.hedge("gate")).output).toContain("review: HEAD not reviewed");
 });
 
-test("a file imported from the parent before a final read stays outside the PR after a squash", async () => {
+test("a parent file imported before a final read stays outside the PR after a squash even when the reported base lags", async () => {
   const { pr, reviewed } = await reviewedPr();
   await pr.git("branch", "trunk", "main");
+  pr.pullRequestState({ baseSha: await pr.git("rev-parse", "trunk") });
   await pr.advanceBase("imported.txt", "parent only\n");
   await pr.git("merge", "-q", "--no-edit", "main");
   await pr.commit("feature.txt", "greet again\n");

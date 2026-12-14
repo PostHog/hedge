@@ -1185,9 +1185,10 @@ function gateCarry(identity: ProofIdentity, finished: FinishedReview[], cleanBas
   const found = reviewedThrough(identity.commit, new Set(counted.map((review) => review.commit)), cleanBaseMerge, quietCommit, carryLimits, latestTree);
   if (found || !last || !latest) return { counted, found };
   const full = counted.findLast((review) => review.scope === "full");
-  const from = last.scope === "full" ? last.from : last.forkBase ?? full?.from;
+  const finalBase = last.scope === "final" ? last.forkBase : undefined;
+  const from = finalBase ?? full?.from;
   if (!from || !sha.test(from)) return { counted, found };
-  const linearSince = last !== full && !last.forkBase ? full?.commit : undefined;
+  const linearSince = last !== full && !finalBase ? full?.commit : undefined;
   if (linearSince !== undefined && !sha.test(linearSince)) return { counted, found };
   if (cleanBaseMerge(identity.commit, { commit: latest, from, linearSince }) !== latest) return { counted, found };
   return { counted, found: { from: latest, merges: [identity.commit], quiet: [], kinds: [], resolved: true } };

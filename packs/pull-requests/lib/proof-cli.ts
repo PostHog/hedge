@@ -723,7 +723,7 @@ needs the decision ledger; a round whose decision is recorded finishes without i
   },
 };
 
-type SingleRound = { round: number | "final"; id: string; directory: string; scope: string; base?: string; from?: string; phase?: string };
+type SingleRound = { round: number | "final"; id: string; directory: string; scope: string; base?: string; from?: string; branched?: string; phase?: string };
 
 async function runReview(options: Map<string, string>, head: ProofIdentity, context: CommandContext, level: GradedLevel) {
   const { home, run } = context;
@@ -734,7 +734,7 @@ async function runReview(options: Map<string, string>, head: ProofIdentity, cont
   if (pending) await requireClosingMode(pending.reservation, async () => (await context.modes(head.repository)).mode);
   const prAdded = pending ? pending.reservation.prAdded : prAddedLines(head, run);
   const reserved: SingleRound = pending
-    ? { round: pending.reservation.round, id: basename(pending.directory), directory: pending.directory, scope: pending.reservation.scope, base: pending.reservation.base, from: pending.reservation.from ?? rangeStart(pending.reservation.scope, pending.reservation.base, head, run), phase: (pending.reservation as { phase?: string }).phase }
+    ? { round: pending.reservation.round, id: basename(pending.directory), directory: pending.directory, scope: pending.reservation.scope, base: pending.reservation.base, branched: pending.reservation.scope === "final" ? pending.reservation.forkBase : undefined, from: pending.reservation.from ?? rangeStart(pending.reservation.scope, pending.reservation.base, head, run), phase: (pending.reservation as { phase?: string }).phase }
     : await reserveHedgeReview(options, head, context, level, { prAdded });
   return roundStep(reserved.directory, context, async () => {
     if (await readPlan(reserved.directory) || await stagedPlan(reserved.directory)) throw new Error(`${reserved.directory} is an unfinished panel. Rerun it with the same hedge proof review --lens command, or wait for it with --wait`);
@@ -781,7 +781,7 @@ async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: F
   const { print, home, cwd, env, run } = context;
   const limit = numberSetting("pull-requests.reviewTimeoutMinutes", env) * 60_000;
   const from = reserved.from!;
-  const { files, leftOut, diff } = reviewRange(run, from, head.commit, mergeBase(head, run));
+  const { files, leftOut, diff } = reviewRange(run, from, head.commit, reserved.branched ?? mergeBase(head, run));
   const diffFile = join(reserved.directory, "diff.patch");
   const records = await reviewRecords(home, head);
   const fixes = reserved.scope === "full" ? undefined : fixesSince(records, from);
@@ -856,9 +856,11 @@ async function reserveRound(options: Map<string, string>, head: ProofIdentity, c
   const limits = limitsOf(level);
   const now = context.now ?? (() => new Date());
   const dropUnanswered = (directory: string) => roundStep(directory, context, () => dropFinalRead(directory, head, now()));
-  const emptyRange = (start: string) => rangeIsEmpty(context.run, start, head.commit, mergeBase(head, context.run));
-  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, ...prAdded !== undefined ? { prAdded } : {}, ...antiOverengineering ? { antiOverengineering } : {}, ...beforeReserve ? { beforeReserve } : {}, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {}, ...level.danger ? { danger: level.danger } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), firstFinalRead: () => requireMutationSweep(context.home, head, context.run, pull?.body), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), sameTree: sameTreeIn(context.run), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
-  return { ...reserved, scope, base, from: reserved.from ?? from, phase: options.get("--phase") };
+  const branched = scope === "final" ? mergeBase(head, context.run) : undefined;
+  const forkBase = branched ?? (isCommitSha(pull?.baseSha) ? pull.baseSha : undefined);
+  const emptyRange = (start: string) => rangeIsEmpty(context.run, start, head.commit, branched!);
+  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, ...prAdded !== undefined ? { prAdded } : {}, ...antiOverengineering ? { antiOverengineering } : {}, ...beforeReserve ? { beforeReserve } : {}, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, forkBase, ...permit, limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {}, ...level.danger ? { danger: level.danger } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), firstFinalRead: () => requireMutationSweep(context.home, head, context.run, pull?.body), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), sameTree: sameTreeIn(context.run), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
+  return { ...reserved, scope, base, branched, from: reserved.from ?? from, phase: options.get("--phase") };
 }
 
 type GradedLevel = Exclude<ReviewLevel, { ungraded: string }>;
@@ -1176,13 +1178,13 @@ async function startIdleLenses(directory: string, context: CommandContext) {
   return directory;
 }
 
-async function panelBriefs(reserved: { directory: string; from?: string }, head: ProofIdentity, lenses: Lens[], rubric: string, context: CommandContext) {
+async function panelBriefs(reserved: { directory: string; from?: string; branched?: string }, head: ProofIdentity, lenses: Lens[], rubric: string, context: CommandContext) {
   const { home, cwd, env, run } = context;
   const from = reserved.from!;
   const pr = pullRequestDetails(head, run);
   const owed = await readOwed(home, head);
   const settled = (await reviewRecords(home, head)).filter((review) => review.responses).map((review) => `${review.label}:\n${review.responses!.trim()}`).join("\n\n");
-  const { files: changedFiles, leftOut, diff } = reviewRange(run, from, head.commit, mergeBase(head, run));
+  const { files: changedFiles, leftOut, diff } = reviewRange(run, from, head.commit, reserved.branched ?? mergeBase(head, run));
   const diffFile = join(reserved.directory, "diff.patch");
   await writeFile(diffFile, diff, { mode: 0o600 });
   const input = {
@@ -1199,7 +1201,7 @@ async function panelBriefs(reserved: { directory: string; from?: string }, head:
   return { plan, briefs: new Map(briefed.map((lens) => [lens.name, lensBrief(lens, input, tests)])) };
 }
 
-async function rerunPanel(pending: { directory: string; reservation: { scope: string; base?: string; from?: string } }, options: Map<string, string>, head: ProofIdentity, lenses: Lens[], context: CommandContext) {
+async function rerunPanel(pending: { directory: string; reservation: { scope: string; base?: string; from?: string; forkBase?: string } }, options: Map<string, string>, head: ProofIdentity, lenses: Lens[], context: CommandContext) {
   const { directory, reservation } = pending;
   const plan = await readPlan(directory) ?? await stagedPlan(directory);
   if (!plan) throw new Error(`${directory} is reserved for one reviewer. Run hedge proof review without --lens to retry it`);
@@ -1211,7 +1213,7 @@ async function rerunPanel(pending: { directory: string; reservation: { scope: st
       const casts = new Map(lenses.map((lens) => [lens.name, castOf(lens, context.env)]));
       const from = reservation.from ?? rangeStart(reservation.scope, reservation.base, head, context.run);
       const planOrder = planned.map((name) => lenses.find((lens) => lens.name === name)!);
-      await requeueFailed(directory, casts, await panelBriefs({ directory, from }, head, planOrder, await readRubric(context.home), context));
+      await requeueFailed(directory, casts, await panelBriefs({ directory, from, branched: reservation.scope === "final" ? reservation.forkBase : undefined }, head, planOrder, await readRubric(context.home), context));
     }
     return startIdleLenses(directory, context);
   });
