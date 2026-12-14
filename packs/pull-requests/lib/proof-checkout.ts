@@ -1,6 +1,6 @@
 import { freshPull, type PullReader, type Run } from "./pr-ci.ts";
 import { plainDiff, reviewedDiff } from "./proof-review.ts";
-import { isTestFile } from "./proof-delta.ts";
+import { gitCommitReader, isTestFile } from "./proof-delta.ts";
 import type { CleanBaseMerge, ProofIdentity } from "./proof.ts";
 
 const short = (commit: string) => commit.slice(0, 7);
@@ -130,9 +130,25 @@ export function remotesOf(repository: string, run: Run) {
   return remotes.filter((remote) => onGithub.test(run(["git", "remote", "get-url", remote]).stdout.trim()));
 }
 
+function keepsReviewedFiles(run: Run, from: string, reviewed: string, base: string, merge: string) {
+  const reader = gitCommitReader(run, () => []);
+  if (!reader.isAncestor(from, reviewed)) return false;
+  const fork = run(["git", "merge-base", "--all", reviewed, from, base]);
+  const [start, ...others] = fork.stdout.trim().split("\n");
+  if (fork.code !== 0 || !start || others.length) return false;
+  const before = reader.changes(start, reviewed);
+  const after = reader.changes(base, merge);
+  if (!before?.length || before.length !== after?.length) return false;
+  const files = new Map(before.map((file) => [file.path, file]));
+  return after.every(({ path, newMode, newBlob }) => {
+    const file = files.get(path);
+    return !path.includes("\uFFFD") && file?.newMode === newMode && file.newBlob === newBlob;
+  });
+}
+
 export function cleanBaseMerge(identity: ProofIdentity, run: Run, conflicted = false, read?: PullReader): CleanBaseMerge {
   let bases: string[] | undefined;
-  return (commit) => {
+  return (commit, review) => {
     const parents = run(["git", "rev-list", "--parents", "-n", "1", commit]);
     const [, reviewedSide, baseSide, ...more] = parents.code === 0 ? parents.stdout.trim().split(" ") : [];
     if (!reviewedSide || !baseSide || more.length) return undefined;
@@ -140,6 +156,9 @@ export function cleanBaseMerge(identity: ProofIdentity, run: Run, conflicted = f
     if (!bases.some((ref) => run(["git", "merge-base", "--is-ancestor", baseSide, ref]).code === 0)) return undefined;
     const remerge = run(["env", "LC_ALL=C", "git", "show", "--no-color", "--remerge-diff", "--format=", "--no-relative", "--no-ext-diff", "--no-textconv", commit]);
     if (remerge.code !== 0) return undefined;
-    return !remerge.stdout.trim() || (conflicted && /^remerge CONFLICT /m.test(remerge.stdout)) ? reviewedSide : undefined;
+    if (!remerge.stdout.trim()) return reviewedSide;
+    if (!/^remerge CONFLICT /m.test(remerge.stdout)) return undefined;
+    if (conflicted) return reviewedSide;
+    return review?.commit === reviewedSide && keepsReviewedFiles(run, review.from, reviewedSide, baseSide, commit) ? reviewedSide : undefined;
   };
 }

@@ -541,7 +541,8 @@ it. This holds only when the PR's own base requires the check pinned to an app, 
 other check of its workflow, and no other app runs a check of its name; otherwise the check counts as any required
 check. CI is unknown
 when GitHub does not answer for the rulesets or branch protection. A clean merge of the PR's base carries the review and the evidence of
-its other parent forward. The review needs a finished --lens panel round on the PR, and HEAD read by a panel round or
+its other parent forward. A conflict resolution carries only the review when the first parent is the latest reviewed
+commit, the PR changes the same paths, and each path keeps its reviewed contents and mode. The review needs a finished --lens panel round on the PR, and HEAD read by a panel round or
 by a review that finished after one, such as a final read; single-reviewer rounds alone never count. The first round
 at review level low, its combined lens, counts as the panel. Only blocker and major findings, findings without a severity, and the items of
 a TESTS block of round 1 need an answer: minor and nit findings, and TESTS items of later reads, are noted. An accepted

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { acceptGap, checkout, cleanFixtures, fakeModel, graded, reviewHead, verdict, inMode, type Checkout } from "./proof-testing.ts";
 
@@ -46,7 +46,7 @@ test("a final read after a clean merge of a base that landed the PR's own edit a
   expect(reviewer.prompts().at(-1)).toContain("+the base adds a heading");
 });
 
-test("a final read after a conflicting base merge that keeps the PR's side is refused, and says the gate does not carry the review", async () => {
+test("a final read after a conflicting base merge that keeps the PR's side is refused, and says the gate carries the review", async () => {
   const { pr, reviewed } = await reviewedPr();
   await pr.advanceBase("shared.txt", "one\nand the team's name\n");
   await pr.git("merge", "-q", "--no-edit", "main");
@@ -57,8 +57,141 @@ test("a final read after a conflicting base merge that keeps the PR's side is re
 
   const refused = await pr.hedge("review", "--scope", "final", "--base", reviewed).then(() => "", (error: Error) => error.message);
 
-  expect(refused).toBe(`HEAD needs no final read: the commits since ${reviewed.slice(0, 7)} change no file of the PR, so the read would see nothing. hedge proof gate does not carry the review to HEAD: only a later --scope full round with the user's --override reads the whole PR again`);
+  expect(refused).toBe(`HEAD needs no final read: the commits since ${reviewed.slice(0, 7)} change no file of the PR, so the read would see nothing. hedge proof gate carries the review of ${reviewed.slice(0, 7)} across a resolved merge of the base`);
+  expect((await pr.hedge("gate")).output).toContain(`review: HEAD carried forward from the review of ${reviewed.slice(0, 7)} across a resolved merge of the base`);
   expect(reviewer.prompts()).toEqual([]);
+});
+
+test("after a squash, a resolved base merge keeps a final read and leaves evidence at the reviewed commit", async () => {
+  const pr = await checkout();
+  await pr.commit("parent.txt", "from the stack\n");
+  const stack = await pr.commit("shared.txt", "parent\n");
+  await pr.git("update-ref", "refs/remotes/origin/stack", stack);
+  pr.pullRequestState({ base: "stack", baseSha: stack });
+  await pr.commit("shared.txt", "child\n");
+  const first = await reviewHead(pr);
+  const reviewed = await pr.commit("feature.txt", "greet\n");
+  await pr.hedge("review-start", "--scope", "final", "--base", first);
+  await pr.hedge("review-finish", "--round", "final-1", "--reviewer", "gpt-6.1-sol", "findings.md");
+  await pr.hedge("require", "--kinds", "live-run");
+  writeFileSync(join(pr.repository, "run.log"), "greet\n");
+  await pr.hedge("save", "--kind", "live-run", "run.log");
+
+  await pr.advanceBase("parent.txt", "from the squash\n");
+  await pr.advanceBase("shared.txt", "parent\n");
+  await pr.advanceBase("base.txt", "new on main\n");
+  pr.pullRequestState({ base: "main", baseSha: await pr.git("rev-parse", "main") });
+  await pr.git("merge", "-q", "--no-edit", "main");
+  await pr.git("checkout", "HEAD", "--", "shared.txt");
+  await pr.git("checkout", "main", "--", "parent.txt");
+  await pr.git("commit", "-qam", "Keep child");
+  await pr.advanceBase("later.txt", "more on main\n");
+
+  const gate = await pr.hedge("gate");
+  expect(gate.output).toContain(`review: HEAD carried forward from the review of ${reviewed.slice(0, 7)} across a resolved merge of the base`);
+  expect(gate.output).toContain(`live-run: missing at HEAD; the newest evidence is at ${reviewed.slice(0, 7)}`);
+});
+
+async function conflictingMerge() {
+  const { pr } = await reviewedPr();
+  await pr.advanceBase("base.txt", "new on main\n");
+  await pr.advanceBase("shared.txt", "one\nand the team's name\n");
+  await pr.git("merge", "-q", "--no-edit", "main");
+  await pr.git("checkout", "HEAD", "--", "shared.txt");
+  return pr;
+}
+
+const heldResolutions: Record<string, (pr: Checkout) => Promise<unknown>> = {
+  "mixes both sides": async (pr) => {
+    writeFileSync(join(pr.repository, "shared.txt"), "one\nand the member's name\nand the team's name\n");
+    await pr.git("add", "shared.txt");
+  },
+  "takes the base version of a PR file": (pr) => pr.git("checkout", "main", "--", "shared.txt"),
+  "changes the mode of a PR file": (pr) => pr.git("update-index", "--chmod=+x", "feature.txt"),
+  "renames a PR file": (pr) => pr.git("mv", "feature.txt", "renamed.txt"),
+  "deletes a PR file": (pr) => pr.git("rm", "feature.txt"),
+  "adds a file": async (pr) => {
+    writeFileSync(join(pr.repository, "extra\nfile.txt"), "extra\n");
+    await pr.git("add", "extra\nfile.txt");
+  },
+  "edits a base-only file": async (pr) => {
+    writeFileSync(join(pr.repository, "base.txt"), "different\n");
+    await pr.git("add", "base.txt");
+  },
+  "discards a base-only addition": (pr) => pr.git("rm", "-f", "base.txt"),
+  "merges a branch outside the base": (pr) => pr.git("update-ref", "refs/remotes/origin/main", "main~2"),
+};
+
+for (const [change, resolve] of Object.entries(heldResolutions)) {
+  test(`a resolved merge that ${change} needs review`, async () => {
+    const pr = await conflictingMerge();
+    await resolve(pr);
+    await pr.git("commit", "-qm", "Resolve");
+    expect((await pr.hedge("gate")).output).toContain("review: HEAD not reviewed");
+  });
+}
+
+test("a resolved merge that has a third parent needs review", async () => {
+  const pr = await conflictingMerge();
+  const tree = await pr.git("write-tree");
+  const merge = await pr.git("commit-tree", tree, "-p", "HEAD", "-p", "main", "-p", "main^", "-m", "Three parents");
+  await pr.git("update-ref", "HEAD", merge);
+  expect((await pr.hedge("gate")).output).toContain("review: HEAD not reviewed");
+});
+
+for (const keepBase of [false, true]) {
+  test(`after an earlier clean merge, a resolution that ${keepBase ? "keeps" : "undoes"} a base-only update ${keepBase ? "carries" : "loses"} the final read`, async () => {
+    const { pr, reviewed } = await reviewedPr();
+    await pr.advanceBase("base.txt", "first\n");
+    await pr.git("merge", "-q", "--no-edit", "main");
+    await pr.commit("feature.txt", "greet again\n");
+    await pr.hedge("review-start", "--scope", "final", "--base", reviewed);
+    await pr.hedge("review-finish", "--round", "final-1", "--reviewer", "gpt-6.1-sol", "findings.md");
+
+    await pr.advanceBase("base.txt", "second\n");
+    await pr.advanceBase("shared.txt", "one\nand the team's name\n");
+    await pr.git("merge", "-q", "--no-edit", "main");
+    await pr.git("checkout", "HEAD", "--", "shared.txt");
+    if (!keepBase) await pr.git("checkout", "HEAD", "--", "base.txt");
+    await pr.git("commit", "-qm", "Resolve");
+    expect((await pr.hedge("gate")).output).toContain(keepBase ? "across a resolved merge of the base" : "review: HEAD not reviewed");
+  });
+}
+
+test("a clean merge on top of a conflict resolution needs its own review", async () => {
+  const pr = await conflictingMerge();
+  await pr.git("commit", "-qm", "Resolve");
+  await pr.advanceBase("another.txt", "another file\n");
+  await pr.git("merge", "-q", "--no-edit", "main");
+  expect((await pr.hedge("gate")).output).toContain("review: HEAD not reviewed");
+});
+
+test("a rename between paths that decode to the same text needs review", async () => {
+  const pr = await checkout();
+  await pr.commit("shared.txt", "child\n");
+  const path = (byte: number) => Buffer.concat([Buffer.from(join(pr.repository, "name")), Buffer.from([byte])]);
+  writeFileSync(path(0xff), "same contents\n");
+  await pr.git("add", "-A");
+  await pr.git("commit", "-qm", "Add file");
+  await reviewHead(pr);
+  await pr.advanceBase("shared.txt", "base\n");
+  await pr.git("merge", "-q", "--no-edit", "main");
+  await pr.git("checkout", "HEAD", "--", "shared.txt");
+  renameSync(path(0xff), path(0xfe));
+  await pr.git("add", "-A", "--", "name*");
+  await pr.git("commit", "-qm", "Rename file");
+  expect((await pr.hedge("gate")).output).toContain("review: HEAD not reviewed");
+});
+
+test("a second conflict cannot hide a change in the first resolution", async () => {
+  const { pr } = await reviewedPr();
+  for (const [base, resolution] of [["team", "unread"], ["group", "and the member's name"]] as const) {
+    await pr.advanceBase("shared.txt", `one\n${base}\n`);
+    await pr.git("merge", "-q", "--no-edit", "main");
+    writeFileSync(join(pr.repository, "shared.txt"), `one\n${resolution}\n`);
+    await pr.git("commit", "-qam", "Resolve");
+  }
+  expect((await pr.hedge("gate")).output).toContain("review: HEAD not reviewed");
 });
 
 test("a final read of a commit that puts a PR file back to the base's text reads that change", async () => {

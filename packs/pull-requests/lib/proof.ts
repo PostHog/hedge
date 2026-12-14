@@ -363,7 +363,7 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     const quietMatch = quietSince(identity, counted, cleanBaseMerge, quietCommit);
     const conflictMatch = !quietMatch ? quietSince(identity, counted, baseMerge, quietCommit) : undefined;
     const conflictRead = coversQuietBase(base, conflictMatch, baseMerge, onHistory);
-    const carriedNote = carried ? `HEAD needs no final read: ${carried.quiet.length ? `final read carried from ${short(carried.from)}: ${quietReason(carried.kinds)}. hedge proof gate counts the carry.` : `hedge proof gate carries the review of ${short(carried.from)} across ${carried.merges.length} clean merge(s) of the base.`}` : "";
+    const carriedNote = carried ? `HEAD needs no final read: ${carried.quiet.length ? `final read carried from ${short(carried.from)}: ${quietReason(carried.kinds)}. hedge proof gate counts the carry.` : `hedge proof gate carries the review of ${short(carried.from)} across ${mergeText(carried)}.`}` : "";
     const readFrom = from ?? base;
     if (emptyRange?.(readFrom)) throw new Error(nothingToRead(readFrom, carried));
     if (!decision && carried) throw new Error(`${carriedNote}${unfinished ? "" : " To read it anyway, pass the user's --override"}`);
@@ -386,10 +386,12 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
   });
 }
 
+const mergeText = (carry: { merges: string[]; resolved?: boolean }) => carry.resolved ? "a resolved merge of the base" : `${carry.merges.length} clean merge(s) of the base`;
+
 const nothingToRead = (from: string, carried: ReturnType<typeof reviewedThrough>) => `HEAD needs no final read: the commits since ${short(from)} change no file of the PR, so the read would see nothing. ${carried
   ? carried.quiet.length
     ? `hedge proof gate counts the carry: final read carried from ${short(carried.from)}: ${quietReason(carried.kinds)}`
-    : `hedge proof gate carries the review of ${short(carried.from)} across ${carried.merges.length} clean merge(s) of the base`
+    : `hedge proof gate carries the review of ${short(carried.from)} across ${mergeText(carried)}`
   : "hedge proof gate does not carry the review to HEAD: only a later --scope full round with the user's --override reads the whole PR again"}`;
 
 const coversReview = (base: string, reviewed: string, cleanBaseMerge: CleanBaseMerge) => reviewedThroughMerges(base, new Set([reviewed]), cleanBaseMerge) !== undefined;
@@ -1120,7 +1122,7 @@ export async function finishedReviews(home: string, identity: ProofIdentity): Pr
 
 export const reviewLabel = (name: string) => name.startsWith(finalReadPrefix) ? `final read ${name.slice(finalReadPrefix.length)}` : `round ${name}`;
 
-export type CleanBaseMerge = (commit: string) => string | undefined;
+export type CleanBaseMerge = (commit: string, review?: { commit: string; from: string }) => string | undefined;
 export type QuietCommit = (commit: string) => QuietStep | undefined;
 type Carried = { commit: string; from: string; merges: string[]; quiet?: string[]; reason?: string; recordedAt: string };
 const carriedPath = (home: string, identity: ProofIdentity, commit: string) => join(pullRequestDirectory(home, identity), "carried", `${commit}.json`);
@@ -1178,7 +1180,10 @@ function gateCarry(identity: ProofIdentity, finished: FinishedReview[], cleanBas
   const counted = firstPanel ? finished.filter((review) => review.finishedAt >= firstPanel.finishedAt) : finished;
   const latest = counted.at(-1)?.commit;
   const latestTree: SameTree | undefined = sameTree && latest ? (start, _, limit) => sameTree(start, new Set([latest]), limit) : undefined;
-  return { counted, found: reviewedThrough(identity.commit, new Set(counted.map((review) => review.commit)), cleanBaseMerge, quietCommit, carryLimits, latestTree) };
+  const found = reviewedThrough(identity.commit, new Set(counted.map((review) => review.commit)), cleanBaseMerge, quietCommit, carryLimits, latestTree);
+  const from = counted.findLast((review) => review.scope === "full")?.from;
+  if (found || !latest || !from || !sha.test(from) || cleanBaseMerge(identity.commit, { commit: latest, from }) !== latest) return { counted, found };
+  return { counted, found: { from: latest, merges: [identity.commit], quiet: [], kinds: [], resolved: true } };
 }
 
 export type ReviewBudget = { level: Level; danger?: true; cap: number; spent: number };
@@ -1235,7 +1240,7 @@ async function headReview(home: string, identity: ProofIdentity, { counted: fini
     const covered = `final read carried from ${short(carried.from)}: ${carried.reason}`;
     return { problem: undefined, line: `review: ${covered} (${reviewLabel(review.name)}${review.reviewer ? ` by ${review.reviewer}` : ""}; ${carried.quiet!.length} quiet commit(s)${merges})`, covered };
   }
-  if (carried) return { problem: undefined, line: `review: HEAD carried forward from the review of ${short(carried.from)} across ${carried.merges.length} clean merge(s) of the base`, covered: `carried from ${short(carried.from)}` };
+  if (carried && found) return { problem: undefined, line: `review: HEAD carried forward from the review of ${short(carried.from)} across ${mergeText(found)}`, covered: `carried from ${short(carried.from)}` };
   const latest = finished.at(-1);
   return { problem: "missing", line: latest ? `review: HEAD not reviewed, last review covered ${short(latest.commit)}` : "review: HEAD not reviewed", unread: true };
 }
