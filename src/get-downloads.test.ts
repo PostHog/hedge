@@ -142,14 +142,18 @@ test("a second ref is ambiguous", () => {
   const box = sandbox("Linux");
   const env = { HEDGE_ENGINE_REPO: "https://github.com/PostHog/hedge.git" };
   const result = getSh(box, ["--ref", "main", "--ref", "stable"], { env });
-  expect(result).toMatchObject({ code: 1, output: expect.stringContaining("Give --ref only once.") });
+  expect(result.code).toBe(1);
+  expect(result.output.trim()).toBe("Hedge: Give --ref only once.");
+  expect(result.calls).not.toContain("curl ");
   expect(existsSync(join(box.home, ".local/share/hedge/engine"))).toBe(false);
 });
 
 test("a remote fork cannot replace the bootstrap source", () => {
   const box = sandbox("Linux");
   const result = getSh(box, ["--install-only"], { env: { HEDGE_ENGINE_REPO: "https://example.invalid/engine.git" } });
-  expect(result).toMatchObject({ code: 1, output: expect.stringContaining("Remote engine installs require verified PostHog/hedge releases.") });
+  expect(result.code).toBe(1);
+  expect(result.output.trim()).toBe("Hedge: Remote engine installs require verified PostHog/hedge releases.");
+  expect(result.calls).not.toContain("curl ");
   expect(existsSync(join(box.home, ".local/share/hedge/engine"))).toBe(false);
 });
 
