@@ -292,12 +292,13 @@ const startsDropped = (keys: string[]) => `dropped ${keys.length === 1 ? "1 star
 
 const mayRun = ({ key, box }: { key: string; box?: string }) => `${shownKey(key)}: your old Slack app may have started a T3 thread for this mark${box ? ` on ${box}` : ""}, but it lost T3's answer. Check T3 for that thread before you mark the message again. Before you do, ${cooldown}`;
 
-function tellOwnAppLeftovers(deps: SlackCommandDeps, { owner, now, log }: Logged, statePath: string) {
+async function tellOwnAppLeftovers(deps: SlackCommandDeps, { owner, now, log }: Logged, statePath: string) {
   if (existsSync(join(deps.home, oldAppSecret))) log(`Your old per-user Slack app secret is no longer used. Uninstall your ${appName(owner.name)} app in Slack to revoke its token, then delete ~/${oldAppSecret}.`);
   let upgrade: Upgrade;
   try {
     trustStoredTokens(statePath);
     upgrade = upgradeOwnAppState(statePath, now());
+    await restoreSlackStarts(statePath, deps.home);
   } catch (error) {
     if (error instanceof UnsafeTriggerState) return log(error.message);
     throw error;
@@ -334,8 +335,7 @@ export async function listen(deps: SlackCommandDeps): Promise<void> {
   const now = deps.now ?? Date.now;
   const log = (line: string) => deps.print(`${new Date(now()).toISOString()} ${line}`);
   const statePath = triggerState(deps);
-  tellOwnAppLeftovers(deps, { owner, now, log }, statePath);
-  await restoreSlackStarts(statePath, deps.home);
+  await tellOwnAppLeftovers(deps, { owner, now, log }, statePath);
   const stop = deps.stop ?? new AbortController().signal;
   const pager = pagerFor(deps, { owner, now, log }, run, stop);
   const active = new Set<Promise<void>>();
