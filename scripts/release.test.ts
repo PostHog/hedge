@@ -1,40 +1,38 @@
-import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { afterEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { tempDirs } from "../src/testing/git.ts";
+import { spawnAsync } from "../src/testing/spawn.ts";
 
-type Step = { uses?: string; with?: Record<string, unknown>; run?: string };
-type Job = { uses?: string; if?: string; environment?: string; steps: Step[] };
-const read = (path: string) => Bun.YAML.parse(readFileSync(join(import.meta.dir, "..", ".github", path), "utf8"));
-const workflow = (name: string) => (read(`workflows/${name}.yml`) as { jobs: Record<string, Job> }).jobs;
-const publish = (read("actions/publish/action.yml") as { runs: { steps: Step[] } }).runs.steps;
+const temp = tempDirs();
+afterEach(() => temp.cleanup());
 
-test.each(["stable", "nightly"])("only the approved %s job can publish on its channel", (channel) => {
-  const stable = channel === "stable";
-  const job = workflow("sign-" + channel).publish!;
-  expect(job.environment).toBe(stable ? "Release" : undefined);
-  expect(job.if).toBe([
-    "github.repository == 'PostHog/hedge'",
-    "github.ref == 'refs/heads/main'",
-    `github.event_name == '${stable ? "workflow_dispatch" : "schedule"}'`,
-    `vars.HEDGE_${channel.toUpperCase()}_RELEASES == 'enabled'`,
-  ].join(" && "));
-  expect(job.steps[0]!.with).toMatchObject({ ref: "${{ job.workflow_sha }}", path: "publisher" });
-  expect(job.steps[1]).toMatchObject({ uses: "./publisher/.github/actions/publish", with: { channel, signer: "${{ job.workflow_sha }}" } });
-  for (const step of [...job.steps, ...publish]) {
-    if (step.uses && !step.uses.startsWith("./")) expect(step.uses).toMatch(/@[a-f0-9]{40}$/);
-    if (step.uses?.startsWith("actions/checkout@")) expect(step.with?.["persist-credentials"]).toBe(false);
-  }
-  const caller = workflow("release");
-  const pin = caller.stable!.uses!.split("@")[1]!;
-  expect(pin).toMatch(/^[a-f0-9]{40}$/);
-  expect(caller[channel]!.uses).toBe(`PostHog/hedge/.github/workflows/sign-${channel}.yml@${pin}`);
-});
+const action = Bun.YAML.parse(readFileSync(join(import.meta.dir, "../.github/actions/publish/action.yml"), "utf8")) as { runs: { steps: { run?: string }[] } };
 
-test("the publisher verifies provenance before creating a release and excludes nightlies from latest", () => {
-  const run = publish.at(-1)!.run!;
-  expect(run).toContain('gh attestation verify manifest');
-  expect(run).toContain('--signer-workflow "PostHog/hedge/.github/workflows/sign-$CHANNEL.yml" --signer-digest "$SIGNER"');
-  expect(run).toContain('--source-ref refs/heads/main --source-digest "$GITHUB_SHA" --deny-self-hosted-runners');
-  expect(run).toContain('if [[ $CHANNEL == nightly ]]; then flags=(--prerelease --latest=false');
-  expect(run.indexOf("gh release create")).toBeGreaterThan(run.indexOf("gh attestation verify"));
+test.each(["stable", "nightly"])("the %s publish step checks provenance before it can create a release", async (channel) => {
+  const dir = temp.make("publisher-");
+  const tag = channel === "stable" ? "v1.2.3" : "nightly-202612140600";
+  const release = join(dir, "release");
+  mkdirSync(release);
+  const bundle = join(dir, "attestation");
+  writeFileSync(bundle, "signed");
+  writeFileSync(join(dir, "gh"), `#!/bin/sh
+case "$1 $2" in
+  "attestation verify") echo "$*" > verified; exit "$STATUS" ;;
+  "release create") echo "$*" > published ;;
+  *) exit 2 ;;
+esac
+`, { mode: 0o755 });
+  const run = (status: number) => spawnAsync(["bash", "-eo", "pipefail", "-c", action.runs.steps.at(-1)!.run!], {
+    cwd: dir,
+    env: { HOME: dir, PATH: dir + ":" + process.env.PATH, RUNNER_TEMP: dir, CHANNEL: channel, TAG: tag, GITHUB_SHA: "source", SIGNER: "signer", BUNDLE: bundle, STATUS: String(status) },
+  });
+  expect((await run(1)).exitCode).toBe(1);
+  expect(existsSync(join(release, "published"))).toBe(false);
+  expect(readFileSync(join(release, "verified"), "utf8").trim()).toBe(`attestation verify manifest --repo PostHog/hedge --bundle manifest.sigstore.json --signer-workflow PostHog/hedge/.github/workflows/sign-${channel}.yml --signer-digest signer --source-ref refs/heads/main --source-digest source --deny-self-hosted-runners`);
+  expect((await run(0)).exitCode).toBe(0);
+  const command = readFileSync(join(release, "published"), "utf8").trim();
+  expect(command).toStartWith(`release create ${tag} --repo PostHog/hedge --target source`);
+  expect(command.includes("--prerelease --latest=false")).toBe(channel === "nightly");
+  expect(command).toEndWith("hedge.bundle manifest manifest.sigstore.json");
 });

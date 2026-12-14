@@ -62,6 +62,7 @@ jobs:
         run: |
           pin=$(sed -n 's|^    uses: PostHog/hedge/.github/workflows/sign-stable.yml@||p' .github/workflows/release.yml)
           [[ $pin =~ ^[0-9a-f]{40}$ ]]
+          grep -Fx "    uses: PostHog/hedge/.github/workflows/sign-nightly.yml@$pin" .github/workflows/release.yml
           git merge-base --is-ancestor "$pin" HEAD
           git diff --exit-code "$pin" HEAD -- .github/workflows/sign-*.yml .github/actions/publish scripts/package-release.sh
       - run: sh scripts/install-gitleaks.sh "$HOME/.local/bin" && echo "$HOME/.local/bin" >> "$GITHUB_PATH"

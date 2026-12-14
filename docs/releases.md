@@ -8,9 +8,15 @@ a commit that already has a nightly tag. Both jobs start disabled.
 
 1. In the repository settings, create the `Release` environment. Allow
    deployments from `main` only. Require a maintainer to review each run.
-   A new environment has no required reviewers until you configure them.
+   Enable **Prevent self-review** and disable administrator bypass. Have
+   another maintainer available to approve the run. A new environment
+   has no required reviewers until you configure them.
 2. Restrict creation, updates and deletion of release tags to the release
-   process. Enable immutable releases. Older clients trust version tags.
+   process. Enable immutable releases. Do not give the entire GitHub
+   Actions app a tag ruleset exception and assume it protects one workflow.
+   Older clients trust version tags without checking any signature until
+   they run the updated installer or updater. The first stable release
+   must contain the verified updater. Treat its tag as a deployment.
 3. Confirm the signing workflows in `release.yml` point to the reviewed
    commit and the installer trusts the same commit. Keep that commit in
    the repository history. Use a merge commit to land changes to the signer.
