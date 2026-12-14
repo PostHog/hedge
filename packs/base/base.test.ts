@@ -165,10 +165,10 @@ describe("the Base pack", () => {
     expect(plan("both", devbox).config.some((entry) => entry.key === "linkedEnvironmentsEnabled")).toBe(true);
   });
 
-  test("links its add-hedge-machine, hedge, and learn-hedge skills for every agent on a Mac and on a devbox", () => {
+  test("links its add-hedge-machine, blast-radius, council, hedge, and learn-hedge skills for every agent on a Mac and on a devbox", () => {
     const roots = [".agents/skills/", ".claude/skills/", ".gemini/config/skills/"];
     const linked = (result: Plan) => result.files.filter((item) => roots.some((root) => item.target.startsWith(root)));
-    const expected = roots.flatMap((root) => ["add-hedge-machine", "hedge", "learn-hedge"].map((name) => ({ target: `${root}${name}`, source: join(engine.dir, `packs/base/skills/${name}`) })));
+    const expected = roots.flatMap((root) => ["add-hedge-machine", "blast-radius", "council", "hedge", "learn-hedge"].map((name) => ({ target: `${root}${name}`, source: join(engine.dir, `packs/base/skills/${name}`) })));
     for (const machine of [mac, devbox]) expect(linked(plan("both", machine)).sort((a, b) => a.target.localeCompare(b.target))).toEqual(expected.sort((a, b) => a.target.localeCompare(b.target)));
   });
 

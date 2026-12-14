@@ -25,7 +25,7 @@ export function getShHarness() {
   afterAll(() => shared.cleanup());
   beforeAll(() => {
     engine.repo = shared.make("engine-repo-");
-    for (const path of ["src", "packs", "hedge", "package.json", "bun.lock", ".gitignore", "presets.json"]) cpSync(join(repoRoot, path), join(engine.repo, path), { recursive: true });
+    for (const path of ["src", "packs", "hedge", "package.json", "bun.lock", ".gitignore"]) cpSync(join(repoRoot, path), join(engine.repo, path), { recursive: true });
     git(engine.repo, "init", "-q", "-b", "main");
     git(engine.repo, "add", ".");
     git(engine.repo, "commit", "-q", "-m", "engine");

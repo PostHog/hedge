@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { entriesProblem } from "./entries.ts";
 import { recordPack } from "./register.ts";
 import { isRowProvider, isT3Slug } from "./t3-slug.ts";
-import { handlerSeams, needValues, type EntryField, type LoadedPack, type ModelRow, type PackManifest, type Workflow } from "./types.ts";
+import { handlerSeams, needValues, weekdays, type EntryField, type LoadedPack, type ModelRow, type PackManifest, type Weekday, type Workflow } from "./types.ts";
 
 export class PackError extends Error {}
 
@@ -74,7 +74,7 @@ export function parseManifest(raw: unknown, where: string): PackManifest {
 
 const oses = ["darwin", "linux"];
 const roles = ["mac", "devbox", "linux", "hub", "solo"];
-const intervals = ["5m", "15m", "1h", "1d", "always"];
+const intervals = ["5m", "15m", "1h", "1d", "1w", "always"];
 const runtimeModes = ["full-access", "auto", "approval-required"];
 const providers = ["claude", "codex", "t3"];
 const plans = ["claude", "codex", "both"];
@@ -209,7 +209,9 @@ function checkShapes(raw: Record<string, unknown>, fail: (message: string) => ne
     need(!String(item.id).includes(":"), `${label}: a job id has no colon, which Hedge adds to name each entry's task`);
     need(item.runner === undefined || item.runner === "os" || item.runner === "t3", `${label}: runner must be os or t3`);
     const schedule = isRecord(item.schedule) ? item.schedule : undefined;
-    need(intervals.includes(schedule?.every as string), `${label}: schedule.every must be 5m, 15m, 1h, 1d, or always`);
+    need(intervals.includes(schedule?.every as string), `${label}: schedule.every must be 5m, 15m, 1h, 1d, 1w, or always`);
+    need(schedule?.every === "1w" ? weekdays.includes(schedule.weekday as Weekday) : schedule?.weekday === undefined, `${label}: schedule.weekday names the day of a 1w job, such as monday, and only a 1w job has one`);
+    need(schedule?.every !== "1w" || item.runner === "t3", `${label}: a job that runs every 1w runs on t3`);
     need(schedule?.at === undefined || /^([01]\d|2[0-3]):[0-5]\d$/.test(String(schedule.at)), `${label}: schedule.at must be HH:MM`);
     need(schedule?.every !== "always" || schedule.at === undefined, `${label}: a job that runs always has no schedule.at`);
     need(schedule?.every !== "always" || (item.runner !== "t3" && item.task === undefined), `${label}: a job that runs always runs on the machine, not on t3`);

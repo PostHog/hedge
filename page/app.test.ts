@@ -490,7 +490,7 @@ describe("the Packs page in a browser", () => {
     input(window, "#pick-memory").click();
     expect([shown(window, "install-empty"), shown(window, "install-full"), text(window, "install-count")]).toEqual([false, true, "1 pack selected"]);
     input(window, "#pick-guards").click();
-    expect([text(window, "install-count"), command(window)]).toEqual(["2 packs selected", "hedge packs --add guards --add memory"]);
+    expect([text(window, "install-count"), command(window)]).toEqual(["2 packs selected", "hedge packs --add memory --add guards"]);
     expect(t3Prompt(window, "install")).toBe(text(window, "install-text"));
     input(window, "#pick-memory").click();
     input(window, "#pick-guards").click();
@@ -527,7 +527,7 @@ describe("the Packs page in a browser", () => {
     packs.dispatchEvent(restored);
     expect(selected(packs)).toEqual(["communication", "memory"]);
     input(packs, "#pick-guards").click();
-    expect(command(packs)).toBe("hedge packs --add communication --add guards --add memory");
+    expect(command(packs)).toBe("hedge packs --add communication --add memory --add guards");
   });
 
   test("ticking a team pack adds to the command each pack its card says it adds, also a pack with no card, and unticking it takes them back", async () => {
@@ -619,8 +619,8 @@ describe("the pack videos in a browser", () => {
       row("pull-requests", "Watch · 29 s, the Quality gates video"),
       row("orchestration", "Watch · 30 s, the Orchestration video"),
       row("memory", "Watch · 29 s, the Memory video"),
-      row("slack", "Watch · 20 s, the Slack video"),
       row("hub", "Watch · 29 s, the Hub video"),
+      row("slack", "Watch · 20 s, the Slack video"),
     ]);
     expect([dialog(window).open, player.paused, selected(window)]).toEqual([false, true, []]);
   });

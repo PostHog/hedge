@@ -23,7 +23,7 @@ sudo sh proof/fresh-linux.sh
    with no environment from the box owner:
 
    ```sh
-   curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh -s -- -- --non-interactive --preset everyday --plan both
+   curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh -s -- -- --non-interactive --plan both
    ```
 
    The first run installs Bun, gh, and T3 Code, then stops at the GitHub
@@ -136,7 +136,7 @@ manages that home as the account's own.
    GitHub sign-in. The stand-in writes each call to
    `~/.proof/t3-calls`. `check_t3_app` removes that stand-in.
 4. The newcomer runs
-   `curl -fsSL <get.sh> | sh -s -- -- --non-interactive --preset everyday --plan both`.
+   `curl -fsSL <get.sh> | sh -s -- -- --non-interactive --plan both`.
    Setup stops at the GitHub sign-in with its instruction. The installed
    engine must be at the tested commit. `~/.local/bin/gh` must be the pinned
    `gh`, and `~/.bun/bin/bun` the pinned Bun.
@@ -193,7 +193,7 @@ manages that home as the account's own.
    `~/.local/bin/t3` and no `~/.t3`.
    `check_first_run` signs in to the sandbox GitHub account, which has no
    profile repo yet, and puts a signed-in stand-in `claude` on the `PATH`,
-   with no `codex`. It runs the one-liner with `--preset everyday` and no
+   with no `codex`. It runs the one-liner with the recommended packs and no
    `--plan`. Setup must reach its done screen with exit 0, push a profile
    with plan `claude`, ask no ChatGPT sign-in, give the `/build` prompt, and
    install the build skill at `~/.claude/skills/build/SKILL.md`.

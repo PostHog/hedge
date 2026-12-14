@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { jobsAdapter } from "../../src/adapters/jobs/adapter.ts";
 import { main } from "../../src/cli.ts";
+import { packCatalog } from "../../src/catalog.ts";
 import type { Plan } from "../../src/pack/types.ts";
 import { apply } from "../../src/reconciler/apply.ts";
 import { tempDirs } from "../../src/testing/git.ts";
@@ -19,7 +20,7 @@ const engineRoot = join(import.meta.dir, "../..");
 const launcher = join(engineRoot, "hedge");
 
 function profileWith(settings: Record<string, unknown> = {}, dir = temp.make("profile-")) {
-  const profile = { schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: [], packs: [], plan: "both", settings, workflows: {} };
+  const profile = { schema: 1, engine: { repo: "PostHog/hedge", ref: "main", channel: "track" }, sources: [], packs: [], catalog: packCatalog.revision, plan: "both", settings, workflows: {} };
   writeFileSync(join(dir, "hedge.json"), JSON.stringify(profile));
   return dir;
 }

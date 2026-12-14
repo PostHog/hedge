@@ -8,7 +8,6 @@ export type SettingValue = string | number | boolean | SettingEntry[];
 export const needValues = ["gh", "devbox", "always-on devbox", "hub", "coder", "posthog-org"] as const;
 export type Need = (typeof needValues)[number];
 
-export type Preset = { id: string; name: string; blurb: string; packs: string[]; hubPacks?: string[]; workflows: Record<string, boolean> };
 
 export type PackSetting = {
   key: string;
@@ -49,7 +48,7 @@ export type RuntimeMode = "full-access" | "auto" | "approval-required";
 /**
  * The payload of T3's scheduledTasks.upsert. The enclosing PackJob's id and
  * schedule are the task's: the Jobs adapter owns the task as hedge:<job id>
- * and maps { every, at } to T3's interval or fixed_time trigger.
+ * and maps { every, at, weekday } to T3's interval or fixed_time trigger.
  */
 export type T3Task = {
   prompt: string;
@@ -65,7 +64,11 @@ export type T3Task = {
 /** unless: workflows of any pack that the item gives way to: it stays out of the plan while one of them is on. */
 export type Scope = { on?: Os[]; roles?: Array<MachineRole | "solo">; oncePerHedge?: boolean; oncePerFleet?: boolean; notOnHub?: boolean; besideHub?: boolean; whenServed?: string; plans?: AiPlan[]; workflow?: string; unless?: string[] };
 
-export type TimerSchedule = { every: "5m" | "15m" | "1h" | "1d"; at?: string };
+export const weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
+
+export type Weekday = (typeof weekdays)[number];
+
+export type TimerSchedule = { every: "5m" | "15m" | "1h" | "1d"; at?: string; weekday?: undefined } | { every: "1w"; at?: string; weekday: Weekday };
 
 /** every always makes the job a service that runs all the time: a systemd user service on Linux, a launchd agent kept alive on a Mac. */
 export type PackJob = Scope & {
@@ -221,6 +224,7 @@ export type ProfileFile = {
   settings: Record<string, SettingValue>;
   workflows: Record<string, boolean>;
   migrations?: string[];
+  catalog?: number;
   devboxes?: string[];
   /** The SSH name of the machine that runs the hub's items. */
   hub?: string;

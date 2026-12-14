@@ -8,6 +8,8 @@
   "instructions": "AGENTS.md",
   "skills": [
     "skills/add-hedge-machine",
+    "skills/blast-radius",
+    "skills/council",
     "skills/hedge",
     "skills/learn-hedge"
   ],

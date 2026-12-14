@@ -360,6 +360,9 @@ const invalidManifests: Array<[string, (manifest: Manifest) => void]> = [
   ["a job that runs always on t3", (manifest) => ((manifest.jobs as Manifest[])[1]!.runner = "t3")],
   ["a t3 job without a task", (manifest) => delete (manifest.jobs as Manifest[])[2]!.task],
   ["a schedule time that is not HH:MM", (manifest) => ((manifest.jobs as Manifest[])[0]!.schedule = { every: "1h", at: "7am" })],
+  ["a weekly job on the machine", (manifest) => ((manifest.jobs as Manifest[])[0]!.schedule = { every: "1w", weekday: "monday" })],
+  ["a weekly job without a weekday", (manifest) => ((manifest.jobs as Manifest[])[2]!.schedule = { every: "1w", at: "08:00" })],
+  ["a weekday on a daily job", (manifest) => ((manifest.jobs as Manifest[])[2]!.schedule = { every: "1d", at: "08:00", weekday: "monday" })],
   ["a step undo without a check", (manifest) => delete (manifest.steps as Manifest[])[0]!.check],
   ["an interactive human step without a command", (manifest) => delete (manifest.human as Manifest[])[0]!.command],
   ["a T3 project script on a relative path", (manifest) => ((manifest.t3ProjectScripts as Manifest[])[0]!.projects = ["dev/app"])],
@@ -570,6 +573,7 @@ const supportedForms: Array<[string, (manifest: Manifest) => void]> = [
   ["oncePerFleet on a step, a check, a human step, a file, a Codex rule, and a T3 project script", (manifest) => {
     for (const field of ["steps", "checks", "human", "files", "codexRules", "t3ProjectScripts"]) (manifest[field] as Manifest[])[0]!.oncePerFleet = true;
   }],
+  ["a weekly T3 job", (manifest) => ((manifest.jobs as Manifest[])[2]!.schedule = { every: "1w", at: "08:00", weekday: "friday" })],
   ["a subcommands key with an underscore", (manifest) => (manifest.subcommands = { show_notes: ["show"], Demo2: ["list"] })],
 ];
 

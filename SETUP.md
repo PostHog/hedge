@@ -206,8 +206,8 @@ When a hub answers, show its packs with `hedge packs` there, and ask:
   `mcp-gateway=off`, that would change what they did not name. Everything
   else stays as it is.
 - **Run setup again**: setup reuses their profile repo and starts from its
-  packs, workflows, and settings. In the step 7 command, leave out
-  `--preset`, and name only what changes with `--add`, `--remove`, and
+  packs, workflows, and settings. In the step 7 command, leave out the
+  packs of step 6, and name only what changes with `--add`, `--remove`, and
   `--workflows`. Everything else stays as it is. Files they changed by hand
   are kept, and step 8 shows them. Skip step 5 for the hub.
 
@@ -470,11 +470,14 @@ says what to do with a template parameter that holds one.
 Step 2 asks these. Skip the packs question when the picks from the page name
 the packs:
 
-- **Packs.** One option per preset in
-  `https://raw.githubusercontent.com/PostHog/hedge/main/presets.json`, with
-  its `blurb`, and "One by one". For one by one, ask a multi-select question
-  with the packs below whose row says "Always". A pack whose row says
-  "Step 9" needs a hub that runs, so step 9 offers it. Base is always on.
+- **Packs.** "Recommended" and "One by one". Recommended is the Base group
+  of the catalog,
+  `https://raw.githubusercontent.com/PostHog/hedge/main/src/catalog.json`:
+  give its `blurb`, and name the parts it turns on: Quality gates,
+  Orchestration, Communication, and Memory. For one by one, ask a
+  multi-select question with the packs below whose row says "Always". A pack
+  whose row says "Step 9" needs a hub that runs, so step 9 offers it. Base
+  is always on.
   [The Hedge page](https://posthog.github.io/hedge/) shows what each pack
   does.
 - **AI plan.** Claude, ChatGPT, or both: it decides the sign-ins and the
@@ -508,9 +511,9 @@ command only once step 7 has named the hub.
 | `guards` | Hooks stop an agent's shell commands from running network code, using GitHub outside your owners, or pushing past review. | Always | `packs/guards/SETUP.md` |
 | `slack` | Your own reaction or @Hedge mention in Slack starts a T3 thread about it, through the shared Hedge Slack app. Mention @Hedge again in that Slack thread to follow up. | Always | `packs/slack/SETUP.md` |
 | `incident-io` | An agent that watches a risky change pages you, and only you, through incident.io when it goes wrong. | Always | `packs/incident-io/SETUP.md` |
+| `posthog-self-driving` | Claude Code and Codex reach your PostHog project through PostHog's MCP server, and each signs in to PostHog on its own. | Always | `packs/posthog-self-driving/SETUP.md` |
 | `hub` | The hub links your boxes, cleans their disks, and keeps your pack secrets. Turn on recovery, and threads go on after a usage limit. | Step 9 | `packs/hub/SETUP.md` |
 | `mcp-gateway` | The hub signs in to your MCP servers once, and agents on every machine reach them through it. | Step 9 | `packs/mcp-gateway/SETUP.md` |
-| `security` | Agents on every machine read your Wiz findings, threats and inventory through the hub, and cannot change them. | Step 9 | `packs/security/SETUP.md` |
 | `coder` | Your devboxes are Coder workspaces, and the hub keeps each one signed in to Coder. | Always | `packs/coder/SETUP.md` |
 
 ## 7. Set up Hedge on the hub
@@ -589,12 +592,11 @@ Every command in this step runs on the hub over SSH. Wait until
    twice:
 
    ```sh
-   ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge setup --chat --preset <id> --plan <claude|codex|both>'
+   ssh coder.<hub> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge setup --chat --plan <claude|codex|both>'
    ```
 
-   For one by one, use `--preset starter`, add `--remove pull-requests` when
-   they did not pick it, and add `--add <pack>` once per other pack they
-   picked.
+   For one by one, add `--remove <pack>` once per recommended pack they did
+   not pick, and `--add <pack>` once per other pack they picked.
 
    Add `--share-usage on` or `--share-usage off` from the **Usage** answer.
    When they skipped it, leave the flag out: Hedge shares nothing and asks
@@ -829,17 +831,13 @@ step 1).
 
 2. **Hub packs.** Ask with a multi-select question which of these to turn
    on, unless the picks from the page name the packs for once the hub runs.
-   Recommend the `hubPacks` of the preset they chose in step 6, from
-   `presets.json`, or Hub alone for one by one. Read the setup note of each
-   one they pick, now:
+   Recommend Hub alone. Read the setup note of each one they pick, now:
 
    - **Hub**: the hub links the boxes, watches their disks, and with
      provider recovery continues threads after a usage limit.
      `packs/hub/SETUP.md`
    - **MCP gateway**: the hub signs in to their MCP servers once.
      `packs/mcp-gateway/SETUP.md`
-   - **Security**: agents read their Wiz findings through the MCP gateway,
-     read-only. `packs/security/SETUP.md`
 
    Start from this command, add `--add <pack>` for each other pack they
    picked, and change or add the flags their notes name. When the Coder pack
@@ -1092,8 +1090,8 @@ a Mac. Then ask "Where should Hedge run?" with the Linux options at the top
 of this guide, and follow [Hedge on a Linux machine](#hedge-on-a-linux-machine).
 
 When `~/.config/hedge/machine.json` names a `profileDir`, Hedge is set up
-here already. Then skip Mac 4, and in Mac 5 leave out `--preset` and
-`--plan`: setup starts from the packs and
+here already. Then skip Mac 4, and in Mac 5 leave out `--plan` and the
+packs: setup starts from the packs and
 the plan in this Mac's profile, and `--add` and `--remove` name only what
 changes.
 
@@ -1161,8 +1159,8 @@ the page name the packs.
 
 Ask a multi-select question with your question tool, "Which packs do you
 want on this Mac?", with one option per pack below, each with its summary
-from step 6. Say that Base is always on. Recommend the Everyday four:
-Quality gates, Orchestration, Communication, and Memory.
+from step 6. Say that Base is always on. Recommend the four that Base turns
+on: Quality gates, Orchestration, Communication, and Memory.
 
 - Quality gates (`pull-requests`)
 - Orchestration (`orchestration`), which needs Quality gates
@@ -1189,13 +1187,11 @@ note, and ask its questions in a second call right after this one. Run its
 Build the command from the answers, so setup asks nothing twice:
 
 ```sh
-export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge setup --chat --devbox skip --preset <id> --plan <claude|codex|both>
+export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge setup --chat --devbox skip --plan <claude|codex|both>
 ```
 
-When they picked exactly the Everyday four, `<id>` is `everyday`.
-Otherwise use `--preset starter`, add `--remove pull-requests` when they
-did not pick Quality gates, and add `--add <pack>` once per other pack they
-picked. Add `--share-usage on` or `--share-usage off` from the **Usage**
+Add `--remove <pack>` once per pack of the four that Base turns on that they
+did not pick, and `--add <pack>` once per other pack they picked. Add `--share-usage on` or `--share-usage off` from the **Usage**
 answer, and leave it out when they skipped it. Add `--visit <code>` as
 step 7 says.
 Start it in the background and read its output as it comes. It waits for
@@ -1396,7 +1392,7 @@ user-session support on the machine, then run the check again.
 
 When `~/.config/hedge/machine.json` on the machine names a `profileDir`,
 Hedge is set up there already. Then skip Linux 5, and in Linux 6 leave out
-`--preset` and `--plan`:
+`--plan` and the packs:
 setup starts from its profile, and `--add` and `--remove` name only what
 changes.
 
@@ -1460,8 +1456,8 @@ the page name the packs.
 
 Ask a multi-select question with your question tool, "Which packs do you
 want on this machine?", with the options of Mac 4, each with its summary
-from step 6. Say that Base is always on. Recommend the Everyday four:
-Quality gates, Orchestration, Communication, and Memory. Say in one line
+from step 6. Say that Base is always on. Recommend the four that Base turns
+on: Quality gates, Orchestration, Communication, and Memory. Say in one line
 that Hub, Slack, Paging (incident.io), and MCP gateway need a hub, so
 Linux 7 offers them. When they pick Orchestration without Quality gates,
 say that Orchestration needs it, and add it.
@@ -1478,10 +1474,10 @@ note, and ask its questions in a second call right after this one. Run its
 Build the command from the answers, so setup asks nothing twice:
 
 ```sh
-ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge setup --chat --devbox skip --preset <id> --plan <claude|codex|both>'
+ssh <ssh host> 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge setup --chat --devbox skip --plan <claude|codex|both>'
 ```
 
-Pick `<id>` and the packs as Mac 5 says. Add the usage and visit flags as
+Add the packs as Mac 5 says. Add the usage and visit flags as
 Mac 5 says.
 Start it in the background, read its output as it comes, and handle each
 sign-in, each code `2`, and each line of `Check everything` as item 3 of
@@ -1540,8 +1536,8 @@ machine. Offer to set it up as Linux 1 does, on the machine.
 Then ask with a multi-select question which hub packs to turn on: Hub
 (recommended), Slack, and Paging (incident.io), each with its summary from
 step 6. When the picks from the page have `Packs once the hub runs`, ask
-nothing: take Hub, Slack, and Paging from it, and say that the MCP gateway
-and Security, when it names them, wait, for the reason below. Read the
+nothing: take Hub, Slack, and Paging from it, and say that the MCP gateway,
+when it names it, waits, for the reason below. Read the
 setup note of each pack they pick, and ask its questions in one call. Turn
 them on in one command, with the `--set` values and the `--workflows`
 choices the notes asked for:
@@ -1554,7 +1550,7 @@ Repeat `--add` for each pack and `--set` for each value, and put every
 workflow choice in one `--workflows`, joined by commas. Leave out
 `--workflows` when the notes asked none. Then run the steps
 that each note puts after the setup command, with `<ssh host>` in place of
-`coder.<hub>`. The MCP gateway and Security wait: on a hub outside Coder,
+`coder.<hub>`. The MCP gateway waits: on a hub outside Coder,
 the gateway's sign-in prints a Coder port forward, which does not work
 there.
 
