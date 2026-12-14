@@ -255,9 +255,41 @@ test("--wait does not wait when it cannot share the failure first, writes the le
   expect(gate.code).toBe(1);
   expect(gate.output.split("\n").filter((line) => line.startsWith("merge gate: "))).toEqual([expect.stringMatching(/^merge gate: the decision ledger may not have taken the failure \(/)]);
   expect(lastLine(gate.output)).toStartWith("gate: fail (exit 1): CI is still running: waiting on: test. --wait did not wait: the decision ledger may not have taken the failure (");
-  expect(lastLine(gate.output)).toEndWith("). Fix the ledger's reach, such as the hub connection, then run the gate again");
+  expect(lastLine(gate.output)).toEndWith("). Fix the ledger's reach, such as the fetch of the profile repo, then run the gate again");
   const json = await pr.hedge("gate", "--wait", "10", "--json");
   expect(JSON.parse(json.output)).toMatchObject({ code: 1, ledger: expect.stringMatching(/^merge gate: the decision ledger may not have taken the failure \(/) });
+});
+
+test("--wait does not wait when GitHub does not take the failure on the shared branch, since a merge may still count the earlier pass", async () => {
+  const { pr } = await reviewed();
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
+  pr.ci([{ name: "test", bucket: "pass" }]);
+  const hub = hubAt(pr);
+  expect((await pr.hedge("gate")).code).toBe(0);
+  hub.state.hub = "refuses pushes";
+  pr.ci([{ name: "test", bucket: "pending" }]);
+  let waited = false;
+  pr.panel.onPause = async () => { waited = true; };
+
+  const gate = await pr.hedge("gate", "--wait", "10");
+
+  expect(waited).toBe(false);
+  expect(gate.code).toBe(1);
+  expect(lastLine(gate.output)).toStartWith("gate: fail (exit 1): CI is still running: waiting on: test. --wait did not wait: the decision ledger may not have taken the failure (GitHub refused the push: ERROR: Permission to example/profile.git denied to the-user.)");
+});
+
+test("a pass whose push GitHub took while the answer got lost passes the gate once", async () => {
+  const { pr } = await reviewed();
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
+  pr.ci([{ name: "test", bucket: "pass" }]);
+  const hub = hubAt(pr);
+  hub.state.afterAppend = () => { hub.state.afterAppend = undefined; return "lose"; };
+
+  const gate = await pr.hedge("gate");
+
+  expect(gate.code).toBe(0);
+  expect(gate.output).toContain("merge gate: pass recorded in the decision ledger");
+  expect(hub.lines().filter((line) => line.includes('"type":"gate"'))).toHaveLength(1);
 });
 
 test("a gate run that fails after a ledger pass at the head refuses the merge, even when this machine cannot write anything else first", async () => {
@@ -302,27 +334,22 @@ test("a gate run that throws after a pass names the ledger error when the ledger
   expect(lastLine(gate.output)).toEndWith("); a merge may still count an earlier pass at this head");
 });
 
-test("a pass that the ledger refuses to take exits 1, since the merge gate counts only passes in the ledger, and prints no merge card", async () => {
+test("a pass that GitHub refuses to take exits 1, since the merge gate counts only shared passes, and prints no merge card", async () => {
   const { pr } = await reviewed();
   pr.pullRequestState({ body: graded("non-critical", "medium") });
   pr.ci([{ name: "test", bucket: "pass" }]);
-  const hub = hubAt(pr, "stalls on appends");
-  const gating = pr.hedge("gate");
-  await hub.appendStalled;
-  hub.state.hub = "up";
-  hub.releaseAppends();
-  const gate = await gating;
+  const hub = hubAt(pr, "refuses pushes");
+  const gate = await pr.hedge("gate");
   expect(gate.code).toBe(1);
-  expect(gate.output).toContain("merge gate: the decision ledger may not have taken the pass (");
-  expect(gate.output).toContain("); no merge counts this pass unless the ledger kept it");
-  expect(lastLine(gate.output)).toStartWith("gate: fail (exit 1): the gate passed, but the decision ledger may not have taken the pass (");
-  expect(lastLine(gate.output)).toEndWith("and the merge gate counts only passes in the ledger. Fix the ledger's reach, such as the hub connection, then run the gate again");
+  const refused = "GitHub refused the push: ERROR: Permission to example/profile.git denied to the-user.";
+  expect(gate.output).toContain(`merge gate: the pass is not shared (${refused})`);
+  expect(lastLine(gate.output)).toBe(`gate: fail (exit 1): the gate passed, but its pass is not shared (${refused}), and the merge gate counts only shared passes. Fix the ledger's reach, such as the fetch of the profile repo, then run the gate again`);
   expect(gate.output).not.toContain("merge card:");
-  hub.state.hub = "loses the acknowledgement of appends";
+  expect(hub.lines().filter((line) => line.includes('"type":"gate"'))).toEqual([]);
   const asJson = await pr.hedge("gate", "--json");
   expect(asJson.code).toBe(1);
   const json = JSON.parse(asJson.output);
-  expect(json).toMatchObject({ code: 1, ledger: expect.stringMatching(/^merge gate: the decision ledger may not have taken the pass \(/) });
+  expect(json).toMatchObject({ code: 1, ledger: `merge gate: the pass is not shared (${refused})` });
   expect(json).not.toHaveProperty("mergeCard");
 });
 

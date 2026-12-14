@@ -175,59 +175,40 @@ test("a PR the gate cannot read fails on its head, and the gate asks GitHub for 
   expect(gate.calls.filter((call) => call === pullRead)).toHaveLength(1);
 });
 
-function pausedOnLedgerAfterPullRead(pr: Checkout) {
-  hubAt(pr);
-  const served = pr.hub.ssh!;
-  const from = pr.githubCalls().length;
-  let release = () => {};
-  let reached = () => {};
-  const resumed = new Promise<void>((resolve) => { release = resolve; });
-  const waiting = new Promise<void>((resolve) => { reached = resolve; });
-  let paused = false;
-  pr.hub.ssh = async (host, command, stdin) => {
-    if (!paused && stdin === undefined && pr.githubCalls().slice(from).includes(pullRead)) {
-      paused = true;
-      reached();
-      await resumed;
-    }
-    return served(host, command, stdin);
-  };
-  return { waiting, release };
-}
-
-const later = (pr: Checkout) => { pr.clock.now = new Date(pr.clock.now.getTime() + 60_000); };
 const reportOf = async (pr: Checkout) => (await pr.decide("report", "--pr", "example/product#42")).output;
 
-test("an older gate that cannot read the PR leaves the pass of a newer gate at the same head", async () => {
-  const pr = await reviewed();
-  pr.pullRequestState({ unreadable: "gh: Bad Gateway (HTTP 502)" });
-  const ledger = pausedOnLedgerAfterPullRead(pr);
-  const older = pr.hedge("gate");
-  await ledger.waiting;
-  rmSync(join(githubOf(pr), "pull-error-42"));
-  later(pr);
+async function olderGateEndingLast(pr: Checkout, newerState: () => void, olderState: () => void) {
+  const hub = hubAt(pr);
+  const started = pr.clock.now.getTime();
+  newerState();
+  pr.clock.now = new Date(started + 60_000);
   const newer = await pr.hedge("gate");
-  later(pr);
-  ledger.release();
+  olderState();
+  pr.clock.now = new Date(started);
+  hub.forget();
+  const from = pr.githubCalls().length;
+  hub.state.afterRead = () => {
+    if (pr.githubCalls().slice(from).includes(pullRead)) pr.clock.now = new Date(started + 120_000);
+    return "";
+  };
+  const older = await pr.hedge("gate");
+  return [older.code, newer.code];
+}
 
-  expect([(await older).code, newer.code]).toEqual([1, 0]);
+test("an older gate that cannot read the PR and ends last leaves the pass of a newer gate at the same head", async () => {
+  const pr = await reviewed();
+  const codes = await olderGateEndingLast(pr, () => {}, () => pr.pullRequestState({ unreadable: "gh: Bad Gateway (HTTP 502)" }));
+  rmSync(join(githubOf(pr), "pull-error-42"));
+
+  expect(codes).toEqual([1, 0]);
   expect(await reportOf(pr)).toContain("its proofs pass");
 });
 
-test("an older gate that passes leaves the failure of a newer gate at the same head", async () => {
+test("an older gate that passes and ends last leaves the failure of a newer gate at the same head", async () => {
   const pr = await reviewed();
-  pr.ci([{ name: "test", bucket: "pass" }]);
-  const ledger = pausedOnLedgerAfterPullRead(pr);
-  const older = pr.hedge("gate");
-  await ledger.waiting;
-  pr.ci([{ name: "test", bucket: "fail" }]);
-  later(pr);
-  const newer = await pr.hedge("gate");
-  pr.ci([{ name: "test", bucket: "pass" }]);
-  later(pr);
-  ledger.release();
+  const codes = await olderGateEndingLast(pr, () => pr.ci([{ name: "test", bucket: "fail" }]), () => pr.ci([{ name: "test", bucket: "pass" }]));
 
-  expect([(await older).code, newer.code]).toEqual([0, 1]);
+  expect(codes).toEqual([0, 1]);
   expect(await reportOf(pr)).toContain("its proofs are not shown to pass");
 });
 

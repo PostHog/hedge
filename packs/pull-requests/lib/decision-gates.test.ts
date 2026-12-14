@@ -4,9 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decisionCommand } from "./decision-cli.ts";
 import type { LedgerEvent } from "./decision-ledger.ts";
+import { cleanFixtures, fixture, profileRemote } from "./proof-testing.ts";
+import { gitEnv } from "../../../src/testing/git.ts";
 
 const homes: string[] = [];
-afterEach(() => { for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true }); });
+afterEach(() => { cleanFixtures(); for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true }); });
 
 const commit = (digit: string) => digit.repeat(40);
 const gate = (at: string, extra: Partial<LedgerEvent> = {}): LedgerEvent =>
@@ -26,9 +28,9 @@ function homeWith(events: LedgerEvent[]) {
   return home;
 }
 
-async function gates(home: string, args: string[], env: Record<string, string> = { HEDGE_SETTINGS: "{}" }, ssh?: Parameters<typeof decisionCommand>[1]["ssh"]) {
+async function gates(home: string, args: string[], env: Record<string, string> = { HEDGE_SETTINGS: "{}" }) {
   const lines: string[] = [];
-  const code = await decisionCommand(["gates", ...args], { home, cwd: home, env, print: (line) => lines.push(line), ...ssh ? { ssh } : {} });
+  const code = await decisionCommand(["gates", ...args], { home, cwd: home, env, print: (line) => lines.push(line) });
   return { code, lines };
 }
 
@@ -68,18 +70,14 @@ test("gates says when there is no gate row, and prints nothing in --json", async
   expect((await gates(home, ["--json"])).lines).toEqual([]);
 });
 
-test("gates reads the hub's ledger over SSH and leaves it as it was", async () => {
+test("gates reads the hedge-decisions branch and leaves it as it was", async () => {
   const home = homeWith([]);
-  const hub = homeWith([decide, unlanded]);
-  const before = readFileSync(join(hub, ".local/state/hedge/decisions.jsonl"), "utf8");
-  const ssh = async (host: string, command: string, stdin?: string) => {
-    if (host !== "hedge-hub") return { code: 255, stdout: "", stderr: `ssh: Could not resolve hostname ${host}` };
-    const child = Bun.spawn(["bash", "-c", command], { env: { HOME: hub, PATH: process.env.PATH }, stdin: stdin === undefined ? "ignore" : new Blob([stdin]), stdout: "pipe", stderr: "pipe" });
-    const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-    return { code, stdout, stderr };
-  };
-  const { lines } = await gates(home, [], { HEDGE_SETTINGS: JSON.stringify({ "hub.alias": "hedge-hub" }) }, ssh);
+  const remote = profileRemote(fixture("hedge-decision-gates-remote-"));
+  remote.append(decide, unlanded);
+  const before = remote.lines();
+  const { lines } = await gates(home, [], { ...gitEnv, ...remote.env, HEDGE_SETTINGS: JSON.stringify({ "hub.alias": "hedge-hub" }) } as Record<string, string>);
   expect(lines).toEqual([`2026-12-03T09:00:00Z example/product#7 ${commit("b")} failed landed=unset node-2`]);
-  expect(readFileSync(join(hub, ".local/state/hedge/decisions.jsonl"), "utf8")).toBe(before);
+  expect(remote.lines()).toEqual(before);
   expect(readFileSync(join(home, ".local/state/hedge/decisions.jsonl"), "utf8")).toBe("\n");
 });
+
