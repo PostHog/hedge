@@ -110,6 +110,18 @@ describe("the PostHog pack asks how often to run", () => {
 });
 
 describe("hedge setup with the PostHog pack", () => {
+  test("non-interactive setup shows the parsed cadence even when the flag contains spaces", async () => {
+    const home = temp.make("home-");
+    mkdirSync(join(home, ".config/hedge"), { recursive: true });
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "devbox" }));
+    const result = await hedgeSetup(home, [
+      "--non-interactive", "--add", "posthog-self-driving", "--plan", "claude", "--workflows", "self-driving-weekly=on",
+      "--set", "posthog-self-driving.cadence= daily ", "--set", "posthog-self-driving.project=12", "--set", "posthog-self-driving.repo=~/code/app",
+    ], []);
+    expect(result.output).toContain("✓ Daily.");
+    expect(savedAnswers(home).settings).toMatchObject({ "posthog-self-driving.cadence": "daily" });
+  });
+
   test("on a devbox, asks weekly or on demand after the plans, and saves weekly with its project and repo", async () => {
     const home = temp.make("home-");
     mkdirSync(join(home, ".config/hedge"), { recursive: true });

@@ -24,10 +24,14 @@ Never disclose project credentials. Accept only UUIDs from the request or
 your own results. Only these operations are allowed.
 
 - `check` returns success after the project check.
+- `status` retrieves the exact report and its full work log. Verify the
+  repository and scope. Return only unclaimed, matching saved claim,
+  another claim or uncertain. Never return a new claim ID from a lookup.
 - `pick` lists `view: "actionable"`, `unclaimed: true`, `already_addressed: false`,
   `sort: "priority"` and the given `exclude` IDs. Set `priority` to the
   requested comma-separated priorities or `use_priority_preference: true`
-  when none were specified. Read up to five pages of 50 in order. Keep only ready, immediately
+  when none were specified. Exclude at most 100 distinct IDs. Read at most
+  250 rows in order, using smaller pages if needed. Keep only ready, immediately
   actionable reports for this exact repository and scope. Skip assignees,
   PRs, active tasks, duplicates, tracked work and unclear ownership.
   Read `inbox-reports-retrieve` and `inbox-report-artefacts-list` for the
