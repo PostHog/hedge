@@ -188,7 +188,7 @@ describe("hedge explain hub", () => {
   test("the card carries the hub's hedgehogs as the bytes of their files in page/art, under the list of your machines", async () => {
     const { html, document } = await card(["hub"]);
     expect(html).toStartWith("<!doctype html>");
-    expect(hedgehogs(document)).toEqual(art(scenes.hedge.file, scenes.hub.file, scenes.vm.file));
+    expect(hedgehogs(document)).toEqual(art(scenes.mac.file, scenes.hub.file, scenes.vm.file));
     const list = document.querySelector("ul[aria-labelledby]")!;
     expect(document.getElementById(list.getAttribute("aria-labelledby")!)!.textContent).toBe("Your machines");
     expect([...list.children].map((item) => item.querySelector("b")!.textContent)).toEqual(["The hub", "Nodes"]);

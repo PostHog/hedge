@@ -6,7 +6,7 @@ export function hubExplainer(): Explainer {
   return {
     moment: "as you add your second machine",
     headline: { lead: "One of your machines is", mark: "the hub" },
-    art: scenes.hedge.file,
+    art: scenes.mac.file,
     tone: "sky",
     strip: "A Hedge with one machine needs no hub: that machine does the hub's work. When you add a second machine, one of the two becomes the hub.",
     diagram: {
