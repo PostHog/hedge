@@ -78,6 +78,19 @@ describe("the package age workflow", () => {
     expect(readFileSync(yaml, "utf8")).toBe("store-dir: /data/pnpm\n");
   });
 
+  test("an invalid config leaves the other tool alone, so a failed step owns no settings", () => {
+    for (const invalid of ["pnpm", "Bun"]) {
+      const home = temp.make("home-");
+      const yaml = join(home, ".config/pnpm/config.yaml");
+      const toml = join(home, ".bunfig.toml");
+      if (invalid === "pnpm") write(yaml, "- not a mapping\n");
+      else write(toml, "[install\n");
+      expect(hedge(home).code).toBe(1);
+      expect(existsSync(invalid === "pnpm" ? toml : yaml)).toBe(false);
+      expect(hedge(home, "--left").code).toBe(1);
+    }
+  });
+
   test("never changes an age the person chose", () => {
     const home = temp.make("home-");
     write(join(home, ".config/pnpm/config.yaml"), "minimumReleaseAge: 10080\n");

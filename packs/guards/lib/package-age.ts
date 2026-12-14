@@ -9,7 +9,7 @@ const tomlAge = `minimumReleaseAge = ${seconds} # Hedge package-age`;
 
 export type PackageAgeInputs = { home: string; platform: NodeJS.Platform; xdgConfigHome?: string; print: (line: string) => void };
 
-type Config = { path: string; tool: string; key: string; age: number; line: string; read: (text: string) => Record<string, unknown> | undefined; add: (text: string) => string };
+type Config = { path: string; key: string; age: number; line: string; read: (text: string) => Record<string, unknown> | undefined; add: (text: string) => string };
 
 const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : "");
 const withNewline = (text: string) => (text && !text.endsWith("\n") ? `${text}\n` : text);
@@ -26,7 +26,6 @@ function parsed(parse: (text: string) => unknown, text: string) {
 
 const pnpm = (inputs: PackageAgeInputs): Config => ({
   path: join(inputs.xdgConfigHome || (inputs.platform === "darwin" ? join(inputs.home, "Library/Preferences") : join(inputs.home, ".config")), "pnpm/config.yaml"),
-  tool: "pnpm",
   key: `minimumReleaseAge: ${minutes}`,
   age: minutes,
   line: yamlAge,
@@ -38,7 +37,6 @@ const installHeader = /^\s*\[\s*(install|"install"|'install')\s*\]\s*(#.*)?\r?$/
 
 const bun = (inputs: PackageAgeInputs): Config => ({
   path: join(inputs.xdgConfigHome || inputs.home, ".bunfig.toml"),
-  tool: "Bun",
   key: `minimumReleaseAge = ${seconds} under [install]`,
   age: seconds,
   line: tomlAge,
@@ -90,13 +88,23 @@ export function packageAgeCommand(args: string[], inputs: PackageAgeInputs): num
   }
   const verdicts = configs.map(judge);
   if (args[0] === "--check") return verdicts.every((verdict) => verdict.state === "set") ? 0 : 1;
-  for (const { config, state, next } of verdicts) {
-    if (state === "missing" && next !== undefined) {
+  const unsafe = verdicts.filter(({ state }) => state === "unsafe");
+  if (unsafe.length) {
+    for (const { config } of unsafe) inputs.print(`Kept both configs as they are. Hedge cannot safely add ${config.key} to ${config.path}. Check the file and try again.`);
+    return 1;
+  }
+  const added: Config[] = [];
+  try {
+    for (const { config, next } of verdicts) {
+      if (next === undefined) continue;
       mkdirSync(dirname(config.path), { recursive: true });
       writeFileSync(config.path, next);
-      inputs.print(`Added a ${days}-day minimum release age to ${config.path}.`);
+      added.push(config);
     }
-    if (state === "unsafe") inputs.print(`Kept ${config.path} as it is: Hedge cannot add the setting safely. Add ${config.key} to it by hand, so ${config.tool} installs only versions at least ${days} days old.`);
+  } catch (error) {
+    for (const config of added) removeAge(config, true);
+    throw error;
   }
-  return verdicts.some((verdict) => verdict.state === "unsafe") ? 1 : 0;
+  for (const config of added) inputs.print(`Added a ${days}-day minimum release age to ${config.path}.`);
+  return 0;
 }
