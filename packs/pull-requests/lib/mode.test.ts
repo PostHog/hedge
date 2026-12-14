@@ -130,6 +130,18 @@ describe("a thread that Slack started", () => {
     expect(await startedFromSlack(home, id, read)).toBe(true);
   });
 
+  test("an unrecorded launch ID cannot hide the recorded ancestor's Auto mode", async () => {
+    const home = temp.make("slack-");
+    const root = slackThreadId("root");
+    const child = slackThreadId("child");
+    await recordSlackStart(home, root);
+    const read = async () => [thread(root), thread(child, root), thread("lane", child)];
+    for (const id of [child, "lane"]) {
+      const mode = commandModes({ HEDGE_SETTINGS: "{}", T3CODE_THREAD_ID: id }, async () => [], read, home);
+      expect((await mode()).mode).toBe("auto");
+    }
+  });
+
   test("is the thread Slack started, without asking T3, and each thread it started, through the lineage", async () => {
     const home = temp.make("slack-");
     await recordSlackStart(home, "env-here:conductor");

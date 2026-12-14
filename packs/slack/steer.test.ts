@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { recordedSlackStart } from "../base/lib/slack-started.ts";
 import { startT3Stub } from "../../src/integrations/t3/testing.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import type { RouterWriteAction, Written } from "../../slack-router/wire.ts";
@@ -1328,6 +1329,7 @@ describe("hedge slack-trigger send", () => {
     const node = await machine(exitOf("projectionSettled"));
     const answer = await launchOnNodes(["devbox-1"], node.run, () => 0).send!({ where: "devbox-1", threadId: "thread-1", commandId: "command-1", text: "Also the cart." });
     expect(answer).toEqual({ sent: "reopened", title: "probe" });
+    expect(await recordedSlackStart(node.t3.home, "thread-1")).toBe(true);
     expect(node.t3.rpcCalls.map((call) => call.tag)).toEqual(["orchestration.getThreadProjection", "orchestration.dispatchCommand", "orchestration.getThreadProjection"]);
   });
 

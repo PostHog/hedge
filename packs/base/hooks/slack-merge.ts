@@ -15,8 +15,13 @@ export const hedgeHook: Hook = async (_provider, readInput, home) => {
   if (!Bun.env.T3CODE_THREAD_ID) return quiet;
   const call = readToolCall(await readInput());
   if (!call || !(shellTools.has(call.tool_name) || /github|^mcp__t3[-_]code__/i.test(call.tool_name))) return quiet;
-  if (fullGateInstalled(home)) return quiet;
   try {
+    if (/__(t3_thread_launch|create_threads)$/.test(call.tool_name)) {
+      const { startedFromSlack, t3Threads } = await import("../../pull-requests/lib/mode.ts");
+      if (!await startedFromSlack(home, Bun.env.T3CODE_THREAD_ID, t3Threads(home))) return quiet;
+      return printing({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "Keep Slack work in this thread or use delegate_task so the child keeps the merge card requirement." } });
+    }
+    if (fullGateInstalled(home)) return quiet;
     const { slackMergeGate } = await import("../../guards/hooks/merge-gate.ts");
     return printing(await slackMergeGate(call, { home, env: Bun.env }));
   } catch (error) {

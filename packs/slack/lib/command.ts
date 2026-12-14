@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { recordSlackStart } from "../../base/lib/slack-started.ts";
 import { freeBytes, startRoom } from "../../base/lib/disk.ts";
 import { optionalStringSetting } from "../../base/lib/settings.ts";
 import { readLinkedThread, runT3CliAsync, sendLinkedMessage, steerScopes, steerThread, T3ToolError, withT3Session, type T3HttpClient } from "../../../src/integrations/t3/index.ts";
@@ -144,6 +145,7 @@ export async function slackTrigger(args: string[], deps: SlackCommandDeps): Prom
   const flagged = rest.length === 1 && ((mode === "pair" && rest[0] === "--agent") || (mode === "send" && rest[0] === openOnlyFlag));
   const agent = flagged && mode === "pair";
   if ((rest.length && !flagged) || !["pair", "check", "launch", "title", "send"].includes(mode)) return deps.print(usage), 2;
+  if ((mode === "launch" || mode === "send") && deps.env?.T3CODE_THREAD_ID) return deps.print("Only the Slack listener can launch or resume a Slack thread."), 1;
   if (mode === "launch") return launchFromStdin(deps);
   if (mode === "title") return titleFromStdin(deps);
   if (mode === "send") return sendFromStdin(deps, flagged);
@@ -543,6 +545,7 @@ async function launchFromStdin(deps: SlackCommandDeps): Promise<number> {
 async function sendFromStdin(deps: SlackCommandDeps, openOnlyFlagged: boolean): Promise<number> {
   const { threadId, commandId, text, openOnly } = JSON.parse(await deps.readStdin()) as Partial<SendRequest>;
   if (typeof threadId !== "string" || !threadId || typeof commandId !== "string" || !commandId || typeof text !== "string") throw new Error("hedge slack-trigger send reads {\"threadId\", \"commandId\", \"text\"} as JSON on standard input");
+  if (!openOnlyFlagged && openOnly !== true) await recordSlackStart(deps.home, threadId);
   const answer = await sendHere(deps)({ threadId, commandId, text, ...(openOnlyFlagged || openOnly === true ? { openOnly: true as const } : {}) });
   deps.print(JSON.stringify(answer));
   return "failed" in answer ? 1 : 0;

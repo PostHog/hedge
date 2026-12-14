@@ -17,6 +17,8 @@ test("the Base hook checks Slack work without a local launch record or the Guard
   try {
     expect(run("Read", { file_path: "README.md" })).toBe("");
     expect(run("Bash", { command: "git status" })).toBe("");
+    expect(JSON.parse(run("mcp__t3_code__t3_thread_launch", {})).hookSpecificOutput.permissionDecision).toBe("deny");
+    expect(run("mcp__t3_code__delegate_task", {})).toBe("");
     const result = run("Bash", { command: "gh pr merge 9 --repo example/product --auto" });
     expect(JSON.parse(result).hookSpecificOutput.permissionDecision).toBe("deny");
   } finally { temp.cleanup(); }

@@ -1191,6 +1191,13 @@ describe("a launch that fails", () => {
     expect([launched, existsSync(join(home, ".local/state/hedge/slack-started"))]).toEqual([{ failed: "3.0G free", noRoom: true }, false]);
   });
 
+  test("a T3 agent cannot use the Slack service commands to record a launch", async () => {
+    const home = temp.make("node-home-");
+    const deps = commandDeps(home, { env: { T3CODE_THREAD_ID: "lane" }, readStdin: async () => { throw new Error("read service request"); } });
+    for (const action of ["launch", "send"]) expect(await slackTrigger([action], deps)).toBe(1);
+    expect(existsSync(join(home, ".local/state/hedge/slack-started"))).toBe(false);
+  });
+
   test("hedge slack-trigger launch on a node records the start in that node's home", async () => {
     const home = temp.make("node-home-");
     const threads: Threads = { start: async ({ threadId }) => ({ id: threadId! }), send: async () => true, title: async () => "Title" };

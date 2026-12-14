@@ -90,11 +90,11 @@ export function rememberingThreads(read: ReadThreads): ReadThreads {
 
 export type SlackStart = { thread: string; from: string };
 
-export async function slackStartOf(home: string, thread: string | undefined, threads: ReadThreads): Promise<SlackStart | undefined> {
+export async function slackStartOf(home: string, thread: string | undefined, threads: ReadThreads, matches = isSlackStart): Promise<SlackStart | undefined> {
   if (!thread) return undefined;
-  if (await isSlackStart(home, thread)) return { thread, from: "Slack started this thread" };
+  if (await matches(home, thread)) return { thread, from: "Slack started this thread" };
   for (const ancestor of (await chainOf(thread, threads)).slice(1)) {
-    if (await isSlackStart(home, ancestor)) return { thread: ancestor, from: `Slack started thread ${ancestor}, which started this thread` };
+    if (await matches(home, ancestor)) return { thread: ancestor, from: `Slack started thread ${ancestor}, which started this thread` };
   }
 }
 
@@ -155,8 +155,7 @@ export async function threadModeOf(home: string, events: LedgerEvent[], thread: 
   const listed = rememberingThreads(threads);
   const resolved = async () => {
     if (!thread || grantFor(events, [thread])) return grantOf(events, thread, listed);
-    const start = await slackStartOf(home, thread, listed);
-    if (start && !await recordedSlackStart(home, start.thread)) return grantOf(events, thread, listed);
+    const start = await slackStartOf(home, thread, listed, recordedSlackStart);
     if (start && sameThread(start.thread, thread)) return slackStartMode(start);
     return (await grantOf(events, thread, listed)) ?? (start && slackStartMode(start));
   };
