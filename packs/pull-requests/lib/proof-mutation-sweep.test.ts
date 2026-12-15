@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkout, clean, cleanFixtures, fakeModel, graded, noDecisions, reviewJson, type Checkout } from "./proof-testing.ts";
+import { checkout, clean, cleanFixtures, fakeModel, graded, noDecisions, reviewJson, verdict, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -110,4 +110,59 @@ test("a sweep that covers every changed production hunk at HEAD lets the first f
 
   expect(reviewJson(first.output)).toMatchObject({ round: "final", id: "final-1" });
   expect(reviewJson(second.output)).toMatchObject({ round: "final", id: "final-2" });
+});
+
+const excluding = (pr: Checkout, pairs: string) => {
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "pull-requests.sweepExcludedPaths": pairs });
+};
+
+async function scriptedPr(...owed: string[]) {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("critical") });
+  excluding(pr, "other/repo=src/**, example/product=scripts/**");
+  await pr.commit("feature.txt", "greet\n");
+  await pr.hedge("require", ...owed);
+  const reviewer = fakeModel(pr, "REVIEWER", clean);
+  expect((await pr.hedge("review")).code).toBe(0);
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  const reviewed = await pr.git("rev-parse", "HEAD");
+  reviewer.answer("No findings.");
+  for (const folder of ["src", "scripts/deep"]) mkdirSync(join(pr.repository, folder), { recursive: true });
+  await pr.commit("src/send.ts", "send\n");
+  await pr.commit("scripts/parity.ts", "check\n");
+  await pr.commit("scripts/deep/report.ts", "report\n");
+  return { pr, reviewed };
+}
+
+test("a repository's excluded paths leave their hunks to the live-run the PR owes, the refusal lists them apart, and a sweep of the rest lets the first final read run", async () => {
+  const { pr, reviewed } = await scriptedPr("--kinds", "live-run");
+
+  const refusal = await refused(finalRead(pr, reviewed));
+  expect((await sweep(pr, "killed feature.txt:1 by greet.test.ts", "killed src/send.ts:1 by send.test.ts")).code).toBe(0);
+  const read = await finalRead(pr, reviewed);
+
+  expect(refusal).toContain("No killed mutant covers:\n- feature.txt:1\n- src/send.ts:1\nHunks covered by live-run (excluded path):\n- scripts/deep/report.ts:1\n- scripts/parity.ts:1\nMutate each hunk");
+  expect(reviewJson(read.output)).toMatchObject({ round: "final", id: "final-1" });
+});
+
+test("while the PR owes no live-run, an excluded path needs the sweep like any other, and the refusal names the command that owes one", async () => {
+  const { pr, reviewed } = await scriptedPr("--none", "--reason", "the greeting has no runtime");
+
+  const refusal = await refused(finalRead(pr, reviewed));
+
+  expect(refusal).toContain("No killed mutant covers:\n- feature.txt:1\n- scripts/deep/report.ts:1\n- scripts/parity.ts:1\n- src/send.ts:1\npull-requests.sweepExcludedPaths leaves a hunk of an excluded path to the live-run only while the PR owes one: run hedge proof require --kinds live-run.\nMutate each hunk");
+});
+
+test("the gate's live-run line of a critical PR names each hunk it covers for the sweep, and the judge reads it", async () => {
+  const { pr, reviewed } = await scriptedPr("--kinds", "live-run");
+  const judge = fakeModel(pr, "JUDGE", verdict());
+  expect((await pr.hedge("run", "--kind", "live-run", "--", "echo", "parity holds")).code).toBe(0);
+  expect((await sweep(pr, "killed feature.txt:1 by greet.test.ts", "killed src/send.ts:1 by send.test.ts")).code).toBe(0);
+  expect((await finalRead(pr, reviewed)).code).toBe(0);
+
+  const gate = await pr.hedge("gate");
+
+  const covered = "; covered by live-run (excluded path): scripts/deep/report.ts:1, scripts/parity.ts:1\n";
+  expect(gate.output).toContain(covered);
+  expect(judge.prompts().at(-1) ?? "").toContain(covered.trim());
 });

@@ -22,6 +22,7 @@ import { gatesOnCandidate, isCandidate } from "./proof-candidate.ts";
 import type { Modes } from "./mode.ts";
 import { heldNames, mergeCardLine, readTimeline } from "./proof-merge-card.ts";
 import { effectiveLevel, levelLine, levelValue } from "./review-level.ts";
+import { liveRunCoverage } from "./proof-mutation-sweep.ts";
 import { judge, readCriticalPaths, type JudgeInput } from "./proof-judge.ts";
 import { withRoundLock, type RoundLock } from "./proof-panel.ts";
 import { askModel, modelLabel, otherFamily, readRiskRubric, readRubric, reviewerRow, skillReferences } from "./proof-models.ts";
@@ -141,7 +142,7 @@ export async function previewJudge(head: ProofIdentity, context: JudgingContext)
 const liveChecks = (head: ProofIdentity, { home, env, run, now }: GateContext, initial: PullReader, readOnly = false) => ({
   cleanBaseMerge: cleanBaseMerge(head, run, false, initial), quietCommit: quietCommitIn(run, () => baseRefs(head, run, initial)), sameTree: sameTreeIn(run),
   ci: () => ciOf(home, head, run, now?.() ?? new Date(), env, initial, readOnly),
-  pushedHead: pushedHeadOf(initial), pushedAgain: pushedHeadOf(freshPull(head, run)), openBotFindings: botFindingsOf(head, run),
+  pushedHead: pushedHeadOf(initial), pushedAgain: pushedHeadOf(freshPull(head, run)), openBotFindings: botFindingsOf(head, run), liveRunCoverage: liveRunCoverage(head, run, env),
 });
 
 async function startedLater(path: string, startedAt: Date) {
@@ -181,7 +182,7 @@ export async function currentSummary(ref: PrRef, pull: PullRequest, ledger: Ledg
   let readAsSaved = true;
   const live = await proofGate(home, head, {
     landed: pull.state === "merged", cleanBaseMerge: cleanBaseMerge(head, run), quietCommit: quietCommitIn(run, () => baseRefs(head, run)), sameTree: sameTreeIn(run),
-    ci: () => ciOf(home, head, run, now?.() ?? new Date(), env),
+    ci: () => ciOf(home, head, run, now?.() ?? new Date(), env), liveRunCoverage: liveRunCoverage(head, run, env),
     pushedHead: pushedHeadOf(freshPull(head, run), (read) => { readAsSaved &&= JSON.stringify(keyOf(read, saved.key.landed, saved.key.fingerprint)) === JSON.stringify(saved.key); }), openBotFindings: botFindingsOf(head, run),
     ledger, now: now?.(),
   });
@@ -196,7 +197,7 @@ export async function receiptSummary(head: ProofIdentity, pull: PullRequest, led
   const { home, env, run, now } = context;
   const live = await proofGate(home, head, {
     landed: pull.state === "merged", cleanBaseMerge: cleanBaseMerge(head, run), quietCommit: quietCommitIn(run, () => baseRefs(head, run)), sameTree: sameTreeIn(run),
-    ci: () => ciOf(home, head, run, now?.() ?? new Date(), env), pushedHead: pushedHeadOf(freshPull(head, run)), openBotFindings: botFindingsOf(head, run), ledger, now: now?.(),
+    ci: () => ciOf(home, head, run, now?.() ?? new Date(), env), liveRunCoverage: liveRunCoverage(head, run, env), pushedHead: pushedHeadOf(freshPull(head, run)), openBotFindings: botFindingsOf(head, run), ledger, now: now?.(),
   });
   return { summary: { ...live.proofSummary, code: live.code, judge: { state: "skipped", lines: [] } }, gated: false };
 }
