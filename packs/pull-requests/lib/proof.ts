@@ -10,7 +10,7 @@ import { captureText, runnerCapture, type Capture } from "./proof-provenance.ts"
 import { isProductionFile } from "./proof-checkout.ts";
 import { panelOutcome, unansweredPanelCause } from "./proof-panel.ts";
 import { redactSecrets } from "../../base/hooks/secret-guard.ts";
-import { isReviewName, ledgerRoot, type PullHead } from "./proof-store.ts";
+import { isConfirmation, isReviewName, ledgerRoot, type PullHead } from "./proof-store.ts";
 import { answeredFindings, answerNumbers, fenceLine, fieldsOutsideCode, knownBlockers, shorthandSeverity, statedSeverity, numbersPast, spans, unanswered, unlistedKnown } from "./proof-findings.ts";
 import type { Growth } from "./proof-end-table.ts";
 import type { Thread } from "./pr-threads.ts";
@@ -542,13 +542,18 @@ export function requireChoice(answer: HeardAnswer, lead: string, [accept, declin
 }
 
 type RoundDecision = { decision?: Decision; recorded?: undefined } | { decision: DecisionMark; recorded: true };
-export type Reservation = ProofIdentity & { round: number | "final"; scope: string; base?: string; from?: string; forkBase?: string; prAdded?: number; antiOverengineering?: true; pastBudget?: boolean; capturedBy?: CapturedBy; reviewer?: string; lastFailure?: string; malformed?: true; unreadable?: true } & RoundDecision;
+export type Reservation = ProofIdentity & { round: number | "final"; scope: string; base?: string; from?: string; forkBase?: string; prAdded?: number; antiOverengineering?: true; pastBudget?: boolean; confirmation?: unknown; closing?: unknown; capturedBy?: CapturedBy; reviewer?: string; lastFailure?: string; malformed?: true; unreadable?: true } & RoundDecision;
 
 export const readReservation = (directory: string) => readJson<Reservation | undefined>(join(directory, "round.json"), undefined);
+
+function requireActiveRound(reservation: Reservation) {
+  if (isConfirmation(reservation)) throw new Error("Hedge no longer runs confirmation reads. Run a new final read on the next commit from the last reviewed commit.");
+}
 
 export async function requireReservation(directory: string) {
   const reservation = await readReservation(directory);
   if (!reservation) throw new Error(`Review round ${basename(directory)} is not reserved. Reserve it with review-start first`);
+  requireActiveRound(reservation);
   return reservation;
 }
 
@@ -641,6 +646,7 @@ export async function unfinishedReview(home: string, identity: ProofIdentity, ca
     const reservation = await readReservation(directory);
     const finished = await hasFindings(directory);
     if (reservation?.capturedBy !== capturedBy || reservation.commit !== identity.commit || finished) continue;
+    requireActiveRound(reservation);
     if (capturedBy === "hedge" && reservation.scope !== "full" && !reservation.base) { await rm(directory, { recursive: true, force: true }); continue; }
     return { reservation, directory };
   }
@@ -676,7 +682,7 @@ export async function finishReview(home: string, identity: ProofIdentity, round:
   const bytes = await readFile(findings);
   if (!bytes.toString().trim()) throw new Error(`${findings} is empty. Save the reviewer's findings, or "No findings." when it found none`);
   const directory = await roundDirectory(home, identity, round);
-  if ((await readReservation(directory) as { closing?: unknown } | undefined)?.closing === true) throw new Error(`Round ${round} is mode full's closing read, and only hedge captures its reviewer's answer. Run hedge proof review --scope final again on its commit`);
+  if ((await requireReservation(directory)).closing === true) throw new Error(`Round ${round} is mode full's closing read, and only hedge captures its reviewer's answer. Run hedge proof review --scope final again on its commit`);
   if (await panelOutcome(directory) !== "none") throw new Error(`Round ${round} is a panel round, and Hedge saves its findings once every lens is done. Rerun its failed lenses with hedge proof review, or wait for the running ones with hedge proof review --wait. For a PR that the user's rules exempt from the swarm, record hedge proof gap --kind panel --reason <the exception> instead`);
   await storeFindings(directory, identity, round, bytes, reviewer.trim(), "author");
   return directory;
@@ -687,8 +693,7 @@ export async function storeCapturedFindings(directory: string, identity: ProofId
 }
 
 async function storeFindings(directory: string, identity: ProofIdentity, round: RoundId, bytes: Buffer, reviewer: string, capturedBy: CapturedBy, usage?: Usage) {
-  const reservation = await readJson<Reservation | undefined>(join(directory, "round.json"), undefined);
-  if (!reservation) throw new Error(`Review round ${round} is not reserved. Reserve it with review-start first`);
+  const reservation = await requireReservation(directory);
   if (reservation.commit !== identity.commit) throw new Error(`Round ${round} reviews ${reservation.commit}. Pass --commit ${short(reservation.commit)}, or reserve a round for this commit`);
   const destination = join(directory, "findings.md");
   if (!(await sameContent(destination, bytes))) {
@@ -1099,12 +1104,14 @@ async function finishedReviewsIn(reviews: string) {
   const finished: StoredReview[] = [];
   for (const name of await reviewNames(reviews)) {
     const directory = join(reviews, name);
-    const reservation = await readJson<(ProofIdentity & { reviewer?: string; capturedBy?: CapturedBy; scope?: string; from?: string; forkBase?: string; unreadable?: boolean; closing?: unknown }) | undefined>(join(directory, "round.json"), undefined);
+    const reservation = await readReservation(directory);
+    if (!reservation || reservation.unreadable) continue;
+    const hedgeCaptured = reservation.capturedBy === "hedge";
+    if (isConfirmation(reservation) && (!hedgeCaptured || typeof reservation.reviewer !== "string" || !reservation.reviewer.trim() || !(await savedFindings(directory))?.trim())) continue;
     const findings = await stat(join(directory, "findings.md"), { bigint: true }).catch(() => undefined);
     const panel = await panelOutcome(directory);
-    const hedgeCaptured = reservation?.capturedBy === "hedge";
-    const counted = (panel === "none" && (reservation?.closing !== true || hedgeCaptured)) || (panel === "finished" && hedgeCaptured);
-    if (reservation && findings && counted && !reservation.unreadable) finished.push({ name, directory, commit: reservation.commit, reviewer: reservation.reviewer, finishedAt: findings.mtimeNs, panel: panel === "finished", scope: reservation.scope, from: reservation.from, forkBase: reservation.forkBase });
+    const counted = (panel === "none" && (reservation.closing !== true || hedgeCaptured)) || (panel === "finished" && hedgeCaptured);
+    if (findings && counted) finished.push({ name, directory, commit: reservation.commit, reviewer: reservation.reviewer, finishedAt: findings.mtimeNs, panel: panel === "finished", scope: reservation.scope, from: reservation.from, forkBase: reservation.forkBase });
   }
   return finished.sort((a, b) => (a.finishedAt < b.finishedAt ? -1 : a.finishedAt > b.finishedAt ? 1 : 0));
 }

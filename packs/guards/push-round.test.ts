@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isolateGit } from "../../src/testing/git.ts";
 import { answerFixed, checkout, cleanFixtures, productionMajor, type Checkout } from "../pull-requests/lib/proof-testing.ts";
+import { roundLock, withRoundLock } from "../pull-requests/lib/proof-panel.ts";
 import { guard } from "./hooks/guards.ts";
 
 isolateGit();
@@ -381,29 +382,28 @@ describe("a push of a branch whose pull request is in a review round", () => {
   });
 });
 
-test("a failed confirmation read an older engine left without findings holds no push", async () => {
+test("an unfinished legacy confirmation holds a push only while its reviewer holds the round lock", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
   const head = await reviewHead(pr, "No findings.\n");
-  const reviews = join(pr.pullRequest, "reviews");
-  const round = JSON.parse(readFileSync(join(reviews, "1", "round.json"), "utf8"));
-  mkdirSync(join(reviews, "final-1"), { recursive: true });
-  writeFileSync(join(reviews, "final-1", "round.json"), JSON.stringify({ ...round, round: "final", read: 1, scope: "final", base: head, from: head, commit: head, confirmation: true, lastFailure: "the reviewer timed out" }));
-
+  const directory = join(pr.pullRequest, "reviews", "final-1");
+  mkdirSync(directory);
+  writeFileSync(join(directory, "round.json"), JSON.stringify({ commit: head, pullHead: { repository: "example/product", branch: "feature" }, confirmation: true }));
+  const lock = await roundLock({ pid: process.pid, now: () => pr.clock.now, startTime: async () => undefined });
+  await withRoundLock(directory, lock, async () => {
+    expect(refusal(pr, "git push origin feature")).toContain("review round final-1");
+  });
   expect(refusal(pr, "git push origin feature")).toBeUndefined();
 });
 
-test.each([
-  ["a failed final read that was no confirmation read", { lastFailure: "the reviewer timed out" }],
-  ["a confirmation read that has not failed", { confirmation: true }],
-])("%s holds the push while it has no findings", async (_, left) => {
+test("a failed ordinary final read holds the push while it has no findings", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
   const head = await reviewHead(pr, "No findings.\n");
   const reviews = join(pr.pullRequest, "reviews");
   const round = JSON.parse(readFileSync(join(reviews, "1", "round.json"), "utf8"));
   mkdirSync(join(reviews, "final-1"), { recursive: true });
-  writeFileSync(join(reviews, "final-1", "round.json"), JSON.stringify({ ...round, round: "final", read: 1, scope: "final", base: head, from: head, commit: head, ...left }));
+  writeFileSync(join(reviews, "final-1", "round.json"), JSON.stringify({ ...round, round: "final", read: 1, scope: "final", base: head, from: head, commit: head, lastFailure: "the reviewer timed out" }));
 
   expect(refusal(pr, "git push origin feature")).toContain(`review round final-1 of example/product#42 on ${head.slice(0, 12)} has no findings yet`);
 });

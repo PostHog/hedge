@@ -100,6 +100,53 @@ test("in mode full an agent opens no read past the cap, not even when the gate f
   expect(await refusal(pr.hedge("review", "--scope", "final", "--base", await pr.git("rev-parse", "HEAD~1")))).toContain(spent(3, "medium"));
 });
 
+async function legacyConfirmation(name = "final-1", capturedBy: "author" | "hedge" = "hedge", model?: string) {
+  const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
+  const base = await panel(pr);
+  const commit = await pr.commit("feature.ts", "greet again\n");
+  const directory = join(pr.pullRequest, "reviews", name);
+  mkdirSync(directory);
+  writeFileSync(join(directory, "round.json"), JSON.stringify({
+    repository: "example/product", pr: 42, commit, round: "final", read: 1, scope: "final", base, from: base,
+    confirmation: true, capturedBy, reviewer: capturedBy === "author" ? "author" : model,
+  }));
+  reviewer.answer(clean);
+  return { pr, base, directory, reviewer };
+}
+
+test.each([false, true])("a retired confirmation never starts a reviewer, with override %j", async (overrideRequested) => {
+  const { pr, base, reviewer } = await legacyConfirmation();
+  const prompts = reviewer.prompts();
+  if (overrideRequested) pr.choose("Run one more round");
+  const retry = pr.hedge("review", "--scope", "final", "--base", base, ...overrideRequested ? ["--override", override] : []);
+  expect(await refusal(retry)).toContain("confirmation");
+  expect(reviewer.prompts()).toEqual(prompts);
+});
+
+test("a confirmation interrupted before Hedge saved the reviewer cannot cover HEAD", async () => {
+  const { pr, directory } = await legacyConfirmation();
+  writeFileSync(join(directory, "findings.md"), "No findings.\n");
+  expect((await pr.hedge("gate")).output).toContain("review: HEAD not reviewed");
+});
+
+test("a confirmation with an empty answer cannot cover HEAD even with a reviewer", async () => {
+  const { pr, directory } = await legacyConfirmation("final-1", "hedge", "reviewer");
+  writeFileSync(join(directory, "findings.md"), "  \n");
+  expect((await pr.hedge("gate")).output).toContain("review: HEAD not reviewed");
+});
+
+test("an author cannot finish a legacy confirmation", async () => {
+  const { pr } = await legacyConfirmation();
+  writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
+  await expect(pr.hedge("review-finish", "--round", "final-1", "--reviewer", "author", "findings.md")).rejects.toThrow("confirmation");
+});
+
+test.each(["final-1", "confirm-1", "2"])("the gate gives no credit for an author's confirmation under %s", async (name) => {
+  const { pr, directory } = await legacyConfirmation(name, "author");
+  writeFileSync(join(directory, "findings.md"), "No findings.\n");
+  expect((await pr.hedge("gate")).output).toContain("review: HEAD not reviewed");
+});
+
 test("a retry of the read that took the last slot reuses its reservation, and the read after it is refused", async () => {
   const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
   const base = await panel(pr);

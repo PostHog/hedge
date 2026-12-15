@@ -20,7 +20,7 @@ const exact = mergeCardQuestion(ref, head, ["d-agent for live-run"]);
 const options = [{ label: "Merge", description: "Merge it" }, { label: "Keep it open", description: "Hold it" }];
 
 const gap = (id = "d-agent", pr = 9): LedgerEvent => ({ type: "decide", decision: { id, at: "2026-11-16T08:00:00Z", class: "proof-gap", mark: "🤖", question: `Accept the live-run gap? example/product#${pr}: no sandbox`, answer: "Accept the gap", rejected: "Keep the gap open", reason: "x", scope: { prs: [`example/product#${pr}`], kinds: ["live-run"] }, effect: "accept", where: { thread, machine: "hub" } } });
-const pass = (id = "d-agent", pr = 9, commit = head): LedgerEvent => ({ type: "gate", repository: "example/product", pr, commit, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: [id], seenGaps: [id] });
+const pass = (id = "d-agent", pr = 9, commit = head): LedgerEvent => ({ type: "gate", engineVersion: "gate-v1", repository: "example/product", pr, commit, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: [id], seenGaps: [id] });
 const card = (question: string, answer = "Merge"): LedgerEvent => ({ type: "decide", decision: { id: "c-card", at: "2026-11-16T10:00:00Z", class: "merge", mark: "👤", question, answer, scope: { prs: ["example/product#9"], condition: `${head}: merge card` }, where: { thread, message: "m-card", machine: "hub" } } });
 
 type Setup = { ledger?: LedgerEvent[]; pulls?: Record<number, Pull>; mode?: Mode; hubDown?: boolean; hang?: boolean; exempt?: string; words?: ThreadWord[] };
@@ -96,7 +96,7 @@ test("before a gate pass at the head the card is refused, and says to run the ga
 
 test("a card names only what the hook still holds: nothing in mode full, and not a gap an earlier card in this thread lifted", async () => {
   expect(await reason(ask(mergeCardQuestion(ref, head)), { mode: "full" })).toBeUndefined();
-  const both: LedgerEvent = { type: "gate", repository: "example/product", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: ["d-agent", "d-other"], seenGaps: ["d-agent", "d-other"] };
+  const both: LedgerEvent = { type: "gate", engineVersion: "gate-v1", repository: "example/product", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: ["d-agent", "d-other"], seenGaps: ["d-agent", "d-other"] };
   const first = card(exact);
   expect(await reason(ask(mergeCardQuestion(ref, head, ["d-other for live-run"])), { ledger: [gap(), gap("d-other"), both, first] })).toBeUndefined();
 });
@@ -194,7 +194,7 @@ test("a card of exactly T3's 1,000-character cap goes out, and one character mor
     });
     const [counted, ...unseen] = gaps;
     const first = named[0]!.id;
-    const gate: LedgerEvent = { type: "gate", repository: "example/product", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: [first], seenGaps: [first] };
+    const gate: LedgerEvent = { type: "gate", engineVersion: "gate-v1", repository: "example/product", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: [first], seenGaps: [first] };
     return { question: question(), ledger: [counted!, gate, ...unseen] };
   };
   const fitting = sized(1000);
