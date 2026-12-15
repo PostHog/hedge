@@ -5,7 +5,7 @@ import { inLegacyPath } from "../legacy.ts";
 import { holdLock, stateLock } from "../lock.ts";
 
 // A conflict note explains what an unmanaged existing file loses when Hedge adopts it.
-export type DesiredFile = { target: string; conflict?: string } & ({ source: string } | { content: string });
+export type DesiredFile = { target: string; conflict?: string } & ({ source: string; missingHint?: string } | { content: string });
 type RecordEntry = { kind: "link"; source: string } | { kind: "file"; hash: string };
 type State = { version: 1; groups: Record<string, Record<string, RecordEntry>> };
 export type Action = { target: string; operation: "create" | "keep" | "replace" | "remove" | "conflict"; reason?: string; owner?: string };
@@ -126,7 +126,7 @@ export async function plan(home: string, files: DesiredFile[], group = "core", {
     if (targets.has(file.target)) throw new Error(`Duplicate target: ${file.target}`);
     targets.add(file.target);
     const path = inside(home, file.target);
-    if ("source" in file && !(await stat(file.source))) throw new Error(`Missing source: ${file.source}`);
+    if ("source" in file && !(await stat(file.source))) throw new Error(`Missing source: ${file.source}${file.missingHint ?? ""}`);
     const other = owner(file.target);
     const folder = folders.get(file.target);
     if (other) actions.push({ target: file.target, operation: "conflict", reason: `Kept by the ${other} setup`, owner: other });

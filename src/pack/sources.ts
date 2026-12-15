@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { loadPacks, sourceName } from "./manifest.ts";
 import { normalizeRepoKey } from "./source-policy.ts";
 import { tryLock, waitLock } from "../lock.ts";
@@ -110,13 +110,10 @@ function cacheDir(ref: SourceRef, cacheRoot: string): string | { error: string }
 
 const cacheLock = (cacheRoot: string, name: string) => join(cacheRoot, `${name}.lock`);
 
-export const pinnedCopies = (cache: string, name: string) => join(cache, ".pins", name);
-
 async function checkoutDir(ref: SourceRef, dir: string) {
-  if (!isCommitPin(ref.ref)) return dir;
-  const copy = join(pinnedCopies(dirname(dir), ref.name), ref.ref.toLowerCase());
+  if (!isCommitPin(ref.ref) || !existsSync(join(dir, ".git"))) return dir;
+  const copy = join(dir, ".git", "hedge-pins", ref.ref.toLowerCase());
   if (existsSync(copy)) return copy;
-  if (!existsSync(join(dir, ".git"))) return dir;
   return trusted(await lastGood(dir), ref, repoUrl(ref.repo)) ? dir : copy;
 }
 

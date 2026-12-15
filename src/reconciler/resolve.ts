@@ -862,9 +862,8 @@ function skillFiles(order: Candidate[], profile: Profile, sources: FetchedSource
   }
   return [...links].flatMap(([name, { dir, path }]) => {
     const source = sources.find((item) => path.startsWith(`${item.ref.name}:`));
-    const hint = source && defaultPinHint(source.ref);
-    if (hint && !existsSync(dir)) throw new ResolveError(`Missing source: ${dir}${hint}`);
-    return skillLinkRoots.map((root) => ({ target: `${root}${name}`, source: dir }));
+    const missingHint = source && defaultPinHint(source.ref);
+    return skillLinkRoots.map((root) => ({ target: `${root}${name}`, source: dir, ...(missingHint ? { missingHint } : {}) }));
   });
 }
 

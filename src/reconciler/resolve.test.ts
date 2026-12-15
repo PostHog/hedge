@@ -197,10 +197,20 @@ describe("resolve", () => {
     const origin = { trustClass: "third-party" as const, repoKey: "github:example/tools", commitSha: "a".repeat(40) };
     const outside = (source: AvailableSource): AvailableSource => ({ ...source, origin });
 
-    test("names the rollback fix when an approved pin no longer has the engine's skill", () => {
+    test("a missing skill at an approved pin lets held links retire before it reports the rollback fix", async () => {
+      const home = temp.make("home-");
+      const dir = join(home, ".local/share/hedge/sources/notes");
+      const notes = { ref: { name: "notes", repo: "example/notes", ref: "main" }, dir, packs: [] };
+      mkdirSync(join(dir, "skills/jot"), { recursive: true });
+      const target = join(home, ".agents/skills/jot");
+      await apply(plan({ overrides: { skills: ["notes:jot"] } }, mac, [engine, agentSkills, notes]), { home });
+      expect(existsSync(target)).toBe(true);
+      const held = { ref: notes.ref, error: "unapproved", gated: { repoKey: "github:example/notes" } };
       const ref = { ...agentSkills.ref, ref: origin.commitSha };
       const newer = outside({ ref, dir: temp.make("source-"), packs: [] });
-      expect(() => plan({}, mac, [engine, newer])).toThrow("then run hedge apply");
+      await apply(plan({ settings: {} }, mac, [engine, newer, held]), { home });
+      expect(existsSync(target)).toBe(false);
+      await expect(apply(plan({}, mac, [engine, newer]), { home })).rejects.toThrow("then run hedge apply");
     });
 
     test("drops a skill of a held source apart from an unreachable one, and names who holds it", () => {
