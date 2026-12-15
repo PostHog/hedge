@@ -362,8 +362,10 @@ non-critical, and medium otherwise. A callout without a grade or a Tier line lea
 until it is graded; exit 1. level set records the level as a review decision in the decision ledger, in mode auto or
 full with your reason as a 🤖 decision, and the set level wins until another is set. In mode supervised the user sets it:
 ask "Which review level does <owner/repo>#<n> get?" with your question tool once the draft PR exists, then pass the id
-of their answer with --message, and --thread when they answered in another thread. The card names the PR as
-plain owner/repo#n, not a Markdown link; hedge records the level as a 👤 decision. A level the user set uses the same
+of their answer with --message, and --thread when they answered in another thread. Use owner/repo#n in plain text or as
+the label of its GitHub link. You can also ask "What review level should <owner/repo>#<n> get?". The level applies
+to the whole PR. To show the head, end the question with "get for the whole PR (current head <full SHA>)?".
+Hedge checks the head on GitHub and records the level as a 👤 decision. A level the user set uses the same
 budget rules and exceptions as hedge proof review --help describes. It never grades an ungraded PR.
 ${dangerHelp}
 Before the first read, while the decision ledger cannot be read, hedge cannot read a set level, so no review runs. The first read
@@ -934,7 +936,7 @@ async function levelDecision(head: ProofIdentity, level: Level, before: Level, o
   if (message !== undefined) {
     const heard = await hearUser({ class: "review", prs: [head], mark: "👤", message, thread: options.get("--thread"), fits: (answer) => {
       if (answer.source !== "question") throw new Error(`"${answer.words}" is a message the user typed. Only their answer to the level card counts: ask "${levelQuestion(head)}" with your question tool, with the options low, medium and high`);
-      const chosen = levelCardChoice(answer.answered, answer.words, head);
+      const chosen = levelCardChoice(answer.answered, answer.words, head, () => readPullRequest(head, context.run).head);
       if (chosen !== level) throw new Error(`The user chose "${answer.words}", not "${level}". Run level set with the level they chose`);
     } }, context, ledger).catch(async (error: unknown) => { if (await setByThisAnswer(error, head, level, ledger)) return undefined; throw error; });
     if (!heard) return undefined;
