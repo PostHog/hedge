@@ -226,3 +226,14 @@ test("a repository name that can render as emphasis must be shown literally", as
   await expect(set("example/__product__#42", 1)).rejects.toThrow("not the level card");
   expect((await set("`example/__product__#42`", 2)).output).toContain("Review level: high (set by 👤");
 });
+
+test("underscores inside words stay visible on plain and linked level cards", async () => {
+  const repo = "example/my_product_name";
+  for (const slot of [`${repo}#42`, `[${repo}#42](https://github.com/${repo}/pull/42)`]) {
+    const { pr } = await supervisedAt("low");
+    await pr.git("remote", "set-url", "origin", `https://github.com/${repo}.git`);
+    pr.choose("High", `What review level should ${slot} get?`);
+    const set = await pr.hedge("level", "set", "high", "--repo", repo, "--pr", "42", "--message", "request-1:0");
+    expect(set.output).toContain("Review level: high (set by 👤");
+  }
+});
