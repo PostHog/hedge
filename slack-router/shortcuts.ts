@@ -41,6 +41,7 @@ const shortcutText = {
 const dmForwardText = {
   prompt: "Choose a T3 Code thread for this forwarded message.",
   startPrompt: "Choose a T3 Code thread or start a new one for this forwarded message.",
+  recentStartPrompt: "Click a recent thread to send immediately, choose another thread, or start a new one.",
   recentPrompt: "Send this forwarded message to a recent T3 Code thread, or choose another.",
   button: "Choose thread",
   otherButton: "Choose another thread",
@@ -772,7 +773,9 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
         }
         const recent = await recentOpenTargets(person, hub.generation);
         const nonce = remember(person, hub.generation, "route", { channel: parsed.channel, ts: parsed.ts, threadTs: "", messageText: parsed.text, messageTruncated: false, forward: { place: { channel, ts, threadTs: ts }, instruction: parsed.instruction, forwardStarts: hub.forwardStarts, ...(recent.length > 0 ? { recent } : {}) } });
-        const prompt = hub.forwardStarts ? dmForwardText.startPrompt : recent.length > 0 ? dmForwardText.recentPrompt : dmForwardText.prompt;
+        const prompt = recent.length > 0
+          ? hub.forwardStarts ? dmForwardText.recentStartPrompt : dmForwardText.recentPrompt
+          : hub.forwardStarts ? dmForwardText.startPrompt : dmForwardText.prompt;
         const buttons = recent.map((option, index) => ({ type: "button", action_id: dmSendActionOf(index), value: nonce, text: plain(option.label) }));
         buttons.push({ type: "button", action_id: dmForwardOpenAction, value: nonce, text: plain(recent.length > 0 ? dmForwardText.otherButton : dmForwardText.button) });
         if (hub.forwardStarts) buttons.push({ type: "button", action_id: dmForwardStartAction, value: nonce, text: plain("Start new thread") });

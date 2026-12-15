@@ -209,7 +209,7 @@ export async function connectPairedHub(router: TestRouter, person: { team: strin
   const keys = person.keys ?? (await createHubKeys());
   const credential = credentialFor(router, person, keys);
   const hub = await TestHub.connect(router.router.url, keys);
-  const first = await hub.reconnect(credential, { writes: person.writes, shortcuts: person.shortcuts, forwardStarts: person.forwardStarts, threadMute: person.threadMute, replyEdit: person.replyEdit, broadcast: person.broadcast, statusRetire: person.statusRetire, allowTargets: person.allowTargets, channelThreads: person.channelThreads });
+  const first = await hub.reconnect(credential, person);
   const permissions = person.writes && first.type === "ready" ? (await hub.nextOf("permissions")).permissions : undefined;
   return { hub, credential, first, permissions };
 }

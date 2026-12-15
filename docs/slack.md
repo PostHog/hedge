@@ -595,8 +595,15 @@ forwarding note as the task. If you leave it blank, Hedge asks the agent to
 investigate what the message raises. The original message and any replies
 Hedge can read are context. The agent must ask you before it posts, pushes
 code or opens a pull request. Hedge chooses the machine as it does for a mention.
-Hedge posts the link in the direct-message thread. It gives the new thread
-no permission to post in the original Slack conversation.
+Hedge posts the link in the direct-message thread. When T3 Code gives no
+link, Hedge posts the thread ID and machine there. The new thread has no
+permission to post in the original Slack conversation.
+
+If the router disconnects before it can accept the confirmation, Hedge
+retries the confirmation when it reconnects. If Hedge loses the launch
+response, check T3 Code before you forward the message again. Hedge does
+not retry the start. If the launch used a box, Hedge keeps it because a
+thread may be running there. The hub stops idle boxes on its usual schedule.
 
 The button needs a hub and router that support it. It is off by default.
 To turn it on, set both `slack.shortcuts` and `slack.forwardStarts` to your

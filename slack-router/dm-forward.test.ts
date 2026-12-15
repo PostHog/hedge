@@ -374,6 +374,7 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
     await arrivedAfter(one, () => submit(recent.value), "chat.update");
     expect((await hub.nextOf("event")).event).toMatchObject({ target: recent.value });
     const next = await forward(one, {}, person, undefined, { hub, options: [recent] });
+    expect(next.post.text).toBe("Click a recent thread to send immediately, choose another thread, or start a new one.");
     expect(buttonsOf(next.post).map((button) => button.action_id)).toEqual(["hedge_dm_forward_send_0", "hedge_dm_forward_open", "hedge_dm_forward_start"]);
   });
 
