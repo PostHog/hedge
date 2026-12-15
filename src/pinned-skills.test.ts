@@ -1,17 +1,22 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SourceRef } from "./pack/types.ts";
 import { defaultSources } from "./setup/defaults.ts";
+import { teamSources } from "./setup/signins.ts";
+import { serveSource } from "./testing/served-source.ts";
 import { cliFixtures } from "./testing/cli.ts";
 import { git, isolateGit, tempDirs } from "./testing/git.ts";
 
 isolateGit();
 const temp = tempDirs();
 const { hedge, profileDir } = cliFixtures(temp);
-const defaults = defaultSources.length;
+const ssh = { GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND, GIT_SSH_VARIANT: process.env.GIT_SSH_VARIANT };
 afterEach(() => {
-  defaultSources.length = defaults;
+  for (const [key, value] of Object.entries(ssh)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
   temp.cleanup();
 });
 
@@ -40,26 +45,21 @@ test("a reverted engine tells how to restore its default when setup saved a newe
   expect(result.output).toContain("hedge update");
 });
 
-function skills() {
-  const repo = temp.make("source-");
-  git(repo, "init", "-q", "-b", "main");
-  mkdirSync(join(repo, "skills/old"), { recursive: true });
-  writeFileSync(join(repo, "skills/old/SKILL.md"), "Notes");
-  git(repo, "add", ".");
-  git(repo, "commit", "-qm", "old");
-  const source = { name: "notes", repo, ref: git(repo, "rev-parse", "HEAD") };
-  defaultSources.push(source);
-  return source;
-}
-
 test("an unanswered setting leaves the previous skill readable until apply installs its replacement", async () => {
   const { apply, links, doctor } = machine();
-  const source = skills();
-  const old = source.ref;
-  expect((await apply(source, "old")).code).toBe(0);
-  git(source.repo, "mv", "skills/old", "skills/new");
-  git(source.repo, "commit", "-qm", "rename");
-  source.ref = git(source.repo, "rev-parse", "HEAD");
+  const root = temp.make("team-");
+  const { work, env } = serveSource(root, { "skills/old/SKILL.md": "Notes" });
+  const { repo } = teamSources[0]!.source;
+  const remote = join(root, "github.com/git", repo + ".git");
+  mkdirSync(join(remote, ".."), { recursive: true });
+  symlinkSync(work, remote);
+  git(work, "config", "uploadpack.allowReachableSHA1InWant", "true");
+  Object.assign(process.env, { GIT_SSH_COMMAND: env.GIT_SSH_COMMAND, GIT_SSH_VARIANT: env.GIT_SSH_VARIANT });
+  const old = { name: "notes", repo: `git@github.com:${repo}.git`, ref: git(work, "rev-parse", "HEAD") };
+  expect((await apply(old, "old")).code).toBe(0);
+  git(work, "mv", "skills/old", "skills/new");
+  git(work, "commit", "-qm", "rename");
+  const source = { ...old, ref: git(work, "rev-parse", "HEAD") };
   const stopped = await apply(source, "new", true);
   expect(stopped.output).toContain("Which color?");
   for (const path of links("old")) expect(readFileSync(path, "utf8")).toBe("Notes");
@@ -67,10 +67,9 @@ test("an unanswered setting leaves the previous skill readable until apply insta
   for (const path of links("new")) expect(readFileSync(path, "utf8")).toBe("Notes");
   for (const path of links("old")) expect(existsSync(path)).toBe(false);
   expect((await doctor()).output).toContain("Everything matches your profile.");
-  const held = await apply({ ...source, ref: "f".repeat(40) }, "new", true);
+  const held = await apply({ ...source, repo: "example/other" }, "new", true);
   expect(held.output).toContain("Hedge holds notes");
   for (const path of links("new")) expect(existsSync(path)).toBe(false);
-  source.ref = old;
-  expect((await apply(source, "old")).code).toBe(0);
+  expect((await apply(old, "old")).code).toBe(0);
   for (const path of links("old")) expect(readFileSync(path, "utf8")).toBe("Notes");
 });
