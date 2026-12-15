@@ -1120,7 +1120,7 @@ async function finishedReviewsIn(reviews: string, purpose: "coverage" | "respons
 
 async function allFinishedReviews(home: string, identity: ProofIdentity) {
   const stores = [join(pullRequestDirectory(home, identity), "reviews"), ...await otherStores(home, identity)];
-  const finished = (await Promise.all(stores.map(finishedReviewsIn))).flat();
+  const finished = (await Promise.all(stores.map((directory) => finishedReviewsIn(directory)))).flat();
   return finished.sort((a, b) => (a.finishedAt < b.finishedAt ? -1 : a.finishedAt > b.finishedAt ? 1 : 0));
 }
 
