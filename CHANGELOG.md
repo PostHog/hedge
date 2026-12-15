@@ -14,11 +14,9 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   runs its anchor check in the checkout of the command that waits. A
   lens that `--wait` restarts still runs only in the recorded checkout.
 - A commit that changes only tests carried no review when a JUnit XML
-  report, or another text file, named the test. A JUnit XML report, whose
-  top element is `<testsuites>` or `<testsuite>`, and a file ending in
-  `.md`, `.rst`, `.csv`, or `.log` no longer count as code that imports a
-  test. An `.mdx` page, a `.txt` build file such as `CMakeLists.txt`, and
-  any other XML file, such as an Ant `build.xml`, still do.
+  report named the test. A JUnit XML report, whose top element is
+  `<testsuites>` or `<testsuite>`, no longer counts as code that imports a
+  test. Any other XML file, such as an Ant `build.xml`, still does.
 
 ### The decision ledger moves from the hub to the profile repo
 

@@ -31,8 +31,7 @@ export type CommitReader = {
 };
 
 const pythonImporter = (file: string) => /\.py[ix]?$/.test(file) || !file.split("/").at(-1)!.includes(".");
-const textOnly = /\.(md|rst|csv|log)$/i;
-const canImport = (test: string, file: string) => test.endsWith(".py") ? pythonImporter(file) : !textOnly.test(file);
+const canImport = (test: string, file: string) => test.endsWith(".py") ? pythonImporter(file) : !file.endsWith(".md");
 const importName = (path: string) => /_test\.go$/.test(path) ? undefined : path.endsWith(".snap") ? path.split("/").at(-1)! : path.split("/").at(-1)!.replace(/\.[cm]?[jt]sx?$|\.py$/, "");
 
 const unlistedImporter = "a file git grep could not list";
