@@ -1102,7 +1102,9 @@ async function kindStatus(weigh: Weigh, kind: ProofKind, landed: boolean, cleanB
 type FinishedReview = { name: string; commit: string; reviewer?: string; finishedAt: bigint; panel: boolean; scope?: string; from?: string; forkBase?: string };
 type StoredReview = FinishedReview & { directory: string };
 
-async function finishedReviewsIn(reviews: string, purpose: "coverage" | "responses" = "coverage") {
+type ReviewPurpose = "coverage" | "responses";
+
+async function finishedReviewsIn(reviews: string, purpose: ReviewPurpose = "coverage") {
   const finished: StoredReview[] = [];
   for (const name of await reviewNames(reviews)) {
     const directory = join(reviews, name);
@@ -1443,9 +1445,9 @@ const receiptPath = (home: string, ref: PrRef) => join(prDirectory(home, ref), "
 export const receiptOf = async (home: string, ref: PrRef) => (await readJson<{ url?: string } | undefined>(receiptPath(home, ref), undefined))?.url;
 export const recordReceipt = (home: string, ref: PrRef, url: string) => writeJson(receiptPath(home, ref), { url });
 
-export async function reviewRecords(home: string, identity: ProofIdentity) {
+export async function reviewRecords(home: string, identity: ProofIdentity, purpose: ReviewPurpose = "coverage") {
   const reviews = join(pullRequestDirectory(home, identity), "reviews");
-  return Promise.all((await finishedReviews(home, identity)).map(async ({ name, commit, reviewer }) => {
+  return Promise.all((await finishedReviewsIn(reviews, purpose)).map(async ({ name, commit, reviewer }) => {
     const reservation = await readJson<Reservation | undefined>(join(reviews, name, "round.json"), undefined);
     return {
       label: reviewLabel(name), directory: join(reviews, name), commit, reviewer, capturedBy: reservation?.capturedBy ?? "author", ...reservation?.prAdded !== undefined ? { prAdded: reservation.prAdded } : {},

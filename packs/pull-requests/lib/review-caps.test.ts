@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkout, cleanFixtures, fakeModel, graded, inMode, lockHolder, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, fakeModel, graded, inMode, lockHolder, verdict, type Checkout } from "./proof-testing.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
 import { roundRisk } from "../../guards/lib/round.ts";
 import { readCaps } from "./review-level.ts";
@@ -149,7 +149,11 @@ test("an interrupted confirmation still needs an answer when a fresh read covers
   expect(gate.output).toContain("final read 1 has unanswered findings 1");
   writeFileSync(join(pr.repository, "responses.md"), "1. rejected: the name is present\n");
   await pr.hedge("respond", "--round", "final-1", "responses.md");
+  const judge = fakeModel(pr, "JUDGE", verdict());
   expect((await pr.hedge("gate")).code).toBe(0);
+  const prompt = judge.prompts().at(-1);
+  expect(prompt).toContain("blocker | feature.ts:1 | dropped a name");
+  expect(prompt).toContain("rejected: the name is present");
 });
 
 test("a confirmation interrupted before Hedge saved the reviewer cannot cover HEAD", async () => {
