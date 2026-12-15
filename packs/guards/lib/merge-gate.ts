@@ -1,4 +1,3 @@
-import { canonicalMergeCard, mergePrompt } from "../../pull-requests/lib/pr-card.ts";
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
@@ -8,7 +7,7 @@ import { roundQuestion, type GateResult } from "../../pull-requests/lib/proof.ts
 import { NoMode, t3Threads, type Mode, type ReadThreads } from "../../pull-requests/lib/mode.ts";
 import { normalized, t3ThreadWords } from "../../pull-requests/lib/proof-answers.ts";
 import { answeredCap } from "../../base/lib/t3/index.ts";
-import { agentGap, cardLayers, directNeed, exactQuestion, gateCommand, githubApi, githubGateIO, isExempt, heldGaps, heldName, inRepository, keptOpen, latestPassed, layersOf, overrideIn, sharedResults, tooLongLayer, type GateIO, type HeldLayer, type Layer, type Pull } from "../../pull-requests/lib/merge-card-question.ts";
+import { agentGap, canonicalMergeCard, cardLayers, directNeed, mergePrompt, exactQuestion, gateCommand, githubApi, githubGateIO, isExempt, heldGaps, heldName, inRepository, keptOpen, latestPassed, layersOf, overrideIn, sharedResults, tooLongLayer, type GateIO, type HeldLayer, type Layer, type Pull } from "../../pull-requests/lib/merge-card-question.ts";
 import { endpointOf, fieldName, ghGroups, inOrder, parseGh, values, type Gh } from "./gh.ts";
 import { aliasesIn, githubSlug, operandsOf, stackArgs } from "./git.ts";
 import { commandsIn, shellRefusal, shellTools, type Command, type Scope } from "../../base/lib/shell-words.ts";

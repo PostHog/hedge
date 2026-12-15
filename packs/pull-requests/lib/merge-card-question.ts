@@ -1,6 +1,6 @@
-import { mergePrompt } from "./pr-card.ts";
+import { cardLabel, cardNamesPr, cardText } from "./pr-card.ts";
 import type { ThreadWord } from "./proof-answers.ts";
-import { fold, gateEngineVersion, gateOverride, isMergeCard, keepOpenChoice, keptOpenSince, live, mergeCardChoice, mergeCardCondition, heldNames, prRef, sameThread, type DecisionState, type Env, type LedgerEvent, type PrRef } from "./decision-ledger.ts";
+import { fold, gateEngineVersion, gateOverride, isMergeCard, keepOpenChoice, keptOpenSince, live, mergeCardChoice, mergeCardCondition, mergeCardQuestion, cardHeldNames, prRef, sameThread, type DecisionState, type Env, type LedgerEvent, type PrRef } from "./decision-ledger.ts";
 import { isTextList, latestGateResult, type GateResult } from "./proof.ts";
 import { grantFor, grantOf, noGrant, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "./mode.ts";
 import { normalized } from "./proof-answers.ts";
@@ -79,9 +79,25 @@ function agentGapsAt(results: GateResult[], decisions: DecisionState[], layer: L
   return [...new Set([...counted?.agentGaps ?? [], ...unseen.map((decision) => decision.id)])];
 }
 
+const mergeCard = /^(?:(?:should|shall|can|may) (?:i|we) |ready to )?merge (?:(?:the )?(?:pr|pull request) )?(\S+) at (?:(?:its |the )?head )?([0-9a-f]{40})\?(?: an agent accepted (.+)\.)?$/;
+
+export function canonicalMergeCard(question: string, ref: PrRef, head: string) {
+  const match = mergeCard.exec(cardText(question));
+  if (!match || !cardNamesPr(match[1]!, ref) || match[2] !== head.toLowerCase()) return undefined;
+  const held = match[3]?.split(", ") ?? [];
+  const ids = held.map((item) => item.split(" ")[0]);
+  if (new Set(ids).size !== ids.length) return undefined;
+  const stored = mergeCardQuestion(ref, head, held);
+  const prompt = mergePrompt(ref, head, held);
+  return prompt.length < answeredCap && isMergeCard(stored, ref, head) ? { stored, prompt, held } : undefined;
+}
+
+export const mergePrompt = (ref: PrRef, head: string, held?: string[]) =>
+  mergeCardQuestion(ref, head, held, cardLabel(ref));
+
 const kindsOf = (decisions: DecisionState[], id: string) => decisions.find((decision) => decision.id === id)?.scope.kinds ?? [];
 export const heldName = (decisions: DecisionState[], id: string) => kindsOf(decisions, id).length ? `${id} for ${kindsOf(decisions, id).join("/")}` : id;
-const cardNames = (decisions: DecisionState[], id: string, question: string) => heldNames(question).includes(heldName(decisions, id));
+const cardNames = (decisions: DecisionState[], id: string, question: string) => cardHeldNames(question).includes(heldName(decisions, id));
 
 export const heldGaps = (results: GateResult[], decisions: DecisionState[], layer: Layer, thread: string | undefined) => decisions.some((decision) => overrideAt(decision, layer)) ? []
   : agentGapsAt(results, decisions, layer).filter((id) => !decisions.some((decision) => mergeWordAt(decision, layer, thread) && cardNames(decisions, id, decision.question)));

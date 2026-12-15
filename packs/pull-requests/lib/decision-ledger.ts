@@ -56,7 +56,7 @@ export function isMergeCard(question: string, ref: PrRef, head: string): boolean
   return asked === card || (asked.startsWith(card) && heldList.test(asked.slice(card.length)));
 }
 export const namesHead = (text: string, head: string) => new RegExp(`(?<![0-9a-f])${head}(?![0-9a-f])`, "i").test(text);
-export const heldNames = (question: string) => question.trim().toLowerCase().replace(/\s+/g, " ").split("? an agent accepted ")[1]?.slice(0, -1).split(", ") ?? [];
+export const cardHeldNames = (question: string) => question.trim().toLowerCase().replace(/\s+/g, " ").split("? an agent accepted ")[1]?.slice(0, -1).split(", ") ?? [];
 
 
 export type { Env, Ssh };
@@ -71,7 +71,7 @@ const isText = (value: unknown): value is string => typeof value === "string";
 const isTexts = (value: unknown): value is string[] => Array.isArray(value) && value.every(isText);
 const isRef = (value: string) => refPattern.test(value);
 const isFilled = (value: unknown): value is string => isText(value) && value.trim() !== "";
-const isTime = (value: unknown): value is string => isText(value) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value) && Number.isFinite(Date.parse(value));
+export const isTime = (value: unknown): value is string => isText(value) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value) && Number.isFinite(Date.parse(value));
 
 type RawEvent = { type?: unknown; mode?: unknown; for?: unknown; repo?: unknown; repository?: unknown; pr?: unknown; commit?: unknown; passed?: unknown; machine?: unknown; id?: unknown; class?: unknown; reason?: unknown; words?: unknown; at?: unknown; thread?: unknown; message?: unknown; comment?: unknown; decision?: Partial<Record<keyof Decision, unknown>> } | null;
 const inThread = (event: NonNullable<RawEvent>) => isFilled(event.words) && isTime(event.at) && isFilled(event.thread) && isFilled(event.message);

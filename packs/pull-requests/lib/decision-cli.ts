@@ -1,5 +1,4 @@
-import { heldName } from "./merge-card-question.ts";
-import { canonicalMergeCard, mergePrompt } from "./pr-card.ts";
+import { canonicalMergeCard, heldName, mergePrompt } from "./merge-card-question.ts";
 import { normalized, t3ThreadWords, type HeardAnswer, type ThreadWord, type ThreadWords } from "./proof-answers.ts";
 import { renderReport } from "./decision-report.ts";
 import { ledgerMigrated, migrateLedger } from "./decision-migrate.ts";
@@ -9,7 +8,7 @@ import { readPullRequest, runIn } from "./pr-ci.ts";
 import { gapKind, refuseInstructionQuote, roundQuestion, runOption, stopOption, usedAnswer } from "./proof.ts";
 import { commandModes, t3Threads, type Modes, type ReadThreads } from "./mode.ts";
 import {
-  answerUse, sameThread, askClasses, gateOverride, keepOpenChoice, heldNames, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, overrideChoice, covers, decisionLine, fold, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
+  answerUse, sameThread, askClasses, gateOverride, keepOpenChoice, isTime, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, overrideChoice, covers, decisionLine, fold, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
   type AnswerUse, type AskClass, type Decision, type DecisionState, type Env, type GateResult, type Ledger, type LedgerEvent, type PrRef, type Reversal, type Ssh, type UsersMark,
 } from "./decision-ledger.ts";
 
@@ -182,12 +181,19 @@ const mergeCardHead = ({ class: decisionClass, kinds, condition }: Scope) => {
 
 const cardChoices = [mergeCardChoice, keepOpenChoice].flatMap((choice) => [choice, `${choice} (Recommended)`]);
 
-function mergeQuestion(scope: Scope, heard: HeardAnswer, head: string) {
+function mergeQuestion(scope: Scope, heard: HeardAnswer, head: string, events: LedgerEvent[]) {
   const [ref] = scope.prs;
   if (scope.prs.length !== 1 || !ref) throw new Error("A merge card names exactly one PR: record each PR's card on its own with its own --pr");
   const question = canonicalMergeCard(heard.answered, ref, head);
   if (!question) throw new Error(`The question the user answered is not the merge card. Ask "${mergePrompt(ref, head)}". Only to lift an agent's proof gaps, add " An agent accepted <each held decision as the merge hook names it, such as d-1a2b3c4d for live-run/prod-shape>, joined by commas."; ask them again with that question. The question: ${heard.answered}`);
   if (!cardChoices.map(normalized).includes(normalized(heard.words))) throw new Error(`The user chose "${heard.words}", not "${mergeCardChoice}" or "${keepOpenChoice}". The merge stays held`);
+  if (!keptOpen(heard.words) && question.held.length) {
+    const decisions = fold(events);
+    for (const name of question.held) {
+      const expected = heldName(decisions, name.split(" ")[0]!);
+      if (name.startsWith(expected + "/")) throw new Error(`The merge card adds kinds to ${expected}. Ask again with the exact held decisions`);
+    }
+  }
   return question.stored;
 }
 
@@ -258,16 +264,9 @@ export async function hearUser(input: Hearing, context: DecisionContext, ledger:
   for (const word of tried) {
     const heard = heardAnswer(word);
     try {
-      const question = fits(heard, input);
-      const where = { thread: word.thread, message: word.id, machine: thisMachine(context.env) };
       const events = await ledger.read();
-      if (mergeCardHead(input) && !keptOpen(word.text)) {
-        const decisions = fold(events);
-        for (const name of heldNames(question)) {
-          const expected = heldName(decisions, name.split(" ")[0]!);
-          if (name.startsWith(expected + "/")) throw new Error(`The merge card adds kinds to ${expected}. Ask again with the exact held decisions`);
-        }
-      }
+      const question = fits(heard, input, events);
+      const where = { thread: word.thread, message: word.id, machine: thisMachine(context.env) };
       const earlier = answerUse(events, messageKey(where));
       if (earlier) { used ??= withNewer(alreadyUsed(earlier), refusals); continue; }
       const usedOn = await usedAnswer(context.home, heard);
@@ -294,8 +293,9 @@ function withAnswerIds(error: Error, thread: string) {
 
 export function answeredAt(word: ThreadWord) {
   const time = Date.parse(word.at);
-  if (Number.isNaN(time) || new Date(time).toISOString().length !== 24) throw new Error(`T3 gives no time for the user's answer ${word.id} in thread ${word.thread}. Ask them again`);
-  return new Date(time).toISOString();
+  const iso = Number.isNaN(time) ? undefined : new Date(time).toISOString();
+  if (!isTime(iso)) throw new Error(`T3 gives no time for the user's answer ${word.id} in thread ${word.thread}. Ask them again`);
+  return iso;
 }
 
 const heardAnswer = (word: ThreadWord): HeardAnswer => ({ thread: word.thread, message: word.id, words: word.text, answered: word.answered, at: word.at, source: word.source });
@@ -317,10 +317,10 @@ function candidates(answers: ThreadWord[], { words, message, prs, kinds = [] }: 
   return [latest];
 }
 
-function fits(heard: HeardAnswer, input: Hearing) {
+function fits(heard: HeardAnswer, input: Hearing, events: LedgerEvent[]) {
   input.fits?.(heard);
   const head = mergeCardHead(input);
-  const question = head ? mergeQuestion(input, heard, head) : heard.answered;
+  const question = head ? mergeQuestion(input, heard, head, events) : heard.answered;
   if (heard.source !== "question") throw new Error(`"${heard.words}" is a message the user typed. Only their answer to your question tool counts: ask them with it and name each PR in the question`);
   const unnamed = input.prs.filter((ref) => !namesPr(heard.answered, ref));
   if (unnamed.length) throw new Error(`The question the user answered does not name ${unnamed.map(refText).join(", ")}. An answer covers only the PRs its question named; ask them about the others. The question: ${heard.answered}`);
