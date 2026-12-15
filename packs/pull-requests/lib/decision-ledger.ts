@@ -46,8 +46,9 @@ export function keptOpenSince(decision: DecisionState): number | undefined {
   return first.mark === "👤" && keptOpen(first.answer) ? heldAt(decision.at) : undefined;
 }
 export const mergeCardCondition = (head: string) => `${head}: merge card`;
-export const mergeCardQuestion = ({ repository, pr }: PrRef, head: string, held: string[] = []) =>
-  `Merge [${repository}#${pr}](https://github.com/${repository}/pull/${pr}) at ${head}?${held.length ? ` An agent accepted ${held.join(", ")}.` : ""}`;
+export const prLink = (ref: PrRef) => `[${refText(ref)}](https://github.com/${ref.repository}/pull/${ref.pr})`;
+export const mergeCardQuestion = (ref: PrRef, head: string, held: string[] = []) =>
+  `Merge ${prLink(ref)} at ${head}?${held.length ? ` An agent accepted ${held.join(", ")}.` : ""}`;
 const heldList = /^ an agent accepted d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?(?:, d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?)*\.$/;
 export function isMergeCard(question: string, ref: PrRef, head: string): boolean {
   const asked = question.replace(/\s+/g, " ").trim().toLowerCase();

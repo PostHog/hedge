@@ -207,6 +207,7 @@ test("a full hex repository name still identifies a PR without a head", async ()
   const repo = `example/${"a".repeat(40)}`;
   await pr.git("remote", "set-url", "origin", `https://github.com/${repo}.git`);
   pr.choose("High", `Which review level should ${repo}#42 get?`.padEnd(999));
-  const set = await pr.hedge("level", "set", "high", "--repo", repo, "--pr", "42", "--message", "request-1:0");
-  expect(set.output).toContain("Review level: high (set by 👤");
+  await pr.hedge("level", "set", "high", "--repo", repo, "--pr", "42", "--message", "request-1:0");
+  await pr.commit("feature.ts", "another change");
+  expect((await pr.hedge("level", "--repo", repo, "--pr", "42")).output).toContain("Review level: high (set by 👤");
 });
