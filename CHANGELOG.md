@@ -6,17 +6,13 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
-### A review round finishes after its worktree is gone, and test reports no longer block a test-only carry
+### A review round finishes after its worktree is gone
 
 - `hedge proof review --wait` finished no round whose worktree was removed
   after the round started: Git failed with `ENOENT` in the gone directory.
   When the recorded checkout is gone and every lens is done, the panel now
   runs its anchor check in the checkout of the command that waits. A
   lens that `--wait` restarts still runs only in the recorded checkout.
-- A commit that changes only tests carried no review when a JUnit XML
-  report named the test. A JUnit XML report, whose top element is
-  `<testsuites>` or `<testsuite>`, no longer counts as code that imports a
-  test. Any other XML file, such as an Ant `build.xml`, still does.
 
 ### The decision ledger moves from the hub to the profile repo
 

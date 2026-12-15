@@ -24,7 +24,6 @@ export type CommitReader = {
   parents(commit: string): string[] | undefined;
   changes(from: string, to: string): FileChange[] | undefined;
   filesNaming(commit: string, word: string): string[] | undefined;
-  fileText(commit: string, path: string): string | undefined;
   message(commit: string): string | undefined;
   inBase(commit: string): boolean;
   isAncestor(ancestor: string, commit: string): boolean;
@@ -35,10 +34,8 @@ const canImport = (test: string, file: string) => test.endsWith(".py") ? pythonI
 const importName = (path: string) => /_test\.go$/.test(path) ? undefined : path.endsWith(".snap") ? path.split("/").at(-1)! : path.split("/").at(-1)!.replace(/\.[cm]?[jt]sx?$|\.py$/, "");
 
 const unlistedImporter = "a file git grep could not list";
-const junitRoot = /^\uFEFF?\s*(?:<\?(?:[^?]|\?(?!>))*\?>\s*|<!--(?:[^-]|-(?!->))*-->\s*|<!DOCTYPE[^<>[\]]*>\s*)*<testsuites?[\s/>]/;
 
 function codeImporter(reader: CommitReader, commit: string, path: string) {
-  const isTestReport = (file: string) => /\.xml$/i.test(file) && junitRoot.test(reader.fileText(commit, file) ?? "");
   const seen = new Set([path]);
   const queue = [path];
   while (queue.length) {
@@ -47,7 +44,7 @@ function codeImporter(reader: CommitReader, commit: string, path: string) {
     if (name === undefined) continue;
     const naming = reader.filesNaming(commit, name);
     if (naming === undefined) return unlistedImporter;
-    for (const importer of naming.filter((candidate) => canImport(file, candidate) && !isTestReport(candidate))) {
+    for (const importer of naming.filter((candidate) => canImport(file, candidate))) {
       if (!isTestFile(importer)) return importer;
       if (!seen.has(importer)) { seen.add(importer); queue.push(importer); }
     }
@@ -172,7 +169,6 @@ export function parseRawDiff(output: string): FileChange[] | undefined {
 
 export function gitCommitReader(run: Run, baseRefs: () => string[]): CommitReader {
   const output = (command: string[]) => { const result = run(command); return result.code === 0 ? result.stdout : undefined; };
-  const texts = new Map<string, string | undefined>();
   return {
     parents: (commit) => output(["git", "rev-list", "--parents", "-n", "1", commit])?.trim().split(" ").slice(1),
     changes: (from, to) => {
@@ -184,11 +180,6 @@ export function gitCommitReader(run: Run, baseRefs: () => string[]): CommitReade
       if (result.code === 1 && !result.stdout) return [];
       if (result.code !== 0) return undefined;
       return result.stdout.split("\0").filter(Boolean).map((hit) => hit.slice(commit.length + 1));
-    },
-    fileText: (commit, path) => {
-      const key = `${commit}:${path}`;
-      if (!texts.has(key)) texts.set(key, output(["git", "cat-file", "blob", key]));
-      return texts.get(key);
     },
     isAncestor: (ancestor, commit) => run(["git", "merge-base", "--is-ancestor", ancestor, commit]).code === 0,
     message: (commit) => output(["git", "log", "-1", "--format=%B", commit]),
