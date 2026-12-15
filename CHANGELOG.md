@@ -11,8 +11,7 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 - `hedge proof review --wait` finished no round whose worktree was removed
   after the round started: Git failed with `ENOENT` in the gone directory.
   When the recorded checkout is gone and every lens is done, the panel now
-  runs its anchor check in the checkout of the command that waits, with
-  three lines of context whatever that checkout's `diff.context` says. A
+  runs its anchor check in the checkout of the command that waits. A
   lens that `--wait` restarts still runs only in the recorded checkout.
 - A commit that changes only tests carried no review when a JUnit XML
   report, or another text file, named the test. A JUnit XML report, whose

@@ -138,6 +138,7 @@ test("a JS test that an MDX page, a CMake list, or an Ant build file names needs
   expect(await gateAfterNaming("build.xml", "<project><target name=\"greet\"><exec executable=\"node\"><arg value=\"greeting.test.tsx\"/></exec></target></project>\n")).toContain("review: HEAD not reviewed, last review covered <reviewed>");
   expect(await gateAfterNaming("notes.log", "ran greeting.test.tsx\n")).toContain("review: final read carried from <reviewed>: test-only delta");
   expect(await gateAfterNaming("RESULTS.XML", "<?xml version=\"1.0\"?>\n<!-- jest-junit -->\n<testsuites><testsuite name=\"greeting.test.tsx\"/></testsuites>\n")).toContain("review: final read carried from <reviewed>: test-only delta");
+  expect(await gateAfterNaming("ant.xml", "<!DOCTYPE project [<!-- > <testsuite> -->]>\n<project><exec executable=\"node\"><arg value=\"greeting.test.tsx\"/></exec></project>\n")).toContain("review: HEAD not reviewed, last review covered <reviewed>");
   expect(await gateAfterNaming("build.xml", "<?xml version=\"1.0\"?>\n<!-- writes a <testsuite> report -->\n<project><target name=\"greet\"><exec executable=\"node\"><arg value=\"greeting.test.tsx\"/></exec></target><testsuite/></project>\n")).toContain("review: HEAD not reviewed, last review covered <reviewed>");
 });
 

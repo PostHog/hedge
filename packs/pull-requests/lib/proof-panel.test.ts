@@ -100,7 +100,6 @@ COVERED: feature.txt
   expect(existsSync(removed)).toBe(false);
   expect(existsSync(join(pr.pullRequest, "reviews/1/findings.md"))).toBe(false);
   pr.env.HEDGE_PROOF_REVIEWER = answering;
-  await pr.git("config", "diff.context", "0");
 
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   expect(readFileSync(join(pr.pullRequest, "reviews/1/findings.md"), "utf8")).toContain("## Correctness lens");

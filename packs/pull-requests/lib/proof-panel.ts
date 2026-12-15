@@ -447,7 +447,7 @@ async function finishPanel(directory: string, io: { cwd: string }) {
 }
 
 function roundDiff(cwd: string, from: string, commit: string) {
-  const diff = Bun.spawnSync(["git", "diff", ...plainDiff, "-U3", from, commit], { cwd, stdout: "pipe", stderr: "pipe" });
+  const diff = Bun.spawnSync(["git", "diff", ...plainDiff, from, commit], { cwd, stdout: "pipe", stderr: "pipe" });
   return diff.exitCode === 0 ? reviewedDiff(diff.stdout.toString()) : undefined;
 }
 
