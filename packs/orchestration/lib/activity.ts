@@ -134,7 +134,7 @@ export async function readLinkedOpenWork(client: T3HttpClient, environmentId: st
     id: thread.threadId, title: thread.title, project: projects.get(thread.projectId) ?? thread.projectId,
     status: thread.status, branch: null,
     pullRequests: (thread.pullRequests ?? []).filter((pr) => pr.source !== "stack-dismissed"),
-    messages: [], snoozedUntil: thread.snoozedUntil, waiting: thread.waitingForInput ?? thread.status === "waiting", updatedAt: thread.updatedAt, runtimeMode: thread.runtimeMode,
+    messages: [], snoozedUntil: thread.snoozedUntil, waiting: thread.waitingForInput === true, updatedAt: thread.updatedAt, runtimeMode: thread.runtimeMode,
   })));
 }
 

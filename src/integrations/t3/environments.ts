@@ -37,6 +37,7 @@ export type LinkedReadQuery = {
 type ThreadPage = { threads: LinkedThread[]; nextCursor: number | null };
 type ProjectPage = { projects: { id: string; title: string }[]; nextCursor: number | null };
 
+const prReadConcurrency = 4;
 const pageLimit = 100;
 const pageSafetyLimit = 1_000;
 const maxCharsPerRead = 50_000;
@@ -51,28 +52,34 @@ export async function listLinkedThreads(client: Pick<T3HttpClient, "callTool">, 
     return { items: page.threads, nextCursor: page.nextCursor };
   });
   if (!expandPullRequests) return threads;
-  for (const thread of threads) {
-    if (thread.settled || !incomplete(thread, thread.pullRequests ?? [])) continue;
-    const states = thread.openPullRequestCount == null ? undefined : ["open"];
-    const pullRequests = await pages<LinkedPullRequest, string>("list_thread_pull_requests", async (cursor) => {
+  const short = threads.filter((thread) => !thread.settled && incomplete(thread, thread.pullRequests ?? []));
+  const expand = async (thread: LinkedThread) => {
+    const read = () => pages<LinkedPullRequest, string>("list_thread_pull_requests", async (cursor) => {
       const page = await client.callTool<{ pullRequests: LinkedPullRequest[]; nextCursor: string | null }>(
-        "list_thread_pull_requests", { environmentId, threadId: thread.threadId, states, ...(cursor === null ? {} : { cursor }) },
+        "list_thread_pull_requests", { environmentId, threadId: thread.threadId, ...(cursor === null ? {} : { cursor }) },
       );
       return { items: page.pullRequests, nextCursor: page.nextCursor };
     });
+    let pullRequests = await read();
     if (incomplete(thread, pullRequests)) {
       const { thread: current } = await readLinkedThread(client, environmentId, { threadId: thread.threadId, limit: 1, maxCharsPerItem: 1 });
+      pullRequests = await read();
       if ((current.openPullRequestCount ?? current.pullRequestCount) == null || incomplete(current, pullRequests)) {
         throw new Error(`T3 returned an incomplete PR list for ${thread.threadId}`);
       }
     }
-    thread.pullRequests = pullRequests;
+    thread.pullRequests = pullRequests.filter(openLink);
+  };
+  for (let i = 0; i < short.length; i += prReadConcurrency) {
+    await Promise.all(short.slice(i, i + prReadConcurrency).map(expand));
   }
   return threads;
 }
 
+const openLink = (pr: LinkedPullRequest) => pr.state == null || pr.state === "open";
+
 function incomplete(thread: LinkedThread, links: LinkedPullRequest[]): boolean {
-  const listed = thread.openPullRequestCount == null ? links : links.filter((pr) => pr.state === "open");
+  const listed = thread.openPullRequestCount == null ? links : links.filter(openLink);
   return new Set(listed.map((pr) => pr.url.toLowerCase())).size < (thread.openPullRequestCount ?? thread.pullRequestCount ?? 0);
 }
 
