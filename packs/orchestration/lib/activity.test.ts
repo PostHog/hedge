@@ -184,3 +184,52 @@ test("open work leaves out a PR link a thread or its subagent dismissed from a s
   const work = await readOpenWork({ getShell: async () => shell } as never);
   expect(work.map((thread) => thread.pullRequests.map((pr) => pr.number))).toEqual([[2, 4]]);
 });
+
+const pull = (number: number) => ({
+  host: "github.com", repository: "acme/app", number, url: `https://github.com/acme/app/pull/${number}`, source: "agent",
+  watching: true, state: "open", title: "Fix", headBranch: "fix", baseBranch: "main", isDraft: false, stack: null,
+});
+
+test("--open follows the linked thread's PR pages when its summary is short", async () => {
+  const summary = linkedThread("mcp:stack", { openPullRequestCount: 3, pullRequestCount: 3, pullRequests: [pull(1)] });
+  const tools = linkedTools([summary, linkedThread("mcp:small", { openPullRequestCount: 1, pullRequests: [pull(4)] })]);
+  const reads: unknown[] = [];
+  const t3 = await stub({ ...fixture(), tools: (name, args) => {
+    if (name !== "list_thread_pull_requests") return tools(name, args);
+    reads.push([args.environmentId, args.threadId, args.cursor]);
+    return args.cursor === "more"
+      ? { pullRequests: [pull(3)], chains: [], nextCursor: null }
+      : { pullRequests: [pull(1), pull(2)], chains: [], nextCursor: "more" };
+  } });
+  const { code, output } = await activity(t3, "--open", "devbox-2");
+  expect(code).toBe(0);
+  expect(JSON.parse(output)[0].work[0].pullRequests.map((pr: { number: number }) => pr.number)).toEqual([1, 2, 3]);
+  expect(reads).toEqual([["env-linked", "mcp:stack", undefined], ["env-linked", "mcp:stack", "more"]]);
+});
+
+test("--open keeps forks independent, including when their parent settled, and distinguishes a watch from a question", async () => {
+  const tools = linkedTools([
+    linkedThread("mcp:fork", { parentThreadId: "mcp:settled", relationshipToParent: "fork", status: "waiting", waitingForInput: false, pullRequests: [pull(1)] }),
+    linkedThread("mcp:sub", { parentThreadId: "mcp:fork", relationshipToParent: "subagent", pullRequests: [pull(2), { ...pull(3), source: "stack-dismissed" }] }),
+    linkedThread("mcp:question", { parentThreadId: "mcp:fork", relationshipToParent: "fork", status: "waiting", waitingForInput: true }),
+  ]);
+  const local = fixture();
+  local.shell.threads.push(shellThread("mcp:local-fork", { lineage: { parentThreadId: "mcp:local-idle", relationshipToParent: "fork" }, pullRequests: [pull(4)] }));
+  const t3 = await stub({ ...local, tools });
+  const { output } = await activity(t3, "--open");
+  const [here, linked] = JSON.parse(output);
+  expect(linked.work).toMatchObject([
+    { id: "mcp:fork", waiting: false, pullRequests: [{ number: 1 }, { number: 2 }] },
+    { id: "mcp:question", waiting: true, pullRequests: [] },
+  ]);
+  expect(here.work.at(-1)).toMatchObject({ id: "mcp:local-fork", pullRequests: [{ number: 4 }] });
+});
+
+test.each([null, "same"])("--open marks the machine unread when a short PR list returns cursor %s", async (nextCursor) => {
+  const tools = linkedTools([linkedThread("mcp:stack", { openPullRequestCount: 2, pullRequests: [pull(1)] })]);
+  const t3 = await stub({ ...fixture(), tools: (name, args) => name === "list_thread_pull_requests"
+    ? { pullRequests: [pull(1), pull(1)], chains: [], nextCursor } : tools(name, args) });
+  const { code, output } = await activity(t3, "--open");
+  expect(code).toBe(1);
+  expect(JSON.parse(output)[1].error).toContain(nextCursor ? "cursor same again" : "incomplete PR list");
+});

@@ -1,8 +1,8 @@
 import {
   isWaiting, lastActivityAt, listLinkedProjects, listLinkedThreads, readLinkedItemText, readLinkedMessages, readLinkedThread, readLinkedThreadWords, readSnapshots, readThread, readThreadWords, readTurnItems, withT3Session,
-  type LinkedThread, type ShellPullRequest, type ShellSnapshot, type ShellThread, type T3Client, type T3HttpClient, type T3SessionOptions, type ThreadWord,
+  type ShellPullRequest, type ShellSnapshot, type ShellThread, type T3Client, type T3HttpClient, type T3SessionOptions, type ThreadWord,
 } from "../../base/lib/t3/index.ts";
-import { linkedPullRequests } from "../../pull-requests/lib/pr-owners.ts";
+import { linkedPullRequests, subagentParent } from "../../pull-requests/lib/pr-owners.ts";
 import { liveStatuses, pickMachine, readEachMachine, readMachines, type MachineReport } from "./machines.ts";
 
 export type Work = {
@@ -73,17 +73,13 @@ export async function readOpenWork(client: T3Client): Promise<OpenWork[]> {
   const shell = await client.getShell<ShellSnapshot>();
   const projects = new Map(shell.projects.map((project) => [project.id, project.title]));
   const open = shell.threads.filter((thread) => !thread.deletedAt && !thread.archivedAt && !thread.settledAt);
-  const childPullRequests = new Map<string, ShellPullRequest[]>();
-  for (const child of open.filter((thread) => thread.lineage?.parentThreadId)) {
-    const root = child.lineage!.rootThreadId ?? child.lineage!.parentThreadId!;
-    childPullRequests.set(root, [...childPullRequests.get(root) ?? [], ...linkedPullRequests(child)]);
-  }
-  return open.filter((thread) => !thread.lineage?.parentThreadId).map((thread) => ({
+  return groupOpenWork(open.map((thread) => ({
+    parent: subagentParent(thread),
     id: thread.id, title: thread.title, project: projects.get(thread.projectId) ?? thread.projectId,
     status: thread.activityRunStatus ?? thread.status, branch: thread.branch ?? null,
-    pullRequests: uniqueByUrl([...linkedPullRequests(thread), ...childPullRequests.get(thread.id) ?? []]),
+    pullRequests: linkedPullRequests(thread),
     messages: [], snoozedUntil: thread.snoozedUntil ?? null, waiting: Boolean(thread.pendingRuntimeRequest), updatedAt: lastActivityAt(thread), runtimeMode: thread.runtimeMode,
-  }));
+  })));
 }
 
 const parkedTail = 20;
@@ -127,18 +123,28 @@ export async function readLinkedActivity(client: T3HttpClient, environmentId: st
 }
 
 export async function readLinkedOpenWork(client: T3HttpClient, environmentId: string): Promise<OpenWork[]> {
-  const [threads, projects] = await Promise.all([listLinkedThreads(client, environmentId, { allProjects: true, includeSubagents: true, settled: false }), projectTitles(client, environmentId)]);
-  const byId = new Map(threads.map((thread) => [thread.threadId, thread]));
-  const rootOf = (thread: LinkedThread): string => {
-    const parent = thread.parentThreadId ? byId.get(thread.parentThreadId) : undefined;
-    return parent ? rootOf(parent) : thread.parentThreadId ?? thread.threadId;
-  };
-  const childPullRequests = Map.groupBy(threads.filter((thread) => thread.parentThreadId), rootOf);
-  return threads.filter((thread) => !thread.parentThreadId).map((thread) => ({
+  const [threads, projects] = await Promise.all([listLinkedThreads(client, environmentId, { allProjects: true, includeSubagents: true, settled: false, expandPullRequests: true }), projectTitles(client, environmentId)]);
+  return groupOpenWork(threads.map((thread) => ({
+    parent: thread.relationshipToParent === "fork" ? null : thread.parentThreadId,
     id: thread.threadId, title: thread.title, project: projects.get(thread.projectId) ?? thread.projectId,
     status: thread.status, branch: null,
-    pullRequests: uniqueByUrl([thread, ...childPullRequests.get(thread.threadId) ?? []].flatMap((member) => member.pullRequests ?? [])),
-    messages: [], snoozedUntil: thread.snoozedUntil, waiting: thread.status === "waiting", updatedAt: thread.updatedAt, runtimeMode: thread.runtimeMode,
+    pullRequests: (thread.pullRequests ?? []).filter((pr) => pr.source !== "stack-dismissed"),
+    messages: [], snoozedUntil: thread.snoozedUntil, waiting: thread.waitingForInput ?? thread.status === "waiting", updatedAt: thread.updatedAt, runtimeMode: thread.runtimeMode,
+  })));
+}
+
+function groupOpenWork(threads: (OpenWork & { parent?: string | null })[]): OpenWork[] {
+  const byId = new Map(threads.map((thread) => [thread.id, thread]));
+  const children = Map.groupBy(threads.filter((thread) => thread.parent && byId.has(thread.parent)), (thread) => {
+    let root = thread;
+    for (let depth = 0; root.parent && byId.has(root.parent); depth++) {
+      if (depth >= threads.length) throw new Error(`T3 returned a cycle in the parents of ${thread.id}`);
+      root = byId.get(root.parent)!;
+    }
+    return root.id;
+  });
+  return threads.filter((thread) => !thread.parent || !byId.has(thread.parent)).map(({ parent, ...thread }) => ({
+    ...thread, pullRequests: uniqueByUrl([thread, ...children.get(thread.id) ?? []].flatMap((member) => member.pullRequests)),
   }));
 }
 
