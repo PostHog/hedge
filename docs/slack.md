@@ -575,7 +575,7 @@ Read the trigger's log before you mark the message again: when it says
 `launch failed`, the trigger retries the mark, and a new mark can start a
 second thread.
 
-## Send a message to an open thread
+## Send a message to a T3 Code thread
 
 To send a Slack message to a T3 Code thread that is already open, open the
 message's **More actions** menu (`...`) and choose **Send to Hedge thread**.
@@ -586,11 +586,28 @@ project, status, or pull request, such as `checkout` or `#123`.
 
 You can also forward a Slack message to the shared Hedge app in a direct
 message. Add text in the forward dialog if you want to pass instructions.
-Hedge replies in that message's thread with a **Choose thread** button. The
-button opens the same picker modal with your instructions filled in, and you
-can edit them before you send. It uses the same `slack.shortcuts` setting and
-hub checks. Hedge posts the delivery confirmation in that direct-message thread
-so it stays visible after you reload Slack.
+Hedge replies in that direct message. **Choose thread** opens the same
+picker with your instructions filled in. You can edit them before you send.
+You can also click a recent thread to send the message straight to it.
+
+To start a fresh T3 Code thread, click **Start new thread**. This uses your
+forwarding note as the instructions and includes the original message and
+any replies Hedge can read. It uses the same machine selection as a mention.
+Hedge posts the link in the direct-message thread. It gives the new thread
+no permission to post in the original Slack conversation.
+
+The button needs a hub and router that support it. It is off by default.
+To turn it on, set both `slack.shortcuts` and `slack.forwardStarts` to your
+paired router's address. Only do this if you trust the router's operator to
+start new T3 Code threads. Hedge can check the original message with Slack,
+but it cannot check the button click.
+
+```sh
+hedge set slack.forwardStarts=https://router.example.com
+```
+
+Set `slack.forwardStarts` to `off` to stop new starts and keep the picker.
+
 Plain top-level direct messages that do not forward a message get a short hint
 at most once a day. Forwarding a message without text (for example, a preview
 restricted by channel permissions) or forwarding more than one message at once

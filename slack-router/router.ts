@@ -104,7 +104,7 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
   const allowRevokes = createAllowRevokes({ team: options.team, muteKey, store, slack, counts, now: options.now, monotonic: options.monotonic, after: once(options.every), endLocal: (person, id, revoked) => writes.endLocal(person, id, revoked) });
   const shortcutHubs = {
     shortcutHubOf: (person: Person) => hubs.shortcutHubOf(person),
-    bufferedHubOf: (person: Person, generation: number) => hubs.bufferedHubOf(person, generation),
+    bufferedHubOf: (person: Person, generation: number, requireForwardStarts = false) => hubs.bufferedHubOf(person, generation, requireForwardStarts),
     allowHubOf: (person: Person) => hubs.allowHubOf(person),
     bufferedAllowHubOf: (person: Person, generation: number, requireChannelThreads = false) => hubs.bufferedAllowHubOf(person, generation, requireChannelThreads),
     listThreads: (person: Person, query: string, generation: number, replyableOnly?: true) => hubs.listThreads(person, query, generation, replyableOnly),

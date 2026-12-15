@@ -395,7 +395,7 @@ describe("the site build", () => {
       [["hub.coderUrl", "Required while the Hub pack is on"], ["hub.boxTemplate", "Required when you turn on Boxes in the Hub pack"]],
     ]);
     const slack = shown("packs/slack/index.html");
-    expect(slack.slice(0, 2)).toEqual(["Settings 16 settings: 1 required when you add the pack, 1 needed to turn on an optional workflow, 14 optional", "Your agent sets up Slack with you and syncs it to every machine."]);
+    expect(slack.slice(0, 2)).toEqual(["Settings 17 settings: 1 required when you add the pack, 1 needed to turn on an optional workflow, 15 optional", "Your agent sets up Slack with you and syncs it to every machine."]);
     expect(slack[2].find(([key]) => key === "slack.pagerTimeZone")).toEqual(["slack.pagerTimeZone", "Page you for an urgent Slack mention stays off until it is set"]);
     expect(shown("packs/guards/index.html").slice(0, 2)).toEqual(["Settings 6 optional settings", "Your agent sets up Guards with you and syncs it to every machine."]);
     const memory = shown("packs/memory/index.html");
@@ -787,9 +787,9 @@ describe("the site build", () => {
     const document = rendered("slack/index.html").document;
     expect(document.querySelector("h1")!.textContent.replace(/\s+/g, " ").trim()).toBe("Hedge in Slack.");
     expect(linksOf("slack/index.html", document.querySelector(".slack-hero .cta")!)).toEqual([["I use Hedge", "slack/index.html#pair-hub"], ["What is Hedge?", "slack/index.html#what"]]);
-    expect([...document.querySelectorAll("#marks .fact h3")].map(readText)).toEqual(["Start a thread", "Save a thread", "Private by default", "Visible replies when you want them"]);
+    expect([...document.querySelectorAll("#marks .fact h3")].map(readText)).toEqual(["Start a thread", "Choose an open thread", "Forward a message", "Save a thread", "Private by default", "Visible replies when you want them"]);
     const marks = readText(document.getElementById("marks")!);
-    for (const words of ["Mention @Hedge in a message, or react to a message with your trigger emoji.", "With the context library of the Memory pack on, react with your capture emoji", "only you see its replies", "Home tab of the Hedge app in Slack and turn on visible replies"]) expect([words, marks.includes(words)]).toEqual([words, true]);
+    for (const words of ["Mention @Hedge in a message, or react to a message with your trigger emoji.", "Start new thread button, set slack.forwardStarts", "With the context library of the Memory pack on, react with your capture emoji", "only you see its replies", "Home tab of the Hedge app in Slack and turn on visible replies"]) expect([words, marks.includes(words)]).toEqual([words, true]);
     const prompt = promptOn(html, "pair");
     expect(prompt).toBe("Pair my Hedge hub with the shared @Hedge Slack app.\nFirst run `hedge update` on my hub, so it takes the pairing code that Slack's page shows.\nThen follow the Slack pack's slack-pair skill: run `hedge slack-trigger pair` on my hub, and ask me for the pairing code from Slack's page on a secret card.\nThen run `hedge slack-trigger check` on the hub, and tell me what it says.");
     const t3 = new URL(t3LinkOn(html, "pair"));

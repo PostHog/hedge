@@ -363,6 +363,27 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
     expect((await openPicker(one, oldest)).blocks[0]).toMatchObject({ text: { text: "This request expired. Forward the message to Hedge again." } });
   });
 
+  test("a buffered start waits for a hub that can start threads and stays out of recent targets", async () => {
+    const one = await setup();
+    const settings = { ...person, generation: 1, writes: true, shortcuts: true, forwardStarts: true };
+    const { hub } = await connectPairedHub(one, settings);
+    const { post, buttonValue } = await forward(one);
+    const start = buttonsOf(post).find((button) => button.action_id === "hedge_dm_forward_start");
+    expect(start?.value).toBe(buttonValue);
+    await hub.close();
+    const click = dmForwardClick(team, person.user, buttonValue, { actions: [start] });
+    await arrivedAfter(one, () => one.slack.interact(click), "chat.update");
+
+    const older = await shortcutHub(one);
+    await flush(one, older);
+    await older.close();
+    const back = await connectPairedHub(one, settings);
+    const request = await back.hub.nextOf("event");
+    expect(request.event).toMatchObject({ channel: sourceChannel, ts: sourceTs, target: "new" });
+    const again = await forward(one);
+    expect(buttonsOf(again.post).map((button) => button.action_id)).toEqual(["hedge_dm_forward_open", "hedge_dm_forward_start"]);
+  });
+
   test("offers one-click buttons for the last two open targets of either surface, sends with the DM note and no modal, also while modal opens back off, and refuses a stale, closed, foreign, or offline click with the modal", async () => {
     const one = await setup();
     const hub = await shortcutHub(one);

@@ -3,9 +3,9 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { credentialClaims, fingerprintOf, issueCredential } from "../../slack-router/credential.ts";
-import { messageShortcut, threadSuggestion, viewSubmission } from "../../slack-router/fake-slack.ts";
+import { directMessageIn, dmForwardClick, messageShortcut, threadSuggestion, viewSubmission } from "../../slack-router/fake-slack.ts";
 import { markLifetimeMs } from "../../slack-router/store.ts";
-import { startTestRouter } from "../../slack-router/test-hub.ts";
+import { arrivedAfter, startTestRouter } from "../../slack-router/test-hub.ts";
 import { parseHubFrame, toBase64Url, type ThreadOption } from "../../slack-router/wire.ts";
 import { startT3Stub, ToolRefusal, type ToolHandler } from "../../src/integrations/t3/testing.ts";
 import { t3CliRunnerAsync, T3ToolError, type LinkedEnvironment, type ShellThread, type T3Server } from "../../src/integrations/t3/index.ts";
@@ -803,11 +803,12 @@ describe("the selected message that Hedge reads from Slack itself", () => {
 
 type Sending = { commandId: string; text: string; beforeDispatch?: () => Promise<boolean> };
 type AdmissionRig = {
+  forwardLaunch?: ShortcutLink["forwardLaunch"];
   threads?: OpenThread[]; answer?: Delivery | Error | ((message: Sending) => Promise<Delivery>); readThread?: ShortcutLink["readThread"]; consented?: ShortcutLink["consented"]; claims?: boolean; slack?: SlackApi; statePath?: string; signal?: AbortSignal; now?: () => number;
   router?: string; signingKey?: string; hold?: Promise<void>; revoked?: AbortSignal; deadline?: () => AbortSignal;
 };
 
-function admissionRig({ threads = [openThread("a", { title: "Fix the secret build" })], answer = { sent: "accepted" }, readThread, consented = async () => true, claims = true, slack, statePath = join(temp.make("state-"), "slack-trigger.json"), signal = new AbortController().signal, now = () => 1_700_000_000_000, router = routerOrigin, signingKey = "signing-key-1", hold, revoked = new AbortController().signal, deadline }: AdmissionRig = {}) {
+function admissionRig({ forwardLaunch, threads = [openThread("a", { title: "Fix the secret build" })], answer = { sent: "accepted" }, readThread, consented = async () => true, claims = true, slack, statePath = join(temp.make("state-"), "slack-trigger.json"), signal = new AbortController().signal, now = () => 1_700_000_000_000, router = routerOrigin, signingKey = "signing-key-1", hold, revoked = new AbortController().signal, deadline }: AdmissionRig = {}) {
   const logs: string[] = [];
   const writes: Array<{ eventId: string; action: string; parts?: unknown }> = [];
   const sent: Array<{ thread: OpenThread; commandId: string; text: string }> = [];
@@ -826,7 +827,7 @@ function admissionRig({ threads = [openThread("a", { title: "Fix the secret buil
     },
   };
   const admit = shortcutAdmission(deps, {
-    paired, router, signingKey, signal, consented, revoked, ...(deadline ? { deadline } : {}),
+    paired, router, signingKey, signal, consented, revoked, forwardLaunch, ...(deadline ? { deadline } : {}),
     write: async (eventId, write) => (writes.push({ eventId, ...write }), { ok: true }),
     readThread: readThread ?? (async () => readOf("thread-single")),
     slack: slack ?? slackAnswering(humanMessage(), slackCalls),
@@ -888,6 +889,8 @@ describe("a Send to Hedge thread request that reaches the hub", () => {
     ["a thread that starts after the message", "shortcut:V0000000002", { thread_ts: "1700000001.000100" }],
     ["a message without text", "shortcut:V0000000002", { message: { user: "U0000000099" } }],
     ["a malformed author", "shortcut:V0000000002", { message: { text: "hi", user: "someone" } }],
+    ["a start outside a forwarded DM", "shortcut:V0000000002", { target: "new" }],
+    ["a start without a forwarding key", "shortcut:dm_", { target: "new" }],
     ["a target that is not an option value", "shortcut:V0000000002", { target: "env-1/thread-1" }],
     ["instructions over 3,000 characters", "shortcut:V0000000002", { instruction: "x".repeat(3_001) }],
   ])("refuses %s before it claims anything", async (_case, eventId, fields) => {
@@ -1327,6 +1330,26 @@ describe("a Send to Hedge thread request across a restart", () => {
     expect(rig.sent).toEqual([]);
     expect(rig.writes.map(ephemeralText)).toEqual(["Could not send: Hedge could not check that the message is the one you chose, so nothing was sent."]);
     expect(rig.slackCalls).toEqual([]);
+  });
+
+  test("turning off starts while reading the Slack thread cancels the launch", async () => {
+    let enabled = true;
+    const rig = admissionRig({
+      forwardLaunch: () => enabled ? async () => ({ threadId: "unexpected", where: "here" }) : undefined,
+      readThread: async () => {
+        enabled = false;
+        return readOf("thread-single");
+      },
+    });
+    await rig.send("shortcut:dm_request", { target: "new" });
+    expect(rig.writes.map(ephemeralText)).toEqual([expect.stringContaining("slack.forwardStarts")]);
+  });
+
+  test("a lost launch answer warns the sender and a replay cannot start another thread", async () => {
+    const rig = admissionRig({ threads: [], forwardLaunch: () => async () => ({ failed: "lost answer", reachedT3: true }) });
+    expect(await rig.send("shortcut:dm_request", { target: "new" })).toBe("accepted");
+    expect(await rig.send("shortcut:dm_request", { target: "new" })).toBe("duplicate");
+    expect(rig.writes.map(ephemeralText)).toEqual([expect.stringContaining("Check T3 Code before forwarding")]);
   });
 
   test("sends a message forwarded to the Hedge direct message whose original unfurls another message, and still refuses a forward whose text differs", async () => {
@@ -2044,7 +2067,7 @@ function watchedLog() {
 }
 
 describe("Send to Hedge thread from Slack to a T3 thread, through the real router", () => {
-  async function wholeRig() {
+  async function wholeRig(forwardStarts?: string) {
     const person = { team, user: ownerId };
     const router = await startTestRouter({ start: Date.now() });
     stops.push(router.stop);
@@ -2067,10 +2090,14 @@ describe("Send to Hedge thread from Slack to a T3 thread, through the real route
     gateway.client(t3.home);
     const log = watchedLog();
     const stop = new AbortController();
+    const started: string[] = [];
     const deps: SlackCommandDeps = {
-      env: { HEDGE_SETTINGS: JSON.stringify({ "slack.userId": person.user, "slack.sharedBotId": "U0000000BOT", "slack.router": router.router.url.href, "slack.shortcuts": router.router.url.href, "base.startFloorGigabytes": 0 }), HEDGE_ENGINE_DIR: "/opt/fleet-engine" },
+      env: { HEDGE_SETTINGS: JSON.stringify({ "slack.userId": person.user, "slack.sharedBotId": "U0000000BOT", "slack.router": router.router.url.href, "slack.shortcuts": router.router.url.href, "slack.forwardStarts": forwardStarts === "paired" ? router.router.url.href : forwardStarts, "base.startFloorGigabytes": 0 }), HEDGE_ENGINE_DIR: "/opt/fleet-engine" },
       home: t3.home, freeBytes: () => 100 * 1024 ** 3, slackUserId: () => person.user, slackEmoji: () => "t3code", secrets: secretStore(t3.home, "slack"), stateDir: join(t3.home, ".local/state/hedge/slack"),
-      threads: { start: async () => ({ id: "never" }), send: async () => true, title: async () => "never" },
+      threads: { start: async ({ prompt }) => {
+        started.push(prompt);
+        return { id: "new-1", url: "https://app.t3.codes/threads/env-hub/new-1" };
+      }, send: async () => true, title: async () => "Fix the build" },
       run: async (argv) => (argv.join(" ") === "git config --get user.name" ? { code: 0, stdout: "Nora Example\n", stderr: "" } : { code: 1, stdout: "", stderr: "no program runs" }),
       print: log.print, readStdin: async () => "", every: () => () => {}, sleep: async () => {}, onHub: true, now: router.clock.now, slackBase: slack.base, stop: stop.signal, fetch: gateway.fetch,
     };
@@ -2080,8 +2107,39 @@ describe("Send to Hedge thread from Slack to a T3 thread, through the real route
       await running;
     });
     await log.until((lines) => lines.some((line) => line.includes("connected to the shared Slack app")));
-    return { router, t3, log, slack };
+    return { router, t3, log, slack, started };
   }
+
+  async function forwardToHedge(router: Awaited<ReturnType<typeof wholeRig>>["router"]) {
+    const dm = directMessageIn(team, ownerId, { text: "Check the logs", attachments: [{ is_share: true, channel_id: channel, ts, text: "The build fails on main" }] });
+    await arrivedAfter(router, () => router.slack.send(dm));
+    const posts = () => router.slackApi.callsOf("chat.postMessage").map(({ args }) => args);
+    const buttons = JSON.parse(posts().at(-1)!.blocks!)[1].elements as { text: { text: string }; value: string }[];
+    return { dm, posts, buttons };
+  }
+
+  test.each([undefined, "https://other.example.com"])("leaves the picker alone when slack.forwardStarts is %s", async (setting) => {
+    const { router } = await wholeRig(setting);
+    const { buttons } = await forwardToHedge(router);
+    expect(buttons.map((button) => button.text.text)).toEqual(["Choose thread"]);
+  });
+
+  test("a forwarded DM starts one new thread with the note, verified message and replies, and returns the link only in the DM", async () => {
+    const { router, started } = await wholeRig("paired");
+    const { dm, posts, buttons } = await forwardToHedge(router);
+    expect(buttons.map((button) => button.text.text)).toEqual(["Choose thread", "Start new thread"]);
+    expect(started).toEqual([]);
+    const start = buttons[1]!;
+    const click = dmForwardClick(team, ownerId, start.value, { actions: [start] });
+    await arrivedAfter(router, () => router.slack.interact(click));
+    await router.slack.interact({ ...click, trigger_id: "second-click" });
+    expect(started).toHaveLength(1);
+    expect(started[0]).toContain("> Check the logs");
+    expect(started[0]).toContain("```text\nThe build fails on main\n```");
+    expect(started[0]).toContain("Same on my branch");
+    expect(posts().at(-1)).toMatchObject({ channel: "D0000000001", thread_ts: dm.event.event_ts, text: expect.stringContaining("https://app.t3.codes/threads/env-hub/new-1") });
+    expect(router.slackApi.callsOf("chat.update").at(-1)?.args.blocks).toBe("[]");
+  });
 
   async function pickAndSend(router: Awaited<ReturnType<typeof startTestRouter>>, viewId: string, text = "The build fails on main") {
     const trigger = `1000000000001.1000000000001.${viewId}`;

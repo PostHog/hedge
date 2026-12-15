@@ -44,7 +44,7 @@ const writeTextLimit = 12_000;
 export type Written = { ok: true; ts?: string } | { ok: false; code: WriteErrorCode; message?: string; unknown?: true };
 
 export type HubToRouter =
-  | { type: "hello"; credential: string; signingKey: string; writes?: true; shortcuts?: true; threadMute?: true; replyEdit?: true; broadcast?: true; statusRetire?: true; allowTargets?: true; channelThreads?: true }
+  | { type: "hello"; credential: string; signingKey: string; writes?: true; shortcuts?: true; forwardStarts?: true; threadMute?: true; replyEdit?: true; broadcast?: true; statusRetire?: true; allowTargets?: true; channelThreads?: true }
   | { type: "hello"; register: HubRegistration }
   | { type: "proof"; signature: string }
   | { type: "code"; code: string }
@@ -94,7 +94,7 @@ export function parseHubFrame(text: string): HubToRouter | undefined {
     return undefined;
   }
   if (!isRecord(frame)) return undefined;
-  if (frame.type === "hello" && isText(frame.credential) && isText(frame.signingKey)) return { type: "hello", credential: frame.credential, signingKey: frame.signingKey, ...(frame.writes === true ? { writes: true } : {}), ...(frame.shortcuts === true ? { shortcuts: true } : {}), ...(frame.threadMute === true ? { threadMute: true } : {}), ...(frame.replyEdit === true ? { replyEdit: true } : {}), ...(frame.broadcast === true ? { broadcast: true } : {}), ...(frame.statusRetire === true ? { statusRetire: true } : {}), ...(frame.allowTargets === true ? { allowTargets: true } : {}), ...(frame.channelThreads === true ? { channelThreads: true } : {}) };
+  if (frame.type === "hello" && isText(frame.credential) && isText(frame.signingKey)) return { type: "hello", credential: frame.credential, signingKey: frame.signingKey, ...(frame.writes === true ? { writes: true } : {}), ...(frame.shortcuts === true ? { shortcuts: true } : {}), ...(frame.forwardStarts === true ? { forwardStarts: true } : {}), ...(frame.threadMute === true ? { threadMute: true } : {}), ...(frame.replyEdit === true ? { replyEdit: true } : {}), ...(frame.broadcast === true ? { broadcast: true } : {}), ...(frame.statusRetire === true ? { statusRetire: true } : {}), ...(frame.allowTargets === true ? { allowTargets: true } : {}), ...(frame.channelThreads === true ? { channelThreads: true } : {}) };
   if (frame.type === "hello" && isRecord(frame.register)) {
     const { signingKey, encryptionKey, label } = frame.register;
     if (isText(signingKey) && isText(encryptionKey) && isLabel(label)) return { type: "hello", register: { signingKey, encryptionKey, label } };

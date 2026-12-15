@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
-import { allowEventPrefix, shortcutEventPrefix } from "../../../slack-router/events.ts";
-import { allowCallback, safeSlice, shortcutCallback } from "../../../slack-router/shortcuts.ts";
+import { allowEventPrefix, dmShortcutEventPrefix, shortcutEventPrefix } from "../../../slack-router/events.ts";
+import { allowCallback, newThreadTarget, safeSlice, shortcutCallback } from "../../../slack-router/shortcuts.ts";
 import type { EphemeralPart } from "../../../slack-router/slack-text.ts";
 import { markLifetimeMs, threadOptionLimits, type ThreadOption, type Written } from "../../../slack-router/wire.ts";
 import { ToolRefusal } from "../../mcp-gateway/lib/route.ts";
 import type { OpenWork } from "../../orchestration/lib/activity.ts";
 import { threadUrl } from "../../../src/integrations/t3/index.ts";
 import { fenced } from "./fence.ts";
-import { realTimer, type Timer } from "./launch.ts";
+import { realTimer, type Launch, type Timer } from "./launch.ts";
 import { seenOf, type Paired } from "./marker.ts";
 import { cleanText, holdsSecret, holdsToken, holdsTokenOf, newReplyToken, replyTokenFolder, threadLink, tokenHash, untitledThread } from "./reply.ts";
 import { isSlackTs, noAllowTargets, notAfter, notConnected, type RouterWrite } from "./router-source.ts";
@@ -37,6 +37,7 @@ export type AllowRequest = { channel: string; ts: string; threadTs?: string; mod
 export type SelectedMessage = { text: string; seen: string; forwardSeen?: string; truncated: boolean; user?: string; botId?: string; plain?: true; edited: boolean; threadTs?: string; rootTs: string; permalink: string };
 export type Verified = { message: SelectedMessage } | { refused: true } | { unreachable: true };
 export type ShortcutLink = {
+  forwardLaunch?: () => Launch | undefined;
   paired: Paired; router: string; signingKey: string; write: RouterWrite; readThread: ReadThread; slack: SlackApi;
   signal: AbortSignal; revoked: AbortSignal; consented: () => Promise<boolean>; deadline?: () => AbortSignal;
   visibleReplies?: () => boolean; allowTargets?: () => boolean; channelThreads?: () => boolean; permissionsKnown?: () => boolean;
@@ -262,7 +263,8 @@ export function parseShortcut(event: Record<string, unknown>, eventId: string, p
   if (!isRecord(message) || typeof message.text !== "string" || message.text.length > eventLimits.messageText) return { invalid: "the event holds no valid message text" };
   if ((message.user !== undefined && (typeof message.user !== "string" || !slackIdPattern.test(message.user))) || (message.bot_id !== undefined && (typeof message.bot_id !== "string" || !slackIdPattern.test(message.bot_id)))) return { invalid: "the event names no valid author" };
   if (message.truncated !== undefined && message.truncated !== true) return { invalid: "the event holds a malformed message" };
-  if (typeof target !== "string" || !targetPattern.test(target)) return { invalid: "the event names no valid thread to send to" };
+  const start = target === newThreadTarget && eventId.startsWith(dmShortcutEventPrefix) && eventId.length > dmShortcutEventPrefix.length;
+  if (typeof target !== "string" || (!start && !targetPattern.test(target))) return { invalid: "the event names no valid thread to send to" };
   const asked = textOf(instruction, eventLimits.instruction);
   if (asked === false) return { invalid: "the event holds malformed instructions" };
   return { channel, ts, target, ...(message.truncated ? {} : { messageHash: seenOf(message.text) }), ...(asked?.trim() ? { instruction: asked.trim() } : {}) };
@@ -465,6 +467,9 @@ const allowFailures = {
 };
 
 const failures = {
+  startOff: "Could not start a new thread. Set slack.forwardStarts to your paired router's address on the hub and forward the message again.",
+  startFailed: "Hedge could not start a new T3 Code thread. Try forwarding the message again in a minute.",
+  startUnknown: "Hedge could not confirm whether the new thread started. Check T3 Code before forwarding the message again.",
   changed: "Could not send: the message changed after you chose it, so nothing was sent. Open Send to Hedge thread on it again to send what it says now.",
   unchecked: "Could not send: Hedge could not check that the message is the one you chose, so nothing was sent.",
   closed: "Could not send: that thread is no longer open (settled, archived, or deleted).",
@@ -594,8 +599,10 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
     try {
       if (link.revoked.aborted) return void (await halted());
       if (!entry.messageHash) return (await halted()) ? undefined : await end("sent nothing: the request holds no digest of the chosen text", [{ text: failures.unchecked }]);
-      const found = await deps.catalog.find(entry.target);
-      if (!("thread" in found)) {
+      const start = entry.target === newThreadTarget;
+      if (start && !link.forwardLaunch?.()) return await end("start disabled", [{ text: failures.startOff }]);
+      const found = start ? { start: true } : await deps.catalog.find(entry.target);
+      if (!("start" in found) && !("thread" in found)) {
         if (("unavailable" in found || "unreachable" in found) && (await halted())) return;
         const kind = "closed" in found ? "closed" : "unreachable" in found ? "unreachable" : "unavailable" in found ? "unavailable" : "unknown";
         return await end(`sent nothing: ${kind}`, [{ text: failures[kind] }]);
@@ -615,12 +622,29 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
       const confirmed = await chosen();
       if (!confirmed) return;
       if (confirmed.seen !== message.seen) return await end("sent nothing: the message changed after the owner chose it", [{ text: failures.changed }]);
-      const sentUpTo = threadSentUpTo(statePath, entry.target, entry.channel, message.rootTs, deps.now());
+      const sentUpTo = start ? undefined : threadSentUpTo(statePath, entry.target, entry.channel, message.rootTs, deps.now());
       const prompt = shortcutPrompt({ name: deps.owner.name, slackUserId: entry.user }, link.router, entry, confirmed, context, sentUpTo);
       if (prompt === undefined) return await end("sent nothing: the prompt is longer than T3 takes", [{ text: failures.tooLong }]);
-      const shown = shownThread(found.thread.title, found.thread.url, clean());
       const waiting = pendingShortcutsOf(statePath)[eventId];
       if (!waiting || waiting.dispatched) return log(`${at}: sent nothing: the request no longer waits on this hub`);
+      const note = "omitted" in context ? ` Hedge did not attach the full Slack thread, because ${context.omitted}; the thread can read it with slack_read_thread.` : "";
+      if ("start" in found) {
+        if (await halted()) return;
+        const launch = link.forwardLaunch?.();
+        if (!launch) return await end("start disabled", [{ text: failures.startOff }]);
+        const title = "Forwarded Slack message";
+        if (!markShortcutDispatched(statePath, eventId, { threadTitle: title })) return log(`${at}: the request no longer waits on this hub`);
+        dispatched = true;
+        const result = await launch({ title, prompt: prompt.text, commandId: commandIdOf(eventId) });
+        if ("failed" in result) {
+          if (result.reachedT3 || result.unanswered) return await end("launch outcome unknown", [{ text: failures.startUnknown }]);
+          if (result.claim) await launch.release?.(result.claim);
+          return await end("launch failed", [{ text: failures.startFailed }]);
+        }
+        const thread = shownThread(title, result.url, clean());
+        return await end("started", [{ text: "Started a new thread for " }, partOf(thread), { text: `.${note}` }]);
+      }
+      const shown = shownThread(found.thread.title, found.thread.url, clean());
       let withdraw: "stopped" | "revoked" | "gone" | undefined;
       const beforeDispatch = async () => {
         const now = await standing();
@@ -641,7 +665,6 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
       if (outcome.failure) return await end(`${outcome.uncertain ? "outcome unknown" : "sent nothing"}: ${outcome.kind}${without}`, [{ text: outcome.failure }]);
       const waitsInQueue = "sent" in delivered && (delivered.sent === "queued" || delivered.sent === "held");
       if (prompt.sentThrough && !waitsInQueue) markThreadSent(statePath, entry.target, entry.channel, message.rootTs, prompt.sentThrough, deps.now());
-      const note = "omitted" in context ? ` Hedge did not attach the full Slack thread, because ${context.omitted}; the thread can read it with slack_read_thread.` : "";
       return await end(`sent: ${outcome.kind}${without}`, [{ text: "Sent to " }, partOf(shown), { text: `${outcome.detail ?? ""}.${note}` }]);
     } catch {
       log(`${at}: ${dispatched ? "outcome unknown" : "sent nothing"}: unexpected`);
@@ -650,7 +673,8 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
       } catch {
         return log(`${eventId}: could not record the request as done, so Hedge checks it again later`);
       }
-      await tell(eventId, [{ text: dispatched ? failures.uncertain : failures.unexpected }]);
+      const uncertain = entry.target === newThreadTarget ? failures.startUnknown : failures.uncertain;
+      await tell(eventId, [{ text: dispatched ? uncertain : failures.unexpected }]);
     }
   };
   const allowReceiptParts = (entry: PendingShortcut, recovered = false): EphemeralPart[] => {
@@ -806,6 +830,7 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
     }
     log(`${entry.eventId}: outcome unknown: Hedge restarted while it sent the request, so it does not send it again`);
     finish(entry.eventId);
+    if (entry.target === newThreadTarget) return tell(entry.eventId, [{ text: failures.startUnknown }]).then(() => {});
     const shown = shownThread(entry.threadTitle ?? "", entry.threadUrl, clean());
     return tell(entry.eventId, [{ text: "Hedge restarted while sending this message, so it cannot confirm whether " }, partOf(shown), { text: " received it. Check the thread before sending again." }]).then(() => {});
   };
