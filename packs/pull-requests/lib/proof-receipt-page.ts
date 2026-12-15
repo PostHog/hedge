@@ -2,7 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { decisionLine, type DecisionState } from "./decision-ledger.ts";
 import type { Display } from "./proof-display.ts";
-import { storedVerdicts, verdictLines, type JudgeRecord } from "./proof-judge.ts";
+import { recordPasses, storedVerdicts, verdictLines, type JudgeRecord } from "./proof-judge.ts";
 import { at, kindSource, type ReceiptReview } from "./proof-receipt.ts";
 import type { PublishRequest } from "./proof-receipt-publisher.ts";
 import { carriedAcross, entries, judgeDirectory, pullRequestDirectory, readJson, summaryGaps, type GapProof, type KindProof, type ProofIdentity, type ProofKind, type ProofSummary } from "./proof.ts";
@@ -190,7 +190,7 @@ export async function gatherPage(home: string, head: ProofIdentity, input: PageI
   }
   for (const review of input.reviews) rowOf(review.commit).review.push(review.label);
   const verdicts = await storedVerdicts(judgeDirectory(home, head));
-  for (const verdict of verdicts) rowOf(verdict.commit).judge.push(verdict.passed ? "✅" : "❌");
+  for (const verdict of verdicts) rowOf(verdict.commit).judge.push(recordPasses(verdict) ? "✅" : "❌");
   rowOf(summary.commit);
   const times = new Map<string, number>();
   const seen = (commit: string, time: number) => times.set(commit, Math.min(times.get(commit) ?? Infinity, time));
@@ -266,7 +266,7 @@ function judgePart(page: Page, atHead: JudgeRecord | undefined, applied: readonl
   if (!page.verdicts.length) return out;
   out.push(...table(["Run", "Commit", "Model", "Judged", "Proof", "Owed", "Review", "Risk", "Quality", "Gate"], page.verdicts.map((verdict, index) => [
     String(index + 1), at(verdict.commit), verdict.model, time(verdict.judgedAt), answerOf(verdict, "proof"), answerOf(verdict, "owed"),
-    answerOf(verdict, "review"), answerOf(verdict, "risk"), qualityOf(verdict), verdict.passed ? "✅" : "❌",
+    answerOf(verdict, "review"), answerOf(verdict, "risk"), qualityOf(verdict), recordPasses(verdict) ? "✅" : "❌",
   ])), "");
   if (!applied.includes("judge reasons")) {
     page.verdicts.forEach((verdict, index) => {

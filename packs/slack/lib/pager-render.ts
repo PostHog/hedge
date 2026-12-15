@@ -69,6 +69,13 @@ function clean(text: string): string {
     .slice(0, 1500);
 }
 
+const oneLine = (text: string) => text.trim().replace(/\s*[\n\r\v\f\u0085\u2028\u2029]\s*/g, " / ");
+
+function tagOf(message: Line, recipient: Recipient): string {
+  if (message.authorId === recipient.id) return "(recipient)";
+  return message.authorId ? `(other, ${message.authorId})` : "(other)";
+}
+
 async function conversation(slack: SlackReads, mention: Mentioned, checkpoint: number, names: Names): Promise<Conversation> {
   const until = Number(mention.ts) + checkpoint * 60;
   const { before, after } = await around(slack, mention, until);
@@ -82,12 +89,21 @@ const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const stamp = (ts: string) => `${new Date(Number(ts) * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 const fullStamp = (ts: string) => `${weekdays[new Date(Number(ts) * 1000).getUTCDay()]} ${stamp(ts)}`;
 
+function headOf(talk: Conversation): Line[] {
+  const beforeTs = new Set(talk.before.map((message) => message.ts));
+  return talk.head.filter((message) => !beforeTs.has(message.ts));
+}
+
+function recipientPosts(talk: Conversation): { mine: number[]; since: number[] } {
+  const by = (messages: Line[]) => messages.filter((message) => message.authorId === talk.recipient.id).map((message) => Number(message.ts));
+  return { mine: by([...(talk.threadReply ? [] : headOf(talk)), ...talk.before]), since: by(talk.after) };
+}
+
 function render(talk: Conversation, checkpoint: number, facts?: PrFacts): string {
   const { recipient, ts } = talk;
-  const beforeTs = new Set(talk.before.map((message) => message.ts));
-  const head = talk.head.filter((message) => !beforeTs.has(message.ts));
-  const line = (message: Line, mark = "") => `${mark}[${stamp(message.ts)}] ${message.author}: ${clean(message.text)}`;
-  const mine = [...(talk.threadReply ? [] : head), ...talk.before].filter((message) => message.authorId === recipient.id).map((message) => Number(message.ts));
+  const head = headOf(talk);
+  const line = (message: Line, mark = "") => `${mark}[${stamp(message.ts)}] ${tagOf(message, recipient)} ${oneLine(message.author)}: ${oneLine(clean(message.text))}`;
+  const { mine, since } = recipientPosts(talk);
   return [
     `Recipient: ${recipient.name}${recipient.title ? ` (${recipient.title})` : ""}`,
     `Channel: #${talk.channelName}`,
@@ -97,14 +113,17 @@ function render(talk: Conversation, checkpoint: number, facts?: PrFacts): string
     ...(head.length ? ["--- Start of this incident channel ---", ...head.map((message) => line(message)), ""] : []),
     "--- Conversation up to and including the mention ---",
     ...talk.before.map((message) => line(message, message.ts === ts ? ">>> " : "")),
-    `--- Messages in the ${checkpoint} minutes after the mention (the recipient has not replied yet) ---`,
+    `--- Messages in the ${checkpoint} minutes after the mention ---`,
     ...(talk.after.length ? talk.after.map((message) => line(message)) : ["(none)"]),
     "",
-    `The message marked >>> is the one that @-mentions the recipient. It is now ${checkpoint} minutes later and the recipient has not replied.`,
+    `The message marked >>> is the one that @-mentions the recipient. It is now ${checkpoint} minutes later.`,
     mine.length
       ? `Fact: the recipient last posted in this conversation ${((Number(ts) - Math.max(...mine)) / 60).toFixed(0)} minutes before the mention.`
       : "Fact: the recipient has not posted in this conversation before the mention.",
     ...(facts ? prFactLines(facts, Number(ts) + checkpoint * 60) : []),
+    since.length
+      ? `Fact: the recipient posted ${((Math.min(...since) - Number(ts)) / 60).toFixed(0)} minutes after the mention.`
+      : "Fact: the recipient has posted nothing after the mention.",
   ].join("\n");
 }
 

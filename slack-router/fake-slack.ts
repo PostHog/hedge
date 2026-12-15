@@ -11,19 +11,25 @@ export function fakeSlack(routerUrl: URL, signingSecret: string, clock: SlackClo
   const eventsUrl = new URL("/slack/events", routerUrl);
   const interactionsUrl = new URL("/slack/interactions", routerUrl);
   const post = (body: string, headers: Record<string, string>, url = eventsUrl) => fetch(url, { method: "POST", headers: { "content-type": url === eventsUrl ? "application/json" : "application/x-www-form-urlencoded", ...headers }, body });
-  const signed = (body: string) => {
-    const timestamp = Math.floor(clock.now() / 1000);
-    return { "x-slack-request-timestamp": String(timestamp), "x-slack-signature": slackSignature(signingSecret, timestamp, body) };
-  };
-  const signedPost = (body: string, headers: Record<string, string> = {}) => post(body, { ...headers, ...signed(body) });
   const form = (payload: unknown) => new URLSearchParams({ payload: typeof payload === "string" ? payload : JSON.stringify(payload) }).toString();
+  const deliveriesSignedAt = (signingClock: SlackClock) => {
+    const signed = (body: string) => {
+      const timestamp = Math.floor(signingClock.now() / 1000);
+      return { "x-slack-request-timestamp": String(timestamp), "x-slack-signature": slackSignature(signingSecret, timestamp, body) };
+    };
+    const signedPost = (body: string, headers: Record<string, string> = {}) => post(body, { ...headers, ...signed(body) });
+    return {
+      signedPost,
+      interact: (payload: unknown) => post(form(payload), signed(form(payload)), interactionsUrl),
+      send: (envelope: Record<string, unknown>, headers: Record<string, string> = {}) => signedPost(JSON.stringify(envelope), headers),
+      retry: (envelope: Record<string, unknown>, attempt = 1) => signedPost(JSON.stringify(envelope), { "x-slack-retry-num": String(attempt), "x-slack-retry-reason": "http_timeout" }),
+    };
+  };
   return {
     post,
-    signedPost,
-    interact: (payload: unknown) => post(form(payload), signed(form(payload)), interactionsUrl),
     interactUnsigned: (payload: unknown) => post(form(payload), {}, interactionsUrl),
-    send: (envelope: Record<string, unknown>, headers: Record<string, string> = {}) => signedPost(JSON.stringify(envelope), headers),
-    retry: (envelope: Record<string, unknown>, attempt = 1) => signedPost(JSON.stringify(envelope), { "x-slack-retry-num": String(attempt), "x-slack-retry-reason": "http_timeout" }),
+    ...deliveriesSignedAt(clock),
+    secondsLater: (seconds: number) => deliveriesSignedAt({ now: () => clock.now() + seconds * 1000 }),
   };
 }
 
@@ -66,6 +72,28 @@ export function homeOpened(team: string, user: string, tab = "home") {
 
 export function mentionIn(team: string, user: string, event: Record<string, unknown> = {}, envelope: Record<string, unknown> = { is_ext_shared_channel: false }) {
   return reactionAdded(team, user, { ...envelope, event: { type: "app_mention", user, text: "<@U0000000BOT> hello", ts: "1700000000.000800", channel: "C0000000002", event_ts: "1700000000.000800", ...event } });
+}
+
+export function directMessageIn(team: string, user: string, event: Record<string, unknown> = {}, envelope: Record<string, unknown> = { is_ext_shared_channel: false }) {
+  const ts = `1700000010.${String(eventCount + 1).padStart(6, "0")}`;
+  return reactionAdded(team, user, { ...envelope, event: { type: "message", channel_type: "im", user, text: "", ts, channel: "D0000000001", event_ts: ts, ...event } });
+}
+
+export function dmForwardClick(team: string, user: string, value: string, overrides: Record<string, unknown> = {}) {
+  return {
+    type: "block_actions",
+    team: { id: team, domain: "test-team" },
+    user: { id: user, username: "someone", name: "someone", team_id: team },
+    api_app_id: "A0000000001",
+    token: "verification-token-unused",
+    container: { type: "message", message_ts: "1700000001.000200", channel_id: "D0000000001", is_ephemeral: false, thread_ts: "1700000010.000001" },
+    trigger_id: "1000000000009.1000000000001.0123456789abcdef0123456789abcdef",
+    channel: { id: "D0000000001", name: "directmessage" },
+    actions: [{ type: "button", action_id: "hedge_dm_forward_open", block_id: "b1", value, action_ts: "1700000011.000001", text: { type: "plain_text", text: "Choose thread" } }],
+    is_enterprise_install: false,
+    enterprise: null,
+    ...overrides,
+  };
 }
 
 export function homeClick(team: string, user: string, value: string, actionTs: string, overrides: Record<string, unknown> = {}) {
@@ -177,7 +205,7 @@ export const grantedScopes = sharedUserScopes;
 
 export type BotCall = { method: string; args: Record<string, string>; authorization: string | null };
 type BotAnswer = { status: number; body: Record<string, unknown>; headers?: Record<string, string> };
-export const botMethods = ["auth.test", "reactions.get", "reactions.add", "reactions.remove", "chat.postEphemeral", "chat.postMessage", "chat.update", "views.publish", "views.open"];
+export const botMethods = ["auth.test", "reactions.get", "reactions.add", "reactions.remove", "chat.postEphemeral", "chat.postMessage", "chat.update", "chat.delete", "views.publish", "views.open"];
 
 function botAnswerOf(method: string, args: Record<string, string>, team: string): Record<string, unknown> {
   if (method === "auth.test") return { ok: true, url: "https://test-team.slack.com/", team: "Test team", user: "hedge", team_id: team, user_id: "U0000000BOT", bot_id: "B0000000BOT", is_enterprise_install: false };
@@ -187,11 +215,14 @@ function botAnswerOf(method: string, args: Record<string, string>, team: string)
   if (method === "chat.postEphemeral") return { ok: true, message_ts: "1700000001.000100" };
   if (method === "chat.postMessage") return { ok: true, channel: args.channel, ts: "1700000001.000200", message: { type: "message", text: args.text, ts: "1700000001.000200" } };
   if (method === "chat.update") return { ok: true, channel: args.channel, ts: args.ts, text: args.text, message: { type: "message", text: args.text, ts: args.ts } };
+  if (method === "chat.delete") return { ok: true, channel: args.channel, ts: args.ts };
   return { ok: true };
 }
 
-export function startFakeSlackApi(app: SlackApp, bot: { token: string; team: string }) {
+export function startFakeSlackApi(app: SlackApp, bot: { token: string; team: string }, slackNow: () => number = Date.now) {
   const botCalls: BotCall[] = [];
+  const served: { method: string; status: number }[] = [];
+  const cooldowns = new Map<string, number>();
   const botAnswers = new Map<string, BotAnswer[]>();
   const botHolds = new Map<string, { arrive: () => void; released: Promise<void> }>();
   const threads = new Map<string, string>();
@@ -200,17 +231,26 @@ export function startFakeSlackApi(app: SlackApp, bot: { token: string; team: str
     const authorization = request.headers.get("authorization");
     botCalls.push({ method, args, authorization });
     if (authorization !== `Bearer ${bot.token}`) return Response.json({ ok: false, error: "invalid_auth" });
-    const queued = botAnswers.get(method)?.shift();
+    const arrivedAt = slackNow();
+    const coolingMs = (cooldowns.get(method) ?? arrivedAt) - arrivedAt;
+    const queued = coolingMs > 0 ? undefined : botAnswers.get(method)?.shift();
     const held = botHolds.get(method);
     if (held) {
       held.arrive();
       await held.released;
     }
-    if (queued) return Response.json(queued.body, { status: queued.status, headers: queued.headers });
+    const answer = (body: Record<string, unknown>, status = 200, headers?: Record<string, string>) => {
+      served.push({ method, status });
+      return Response.json(body, { status, headers });
+    };
+    if (coolingMs > 0) return answer({ ok: false, error: "ratelimited" }, 429, { "retry-after": String(Math.ceil(coolingMs / 1000)) });
+    const announced = queued?.status === 429 ? queued.headers?.["retry-after"] : undefined;
+    if (announced !== undefined && /^\d+$/.test(announced)) cooldowns.set(method, arrivedAt + Number(announced) * 1000);
+    if (queued) return answer(queued.body, queued.status, queued.headers);
     const body = botAnswerOf(method, args, bot.team);
     const parent = threads.get(args.timestamp ?? "");
     if (method === "reactions.get" && parent) Object.assign(body.message as Record<string, unknown>, { thread_ts: parent });
-    return Response.json(body);
+    return answer(body);
   };
   const grants = new Map<string, Grant>();
   let nextAnswer: { status: number; body?: Record<string, unknown> } | undefined;
@@ -265,6 +305,7 @@ export function startFakeSlackApi(app: SlackApp, bot: { token: string; team: str
     exchanged,
     botCalls,
     callsOf: (method: string) => botCalls.filter((call) => call.method === method),
+    statusesOf: (method: string) => served.filter((one) => one.method === method).map((one) => one.status),
     answerBot(method: string, body: Record<string, unknown>, status = 200, headers?: Record<string, string>) {
       botAnswers.set(method, [...(botAnswers.get(method) ?? []), { status, body, headers }]);
     },

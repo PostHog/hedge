@@ -60,12 +60,8 @@ async function spendToCeiling(pr: Checkout, targets: Target[], commits: string[]
     const named = ["--repo", target.repository, "--pr", String(target.pr)];
     await pr.hedge("review-start", ...named, "--commit", commits[0]!, "--scope", "full");
     await pr.hedge("review-finish", ...named, "--commit", commits[0]!, "--round", "1", "--reviewer", "gpt-6.2-sol", cleanFile);
-    for (let read = 1; read <= 4; read++) {
-      const commit = commits[read]!;
-      const agent = read > 2 ? ["--agent", `seed ${read}`] : [];
-      await pr.hedge("review-start", ...named, "--commit", commit, "--scope", "final", "--base", commits[read - 1]!, ...agent);
-      await pr.hedge("review-finish", ...named, "--commit", commit, "--round", `final-${read}`, "--reviewer", "gpt-6.2-sol", cleanFile);
-    }
+    await pr.hedge("review-start", ...named, "--commit", commits[1]!, "--scope", "final", "--base", commits[0]!);
+    await pr.hedge("review-finish", ...named, "--commit", commits[1]!, "--round", "final-1", "--reviewer", "gpt-6.2-sol", cleanFile);
     if (extra) await pr.git("remote", "remove", "seed");
   }
 }
@@ -73,7 +69,7 @@ async function spendToCeiling(pr: Checkout, targets: Target[], commits: string[]
 async function machine(given: Machine, reviewTargets: Target[] = []) {
   const pr = await checkout("hedge-mode-places-");
   const commits: string[] = [];
-  if (reviewTargets.length) for (let step = 1; step <= 5; step++) commits.push(await pr.commit("feature.txt", `r${step}\n`));
+  if (reviewTargets.length) for (let step = 1; step <= 2; step++) commits.push(await pr.commit("feature.txt", `r${step}\n`));
   const head = await pr.commit("feature.txt", "new\n");
   await spendToCeiling(pr, reviewTargets, commits);
   pr.pullRequestState({ body: graded("critical") });
@@ -102,7 +98,7 @@ async function machine(given: Machine, reviewTargets: Target[] = []) {
 
 type At = Awaited<ReturnType<typeof machine>>;
 
-const unreadText = (repositories: string) => `Hedge blocked this merge: the decision ledger could not be read, so no gate pass counts, and the merge gate cannot tell whether an agent accepted a proof gap in ${repositories} itself, and such a gap holds a merge until the person's word. Try again when the ledger can be read.`;
+const unreadText = (repositories: string, why = "EISDIR: illegal operation on a directory, read") => `Hedge blocked this merge: the decision ledger could not be read (${why}), so no gate pass counts, and the merge gate cannot tell whether an agent accepted a proof gap in ${repositories} itself, and such a gap holds a merge until the person's word. Try again when the ledger can be read.`;
 
 const heldAt = (target: Target, head: string) => heldText(`${layer(target, head)} (🤖 d-agent-${target.pr} for live-run)`);
 const merge = (target: Target) => `gh pr comment ${target.pr} --repo ${target.repository} --body '/trunk merge'`;
@@ -129,10 +125,10 @@ async function showReads({ pr, threads, words }: At, ...args: string[]) {
 }
 
 const reason = "No production read access";
-const ceilingPrefix = "The review ceiling of 5 reads (3 base + 2 post-stage final reads) at review level low is spent.";
+const ceilingPrefix = "The review budget of 2 reads at review level low is spent.";
 const ceilingMode = (text: string) => !text.startsWith(ceilingPrefix) ? undefined
-  : text.includes("Mode full has 2 of 2 confirmation reads left:") ? "full"
-  : text.includes("Do not ask the user for another round.") ? "auto"
+  : text.includes("No agent read runs past the cap in mode full (hedge mode show).") ? "full"
+  : text.includes("No agent read runs past the cap in mode auto (hedge mode show).") ? "auto"
   : text.includes("Stop here, or ask the user for one --override read") ? "supervised"
   : undefined;
 const gapQuestion = ({ repository, pr }: Target) => `Accept the prod-shape gap? ${repository}#${pr}: ${reason}`;
@@ -283,21 +279,6 @@ describe("an unread decision ledger in the merge hook", () => {
   test("on the exempt path, the unread ledger refuses the merge", async () => {
     const at = await machine({ session: { "guards.merge-gate-exempt": "example/*" }, ledger: "unreadable" });
     expect(await hookSays(at)).toBe(unreadText("example/product"));
-  });
-
-  test("this machine's last read of a full grant gives show its mode while the ledger is down, and the hook and the commands still stop", async () => {
-    const place = await machine({ grants: [grant("full")] }, [product]);
-    const printed: string[] = [];
-    const show = () => modeCommand(["show", "--repo", product.repository], { home: place.pr.home, cwd: place.pr.repository, env: place.pr.env, print: (text) => printed.push(text), threads: place.threads, threadWords: place.words, now: () => new Date(at) });
-    const shown = "Mode: Full\nfrom: granted 2026-10-25 in thread thread-1\nrepository: example/product\nlabel: mode:full";
-    await show();
-    expect(printed.at(-1)).toBe(shown);
-    rmSync(ledgerPath(place.pr.home));
-    mkdirSync(ledgerPath(place.pr.home));
-    await show();
-    expect(printed.at(-1)).toBe(`${shown}\nledger: the decision ledger could not be read (EISDIR: illegal operation on a directory, read). This is this machine's last read of it, of ${at}, 0 minutes old: a grant since then does not show. The proof and decision commands and the merge hook still need the ledger itself.`);
-    expect(await hookSays(place)).toBe(unreadText("example/product"));
-    expect(await commandsRead(place)).toBe(noLedger);
   });
 
   test("on the target path, mode supervised holds a gap an agent accepted in mode auto", async () => {

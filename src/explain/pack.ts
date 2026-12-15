@@ -5,6 +5,7 @@ import { packTitle } from "../setup/questions.ts";
 import type { LoadedPack } from "../pack/types.ts";
 import type { Explainer } from "./explainer.ts";
 import { siteUrl } from "./packs.ts";
+import { isHidden } from "../catalog.ts";
 
 const storyHeading = "What this pack does for you";
 
@@ -31,6 +32,6 @@ export function packExplainer(pack: LoadedPack): Explainer {
     tone: role.tone,
     strip: story,
     ticks: ["After setup, change your packs at any time: ask an agent, or run `hedge packs`."],
-    link: pack.manifest.onSite === false ? { label: "All packs", url: `${siteUrl}/packs/` } : { label: `${title} on the Hedge site`, url: `${siteUrl}/packs/${name}/` },
+    link: pack.manifest.onSite === false || isHidden(name) ? { label: "All packs", url: `${siteUrl}/packs/` } : { label: `${title} on the Hedge site`, url: `${siteUrl}/packs/${name}/` },
   };
 }

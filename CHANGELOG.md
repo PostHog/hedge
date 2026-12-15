@@ -11,15 +11,335 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 - `hedge proof review --wait` finished no round whose worktree was removed
   after the round started: Git failed with `ENOENT` in the gone directory.
   When the recorded checkout is gone and every lens is done, the panel now
-  runs its anchor check in the checkout of the command that waits. A lens
-  that `--wait` restarts still runs only in the recorded checkout.
+  runs its anchor check in the checkout of the command that waits, with
+  three lines of context whatever that checkout's `diff.context` says. A
+  lens that `--wait` restarts still runs only in the recorded checkout.
 - A commit that changes only tests carried no review when a JUnit XML
-  report, or another text file, named the test. A JUnit XML report, which
-  holds `<testsuite`, and a file ending in `.md`, `.rst`, `.csv`, or `.log`
-  no longer count as code that imports a test. An `.mdx` page, a `.txt`
-  build file such as `CMakeLists.txt`, and any other XML file still do.
-  The anchor check asks Git for `a/` and `b/` prefixes, so a checkout's
-  `diff.noprefix` no longer hides a finding's anchor.
+  report, or another text file, named the test. A JUnit XML report, whose
+  top element is `<testsuites>` or `<testsuite>`, and a file ending in
+  `.md`, `.rst`, `.csv`, or `.log` no longer count as code that imports a
+  test. An `.mdx` page, a `.txt` build file such as `CMakeLists.txt`, and
+  any other XML file, such as an Ant `build.xml`, still do.
+
+### The decision ledger moves from the hub to the profile repo
+
+- With a hub, the decision ledger is now `decisions.jsonl` on the
+  `hedge-decisions` branch of the private profile repo. A machine reads and
+  writes it through GitHub, not over SSH to the hub, so a node that cannot
+  reach the hub still records decisions and runs proof reviews.
+- A read fetches the branch when this machine's copy is more than 30 seconds
+  old. When GitHub cannot be reached, it reads the last copy and says how old
+  it is. It fails closed when there was never a fetch or the copy is more
+  than a day old.
+- A write goes to a queue on the machine first, then Hedge pushes it. When
+  the push fails, Hedge says the line is saved here but not shared.
+  `hedge decision sync` shares the queue, and a job runs it every five
+  minutes on each machine.
+- The merge hook fetches the branch and shares this machine's queue before
+  each merge. It refuses the merge when the fetch or the push fails.
+- `hedge proof gate` judges on a fresh fetch and shares its pass before it
+  exits 0. It does not share the pass when the ledger changed while it ran.
+- On the hub, `hedge apply` runs `hedge decision migrate`. It copies the
+  hub's file to the branch and fences the old path, so an older engine fails
+  closed and does not write to the old file.
+
+### An older profile gets one question about the new packs
+
+- A profile from before the pack groups gets one question: turn on the
+  Base parts it lacks, and, as its own answer, Memory with its two sync
+  timers and the repo they sync. `hedge update` in a terminal asks at once.
+  Otherwise the next agent session says it waits, and the agent asks in a
+  thread you write in.
+- Answer with `hedge packs --upgrade accept --memory yes|no`, or
+  `hedge packs --upgrade decline`, which keeps every pack, Security
+  included. Hedge asks again only when the pack catalog changes.
+- No upgrade turns on a scheduled agent run.
+
+### Packs come in groups
+
+- Setup, the site, and `hedge packs` offer packs in groups from one
+  catalog, `src/catalog.json`: Base, PostHog, Hub, and Compute. Setup asks
+  "Recommended" or "One by one". Recommended turns on Quality gates,
+  Orchestration, Communication, and Memory.
+- `hedge packs --add compute` takes a group by its name.
+- The Starter, Everyday, and Everything presets and `presets.json` are gone
+  from setup, the guide, and the site. `hedge setup --preset` still takes
+  the three names, so a command copied before keeps working.
+- The Security pack is hidden. A profile that lists it keeps it.
+- A new profile records the catalog revision it started from.
+
+### `hedge page` runs on every machine
+
+- `hedge page` and `hedge page setup` run on the machine where you type
+  them, so a page goes out also when the hub is down or SSH cannot reach it.
+- A node, or a Mac on a profile with a hub, that holds no valid alert source
+  copies the hub's at its next `hedge apply`. It saves the copy only when the
+  whole source is valid. A failed copy keeps what the machine has, and its
+  finding names only why.
+- The copy runs the new internal `hedge hub-secret` on the hub. It refuses to
+  print to a terminal, and the secret guard refuses an agent call of it.
+- A pack names such a secret with `hedge.hubSecret({ name, when, check })`.
+
+### Steering from Slack repeats less text
+
+- A follow-up from Slack to a T3 thread now carries your message, its new
+  reply token, and the files to write. It no longer repeats the Slack rules:
+  the thread has them from its first prompt and from the `slack-reply`
+  skill.
+- Send to Hedge thread sends a Slack thread to a T3 thread once. A later
+  send from the same Slack thread to the same T3 thread carries only the
+  replies after the last reply it sent in full.
+- Send to Hedge thread now sends an unedited message that you wrote yourself
+  as your words, not as fenced data. An edited message stays data, because
+  Slack does not say who edited it. So does a message that an app or a bot
+  posted under your member ID, and every message that someone else wrote.
+
+### Hedge asks once whether to share anonymous usage with the Hedge team
+
+- `hedge setup` on a hub or a single machine asks whether to share anonymous
+  usage with the Hedge team. Pressing ↵ skips it, and Hedge shares nothing.
+  `--share-usage on` or `--share-usage off` answers it in a chat or a run
+  without a person. A node beside the hub never asks and never sends.
+- With sharing on, Hedge sends `hedge setup started`, `hedge setup finished`,
+  `hedge setup failed`, and one `hedge heartbeat` a day under a random
+  install ID. [docs/usage-data.md](docs/usage-data.md) lists every event and
+  field.
+- `hedge share-usage on` and `hedge share-usage off` change the answer. Off
+  deletes the events that wait. `DO_NOT_TRACK` turns sharing off.
+- A profile set up before this release asks once, in the first new agent
+  session, and the agent runs the command the person picks.
+- The new Usage heartbeat workflow of the Base pack, on by default, sends the
+  heartbeat at night. It sends nothing until the person says yes.
+- Job launchers now set `HEDGE_JOB=1`, so a scheduled `hedge` command does
+  not count as someone using Hedge. Services restart once to pick it up.
+
+### Mode full ends a spent review cap without the user
+
+- In mode full, a pull request whose review cap is spent while its latest
+  read found blockers gets one closing read. Fix each blocker with a test in
+  a local commit, answer each blocker `fixed` or `rejected`, and run
+  `hedge proof review --scope final` on that commit before you push it. The
+  push then carries the read.
+- Only a final read that hedge runs takes it, never `review-start` or a
+  panel. It counts against the budget and never refills: a dropped closing
+  read, or one under another spelling of the repository, spends it. One
+  that gave no answer runs again on the same commit. Only a thread in mode
+  full runs it, and only hedge captures its answer.
+- Past the closing read, or when it does not apply, the refusal in mode full
+  says how to end the pull request without the user: close it with a
+  follow-up issue that says to reopen it. It no longer prints the review-round card. Modes
+  auto and supervised do not change.
+
+### `scripts/proof-eval.ts` grades each blocking item with a model
+
+- A grader model, named by `HEDGE_EVAL_GRADER_MODEL`, now scores each read.
+  It gets the case's labels and the read's blocking items. It grades each
+  item `hit <must-find id>`, `false <must-not-raise id>`, `false clean`, or
+  `other <defect>`. A must-find item is found when an item is graded a hit on
+  it, whatever line the item cites. Each false grade is a false block, and
+  each `other` grade is listed under the case's `other`.
+- The grader is blind. Each item reaches it in one form, with no severity,
+  anchor, prompt name, or verify answer format. A reopened fix reads "An
+  earlier fix does not hold". It runs with the reader's isolation, and its
+  tokens count apart, as `graderTokens`.
+- Only blocking items are graded, as the verify flow stores them: a reopened
+  minor or test fix and a minor, nit or `TESTS:` item are never graded. A
+  read with no blocking item asks no grader.
+- A grade that skips an item, grades one twice, names an item or label that
+  does not exist, names more than one label on one line, or grades
+  `false clean` on a case that should block is asked once more, then fails
+  the read. The case keeps the grader's raw answer under `grade`. A reader
+  command in `HEDGE_PROOF_REVIEWER` never replaces the grader.
+- `--rescore <report>` grades the answers of a saved report again, with no
+  new read. It keeps the saved report's failed reads, `promptHash`, and
+  `checkout`.
+- Two labels with no `id` at the same place get their own names, such as
+  `src/parse.ts:11#1` and `src/parse.ts:11#2`, so one hit finds only one of
+  them. A case where two labels still share a name is refused when it loads.
+- The file and line window scorer is gone. To score an old report again, run
+  `--rescore` on it.
+
+### `scripts/proof-eval.ts` scores a label at any of its places
+
+- A `mustFind` or `mustNotRaise` label may list `places`, each a `file:line`.
+  The grader sees each of them. The report names such a label by its `id`.
+- A test pins the storage rule for both prompts: a final read's minor or
+  `TESTS` item, and a verify read's reopened minor fix or test fix, never
+  block.
+
+### `scripts/proof-eval.ts` reads each case with no host state
+
+- Each read runs with a throwaway `HOME`, an empty Git global config, and
+  its own `CODEX_HOME`. That `config.toml` keeps only the host's model
+  provider, with `$HOME` set to the real home. It has no hooks, no MCP
+  servers, and no `notify`. The reader gets no `HEDGE_` variable except the
+  proof read's own retry and reviewer settings, and no `XDG_` or `GIT_`
+  variable. A Claude reader gets a throwaway `.claude/settings.json` with
+  only the host's `apiKeyHelper` and `env`, with `$HOME` set to the real
+  home and the same variables left out. A Claude reader that signs in by
+  login, with no key helper, cannot sign in.
+- When the case's commit has a Bun lockfile, the runner runs
+  `bun install --frozen-lockfile` in the worktree before the read. It uses
+  the host's Bun cache. A failed install fails the read and gives its cause.
+- With `--checkout`, the runner refuses to run (exit 2) when a case's earlier
+  reads name a commit that was made after the case's commit: a commit that
+  is not its ancestor and has a later commit date. An older commit that a
+  rebase left behind passes. The refusal names each case and commit.
+
+### `scripts/proof-eval.ts --checkout` reads each case in a checkout at its commit
+
+- `--checkout <folder>` names a Git checkout of the cases' repository. For
+  each case the runner adds a throwaway worktree at the case's commit, runs
+  the reader there, as a real read runs in the pull request's checkout, and
+  removes the worktree after the read.
+- A case whose commit the checkout lacks fails its read and names the commit.
+  Without `--checkout` the reader gets the diff only, as before.
+
+### `scripts/proof-eval.ts` scores the verify read, and fails more refusals
+
+- `bun scripts/proof-eval.ts --prompt verify` builds the real verify prompt
+  from the fixes answered in each case's last read. It scores what the
+  verify read would store: a reopened fix blocks at the line of its finding,
+  an anchored blocker blocks, and notes and unanchored blockers do not.
+- A verify answer that the real parser cannot read fails the read with the
+  parser's cause.
+- An answer reads as a review only when each finding has a severity and
+  each `TESTS:` item has a location, or when it lists nothing and says "No
+  findings". A refusal under a heading, a listed refusal, and a `TESTS:` item
+  with no location now fail the read, so they do not count as a clean case.
+
+### Every read after round 1 is a verify read
+
+- A read after round 1 gets the delta since the latest reviewed commit and the
+  findings answered `fixed` since, with no lens, rubric or history. It closes
+  or reopens each fix, and hunts for a bug that the delta's own added lines
+  bring in.
+- Its answer has three blocks: `VERIFY`, with one `closed` or `open` line per
+  fix, `BLOCKERS`, and `NOTES`, which need no answer. A malformed answer is
+  asked again once, then saved as `unreadable` with every fix open.
+- A blocker needs an answer when its anchor quotes a line the delta adds or
+  removes, however it cites its file. hedge reads every diff with `a/` and
+  `b/` prefixes and no color, so `diff.noprefix` and `color.ui` in a
+  checkout change nothing it reads.
+
+### A change to the root CHANGELOG.md keeps the review
+
+- A commit that changes only test files or the root `CHANGELOG.md` carries
+  the last review, and the gate names it `changelog-only delta`. An exact
+  revert of such a commit carries too, also when the last read covered it.
+- A revert of a covered commit that changed any other file still breaks the
+  carry. Other Markdown, such as a pack's skills, is not quiet.
+
+### The Slack bridge refuses a canvas write that holds a hub secret
+
+- `slack_create_canvas` and `slack_update_canvas` are refused when the
+  call holds a value of the hub's Slack pairing, plain or encoded. On a hub
+  with the Slack bridge, the MCP gateway's container reads only salted
+  digests of those values, from `~/.local/share/hedge/secret-digests/`,
+  read-only. No secret value enters the container.
+
+### The proof judge fails only what holds a merge, and risk is a report on the merge card
+
+- The judge's risk answer no longer fails the gate. The gate prints it as
+  `judge risk: report: agrees` or `disagrees`, and the merge card shows it.
+- The review question fails only on an open blocker, a `fixed` answer that
+  the code at HEAD does not hold, or saved findings that read as the
+  author's own notes. The quality question rates high only a bug, data loss
+  or a security hole on a changed line that a user's input reaches.
+- A stored judge run is scored again under this rule, so a run that failed
+  only on risk passes and spends no judge budget.
+- `hedge proof respond` takes a `known` answer at any read. A blocker is
+  never known: answered known, it stays open.
+- The judge is told each exact revert of a PR commit as a fact.
+
+### The Slack router tells a person about each new pairing
+
+- After each new pairing, the first one too, the bot sends the person a
+  direct message that names the hub's label in quotes, as a name Hedge did
+  not choose, and says how to undo a pairing they did not make. The sign-in
+  page shows the label the same way. The router refuses a label with a
+  quote, a control or format character, or a line or paragraph separator.
+- When two hubs keep taking turns on one person's pairing, the bot tells the
+  person once a day that a copy of their pairing may be in use, and to remove
+  the app's authorization before they pair their trusted hub again.
+- An operator revokes one person with `bun main.ts revoke <member ID>`: their
+  hubs stop within a minute while the router's database answers, and everyone
+  else's stay connected. Finish a
+  rolling deploy before you rely on it.
+- The router holds at most 3 registrations from one source, never ends a
+  registration younger than 2 minutes to make room, and ends a person's
+  other signed-in registrations when they finish a sign-in. It refuses a
+  registration from a source that is no IP address.
+- Deploy the router. Hubs need no update.
+
+### The Slack router takes each signed Slack request once
+
+- The router takes each Slack signature once while its 5 minutes last, on
+  `/slack/events` and `/slack/interactions` alike. A signed request sent
+  again to its own path gets 401 and changes nothing. Each path first checks
+  that the body is its own kind and answers 400 to the other kind without
+  taking the signature, so a copy sent to the wrong path cannot use up a
+  real request. When the router
+  answers 500 to an event on `/slack/events`, it forgets the signature, so
+  Slack's retry is taken. A thread search whose signature the router already
+  took gets an empty list of options instead of 401.
+- `/slack/interactions` reads the body only as a form with exactly one field,
+  `payload`, and answers 400 to any other body, such as a Slack event.
+- Deploy the router. Hubs need no update.
+
+### `scripts/proof-eval.ts` scores a review prompt on frozen cases
+
+- `bun scripts/proof-eval.ts --prompt final` builds the real final-read
+  prompt for each case in the folder `HEDGE_EVAL_FIXTURES` names, asks the
+  reviewer that `HEDGE_PROOF_REVIEWER_MODEL` names, and parses its answer
+  with the real findings parser.
+- It scores by file and line, with no grader model: the share of must-find
+  items a blocker or major finding hits, false blocks, the share of cases
+  meant to come back clean that do, and tokens, under one prompt hash.
+- It exits 1 when a read fails or misses a must-find item marked critical,
+  so a prompt change that drops a known critical catch does not pass. The
+  repository holds one synthetic case; real cases stay private.
+
+### Slack prompts name you by member ID, and Send to Hedge thread refuses a changed message
+
+- The prompt of a thread that a mark starts, and of a thread that Send to
+  Hedge thread targets, names your Slack member ID. Only a message from that
+  ID is yours, also when another person shows the same name.
+- Another person's message sits in a fence of backticks or tildes that is
+  longer than any run, within one line of the message, of characters other
+  than letters and digits. Only the other fence mark also ends a run. When
+  the fence would make a mark's prompt too long for T3, Hedge cuts the
+  message and says to read the rest with `slack_read_thread`.
+- A reaction on another person's message gives the new thread the first
+  title `Slack: reaction in <channel ID>`, never that person's words. The
+  thread link under a reply drops format characters, such as a
+  right-to-left override.
+- Send to Hedge thread sends nothing when the message changed after you
+  chose it, also while the hub reads its thread, and tells you so. It sends
+  nothing for a message it cannot check: one longer than the router keeps,
+  or one an older Hedge saved without a digest. The prompt no longer calls the router trusted,
+  and the message and its thread are only material for your instructions.
+
+### The push guard says when a push past the review budget will not carry the last read
+
+- Once a PR has spent its review budget, the shell guards run the gate's
+  carry walk on the commit a push sends to the PR's branch. When the walk
+  does not carry the last read, they refuse the push before CI runs, and
+  name each commit that breaks the carry and why: a non-test file, a test
+  that code imports and its importer, or a revert that is not exact.
+- The refusal names the ways out: drop the commit, revert it exactly, or
+  push anyway with `HEDGE_PUSH_UNREAD='<why>' git push …` on the push
+  itself. A push within the budget, and a push that the walk carries, pass
+  as before.
+- A push in the same command as any other Git command, such as
+  `git commit … && git push`, is refused while any PR of that repository is
+  past its budget and its last read has not landed: run the push in a
+  command of its own.
+- A push with a merge since the last read goes unchecked, and the gate
+  judges it, so the guard never remerges and runs no merge driver. It also
+  runs no signature verifier. The guard lets the push go when Git fails.
+- Each review round now records the PR's base branch. Rounds from an older
+  Hedge name no base branch, and the guard skips their PRs.
 
 ### The first final read of a critical PR needs a mutation sweep
 

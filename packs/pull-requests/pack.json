@@ -87,7 +87,7 @@
     },
     {
       "key": "pull-requests.antiOverengineering",
-      "question": "Should agents check plans and pull requests for overengineering? On runs the Anti-Overengineering lens on issue and map plans before the build, in the design pass before a pull request opens, in level-high review panels, and in a prune pass that cuts what review fixes added without need, and has triage reject edge-case findings that no caller reaches.",
+      "question": "Should agents check plans and pull requests for overengineering? On checks issue and map plans, includes the rubric in design review, runs the lens on large additions and prunes unnecessary review fixes. Triage rejects edge cases no caller reaches.",
       "type": "choice",
       "default": "on",
       "ask": "never",
@@ -118,7 +118,7 @@
     },
     {
       "key": "pull-requests.reviewCeiling",
-      "question": "How many times may the judge fail on a pull request before hedge proof gate runs it no more? Review reads have a base cap for each review level (3 at low, 4 at medium, and 5 at high), plus up to 2 narrow --scope final --agent reads in mode auto or full.",
+      "question": "How many times may the judge fail on a pull request before hedge proof gate runs it no more? Review reads have a cap for each review level: 2 at low, 3 at medium, and 4 at high.",
       "type": "number",
       "default": 3,
       "ask": "never"
@@ -355,10 +355,42 @@
       "list",
       "void",
       "reverse",
-      "report"
+      "report",
+      "migrate",
+      "sync"
     ]
   },
+  "steps": [
+    {
+      "id": "decision-ledger-branch",
+      "run": [
+        "hedge",
+        "decision",
+        "migrate"
+      ],
+      "check": [
+        "hedge",
+        "decision",
+        "migrate",
+        "--check"
+      ],
+      "roles": [
+        "hub"
+      ]
+    }
+  ],
   "jobs": [
+    {
+      "id": "decision-sync",
+      "command": [
+        "hedge",
+        "decision",
+        "sync"
+      ],
+      "schedule": {
+        "every": "5m"
+      }
+    },
     {
       "id": "quality-loop",
       "command": [],

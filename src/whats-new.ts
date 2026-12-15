@@ -4,6 +4,11 @@ import { dirname, join } from "node:path";
 import { checkParents } from "./files/install.ts";
 import { writePrivateFile } from "./files/private.ts";
 import { refuseLegacyPath } from "./legacy.ts";
+import { pendingUpgrade } from "./catalog.ts";
+import { packAliases } from "./pack/aliases.ts";
+import { loadPacks } from "./pack/manifest.ts";
+import { loadMachine, loadProfile } from "./profile/profile.ts";
+import { title } from "./setup/questions.ts";
 
 export function addedEntries(before: string, after: string) {
   const left = new Map<string, number>();
@@ -56,4 +61,22 @@ async function readText(path: string) {
 async function saveAnnounced(path: string, changelog: string) {
   await mkdir(dirname(path), { recursive: true });
   await writePrivateFile(path, changelog);
+}
+
+export async function pendingUpgradeNote(home: string, engineDir: string): Promise<string | undefined> {
+  const profileDir = (await loadMachine(home).catch(() => undefined))?.profileDir;
+  if (!profileDir) return undefined;
+  const profile = await loadProfile(profileDir).catch(() => undefined);
+  if (!profile) return undefined;
+  const packs = await loadPacks(engineDir).catch(() => []);
+  const aliases = packAliases(packs.map((pack) => pack.manifest));
+  const upgrade = pendingUpgrade(profile, (name) => aliases.get(name)?.pack ?? name);
+  if (!upgrade) return undefined;
+  const adds = upgrade.adds.map((name) => title(name, packs));
+  const turnsOn = adds.length ? `it turns on ${adds.length < 2 ? adds.join("") : `${adds.slice(0, -1).join(", ")} and ${adds.at(-1)}`}` : "it adds no part";
+  return [
+    `A pack upgrade waits for the person's answer: ${turnsOn}${upgrade.memory ? ", and asks about Memory apart" : ""}.`,
+    "Ask it only in a thread the person writes in, never in a scheduled or delegated session.",
+    "Run hedge packs --upgrade for what it changes and the commands that answer it, show that to the person, and ask with your question tool.",
+  ].join("\n");
 }

@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ProfileFile } from "../pack/types.ts";
 import { defaultSources } from "../setup/defaults.ts";
-import { isolateGit, spawnGit, template, tempDirs } from "../testing/git.ts";
-import { isMacMember, linuxMembers, loadMachine, loadProfile, macNodeHub, picksTurnOn, ProfileError, saveAnswers, saveMachine, thisMachine } from "./profile.ts";
+import { gitEnv, isolateGit, spawnGit, template, tempDirs } from "../testing/git.ts";
+import { isMacMember, linuxMembers, loadMachine, loadProfile, macNodeHub, picksTurnOn, ProfileError, pushFailed, saveAnswers, saveMachine, thisMachine } from "./profile.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -98,10 +98,10 @@ describe("a source pinned by an older engine default", () => {
   });
 
   test("moves a profile on an earlier default pin to the current default pin", async () => {
-    for (const ref of ["9713b08d301b842be2d212e4f5eca304bcb5ef65", "0ac25c4d831d4c4fa7ea1787fd9d255a8f7bde1a", "23523e177e06d451584a28a2aeec097b26d1bc34", "48da841bccb84998bdba544b962792ffbf1848b5", "40a75848c12ecabed44f3e918241c17c5be476dc", "1412a75a2162931c08aff66e9c6b807c1d62fe7f", "0e872bd2f2955242639b9ae0a2502673df4902bc", "6fb60439c8edffd24948d146727e0189f7dcff15", "1dc9c8e74c382cee7ecabb2187ddde93a794d4c7", "55a57966df0edd78b4d96c44a0d9486c13a69947", "a1cd105a1d2fd78dd3d6c40138697e5477537c06", "012fa877079248614f9dfdfdeee8fe7557577fda"]) {
+    for (const ref of ["9713b08d301b842be2d212e4f5eca304bcb5ef65", "0ac25c4d831d4c4fa7ea1787fd9d255a8f7bde1a", "23523e177e06d451584a28a2aeec097b26d1bc34", "48da841bccb84998bdba544b962792ffbf1848b5", "40a75848c12ecabed44f3e918241c17c5be476dc", "1412a75a2162931c08aff66e9c6b807c1d62fe7f", "0e872bd2f2955242639b9ae0a2502673df4902bc", "6fb60439c8edffd24948d146727e0189f7dcff15", "1dc9c8e74c382cee7ecabb2187ddde93a794d4c7", "55a57966df0edd78b4d96c44a0d9486c13a69947", "a1cd105a1d2fd78dd3d6c40138697e5477537c06", "012fa877079248614f9dfdfdeee8fe7557577fda", "f6e69dea6f4415e38bec8f3352f0a472f50c4b23"]) {
       const previous = { name: "agent-skills", repo: "Silthus/agent-skills", ref };
       const dir = await profileRepo({ ...profile, sources: [previous] });
-      expect((await loadProfile(dir)).sources).toEqual([{ ...previous, ref: "f6e69dea6f4415e38bec8f3352f0a472f50c4b23" }]);
+      expect((await loadProfile(dir)).sources).toEqual([{ ...previous, ref: "1adad8aafc32ea21a5bc90b033c9f96cf22ab3f9" }]);
     }
   });
 
@@ -377,6 +377,27 @@ describe("saving answers", () => {
     expect((error as Error).message).toBe(`${dir}: could not take the changes another machine pushed. ${dir} and its remote both have changes the other lacks. Run git -C ${dir} pull --rebase, then try again.`);
     expect(await spawnGit(dir, "status", "--porcelain")).toBe("");
     expect(JSON.parse(readFileSync(join(dir, "hedge.json"), "utf8")).plan).toBe("codex");
+  });
+
+  test("the signing command a refused push prints runs as printed in a profile whose path holds a space", async () => {
+    const dir = join(temp.make("parent-"), "my profile");
+    mkdirSync(dir);
+    await spawnGit(dir, "init", "-q", "-b", "main");
+    writeFileSync(join(dir, "hedge.json"), JSON.stringify(profile));
+    await spawnGit(dir, "add", ".");
+    await spawnGit(dir, "commit", "-q", "-m", "Start");
+    const key = join(temp.make("key-"), "signing-key");
+    expect(Bun.spawnSync(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", key]).exitCode).toBe(0);
+    await spawnGit(dir, "config", "gpg.format", "ssh");
+    await spawnGit(dir, "config", "user.signingKey", key);
+    const refused = "remote: error: GH013: Repository rule violations found for refs/heads/main.\nremote: - Commits must have verified signatures.\n";
+    const message = pushFailed(dir, refused, false).message;
+    const command = /as one commit with (.+), and try again\.$/.exec(message)?.[1] ?? "";
+    expect(Bun.spawnSync(["sh", "-c", command], { cwd: temp.make("elsewhere-"), env: gitEnv }).exitCode).toBe(0);
+    writeFileSync(`${key}.allowed`, `test@example.com ${readFileSync(`${key}.pub`, "utf8")}`);
+    await spawnGit(dir, "-c", `gpg.ssh.allowedSignersFile=${key}.allowed`, "verify-commit", "HEAD");
+    expect(await spawnGit(dir, "log", "-1", "--format=%s")).toBe("Sign my Hedge profile");
+    expect(message).toContain(`Run hedge apply --profile '${dir}' and fix`);
   });
 
   test("a profile with changes it has not committed takes nothing and saves nothing, and says to commit or discard them", async () => {

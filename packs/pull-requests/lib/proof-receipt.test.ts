@@ -51,7 +51,8 @@ async function provedPr(review: (pr: Checkout) => Promise<unknown> = reviewHead)
 const short = (commit: string) => commit.slice(0, 7);
 
 async function reviewAgain(pr: Checkout, round: number, reviewer = "gpt-6.1-sol", findings = "No findings.\n") {
-  expect((await pr.hedge("review-start", "--scope", "full", "--agent", "the test reviews each new head")).code).toBe(0);
+  pr.choose("Run one more round");
+  expect((await pr.hedge("review-start", "--scope", "full", "--override", `2026-10-25 "Run one more round"`)).code).toBe(0);
   writeFileSync(join(pr.repository, "findings.md"), findings);
   expect((await pr.hedge("review-finish", "--round", String(round), "--reviewer", reviewer, "findings.md")).code).toBe(0);
 }
@@ -343,12 +344,26 @@ test("evidence reused and then carried across a base merge shows the lines of th
   expect(block(pr.githubBody())).toContain(`| live-run | Sent a test email to the sandbox inbox | Delivered in one attempt | \`${short(head)}\` (carried from \`${short(reused)}\`) |`);
 });
 
-test("an unreachable hub ledger exits 3 and writes nothing", async () => {
+test("a decision ledger that cannot be read exits 3 and writes nothing", async () => {
   const { pr } = await provedPr();
   hubAt(pr, "down");
   const run = await pr.hedge("receipt");
   expect(run.code).toBe(3);
-  expect(run.output).toContain("receipt: the hub ledger cannot be reached");
+  expect(run.output).toContain("receipt: the decision ledger cannot be read (The shared decision ledger cannot be read: could not fetch git@github.com:example/profile.git: ssh: connect to host github.com port 22: Connection refused.");
+  expect(patches(pr)).toBe(0);
+});
+
+test("a hub whose profile repo has no origin exits 3 from the receipt and the gate, and writes nothing", async () => {
+  const { pr } = await provedPr();
+  hubAt(pr);
+  Bun.spawnSync(["git", "-C", pr.env.HEDGE_PROFILE_DIR!, "remote", "remove", "origin"]);
+
+  const run = await pr.hedge("receipt");
+  const gate = await pr.hedge("gate");
+
+  expect(run.code).toBe(3);
+  expect(run.output).toContain("receipt: the decision ledger cannot be read (This Hedge has the hub hedge-hub");
+  expect(gate.code).toBe(3);
   expect(patches(pr)).toBe(0);
 });
 

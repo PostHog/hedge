@@ -35,8 +35,10 @@ export type Pack = {
 
 /** on: "hub" runs the command on the hub, also when a person types it on another node. when: the command runs only while that workflow is on. */
 /** subcommands: the words the command takes first, such as list or start. Usage events name only these. */
-export type Command = { summary: string; on?: "hub"; when?: Workflow; subcommands?: string[]; checkArgs?(args: string[]): Promise<string | undefined>; prepareHubArgs?(args: string[]): Promise<HubArgs>; run(args: string[], ctx: Context): Promise<number> };
-export type HubArgs = { args: string[]; noteFailure?(code: number, stdout: string, stderr: string): string | undefined };
+export type Command = { summary: string; on?: "hub"; when?: Workflow; subcommands?: string[]; checkArgs?(args: string[]): Promise<string | undefined>; prepareHubArgs?(args: string[], io: HubIo): Promise<HubArgs | HubRefusal>; run(args: string[], ctx: Context): Promise<number> };
+export type HubArgs = { args: string[]; stdin?: string; noteFailure?(code: number, stdout: string, stderr: string): string | undefined };
+export type HubIo = { home: string; stdin(): ReadableStream<Uint8Array> };
+export type HubRefusal = { refused: string; exit: number };
 export type Process = { run(ctx: Context): Promise<void> };
 /** A service that every node reaches at http://127.0.0.1:<port>. credential returns the value for one node, by its SSH name. */
 export type Serve = { port: number; health: string; credential(ctx: Context, node: string): Promise<string> };
@@ -45,6 +47,8 @@ export type ConfigDef = Scope & { provider: "claude" | "codex" | "t3"; key: stri
 /** command: a hedge command a person runs. run: a repair that Hedge runs during apply when the check fails. */
 export type Repair = { ask: string; command?: string; interactive?: true; run?: never } | { run(ctx: Context): Promise<void>; ask?: string; command?: never; interactive?: never };
 export type CheckDef = Scope & { id: string; say: string; test(ctx: Context): Promise<boolean>; repair?: Repair };
+/** A secret of this pack that a node copies from the hub's store during its own apply, while its store holds none that check accepts. check returns what is wrong with a value, or undefined. */
+export type HubSecretDef = Pick<Scope, "when"> & { name: string; check(value: string): Promise<string | undefined> };
 
 export type Hedge = {
   setting<K extends SettingType>(def: SettingDef<K>): Setting<ValueOf[K]>;
@@ -54,6 +58,7 @@ export type Hedge = {
   service(def: ServiceDef): Service;
   check(def: CheckDef): Check;
   config(def: ConfigDef): void;
+  hubSecret(def: HubSecretDef): void;
 };
 
 export type Fleet = Hedge;

@@ -66,7 +66,8 @@ async function waitForPerson(signIn: SignIn, { terminal, machine, nonInteractive
     return signIn.after?.();
   }
   if (first instanceof SignInKept) return keptNeeds(signIn, first, terminal, rerun);
-  if (nonInteractive && !(chat && !signIn.interactive)) {
+  const waitsInChat = chat && !signIn.interactive && (signIn.command || signIn.url);
+  if (nonInteractive && !waitsInChat) {
     terminal.print(`  Needs you: ${signIn.title}`);
     terminal.print(`  ${howToStart(signIn)}`);
     return "unanswered";

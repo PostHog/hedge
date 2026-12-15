@@ -53,21 +53,21 @@ test("a final read continues from the latest review on HEAD's history, and the g
 });
 
 test("at the review budget, a final read from the latest review on HEAD's history names that review's commit as the start of the unread changes, not the other branch's", async () => {
-  const { pr, fixed, stray } = await prWithStrayRead({ body: graded("non-critical", "low") });
+  const { pr, fixed, stray } = await prWithStrayRead({ body: graded("non-critical", "medium") });
 
   const read = await finalRead(pr, fixed).then(() => "", (error: Error) => error.message);
 
-  expect(read).toStartWith(`The review budget of 3 reads at review level low is spent, and no read checks the production changes since ${short(fixed)}.`);
+  expect(read).toStartWith(`The review budget of 3 reads at review level medium is spent, and no read checks the production changes since ${short(fixed)}.`);
   expect(read).toContain(`commit(s) since ${short(fixed)}`);
   expect(read).not.toContain(short(stray));
 });
 
 test("at the review budget, a final read from the other branch's latest review names the latest review on HEAD's history as the start of the unread changes", async () => {
-  const { pr, fixed, stray } = await prWithStrayRead({ body: graded("non-critical", "low") });
+  const { pr, fixed, stray } = await prWithStrayRead({ body: graded("non-critical", "medium") });
 
   const read = await finalRead(pr, stray).then(() => "", (error: Error) => error.message);
 
-  expect(read).toStartWith(`The review budget of 3 reads at review level low is spent, and no read checks the production changes since ${short(fixed)}.`);
+  expect(read).toStartWith(`The review budget of 3 reads at review level medium is spent, and no read checks the production changes since ${short(fixed)}.`);
   expect(read).toContain(`commit(s) since ${short(fixed)}`);
   expect(read).not.toContain(short(stray));
 });

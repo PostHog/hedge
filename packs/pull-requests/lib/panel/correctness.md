@@ -5,6 +5,8 @@ it is wrong and find how it breaks.
   wrong but silent.
 - Boundaries: empty, single, huge, malformed, malicious, duplicate, and
   off-by-one inputs.
+- For a changed guard, scrubber or parser, list its bypass classes. Report
+  each class the code lets through, with the input.
 - Data mapping between layers, type coercions, and state mutations.
 - Queries: join and filter conditions, aggregation, deterministic ordering,
   transaction boundaries.

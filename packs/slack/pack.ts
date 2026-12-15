@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import type { Context, Pack, Setting, Workflow } from "../../src/sdk/index.ts";
 
-type PagerHandles = { flow: Workflow; timeZone: Setting<string>; from: Setting<number>; until: Setting<number>; ignoredUsers: Setting<string>; ignoredChannels: Setting<string>; githubLogin: Setting<string>; githubRepo: Setting<string> };
+type PagerHandles = { flow: Workflow; timeZone: Setting<string>; from: Setting<number>; until: Setting<number>; ignoredUsers: Setting<string>; ignoredChannels: Setting<string>; alertChannels: Setting<string>; githubLogin: Setting<string>; githubRepo: Setting<string> };
 
 const words = (text: string) => text.split(/[\s,]+/).filter(Boolean);
 
@@ -15,16 +15,17 @@ function optional(ctx: Context, setting: Setting<string>): string | undefined {
 
 function pagerSettings(ctx: Context, pager?: PagerHandles) {
   if (!pager || !ctx.isOn(pager.flow)) return {};
-  return { pager: { timeZone: ctx.get(pager.timeZone), from: ctx.get(pager.from), until: ctx.get(pager.until), ignoredUsers: words(ctx.get(pager.ignoredUsers)), ignoredChannels: words(ctx.get(pager.ignoredChannels)).map((name) => name.replace(/^#/, "")), githubLogin: ctx.get(pager.githubLogin).trim(), githubRepo: ctx.get(pager.githubRepo).trim() } };
+  return { pager: { timeZone: ctx.get(pager.timeZone), from: ctx.get(pager.from), until: ctx.get(pager.until), ignoredUsers: words(ctx.get(pager.ignoredUsers)), ignoredChannels: words(ctx.get(pager.ignoredChannels)).map((name) => name.replace(/^#/, "")), alertChannels: words(ctx.get(pager.alertChannels)).map((name) => name.replace(/^#/, "")), githubLogin: ctx.get(pager.githubLogin).trim(), githubRepo: ctx.get(pager.githubRepo).trim() } };
 }
 
 async function commandDeps(ctx: Context, userId: Setting<string>, emoji: Setting<string>, captureEmoji: Setting<string>, pager?: PagerHandles) {
   const { everyOn } = await import("./lib/command.ts");
   const { wait } = await import("./lib/slack.ts");
+  const { digestingSecrets } = await import("./lib/digest-writer.ts");
   return {
     ...pagerSettings(ctx, pager),
     env: process.env, home: homedir(), slackUserId: () => ctx.get(userId), slackEmoji: () => ctx.get(emoji),
-    slackCaptureEmoji: () => ctx.get(captureEmoji), secrets: ctx.secrets, stateDir: ctx.stateDir, threads: ctx.threads,
+    slackCaptureEmoji: () => ctx.get(captureEmoji), secrets: digestingSecrets(ctx.secrets, homedir()), stateDir: ctx.stateDir, threads: ctx.threads,
     print: ctx.print, now: ctx.now, sleep: (ms: number, signal?: AbortSignal) => (signal ? wait(ms, signal) : ctx.sleep(ms)), every: everyOn(ctx.sleep), readStdin: () => Bun.stdin.text(), onHub: ctx.onHub,
   };
 }
@@ -126,6 +127,13 @@ export default {
       ask: "never",
       question: "In which Slack channels should an @-mention never page you, as names separated by spaces, such as github?",
     });
+    const pagerAlertChannels = hedge.setting({
+      key: "slack.pagerAlertChannels",
+      type: "string",
+      default: "",
+      ask: "never",
+      question: "In which Slack channels should the mention pager page you when it cannot judge a mention, as names or IDs separated by spaces, such as wiz-alerts?",
+    });
     const pagerGithubLogin = hedge.setting({
       key: "slack.pagerGithubLogin",
       type: "string",
@@ -146,11 +154,11 @@ export default {
       default: false,
       requires: ["slack-thread", "page-owner", "slack-bridge"],
       offUntilSet: ["slack.pagerTimeZone"],
-      settings: [userId, pagerTimeZone, pagerFrom, pagerUntil, pagerIgnoredUsers, pagerIgnoredChannels, pagerGithubLogin, pagerGithubRepo],
-      sentence: "When a person @-mentions you in Slack and you do not answer, Haiku reads the conversation at 5, 15, and 30 minutes, and when 2 of its 3 reads say it is urgent, you get a page through incident.io, at most once per channel in 3 hours and only on weekdays within your paging hours. Your answer in Slack withdraws the page.",
+      settings: [userId, pagerTimeZone, pagerFrom, pagerUntil, pagerIgnoredUsers, pagerIgnoredChannels, pagerAlertChannels, pagerGithubLogin, pagerGithubRepo],
+      sentence: "When a person @-mentions you in Slack and you do not answer, Haiku reads the conversation at 5, 15, and 30 minutes, and when 2 of its 3 reads say it is urgent, you get a page through incident.io on weekdays within your paging hours: at most 3 an hour, 1 an hour per author, and 1 in 3 hours per author and channel. It searches only the public channels you are a member of. Your answer in Slack withdraws the page.",
       risk: "The conversations around your mentions go to Haiku. A wrong judgement can page you for nothing or miss an urgent mention. The pager reads Slack as you through the Slack bridge, private conversations included, and never writes to it. It needs the Slack bridge of the MCP gateway pack turned on and signed in as you, and stays off until it is.",
     });
-    const pager = { flow: pagerFlow, timeZone: pagerTimeZone, from: pagerFrom, until: pagerUntil, ignoredUsers: pagerIgnoredUsers, ignoredChannels: pagerIgnoredChannels, githubLogin: pagerGithubLogin, githubRepo: pagerGithubRepo };
+    const pager = { flow: pagerFlow, timeZone: pagerTimeZone, from: pagerFrom, until: pagerUntil, ignoredUsers: pagerIgnoredUsers, ignoredChannels: pagerIgnoredChannels, alertChannels: pagerAlertChannels, githubLogin: pagerGithubLogin, githubRepo: pagerGithubRepo };
     const hub = { on: "hub", when: threads } as const;
     hedge.check({
       ...hub,
@@ -173,8 +181,7 @@ export default {
       ...hub,
       summary: "Post or edit a reply, a reaction, or a status in the Slack thread that started this T3 thread, or unmute Hedge there",
       subcommands: ["react", "status", "edit", "unmute"],
-      checkArgs: async (args) => (await import("./lib/reply-command.ts")).slackReplyArgsProblem(args),
-      prepareHubArgs: async (args) => (await import("./lib/reply-command.ts")).slackReplyHubArgs(args),
+      prepareHubArgs: async (args, io) => (await import("./lib/reply-command.ts")).slackReplyHubArgs(args, io),
       run: async (args, ctx) => (await import("./lib/reply-command.ts")).slackReply(args, { home: homedir(), stateDir: ctx.stateDir, stdin: ctx.stdin(), print: ctx.print }),
     });
     hedge.service({

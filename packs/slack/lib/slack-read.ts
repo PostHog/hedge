@@ -49,10 +49,11 @@ function messagesOf(body: string, what: string, form: "thread" | "channel"): Sai
   body.split("\n").forEach((line, at) => {
     const current = said.at(-1);
     let match: RegExpExecArray | null;
-    if (form === "channel" && at === 0 && /^Channel: .* \([A-Z0-9]+\)$/.test(line)) return void (headed = true);
+    if (at === 0 && /^Channel: .* \([A-Z0-9]+\)$/.test(line)) return void (headed = true);
+    if (form === "thread" && at === 1 && line.startsWith("Participants: ")) return;
     if (form === "channel" && (match = /^=== Message from (.*) at (.*) === ?$/.exec(line)) && stamp.test(match[2]!)) return start(match[1]!);
     if (form === "thread" && line === "=== THREAD PARENT MESSAGE ===" && !said.length) return void parents++;
-    if (form === "thread" && (match = /^=== THREAD REPLIES \((\d+) total\) ===$/.exec(line)) && declared === undefined && said.length === 1) return void (declared = Number(match[1]));
+    if (form === "thread" && (match = /^=== THREAD REPLIES \((\d+)(?: total| of \d+ replies)\) ===$/.exec(line)) && declared === undefined && said.length === 1) return void (declared = Number(match[1]));
     if (form === "thread" && (match = /^--- Reply (\d+) of (\d+) ---$/.exec(line)) && Number(match[1]) === ++replies && Number(match[2]) === declared) return;
     if (form === "thread" && line.startsWith("From: ") && said.length === (declared === undefined ? 0 : replies)) return start(line.slice("From: ".length));
     if (form === "thread" && line.startsWith("Time: ") && current && current.ts === undefined && stamp.test(line.slice("Time: ".length))) return;

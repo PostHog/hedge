@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mcpThreads, threadRead, ThreadTooLong } from "./lib/thread-read.ts";
-import { profileAnswer, recordedThread, startThreadGateway, type Message } from "./testing.ts";
+import { profileAnswer, recordedText, recordedThread, startThreadGateway, type Message } from "./testing.ts";
 
 const recorded = () => JSON.parse(recordedThread()) as { messages: string; pagination_info: string };
 const answer = (messages: string) => JSON.stringify({ ...recorded(), messages });
@@ -10,6 +10,36 @@ test("reads Slack's recorded thread answer whole as the capture's material, and 
 
   expect(read.material).toBe(recorded().messages);
   expect(read.latestTs).toBe("1795513900.000500");
+});
+
+test("reads the thread answer Slack gives today, which names the channel and counts replies as shown of all", () => {
+  const read = threadRead(recordedText("thread-of-replies").content[0]!.text);
+
+  expect([read.latestTs, read.material.includes("--- Reply 3 of 3 ---")]).toEqual(["1795600300.000300", true]);
+  expect(threadRead(recordedText("thread-of-none").content[0]!.text).latestTs).toBe("1795600600.000600");
+  expect(() => threadRead(recordedText("thread-of-page-1").content[0]!.text)).toThrow(ThreadTooLong);
+});
+
+test("keeps the hash when Slack's quoted summary of replies and reactions under a message changes, but not when the words above it do", () => {
+  const today = JSON.parse(recordedText("thread-of-replies").content[0]!.text) as { messages: string };
+  const read = (messages: string) => threadRead(JSON.stringify({ ...today, messages })).hash;
+  const reacted = today.messages.replace("> Reactions: on-it (2)", "> Reactions: on-it (3), eyes (1)").replace("> I will start on this now", "> I will start on this now\n> Reactions: eyes (1)");
+  const unsummarized = today.messages.replace("> Thread: 3 replies (latest: 2026-11-24 10:05:00 CET)\n> Reactions: on-it (2)\n", "");
+
+  expect([read(reacted), read(unsummarized)]).toEqual([read(today.messages), read(today.messages)]);
+  expect(read(today.messages.replace("> 2. the notice sent", "> 2. the notice drafted"))).not.toBe(read(today.messages));
+  expect(read(today.messages.replace("> Reactions: on-it (2)", "> Reactions: on-it (2)\n> one more line"))).not.toBe(read(today.messages));
+  const written = (line: string) => read(today.messages.replace("> I will start on this now", `> I will start on this now\n> ${line}`));
+  expect(written("Reactions: hold deployment")).not.toBe(written("Reactions: approve deployment"));
+});
+
+test("refuses a thread answer whose replies do not match the count it shows", () => {
+  const today = JSON.parse(recordedText("thread-of-replies").content[0]!.text) as { messages: string };
+  const counted = (messages: string) => JSON.stringify({ ...today, messages });
+
+  for (const messages of [today.messages.replace("(3 of 3 replies)", "(2 of 3 replies)"), today.messages.replace("(3 of 3 replies)", "(4 of 4 replies)")]) {
+    expect(() => threadRead(counted(messages))).toThrow("Slack answered the thread read in a form Hedge cannot read");
+  }
 });
 
 test("keeps the hash when only names, emails or times change, as when someone renames themselves", () => {

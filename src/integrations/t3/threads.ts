@@ -15,7 +15,7 @@ export type ShellThread = {
   createdAt?: string; latestUserMessageAt?: string | null; latestRunRequestedAt?: string | null;
   latestRunStartedAt?: string | null; latestRunCompletedAt?: string | null;
   archivedAt?: string | null; deletedAt?: string | null; settledAt?: string | null; pinnedAt?: string | null; snoozedUntil?: string | null; worktreePath?: string | null;
-  modelSelection?: { model: string }; providerInstanceId?: string; lastError?: string | null;
+  modelSelection?: { model: string }; providerInstanceId?: string; runtimeMode?: string; lastError?: string | null;
   pendingRuntimeRequest?: unknown; latestVisibleMessage?: { updatedAt: string; text: string } | null;
   branch?: string | null; latestUserAuthoredMessageAt?: string | null;
   lineage?: { parentThreadId?: string | null; rootThreadId?: string | null; relationshipToParent?: string | null; sideChat?: boolean; workflowStep?: boolean }; pullRequests?: ShellPullRequest[];

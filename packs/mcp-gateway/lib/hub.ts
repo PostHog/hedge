@@ -94,7 +94,7 @@ export async function prepareMcpHub(home: string, baseUrl: string, gateway: Gate
   return { directory, settings, environment };
 }
 
-async function readSettings(home: string): Promise<McpHubSettings | undefined> {
+export async function readSettings(home: string): Promise<McpHubSettings | undefined> {
   try { return JSON.parse(await readFile(settingsPath(home), "utf8")); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
 }

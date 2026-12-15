@@ -8,6 +8,7 @@ import { allowRuleList, ghRisk, ownerList } from "../lib/gh.ts";
 import { gitRisk, repoList } from "../lib/git.ts";
 import { killRisk } from "../lib/kill.ts";
 import { guardSettingRisk } from "../lib/guard-setting.ts";
+import { carryRisk } from "../lib/carry.ts";
 import { roundRisk } from "../lib/round.ts";
 import { shellCommand, shellRefusal, shellTools } from "../../base/lib/shell-words.ts";
 
@@ -63,17 +64,24 @@ export function guard(call: ToolCall, home: string, root = "/"): Answer | undefi
   }
 }
 
-function answer(input: string, home: string): Answer | undefined {
+export async function guardCall(call: ToolCall, home: string, root = "/"): Promise<Answer | undefined> {
+  const refused = guard(call, home, root);
+  if (refused || !shellTools.has(call.tool_name ?? "") || guardSettings(home).unreadable) return refused;
+  const risk = await carryRisk(shellCommand(call.tool_input), call.cwd ?? "/", home).catch(() => undefined);
+  return risk ? deny(risk) : undefined;
+}
+
+async function answer(input: string, home: string): Promise<Answer | undefined> {
   let call: ToolCall;
   try {
     call = JSON.parse(input);
   } catch {
     return deny(uncheckedReason(new Error("the hook input is not JSON"), guardSettings(home).person));
   }
-  return guard(call, home);
+  return guardCall(call, home);
 }
 
-export const hook: Hook = async (_provider, readInput, home) => printing(answer(await readInput(), home));
+export const hook: Hook = async (_provider, readInput, home) => printing(await answer(await readInput(), home));
 
 export { hook as hedgeHook };
 

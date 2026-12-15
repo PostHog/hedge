@@ -1,7 +1,7 @@
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
-import { HubUnreachable, remoteHub, runSsh, type Env, type Ssh, type SshResult } from "../../hub/lib/hub-transport.ts";
+import type { Env, Ssh } from "../../hub/lib/hub-transport.ts";
 
 export const askClasses = ["proof-gap", "review", "merge", "deploy", "secret", "design", "scope", "status"] as const;
 export type AskClass = (typeof askClasses)[number];
@@ -56,10 +56,10 @@ export function isMergeCard(question: string, ref: PrRef, head: string): boolean
 export const namesHead = (text: string, head: string) => new RegExp(`(?<![0-9a-f])${head}(?![0-9a-f])`, "i").test(text);
 export const namesId = (text: string, id: string) => new RegExp(`(?<![\\w-])${id.replace(/[^\w-]/g, "\\$&")}(?![\\w-])`).test(text);
 
-export { HubUnreachable, type Env, type Ssh, type SshResult };
+export type { Env, Ssh };
 
-export type Ledger = { read(): Promise<LedgerEvent[]>; append(...events: LedgerEvent[]): Promise<void> };
-const lines = (events: LedgerEvent[]) => events.map((event) => JSON.stringify(event) + "\n").join("");
+export type Ledger = { read(): Promise<LedgerEvent[]>; append(...events: LedgerEvent[]): Promise<{ shared: true } | { shared: false; why: string } | void> };
+export const eventLines = (events: LedgerEvent[]) => events.map((event) => JSON.stringify(event) + "\n").join("");
 
 const relativePath = ".local/state/hedge/decisions.jsonl";
 export const ledgerPath = (home: string) => join(home, relativePath);
@@ -92,7 +92,7 @@ export function validEvent(value: unknown): value is LedgerEvent {
   return isTexts(scope?.prs) && scope.prs.length > 0 && scope.prs.every(isRef) && (scope.kinds === undefined || isTexts(scope.kinds)) && isText(where?.thread);
 }
 
-function parseEvents(text: string): LedgerEvent[] {
+export function parseEvents(text: string): LedgerEvent[] {
   return text.split("\n").flatMap((line) => {
     if (!line.trim()) return [];
     try {
@@ -112,32 +112,9 @@ export function localLedger(home: string): Ledger {
     append: async (...events) => {
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
       const torn = await readFile(path, "utf8").then((text) => text !== "" && !text.endsWith("\n"), () => false);
-      await appendFile(path, (torn ? "\n" : "") + lines(events), { mode: 0o600 });
+      await appendFile(path, (torn ? "\n" : "") + eventLines(events), { mode: 0o600 });
     },
   };
-}
-
-const remoteFile = `"$HOME/${relativePath}"`;
-
-function sshLedger(hub: string, ssh: Ssh): Ledger {
-  const unreachable = ({ stderr }: SshResult) => new HubUnreachable(`hub ${hub} unreachable over SSH${stderr.trim() ? ` (${stderr.trim().split("\n").at(-1)})` : ""}`);
-  return {
-    read: async () => {
-      const result = await ssh(hub, `f=${remoteFile}; [ ! -e "$f" ] || cat "$f"`);
-      if (result.code !== 0) throw unreachable(result);
-      return parseEvents(result.stdout);
-    },
-    append: async (...events) => {
-      const result = await ssh(hub, `umask 077 && f=${remoteFile} && mkdir -p "$(dirname "$f")" && t=$(mktemp "$f.XXXXXX") && { [ ! -s "$f" ] || [ -z "$(tail -c 1 "$f")" ] || printf '\\n' >> "$t"; } && cat >> "$t" && cat "$t" >> "$f"; s=$?; rm -f "$t"; exit $s`, lines(events));
-      if (result.code !== 0) throw unreachable(result);
-    },
-  };
-}
-
-
-export function hubLedger(home: string, env: Env, ssh: Ssh = runSsh): Ledger & { source: string } {
-  const hub = remoteHub(home, env);
-  return hub ? { ...sshLedger(hub, ssh), source: `hub:${hub}` } : { ...localLedger(home), source: "local" };
 }
 
 export const thisMachine = (env: Env) => env.CODER_WORKSPACE_NAME?.trim() || hostname();

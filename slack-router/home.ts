@@ -3,7 +3,7 @@ import { createIntroLimit, type IntroLimit } from "./intro-limit.ts";
 import { eventKey, type createRoutes, type Person } from "./routes.ts";
 import type { SlackCall } from "./slack-api.ts";
 import type { After, Choice, Store } from "./store.ts";
-import { mayHaveSent, quiet, siteLink, writeBudgetMs } from "./writes.ts";
+import { quiet, siteLink, writeBudgetMs } from "./writes.ts";
 
 export const slackPairPrompt = [
   "Pair my Hedge hub with the shared @Hedge Slack app.",
@@ -19,6 +19,7 @@ export const homeText = {
   unpaired: `Your hub is not paired yet. Run \`hedge slack-trigger pair\` on your Hedge hub to pair it, or ${linkTo(t3PairLink, "pair it from T3 Code")} in one click.`,
   offline: "Your hub is paired, but it is not connected right now.",
   connected: "Your hub is connected.",
+  forwardHint: "Forward a Slack message here to send it to an open T3 Code thread.",
   visibleReplies: "Allow Hedge to post visible replies in threads you react to or mention @Hedge in.",
   links: `${linkTo(siteLink("slack/", "home"), "How the Hedge app works")} · ${linkTo(siteLink("", "home"), "What is Hedge?")}`,
 };
@@ -54,6 +55,7 @@ function clickOf(payload: unknown, team: string): Click | undefined {
 
 export function createHome({ team, allowVisibleReplies, store, slack, counts, routes, monotonic, after, permit, introLimit }: HomeOptions) {
   const intros = createIntroLimit(monotonic, introLimit);
+  const dmHints = createIntroLimit(monotonic, introLimit);
   const publishing = new Map<string, { again: boolean }>();
 
   const withBudget = async <T>(work: (signal: AbortSignal) => Promise<T>) => {
@@ -112,8 +114,18 @@ export function createHome({ team, allowVisibleReplies, store, slack, counts, ro
     if (!settings) return intros.forget(eventKey(person, ""));
     const text = settings.paired || settings.issued ? introText.offline : introText.unpaired;
     const sent = await withBudget((signal) => slack("chat.postEphemeral", { channel, user: person.user, text, ...(threadTs ? { thread_ts: threadTs } : {}), ...quiet }, signal));
-    if (!sent.ok && sent.error !== "ratelimited" && !mayHaveSent(sent)) intros.forget(eventKey(person, ""));
     counts.wrote("intro", sent.ok ? "ok" : "failed");
+  };
+
+  const hintDirectMessage = async (person: Person, channel: string, ts: string) => {
+    let text = homeText.forwardHint;
+    if (!routes.isConnected(person)) {
+      const settings = await store.answered(store.settingsOf(person)).catch(() => undefined);
+      if (!settings) return dmHints.forget(eventKey(person, ""));
+      if (!settings.paired && !settings.issued) text = homeText.unpaired;
+    }
+    const sent = await withBudget((signal) => slack("chat.postMessage", { channel, thread_ts: ts, text, ...quiet }, signal));
+    counts.wrote("dmHint", sent.ok ? "ok" : "failed");
   };
 
   return {
@@ -123,6 +135,10 @@ export function createHome({ team, allowVisibleReplies, store, slack, counts, ro
     mentioned(person: Person, channel: string, threadTs: string | undefined, fromLocalActor: boolean) {
       if (!fromLocalActor || routes.takesEventsFor(person) || !intros.take(eventKey(person, ""))) return;
       void introduce(person, channel, threadTs);
+    },
+    directMessaged(person: Person, channel: string, ts: string) {
+      if (!dmHints.take(eventKey(person, ""))) return;
+      void hintDirectMessage(person, channel, ts);
     },
     async click(payload: unknown) {
       const click = clickOf(payload, team);
@@ -146,6 +162,7 @@ export function createHome({ team, allowVisibleReplies, store, slack, counts, ro
     },
     sweep() {
       intros.sweep();
+      dmHints.sweep();
     },
   };
 }

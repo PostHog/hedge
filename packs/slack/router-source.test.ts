@@ -148,7 +148,7 @@ describe("the hub's connection to the router", () => {
     await running;
 
     expect(log.lines.filter((line) => line.includes("starts nothing")).map((line) => line.replace(/^\S+ /, ""))).toEqual(["C1:100.2: starts nothing: Slack does not show the owner's :t3code: there"]);
-    expect(launched).toEqual([expect.objectContaining({ title: "Slack: checkout is broken" })]);
+    expect(launched).toEqual([expect.objectContaining({ title: "Slack: reaction in C1" })]);
     expect(slack.notReads()).toEqual([]);
     expect(slack.method("reactions.get").slice(0, 2).map((call) => call.token)).toEqual([`Bearer ${saved.userToken}`, `Bearer ${saved.userToken}`]);
     const hub = await TestHub.connect(new URL(saved.router), await savedKeys(saved));
@@ -581,7 +581,7 @@ describe("the hub's marks through the router", () => {
     expect(next.event).toMatchObject({ item: { ts: "100.2" } });
   });
 
-  test("a claimed capture is saved with the bot's :hourglass_flowing_sand: and :white_check_mark:, a thread that reads the same saves nothing, and a reply is saved once the thread was quiet for 30 minutes without another bot reaction", async () => {
+  test("a claimed capture is saved with the bot's :brain:, a thread that reads the same saves nothing, and a reply is saved once the thread was quiet for 30 minutes without another bot reaction", async () => {
     const base = Math.floor(Date.now() / 1000) - 2 * 60 * 60;
     const parent = `${base}.000100`;
     const thread: Message[] = [{ user: "U0OTHER", ts: parent, text: "the launch plan", reactions: [{ name: "brain", users: [person.user] }] }];
@@ -629,7 +629,7 @@ describe("the hub's marks through the router", () => {
     router.clock.advance(31 * 60_000);
     const quiet = await serve(5, undefined, (log) => log.until((lines) => lines.some((line) => line.includes("updated notes/launch.md"))));
 
-    const steps = ["reactions.add hourglass_flowing_sand", "reactions.remove hourglass_flowing_sand", "reactions.add white_check_mark"];
+    const steps = ["reactions.add brain"];
     expect(saved).toEqual([1, 2, steps]);
     expect([...unchanged, changed]).toEqual([1, 3, 1]);
     expect([notes.length, gateway.reads.length, bot()]).toEqual([2, 5, steps]);
@@ -1391,6 +1391,33 @@ describe("the hub's connection to a router that misbehaves", () => {
       { ok: false, code: "denied", message: "channel posts are not allowed for this thread" },
       { ok: false, code: "rate_limited", message: "the router allows at most 120 reply edits per Slack mark" },
       { ok: false, code: "denied" },
+    ]);
+  });
+
+  test("the hub keeps the router's per-person status limit, its capped Slack wait and its mention cap as they arrive over the socket", async () => {
+    const replies = [
+      { ok: false, code: "rate_limited", message: "the router allows at most 12 status edits per minute per person" },
+      { ok: false, code: "rate_limited", message: "Slack rate-limited this write; wait 120 seconds before retrying" },
+      { ok: false, code: "rate_limited", message: "the router allows at most 10 people mentioned per Slack mark" },
+    ];
+    const router = scripted((frame, send) => {
+      challenge(frame, send);
+      if (frame.type === "proof") [{ type: "ready", claims: true, writes: true, status: true }, { type: "permissions", permissions: { visibleReplies: true } }].forEach(send);
+      if (frame.type === "write") send({ type: "written", requestId: frame.requestId, ...replies.shift() });
+    });
+    const link = routerLink();
+    const { deps, stop, log } = await followDeps(router.router, { link });
+    const following = followRouter(deps);
+    await log.until(connected);
+
+    const results = [await link.write("Ev1", { action: "status", statusKey: "0".repeat(32), text: "a" }), await link.write("Ev1", { action: "post", text: "b" }), await link.write("Ev1", { action: "post", text: "c <@U0000000002>" })];
+    stop.abort();
+    await following;
+
+    expect(results).toEqual([
+      { ok: false, code: "rate_limited", message: "the router allows at most 12 status edits per minute per person" },
+      { ok: false, code: "rate_limited", message: "Slack rate-limited this write; wait 120 seconds before retrying" },
+      { ok: false, code: "rate_limited", message: "the router allows at most 10 people mentioned per Slack mark" },
     ]);
   });
 

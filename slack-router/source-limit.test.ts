@@ -133,6 +133,23 @@ describe("the limit per source", () => {
     expect(await statuses(3, () => callback(one, from("203.0.113.1")))).toEqual([400, 400, 400]);
   });
 
+  test("an IPv6 source is its /64 in any written form, and an IPv4-mapped address is its IPv4 address", async () => {
+    const one = await router({ clientAddressHeader: "x-forwarded-for", limitPerMinute: { hub: 3, callback: 3, sources: 10_000 } });
+    const from = (address: string) => ({ "x-forwarded-for": address });
+    const statusesFrom = async (addresses: string[]) => {
+      const seen: number[] = [];
+      for (const address of addresses) seen.push((await hub(one, from(address))).status);
+      return seen;
+    };
+    expect(await statusesFrom(["2001:db8:0:1::1", "2001:db8:0:1:ffff::2", "2001:0DB8:0000:0001:0:0:0:3", "2001:db8:0:1:abcd::4"])).toEqual([404, 404, 404, 429]);
+    expect(await statusesFrom(["2001:db8:0:2::1"])).toEqual([404]);
+    expect(await statusesFrom(["203.0.113.1", "::ffff:203.0.113.1", "203.0.113.1", "::FFFF:203.0.113.1"])).toEqual([404, 404, 404, 429]);
+    expect(await statusesFrom(["203.0.113.2"])).toEqual([404]);
+    expect(await statusesFrom(["::ffff:cb00:7102", "0:0:0:0:0:ffff:cb00:7102", "::ffff:cb00:7103", "203.0.113.2"])).toEqual([404, 404, 404, 429]);
+    expect(await statusesFrom(["fe80::1%eth0", "fe90::2%lo_test", "fe80::3%", "fe80::4%a%b"])).toEqual([404, 404, 404, 429]);
+    expect(await statusesFrom(["fe80::5", "fe90::6"])).toEqual([404, 404]);
+  });
+
   test("the hourly counts name the refused requests, never their source", async () => {
     const one = await router({ clientAddressHeader: "x-forwarded-for" });
     const from = { "x-forwarded-for": "203.0.113.7" };

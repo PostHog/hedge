@@ -1,4 +1,4 @@
-export type DeltaKind = "test" | "revert" | "unchanged";
+export type DeltaKind = "test" | "changelog" | "revert" | "unchanged";
 export type QuietStep = { parent: string; kinds: DeltaKind[]; cancels?: { commit: string; parent: string } };
 export type SameTree = (start: string, reviewed: Set<string>, limit: number) => { from: string; commits: string[] } | undefined;
 type Run = (command: string[]) => { code: number; stdout: string; stderr: string };
@@ -13,14 +13,18 @@ const testFiles = [
 export const isTestFile = (path: string) => testFiles.some((pattern) => pattern.test(path));
 const regularFile = (mode: string) => mode === "100644" || mode === "100755";
 
-const quietChange = ({ status, oldMode, newMode, path }: FileChange) => isTestFile(path) && (status === "D"
+const isChangelog = (path: string) => path === "CHANGELOG.md";
+const keepsFileType = ({ status, oldMode, newMode }: FileChange) => status === "D"
   ? regularFile(oldMode) && newMode === "000000"
-  : regularFile(newMode) && ((status === "M" && oldMode === newMode) || (status === "A" && oldMode === "000000")));
+  : regularFile(newMode) && ((status === "M" && oldMode === newMode) || (status === "A" && oldMode === "000000"));
+const testChange = (change: FileChange) => isTestFile(change.path) && keepsFileType(change);
+const quietChange = (change: FileChange) => (isTestFile(change.path) || isChangelog(change.path)) && keepsFileType(change);
 
 export type CommitReader = {
   parents(commit: string): string[] | undefined;
   changes(from: string, to: string): FileChange[] | undefined;
   filesNaming(commit: string, word: string): string[] | undefined;
+  fileText(commit: string, path: string): string | undefined;
   message(commit: string): string | undefined;
   inBase(commit: string): boolean;
   isAncestor(ancestor: string, commit: string): boolean;
@@ -31,9 +35,11 @@ const textOnly = /\.(md|rst|csv|log)$/i;
 const canImport = (test: string, file: string) => test.endsWith(".py") ? pythonImporter(file) : !textOnly.test(file);
 const importName = (path: string) => /_test\.go$/.test(path) ? undefined : path.endsWith(".snap") ? path.split("/").at(-1)! : path.split("/").at(-1)!.replace(/\.[cm]?[jt]sx?$|\.py$/, "");
 
-function importedByCode(reader: CommitReader, commit: string, path: string) {
-  let reports: Set<string> | undefined;
-  const isTestReport = (file: string) => file.endsWith(".xml") && (reports ??= new Set(reader.filesNaming(commit, "<testsuite") ?? [])).has(file);
+const unlistedImporter = "a file git grep could not list";
+const junitRoot = /^\uFEFF?\s*(?:<\?[\s\S]*?\?>\s*|<!--[\s\S]*?-->\s*|<!DOCTYPE[^>]*>\s*)*<testsuites?[\s/>]/;
+
+function codeImporter(reader: CommitReader, commit: string, path: string) {
+  const isTestReport = (file: string) => /\.xml$/i.test(file) && junitRoot.test(reader.fileText(commit, file) ?? "");
   const seen = new Set([path]);
   const queue = [path];
   while (queue.length) {
@@ -41,14 +47,16 @@ function importedByCode(reader: CommitReader, commit: string, path: string) {
     const name = importName(file);
     if (name === undefined) continue;
     const naming = reader.filesNaming(commit, name);
-    if (naming === undefined) return true;
+    if (naming === undefined) return unlistedImporter;
     for (const importer of naming.filter((candidate) => canImport(file, candidate) && !isTestReport(candidate))) {
-      if (!isTestFile(importer)) return true;
+      if (!isTestFile(importer)) return importer;
       if (!seen.has(importer)) { seen.add(importer); queue.push(importer); }
     }
   }
-  return false;
+  return undefined;
 }
+
+const importedByCode = (reader: CommitReader, commit: string, path: string) => codeImporter(reader, commit, path) !== undefined;
 
 const undoes = (revert: FileChange[], reverted: FileChange[]) => revert.length === reverted.length
   && revert.every((change) => reverted.some((done) => done.path === change.path && done.oldBlob === change.newBlob && done.newBlob === change.oldBlob && done.oldMode === change.newMode && done.newMode === change.oldMode));
@@ -61,25 +69,93 @@ function revertedPrCommit(reader: CommitReader, commit: string, parent: string, 
   return undone !== undefined && undoes(changes, undone) ? { commit: reverted, parent: parents[0]! } : undefined;
 }
 
+const testImportedByCode = (reader: CommitReader, commit: string, changes: FileChange[]) =>
+  changes.some((change) => isTestFile(change.path) && importedByCode(reader, commit, change.path));
+
+const quietKinds = (changes: FileChange[]): DeltaKind[] =>
+  [...changes.some((change) => isTestFile(change.path)) ? ["test" as const] : [], ...changes.some((change) => isChangelog(change.path)) ? ["changelog" as const] : []];
+
 export function quietStep(reader: CommitReader, commit: string): QuietStep | undefined {
   const parents = reader.parents(commit);
   if (parents?.length !== 1) return undefined;
   const parent = parents[0]!;
   const changes = reader.changes(parent, commit);
   if (!changes?.length) return undefined;
+  if (changes.every(quietChange) && !testImportedByCode(reader, commit, changes)) return { parent, kinds: quietKinds(changes) };
   const reverted = revertedPrCommit(reader, commit, parent, changes);
-  if (reverted) return { parent, kinds: ["revert"], cancels: reverted };
-  if (!changes.every(quietChange)) return undefined;
-  if (changes.some((change) => importedByCode(reader, commit, change.path))) return undefined;
-  return { parent, kinds: ["test"] };
+  return reverted ? { parent, kinds: ["revert"], cancels: reverted } : undefined;
 }
 
 export function testOnlyRange(reader: CommitReader, from: string, to: string) {
   const changes = reader.changes(from, to);
-  return Boolean(changes?.length) && changes!.every(quietChange) && !changes!.some((change) => importedByCode(reader, to, change.path));
+  return Boolean(changes?.length) && changes!.every(testChange) && !testImportedByCode(reader, to, changes!);
 }
 
-const kindReasons: Record<DeltaKind, string> = { test: "test-only delta", revert: "revert of a PR commit", unchanged: "unchanged tree" };
+export function revertsIn(reader: CommitReader, from: string, to: string) {
+  const reverts: { revert: string; reverted: string }[] = [];
+  const undone = new Set<string>();
+  let commit: string | undefined = to;
+  for (let steps = 0; commit && steps < walkLimit && !reader.isAncestor(commit, from); steps++) {
+    const parents = reader.parents(commit);
+    const parent = parents?.length === 1 ? parents[0]! : undefined;
+    const changes = parent && !undone.has(commit) && revertedBy(reader, commit) ? reader.changes(parent, commit) : undefined;
+    const reverted = parent && changes?.length ? revertedPrCommit(reader, commit, parent, changes) : undefined;
+    if (reverted) { reverts.unshift({ revert: commit, reverted: reverted.commit }); undone.add(reverted.commit); }
+    commit = parents?.[0];
+  }
+  return reverts;
+}
+
+export type CarryBreak = { commit: string; why: string };
+
+const walkLimit = 500;
+const short = (commit: string) => commit.slice(0, 12);
+const listed = (paths: string[]) => paths.length > 3 ? `${paths.slice(0, 3).join(", ")} and ${paths.length - 3} more` : paths.join(", ");
+const revertedBy = (reader: CommitReader, commit: string) => /^This reverts commit ([0-9a-f]{40})\b/m.exec(reader.message(commit) ?? "")?.[1];
+
+function whyNotQuiet(reader: CommitReader, commit: string, parent: string) {
+  const reverted = revertedBy(reader, commit);
+  if (reverted) return reader.inBase(reverted) ? `a revert of ${short(reverted)}, a commit of the base, not of the PR` : `a revert of ${short(reverted)} that is not exact: it does not undo that commit file for file`;
+  const changes = reader.changes(parent, commit) ?? [];
+  if (!changes.length) return "a commit that changes no file";
+  const code = changes.filter((change) => !isTestFile(change.path) && !isChangelog(change.path)).map((change) => change.path);
+  if (code.length) return `a change to a non-test file: ${listed(code)}`;
+  const odd = changes.filter((change) => !quietChange(change)).map((change) => change.path);
+  if (odd.length) return `a change to the mode or type of a test file: ${listed(odd)}`;
+  for (const { path } of changes.filter((change) => isTestFile(change.path))) {
+    const importer = codeImporter(reader, commit, path);
+    if (importer) return `a change to a test that code imports: ${path}, imported by ${importer}`;
+  }
+  return "a change the gate does not count as test-only";
+}
+
+function firstReviewed(reader: CommitReader, start: string, reviewed: Set<string>) {
+  let commit: string | undefined = start;
+  for (let steps = 0; commit && !reviewed.has(commit); steps++) commit = steps < walkLimit ? reader.parents(commit)?.[0] : undefined;
+  return commit;
+}
+
+export function carryBreaks(reader: CommitReader, start: string, reviewed: Set<string>, restored: (commit: string) => boolean) {
+  const from = firstReviewed(reader, start, reviewed);
+  const breaks: CarryBreak[] = [];
+  if (!from) return { from, breaks };
+  const cancelled = new Map<string, string>();
+  const broken = (commit: string, why: string) => breaks.push({ commit, why });
+  let commit: string | undefined = start;
+  while (commit && commit !== from && !(cancelled.size === 0 && restored(commit))) {
+    const undone = cancelled.get(commit);
+    if (undone) { cancelled.delete(commit); commit = undone; continue; }
+    const parents: string[] = reader.parents(commit) ?? [];
+    const step = quietStep(reader, commit);
+    if (step?.cancels && from && reader.isAncestor(step.cancels.commit, from)) broken(commit, `a revert of ${short(step.cancels.commit)}, which the last read already covered, so it brings back code no read checked`);
+    else if (step?.cancels) cancelled.set(step.cancels.commit, step.cancels.parent);
+    else if (!step && parents[0]) broken(commit, whyNotQuiet(reader, commit, parents[0]));
+    commit = parents[0];
+  }
+  return { from, breaks };
+}
+
+const kindReasons: Record<DeltaKind, string> = { test: "test-only delta", changelog: "changelog-only delta", revert: "revert of a PR commit", unchanged: "unchanged tree" };
 export const quietReason = (kinds: Iterable<DeltaKind>) => [...new Set(kinds)].map((kind) => kindReasons[kind]).join(" and ");
 
 export function parseRawDiff(output: string): FileChange[] | undefined {
@@ -109,6 +185,7 @@ export function gitCommitReader(run: Run, baseRefs: () => string[]): CommitReade
       if (result.code !== 0) return undefined;
       return result.stdout.split("\0").filter(Boolean).map((hit) => hit.slice(commit.length + 1));
     },
+    fileText: (commit, path) => output(["git", "cat-file", "blob", `${commit}:${path}`]),
     isAncestor: (ancestor, commit) => run(["git", "merge-base", "--is-ancestor", ancestor, commit]).code === 0,
     message: (commit) => output(["git", "log", "-1", "--format=%B", commit]),
     inBase: (commit) => {

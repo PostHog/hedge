@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { credentialClaims, fingerprintOf, issueCredential } from "./credential.ts";
 import { reactionAdded } from "./fake-slack.ts";
-import { connectPairedHub, createHubKeys, signNonce, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
+import { sweepIntervalMs } from "./router.ts";
+import { connectPairedHub, createHubKeys, credentialFor, signNonce, startTestRouter, TestHub, type TestRouter } from "./test-hub.ts";
 
 const started: TestRouter[] = [];
-const router = async () => {
-  const one = await startTestRouter();
+const router = async (settings?: Parameters<typeof startTestRouter>[0]) => {
+  const one = await startTestRouter(settings);
   started.push(one);
   return one;
 };
@@ -14,6 +15,9 @@ afterEach(() => {
 });
 
 const day = 24 * 60 * 60_000;
+const from = (address: string) => ({ "x-forwarded-for": address });
+const upgrade = { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": Buffer.from("sixteen byte key").toString("base64") };
+const hubStatus = (one: TestRouter, address?: string) => fetch(new URL("/hub", one.router.url), { headers: { ...upgrade, ...(address ? from(address) : {}) } });
 const person = { team: "T0000000001", user: "U0000000001" };
 
 describe("a hub reconnects with its credential", () => {
@@ -67,7 +71,7 @@ describe("a hub reconnects with its credential", () => {
     expect((await hub.closed).code).toBe(1008);
   });
 
-  test("a proof that arrives after the minute is refused, even before the sweep runs", async () => {
+  test("a proof that arrives after its ten seconds is refused, even before the sweep runs", async () => {
     const one = await router();
     const { credential, hub: owner } = await connectPairedHub(one, person);
     await owner.close();
@@ -75,7 +79,7 @@ describe("a hub reconnects with its credential", () => {
     const late = await TestHub.connect(one.router.url, owner.keys);
     late.send({ type: "hello", credential, signingKey: owner.keys.signingKey });
     const challenge = await late.nextOf("challenge");
-    one.clock.advance(61_000);
+    one.clock.advance(10_000);
     late.send({ type: "proof", signature: await signNonce(owner.keys, challenge.nonce) });
     expect(late.next()).rejects.toThrow("1008");
     expect((await late.closed).code).toBe(1008);
@@ -85,51 +89,77 @@ describe("a hub reconnects with its credential", () => {
     const one = await router();
     const keys = await createHubKeys();
     const credential = issueCredential(one.credentialKey, credentialClaims({ ...person, fingerprint: fingerprintOf(keys.signingKey), generation: 1 }, one.clock.now()));
-    one.clock.advance(90 * day - 10_000);
+    one.clock.advance(90 * day - 5_000);
     const hub = await TestHub.connect(one.router.url, keys);
     hub.send({ type: "hello", credential, signingKey: keys.signingKey });
     const challenge = await hub.nextOf("challenge");
-    one.clock.advance(20_000);
+    one.clock.advance(6_000);
     hub.send({ type: "proof", signature: await signNonce(keys, challenge.nonce) });
     expect(await hub.next()).toEqual({ type: "re-pair" });
     expect((await hub.closed).code).toBe(1000);
   });
 
   test("past 100 unproven sockets the router refuses another", async () => {
-    const one = await router();
-    const pending = await Promise.all(Array.from({ length: 100 }, () => TestHub.connect(one.router.url)));
-    const upgrade = { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": Buffer.from("sixteen byte key").toString("base64") };
-    expect((await fetch(new URL("/hub", one.router.url), { headers: upgrade })).status).toBe(503);
+    const one = await router({ clientAddressHeader: "x-forwarded-for" });
+    const pending = await Promise.all(Array.from({ length: 100 }, (_, index) => TestHub.connect(one.router.url, undefined, from(`203.0.113.${Math.floor(index / 5)}`))));
+    expect((await hubStatus(one, "198.51.100.1")).status).toBe(503);
     await pending[0]?.close();
-    const after = await TestHub.connect(one.router.url);
+    const after = await TestHub.connect(one.router.url, undefined, from("198.51.100.1"));
     await Promise.all([after, ...pending].map((hub) => hub.close()));
   });
 
-  test("a handshake past its minute gets no challenge, even before the sweep runs", async () => {
+  test("one source holds at most 5 unproven sockets, while another source and a paired hub still get in", async () => {
+    const one = await router({ clientAddressHeader: "x-forwarded-for" });
+    const held = await Promise.all(Array.from({ length: 5 }, () => TestHub.connect(one.router.url, undefined, from("203.0.113.10"))));
+    expect((await hubStatus(one, "203.0.113.10")).status).toBe(503);
+    expect((await hubStatus(one, "203.0.113.11")).status).toBe(101);
+    const { first } = await connectPairedHub(one, person);
+    expect(first).toEqual({ type: "ready", claims: true, writes: true });
+    await held[0]?.close();
+    const after = await TestHub.connect(one.router.url, undefined, from("203.0.113.10"));
+    await Promise.all([after, ...held].map((hub) => hub.close()));
+  });
+
+  test("a proved socket no longer counts toward its source's 5 unproven sockets", async () => {
+    const one = await router({ clientAddressHeader: "x-forwarded-for" });
+    const hubs: TestHub[] = [];
+    for (let index = 0; index < 5; index += 1) {
+      const hub = await TestHub.connect(one.router.url, undefined, from("203.0.113.10"));
+      expect((await hub.reconnect(credentialFor(one, { ...person, user: `U00000000${10 + index}` }, hub.keys))).type).toBe("ready");
+      hubs.push(hub);
+    }
+    const sixth = await TestHub.connect(one.router.url, undefined, from("203.0.113.10"));
+    await Promise.all([sixth, ...hubs].map((hub) => hub.close()));
+  });
+
+  test("a handshake past its ten seconds gets no challenge, even before the sweep runs", async () => {
     const one = await router();
     one.clock.advance(1_000);
     const { credential, hub: owner } = await connectPairedHub(one, person);
     await owner.close();
     const late = await TestHub.connect(one.router.url, owner.keys);
-    one.clock.advance(60_000);
+    one.clock.advance(10_000);
     late.send({ type: "hello", credential, signingKey: owner.keys.signingKey });
     expect(late.next()).rejects.toThrow("1008");
     expect((await late.closed).code).toBe(1008);
   });
 
-  test("a handshake past its minute frees its slot for a new socket, even before the sweep runs", async () => {
+  test("a handshake past its ten seconds frees its slot for a new socket, even before the sweep runs", async () => {
     const one = await router();
     one.clock.advance(1_000);
-    const pending = await Promise.all(Array.from({ length: 100 }, () => TestHub.connect(one.router.url)));
-    one.clock.advance(60_000);
+    const pending = await Promise.all(Array.from({ length: 5 }, () => TestHub.connect(one.router.url)));
+    expect((await hubStatus(one)).status).toBe(503);
+    one.clock.advance(9_999);
+    expect((await hubStatus(one)).status).toBe(503);
+    one.clock.advance(1);
     const fresh = await TestHub.connect(one.router.url);
     await Promise.all([fresh, ...pending].map((hub) => hub.close()));
   });
 
-  test("a socket that does not prove itself within a minute is closed", async () => {
+  test("a socket that does not prove itself within ten seconds is closed at the next sweep", async () => {
     const one = await router();
     const hub = await TestHub.connect(one.router.url);
-    one.clock.advance(60_000);
+    one.clock.advance(sweepIntervalMs);
     expect((await hub.closed).code).toBe(1008);
   });
 });

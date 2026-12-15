@@ -9,6 +9,7 @@ const tools = {
   draft: tool("slack_send_message_draft", "Leaves an unsent draft."),
   read: tool("slack_read_thread", "Reads a thread."),
   canvas: tool("slack_create_canvas", "Creates a canvas."),
+  canvasEdit: tool("slack_update_canvas", "Updates a canvas."),
   react: tool("slack_add_reaction", "Adds a reaction."),
   other: { name: "gmail.read_email", description: "Reads mail.", inputSchema: { type: "object" } },
 };

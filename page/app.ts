@@ -423,6 +423,16 @@ function addressedTarget() {
   }
 }
 
+function faqAnswers() {
+  if (!document.querySelector("details.faq")) return;
+  const openAddressed = () => {
+    const target = addressedTarget();
+    if (target instanceof HTMLDetailsElement) target.open = true;
+  };
+  openAddressed();
+  window.addEventListener("hashchange", openAddressed);
+}
+
 const addressedStep = () => addressedTarget()?.closest<HTMLElement>("li.step") ?? document.querySelector<HTMLElement>("li.step");
 
 function copyButtons() {
@@ -790,3 +800,4 @@ packFilters();
 copyButtons();
 selectLinks();
 linksFromDisk();
+faqAnswers();

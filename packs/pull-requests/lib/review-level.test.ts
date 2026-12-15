@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { localLedger, type DecisionState, type GateResult } from "./decision-ledger.ts";
-import { checkout, cleanFixtures, fakeModel, graded, hubAt, inMode, ledgerDecisions, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, fakeModel, graded, hubAt, inMode, ledgerDecisions, strand, type Checkout } from "./proof-testing.ts";
 import { derivedLevel, reviewLevel } from "./review-level.ts";
 
 afterEach(cleanFixtures);
@@ -52,7 +52,7 @@ test("hedge proof level derives the level from the merge-risk grade and the Tier
   expect((await levelOf(graded("non-critical", "low"))).output).toBe("Review level: low (derived: merge-risk grade low, Tier non-critical)");
   expect((await levelOf(graded("non-critical", "none"))).output).toBe("Review level: low (derived: merge-risk grade none, Tier non-critical)");
   expect((await levelOf(graded("non-critical", "medium"))).output).toBe("Review level: medium (derived: merge-risk grade medium, Tier non-critical)");
-  expect((await levelOf(graded("critical (b)", "low"))).output).toBe("Review level: high (derived: merge-risk grade low, Tier critical)");
+  expect((await levelOf(graded("critical (b)", "low"))).output).toBe("Review level: high with a danger read (derived: merge-risk grade low, Tier critical)");
   expect((await levelOf(graded("non-critical", "high"))).output).toBe("Review level: high (derived: merge-risk grade high, Tier non-critical)");
   const ungraded = await levelOf("Greets new members. Merge risk: low.");
   expect(ungraded).toEqual({ code: 1, output: "Review level: ungraded: the PR body has no merge-risk callout" });
@@ -197,10 +197,10 @@ test("a spelling of the repository that cannot be listed fails the level, and ne
   finally { chmodSync(hidden, 0o700); }
 });
 
-function firstReadElsewhere(pr: Checkout, level: string) {
+function firstReadElsewhere(pr: Checkout, level: string, user = false) {
   const round = join(pr.pullRequest, "reviews/final-1");
   mkdirSync(round, { recursive: true });
-  writeFileSync(join(round, "round.json"), JSON.stringify({ startedAt: "2026-10-25T11:00:00.000Z", pin: { level, source: "derived: merge-risk grade high, Tier non-critical" } }));
+  writeFileSync(join(round, "round.json"), JSON.stringify({ startedAt: "2026-10-25T11:00:00.000Z", pin: { level, source: "derived: merge-risk grade high, Tier non-critical", ...user ? { user: true } : {} } }));
 }
 
 test("a first read that another command reserves while a review resolves its level wins, and the review fails", async () => {
@@ -210,22 +210,13 @@ test("a first read that another command reserves while a review resolves its lev
   otherHub.state.afterRead = () => { firstReadElsewhere(other.pr, "high"); };
   await expect(other.pr.hedge("review")).rejects.toThrow("The review level of example/product#42 is high now: another command set or pinned it while this one resolved medium");
   expect(existsSync(join(other.pr.pullRequest, "reviews/1"))).toBe(false);
-
-  const third = await pullRequestAt(graded("non-critical", "medium"));
-  const thirdHub = hubAt(third.pr);
-  inMode(third.pr, "auto");
-  const set = { type: "decide", decision: { id: "d-raced", at: "2026-10-25T11:59:00.000Z", class: "review", mark: "🤖", question: "Which review level does example/product#42 get?", answer: "high", rejected: "Keep medium", reason: "set while the review ran", scope: { prs: ["example/product#42"] }, where: { thread: "t", machine: "m" } } };
-  thirdHub.state.afterRead = () => { appendFileSync(join(thirdHub.remote, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify(set)}\n`); thirdHub.state.afterRead = undefined; };
-  await expect(third.pr.hedge("review")).rejects.toThrow("The review level of example/product#42 is high now: another command set or pinned it while this one resolved medium");
-  expect(existsSync(join(third.pr.pullRequest, "reviews/1"))).toBe(false);
 });
 
 test("a user's level set to the derived level while a review resolves it fails the review, so the pin never drops who set it", async () => {
   const { pr } = await pullRequestAt(graded("non-critical", "medium"));
   const hub = hubAt(pr);
   inMode(pr, "auto");
-  const set = { type: "decide", decision: { id: "d-raced", at: "2026-10-25T11:59:00.000Z", class: "review", mark: "👤", question: "Which review level does example/product#42 get?", answer: '2026-10-25 "medium"', scope: { prs: ["example/product#42"] }, where: { thread: "t", message: "request-1:0", machine: "m" } } };
-  hub.state.afterRead = () => { appendFileSync(join(hub.remote, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify(set)}\n`); hub.state.afterRead = undefined; };
+  hub.state.afterRead = () => { hub.state.afterRead = undefined; firstReadElsewhere(pr, "medium", true); };
   await expect(pr.hedge("review")).rejects.toThrow("The review level of example/product#42 is medium, set by the user, now: another command set or pinned it while this one resolved medium");
   expect(jsonLine((await pr.hedge("review")).output)).toMatchObject({ round: 1 });
 });
@@ -250,81 +241,56 @@ test("a level set voids a pass at a head pushed while it records the level", asy
   const hub = hubAt(pr);
   inMode(pr, "auto");
   const moved = "c".repeat(40);
-  const hubLedger = join(hub.remote, ".local/state/hedge/decisions.jsonl");
-  const events = () => readFileSync(hubLedger, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const events = () => hub.lines().map((line) => JSON.parse(line));
   hub.state.afterAppend = () => {
     if (!events().some((event) => event.type === "decide")) return;
     hub.state.afterAppend = undefined;
     pr.githubHead(moved);
-    appendFileSync(hubLedger, `${JSON.stringify({ type: "gate", repository: "example/product", pr: 42, commit: moved, passed: true, machine: "box", at: "2026-10-25T11:59:00.000Z" })}\n`);
+    hub.append({ type: "gate", repository: "example/product", pr: 42, commit: moved, passed: true, machine: "box", at: "2026-10-25T11:59:00.000Z" });
   };
   expect((await pr.hedge("level", "set", "low", "--reason", "seam check")).code).toBe(0);
   expect(events().filter((event) => event.type === "gate" && event.commit === moved).at(-1)).toMatchObject({ passed: false });
 });
 
-test("a level set voids the gate pass before it records the level, so a hub that drops the next write leaves no level beside an old pass", async () => {
-  const { pr } = await pullRequestAt(graded("non-critical", "medium"));
-  const hub = hubAt(pr);
-  inMode(pr, "auto");
-  hub.state.afterAppend = () => { hub.state.hub = "drops appends"; };
-  await expect(pr.hedge("level", "set", "low", "--reason", "seam check")).rejects.toThrow("Not recorded");
-  expect((await pr.hedge("level")).output).toBe("Review level: medium (derived: merge-risk grade medium, Tier non-critical)");
-});
-
-test("at review level low the first read is one combined lens, base budget is 3 reads, and past it --agent runs up to 2 narrow final reads while --override also works", async () => {
+test("at review level low the first read is one combined lens, the cap is 2 reads, and only the user's --override runs a read past it", async () => {
   const { pr, reviewer } = await pullRequestAt(graded("non-critical", "low"));
   const { started, reviewed } = await panel(pr);
   expect(started.output.split("\n")[0]).toBe("Review level: low (derived: merge-risk grade low, Tier non-critical)");
   expect(jsonLine(started.output).lenses).toEqual([{ name: "combined", family: "gpt" }]);
   const second = await fixThenRead(pr, reviewer, reviewed, 1, major("greet 1"));
   expect(second.result.code).toBe(0);
-  const third = await fixThenRead(pr, reviewer, second.reviewed, 2, major("greet 2"));
-  expect(third.result.code).toBe(0);
 
-  await pr.commit("feature.ts", "greet 3\n");
-  const fourth = ["review", "--scope", "final", "--base", third.reviewed];
-  await expect(pr.hedge(...fourth)).rejects.toThrow("The review budget of 3 reads at review level low is spent");
-  await expect(pr.hedge(...fourth)).rejects.toThrow(knownIssuesStep);
-  reviewer.answer(clean);
-  expect((await pr.hedge(...fourth, "--agent", "one more read")).code).toBe(0);
-  const fifthBase = await pr.git("rev-parse", "HEAD");
-  await pr.commit("feature.ts", "greet 4\n");
-  expect((await pr.hedge("review", "--scope", "final", "--base", fifthBase, "--agent", "second delta read")).code).toBe(0);
-  const sixthBase = await pr.git("rev-parse", "HEAD");
-  await pr.commit("feature.ts", "greet 5\n");
-  await expect(pr.hedge("review", "--scope", "final", "--base", sixthBase, "--agent", "past ceiling")).rejects.toThrow("The review ceiling of 5 reads (3 base + 2 post-stage final reads) at review level low is spent");
+  await pr.commit("feature.ts", "greet 2\n");
+  const third = ["review", "--scope", "final", "--base", second.reviewed];
+  await expect(pr.hedge(...third)).rejects.toThrow("The review budget of 2 reads at review level low is spent");
+  await expect(pr.hedge(...third)).rejects.toThrow(knownIssuesStep);
   pr.choose("Run one more round");
-  expect((await pr.hedge("review", "--scope", "final", "--base", sixthBase, "--override", override)).code).toBe(0);
+  expect((await pr.hedge(...third, "--override", override)).code).toBe(0);
   writeFileSync(join(pr.repository, "responses.md"), "1. known: listed under Known issues\n");
   expect((await pr.hedge("respond", "--round", "final-2", "responses.md")).code).toBe(0);
 });
 
-test("at review level medium the panel runs three lenses, a clean read counts, base budget is 4 reads, and --agent caps at 6", async () => {
+test("at review level medium the panel runs three lenses, a clean read counts, and the cap is 3 reads", async () => {
   const { pr, reviewer } = await pullRequestAt(graded("non-critical", "medium"));
   const { started, reviewed } = await panel(pr);
   expect(jsonLine(started.output).lenses.map(({ name }: { name: string }) => name)).toEqual(["correctness", "risk", "fresh-eyes"]);
   let base = (await fixThenRead(pr, reviewer, reviewed, 1, clean)).reviewed;
   base = (await fixThenRead(pr, reviewer, base, 2, major("greet 2"))).reviewed;
-  base = (await fixThenRead(pr, reviewer, base, 3, clean)).reviewed;
   await pr.commit("feature.ts", "greet four\n");
-  await expect(pr.hedge("review", "--scope", "final", "--base", base)).rejects.toThrow("The review budget of 4 reads at review level medium is spent");
-  base = (await fixThenRead(pr, reviewer, base, 4, clean, "--agent", "read 5")).reviewed;
-  base = (await fixThenRead(pr, reviewer, base, 5, clean, "--agent", "read 6")).reviewed;
-  await pr.commit("feature.ts", "greet seven\n");
-  await expect(pr.hedge("review", "--scope", "final", "--base", base, "--agent", "read 7")).rejects.toThrow("The review ceiling of 6 reads (4 base + 2 post-stage final reads) at review level medium is spent");
+  await expect(pr.hedge("review", "--scope", "final", "--base", base)).rejects.toThrow("The review budget of 3 reads at review level medium is spent");
 });
 
 test("at review level high the panel adds the security lens, and the PR is done at its first clean read", async () => {
   const { pr, reviewer } = await pullRequestAt(graded("non-critical", "high"));
   const { started, reviewed } = await panel(pr);
-  expect(jsonLine(started.output).lenses.map(({ name }: { name: string }) => name)).toEqual(["fresh-eyes", "correctness", "risk", "design", "anti-overengineering", "security"]);
+  expect(jsonLine(started.output).lenses.map(({ name }: { name: string }) => name)).toEqual(["fresh-eyes", "correctness", "risk", "security"]);
   const base = (await fixThenRead(pr, reviewer, reviewed, 1, major("greet 1"))).reviewed;
   const last = await fixThenRead(pr, reviewer, base, 2, clean);
   expect(last.result.code).toBe(0);
   expect((await pr.hedge("gate")).code).toBe(0);
   await expect(pr.hedge("review", "--scope", "fixes", "--base", last.reviewed)).rejects.toThrow("found no bug in production code that the PR introduced, so the review loop stops");
   writeFileSync(join(pr.repository, "responses.md"), "1. known: listed under Known issues\n");
-  await expect(pr.hedge("respond", "--round", "final-1", "responses.md")).rejects.toThrow("Answer a finding \"known\" only once the review budget of 5 reads at review level high is spent; 3 ran");
+  expect((await pr.hedge("respond", "--round", "final-1", "responses.md")).code).toBe(0);
 });
 
 function germanGit(pr: Checkout) {
@@ -348,42 +314,14 @@ test.each([["", "plain"], [" with Git's colour forced on", "coloured"], [" under
 
   const fixed = await fixThenRead(pr, reviewer, merged, 2, clean);
   expect(fixed.result.code).toBe(0);
-  const third = await fixThenRead(pr, reviewer, fixed.reviewed, 3, clean);
-  expect(third.result.code).toBe(0);
-  await pr.commit("feature.ts", "greet 4\n");
-  await expect(pr.hedge("review", "--scope", "final", "--base", third.reviewed)).rejects.toThrow("The review budget of 3 reads at review level low is spent");
-});
-
-test("at review level low the panel still runs after author reads spent the budget, and past the agent ceiling --agent is refused", async () => {
-  const { pr, reviewer } = await pullRequestAt(graded("non-critical", "low"));
-  reviewer.answer(clean);
-  expect((await pr.hedge("review-start", "--scope", "full")).code).toBe(0);
-  writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
-  expect((await pr.hedge("review-finish", "--round", "1", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
-  let base = await pr.git("rev-parse", "HEAD");
-  for (const read of [1, 2]) {
-    await pr.commit("feature.ts", `greet ${read}\n`);
-    expect((await pr.hedge("review-start", "--scope", "final", "--base", base)).code).toBe(0);
-    expect((await pr.hedge("review-finish", "--round", `final-${read}`, "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
-    base = await pr.git("rev-parse", "HEAD");
-  }
-
-  const started = await pr.hedge("review");
-  expect(jsonLine(started.output)).toMatchObject({ round: 2, lenses: [{ name: "combined", family: "gpt" }] });
-  expect((await pr.hedge("review", "--wait", "--round", "2")).code).toBe(0);
-  let reviewed = await pr.git("rev-parse", "HEAD");
   await pr.commit("feature.ts", "greet 3\n");
-  expect((await pr.hedge("review", "--scope", "final", "--base", reviewed, "--agent", "one delta read")).code).toBe(0);
-  reviewed = await pr.git("rev-parse", "HEAD");
-  await pr.commit("feature.ts", "greet 4\n");
-  await expect(pr.hedge("review", "--scope", "final", "--base", reviewed, "--agent", "one more")).rejects.toThrow("The review ceiling of 5 reads (3 base + 2 post-stage final reads) at review level low is spent");
+  await expect(pr.hedge("review", "--scope", "final", "--base", fixed.reviewed)).rejects.toThrow("The review budget of 2 reads at review level low is spent");
 });
 
 test("at the cap a conflict merge followed by a clean merge of the base still gets its own read", async () => {
   const { pr, reviewer } = await pullRequestAt(graded("non-critical", "low"));
   const { reviewed } = await panel(pr);
-  const first = await fixThenRead(pr, reviewer, reviewed, 1, clean);
-  const fixed = await fixThenRead(pr, reviewer, first.reviewed, 2, clean);
+  const fixed = await fixThenRead(pr, reviewer, reviewed, 1, clean);
   await pr.advanceBase("feature.ts", "hello\n");
   await pr.git("merge", "-q", "-m", "Merge main", "refs/remotes/origin/main").catch(() => undefined);
   writeFileSync(join(pr.repository, "feature.ts"), "greet and hello\n");
@@ -405,10 +343,9 @@ test("a merge of the base without a conflict, with an edit made before its commi
   await pr.git("commit", "-q", "--no-edit");
   reviewer.answer(clean);
   expect((await pr.hedge("review", "--scope", "final", "--base", reviewed)).code).toBe(0);
-  const second = await fixThenRead(pr, reviewer, await pr.git("rev-parse", "HEAD"), 2, clean);
-  expect(second.result.code).toBe(0);
-  await pr.commit("feature.ts", "greet 3\n");
-  await expect(pr.hedge("review", "--scope", "final", "--base", second.reviewed)).rejects.toThrow("The review budget of 3 reads at review level low is spent");
+  const merged = await pr.git("rev-parse", "HEAD");
+  await pr.commit("feature.ts", "greet 2\n");
+  await expect(pr.hedge("review", "--scope", "final", "--base", merged)).rejects.toThrow("The review budget of 2 reads at review level low is spent");
 });
 
 test("the merge card and the receipt carry the review level, the reads and the minutes since the PR opened", async () => {
@@ -438,10 +375,11 @@ test("a pin held only by a final read the CLI dropped still holds the level", as
   pr.env.HEDGE_PROOF_REVIEWER = working;
   pr.pullRequestState({ body: graded("non-critical", "high") });
   await pr.commit("feature.ts", "greet 2\n");
-  hubAt(pr, "drops appends");
   pr.choose("Run one more round");
 
-  await expect(pr.hedge("review-start", "--scope", "final", "--base", reviewed, "--override", override)).rejects.toThrow("Not recorded");
+  const started = await pr.hedge("review-start", "--scope", "final", "--base", reviewed, "--override", override);
+  expect(started.code).toBe(0);
+  strand(pr, JSON.parse(started.output).id);
   await pr.commit("feature.ts", "greet 3\n");
   reviewer.answer(clean);
 

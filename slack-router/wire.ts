@@ -1,5 +1,7 @@
 import type { EphemeralPart, PostLink } from "./slack-text.ts";
 
+export const markLifetimeMs = 25 * 60 * 60_000;
+
 export type SignInFailure = "declined" | "slackBusy" | "slackSlow" | "slackUnconfirmed" | "notAllowed" | "otherScopes" | "unsealable";
 
 export const codeTries = 5;
@@ -25,12 +27,12 @@ export type SealedToken = { epk: string; iv: string; ciphertext: string };
 
 export type HubRegistration = { signingKey: string; encryptionKey: string; label: string };
 
-export const botReactions = ["eyes", "hourglass_flowing_sand", "white_check_mark"] as const;
+export const botReactions = ["eyes", "brain", "hourglass_flowing_sand", "white_check_mark"] as const;
 export type BotReaction = (typeof botReactions)[number];
 export const agentReactions = ["wave", "thinking_face", "mag", "wrench", "rocket", "tada", "sparkles", "bulb", "memo", "warning"] as const;
 export type AgentReaction = (typeof agentReactions)[number];
-export type WriteAction = { action: "react"; emoji: BotReaction } | { action: "unreact"; emoji: BotReaction } | { action: "ephemeral"; parts: EphemeralPart[]; muteButton?: true; broadcastButton?: true } | { action: "post"; text: string; link?: PostLink; broadcast?: true };
-export type AgentWriteAction = { action: "agent-react"; emoji: AgentReaction } | { action: "status"; statusKey: string; text: string; link?: PostLink } | { action: "unmute"; unmuteKey: string } | { action: "edit"; ts: string; text: string; link?: PostLink };
+export type WriteAction = { action: "react"; emoji: BotReaction } | { action: "unreact"; emoji: BotReaction } | { action: "ephemeral"; parts: EphemeralPart[]; muteButton?: true; broadcastButton?: true; revokeButton?: true } | { action: "post"; text: string; link?: PostLink; broadcast?: true; retireStatusKey?: string; threadTs?: string };
+export type AgentWriteAction = { action: "agent-react"; emoji: AgentReaction } | { action: "status"; statusKey: string; text: string; link?: PostLink } | { action: "retire-status"; statusKey: string } | { action: "unmute"; unmuteKey: string } | { action: "edit"; ts: string; text: string; link?: PostLink };
 export type RouterWriteAction = WriteAction | AgentWriteAction;
 export type WriteErrorCode = "denied" | "not_in_channel" | "rate_limited" | "invalid" | "unavailable";
 export type WriteFrame = { type: "write"; requestId: string; id: string; write?: RouterWriteAction };
@@ -38,10 +40,11 @@ export type UserPermissions = { visibleReplies: boolean };
 export type ThreadOption = { value: string; label: string };
 export const threadOptionLimits = { options: 100, value: 150, label: 75 };
 export const hubFrameBytesLimit = 160 * 1024;
+const writeTextLimit = 12_000;
 export type Written = { ok: true; ts?: string } | { ok: false; code: WriteErrorCode; message?: string; unknown?: true };
 
 export type HubToRouter =
-  | { type: "hello"; credential: string; signingKey: string; writes?: true; shortcuts?: true; threadMute?: true; replyEdit?: true; broadcast?: true }
+  | { type: "hello"; credential: string; signingKey: string; writes?: true; shortcuts?: true; threadMute?: true; replyEdit?: true; broadcast?: true; statusRetire?: true; allowTargets?: true; channelThreads?: true }
   | { type: "hello"; register: HubRegistration }
   | { type: "proof"; signature: string }
   | { type: "code"; code: string }
@@ -55,12 +58,12 @@ export type RouterToHub =
   | { type: "registered"; signInUrl: string; expiresAt: string }
   | { type: "code-refused"; triesLeft: number; ended?: SignInFailure; pending?: true }
   | { type: "paired"; team: string; user: string; token: SealedToken; credential: string }
-  | { type: "ready"; claims?: true; writes?: true; agentReactions?: true; status?: true; threadMute?: true; shortcuts?: true; replyEdit?: true; broadcast?: true }
+  | { type: "ready"; claims?: true; writes?: true; agentReactions?: true; status?: true; threadMute?: true; shortcuts?: true; replyEdit?: true; broadcast?: true; statusRetire?: true; allowTargets?: true; channelThreads?: true }
   | { type: "renewed"; credential: string }
   | { type: "event"; id: string; team: string; event: Record<string, unknown> }
   | { type: "claimed"; id: string; granted: boolean; retryable?: true }
   | { type: "permissions"; permissions: UserPermissions }
-  | { type: "list-threads"; requestId: string; query: string }
+  | { type: "list-threads"; requestId: string; query: string; replyableOnly?: true }
   | ({ type: "written"; requestId: string } & Written)
   | { type: "re-pair" }
   | { type: "superseded" };
@@ -80,6 +83,8 @@ export function fromBase64Url(text: string) {
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown, maxLength = 4096): value is string => typeof value === "string" && value.length > 0 && value.length <= maxLength;
+const unsafeInLabel = /["\p{Cc}\p{Cf}\u2028\u2029]/u;
+const isLabel = (value: unknown): value is string => isText(value, 100) && !unsafeInLabel.test(value);
 
 export function parseHubFrame(text: string): HubToRouter | undefined {
   let frame: unknown;
@@ -89,10 +94,10 @@ export function parseHubFrame(text: string): HubToRouter | undefined {
     return undefined;
   }
   if (!isRecord(frame)) return undefined;
-  if (frame.type === "hello" && isText(frame.credential) && isText(frame.signingKey)) return { type: "hello", credential: frame.credential, signingKey: frame.signingKey, ...(frame.writes === true ? { writes: true } : {}), ...(frame.shortcuts === true ? { shortcuts: true } : {}), ...(frame.threadMute === true ? { threadMute: true } : {}), ...(frame.replyEdit === true ? { replyEdit: true } : {}), ...(frame.broadcast === true ? { broadcast: true } : {}) };
+  if (frame.type === "hello" && isText(frame.credential) && isText(frame.signingKey)) return { type: "hello", credential: frame.credential, signingKey: frame.signingKey, ...(frame.writes === true ? { writes: true } : {}), ...(frame.shortcuts === true ? { shortcuts: true } : {}), ...(frame.threadMute === true ? { threadMute: true } : {}), ...(frame.replyEdit === true ? { replyEdit: true } : {}), ...(frame.broadcast === true ? { broadcast: true } : {}), ...(frame.statusRetire === true ? { statusRetire: true } : {}), ...(frame.allowTargets === true ? { allowTargets: true } : {}), ...(frame.channelThreads === true ? { channelThreads: true } : {}) };
   if (frame.type === "hello" && isRecord(frame.register)) {
     const { signingKey, encryptionKey, label } = frame.register;
-    if (isText(signingKey) && isText(encryptionKey) && isText(label, 100)) return { type: "hello", register: { signingKey, encryptionKey, label } };
+    if (isText(signingKey) && isText(encryptionKey) && isLabel(label)) return { type: "hello", register: { signingKey, encryptionKey, label } };
   }
   if (frame.type === "proof" && isText(frame.signature)) return { type: "proof", signature: frame.signature };
   if (frame.type === "code" && typeof frame.code === "string" && frame.code.length <= 200) return { type: "code", code: frame.code };
@@ -113,23 +118,28 @@ const controlCharacter = /[\u0000-\u001f\u007f-\u009f]/;
 const isOptionText = (value: unknown, maxLength: number): value is string => isText(value, maxLength) && value.isWellFormed() && !controlCharacter.test(value);
 const isThreadOption = (option: unknown): option is ThreadOption => isRecord(option) && Object.keys(option).length === 2 && isOptionText(option.value, threadOptionLimits.value) && isOptionText(option.label, threadOptionLimits.label);
 const isThreadOptions = (options: unknown): options is ThreadOption[] => Array.isArray(options) && options.length <= threadOptionLimits.options && options.every(isThreadOption) && new Set(options.map(({ value }) => value)).size === options.length;
+const isWriteText = (value: unknown): value is string => typeof value === "string" && value.length <= writeTextLimit;
 const isFlag = (value: unknown): value is true | undefined => value === undefined || value === true;
 const isOptionalLink = (link: unknown): link is PostLink | undefined => link === undefined || isPostLink(link);
 const isSlackTimestamp = (value: unknown): value is string => typeof value === "string" && /^\d{1,13}\.\d{6}$/.test(value);
+const isOptionalSlackTimestamp = (value: unknown): value is string | undefined => value === undefined || isSlackTimestamp(value);
 const editKeys = new Set(["type", "requestId", "id", "action", "ts", "text", "link"]);
-const postKeys = new Set(["type", "requestId", "id", "action", "text", "link", "broadcast"]);
-const ephemeralKeys = new Set(["type", "requestId", "id", "action", "parts", "muteButton", "broadcastButton"]);
+const isOptionalStatusKey = (value: unknown): value is string | undefined => value === undefined || isStatusKey(value);
+const retireStatusKeys = new Set(["type", "requestId", "id", "action", "statusKey"]);
+const postKeys = new Set(["type", "requestId", "id", "action", "text", "link", "broadcast", "retireStatusKey", "threadTs"]);
+const ephemeralKeys = new Set(["type", "requestId", "id", "action", "parts", "muteButton", "broadcastButton", "revokeButton"]);
 const hasOnly = (frame: Record<string, unknown>, keys: ReadonlySet<string>) => Object.keys(frame).every((key) => keys.has(key));
 const isEphemeralPart = (part: unknown): part is EphemeralPart => isRecord(part) && (Object.keys(part).length === 1 ? typeof part.text === "string" : isPostLink(part));
 
 function writeActionOf(frame: Record<string, unknown>): RouterWriteAction | undefined {
   if ((frame.action === "react" || frame.action === "unreact") && isBotReaction(frame.emoji)) return { action: frame.action, emoji: frame.emoji };
   if (frame.action === "agent-react" && isAgentReaction(frame.emoji)) return { action: "agent-react", emoji: frame.emoji };
-  if (frame.action === "status" && isStatusKey(frame.statusKey) && typeof frame.text === "string" && frame.link === undefined) return { action: "status", statusKey: frame.statusKey, text: frame.text };
-  if (frame.action === "status" && isStatusKey(frame.statusKey) && typeof frame.text === "string" && isPostLink(frame.link)) return { action: "status", statusKey: frame.statusKey, text: frame.text, link: frame.link };
-  if (frame.action === "ephemeral" && hasOnly(frame, ephemeralKeys) && Array.isArray(frame.parts) && frame.parts.every(isEphemeralPart) && isFlag(frame.muteButton) && isFlag(frame.broadcastButton)) return { action: "ephemeral", parts: frame.parts, ...(frame.muteButton ? { muteButton: true } : {}), ...(frame.broadcastButton ? { broadcastButton: true } : {}) };
+  if (frame.action === "status" && isStatusKey(frame.statusKey) && isWriteText(frame.text) && frame.link === undefined) return { action: "status", statusKey: frame.statusKey, text: frame.text };
+  if (frame.action === "status" && isStatusKey(frame.statusKey) && isWriteText(frame.text) && isPostLink(frame.link)) return { action: "status", statusKey: frame.statusKey, text: frame.text, link: frame.link };
+  if (frame.action === "retire-status" && hasOnly(frame, retireStatusKeys) && isStatusKey(frame.statusKey)) return { action: "retire-status", statusKey: frame.statusKey };
+  if (frame.action === "ephemeral" && hasOnly(frame, ephemeralKeys) && Array.isArray(frame.parts) && frame.parts.every(isEphemeralPart) && isFlag(frame.muteButton) && isFlag(frame.broadcastButton) && isFlag(frame.revokeButton)) return { action: "ephemeral", parts: frame.parts, ...(frame.muteButton ? { muteButton: true } : {}), ...(frame.broadcastButton ? { broadcastButton: true } : {}), ...(frame.revokeButton ? { revokeButton: true } : {}) };
   if (frame.action === "unmute" && isStatusKey(frame.unmuteKey)) return { action: "unmute", unmuteKey: frame.unmuteKey };
-  if (frame.action === "post" && hasOnly(frame, postKeys) && typeof frame.text === "string" && isOptionalLink(frame.link) && isFlag(frame.broadcast)) return { action: "post", text: frame.text, ...(frame.link ? { link: frame.link } : {}), ...(frame.broadcast ? { broadcast: true } : {}) };
-  if (frame.action === "edit" && hasOnly(frame, editKeys) && isSlackTimestamp(frame.ts) && typeof frame.text === "string" && isOptionalLink(frame.link)) return { action: "edit", ts: frame.ts, text: frame.text, ...(frame.link ? { link: frame.link } : {}) };
+  if (frame.action === "post" && hasOnly(frame, postKeys) && isWriteText(frame.text) && isOptionalLink(frame.link) && isFlag(frame.broadcast) && isOptionalStatusKey(frame.retireStatusKey) && isOptionalSlackTimestamp(frame.threadTs) && !(frame.broadcast && frame.threadTs !== undefined)) return { action: "post", text: frame.text, ...(frame.link ? { link: frame.link } : {}), ...(frame.broadcast ? { broadcast: true } : {}), ...(frame.retireStatusKey ? { retireStatusKey: frame.retireStatusKey } : {}), ...(frame.threadTs !== undefined ? { threadTs: frame.threadTs } : {}) };
+  if (frame.action === "edit" && hasOnly(frame, editKeys) && isSlackTimestamp(frame.ts) && isWriteText(frame.text) && isOptionalLink(frame.link)) return { action: "edit", ts: frame.ts, text: frame.text, ...(frame.link ? { link: frame.link } : {}) };
   return undefined;
 }

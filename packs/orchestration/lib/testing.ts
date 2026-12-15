@@ -38,7 +38,7 @@ export function linkedTools(threads: LinkedThreadFixture[]): ToolHandler {
     if (name === "t3_project_list") return { projects: [{ id: "project-linked", title: "Linked project" }], nextCursor: null };
     if (name === "t3_thread_list") {
       const listed = threads.filter((thread) => !thread.archived && (args.includeSubagents || !thread.parentThreadId) && (args.settled === undefined || thread.settled === args.settled));
-      return { projectId: null, currentThreadId: null, threads: listed.map(({ archived, pendingRequestCount, branch, items, runtimeMode, ...item }) => item), nextCursor: null, total: listed.length };
+      return { projectId: null, currentThreadId: null, threads: listed.map(({ archived, pendingRequestCount, branch, items, ...item }) => item), nextCursor: null, total: listed.length };
     }
     if (name === "t3_thread_send") {
       const thread = threads.find((candidate) => candidate.threadId === args.threadId);

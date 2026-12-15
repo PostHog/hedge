@@ -220,7 +220,7 @@ test("in mode auto or full, from the thread's own or the repository's grant, a r
     for (const words of [[], [word("question", "Merge")], [word("typed", "Run another round"), word("question", "Run one more round")]]) {
       const refused = await reason(ask(roundCard, roundChoices), granted([...grants], words));
       expect(refused).toContain(`Hedge blocked this card: this thread runs example/product in mode ${mode}, where you decide each review round within the caps that hedge proof review --help prints`);
-      expect(refused).toContain("A refusal at the ceiling is a stop, not a card");
+      expect(refused).toContain("A refusal at the cap is a stop, not a card");
     }
     expect(await reason(ask(roundCard, roundChoices), granted([...grants], [word("question", "Merge"), word("typed", "Run another round on #9")]))).toBeUndefined();
     expect(await reason(ask("Which color?", roundChoices), granted([...grants]))).toBeUndefined();

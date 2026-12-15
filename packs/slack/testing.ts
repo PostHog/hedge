@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openRoute } from "../mcp-gateway/lib/route.ts";
-export type Message = { user: string; ts: string; text: string; alone?: true; edited?: { user: string; ts: string }; files?: Array<{ id: string; title?: string; filetype?: string; permalink?: string }>; reactions?: Array<{ name: string; users: string[] }> };
+export type Message = { user: string; ts: string; text: string; bot_id?: string | null; app_id?: string | null; subtype?: string | string[] | null; alone?: true; edited?: { user: string; ts: string }; files?: Array<{ id: string; title?: string; filetype?: string; permalink?: string }>; reactions?: Array<{ name: string; users: string[] }> };
 
 const modeledReads = new Set(["auth.test", "reactions.get", "conversations.replies", "chat.getPermalink", "users.info"]);
 
@@ -170,6 +170,7 @@ export function slackWorkspace() {
     const found = posts
       .filter((post) => !post.unindexed)
       .filter((post) => (mention ? post.text.includes(`<@${mention}>`) && types.includes(kindOf(post)) : post.user === from![1] && post.channel === from![2]))
+      .filter((post) => !args.only_my_channels || kindOf(post) !== "public_channel" || !!channels[post.channel]?.members?.includes(caller!))
       .filter((post) => args.after === undefined || Number(post.ts) > Number(args.after))
       .sort((a, b) => (args.sort_dir === "asc" ? byTs(a, b) : byTs(b, a)));
     const page = args.cursor ? Number(/^CURRENT_PAGE:(\d+)$/.exec(atob(args.cursor))?.[1]) : 1;

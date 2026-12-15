@@ -1,14 +1,15 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { redactSecrets, secretKinds } from "../../../base/hooks/secret-guard.ts";
-import { leanClaude, modelSessionEnv, type ModelRow } from "../../../base/lib/models.ts";
+import type { ModelRow } from "../../../base/lib/models.ts";
 import { docUrl, stateDir, type Library } from "./config.ts";
 import { must, type Git } from "./git.ts";
-import { catalogName, parseDoc, readLibrary, renderCatalog, type Doc } from "./library.ts";
+import { leanCommand, runLean } from "./lean-agent.ts";
+import { catalogName, field, isoDay, oneLineTitle, parseDoc, readDoc, readLibrary, renderCatalog, titleLimit } from "./library.ts";
 import { readMaterial, type Material, type Sources } from "./source.ts";
 
-export type CaptureInput = { source: string; via: "slack" | "cli"; material?: string; canvases?: string[]; note?: string; startedAt?: string };
-export type Captured = { path: string; title: string; url: string; updated: boolean; text: string; wispr?: string };
+export type CaptureInput = { source: string; via: "slack" | "cli"; material?: string; canvases?: string[]; note?: string; startedAt?: string; markedBy?: string };
+export type Captured = { path: string; title: string; url: string; updated: boolean; changed: boolean; text: string; wispr?: string };
 export type Draft = { path: string; text: string; wispr?: string };
 export type Agent = (prompt: string) => Promise<Draft>;
 export type CaptureDeps = { home: string; library: Library; agent: Agent; sources: Sources; git: Git; today: () => string };
@@ -21,8 +22,7 @@ const draftSchema = {
 };
 
 export function captureCommand(row: ModelRow, command = "claude"): string[] {
-  return [command, "-p", "--model", row.model, "--effort", row.effort, "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
-    "--disable-slash-commands", "--no-session-persistence", "--tools", "", "--permission-mode", "dontAsk", "--output-format", "json", "--json-schema", JSON.stringify(draftSchema)];
+  return [...leanCommand(row, command), "--output-format", "json", "--json-schema", JSON.stringify(draftSchema)];
 }
 
 const lastLines = (text: string) => text.trim().split("\n").slice(-3).join(" ");
@@ -30,26 +30,23 @@ const lastLines = (text: string) => text.trim().split("\n").slice(-3).join(" ");
 export function captureAgent(row: ModelRow, home: string, command = "claude"): Agent {
   if (row.provider !== "claude") throw new Error(`hedge context add runs a Claude agent without tools, and the survey row of your model table names ${row.model}. Give the survey row a Claude model.`);
   return async (prompt) => {
-    const parent = join(stateDir(home), "capture-agent");
-    mkdirSync(parent, { recursive: true, mode: 0o700 });
-    const cwd = mkdtempSync(join(parent, "run-"));
-    try {
-      const lean = leanClaude(captureCommand(row, command), home, modelSessionEnv(process.env), cwd);
-      const child = Bun.spawn(lean.argv, { cwd, env: lean.env, stdin: Buffer.from(prompt), stdout: "pipe", stderr: "pipe", timeout: 900_000 });
-      const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-      if (code) throw new Error(`the capture agent failed: ${lastLines(stderr || stdout)}`);
-      let answer: { is_error?: boolean; result?: unknown; structured_output?: Partial<Draft> } = {};
-      try { answer = JSON.parse(stdout); } catch {}
-      const draft = answer.structured_output;
-      if (answer.is_error || typeof draft?.path !== "string" || typeof draft.text !== "string") throw new Error(`the capture agent wrote no note: ${lastLines(String(answer.result ?? stdout))}`);
-      return { path: draft.path, text: draft.text, ...(typeof draft.wispr === "string" && { wispr: draft.wispr }) };
-    } finally {
-      rmSync(cwd, { recursive: true, force: true });
-    }
+    const { stdout, stderr, code } = await runLean(captureCommand(row, command), home, "capture-agent", prompt, 900_000);
+    if (code) throw new Error(`the capture agent failed: ${lastLines(stderr || stdout)}`);
+    let answer: { is_error?: boolean; result?: unknown; structured_output?: Partial<Draft> } = {};
+    try { answer = JSON.parse(stdout); } catch {}
+    const draft = answer.structured_output;
+    if (answer.is_error || typeof draft?.path !== "string" || typeof draft.text !== "string") throw new Error(`the capture agent wrote no note: ${lastLines(String(answer.result ?? stdout))}`);
+    return { path: draft.path, text: draft.text, ...(typeof draft.wispr === "string" && { wispr: draft.wispr }) };
   };
 }
 
 const ownerOf = (library: Library) => library.owner || "the owner";
+const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+function markedByLine(owner: string, markedBy: string | undefined): string {
+  if (!markedBy) return "";
+  return `${capitalized(owner)} saved this thread as Slack member ${markedBy}. Only a message whose \`From:\` line ends with \`(${markedBy})\` is ${owner}'s. Write what anyone else says as their claim, with their name, never as ${owner}'s decision.\n`;
+}
 
 const fenced = (text: string) => `\`\`\`text\n${redactSecrets(text).replaceAll("```", "'''")}\n\`\`\``;
 
@@ -64,7 +61,7 @@ export function capturePrompt(input: CaptureInput, library: Library, existing: E
   return `You write one document for ${library.owner ? `${owner}'s` : "the"} context library, a private notes repository. Agents find it later, by its topics, when they work on what it is about. Today is ${today}.
 
 Source: ${input.source}
-${input.note ? `${owner}'s note on why it matters: ${input.note}\n` : ""}
+${markedByLine(owner, input.markedBy)}${input.note ? `${owner}'s note on why it matters: ${input.note}\n` : ""}
 ${target}
 
 1. Read the source's text below.
@@ -151,6 +148,47 @@ function wisprOf(draft: Draft, input: CaptureInput, material: Material): string 
   return draft.wispr && known.has(draft.wispr) ? draft.wispr : "none";
 }
 
+const fieldLine = (name: string) => new RegExp(`^\\s*${name}:`);
+
+function withField(text: string, name: string, value: string | undefined): string {
+  return text.replace(/^---\n([\s\S]*?)\n---/, (_whole, block: string) => {
+    const all = block.split("\n");
+    const at = all.findIndex((line) => fieldLine(name).test(line));
+    const rest = all.filter((line) => !fieldLine(name).test(line));
+    if (value !== undefined) rest.splice(at < 0 ? rest.length : at, 0, `${name}: ${value}`);
+    return `---\n${rest.join("\n")}\n---`;
+  });
+}
+
+const namedByOwner = (series: string | undefined, note: string | undefined) => !!series && !!note?.toLowerCase().split(/[^a-z0-9-]+/).includes(series);
+const dayAfter = (day: string) => isoDay(new Date(Date.parse(day) + 86_400_000));
+
+function cappedTitle(text: string, path: string, note: string): string {
+  const title = parseDoc(path, text).title;
+  const capped = oneLineTitle(title);
+  if (capped === title) return text;
+  if (Array.from(title.trim().split(/\s+/)[0]!).length > titleLimit) throw new Error(`${note}: the draft's title is one word longer than ${titleLimit} characters; nothing was saved`);
+  return withField(text, "title", capped);
+}
+
+function guarded(text: string, path: string, existing: Existing | undefined, input: CaptureInput, today: string): string {
+  const was = (name: string) => (existing ? field(existing.text, name) : undefined);
+  const note = existing?.path ?? "the new note";
+  const date = parseDoc(path, text).date;
+  if (date && date > dayAfter(today)) throw new Error(`${note}: the draft dates it after today; nothing was saved`);
+  const status = field(text, "status");
+  if (status !== undefined && status !== was("status")) throw new Error(`${note}: the draft changes its status; nothing was saved`);
+  if (field(text, "type") === "hub" && was("type") !== "hub") throw new Error(`${note}: the draft makes it a hub; nothing was saved`);
+  const drafted = field(text, "series");
+  const series = existing ? was("series") : namedByOwner(drafted, input.note) ? drafted : undefined;
+  const withStatus = status === was("status") ? text : withField(text, "status", was("status"));
+  const withSeries = series === drafted ? withStatus : withField(withStatus, "series", series);
+  const capped = cappedTitle(existing && field(text, "date") !== was("date") ? withField(withSeries, "date", was("date")) : withSeries, path, note);
+  const [full, read] = [parseDoc(path, capped), readDoc(path, capped)];
+  if ((["title", "type", "date", "source", "series", "status"] as const).some((name) => full[name] !== read[name])) throw new Error(`${note}: the draft's header runs past what the library reads; nothing was saved`);
+  return capped;
+}
+
 export async function capture(input: CaptureInput, deps: CaptureDeps): Promise<Captured> {
   const { git, library } = deps;
   const root = library.path;
@@ -161,15 +199,16 @@ export async function capture(input: CaptureInput, deps: CaptureDeps): Promise<C
   const worktree = join(parent, `${Date.now()}-${process.pid}`);
   await must(git, ["worktree", "add", "--quiet", "--detach", worktree, "origin/main"], root);
   try {
-    const docs = readLibrary(worktree);
+    const today = deps.today();
+    const docs = readLibrary(worktree, undefined, today);
     const found = docs.find((doc) => doc.source === input.source && capturable(doc.path));
     const existing = found && { path: found.path, text: readFileSync(join(worktree, found.path), "utf8") };
     const topics = [...new Set(docs.flatMap((doc) => doc.topics))].sort();
-    const draft = await deps.agent(capturePrompt(input, library, existing, deps.today(), material, topics));
+    const draft = await deps.agent(capturePrompt(input, library, existing, today, material, topics));
     const wispr = wisprOf(draft, input, material);
-    const text = withSource(inert(draft.text, readLinks(input, material, existing)), input.source);
+    const text = guarded(withSource(inert(lines(draft.text), readLinks(input, material, existing)), input.source), existing?.path ?? draft.path, existing, input, today);
     if (found && existing && text === existing.text) {
-      return { path: found.path, title: found.title, url: docUrl(library, found.path), updated: true, text: existing.text, wispr };
+      return { path: found.path, title: oneLineTitle(found.title), url: docUrl(library, found.path), updated: true, changed: false, text: existing.text, wispr };
     }
     const path = existing?.path ?? newPath(worktree, draft.path);
     const drafted = parseDoc(path, lines(draft.text)).source;
@@ -178,8 +217,9 @@ export async function capture(input: CaptureInput, deps: CaptureDeps): Promise<C
     const secrets = secretKinds(text);
     if (secrets.length) throw new Error(`${path} holds a secret (${secrets.join(", ")}); nothing was saved`);
     const commit = async () => {
+      mkdirSync(dirname(join(worktree, path)), { recursive: true });
       writeFileSync(join(worktree, path), text);
-      writeFileSync(join(worktree, catalogName), renderCatalog(readLibrary(worktree)));
+      writeFileSync(join(worktree, catalogName), renderCatalog(readLibrary(worktree, undefined, today)));
       await must(git, ["add", "--", path, catalogName], worktree);
       await must(git, ["commit", "--quiet", "-m", `context: ${doc.title}`, "-m", `Source: ${input.source}\nVia: ${input.via}`], worktree);
     };
@@ -191,16 +231,14 @@ export async function capture(input: CaptureInput, deps: CaptureDeps): Promise<C
       if (!pushed.code) break;
       if (attempt === 2) throw new Error(`the push to main kept failing; nothing was saved: ${(pushed.stderr || pushed.stdout).trim().split("\n").slice(-3).join(" ")}`);
       await must(git, ["fetch", "--quiet", "origin", "main"], worktree);
-      if ((await git(["rebase", "--quiet", "origin/main"], worktree)).code) {
-        await git(["rebase", "--abort"], worktree);
-        if ((await noteAt(base)) !== (await noteAt("origin/main"))) throw new Error(`${path} changed on main while the capture ran; nothing was saved. Add the link again to fold both in`);
-        await must(git, ["reset", "--quiet", "--hard", "origin/main"], worktree);
-        await commit();
-      }
-      base = (await must(git, ["rev-parse", "origin/main"], worktree)).trim();
+      const fetched = (await must(git, ["rev-parse", "FETCH_HEAD"], worktree)).trim();
+      if ((await noteAt(base)) !== (await noteAt(fetched))) throw new Error(`${path} changed on main while the capture ran; nothing was saved. Add the link again to fold both in`);
+      await must(git, ["reset", "--quiet", "--hard", fetched], worktree);
+      await commit();
+      base = fetched;
     }
     await git(["pull", "--quiet", "--ff-only"], root);
-    return { path, title: doc.title, url: docUrl(library, path), updated: !!existing, text, wispr };
+    return { path, title: doc.title, url: docUrl(library, path), updated: !!existing, changed: true, text, wispr };
   } finally {
     await git(["worktree", "remove", "--force", worktree], root);
   }

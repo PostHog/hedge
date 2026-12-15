@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { cleanFixtures, settings, checkout, clean, verdict, fakeModel, recordingModel, fixture, stalledOnQuota, acceptGap, answerFixed, hubAt, exitedPid, productionMajor, reviewHead, reviewHeadFixed, models, type Checkout, reviewJson, graded } from "./proof-testing.ts";
+import { cleanFixtures, settings, checkout, clean, verdict, fakeModel, recordingModel, fixture, stalledOnQuota, acceptGap, answerFixed, hubAt, blockAppends, exitedPid, productionMajor, reviewHead, reviewHeadFixed, models, type Checkout, reviewJson, graded } from "./proof-testing.ts";
 import { askModel } from "./proof-models.ts";
 import { processStart, readPlan, withSlot, type PanelIO } from "./proof-panel.ts";
 
@@ -60,13 +60,34 @@ COVERED: feature.txt
   expect(check).not.toContain("| major |");
 });
 
-test("--wait finishes a round whose lenses are done from the caller's checkout when the worktree that ran them was removed", async () => {
+test("a lens finding anchored to a changed line counts when the checkout sets diff.noprefix", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "greet the new member\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
+  await pr.git("config", "diff.noprefix", "true");
   fakeModel(pr, "REVIEWER", `FINDINGS:
 - feature.txt:1 | major | Correctness | an empty name -> a blank greeting | guard it | sites: feature.txt:1 | anchor: greet the new member
 - feature.txt:1 | minor | Correctness | a typo -> confusion | fix it | sites: feature.txt:1 | anchor: welcome every new member
+COVERED: feature.txt
+`);
+
+  await pr.hedge("review", "--lens", "correctness", "--lens", "sweep");
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+
+  const check = readFileSync(join(pr.pullRequest, "reviews/1/anchors.md"), "utf8");
+  expect(check).toContain("Not in the diff, so check it before triage: - feature.txt:1 | minor");
+  expect(check).not.toContain("| major |");
+});
+
+test("--wait finishes a round whose lenses are done from the caller's checkout when the worktree that ran them was removed", async () => {
+  const pr = await checkout();
+  await pr.advanceBase("feature.txt", "welcome each member warmly\n");
+  await pr.git("merge", "-q", "--no-edit", "main");
+  await pr.commit("feature.txt", "welcome each member warmly\ngreet the new member\n");
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  fakeModel(pr, "REVIEWER", `FINDINGS:
+- feature.txt:1 | major | Correctness | a cold welcome -> members leave | warm it | sites: feature.txt:1 | anchor: welcome each member warmly
+- feature.txt:2 | minor | Correctness | a typo -> confusion | fix it | sites: feature.txt:2 | anchor: welcome every new member
 COVERED: feature.txt
 `);
   const removed = fixture("hedge-removed-worktree-");
@@ -79,12 +100,12 @@ COVERED: feature.txt
   expect(existsSync(removed)).toBe(false);
   expect(existsSync(join(pr.pullRequest, "reviews/1/findings.md"))).toBe(false);
   pr.env.HEDGE_PROOF_REVIEWER = answering;
-  await pr.git("config", "diff.noprefix", "true");
+  await pr.git("config", "diff.context", "0");
 
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   expect(readFileSync(join(pr.pullRequest, "reviews/1/findings.md"), "utf8")).toContain("## Correctness lens");
   const anchors = readFileSync(join(pr.pullRequest, "reviews/1/anchors.md"), "utf8");
-  expect(anchors).toContain("Not in the diff, so check it before triage: - feature.txt:1 | minor");
+  expect(anchors).toContain("Not in the diff, so check it before triage: - feature.txt:2 | minor");
   expect(anchors).not.toContain("| major |");
 });
 
@@ -679,7 +700,7 @@ test("the panel takes its brief, lenses and lanes from hedge, so rewording or de
   const base = await pr.git("rev-parse", "HEAD");
   await pr.commit("feature.txt", "greet again\n");
   expect((await pr.hedge("review", "--scope", "final", "--base", base)).code).toBe(0);
-  expect(reviewer.prompts().at(-1)).toContain("Read it with the Correctness lens:\n\nDoes the code do what the goal asks, for every input it will meet?");
+  expect(reviewer.prompts().at(-1)).toStartWith("You verify the fixes of a pull request as an independent reviewer");
 });
 
 const failPullReadsOnceReserved = (pr: Checkout) => pr.whileGithubReadsPull(`cp "$0" "$(dirname "$0")/while-reading"; [ -f "${join(pr.pullRequest, "reviews/1/round.json")}" ] && printf 'gh: Server Error (HTTP 502)' > "$(dirname "$0")/pull-error-42"; true`);
@@ -735,15 +756,17 @@ async function expectCountedPanel(pr: Checkout) {
   expect(decisions).toEqual([expect.stringContaining(`[${round.decision.id}]`)]);
 }
 
-test("a panel whose decision never reached the ledger starts no lens while the hub is down, and the same command records that decision and runs the round", async () => {
+test("a panel whose decision never reached the ledger starts no lens while the ledger cannot be read, and the same command records that decision and runs the round", async () => {
   const { pr, reviewer } = await overridePanel();
-  const hub = hubAt(pr, "stalls on appends");
-  void pr.hedgeAs(await exitedPid(), ...overrideReview);
-  await hub.appendStalled;
+  const hub = hubAt(pr);
+  const unblock = blockAppends(pr);
+  await expect(pr.hedgeAs(await exitedPid(), ...overrideReview)).rejects.toThrow("EACCES");
+  unblock();
   hub.state.hub = "down";
+  hub.forget();
 
-  await expect(pr.hedge("review", "--wait")).rejects.toThrow("Run the same command again once the hub is back");
-  await expect(pr.hedge(...overrideReview)).rejects.toThrow("Run the same command again once the hub is back");
+  await expect(pr.hedge("review", "--wait")).rejects.toThrow("The shared decision ledger cannot be read: could not fetch");
+  await expect(pr.hedge(...overrideReview)).rejects.toThrow("The shared decision ledger cannot be read: could not fetch");
   expect(existsSync(join(pr.pullRequest, "reviews/1/lenses/correctness.prompt.md"))).toBe(true);
   expect(reviewer.prompts()).toEqual([]);
 
@@ -753,15 +776,15 @@ test("a panel whose decision never reached the ledger starts no lens while the h
   await expectCountedPanel(pr);
 });
 
-test("a retry that takes over the round of a command whose process is gone records that same decision and runs the round, and the late command then ends without a second panel", async () => {
+test("a retry that takes over the round of a command whose process is gone runs the round on the decision that command queued, and the late command then ends without a second panel", async () => {
   const { pr, reviewer } = await overridePanel();
-  const hub = hubAt(pr, "stalls on appends");
+  const hub = hubAt(pr);
+  const sharing = hub.stall("append");
   const first = pr.hedgeAs(await exitedPid(), ...overrideReview);
-  await hub.appendStalled;
-  hub.state.hub = "up";
+  await sharing.stalled;
 
   expect((await pr.hedge(...overrideReview)).code).toBe(0);
-  hub.releaseAppends();
+  sharing.release();
   expect((await first).code).toBe(0);
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   expect(reviewer.prompts()).toHaveLength(pairLenses);
@@ -770,16 +793,15 @@ test("a retry that takes over the round of a command whose process is gone recor
 
 test("two retries at once after the first command's process is gone record one decision and run one panel, and a retry that finds the other at work names it", async () => {
   const { pr, reviewer } = await overridePanel();
-  const hub = hubAt(pr, "stalls on appends");
+  const sharing = hubAt(pr).stall("append");
   const first = pr.hedgeAs(await exitedPid(), ...overrideReview);
-  await hub.appendStalled;
-  hub.state.hub = "up";
+  await sharing.stalled;
 
   const retries = await Promise.allSettled([pr.hedge(...overrideReview), pr.hedge(...overrideReview)]);
   const ends = retries.map((end) => end.status === "fulfilled" ? end.value.code : (end.reason as Error).message);
   expect(ends).toContain(0);
   for (const end of ends) expect([0, expect.stringContaining(`Process ${process.pid}, another hedge proof command`)]).toContainEqual(end);
-  hub.releaseAppends();
+  sharing.release();
   expect((await first).code).toBe(0);
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   expect(reviewer.prompts()).toHaveLength(pairLenses);
@@ -788,13 +810,12 @@ test("two retries at once after the first command's process is gone record one d
 
 test("when the first command publishes a panel that a retry already published, it ends without starting the lenses again", async () => {
   const { pr, reviewer } = await overridePanel();
-  const hub = hubAt(pr, "stalls after it lands an append");
+  const sharing = hubAt(pr).stall("append");
   const first = pr.hedgeAs(await exitedPid(), ...overrideReview);
-  await hub.appendStalled;
-  hub.state.hub = "up";
+  await sharing.stalled;
 
   expect((await pr.hedge(...overrideReview)).code).toBe(0);
-  hub.releaseAppends();
+  sharing.release();
   const late = await first;
   expect(late.code).toBe(0);
   expect(reviewer.prompts()).toHaveLength(pairLenses);
@@ -802,13 +823,21 @@ test("when the first command publishes a panel that a retry already published, i
   await expectCountedPanel(pr);
 });
 
+async function diesBeforeItsPlan(pr: Checkout) {
+  const round = join(pr.pullRequest, "reviews/1");
+  const hub = hubAt(pr);
+  const dead = await exitedPid();
+  hub.state.afterAppend = () => mkdirSync(join(round, "panel.json"));
+  await expect(pr.hedgeAs(dead, ...overrideReview)).rejects.toThrow("EISDIR");
+  hub.state.afterAppend = undefined;
+  rmSync(join(round, "panel.json"), { recursive: true });
+  writeFileSync(join(round, "round.lock"), JSON.stringify({ pid: dead, token: "died", started: "Sun Oct 25 11:00:00 2026" }));
+}
+
 for (const resume of [overrideReview, ["review", "--wait"], ["review", "--wait", "--round", "1"]]) {
   test(`a panel whose process dies after its decision reached the ledger, before its plan exists, resumes with ${resume.join(" ")} and asks for no new answer`, async () => {
     const { pr, reviewer } = await overridePanel();
-    const hub = hubAt(pr, "stalls after it lands an append");
-    void pr.hedgeAs(await exitedPid(), ...overrideReview);
-    await hub.appendStalled;
-    hub.state.hub = "up";
+    await diesBeforeItsPlan(pr);
     expect(reviewer.prompts()).toEqual([]);
 
     await pr.hedge(...resume);
@@ -835,10 +864,7 @@ test("a panel whose plan fails to publish after its decision reached the ledger 
 
 test("two --wait commands at once on a staged panel start each lens once, and both print the findings", async () => {
   const { pr, reviewer } = await overridePanel();
-  const hub = hubAt(pr, "stalls after it lands an append");
-  void pr.hedgeAs(await exitedPid(), ...overrideReview);
-  await hub.appendStalled;
-  hub.state.hub = "up";
+  await diesBeforeItsPlan(pr);
   let open = () => {};
   const opened = new Promise<void>((resolve) => { open = resolve; });
   pr.panel.beforeWorker = async () => { await opened; };
@@ -854,11 +880,10 @@ test("two --wait commands at once on a staged panel start each lens once, and bo
 
 test("--wait on a panel whose command still holds the round keeps polling until it ends, then runs the panel and prints its findings", async () => {
   const { pr, reviewer } = await overridePanel();
-  const hub = hubAt(pr, "stalls on appends");
+  const sharing = hubAt(pr).stall("append");
   const first = pr.hedge(...overrideReview);
-  await hub.appendStalled;
-  hub.state.hub = "up";
-  pr.panel.onPause = async () => { hub.releaseAppends(); await first.catch(() => undefined); };
+  await sharing.stalled;
+  pr.panel.onPause = async () => { sharing.release(); await first.catch(() => undefined); };
 
   const waited = await pr.hedge("review", "--wait");
   expect(waited.code).toBe(0);
@@ -869,9 +894,10 @@ test("--wait on a panel whose command still holds the round keeps polling until 
 
 test("--wait on a panel whose command still writes its briefs keeps polling until the panel is staged, then runs it and prints its findings", async () => {
   const { pr, reviewer } = await overridePanel();
-  const hub = hubAt(pr, "drops appends");
-  await expect(pr.hedge(...overrideReview)).rejects.toThrow("Not recorded");
-  hub.state.hub = "up";
+  hubAt(pr);
+  const unblock = blockAppends(pr);
+  await expect(pr.hedge(...overrideReview)).rejects.toThrow("EACCES");
+  unblock();
   const round = join(pr.pullRequest, "reviews/1");
   const staged = readFileSync(join(round, "panel.staged.json"), "utf8");
   rmSync(join(round, "panel.staged.json"));
@@ -891,13 +917,14 @@ test("--wait on a panel whose command still writes its briefs keeps polling unti
 test("a hedge review with another scope refuses the round whose decision is not recorded yet and names it", async () => {
   const { pr } = await overridePanel();
   const reviewed = await pr.commit("feature.txt", "greet again\n");
-  const hub = hubAt(pr, "drops appends");
-  await expect(pr.hedge(...overrideReview)).rejects.toThrow("Not recorded");
-  hub.state.hub = "up";
+  hubAt(pr);
+  const unblock = blockAppends(pr);
+  await expect(pr.hedge(...overrideReview)).rejects.toThrow("EACCES");
+  unblock();
 
   const round = join(pr.pullRequest, "reviews/1");
-  await expect(pr.hedge("review", "--scope", "final", "--base", reviewed, "--agent", "one last read")).rejects.toThrow(`Review round 1 at this HEAD is reserved with --scope full, and its decision is not recorded yet. Run its command again with --scope full to record it, or remove ${round} to drop it`);
-  await expect(pr.hedge("review", "--lens", "correctness", "--scope", "final", "--base", reviewed, "--agent", "one last read")).rejects.toThrow("Review round 1 at this HEAD is reserved with --scope full");
+  await expect(pr.hedge("review", "--scope", "final", "--base", reviewed)).rejects.toThrow(`Review round 1 at this HEAD is reserved with --scope full, and its decision is not recorded yet. Run its command again with --scope full to record it, or remove ${round} to drop it`);
+  await expect(pr.hedge("review", "--lens", "correctness", "--scope", "final", "--base", reviewed)).rejects.toThrow("Review round 1 at this HEAD is reserved with --scope full");
   expect((await pr.hedge(...overrideReview)).code).toBe(0);
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   await expectCountedPanel(pr);
@@ -910,17 +937,16 @@ test("a review at a newer commit leaves alone the panel round that a command at 
   const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "greet");
   const older = await pr.commit("feature.txt", "greet the member\n");
   const reviewer = fakeModel(pr, "REVIEWER", clean);
-  const hub = hubAt(pr, "stalls after it lands an append");
+  const sharing = hubAt(pr).stall("append");
   pr.choose("Run one more round");
   const first = pr.hedge("review", "--scope", "final", "--base", reviewed, "--lens", "correctness", "--override", `2026-10-25 "Run one more round"`);
-  await hub.appendStalled;
-  hub.state.hub = "up";
+  await sharing.stalled;
   const newer = await pr.commit("feature.txt", "greet the new member\n");
 
   const review = await pr.hedge("review", "--scope", "fixes", "--base", reviewed);
   expect(review.code).toBe(0);
   expect(reviewJson(review.output)).toMatchObject({ round: 2, id: "2" });
-  hub.releaseAppends();
+  sharing.release();
   expect((await first).code).toBe(0);
   expect((await pr.hedge("review", "--wait", "--round", "final")).code).toBe(0);
 
@@ -938,15 +964,14 @@ test("a late single-reviewer command, after a retry finished its round, prints t
   await pr.commit("feature.txt", "greet\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
   const reviewer = fakeModel(pr, "REVIEWER", "No findings, the greeting is right.");
-  const hub = hubAt(pr, "stalls on appends");
+  const sharing = hubAt(pr).stall("append");
   pr.choose("Run one more round");
   const single = ["review", "--single", "--override", `2026-10-25 "Run one more round"`];
   const late = pr.hedgeAs(await exitedPid(), ...single);
-  await hub.appendStalled;
-  hub.state.hub = "up";
+  await sharing.stalled;
   expect((await pr.hedge(...single)).code).toBe(0);
 
-  hub.releaseAppends();
+  sharing.release();
   const ended = await late;
   expect(ended.code).toBe(0);
   expect(ended.output).toContain("No findings, the greeting is right.");
@@ -1027,4 +1052,68 @@ test("a review at level low of Codex's PR casts its combined lens on the Codex r
     await pr.hedge("review", ...moved.flatMap((lens) => ["--lens", lens]));
     expect({ moved, started: codex.calls().map((call) => call.split(" -s ")[0]) }).toEqual({ moved, started: [expect.stringMatching(/^exec --json -m review-model /)] });
   }
+});
+
+const testsBlock = "TESTS:\n- <test file>:<line> <how it breaks the outside-in rule> | rewrite|delete";
+
+const lensBrief = (pr: Checkout, round: string, name: string) => readFileSync(join(pr.pullRequest, "reviews", round, "lenses", `${name}.prompt.md`), "utf8");
+
+test.each([
+  ["medium", ["risk", "fresh-eyes"]],
+  ["high", ["fresh-eyes", "risk", "security"]],
+] as const)("at review level %s the Correctness lens alone writes the TESTS block, and every other lens leaves tests that break the outside-in rule to it", async (level, others) => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("non-critical", level) });
+  await pr.commit("feature.txt", "greet the new member\n");
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  fakeModel(pr, "REVIEWER", clean);
+
+  const started = await pr.hedge("review");
+
+  expect(reviewJson(started.output).lenses.map(({ name }: { name: string }) => name).sort()).toEqual(["correctness", ...others].sort());
+  expect(lensBrief(pr, "1", "correctness")).toContain(testsBlock);
+  for (const other of others) {
+    expect(lensBrief(pr, "1", other)).not.toContain("TESTS:\n");
+    expect(lensBrief(pr, "1", other)).toContain("The Correctness lens alone reports a test that breaks the outside-in test rule, also where the coding standards below ask you for a `TESTS:` block: leave such a test out, and write no `TESTS:` block.");
+  }
+});
+
+test("at review level low the one combined lens writes the TESTS block", async () => {
+  const pr = await checkout();
+  pr.pullRequestState({ body: graded("non-critical", "low") });
+  await pr.commit("feature.txt", "greet the new member\n");
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  fakeModel(pr, "REVIEWER", clean);
+
+  await pr.hedge("review");
+  const brief = lensBrief(pr, "1", "combined");
+
+  expect(brief).toContain(testsBlock);
+  expect(brief).not.toContain("lens alone reports a test");
+});
+
+test("a rerun of a failed lens keeps the TESTS block on the finished lens that had it, whatever order --lens names them in", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "greet\n");
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  const reviewed = await reviewHeadFixed(pr, "feature.txt:1", "greet");
+  await pr.commit("feature.txt", "greet the member\n");
+  fakeModel(pr, "REVIEWER", clean);
+  const answering = pr.env.HEDGE_PROOF_REVIEWER!;
+  pr.env.HEDGE_PROOF_REVIEWER = `prompt=$(cat); if printf '%s\\n' "$prompt" | grep -qx 'Lens: Risk'; then echo 'Looks fine to me.'; else printf '%s\\n' "$prompt" | ${answering}; fi`;
+  const fixes = ["--scope", "fixes", "--base", reviewed];
+  await pr.hedge("review", "--lens", "design", "--lens", "risk", ...fixes);
+  const failed = await pr.hedge("review", "--wait");
+  expect(failed.output).toContain("design: done");
+  expect(failed.output).toContain("risk: failed");
+  const design = lensBrief(pr, "2", "design");
+
+  pr.env.HEDGE_PROOF_REVIEWER = answering;
+  await pr.hedge("review", "--lens", "risk:same", "--lens", "design", ...fixes);
+  const risk = lensBrief(pr, "2", "risk");
+
+  expect(design).toContain(testsBlock);
+  expect(risk).toContain("Lens: Risk\n");
+  expect(risk).not.toContain("TESTS:\n");
+  expect(risk).toContain("The Design lens alone reports a test");
 });

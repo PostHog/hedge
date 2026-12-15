@@ -1,5 +1,5 @@
 import { readlinkSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { commandsIn, pipelinesIn, shellCommand, shellInput, shells, shellTools, type Command, type Scope } from "./shell-words.ts";
 
 export type ToolCall = { tool_name: string; tool_input: Record<string, unknown>; cwd?: string };
@@ -9,15 +9,18 @@ const configFolder = ".config/hedge";
 const machineFile = "machine.json";
 const ledgerFiles = new Set(["decisions.jsonl", "approved-sources.jsonl", "approved-sources.lock"]);
 const hubMirror = /^approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?$/;
-const isLedgerFile = (name: string) => ledgerFiles.has(name) || hubMirror.test(name);
-const guardedFolders = ["logs/mode-ledger", "source-inspections"];
-const guardedFolderNames = new Set(guardedFolders.map((folder) => basename(folder)));
+const migratedLedger = /^decisions\.jsonl\.(?:migrated|late-.*)$/;
+const isLedgerFile = (name: string) => ledgerFiles.has(name) || hubMirror.test(name) || migratedLedger.test(name);
+const guardedFolders = ["source-inspections", "decisions"];
+const guardedFolderNames = new Set(["source-inspections"]);
+const decisionsFolder = /(?:^|\/)hedge\/+decisions(?:\/|$)/;
+const expansion = /[$`]/;
 const machinePattern = /(?:^|\/)\.config\/+hedge\/+machine\.json$/;
-const statePattern = /(?:^|\/)(?:\.local\/state\/hedge\/(?:decisions\.jsonl|approved-sources\.(?:jsonl|lock)|approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?|logs\/mode-ledger(?:\/.*)?|source-inspections(?:\/.*)?)|\.config\/hedge\/machine\.json)$/;
+const statePattern = /(?:^|\/)(?:\.local\/state\/hedge\/(?:decisions\.jsonl|approved-sources\.(?:jsonl|lock)|approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?|decisions\.jsonl\.(?:migrated|late-[^/]*)|decisions(?:\/.*)?|source-inspections(?:\/.*)?)|\.config\/hedge\/machine\.json)$/s;
 const readers = new Set(["cat", "head", "tail", "grep", "jq", "wc", "diff", "stat", "ls"]);
 const removers = new Set(["rm", "rmdir", "mv", "unlink", "shred"]);
-const editPathField: Record<string, string> = { Write: "file_path", Edit: "file_path", MultiEdit: "file_path", NotebookEdit: "notebook_path" };
-const patchTools = new Set(["apply_patch", "applypatch"]);
+export const editPathField: Record<string, string> = { Write: "file_path", Edit: "file_path", MultiEdit: "file_path", NotebookEdit: "notebook_path" };
+export const patchTools = new Set(["apply_patch", "applypatch"]);
 const patchStart = "*** Begin Patch";
 const patchHeader = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/s;
 const patchEnvHeader = /^\*\*\* Environment ID: .+$/s;
@@ -29,7 +32,7 @@ type ResolveState = { cache: Map<string, string>; probes: number };
 const newResolveState = (): ResolveState => ({ cache: new Map(), probes: 0 });
 
 const machinePerson = "the person who runs this machine";
-const ledgerWriters = "only Hedge's own commands write the decision ledger, the approvals ledger, the pack source inspections, and this machine's saved mode reads";
+const ledgerWriters = "only Hedge's own commands write the decision ledger, its hedge-decisions branch and this machine's copy of it, the approvals ledger, and the pack source inspections";
 export const commandReason = `Hedge blocked this command: ${ledgerWriters}. Run the hedge command that records what you need, or stop and ask ${machinePerson}.`;
 export const editReason = `Hedge blocked this edit: ${ledgerWriters}. Run the hedge command that records what you need, or stop and ask ${machinePerson}.`;
 export const unreadableReason = `Hedge blocked this call: the ledger guard could not read this call, because the hook input is not a tool call it knows. Stop and ask ${machinePerson}.`;
@@ -41,7 +44,12 @@ const ledgerAppendCall = "--ledger-append";
 const namesLedger = (word: string) =>
   isLedgerFile(basename(word)) || word.split("/").some((part) => guardedFolderNames.has(part)) || machinePattern.test(word);
 const wordsOf = (text: string) => text.split(/[\s;&|<>'"`()=]+/);
-const mentionsLedger = (text: string) => wordsOf(text).some(namesLedger);
+const mentionsLedger = (text: string) => {
+  const words = wordsOf(text);
+  const expands = expansion.test(text);
+  const script = words.length > 1;
+  return words.some((word) => namesLedger(word) || (expands && decisionsFolder.test(normalize(word))) || (script && statePattern.test(normalize(word))));
+};
 const mentionsLedgerAppend = (text: string) => wordsOf(text).includes(ledgerAppendCall);
 
 function compact(path: string): string {
@@ -265,6 +273,8 @@ const mirrorTemplate = (suffix: string): TargetSegment => ({
   slots: [..."approved-sources.", ...Array.from({ length: 64 }, () => hexDigits), ...suffix],
 });
 const mirrorTemplates = [mirrorTemplate(".jsonl"), mirrorTemplate(".jsonl.lock")];
+const lateTemplate = (digits: number): TargetSegment => ({ kind: "template", slots: [..."decisions.jsonl.late-", ...Array.from({ length: digits }, () => "0123456789")] });
+const backupTargets: TargetSegment[] = [{ kind: "literal", text: "decisions.jsonl.migrated" }, ...Array.from({ length: 6 }, (_, index) => lateTemplate(index + 1))];
 const toTargetPath = (path: string): TargetPath => compact(path).split("/").filter(Boolean).map((text) => ({ kind: "literal", text }));
 const maxTrackedDirs = 64;
 const writeRedirectPrefix = /^(?:\d*|&)(>>|>\||<>|>&|>)(.*)$/s;
@@ -349,12 +359,12 @@ function ancestorsOf(paths: string[]): string[] {
 function globWriteTargets(home: string, state: ResolveState): TargetPath[] {
   const roots = stateRoots(home, state);
   const literalPaths = [...new Set([...ledgerPaths(home, state), ...roots, ...configRoots(home, state)])].map(toTargetPath);
-  const mirrors = roots.flatMap((root) => {
+  const templated = roots.flatMap((root) => {
     const prefix = toTargetPath(root);
-    return mirrorTemplates.map((segment) => [...prefix, segment]);
+    return [...mirrorTemplates, ...backupTargets].map((segment) => [...prefix, segment]);
   });
   const guardedSubtrees = roots.flatMap((root) => guardedFolders.map((folder): TargetPath => [...toTargetPath(join(root, folder)), { kind: "subtree" }]));
-  return [...literalPaths, ...mirrors, ...guardedSubtrees];
+  return [...literalPaths, ...templated, ...guardedSubtrees];
 }
 
 function globDirTargets(home: string, state: ResolveState): string[] {
@@ -855,7 +865,7 @@ function trimBounds(line: string): [number, number] {
   return [start, end];
 }
 
-function patchTargets(text: string): string[] | undefined {
+export function patchTargets(text: string): string[] | undefined {
   const targets: string[] = [];
   let expectEnv = false;
   for (const rawLine of text.split("\n")) {
@@ -1400,10 +1410,34 @@ function shellRisk(program: string, cwd: string, home: string, depth = 0, inheri
 
 const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : undefined);
 
+const sharedBranch = "hedge-decisions";
+
+function unquotedText(program: string) {
+  let out = "";
+  for (let i = 0; i < program.length; i++) {
+    const decoded = program.startsWith("$'", i) ? decodeAnsiC(program, i) : undefined;
+    if (decoded) {
+      out += decoded.text;
+      i = decoded.end;
+    } else if (!`"'\\`.includes(program[i]!)) out += program[i];
+  }
+  return out;
+}
+
+function namesSharedLedger(words: string) {
+  if (!words.includes(sharedBranch)) return false;
+  return (/\bgit\b/.test(words) && /\bpush\b/.test(words)) || (/\bgh\b/.test(words) && /\bapi\b/.test(words));
+}
+
+function touchesSharedLedger(program: string) {
+  return [program, program.replace(/\\\r?\n/g, "")].some((text) => namesSharedLedger(unquotedText(text)));
+}
+
 export function ledgerCallRisk({ tool_name, tool_input, cwd = "/" }: ToolCall, home: string): string | undefined {
   if (shellTools.has(tool_name)) {
     const program = shellCommand(tool_input);
     if (!program) return unreadableReason;
+    if (touchesSharedLedger(program)) return commandReason;
     try {
       return shellRisk(program, cwd, home);
     } catch (error) {

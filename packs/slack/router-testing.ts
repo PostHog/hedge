@@ -34,9 +34,18 @@ export function pairDeps(home: string, router: TestRouter | string, slackBase: s
   };
 }
 
+type SlackThread = { channel: string; threadTs: string };
+export const postsIn = (router: TestRouter, { channel, threadTs }: SlackThread) => router.slackApi.callsOf("chat.postMessage").filter((call) => call.args.channel === channel && call.args.thread_ts === threadTs);
+
 export async function pairHome(home: string, router: TestRouter, slackBase: string, who: Person) {
   const printed: string[] = [];
-  const code = await slackTrigger(["pair"], pairDeps(home, router, slackBase, { print: (line) => printed.push(line), readSecret: async () => (await signIn(router, printed, who)).code }));
-  if (code !== 0) throw new Error(`pair failed: ${printed.join("\n")}`);
+  const notice = router.slackApi.holdBot("chat.postMessage");
+  try {
+    const code = await slackTrigger(["pair"], pairDeps(home, router, slackBase, { print: (line) => printed.push(line), readSecret: async () => (await signIn(router, printed, who)).code }));
+    if (code !== 0) throw new Error(`pair failed: ${printed.join("\n")}`);
+    await notice.callArrived;
+  } finally {
+    notice.release();
+  }
   return JSON.parse((await secretStore(home, "slack").read("shared"))!) as { router: string; credential: string; signingKey: string; signingPrivateKey: string; userToken: string };
 }

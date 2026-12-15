@@ -143,7 +143,8 @@ if [ -n "$service" ]; then
     --setenv=PATH="$PATH" ${HOME:+--setenv=HOME="$HOME"} ${HEDGE_PROFILE_DIR:+--setenv=HEDGE_PROFILE_DIR="$HEDGE_PROFILE_DIR"} \
     ${HEDGE_MEMORY_DIR:+--setenv=HEDGE_MEMORY_DIR="$HEDGE_MEMORY_DIR"} ${XDG_STATE_HOME:+--setenv=XDG_STATE_HOME="$XDG_STATE_HOME"} \
     ${XDG_CONFIG_HOME:+--setenv=XDG_CONFIG_HOME="$XDG_CONFIG_HOME"} \
-    ${VSCODE_PROXY_URI:+--setenv=VSCODE_PROXY_URI="$VSCODE_PROXY_URI"} -- "$@"
+    ${VSCODE_PROXY_URI:+--setenv=VSCODE_PROXY_URI="$VSCODE_PROXY_URI"} \
+    ${POSTHOG_GIT_COMMIT:+--setenv=POSTHOG_GIT_COMMIT="$POSTHOG_GIT_COMMIT"} -- "$@"
   echo "Hedge heavy: $service serves from $(hostname)."
   exit 0
 fi

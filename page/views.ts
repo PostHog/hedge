@@ -1,4 +1,4 @@
-import { logos, packCast, packGroups, packVideos, scenes, teamRole, type Art, type Role, type Tone } from "./cast.ts";
+import { logoPacks, logos, packCast, packGroups, packVideos, scenes, teamRole, type Art, type Role, type Tone } from "./cast.ts";
 import { packFlows } from "./flows.ts";
 import { brandIcons, packIcon, uiIcons } from "./icons.ts";
 import { clock, minutes, shelves, type BuiltLesson } from "./lessons.ts";
@@ -8,6 +8,7 @@ import { addPackTemplate, buildPackPrompt, engineFile, engineFolder, pagesUrl } 
 import { esc, fmt, promptHtml, promptToggleLabel, slackPairPrompt, t3Link } from "./prompt.ts";
 import { cardId, changelogLinkTarget, fmtEmphasis, formatChangelogDate, highlightLinks, resolveChangelogLink, type ChangelogEntry, type ChangelogHighlight, type ChangelogRoute } from "./changelog.ts";
 import { renderChangelogScene } from "./changelog-scenes.ts";
+import { faqTopics, type Faq } from "./faq.ts";
 
 export type ArtSizes = Record<string, { width: number; height: number }>;
 
@@ -15,7 +16,7 @@ export type Route = { path: string; html: string };
 
 export type Assets = { script: string; styles: string; changelogStyles?: string };
 
-type Frame = { root: string; title: string; description: string; current?: "packs" | "learn" | "start" | "extend" | "changelog"; body: string; data?: unknown; extraStyles?: string };
+type Frame = { root: string; title: string; description: string; current?: "packs" | "learn" | "start" | "extend" | "changelog" | "faq"; body: string; data?: unknown; extraStyles?: string };
 
 type Place = { title: string; line: string; href: string; art: Art; tone: Tone; more?: string };
 
@@ -54,7 +55,8 @@ export function site(data: PageData, sizes: ArtSizes, assets: Assets, lessons: B
   const roleOf = (pack: PagePack): Role => packCast[pack.name] ?? teamRole(pack.summary);
   const needsHub = (pack: PagePack) => data.needsHubPacks.includes(pack.name);
   const onByDefault = (pack: PagePack) => data.startPacks.includes(pack.name) || data.teamPacks.includes(pack.name);
-  const icon = (name: string, size = "") => `<span class="icon ${size} ${brandIcons.has(name) ? "brand" : ""}">${packIcon(name)}</span>`;
+  const posthogMark = (root: string) => `<span class="logo-mark"><img src="${root}assets/art/${logos.light}" width="160" height="28" alt=""></span>`;
+  const icon = (root: string, name: string, size = "") => `<span class="icon ${size} ${brandIcons.has(name) || logoPacks.has(name) ? "brand" : ""}">${logoPacks.has(name) ? posthogMark(root) : packIcon(name)}</span>`;
 
   const image = (root: string, art: Art, eager = false) => {
     const size = sizes[art.file]!;
@@ -88,14 +90,14 @@ ${inlineStyle(assets.styles)}${extraStyles ? inlineStyle(extraStyles) : ""}
 <header class="top"><div class="wrap top-in">
   <a class="brand" href="${root}"><span class="mark" aria-hidden="true">${logoMark}</span><span>Hedge</span></a>
   <span class="byline"><span>a side project at</span>${posthogLogo(root)}</span>
-  <nav aria-label="Site">${lessons.length ? `<a href="${root}learn/"${current === "learn" ? ' aria-current="page"' : ""}>Learn</a>` : ""}<a href="${root}packs/"${current === "packs" ? ' aria-current="page"' : ""}>Packs</a><a href="${root}extend/"${current === "extend" ? ' aria-current="page"' : ""}>Extend</a>${changelog.length ? `<a href="${root}changelog/"${current === "changelog" ? ' aria-current="page"' : ""}>Changelog</a>` : ""}<a href="${repoUrl}">GitHub</a><button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch color theme" title="Switch color theme"><span class="theme-moon">${uiIcons.moon}</span><span class="theme-sun">${uiIcons.sun}</span></button><a class="btn btn-yellow small" href="${root}start/"${tracked("get_started_clicked", "header")}${current === "start" ? ' aria-current="page"' : ""}>Get started</a></nav>
+  <nav aria-label="Site">${lessons.length ? `<a href="${root}learn/"${current === "learn" ? ' aria-current="page"' : ""}>Learn</a>` : ""}<a href="${root}packs/"${current === "packs" ? ' aria-current="page"' : ""}>Packs</a><a href="${root}extend/"${current === "extend" ? ' aria-current="page"' : ""}>Extend</a>${changelog.length ? `<a href="${root}changelog/"${current === "changelog" ? ' aria-current="page"' : ""}>Changelog</a>` : ""}<a href="${root}faq/"${current === "faq" ? ' aria-current="page"' : ""}>FAQ</a><a href="${repoUrl}">GitHub</a><button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch color theme" title="Switch color theme"><span class="theme-moon">${uiIcons.moon}</span><span class="theme-sun">${uiIcons.sun}</span></button><a class="btn btn-yellow small" href="${root}start/"${tracked("get_started_clicked", "header")}${current === "start" ? ' aria-current="page"' : ""}>Get started</a></nav>
 </div></header>
 <main id="main" tabindex="-1">
 ${body}
 </main>
 <footer class="foot"><div class="wrap foot-in">
   <div class="foot-brand"><a class="brand" href="${root}"><span class="mark" aria-hidden="true">${logoMark}</span><span>Hedge</span></a><p>${tagline}</p></div>
-  <nav aria-label="More"><a href="${root}start/"${tracked("get_started_clicked", "footer")}>Get started</a>${lessons.length ? `<a href="${root}learn/">Learn</a>` : ""}<a href="${root}packs/">Packs</a><a href="${root}extend/">Extend</a>${changelog.length ? `<a href="${root}changelog/">Changelog</a>` : ""}<a href="${repoUrl}">GitHub</a><a href="${repoUrl}#set-it-up-by-hand">Set it up by hand</a></nav>
+  <nav aria-label="More"><a href="${root}start/"${tracked("get_started_clicked", "footer")}>Get started</a>${lessons.length ? `<a href="${root}learn/">Learn</a>` : ""}<a href="${root}packs/">Packs</a><a href="${root}extend/">Extend</a>${changelog.length ? `<a href="${root}changelog/">Changelog</a>` : ""}<a href="${root}faq/">FAQ</a><a href="${repoUrl}">GitHub</a><a href="${repoUrl}#set-it-up-by-hand">Set it up by hand</a></nav>
   <p class="foot-note"><span>A side project at</span>${posthogLogo(root)}<span>The hedgehogs and the PostHog logo belong to PostHog.</span><a href="${repoUrl}/tree/main/page/art">Credits</a><a href="${repoUrl}/blob/main/docs/usage-data.md">Usage data</a></p>
 </div></footer>
 ${pageJson ? `<script id="hedge-data" type="application/json">${JSON.stringify(pageJson).replaceAll("<", "\\u003c")}</script>\n` : ""}<script>${assets.script.replace(/<\/script/gi, "<\\/script")}</script>
@@ -111,18 +113,18 @@ ${pageJson ? `<script id="hedge-data" type="application/json">${JSON.stringify(p
     <div class="prompt-foot"><button type="button" class="btn btn-yellow" data-copy="${id}-text"${nextStep(next)}>Copy prompt</button><a class="btn btn-ghost" id="${id}-t3" href="${t3Link(text)}" target="_blank" rel="noopener"${nextStep(next)}${t3Tracking}>Open in T3 Code${uiIcons.arrow}</a><span class="sr" role="status" id="${id}-status"></span></div>
   </div>`;
 
-  const packRow = (pack: PagePack, control: string, interactive = false) =>
+  const packRow = (root: string, pack: PagePack, control: string, interactive = false) =>
     interactive
-      ? `<li class="row row-switch"><label class="row-toggle">${icon(pack.name, "mini")}<span class="row-text"><b>${esc(pack.title)}</b><span>${esc(roleOf(pack).line)}</span></span>${control}</label></li>`
-      : `<li class="row">${icon(pack.name, "mini")}<span class="row-text"><b>${esc(pack.title)}</b><span>${esc(roleOf(pack).line)}</span></span>${control}</li>`;
+      ? `<li class="row row-switch"><label class="row-toggle">${icon(root, pack.name, "mini")}<span class="row-text"><b>${esc(pack.title)}</b><span>${esc(roleOf(pack).line)}</span></span>${control}</label></li>`
+      : `<li class="row">${icon(root, pack.name, "mini")}<span class="row-text"><b>${esc(pack.title)}</b><span>${esc(roleOf(pack).line)}</span></span>${control}</li>`;
 
   const box = (root: string) => {
     const on = startPacksOn(data, firstStart);
     const held = heldOnStart(data);
     const switches = data.startPacks.map((pack) =>
-      packRow(packOf(pack), `<input type="checkbox" role="switch" class="switch" name="start:${pack}" aria-label="${esc(packOf(pack).title)} on the first setup"${on.includes(pack) ? " checked" : ""}${held.includes(pack) ? " disabled" : ""}>`, true),
+      packRow(root, packOf(pack), `<input type="checkbox" role="switch" class="switch" name="start:${pack}" aria-label="${esc(packOf(pack).title)} on the first setup"${on.includes(pack) ? " checked" : ""}${held.includes(pack) ? " disabled" : ""}>`, true),
     );
-    const fixed = data.teamPacks.map((pack) => packRow(packOf(pack), `<span class="tag">Your team's pack</span>`));
+    const fixed = data.teamPacks.map((pack) => packRow(root, packOf(pack), `<span class="tag">Your team's pack</span>`));
     return `<section class="box">
       <div class="box-head"><span class="box-name">Your Mac</span><span class="sticker">Packs on the first setup</span></div>
       <p class="box-fact">Hedge sets up these packs on your Mac. Add more at any time on <a href="${root}packs/">the Packs page</a>.</p>
@@ -368,7 +370,7 @@ ${videoBand(root)}
   const packCard = (root: string, pack: PagePack) => {
     const role = roleOf(pack);
     const id = `pick-${pack.name}`;
-    const name = `${icon(pack.name, "mini")}<span class="pack-name">${esc(pack.title)}</span>`;
+    const name = `${icon(root, pack.name, "mini")}<span class="pack-name">${esc(pack.title)}</span>`;
     const head = pack.always
       ? `<div class="pack-main">${name}</div>`
       : `<input class="sr" type="checkbox" name="pack" id="${id}" value="${esc(pack.name)}"><label class="pack-main" for="${id}">${name}<span class="check" aria-hidden="true"></span></label>`;
@@ -383,15 +385,14 @@ ${videoBand(root)}
   };
 
   const groupedPacks = () => {
-    const always = data.packs.filter((pack) => pack.always);
     const team = data.packs.filter((pack) => data.teamPacks.includes(pack.name));
-    const grouped = packGroups.map(({ title, packs }) => ({ title, packs: packs.flatMap((name) => data.packs.filter((pack) => pack.name === name && !pack.always)) }));
-    const placed = new Set([...always, ...team, ...grouped.flatMap((group) => group.packs)]);
-    return [{ title: "In every Hedge", packs: always }, ...grouped, { title: "Your team's packs", packs: team }, { title: "More packs", packs: data.packs.filter((pack) => !placed.has(pack)) }].filter((group) => group.packs.length);
+    const grouped = packGroups.map(({ title, blurb, packs }) => ({ title, blurb, packs: packs.flatMap((name) => data.packs.filter((pack) => pack.name === name)) }));
+    const placed = new Set([...team, ...grouped.flatMap((group) => group.packs)]);
+    return [...grouped, { title: "Your team's packs", packs: team }, { title: "More packs", packs: data.packs.filter((pack) => !placed.has(pack)) }].filter((group) => group.packs.length);
   };
 
-  const packGroup = (root: string, group: { title: string; packs: PagePack[] }, index: number) =>
-    `<section class="pack-group" aria-labelledby="group-${index}"><h2 class="group-head" id="group-${index}">${esc(group.title)}</h2><ul class="pack-grid">${group.packs.map((pack) => packCard(root, pack)).join("")}</ul></section>`;
+  const packGroup = (root: string, group: { title: string; blurb?: string; packs: PagePack[] }, index: number) =>
+    `<section class="pack-group" aria-labelledby="group-${index}"><h2 class="group-head" id="group-${index}">${esc(group.title)}</h2>${group.blurb ? `<p class="group-blurb">${esc(group.blurb)}</p>` : ""}<ul class="pack-grid">${group.packs.map((pack) => packCard(root, pack)).join("")}</ul></section>`;
 
   const packs = () => {
     const root = "../";
@@ -588,7 +589,7 @@ ${player}`;
     const body = `<section class="hero hero-small"><div class="wrap hero-in">
   <div class="hero-text">
     <a class="back" href="../">${uiIcons.arrow}All packs</a>
-    <h1 class="pack-title">${icon(pack.name, "big")}<span>${esc(pack.title)}</span></h1>
+    <h1 class="pack-title">${icon(root, pack.name, "big")}<span>${esc(pack.title)}</span></h1>
     <p class="lead" id="pack-summary">${esc(pack.summary)}</p>
     <p class="tags">${packTags(pack, true)}</p>
     ${pack.name === "base" ? "" : `<p class="cta"><a class="btn btn-yellow big" href="#add">Add to your Hedge</a>${pack.name === "slack" ? `<a class="btn btn-line big" href="${root}slack/">Pair your hub</a>` : ""}</p>`}
@@ -810,8 +811,34 @@ ${newestFirst.map((entry) => release(root, routePaths, entry)).join("\n")}
     return frame({ root, current: "changelog", title: "PostHog Hedge changelog: major updates and fixes", description: "The biggest changes to PostHog Hedge, one card each, with the pull requests behind them and the notable fixes of each release.", body, extraStyles: assets.changelogStyles });
   };
 
+  const faqText = (root: string, text: string) => fmt(text).replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label: string, href: string) => `<a href="${/^https?:/.test(href) ? href : `${root}${href}`}">${label}</a>`);
+
+  const faqItem = (root: string, { id, question, answer, more = [] }: Faq) =>
+    `<details class="faq" id="${id}"><summary>${esc(question)}</summary><p class="faq-short">${faqText(root, answer)}</p>${more.map((paragraph) => `<p>${faqText(root, paragraph)}</p>`).join("")}</details>`;
+
+  const faqPage = () => {
+    const root = "../";
+    const role = packCast.orchestration!;
+    const body = `<section class="hero hero-small"><div class="wrap hero-in">
+  <div class="hero-text">
+    <h1>Questions, <mark>answered</mark>.</h1>
+    <p class="lead">What people ask about Hedge most. Each answer starts with the short version. Open a question for the details.</p>
+  </div>
+  ${stage(root, role.art, role.tone, true)}
+</div></section>
+<section class="band band-tight"><div class="wrap faq-list">
+${faqTopics.map((topic, index) => `<section class="faq-topic" aria-labelledby="faq-topic-${index}"><h2 id="faq-topic-${index}">${esc(topic.title)}</h2>${topic.faqs.map((faq) => faqItem(root, faq)).join("")}</section>`).join("\n")}
+</div></section>
+<section class="band band-ink finale" aria-labelledby="faq-more-h"><div class="wrap">
+  <h2 id="faq-more-h">Something else?</h2>
+  <p class="lead">Ask your agent: it reads the Hedge docs on your machine. When something breaks, run <code>hedge triage</code>. Or <a href="${repoUrl}/issues">open an issue on GitHub</a>.</p>
+  <p class="cta"><a class="btn btn-yellow big" href="${root}start/"${tracked("get_started_clicked", "faq")}>Get started</a></p>
+</div></section>`;
+    return frame({ root, current: "faq", title: "PostHog Hedge FAQ: questions, answered", description: "Short answers to what people ask about PostHog Hedge: what it is, what it costs, where it runs, and how it works day to day.", body });
+  };
+
   const learn = lessons.length ? [{ path: "learn/index.html", html: library() }, ...lessons.map((lesson) => ({ path: `learn/${lesson.id}/index.html`, html: lessonPage(lesson) }))] : [];
-  const routes = [{ path: "index.html", html: landing() }, { path: "start/index.html", html: startRoute() }, { path: "packs/index.html", html: packs() }, ...data.packs.map((pack) => ({ path: `packs/${pack.name}/index.html`, html: packPage(pack) })), { path: "extend/index.html", html: extend() }, { path: "slack/index.html", html: slackPage() }];
+  const routes = [{ path: "index.html", html: landing() }, { path: "start/index.html", html: startRoute() }, { path: "packs/index.html", html: packs() }, ...data.packs.map((pack) => ({ path: `packs/${pack.name}/index.html`, html: packPage(pack) })), { path: "extend/index.html", html: extend() }, { path: "slack/index.html", html: slackPage() }, { path: "faq/index.html", html: faqPage() }];
   if (!changelog.length) return [...routes, ...learn];
   const routePaths = new Set([...routes, ...learn].map((route) => route.path).concat("changelog/index.html"));
   const built = [...routes, { path: "changelog/index.html", html: changelogPage(routePaths) }, ...learn];

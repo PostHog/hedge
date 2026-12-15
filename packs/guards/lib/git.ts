@@ -462,7 +462,7 @@ function parsePush(args: string[]): Push {
 
 const branchName = (ref: string) => ref.replace(/^refs\/heads\//, "");
 
-type Target = { name: string; upstream: boolean };
+type Target = { name: string; upstream: boolean; source: string };
 
 function remoteOf(push: Push, repo: Repo): { name?: string; urls: string[] } {
   const branch = repo.branch;
@@ -489,7 +489,7 @@ function expandWildcard(spec: string, refs: string[]): Target[] {
   const pattern = globPattern(sourceGlob(spec));
   return refs.flatMap((ref) => {
     const match = ref.match(pattern);
-    return match ? [{ name: branchName(destination.replace("*", match[1])), upstream: false }] : [];
+    return match ? [{ name: branchName(destination.replace("*", match[1])), upstream: false, source: ref }] : [];
   });
 }
 
@@ -502,7 +502,7 @@ const mirrors = (repo: Repo, remote: string | undefined) => remote !== undefined
 function targets(push: Push, repo: Repo, remote: string | undefined): Target[] {
   const pushDefault = repo.config("push.default") ?? "simple";
   const upstreamOf = (branch: string) => repo.config(`branch.${branch}.remote`) === remote ? repo.config(`branch.${branch}.merge`) : undefined;
-  const every = () => repo.branches().map((name) => ({ name, upstream: false }));
+  const every = () => repo.branches().map((name) => ({ name, upstream: false, source: `refs/heads/${name}` }));
   if (push.all || mirrors(repo, remote)) return every();
   if (push.tags && push.refspecs.length === 0) return [];
   const specs = configuredSpecs(push, repo, remote).map((spec) => spec.replace(/^\+/, ""));
@@ -511,20 +511,20 @@ function targets(push: Push, repo: Repo, remote: string | undefined): Target[] {
   const resolveSpec = (bare: string): Target[] => {
     if (bare === ":") return every();
     if (bare.includes("*")) return expandWildcard(bare, refsForWildcards());
-    if (bare.includes(":")) return [{ name: branchName(bare.slice(bare.indexOf(":") + 1)), upstream: false }];
-    if (bare === "HEAD" || bare === "@") return repo.branch ? [{ name: repo.branch, upstream: false }] : [];
+    if (bare.includes(":")) return [{ name: branchName(bare.slice(bare.indexOf(":") + 1)), upstream: false, source: bare.slice(0, bare.indexOf(":")) }];
+    if (bare === "HEAD" || bare === "@") return repo.branch ? [{ name: repo.branch, upstream: false, source: "HEAD" }] : [];
     const local = branchName(bare);
     const upstream = !push.deletes && pushDefault === "upstream" && repo.branches().includes(local) ? upstreamOf(local) : undefined;
-    return [{ name: branchName(upstream ?? local), upstream: upstream !== undefined }];
+    return [{ name: branchName(upstream ?? local), upstream: upstream !== undefined, source: bare }];
   };
   if (specs.length > 0) return specs.flatMap(resolveSpec);
   const branch = repo.branch;
   if (!branch || pushDefault === "nothing") return [];
   if (pushDefault === "matching") return every();
   const upstream = upstreamOf(branch);
-  if (pushDefault === "upstream" || pushDefault === "tracking") return upstream ? [{ name: branchName(upstream), upstream: true }] : [];
+  if (pushDefault === "upstream" || pushDefault === "tracking") return upstream ? [{ name: branchName(upstream), upstream: true, source: "HEAD" }] : [];
   if (pushDefault === "simple" && upstream && branchName(upstream) !== branch) return [];
-  return [{ name: branch, upstream: false }];
+  return [{ name: branch, upstream: false, source: "HEAD" }];
 }
 
 const forcesWithoutLease = (push: Push, repo: Repo, remote: string | undefined) =>
@@ -583,7 +583,8 @@ export function gitRisk(command: string, cwd: string, person: string, mainPushRe
   return forced > largestForcePush ? burstReason(forced, person) : undefined;
 }
 
-export type Pushed = { repositories: string[]; unplaced: boolean; destinations: string[] };
+export type Landing = { branch: string; source: string };
+export type Pushed = { repositories: string[]; unplaced: boolean; destinations: string[]; landing: Landing[]; dir: string; selectors: string[]; env: ReadonlyMap<string, string>; prefixed: ReadonlySet<string> };
 
 function expandTags(specs: string[]) {
   const kept: string[] = [];
@@ -601,27 +602,33 @@ function updatesOnlyOtherRefs(spec: string, repo: Repo) {
   return spec.includes(":") || spec.includes("*") || repo.refs([spec]).includes(spec);
 }
 
-function tagDestinations(spec: string, repo: Repo, remoteBranch: (ref: string) => string[]): string[] | undefined {
+function tagDestinations(spec: string, repo: Repo, remoteBranch: (ref: string) => string[]): Landing[] | undefined {
   const explicit = spec.startsWith("refs/tags/");
   if (spec.includes(":") || (spec.startsWith("refs/") && !explicit)) return undefined;
   const name = explicit ? spec.slice("refs/tags/".length) : spec === "@" ? "HEAD" : spec;
   const tag = `refs/tags/${name}`;
   if ((!explicit && name !== "HEAD" && repo.branches().includes(name)) || !repo.refs([tag]).includes(tag)) return undefined;
   const target = repo.symref(tag);
-  return target?.startsWith("refs/heads/") ? [branchName(target)] : remoteBranch(tag);
+  return (target?.startsWith("refs/heads/") ? [branchName(target)] : remoteBranch(tag)).map((branch) => ({ branch, source: tag }));
 }
 
-function updatedBranches(push: Push, repo: Repo, remote: string | undefined): string[] {
+const localBranch = (branch: string): Landing => ({ branch, source: `refs/heads/${branch}` });
+const landingOf = (target: Target): Landing => ({ branch: target.name, source: target.source });
+
+function updatedBranches(push: Push, repo: Repo, remote: string | undefined): Landing[] {
   if (push.deletes || (push.tags && push.refspecs.length === 0)) return [];
-  if (push.all || mirrors(repo, remote)) return repo.branches();
+  if (push.all || mirrors(repo, remote)) return repo.branches().map(localBranch);
   const tracked = new Set(remote ? repo.refs([`refs/remotes/${remote}/`]).map((ref) => ref.slice(`refs/remotes/${remote}/`.length)) : []);
-  const matching = () => repo.branches().filter((branch) => tracked.has(branch));
+  const matching = () => repo.branches().filter((branch) => tracked.has(branch)).map(localBranch);
   const remoteBranch = (ref: string) => tracked.has(ref) ? [ref] : [];
   const configured = configuredSpecs(push, repo, remote).map((spec) => spec.replace(/^\+/, ""));
-  if (!configured.length) return (repo.config("push.default") ?? "simple") === "matching" ? matching() : targets({ ...push, refspecs: [] }, repo, remote).map((target) => target.name);
+  if (!configured.length) return (repo.config("push.default") ?? "simple") === "matching" ? matching() : targets({ ...push, refspecs: [] }, repo, remote).map(landingOf);
   return expandTags(configured).filter((spec) => spec === ":" || !spec.startsWith(":"))
-    .flatMap((spec) => spec === ":" ? matching() : tagDestinations(spec, repo, remoteBranch) ?? (updatesOnlyOtherRefs(spec, repo) ? remoteBranch(spec.slice(spec.indexOf(":") + 1)) : targets({ ...push, refspecs: [spec] }, repo, remote).map((target) => target.name)));
+    .flatMap((spec) => spec === ":" ? matching() : tagDestinations(spec, repo, remoteBranch) ?? (updatesOnlyOtherRefs(spec, repo) ? remoteBranch(spec.slice(spec.indexOf(":") + 1)).map((branch) => ({ branch, source: spec.split(":")[0]! })) : targets({ ...push, refspecs: [spec] }, repo, remote).map(landingOf)));
 }
+
+export const runsGitBesidesPush = (command: string, cwd: string) => withDirectories(commandsIn(command), cwd)
+  .some(([call, directory]) => call.name === "git" && gitCall(call.args, directory, call.env).sub !== "push");
 
 export function pushesIn(command: string, cwd: string): Pushed[] {
   const pushes: Pushed[] = [];
@@ -634,7 +641,10 @@ export function pushesIn(command: string, cwd: string): Pushed[] {
     if (!found) continue;
     const repo = withSettings(found, settings);
     const remote = remoteOf(push, repo);
-    pushes.push({ ...pushedRepositories(remote.urls), destinations: updatedBranches(push, repo, remote.name) });
+    const landing = updatedBranches(push, repo, remote.name);
+    const assigned = call.rawPrefix.map((word) => word.match(/^([A-Za-z_]\w*)=/)?.[1]);
+    const prefixed = new Set(assigned.every((name) => name !== undefined) ? assigned : []);
+    pushes.push({ ...pushedRepositories(remote.urls), destinations: landing.map(({ branch }) => branch), landing, dir, selectors, env: call.env, prefixed });
   }
   return pushes;
 }

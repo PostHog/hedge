@@ -19,7 +19,7 @@ there:
 | Lessons | `lessons/<id>.md`. Its front matter has `title`, `shelf` (`start`, `build`, or `live`), `for` (when it fits), `after` (what the person can do after it), and `next` (the next lesson's id). Each `##` headline starts a chapter of narration. |
 | Lesson videos | A lesson with a `lessons/<id>.cut.json` has a video. Its `chapters` hold the start second of each chapter. |
 | Packs | `packs/*/pack.json`: `title`, `summary`, `day`, `cost`, `risk`, `workflows`, and `skills`. `hedge packs` lists every pack and marks the ones that are on with `✓`. |
-| Presets | `presets.json` |
+| Pack catalog | `src/catalog.json` |
 | Setup and machines | `SETUP.md`, `docs/`, and `hedge hub status` |
 | Customize Hedge | The profile: the rules in its `about-me.md`, which reach the agents on every machine, its skills, and its packs. The person changes it in a thread in the `hedge-profile` project in T3 Code, and turns packs and workflows on or off with `hedge packs`. |
 | Words | `GLOSSARY.md`. Use its words, never the words it marks _Avoid_. |

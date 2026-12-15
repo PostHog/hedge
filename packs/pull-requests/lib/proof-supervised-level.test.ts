@@ -7,7 +7,7 @@ afterEach(cleanFixtures);
 const major = "FINDINGS:\n- feature.ts:1 | major | Correctness | the greeting drops the name | greet by name | anchor: greet\nCOVERED: feature.ts\n";
 const clean = "FINDINGS:\n(none)\nCOVERED: feature.ts\n";
 const levelCard = "Which review level does example/product#42 get?";
-const capReached = "The review budget of 4 reads at review level medium is spent";
+const capReached = "The review budget of 3 reads at review level medium is spent";
 const roundCard = `Question: "Run one more review round? example/product#42:`;
 
 async function supervisedAt(grade: string) {
@@ -112,11 +112,11 @@ test("a level the user picked with 👍 through decision record sets the level, 
   expect((await pr.hedge("level")).output).toContain("Review level: medium (set by 👍");
   let base = await panel(pr);
   reviewer.answer(clean);
-  for (const step of [1, 2, 3]) {
+  for (const step of [1, 2]) {
     expect((await cleanRead(pr, base, step)).code).toBe(0);
     base = await pr.git("rev-parse", "HEAD");
   }
-  await expect(cleanRead(pr, base, 4)).rejects.toThrow(capReached);
+  await expect(cleanRead(pr, base, 3)).rejects.toThrow(capReached);
 });
 
 test("in mode supervised a level the user set runs the reads of its budget with no card, and the read past it asks for --override", async () => {
@@ -125,11 +125,11 @@ test("in mode supervised a level the user set runs the reads of its budget with 
   await pr.hedge("level", "set", "medium", "--message", "request-1:0");
   let base = await panel(pr);
   reviewer.answer(clean);
-  for (const step of [1, 2, 3]) {
+  for (const step of [1, 2]) {
     expect((await cleanRead(pr, base, step)).code).toBe(0);
     base = await pr.git("rev-parse", "HEAD");
   }
-  const refused = await cleanRead(pr, base, 4).then(() => "ran", (error: Error) => error.message);
+  const refused = await cleanRead(pr, base, 3).then(() => "ran", (error: Error) => error.message);
   expect(refused).toContain(capReached);
   expect(refused).toContain(roundCard);
 });
@@ -138,13 +138,13 @@ test("a read under another spelling of the repository counts in the same budget"
   const { pr, reviewer } = await supervisedAt("medium");
   let base = await panel(pr);
   reviewer.answer(clean);
-  for (const step of [1, 2, 3]) {
+  for (const step of [1, 2]) {
     expect((await cleanRead(pr, base, step)).code).toBe(0);
     base = await pr.git("rev-parse", "HEAD");
   }
   const respelled = ["--repo", "Example/Product", "--pr", "42"];
   await pr.hedge("require", "--none", "--reason", "fixture", ...respelled);
-  await pr.commit("feature.ts", "greet 4\n");
+  await pr.commit("feature.ts", "greet 3\n");
   await expect(pr.hedge("review", ...respelled)).rejects.toThrow(capReached);
 });
 

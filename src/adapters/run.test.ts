@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { createReadStream, readFileSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Plan } from "../pack/types.ts";
@@ -54,7 +54,7 @@ describe("the command runner", () => {
     const ready = join(temp.make("fifo-"), "ready");
     expect(Bun.spawnSync(["mkfifo", ready]).exitCode).toBe(0);
     const deadline = new AbortController();
-    const leave = 'const away = Bun.spawn(["sleep", "30"], { detached: true, stdout: "inherit", stderr: "inherit" }); await Bun.write(Bun.env.READY, `${away.pid}`);';
+    const leave = 'const away = Bun.spawn(["sleep", "30"], { detached: true, stdout: "inherit", stderr: "inherit" }); require("node:fs").writeFileSync(Bun.env.READY, `${away.pid}`);';
     const before = process.env.READY;
     process.env.READY = ready;
     const running = spawnRunner([process.execPath, "-e", leave], { signal: deadline.signal });
@@ -83,6 +83,21 @@ describe("the command runner", () => {
       expect(await holderGone).toBe("");
     } finally {
       try { process.kill(holder); } catch {}
+    }
+  });
+
+  test("a command that reads prepared input gets this process's SIGTERM, and this process waits for it", async () => {
+    const fifos = temp.make("fifo-");
+    const [ready, got] = [join(fifos, "ready"), join(fifos, "got")];
+    expect(Bun.spawnSync(["mkfifo", ready]).exitCode).toBe(0);
+    const runner = Bun.spawn([process.execPath, join(import.meta.dir, "fixtures/forwarding-run.ts"), ready, got], { stdout: "pipe", stderr: "ignore", stdin: "ignore" });
+    const child = Number((await readFile(ready, "utf8")).trim());
+    try {
+      runner.kill("SIGTERM");
+      await runner.exited;
+      expect([existsSync(got) ? readFileSync(got, "utf8") : undefined, (await new Response(runner.stdout).text()).trim()]).toEqual(["piped input", "3"]);
+    } finally {
+      try { process.kill(child, "SIGKILL"); } catch {}
     }
   });
 

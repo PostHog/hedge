@@ -123,7 +123,7 @@ if (import.meta.main) {
       agent: () => captureAgent(modelFor("survey"), Bun.env.HOME ?? homedir()),
       sources: hubSources(Bun.env.HOME ?? homedir()),
       today: () => new Date().toISOString().slice(0, 10),
-      share: (owner) => t3ShareDeps({ owner, host: hostname(), route: routerAgent(modelFor("survey")), skip: Bun.env.T3CODE_THREAD_ID ? [Bun.env.T3CODE_THREAD_ID] : [] }),
+      share: (owner) => t3ShareDeps({ owner, host: hostname(), route: routerAgent(modelFor("survey"), Bun.env.HOME ?? homedir()), skip: Bun.env.T3CODE_THREAD_ID ? [Bun.env.T3CODE_THREAD_ID] : [] }),
     }),
     "hedge context",
   );

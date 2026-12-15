@@ -3,8 +3,7 @@ import { refusedWith, type SlackApi } from "./slack.ts";
 import type { Owner, Trigger } from "./trigger.ts";
 
 export const ackEmoji = "eyes";
-export const capturingEmoji = "hourglass_flowing_sand";
-export const capturedEmoji = "white_check_mark";
+export const capturedEmoji = "brain";
 export type Paired = { team: string; user: string; botId: string; fingerprint?: string };
 export type Mark = { team: string; user: string; at: string; marker: "reaction"; emoji: string } | { team: string; user: string; at: string; marker: "mention"; botId: string };
 export type Marked = { channel: string; ts: string; mark: Mark };
@@ -12,11 +11,14 @@ export type Confirmed = { kind: Trigger["kind"]; seen: string; revision: string 
 export type MarkedMessage = { ts: string; text?: string; user?: string; thread_ts?: string; permalink?: string };
 export type Shown = Confirmed & { message: MarkedMessage };
 type Reaction = { name?: string; users?: string[]; count?: number };
-type Found = { user?: string; text?: string; thread_ts?: unknown; permalink?: unknown; edited?: { ts?: string }; reactions?: Reaction[] };
+type Found = { user?: string; text?: string; bot_id?: unknown; app_id?: unknown; subtype?: unknown; thread_ts?: unknown; permalink?: unknown; edited?: { ts?: string }; reactions?: Reaction[] };
 
 const withoutSkinTone = (reaction: string) => reaction.split("::")[0];
-const seenOf = (text: string | undefined) => createHash("sha256").update(text ?? "").digest("hex");
+export const seenOf = (text: string | undefined) => createHash("sha256").update(text ?? "").digest("hex");
 const mentions = (text: string | undefined, botId: string) => (text ?? "").includes(`<@${botId}>`);
+const present = (value: unknown) => value !== undefined && value !== null;
+const postedByApp = (message: Found) => present(message.bot_id) || present(message.app_id) || (present(message.subtype) && message.subtype !== "thread_broadcast");
+const kindOf = (message: Found, paired: Paired) => (message.user === paired.user && !postedByApp(message) ? "message" : "reaction");
 
 const slackId = /^[A-Z0-9]{1,24}$/;
 const slackTs = /^\d{1,12}\.\d{1,9}$/;
@@ -62,14 +64,14 @@ export async function lookUpMark({ channel, ts, mark }: Marked, owner: Owner, pa
   const shown = { ts, text: message.text, user: message.user, ...(typeof message.thread_ts === "string" && slackTs.test(message.thread_ts) ? { thread_ts: message.thread_ts } : {}), ...(isHttps(message.permalink) ? { permalink: message.permalink } : {}) };
   if (mark.marker === "mention") {
     if (message.edited) return { edited: true };
-    return message.user === paired.user && mentions(message.text, mark.botId) ? { shown: { kind: "message", seen, revision, message: shown } } : { unconfirmed: true };
+    return message.user === paired.user && mentions(message.text, mark.botId) ? { shown: { kind: kindOf(message, paired), seen, revision, message: shown } } : { unconfirmed: true };
   }
   const capturing = mark.emoji === owner.captureEmoji;
   if (!capturing && message.edited) return { edited: true };
   const listed = (message.reactions ?? []).filter((reaction) => withoutSkinTone(String(reaction.name ?? "")) === mark.emoji);
   if (!listed.some((reaction) => (reaction.users ?? []).includes(paired.user))) return listed.every(listsEveryone) ? { removed: true } : { unsure: "Slack listed only some of the people who reacted" };
   if (capturing) return { shown: { kind: "capture", seen, revision, message: shown } };
-  return { shown: { kind: message.user === paired.user ? "message" : "reaction", seen, revision, message: shown } };
+  return { shown: { kind: kindOf(message, paired), seen, revision, message: shown } };
 }
 
 export async function confirmed(marked: Marked, owner: Owner, paired: Paired, slack: SlackApi): Promise<Shown | undefined> {

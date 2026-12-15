@@ -3,7 +3,8 @@ import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import type { ModelRow } from "../../base/lib/models.ts";
 import { numberSetting } from "../../base/lib/settings.ts";
-import { covers, hubLedger, refText, riskCalloutOf, tierOf, type Env, type Ledger, type LedgerEvent, type PrRef, type Ssh } from "./decision-ledger.ts";
+import { covers, parseEvents, refText, riskCalloutOf, tierOf, type Env, type Ledger, type LedgerEvent, type PrRef } from "./decision-ledger.ts";
+import { decisionLedger, LedgerUnavailable } from "./decision-store.ts";
 import { ciOf, ciPolicyOf, freshPull, pullSnapshot, type PullReader, type PullRequest, type Run } from "./pr-ci.ts";
 import { ghThrough } from "./gh.ts";
 import { openBotFindings } from "./pr-threads.ts";
@@ -14,7 +15,7 @@ import { isAttachmentRecord } from "./proof-publish.ts";
 import { ledgerRoot } from "./proof-store.ts";
 import { receiptMarker } from "./proof-receipt.ts";
 import { baseRefs, cleanBaseMerge, diffOf, mergeBase, pullRequestTemplate, remotesOf, topLevel } from "./proof-checkout.ts";
-import { gitCommitReader, quietCommitIn, sameTreeIn, testOnlyRange } from "./proof-delta.ts";
+import { gitCommitReader, quietCommitIn, revertsIn, sameTreeIn, testOnlyRange } from "./proof-delta.ts";
 import { isCommitSha, measureGrowth, type Growth } from "./proof-end-table.ts";
 import { autonomyOf } from "./proof-autonomy.ts";
 import { gatesOnCandidate, isCandidate } from "./proof-candidate.ts";
@@ -25,9 +26,9 @@ import { judge, readCriticalPaths, type JudgeInput } from "./proof-judge.ts";
 import { withRoundLock, type RoundLock } from "./proof-panel.ts";
 import { askModel, modelLabel, otherFamily, readRiskRubric, readRubric, reviewerRow, skillReferences } from "./proof-models.ts";
 
-export type GateContext = { home: string; cwd: string; env: Env; run: Run; now?: () => Date; ssh?: Ssh };
+export type GateContext = { home: string; cwd: string; env: Env; run: Run; now?: () => Date };
 export type JudgingContext = GateContext & { lock: () => Promise<RoundLock>; modes: Modes };
-export type FinalGate = { code: number; reason: string; lines: string[]; verdict: string; summary: ProofSummary; cardOf?: () => string; seenGaps?: string[]; pull?: PullRequest; events?: LedgerEvent[] };
+export type FinalGate = { code: number; reason: string; lines: string[]; verdict: string; summary: ProofSummary; cardOf?: () => string; seenGaps?: string[]; pull?: PullRequest; events?: LedgerEvent[]; judged?: string[] };
 
 type Checked = Awaited<ReturnType<typeof proofGate>>;
 type Judged = { code: number; lines: string[]; covered: string; judge: JudgeSummary; reason?: string };
@@ -59,13 +60,22 @@ const keyOf = (pull: PullRequest, landed: boolean, fingerprint: string): GateKey
   ({ head: pull.head, base: pull.base, baseSha: pull.baseSha, tier: tierOf(pull.body), callout: createHash("sha256").update(riskCalloutOf(pull.body) ?? "").digest("hex"), landed, fingerprint, format: 3 });
 
 export async function finalGate(head: ProofIdentity, context: JudgingContext, { landed = false }: { landed?: boolean } = {}): Promise<FinalGate> {
-  const { home, env, run, now, ssh } = context;
+  const { home, env, run, now } = context;
   const startedAt = now?.() ?? new Date();
   const initial = pullSnapshot(head, run);
   const files = await proofFiles(home, head);
-  const ledger = hubLedger(home, env, ssh);
+  const ledger = decisionLedger(home, env);
   let events: LedgerEvent[] | undefined;
-  const checked = await proofGate(home, head, { landed, ...liveChecks(head, context, initial), ledger: { ...ledger, read: async () => events = await ledger.read() }, now: now?.() });
+  let snapshot: string[] | undefined;
+  const read = async () => {
+    if (!ledger.sync || !ledger.view) return events = await ledger.read();
+    const synced = await ledger.sync();
+    if (!synced.shared) throw new LedgerUnavailable(`the gate judges on a fresh fetch of the shared decision ledger and could not get one: ${synced.why}`);
+    const view = await ledger.view();
+    snapshot ??= view.shared;
+    return events = parseEvents([...new Set([...view.shared, ...view.pending])].join("\n"));
+  };
+  const checked = await proofGate(home, head, { landed, ...liveChecks(head, context, initial), ledger: { ...ledger, read }, now: now?.() });
   const pull = readable(initial);
   const verdict: Judged = checked.code === 0 ? await judgeHead(head, checked, context, initial) : { code: checked.code, lines: [], covered: "", judge: { state: "skipped", lines: [] }, reason: checked.failure };
   let latest: PullRequest | undefined;
@@ -97,7 +107,7 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
   if (gate.code !== 0) return gate;
   const seenGaps = Array.isArray(checked.decisions) ? checked.decisions.filter((decision) => decision.mark === "🤖" && decision.class === "proof-gap" && covers(decision, head)).map((decision) => decision.id) : [];
   const held = Array.isArray(checked.decisions) ? heldNames(gate.summary, checked.decisions) : [];
-  return { ...gate, seenGaps, pull: latest ?? pull, ...events ? { events } : {}, cardOf: () => mergeCardLine({ ref: head, summary: gate.summary, body: pull.body, timeline: readTimeline(head, pull, run), held }, now?.() ?? new Date()) };
+  return { ...gate, seenGaps, pull: latest ?? pull, ...events ? { events } : {}, ...snapshot ? { judged: snapshot } : {}, cardOf: () => mergeCardLine({ ref: head, summary: gate.summary, body: pull.body, timeline: readTimeline(head, pull, run), held }, now?.() ?? new Date()) };
 }
 
 export const previewDirectory = (home: string, head: ProofIdentity) => join(dirname(ledgerRoot(home)), "proof-preview", head.repository.toLowerCase(), String(head.pr));
@@ -110,7 +120,7 @@ export async function previewJudge(head: ProofIdentity, context: JudgingContext)
   const refused = (lines: string[], why: string) => ({ code: 1, lines: [...lines, `judge preview: unavailable: ${why}`] });
   const firstLine = (error: unknown) => `${(error as Error).message.trim().split("\n")[0]}; preview again once that is fixed`;
   let checked: Checked;
-  try { checked = await proofGate(context.home, head, { ...liveChecks(head, context, initial, true), ledger: hubLedger(context.home, context.env, context.ssh), now: context.now?.(), readOnly: true }); }
+  try { checked = await proofGate(context.home, head, { ...liveChecks(head, context, initial, true), ledger: decisionLedger(context.home, context.env), now: context.now?.(), readOnly: true }); }
   catch (error) { return refused([], firstLine(error)); }
   if (!checked.owed) return refused(checked.lines, "record the owed proofs first with hedge proof require, since the judge weighs them");
   const { head: pushed } = checked.proofSummary;
@@ -126,13 +136,6 @@ export async function previewJudge(head: ProofIdentity, context: JudgingContext)
   const state = unread !== undefined || judged.judge.state === "unavailable" ? "unavailable" : moved ? "stale" : judged.code === 0 ? "pass" : "fail";
   const movedLines = moved ? [`${moved.line.replace(/; run the gate again$/, "")}; preview again`] : [];
   return { code: state === "pass" ? 0 : 1, lines: [...checked.lines, ...judged.lines, ...movedLines, `judge preview: ${state}. ${previewNote}`] };
-}
-
-export async function onlyHeadUnread(head: ProofIdentity, context: GateContext) {
-  const { home, env, run, now, ssh } = context;
-  if (gatesOnCandidate(env) && !await isCandidate(home, head)) return false;
-  const checked = await proofGate(home, head, { ...liveChecks(head, context, pullSnapshot(head, run)), ledger: hubLedger(home, env, ssh), now: now?.() });
-  return checked.onlyUnread;
 }
 
 const liveChecks = (head: ProofIdentity, { home, env, run, now }: GateContext, initial: PullReader, readOnly = false) => ({
@@ -265,11 +268,12 @@ async function judgeHead(head: ProofIdentity, checked: Checked, context: Judging
   return { code: 1, lines, covered: "", judge: verdict(lines), reason };
 }
 
-async function judgeDiff(head: ProofIdentity, known: Omit<JudgeInput, "cwd" | "from" | "diff" | "testOnly" | "template">, row: ModelRow, context: JudgingContext, initial: PullReader, directory: string, failLimit = numberSetting("pull-requests.reviewCeiling", context.env)) {
+async function judgeDiff(head: ProofIdentity, known: Omit<JudgeInput, "cwd" | "from" | "diff" | "testOnly" | "reverts" | "template">, row: ModelRow, context: JudgingContext, initial: PullReader, directory: string, failLimit = numberSetting("pull-requests.reviewCeiling", context.env)) {
   const { cwd, env, run, now, lock } = context;
   const from = mergeBase(head, run, initial);
-  const testOnly = testOnlyRange(gitCommitReader(run, () => baseRefs(head, run, initial)), from, known.commit);
-  return judge({ ...known, cwd: topLevel(run) ?? cwd, from, diff: diffOf(from, known.commit, run), testOnly, template: pullRequestTemplate(from, run) }, {
+  const reader = gitCommitReader(run, () => baseRefs(head, run, initial));
+  const testOnly = testOnlyRange(reader, from, known.commit);
+  return judge({ ...known, cwd: topLevel(run) ?? cwd, from, diff: diffOf(from, known.commit, run), testOnly, reverts: revertsIn(reader, from, known.commit), template: pullRequestTemplate(from, run) }, {
     ask: (request) => askModel("judge", row, request, env, reviewLimit(env)), model: modelLabel("judge", row, env),
     directory, commit: known.commit, now: now?.() ?? new Date(), failLimit,
     serialize: async (step) => { await mkdir(directory, { recursive: true, mode: 0o700 }); return withRoundLock(directory, await lock(), step); },

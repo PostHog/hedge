@@ -1,4 +1,5 @@
 import { minimumCredentialKeyLength, realEvery, startRouter } from "./router.ts";
+import { revoke } from "./revoke.ts";
 import { isDatabaseUrl } from "./store.ts";
 import { isDnsHostname } from "./slack-text.ts";
 
@@ -42,6 +43,7 @@ function readSettings(env: Env) {
   if (slackBotApi && !isLoopbackUrl(slackBotApi)) return { problem: "HEDGE_ROUTER_SLACK_API_URL is for tests only and must be http to a loopback address; leave it unset to call slack.com" };
   if (slackBotApi && proxySettings.some((name) => env[name]?.trim())) return { problem: "HEDGE_ROUTER_SLACK_API_URL cannot go through a proxy: unset HTTP_PROXY and ALL_PROXY" };
   const clientAddressHeader = env.HEDGE_ROUTER_CLIENT_ADDRESS_HEADER?.trim() || undefined;
+  const analyticsKey = env.HEDGE_ROUTER_POSTHOG_KEY?.trim() || undefined;
   if (clientAddressHeader && !isHeaderName(clientAddressHeader)) return { problem: "HEDGE_ROUTER_CLIENT_ADDRESS_HEADER must be a header name" };
   return {
     settings: {
@@ -56,9 +58,17 @@ function readSettings(env: Env) {
       databaseUrl: value("databaseUrl"),
       hostname: env.HOST?.trim() || "0.0.0.0",
       clientAddressHeader,
+      analytics: analyticsKey ? { key: analyticsKey } : undefined,
       port,
     },
   };
+}
+
+if (process.argv[2] === "revoke") {
+  const { exitCode, line } = await revoke(process.env, process.argv[3]);
+  if (exitCode === 0) console.log(line);
+  else console.error(`slack-router: ${line}`);
+  process.exit(exitCode);
 }
 
 const read = readSettings(process.env);
