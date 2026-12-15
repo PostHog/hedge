@@ -51,23 +51,29 @@ export async function listLinkedThreads(client: Pick<T3HttpClient, "callTool">, 
     return { items: page.threads, nextCursor: page.nextCursor };
   });
   if (!expandPullRequests) return threads;
-  return Promise.all(threads.map(async (thread) => {
-    if (thread.settled || !incomplete(thread, thread.pullRequests ?? [])) return thread;
+  for (const thread of threads) {
+    if (thread.settled || !incomplete(thread, thread.pullRequests ?? [])) continue;
+    const states = thread.openPullRequestCount == null ? undefined : ["open"];
     const pullRequests = await pages<LinkedPullRequest, string>("list_thread_pull_requests", async (cursor) => {
       const page = await client.callTool<{ pullRequests: LinkedPullRequest[]; nextCursor: string | null }>(
-        "list_thread_pull_requests", { environmentId, threadId: thread.threadId, ...(cursor === null ? {} : { cursor }) },
+        "list_thread_pull_requests", { environmentId, threadId: thread.threadId, states, ...(cursor === null ? {} : { cursor }) },
       );
       return { items: page.pullRequests, nextCursor: page.nextCursor };
     });
-    if (incomplete(thread, pullRequests)) throw new Error(`T3 returned an incomplete PR list for ${thread.threadId}`);
-    return { ...thread, pullRequests };
-  }));
+    if (incomplete(thread, pullRequests)) {
+      const { thread: current } = await readLinkedThread(client, environmentId, { threadId: thread.threadId, limit: 1, maxCharsPerItem: 1 });
+      if ((current.openPullRequestCount ?? current.pullRequestCount) == null || incomplete(current, pullRequests)) {
+        throw new Error(`T3 returned an incomplete PR list for ${thread.threadId}`);
+      }
+    }
+    thread.pullRequests = pullRequests;
+  }
+  return threads;
 }
 
 function incomplete(thread: LinkedThread, links: LinkedPullRequest[]): boolean {
-  const unique = new Map(links.map((pr) => [pr.url.toLowerCase(), pr]));
-  return unique.size < (thread.pullRequestCount ?? 0) ||
-    [...unique.values()].filter((pr) => pr.state === "open").length < (thread.openPullRequestCount ?? 0);
+  const listed = thread.openPullRequestCount == null ? links : links.filter((pr) => pr.state === "open");
+  return new Set(listed.map((pr) => pr.url.toLowerCase())).size < (thread.openPullRequestCount ?? thread.pullRequestCount ?? 0);
 }
 
 export function listLinkedProjects(client: Pick<T3HttpClient, "callTool">, environmentId: string): Promise<{ id: string; title: string }[]> {

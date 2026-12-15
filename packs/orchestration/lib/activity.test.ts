@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { startT3Stub, type T3Fixture, type T3Stub } from "../../base/lib/t3/testing.ts";
+import { ownedLinks, readT3Threads } from "../../pull-requests/lib/pr-owners.ts";
 import { readOpenWork, runActivity } from "./activity.ts";
 import { linkedEnvironment, linkedItem, linkedThread, linkedTools, minutesAgo, shellThread, type LinkedThreadFixture } from "./testing.ts";
 
@@ -192,10 +193,11 @@ const pull = (number: number) => ({
 
 test("--open follows the linked thread's PR pages when its summary is short", async () => {
   const summary = linkedThread("mcp:stack", { openPullRequestCount: 3, pullRequestCount: 3, pullRequests: [pull(1)] });
-  const tools = linkedTools([summary, linkedThread("mcp:small", { openPullRequestCount: 1, pullRequests: [pull(4)] })]);
+  const tools = linkedTools([summary, linkedThread("mcp:small", { pullRequestCount: 9, openPullRequestCount: 1, pullRequests: [pull(4)] })]);
   const reads: unknown[] = [];
   const t3 = await stub({ ...fixture(), tools: (name, args) => {
     if (name !== "list_thread_pull_requests") return tools(name, args);
+    expect(args.states).toEqual(["open"]);
     reads.push([args.environmentId, args.threadId, args.cursor]);
     return args.cursor === "more"
       ? { pullRequests: [pull(3)], chains: [], nextCursor: null }
@@ -215,6 +217,7 @@ test("--open keeps forks independent, including when their parent settled, and d
   ]);
   const local = fixture();
   local.shell.threads.push(shellThread("mcp:local-fork", { lineage: { parentThreadId: "mcp:local-idle", relationshipToParent: "fork" }, pullRequests: [pull(4)] }));
+  local.shell.threads.push(shellThread("mcp:child", { lineage: { parentThreadId: "mcp:gone", rootThreadId: "mcp:local-fork" }, pendingRuntimeRequest: {}, pullRequests: [pull(5)] }));
   const t3 = await stub({ ...local, tools });
   const { output } = await activity(t3, "--open");
   const [here, linked] = JSON.parse(output);
@@ -222,7 +225,7 @@ test("--open keeps forks independent, including when their parent settled, and d
     { id: "mcp:fork", waiting: false, pullRequests: [{ number: 1 }, { number: 2 }] },
     { id: "mcp:question", waiting: true, pullRequests: [] },
   ]);
-  expect(here.work.at(-1)).toMatchObject({ id: "mcp:local-fork", pullRequests: [{ number: 4 }] });
+  expect(here.work.at(-1)).toMatchObject({ id: "mcp:local-fork", waiting: true, pullRequests: [{ number: 4 }, { number: 5 }] });
 });
 
 test.each([null, "same"])("--open marks the machine unread when a short PR list returns cursor %s", async (nextCursor) => {
@@ -232,4 +235,16 @@ test.each([null, "same"])("--open marks the machine unread when a short PR list 
   const { code, output } = await activity(t3, "--open");
   expect(code).toBe(1);
   expect(JSON.parse(output)[1].error).toContain(nextCursor ? "cursor same again" : "incomplete PR list");
+});
+
+test("remote ownership checks the complete list, ignores dismissed links and tolerates a PR merging during the read", async () => {
+  const first = linkedThread("mcp:first", { openPullRequestCount: 3, pullRequests: [pull(1)] });
+  const tools = linkedTools([first, linkedThread("mcp:other", { pullRequests: [{ ...pull(2), source: "stack-dismissed" }] })]);
+  const t3 = await stub({ ...fixture(), tools: (name, args) => {
+    if (name === "list_thread_pull_requests") return { pullRequests: [pull(1), pull(2)], chains: [], nextCursor: null };
+    if (name === "t3_thread_read") return { thread: { ...first, openPullRequestCount: 2 }, items: [], hasMore: false, nextPosition: null };
+    return tools(name, args);
+  } });
+  const threads = await readT3Threads(t3.home, linkedEnvironment.environmentId);
+  expect(ownedLinks(threads ?? [], first.threadId)).toEqual([pull(1).url, pull(2).url]);
 });

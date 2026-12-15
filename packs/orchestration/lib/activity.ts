@@ -73,8 +73,13 @@ export async function readOpenWork(client: T3Client): Promise<OpenWork[]> {
   const shell = await client.getShell<ShellSnapshot>();
   const projects = new Map(shell.projects.map((project) => [project.id, project.title]));
   const open = shell.threads.filter((thread) => !thread.deletedAt && !thread.archivedAt && !thread.settledAt);
+  const ids = new Set(open.map((thread) => thread.id));
+  const parentOf = (thread: ShellThread) => {
+    const parent = subagentParent(thread);
+    return parent && !ids.has(parent) ? thread.lineage?.rootThreadId : parent;
+  };
   return groupOpenWork(open.map((thread) => ({
-    parent: subagentParent(thread),
+    parent: parentOf(thread),
     id: thread.id, title: thread.title, project: projects.get(thread.projectId) ?? thread.projectId,
     status: thread.activityRunStatus ?? thread.status, branch: thread.branch ?? null,
     pullRequests: linkedPullRequests(thread),
@@ -144,7 +149,8 @@ function groupOpenWork(threads: (OpenWork & { parent?: string | null })[]): Open
     return root.id;
   });
   return threads.filter((thread) => !thread.parent || !byId.has(thread.parent)).map(({ parent, ...thread }) => ({
-    ...thread, pullRequests: uniqueByUrl([thread, ...children.get(thread.id) ?? []].flatMap((member) => member.pullRequests)),
+    ...thread, waiting: thread.waiting || !!children.get(thread.id)?.some((child) => child.waiting),
+    pullRequests: uniqueByUrl([thread, ...children.get(thread.id) ?? []].flatMap((member) => member.pullRequests)),
   }));
 }
 
