@@ -116,8 +116,8 @@ async function checkoutDir(ref: SourceRef, dir: string) {
   if (!isCommitPin(ref.ref)) return dir;
   const copy = join(pinnedCopies(dirname(dir), ref.name), ref.ref.toLowerCase());
   if (existsSync(copy)) return copy;
-  const good = await lastGood(dir);
-  return good && isCommitPin(good.ref) && !trusted(good, ref, repoUrl(ref.repo)) ? copy : dir;
+  if (!existsSync(join(dir, ".git"))) return dir;
+  return trusted(await lastGood(dir), ref, repoUrl(ref.repo)) ? dir : copy;
 }
 
 const maxShownEdits = 20;

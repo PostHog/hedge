@@ -55,6 +55,7 @@ function skills() {
 test("an unanswered setting leaves the previous skill readable until apply installs its replacement", async () => {
   const { apply, links, doctor } = machine();
   const source = skills();
+  const old = source.ref;
   expect((await apply(source, "old")).code).toBe(0);
   git(source.repo, "mv", "skills/old", "skills/new");
   git(source.repo, "commit", "-qm", "rename");
@@ -66,4 +67,10 @@ test("an unanswered setting leaves the previous skill readable until apply insta
   for (const path of links("new")) expect(readFileSync(path, "utf8")).toBe("Notes");
   for (const path of links("old")) expect(existsSync(path)).toBe(false);
   expect((await doctor()).output).toContain("Everything matches your profile.");
+  const held = await apply({ ...source, ref: "f".repeat(40) }, "new", true);
+  expect(held.output).toContain("Hedge holds notes");
+  for (const path of links("new")) expect(existsSync(path)).toBe(false);
+  source.ref = old;
+  expect((await apply(source, "old")).code).toBe(0);
+  for (const path of links("old")) expect(readFileSync(path, "utf8")).toBe("Notes");
 });

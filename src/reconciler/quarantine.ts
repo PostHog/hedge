@@ -317,7 +317,7 @@ export function quarantineOf(plan: Plan, owners: Owners | undefined, home: strin
   const taskJobs = runners ? jobs.filter((id) => !Object.hasOwn(runners, id) || runnersOf(runners[id]).includes("t3")) : undefined;
   const legacyNames = owners ? new Set(owners.unknown ?? []) : undefined;
   const unknown = gated
-    .filter((source) => (!legacyNames || legacyNames.has(source.source)) && (existsSync(join(cache, source.source)) || existsSync(join(cache, ".verified", repoHash(source.repoKey)))))
+    .filter((source) => (!legacyNames || legacyNames.has(source.source)) && (existsSync(join(cache, source.source)) || existsSync(pinnedCopies(cache, source.source)) || existsSync(join(cache, ".verified", repoHash(source.repoKey)))))
     .map((source) => source.source);
   return {
     quarantine: {
