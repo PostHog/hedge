@@ -36,7 +36,7 @@ const canImport = (test: string, file: string) => test.endsWith(".py") ? pythonI
 const importName = (path: string) => /_test\.go$/.test(path) ? undefined : path.endsWith(".snap") ? path.split("/").at(-1)! : path.split("/").at(-1)!.replace(/\.[cm]?[jt]sx?$|\.py$/, "");
 
 const unlistedImporter = "a file git grep could not list";
-const junitRoot = /^\uFEFF?\s*(?:<\?[\s\S]*?\?>\s*|<!--[\s\S]*?-->\s*|<!DOCTYPE[^<>[\]]*>\s*)*<testsuites?[\s/>]/;
+const junitRoot = /^\uFEFF?\s*(?:<\?(?:[^?]|\?(?!>))*\?>\s*|<!--(?:[^-]|-(?!->))*-->\s*|<!DOCTYPE[^<>[\]]*>\s*)*<testsuites?[\s/>]/;
 
 function codeImporter(reader: CommitReader, commit: string, path: string) {
   const isTestReport = (file: string) => /\.xml$/i.test(file) && junitRoot.test(reader.fileText(commit, file) ?? "");

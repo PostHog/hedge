@@ -140,6 +140,7 @@ test("a JS test that an MDX page, a CMake list, or an Ant build file names needs
   expect(await gateAfterNaming("RESULTS.XML", "<?xml version=\"1.0\"?>\n<!-- jest-junit -->\n<testsuites><testsuite name=\"greeting.test.tsx\"/></testsuites>\n")).toContain("review: final read carried from <reviewed>: test-only delta");
   expect(await gateAfterNaming("ant.xml", "<!DOCTYPE project [<!-- > <testsuite> -->]>\n<project><exec executable=\"node\"><arg value=\"greeting.test.tsx\"/></exec></project>\n")).toContain("review: HEAD not reviewed, last review covered <reviewed>");
   expect(await gateAfterNaming("build.xml", "<?xml version=\"1.0\"?>\n<!-- writes a <testsuite> report -->\n<project><target name=\"greet\"><exec executable=\"node\"><arg value=\"greeting.test.tsx\"/></exec></target><testsuite/></project>\n")).toContain("review: HEAD not reviewed, last review covered <reviewed>");
+  expect(await gateAfterNaming("slow.xml", `<?${"?><?".repeat(32)}\n<!--${"--><!--".repeat(32)}\n<project><arg value="greeting.test.tsx"/></project>\n`)).toContain("review: HEAD not reviewed, last review covered <reviewed>");
 });
 
 test("a comment, a test folder, a code change beside a test, a test that code imports, a strange name, a mode change, a symlink, or a hidden submodule needs a new review", async () => {
