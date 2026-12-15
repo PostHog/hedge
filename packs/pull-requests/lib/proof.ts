@@ -10,7 +10,7 @@ import { captureText, runnerCapture, type Capture } from "./proof-provenance.ts"
 import { isProductionFile } from "./proof-checkout.ts";
 import { panelOutcome, unansweredPanelCause } from "./proof-panel.ts";
 import { redactSecrets } from "../../base/hooks/secret-guard.ts";
-import { isConfirmation, isReviewName, ledgerRoot, type PullHead } from "./proof-store.ts";
+import { isReviewName, ledgerRoot, type PullHead } from "./proof-store.ts";
 import { answeredFindings, answerNumbers, fenceLine, fieldsOutsideCode, knownBlockers, shorthandSeverity, statedSeverity, numbersPast, spans, unanswered, unlistedKnown } from "./proof-findings.ts";
 import type { Growth } from "./proof-end-table.ts";
 import type { Thread } from "./pr-threads.ts";
@@ -334,10 +334,10 @@ async function reserveDecided(reviews: string, name: string, record: object, dec
 type Stamping = { lock: LockRound | undefined; now: () => Date; pullHead?: PullHead; panel?: boolean; pin?: Pin; pinNow?: () => Promise<Pin>; prAdded?: number; antiOverengineering?: true; beforeReserve?: () => Promise<void> };
 type Reserving = Stamping & { lockBudget: LockBudget; dropUnanswered?: DropRead; emptyRange?: (start: string) => boolean; onHistory?: OnHistory; baseMerge?: CleanBaseMerge; sameTree?: SameTree; firstFinalRead?: () => Promise<void> };
 
-async function droppableReads(reviews: string, identity: ProofIdentity, dropUnanswered: DropRead | undefined) {
+async function droppableReads(reviews: string, identity: ProofIdentity, dropUnanswered: DropRead | undefined, override: boolean) {
   if (!dropUnanswered) return [];
   const names = await reviewNames(reviews);
-  const unanswered = await Promise.all(names.map((name) => unansweredFinalRead(join(reviews, name), identity)));
+  const unanswered = await Promise.all(names.map((name) => unansweredFinalRead(join(reviews, name), identity, override)));
   return names.filter((_, index) => unanswered[index]);
 }
 
@@ -346,7 +346,7 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
   if (base === identity.commit) throw new Error("HEAD is already reviewed. Skip the final read.");
   const reviews = join(pullRequestDirectory(home, identity), "reviews");
   const snapshot = async () => {
-    const dropping = await droppableReads(reviews, identity, dropUnanswered);
+    const dropping = await droppableReads(reviews, identity, dropUnanswered, !!decision);
     return { ...await readsSpent(home, identity, dropping), reviews: await finishedReviews(home, identity), dropping };
   };
   const permitRead = async ({ spent, names, finished: saved, reviews: finished }: Awaited<ReturnType<typeof snapshot>>): Promise<Permitted> => {
@@ -547,7 +547,7 @@ export type Reservation = ProofIdentity & { round: number | "final"; scope: stri
 export const readReservation = (directory: string) => readJson<Reservation | undefined>(join(directory, "round.json"), undefined);
 
 function requireActiveRound(reservation: Reservation) {
-  if (isConfirmation(reservation)) throw new Error("Hedge no longer runs confirmation reads. Run a new final read on the next commit from the last reviewed commit.");
+  if (reservation.confirmation === true) throw new Error("Hedge no longer runs confirmation reads. Run a fresh final read from the last reviewed commit without --override.");
 }
 
 export async function requireReservation(directory: string) {
@@ -593,9 +593,11 @@ const droppedName = (entry: string) => /^final-\d+/.exec(entry)?.[0] ?? entry;
 const droppedEntry = /^final-\d+-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 type DroppedRead = { head: string; droppedAt: string; cause?: string };
 
-export async function unansweredFinalRead(directory: string, head: ProofIdentity) {
+export async function unansweredFinalRead(directory: string, head: ProofIdentity, override = false) {
   const reservation = await readReservation(directory);
-  if (reservation?.round !== "final" || reservation.capturedBy !== "hedge" || reservation.commit === head.commit || await hasFindings(directory)) return undefined;
+  if (reservation?.round !== "final" || await hasFindings(directory)) return undefined;
+  if (override && reservation.commit === head.commit) requireActiveRound(reservation);
+  if (reservation.confirmation !== true && (reservation.capturedBy !== "hedge" || reservation.commit === head.commit)) return undefined;
   if (await panelOutcome(directory) === "none") return { cause: reservation.lastFailure };
   const cause = await unansweredPanelCause(directory);
   return cause === undefined ? undefined : { cause };
@@ -646,7 +648,7 @@ export async function unfinishedReview(home: string, identity: ProofIdentity, ca
     const reservation = await readReservation(directory);
     const finished = await hasFindings(directory);
     if (reservation?.capturedBy !== capturedBy || reservation.commit !== identity.commit || finished) continue;
-    requireActiveRound(reservation);
+    if (reservation.confirmation === true) continue;
     if (capturedBy === "hedge" && reservation.scope !== "full" && !reservation.base) { await rm(directory, { recursive: true, force: true }); continue; }
     return { reservation, directory };
   }
@@ -1100,14 +1102,14 @@ async function kindStatus(weigh: Weigh, kind: ProofKind, landed: boolean, cleanB
 type FinishedReview = { name: string; commit: string; reviewer?: string; finishedAt: bigint; panel: boolean; scope?: string; from?: string; forkBase?: string };
 type StoredReview = FinishedReview & { directory: string };
 
-async function finishedReviewsIn(reviews: string) {
+async function finishedReviewsIn(reviews: string, purpose: "coverage" | "responses" = "coverage") {
   const finished: StoredReview[] = [];
   for (const name of await reviewNames(reviews)) {
     const directory = join(reviews, name);
     const reservation = await readReservation(directory);
     if (!reservation || reservation.unreadable) continue;
     const hedgeCaptured = reservation.capturedBy === "hedge";
-    if (isConfirmation(reservation) && (!hedgeCaptured || typeof reservation.reviewer !== "string" || !reservation.reviewer.trim() || !(await savedFindings(directory))?.trim())) continue;
+    if (purpose === "coverage" && reservation.confirmation === true && (!hedgeCaptured || typeof reservation.reviewer !== "string" || !reservation.reviewer.trim() || !(await savedFindings(directory))?.trim())) continue;
     const findings = await stat(join(directory, "findings.md"), { bigint: true }).catch(() => undefined);
     const panel = await panelOutcome(directory);
     const counted = (panel === "none" && (reservation.closing !== true || hedgeCaptured)) || (panel === "finished" && hedgeCaptured);
@@ -1250,7 +1252,7 @@ async function headReview(home: string, identity: ProofIdentity, { counted: fini
 
 async function responseStatuses(home: string, identity: ProofIdentity, body: string | undefined): Promise<Status[]> {
   const reviews = join(pullRequestDirectory(home, identity), "reviews");
-  const statuses = await Promise.all((await finishedReviews(home, identity)).map(async ({ name }): Promise<Status | undefined> => {
+  const statuses = await Promise.all((await finishedReviewsIn(reviews, "responses")).map(async ({ name }): Promise<Status | undefined> => {
     const findings = await readFile(join(reviews, name, "findings.md"), "utf8");
     const responses = await readFile(join(reviews, name, "responses.md"), "utf8").catch(() => "");
     const missing = unanswered(findings, responses, name);
