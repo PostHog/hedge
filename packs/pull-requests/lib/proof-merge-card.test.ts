@@ -3,6 +3,7 @@ import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mergeCardGate, mergeGate } from "../../guards/hooks/merge-gate.ts";
+import { hearUser, type Hearing } from "./decision-cli.ts";
 import { mergeCardQuestion } from "./decision-ledger.ts";
 import { checkout, cleanFixtures, graded, noDecisions, reviewHead, settings, inRepoMode, type Checkout } from "./proof-testing.ts";
 
@@ -403,6 +404,24 @@ test("a legacy link with emphasis can still hold a merge but cannot authorize on
 test("a missing decision cannot authorize a merge before the ledger catches up", async () => {
   const pr = await checkout();
   const head = "a".repeat(40);
-  pr.choose("Merge", `Should we merge example/product#42 at ${head}? An agent accepted d-abcd for live-run/ui-walk.`);
-  await expect(pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).rejects.toThrow("d-abcd");
+  for (const name of ["d-abcd", "d-abcd for live-run/ui-walk"]) {
+    pr.choose("Merge", `Should we merge example/product#42 at ${head}? An agent accepted ${name}.`);
+    await expect(pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).rejects.toThrow("Cannot confirm the proof kinds for d-abcd");
+  }
+});
+
+test("matching a quoted Merge reads the ledger once across earlier heads, even on failure", async () => {
+  const pr = await checkout();
+  const head = "a".repeat(40);
+  pr.choose("Merge", cardQuestion(head));
+  pr.choose("Merge", cardQuestion("b".repeat(40)));
+  const input: Hearing = { class: "merge", mark: "👤", prs: [{ repository: "example/product", pr: 42 }], condition: `${head}: merge card`, words: '2026-10-25 "Merge"' };
+  const context = { home: pr.home, cwd: pr.home, env: pr.env, print: () => {}, threadWords: pr.reader.words };
+  let reads = 0;
+  const ledger = { read: async () => { reads++; return []; }, append: async () => {} };
+  expect((await hearUser(input, context, ledger)).question).toBe(cardQuestion(head));
+  expect(reads).toBe(1);
+  reads = 0;
+  await expect(hearUser(input, context, { ...ledger, read: async () => { reads++; throw new Error("unavailable"); } })).rejects.toThrow("unavailable");
+  expect(reads).toBe(1);
 });

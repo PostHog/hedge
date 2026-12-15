@@ -260,12 +260,12 @@ export async function hearUser(input: Hearing, context: DecisionContext, ledger:
   const refused = (error: Error) => input.words === undefined && input.message === undefined ? withAnswerIds(error, thread) : error;
   let tried: ThreadWord[];
   try { tried = candidates(answers, input, thread); } catch (error) { throw refused(error as Error); }
+  const events = await ledger.read();
   const refusals: Error[] = [];
   let used: Error | undefined;
   for (const word of tried) {
     const heard = heardAnswer(word);
     try {
-      const events = await ledger.read();
       const question = fits(heard, input, events);
       const where = { thread: word.thread, message: word.id, machine: thisMachine(context.env) };
       const earlier = answerUse(events, messageKey(where));
