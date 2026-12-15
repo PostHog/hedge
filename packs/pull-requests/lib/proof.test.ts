@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, sym
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { standingFor } from "./proof.ts";
+import { quietCommitIn } from "./proof-delta.ts";
 
 import { cleanFixtures, fixture, checkout, reviewHead, finishRound, markPanel, graded, acceptGap, inMode, ledgerDecisions, ungradedBody } from "./proof-testing.ts";
 
@@ -120,7 +121,26 @@ test("a test carries when code names it only inside a longer word, in another la
   expect(await gateAfterTyping("#!/usr/bin/env python3\nfrom api.test.test_hog_function import test_create\n", "bin/worker")).toContain("review: HEAD not reviewed, last review covered <reviewed>");
 });
 
-test("a JS test that an MDX page, a CMake list, or an Ant build file names needs a new review even when a JUnit report names it too", async () => {
+test("a test-only commit reads a JUnit report that names several of its tests once", async () => {
+  const pr = await checkout();
+  await pr.commit("first.test.ts", "export const first = 1;\n");
+  await pr.commit("second.test.ts", "export const second = 2;\n");
+  await pr.commit("results.xml", "<testsuites><testsuite name=\"first.test.ts\"/><testsuite name=\"second.test.ts\"/></testsuites>\n");
+  writeFileSync(join(pr.repository, "first.test.ts"), "export const first = 10;\n");
+  writeFileSync(join(pr.repository, "second.test.ts"), "export const second = 20;\n");
+  await pr.git("commit", "-q", "-am", "Change both tests");
+  const head = await pr.git("rev-parse", "HEAD");
+  const reads: string[] = [];
+  const run = (command: string[]) => {
+    if (command[1] === "cat-file") reads.push(command.at(-1)!);
+    const result = Bun.spawnSync(command, { cwd: pr.repository, env: pr.env, stdout: "pipe", stderr: "pipe" });
+    return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
+  };
+  expect(quietCommitIn(run, () => [])(head)).toEqual({ parent: await pr.git("rev-parse", "HEAD~1"), kinds: ["test"] });
+  expect(reads).toEqual([`${head}:results.xml`]);
+});
+
+test("a JS test that an MDX page, a CMake list, an Ant build file, or a log a script runs names needs a new review even when a JUnit report names it too", async () => {
   const gateAfterNaming = async (path: string, text: string) => {
     const pr = await checkout();
     mkdirSync(join(pr.repository, "fixtures"), { recursive: true });

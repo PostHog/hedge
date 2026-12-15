@@ -172,6 +172,7 @@ export function parseRawDiff(output: string): FileChange[] | undefined {
 
 export function gitCommitReader(run: Run, baseRefs: () => string[]): CommitReader {
   const output = (command: string[]) => { const result = run(command); return result.code === 0 ? result.stdout : undefined; };
+  const texts = new Map<string, string | undefined>();
   return {
     parents: (commit) => output(["git", "rev-list", "--parents", "-n", "1", commit])?.trim().split(" ").slice(1),
     changes: (from, to) => {
@@ -184,7 +185,11 @@ export function gitCommitReader(run: Run, baseRefs: () => string[]): CommitReade
       if (result.code !== 0) return undefined;
       return result.stdout.split("\0").filter(Boolean).map((hit) => hit.slice(commit.length + 1));
     },
-    fileText: (commit, path) => output(["git", "cat-file", "blob", `${commit}:${path}`]),
+    fileText: (commit, path) => {
+      const key = `${commit}:${path}`;
+      if (!texts.has(key)) texts.set(key, output(["git", "cat-file", "blob", key]));
+      return texts.get(key);
+    },
     isAncestor: (ancestor, commit) => run(["git", "merge-base", "--is-ancestor", ancestor, commit]).code === 0,
     message: (commit) => output(["git", "log", "-1", "--format=%B", commit]),
     inBase: (commit) => {
