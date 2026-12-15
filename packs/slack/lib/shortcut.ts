@@ -652,11 +652,12 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
           if (uncertain) return await sendStartReceipt(entry);
           if (result.claim) await launch.release?.(result.claim).catch(() => log(`${at}: could not release the box after the launch failed`));
           if (result.withdrawn) {
-            if ((await standing()) !== "ok") return finish(eventId);
-            return await end("start disabled", [{ text: failures.startOff }]);
+            const state = await standing();
+            if (state === "revoked") return finish(eventId);
+            if (state === "ok" && !link.forwardLaunch?.()) return await end("start disabled", [{ text: failures.startOff }]);
           }
           const failed = markStartReceipt(statePath, eventId);
-          if (failed) await sendStartReceipt(failed);
+          if (failed && !link.signal.aborted) await sendStartReceipt(failed);
           return;
         }
         const thread = shownThread("a new T3 Code thread", result.url, clean());

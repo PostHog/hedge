@@ -1404,6 +1404,25 @@ describe("a Send to Hedge thread request across a restart", () => {
     expect(rig.state().pendingShortcuts).toBeUndefined();
   });
 
+  test("stopping while the box is being prepared reports the failed start once after restart", async () => {
+    const stop = new AbortController();
+    const actions: string[] = [];
+    const launch = launchOnBox("hedge", async (argv) => {
+      actions.push(argv[2]!);
+      if (argv[2] === "spawn") stop.abort();
+      return { code: 0, stdout: argv[2] === "spawn" ? "box-1" : "", stderr: "" };
+    }, stop.signal);
+    const rig = admissionRig({ signal: stop.signal, forwardLaunch: () => launch });
+    await rig.send("shortcut:dm_request", { target: "new" });
+    expect(rig.writes).toEqual([]);
+    const back = admissionRig({ statePath: rig.statePath, forwardLaunch: () => launch });
+    await back.admit.resume();
+    await back.admit.resume();
+    expect(back.writes.map(ephemeralText)).toEqual(["Hedge could not start a new T3 Code thread. Try forwarding the message again."]);
+    expect(actions).toEqual(["spawn", "release"]);
+    expect(back.state().pendingShortcuts).toBeUndefined();
+  });
+
   test("four box launch timeouts let a queued send through without releasing or replaying an uncertain start", async () => {
     const clock = fakeClock();
     const actions: string[] = [];
