@@ -1375,6 +1375,35 @@ describe("a Send to Hedge thread request across a restart", () => {
     expect(rig.writes.map(ephemeralText)).toEqual(["Hedge could not start a new T3 Code thread. Try forwarding the message again."]);
   });
 
+  test.each(["slack.forwardStarts", "slack.shortcuts", "pairing"])("withdrawing %s while the box is being prepared releases it without starting a thread", async (withdrawn) => {
+    const preparing = deferred<void>();
+    const ready = deferred<void>();
+    const commands: string[] = [];
+    const launch = launchOnBox("hedge", async (argv) => {
+      commands.push(argv.slice(1).join(" "));
+      if (argv[2] === "spawn") {
+        preparing.resolve();
+        await ready.promise;
+        return { code: 0, stdout: "box-1 env-1\n", stderr: "" };
+      }
+      return { code: 0, stdout: argv[2] === "run" ? JSON.stringify({ threadId: "unexpected" }) : "", stderr: "" };
+    });
+    const pairing = new AbortController();
+    let starts = true;
+    let shortcuts = true;
+    const rig = admissionRig({ forwardLaunch: () => starts ? launch : undefined, consented: async () => shortcuts, revoked: pairing.signal });
+    const pending = rig.send("shortcut:dm_request", { target: "new" });
+    await preparing.promise;
+    if (withdrawn === "pairing") pairing.abort();
+    if (withdrawn === "slack.shortcuts") shortcuts = false;
+    if (withdrawn === "slack.forwardStarts") starts = false;
+    ready.resolve();
+    await pending;
+    expect(commands).toEqual(["box spawn", "box release box-1"]);
+    expect(rig.writes.map(ephemeralText)).toEqual(withdrawn === "slack.forwardStarts" ? [expect.stringContaining("slack.forwardStarts")] : []);
+    expect(rig.state().pendingShortcuts).toBeUndefined();
+  });
+
   test("four box launch timeouts let a queued send through without releasing or replaying an uncertain start", async () => {
     const clock = fakeClock();
     const actions: string[] = [];

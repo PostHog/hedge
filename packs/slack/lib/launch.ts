@@ -9,19 +9,21 @@ import type { Started } from "./trigger.ts";
 export type Run = (argv: string[], input?: string, options?: { timeoutMs: number; signal?: AbortSignal }) => Promise<{ code: number; stdout: string; stderr: string }>;
 export type Claim = { box: string; environmentId?: string };
 /** noRoom: the machine refused before it asked T3, because its disk is below the start floor. */
-export type Failed = { failed: string; claim?: Claim; reachedT3?: true; unanswered?: true; noRoom?: true; lost?: true };
+export type Failed = { failed: string; claim?: Claim; reachedT3?: true; unanswered?: true; noRoom?: true; lost?: true; withdrawn?: true };
 export type Timer = (fire: () => void, ms: number) => { cancel(): void };
 export type LaunchRequest = { title: string; prompt: string; commandId: string; claim?: Claim; replay?: boolean; pinned?: true; modelRole?: string };
 export type SendRequest = SteerRequest & { where: string };
 export type SendAnswer = Steered | { failed: string; upgrading?: true; notSent?: true; unknown?: true };
 export type Send = (request: SteerRequest) => Promise<SendAnswer>;
-export type Launch = ((request: LaunchRequest) => Promise<Started | Failed>) & {
+export type Launch = ((request: LaunchRequest, beforeDispatch?: () => Promise<boolean>) => Promise<Started | Failed>) & {
   release?: (claim: Claim) => Promise<void>;
   title?: (started: Started) => Promise<string>;
   send?: (request: SendRequest) => Promise<SendAnswer>;
   place?: () => Claim;
   canReply?: true;
 };
+
+const withdrawn = { failed: "launch permission was withdrawn", withdrawn: true } as const;
 
 export const thisMachine = "this machine";
 
@@ -58,10 +60,11 @@ const lastLine = (text: string) => text.trim().split("\n").at(-1)?.trim() ?? "";
 const why = (result: { code: number; stderr: string; stdout: string }) => lastLine(result.stderr) || lastLine(result.stdout) || `exit ${result.code}`;
 
 export function launchHere(threads: Threads, room: () => DiskStatus, send?: Send): Launch {
-  const launch: Launch = async ({ title, prompt, commandId, replay, claim, pinned, modelRole = "implementation" }) => {
+  const launch: Launch = async ({ title, prompt, commandId, replay, claim, pinned, modelRole = "implementation" }, beforeDispatch) => {
     if ((replay || pinned) && claim) return { failed: `${claim.box} is no longer where this hub starts threads`, lost: true };
     const disk = replay ? undefined : room();
     if (disk?.critical) return { failed: disk.message.replaceAll("\n", " "), noRoom: true };
+    if (beforeDispatch && !(await beforeDispatch())) return withdrawn;
     try {
       const { id, url } = await threads.start({ key: commandId, title, prompt, modelRole, generateTitle: true, runtimeMode: "auto" });
       return { threadId: id, url, where: thisMachine };
@@ -79,7 +82,7 @@ const boxSpawnLimitMs = 40 * 60_000;
 const boxCommandLimitMs = 5 * 60_000;
 
 export function launchOnBox(hedge: string, run: Run, signal?: AbortSignal): Launch {
-  const launch: Launch = async ({ claim: held, pinned: _, ...request }) => {
+  const launch: Launch = async ({ claim: held, pinned: _, ...request }, beforeDispatch) => {
     let claim = held;
     if (!claim) {
       const spawned = await run([hedge, "box", "spawn"], undefined, { timeoutMs: boxSpawnLimitMs, signal });
@@ -88,6 +91,7 @@ export function launchOnBox(hedge: string, run: Run, signal?: AbortSignal): Laun
       if (!box) return { failed: "hedge box spawn printed no box" };
       claim = { box, environmentId };
     }
+    if (beforeDispatch && !(await beforeDispatch())) return { ...withdrawn, claim };
     const ran = await run([hedge, "box", "run", claim.box, "--", "hedge", "slack-trigger", "launch"], JSON.stringify(request), { timeoutMs: boxCommandLimitMs, signal });
     const answer = ran.code === timedOutCode ? {} : answerOf(lastLine(ran.stdout));
     if (ran.code === 0 && answer.threadId) return { threadId: answer.threadId, url: claim.environmentId ? threadUrl(claim.environmentId, answer.threadId) : undefined, where: claim.box };
@@ -113,10 +117,11 @@ const notConnected = /^ssh: (connect to host \S+ port \d+: |Could not resolve ho
  * A claim from another mode, such as a box, does not hold here.
  */
 export function launchOnNodes(nodes: string[], run: Run, turn: () => number): Launch {
-  const launch: Launch = async ({ claim, pinned, ...request }) => {
+  const launch: Launch = async ({ claim, pinned, ...request }, beforeDispatch) => {
     const replay = request.replay === true || pinned === true;
     const held = claim && nodes.includes(claim.box) ? claim.box : undefined;
     if (replay && !held) return { failed: claim ? `${claim.box} is no longer one of slack.nodes` : "Hedge saved no node for this launch", lost: true };
+    if (beforeDispatch && !(await beforeDispatch())) return withdrawn;
     const node = held ?? nodes[turn() % nodes.length]!;
     const ran = await run(onHost(node, ["slack-trigger", "launch"], keepAlive), JSON.stringify(held ? { ...request, ...(replay ? { replay: true } : {}) } : { ...request, replay: undefined }), { timeoutMs: nodeLaunchLimitMs });
     const answer = answerOf(lastLine(ran.stdout));

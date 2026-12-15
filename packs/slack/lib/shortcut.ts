@@ -643,13 +643,18 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
         const title = "Forwarded Slack message";
         if (!markShortcutDispatched(statePath, eventId, { threadTitle: title })) return log(`${at}: the request no longer waits on this hub`);
         dispatched = true;
-        const result = await launch({ title, prompt: prompt.text, commandId: commandIdOf(eventId) });
+        const beforeDispatch = () => standing().then((state) => state === "ok" && !!link.forwardLaunch?.()).catch(() => false);
+        const result = await launch({ title, prompt: prompt.text, commandId: commandIdOf(eventId) }, beforeDispatch);
         if ("failed" in result) {
           const uncertain = result.reachedT3 || result.unanswered;
           const reason = screened(result.failed, clean(), "details withheld");
           log(`${at}: ${uncertain ? "launch outcome unknown" : "launch failed"}: ${fit(flat(reason), 500)}`);
           if (uncertain) return await sendStartReceipt(entry);
           if (result.claim) await launch.release?.(result.claim).catch(() => log(`${at}: could not release the box after the launch failed`));
+          if (result.withdrawn) {
+            if ((await standing()) !== "ok") return finish(eventId);
+            return await end("start disabled", [{ text: failures.startOff }]);
+          }
           const failed = markStartReceipt(statePath, eventId);
           if (failed) await sendStartReceipt(failed);
           return;

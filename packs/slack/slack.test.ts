@@ -1130,6 +1130,17 @@ describe("a launch that fails", () => {
     expect(replies).toEqual(["Could not start a T3 thread. Hedge retries every minute for a day."]);
   });
 
+  test("a withdrawn start reaches neither local T3 nor the next node", async () => {
+    const t3 = await t3Server();
+    const hedge = processes();
+    const local = launchHere(t3Threads(models, { home: t3.home }), () => ({ critical: false, message: "" }));
+    const remote = launchOnNodes(["devbox-1"], hedge.run, () => 0);
+    const request = { title: "Slack", prompt: "Look into it", commandId: "c1" };
+    for (const launch of [local, remote]) expect(await launch(request, async () => false)).toMatchObject({ withdrawn: true });
+    expect(t3.threads).toEqual([]);
+    expect(sshLaunches(hedge.calls)).toEqual([]);
+  });
+
   test("on a box, retries a launch whose T3 answer was lost as a replay", async () => {
     let answers = 0;
     const hedge = processes((argv) => {
