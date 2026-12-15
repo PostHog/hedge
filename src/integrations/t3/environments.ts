@@ -54,13 +54,13 @@ export async function listLinkedThreads(client: Pick<T3HttpClient, "callTool">, 
   if (!expandPullRequests) return threads;
   const short = threads.filter((thread) => !thread.settled && incomplete(thread, thread.pullRequests ?? []));
   const expand = async (thread: LinkedThread) => {
-    const read = () => pages<LinkedPullRequest, string>("list_thread_pull_requests", async (cursor) => {
+    const read = (states?: string[]) => pages<LinkedPullRequest, string>("list_thread_pull_requests", async (cursor) => {
       const page = await client.callTool<{ pullRequests: LinkedPullRequest[]; nextCursor: string | null }>(
-        "list_thread_pull_requests", { environmentId, threadId: thread.threadId, ...(cursor === null ? {} : { cursor }) },
+        "list_thread_pull_requests", { environmentId, threadId: thread.threadId, states, ...(cursor === null ? {} : { cursor }) },
       );
       return { items: page.pullRequests, nextCursor: page.nextCursor };
     });
-    let pullRequests = await read();
+    let pullRequests = await read(thread.openPullRequestCount == null ? undefined : ["open"]);
     if (incomplete(thread, pullRequests)) {
       const { thread: current } = await readLinkedThread(client, environmentId, { threadId: thread.threadId, limit: 1, maxCharsPerItem: 1 });
       pullRequests = await read();
