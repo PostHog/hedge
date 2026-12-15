@@ -241,7 +241,7 @@ test("the person's Keep it open on a merge card is recorded, and holds a direct 
   expect(await merge()).toContain('chose "Keep it open" for example/product#42');
 });
 
-test("a merge card is never reversed, and the person's Keep it open on a new card holds and cannot be voided or reversed", async () => {
+test("Keep it open on a legacy card repeating a held decision blocks an earlier approval and cannot be voided or reversed", async () => {
   const pr: Checkout = await checkout();
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.autonomy": "end" });
   pr.pullRequestState({ body: graded("non-critical", "medium") });
@@ -264,7 +264,11 @@ test("a merge card is never reversed, and the person's Keep it open on a new car
   await expect(pr.decide("reverse", cardId, "--thread", "mcp:thread-1", "--words", '"Keep it open" 2026-10-25')).rejects.toThrow(`Decision ${cardId} is a merge card, and a merge card is never reversed`);
   expect(await merge()).toBeUndefined();
   pr.clock.now = new Date(Date.parse("2026-10-25T12:05:00Z"));
-  pr.choose("Keep it open", cardQuestion(head));
+  const held = "d-agent for live-run";
+  const legacy = cardQuestion(head, [held, held]);
+  pr.choose("Keep it open", `Should we ${legacy}`);
+  await expect(pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).rejects.toThrow("is not the merge card");
+  pr.choose("Keep it open", legacy);
   const kept = await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`);
   const id = /\[(d-[0-9a-f]+)\]/.exec(kept.output)?.[1] ?? "";
   expect(await merge()).toContain(`chose "Keep it open" for example/product#42 (${id})`);

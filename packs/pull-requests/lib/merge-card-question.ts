@@ -88,7 +88,7 @@ export function canonicalMergeCard(question: string, ref: PrRef, head: string, h
   if (!legacyHold && !cardNamesPr(match[1]!, ref)) return undefined;
   const held = match[3]?.split(", ") ?? [];
   const ids = held.map((item) => item.split(" ")[0]);
-  if (new Set(ids).size !== ids.length) return undefined;
+  if (!legacyHold && new Set(ids).size !== ids.length) return undefined;
   const stored = mergeCardQuestion(ref, head, held);
   const prompt = mergePrompt(ref, head, held);
   return (legacyHold || fits(prompt)) && isMergeCard(stored, ref, head) ? { stored, prompt, held } : undefined;
