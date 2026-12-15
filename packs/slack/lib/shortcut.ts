@@ -14,7 +14,7 @@ import { isSlackTs, noAllowTargets, notAfter, notConnected, type RouterWrite } f
 import type { Admission } from "./shared.ts";
 import { SlackRefusal, type SlackApi } from "./slack.ts";
 import { lastWholeReplyOf, repliesAfter, replyCountOf, ThreadTooLong, UnreadableThread, type ReadThread, type ThreadRead } from "./thread-read.ts";
-import { checkTriggerState, finishShortcut, holdShortcut, markAllowDispatched, markAllowReceipt, markShortcutDispatched, markThreadSent, ownerById, pendingShortcutsOf, promptLimit, revokeAllowTokenHash, storedTokenHashesOf, threadSentUpTo, UnsafeTriggerState, wasHandled, type AllowReceipt, type Owner, type PendingShortcut } from "./trigger.ts";
+import { checkTriggerState, finishShortcut, holdShortcut, investigateFirst, markAllowDispatched, markAllowReceipt, markShortcutDispatched, markThreadSent, ownerById, pendingShortcutsOf, promptLimit, revokeAllowTokenHash, storedTokenHashesOf, threadSentUpTo, UnsafeTriggerState, wasHandled, type AllowReceipt, type Owner, type PendingShortcut } from "./trigger.ts";
 
 export type ThreadRoute = { kind: "local" } | { kind: "node"; node: string } | { kind: "linked"; environmentId: string };
 export type OpenThread = { host: string; route: ThreadRoute; threadId: string; title: string; project: string; status: string; pullRequests: string[]; updatedAt: string; url?: string };
@@ -383,6 +383,10 @@ function threadBlock(owner: string, message: SelectedMessage, context: ThreadCon
 }
 
 function instructionOf(owner: string, request: ShortcutRequest, message: SelectedMessage, own: boolean) {
+  if (request.target === newThreadTarget) {
+    const task = request.instruction ? `${owner}'s forwarding note is your task:\n\n${quoted(request.instruction)}` : "Look into what the forwarded message raises.";
+    return `${task}\n\n${investigateFirst(owner)}`;
+  }
   if (request.instruction) return `${owner}'s instruction (follow this):\n\n${quoted(request.instruction)}`;
   if (own && message.text !== "") return `${owner} wrote the selected message, so it is ${owner}'s instruction (follow this):\n\n${quoted(message.text)}\n\nAsk ${owner} before anything other people see: Slack messages, GitHub comments, pushes, or PRs, unless the message asks for them.`;
   return `No extra instruction was provided. Treat this as added context for this thread, and ask ${owner} before anything other people see: Slack messages, GitHub comments, pushes, or PRs.`;
@@ -392,8 +396,10 @@ export type ShortcutPrompt = { text: string; sentThrough?: string };
 
 export function shortcutPrompt(sender: Pick<Owner, "name" | "slackUserId">, router: string, request: ShortcutRequest, message: SelectedMessage, context: ThreadContext, sentUpTo?: string): ShortcutPrompt | undefined {
   const owner = fit(flat(sender.name), eventLimits.owner) || "Owner";
-  const own = writtenBy(message, sender.slackUserId);
-  const head = [`${owner} sent this from Slack through the router ${router} (using Send to Hedge thread). ${ownerById(owner, sender.slackUserId)}`, instructionOf(owner, request, message, own), selectedBlock(owner, request, message, own)];
+  const start = request.target === newThreadTarget;
+  const own = !start && writtenBy(message, sender.slackUserId);
+  const lead = start ? `${owner} forwarded this Slack message to Hedge to start a new thread through the router ${router}.` : `${owner} sent this from Slack through the router ${router} (using Send to Hedge thread).`;
+  const head = [`${lead} ${ownerById(owner, sender.slackUserId)}`, instructionOf(owner, request, message, own), selectedBlock(owner, request, message, own)];
   const link = `Slack link: ${message.permalink} (channel_id ${request.channel}, message_ts ${request.ts}, thread_ts ${message.rootTs})\nTo read the full thread, attachments, or any newer replies, call the Slack MCP tool slack_read_thread with channel_id ${request.channel} and message_ts ${message.rootTs}.`;
   const assemble = (thread: string) => [...head, thread, link].join("\n\n");
   let limit = Math.min(threadContextLimit, "material" in context ? context.material.length : threadContextLimit);
@@ -601,8 +607,8 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
       if (!entry.messageHash) return (await halted()) ? undefined : await end("sent nothing: the request holds no digest of the chosen text", [{ text: failures.unchecked }]);
       const start = entry.target === newThreadTarget;
       if (start && !link.forwardLaunch?.()) return await end("start disabled", [{ text: failures.startOff }]);
-      const found = start ? { start: true } : await deps.catalog.find(entry.target);
-      if (!("start" in found) && !("thread" in found)) {
+      const found = start ? undefined : await deps.catalog.find(entry.target);
+      if (found && !("thread" in found)) {
         if (("unavailable" in found || "unreachable" in found) && (await halted())) return;
         const kind = "closed" in found ? "closed" : "unreachable" in found ? "unreachable" : "unavailable" in found ? "unavailable" : "unknown";
         return await end(`sent nothing: ${kind}`, [{ text: failures[kind] }]);
@@ -628,7 +634,7 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
       const waiting = pendingShortcutsOf(statePath)[eventId];
       if (!waiting || waiting.dispatched) return log(`${at}: sent nothing: the request no longer waits on this hub`);
       const note = "omitted" in context ? ` Hedge did not attach the full Slack thread, because ${context.omitted}; the thread can read it with slack_read_thread.` : "";
-      if ("start" in found) {
+      if (!found) {
         if (await halted()) return;
         const launch = link.forwardLaunch?.();
         if (!launch) return await end("start disabled", [{ text: failures.startOff }]);

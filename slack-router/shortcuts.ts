@@ -523,6 +523,7 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
       drop(nonce);
       return { kind: "pairedAgain", view: infoModal("Hub paired again", dmForwardText.pairedAgain) };
     }
+    if (hub === "older" && target === newThreadTarget) return { kind: "older", view: infoModal("Hedge", "Update your hub with `hedge update` and set `slack.shortcuts` and `slack.forwardStarts` to this router's address.") };
     if (hub !== "ready") return hub === "older" ? { kind: "older", view: infoModal("Hedge", shortcutText.older) } : hubAway(person);
     drop(nonce);
     if (!deliverRoute(person, entry, target, forward.instruction, `${dmShortcutEventPrefix}${nonce}`)) return { kind: "notSent", view: infoModal("Could not send", dmForwardText.notSent) };

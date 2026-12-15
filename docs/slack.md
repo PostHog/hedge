@@ -591,8 +591,10 @@ picker with your instructions filled in. You can edit them before you send.
 You can also click a recent thread to send the message straight to it.
 
 To start a fresh T3 Code thread, click **Start new thread**. This uses your
-forwarding note as the instructions and includes the original message and
-any replies Hedge can read. It uses the same machine selection as a mention.
+forwarding note as the task. If you leave it blank, Hedge asks the agent to
+investigate what the message raises. The original message and any replies
+Hedge can read are context. The agent must ask you before it posts, pushes
+code or opens a pull request. Hedge chooses the machine as it does for a mention.
 Hedge posts the link in the direct-message thread. It gives the new thread
 no permission to post in the original Slack conversation.
 

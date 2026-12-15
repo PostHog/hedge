@@ -363,7 +363,21 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
     expect((await openPicker(one, oldest)).blocks[0]).toMatchObject({ text: { text: "This request expired. Forward the message to Hedge again." } });
   });
 
-  test("a buffered start waits for a hub that can start threads and stays out of recent targets", async () => {
+  test("offers a start beside recent threads but never takes it from the picker", async () => {
+    const one = await setup();
+    const { hub } = await connectPairedHub(one, { ...person, writes: true, shortcuts: true, forwardStarts: true });
+    const first = await forward(one);
+    const picked = await openPicker(one, first.buttonValue);
+    const submit = (target: string) => one.slack.interact(viewSubmission(team, person.user, picked.private_metadata!, { target }));
+    expect(await (await submit("new")).json()).toMatchObject({ response_action: "errors" });
+    const recent = { value: "ABCDEFGHIJKLMNOPQRSTUVWX", label: "Fix deploy" };
+    await arrivedAfter(one, () => submit(recent.value), "chat.update");
+    expect((await hub.nextOf("event")).event).toMatchObject({ target: recent.value });
+    const next = await forward(one, {}, person, undefined, { hub, options: [recent] });
+    expect(buttonsOf(next.post).map((button) => button.action_id)).toEqual(["hedge_dm_forward_send_0", "hedge_dm_forward_open", "hedge_dm_forward_start"]);
+  });
+
+  test("a buffered start waits for a hub that understands starts, even if now disabled, and stays out of recent targets", async () => {
     const one = await setup();
     const settings = { ...person, generation: 1, writes: true, shortcuts: true, forwardStarts: true };
     const { hub } = await connectPairedHub(one, settings);
@@ -377,11 +391,11 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
     const older = await shortcutHub(one);
     await flush(one, older);
     await older.close();
-    const back = await connectPairedHub(one, settings);
+    const back = await connectPairedHub(one, { ...settings, forwardStarts: false });
     const request = await back.hub.nextOf("event");
     expect(request.event).toMatchObject({ channel: sourceChannel, ts: sourceTs, target: "new" });
     const again = await forward(one);
-    expect(buttonsOf(again.post).map((button) => button.action_id)).toEqual(["hedge_dm_forward_open", "hedge_dm_forward_start"]);
+    expect(buttonsOf(again.post).map((button) => button.action_id)).toEqual(["hedge_dm_forward_open"]);
   });
 
   test("offers one-click buttons for the last two open targets of either surface, sends with the DM note and no modal, also while modal opens back off, and refuses a stale, closed, foreign, or offline click with the modal", async () => {
