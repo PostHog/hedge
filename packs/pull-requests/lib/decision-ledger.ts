@@ -47,8 +47,8 @@ export function keptOpenSince(decision: DecisionState): number | undefined {
 }
 export const mergeCardCondition = (head: string) => `${head}: merge card`;
 export const prLink = (ref: PrRef, label = refText(ref)) => `[${label}](https://github.com/${ref.repository}/pull/${ref.pr})`;
-export const mergeCardQuestion = (ref: PrRef, head: string, held: string[] = []) =>
-  `Merge ${prLink(ref)} at ${head}?${held.length ? ` An agent accepted ${held.join(", ")}.` : ""}`;
+export const mergeCardQuestion = (ref: PrRef, head: string, held: string[] = [], label = refText(ref)) =>
+  `Merge ${prLink(ref, label)} at ${head}?${held.length ? ` An agent accepted ${held.join(", ")}.` : ""}`;
 const heldList = /^ an agent accepted d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?(?:, d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?)*\.$/;
 export function isMergeCard(question: string, ref: PrRef, head: string): boolean {
   const asked = question.replace(/\s+/g, " ").trim().toLowerCase();
@@ -56,7 +56,8 @@ export function isMergeCard(question: string, ref: PrRef, head: string): boolean
   return asked === card || (asked.startsWith(card) && heldList.test(asked.slice(card.length)));
 }
 export const namesHead = (text: string, head: string) => new RegExp(`(?<![0-9a-f])${head}(?![0-9a-f])`, "i").test(text);
-export const namesId = (text: string, id: string) => new RegExp(`(?<![\\w-])${id.replace(/[^\w-]/g, "\\$&")}(?![\\w-])`).test(text);
+export const heldNames = (question: string) => question.trim().toLowerCase().replace(/\s+/g, " ").split("? an agent accepted ")[1]?.slice(0, -1).split(", ") ?? [];
+
 
 export type { Env, Ssh };
 

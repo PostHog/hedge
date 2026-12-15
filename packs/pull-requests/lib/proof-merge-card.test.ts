@@ -185,8 +185,12 @@ test("the card the precheck lets through is the one the recorder takes and the m
     expect(await precheck(exact!)).toBeUndefined();
     expect(await precheck(cardQuestion(head))).toContain(`Ask exactly the question "${exact}"`);
     await expect(record(loose)).rejects.toThrow("is not the merge card");
+    await expect(record(cardQuestion(head, [`${id} for prod-shape/live-run`]))).rejects.toThrow("kinds");
     expect(await merges()).toBe(false);
-    expect((await record(exact!)).code).toBe(0);
+    const reworded = `Should we merge example/product#42 at head ${head}? An agent accepted ${id} for prod-shape.`;
+    expect(await precheck(reworded)).toBeUndefined();
+    expect((await record(reworded)).code).toBe(0);
+    expect((await pr.decide("list", "--class", "merge")).output).toContain(exact!);
     expect(await merges()).toBe(true);
   } finally { rmSync(other, { recursive: true, force: true }); }
 });
@@ -343,4 +347,43 @@ test("a gate pass that read a gap the agent accepted, and did not rely on it, me
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
   const merge = () => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS }, github });
   expect(await merge()).toBeUndefined();
+});
+
+test("a reworded merge card normalizes the answer time and preserves a hold for older readers", async () => {
+  const pr = await checkout();
+  const head = "a".repeat(40);
+  const words = pr.reader.words!;
+  pr.reader.words = async (thread) => (await words(thread)).map((word) => ({ ...word, at: "2026-12-3 08:00:00 GMT" }));
+  pr.choose("Keep it open", `Should I merge example/product#42 at ${head}?`);
+  const result = await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`);
+  expect(result.output).toContain(`**${cardQuestion(head)}** 2026-12-03 "Keep it open"`);
+  expect(result.output).toContain("the merge hook refuses");
+});
+
+test("a merge approval cannot use a clipped, conditional, ambiguous or stale question", async () => {
+  const pr = await checkout();
+  const head = "a".repeat(40);
+  const question = cardQuestion(head);
+  const held = "d-agent for live-run";
+  const cards = [
+    "", question.padEnd(1000), question.replace(head, "b".repeat(40)), question.replace(head, head.slice(0, 12)),
+    question.replace("example/product#42", "#42"), question.replace("example/product#42", "example/product#8"),
+    question.replaceAll("example/product", "fork/product"), question.replace("/pull/42", "/pull/7"),
+    question.replace("product", "prоduct"), `Do not ${question}`, `Ask: "${question}"`, `${question} If CI passes.`,
+    `${question} ${question}`, cardQuestion(head, [held, held]), `Merge example/product#42 at ${head}? An agent accepted d-${"b".repeat(885)} for live-run.`,
+  ];
+  for (const [i, text] of cards.entries()) {
+    pr.choose("Merge", text);
+    await expect(pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`, "--message", `request-${i + 1}:0`)).rejects.toThrow("is not the merge card");
+  }
+  expect((await pr.decide("list", "--class", "merge")).output).not.toContain("example/product#42");
+});
+
+test("a merge approval cannot use an answer time outside a four-digit year", async () => {
+  const pr = await checkout();
+  const head = "b".repeat(40);
+  const words = pr.reader.words!;
+  pr.reader.words = async (thread) => (await words(thread)).map((word) => ({ ...word, at: "+010000-01-01T00:00:00Z" }));
+  pr.choose("Merge", cardQuestion(head));
+  await expect(pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).rejects.toThrow("time");
 });
