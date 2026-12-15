@@ -197,6 +197,12 @@ describe("resolve", () => {
     const origin = { trustClass: "third-party" as const, repoKey: "github:example/tools", commitSha: "a".repeat(40) };
     const outside = (source: AvailableSource): AvailableSource => ({ ...source, origin });
 
+    test("names the rollback fix when an approved pin no longer has the engine's skill", () => {
+      const ref = { ...agentSkills.ref, ref: origin.commitSha };
+      const newer = outside({ ref, dir: temp.make("source-"), packs: [] });
+      expect(() => plan({}, mac, [engine, newer])).toThrow("then run hedge apply");
+    });
+
     test("drops a skill of a held source apart from an unreachable one, and names who holds it", () => {
       const result = plan({}, mac, [engine, { ref: agentSkills.ref, error: "nobody approved it", gated: { repoKey: "github:silthus/agent-skills" } }]);
       expect(result.files.some((item) => item.target.endsWith("writing-voice"))).toBe(false);

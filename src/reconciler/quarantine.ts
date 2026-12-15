@@ -4,7 +4,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { checkParents, inside, ownedTargets } from "../files/install.ts";
 import { writePrivateFile } from "../files/private.ts";
 import { repoHash } from "../pack/source-policy.ts";
-import { sourceCache } from "../pack/sources.ts";
+import { pinnedCopies, sourceCache } from "../pack/sources.ts";
 import { trustClasses, type Plan, type Quarantine, type SourceOrigin } from "../pack/types.ts";
 
 const ownersPath = ".local/state/hedge/source-owners.json";
@@ -252,7 +252,7 @@ export function quarantineOf(plan: Plan, owners: Owners | undefined, home: strin
   const commitDir = (owner: Pick<SourceOrigin, "repoKey" | "commitSha">) => join(cache, ".verified", repoHash(owner.repoKey), owner.commitSha);
   const packDir = ([name, owner]: [string, Owner]) => join(commitDir(owner), "packs", name);
   const dirs = [
-    ...gated.map((source) => join(cache, source.source)),
+    ...gated.flatMap(({ source }) => [join(cache, source), pinnedCopies(cache, source)]),
     ...[...held, ...departed].map(packDir),
     ...revokedRetired.flatMap((owner) => (owner.pack ? [join(commitDir(owner), "packs", owner.pack)] : [])),
   ];
