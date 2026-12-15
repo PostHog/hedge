@@ -318,7 +318,7 @@ test("a merge word lifts an agent's gap decision only when its card named every 
   const merge = async () => (await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS }, github }))?.hookSpecificOutput.permissionDecisionReason;
   expect(await merge()).toContain(`(🤖 ${id} for prod-shape/live-run) itself`);
   pr.choose("Merge", cardQuestion(head, [`${id} for live-run`]));
-  expect((await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).code).toBe(0);
+  await expect(pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).rejects.toThrow("kinds");
   await pr.hedge("require", "--kinds", "prod-shape");
   await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
   const gate = await pr.hedge("gate");
@@ -327,7 +327,7 @@ test("a merge word lifts an agent's gap decision only when its card named every 
   expect(held).toBe(`${id} for prod-shape/live-run`);
   expect(await merge()).toContain(`(🤖 ${id} for prod-shape/live-run) itself`);
   pr.choose("Merge", cardQuestion(head, [`${id} for live-run`, "d-0000 for prod-shape"]));
-  expect((await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).code).toBe(0);
+  await expect(pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).rejects.toThrow("kinds");
   expect(await merge()).toContain(`(🤖 ${id} for prod-shape/live-run) itself`);
   pr.choose("Merge", cardQuestion(head, [held ?? ""]));
   expect((await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).code).toBe(0);
@@ -356,7 +356,7 @@ test("a reworded merge card normalizes the answer time and preserves a hold for 
   pr.reader.words = async (thread) => (await words(thread)).map((word) => ({ ...word, at: "2026-12-3 08:00:00 GMT" }));
   pr.choose("Keep it open", `Should I merge example/product#42 at ${head}?`);
   const result = await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`);
-  expect(result.output).toContain(`**${cardQuestion(head)}** 2026-12-03 "Keep it open"`);
+  expect(result.output).toContain(`**Merge [example/product#42](https://github.com/example/product/pull/42) at ${head}?** 2026-12-03 "Keep it open"`);
   expect(result.output).toContain("the merge hook refuses");
 });
 
@@ -386,4 +386,23 @@ test("a merge approval cannot use an answer time outside a four-digit year", asy
   pr.reader.words = async (thread) => (await words(thread)).map((word) => ({ ...word, at: "+010000-01-01T00:00:00Z" }));
   pr.choose("Merge", cardQuestion(head));
   await expect(pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).rejects.toThrow("time");
+});
+
+test("a legacy link with emphasis can still hold a merge but cannot authorize one", async () => {
+  const pr = await checkout();
+  const head = "a".repeat(40);
+  const question = `Merge [example/__product__#42](https://github.com/example/__product__/pull/42) at ${head}?`;
+  const record = (choice: string) => {
+    pr.choose(choice, question);
+    return pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/__product__#42", "--condition", `${head}: merge card`);
+  };
+  await expect(record("Merge")).rejects.toThrow("is not the merge card");
+  expect((await record("Keep it open")).output).toContain("the merge hook refuses");
+});
+
+test("a missing decision cannot authorize a merge before the ledger catches up", async () => {
+  const pr = await checkout();
+  const head = "a".repeat(40);
+  pr.choose("Merge", `Should we merge example/product#42 at ${head}? An agent accepted d-abcd for live-run/ui-walk.`);
+  await expect(pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).rejects.toThrow("d-abcd");
 });

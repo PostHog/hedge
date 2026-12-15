@@ -184,14 +184,15 @@ const cardChoices = [mergeCardChoice, keepOpenChoice].flatMap((choice) => [choic
 function mergeQuestion(scope: Scope, heard: HeardAnswer, head: string, events: LedgerEvent[]) {
   const [ref] = scope.prs;
   if (scope.prs.length !== 1 || !ref) throw new Error("A merge card names exactly one PR: record each PR's card on its own with its own --pr");
-  const question = canonicalMergeCard(heard.answered, ref, head);
+  const hold = keptOpen(heard.words);
+  const question = canonicalMergeCard(heard.answered, ref, head, hold);
   if (!question) throw new Error(`The question the user answered is not the merge card. Ask "${mergePrompt(ref, head)}". Only to lift an agent's proof gaps, add " An agent accepted <each held decision as the merge hook names it, such as d-1a2b3c4d for live-run/prod-shape>, joined by commas."; ask them again with that question. The question: ${heard.answered}`);
   if (!cardChoices.map(normalized).includes(normalized(heard.words))) throw new Error(`The user chose "${heard.words}", not "${mergeCardChoice}" or "${keepOpenChoice}". The merge stays held`);
-  if (!keptOpen(heard.words) && question.held.length) {
+  if (!hold && question.held.length) {
     const decisions = fold(events);
     for (const name of question.held) {
-      const expected = heldName(decisions, name.split(" ")[0]!);
-      if (name.startsWith(expected + "/")) throw new Error(`The merge card adds kinds to ${expected}. Ask again with the exact held decisions`);
+      const id = name.split(" ")[0]!;
+      if (!decisions.some((decision) => decision.id === id) || heldName(decisions, id) !== name) throw new Error(`Cannot confirm the proof kinds for ${id}. Ask again with the exact held decisions`);
     }
   }
   return question.stored;

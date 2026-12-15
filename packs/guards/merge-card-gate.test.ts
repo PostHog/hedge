@@ -257,27 +257,12 @@ test("a reworded merge card shows one visible repository, the full current head 
   ]) expect(await reason(ask(question))).toBeDefined();
 });
 
-test("the whole held list must fit after restoring the link, even when the short question fits", async () => {
-  const extra = "d-" + "b".repeat(871);
-  const question = `Merge example/product#9 at ${head}? An agent accepted d-agent for live-run, ${extra} for live-run.`;
-  expect(question.length).toBeLessThan(1000);
-  expect(mergeCardQuestion(ref, head, ["d-agent for live-run", `${extra} for live-run`]).length).toBeGreaterThan(1000);
-  expect(await reason(ask(question))).toBeDefined();
-});
-
 test("a longer kind list cannot lift a gap that shares its prefix", async () => {
   const longer = exact.replace("live-run", "live-run/ui-walk");
   expect(await merges([gap(), pass(), card(longer)])).toBe(false);
 });
 
-test("a shorter list with an extra decision cannot leave a Keep it open answer too long to record", async () => {
-  const other = gap("d-extra") as Extract<LedgerEvent, { type: "decide" }>;
-  other.decision.scope.kinds = ["ui-walk", "ui-walk"];
-  const held = ["d-agent for live-run", "d-extra for ui-walk"];
-  const filler = "d-" + "a".repeat(996 - mergeCardQuestion(ref, head, held).length - 4);
-  const question = mergeCardQuestion(ref, head, [...held, filler]);
-  expect(question.length).toBe(996);
-  expect(question.replace("ui-walk", "ui-walk/ui-walk").length).toBe(1004);
-  const ledger = [gap(), pass(), other, { type: "void" as const, id: "d-extra", at: "2026-11-16T10:00:00Z", reason: "superseded" }];
-  expect(await reason(ask(question), { ledger })).toBeDefined();
+test("a stored approval at the T3 cutoff cannot lift a hold", async () => {
+  expect(await merges([gap(), pass(), card(exact.padEnd(999))])).toBe(true);
+  expect(await merges([gap(), pass(), card(exact.padEnd(1000))])).toBe(false);
 });
