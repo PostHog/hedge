@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkout, clean, cleanFixtures, fakeModel, graded, noDecisions, reviewJson, verdict, type Checkout } from "./proof-testing.ts";
+import { checkout, clean, cleanFixtures, fakeModel, fixture, graded, noDecisions, reviewJson, verdict, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -165,4 +165,17 @@ test("the gate's live-run line of a critical PR names each hunk it covers for th
   const covered = "; covered by live-run (excluded path): scripts/deep/report.ts:1, scripts/parity.ts:1\n";
   expect(gate.output).toContain(covered);
   expect(judge.prompts().at(-1) ?? "").toContain(covered.trim());
+});
+
+test("a report outside the checkout still reads the gate of a PR whose live-run covers excluded hunks", async () => {
+  const { pr, reviewed } = await scriptedPr("--kinds", "live-run");
+  fakeModel(pr, "JUDGE", verdict());
+  expect((await pr.hedge("run", "--kind", "live-run", "--", "echo", "parity holds")).code).toBe(0);
+  expect((await sweep(pr, "killed feature.txt:1 by greet.test.ts", "killed src/send.ts:1 by send.test.ts")).code).toBe(0);
+  expect((await finalRead(pr, reviewed)).code).toBe(0);
+  expect((await pr.hedge("gate")).code).toBe(0);
+
+  const report = await pr.decideIn(fixture("hedge-report-elsewhere-"), "report", "--pr", "example/product#42");
+
+  expect(report.output).toContain("- Merge example/product#42: its proofs pass, and it waits on your merge word.");
 });

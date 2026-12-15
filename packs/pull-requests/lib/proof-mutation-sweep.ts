@@ -42,9 +42,13 @@ const liveRunCovered = "covered by live-run (excluded path)";
 
 export const liveRunCoverage = (head: ProofIdentity, run: Run, env: Env) => (body: string) => {
   const excluded = sweepReason(gradeOf(body)) ? excludedPaths(head.repository, env) : undefined;
-  const skipped = excluded ? changedHunks(head, run).filter(({ path }) => excluded(path)) : [];
+  const skipped = excluded ? readableHunks(head, run).filter(({ path }) => excluded(path)) : [];
   return skipped.length ? `${liveRunCovered}: ${skipped.map(hunkName).join(", ")}` : undefined;
 };
+
+function readableHunks(head: ProofIdentity, run: Run) {
+  try { return changedHunks(head, run); } catch { return []; }
+}
 
 function excludedPaths(repository: string, env: Env) {
   const globs = (optionalStringSetting(sweepExclusionSetting, env) ?? "").split(",").flatMap((pair) => {
