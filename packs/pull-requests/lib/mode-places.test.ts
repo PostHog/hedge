@@ -41,7 +41,7 @@ const agentGap = ({ repository, pr }: Target): LedgerEvent => ({
     scope: { prs: [`${repository}#${pr}`], kinds: ["live-run"] }, effect: "accept", where: { thread: "thread-1", machine: "box" },
   },
 });
-const onEndPass = ({ repository, pr }: Target, commit: string): LedgerEvent => ({ type: "gate", repository, pr, commit, passed: true, machine: "box", at, onEnd: true, agentGaps: [`d-agent-${pr}`], seenGaps: [`d-agent-${pr}`] });
+const onEndPass = ({ repository, pr }: Target, commit: string): LedgerEvent => ({ type: "gate", engineVersion: "gate-v1", repository, pr, commit, passed: true, machine: "box", at, onEnd: true, agentGaps: [`d-agent-${pr}`], seenGaps: [`d-agent-${pr}`] });
 
 async function spendToCeiling(pr: Checkout, targets: Target[], commits: string[]) {
   if (!targets.length) return;
@@ -343,7 +343,7 @@ describe("an unread decision ledger in the merge hook", () => {
 
   test("on the target path, mode supervised holds a gap an agent accepted in mode auto", async () => {
     const place = await machine({ passes: [], events: [agentGap(product)] });
-    appendFileSync(ledgerPath(place.pr.home), `${JSON.stringify({ type: "gate", repository: product.repository, pr: product.pr, commit: place.head, passed: true, machine: "box", at, agentGaps: ["d-agent-42"], seenGaps: ["d-agent-42"] })}\n`);
+    appendFileSync(ledgerPath(place.pr.home), `${JSON.stringify({ type: "gate", engineVersion: "gate-v1", repository: product.repository, pr: product.pr, commit: place.head, passed: true, machine: "box", at, agentGaps: ["d-agent-42"], seenGaps: ["d-agent-42"] })}\n`);
     expect(await hookSays(place)).toBe(heldAt(product, place.head));
   });
 });
