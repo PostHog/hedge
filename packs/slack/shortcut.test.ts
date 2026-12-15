@@ -1375,6 +1375,30 @@ describe("a Send to Hedge thread request across a restart", () => {
     expect(rig.writes.map(ephemeralText)).toEqual(["Hedge could not start a new T3 Code thread. Try forwarding the message again."]);
   });
 
+  test("four box launch timeouts let a queued send through without releasing or replaying an uncertain start", async () => {
+    const clock = fakeClock();
+    const actions: string[] = [];
+    const launch = launchOnBox("hedge", async (argv, _, options) => {
+      actions.push(argv[2]!);
+      if (argv[2] === "spawn") return { code: 0, stdout: `box-${actions.length}`, stderr: "" };
+      if (argv[2] === "run") await new Promise<void>((done) => clock.timer(done, options?.timeoutMs ?? Infinity));
+      return { code: 124, stdout: JSON.stringify({ failed: "incomplete" }), stderr: "timed out" };
+    });
+    const rig = admissionRig({ forwardLaunch: () => launch });
+    const starts = Array.from({ length: 4 }, (_, i) => rig.send(`shortcut:dm_request${i}`, { target: "new" }));
+    await settle();
+    const send = rig.send("shortcut:V0000000002");
+    await settle();
+    expect(rig.sent).toHaveLength(0);
+    clock.advance(300_000);
+    await settle();
+    expect(rig.sent).toHaveLength(1);
+    await Promise.all([...starts, send]);
+    expect(rig.writes.filter((write) => ephemeralText(write).includes("Check T3 Code before forwarding"))).toHaveLength(4);
+    expect(await rig.send("shortcut:dm_request0", { target: "new" })).toBe("duplicate");
+    expect(actions.filter((action) => action !== "spawn")).toEqual(["run", "run", "run", "run"]);
+  });
+
   test("an unanswered box launch keeps the box for a possibly running thread", async () => {
     const actions: string[] = [];
     const launch = launchOnBox("hedge", async (argv) => {
@@ -1430,8 +1454,11 @@ describe("a Send to Hedge thread request across a restart", () => {
     expect(rig.state().pendingShortcuts).toBeUndefined();
   });
 
-  test("a lost launch answer warns the sender and a replay cannot start another thread", async () => {
-    const rig = admissionRig({ threads: [], forwardLaunch: () => async () => ({ failed: "lost answer", reachedT3: true }) });
+  test.each(["lost answer", "exception"])("a launch failure (%s) warns the sender and a replay cannot start another thread", async (failure) => {
+    const rig = admissionRig({ threads: [], forwardLaunch: () => async () => {
+      if (failure === "exception") throw new Error("connection closed");
+      return { failed: "lost answer", reachedT3: true };
+    } });
     expect(await rig.send("shortcut:dm_request", { target: "new" })).toBe("accepted");
     expect(await rig.send("shortcut:dm_request", { target: "new" })).toBe("duplicate");
     expect(rig.writes.map(ephemeralText)).toEqual([expect.stringContaining("Check T3 Code before forwarding")]);
