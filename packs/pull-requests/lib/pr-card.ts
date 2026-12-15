@@ -4,8 +4,11 @@ import { prLink, refText, type PrRef } from "./decision-ledger.ts";
 export const cardText = (question: string) => question.length < answeredCap && /^[\t\r\n -~]+$/.test(question)
   ? question.replace(/\s+/g, " ").trim().toLowerCase() : "";
 
+export const cardLabel = (ref: PrRef) => /_.*_/.test(ref.repository) ? "`" + refText(ref) + "`" : refText(ref);
+
 export function cardNamesPr(slot: string, ref: PrRef) {
   const { repository, pr } = ref;
   if (!Number.isSafeInteger(pr) || pr < 1 || repository.split("/").some((part) => part === "." || part === "..")) return false;
-  return slot === refText(ref).toLowerCase() || slot === prLink(ref).toLowerCase();
+  const label = cardLabel(ref).toLowerCase();
+  return slot === label || slot === prLink(ref, label).toLowerCase();
 }

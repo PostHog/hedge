@@ -45,9 +45,10 @@ test("in mode supervised level set records the user's answer to the level card a
 
 test("a level set run again with the same answer, after its decision landed, voids the gate passes again and records nothing twice", async () => {
   const { pr } = await supervisedAt("low");
-  pr.choose("Medium (Recommended)", levelCard);
+  const original = await pr.git("rev-parse", "HEAD");
+  pr.choose("Medium (Recommended)", `Which review level does example/product#42 get for the whole PR (current head ${original})?`);
   expect((await pr.hedge("level", "set", "medium", "--message", "request-1:0")).code).toBe(0);
-  const head = await pr.git("rev-parse", "HEAD");
+  const head = await pr.commit("feature.ts", "moved");
   const voids = async () => (await localLedger(pr.home).read()).filter((event) => event.type === "gate" && event.commit === head && !event.passed).length;
   const before = await voids();
   const again = await pr.hedge("level", "set", "medium", "--message", "request-1:0");
@@ -189,7 +190,7 @@ test("a stale head, unclear scope or incomplete question leaves the derived leve
   const url = "https://github.com/example/product/pull/42";
   const cards = [
     `Which review level does ${ref} at ${"a".repeat(40)} get?`,
-    ...[head, "aaaaaaa", "a".repeat(39), "a".repeat(41)].map((sha) => `What review level should ${ref} get for the whole PR (current head ${sha})?`),
+    ...["aaaaaaa", "a".repeat(39), "a".repeat(41)].map((sha) => `What review level should ${ref} get for the whole PR (current head ${sha})?`),
     ...["fork/product#42", "example/product#7", `[#42](${url})`, `[fork/product#42](${url})`, `[${ref}](${url}0)`, `${ref} ${ref}`, "exаmple/product#42", ""].map((slot) => `What review level should ${slot} get?`),
     "", `"${levelCard}"`, `If green, ${levelCard}`, `Ask: ${levelCard}`, `${levelCard} ${levelCard}`,
     `What review level should ${ref} not get?`, levelCard.padEnd(1000),
@@ -198,6 +199,8 @@ test("a stale head, unclear scope or incomplete question leaves the derived leve
     pr.choose("High", card);
     await expect(pr.hedge("level", "set", "high", "--message", `request-${i + 1}:0`)).rejects.toThrow("not the level card");
   }
+  pr.choose("High", `Which review level does example/product#42 get for the whole PR (current head ${head})?`);
+  await expect(pr.hedge("level", "set", "high", "--message", `request-${cards.length + 1}:0`)).rejects.toThrow("head changed");
   expect((await pr.hedge("level")).output).toContain("Review level: low (derived");
   expect((await pr.decide("list", "--class", "review")).output).not.toContain("example/product#42");
 });
@@ -210,4 +213,16 @@ test("a full hex repository name still identifies a PR without a head", async ()
   await pr.hedge("level", "set", "high", "--repo", repo, "--pr", "42", "--message", "request-1:0");
   await pr.commit("feature.ts", "another change");
   expect((await pr.hedge("level", "--repo", repo, "--pr", "42")).output).toContain("Review level: high (set by 👤");
+});
+
+test("a repository name that can render as emphasis must be shown literally", async () => {
+  const { pr } = await supervisedAt("low");
+  const repo = "example/__product__";
+  await pr.git("remote", "set-url", "origin", `https://github.com/${repo}.git`);
+  const set = (slot: string, id: number) => {
+    pr.choose("High", `What review level should [${slot}](https://github.com/${repo}/pull/42) get?`);
+    return pr.hedge("level", "set", "high", "--repo", repo, "--pr", "42", "--message", `request-${id}:0`);
+  };
+  await expect(set("example/__product__#42", 1)).rejects.toThrow("not the level card");
+  expect((await set("`example/__product__#42`", 2)).output).toContain("Review level: high (set by 👤");
 });
