@@ -217,7 +217,7 @@ async function judgeInput(head: ProofIdentity, checked: Checked, context: Judgin
   const body = "missing" in riskRubric
     ? (snapshot.state !== "merged" && riskCalloutOf(snapshot.body) !== undefined ? snapshot.body : undefined)
     : snapshot.body;
-  const reviews = await reviewRecords(home, head);
+  const reviews = await reviewRecords(home, head, "responses");
   const hasKnown = reviews.some((review) => Boolean(review.responses) && answeredFindings(review.findings, review.responses!).findings.some((finding) => finding.answer?.verdict === "known"));
   const known = {
     ..."missing" in riskRubric ? { body } : { riskRubric: riskRubric.rubric, body },
