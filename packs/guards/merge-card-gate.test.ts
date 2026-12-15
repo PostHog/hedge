@@ -266,3 +266,12 @@ test("a stored approval at the T3 cutoff cannot lift a hold", async () => {
   expect(await merges([gap(), pass(), card(exact.padEnd(999))])).toBe(true);
   expect(await merges([gap(), pass(), card(exact.padEnd(1000))])).toBe(false);
 });
+
+test("the merge hook shows and accepts a literal label when underscores would hide part of the name", async () => {
+  const setup = { ledger: [], exempt: "example/*" };
+  const label = "example/__product__#9";
+  const url = "https://github.com/example/__product__/pull/9";
+  const shown = `Merge [\`${label}\`](${url}) at ${head}?`;
+  expect(await reason(ask(`Merge [${label}](${url}) at ${head}?`), setup)).toContain(`Ask exactly the question "${shown}"`);
+  expect(await reason(ask(shown), setup)).toBeUndefined();
+});
