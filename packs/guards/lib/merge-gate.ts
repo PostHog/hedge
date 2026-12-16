@@ -389,7 +389,9 @@ const builtLater = /[$`*?[{~]/;
 const hedgeExecutable = hedgeCommand("(?:hedge|fleet)");
 const scriptPath = /\.[cm]?[jt]s$/;
 const anywhere = () => true;
-const atCommand = (words: string[], index: number) => index === 0 || [hedgeExecutable, scriptPath, builtLater].some((runner) => runner.test(words[index - 1]!)) || scriptPath.test(words[index]!);
+// A gate runs only when the call's own command runs hedge code: hedge, a JS runtime or xargs, a script, or a name built at run time. `echo hedge proof gate` only prints.
+const codeRunner = /(?:^|\/)(?:bunx?|node|deno|tsx|npx|xargs)$/;
+const atCommand = (words: string[]) => [hedgeExecutable, codeRunner, scriptPath, builtLater].some((runner) => runner.test(words[0]!));
 const runsHedge = (command: RegExp, verbs: RegExp, at: (words: string[], index: number) => boolean = anywhere) => (found: Command) => [found.name, ...found.args].some((word, index, words) => {
   const next = words[index + 1] ?? "";
   return at(words, index) && ((command.test(word) && (verbs.test(next) || builtLater.test(next))) || (builtLater.test(word) && verbs.test(next)));
