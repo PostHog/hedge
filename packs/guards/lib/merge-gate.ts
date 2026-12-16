@@ -38,7 +38,7 @@ const unreadVia = " (unread body)";
 export const unreadBodyNote = "The merge gate could not read the body of this comment, such as a piped body, a body built from a shell variable or substitution, or a file named by a shell variable, so it checks the comment as a `/trunk merge` enqueue. If the comment does not post `/trunk merge`, give the body by its literal file path or as literal text, and it posts without this check.";
 export const strictMergeReason = "Hedge blocked this merge: an agent merges only with `gh pr merge <number> --repo <owner>/<repo> --squash --match-head-commit <full head sha>`, with `--merge` or `--rebase` in place of `--squash` where the repository needs it, or the PR URL in place of the number and `--repo`, and no other flag or word but `--disable-auto`: no `--auto`, `--admin` or `--delete-branch`, so GitHub merges only the head the merge gate checked, and no `--body`, `--body-file`, `--subject` or `--author-email`, so no text the gate did not check goes into the merge commit. "
   + "The REST merge endpoint needs the full head sha as `-f sha=<full head sha>`, without `--input` and with no shell expansion in the call, and a GitHub MCP merge only as the GitHub server's `merge_pull_request` with the full head as `expectedHeadSha`. T3's merge tool merges one PR at its full `expectedHeadSha`, without `auto` or `stack`. Use one of those forms.";
-export const batchReason = "Hedge blocked this command: it writes a decision with `hedge decision record`, `void` or `reverse` and merges in the same call, but the merge gate reads the ledger once, before the call runs. Write the decision in one call, then merge in a call of its own.";
+export const batchReason = "Hedge blocked this command: it writes a decision with `hedge decision record`, `void` or `reverse`, or runs `hedge proof gate`, and merges or enqueues in the same call, but the merge gate reads the ledger once, before the call runs, and a pipe, `;` or `||` can hide a failed gate. Write the decision or run the gate in one call, check that it exits 0, then merge in a call of its own.";
 export const stackMergeReason = "Hedge blocked this command: `gh stack merge` merges a whole stack, and the merge gate checks one PR at a time. Merge each PR on its own with `gh pr merge <number> --repo <owner>/<repo> --squash --match-head-commit <full head sha>`.";
 export const heavyReason = "Hedge blocked this command: `hedge heavy --` runs builds and tests. A merge, a `/trunk merge` enqueue, or `hedge decision void` or `reverse` inside it skips the checks those calls get on their own. Run it on its own.";
 const fullSha = /^[0-9a-f]{40}$/;
@@ -384,12 +384,14 @@ function mcpIntent(tool: string, input: Record<string, unknown>): MergeIntent {
   return { targets: [{ ...named, via: tool, direct: directMerge(typeof head === "string" ? head : undefined, t3 && ["auto", "stack"].some((key) => key in input && input[key] !== false)) }] };
 }
 
-const isDecision = (word: string) => /(?:^|\/)decision(?:\.[cm]?[jt]s)?$/.test(word);
-const decides = (verbs: RegExp) => (found: Command) => [found.name, ...found.args].some((word, index, words) => {
+const hedgeCommand = (name: string) => new RegExp(`(?:^|/)${name}(?:\\.[cm]?[jt]s)?$`);
+const runsHedge = (command: RegExp, verbs: RegExp) => (found: Command) => [found.name, ...found.args].some((word, index, words) => {
   const next = words[index + 1] ?? "";
-  return (isDecision(word) && (verbs.test(next) || /[$`*?[{~]/.test(next))) || (/[$`*?[{~]/.test(word) && verbs.test(next));
+  return (command.test(word) && (verbs.test(next) || /[$`*?[{~]/.test(next))) || (/[$`*?[{~]/.test(word) && verbs.test(next));
 });
+const decides = (verbs: RegExp) => runsHedge(hedgeCommand("decision"), verbs);
 const writesDecision = decides(/^(?:record|void|reverse)$/);
+const runsGate = runsHedge(hedgeCommand("proof"), /^gate$/);
 const runsAround = (found: Command) => decides(/^(?:void|reverse)$/)(found) || [found.name, ...found.args].some((word) => /[$`]/.test(found.name) && /^(?:merge|void|reverse)$/.test(word));
 
 const namesMergeIn = (command: string) => (/\bgh\b/.test(command) && /\bmerge\b/i.test(command)) || /pulls\/[^/\s]+\/merge/i.test(command) || graphqlMerge.test(command) || restMerge.test(command);
@@ -434,7 +436,7 @@ export function mergeIntent(call: ToolCall, command: string, exempt: string[], i
       intent = { targets: [...intent.targets, ...one.targets], refusal: intent.refusal ?? one.refusal };
     }
     if (parts > 0 && parts === unreadParts) intent.unreadOnly = true;
-    if (intent.targets.some((target) => target.direct) && commands.some(writesDecision)) return { targets: [], refusal: batchReason };
+    if ((intent.targets.some((target) => target.direct) && commands.some(writesDecision)) || (intent.targets.length > 0 && commands.some(runsGate))) return { targets: [], refusal: batchReason };
     if (!intent.refusal && (commands.some(builtName) || definesFunction.test(command) || startsBuilt.test(command)) && namesMergeIn([...new Set(commands.flatMap(wordsOf))].join(" "))) return { targets: [], refusal: runTimeNameReason };
   } else if (/github/i.test(tool) || t3Tool.test(tool)) intent = mcpIntent(tool, call.tool_input ?? {});
   const skipping = intent.targets.filter((target) => isExempt(target.repository, exempt));

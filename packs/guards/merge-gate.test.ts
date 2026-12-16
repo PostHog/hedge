@@ -41,6 +41,17 @@ const mcp = (tool: string, input: Record<string, unknown>) => mergeIntent({ tool
 const target = (repository: string, pr: number) => expect.objectContaining({ repository, pr });
 
 describe("which calls enqueue or merge", () => {
+  test("a gate run in the same call as a merge or an enqueue is refused, so a pipe cannot hide its failure", () => {
+    for (const command of [
+      `hedge proof gate --repo example/product --pr 9 | grep -q pass && ${merging(9, "example/product")}`,
+      `hedge proof gate; gh pr comment 9 --repo example/product --body '/trunk merge'`,
+      `~/.local/bin/hedge proof gate --json && gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head}`,
+      `bun packs/pull-requests/commands/proof.ts gate || true; ${merging(9, "example/product")}`,
+      `hedge proof $STEP && ${merging(9, "example/product")}`,
+    ]) expect(bash(command).refusal).toBe(batchReason);
+    expect(bash("hedge proof gate --repo example/product --pr 9 && gh pr view 9 --repo example/product").refusal).toBeUndefined();
+  });
+
   test("a merge after 40,000 literal pipeline stages still targets its PR", () => {
     expect(bash([...Array(40_000).fill("true"), "gh pr merge 7 --repo example/product"].join(" | "))).toEqual({ targets: [target("example/product", 7)] });
   });
