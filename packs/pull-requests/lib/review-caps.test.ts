@@ -495,3 +495,19 @@ test("the last read runs when no fetch works and the base changed only a file th
   reviewer.answer(clean);
   expect((await pr.hedge("review", "--scope", "final", "--base", base)).code).toBe(0);
 });
+
+test("the last read waits when no fetch works, a second remote predates a base merge, and the base changes a file the PR set back to that remote's content", async () => {
+  const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
+  const base = await panel(pr);
+  await pr.advanceBase("shared.ts", "a\n");
+  await pr.git("merge", "-q", "--no-edit", "main");
+  const stale = await pr.git("rev-parse", "refs/remotes/origin/main");
+  await pr.advanceBase("shared.ts", "b\n");
+  await pr.git("merge", "-q", "--no-edit", "main");
+  await pr.commit("shared.ts", "a\n");
+  await pr.advanceBase("shared.ts", "c\n");
+  await pr.git("remote", "add", "upstream", "unreachable@github.com:example/product.git");
+  await pr.git("update-ref", "refs/remotes/upstream/main", stale);
+  reviewer.answer(clean);
+  expect(await refusal(pr.hedge("review", "--scope", "final", "--base", base))).toContain("changes files this PR changes: shared.ts");
+});
