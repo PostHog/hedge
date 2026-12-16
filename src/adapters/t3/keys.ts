@@ -5,20 +5,17 @@ export type Reconciled = { document: Document; record: Field[]; applied: Field[]
 export const isProviderInstance = (path: string[]) => path.length === 2 && path[0] === "providerInstances";
 export const isProjectProviderOverride = (path: string[]) => path.length === 4 && path[0] === "projectSettingsOverrides" && path[2] === "providerInstances";
 
-/** Fields of a provider instance that the person sets in T3 Code's UI: its name, its colour, and whether T3 may read its usage. T3 Code leaves them out when it compares instances, so Hedge compares and keeps them only when the profile sets them. */
-const presentation = ["displayName", "accentColor", "usageAccess"] as const;
+const presentationFields = ["displayName", "accentColor", "usageAccess"] as const;
 
 const presentationOf = (live: unknown, wanted: unknown): Document =>
-  isDocument(live) && isDocument(wanted) ? Object.fromEntries(presentation.filter((key) => !(key in wanted) && key in live).map((key) => [key, live[key]])) : {};
+  isDocument(live) && isDocument(wanted) ? Object.fromEntries(presentationFields.filter((key) => !(key in wanted) && key in live).map((key) => [key, live[key]])) : {};
 
-/** Whether a live instance is the wanted one, apart from the presentation fields the wanted one leaves out. */
 export function sameInstance(live: unknown, wanted: unknown): boolean {
   if (!isDocument(live) || !isDocument(wanted)) return same(live, wanted);
   const own = presentationOf(live, wanted);
   return same(Object.fromEntries(Object.entries(live).filter(([key]) => !(key in own))), wanted);
 }
 
-/** The instance Hedge writes: the wanted one, with the person's presentation fields that it leaves out. */
 const instanceToWrite = (live: unknown, wanted: unknown) => (isDocument(wanted) ? { ...wanted, ...presentationOf(live, wanted) } : wanted);
 
 function hasEnabledProjectOverride(document: Document, id: string): boolean {
