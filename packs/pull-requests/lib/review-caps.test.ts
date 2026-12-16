@@ -511,3 +511,20 @@ test("the last read waits when no fetch works, a second remote predates a base m
   reviewer.answer(clean);
   expect(await refusal(pr.hedge("review", "--scope", "final", "--base", base))).toContain("changes files this PR changes: shared.ts");
 });
+
+test("the last read waits when one remote fetches a rewritten base that drops a commit the PR merged, and the other keeps that commit cached", async () => {
+  const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
+  const base = await panel(pr);
+  await pr.advanceBase("dropped.ts", "x\n");
+  await pr.git("merge", "-q", "--no-edit", "main");
+  const dropped = await pr.git("rev-parse", "refs/remotes/origin/main");
+  await pr.git("branch", "-f", "main", "main~1");
+  await pr.advanceBase("dropped.ts", "y\n");
+  const { bare, url } = await githubRepository(pr, "upstream");
+  await pr.git("push", "-q", bare, "main:refs/heads/main");
+  await pr.git("remote", "add", "upstream", url);
+  await pr.git("update-ref", "refs/remotes/origin/main", dropped);
+  await pr.commit("feature.ts", "greet 1\n");
+  reviewer.answer(clean);
+  expect(await refusal(pr.hedge("review", "--scope", "final", "--base", base))).toContain("changes files this PR changes: dropped.ts");
+});
