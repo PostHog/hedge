@@ -46,7 +46,7 @@ const failures = [
 
 async function writeLedger(home: string): Promise<string> {
   const reviews = (pr: number) => join(ledgerRoot(home), "acme/app", String(pr), "reviews");
-  for (const [pr, round] of [[10, "1"], [10, "2"], [10, "3"], [11, "1"], [11, "final"], [11, "final-1"]] as const) {
+  for (const [pr, round] of [[10, "1"], [10, "2"], [10, "3"], [11, "1"], [11, "final-1"], [11, "final-2"]] as const) {
     await mkdir(join(reviews(pr), round), { recursive: true });
     await writeFile(join(reviews(pr), round, "findings.md"), "Findings.");
   }
