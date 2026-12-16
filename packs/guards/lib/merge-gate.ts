@@ -391,8 +391,6 @@ const runsHedge = (command: RegExp, verbs: RegExp) => (found: Command) => [found
 });
 const decides = (verbs: RegExp) => runsHedge(hedgeCommand("decision"), verbs);
 const writesDecision = decides(/^(?:record|void|reverse)$/);
-// Any `proof gate` pair in the call counts, even printed text such as `echo proof gate`: a false refusal costs one split call, while
-// narrower matches missed gates run through variables, `find -exec` or other launchers.
 const runsGate = runsHedge(hedgeCommand("proof"), /^gate$/);
 const runsAround = (found: Command) => decides(/^(?:void|reverse)$/)(found) || [found.name, ...found.args].some((word) => /[$`]/.test(found.name) && /^(?:merge|void|reverse)$/.test(word));
 
