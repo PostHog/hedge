@@ -237,6 +237,20 @@ test("the build checks the pinned source archive, applies the approval patch, an
   expect(existsSync(calls[4]!.command[4]!)).toBe(false);
 });
 
+test("the bridge bundle holds the same bytes from any working directory, so doctor and apply agree on the image", async () => {
+  const root = join(import.meta.dir, "..");
+  const digestFrom = (cwd: string) => {
+    const script = `const { bridgeBundle } = await import(${JSON.stringify(join(import.meta.dir, "install.ts"))}); console.log(new Bun.CryptoHasher("sha256").update(await bridgeBundle(${JSON.stringify(root)})).digest("hex"));`;
+    const run = Bun.spawnSync([process.execPath, "--no-env-file", "--config=/dev/null", "-e", script], { cwd });
+    expect(run.exitCode).toBe(0);
+    return run.stdout.toString().trim();
+  };
+  const shallow = temp.make("hedge-bundle-cwd-");
+  const deep = join(shallow, "a/b/c");
+  mkdirSync(deep, { recursive: true });
+  expect(digestFrom(deep)).toBe(digestFrom(shallow));
+});
+
 test("the build refuses a source archive whose checksum does not match", async () => {
   const { calls, run } = fakeRun((call) => (call.command[1] === "image" ? { code: 1 } : {}));
   const hub = fakeHub(hubHome(), { run, fetch: async () => new Response("tampered") });
