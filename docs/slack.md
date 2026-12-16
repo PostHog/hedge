@@ -736,7 +736,8 @@ Slack format, and what each answer means. With visible replies on,
 `slack.verbosity` below says when the thread posts. At `quiet`, the thread
 still waits for your ask or your yes before it posts in Slack. Only at
 `updates` and `live` does it post short progress updates without checking
-with you first. It still asks before GitHub comments, pushes, or PRs, unless
+with you first. At `live`, it also posts a short outcome at the end of each
+turn. It still asks before GitHub comments, pushes, or PRs, unless
 your task asks for them.
 
 The thread writes its reply with its file tool, not with the shell, to the
@@ -1066,18 +1067,20 @@ hedge set slack.verbosity=updates
   the prompt because the status message carries progress. When the trigger
   starts a new T3 thread from a mention or a reaction, it posts that status
   message itself first, as `:hourglass_flowing_sand: Working on it...`, so the
-  Slack thread shows at once that work started. Each later follow-up mark gets
-  its own status key so it starts a fresh status beneath that follow-up instead
-  of reusing an earlier mark's status. The thread's own statuses edit that same
-  message. Posting a reply with `hedge slack-reply` deletes that mark's live
-  status message best-effort once Slack confirms the reply, and marks the
-  status row `retired` so no later status for that mark reposts below the reply;
-  pass `--keep-status` to keep the live status open on an interim reply while
-  work continues. When the thread posts no reply, it writes one final status
-  starting with `:white_check_mark:` when done or `:warning:` when it could not
-  finish. When the router does not support `statusRetire` yet, the hub drops
-  `retireStatusKey` and posts the reply as before. A follow-up to a thread that
-  already runs posts no new first status, and neither does a capture. When the router refuses the
+  Slack thread shows at once that work started. On a follow-up, the agent
+  starts a fresh status with the new token and edits it as it works.
+
+  Each turn ends with a new thread reply so Slack can notify followers.
+  The agent posts the full answer if you asked it to answer in Slack or
+  approved the text. Otherwise it posts a short outcome starting with `:white_check_mark:`
+  when done or `:warning:` when blocked. Once Slack confirms the reply, the
+  router tries to delete only that turn's status. Earlier replies stay in
+  the thread. A failed or unconfirmed post leaves the status in place.
+  Use `--keep-status` for interim replies while work continues. On older
+  routers without `statusRetire`, the agent marks the status complete
+  after Slack confirms the reply.
+
+  A capture starts no status. When the router refuses the
   first status, such as for a muted thread or a rate limit, the trigger logs
   the error code and starts the T3 thread anyway, and the prompt says that
   the thread's first status posts the message. When the router does not
