@@ -237,6 +237,49 @@ test("the build checks the pinned source archive, applies the approval patch, an
   expect(existsSync(calls[4]!.command[4]!)).toBe(false);
 });
 
+test("the gateway image tag is the same from different working directories", async () => {
+  const home = temp.make("hedge-mcphub-tag-");
+  const config = join(home, "bunfig.toml");
+  writeFileSync(config, "");
+  const readImage = async (cwd: string) => {
+    const child = Bun.spawn([process.execPath, `--config=${config}`, "--no-env-file", "--eval", `
+      import { buildImage } from ${JSON.stringify(import.meta.resolve("./install.ts"))};
+      import { fakeHub } from ${JSON.stringify(import.meta.resolve("./testing.ts"))};
+      console.log(await buildImage(fakeHub(${JSON.stringify(home)})));
+    `], { cwd, env: { ...process.env, HOME: home, USERPROFILE: home }, stdout: "pipe", stderr: "pipe" });
+    const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    if (exitCode !== 0) throw new Error(`Image tag probe exited with ${exitCode}: ${stderr}`);
+    return stdout.trim();
+  };
+  const image = await readImage(import.meta.dir);
+  const elsewhere = await readImage(home);
+  expect(image).toMatch(/^hedge-mcphub:1\.1\.0-[0-9a-f]{12}$/);
+  expect(elsewhere).toBe(image);
+});
+
+test("changes to the bundled bridge or MCPHub build inputs change the image tag", async () => {
+  const root = temp.make("hedge-mcphub-build-inputs-");
+  mkdirSync(join(root, "lib"));
+  mkdirSync(join(root, "mcphub/sdk"), { recursive: true });
+  writeFileSync(join(root, "lib/app-bridge.ts"), 'export { bridge } from "./dependency.ts";');
+  const inputs = [
+    ["lib/dependency.ts", 'export const bridge = "initial";', 'export const bridge = "updated";'],
+    ["mcphub/1.1.0-elicitation.patch", "initial patch", "updated patch"],
+    ["mcphub/sdk/package.json", "{}", '{"version":"1.0.0"}'],
+    ["mcphub/sdk/pnpm-lock.yaml", "lockfileVersion: '9.0'", "lockfileVersion: '9.1'"],
+  ] as const;
+  for (const [file, initial] of inputs) writeFileSync(join(root, file), initial);
+  const hub = fakeHub(temp.make("hedge-mcphub-tag-"), { root });
+  let image = await buildImage(hub);
+  expect(image).toMatch(/^hedge-mcphub:1\.1\.0-[0-9a-f]{12}$/);
+  for (const [file, , changed] of inputs) {
+    writeFileSync(join(root, file), changed);
+    const next = await buildImage(hub);
+    expect(next).not.toBe(image);
+    image = next;
+  }
+});
+
 test("the build refuses a source archive whose checksum does not match", async () => {
   const { calls, run } = fakeRun((call) => (call.command[1] === "image" ? { code: 1 } : {}));
   const hub = fakeHub(hubHome(), { run, fetch: async () => new Response("tampered") });
