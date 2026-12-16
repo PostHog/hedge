@@ -313,7 +313,9 @@ HEDGE_PROOF_QUOTA_GRACE_MS changes the 5 minutes; 0 stops the run at once. Any o
 of its stderr and runs once more after 30 seconds, so a restarted proxy can load its credentials;
 HEDGE_PROOF_RETRY_DELAY_MS changes the wait.
 
-With --lens, the round is a qa-swarm panel: one reviewer per lens, each with the brief in packs/pull-requests/lib/panel
+A new --scope fixes or --scope final read ignores --lens and --knowledge and verifies the fixes. Only a user's
+--override with --lens requests another panel on that delta. Retrying a reserved panel keeps its lenses.
+A qa-swarm panel runs one reviewer per lens, each with the brief in packs/pull-requests/lib/panel
 of the Hedge engine, filled by hedge, and the lens's hunting grounds from the file of the same name. A lens runs on the
 family of its lane: the fresh-eyes lane on the author's family, the others on the reviewer above. A Security lane lens runs on the
 security row of the model table, at its effort, whoever wrote the PR; HEDGE_PROOF_SECURITY_MODEL replaces its model,
@@ -351,7 +353,7 @@ ${earlierHelp}`,
       const level = await gradedLevel(identity(), context);
       context.print(levelLine(level));
       if (await panelRequested(parsed, identity(), context)) return runPanel(parsed, identity(), context, level);
-      return runReview(parsed.options, identity(), context, level);
+      return runReview(parsed, identity(), context, level);
     },
   },
   level: {
@@ -725,7 +727,7 @@ needs the decision ledger; a round whose decision is recorded finishes without i
 
 type SingleRound = { round: number | "final"; id: string; directory: string; scope: string; base?: string; from?: string; phase?: string };
 
-async function runReview(options: Map<string, string>, head: ProofIdentity, context: CommandContext, level: GradedLevel) {
+async function runReview({ options, lists }: Parsed, head: ProofIdentity, context: CommandContext, level: GradedLevel) {
   const { home, run } = context;
   const author = await authorOf(home, head);
   requireCheckoutOfPull(options, head, run);
@@ -738,6 +740,8 @@ async function runReview(options: Map<string, string>, head: ProofIdentity, cont
     : await reserveHedgeReview(options, head, context, level, { prAdded });
   return roundStep(reserved.directory, context, async () => {
     if (await readPlan(reserved.directory) || await stagedPlan(reserved.directory)) throw new Error(`${reserved.directory} is an unfinished panel. Rerun it with the same hedge proof review --lens command, or wait for it with --wait`);
+    if (pending?.reservation.panel) throw new Error(`${reserved.directory} is reserved for a panel but has no saved plan. Report the interrupted panel before retrying.`);
+    if (reserved.scope !== "full" && (lists.has("--lens") || lists.has("--knowledge"))) context.print("Verify read: --lens and --knowledge do not apply. This command prints the verdict directly.");
     const saved = () => existsSync(join(reserved.directory, "findings.md"));
     await recordRound(reserved.directory, context);
     if (saved()) return printSavedReview(reserved, context);
@@ -1024,9 +1028,9 @@ function pullWithHeadOf(head: ProofIdentity, run: Run) {
 
 async function panelRequested({ lists, options, flags }: Parsed, head: ProofIdentity, context: CommandContext) {
   if (flags.has("--single") && lists.has("--lens")) throw usageError("review", "--single runs one reviewer; leave out --lens");
-  if (lists.has("--lens")) return true;
   const pending = await unfinishedReview(context.home, head, "hedge");
   if (pending) return Boolean(await readPlan(pending.directory) ?? await stagedPlan(pending.directory));
+  if (lists.has("--lens") && options.has("--override")) return true;
   return !flags.has("--single") && (options.get("--scope") ?? "full") === "full";
 }
 
