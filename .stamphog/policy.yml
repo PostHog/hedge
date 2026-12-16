@@ -9,6 +9,7 @@ deny:
                 - '^packs/base/commands/agent-update\.ts$'
                 - '^packs/base/lib/node\.release$'
                 - '(?:^|/)pack\.json$'
+                - '^packs/[^/]+/pack\.ts$'
                 - '\.rules$'
                 - '^scripts/(?:[^/]+/)*(?:[^/]+-)?(?:release|publish|sign)(?:[./-]|$)'
                 - '^\.github/actions/(?:publish|release|sign)(?:[-/]|$)'
