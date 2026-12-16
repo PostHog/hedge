@@ -65,6 +65,36 @@ test("a code tour links to this revision and escapes the author's text", async (
   expect(page).toContain('<summary>Retry</summary>');
 });
 
+test("a walkthrough ignores quoted headings, text and code links without losing the surrounding section", async () => {
+  const pr = await checkout();
+  const commit = await pr.commit("feature.txt", "first\n");
+  const source = `https://github.com/example/product/blob/${commit}/feature.txt`;
+  pr.pullRequestState({ body: `## Problem
+
+First symptom. \`<link0>\`
+
+> ## Changes
+>
+> - [Quoted example](${source}#L1)
+>   with a continuation.
+
+Second symptom.
+
+## Changes
+
+- [Actual fix](${source}#L2)
+
+${template}` });
+  expect((await pr.hedge("receipt", "--walkthrough")).code).toBe(0);
+  const page = pr.artifacts().at(-1)!.body;
+  expect(page).toContain("First symptom. &lt;link0&gt; Second symptom.");
+  expect(page).not.toContain("Quoted example");
+  expect(page).not.toContain("with a continuation");
+  expect(page).not.toContain(`${source}#L1`);
+  expect(page).toContain(`href="${source}#L2"`);
+  expect(page).toContain("<b>1</b><span>Actual fix</span>");
+});
+
 test("a walkthrough keeps linked words in the explanation and path", async () => {
   const pr = await checkout();
   const commit = await pr.commit("feature.txt", "first\n");

@@ -10,27 +10,35 @@ function brief(body: string, source: string) {
   const changes: string[] = [];
   const flow: string[] = [];
   const read = new Map<string, string>();
-  const collect = (text: string) => {
-    const lines = heading === "problem" ? problem : heading === "changes" ? changes : heading === "flow" ? flow : undefined;
-    if (text.trim() && lines) lines.push(escape(text.trim()));
-    return "";
-  };
-  Bun.markdown.render(withoutReceipt(body), {
-    heading: text => { heading = text.trim().toLowerCase(); return ""; },
+  const sources: [string, string][] = [];
+  const block = (text: string) => `<p>${text}<p>`;
+  const visible = Bun.markdown.render(withoutReceipt(body), {
+    text: escape,
+    heading: text => block(`<h>${text}`),
     html: () => "", code: () => "", image: () => "", table: () => "", blockquote: () => "",
-    paragraph: collect, listItem: collect,
+    paragraph: block, listItem: block,
     link: (label, { href }) => {
       const url = URL.parse(href);
-      if (url?.href.startsWith(source)) read.set(url.href, label);
-      return label;
+      if (!url?.href.startsWith(source)) return label;
+      return `${label}<link${sources.push([url.href, label]) - 1}>`;
     },
   });
+  for (const part of visible.split("<p>")) {
+    const text = part.replace(/<link(\d+)>/g, (_, index: string) => {
+      read.set(...sources[Number(index)]!);
+      return "";
+    }).trim();
+    if (text.startsWith("<h>")) heading = text.slice(3).trim().toLowerCase();
+    else if (text && heading === "problem") problem.push(text);
+    else if (text && heading === "changes") changes.push(text);
+    else if (text && heading === "flow") flow.push(text);
+  }
   const stops = changes.map((text, index) => `<li><b>${index + 1}</b><span>${text}</span></li>`).join("");
   const paths = flow.map((line, index) => {
     const [start, ...steps] = line.split("→").map(step => step.trim()).filter(Boolean);
     return steps.length ? `<details name="path"${index ? "" : " open"}><summary>${start}</summary><div class="path">→ ${steps.map(step => `<span>${step}</span>`).join(" → ")}</div></details>` : "";
   }).join("");
-  const links = [...read].map(([href, label]) => `<a href="${escape(href)}">${escape(label)} ↗</a>`).join("");
+  const links = [...read].map(([href, label]) => `<a href="${escape(href)}">${label} ↗</a>`).join("");
   return [
     problem.length ? `<p>${problem.join(" ")}</p>` : "",
     links ? `<nav><strong>Read first</strong>${links}</nav>` : "",
