@@ -50,7 +50,7 @@ async function provedPr(review: (pr: Checkout) => Promise<unknown> = reviewHead)
 
 const short = (commit: string) => commit.slice(0, 7);
 
-test("a code tour links to this revision, escapes the author's text, and never carries review evidence across a push", async () => {
+test("a code tour links to this revision and escapes the author's text", async () => {
   const pr = await checkout();
   const first = await pr.commit("feature.txt", "first\n");
   const source = `https://github.com/example/product/blob/${first}/feature.txt#L1`;
@@ -62,6 +62,14 @@ test("a code tour links to this revision, escapes the author's text, and never c
   expect(page).not.toContain("<img");
   expect(page).toContain("<span>Queue</span>");
   expect(page).toContain('<summary>Retry</summary>');
+});
+
+test("a walkthrough never carries review evidence across a push", async () => {
+  const pr = await checkout();
+  const first = await pr.commit("feature.txt", "first\n");
+  const source = `https://github.com/example/product/blob/${first}/feature.txt#L1`;
+  pr.pullRequestState({ body: `[Review this line](${source})\n\n${template}` });
+  expect((await pr.hedge("receipt", "--walkthrough", "--not-checked", "Original branch")).code).toBe(0);
   const next = await pr.commit("feature.txt", "second\n");
   pr.pullRequestState({ merged: true });
   expect((await pr.hedge("receipt", "--not-checked", "New branch")).code).toBe(0);
@@ -72,7 +80,7 @@ test("a code tour links to this revision, escapes the author's text, and never c
   expect(later.body).not.toContain(source);
 });
 
-test("a partial upload retries only the walkthrough and refuses a different publisher after a push", async () => {
+test("a partial upload retries only the walkthrough", async () => {
   const { pr, head } = await provedPr();
   pr.githubFault("tour-error", "write failed");
   expect((await pr.hedge("receipt", "--walkthrough")).output).toContain("GitHub did not confirm Walkthrough");
@@ -83,6 +91,11 @@ test("a partial upload retries only the walkthrough and refuses a different publ
   expect(pr.artifacts()[1]!.body).toContain(`href="https://github.com/example/product/commit/${head}"`);
   expect(pr.artifacts()[1]!.body).not.toContain("48,213");
   expect((await pr.hedge("gate", "--json")).output).toContain("https://github.com/example/product/pull/42/artifacts/4");
+});
+
+test("the GitHub receipt refuses a different publisher after a push", async () => {
+  const { pr } = await provedPr();
+  expect((await pr.hedge("receipt", "--walkthrough")).code).toBe(0);
   await pr.commit("feature.txt", "updated\n");
   pr.env.HEDGE_TEST_ACTOR = "19";
   expect((await pr.hedge("receipt")).output).toContain("Check its publisher");
