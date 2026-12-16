@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ledgerRoot } from "../../pull-requests/lib/proof-store.ts";
+import { isReviewName, ledgerRoot } from "../../pull-requests/lib/proof-store.ts";
 import {
   descendants, fetchDiscussionFromGitHub, fetchIssueFromGitHub, isLaneRecord, issueLink, mapRef, proseLines, splitRepository, tableCell, ticketType,
   type Comment, type FetchDiscussion, type FetchIssue, type MapIo, type MapRef, type Ticket,
@@ -112,7 +112,7 @@ export function localReview(home: string, pullRequests: PullRequest[]): PrReview
   return pullRequests.map(({ repo, pr }) => {
     const reviews = join(ledgerRoot(home), repo, String(pr), "reviews");
     const finished = existsSync(reviews) ? readdirSync(reviews).filter((name) => existsSync(join(reviews, name, "findings.md"))) : [];
-    return { pr: key({ repo, pr }), rounds: finished.filter((name) => /^\d+$/.test(name)).length };
+    return { pr: key({ repo, pr }), rounds: finished.filter((name) => name === "final" || isReviewName(name)).length };
   });
 }
 

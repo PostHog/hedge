@@ -46,7 +46,7 @@ const failures = [
 
 async function writeLedger(home: string): Promise<string> {
   const reviews = (pr: number) => join(ledgerRoot(home), "acme/app", String(pr), "reviews");
-  for (const [pr, round] of [[10, "1"], [10, "2"], [10, "3"], [11, "1"]] as const) {
+  for (const [pr, round] of [[10, "1"], [10, "2"], [10, "3"], [11, "1"], [11, "final"], [11, "final-1"]] as const) {
     await mkdir(join(reviews(pr), round), { recursive: true });
     await writeFile(join(reviews(pr), round, "findings.md"), "Findings.");
   }
@@ -63,7 +63,7 @@ async function writeLedger(home: string): Promise<string> {
 const signals = (host: string, log: string) => [
   `PR signals from the proof ledger on ${host} and the rollout log ${log}:`,
   "- acme/app#10: 3 review rounds",
-  "- acme/app#11: rollout rolled-back at 10%: errors rose",
+  "- acme/app#11: 3 review rounds; rollout rolled-back at 10%: errors rose",
   "- No proof ledger on this machine has acme/app#12.",
 ];
 
