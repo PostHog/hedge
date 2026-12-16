@@ -38,17 +38,45 @@ test("a refused newer answer with the same words shows its reason next to the us
   expect(existsSync(join(pr.pullRequest, "reviews/4/round.json"))).toBe(true);
 });
 
-test("an override counts only when the user chose Run one more round in the question tool hedge named; a refusal or a typed message never does", async () => {
+test("the review card accepts a short instruction once and records the actual answer", async () => {
+  const words = "Just do it.";
+  const pr = await checkout();
+  const third = await cleanSecondRound(pr);
+  const run = () => pr.hedge(...third, "--override", `2026-10-25 "${words}"`, "--thread", "thread-1");
+  pr.choose(words);
+
+  expect((await run()).code).toBe(0);
+  expect(ledgerDecisions(pr)).toContainEqual(expect.objectContaining({ class: "review", answer: `2026-10-25 "${words}"` }));
+  await finishClean(pr, "3");
+  await expect(run()).rejects.toThrow("already recorded as decision");
+});
+
+test("a short yes still needs an unconditional answer on this PR's review card", async () => {
+  const pr = await checkout();
+  const third = await cleanSecondRound(pr);
+  const run = (words: string) => pr.hedge(...third, "--override", `2026-10-25 "${words}"`, "--thread", "thread-1");
+  pr.say("yes");
+  await expect(run("yes")).rejects.toThrow("is a message the user typed");
+  pr.choose("do it", "Run one more review round? example/product#43: the review budget is spent.");
+  await expect(run("do it")).rejects.toThrow("answers another question");
+  for (const words of ["No", "Do it?", "Yes, but only after CI", "Don't do it", "Go ahead and merge"]) {
+    pr.choose(words);
+    await expect(run(words)).rejects.toThrow("Stop the review loop");
+  }
+  expect(existsSync(join(pr.pullRequest, "reviews/3"))).toBe(false);
+});
+
+test("the button starts one review on its own card, but a refusal or a chat message never does", async () => {
   const pr = await checkout();
   const third = await cleanSecondRound(pr);
   const question = "Run one more review round? example/product#42: Round 2 found no bug in production code that the PR introduced, so the review loop stops.";
   const stop = await pr.hedge(...third).catch((error: Error) => error.message);
   expect(stop).toContain(`Question: "${question}" Options: "Run one more round", "Stop here".`);
-  expect(stop).toContain(`run this command again with --override '<date> "Run one more round"'`);
+  expect(stop).toContain(`run this command again with --override '<date> "<their full answer>"'`);
   const override = (words: string) => pr.hedge(...third, "--override", `2026-10-25 "${words}"`, "--thread", "thread-1");
 
   pr.choose("Stop here", question);
-  await expect(override("Stop here")).rejects.toThrow(`The user chose "Stop here", not "Run one more round"`);
+  await expect(override("Stop here")).rejects.toThrow(`The user chose "Stop here". Only a whole answer`);
   pr.say("Run one more round", question);
   await expect(override("Run one more round")).rejects.toThrow("is a message the user typed");
   pr.choose("Run one more round", "Shall I merge it?");

@@ -852,6 +852,12 @@ test("a review-round card answer recorded as a decision refuses: a run names the
   expect((await pr.hedge(...overrideStart)).code).toBe(0);
   const afterRead = ledgerDecisions(pr).length;
 
+  for (const words of ["Yes!", "Do it", "Go ahead"]) {
+    pr.choose(words);
+    await expect(pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42"))
+      .rejects.toThrow(`--override '2026-10-25 "${words}"'`);
+  }
+
   pr.choose("Stop here (Recommended)");
   const stop = pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42");
   await expect(stop).rejects.toThrow("They declined another round of example/product#42: run no read, and do what the hedge proof refusal that led to the card says for a stop");
@@ -860,7 +866,7 @@ test("a review-round card answer recorded as a decision refuses: a run names the
   for (const words of ["Only fix the blocker", "Run one more round only after CI passes", "Stop here and keep all commits"]) {
     pr.choose(words);
     const other = pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42");
-    await expect(other).rejects.toThrow(`Only "Run one more round" runs a read, through hedge proof review --override. Act on their words`);
+    await expect(other).rejects.toThrow(`An unconditional yes or "Run one more round" runs a read through hedge proof review --override. Act on their words`);
     await expect(other).rejects.not.toThrow("--repo example/product");
   }
   expect(ledgerDecisions(pr)).toHaveLength(afterRead);
