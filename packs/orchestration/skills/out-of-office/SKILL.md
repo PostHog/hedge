@@ -48,7 +48,7 @@ Flag shared dependencies before proposing any change.
 
 Show the dry run by owner, with links, times, proposed changes, undo steps,
 remaining wakes and gaps. Get explicit approval for the items, cutoff,
-exceptions and manual or timed return. Missing access, incomplete pages,
+exceptions and any scheduled pause or return. Missing access, incomplete pages,
 unknown owners or unverified state mean partial coverage. Name each gap
 and leave affected items alone. Claim completion only with full coverage.
 
@@ -64,10 +64,16 @@ Never store or print secrets, webhook URLs, prompts or raw logs.
 Re-read before every write. Stop on drift or uncertainty. Record each
 verified change with its time and resulting revision.
 
-- For timed return, reserve one `schedule_task` of type `once` bound to this
-  thread on a machine that stays up. Point it at the record to run the
-  return and brief below. Verify its next run and access to the record.
-  Exempt it from the pause. If unavailable, report manual return.
+- For a timed pause, schedule a wake at the future cutoff to pause work
+  and repeat the inventory. For a timed return, schedule a separate wake to
+  restore work and prepare the brief. Use `schedule_task` of type `once`
+  bound to this thread on a machine that stays up. Point each wake at its
+  step in the private record. Save and reuse its ID, verify its next run
+  and access to the record, and exempt it from the pause. If a wake cannot
+  be verified, tell the user which step needs manual action and when.
+- Check the approved times and current plan. If the cutoff is in the future,
+  stop here until the cutoff wake or manual invocation. Skip an expired
+  pause after the return. Record the cutoff run and any missed steps.
 - At the agreed time, pause new starts first. For an independent T3 task,
   update its `scheduledTaskId` with `enabled=false` via `schedule_task`.
   For managed work, `hedge apply` can undo a local pause. Use an approved,
@@ -81,13 +87,14 @@ verified change with its time and resulting revision.
 - Suspend a watch only with explicit permission. Have its owning thread
   use `unwatch_pull_request`. Read back each change from its owner.
   Repeat the inventory at cutoff. Report what stopped, what still runs,
-  failed or missed actions, the
-  return path and the location of the record.
+  failed or missed actions, the return path and the location of the record.
 
 ## Return manually or on the agreed wake
 
-Read the record and repeat the inventory. Audit changed PR heads, reviews,
-merges, deploys and rollouts before resuming work. Restore only selected,
+Read the record and repeat the inventory. Report a missed cutoff. Before
+the approved return, or without evidence of a pause, leave work as it is.
+Audit changed PR heads, reviews, merges, deploys and rollouts before
+resuming work. Restore only selected,
 verified pauses made by this plan that were originally enabled and still
 match the recorded paused state, owner and revision. Skip missing, changed,
 already restored or uncertain items. Restore only relevant watches in their
@@ -100,9 +107,14 @@ parked threads for a decision instead of running them.
 
 ## Private back-to-office brief
 
-Prepare this even if nothing resumes. Check `hedge activity --since <start>`
-for the user's own work. Search Slack mentions, direct asks,
-replies and agreed team channels, plus team PRs, issues, incidents and other
+Prepare this even if nothing resumes. In each environment and project, page
+through `t3_thread_list`, including settled threads and children. For threads
+updated since the start, read the activity with `t3_thread_read`. Include
+agent results even when the user wrote nothing. Filter individual events
+to the saved interval. A later reply can change the status of an earlier ask.
+
+Search Slack mentions, direct asks, replies and agreed team channels,
+plus team PRs, issues, incidents and other
 agreed sources for activity during the exact absence. Page through results.
 Widen date-only searches and filter timestamps to the saved bounds. Include
 replies on older threads and changes to work opened before leave.
