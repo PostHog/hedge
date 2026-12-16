@@ -866,7 +866,7 @@ test("a review-round card answer recorded as a decision refuses: a run names the
   for (const words of ["Only fix the blocker", "Run one more round only after CI passes", "Stop here and keep all commits"]) {
     pr.choose(words);
     const other = pr.decide("record", "--mark", "👤", "--class", "review", "--pr", "example/product#42");
-    await expect(other).rejects.toThrow(`An unconditional yes or "Run one more round" runs a read through hedge proof review --override. Act on their words`);
+    await expect(other).rejects.toThrow(`Only these whole answers run a read through hedge proof review --override ("Run one more round", "yes", "do it", "just do it", "go ahead"). Act on their words`);
     await expect(other).rejects.not.toThrow("--repo example/product");
   }
   expect(ledgerDecisions(pr)).toHaveLength(afterRead);

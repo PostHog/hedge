@@ -258,9 +258,10 @@ const budgetLead = (limits: ReadLimits) => `The review budget of ${capOf(limits)
 const revertSince = (latest: string) => `Revert only the unread production commit(s) since ${short(latest)} (never a merge of the base: the gate carries a revert of a PR commit).`;
 const fixesUnread = (limits: ReadLimits, latest: string): Stop => ({ lead: `${budgetLead(limits)}, and no read checks the production changes since ${short(latest)}.`, next: `${revertSince(latest)} When a merge of the base holds them, such as a conflict resolution, a revert cannot reach them, and the PR stays held until a read checks them. ${knownIssuesStep}` });
 const roundSpent = (limits: ReadLimits): Stop => ({ lead: `${budgetLead(limits)}.`, next: `No Known issues item stands in for an unreviewed production change; revert only unread production commits. ${knownIssuesStep}` });
-const roundCard = (identity: ProofIdentity, lead: string) => `Question: "${roundQuestion} ${identity.repository}#${identity.pr}: ${lead}" Options: "${runOption}", "${stopOption}". For any of these whole answers (${roundAnswers}), run this command again with --override '<date> "<their full answer>"'.`;
-const askUser = (identity: ProofIdentity, { lead, next }: Stop) => `${lead} Stop here, or ask the user for one --override read instead of closing and recreating the PR. ${roundCard(identity, lead)} When they choose "${stopOption}": ${next}`;
-const capReached = (identity: ProofIdentity, { lead, next }: Stop, mode: Mode) => `${lead} No agent read runs past the cap in mode ${mode} (hedge mode show). ${next} Do not ask the user for another round: a refusal at the cap is a stop, and an open blocker holds the merge. Only the user's --override runs one: when the user asks for it, confirm it with your question tool. ${roundCard(identity, lead)}`;
+const reviewPrompt = (identity: ProofIdentity, spent: number) => `${roundQuestion} ${identity.repository}#${identity.pr}: Start read ${spent + 1} at ${short(identity.commit)}.`;
+const roundCard = (identity: ProofIdentity, spent: number) => `Question: "${reviewPrompt(identity, spent)}" Options: "${runOption}", "${stopOption}". For any of these whole answers (${roundAnswers}), run this command again with --override '<date> "<their full answer>"'.`;
+const askUser = (card: string, { lead, next }: Stop) => `${lead} Stop here, or ask the user for one --override read instead of closing and recreating the PR. ${card} When they choose "${stopOption}": ${next}`;
+const capReached = (card: string, { lead, next }: Stop, mode: Mode) => `${lead} No agent read runs past the cap in mode ${mode} (hedge mode show). ${next} Do not ask the user for another round: a refusal at the cap is a stop, and an open blocker holds the merge. Only the user's --override runs one: when the user asks for it, confirm it with your question tool. ${card}`;
 const endWithoutUser = `When a blocker stays open, end the PR without the user: close it with a comment that names each open blocker, keep its branch, and file a follow-up issue that links both and says the work goes on by reopening this PR, never by a new one. Name the closed PR in the final report. Ask the user nothing: no round card, no override card, no question.`;
 const fullCapReached = ({ lead, next }: Stop, closing: Exclude<Closing, true>) => "retry" in closing
   ? `${lead} Mode full gives this PR one closing read: a final read that hedge runs to check the fixes of the latest read's blockers. ${closing.retry}`
@@ -273,15 +274,20 @@ type Permitted = { conflictRead?: true; pastBudget?: true; closing?: true; from?
 
 const modeOf = async (permit: Permit): Promise<Mode> => await permit.mode?.() ?? "supervised";
 
-type ReviewCheck = { spent: number; stop: Stop; counts: boolean; decision: DecisionMark | undefined; permit: Permit; closing?: () => Promise<Closing> };
+type ReviewCheck = { spent: number; stop: Stop; counts: boolean; decision: Decision | undefined; permit: Permit; closing?: () => Promise<Closing> };
 
 async function permitReview(identity: ProofIdentity, { spent, stop, counts, decision, permit, closing }: ReviewCheck): Promise<Permitted> {
+  if (decision?.mark === "👤" && decision.question !== reviewPrompt(identity, spent)) {
+    const words = decision.answer.replace(/^\d{4}-\d{2}-\d{2}\s+/, "");
+    if (!choseRoundOption(words, runOption)) throw new Error(`A short approval needs the current review card. ${roundCard(identity, spent)}`);
+  }
   if (!counts || spent < capOf(permit.limits)) return {};
   if (decision?.mark === "👤") return { pastBudget: true };
   const mode = await modeOf(permit);
   const closed = mode === "full" && closing ? await closing() : noClosing;
   if (closed === true) return { closing: true };
-  const refusal = mode === "full" ? fullCapReached(stop, closed) : mode === "supervised" ? askUser(identity, stop) : capReached(identity, stop, mode);
+  const card = roundCard(identity, spent);
+  const refusal = mode === "full" ? fullCapReached(stop, closed) : mode === "supervised" ? askUser(card, stop) : capReached(card, stop, mode);
   throw new Error(`${refusal}\n\n${triageRule}`);
 }
 
@@ -420,7 +426,7 @@ async function startRound(home: string, identity: ProofIdentity, reviews: string
     if (round > 1) await requireFinished(reviews, round);
     const opened = round > 1 && scope === "full" && await opening();
     const permitted = await permitReview(identity, { spent, stop: roundSpent(permit.limits), counts: true, decision, permit });
-    if (round > 1 && decision?.mark !== "👤" && !opened) await requireBoughtRound(home, identity);
+    if (round > 1 && decision?.mark !== "👤" && !opened) await requireBoughtRound(home, identity, spent);
     if (round > 1 && !opened) await checkLaterRound(reviews, round, scope, base, decision, cleanBaseMerge);
     return permitted;
   };
@@ -471,13 +477,13 @@ async function foundIntroducedBug(directory: string) {
   return answeredFindings(findings, responses).findings.some(isIntroducedProductionDefect);
 }
 
-async function requireBoughtRound(home: string, identity: ProofIdentity) {
+async function requireBoughtRound(home: string, identity: ProofIdentity, spent: number) {
   const last = (await finishedReviews(home, identity)).at(-1);
   if (!last) return;
   if (await foundIntroducedBug(join(pullRequestDirectory(home, identity), "reviews", last.name))) return;
   const label = reviewLabel(last.name);
   const stop = `${label[0]!.toUpperCase()}${label.slice(1)} found no bug in production code that the PR introduced, so the review loop stops.`;
-  throw new Error(`${stop} Reject a finding the base has too with its base lines, and list it under Known issues. When fixes since ${label} changed production code, give them a final read with --scope final. Do not ask the user for another round. Only the user's --override runs one: when the user asks for it, confirm it with your question tool. ${roundCard(identity, stop)}`);
+  throw new Error(`${stop} Reject a finding the base has too with its base lines, and list it under Known issues. When fixes since ${label} changed production code, give them a final read with --scope final. Do not ask the user for another round. Only the user's --override runs one: when the user asks for it, confirm it with your question tool. ${roundCard(identity, spent)}`);
 }
 
 type AnsweredFinding = ReturnType<typeof answeredFindings>["findings"][number];
@@ -537,8 +543,12 @@ export function askGap(identity: ProofIdentity, kind: string, reason: string, au
   return `Ask the user with your question tool. Question: "${gapQuestion(identity, kind, reason)}" Options: "${acceptGapOption}", "${keepGapOption}". When they choose "${acceptGapOption}", run ${recordGapCommand(identity, kind)}`;
 }
 
+export function choseRoundOption(words: string, option: string) {
+  return [option, `${option} (Recommended)`].map(normalized).includes(normalized(words));
+}
+
 export function approvesRound(words: string) {
-  return [runOption, `${runOption} (Recommended)`].map(normalized).includes(normalized(words))
+  return choseRoundOption(words, runOption)
     || shortApprovals.includes(words.trim().toLowerCase().replace(/[.!]$/, ""));
 }
 

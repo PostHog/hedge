@@ -129,10 +129,10 @@ test("an ungraded finding, a TESTS item without a file, and a major on a docs pa
 
 test("the stop rule speaks before the scope of the next round, and names the question that gets the user's override", async () => {
   const pr = await checkout();
-  await firstRound(pr, ["- minor | feature.ts:1 | the word reads oddly | anchor: greet 0"], ["1. rejected: it is the domain term"]);
+  const reviewed = await firstRound(pr, ["- minor | feature.ts:1 | the word reads oddly | anchor: greet 0"], ["1. rejected: it is the domain term"]);
 
   await expect(pr.hedge("review-start", "--scope", "full")).rejects.toThrow(stops);
-  await expect(pr.hedge("review-start", "--scope", "full")).rejects.toThrow(`Question: "Run one more review round? example/product#42: ${stops}." Options: "Run one more round", "Stop here"`);
+  await expect(pr.hedge("review-start", "--scope", "full")).rejects.toThrow(`Question: "Run one more review round? example/product#42: Start read 2 at ${reviewed.slice(0, 7)}." Options: "Run one more round", "Stop here"`);
 });
 
 test("a pipe inside code in a finding stays in its field, so a docs file buys no round and a production bug still does", async () => {

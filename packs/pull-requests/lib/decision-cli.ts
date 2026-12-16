@@ -5,7 +5,7 @@ import { ledgerMigrated, migrateLedger } from "./decision-migrate.ts";
 import { decisionLedger } from "./decision-store.ts";
 import { laneSecretLines } from "../../hub/lib/secret-lane-source.ts";
 import { readPullRequest, runIn } from "./pr-ci.ts";
-import { approvesRound, gapKind, refuseInstructionQuote, roundQuestion, runOption, stopOption, usedAnswer } from "./proof.ts";
+import { approvesRound, choseRoundOption, gapKind, refuseInstructionQuote, roundAnswers, roundQuestion, stopOption, usedAnswer } from "./proof.ts";
 import { commandModes, t3Threads, type Modes, type ReadThreads } from "./mode.ts";
 import {
   answerUse, sameThread, askClasses, gateOverride, keepOpenChoice, isTime, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, overrideChoice, covers, decisionLine, fold, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
@@ -207,8 +207,8 @@ function refusingRoundAnswer(inner: ((heard: HeardAnswer) => void) | undefined):
         throw new Error(`${card}Pass it to the read instead: hedge proof review --repo ${repository} --pr ${pr} --override '${heard.at.slice(0, 10)} "${heard.words}"' --thread ${heard.thread}, with the --scope and --base that hedge proof printed. `
           + "Ask any design question that came with it as its own question");
       }
-      if ([stopOption, `${stopOption} (Recommended)`].map(normalized).includes(normalized(heard.words))) throw new Error(`${card}They declined another round of ${repository}#${pr}: run no read, and do what the hedge proof refusal that led to the card says for a stop`);
-      throw new Error(`${card}An unconditional yes or "${runOption}" runs a read through hedge proof review --override. Act on their words, and ask any decision in them as its own question`);
+      if (choseRoundOption(heard.words, stopOption)) throw new Error(`${card}They declined another round of ${repository}#${pr}: run no read, and do what the hedge proof refusal that led to the card says for a stop`);
+      throw new Error(`${card}Only these whole answers run a read through hedge proof review --override (${roundAnswers}). Act on their words, and ask any decision in them as its own question`);
     }
     inner?.(heard);
   };

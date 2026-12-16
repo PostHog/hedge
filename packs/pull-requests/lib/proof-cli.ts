@@ -79,7 +79,8 @@ proof asks for it, ask the question it prints with your question tool, with the 
 "Stop here"; in mode auto and mode full, never solicit that card, and confirm it with your question tool only when the
 user asks for another round, without switching modes. Use the question hedge proof prints when it prints one; otherwise
 start the question with "Run one more review round? <owner/repo>#<n>:" using plain owner/repo#n (not a Markdown link),
-with the same two options. Each of these whole answers on that card authorizes one round (${roundAnswers}).
+with the same two options. A short answer requires the exact printed question, including the read number and commit.
+Each of these whole answers on that card authorizes one round (${roundAnswers}).
 Quote their entire answer with the date, including " (Recommended)" if present, for example
 --override '2026-10-24 "Run one more round"'. --thread names the T3 thread where they answered and defaults to this
 one (T3CODE_THREAD_ID). A typed message, a refusal, or a general rule, such as "ship everything autonomously", does

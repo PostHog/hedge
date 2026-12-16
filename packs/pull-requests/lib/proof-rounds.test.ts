@@ -42,13 +42,20 @@ test("the review card accepts a short instruction once and records the actual an
   const words = "Just do it.";
   const pr = await checkout();
   const third = await cleanSecondRound(pr);
-  const run = () => pr.hedge(...third, "--override", `2026-10-25 "${words}"`, "--thread", "thread-1");
-  pr.choose(words);
+  const refusal = await pr.hedge(...third).then(() => "", (error: Error) => error.message);
+  const question = /Question: "([^"]+)"/.exec(refusal)![1]!;
+  pr.choose("yes", question);
+  pr.choose("do it", question + " Or should I stop here?");
+  const attempt = (answer: string) => pr.hedge(...third, "--override", `2026-10-25 "${answer}"`, "--thread", "thread-1");
+  await expect(attempt("do it")).rejects.toThrow("current review card");
+  pr.choose(words, question);
 
-  expect((await run()).code).toBe(0);
+  expect((await attempt(words)).code).toBe(0);
   expect(ledgerDecisions(pr)).toContainEqual(expect.objectContaining({ class: "review", answer: `2026-10-25 "${words}"` }));
   await finishClean(pr, "3");
-  await expect(run()).rejects.toThrow("already recorded as decision");
+  await expect(attempt(words)).rejects.toThrow("already recorded as decision");
+  await expect(attempt("yes")).rejects.toThrow("current review card");
+  expect(existsSync(join(pr.pullRequest, "reviews/4"))).toBe(false);
 });
 
 test("a short yes still needs an unconditional answer on this PR's review card", async () => {
@@ -69,7 +76,7 @@ test("a short yes still needs an unconditional answer on this PR's review card",
 test("the button starts one review on its own card, but a refusal or a chat message never does", async () => {
   const pr = await checkout();
   const third = await cleanSecondRound(pr);
-  const question = "Run one more review round? example/product#42: Round 2 found no bug in production code that the PR introduced, so the review loop stops.";
+  const question = `Run one more review round? example/product#42: Start read 3 at ${third.at(-1)!.slice(0, 7)}.`;
   const stop = await pr.hedge(...third).catch((error: Error) => error.message);
   expect(stop).toContain(`Question: "${question}" Options: "Run one more round", "Stop here".`);
   expect(stop).toContain(`run this command again with --override '<date> "<their full answer>"'`);
