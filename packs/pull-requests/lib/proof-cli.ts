@@ -569,7 +569,7 @@ gate; medium and low findings are listed. The verdict is cached per set of input
 judge again. Each run saves its proof summary for its commit, with the PR's head, base and base SHA on GitHub, the tier,
 --landed, and a fingerprint of the PR's proof files, the standing rules and the ledger decisions that cover the PR.
 hedge decision report prints that summary only while all of them still match. Once the judge failed as often
-as pull-requests.reviewCeiling allows on a PR, the gate runs it no more and says the judge budget is spent. Then no judge checks the
+as pull-requests.reviewCeiling allows on a PR, the gate runs it no more and says the judge budget is spent. A failed run that leaves one judge run says so. Then no judge checks the
 condition of an accepted gap, so while one rests on a condition the gate names it, passes no judge gap, and says
 how to end it: void a decision and decide it again without a condition, or have the user raise the ceiling for a
 standing rule. A gate holds

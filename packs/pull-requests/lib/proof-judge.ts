@@ -279,7 +279,15 @@ export async function judge(input: JudgeInput, deps: JudgeDeps): Promise<JudgeOu
     return { state: "fail", lines: [judgeBudgetSpent(record.spent, unchecked)], model: deps.model, broken: [], unchecked };
   }
   if ("cause" in record) return { state: "unavailable", lines: [`judge: unavailable (${record.cause})`], model: deps.model, broken: [], ...record.held ? { held: true } : {} };
-  return { state: recordPasses(record) ? "pass" : "fail", lines: verdictLines(record.verdict), model: record.model, broken: brokenConditions(record.verdict, input.conditions) };
+  const passed = recordPasses(record);
+  return { state: passed ? "pass" : "fail", lines: [...verdictLines(record.verdict), ...passed ? [] : await lastRunWarning(deps)], model: record.model, broken: brokenConditions(record.verdict, input.conditions) };
+}
+
+async function lastRunWarning({ directory, failLimit }: JudgeDeps): Promise<string[]> {
+  const failed = (await storedVerdicts(directory)).filter((item) => !recordPasses(item)).length;
+  return failed > 0 && failed === failLimit - 1
+    ? [`judge: one run left: the judge failed ${failed} times on this PR, and pull-requests.reviewCeiling allows ${failLimit}. Declare every owed proof kind, complete HEAD's evidence, and run hedge proof gate --preview-judge until it passes before the next counted gate`]
+    : [];
 }
 
 function brokenConditions(verdict: Verdict, conditions: JudgeInput["conditions"] = []) {
