@@ -66,7 +66,14 @@ test("a different coordinator cannot join a batch, replace a claim or promote a 
   const initial = read();
   expect(run(`triage\n${crypto.randomUUID()}`, "b")).toBe("busy");
   expect(run(`bind ${crypto.randomUUID()}\n${initial}`, "b")).toBe("busy");
-  expect(run(`bind ${crypto.randomUUID()}\n${initial}`)).toBe("bound");
+  const bind = `bind ${crypto.randomUUID()}\n${initial}`;
+  const lock = holdLock(join(state(home), "reserve.lock"));
+  try {
+    expect(run(bind)).toBe("locked");
+  } finally {
+    lock.release();
+  }
+  expect(run(bind)).toBe("bound");
   const bound = read();
   expect(run(`bind ${crypto.randomUUID()}\n${bound}`)).toBe("busy");
   expect(run(`promote\n${bound}`, "b")).toBe("busy");
@@ -153,5 +160,6 @@ test("invalid requests cannot reserve a slot", () => {
   expect(() => take("example/app", "../12", 1, id)).toThrow();
   expect(() => take("example/app", "12", 0.5, id)).toThrow();
   expect(() => take("example/app", "12", 1, "not an id")).toThrow();
+  expect(() => take("example/app", "12", 1, `triage\n${id}`)).toThrow("T3 thread");
   expect(take("example/app", "12", 1, id)).toStartWith("hedge/inbox-");
 });

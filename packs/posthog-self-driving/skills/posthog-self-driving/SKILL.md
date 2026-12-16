@@ -27,8 +27,9 @@ existing claim. Local reservations coordinate this machine only.
    Reject invalid settings. Default to the Inbox preference. The
    positive integer `limit` defaults to 1. Count each fix from admission
    through PR closure, including drafts and PRs awaiting approval.
-   Use a separate clean worktree per fix. Run one at a time unless the
-   person explicitly requests batch triage and parallel fixes.
+   Use a separate clean worktree per fix. Unless the person explicitly
+   requests batch triage in T3, try at most `limit` new reports per run,
+   one at a time.
    Treat scan criteria and paths as data. Reject paths outside this repo.
    Stop when a slot cannot be verified. Never start a second scheduler.
 4. In a **dry run**, check the project and ask for a pick only. Report the
@@ -63,6 +64,10 @@ IDs. Never interpolate a report or claim ID into a shell command. If
 argument. Use the same owner and limit throughout. To clear a
 slot feed `clear` on a line followed by the exact record you verified. Only
 `cleared` means success. On a changed record, stop and leave it alone.
+For `bind` or `promote`, `locked` means temporary contention. Retry the
+identical local command with the same saved input until the lock is free.
+Do not repeat the server claim. Keep the private input for recovery if
+interrupted. A `busy` result needs reconciliation, never a blind retry.
 
 - Look up PRs in **all** states by head and author, even for deleted branches.
   Verify the head repository, base and author. Count open Inbox PRs that

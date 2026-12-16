@@ -18,7 +18,7 @@ export function takeSlot(home: string, repo: string, project: string, limit: num
   if (!owner || /\s/.test(owner)) throw new Error("Expected one owner");
   const root = join(home, ".local/state/hedge/posthog-self-driving", repo, project);
   const lock = tryLock(join(root, "reserve.lock"));
-  if (!lock) return "busy";
+  if (!lock) return input.startsWith("bind ") || input.startsWith("promote\n") ? "locked" : "busy";
   try {
     if (input === "scan" || /^(complete|retry|recover) \d{4}-\d{2}-\d{2}(\n[^\n]+)?$/.test(input)) return scan(join(root, "scans"), input, today, owner);
     const claims = join(root, "claims");
@@ -55,7 +55,8 @@ export function takeSlot(home: string, repo: string, project: string, limit: num
       return branch;
     }
     if (records.has(hash)) return "busy";
-    if (triage && (owner === "manual" || !uuid.test(record) || batch.some(r => !r.includes(`\n${owner} `)))) return "busy";
+    if (triage && owner === "manual") throw new Error("Batch triage needs a T3 thread");
+    if (triage && (!uuid.test(record) || batch.some(r => !r.includes(`\n${owner} `)))) return "busy";
     if (full || (triage && batch.length >= 5)) return "full";
     writeFileSync(file, `${id}\n${owner} ${today.toISOString()}${triage ? "\ntriage" : ""}\n`, { flag: "wx", mode: 0o600 });
     return branch;
