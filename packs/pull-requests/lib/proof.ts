@@ -1032,7 +1032,11 @@ async function provedCommits(home: string, identity: ProofIdentity, kind: ProofK
 
 type Status = { problem: "missing" | "gap" | undefined; line: string; covered?: string; evidence?: string; condition?: Condition; lapsed?: string; unread?: true };
 
-export type KindProof = { kind: ProofKind; line: string } & (
+export type SweepExclusion = { hunks: string[] } | { unread: string };
+export const liveRunCovered = "covered by live-run (excluded path)";
+export const sweepExclusionText = (excluded: SweepExclusion) => "hunks" in excluded ? `${liveRunCovered}: ${excluded.hunks.join(", ")}` : `excluded paths not read: ${excluded.unread}`;
+
+export type KindProof = { kind: ProofKind; line: string; excluded?: SweepExclusion } & (
   | { state: "pending" }
   | { state: "ran"; commit: string; directory: string; capture?: Capture }
   | { state: "reused"; from: string; reason: string; directory: string }
@@ -1312,7 +1316,7 @@ export function movedStatus(identity: ProofIdentity, before: PushedHead, after: 
   return policyStatus(before, after, during);
 }
 
-export type GateOptions = { ci: () => CiResult; pushedHead: () => PushedHead; pushedAgain?: () => PushedHead; openBotFindings: () => Promise<Thread[]>; ledger: Ledger; landed?: boolean; readOnly?: boolean; cleanBaseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; sameTree?: SameTree; now?: Date };
+export type GateOptions = { ci: () => CiResult; pushedHead: () => PushedHead; pushedAgain?: () => PushedHead; openBotFindings: () => Promise<Thread[]>; ledger: Ledger; landed?: boolean; readOnly?: boolean; cleanBaseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; sameTree?: SameTree; liveRunCoverage?: (body: string) => SweepExclusion | undefined; now?: Date };
 
 // A fenced block is an example, never the section: drop it before looking for the heading.
 const unfenced = (body: string) => body.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[^\n]*$/gm, "");
@@ -1400,7 +1404,7 @@ const owedPart = (owed: Owed | undefined): CheckedSummary["owed"] =>
 
 const lapsedLine = (ids: string[]) => ids.length ? `lapsed: ${ids.map((id) => `🤖 decision ${id}`).join(", ")} no longer count${ids.length === 1 ? "s" : ""}; ask the user, or decide again once the reason is gone` : undefined;
 
-export async function proofGate(home: string, identity: ProofIdentity, { ci, pushedHead, pushedAgain = pushedHead, openBotFindings, ledger, landed = false, readOnly = false, cleanBaseMerge = () => undefined, quietCommit = () => undefined, sameTree, now = new Date() }: GateOptions) {
+export async function proofGate(home: string, identity: ProofIdentity, { ci, pushedHead, pushedAgain = pushedHead, openBotFindings, ledger, landed = false, readOnly = false, cleanBaseMerge = () => undefined, quietCommit = () => undefined, sameTree, liveRunCoverage, now = new Date() }: GateOptions) {
   const before = pushedHead();
   const grade = gradeOf("error" in before ? undefined : before.body);
   const tier = grade.tier;
@@ -1408,7 +1412,9 @@ export async function proofGate(home: string, identity: ProofIdentity, { ci, pus
   const weigh: Weigh = { home, identity, now, decisions, tier, readOnly, ...("error" in before ? { unread: before.error } : {}) };
   const owed = await readOwed(home, identity);
   const merges: CleanBaseMerge = "error" in before ? () => undefined : cleanBaseMerge;
-  const kinds = await Promise.all((owed?.kinds ?? []).map((kind) => kindStatus(weigh, kind, landed, merges, quietCommit, sameTree)));
+  const excluded = owed?.kinds.includes("live-run") && "body" in before && before.body !== undefined ? liveRunCoverage?.(before.body) : undefined;
+  const kinds = (await Promise.all((owed?.kinds ?? []).map((kind) => kindStatus(weigh, kind, landed, merges, quietCommit, sameTree))))
+    .map((status) => excluded && status.proof.kind === "live-run" ? { ...status, proof: { ...status.proof, excluded, line: `${status.proof.line}; ${sweepExclusionText(excluded)}` } } : status);
   const review = await reviewStatus(weigh, merges, quietCommit, sameTree);
   const responses = await responseStatuses(home, identity, landed || !("body" in before) ? undefined : before.body ?? "");
   const dropped = (await droppedFinalReads(home, identity)).map(({ line, cause }) => `review: ${line}${cause ? "; hedge proof show prints its cause" : ""}`);

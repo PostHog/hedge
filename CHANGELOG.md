@@ -6,6 +6,19 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### The mutation sweep can leave dev-only paths to the live-run
+
+- The new setting `pull-requests.sweepExcludedPaths` takes `owner/name=glob`
+  pairs, such as `example/app=scripts/**`. For a critical or one-way-door
+  pull request in that repository, a changed hunk in a matching path needs no
+  killed mutant before the first final read, while the pull request owes a
+  live-run.
+- The refusal lists such hunks as "Hunks covered by live-run (excluded path)",
+  and the gate, the judge and both receipts name them on the live-run. Where
+  the changed hunks cannot be read, the live-run says so instead.
+- While the pull request owes no live-run, such a hunk needs the sweep like
+  any other. With no entry for a repository, nothing changes.
+
 ### The decision ledger moves from the hub to the profile repo
 
 - With a hub, the decision ledger is now `decisions.jsonl` on the
