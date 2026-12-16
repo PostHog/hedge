@@ -57,12 +57,27 @@ async function spendTo(pr: Checkout, reviewer: ReturnType<typeof fakeModel>, rea
 const refusal = (run: Promise<unknown>) => run.then(() => "ran", (error: Error) => error.message);
 const capCard = `Question: "Run one more review round? example/product#42:`;
 
+test.each(["fixes", "final"])("a PR verifies the %s delta even when the caller repeats the opening lenses", async (scope) => {
+  const { pr, reviewer } = await pullRequestAt("medium", scope === "fixes" ? "critical" : "non-critical");
+  const base = await panel(pr);
+  await pr.commit("feature.ts", "greet by name\n");
+  reviewer.answer(clean);
+
+  const read = await pr.hedge("review", "--scope", scope, "--base", base, "--lens", "correctness", "--lens", "risk");
+
+  expect(read.output).toContain("VERIFY:\n- closed 1.1");
+  expect(read.output).toContain("Verify read: --lens and --knowledge do not apply");
+  const round = scope === "fixes" ? "2" : "final-1";
+  expect(readFileSync(join(pr.pullRequest, "reviews", round, "findings.md"), "utf8")).toStartWith("VERIFY:");
+});
+
 test.each([["low", 2], ["medium", 3], ["high", 4]] as const)("level %s caps the PR at %d reads in total, round 1 included, and the refusal names no agent read", async (level, cap) => {
   const { pr, reviewer } = await pullRequestAt(level, "non-critical", "auto");
   expect((await pr.hedge("level")).output).toStartWith(`Review level: ${level} (`);
   const next = await spendTo(pr, reviewer, cap);
   const refused = await refusal(pr.hedge(...next));
   expect(refused).toContain(spent(cap, level));
+  expect(refused).toContain("Triage each finding by this rule:\n- Fix only a blocker or major");
   expect(refused).toContain("revert");
   expect(refused).toContain(knownIssues);
   expect(refused).toContain(noRecreate);
@@ -301,18 +316,17 @@ test("at the cap, a read of a base merge that resolved a conflict still runs and
   await expect(pr.hedge("review-start", "--scope", "final", "--base", afterConflict)).rejects.toThrow(spent(2, "low"));
 });
 
-test("a medium-level PR with a clean --scope final --lens read before its first full panel can still run its required full panel", async () => {
+test("a medium-level PR with a clean verify read before its first full panel can still run its required full panel", async () => {
   const { pr } = await pullRequestAt("medium", "non-critical", "full");
   const first = await pr.git("rev-parse", "HEAD");
   await savedRead(pr, "1", "--scope", "full");
   await pr.commit("feature.ts", "greet 2\n");
   fakeModel(pr, "REVIEWER", clean);
   expect((await pr.hedge("review", "--lens", "correctness", "--scope", "final", "--base", first)).code).toBe(0);
-  expect((await pr.hedge("review", "--wait")).code).toBe(0);
   expect((await pr.hedge("gate")).output).toContain("no finished panel round on the PR");
 
   await pr.hedge("review");
-  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  expect((await pr.hedge("review", "--wait", "--round", "2")).code).toBe(0);
   expect((await pr.hedge("gate")).output).not.toContain("no finished panel round on the PR");
 });
 

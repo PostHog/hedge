@@ -434,6 +434,11 @@ export async function answerFixed(pr: Checkout, round: string, findings = 1) {
   expect((await pr.hedge("respond", "--round", round, "responses.md")).code).toBe(0);
 }
 
+export function overrideRound(pr: Checkout) {
+  pr.choose("Run one more round");
+  return ["--override", `2026-10-25 "Run one more round"`];
+}
+
 export async function reviewHeadFixed(pr: Checkout, location: string, anchor: string) {
   const head = await reviewHead(pr, productionMajor(location, anchor));
   await answerFixed(pr, "1");
