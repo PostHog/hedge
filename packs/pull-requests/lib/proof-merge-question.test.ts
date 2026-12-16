@@ -53,7 +53,7 @@ const keepOpen = async (pr: Checkout, at: { repository: string; pr: number }, he
 };
 
 const lowerGatePass = (pr: Checkout, agentGaps: string[], onEnd: boolean) =>
-  appendFileSync(ledgerPath(pr.home), `${JSON.stringify({ type: "gate", repository: lower.repository, pr: lower.pr, commit: lowerHead, passed: true, machine: "box", at: "2026-10-25T11:00:00Z", landed: false, ...onEnd ? { onEnd: true } : {}, agentGaps, seenGaps: [] })}\n`);
+  appendFileSync(ledgerPath(pr.home), `${JSON.stringify({ type: "gate", engineVersion: "gate-v1", base: "main", repository: lower.repository, pr: lower.pr, commit: lowerHead, passed: true, machine: "box", at: "2026-10-25T11:00:00Z", landed: false, ...onEnd ? { onEnd: true } : {}, agentGaps, seenGaps: [] })}\n`);
 
 const githubFile = (pr: Checkout, name: string) => join(pr.repository, "../github", name);
 

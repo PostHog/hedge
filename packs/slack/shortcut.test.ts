@@ -1615,6 +1615,7 @@ describe("the hub's consent and pairing checks around Send to Hedge thread", () 
   test("a pairing that changed before a thread query sends no thread list", async () => {
     const rig = await linkRigWith("(router)");
     await rig.log.until((lines) => lines.some((line) => line.includes("connected to the shared Slack app")));
+    while (!rig.searched.includes("")) await settle();
     await rig.repair();
     rig.router.push({ type: "list-threads", requestId: "request-1", query: "fix" });
     await rig.log.until((lines) => lines.some((line) => line.includes("this hub was paired again")));

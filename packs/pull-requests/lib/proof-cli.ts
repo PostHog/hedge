@@ -5,7 +5,7 @@ import { askGap, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFin
 import { answerNumbers, earlierAnswers, triageRule, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
-import { fold, keptOwed, refText, tierOf, usersAcceptance, thisMachine, type Decision, type LedgerEvent } from "./decision-ledger.ts";
+import { fold, gateEngineVersion, keptOwed, refText, tierOf, usersAcceptance, thisMachine, type Decision, type LedgerEvent } from "./decision-ledger.ts";
 import { LedgerUnavailable } from "./decision-store.ts";
 import { autonomyOf, gradeOf, type Grade } from "./proof-autonomy.ts";
 import { NoMode, t3Threads, type Mode, type Modes, type ReadThreads } from "./mode.ts";
@@ -27,13 +27,13 @@ import { parseVerify, submittedFixes, unreadableFindings, verifiedFindings, veri
 import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
 import { quietCommitIn, sameTreeIn } from "./proof-delta.ts";
-import { baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
+import { baseDrift, baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
 import { readCriticalPaths } from "./proof-judge.ts";
 import { previewJudge, finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
 import { githubApi, githubGateIO, mergeQuestionLines, type GateIO, type Pull } from "./merge-card-question.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
-import { answeredLevel, antiOverengineeringLens, dangerOf, levelCardChoice, levelDecisionOf, lensesOf, levelLine, levelName, levelQuestion, levelValue, effectiveLevel, rebloatWarning, splitHintLines, type Level, type ReviewLevel } from "./review-level.ts";
+import { answeredLevel, antiOverengineeringLens, dangerOf, levelCardChoice, levelDecisionOf, lensesOf, levelLine, levelName, levelPrompt, levelQuestion, levelValue, effectiveLevel, rebloatWarning, splitHintLines, type Level, type ReviewLevel } from "./review-level.ts";
 import { reviewRules } from "./review-rules.ts";
 import type { ThreadWords } from "./proof-answers.ts";
 import { numberSetting } from "../../base/lib/settings.ts";
@@ -69,6 +69,9 @@ that resolved a conflict count for nothing. Reads that a Hedge engine without th
 the PR's first read under the cap frees them once, and every read after it counts. No agent read runs past the cap. At the cap, revert the unread production
 commits, list each open non-blocking major under "## Known issues" and answer it "<n>. known: <why>"; an open blocker
 holds the merge.
+Before the last read under the cap, hedge fetches the base and refuses the read while the base has commits since the PR's
+merge base that change files the PR changes, so that a merge of the base happens while a read is left to cover it. Merge
+the base into the PR first, or pass --allow-base-drift to spend the read without the merge.
 Mode full alone gets one closing read past the cap: a final read that hedge runs, never review-start or a panel, when the
 latest read of the PR found a blocker, answers every blocker fixed or rejected, and fixes at least one. Run it on the
 unpushed fix commit, then push the reviewed commit. It counts, and a dropped closing read, or one under another spelling
@@ -313,7 +316,9 @@ HEDGE_PROOF_QUOTA_GRACE_MS changes the 5 minutes; 0 stops the run at once. Any o
 of its stderr and runs once more after 30 seconds, so a restarted proxy can load its credentials;
 HEDGE_PROOF_RETRY_DELAY_MS changes the wait.
 
-With --lens, the round is a qa-swarm panel: one reviewer per lens, each with the brief in packs/pull-requests/lib/panel
+A new --scope fixes or --scope final read ignores --lens and --knowledge and verifies the fixes. Only a user's
+--override with --lens requests another panel on that delta. Retrying a reserved panel keeps its lenses.
+A qa-swarm panel runs one reviewer per lens, each with the brief in packs/pull-requests/lib/panel
 of the Hedge engine, filled by hedge, and the lens's hunting grounds from the file of the same name. A lens runs on the
 family of its lane: the fresh-eyes lane on the author's family, the others on the reviewer above. A Security lane lens runs on the
 security row of the model table, at its effort, whoever wrote the PR; HEDGE_PROOF_SECURITY_MODEL replaces its model,
@@ -337,6 +342,9 @@ delete lines, needs a line "killed <path>:<line> by <test>" whose line is in tha
 because <why>" for a hunk that no mutant can change. Only output that hedge proof run --kind mutation-sweep captured
 counts; a file saved with hedge proof save does not. Until then the read refuses, lists each hunk that nothing
 covers, and reserves nothing. Later final reads, and a PR that is neither critical nor a one-way door, need no sweep.
+The setting pull-requests.sweepExcludedPaths, as owner/name=glob pairs, leaves the hunks of a matching path to the
+live-run while the PR owes one: the refusal lists them as "Hunks covered by live-run (excluded path)", and the gate's
+live-run line and both receipts name them. While the PR owes no live-run, such a hunk needs the sweep like any other.
 mutation-sweep is no kind that hedge proof require owes.
 --wait waits up to 9 minutes for the panel of the unfinished round, the latest round, or --round, and prints each
 lens. Exit 0 when the round is finished, with its findings; 1 when a lens failed; 2 when lenses still run, so run
@@ -345,13 +353,14 @@ hedge proof command works on the round.
 ${overrideHelp}
 ${earlierHelp}`,
     examples: ["hedge proof review", "hedge proof review --lens security", "hedge proof review --scope final --base 1a2b3c4", "hedge proof review --lens team-billing --knowledge team-billing=perspective.md", "hedge proof review --wait"],
-    options: ["--scope", "--base", "--phase", "--override", "--thread", "--round"], repeatable: ["--lens", "--knowledge"], flags: ["--wait", "--single"],
-    run: async (parsed, identity, context) => {
+    options: ["--scope", "--base", "--phase", "--override", "--thread", "--round"], repeatable: ["--lens", "--knowledge"], flags: ["--wait", "--single", "--allow-base-drift"],
+    run: async (given, identity, context) => {
+      const parsed = { ...given, options: driftOption(given) };
       if (parsed.flags.has("--wait")) return waitForReview(parsed.options, identity(), context);
       const level = await gradedLevel(identity(), context);
       context.print(levelLine(level));
       if (await panelRequested(parsed, identity(), context)) return runPanel(parsed, identity(), context, level);
-      return runReview(parsed.options, identity(), context, level);
+      return runReview(parsed, identity(), context, level);
     },
   },
   level: {
@@ -362,8 +371,10 @@ non-critical, and medium otherwise. A callout without a grade or a Tier line lea
 until it is graded; exit 1. level set records the level as a review decision in the decision ledger, in mode auto or
 full with your reason as a 🤖 decision, and the set level wins until another is set. In mode supervised the user sets it:
 ask "Which review level does <owner/repo>#<n> get?" with your question tool once the draft PR exists, then pass the id
-of their answer with --message, and --thread when they answered in another thread. The card names the PR as
-plain owner/repo#n, not a Markdown link; hedge records the level as a 👤 decision. A level the user set uses the same
+of their answer with --message, and --thread when they answered in another thread. Use owner/repo#n in plain text or as
+the label of its GitHub link. For names with two or more underscores, put the label in backticks. You can also ask "What review level should <owner/repo>#<n> get?". The level applies
+to the whole PR. To show the head, end the question with "get for the whole PR (current head <full SHA>)?".
+Hedge checks the head on GitHub and records the level as a 👤 decision. A level the user set uses the same
 budget rules and exceptions as hedge proof review --help describes. It never grades an ungraded PR.
 ${dangerHelp}
 Before the first read, while the decision ledger cannot be read, hedge cannot read a set level, so no review runs. The first read
@@ -511,8 +522,8 @@ settings.json, so a lower layer needs a gate pass even in a repository guards.me
 reads the live ledger and honors that setting at merge time. A failed GitHub read, or none within 8 seconds, which stops
 the read, prints "merge question: unavailable (<why>)" and leaves the pass as it is; --json leaves the question out. A pass records the gaps that 🤖 decisions accepted, here
 and in the ledger, and the merge-gate hook then holds that head until the user chooses "Merge" on a merge card that
-asks exactly "Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>? An agent accepted <each held
-decision as the hook names it, such as d-1a2b3c4d for live-run/prod-shape, joined by commas>.", recorded with
+asks "Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>? An agent accepted <each held
+decision as the hook names it, such as d-1a2b3c4d for live-run/prod-shape, joined by commas>.". See hedge decision --help for other wording. Record it with
 hedge decision record --mark 👤 --class merge --pr <owner/repo#n> --condition '<full head sha>: merge card'. The answer lifts the hold only in
 the T3 thread that asked it, so that thread merges or enqueues the PR. Own tooling
 and repositories that skip the gate are held too. --wait
@@ -567,7 +578,7 @@ gate; medium and low findings are listed. The verdict is cached per set of input
 judge again. Each run saves its proof summary for its commit, with the PR's head, base and base SHA on GitHub, the tier,
 --landed, and a fingerprint of the PR's proof files, the standing rules and the ledger decisions that cover the PR.
 hedge decision report prints that summary only while all of them still match. Once the judge failed as often
-as pull-requests.reviewCeiling allows on a PR, the gate runs it no more and says the judge budget is spent. Then no judge checks the
+as pull-requests.reviewCeiling allows on a PR, the gate runs it no more and says the judge budget is spent. A failed run that leaves one judge run says so. Then no judge checks the
 condition of an accepted gap, so while one rests on a condition the gate names it, passes no judge gap, and says
 how to end it: void a decision and decide it again without a condition, or have the user raise the ceiling for a
 standing rule. A gate holds
@@ -635,7 +646,7 @@ code and the reason. The gate's lines and hedge decision report come from the sa
         throw waited?.failedRead ? new Error(message) : error;
       }
       if (unshared?.failed) gate = unsharedGate(gate, `${gate.reason}. --wait did not wait: the decision ledger may not have taken the failure (${unshared.error})`);
-      const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, landed, { ...onEnd, ...heldGaps(gate) }, gate.judged);
+      const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, landed, { ...onEnd, ...heldGaps(gate) }, gate.judged, gate.pull);
       if (gate.code === 0 && sharing?.failed) gate = unsharedGate(gate, `the gate passed, but its pass is not shared (${sharing.error}), and the merge gate counts only shared passes`);
       const shared = sharing?.line;
       const waitLine = waited?.failedRead ? `ci: --wait stopped early at a failed read of GitHub: ${waited.failedRead}` : undefined;
@@ -683,8 +694,9 @@ holds the findings of the read off that history until you answer them with respo
 review-start refuse a checkout whose HEAD is neither the PR's head on GitHub nor a commit on top of it.
 ${overrideHelp}`,
     examples: ["hedge proof review-start --scope full", "hedge proof review-start --scope fixes --base 1a2b3c4", "hedge proof review-start --scope final --base 1a2b3c4"],
-    options: ["--scope", "--base", "--phase", "--override", "--thread"],
-    run: async ({ options }, identity, context) => {
+    options: ["--scope", "--base", "--phase", "--override", "--thread"], flags: ["--allow-base-drift"],
+    run: async (parsed, identity, context) => {
+      const options = driftOption(parsed);
       const head = identity();
       requireCheckoutOfPull(options, head, context.run);
       const { round, id, directory } = await unrecordedRound(options, head, context) ?? await reserveRound(options, head, context, "author", () => gradedLevel(head, context));
@@ -723,7 +735,7 @@ needs the decision ledger; a round whose decision is recorded finishes without i
 
 type SingleRound = { round: number | "final"; id: string; directory: string; scope: string; base?: string; from?: string; phase?: string };
 
-async function runReview(options: Map<string, string>, head: ProofIdentity, context: CommandContext, level: GradedLevel) {
+async function runReview({ options, lists }: Parsed, head: ProofIdentity, context: CommandContext, level: GradedLevel) {
   const { home, run } = context;
   const author = await authorOf(home, head);
   requireCheckoutOfPull(options, head, run);
@@ -736,6 +748,8 @@ async function runReview(options: Map<string, string>, head: ProofIdentity, cont
     : await reserveHedgeReview(options, head, context, level, { prAdded });
   return roundStep(reserved.directory, context, async () => {
     if (await readPlan(reserved.directory) || await stagedPlan(reserved.directory)) throw new Error(`${reserved.directory} is an unfinished panel. Rerun it with the same hedge proof review --lens command, or wait for it with --wait`);
+    if (pending?.reservation.panel) throw new Error(`${reserved.directory} is reserved for a panel but has no saved plan. Report the interrupted panel before retrying.`);
+    if (reserved.scope !== "full" && (lists.has("--lens") || lists.has("--knowledge"))) context.print("Verify read: --lens and --knowledge do not apply. This command prints the verdict directly.");
     const saved = () => existsSync(join(reserved.directory, "findings.md"));
     await recordRound(reserved.directory, context);
     if (saved()) return printSavedReview(reserved, context);
@@ -855,8 +869,18 @@ async function reserveRound(options: Map<string, string>, head: ProofIdentity, c
   const now = context.now ?? (() => new Date());
   const dropUnanswered = (directory: string) => roundStep(directory, context, () => dropFinalRead(directory, head, now()));
   const emptyRange = (start: string) => rangeIsEmpty(context.run, start, head.commit, mergeBase(head, context.run));
-  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, ...prAdded !== undefined ? { prAdded } : {}, ...antiOverengineering ? { antiOverengineering } : {}, ...beforeReserve ? { beforeReserve } : {}, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {}, ...level.danger ? { danger: level.danger } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), firstFinalRead: () => requireMutationSweep(context.home, head, context.run, pull?.body), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), sameTree: sameTreeIn(context.run), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
+  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, ...prAdded !== undefined ? { prAdded } : {}, ...antiOverengineering ? { antiOverengineering } : {}, ...beforeReserve ? { beforeReserve } : {}, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {}, ...level.danger ? { danger: level.danger } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), firstFinalRead: () => requireMutationSweep(context.home, head, context.run, context.env, pull?.body), lastRead: async () => { if (!options.has(allowBaseDrift)) requireSettledBase(head, context.run); }, quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), sameTree: sameTreeIn(context.run), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
   return { ...reserved, scope, base, from: reserved.from ?? from, phase: options.get("--phase") };
+}
+
+const allowBaseDrift = "--allow-base-drift";
+const driftOption = ({ options, flags }: { options: Map<string, string>; flags: Set<string> }) => flags.has(allowBaseDrift) ? new Map([...options, [allowBaseDrift, ""]]) : options;
+
+function requireSettledBase(head: ProofIdentity, run: Run) {
+  const { base, files, commits } = baseDrift(head, run);
+  if (!files.length) return;
+  const named = files.length > 5 ? `${files.slice(0, 5).join(", ")} and ${files.length - 5} more` : files.join(", ");
+  throw new Error(`${refText(head)}: this read is the last of the review budget, and ${base} has ${commits} ${commits === 1 ? "commit" : "commits"} since this PR's merge base that ${commits === 1 ? "changes" : "change"} files this PR changes: ${named}. Merge the base into the PR first, so that a read is left to cover the merge, then run this command again. To spend the last read without the merge, pass ${allowBaseDrift}`);
 }
 
 type GradedLevel = Exclude<ReviewLevel, { ungraded: string }>;
@@ -932,15 +956,18 @@ async function setByThisAnswer(error: unknown, head: ProofIdentity, level: Level
 async function levelDecision(head: ProofIdentity, level: Level, before: Level, options: Map<string, string>, context: CommandContext, ledger: ReturnType<typeof ledgerOf>) {
   const message = options.get("--message");
   if (message !== undefined) {
+    let namedHead: string | undefined;
     const heard = await hearUser({ class: "review", prs: [head], mark: "👤", message, thread: options.get("--thread"), fits: (answer) => {
-      if (answer.source !== "question") throw new Error(`"${answer.words}" is a message the user typed. Only their answer to the level card counts: ask "${levelQuestion(head)}" with your question tool, with the options low, medium and high`);
+      if (answer.source !== "question") throw new Error(`"${answer.words}" is a message the user typed. Only their answer to the level card counts: ask "${levelPrompt(head)}" with your question tool, with the options low, medium and high`);
       const chosen = levelCardChoice(answer.answered, answer.words, head);
-      if (chosen !== level) throw new Error(`The user chose "${answer.words}", not "${level}". Run level set with the level they chose`);
+      namedHead = chosen.head;
+      if (chosen.level !== level) throw new Error(`The user chose "${answer.words}", not "${level}". Run level set with the level they chose`);
     } }, context, ledger).catch(async (error: unknown) => { if (await setByThisAnswer(error, head, level, ledger)) return undefined; throw error; });
     if (!heard) return undefined;
+    if (namedHead && namedHead !== readPullRequest(head, context.run).head) throw new Error(`The head changed since the level card named ${namedHead}. Ask "${levelPrompt(head)}" again`);
     return { ...heard, question: levelQuestion(head), answer: `${heard.at.slice(0, 10)} "${level}"` };
   }
-  if ((await context.modes(head.repository)).mode === "supervised") throw new Error(`${refText(head)}: the thread runs in mode supervised (hedge mode show), where the user sets the level. Ask "${levelQuestion(head)}" with your question tool, with the options low, medium and high, then run hedge proof level set <their level> --message <id> with the id of their answer`);
+  if ((await context.modes(head.repository)).mode === "supervised") throw new Error(`${refText(head)}: the thread runs in mode supervised (hedge mode show), where the user sets the level. Ask "${levelPrompt(head)}" with your question tool, with the options low, medium and high, then run hedge proof level set <their level> --message <id> with the id of their answer`);
   return decideAlone({ class: "review", prs: [head], question: levelQuestion(head), answer: level, rejected: `Keep ${before}`, reason: required(options, "--reason", "level") }, context, ledger);
 }
 
@@ -1019,9 +1046,9 @@ function pullWithHeadOf(head: ProofIdentity, run: Run) {
 
 async function panelRequested({ lists, options, flags }: Parsed, head: ProofIdentity, context: CommandContext) {
   if (flags.has("--single") && lists.has("--lens")) throw usageError("review", "--single runs one reviewer; leave out --lens");
-  if (lists.has("--lens")) return true;
   const pending = await unfinishedReview(context.home, head, "hedge");
   if (pending) return Boolean(await readPlan(pending.directory) ?? await stagedPlan(pending.directory));
+  if (lists.has("--lens") && options.has("--override")) return true;
   return !flags.has("--single") && (options.get("--scope") ?? "full") === "full";
 }
 
@@ -1477,9 +1504,9 @@ function unsharedGate(gate: FinalGate, reason: string): FinalGate {
   return { ...gate, code: 1, reason, summary: { ...gate.summary, code: 1 }, verdict: `gate: fail (exit 1): ${reason}. Fix the ledger's reach, such as the fetch of the profile repo, then run the gate again` };
 }
 
-async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, landed: boolean, held: { onEnd?: true; agentGaps?: string[]; seenGaps?: string[] } = {}, judged?: string[]): Promise<Shared | undefined> {
+async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, landed: boolean, held: { onEnd?: true; agentGaps?: string[]; seenGaps?: string[] } = {}, judged?: string[], pull?: PullRequest): Promise<Shared | undefined> {
   try {
-    const event: LedgerEvent = { type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), landed, ...passed ? held : {} };
+    const event: LedgerEvent = { type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), landed, ...pull?.base ? { base: pull.base } : {}, ...passed ? { engineVersion: gateEngineVersion, ...held } : {} };
     const ledger = ledgerOf(context);
     if (passed && ledger.publish) {
       const published = await ledger.publish(event, judged ?? []);
