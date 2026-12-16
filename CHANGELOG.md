@@ -17,6 +17,19 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   about Guards alone. It is not asked about Memory or another part again.
   Declining keeps Guards off.
 
+### The mutation sweep can leave dev-only paths to the live-run
+
+- The new setting `pull-requests.sweepExcludedPaths` takes `owner/name=glob`
+  pairs, such as `example/app=scripts/**`. For a critical or one-way-door
+  pull request in that repository, a changed hunk in a matching path needs no
+  killed mutant before the first final read, while the pull request owes a
+  live-run.
+- The refusal lists such hunks as "Hunks covered by live-run (excluded path)",
+  and the gate, the judge and both receipts name them on the live-run. Where
+  the changed hunks cannot be read, the live-run says so instead.
+- While the pull request owes no live-run, such a hunk needs the sweep like
+  any other. With no entry for a repository, nothing changes.
+
 ### The decision ledger moves from the hub to the profile repo
 
 - With a hub, the decision ledger is now `decisions.jsonl` on the
@@ -217,6 +230,17 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   removes, however it cites its file. hedge reads every diff with `a/` and
   `b/` prefixes and no color, so `diff.noprefix` and `color.ui` in a
   checkout change nothing it reads.
+
+### A team plan serves plain models until you add a personal subscription
+
+- The proxy balancer reserves a Claude or Codex subscription on a team plan
+  for `security/` models only while a personal subscription of the same
+  provider works. Without one, the team plan stays in the shared pool, so
+  plain models such as `gpt-*` keep a subscription. While the plan of
+  another signed-in subscription of that provider is unknown, the team plan
+  keeps its pool.
+- Before, a hub whose only Codex subscription was a team plan served no plain
+  Codex model, and Codex stopped on every machine that used the proxy.
 
 ### A change to the root CHANGELOG.md keeps the review
 

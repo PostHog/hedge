@@ -41,6 +41,23 @@ const mcp = (tool: string, input: Record<string, unknown>) => mergeIntent({ tool
 const target = (repository: string, pr: number) => expect.objectContaining({ repository, pr });
 
 describe("which calls enqueue or merge", () => {
+  test("a gate run in the same call as a merge or an enqueue is refused, so a pipe cannot hide its failure", () => {
+    for (const command of [
+      `hedge proof gate --repo example/product --pr 9 | grep -q pass && ${merging(9, "example/product")}`,
+      `hedge proof gate; gh pr comment 9 --repo example/product --body '/trunk merge'`,
+      `~/.local/bin/hedge proof gate --json && gh api -X PUT repos/example/product/pulls/9/merge -f sha=${head}`,
+      `bun packs/pull-requests/commands/proof.ts gate || true; ${merging(9, "example/product")}`,
+      `hedge proof $STEP && ${merging(9, "example/product")}`,
+      `bun "$PROOF" gate; ${merging(9, "example/product")}`,
+      `timeout 600 hedge proof gate; ${merging(9, "example/product")}`,
+      `find . -name proof.ts -exec bun {} gate \\; ; ${merging(9, "example/product")}`,
+      `find /engine -exec hedge proof gate \\; ; ${merging(9, "example/product")}`,
+      `echo Completed proof gate; ${merging(9, "example/product")}`,
+    ]) expect(bash(command).refusal).toBe(batchReason);
+    expect(bash("hedge proof gate --repo example/product --pr 9 && gh pr view 9 --repo example/product").refusal).toBeUndefined();
+    expect(bash("hedge proof gate --json | gh pr comment 9 --repo example/product --body-file -")).toEqual({ targets: [], refusal: batchReason, unreadOnly: true });
+  });
+
   test("a merge after 40,000 literal pipeline stages still targets its PR", () => {
     expect(bash([...Array(40_000).fill("true"), "gh pr merge 7 --repo example/product"].join(" | "))).toEqual({ targets: [target("example/product", 7)] });
   });
@@ -458,7 +475,7 @@ const pulls: Record<number, Pull> = {
   6: { head: lower, base: "main", defaultBranch: "main", open: true },
   9: { head, base: "main", defaultBranch: "main", open: true },
 };
-const gatePass = (pr: number, commit: string, passed = true, at = "2026-11-16T08:00:00Z"): LedgerEvent => ({ type: "gate", engineVersion: "gate-v1", repository: "Example/Product", pr, commit, passed, machine: "box-2", at });
+const gatePass = (pr: number, commit: string, passed = true, at = "2026-11-16T08:00:00Z", base = pulls[pr]?.base ?? "main"): LedgerEvent => ({ type: "gate", engineVersion: "gate-v1", base, repository: "Example/Product", pr, commit, passed, machine: "box-2", at });
 const override = (commit: string, mark: Decision["mark"] = "👤", pr = 9): LedgerEvent => ({
   type: "decide", decision: {
     id: `o-${commit.slice(0, 1)}-${mark}`, at: "2026-11-16T08:00:00Z", class: "merge", mark, question: `Merge example/product#${pr} without a gate pass?`, answer: "Override",
@@ -495,6 +512,15 @@ describe("the gate pass each layer needs", () => {
     expect(await risk(one(9), gate({ ledger: [gatePass(9, head)] }))).toBeUndefined();
     expect(await risk(one(9), gate({ ledger: [gatePass(9, older)] }))).toContain("has not passed");
     expect(await risk(one(9), gate({ ledger: [gatePass(8, head)] }))).toContain("has not passed");
+  });
+
+  test("a pass recorded against another base, such as before a stacked PR retargeted to main, cannot authorize a merge", async () => {
+    const retargeted = await risk(one(9), gate({ ledger: [gatePass(9, head, true, "2026-11-16T08:00:00Z", "layer-1")] }));
+    expect(retargeted).toContain("has not passed");
+    expect(retargeted).toContain("a pass recorded against another base");
+    const { base: _, ...unbound } = gatePass(9, head) as LedgerEvent & { base?: string };
+    expect(await risk(one(9), gate({ ledger: [unbound as LedgerEvent] }))).toContain("has not passed");
+    expect(await risk(one(9), gate({ ledger: [gatePass(9, head, true, "2026-11-16T08:00:00Z", "layer-1"), gatePass(9, head, true, "2026-11-16T09:00:00Z")] }))).toBeUndefined();
   });
 
   test.each([undefined, null, 1, "", "gate-v0", "gate-v2", "gate-v1 ", "unknown", true, { version: "gate-v1" }])("a pass from an unrecognized gate engine (%j) cannot authorize a merge", async (engineVersion) => {
@@ -702,7 +728,7 @@ describe("the PreToolUse hook", () => {
     });
     const where = (ledger: LedgerEvent[], github = true) => ({ home: homeWith({ "guards.merge-gate-exempt": "own/*" }), env: {}, gate: gate({ ledger, github }), intent: io });
     const merge = (ledger: LedgerEvent[], github = true) => mergeGate(call(merging(9, "own/tooling")), where(ledger, github));
-    const pass = (seenGaps?: string[], agentGaps: string[] | undefined = seenGaps && []): LedgerEvent => ({ type: "gate", engineVersion: "gate-v1", repository: "own/tooling", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T07:30:00Z", ...agentGaps ? { agentGaps } : {}, ...seenGaps ? { seenGaps } : {} });
+    const pass = (seenGaps?: string[], agentGaps: string[] | undefined = seenGaps && []): LedgerEvent => ({ type: "gate", engineVersion: "gate-v1", base: "main", repository: "own/tooling", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T07:30:00Z", ...agentGaps ? { agentGaps } : {}, ...seenGaps ? { seenGaps } : {} });
     expect((await merge([agentGap("own/tooling")]))?.hookSpecificOutput.permissionDecisionReason).toContain(`an agent accepted proof gaps of own/tooling#9 at ${head.slice(0, 12)} (🤖 d-agent for live-run) itself`);
     expect(await merge([agentGap("own/tooling"), pass(["d-agent"])])).toBeUndefined();
     expect(await merge([agentGap("own/tooling"), pass([])])).toBeDefined();
@@ -737,7 +763,7 @@ describe("the PreToolUse hook", () => {
 
   test("a thread in mode full merges a head with a gap an agent accepted on its own decision, and only in mode full", async () => {
     const gap: LedgerEvent = { type: "decide", decision: { id: "d-agent", at: "2026-11-16T08:00:00Z", class: "proof-gap", mark: "🤖", question: "Accept the live-run gap? example/product#9: no sandbox", answer: "Accept the gap", rejected: "Keep the gap open", reason: "x", scope: { prs: ["example/product#9"], kinds: ["live-run"] }, effect: "accept", where: { thread: "t", machine: "hub" } } };
-    const passed: LedgerEvent = { type: "gate", engineVersion: "gate-v1", repository: "example/product", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: ["d-agent"], seenGaps: ["d-agent"] };
+    const passed: LedgerEvent = { type: "gate", engineVersion: "gate-v1", base: "main", repository: "example/product", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: ["d-agent"], seenGaps: ["d-agent"] };
     const merge = (mode: Mode, exempt = "") => mergeGate(call(merging(9, "example/product")), { home: homeWith({ "guards.merge-gate-exempt": exempt }), env: {}, gate: { ...gate({ ledger: [gap, passed] }), mode: async () => mode }, intent: io });
     expect(await merge("full")).toBeUndefined();
     expect(await merge("full", "example/*")).toBeUndefined();
@@ -790,7 +816,7 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     const tool = async (tool_name: string, tool_input: Record<string, unknown>) => (await mergeGate({ tool_name, tool_input, cwd: "/" }, where))?.hookSpecificOutput.permissionDecisionReason;
     return Object.assign(hook, { home, bin, tool });
   };
-  const pass = (repository: string, pr: number, commit: string): LedgerEvent => ({ type: "gate", engineVersion: "gate-v1", repository, pr, commit, passed: true, machine: "box-2", at: "2026-11-16T08:00:00Z" });
+  const pass = (repository: string, pr: number, commit: string, base = "main"): LedgerEvent => ({ type: "gate", engineVersion: "gate-v1", base, repository, pr, commit, passed: true, machine: "box-2", at: "2026-11-16T08:00:00Z" });
   const openHead = (branch: string) => `repos/example/product/pulls?state=open&per_page=2&head=example:${branch}`;
   const closedHead = (branch: string) => `repos/example/product/pulls?state=closed&sort=created&direction=desc&per_page=1&head=example:${branch}`;
 
@@ -832,8 +858,8 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
   test("T3's stack merge is refused, and a merge of the top layer still needs a gate pass at every open layer below it", async () => {
     const github = { "repos/example/product/pulls/7": pull(head, "layer-1"), "repos/example/product/pulls/6": pull(lower), [openHead("layer-1")]: [{ number: 6 }] };
     const t3Merge = { repository: "example/product", number: 7, expectedHeadSha: head, stack: true };
-    expect(await machine(github, [laneFull, pass("example/product", 7, head), pass("example/product", 6, lower)]).tool("mcp__t3-code__pull_request_merge", t3Merge)).toBe(strictMergeReason);
-    expect(await machine(github, [laneFull, pass("example/product", 7, head)]).tool("mcp__t3-code__pull_request_merge", { ...t3Merge, stack: false })).toContain("example/product#6 (a lower layer of example/product#7)");
+    expect(await machine(github, [laneFull, pass("example/product", 7, head, "layer-1"), pass("example/product", 6, lower)]).tool("mcp__t3-code__pull_request_merge", t3Merge)).toBe(strictMergeReason);
+    expect(await machine(github, [laneFull, pass("example/product", 7, head, "layer-1")]).tool("mcp__t3-code__pull_request_merge", { ...t3Merge, stack: false })).toContain("example/product#6 (a lower layer of example/product#7)");
   });
 
   test("the installed hook script gates T3's merge tool", async () => {
@@ -859,8 +885,8 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
       "repos/example/product/pulls/3": pull(head, "twice"), [openHead("twice")]: [{ number: 1 }, { number: 2 }],
     };
     const merge = merging(7, "example/product");
-    expect(await machine(github, [pass("example/product", 7, head)])(merge)).toContain("example/product#6 (a lower layer of example/product#7)");
-    expect(await machine(github, [laneFull, pass("example/product", 7, head), pass("example/product", 6, lower)])(merge)).toBeUndefined();
+    expect(await machine(github, [pass("example/product", 7, head, "layer-1")])(merge)).toContain("example/product#6 (a lower layer of example/product#7)");
+    expect(await machine(github, [laneFull, pass("example/product", 7, head, "layer-1"), pass("example/product", 6, lower)])(merge)).toBeUndefined();
     expect(await machine(github, [pass("example/product", 3, head)])(merging(3, "example/product"))).toContain("more than one open PR");
   });
 
@@ -869,7 +895,7 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
       "repos/example/product/pulls/7": pull(head, "layer-1"), "repos/example/product/pulls/6": pull(lower, "layer-0", "closed"), "repos/example/product/pulls/5": pull(older),
       [openHead("layer-1")]: [], [closedHead("layer-1")]: [{ number: 6 }], [openHead("layer-0")]: [{ number: 5 }],
     };
-    const reason = await machine(github, [pass("example/product", 7, head)])(merging(7, "example/product"));
+    const reason = await machine(github, [pass("example/product", 7, head, "layer-1")])(merging(7, "example/product"));
     expect(reason).toContain(`--pr 5 --commit ${older}`);
     expect(reason).not.toContain("product#6");
   });
@@ -1217,7 +1243,7 @@ describe("the merge gate reads a thread's grant from the decision ledger alone",
     mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
     writeFileSync(join(home, ".local/state/hedge/settings.json"), "{}");
     const heads: Record<string, string> = { "own/tools": "a".repeat(40), "own/other": "b".repeat(40) };
-    const pass = (repository: string, pr: number) => ({ type: "gate", engineVersion: "gate-v1", repository, pr, commit: heads[repository], passed: true, machine: "box", at: t2 });
+    const pass = (repository: string, pr: number) => ({ type: "gate", engineVersion: "gate-v1", base: "main", repository, pr, commit: heads[repository], passed: true, machine: "box", at: t2 });
     writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), [row("full", "m1", t1), pass("own/tools", 9), pass("own/other", 7)].map((event) => JSON.stringify(event)).join("\n") + "\n");
     let restarting = false;
     const github = { pull: async (repository: string) => { if (repository === "own/other") restarting = true; return { head: heads[repository]!, base: "main", defaultBranch: "main", open: true }; }, pullFor: async () => undefined };
@@ -1543,7 +1569,7 @@ describe("the merge hook is the one authority for agent merges", () => {
     const everyFull = { "guards.person": "Robin", "pull-requests.mode": "full", "pull-requests.repoModes": "posthog/posthog=full, other/tools=full", "pull-requests.autonomy": "end", "pull-requests.threadMode": "full" };
     const hook = async (repository: string, author: string) => {
       const home = homeIn(everyFull);
-      const pass: LedgerEvent = { type: "gate", engineVersion: "gate-v1", repository, pr: 9, commit: head, passed: true, machine: "box-2", at: t0 };
+      const pass: LedgerEvent = { type: "gate", engineVersion: "gate-v1", base: "main", repository, pr: 9, commit: head, passed: true, machine: "box-2", at: t0 };
       writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), [pass, ...recorded].map((event) => JSON.stringify(event)).join("\n") + "\n");
       const bin = fakeGh({
         [`repos/${repository}/pulls/9`]: { head: { sha: head, ref: "feature" }, base: { ref: "main", repo: { default_branch: "main" } }, state: "open", user: { login: author }, labels: [] },

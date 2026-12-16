@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isolateGit } from "../../src/testing/git.ts";
-import { answerFixed, checkout, cleanFixtures, productionMajor, type Checkout } from "../pull-requests/lib/proof-testing.ts";
+import { answerFixed, checkout, cleanFixtures, overrideRound, productionMajor, type Checkout } from "../pull-requests/lib/proof-testing.ts";
 import { guard } from "./hooks/guards.ts";
 
 isolateGit();
@@ -79,7 +79,7 @@ describe("a push of a branch whose pull request is in a review round", () => {
     pr.env.HEDGE_PROOF_REVIEWER_MODEL = "gpt-6.1-sol";
     pr.env.HEDGE_PROOF_REVIEWER = "cat > /dev/null; printf 'FINDINGS:\\n(none)\\nCOVERED: feature.txt\\n'";
     pr.panel.lostWorkers = true;
-    expect((await pr.hedge("review", "--scope", "final", "--base", reviewed, "--lens", "correctness")).code).toBe(0);
+    expect((await pr.hedge("review", "--scope", "final", "--base", reviewed, "--lens", "correctness", ...overrideRound(pr))).code).toBe(0);
     const denied = refusal(pr, "git push origin feature");
     expect(denied).toContain("hedge proof review --wait --repo example/product --pr 42 --round final-1`");
     expect(denied).not.toContain("review-finish");

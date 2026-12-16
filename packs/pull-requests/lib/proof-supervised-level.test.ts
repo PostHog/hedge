@@ -132,6 +132,7 @@ test("in mode supervised a level the user set runs the reads of its budget with 
   }
   const refused = await cleanRead(pr, base, 3).then(() => "ran", (error: Error) => error.message);
   expect(refused).toContain(capReached);
+  expect(refused).toContain("Triage each finding by this rule:\n- Fix only a blocker or major");
   expect(refused).toContain(roundCard);
 });
 

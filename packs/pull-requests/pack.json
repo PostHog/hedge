@@ -145,6 +145,13 @@
       "ask": "never"
     },
     {
+      "key": "pull-requests.sweepExcludedPaths",
+      "question": "Which paths of each repository does the mutation sweep leave to the PR's live-run, such as dev scripts that only a long run reaches, as owner/name=glob pairs separated by commas? A changed hunk in such a path needs no killed mutant while the PR owes a live-run, and the gate's live-run line names it.",
+      "type": "string",
+      "optional": true,
+      "ask": "never"
+    },
+    {
       "key": "pull-requests.reviewTimeoutMinutes",
       "question": "How many minutes may one review run before it counts as failed?",
       "type": "number",

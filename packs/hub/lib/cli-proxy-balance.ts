@@ -170,7 +170,14 @@ export async function balance(options: Balance): Promise<void> {
 }
 
 export function poolChanges(credentials: Credential[]): Array<{ credential: Credential; reserve: boolean }> {
-  return credentials.filter((credential) => credential.teamPlan !== undefined && credential.reserved !== undefined && credential.teamPlan !== credential.reserved).map((credential) => ({ credential, reserve: credential.teamPlan! }));
+  const personal = (provider: Provider) => credentials.some((credential) => credential.provider === provider && credential.teamPlan === false && !credential.loginExpired && onlyWaits(credential.blocked));
+  const planUnknown = (provider: Provider) => credentials.some((credential) => credential.provider === provider && credential.teamPlan === undefined && !credential.loginExpired && onlyWaits(credential.blocked));
+  return credentials.flatMap((credential) => {
+    if (credential.teamPlan === undefined || credential.reserved === undefined) return [];
+    if (credential.teamPlan && !personal(credential.provider) && planUnknown(credential.provider)) return [];
+    const reserve = credential.teamPlan && personal(credential.provider);
+    return reserve === credential.reserved ? [] : [{ credential, reserve }];
+  });
 }
 
 async function reservePool(credentials: Credential[], options: Balance, call: Call): Promise<void> {
@@ -181,7 +188,8 @@ async function reservePool(credentials: Credential[], options: Balance, call: Ca
       options.log(`${label(credential)}: could not change its pool: ${failed}`);
       continue;
     }
-    options.log(reserve ? `${label(credential)}: reserved for ${securityPool}/ models, since it is on a team plan` : `${label(credential)}: back in the shared pool, since it left its team plan`);
+    const back = credential.teamPlan ? `no personal ${providerNames[credential.provider]} subscription works to serve the other models` : "it left its team plan";
+    options.log(reserve ? `${label(credential)}: reserved for ${securityPool}/ models, since it is on a team plan` : `${label(credential)}: back in the shared pool, since ${back}`);
     credential.reserved = reserve;
   }
 }
@@ -233,6 +241,7 @@ function statusType(file: AuthFile): unknown {
   catch { return undefined; }
 }
 
+const onlyWaits = (blocked: string | false) => !blocked || blocked.split(", ").every((reason) => reason === "unavailable" || waitBlocks.includes(reason));
 const knownBlock = (code: unknown) => (typeof code === "string" && knownBlocks.has(code) ? code : "unavailable");
 
 function blocked(file: AuthFile): string | false {
