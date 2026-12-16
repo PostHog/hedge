@@ -8,6 +8,7 @@ deny:
                 - '^src/update\.ts$'
                 - '^packs/base/commands/agent-update\.ts$'
                 - '^packs/base/lib/node\.release$'
+                - '^packs/base/codex\.rules$'
                 - '^scripts/(?:[^/]+/)*(?:[^/]+-)?(?:release|publish|sign)(?:[./-]|$)'
                 - '^\.github/actions/(?:publish|release|sign)(?:[-/]|$)'
                 - '^packs/(?:guards|security)(?:/|$)'

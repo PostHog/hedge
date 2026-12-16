@@ -7,10 +7,11 @@ change which actions an agent can take.
 
 - `hedge_delivery` requires a person to review `get.sh`, `src/update.ts`,
   `packs/base/commands/agent-update.ts`, `packs/base/lib/node.release`,
-  release scripts and actions, the guards and security packs, and every
-  pack's `hooks/` directory.
+  `packs/base/codex.rules`, release scripts and actions, the guards and
+  security packs, and every pack's `hooks/` directory.
 - `ownership_files` requires a person to review any `owners.yaml`, including
-  a new file in a subdirectory.
+  a new file in a subdirectory. The root file disables aliases so that
+  a `product.yaml` cannot change ownership.
 
 Helpers outside these paths still follow StampHog's defaults. The defaults
 already require a person to review workflows and changes to this directory.
