@@ -11,7 +11,7 @@ import { isProductionFile } from "./proof-checkout.ts";
 import { panelOutcome, unansweredPanelCause } from "./proof-panel.ts";
 import { redactSecrets } from "../../base/hooks/secret-guard.ts";
 import { isReviewName, ledgerRoot, type PullHead } from "./proof-store.ts";
-import { answeredFindings, answerNumbers, fenceLine, fieldsOutsideCode, knownBlockers, shorthandSeverity, statedSeverity, numbersPast, spans, unanswered, unlistedKnown } from "./proof-findings.ts";
+import { answeredFindings, answerNumbers, fenceLine, fieldsOutsideCode, knownBlockers, shorthandSeverity, statedSeverity, numbersPast, spans, triageRule, unanswered, unlistedKnown } from "./proof-findings.ts";
 import type { Growth } from "./proof-end-table.ts";
 import type { Thread } from "./pr-threads.ts";
 import type { CiPolicy } from "./pr-ci.ts";
@@ -280,10 +280,10 @@ async function permitReview(identity: ProofIdentity, { spent, stop, counts, deci
   if (!counts || spent < capOf(permit.limits)) return {};
   if (decision?.mark === "👤") return { pastBudget: true };
   const mode = await modeOf(permit);
-  if (mode !== "full") throw new Error(mode === "supervised" ? askUser(identity, stop) : capReached(identity, stop, mode));
-  const closed = closing ? await closing() : noClosing;
+  const closed = mode === "full" && closing ? await closing() : noClosing;
   if (closed === true) return { closing: true };
-  throw new Error(fullCapReached(stop, closed));
+  const refusal = mode === "full" ? fullCapReached(stop, closed) : mode === "supervised" ? askUser(identity, stop) : capReached(identity, stop, mode);
+  throw new Error(`${refusal}\n\n${triageRule}`);
 }
 
 const closingTaken = async (home: string, identity: ProofIdentity) =>
@@ -543,7 +543,7 @@ export function requireChoice(answer: HeardAnswer, lead: string, [accept, declin
 }
 
 type RoundDecision = { decision?: Decision; recorded?: undefined } | { decision: DecisionMark; recorded: true };
-export type Reservation = ProofIdentity & { round: number | "final"; scope: string; base?: string; from?: string; forkBase?: string; prAdded?: number; antiOverengineering?: true; pastBudget?: boolean; confirmation?: unknown; closing?: unknown; capturedBy?: CapturedBy; reviewer?: string; lastFailure?: string; malformed?: true; unreadable?: true } & RoundDecision;
+export type Reservation = ProofIdentity & { panel?: boolean; round: number | "final"; scope: string; base?: string; from?: string; forkBase?: string; prAdded?: number; antiOverengineering?: true; pastBudget?: boolean; confirmation?: unknown; closing?: unknown; capturedBy?: CapturedBy; reviewer?: string; lastFailure?: string; malformed?: true; unreadable?: true } & RoundDecision;
 
 export const readReservation = (directory: string) => readJson<Reservation | undefined>(join(directory, "round.json"), undefined);
 
