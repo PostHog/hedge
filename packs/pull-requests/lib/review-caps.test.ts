@@ -441,3 +441,18 @@ test("a counted read that is not the last runs while the base changed files the 
   await pr.advanceBase("feature.ts", "greet everyone\n");
   expect((await pr.hedge("review")).code).toBe(0);
 });
+
+test("the last read runs when no fetch works and a stale first remote is behind a base the PR already merged", async () => {
+  const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
+  const base = await panel(pr);
+  await pr.commit("notes.md", "the PR's notes\n");
+  const stale = await pr.git("rev-parse", "refs/remotes/origin/main");
+  await pr.advanceBase("notes.md", "the base's notes\n");
+  await pr.git("merge", "-q", "--no-edit", "-X", "ours", "main");
+  await pr.commit("feature.ts", "greet 1\n");
+  await pr.git("remote", "add", "upstream", "unreachable@github.com:example/product.git");
+  await pr.git("update-ref", "refs/remotes/upstream/main", await pr.git("rev-parse", "main"));
+  await pr.git("update-ref", "refs/remotes/origin/main", stale);
+  reviewer.answer(clean);
+  expect((await pr.hedge("review", "--scope", "final", "--base", base)).code).toBe(0);
+});
