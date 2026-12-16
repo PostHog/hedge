@@ -398,3 +398,26 @@ test("a round whose only introduced major is answered known buys no fixes round"
   expect(await refusal(pr.hedge("review-start", "--scope", "fixes", "--base", first))).toContain("found no bug in production code that the PR introduced");
   expect(existsSync(join(pr.pullRequest, "reviews", "2"))).toBe(false);
 });
+
+test("the last read of the budget waits for a base merge when the base changed files the PR changes, unless --allow-base-drift says to spend it", async () => {
+  const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
+  const base = await panel(pr);
+  await pr.commit("feature.ts", "greet 1\n");
+  reviewer.answer(clean);
+  await pr.advanceBase("notes.md", "the base moves on\n");
+  await pr.advanceBase("feature.ts", "greet everyone\n");
+  const refused = await refusal(pr.hedge("review", "--scope", "final", "--base", base));
+  expect(refused).toContain("main has 1 commit since this PR's merge base that changes files this PR changes: feature.ts");
+  expect(refused).toContain("Merge the base into the PR first");
+  expect(refused).toContain("--allow-base-drift");
+  expect((await pr.hedge("review", "--scope", "final", "--base", base, "--allow-base-drift")).code).toBe(0);
+});
+
+test("the last read of the budget runs when the base changed only files the PR leaves alone", async () => {
+  const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
+  const base = await panel(pr);
+  await pr.commit("feature.ts", "greet 1\n");
+  reviewer.answer(clean);
+  await pr.advanceBase("notes.md", "the base moves on\n");
+  expect((await pr.hedge("review", "--scope", "final", "--base", base)).code).toBe(0);
+});

@@ -27,7 +27,7 @@ import { parseVerify, submittedFixes, unreadableFindings, verifiedFindings, veri
 import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
 import { quietCommitIn, sameTreeIn } from "./proof-delta.ts";
-import { baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
+import { baseDrift, baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
 import { readCriticalPaths } from "./proof-judge.ts";
 import { previewJudge, finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
 import { githubApi, githubGateIO, mergeQuestionLines, type GateIO, type Pull } from "./merge-card-question.ts";
@@ -69,6 +69,9 @@ that resolved a conflict count for nothing. Reads that a Hedge engine without th
 the PR's first read under the cap frees them once, and every read after it counts. No agent read runs past the cap. At the cap, revert the unread production
 commits, list each open non-blocking major under "## Known issues" and answer it "<n>. known: <why>"; an open blocker
 holds the merge.
+Before the last read under the cap, hedge fetches the base and refuses the read while the base has commits since the PR's
+merge base that change files the PR changes, because a base merge after the cap holds the PR, even in mode full. Merge the
+base into the PR first, or pass --allow-base-drift to spend the read without the merge.
 Mode full alone gets one closing read past the cap: a final read that hedge runs, never review-start or a panel, when the
 latest read of the PR found a blocker, answers every blocker fixed or rejected, and fixes at least one. Run it on the
 unpushed fix commit, then push the reviewed commit. It counts, and a dropped closing read, or one under another spelling
@@ -345,8 +348,9 @@ hedge proof command works on the round.
 ${overrideHelp}
 ${earlierHelp}`,
     examples: ["hedge proof review", "hedge proof review --lens security", "hedge proof review --scope final --base 1a2b3c4", "hedge proof review --lens team-billing --knowledge team-billing=perspective.md", "hedge proof review --wait"],
-    options: ["--scope", "--base", "--phase", "--override", "--thread", "--round"], repeatable: ["--lens", "--knowledge"], flags: ["--wait", "--single"],
-    run: async (parsed, identity, context) => {
+    options: ["--scope", "--base", "--phase", "--override", "--thread", "--round"], repeatable: ["--lens", "--knowledge"], flags: ["--wait", "--single", "--allow-base-drift"],
+    run: async (given, identity, context) => {
+      const parsed = { ...given, options: driftOption(given) };
       if (parsed.flags.has("--wait")) return waitForReview(parsed.options, identity(), context);
       const level = await gradedLevel(identity(), context);
       context.print(levelLine(level));
@@ -685,8 +689,9 @@ holds the findings of the read off that history until you answer them with respo
 review-start refuse a checkout whose HEAD is neither the PR's head on GitHub nor a commit on top of it.
 ${overrideHelp}`,
     examples: ["hedge proof review-start --scope full", "hedge proof review-start --scope fixes --base 1a2b3c4", "hedge proof review-start --scope final --base 1a2b3c4"],
-    options: ["--scope", "--base", "--phase", "--override", "--thread"],
-    run: async ({ options }, identity, context) => {
+    options: ["--scope", "--base", "--phase", "--override", "--thread"], flags: ["--allow-base-drift"],
+    run: async (parsed, identity, context) => {
+      const options = driftOption(parsed);
       const head = identity();
       requireCheckoutOfPull(options, head, context.run);
       const { round, id, directory } = await unrecordedRound(options, head, context) ?? await reserveRound(options, head, context, "author", () => gradedLevel(head, context));
@@ -857,8 +862,18 @@ async function reserveRound(options: Map<string, string>, head: ProofIdentity, c
   const now = context.now ?? (() => new Date());
   const dropUnanswered = (directory: string) => roundStep(directory, context, () => dropFinalRead(directory, head, now()));
   const emptyRange = (start: string) => rangeIsEmpty(context.run, start, head.commit, mergeBase(head, context.run));
-  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, ...prAdded !== undefined ? { prAdded } : {}, ...antiOverengineering ? { antiOverengineering } : {}, ...beforeReserve ? { beforeReserve } : {}, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {}, ...level.danger ? { danger: level.danger } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), firstFinalRead: () => requireMutationSweep(context.home, head, context.run, pull?.body), quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), sameTree: sameTreeIn(context.run), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
+  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, ...prAdded !== undefined ? { prAdded } : {}, ...antiOverengineering ? { antiOverengineering } : {}, ...beforeReserve ? { beforeReserve } : {}, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {}, ...level.danger ? { danger: level.danger } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), firstFinalRead: () => requireMutationSweep(context.home, head, context.run, pull?.body), lastRead: async () => { if (!options.has(allowBaseDrift)) requireSettledBase(head, context.run); }, quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), sameTree: sameTreeIn(context.run), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
   return { ...reserved, scope, base, from: reserved.from ?? from, phase: options.get("--phase") };
+}
+
+const allowBaseDrift = "--allow-base-drift";
+const driftOption = ({ options, flags }: { options: Map<string, string>; flags: Set<string> }) => flags.has(allowBaseDrift) ? new Map([...options, [allowBaseDrift, ""]]) : options;
+
+function requireSettledBase(head: ProofIdentity, run: Run) {
+  const { base, files, commits } = baseDrift(head, run);
+  if (!files.length) return;
+  const named = files.length > 5 ? `${files.slice(0, 5).join(", ")} and ${files.length - 5} more` : files.join(", ");
+  throw new Error(`${refText(head)}: this read is the last of the review budget, and ${base} has ${commits} ${commits === 1 ? "commit" : "commits"} since this PR's merge base that ${commits === 1 ? "changes" : "change"} files this PR changes: ${named}. A base merge after the budget is spent holds the PR, even in mode full. Merge the base into the PR first, then run this command again. To spend the last read without the merge, pass ${allowBaseDrift}`);
 }
 
 type GradedLevel = Exclude<ReviewLevel, { ungraded: string }>;
