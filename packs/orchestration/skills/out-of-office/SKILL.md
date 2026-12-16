@@ -47,10 +47,12 @@ Flag shared dependencies before proposing any change.
    Permission to finish or resume grants none of those approvals.
 
 Show the dry run by owner, with links, times, proposed changes, undo steps,
-remaining wakes and gaps. Get explicit approval for the items, cutoff,
-exceptions and any scheduled pause or return. Missing access, incomplete pages,
-unknown owners or unverified state mean partial coverage. Name each gap
-and leave affected items alone. Claim completion only with full coverage.
+remaining wakes and gaps. When planning ahead, agree on a final dry run
+close to the cutoff while the user can still respond. Get explicit approval
+for the items, cutoff, exceptions and each scheduled wake.
+Missing access, incomplete pages, unknown owners or unverified state
+mean partial coverage. Name each gap and leave affected items alone.
+Claim completion only with full coverage.
 
 ## Pause and verify
 
@@ -61,20 +63,23 @@ state, non-sensitive configuration revision, expected paused state, undo
 action and next step. If there is no revision, use a local digest of the
 stable definition. For T3, read the task by ID since lists omit the prompt.
 Never store or print secrets, webhook URLs, prompts or raw logs.
-Re-read before every write. Stop on drift or uncertainty. Record each
-verified change with its time and resulting revision.
+Re-read before every write. Skip and report changed, new or uncertain items
+and anything that depends on them. Continue with independent items that
+still match the approved plan. Record each verified change with its time
+and resulting revision.
 
-- For a timed pause, schedule a wake at the future cutoff to pause work
-  and repeat the inventory. For a timed return, schedule a separate wake to
-  restore work and prepare the brief. Use `schedule_task` of type `once`
+- Schedule the agreed wakes separately for the final dry run, the pause
+  at cutoff and the return with its brief. Use `schedule_task` of type `once`
   bound to this thread on a machine that stays up. Point each wake at its
   step in the private record. Save and reuse its ID, verify its next run
   and access to the record, and exempt it from the pause. If a wake cannot
   be verified, tell the user which step needs manual action and when.
-- Check the approved times and current plan. If the cutoff is in the future,
-  stop here until the cutoff wake or manual invocation. Skip an expired
-  pause after the return. Record the cutoff run and any missed steps.
-- At the agreed time, pause new starts first. For an independent T3 task,
+- At the final dry run, repeat the inventory. Show what changed and ask
+  for approval before adding any new or changed item to the plan. Keep
+  the cutoff for unchanged work even if the user does not answer.
+- At cutoff, check the current plan and repeat the inventory. Pause only
+  from the approved cutoff until the return. Record the run and missed steps.
+  Pause new starts first. For an independent T3 task,
   update its `scheduledTaskId` with `enabled=false` via `schedule_task`.
   For managed work, `hedge apply` can undo a local pause. Use an approved,
   reversible change at the controlling source only after checking its wider
