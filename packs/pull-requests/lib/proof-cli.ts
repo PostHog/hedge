@@ -70,8 +70,8 @@ the PR's first read under the cap frees them once, and every read after it count
 commits, list each open non-blocking major under "## Known issues" and answer it "<n>. known: <why>"; an open blocker
 holds the merge.
 Before the last read under the cap, hedge fetches the base and refuses the read while the base has commits since the PR's
-merge base that change files the PR changes, because a base merge after the cap holds the PR, even in mode full. Merge the
-base into the PR first, or pass --allow-base-drift to spend the read without the merge.
+merge base that change files the PR changes, so that a merge of the base happens while a read is left to cover it. Merge
+the base into the PR first, or pass --allow-base-drift to spend the read without the merge.
 Mode full alone gets one closing read past the cap: a final read that hedge runs, never review-start or a panel, when the
 latest read of the PR found a blocker, answers every blocker fixed or rejected, and fixes at least one. Run it on the
 unpushed fix commit, then push the reviewed commit. It counts, and a dropped closing read, or one under another spelling
@@ -873,7 +873,7 @@ function requireSettledBase(head: ProofIdentity, run: Run) {
   const { base, files, commits } = baseDrift(head, run);
   if (!files.length) return;
   const named = files.length > 5 ? `${files.slice(0, 5).join(", ")} and ${files.length - 5} more` : files.join(", ");
-  throw new Error(`${refText(head)}: this read is the last of the review budget, and ${base} has ${commits} ${commits === 1 ? "commit" : "commits"} since this PR's merge base that ${commits === 1 ? "changes" : "change"} files this PR changes: ${named}. A base merge after the budget is spent holds the PR, even in mode full. Merge the base into the PR first, then run this command again. To spend the last read without the merge, pass ${allowBaseDrift}`);
+  throw new Error(`${refText(head)}: this read is the last of the review budget, and ${base} has ${commits} ${commits === 1 ? "commit" : "commits"} since this PR's merge base that ${commits === 1 ? "changes" : "change"} files this PR changes: ${named}. Merge the base into the PR first, so that a read is left to cover the merge, then run this command again. To spend the last read without the merge, pass ${allowBaseDrift}`);
 }
 
 type GradedLevel = Exclude<ReviewLevel, { ungraded: string }>;

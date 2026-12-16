@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkout, cleanFixtures, fakeModel, graded, inMode, lockHolder, verdict, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, fakeModel, githubRepository, graded, inMode, lockHolder, verdict, type Checkout } from "./proof-testing.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
 import { roundRisk } from "../../guards/lib/round.ts";
 import { readCaps } from "./review-level.ts";
@@ -420,4 +420,24 @@ test("the last read of the budget runs when the base changed only files the PR l
   reviewer.answer(clean);
   await pr.advanceBase("notes.md", "the base moves on\n");
   expect((await pr.hedge("review", "--scope", "final", "--base", base)).code).toBe(0);
+});
+
+test("the last read sees base drift that a second remote fetched while the first remote of the repository is stale", async () => {
+  const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
+  const base = await panel(pr);
+  await pr.commit("feature.ts", "greet 1\n");
+  reviewer.answer(clean);
+  const stale = await pr.git("rev-parse", "refs/remotes/origin/main");
+  await pr.advanceBase("feature.ts", "greet everyone\n");
+  const { bare, url } = await githubRepository(pr, "upstream");
+  await pr.git("push", "-q", bare, "main:refs/heads/main");
+  await pr.git("remote", "add", "upstream", url);
+  await pr.git("update-ref", "refs/remotes/origin/main", stale);
+  expect(await refusal(pr.hedge("review", "--scope", "final", "--base", base))).toContain("main has 1 commit since this PR's merge base that changes files this PR changes: feature.ts");
+});
+
+test("a counted read that is not the last runs while the base changed files the PR changes", async () => {
+  const { pr } = await pullRequestAt("low", "non-critical", "full");
+  await pr.advanceBase("feature.ts", "greet everyone\n");
+  expect((await pr.hedge("review")).code).toBe(0);
 });

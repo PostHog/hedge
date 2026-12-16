@@ -44,16 +44,16 @@ export function mergeBase(identity: ProofIdentity, run: Run, read?: PullReader) 
 
 export function baseDrift(identity: ProofIdentity, run: Run) {
   const from = mergeBase(identity, run);
-  const tip = baseTip(identity, run);
+  const tips = baseRefs(identity, run).filter((ref) => run(["git", "rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).code === 0);
   const ours = new Set(changedFiles(from, identity.commit, run));
-  const files = changedFiles(from, tip, run).filter((file) => ours.has(file)).sort();
-  const counted = files.length ? run(["git", "rev-list", "--count", `${from}..${tip}`, "--", ...files.map((file) => `:(literal)${file}`)]) : undefined;
+  const files = [...new Set(tips.flatMap((tip) => changedFiles(from, tip, run)))].filter((file) => ours.has(file)).sort();
+  const counted = files.length ? run(["git", "rev-list", "--count", ...tips, `^${from}`, "--", ...files.map((file) => `:(top,literal)${file}`)]) : undefined;
   if (counted && counted.code !== 0) throw new Error(`Cannot count the base commits that change ${files.join(", ")} (${counted.stderr.trim()})`);
   return { base: pullRequestDetails(identity, run).baseRefName, files, commits: Number(counted?.stdout.trim() ?? 0) };
 }
 
 function changedFiles(from: string, to: string, run: Run) {
-  const listed = run(["git", "diff", "--name-only", "-z", "--no-renames", "--no-relative", from, to]);
+  const listed = run(["git", "diff", "--name-only", "-z", "--no-renames", "--no-relative", `${from}...${to}`]);
   if (listed.code !== 0) throw new Error(`Cannot list the files changed from ${short(from)} to ${short(to)} (${listed.stderr.trim()})`);
   return listed.stdout.split("\0").filter(Boolean);
 }
