@@ -542,7 +542,7 @@ export function requireChoice(answer: HeardAnswer, lead: string, [accept, declin
 }
 
 type RoundDecision = { decision?: Decision; recorded?: undefined } | { decision: DecisionMark; recorded: true };
-export type Reservation = ProofIdentity & { round: number | "final"; scope: string; base?: string; from?: string; forkBase?: string; prAdded?: number; antiOverengineering?: true; pastBudget?: boolean; confirmation?: unknown; closing?: unknown; capturedBy?: CapturedBy; reviewer?: string; lastFailure?: string; malformed?: true; unreadable?: true } & RoundDecision;
+export type Reservation = ProofIdentity & { panel?: boolean; round: number | "final"; scope: string; base?: string; from?: string; forkBase?: string; prAdded?: number; antiOverengineering?: true; pastBudget?: boolean; confirmation?: unknown; closing?: unknown; capturedBy?: CapturedBy; reviewer?: string; lastFailure?: string; malformed?: true; unreadable?: true } & RoundDecision;
 
 export const readReservation = (directory: string) => readJson<Reservation | undefined>(join(directory, "round.json"), undefined);
 

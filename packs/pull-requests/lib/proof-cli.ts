@@ -353,7 +353,7 @@ ${earlierHelp}`,
       const level = await gradedLevel(identity(), context);
       context.print(levelLine(level));
       if (await panelRequested(parsed, identity(), context)) return runPanel(parsed, identity(), context, level);
-      return runReview(parsed.options, identity(), context, level);
+      return runReview(parsed, identity(), context, level);
     },
   },
   level: {
@@ -727,7 +727,7 @@ needs the decision ledger; a round whose decision is recorded finishes without i
 
 type SingleRound = { round: number | "final"; id: string; directory: string; scope: string; base?: string; from?: string; phase?: string };
 
-async function runReview(options: Map<string, string>, head: ProofIdentity, context: CommandContext, level: GradedLevel) {
+async function runReview({ options, lists }: Parsed, head: ProofIdentity, context: CommandContext, level: GradedLevel) {
   const { home, run } = context;
   const author = await authorOf(home, head);
   requireCheckoutOfPull(options, head, run);
@@ -740,6 +740,8 @@ async function runReview(options: Map<string, string>, head: ProofIdentity, cont
     : await reserveHedgeReview(options, head, context, level, { prAdded });
   return roundStep(reserved.directory, context, async () => {
     if (await readPlan(reserved.directory) || await stagedPlan(reserved.directory)) throw new Error(`${reserved.directory} is an unfinished panel. Rerun it with the same hedge proof review --lens command, or wait for it with --wait`);
+    if (pending?.reservation.panel) throw new Error(`${reserved.directory} is reserved for a panel but has no saved plan. Report the interrupted panel before retrying.`);
+    if (reserved.scope !== "full" && (lists.has("--lens") || lists.has("--knowledge"))) context.print("Verify read: --lens and --knowledge do not apply. This command prints the verdict directly.");
     const saved = () => existsSync(join(reserved.directory, "findings.md"));
     await recordRound(reserved.directory, context);
     if (saved()) return printSavedReview(reserved, context);

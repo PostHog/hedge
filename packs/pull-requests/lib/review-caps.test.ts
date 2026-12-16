@@ -66,7 +66,7 @@ test.each(["fixes", "final"])("a PR verifies the %s delta even when the caller r
   const read = await pr.hedge("review", "--scope", scope, "--base", base, "--lens", "correctness", "--lens", "risk");
 
   expect(read.output).toContain("VERIFY:\n- closed 1.1");
-  expect(read.output).not.toContain("The lenses run in the background");
+  expect(read.output).toContain("Verify read: --lens and --knowledge do not apply");
   const round = scope === "fixes" ? "2" : "final-1";
   expect(readFileSync(join(pr.pullRequest, "reviews", round, "findings.md"), "utf8")).toStartWith("VERIFY:");
 });

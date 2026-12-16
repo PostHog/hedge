@@ -832,6 +832,17 @@ test("a panel whose plan fails to publish after its decision reached the ledger 
   await expectCountedPanel(pr);
 });
 
+test("a panel interrupted before its plan was saved never retries as a single read", async () => {
+  const { pr } = await overridePanel();
+  pr.panel.lostWorkers = true;
+  await pr.hedge(...overrideReview);
+  const round = join(pr.pullRequest, "reviews/1");
+  rmSync(join(round, "panel.json"));
+
+  await expect(pr.hedge(...overrideReview)).rejects.toThrow("reserved for a panel");
+  expect(existsSync(join(round, "findings.md"))).toBe(false);
+});
+
 test("two --wait commands at once on a staged panel start each lens once, and both print the findings", async () => {
   const { pr, reviewer } = await overridePanel();
   await diesBeforeItsPlan(pr);
