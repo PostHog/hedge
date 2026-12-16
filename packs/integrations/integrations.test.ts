@@ -64,7 +64,7 @@ const signedIn = { claude: (server: string) => claudeServer(server, "✓ Connect
 const signedOut = { claude: (server: string) => (server === "plugin:github:github" ? claudeServer(server, "✘ Failed to connect", "HTTP 400: Error POSTing to endpoint: bad request: Authorization header is badly formatted") : claudeServer(server, "! Needs authentication")) };
 const unreachable = { claude: (server: string) => claudeServer(server, "✘ Failed to connect") };
 
-type Machine = { claude?: (server: string) => string; codexAuth?: string; codexRows?: string; convex?: boolean; env?: Record<string, string>; exit?: number; turnedOff?: true };
+type Machine = { claude?: (server: string) => string; codexAuth?: string; codexRows?: string; convex?: boolean; cwd?: string; env?: Record<string, string>; exit?: number; turnedOff?: true };
 
 const fixture = (name: string) => readFileSync(join(import.meta.dir, "fixtures", name), "utf8");
 const turnedOffPlugins = fixture("claude-plugin-list-turned-off.json");
@@ -87,7 +87,7 @@ function checkRunner(home: string, machine: Machine, plan: Plan): Runner {
     writeFileSync(join(home, ".convex/config.json"), "{}");
   }
   const inherited = Object.fromEntries(Object.entries(Bun.env).filter(([name]) => name !== "CONTEXT7_API_KEY"));
-  return async (command, env = {}) => (signIns.has(JSON.stringify(command)) ? Bun.spawn(command, { stdout: "ignore", stderr: "ignore", env: { ...inherited, PATH: `${bin}:${Bun.env.PATH}`, HOME: home, ...machine.env, ...env } }).exited : 1);
+  return async (command, env = {}) => (signIns.has(JSON.stringify(command)) ? Bun.spawn(command, { cwd: machine.cwd, stdout: "ignore", stderr: "ignore", env: { ...inherited, PATH: `${bin}:${Bun.env.PATH}`, HOME: home, ...machine.env, ...env } }).exited : 1);
 }
 
 const resolve = (plan: AiPlan, workflows: Record<string, boolean>) => resolveEngine([engine, ...skillSources(temp.make("skills-"), engine)], { packs: ["integrations"], plan, workflows }, devbox);
@@ -193,6 +193,13 @@ describe("the Integrations pack", () => {
 
   test("doctor passes the Claude plugin checks when the person turned those plugins off", async () => {
     expect(waits(await doctorFindings("both", {}, { codexAuth: "OAuth", turnedOff: true }))).toEqual([]);
+  });
+
+  test("doctor ignores the Bun settings of the checkout it runs in", async () => {
+    const checkout = temp.make("checkout-");
+    writeFileSync(join(checkout, "bunfig.toml"), 'preload = ["./preload.ts"]\n');
+    writeFileSync(join(checkout, "preload.ts"), "process.exit(0);\n");
+    expect(waits(await doctorFindings("both", {}, { claude: unreachable.claude, codexAuth: "OAuth", cwd: checkout }))).toEqual([["check:context7-claude", "apply"], ["check:github-token", "apply"]]);
   });
 
   test("doctor leaves each missing sign-in to the person, and fails a check only when its provider does not run", async () => {
