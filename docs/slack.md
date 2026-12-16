@@ -737,7 +737,7 @@ Slack format, and what each answer means. With visible replies on,
 still waits for your ask or your yes before it posts in Slack. Only at
 `updates` and `live` does it post short progress updates without checking
 with you first. At `live`, it also posts a short outcome at the end of each
-turn. It still asks before GitHub comments, pushes, or PRs, unless
+turn started from Slack. It still asks before GitHub comments, pushes, or PRs, unless
 your task asks for them.
 
 The thread writes its reply with its file tool, not with the shell, to the
@@ -1076,7 +1076,8 @@ hedge set slack.verbosity=updates
   pass `--keep-status` to keep the live status open on an interim reply while
   work continues.
 
-  Each turn ends with a new thread reply so Slack can notify followers.
+  Each turn started from Slack ends with a new reply so Slack can notify
+  followers. A later turn started in T3 needs its own request to post in Slack.
   The agent posts the full answer if you asked it to answer in Slack or
   approved the text. Otherwise it posts a short outcome starting with
   `:white_check_mark:` when done or `:warning:` when blocked. A failed or

@@ -28,8 +28,10 @@ which level is on.
   reactions off. Send a short interim reply only for a question or milestone
   worth notifying people about.
 
-At `live`, end each turn with one new thread reply so Slack can notify
-followers. Run `hedge slack-reply` without `status`, `edit` or `--keep-status`.
+At `live`, end each turn started by a Slack prompt or Slack follow-up with
+one new thread reply so Slack can notify followers. A later turn started
+in T3 needs its own request to post in Slack. Run `hedge slack-reply`
+without `status`, `edit` or `--keep-status` for the final reply.
 Send the full answer only when the owner asked you to answer in Slack or
 approved the text. Otherwise send a short outcome starting with
 `:white_check_mark:` when done or `:warning:` when blocked.
