@@ -385,13 +385,18 @@ function mcpIntent(tool: string, input: Record<string, unknown>): MergeIntent {
 }
 
 const hedgeCommand = (name: string) => new RegExp(`(?:^|/)${name}(?:\\.[cm]?[jt]s)?$`);
-const runsHedge = (command: RegExp, verbs: RegExp) => (found: Command) => [found.name, ...found.args].some((word, index, words) => {
+const builtLater = /[$`*?[{~]/;
+const hedgeExecutable = hedgeCommand("(?:hedge|fleet)");
+const scriptPath = /\.[cm]?[jt]s$/;
+const anywhere = () => true;
+const atCommand = (words: string[], index: number) => index === 0 || [hedgeExecutable, scriptPath, builtLater].some((runner) => runner.test(words[index - 1]!)) || scriptPath.test(words[index]!);
+const runsHedge = (command: RegExp, verbs: RegExp, at: (words: string[], index: number) => boolean = anywhere) => (found: Command) => [found.name, ...found.args].some((word, index, words) => {
   const next = words[index + 1] ?? "";
-  return (command.test(word) && (verbs.test(next) || /[$`*?[{~]/.test(next))) || (/[$`*?[{~]/.test(word) && verbs.test(next));
+  return at(words, index) && ((command.test(word) && (verbs.test(next) || builtLater.test(next))) || (builtLater.test(word) && verbs.test(next)));
 });
 const decides = (verbs: RegExp) => runsHedge(hedgeCommand("decision"), verbs);
 const writesDecision = decides(/^(?:record|void|reverse)$/);
-const runsGate = runsHedge(hedgeCommand("proof"), /^gate$/);
+const runsGate = runsHedge(hedgeCommand("proof"), /^gate$/, atCommand);
 const runsAround = (found: Command) => decides(/^(?:void|reverse)$/)(found) || [found.name, ...found.args].some((word) => /[$`]/.test(found.name) && /^(?:merge|void|reverse)$/.test(word));
 
 const namesMergeIn = (command: string) => (/\bgh\b/.test(command) && /\bmerge\b/i.test(command)) || /pulls\/[^/\s]+\/merge/i.test(command) || graphqlMerge.test(command) || restMerge.test(command);
@@ -436,7 +441,7 @@ export function mergeIntent(call: ToolCall, command: string, exempt: string[], i
       intent = { targets: [...intent.targets, ...one.targets], refusal: intent.refusal ?? one.refusal };
     }
     if (parts > 0 && parts === unreadParts) intent.unreadOnly = true;
-    if ((intent.targets.some((target) => target.direct) && commands.some(writesDecision)) || (intent.targets.length > 0 && commands.some(runsGate))) return { targets: [], refusal: batchReason };
+    if ((intent.targets.some((target) => target.direct) && commands.some(writesDecision)) || (intent.targets.length > 0 && commands.some(runsGate))) return { targets: [], refusal: batchReason, ...intent.unreadOnly ? { unreadOnly: true } : {} };
     if (!intent.refusal && (commands.some(builtName) || definesFunction.test(command) || startsBuilt.test(command)) && namesMergeIn([...new Set(commands.flatMap(wordsOf))].join(" "))) return { targets: [], refusal: runTimeNameReason };
   } else if (/github/i.test(tool) || t3Tool.test(tool)) intent = mcpIntent(tool, call.tool_input ?? {});
   const skipping = intent.targets.filter((target) => isExempt(target.repository, exempt));

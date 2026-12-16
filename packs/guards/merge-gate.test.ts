@@ -50,6 +50,11 @@ describe("which calls enqueue or merge", () => {
       `hedge proof $STEP && ${merging(9, "example/product")}`,
     ]) expect(bash(command).refusal).toBe(batchReason);
     expect(bash("hedge proof gate --repo example/product --pr 9 && gh pr view 9 --repo example/product").refusal).toBeUndefined();
+    for (const command of [
+      `echo Completed proof gate; ${merging(9, "example/product")}`,
+      `git diff --quiet -- proof gate && ${merging(9, "example/product")}`,
+    ]) expect(bash(command)).toEqual({ targets: [target("example/product", 9)] });
+    expect(bash("hedge proof gate --json | gh pr comment 9 --repo example/product --body-file -")).toEqual({ targets: [], refusal: batchReason, unreadOnly: true });
   });
 
   test("a merge after 40,000 literal pipeline stages still targets its PR", () => {
