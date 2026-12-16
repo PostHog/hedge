@@ -1082,6 +1082,8 @@ describe("the review level guard", () => {
     "hedge proof level set medium || true\nhedge proof review",
     "bun packs/pull-requests/commands/proof.ts level set medium; ~/.local/bin/hedge proof review --wait",
     "hedge proof level $STEP medium; hedge proof review",
+    "hedge proof level --repo example/product --pr 9 set medium --reason 'danger area'; hedge proof review --pr 9",
+    "hedge proof $STEP; hedge proof level set medium --reason 'danger area'",
   ])("refuses a level set chained with a review: %s", (command) => {
     expect(refusal(command)).toContain("runs `hedge proof level set` and `hedge proof review`");
   });
@@ -1089,6 +1091,7 @@ describe("the review level guard", () => {
   test.each([
     "hedge proof level set medium --reason 'danger area'",
     "hedge proof level && hedge proof review --repo example/product --pr 9",
+    "hedge proof level --repo example/product --pr 9 && hedge proof review --repo example/product --pr 9",
     "hedge proof level set medium; hedge proof gate --preview-judge",
     "hedge proof review --repo example/product --pr 9",
   ])("allows a level set or a review on its own: %s", (command) => {
