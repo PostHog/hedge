@@ -420,6 +420,10 @@ describe("the packs and the prompt of the start route in a browser", () => {
   test("a switch rewrites the prompt under the box, its T3 Code link, and the status for a screen reader", () => {
     const window = atPrompt();
     expect([text(window, "start-text").split("\n")[1], line(window, "Packs on the first setup"), line(window, "Packs once the hub runs")]).toEqual(["Where Hedge runs: this Mac", "pull-requests, orchestration, communication, memory", "hub"]);
+    const customize = switchOf(window, "communication").closest("details")!;
+    expect(customize.hasAttribute("open")).toBe(false);
+    expect(customize.querySelector("summary")!.textContent).toBe("Customize Base");
+    customize.querySelector("summary")!.click();
     switchOf(window, "communication").click();
     expect([line(window, "Packs on the first setup"), line(window, "Packs once the hub runs")]).toEqual(["pull-requests, orchestration, memory", "hub"]);
     expect(t3Prompt(window, "start")).toBe(text(window, "start-text"));
@@ -484,13 +488,32 @@ describe("the packs and the prompt of the start route in a browser", () => {
 });
 
 describe("the Packs page in a browser", () => {
+  test("visitors see four packs and can add a feature inside Hub without selecting the whole pack", () => {
+    const window = visit("packs/index.html");
+    const page = window.document;
+    const cards = [...page.querySelectorAll(".pack-card")];
+    expect(cards.map((card) => card.querySelector(".pack-name")!.textContent)).toEqual(["Base", "PostHog", "Hub", "Compute"]);
+    expect(page.querySelector('[data-filter="all"] .filter-count')!.textContent).toBe("4");
+    expect(page.querySelector("#pick-base")).toBeNull();
+    expect(input(window, "#pick-memory").closest("details")!.hasAttribute("open")).toBe(false);
+    const slack = input(window, "#pick-slack");
+    const options = slack.closest("details")!;
+    expect(options.hasAttribute("open")).toBe(false);
+    options.querySelector("summary")!.click();
+    slack.click();
+    input(window, "#pick-coder").click();
+    expect(command(window)).toBe("hedge packs --add slack --add coder");
+    expect(input(window, "#pick-hub").checked).toBe(false);
+    expect(t3Prompt(window, "install")).toBe(text(window, "install-text"));
+  });
+
   test("shows a note until a pack is selected, then the count and one install prompt for the selected packs", () => {
     const window = visit("packs/index.html");
     expect([shown(window, "install-empty"), shown(window, "install-full")]).toEqual([true, false]);
     input(window, "#pick-memory").click();
-    expect([shown(window, "install-empty"), shown(window, "install-full"), text(window, "install-count")]).toEqual([false, true, "1 pack selected"]);
+    expect([shown(window, "install-empty"), shown(window, "install-full"), text(window, "install-count")]).toEqual([false, true, "1 selected"]);
     input(window, "#pick-guards").click();
-    expect([text(window, "install-count"), command(window)]).toEqual(["2 packs selected", "hedge packs --add memory --add guards"]);
+    expect([text(window, "install-count"), command(window)]).toEqual(["2 selected", "hedge packs --add memory --add guards"]);
     expect(t3Prompt(window, "install")).toBe(text(window, "install-text"));
     input(window, "#pick-memory").click();
     input(window, "#pick-guards").click();
@@ -535,7 +558,7 @@ describe("the Packs page in a browser", () => {
     const team = visit("packs/index.html", { files: await buildSite({ ...withLessons(), audience: "posthog", team: [needy] }) });
     input(team, "#pick-acme").click();
     expect(selected(team)).toEqual(["acme"]);
-    expect([text(team, "install-count"), command(team)]).toEqual(["4 packs selected", "hedge packs --add integrations --add context-library --add gone --add acme"]);
+    expect([text(team, "install-count"), command(team)]).toEqual(["4 selected", "hedge packs --add integrations --add context-library --add gone --add acme"]);
     input(team, "#pick-acme").click();
     expect([shown(team, "install-empty"), shown(team, "install-full")]).toEqual([true, false]);
   });
@@ -547,7 +570,7 @@ describe("the Packs page in a browser", () => {
     const picker = visit("packs/index.html", { files });
     input(picker, "#pick-acme").click();
     const expected = "hedge packs --add helper --add hub --add acme";
-    expect([selected(picker), text(picker, "install-count"), command(picker)]).toEqual([["hub", "acme"], "3 packs selected", expected]);
+    expect([selected(picker), text(picker, "install-count"), command(picker)]).toEqual([["hub", "acme"], "3 selected", expected]);
     const own = visit("packs/acme/index.html", { files });
     expect([command(own), (await copied(own)).match(/^ {3}(hedge packs .*)$/m)?.[1], t3Prompt(own, "install")]).toEqual([expected, expected, text(own, "install-text")]);
     const where = (window: Window, selector: string) => window.document.querySelector(`${selector} .tag.where`)!.textContent;
@@ -606,7 +629,7 @@ describe("the pack videos in a browser", () => {
     const player = video(window, "dialog video");
     const textOf = (attribute: string) => window.document.getElementById(dialog(window).getAttribute(attribute)!)!.textContent;
     const opened = watchButtons(window).map((button) => {
-      const card = button.closest(".pack-card")!;
+      const card = button.closest(".pack-face, .pack-feature")!;
       const title = card.querySelector(".pack-name")!.textContent;
       button.click();
       const link = window.document.querySelector("dialog a") as unknown as HTMLAnchorElement;
@@ -738,9 +761,7 @@ describe("the progressive disclosure and polish controls", () => {
     const total = visibleCards();
     (window.document.querySelector('button.filter-btn[data-filter="hub"]') as unknown as HTMLButtonElement).click();
     const hubOnly = visibleCards();
-    expect(hubOnly).toBeGreaterThan(0);
-    expect(hubOnly).toBeLessThan(total);
-    expect(text(window, "pack-filter-status")).toBe(`Showing ${hubOnly} packs`);
+    expect([total, hubOnly, text(window, "pack-filter-status")]).toEqual([4, 1, "Showing 1 pack"]);
   });
 
   test("pack filters sync the URL query parameter and clear it on All", () => {
@@ -768,12 +789,12 @@ describe("the progressive disclosure and polish controls", () => {
     expect([selected(window), window.document.activeElement?.getAttribute("data-filter")]).toEqual([[], "hub"]);
   });
 
-  test("clearing selected packs empties the tray and focuses the first selected checkbox", () => {
+  test("clearing features in a collapsed pack focuses the disclosure", () => {
     const window = visit("packs/index.html");
     input(window, "#pick-pull-requests").click();
     input(window, "#pick-memory").click();
     (window.document.getElementById("install-clear") as unknown as HTMLButtonElement).click();
-    expect([selected(window), shown(window, "install-empty"), window.document.activeElement?.id]).toEqual([[], true, "pick-pull-requests"]);
+    expect([selected(window), shown(window, "install-empty"), window.document.activeElement?.textContent]).toEqual([[], true, "Explore Base features"]);
   });
 
   test("required packs without a card appear as plain text instead of inert remove buttons", async () => {

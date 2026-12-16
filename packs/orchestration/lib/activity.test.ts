@@ -3,6 +3,8 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { startT3Stub, type T3Fixture, type T3Stub } from "../../base/lib/t3/testing.ts";
+import { listLinkedThreads } from "../../base/lib/t3/index.ts";
+import { ownedLinks, readT3Threads } from "../../pull-requests/lib/pr-owners.ts";
 import { readOpenWork, runActivity } from "./activity.ts";
 import { linkedEnvironment, linkedItem, linkedThread, linkedTools, minutesAgo, shellThread, type LinkedThreadFixture } from "./testing.ts";
 
@@ -183,4 +185,101 @@ test("open work leaves out a PR link a thread or its subagent dismissed from a s
   ] };
   const work = await readOpenWork({ getShell: async () => shell } as never);
   expect(work.map((thread) => thread.pullRequests.map((pr) => pr.number))).toEqual([[2, 4]]);
+});
+
+const pull = (number: number) => ({
+  host: "github.com", repository: "acme/app", number, url: `https://github.com/acme/app/pull/${number}`, source: "agent",
+  watching: true, state: "open", title: "Fix", headBranch: "fix", baseBranch: "main", isDraft: false, stack: null,
+});
+
+test("--open follows the linked thread's PR pages when its summary is short", async () => {
+  const summary = linkedThread("mcp:stack", { openPullRequestCount: 3, pullRequestCount: 3, pullRequests: [pull(1)] });
+  const tools = linkedTools([summary, linkedThread("mcp:small", { pullRequestCount: 9, openPullRequestCount: 1, pullRequests: [pull(4)] })]);
+  const t3 = await stub({ ...fixture(), tools: (name, args) => {
+    if (name !== "list_thread_pull_requests" || args.threadId !== summary.threadId || args.environmentId !== "env-linked") return tools(name, args);
+    const all = [pull(1), { ...pull(4), state: "merged" }, pull(2), { ...pull(3), state: null }];
+    const prs = Array.isArray(args.states) ? all.filter((pr) => (args.states as string[]).includes(pr.state ?? "")) : all;
+    if (args.cursor === "more") return { pullRequests: prs.slice(2), chains: [], nextCursor: null };
+    return { pullRequests: prs.slice(0, 2), chains: [], nextCursor: prs.length > 2 ? "more" : null };
+  } });
+  const { code, output } = await activity(t3, "--open", "devbox-2");
+  expect(code).toBe(0);
+  expect(JSON.parse(output)[0].work[0].pullRequests.map((pr: { number: number }) => pr.number)).toEqual([1, 2, 3]);
+});
+
+test("--open keeps forks independent, including when their parent settled, and distinguishes a watch from a question", async () => {
+  const tools = linkedTools([
+    linkedThread("mcp:fork", { parentThreadId: "mcp:settled", relationshipToParent: "fork", status: "waiting", waitingForInput: false, pullRequests: [pull(1)] }),
+    linkedThread("mcp:sub", { parentThreadId: "mcp:fork", relationshipToParent: "subagent", pullRequests: [pull(2), { ...pull(3), source: "stack-dismissed" }] }),
+    linkedThread("mcp:question", { parentThreadId: "mcp:fork", relationshipToParent: "fork", status: "waiting", waitingForInput: true }),
+  ]);
+  const local = fixture();
+  local.shell.threads.push(shellThread("mcp:local-fork", { lineage: { parentThreadId: "mcp:local-idle", relationshipToParent: "fork" }, pullRequests: [pull(4)] }));
+  local.shell.threads.push(shellThread("mcp:child", { lineage: { parentThreadId: "mcp:gone", rootThreadId: "mcp:local-fork" }, pendingRuntimeRequest: {}, pullRequests: [pull(5)] }));
+  const t3 = await stub({ ...local, tools });
+  const { output } = await activity(t3, "--open");
+  const [here, linked] = JSON.parse(output);
+  expect(linked.work).toMatchObject([
+    { id: "mcp:fork", waiting: false, pullRequests: [{ number: 1 }, { number: 2 }] },
+    { id: "mcp:question", waiting: true, pullRequests: [] },
+  ]);
+  expect(here.work.at(-1)).toMatchObject({ id: "mcp:local-fork", waiting: true, pullRequests: [{ number: 4 }, { number: 5 }] });
+});
+
+test.each([null, "same"])("--open marks the machine unread when a short PR list returns cursor %s", async (nextCursor) => {
+  const tools = linkedTools([linkedThread("mcp:stack", { openPullRequestCount: 2, pullRequests: [pull(1)] })]);
+  const t3 = await stub({ ...fixture(), tools: (name, args) => name === "list_thread_pull_requests"
+    ? { pullRequests: [pull(1), pull(1)], chains: [], nextCursor } : tools(name, args) });
+  const { code, output } = await activity(t3, "--open");
+  expect(code).toBe(1);
+  expect(JSON.parse(output)[1].error).toContain(nextCursor ? "cursor same again" : "incomplete PR list");
+});
+
+test("remote ownership checks the complete list, ignores dismissed links and tolerates a PR merging during the read", async () => {
+  const first = linkedThread("mcp:first", { openPullRequestCount: 3, pullRequests: [pull(1)] });
+  const tools = linkedTools([first, linkedThread("mcp:other", { pullRequests: [{ ...pull(2), source: "stack-dismissed" }] })]);
+  const t3 = await stub({ ...fixture(), tools: (name, args) => {
+    if (name === "list_thread_pull_requests") return { pullRequests: first.openPullRequestCount === 3 ? [pull(1), pull(3)] : [pull(1), pull(2)], chains: [], nextCursor: null };
+    if (name === "t3_thread_read") {
+      first.openPullRequestCount = 2;
+      return { thread: first, items: [], hasMore: false, nextPosition: null };
+    }
+    return tools(name, args);
+  } });
+  const threads = await readT3Threads(t3.home, linkedEnvironment.environmentId);
+  expect(ownedLinks(threads ?? [], first.threadId)).toEqual([pull(1).url, pull(2).url]);
+});
+
+test("--open counts a linked PR without a snapshot as open even after expanding its thread", async () => {
+  const unknown = { ...pull(2), state: null };
+  const tools = linkedTools([
+    linkedThread("mcp:known", { openPullRequestCount: 1, pullRequests: [unknown] }),
+    linkedThread("mcp:short", { openPullRequestCount: 2, pullRequests: [pull(1)] }),
+  ]);
+  const t3 = await stub({ ...fixture(), tools: (name, args) => {
+    if (name !== "list_thread_pull_requests" || args.threadId !== "mcp:short") return tools(name, args);
+    return { pullRequests: [pull(1), unknown], chains: [], nextCursor: null };
+  } });
+  const { code, output } = await activity(t3, "--open", "devbox-2");
+  expect(code).toBe(0);
+  expect(JSON.parse(output)[0].work[0].pullRequests).toHaveLength(1);
+  expect(JSON.parse(output)[0].work[1].pullRequests).toHaveLength(2);
+});
+
+test("short PR lists expand concurrently with bounded fanout and keep thread order", async () => {
+  const threads = Array.from({ length: 12 }, (_, i) => linkedThread(String(i), { openPullRequestCount: 1 }));
+  let active = 0, peak = 0;
+  const client = {
+    async callTool<T>(name: string, args: Record<string, unknown>): Promise<T> {
+      if (name === "t3_thread_list") return { threads, nextCursor: null } as T;
+      peak = Math.max(peak, ++active);
+      await Promise.resolve();
+      active--;
+      return { pullRequests: [pull(Number(args.threadId))], nextCursor: null } as T;
+    },
+  };
+  const result = await listLinkedThreads(client, "env-linked", { expandPullRequests: true });
+  expect(peak).toBeGreaterThan(1);
+  expect(peak).toBeLessThan(threads.length);
+  expect(result.map((thread) => thread.pullRequests?.[0]?.number)).toEqual(threads.map((_, i) => i));
 });
