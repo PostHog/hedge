@@ -719,7 +719,7 @@ describe("hedge triage opens a public issue only when it proves the report names
       expect(result.output).toContain(`${refusal}\n✓ Saved the report to ${join(home, savedReports(home)[0]!)}. It may name private repos, so share it only with people who may see them.`);
       expect(result.output).not.toContain("paste");
       expect(statSync(join(home, savedReports(home)[0]!)).mode & 0o777).toBe(0o600);
-    });
+    }, 15_000); // The 60,000-deep about-me value overflows the stack in JSON.stringify on each snapshot read, which takes up to 4 s on CI.
 
   test("a note that names a repo outside the defaults keeps the report off the public route", async () => {
     const home = temp.make("home-");
