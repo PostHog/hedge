@@ -4,7 +4,7 @@ import { jobsAdapter, type HedgeTask, type T3Tasks } from "../../src/adapters/jo
 import type { AvailableSource } from "../../src/pack/types.ts";
 import { withLoopEntries } from "../../src/profile/loop-entries.ts";
 import { profileFrom } from "../../src/profile/profile.ts";
-import { apply } from "../../src/reconciler/apply.ts";
+import { apply, filesAdapter } from "../../src/reconciler/apply.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { devbox, skillSources, engineSource, fileContent, mac, resolveEngine } from "../../src/testing/packs.ts";
 
@@ -30,6 +30,16 @@ describe("the Orchestration pack", () => {
 
   test("writes the Waits guide", () => {
     expect(fileContent(withPack(), ".agents/guides/waits.md")).toContain("## Owning thread");
+  });
+
+  test("installs /out-of-office for each agent", async () => {
+    const home = temp.make("home-");
+    await filesAdapter.apply(withPack(), { home, dryRun: false, adopt: [] });
+    for (const dir of [".agents", ".claude", ".gemini/config"]) {
+      const skill = await Bun.file(join(home, dir, "skills/out-of-office/SKILL.md")).text();
+      const header = skill.match(/^---\n([\s\S]+?)\n---/);
+      expect(Bun.YAML.parse(header?.[1] ?? "")).toMatchObject({ name: "out-of-office", description: expect.stringMatching(/\S/) });
+    }
   });
 
   test("needs the Pull requests pack", () => {

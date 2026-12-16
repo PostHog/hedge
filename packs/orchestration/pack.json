@@ -16,6 +16,7 @@
     }
   ],
   "skills": [
+    "skills/out-of-office",
     "agent-skills:orchestration/build",
     "agent-skills:orchestration/lessons",
     "agent-skills:orchestration/orchestration-wayfinder",
