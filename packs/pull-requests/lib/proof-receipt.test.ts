@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { acceptGap, answerFixed, checkout, cleanFixtures, fakeModel, graded, noDecisions, hubAt, inMode, productionMajor, reviewHead, reviewHeadFixed, verdict, type Checkout } from "./proof-testing.ts";
 
@@ -139,6 +139,18 @@ test("body-only mode keeps the receipt current when the preview is unavailable",
   expect((await pr.hedge("receipt", "--not-checked", "Touch")).code).toBe(0);
   expect(pr.githubBody()).toContain("Touch");
   expect(pr.githubBody()).not.toContain("/artifacts/");
+  expect(external.requests()).toHaveLength(0);
+});
+
+test("an alternate spelling of the proof directory cannot reset body-only mode", async () => {
+  const { pr } = await provedPr();
+  const external = publisher(pr);
+  const alternate = join(pr.pullRequest, "../..", "Product", "42");
+  mkdirSync(join(alternate, ".."), { recursive: true });
+  renameSync(pr.pullRequest, alternate);
+  expect((await pr.hedge("receipt", "--body-only")).code).toBe(0);
+  mkdirSync(pr.pullRequest, { recursive: true });
+  expect((await pr.hedge("receipt")).code).toBe(0);
   expect(external.requests()).toHaveLength(0);
 });
 

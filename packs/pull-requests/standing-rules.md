@@ -16,6 +16,8 @@ With the `hedge` CLI, every decision about a pull request's proof and process go
 
 ## GitHub pull request artifacts
 
+Upgrade every receipt writer before using the new formats. Older clients ignore these choices and can still send the full receipt to the configured pack publisher. Finish any running publication before switching formats. Use one writer at a time.
+
 When the repository uses GitHub's Pull Request Artifacts preview, run `hedge proof receipt --github` after the first gate. Use `--walkthrough` for changes where following a path through the code helps the reviewer. Both publish the Proof ledger on the pull request without a separate host. Keep the proof rows in the body for reviewers without the preview.
 
 The walkthrough reads the title, Problem and Changes from the description. Under a Flow heading, write one bullet per path, such as `- Retry → Find the receipt → Return the first result`. Link the lines to read on GitHub with the full head commit in the URL. Use only material suitable for everyone who can read the pull request.

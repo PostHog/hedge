@@ -14,6 +14,7 @@ import { fitPage, gatherPage, PageTooLarge, renderPage } from "./proof-receipt-p
 import { handlerPublisher, type Published, type PublishRequest } from "./proof-receipt-publisher.ts";
 import { reviewDisplay } from "./proof-review-display.ts";
 import { publishLedger } from "./proof-artifacts.ts";
+import { ledgerRoot } from "./proof-store.ts";
 import { mergeCardBlock, mergeCardLine, readTimeline } from "./proof-merge-card.ts";
 
 export type ReceiptContext = GateContext & { print: (text: string) => void };
@@ -91,22 +92,21 @@ export async function runReceipt(head: ProofIdentity, items: string[] | undefine
     return true;
   };
   const directory = join(prDirectory(home, head), displayEntry);
-  const githubChoice = join(directory, "github.json");
+  const githubChoice = join(ledgerRoot(home), head.repository.toLowerCase(), "receipts", `${head.pr}.json`);
   const selected = await readJson<{ walkthrough?: boolean; bodyOnly?: boolean } | undefined>(githubChoice, undefined);
   if (flags.size || selected) {
     const walkthrough = flags.has("--walkthrough") || selected?.walkthrough === true;
     const hash = receiptHash(rendered.section, "");
     const place = (section: string) => keepBody(first.body, placeReceipt(first.body, { head: head.commit, hash, section }, heading));
     const body = place(rendered.section);
-    if (flags.has("--body-only") || !flags.size && selected?.bodyOnly) {
-      await writeJson(githubChoice, { bodyOnly: true });
-      if (items) await recordNotChecked(home, head, items);
+    const bodyOnly = flags.has("--body-only") || !flags.size && selected?.bodyOnly;
+    if (flags.size) await writeJson(githubChoice, bodyOnly ? { bodyOnly } : { walkthrough });
+    if (items) await recordNotChecked(home, head, items);
+    if (bodyOnly) {
       const changed = await update(body);
       await recordReceipt(home, head, `https://github.com/${head.repository}/pull/${head.pr}`);
       return done(changed ? `receipt written at ${short(head.commit)}` : "receipt current");
     }
-    await writeJson(githubChoice, { walkthrough });
-    if (items) await recordNotChecked(home, head, items);
     let published;
     try { published = await publishLedger({ head, pull: first, section: rendered.section, summary, gated, reviews, walkthrough, directory }, context, () => check(first.body)); }
     catch (error) { print(`${(error as Error).message}. Retry or use --body-only to skip uploads.`); return 1; }

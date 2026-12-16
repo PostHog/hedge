@@ -216,7 +216,9 @@ in the PR's Artifacts tab. --walkthrough includes the ledger and adds an interac
 the tested commit and skip the pack publisher. The choice stays with this PR in this proof store. After merge,
 run gate --landed and receipt again on the same head to compare review with deployment evidence. Without a
 GitHub selection, a pack can publish the full receipt. --body-only updates the guarded PR body without uploading
-to any publisher. It stays in effect for this PR until --github or --walkthrough is selected.
+to any publisher. It stays in effect for this PR in this store until --github or --walkthrough is selected.
+Upgrade all receipt writers first. Older clients ignore this choice and may still publish the full receipt.
+Run one writer at a time. A format change cannot cancel a publication already in progress.
 The block sits at the end of the section under the heading the setting pull-requests.receiptHeading names,
 or with that heading at the end of the body. Only a # heading that GitHub shows at the top level of the body starts
 or ends that section, never an underlined one. When the setting changes, the next run moves the block,
