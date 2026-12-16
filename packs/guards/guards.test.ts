@@ -1084,6 +1084,7 @@ describe("the review level guard", () => {
     "hedge proof level $STEP medium; hedge proof review",
     "hedge proof level --repo example/product --pr 9 set medium --reason 'danger area'; hedge proof review --pr 9",
     "hedge proof $STEP; hedge proof level set medium --reason 'danger area'",
+    "hedge proof level --reason '- narrow change' set medium; hedge proof review",
   ])("refuses a level set chained with a review: %s", (command) => {
     expect(refusal(command)).toContain("runs `hedge proof level set` and `hedge proof review`");
   });

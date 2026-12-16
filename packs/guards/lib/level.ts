@@ -14,7 +14,14 @@ function proofWords({ name, args }: Command): string[] | undefined {
 }
 
 const fits = (word: string | undefined, step: RegExp) => word !== undefined && (step.test(word) || builtAtRunTime.test(word));
-const operands = (words: string[]) => words.filter((word, index) => !word.startsWith("-") && !words[index - 1]?.startsWith("-"));
+function operands(words: string[]): string[] {
+  const found: string[] = [];
+  for (let at = 0; at < words.length; at++) {
+    if (words[at]!.startsWith("-")) at++;
+    else found.push(words[at]!);
+  }
+  return found;
+}
 const setsLevel = (words: string[]) => (words[0] === "level" && fits(operands(words.slice(1))[0], /^set$/)) || (fits(words[0], /^level$/) && words[0] !== "level");
 const startsReview = (words: string[]) => fits(words[0], /^review(?:-start)?$/);
 
