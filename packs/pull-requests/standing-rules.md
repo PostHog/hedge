@@ -14,6 +14,14 @@ With the `hedge` CLI, every decision about a pull request's proof and process go
 - When you start a side fix alone, record it as a `scope` decision with `--link <the side fix's thread>`.
 - When the lane ends, record your last decisions, then run `hedge proof gate` on each pull request (`--landed` on a merged one), run `hedge proof receipt` on each pull request after its gate, and send the output of `hedge decision report --pr <owner/repo#n>...` as your final message. Post it once on the lane's ticket or its bottom pull request. The report prints only what the gate saved; a decision recorded after the gate sends you back to the gate. Its end table and the receipt's show the same review rounds, production lines and skipped proofs.
 
+## GitHub pull request artifacts
+
+When the repository uses GitHub's Pull Request Artifacts preview, run `hedge proof receipt --github` after the first gate. Use `--walkthrough` for changes where following a path through the code helps the reviewer. Both publish the Proof ledger on the pull request without a separate host. Keep the proof rows in the body for reviewers without the preview.
+
+The walkthrough reads the title, Problem and Changes from the description. Under a Flow heading, write one bullet per path, such as `- Retry → Find the receipt → Return the first result`. Link the lines to read on GitHub with the full head commit in the URL. Use only material suitable for everyone who can read the pull request.
+
+Run `hedge proof receipt` again after each gate. Use the same proof store, PR checkout and GitHub account. After merge, run `hedge proof gate --landed` and refresh the receipt. Repeat both when you save the post-deploy watch. A merge alone says nothing about the rollout. If GitHub refuses an upload, check the files in the proof store's display directory and retry the receipt. Never use an artifact as input to the gate.
+
 ## Standing rules
 
 A standing rule is a rule I write in the About me part of my profile that decides for me until a date, for example "Accept prod-shape gaps on docs-only pull requests until 2026-11-30."
