@@ -6,6 +6,14 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### A review round finishes after its worktree is gone
+
+- `hedge proof review --wait` finished no round whose worktree was removed
+  after the round started: Git failed with `ENOENT` in the gone directory.
+  When the recorded checkout is gone and every lens is done, the panel now
+  runs its anchor check in the checkout of the command that waits. A
+  lens that `--wait` restarts still runs only in the recorded checkout.
+
 ### The mutation sweep can leave dev-only paths to the live-run
 
 - The new setting `pull-requests.sweepExcludedPaths` takes `owner/name=glob`
