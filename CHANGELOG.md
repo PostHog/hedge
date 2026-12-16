@@ -14,8 +14,8 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   killed mutant before the first final read, while the pull request owes a
   live-run.
 - The refusal lists such hunks as "Hunks covered by live-run (excluded path)",
-  and the gate adds them to its live-run line, so the judge and the receipt
-  show what the sweep skipped.
+  and the gate, the judge and both receipts name them on the live-run. Where
+  the changed hunks cannot be read, the live-run says so instead.
 - While the pull request owes no live-run, such a hunk needs the sweep like
   any other. With no entry for a repository, nothing changes.
 

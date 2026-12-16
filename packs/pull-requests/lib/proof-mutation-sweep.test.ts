@@ -1,6 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { liveRunCoverage } from "./proof-mutation-sweep.ts";
+import { renderSection } from "./proof-receipt.ts";
+import { renderPage } from "./proof-receipt-page.ts";
+import type { ProofSummary } from "./proof.ts";
 import { checkout, clean, cleanFixtures, fakeModel, fixture, graded, noDecisions, reviewJson, verdict, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
@@ -178,4 +182,29 @@ test("a report outside the checkout still reads the gate of a PR whose live-run 
   const report = await pr.decideIn(fixture("hedge-report-elsewhere-"), "report", "--pr", "example/product#42");
 
   expect(report.output).toContain("- Merge example/product#42: its proofs pass, and it waits on your merge word.");
+});
+
+test("both receipts list the hunks a live-run covers for the sweep", async () => {
+  const { pr, reviewed } = await scriptedPr("--kinds", "live-run");
+  fakeModel(pr, "JUDGE", verdict());
+  expect((await pr.hedge("run", "--kind", "live-run", "--", "echo", "parity holds")).code).toBe(0);
+  expect((await sweep(pr, "killed feature.txt:1 by greet.test.ts", "killed src/send.ts:1 by send.test.ts")).code).toBe(0);
+  expect((await finalRead(pr, reviewed)).code).toBe(0);
+  const summary = JSON.parse((await pr.hedge("gate", "--json")).output) as ProofSummary;
+  const display = { lines: {}, screenshots: [] };
+
+  const { section } = renderSection({ summary, gated: true, landed: false, display, notChecked: [], reviews: [], screenshots: [] });
+  const page = renderPage({ summary, title: "Test PR", commits: [], records: [], rounds: [], verdicts: [], display, decisions: [], notChecked: [], notes: {} });
+
+  const covered = "covered by live-run (excluded path): scripts/deep/report.ts:1, scripts/parity.ts:1";
+  expect([section.includes(covered), page.includes(covered)]).toEqual([true, true]);
+});
+
+test("where git cannot read the changed hunks, the live-run coverage says so instead of naming none", () => {
+  const failing = () => ({ code: 128, stdout: "", stderr: "fatal: not a git repository" });
+  const env = { HEDGE_SETTINGS: JSON.stringify({ "pull-requests.sweepExcludedPaths": "example/product=scripts/**" }) };
+
+  const coverage = liveRunCoverage({ repository: "example/product", pr: 42, commit: "a".repeat(40) }, failing, env)(graded("critical"));
+
+  expect(coverage).toEqual({ unread: expect.any(String) });
 });

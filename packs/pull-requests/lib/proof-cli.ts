@@ -341,7 +341,7 @@ counts; a file saved with hedge proof save does not. Until then the read refuses
 covers, and reserves nothing. Later final reads, and a PR that is neither critical nor a one-way door, need no sweep.
 The setting pull-requests.sweepExcludedPaths, as owner/name=glob pairs, leaves the hunks of a matching path to the
 live-run while the PR owes one: the refusal lists them as "Hunks covered by live-run (excluded path)", and the gate's
-live-run line names them. While the PR owes no live-run, such a hunk needs the sweep like any other.
+live-run line and both receipts name them. While the PR owes no live-run, such a hunk needs the sweep like any other.
 mutation-sweep is no kind that hedge proof require owes.
 --wait waits up to 9 minutes for the panel of the unfinished round, the latest round, or --round, and prints each
 lens. Exit 0 when the round is finished, with its findings; 1 when a lens failed; 2 when lenses still run, so run

@@ -6,7 +6,7 @@ import { readPullRequest, type Run } from "./pr-ci.ts";
 import { gradeOf, type Grade } from "./proof-autonomy.ts";
 import { isProductionFile, mergeBase } from "./proof-checkout.ts";
 import { runRecordOf } from "./proof-provenance.ts";
-import { proofDirectory, readOwed, type ProofIdentity } from "./proof.ts";
+import { liveRunCovered, proofDirectory, readOwed, type ProofIdentity, type SweepExclusion } from "./proof.ts";
 
 export const mutationSweepKind = "mutation-sweep";
 export const sweepExclusionSetting = "pull-requests.sweepExcludedPaths";
@@ -38,17 +38,14 @@ export async function requireMutationSweep(home: string, head: ProofIdentity, ru
 ${hunkList(uncovered)}${skipped.length ? `Hunks ${liveRunCovered}:\n${hunkList(skipped)}` : ""}${owesNoLiveRun}Mutate each hunk, run the tests that should catch it, and print one line per killed mutant: "killed <path>:<line> by <test>". For a hunk that no mutant can change, such as a comment, print "equivalent <path>:<line> because <why>". Save that output at HEAD with hedge proof run --kind ${mutationSweepKind} -- <your sweep command>, then run this command again. Only output that hedge proof run captured counts.`);
 }
 
-const liveRunCovered = "covered by live-run (excluded path)";
-
-export const liveRunCoverage = (head: ProofIdentity, run: Run, env: Env) => (body: string) => {
+export const liveRunCoverage = (head: ProofIdentity, run: Run, env: Env) => (body: string): SweepExclusion | undefined => {
   const excluded = sweepReason(gradeOf(body)) ? excludedPaths(head.repository, env) : undefined;
-  const skipped = excluded ? readableHunks(head, run).filter(({ path }) => excluded(path)) : [];
-  return skipped.length ? `${liveRunCovered}: ${skipped.map(hunkName).join(", ")}` : undefined;
+  if (!excluded) return undefined;
+  try {
+    const hunks = changedHunks(head, run).filter(({ path }) => excluded(path)).map(hunkName);
+    return hunks.length ? { hunks } : undefined;
+  } catch (error) { return { unread: (error as Error).message }; }
 };
-
-function readableHunks(head: ProofIdentity, run: Run) {
-  try { return changedHunks(head, run); } catch { return []; }
-}
 
 function excludedPaths(repository: string, env: Env) {
   const globs = (optionalStringSetting(sweepExclusionSetting, env) ?? "").split(",").flatMap((pair) => {
