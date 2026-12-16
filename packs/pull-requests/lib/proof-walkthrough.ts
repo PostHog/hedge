@@ -5,16 +5,17 @@ import { withoutReceipt } from "./proof-receipt.ts";
 const escape = Bun.escapeHTML;
 
 function brief(body: string, source: string) {
-  let heading = "";
   const problem: string[] = [];
   const changes: string[] = [];
   const flow: string[] = [];
+  const sections = new Map([["problem", problem], ["changes", changes], ["flow", flow]]);
+  let section: { level: number; lines: string[] } | undefined;
   const read = new Map<string, string>();
   const sources: [string, string][] = [];
   const block = (text: string) => `<p>${text}<p>`;
   const visible = Bun.markdown.render(withoutReceipt(body), {
     text: escape,
-    heading: text => block(`<h>${text}`),
+    heading: (text, { level }) => block(`<h${level}>${text}`),
     html: () => "", code: () => "", image: () => "", table: () => "", blockquote: () => "",
     paragraph: block, listItem: block,
     link: (label, { href }) => {
@@ -28,10 +29,15 @@ function brief(body: string, source: string) {
       read.set(...sources[Number(index)]!);
       return "";
     }).trim();
-    if (text.startsWith("<h>")) heading = text.slice(3).trim().toLowerCase();
-    else if (text && heading === "problem") problem.push(text);
-    else if (text && heading === "changes") changes.push(text);
-    else if (text && heading === "flow") flow.push(text);
+    const heading = /^<h([1-6])>(.*)$/s.exec(text);
+    if (!heading) {
+      if (text) section?.lines.push(text);
+      continue;
+    }
+    const level = Number(heading[1]);
+    if (section && level > section.level) continue;
+    const lines = sections.get(heading[2]!.trim().toLowerCase());
+    section = lines && { level, lines };
   }
   const stops = changes.map((text, index) => `<li><b>${index + 1}</b><span>${text}</span></li>`).join("");
   const paths = flow.map((line, index) => {

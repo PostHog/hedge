@@ -95,6 +95,44 @@ ${template}` });
   expect(page).toContain("<b>1</b><span>Actual fix</span>");
 });
 
+test("a walkthrough keeps nested headings in their parent section until a peer or higher heading", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "first\n");
+  pr.pullRequestState({ body: `## Problem
+
+### Changes
+Retries lost the sender.
+
+## Changes
+
+### API
+- Keep the original sender.
+
+### UI
+- Show the sender.
+
+## Notes
+Internal draft.
+
+### Flow
+#### Retry
+- Retry → Restore sender
+
+# Appendix
+- Ignore → Appendix
+
+${template}` });
+  const run = await pr.hedge("receipt", "--walkthrough");
+  expect(run.code, run.output).toBe(0);
+  const page = pr.artifacts().at(-1)!.body;
+  expect(page).toContain("<p>Retries lost the sender.");
+  expect(page).toContain("<b>1</b><span>Keep the original sender.</span>");
+  expect(page).toContain("<b>2</b><span>Show the sender.</span>");
+  expect(page).not.toContain("Internal draft.");
+  expect(page).toContain("<span>Restore sender</span>");
+  expect(page).not.toContain("Appendix");
+});
+
 test("a walkthrough keeps linked words in the explanation and path", async () => {
   const pr = await checkout();
   const commit = await pr.commit("feature.txt", "first\n");
