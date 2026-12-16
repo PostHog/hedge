@@ -643,7 +643,7 @@ code and the reason. The gate's lines and hedge decision report come from the sa
         throw waited?.failedRead ? new Error(message) : error;
       }
       if (unshared?.failed) gate = unsharedGate(gate, `${gate.reason}. --wait did not wait: the decision ledger may not have taken the failure (${unshared.error})`);
-      const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, landed, { ...onEnd, ...heldGaps(gate) }, gate.judged);
+      const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, landed, { ...onEnd, ...heldGaps(gate) }, gate.judged, gate.pull);
       if (gate.code === 0 && sharing?.failed) gate = unsharedGate(gate, `the gate passed, but its pass is not shared (${sharing.error}), and the merge gate counts only shared passes`);
       const shared = sharing?.line;
       const waitLine = waited?.failedRead ? `ci: --wait stopped early at a failed read of GitHub: ${waited.failedRead}` : undefined;
@@ -1501,9 +1501,9 @@ function unsharedGate(gate: FinalGate, reason: string): FinalGate {
   return { ...gate, code: 1, reason, summary: { ...gate.summary, code: 1 }, verdict: `gate: fail (exit 1): ${reason}. Fix the ledger's reach, such as the fetch of the profile repo, then run the gate again` };
 }
 
-async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, landed: boolean, held: { onEnd?: true; agentGaps?: string[]; seenGaps?: string[] } = {}, judged?: string[]): Promise<Shared | undefined> {
+async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, landed: boolean, held: { onEnd?: true; agentGaps?: string[]; seenGaps?: string[] } = {}, judged?: string[], pull?: PullRequest): Promise<Shared | undefined> {
   try {
-    const event: LedgerEvent = { type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), landed, ...passed ? { engineVersion: gateEngineVersion, ...held } : {} };
+    const event: LedgerEvent = { type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), landed, ...pull?.base ? { base: pull.base } : {}, ...passed ? { engineVersion: gateEngineVersion, ...held } : {} };
     const ledger = ledgerOf(context);
     if (passed && ledger.publish) {
       const published = await ledger.publish(event, judged ?? []);
