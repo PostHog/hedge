@@ -385,20 +385,15 @@ function mcpIntent(tool: string, input: Record<string, unknown>): MergeIntent {
 }
 
 const hedgeCommand = (name: string) => new RegExp(`(?:^|/)${name}(?:\\.[cm]?[jt]s)?$`);
-const builtLater = /[$`*?[{~]/;
-const hedgeExecutable = hedgeCommand("(?:hedge|fleet)");
-const scriptPath = /\.[cm]?[jt]s$/;
-const anywhere = () => true;
-// A gate runs only when the call's own command runs hedge code: hedge, a JS runtime or xargs, a script, or a name built at run time. `echo hedge proof gate` only prints.
-const codeRunner = /(?:^|\/)(?:bunx?|node|deno|tsx|npx|xargs)$/;
-const atCommand = (words: string[]) => [hedgeExecutable, codeRunner, scriptPath, builtLater].some((runner) => runner.test(words[0]!));
-const runsHedge = (command: RegExp, verbs: RegExp, at: (words: string[], index: number) => boolean = anywhere) => (found: Command) => [found.name, ...found.args].some((word, index, words) => {
+const runsHedge = (command: RegExp, verbs: RegExp) => (found: Command) => [found.name, ...found.args].some((word, index, words) => {
   const next = words[index + 1] ?? "";
-  return at(words, index) && ((command.test(word) && (verbs.test(next) || builtLater.test(next))) || (builtLater.test(word) && verbs.test(next)));
+  return (command.test(word) && (verbs.test(next) || /[$`*?[{~]/.test(next))) || (/[$`*?[{~]/.test(word) && verbs.test(next));
 });
 const decides = (verbs: RegExp) => runsHedge(hedgeCommand("decision"), verbs);
 const writesDecision = decides(/^(?:record|void|reverse)$/);
-const runsGate = runsHedge(hedgeCommand("proof"), /^gate$/, atCommand);
+// Any `proof gate` pair in the call counts, even printed text such as `echo proof gate`: a false refusal costs one split call, while
+// narrower matches missed gates run through variables, `find -exec` or other launchers.
+const runsGate = runsHedge(hedgeCommand("proof"), /^gate$/);
 const runsAround = (found: Command) => decides(/^(?:void|reverse)$/)(found) || [found.name, ...found.args].some((word) => /[$`]/.test(found.name) && /^(?:merge|void|reverse)$/.test(word));
 
 const namesMergeIn = (command: string) => (/\bgh\b/.test(command) && /\bmerge\b/i.test(command)) || /pulls\/[^/\s]+\/merge/i.test(command) || graphqlMerge.test(command) || restMerge.test(command);

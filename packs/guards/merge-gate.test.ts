@@ -50,14 +50,11 @@ describe("which calls enqueue or merge", () => {
       `hedge proof $STEP && ${merging(9, "example/product")}`,
       `bun "$PROOF" gate; ${merging(9, "example/product")}`,
       `timeout 600 hedge proof gate; ${merging(9, "example/product")}`,
+      `find . -name proof.ts -exec bun {} gate \\; ; ${merging(9, "example/product")}`,
+      `find /engine -exec hedge proof gate \\; ; ${merging(9, "example/product")}`,
+      `echo Completed proof gate; ${merging(9, "example/product")}`,
     ]) expect(bash(command).refusal).toBe(batchReason);
     expect(bash("hedge proof gate --repo example/product --pr 9 && gh pr view 9 --repo example/product").refusal).toBeUndefined();
-    for (const command of [
-      `echo Completed proof gate; ${merging(9, "example/product")}`,
-      `git diff --quiet -- proof gate && ${merging(9, "example/product")}`,
-      `echo hedge proof gate; ${merging(9, "example/product")}`,
-      `printf '%s\\n' proof.ts gate; ${merging(9, "example/product")}`,
-    ]) expect(bash(command)).toEqual({ targets: [target("example/product", 9)] });
     expect(bash("hedge proof gate --json | gh pr comment 9 --repo example/product --body-file -")).toEqual({ targets: [], refusal: batchReason, unreadOnly: true });
   });
 
