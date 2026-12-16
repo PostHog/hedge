@@ -25,8 +25,8 @@ which level is on.
   answer only when the owner asked you to answer in Slack, or after the owner
   said yes to the text.
 - `live`: update one status message at each meaningful step. Leave step
-  reactions off. Use `--keep-status` for an interim reply when a question
-  or milestone needs attention.
+  reactions off. Send a short interim reply only for a question or milestone
+  worth notifying people about.
 
 At `live`, end each turn with one new thread reply so Slack can notify
 followers. Run `hedge slack-reply` without `status`, `edit` or `--keep-status`.
@@ -112,9 +112,8 @@ Otherwise the first status posts it. The router takes one
 edit every 5 seconds and 120 edits per status message, so update it at
 meaningful steps only. On a follow-up, start a fresh status with the new
 token and use that token for the rest of the turn. Leave earlier replies
-alone. Once Slack confirms the final reply, Hedge removes only this turn's
-status. If the prompt says the router keeps the status, mark it complete
-after confirmation.
+alone. If the prompt says the router keeps the status, mark it complete
+after Slack confirms the reply.
 
 Unmute Hedge in the thread:
 

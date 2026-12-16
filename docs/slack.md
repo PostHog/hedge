@@ -1067,19 +1067,25 @@ hedge set slack.verbosity=updates
   the prompt because the status message carries progress. When the trigger
   starts a new T3 thread from a mention or a reaction, it posts that status
   message itself first, as `:hourglass_flowing_sand: Working on it...`, so the
-  Slack thread shows at once that work started. On a follow-up, the agent
-  starts a fresh status with the new token and edits it as it works.
+  Slack thread shows at once that work started. Each later follow-up mark gets
+  its own status key so it starts a fresh status beneath that follow-up instead
+  of reusing an earlier mark's status. The thread's own statuses edit that same
+  message. Posting a reply with `hedge slack-reply` deletes that mark's live
+  status message best-effort once Slack confirms the reply, and marks the
+  status row `retired` so no later status for that mark reposts below the reply;
+  pass `--keep-status` to keep the live status open on an interim reply while
+  work continues.
 
   Each turn ends with a new thread reply so Slack can notify followers.
   The agent posts the full answer if you asked it to answer in Slack or
-  approved the text. Otherwise it posts a short outcome starting with `:white_check_mark:`
-  when done or `:warning:` when blocked. Once Slack confirms the reply, the
-  router tries to delete only that turn's status. Earlier replies stay in
-  the thread. A failed or unconfirmed post leaves the status in place.
-  Use `--keep-status` for interim replies while work continues. On older
-  routers without `statusRetire`, the agent marks the status complete
-  after Slack confirms the reply.
+  approved the text. Otherwise it posts a short outcome starting with
+  `:white_check_mark:` when done or `:warning:` when blocked. A failed or
+  unconfirmed post leaves the status in place. Earlier replies stay in
+  the thread. When the router does not support `statusRetire` yet, the hub
+  drops `retireStatusKey` and the agent marks the status complete after
+  Slack confirms the reply.
 
+  On a follow-up, the agent starts its own status when it begins work.
   A capture starts no status. When the router refuses the
   first status, such as for a muted thread or a rate limit, the trigger logs
   the error code and starts the T3 thread anyway, and the prompt says that
