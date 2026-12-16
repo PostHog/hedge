@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { runIn } from "./pr-ci.ts";
 import { liveRunCoverage } from "./proof-mutation-sweep.ts";
 import { renderSection } from "./proof-receipt.ts";
 import { renderPage } from "./proof-receipt-page.ts";
@@ -184,8 +185,9 @@ test("a report outside the checkout still reads the gate of a PR whose live-run 
   expect(report.output).toContain("- Merge example/product#42: its proofs pass, and it waits on your merge word.");
 });
 
-test("both receipts list the hunks a live-run covers for the sweep", async () => {
+async function sweepReceipt(path: string) {
   const { pr, reviewed } = await scriptedPr("--kinds", "live-run");
+  await pr.commit(path, "report\n".repeat(1000));
   fakeModel(pr, "JUDGE", verdict());
   expect((await pr.hedge("run", "--kind", "live-run", "--", "echo", "parity holds")).code).toBe(0);
   expect((await sweep(pr, "killed feature.txt:1 by greet.test.ts", "killed src/send.ts:1 by send.test.ts")).code).toBe(0);
@@ -193,18 +195,30 @@ test("both receipts list the hunks a live-run covers for the sweep", async () =>
   const summary = JSON.parse((await pr.hedge("gate", "--json")).output) as ProofSummary;
   const display = { lines: {}, screenshots: [] };
 
-  const { section } = renderSection({ summary, gated: true, landed: false, display, notChecked: [], reviews: [], screenshots: [] });
+  return { summary, gated: true, landed: false, display, notChecked: [], reviews: [], screenshots: [] };
+}
+
+test("both receipts list excluded hunks even when the line range reaches four digits", async () => {
+  const receipt = await sweepReceipt("scripts/deep/report.ts");
+  const { summary, display } = receipt;
+  const { section } = renderSection(receipt);
   const page = renderPage({ summary, title: "Test PR", commits: [], records: [], rounds: [], verdicts: [], display, decisions: [], notChecked: [], notes: {} });
 
-  const covered = "covered by live-run (excluded path): scripts/deep/report.ts:1, scripts/parity.ts:1";
+  const covered = "covered by live-run (excluded path): scripts/deep/report.ts:1-1000, scripts/parity.ts:1";
   expect([section.includes(covered), page.includes(covered)]).toEqual([true, true]);
 });
 
-test("where git cannot read the changed hunks, the live-run coverage says so instead of naming none", () => {
-  const failing = () => ({ code: 128, stdout: "", stderr: "fatal: not a git repository" });
-  const env = { HEDGE_SETTINGS: JSON.stringify({ "pull-requests.sweepExcludedPaths": "example/product=scripts/**" }) };
+test("the PR receipt still checks the excluded file name for production figures", async () => {
+  const receipt = await sweepReceipt("scripts/report-1234.ts");
+  expect(() => renderSection(receipt)).toThrow("the excluded paths of live-run looks like a production figure");
+});
 
-  const coverage = liveRunCoverage({ repository: "example/product", pr: 42, commit: "a".repeat(40) }, failing, env)(graded("critical"));
+test("where git cannot read the changed hunks, the live-run coverage says so instead of naming none", async () => {
+  const pr = await checkout();
+  excluding(pr, "example/product=scripts/**");
+  const outside = runIn(fixture("hedge-no-checkout-"), pr.env);
 
-  expect(coverage).toEqual({ unread: expect.any(String) });
+  const coverage = liveRunCoverage({ repository: "example/product", pr: 42, commit: await pr.git("rev-parse", "HEAD") }, outside, pr.env)(graded("critical"));
+
+  expect(coverage).toEqual({ unread: expect.stringContaining("no remote of this checkout points at example/product") });
 });
