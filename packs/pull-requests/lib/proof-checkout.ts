@@ -26,12 +26,13 @@ function baseFork(identity: ProofIdentity, run: Run, read?: PullReader) {
   const base = pullRequestDetails(identity, run, read).baseRefName;
   const remotes = remotesOf(identity.repository, run);
   const fresh = remotes.filter((remote) => run(["git", "fetch", ...baseOnly, remote, `+refs/heads/${base}:refs/remotes/${remote}/${base}`]).code === 0);
-  const now = fresh.length ? run(["git", "merge-base", identity.commit, ...fresh.map((remote) => `refs/remotes/${remote}/${base}`)]) : undefined;
-  if (now?.code === 0) return { commit: now.stdout.trim(), fetched: true };
+  const fetchedTips = fresh.map((remote) => `refs/remotes/${remote}/${base}`);
+  const now = fresh.length ? run(["git", "merge-base", identity.commit, ...fetchedTips]) : undefined;
+  if (now?.code === 0) return { commit: now.stdout.trim(), fetchedTips };
   const found = () => {
     for (const remote of remotes) {
       const result = run(["git", "merge-base", `refs/remotes/${remote}/${base}`, identity.commit]);
-      if (result.code === 0) return { commit: result.stdout.trim(), fetched: false };
+      if (result.code === 0) return { commit: result.stdout.trim(), fetchedTips: [] };
     }
     return undefined;
   };
@@ -48,9 +49,9 @@ function baseFork(identity: ProofIdentity, run: Run, read?: PullReader) {
 
 export function baseDrift(identity: ProofIdentity, run: Run) {
   const fork = baseFork(identity, run);
-  const tips = baseRefs(identity, run).filter((ref) => run(["git", "rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).code === 0);
-  const newestCachedFork = !fork.fetched && tips.length ? run(["git", "merge-base", identity.commit, ...tips]) : undefined;
-  const ours = new Set(changedFiles(newestCachedFork?.code === 0 ? newestCachedFork.stdout.trim() : fork.commit, identity.commit, run));
+  const tips = fork.fetchedTips.length ? fork.fetchedTips : baseRefs(identity, run).filter((ref) => run(["git", "rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).code === 0);
+  const newestFork = tips.length ? run(["git", "merge-base", identity.commit, ...tips]) : undefined;
+  const ours = new Set(changedFiles(newestFork?.code === 0 ? newestFork.stdout.trim() : fork.commit, identity.commit, run));
   const files = [...new Set(tips.flatMap((tip) => changedFiles(identity.commit, tip, run)))].filter((file) => ours.has(file)).sort();
   const counted = files.length ? run(["git", "rev-list", "--count", ...tips, `^${identity.commit}`, "--", ...files.map((file) => `:(top,literal)${file}`)]) : undefined;
   if (counted && counted.code !== 0) throw new Error(`Cannot count the base commits that change ${files.join(", ")} (${counted.stderr.trim()})`);
