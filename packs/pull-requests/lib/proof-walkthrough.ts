@@ -2,7 +2,7 @@ import type { PullRequest } from "./pr-ci.ts";
 import type { ProofIdentity } from "./proof.ts";
 import { withoutReceipt } from "./proof-receipt.ts";
 
-const escape = (text: string) => Bun.escapeHTML(text);
+const escape = Bun.escapeHTML;
 
 function brief(body: string, source: string) {
   let heading = "";
@@ -12,7 +12,7 @@ function brief(body: string, source: string) {
   const read = new Map<string, string>();
   const collect = (text: string) => {
     const lines = heading === "problem" ? problem : heading === "changes" ? changes : heading === "flow" ? flow : undefined;
-    if (text.trim() && lines && lines.length < 4) lines.push(escape(text.trim().slice(0, 360)));
+    if (text.trim() && lines) lines.push(escape(text.trim()));
     return "";
   };
   Bun.markdown.render(withoutReceipt(body), {
@@ -20,7 +20,7 @@ function brief(body: string, source: string) {
     html: () => "", code: () => "", image: () => "", table: () => "", blockquote: () => "",
     paragraph: collect, listItem: collect,
     link: (label, { href }) => {
-      if (href.startsWith(source) && read.size < 4) {
+      if (href.startsWith(source)) {
         read.set(href, label);
         return "";
       }
@@ -42,6 +42,8 @@ function brief(body: string, source: string) {
 }
 
 function proof(markdown: string, repo: string) {
+  const columns: string[] = [];
+  let cell = 0;
   return Bun.markdown.render(markdown, {
     text: text => escape(text.replace(/(✅|❌) /g, "")), html: () => "", image: () => "",
     link: (label, { href }) => href.startsWith(repo + "/") ? `<a href="${escape(href)}">${label} ↗</a>` : label,
@@ -49,10 +51,10 @@ function proof(markdown: string, repo: string) {
     paragraph: text => `<p>${text}</p>`,
     codespan: text => `<code>${text}</code>`,
     strong: text => `<strong>${text}</strong>`,
-    table: text => `<div class="scroll"><table>${text}</table></div>`,
+    table: text => { columns.length = cell = 0; return `<div class="scroll"><table>${text}</table></div>`; },
     tr: text => `<tr>${text}</tr>`,
-    th: text => `<th>${text}</th>`,
-    td: text => `<td>${text}</td>`,
+    th: text => { columns.push(text); return `<th>${text}</th>`; },
+    td: text => `<td data-label="${escape(columns[cell++ % columns.length] ?? "")}">${text ? `<span>${text}</span>` : ""}</td>`,
     list: text => `<ul>${text}</ul>`,
     listItem: text => `<li>${text}</li>`,
   });
@@ -76,6 +78,7 @@ ul li{display:block;border-left:3px solid var(--blue);padding-left:12px}
 .scroll{overflow-x:auto;margin:12px 0;border:1px solid var(--line);border-radius:8px}
 table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;vertical-align:top;padding:9px;min-width:95px}td{border-top:1px solid var(--line)}th{color:var(--muted)}code{font:13px ui-monospace,monospace}
 .switch{margin-top:18px;border-bottom:1px solid var(--line)}label{padding:8px 4px;color:var(--muted)}
+@media(max-width:560px){tr:first-child,td:empty{display:none}tr{display:block;padding:8px}tr+tr{border-top:1px solid var(--line)}td{display:grid;grid-template-columns:32% 1fr;gap:6px;border:0;padding:3px}td:before{content:attr(data-label);color:var(--muted)}}
 input{position:absolute;opacity:0;width:1px;height:1px}input:focus-visible+label{outline:2px solid var(--blue)}
 input:checked+label{border-bottom:3px solid var(--blue);color:var(--blue)}
 main:has(#review:checked) .current,main:has(#latest:checked) .review{display:none}

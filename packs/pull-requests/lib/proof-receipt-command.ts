@@ -91,19 +91,21 @@ export async function runReceipt(head: ProofIdentity, items: string[] | undefine
     return true;
   };
   const directory = join(prDirectory(home, head), displayEntry);
-  const native = join(directory, "github.json");
-  const selected = await readJson<{ walkthrough: boolean } | undefined>(native, undefined);
-  if (flags.size || selected) {
+  const githubChoice = join(directory, "github.json");
+  const selected = await readJson<{ walkthrough: boolean } | undefined>(githubChoice, undefined);
+  if (flags.has("--github") || flags.has("--walkthrough") || selected) {
     const walkthrough = flags.has("--walkthrough") || selected?.walkthrough === true;
     const hash = receiptHash(rendered.section, "");
     const place = (section: string) => keepBody(first.body, placeReceipt(first.body, { head: head.commit, hash, section }, heading));
     place(rendered.section);
-    await writeJson(native, { walkthrough });
+    await writeJson(githubChoice, { walkthrough });
     if (items) await recordNotChecked(home, head, items);
-    const { url, links } = await publishLedger({ head, pull: first, section: rendered.section, summary, gated, reviews, walkthrough, directory }, context, () => check(first.body));
-    const changed = await update(place(`${rendered.section}\n${links}`));
-    await recordReceipt(home, head, url);
-    return done(changed ? `receipt written at ${short(head.commit)}: ${url}` : "receipt current");
+    let published;
+    try { published = await publishLedger({ head, pull: first, section: rendered.section, summary, gated, reviews, walkthrough, directory }, context, () => check(first.body)); }
+    catch (error) { print((error as Error).message); return 1; }
+    const changed = await update(place(`${rendered.section}\n\n${published.links}`));
+    await recordReceipt(home, head, published.url);
+    return done(changed ? `receipt written at ${short(head.commit)}: ${published.url}` : "receipt current");
   }
   const title = `Proof receipt: ${head.repository}#${head.pr}`;
   const publish = handlerPublisher(env);

@@ -6,8 +6,8 @@ import { readJson, writeJson, type ProofIdentity, type ProofSummary } from "./pr
 import { at, guardField, type ReceiptReview } from "./proof-receipt.ts";
 import { renderWalkthrough } from "./proof-walkthrough.ts";
 
-type Document = { name: string; type: "generic" | "embedded_html"; body: string };
-type Artifact = Document & { number: number; commit_oid: string; creator: { id: number } };
+type ArtifactDocument = { name: string; type: "generic" | "embedded_html"; body: string };
+type Artifact = ArtifactDocument & { number: number; commit_oid: string; creator: { id: number } };
 type Context = { run: Run; print: (line: string) => void };
 
 function publishTo(head: ProofIdentity, run: Run) {
@@ -21,7 +21,7 @@ function publishTo(head: ProofIdentity, run: Run) {
     return (JSON.parse(answer.stdout) as Artifact[][]).flat();
   }
   let artifacts = list();
-  return async ({ name, body, type }: Document) => {
+  return async ({ name, body, type }: ArtifactDocument) => {
     const matches = () => artifacts.filter(item => item.name === name);
     const existing = matches()[0];
     if (matches().length > 1 || existing && (existing.creator.id !== owner || existing.type !== type)) {
@@ -33,13 +33,12 @@ function publishTo(head: ProofIdentity, run: Run) {
       try {
         const input = join(temp, "report.json");
         await writeFile(input, JSON.stringify({ type, body, commit_oid: head.commit }), { mode: 0o600 });
-        const result = run(["gh", "api", `${endpoint}/${encodeURIComponent(name)}`, "--method", "PUT", "--silent", "--input", input]);
+        run(["gh", "api", `${endpoint}/${encodeURIComponent(name)}`, "--method", "PUT", "--silent", "--input", input]);
         artifacts = list();
-        if (result.code && !verified(matches()[0])) throw new Error(`GitHub did not confirm ${name}. Check write access and retry the receipt`);
       } finally { await rm(temp, { recursive: true, force: true }); }
     }
     const [item] = matches();
-    if (!item || matches().length !== 1 || !verified(item) || !Number.isSafeInteger(item.number) || item.number < 1) throw new Error(`GitHub returned a different ${name}. Run the receipt again`);
+    if (!item || matches().length !== 1 || !verified(item) || !Number.isSafeInteger(item.number) || item.number < 1) throw new Error(`GitHub did not confirm ${name}. Check write access and retry the receipt`);
     return `https://github.com/${head.repository}/pull/${head.pr}/artifacts/${item.number}`;
   };
 }
@@ -67,7 +66,7 @@ export async function publishLedger(report: Report, context: Context, check: () 
   const current = [`## ${phase}`, status, section, "### Review rounds", rounds.join("\n") || "No finished review."].join("\n\n");
   const prior = review ?? "## At review\n\nNo pre-merge receipt was saved here for this commit.";
   const body = [`# Proof ledger · ${head.repository}#${head.pr}`, head.commit, current, ...landed ? [prior] : []].join("\n\n");
-  const docs: Document[] = [{ name: "Proof ledger", type: "generic", body }];
+  const docs: ArtifactDocument[] = [{ name: "Proof ledger", type: "generic", body }];
   if (walkthrough) docs.push({ name: "Walkthrough", type: "embedded_html", body: renderWalkthrough(pull, head, current, landed ? prior : undefined) });
   for (const doc of docs) {
     const file = join(directory, doc.type === "generic" ? "proof-ledger.md" : "walkthrough.html");
@@ -75,14 +74,13 @@ export async function publishLedger(report: Report, context: Context, check: () 
     context.print(`${doc.name}: ${file}`);
   }
   const publish = publishTo(head, context.run);
-  const links = [];
-  let url = "";
+  const links = new Map<string, string>();
   for (const doc of docs) {
     check();
-    url = await publish(doc);
-    links.unshift(`[${doc.name}](${url})`);
+    const url = await publish(doc);
+    links.set(doc.name, url);
     context.print(`${doc.name}: ${url}`);
   }
   if (!landed) await writeJson(snapshot, current);
-  return { url, links: links.join(" · ") };
+  return { url: links.get("Proof ledger")!, links: [...links].map(([name, url]) => `[${name}](${url})`).join(" · ") };
 }

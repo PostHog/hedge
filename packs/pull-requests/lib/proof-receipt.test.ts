@@ -75,16 +75,17 @@ test("a code tour links to this revision, escapes the author's text, and never c
 test("a partial upload retries only the walkthrough and refuses a different publisher after a push", async () => {
   const { pr, head } = await provedPr();
   pr.githubFault("tour-error", "write failed");
-  await expect(pr.hedge("receipt", "--walkthrough")).rejects.toThrow("GitHub did not confirm Walkthrough");
+  expect((await pr.hedge("receipt", "--walkthrough")).output).toContain("GitHub did not confirm Walkthrough");
   expect(pr.githubBody()).toBe(template);
   pr.githubFault("tour-error", undefined);
   expect((await pr.hedge("receipt")).code).toBe(0);
   expect(pr.artifacts().map(doc => doc.name)).toEqual(["Proof ledger", "Walkthrough"]);
   expect(pr.artifacts()[1]!.body).toContain(`href="https://github.com/example/product/commit/${head}"`);
   expect(pr.artifacts()[1]!.body).not.toContain("48,213");
+  expect((await pr.hedge("gate", "--json")).output).toContain("https://github.com/example/product/pull/42/artifacts/4");
   await pr.commit("feature.txt", "updated\n");
   pr.env.HEDGE_TEST_ACTOR = "19";
-  await expect(pr.hedge("receipt")).rejects.toThrow("Check its publisher");
+  expect((await pr.hedge("receipt")).output).toContain("Check its publisher");
   expect(pr.artifacts()).toHaveLength(2);
 });
 
@@ -92,8 +93,11 @@ test("an unavailable preview leaves the ledger on disk without a link, a PR edit
   const { pr } = await provedPr();
   const external = publisher(pr);
   pr.githubFault("artifacts-error", "unavailable");
-  await expect(pr.hedge("receipt", "--github")).rejects.toThrow("Cannot read PR artifacts");
-  expect(readFileSync(join(pr.pullRequest, "display", "proof-ledger.md"), "utf8")).toContain("Delivered in one attempt");
+  const failure = await pr.hedge("receipt", "--github");
+  expect(failure.code).toBe(1);
+  expect(failure.output).toContain("Cannot read PR artifacts");
+  const file = /^Proof ledger: (.*\.md)$/m.exec(failure.output)![1]!;
+  expect(readFileSync(file, "utf8")).toContain("Delivered in one attempt");
   expect(pr.githubBody()).toBe(template);
   expect(pr.artifacts()).toEqual([]);
   expect(external.requests()).toEqual([]);
@@ -117,8 +121,9 @@ test("the GitHub walkthrough keeps the review beside observed post-merge proof, 
   expect(html.body).toContain("pending until the PR lands");
   expect(pr.githubBody()).toContain("[Walkthrough](https://github.com/example/product/pull/42/artifacts/5)");
   pr.pullRequestState({ merged: true });
-  expect((await pr.hedge("receipt")).code).toBe(0);
-  expect(pr.artifacts().at(-1)!.body).toContain("missing");
+  expect((await pr.hedge("receipt", "--github")).code).toBe(0);
+  expect(pr.artifacts().at(-2)!.body).toContain("| post-deploy-watch | no evidence | missing |");
+  expect(pr.artifacts().at(-1)!.name).toBe("Walkthrough");
   writeFileSync(join(pr.repository, "watch.log"), "observed\n");
   await pr.hedge("save", "--kind", "post-deploy-watch", "--ran", "Checked the rollout", "--result", "Greeting visible", "watch.log");
   expect((await pr.hedge("receipt", "--not-checked", "Tablet")).code).toBe(0);
