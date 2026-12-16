@@ -92,8 +92,8 @@ function withLegacyView(settings: Record<string, unknown>) {
 
 const t3Slug = (value: unknown) => typeof value === "string" && value.length <= 64 && /^[a-zA-Z][a-zA-Z0-9_-]*$/.test(value);
 
-function asT3StoresInstance({ driver, displayName, accentColor, environment, enabled, config }: Record<string, unknown>) {
-  const known = Object.fromEntries(Object.entries({ driver, displayName, accentColor, environment, enabled, config }).filter(([, value]) => value !== undefined));
+function asT3StoresInstance({ driver, displayName, accentColor, usageAccess, environment, enabled, config }: Record<string, unknown>) {
+  const known = Object.fromEntries(Object.entries({ driver, displayName, accentColor, usageAccess, environment, enabled, config }).filter(([, value]) => value !== undefined));
   if (typeof config !== "object" || config === null || typeof (config as { enabled?: unknown }).enabled !== "boolean") return known;
   const { enabled: configEnabled, ...rest } = config as Record<string, unknown>;
   return { ...known, enabled: enabled === false || configEnabled === false ? false : (enabled ?? configEnabled), config: rest };
@@ -636,6 +636,19 @@ describe("T3 provider instances", () => {
     expect(instancesOf(server)).toEqual({ claudeAgent: recovered, antigravity, muse: museOn });
   });
 
+  test("keeps owning an instance the person named or let T3 read usage for, and keeps those fields when the pack changes it", async () => {
+    const home = temp.make("home-");
+    const { server, adapter } = setup();
+    await apply(plan("linux", [agy]), { home, adapters: [adapter] });
+    const shown = { displayName: "Gemini", accentColor: "#4285f4", usageAccess: "allowed" };
+    server.state.settings.providerInstances = { antigravity: { ...instance(home, "antigravity", "agy"), ...shown } };
+    expect(await check(plan("linux", [agy]), { home, adapters: [adapter] })).toMatchObject({ ok: true, findings: [] });
+    expect(await apply(plan("linux", [agy]), { home, adapters: [adapter] })).toMatchObject({ ok: true, actions: [], findings: [] });
+    const moved = entry("providerInstances.antigravity", { driver: "antigravity", enabled: true, config: { binaryPath: "~/.local/bin/agy2" } }, "agents");
+    expect(await apply(plan("linux", [moved]), { home, adapters: [adapter] })).toMatchObject({ ok: true, actions: [{ target: "t3 settings", operation: "replace", reason: "set providerInstances.antigravity" }], findings: [] });
+    expect(instancesOf(server).antigravity).toEqual({ ...instance(home, "antigravity", "agy2"), ...shown });
+  });
+
   test("leaves an instance that leaves the plan as it is in T3, and sets nothing when its pack comes back", async () => {
     const home = temp.make("home-");
     const { server, adapter } = setup({ settings: { providerInstances: { claudeAgent: recovered } } });
@@ -666,7 +679,7 @@ describe("T3 provider instances", () => {
     expect(await apply(plan("linux", [agy]), { home, adapters: [adapter] })).toMatchObject({ ok: true, findings: [] });
     expect(instancesOf(server).antigravity).toEqual(on);
 
-    const edited = { ...on, displayName: "Mine" };
+    const edited = { ...on, config: { binaryPath: "/opt/agy" } };
     server.state.settings.providerInstances = { antigravity: edited };
     await apply(held, { home, adapters: [adapter] });
     expect(instancesOf(server).antigravity).toEqual({ ...edited, enabled: false });
@@ -808,9 +821,10 @@ describe("T3 provider instances", () => {
     await apply(plan("linux", [agy, muse]), { home, adapters: [adapter] });
     const instances = instancesOf(server);
     instances.antigravity = { ...instances.antigravity, enabled: false };
-    instances.muse = { ...instances.muse, displayName: "Muse" };
+    instances.muse = { ...instances.muse, config: { ...(instances.muse!.config as object), args: "--verbose" } };
     const report = await apply(plan("linux", [agy, muse]), { home, adapters: [adapter] });
-    expect(instancesOf(server)).toEqual({ antigravity: instance(home, "antigravity", "agy", false), muse: { ...instance(home, "muse", "muse"), displayName: "Muse" } });
+    const museMine = instance(home, "muse", "muse");
+    expect(instancesOf(server)).toEqual({ antigravity: instance(home, "antigravity", "agy", false), muse: { ...museMine, config: { ...museMine.config, args: "--verbose" } } });
     expect(report.findings).toContainEqual({ id: `kept:${settingsFile}`, pack: "engine", say: `Kept your providerInstances.antigravity, providerInstances.muse in ${settingsFile}. Run hedge apply --adopt ${settingsFile} to take Hedge's value.` });
   });
 
@@ -1153,7 +1167,7 @@ describe("T3 project scripts", () => {
     expect((refusedServer.server.state.settings.providerInstances as Record<string, unknown>).muse).toEqual(editedMuse);
     const reuseServer = setup({ settings: { providerInstances: { muse: editedMuse }, projectSettingsOverrides: { "proj-1": { providerInstances: { muse: { enabled: true } } } } } });
     expect((await apply(replaced, { home: reuseHome, adapters: [reuseServer.adapter] })).ok).toBe(true);
-    expect((reuseServer.server.state.settings.providerInstances as Record<string, unknown>).muse).toEqual(replacementMuse);
+    expect((reuseServer.server.state.settings.providerInstances as Record<string, unknown>).muse).toEqual({ ...replacementMuse, displayName: "Custom" });
     expect(reuseServer.server.state.settings.projectSettingsOverrides).toEqual({ "proj-1": { providerInstances: { muse: { enabled: false } } } });
 
     const retiredHome = temp.make("home-");

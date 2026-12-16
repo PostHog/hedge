@@ -5,6 +5,22 @@ export type Reconciled = { document: Document; record: Field[]; applied: Field[]
 export const isProviderInstance = (path: string[]) => path.length === 2 && path[0] === "providerInstances";
 export const isProjectProviderOverride = (path: string[]) => path.length === 4 && path[0] === "projectSettingsOverrides" && path[2] === "providerInstances";
 
+/** Fields of a provider instance that the person sets in T3 Code's UI: its name, its colour, and whether T3 may read its usage. T3 Code leaves them out when it compares instances, so Hedge compares and keeps them only when the profile sets them. */
+const presentation = ["displayName", "accentColor", "usageAccess"] as const;
+
+const presentationOf = (live: unknown, wanted: unknown): Document =>
+  isDocument(live) && isDocument(wanted) ? Object.fromEntries(presentation.filter((key) => !(key in wanted) && key in live).map((key) => [key, live[key]])) : {};
+
+/** Whether a live instance is the wanted one, apart from the presentation fields the wanted one leaves out. */
+export function sameInstance(live: unknown, wanted: unknown): boolean {
+  if (!isDocument(live) || !isDocument(wanted)) return same(live, wanted);
+  const own = presentationOf(live, wanted);
+  return same(Object.fromEntries(Object.entries(live).filter(([key]) => !(key in own))), wanted);
+}
+
+/** The instance Hedge writes: the wanted one, with the person's presentation fields that it leaves out. */
+const instanceToWrite = (live: unknown, wanted: unknown) => (isDocument(wanted) ? { ...wanted, ...presentationOf(live, wanted) } : wanted);
+
 function hasEnabledProjectOverride(document: Document, id: string): boolean {
   const overrides = document.projectSettingsOverrides;
   if (!isDocument(overrides)) return false;
@@ -31,7 +47,7 @@ function disableProjectOverrides(document: Document, field: Field, result: Recon
 const name = (field: Field) => field.path.join(".");
 
 export function reconcileKeys(current: Document, previous: Field[], wanted: Field[], options: { adopt: boolean; outage: boolean; released?: (pack: string | undefined) => boolean; matches?: (actual: unknown, wanted: unknown) => boolean }): Reconciled {
-  const matchesOf = (field: Field) => (isProviderInstance(field.path) ? same : (options.matches ?? same));
+  const matchesOf = (field: Field) => (isProviderInstance(field.path) ? sameInstance : (options.matches ?? same));
   const document = structuredClone(current);
   const result: Reconciled = { document, record: [], applied: [], disabled: [], kept: [], changed: [], removed: [] };
   for (const field of wanted) {
@@ -45,12 +61,13 @@ export function reconcileKeys(current: Document, previous: Field[], wanted: Fiel
       if (old) result.record.push(old);
       continue;
     }
+    const written = isProviderInstance(field.path) ? instanceToWrite(value, field.value) : field.value;
     if (!matches(value, field.value)) {
-      set(document, field.path, field.value);
+      set(document, field.path, written);
       result.changed.push(name(field));
     }
     result.record.push(field);
-    result.applied.push(field);
+    result.applied.push(written === field.value ? field : { ...field, value: written });
   }
   for (const field of previous) {
     if (wanted.some((item) => samePath(item.path, field.path))) continue;
@@ -60,7 +77,7 @@ export function reconcileKeys(current: Document, previous: Field[], wanted: Fiel
         disableProjectOverrides(document, field, result);
         if (!isDocument(value)) continue;
         if (value.enabled === false) {
-          if (same(value, field.value)) result.record.push(field);
+          if (sameInstance(value, field.value)) result.record.push(field);
           continue;
         }
         const disabled = { ...field, value: { ...value, enabled: false } };
@@ -79,7 +96,7 @@ export function reconcileKeys(current: Document, previous: Field[], wanted: Fiel
     if (field.path[0] === "providerInstances") {
       const currentValue = get(document, field.path);
       const overrideOn = isProviderInstance(field.path) && hasEnabledProjectOverride(document, field.path[1]!);
-      const turnedOff = isDocument(field.value) && field.value.enabled === false && same(currentValue, field.value);
+      const turnedOff = isDocument(field.value) && field.value.enabled === false && sameInstance(currentValue, field.value);
       if (isProviderInstance(field.path) && (options.outage || turnedOff)) result.record.push(field);
       else if (isProviderInstance(field.path) && ((isDocument(currentValue) && currentValue.enabled !== false) || overrideOn)) result.record.push({ ...field, value: null });
       continue;
