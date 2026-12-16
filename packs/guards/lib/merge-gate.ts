@@ -444,7 +444,7 @@ export function mergeIntent(call: ToolCall, command: string, exempt: string[], i
 }
 
 async function directRisk(target: MergeTarget, pull: Pull, io: GateIO, events: LedgerEvent[], decisions: DecisionState[], person: string): Promise<string | undefined> {
-  const layer = { repository: target.repository, pr: target.pr, head: pull.head };
+  const layer = { repository: target.repository, pr: target.pr, head: pull.head, base: pull.base };
   const ref = `${target.repository}#${target.pr}`;
   const card = `Ask ${person} on a merge card with exactly the question "${mergePrompt(layer, pull.head)}", with the options "${mergeCardChoice}" and "${keepOpenChoice}", and record their answer, either one, in this thread with \`hedge decision record --mark 👤 --class merge --pr ${ref} --condition '${pull.head}: merge card'\`.`;
   if (target.direct?.head !== undefined && target.direct.head !== pull.head) return `Hedge blocked this merge: the merge names the head ${target.direct.head}, but ${ref} is at ${pull.head} on GitHub, the head the merge gate checked. Check that head, then name it.`;
@@ -519,7 +519,7 @@ export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: 
   }
   if (hubError !== undefined) return unreadReason([...new Set(intent.targets.map((target) => target.repository))], hubError);
   if (!missing.length) return held.length ? heldReason(held, person) : undefined;
-  return `Hedge blocked this merge: \`hedge proof gate\` has not passed at the head of ${missing.join("; ")}. A missing proof store, a pass at an older head, or a pass that a later failed run at the same head replaced does not count, nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again. `
+  return `Hedge blocked this merge: \`hedge proof gate\` has not passed at the head of ${missing.join("; ")}. A missing proof store, a pass at an older head, a pass recorded against another base, such as before a stacked PR retargeted, or a pass that a later failed run at the same head replaced does not count, nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again. `
     + `Run the gate on each head until it exits 0, then enqueue again. ${overrideHint(person)}`;
 }
 
