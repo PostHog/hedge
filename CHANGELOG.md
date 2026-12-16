@@ -27,6 +27,17 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 - While the pull request owes no live-run, such a hunk needs the sweep like
   any other. With no entry for a repository, nothing changes.
 
+### Base turns on Guards
+
+- A new setup turns on Guards with the rest of Base: the shell guards and
+  three-day minimum age for versions Bun and pnpm select. A lockfile can
+  still install a newer version it already pins. The merge gate and the other guards stay off until you turn them on. Add
+  `--remove guards` to leave the pack off.
+- `--preset starter` and `--preset everyday` turn on Guards too.
+- A profile that answered the pack question before gets one more question,
+  about Guards alone. It is not asked about Memory or another part again.
+  Declining keeps Guards off.
+
 ### The decision ledger moves from the hub to the profile repo
 
 - With a hub, the decision ledger is now `decisions.jsonl` on the
