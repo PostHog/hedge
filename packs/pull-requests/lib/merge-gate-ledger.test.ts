@@ -28,7 +28,7 @@ test("each gate result, a failure and a pass, lands in the decision ledger at HE
   expect(passed.code).toBe(0);
   expect(passed.output).toContain("merge gate: pass recorded in the decision ledger");
   expect(passed.output.split("\n").at(-1)).toStartWith("gate: pass");
-  expect(events(pr.home).filter((event) => event.type === "gate").at(-1)).toEqual(expect.objectContaining({ type: "gate", repository: "example/product", pr: 42, commit: head, passed: true }));
+  expect(events(pr.home).filter((event) => event.type === "gate").at(-1)).toEqual(expect.objectContaining({ type: "gate", engineVersion: "gate-v1", repository: "example/product", pr: 42, commit: head, passed: true }));
 });
 
 test("the ledger keeps a well-formed gate pass, drops a malformed one, and decisions ignore both", async () => {
@@ -271,7 +271,7 @@ test("a pass another machine shares after --wait starts but before it reads CI a
   };
   const start = pr.clock.now.getTime();
   const shared = join(other, "pass-shared");
-  const pass = { type: "gate", repository: "example/product", pr: 42, commit: head, passed: true, machine: "other-box", at: new Date(start + 60_000).toISOString() };
+  const pass = { type: "gate", engineVersion: "gate-v1", repository: "example/product", pr: 42, commit: head, passed: true, machine: "other-box", at: new Date(start + 60_000).toISOString() };
   pr.whileGithubReadsPull(`echo '${JSON.stringify(pass)}' >> "${ledgerFile(pr.home)}"; touch "${shared}"`);
   Object.defineProperty(pr.clock, "now", { get: () => new Date(existsSync(shared) ? start + 120_000 : start), set: () => {}, configurable: true });
   pr.ci([{ name: "test", bucket: "pending" }]);

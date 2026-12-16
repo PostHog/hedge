@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { standingFor } from "./proof.ts";
@@ -257,17 +257,21 @@ test("the gate fails until the owed proofs are recorded, and a recorded none pri
   expect(owed.output).toContain("live-run: missing");
 });
 
-test("an owed-proofs record from an older engine that owes a retired kind holds the gate until require records the owed proofs again", async () => {
+test("the gate refuses a retired proof kind even with evidence at HEAD until require records the owed proofs again", async () => {
   const pr = await checkout();
-  await pr.commit("feature.txt", "new\n");
+  const head = await pr.commit("feature.txt", "new\n");
   await reviewHead(pr);
-  await pr.hedge("require", "--kinds", "live-run");
-  const required = join(pr.pullRequest, "required.json");
-  writeFileSync(required, JSON.stringify({ ...JSON.parse(readFileSync(required, "utf8")), kinds: ["dev-observed"] }));
+  const old = join(import.meta.dir, "fixtures/proof-6e6ede459");
+  cpSync(join(old, "required.json"), join(pr.pullRequest, "required.json"));
+  cpSync(join(old, "dev-observed"), join(pr.pullRequest, head, "dev-observed"), { recursive: true });
   const held = await pr.hedge("gate");
+  expect(held.output).toContain("dev-observed: unknown proof kind");
+  expect(held.code).toBe(1);
   await pr.hedge("require", "--kinds", "live-run");
   const replaced = await pr.hedge("gate");
-  expect([held.code, replaced.code, replaced.output.includes("live-run: missing"), replaced.output.includes("dev-observed")]).toEqual([1, 1, true, false]);
+  expect(replaced.code).toBe(1);
+  expect(replaced.output).toContain("live-run: missing");
+  expect(replaced.output).not.toContain("dev-observed");
 });
 
 test("empty evidence and empty findings are refused, and finishing a round names its reviewer", async () => {

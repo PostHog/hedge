@@ -37,6 +37,7 @@ import { fetchDestination, isAllowedThirdPartyConfigKey, isAllowedThirdPartyTarg
 import { oldNameOnly, packAliases, packNamed, packsNamed, type PackAliases } from "../pack/aliases.ts";
 import { besideTheHub, isMember, kindOf, linuxMembers, placedMachine } from "../profile/profile.ts";
 import { forwardId, hubForward } from "../hub/ssh.ts";
+import { defaultPinHint } from "../setup/defaults.ts";
 import { asHedgeLine } from "./engine-command.ts";
 
 export class ResolveError extends Error {}
@@ -86,7 +87,7 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
     ask: [],
     dropped: [],
   };
-  const gated = sources.flatMap((source) => ("error" in source && source.gated ? [{ source: source.ref.name, repoKey: source.gated.repoKey, reason: source.error }] : []));
+  const gated = sources.flatMap((source) => ("error" in source && source.gated ? [{ source: source.ref.name, repoKey: source.gated.repoKey, reason: source.error + defaultPinHint(source.ref) }] : []));
   if (gated.length) plan.gated = gated;
   const unreachable = sources.flatMap((source) => ("error" in source && !source.gated ? [{ source: source.ref.name, repoKey: normalizeRepoKey(source.ref.repo), destination: fetchDestination(source.ref.repo) }] : []));
   if (unreachable.length) plan.unreachable = unreachable;
@@ -859,7 +860,11 @@ function skillFiles(order: Candidate[], profile: Profile, sources: FetchedSource
     for (const pack of Object.keys(byPack)) byPack[pack] = [...new Set(byPack[pack])].sort();
     if (Object.keys(byPack).length) plan.packSkills = byPack;
   }
-  return [...links].flatMap(([name, { dir }]) => skillLinkRoots.map((root) => ({ target: `${root}${name}`, source: dir })));
+  return [...links].flatMap(([name, { dir, path }]) => {
+    const source = sources.find((item) => path.startsWith(`${item.ref.name}:`));
+    const missingHint = source && defaultPinHint(source.ref);
+    return skillLinkRoots.map((root) => ({ target: `${root}${name}`, source: dir, ...(missingHint ? { missingHint } : {}) }));
+  });
 }
 
 const skillLinkRoots = [".agents/skills/", ".claude/skills/", ".gemini/config/skills/"];

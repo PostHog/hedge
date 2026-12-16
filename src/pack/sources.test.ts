@@ -322,12 +322,14 @@ describe("fetchSource", () => {
     const sha2 = (await spawnGit(repo, "rev-parse", "HEAD")).trim();
     const cache = temp.make("cache-");
 
-    await fetchSource({ name: "team", repo, ref: "main" }, cache);
+    const branch = await fetchSource({ name: "team", repo, ref: "main" }, cache);
+    if ("error" in branch) throw new Error(branch.error);
     const fetched1 = await fetchSource({ name: "team", repo, ref: sha1 }, cache);
     if ("error" in fetched1) throw new Error(fetched1.error);
     expect([fetched1.packs[0]?.manifest.summary, fetched1.stale]).toEqual(["Team rules v1.", undefined]);
 
-    writeFileSync(join(cache, "team", ".git", "FETCH_HEAD"), `${sha1}\t\tbranch '${sha1}' of ${repo}\n`);
+    expect(JSON.parse(readFileSync(join(branch.dir, "packs/team/pack.json"), "utf8")).summary).toBe("Team rules v2.");
+    writeFileSync(join(fetched1.dir, ".git", "FETCH_HEAD"), `${sha1}\t\tbranch '${sha1}' of ${repo}\n`);
     expect(await followsBranch({ name: "team", repo, ref: sha1 }, cache)).toBe(false);
 
     rmSync(repo, { recursive: true, force: true });
@@ -338,12 +340,12 @@ describe("fetchSource", () => {
     const offline2 = await fetchSource({ name: "team", repo, ref: sha2 }, cache);
     expect("error" in offline2).toBe(true);
 
-    rmSync(join(cache, "team", ".git", "refs", "hedge"), { recursive: true, force: true });
+    rmSync(join(fetched1.dir, ".git", "refs", "hedge"), { recursive: true, force: true });
     const preUpgrade = await fetchSource({ name: "team", repo, ref: sha1 }, cache);
     if ("error" in preUpgrade) throw new Error(preUpgrade.error);
     expect([preUpgrade.packs[0]?.manifest.summary, preUpgrade.stale]).toEqual(["Team rules v1.", undefined]);
 
-    rmSync(join(cache, "team", ".git", "hedge-source.json"));
+    rmSync(join(fetched1.dir, ".git", "hedge-source.json"));
     const noReceipt = await fetchSource({ name: "team", repo, ref: sha1 }, cache);
     expect("error" in noReceipt).toBe(true);
 
