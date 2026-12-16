@@ -14,31 +14,40 @@ function publishTo(head: ProofIdentity, run: Run) {
   const endpoint = `repos/${head.repository}/pulls/${head.pr}/artifacts`;
   const user = run(["gh", "api", "user", "--jq", ".id"]);
   const owner = Number(user.stdout);
-  if (user.code || !Number.isSafeInteger(owner) || owner < 1) throw new Error("Sign in to GitHub CLI as the receipt publisher");
+  const reason = (result: ReturnType<Run>) => result.stderr.trim().split("\n")[0] || `gh exited ${result.code}`;
+  if (user.code || !Number.isSafeInteger(owner) || owner < 1) throw new Error(`Cannot identify the GitHub publisher. ${reason(user)}`);
   function list(): Artifact[] {
     const answer = run(["gh", "api", `${endpoint}?commit_oid=all&per_page=100`, "--paginate", "--slurp"]);
-    if (answer.code) throw new Error("Cannot read PR artifacts. Check GitHub's Pull Request Artifacts preview and repository access");
+    if (answer.code) throw new Error(`Cannot read PR artifacts. ${reason(answer)}`);
     return (JSON.parse(answer.stdout) as Artifact[][]).flat();
   }
   let artifacts = list();
+  const confirmed = new Map<number, ArtifactDocument>();
   return async ({ name, body, type }: ArtifactDocument) => {
-    const matches = () => artifacts.filter(item => item.name === name);
-    const existing = matches()[0];
-    if (matches().length > 1 || existing && (existing.creator.id !== owner || existing.type !== type)) {
+    const matches = () => artifacts.filter(item => item.name === name && item.creator.id === owner);
+    const [existing] = matches();
+    if (existing ? existing.type !== type : artifacts.some(item => item.name === name)) {
       throw new Error(`Cannot replace ${name}. Check its publisher and format on GitHub`);
     }
-    const verified = (item: Artifact | undefined) => item && item.creator.id === owner && item.type === type && item.commit_oid === head.commit && item.body === body;
-    if (!verified(existing)) {
+    const verified = (item: Artifact, doc: ArtifactDocument) => item.creator.id === owner && item.name === doc.name && item.type === doc.type && item.commit_oid === head.commit && item.body === doc.body;
+    const doc = { name, type, body };
+    let failure = "";
+    if (!existing || !verified(existing, doc)) {
       const temp = await mkdtemp(join(tmpdir(), "hedge-artifact-"));
       try {
         const input = join(temp, "report.json");
         await writeFile(input, JSON.stringify({ type, body, commit_oid: head.commit }), { mode: 0o600 });
-        run(["gh", "api", `${endpoint}/${encodeURIComponent(name)}`, "--method", "PUT", "--silent", "--input", input]);
+        const result = run(["gh", "api", `${endpoint}/${encodeURIComponent(name)}`, "--method", "PUT", "--silent", "--input", input]);
+        if (result.code) failure = reason(result);
         artifacts = list();
       } finally { await rm(temp, { recursive: true, force: true }); }
     }
     const [item] = matches();
-    if (!item || matches().length !== 1 || !verified(item) || !Number.isSafeInteger(item.number) || item.number < 1) throw new Error(`GitHub did not confirm ${name}. Check write access and retry the receipt`);
+    if (!item || matches().length !== 1 || !Number.isSafeInteger(item.number) || item.number < 1) throw new Error(`GitHub did not confirm ${name}. ${failure || "Check the artifact list"}`);
+    confirmed.set(item.number, doc);
+    for (const [number, expected] of confirmed) {
+      if (!artifacts.some(entry => entry.number === number && verified(entry, expected))) throw new Error(`GitHub did not confirm ${expected.name}. ${failure || "The artifact changed during publication"}`);
+    }
     return `https://github.com/${head.repository}/pull/${head.pr}/artifacts/${item.number}`;
   };
 }
@@ -78,9 +87,9 @@ export async function publishLedger(report: Report, context: Context, check: () 
   for (const doc of docs) {
     check();
     const url = await publish(doc);
+    if (doc.type === "generic" && !landed) await writeJson(snapshot, current);
     links.set(doc.name, url);
     context.print(`${doc.name}: ${url}`);
   }
-  if (!landed) await writeJson(snapshot, current);
   return { url: links.get("Proof ledger")!, links: [...links].map(([name, url]) => `[${name}](${url})`).join(" · ") };
 }

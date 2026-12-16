@@ -54,10 +54,12 @@ test("a code tour links to this revision and escapes the author's text", async (
   const pr = await checkout();
   const first = await pr.commit("feature.txt", "first\n");
   const source = `https://github.com/example/product/blob/${first}/feature.txt#L1`;
-  pr.pullRequestState({ body: `## Problem\n\nNever echo \`<img src=x>\`.\n\n## Flow\n\n- Receive → Queue → Send\n- Retry → Reuse receipt\n\n## Changes\n\n[Review this line](${source})\n\n${template}` });
+  pr.pullRequestState({ body: `## Problem\n\nNever echo \`<img src=x>\`.\n\n## Flow\n\n- Receive → Queue → Send\n- Retry → Reuse receipt\n\n## Changes\n\n[Another branch](https://github.com/example/product/blob/${first}/../main/a)\n\n**Read yourself:** [Review this line](${source})\n\n${template}` });
   expect((await pr.hedge("receipt", "--walkthrough", "--not-checked", "Original branch")).code).toBe(0);
   const page = pr.artifacts().at(-1)!.body;
   expect(page).toContain(`href="${source}"`);
+  expect(page).not.toContain("/../main/");
+  expect(page).not.toContain("Read yourself:</span>");
   expect(page).toContain("&lt;img src=x&gt;");
   expect(page).not.toContain("<img");
   expect(page).toContain("<span>Queue</span>");
@@ -82,8 +84,10 @@ test("a walkthrough never carries review evidence across a push", async () => {
 
 test("a partial upload retries only the walkthrough", async () => {
   const { pr, head } = await provedPr();
-  pr.githubFault("tour-error", "write failed");
-  expect((await pr.hedge("receipt", "--walkthrough")).output).toContain("GitHub did not confirm Walkthrough");
+  pr.githubFault("tour-error", "gh: rate limit exceeded (HTTP 429)");
+  const failed = await pr.hedge("receipt", "--walkthrough");
+  expect(failed.code).toBe(1);
+  expect(failed.output).toContain("rate limit exceeded (HTTP 429)");
   expect(pr.githubBody()).toBe(template);
   pr.githubFault("tour-error", undefined);
   expect((await pr.hedge("receipt")).code).toBe(0);
@@ -100,6 +104,49 @@ test("the GitHub receipt refuses a different publisher after a push", async () =
   pr.env.HEDGE_TEST_ACTOR = "19";
   expect((await pr.hedge("receipt")).output).toContain("Check its publisher");
   expect(pr.artifacts()).toHaveLength(2);
+});
+
+test("a second creator's ledger does not prevent this publisher from updating its own", async () => {
+  const { pr } = await provedPr();
+  pr.env.HEDGE_TEST_OTHER = "yes";
+  expect((await pr.hedge("receipt", "--github")).code).toBe(0);
+  expect((await pr.hedge("receipt", "--not-checked", "Tablet")).code).toBe(0);
+  expect(pr.githubBody()).toContain("Tablet");
+  expect(pr.githubBody()).toContain("/artifacts/4)");
+});
+
+test("a ledger changed during walkthrough publication leaves the PR untouched", async () => {
+  const { pr } = await provedPr();
+  pr.env.HEDGE_TEST_EDIT = "yes";
+  expect((await pr.hedge("receipt", "--walkthrough")).code).toBe(1);
+  expect(pr.githubBody()).toBe(template);
+});
+
+test("a merge between uploads keeps the already published review", async () => {
+  const { pr } = await provedPr();
+  pr.env.HEDGE_TEST_MERGE = "yes";
+  expect((await pr.hedge("receipt", "--walkthrough", "--not-checked", "Tablet")).code).toBe(1);
+  expect((await pr.hedge("receipt", "--not-checked", "Desktop")).code).toBe(0);
+  expect(pr.artifacts().at(-1)!.body).toContain("Tablet");
+});
+
+test("body-only mode keeps the receipt current when the preview is unavailable", async () => {
+  const { pr } = await provedPr();
+  const external = publisher(pr);
+  pr.githubFault("artifacts-error", "unavailable");
+  expect((await pr.hedge("receipt", "--github")).code).toBe(1);
+  expect((await pr.hedge("receipt", "--body-only")).code).toBe(0);
+  expect((await pr.hedge("receipt", "--not-checked", "Touch")).code).toBe(0);
+  expect(pr.githubBody()).toContain("Touch");
+  expect(pr.githubBody()).not.toContain("/artifacts/");
+  expect(external.requests()).toHaveLength(0);
+});
+
+test("the walkthrough preserves failure markers in recorded evidence", async () => {
+  const { pr } = await provedPr();
+  await pr.hedge("save", "--kind", "live-run", "--ran", "Read the receipt", "--result", "❌ Verified");
+  expect((await pr.hedge("receipt", "--walkthrough")).code).toBe(0);
+  expect(pr.artifacts().at(-1)!.body).toContain("❌ Verified");
 });
 
 test("an unavailable preview leaves the ledger on disk without a link, a PR edit, or a fallback upload", async () => {

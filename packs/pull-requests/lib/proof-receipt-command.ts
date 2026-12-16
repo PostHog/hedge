@@ -92,17 +92,24 @@ export async function runReceipt(head: ProofIdentity, items: string[] | undefine
   };
   const directory = join(prDirectory(home, head), displayEntry);
   const githubChoice = join(directory, "github.json");
-  const selected = await readJson<{ walkthrough: boolean } | undefined>(githubChoice, undefined);
-  if (flags.has("--github") || flags.has("--walkthrough") || selected) {
+  const selected = await readJson<{ walkthrough?: boolean; bodyOnly?: boolean } | undefined>(githubChoice, undefined);
+  if (flags.size || selected) {
     const walkthrough = flags.has("--walkthrough") || selected?.walkthrough === true;
     const hash = receiptHash(rendered.section, "");
     const place = (section: string) => keepBody(first.body, placeReceipt(first.body, { head: head.commit, hash, section }, heading));
-    place(rendered.section);
+    const body = place(rendered.section);
+    if (flags.has("--body-only") || !flags.size && selected?.bodyOnly) {
+      await writeJson(githubChoice, { bodyOnly: true });
+      if (items) await recordNotChecked(home, head, items);
+      const changed = await update(body);
+      await recordReceipt(home, head, `https://github.com/${head.repository}/pull/${head.pr}`);
+      return done(changed ? `receipt written at ${short(head.commit)}` : "receipt current");
+    }
     await writeJson(githubChoice, { walkthrough });
     if (items) await recordNotChecked(home, head, items);
     let published;
     try { published = await publishLedger({ head, pull: first, section: rendered.section, summary, gated, reviews, walkthrough, directory }, context, () => check(first.body)); }
-    catch (error) { print((error as Error).message); return 1; }
+    catch (error) { print(`${(error as Error).message}. Retry or use --body-only to skip uploads.`); return 1; }
     const changed = await update(place(`${rendered.section}\n\n${published.links}`));
     await recordReceipt(home, head, published.url);
     return done(changed ? `receipt written at ${short(head.commit)}: ${published.url}` : "receipt current");

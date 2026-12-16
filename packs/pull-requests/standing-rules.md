@@ -22,6 +22,8 @@ The walkthrough reads the title, Problem and Changes from the description. Under
 
 Run `hedge proof receipt` again after each gate. Use the same proof store, PR checkout and GitHub account. After merge, run `hedge proof gate --landed` and refresh the receipt. Repeat both when you save the post-deploy watch. A merge alone says nothing about the rollout. If GitHub refuses an upload, check the files in the proof store's display directory and retry the receipt. Never use an artifact as input to the gate.
 
+Use `hedge proof receipt --body-only` to keep the guarded summary current without uploading anything. This choice stays with the PR until you select `--github` or `--walkthrough` again.
+
 ## Standing rules
 
 A standing rule is a rule I write in the About me part of my profile that decides for me until a date, for example "Accept prod-shape gaps on docs-only pull requests until 2026-11-30."

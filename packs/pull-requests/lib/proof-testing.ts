@@ -90,13 +90,24 @@ case "$*" in
   "api user --jq .id") echo "\${HEDGE_TEST_ACTOR:-17}"; exit 0;;
   "api repos/example/product/pulls/42/artifacts?commit_oid=all&per_page=100 --paginate --slurp")
     [ -f "${github}/artifacts-error" ] && exit 1
-    if [ -f "${github}/artifacts" ]; then jq -s '[group_by(.name) | map(last)]' "${github}/artifacts"; else echo '[[]]'; fi
+    if [ -f "${github}/artifacts" ]; then jq -s '[group_by(.name,.creator.id) | map(last)]' "${github}/artifacts"; else echo '[[]]'; fi
     exit 0;;
   "api repos/example/product/pulls/42/artifacts/"*" --method PUT --silent --input "*)
     artifact=\${2##*/}
-    [ "$artifact" = "Walkthrough" ] && [ -f "${github}/tour-error" ] && exit 1
+    if [ "$artifact" = "Walkthrough" ] && [ -f "${github}/tour-error" ]; then cat "${github}/tour-error" >&2; exit 1; fi
+    if [ "$artifact" = "Walkthrough" ] && [ "$HEDGE_TEST_EDIT" = yes ]; then
+      jq -c 'select(.type=="generic") | .body="edited" | .updated_by_actor.id=18' "${github}/artifacts" > "${github}/edit"
+      cat "${github}/edit" >> "${github}/artifacts"
+    fi
     jq -c --arg name "$artifact" '. + {name: ($name | gsub("%20";" ")), number: (if .type == "generic" then 4 else 5 end), id: 299977, creator: {id:17}, updated_by_actor: {id:17}, created_at: "2026-12-14T19:42:00Z", updated_at: "2026-12-14T19:42:00Z"}' "$7" >> "${github}/artifacts"
-    exit $?;;
+    if [ "$artifact" = "Proof%20ledger" ]; then
+      [ "$HEDGE_TEST_MERGE" = yes ] && touch "${github}/merged-42"
+      if [ "$HEDGE_TEST_OTHER" = yes ]; then
+        jq -c 'select(.creator.id==17) | .creator.id=19 | .number=9' "${github}/artifacts" > "${github}/other"
+        cat "${github}/other" >> "${github}/artifacts"
+      fi
+    fi
+    exit 0;;
   "api graphql "*)
     case "$*" in *"reviewThreads(first: 50, after: "*"-f owner="[Ee]xample" -f repo="[Pp]roduct" -F number="[0-9]*) ;; *) echo "gh: the fake serves the review threads of example/product only" >&2; exit 1;; esac
     all="$*"; n=\${all##*-F number=}; n=\${n%%[!0-9]*}

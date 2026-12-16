@@ -12,7 +12,7 @@ function brief(body: string, source: string) {
   const read = new Map<string, string>();
   const collect = (text: string) => {
     const lines = heading === "problem" ? problem : heading === "changes" ? changes : heading === "flow" ? flow : undefined;
-    if (text.trim() && lines) lines.push(escape(text.trim()));
+    if (text.trim() && lines && !/^Read yourself:\s*[·\s]*$/i.test(text.trim())) lines.push(escape(text.trim()));
     return "";
   };
   Bun.markdown.render(withoutReceipt(body), {
@@ -20,8 +20,9 @@ function brief(body: string, source: string) {
     html: () => "", code: () => "", image: () => "", table: () => "", blockquote: () => "",
     paragraph: collect, listItem: collect,
     link: (label, { href }) => {
-      if (href.startsWith(source)) {
-        read.set(href, label);
+      const url = URL.parse(href);
+      if (url?.href.startsWith(source)) {
+        read.set(url.href, label);
         return "";
       }
       return label;
@@ -45,7 +46,7 @@ function proof(markdown: string, repo: string) {
   const columns: string[] = [];
   let cell = 0;
   return Bun.markdown.render(markdown, {
-    text: text => escape(text.replace(/(✅|❌) /g, "")), html: () => "", image: () => "",
+    text: escape, html: () => "", image: () => "",
     link: (label, { href }) => href.startsWith(repo + "/") ? `<a href="${escape(href)}">${label} ↗</a>` : label,
     heading: text => `<h3>${text}</h3>`,
     paragraph: text => `<p>${text}</p>`,
