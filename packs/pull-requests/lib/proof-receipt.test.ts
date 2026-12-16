@@ -54,16 +54,29 @@ test("a code tour links to this revision and escapes the author's text", async (
   const pr = await checkout();
   const first = await pr.commit("feature.txt", "first\n");
   const source = `https://github.com/example/product/blob/${first}/feature.txt#L1`;
-  pr.pullRequestState({ body: `## Problem\n\nNever echo \`<img src=x>\`.\n\n## Flow\n\n- Receive → Queue → Send\n- Retry → Reuse receipt\n\n## Changes\n\n[Another branch](https://github.com/example/product/blob/${first}/../main/a)\n\n**Read yourself:** [Review this line](${source})\n\n${template}` });
+  pr.pullRequestState({ body: `## Problem\n\nNever echo \`<img src=x>\`.\n\n## Flow\n\n- Receive → Queue → Send\n- Retry → Reuse receipt\n\n## Changes\n\n[Another branch](https://github.com/example/product/blob/${first}/../main/a)\n\n[Review this line](${source})\n\n${template}` });
   expect((await pr.hedge("receipt", "--walkthrough", "--not-checked", "Original branch")).code).toBe(0);
   const page = pr.artifacts().at(-1)!.body;
   expect(page).toContain(`href="${source}"`);
   expect(page).not.toContain("/../main/");
-  expect(page).not.toContain("Read yourself:</span>");
   expect(page).toContain("&lt;img src=x&gt;");
   expect(page).not.toContain("<img");
   expect(page).toContain("<span>Queue</span>");
   expect(page).toContain('<summary>Retry</summary>');
+});
+
+test("a walkthrough keeps linked words in the explanation and path", async () => {
+  const pr = await checkout();
+  const commit = await pr.commit("feature.txt", "first\n");
+  const url = `https://github.com/example/product/blob/${commit}/feature.txt`;
+  pr.pullRequestState({ body: `## Problem\n\nThe [queue](${url}#L1) stalls.\n\n## Changes\n\n[Resume](${url}#L2) delivery.\n\n## Flow\n\n- [Retry](${url}#L3) → [Send](${url}#L4)\n\n${template}` });
+  const run = await pr.hedge("receipt", "--walkthrough");
+  expect(run.code, run.output).toBe(0);
+  const page = pr.artifacts().at(-1)!.body;
+  expect(page).toContain("The queue stalls.");
+  expect(page).toContain("Resume delivery.");
+  expect(page).toContain("<summary>Retry</summary>");
+  expect(page).toContain("<span>Send</span>");
 });
 
 test("a walkthrough never carries review evidence across a push", async () => {

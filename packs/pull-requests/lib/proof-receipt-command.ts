@@ -107,6 +107,7 @@ export async function runReceipt(head: ProofIdentity, items: string[] | undefine
       await recordReceipt(home, head, `https://github.com/${head.repository}/pull/${head.pr}`);
       return done(changed ? `receipt written at ${short(head.commit)}` : "receipt current");
     }
+    await mkdir(directory, { recursive: true, mode: 0o700 });
     let published;
     try { published = await publishLedger({ head, pull: first, section: rendered.section, summary, gated, reviews, walkthrough, directory }, context, () => check(first.body)); }
     catch (error) { print(`${(error as Error).message}. Retry or use --body-only to skip uploads.`); return 1; }

@@ -12,7 +12,7 @@ function brief(body: string, source: string) {
   const read = new Map<string, string>();
   const collect = (text: string) => {
     const lines = heading === "problem" ? problem : heading === "changes" ? changes : heading === "flow" ? flow : undefined;
-    if (text.trim() && lines && !/^Read yourself:\s*[·\s]*$/i.test(text.trim())) lines.push(escape(text.trim()));
+    if (text.trim() && lines) lines.push(escape(text.trim()));
     return "";
   };
   Bun.markdown.render(withoutReceipt(body), {
@@ -21,10 +21,7 @@ function brief(body: string, source: string) {
     paragraph: collect, listItem: collect,
     link: (label, { href }) => {
       const url = URL.parse(href);
-      if (url?.href.startsWith(source)) {
-        read.set(url.href, label);
-        return "";
-      }
+      if (url?.href.startsWith(source)) read.set(url.href, label);
       return label;
     },
   });
