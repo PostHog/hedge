@@ -8,12 +8,12 @@ export const isProjectProviderOverride = (path: string[]) => path.length === 4 &
 const presentationFields = ["displayName", "accentColor", "usageAccess"] as const;
 
 const presentationOf = (live: unknown, wanted: unknown): Document =>
-  isDocument(live) && isDocument(wanted) ? Object.fromEntries(presentationFields.filter((key) => !(key in wanted) && key in live).map((key) => [key, live[key]])) : {};
+  isDocument(live) && isDocument(wanted) ? Object.fromEntries(presentationFields.filter((key) => !Object.hasOwn(wanted, key) && Object.hasOwn(live, key)).map((key) => [key, live[key]])) : {};
 
 export function sameInstance(live: unknown, wanted: unknown): boolean {
   if (!isDocument(live) || !isDocument(wanted)) return same(live, wanted);
   const own = presentationOf(live, wanted);
-  return same(Object.fromEntries(Object.entries(live).filter(([key]) => !(key in own))), wanted);
+  return same(Object.fromEntries(Object.entries(live).filter(([key]) => !Object.hasOwn(own, key))), wanted);
 }
 
 const instanceToWrite = (live: unknown, wanted: unknown) => (isDocument(wanted) ? { ...wanted, ...presentationOf(live, wanted) } : wanted);

@@ -649,6 +649,28 @@ describe("T3 provider instances", () => {
     expect(instancesOf(server).antigravity).toEqual({ ...instance(home, "antigravity", "agy2"), ...shown });
   });
 
+  test("an instance whose profile sets its name and usage access takes the profile's values, and keeps the person's later change of them", async () => {
+    const home = temp.make("home-");
+    const { server, adapter } = setup();
+    const named = entry("providerInstances.antigravity", { ...(agy.value as object), displayName: "Agy", usageAccess: "denied" }, "agents");
+    await apply(plan("linux", [named]), { home, adapters: [adapter] });
+    expect(instancesOf(server).antigravity).toEqual({ ...instance(home, "antigravity", "agy"), displayName: "Agy", usageAccess: "denied" });
+    const renamed = entry("providerInstances.antigravity", { ...(agy.value as object), displayName: "Gemini", usageAccess: "allowed" }, "agents");
+    expect(await apply(plan("linux", [renamed]), { home, adapters: [adapter] })).toMatchObject({ ok: true, findings: [] });
+    expect(instancesOf(server).antigravity).toEqual({ ...instance(home, "antigravity", "agy"), displayName: "Gemini", usageAccess: "allowed" });
+    server.state.settings.providerInstances = { antigravity: { ...instance(home, "antigravity", "agy"), displayName: "Mine", usageAccess: "allowed" } };
+    expect((await apply(plan("linux", [renamed]), { home, adapters: [adapter] })).findings).toContainEqual(expect.objectContaining({ id: `kept:${settingsFile}` }));
+    expect(instancesOf(server).antigravity).toMatchObject({ displayName: "Mine" });
+  });
+
+  test("an instance field of the person's named like a built-in object property keeps the instance theirs", async () => {
+    const home = temp.make("home-");
+    const { server, adapter } = setup();
+    await apply(plan("linux", [agy]), { home, adapters: [adapter] });
+    server.state.settings.providerInstances = { antigravity: { ...instance(home, "antigravity", "agy"), toString: "mine" } };
+    expect((await check(plan("linux", [agy]), { home, adapters: [adapter] })).findings).toContainEqual(expect.objectContaining({ id: `kept:${settingsFile}` }));
+  });
+
   test("leaves an instance that leaves the plan as it is in T3, and sets nothing when its pack comes back", async () => {
     const home = temp.make("home-");
     const { server, adapter } = setup({ settings: { providerInstances: { claudeAgent: recovered } } });
