@@ -1,0 +1,58 @@
+[
+  {
+    "id": "context7@claude-plugins-official",
+    "version": "2495147df4e7",
+    "scope": "user",
+    "enabled": false,
+    "installPath": "/home/user/.claude/plugins/cache/claude-plugins-official/context7/2495147df4e7",
+    "installedAt": "2026-11-19T04:55:14.039Z",
+    "lastUpdated": "2026-12-16T00:47:18.237Z",
+    "mcpServers": {
+      "context7": {
+        "type": "http",
+        "url": "https://mcp.context7.com/mcp?client=claude-code-plugin"
+      }
+    },
+    "mcpServerNamespace": "context7",
+    "projectEnabled": false
+  },
+  {
+    "id": "convex@convex",
+    "version": "1.24.4",
+    "scope": "user",
+    "enabled": true,
+    "installPath": "/home/user/.claude/plugins/cache/convex/convex/1.24.4",
+    "installedAt": "2026-12-01T12:24:39.449Z",
+    "lastUpdated": "2026-12-16T00:47:18.624Z",
+    "mcpServers": {
+      "convex": {
+        "command": "node",
+        "args": [
+          "${CLAUDE_PLUGIN_ROOT}/mcp/convex-mcp.mjs"
+        ]
+      }
+    },
+    "mcpServerNamespace": "convex",
+    "projectEnabled": false
+  },
+  {
+    "id": "github@claude-plugins-official",
+    "version": "2495147df4e7",
+    "scope": "user",
+    "enabled": false,
+    "installPath": "/home/user/.claude/plugins/cache/claude-plugins-official/github/2495147df4e7",
+    "installedAt": "2026-11-19T04:55:13.198Z",
+    "lastUpdated": "2026-12-16T00:47:18.963Z",
+    "mcpServers": {
+      "github": {
+        "type": "http",
+        "url": "https://api.githubcopilot.com/mcp/",
+        "headers": {
+          "Authorization": "Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}"
+        }
+      }
+    },
+    "mcpServerNamespace": "github",
+    "projectEnabled": false
+  }
+]
