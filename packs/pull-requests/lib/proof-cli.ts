@@ -1484,7 +1484,7 @@ function unsharedGate(gate: FinalGate, reason: string): FinalGate {
 
 async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, landed: boolean, held: { onEnd?: true; agentGaps?: string[]; seenGaps?: string[] } = {}, judged?: string[], pull?: PullRequest): Promise<Shared | undefined> {
   try {
-    const event: LedgerEvent = { type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), landed, ...pull?.base ? { base: pull.base } : {}, ...isCommitSha(pull?.baseSha) ? { baseSha: pull.baseSha } : {}, ...passed ? { engineVersion: gateEngineVersion, ...held } : {} };
+    const event: LedgerEvent = { type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), landed, ...pull?.base ? { base: pull.base } : {}, ...passed ? { engineVersion: gateEngineVersion, ...held } : {} };
     const ledger = ledgerOf(context);
     if (passed && ledger.publish) {
       const published = await ledger.publish(event, judged ?? []);
