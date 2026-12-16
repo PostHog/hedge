@@ -427,6 +427,16 @@ test("the last read of the budget waits for a base merge when the base changed f
   expect((await pr.hedge("review", "--scope", "final", "--base", base, "--allow-base-drift")).code).toBe(0);
 });
 
+test("review-start also holds the last read for a base merge, unless --allow-base-drift says to spend it", async () => {
+  const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
+  const base = await panel(pr);
+  await pr.commit("feature.ts", "greet 1\n");
+  reviewer.answer(clean);
+  await pr.advanceBase("feature.ts", "greet everyone\n");
+  expect(await refusal(pr.hedge("review-start", "--scope", "final", "--base", base))).toContain("--allow-base-drift");
+  expect((await pr.hedge("review-start", "--scope", "final", "--base", base, "--allow-base-drift")).code).toBe(0);
+});
+
 test("the last read of the budget runs when the base changed only files the PR leaves alone", async () => {
   const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
   const base = await panel(pr);
@@ -464,6 +474,21 @@ test("the last read runs when no fetch works and a stale first remote is behind 
   await pr.advanceBase("notes.md", "the base's notes\n");
   await pr.git("merge", "-q", "--no-edit", "-X", "ours", "main");
   await pr.commit("feature.ts", "greet 1\n");
+  await pr.git("remote", "add", "upstream", "unreachable@github.com:example/product.git");
+  await pr.git("update-ref", "refs/remotes/upstream/main", await pr.git("rev-parse", "main"));
+  await pr.git("update-ref", "refs/remotes/origin/main", stale);
+  reviewer.answer(clean);
+  expect((await pr.hedge("review", "--scope", "final", "--base", base)).code).toBe(0);
+});
+
+test("the last read runs when no fetch works and the base changed only a file the PR took from a base merge that a stale first remote predates", async () => {
+  const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
+  const base = await panel(pr);
+  await pr.commit("feature.ts", "greet 1\n");
+  const stale = await pr.git("rev-parse", "refs/remotes/origin/main");
+  await pr.advanceBase("base-only.ts", "export const one = 1;\n");
+  await pr.git("merge", "-q", "--no-edit", "main");
+  await pr.advanceBase("base-only.ts", "export const one = 2;\n");
   await pr.git("remote", "add", "upstream", "unreachable@github.com:example/product.git");
   await pr.git("update-ref", "refs/remotes/upstream/main", await pr.git("rev-parse", "main"));
   await pr.git("update-ref", "refs/remotes/origin/main", stale);
