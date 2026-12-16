@@ -43,12 +43,11 @@ export function mergeBase(identity: ProofIdentity, run: Run, read?: PullReader) 
 }
 
 export function baseDrift(identity: ProofIdentity, run: Run) {
-  mergeBase(identity, run); // fetches each remote's base ref, so the refs below are as fresh as this checkout can get
+  mergeBase(identity, run);
   const tips = baseRefs(identity, run).filter((ref) => run(["git", "rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).code === 0);
-  // A file is the PR's own only when it changes since every ref's fork point: a stale ref that predates a base merge
-  // HEAD already holds would count that merge's files as the PR's.
-  const ours = tips.map((tip) => new Set(changedFiles(tip, identity.commit, run)));
-  const files = [...new Set(tips.flatMap((tip) => changedFiles(identity.commit, tip, run)))].filter((file) => ours.every((side) => side.has(file))).sort();
+  const changedSinceEachFork = tips.map((tip) => new Set(changedFiles(tip, identity.commit, run)));
+  const ownedByPr = (file: string) => changedSinceEachFork.every((changed) => changed.has(file));
+  const files = [...new Set(tips.flatMap((tip) => changedFiles(identity.commit, tip, run)))].filter(ownedByPr).sort();
   const counted = files.length ? run(["git", "rev-list", "--count", ...tips, `^${identity.commit}`, "--", ...files.map((file) => `:(top,literal)${file}`)]) : undefined;
   if (counted && counted.code !== 0) throw new Error(`Cannot count the base commits that change ${files.join(", ")} (${counted.stderr.trim()})`);
   return { base: pullRequestDetails(identity, run).baseRefName, files, commits: Number(counted?.stdout.trim() ?? 0) };
