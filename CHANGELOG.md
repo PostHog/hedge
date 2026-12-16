@@ -6,16 +6,13 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
-### Base turns on Guards
+### A review round finishes after its worktree is gone
 
-- A new setup turns on Guards with the rest of Base: the shell guards and
-  three-day minimum age for versions Bun and pnpm select. A lockfile can
-  still install a newer version it already pins. The merge gate and the other guards stay off until you turn them on. Add
-  `--remove guards` to leave the pack off.
-- `--preset starter` and `--preset everyday` turn on Guards too.
-- A profile that answered the pack question before gets one more question,
-  about Guards alone. It is not asked about Memory or another part again.
-  Declining keeps Guards off.
+- `hedge proof review --wait` finished no round whose worktree was removed
+  after the round started: Git failed with `ENOENT` in the gone directory.
+  When the recorded checkout is gone and every lens is done, the panel now
+  runs its anchor check in the checkout of the command that waits. A
+  lens that `--wait` restarts still runs only in the recorded checkout.
 
 ### The mutation sweep can leave dev-only paths to the live-run
 
@@ -29,6 +26,17 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   the changed hunks cannot be read, the live-run says so instead.
 - While the pull request owes no live-run, such a hunk needs the sweep like
   any other. With no entry for a repository, nothing changes.
+
+### Base turns on Guards
+
+- A new setup turns on Guards with the rest of Base: the shell guards and
+  three-day minimum age for versions Bun and pnpm select. A lockfile can
+  still install a newer version it already pins. The merge gate and the other guards stay off until you turn them on. Add
+  `--remove guards` to leave the pack off.
+- `--preset starter` and `--preset everyday` turn on Guards too.
+- A profile that answered the pack question before gets one more question,
+  about Guards alone. It is not asked about Memory or another part again.
+  Declining keeps Guards off.
 
 ### The decision ledger moves from the hub to the profile repo
 
