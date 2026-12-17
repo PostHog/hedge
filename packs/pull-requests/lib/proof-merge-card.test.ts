@@ -429,3 +429,17 @@ test("matching a quoted Merge reads the ledger once across earlier heads, even o
   await expect(hearUser(input, context, { ...ledger, read: async () => { reads++; throw new Error("unavailable"); } })).rejects.toThrow("unavailable");
   expect(reads).toBe(1);
 });
+
+test("a typed Merge lifts no gap an agent accepted unless its question names it, as the gate at that head read it", async () => {
+  const { pr, head, id } = await agentAcceptedGap();
+  expect((await pr.hedge("gate")).code).toBe(0);
+  const ledger = join(pr.home, ".local/state/hedge/decisions.jsonl");
+  const passed = readFileSync(ledger, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)).findLast((event) => event.type === "gate");
+  appendFileSync(ledger, `${JSON.stringify({ ...passed, commit: "c".repeat(40), base: "other" })}\n`);
+  const typed = (question: string) => {
+    pr.say("Merge", question);
+    return pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--words", `2026-10-25 "Merge"`);
+  };
+  await expect(typed(cardQuestion(head))).rejects.toThrow(`An agent accepted proof gaps of example/product#42 (${id}), and a typed yes lifts no hold its question did not name`);
+  expect((await typed(cardQuestion(head, [`${id} for prod-shape`]))).code).toBe(0);
+});
