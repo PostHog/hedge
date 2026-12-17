@@ -329,3 +329,16 @@ test("a typed Merge reads the agent's gaps from the gate at the merge question's
   pr.say("Merge", `Merge ${link} at ${head}?`);
   await recordMerge(pr, "--words", `2026-10-25 "Merge"`);
 });
+
+test("a typed Merge counts when an earlier Merge card in the thread already lifted the agent's gap", async () => {
+  const { pr, head } = await gated();
+  const gapId = "d-0a1b2c3d";
+  const gap: LedgerEvent = { type: "decide", decision: { id: gapId, at: "2026-10-25T11:00:00.000Z", class: "proof-gap", mark: "🤖", question: "Accept the live-run gap?", answer: "no sandbox", effect: "accept", scope: { prs: [ref], kinds: ["live-run"] }, where: { thread: "thread-1", message: "m-gap", machine: "box" } } };
+  const passed = readFileSync(ledgerPath(pr.home), "utf8").trim().split("\n").map((line) => JSON.parse(line) as LedgerEvent).findLast((event) => event.type === "gate");
+  appendFileSync(ledgerPath(pr.home), `${JSON.stringify(gap)}\n${JSON.stringify({ ...passed, at: "2026-10-25T11:30:00.000Z", agentGaps: [gapId], seenGaps: [gapId] })}\n`);
+  const lifting = `Merge ${link} at ${head}? An agent accepted ${gapId} for live-run.`;
+  pr.choose("Merge", lifting);
+  await recordMerge(pr, "--condition", `${head}: merge card`);
+  pr.say("Merge", `Merge ${link} at ${head}?`);
+  await recordMerge(pr, "--words", `2026-10-25 "Merge"`);
+});

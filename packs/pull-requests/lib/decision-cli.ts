@@ -1,4 +1,4 @@
-import { agentGapsOf, cardQuestion, heldName, mergeCardOf, mergePrompt } from "./merge-card-question.ts";
+import { heldGapsOf, cardQuestion, heldName, mergeCardOf, mergePrompt } from "./merge-card-question.ts";
 import { askedLast, cardLabel, choseOption, gapCardKinds, mergeCardIn, saysYes } from "./pr-card.ts";
 import { normalized, t3ThreadWords, type HeardAnswer, type ThreadWord, type ThreadWords } from "./proof-answers.ts";
 import { renderReport } from "./decision-report.ts";
@@ -208,7 +208,7 @@ function mergeQuestion(scope: Scope, heard: HeardAnswer, head: string, events: L
       const id = name.split(" ")[0]!;
       if (!decisions.some((decision) => decision.id === id) || heldName(decisions, id) !== name) throw new Error(`Cannot confirm the proof kinds for ${id}. Ask again with the exact held decisions`);
     }
-    const unnamed = heard.source === "question" ? [] : agentGapsOf(events, decisions, ref, head).filter((id) => !card.held.some((name) => name.split(" ")[0] === id));
+    const unnamed = heard.source === "question" ? [] : heldGapsOf(events, decisions, ref, head, heard.thread).filter((id) => !card.held.some((name) => name.split(" ")[0] === id));
     if (unnamed.length) throw new Error(`An agent accepted proof gaps of ${refText(ref)} (${unnamed.join(", ")}), and a typed yes lifts no hold its question did not name. Run hedge proof gate and ask the merge question it prints`);
   }
   card.gapKinds.forEach(gapKind);

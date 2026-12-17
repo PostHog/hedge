@@ -81,10 +81,10 @@ function agentGapsAt(results: GateResult[], decisions: DecisionState[], layer: L
   return [...new Set([...counted?.agentGaps ?? [], ...unseen.map((decision) => decision.id)])];
 }
 
-export function agentGapsOf(events: LedgerEvent[], decisions: DecisionState[], ref: PrRef, head: string) {
+export function heldGapsOf(events: LedgerEvent[], decisions: DecisionState[], ref: PrRef, head: string, thread: string) {
   const gate = events.findLast((event) => event.type === "gate" && sameRepo(event.repository, ref.repository) && event.pr === ref.pr && event.commit === head);
   const layer = { repository: ref.repository, pr: ref.pr, head, base: gate?.type === "gate" && typeof gate.base === "string" ? gate.base : "" };
-  return agentGapsAt(sharedResults(events, layer), decisions, layer);
+  return heldGaps(sharedResults(events, layer), decisions, layer, thread);
 }
 
 export const isMergeCard = (question: string, ref: PrRef, head: string) => mergeCardIn(question, ref)?.head === head.toLowerCase();
