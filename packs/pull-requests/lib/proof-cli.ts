@@ -647,7 +647,7 @@ code and the reason. The gate's lines and hedge decision report come from the sa
         throw waited?.failedRead ? new Error(message) : error;
       }
       if (unshared?.failed) gate = unsharedGate(gate, `${gate.reason}. --wait did not wait: the decision ledger may not have taken the failure (${unshared.error})`);
-      const open = gate.code === 0 ? undefined : await cardGaps(head, gate.summary, context);
+      const open = gate.code === 0 || landed ? undefined : await cardGaps(head, gate.summary, context);
       const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, landed, { ...onEnd, ...heldGaps(gate), ...open ? { gapCard: open.map(({ kind }) => kind) } : {} }, gate.judged, gate.pull);
       if (gate.code === 0 && sharing?.failed) gate = unsharedGate(gate, `the gate passed, but its pass is not shared (${sharing.error}), and the merge gate counts only shared passes`);
       const shared = sharing?.line;

@@ -194,7 +194,7 @@ const legacyHold = (question: string, ref: PrRef, head: string) => {
   return card?.head === head.toLowerCase() && question.trim().toLowerCase().startsWith(`merge [${refText(ref)}](`.toLowerCase()) ? card : undefined;
 };
 
-function mergeQuestion(scope: Scope, heard: HeardAnswer, head: string, events: LedgerEvent[]) {
+function mergeQuestion(scope: Scope, heard: HeardAnswer, head: string, events: LedgerEvent[], fullMode: boolean) {
   const [ref] = scope.prs;
   if (scope.prs.length !== 1 || !ref) throw new Error("A merge card names exactly one PR: record each PR's card on its own with its own --pr");
   const hold = keptOpen(heard.words);
@@ -208,7 +208,7 @@ function mergeQuestion(scope: Scope, heard: HeardAnswer, head: string, events: L
       const id = name.split(" ")[0]!;
       if (!decisions.some((decision) => decision.id === id) || heldName(decisions, id) !== name) throw new Error(`Cannot confirm the proof kinds for ${id}. Ask again with the exact held decisions`);
     }
-    const unnamed = heard.source === "question" ? [] : heldGapsOf(events, decisions, ref, head, heard.thread).filter((id) => !card.held.some((name) => name.split(" ")[0] === id));
+    const unnamed = heard.source === "question" || fullMode ? [] : heldGapsOf(events, decisions, ref, head, heard.thread).filter((id) => !card.held.some((name) => name.split(" ")[0] === id));
     if (unnamed.length) throw new Error(`An agent accepted proof gaps of ${refText(ref)} (${unnamed.join(", ")}), and a typed yes lifts no hold its question did not name. Run hedge proof gate and ask the merge question it prints`);
   }
   card.gapKinds.forEach(gapKind);
@@ -284,12 +284,14 @@ export async function hearUser(input: Hearing, context: DecisionContext, ledger:
   let tried: ThreadWord[];
   try { tried = candidates(answers, input, thread); } catch (error) { throw refused(error as Error); }
   const events = await ledger.read();
+  const [only] = input.prs;
+  const fullMode = input.class === "merge" && input.prs.length === 1 && only !== undefined && (await modesOf(context)(only.repository).catch(() => undefined))?.mode === "full";
   const refusals: Error[] = [];
   let used: Error | undefined;
   for (const word of tried) {
     const heard = heardAnswer(word);
     try {
-      const { question, condition } = fits(heard, input, events);
+      const { question, condition } = fits(heard, input, events, fullMode);
       const where = { thread: word.thread, message: word.id, machine: thisMachine(context.env) };
       const earlier = answerUse(events, messageKey(where));
       if (earlier) { used ??= withNewer(alreadyUsed(earlier), refusals); continue; }
@@ -343,10 +345,10 @@ function candidates(answers: ThreadWord[], { words, message, prs, kinds = [], cl
   return [latest];
 }
 
-function fits(heard: HeardAnswer, input: Hearing, events: LedgerEvent[]): { question: string; condition?: string } {
+function fits(heard: HeardAnswer, input: Hearing, events: LedgerEvent[], fullMode: boolean): { question: string; condition?: string } {
   input.fits?.(heard);
   const head = mergeCardHead(input) ?? cardHead(input, heard);
-  const merge = head ? mergeQuestion(input, heard, head, events) : undefined;
+  const merge = head ? mergeQuestion(input, heard, head, events, fullMode) : undefined;
   const typedGap = input.class === "proof-gap" && !input.keepOwed;
   if (heard.source !== "question" && !input.takesTyped && !merge && !typedGap) throw new Error(`"${heard.words}" is a message the user typed. Only their answer to your question tool counts here; a typed yes counts only for a merge card, a proof gap, a review round or a review level: ask them with it and name each PR in the question`);
   const unnamed = input.prs.filter((ref) => !namesPr(heard.answered, ref));

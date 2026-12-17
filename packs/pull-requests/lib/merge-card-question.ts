@@ -1,6 +1,6 @@
 import { cardLabel, choseOption, mergeCardIn, saysYes } from "./pr-card.ts";
 import type { ThreadWord } from "./proof-answers.ts";
-import { fold, gateEngineVersion, gateOverride, keepOpenChoice, keptOpen as keepsOpen, keptOpenSince, live, mergeCardChoice, mergeCardCondition, mergeCardQuestion, prRef, sameThread, type DecisionState, type Env, type LedgerEvent, type PrRef } from "./decision-ledger.ts";
+import { fold, gateEngineVersion, gateOverride, keepOpenChoice, keptOpen as keepsOpen, keptOpenSince, live, mergeCardChoice, mergeCardCondition, mergeCardQuestion, prRef, sameThread, type DecisionState, type Env, type GateResult as LedgerGate, type LedgerEvent, type PrRef } from "./decision-ledger.ts";
 import { isTextList, latestGateResult, type GateResult } from "./proof.ts";
 import { grantFor, grantOf, noGrant, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "./mode.ts";
 import { normalized } from "./proof-answers.ts";
@@ -82,8 +82,9 @@ function agentGapsAt(results: GateResult[], decisions: DecisionState[], layer: L
 }
 
 export function heldGapsOf(events: LedgerEvent[], decisions: DecisionState[], ref: PrRef, head: string, thread: string | undefined) {
-  const gate = events.findLast((event) => event.type === "gate" && sameRepo(event.repository, ref.repository) && event.pr === ref.pr && event.commit === head);
-  const layer = { repository: ref.repository, pr: ref.pr, head, base: gate?.type === "gate" && typeof gate.base === "string" ? gate.base : "" };
+  const gates = events.filter((event): event is LedgerGate => event.type === "gate" && sameRepo(event.repository, ref.repository) && event.pr === ref.pr && event.commit === head);
+  const gate = gates.toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at) || Number(b.passed) - Number(a.passed)).at(-1);
+  const layer = { repository: ref.repository, pr: ref.pr, head, base: typeof gate?.base === "string" ? gate.base : "" };
   return heldGaps(sharedResults(events, layer), decisions, layer, thread);
 }
 

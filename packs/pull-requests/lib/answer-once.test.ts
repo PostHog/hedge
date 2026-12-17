@@ -411,3 +411,49 @@ test("the record command without --words takes the latest typed reply right afte
   await recordMerge(later.pr);
   expect(await hooks(later.pr, later.head).merges()).toBe(false);
 });
+
+test("after a gate pass the merge hook refuses a card that accepts any gap, a gap Hedge does not know too", async () => {
+  const { pr, head } = await gated();
+  const { asks } = hooks(pr, head);
+  expect(await asks(`Merge ${link} at ${head}? It accepts the shape gap.`)).toContain("accepts gaps");
+  expect(await asks(`Merge ${link} at ${head}? It accepts the live-run gap.`)).toContain("accepts gaps");
+  expect(await asks(`Merge ${link} at ${head}?`)).toBeUndefined();
+});
+
+test("a landed gate prints no card with the gaps for a merged PR whose post-deploy-watch gap is open", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "greet new members\n");
+  pr.pullRequestState({ body: graded("non-critical", "medium"), merged: true });
+  await reviewHead(pr);
+  await pr.hedge("require", "--kinds", "post-deploy-watch");
+  await pr.hedge("gap", "--kind", "post-deploy-watch", "--reason", "No production read access");
+  const landed = (await pr.hedge("gate", "--landed").catch((error: Error) => ({ code: 1, output: error.message }))).output;
+  expect(landed).toContain("post-deploy-watch");
+  expect(landed).not.toContain("merge question with the gaps");
+});
+
+test("a typed Merge reads the agent's gaps from the newest gate at the head, even when an older failed row arrives after it", async () => {
+  const { pr, head } = await gated();
+  const gapId = "d-0a1b2c3d";
+  const gap: LedgerEvent = { type: "decide", decision: { id: gapId, at: "2026-10-25T11:00:00.000Z", class: "proof-gap", mark: "🤖", question: "Accept the live-run gap?", answer: "no sandbox", effect: "accept", scope: { prs: [ref], kinds: ["live-run"] }, where: { thread: "thread-1", message: "m-gap", machine: "box" } } };
+  const passed = readFileSync(ledgerPath(pr.home), "utf8").trim().split("\n").map((line) => JSON.parse(line) as LedgerEvent).findLast((event) => event.type === "gate")!;
+  const newer = { ...passed, at: "2026-10-25T12:01:00.000Z", agentGaps: [], seenGaps: [gapId] };
+  const { base: _base, agentGaps: _agentGaps, seenGaps: _seenGaps, ...older } = { ...passed, at: "2026-10-25T11:10:00.000Z", passed: false } as Record<string, unknown>;
+  appendFileSync(ledgerPath(pr.home), `${JSON.stringify(gap)}\n${JSON.stringify(newer)}\n${JSON.stringify(older)}\n`);
+  pr.say("Merge", `Merge ${link} at ${head}?`);
+  await recordMerge(pr, "--words", `2026-10-25 "Merge"`);
+});
+
+test("in mode full a typed yes after an earlier Keep it open is the merge word, though an agent accepted a gap", async () => {
+  const { pr, head } = await gated();
+  inMode(pr, "full");
+  const gap: LedgerEvent = { type: "decide", decision: { id: "d-0a1b2c3d", at: "2026-10-25T11:00:00.000Z", class: "proof-gap", mark: "🤖", question: "Accept the live-run gap?", answer: "no sandbox", effect: "accept", scope: { prs: [ref], kinds: ["live-run"] }, where: { thread: "thread-1", message: "m-gap", machine: "box" } } };
+  appendFileSync(ledgerPath(pr.home), `${JSON.stringify(gap)}\n`);
+  const question = `Merge ${link} at ${head}?`;
+  pr.choose("Keep it open", question);
+  await recordMerge(pr);
+  pr.clock.now = new Date("2026-10-25T12:05:00Z");
+  pr.say("yes", question);
+  await recordMerge(pr, "--words", `2026-10-25 "yes"`);
+  expect(await hooks(pr, head).merges()).toBe(true);
+});

@@ -567,6 +567,7 @@ async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: str
   const named = gaps.map((id) => heldName(decisions, id).toLowerCase()).sort();
   const why = !choicesFit(ask) ? `it does not offer ${choicesText}`
     : !card ? `its question is not the merge question for ${name} at its head ${top.head}`
+    : card.gapKinds.length && !onlyItsGapsHold ? `it accepts gaps, and only the card with the gaps that \`hedge proof gate\` prints for ${name} may`
     : card.held.toSorted().join() !== named.join() ? (named.length ? `it must name each held decision as the hook names it, and only those: ${named.join(", ")}` : `it names held decisions, and ${name} holds none`)
     : undefined;
   if (why) {

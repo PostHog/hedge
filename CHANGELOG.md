@@ -39,6 +39,10 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   `Dockerfile`, as a `.txt` file. Before, it refused the file.
 - Without gitleaks, the local test run skips the privacy scan tests and
   prints why. CI installs gitleaks and runs them.
+- After a gate pass, the merge hook refuses a merge card that accepts a gap.
+  A `--landed` gate prints no card with the gaps. In mode full, a typed yes
+  to the merge question counts without naming the agent's gaps. The recorder
+  reads the newest gate at the head by its time, not the last row written.
 
 ### A review round finishes after its worktree is gone
 
