@@ -364,3 +364,16 @@ test("the card with the gaps names the agent's gaps the merge hook still holds, 
   expect((await pr.hedge("gate")).code).toBe(0);
   expect(await merges()).toBe(true);
 });
+
+test("after the agent's gap that a pass counted is voided, the card with the gaps names it no more, as the merge hook reads the ledger", async () => {
+  const { pr, head } = await reviewed("live-run");
+  await pr.hedge("gap", "--kind", "live-run", "--reason", "No sandbox");
+  const gapId = "d-0a1b2c3d";
+  const gap: LedgerEvent = { type: "decide", decision: { id: gapId, at: "2026-10-25T11:00:00.000Z", class: "proof-gap", mark: "🤖", question: "Accept the live-run gap?", answer: "no sandbox", effect: "accept", scope: { prs: [ref], kinds: ["live-run"] }, where: { thread: "thread-1", message: "m-gap", machine: "box" } } };
+  appendFileSync(ledgerPath(pr.home), `${JSON.stringify(gap)}\n`);
+  expect((await pr.hedge("gate")).code).toBe(0);
+  await pr.decide("void", gapId, "--reason", "the agent had no grant");
+  const card = `Merge ${link} at ${head}? It accepts the live-run gap.`;
+  expect(await gateOutput(pr)).toContain(`merge question with the gaps (thread thread-1): ${card}`);
+  expect(await hooks(pr, head).asks(card)).toBeUndefined();
+});

@@ -652,7 +652,7 @@ code and the reason. The gate's lines and hedge decision report come from the sa
       const shared = sharing?.line;
       const waitLine = waited?.failedRead ? `ci: --wait stopped early at a failed read of GitHub: ${waited.failedRead}` : undefined;
       const card = gate.code === 0 ? gate.cardOf?.() : undefined;
-      const withGaps = gate.code === 0 || flags.has("--json") || !gate.events ? [] : await gapsCard(head, gate.summary, [...gate.events, ...sharing?.event ? [sharing.event] : []], context);
+      const withGaps = gate.code === 0 || flags.has("--json") ? [] : await gapsCard(head, gate.summary, context);
       if (flags.has("--json")) print(JSON.stringify({ ...gate.summary, reason: gate.reason, ...waitLine ? { wait: waitLine } : {}, ...shared ? { ledger: shared } : {}, ...card ? { mergeCard: card } : {} }));
       else for (const line of [...gate.lines, ...waitLine ? [waitLine] : [], ...shared ? [shared] : [], ...card ? [card, ...await mergeQuestion(head, gate, sharing, context)] : [], gate.verdict, ...withGaps]) print(line);
       return gate.code;
@@ -1488,7 +1488,7 @@ function gateIOOf(context: CommandContext, signal: AbortSignal, events: LedgerEv
 
 const seedOf = (pull: PullRequest): Pull => ({ head: pull.head, base: pull.base, defaultBranch: pull.defaultBranch ?? "", open: pull.state === "open", labels: pull.labels, ...pull.branch ? { branch: pull.branch } : {}, ...pull.author ? { author: pull.author } : {} });
 
-async function gapsCard(head: ProofIdentity, summary: ProofSummary, events: LedgerEvent[], context: CommandContext): Promise<string[]> {
+async function gapsCard(head: ProofIdentity, summary: ProofSummary, context: CommandContext): Promise<string[]> {
   const open = summary.kinds.flatMap((kind) => kind.state === "gap" && !kind.accepted && kind.gap.reason ? [{ kind: kind.kind as string, reason: kind.gap.reason }] : []);
   const settled = (gap: GapProof | undefined) => !gap || gap.accepted !== undefined;
   const onlyGaps = open.length > 0 && summary.code === 3 && summary.owed.state === "owed"
@@ -1496,6 +1496,8 @@ async function gapsCard(head: ProofIdentity, summary: ProofSummary, events: Ledg
     && summary.review.state === "covered" && !summary.review.unanswered.length && settled(summary.review.panelGap)
     && summary.head.state === "pushed" && (summary.ci.state === "green" || summary.ci.gap?.accepted !== undefined)
     && !summary.lapsed.length && !summary.held && !summary.decisions && !summary.botFindings;
+  const events = await ledgerOf(context).read().catch(() => undefined);
+  if (!events) return [];
   const decisions = fold(events);
   const held = heldGapsOf(events, decisions, head, head.commit, context.env.T3CODE_THREAD_ID).map((id) => heldName(decisions, id));
   const question = gapsPrompt(head, head.commit, held, open.map(({ kind }) => kind));
