@@ -27,7 +27,12 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   card, "Merge <PR> at <head>? It accepts the <kind> gap.", and the gap
   reasons for the message before it. Its "Merge" is the merge word and
   accepts those gaps at that head, if the gaps were recorded before the
-  answer.
+  answer. When an agent's accepted gap still holds the merge, the card also
+  names it, as the merge hook does.
+- `hedge proof save` keeps a file without an extension, such as a
+  `Dockerfile`, as a `.txt` file. Before, it refused the file.
+- Without gitleaks, the local test run skips the privacy scan tests and
+  prints why. CI installs gitleaks and runs them.
 
 ### A review round finishes after its worktree is gone
 
