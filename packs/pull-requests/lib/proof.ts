@@ -539,7 +539,9 @@ export function askGap(identity: ProofIdentity, kind: string, reason: string, au
 
 export function requireRoundChoice(answer: HeardAnswer, ref: PrRef) {
   const ask = `Ask the question that hedge proof printed, which starts "${roundQuestion} ${ref.repository}#${ref.pr}:", with the PR as owner/repo#n, a Markdown link or its URL, and the options "${runOption}" and "${stopOption}"`;
-  if (!isRoundCardFor(answer.answered, ref)) throw new Error(`"${answer.words}" answers another question ("${answer.answered}"). ${ask}`);
+  const typed = answer.source !== "question";
+  const typedAsk = typed ? `; a typed reply counts only when the last line of your message is "${roundQuestion} ${ref.repository}#${ref.pr}", with the reason on a line above it` : "";
+  if (!isRoundCardFor(answer.answered, ref, typed)) throw new Error(`"${answer.words}" answers another question ("${answer.answered}"). ${ask}${typedAsk}`);
   if (!(answer.source === "question" ? choseOption(runOption, answer.words) : saysYes("round", answer.words))) throw new Error(`The user chose "${answer.words}", not "${runOption}". Stop the review loop`);
 }
 

@@ -431,7 +431,7 @@ test("--thread reads the user's words from the T3 thread through the local T3 se
 test("a typed answer counts only as yes or the option's words, whatever its message id looks like", async () => {
   const pr = await checkout();
   const third = await cleanSecondRound(pr);
-  pr.say("ok", "Run one more review round? example/product#42: Round 2 found no bug in production code that the PR introduced, so the review loop stops.", "message:123");
+  pr.say("ok", "Round 2 found no bug in production code that the PR introduced, so the review loop stops.\nRun one more review round? example/product#42", "message:123");
   await expect(pr.hedge(...third, "--override", `2026-10-25 "ok"`, "--thread", "thread-1")).rejects.toThrow(`The user chose "ok", not "Run one more round"`);
 });
 

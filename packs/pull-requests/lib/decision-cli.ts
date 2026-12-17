@@ -356,8 +356,8 @@ function fits(heard: HeardAnswer, input: Hearing, events: LedgerEvent[]): { ques
   const asked = acceptQuestion(input.kinds ?? []);
   if (heard.source !== "question") {
     const [ref] = input.prs;
-    const kinds = ref && input.prs.length === 1 ? gapCardKinds(heard.answered, ref) : undefined;
-    if (!kinds || kinds.toSorted().join() !== (input.kinds ?? []).toSorted().join()) throw new Error(`"${heard.words}" is a message the user typed after "${heard.answered}". A typed yes accepts a gap only right after your message that ends with the question "${asked} <owner/repo>#<n>: <reason>" for one PR and exactly these gaps; the gap stays open`);
+    const kinds = ref && input.prs.length === 1 ? gapCardKinds(heard.answered, ref, true) : undefined;
+    if (!kinds || kinds.toSorted().join() !== (input.kinds ?? []).toSorted().join()) throw new Error(`"${heard.words}" is a message the user typed after "${heard.answered}". A typed yes accepts a gap only right after your message that ends with the line "${asked} <owner/repo>#<n>", with the reason on a line above it, for one PR and exactly these gaps; the gap stays open`);
     if (!saysYes("gap", heard.words)) throw new Error(`The user typed "${heard.words}", which does not accept the gap. The gap stays open`);
     return { question: heard.answered };
   }

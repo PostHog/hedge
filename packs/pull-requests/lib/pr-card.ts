@@ -33,8 +33,9 @@ const kind = "[a-z][a-z-]*";
 const mergeGrammar = new RegExp(`^(?:(?:should|shall|can|may) (?:i|we) |ready to )?merge (?:(?:the )?(?:pr|pull request) )?${prToken} at (?:(?:its |the )?head )?${sha}`
   + `(?:\\? an agent accepted (${heldItem}(?:, ${heldItem})*))?(?:[?.] it accepts the (${kind}(?: and ${kind})*) gaps?)?$`);
 const levelGrammar = new RegExp(`^(?:which|what) review level (?:does|should) ${prToken} get(?: for the whole pr \\(current head ${sha}\\))?$`);
-const roundGrammar = new RegExp(`^run one more review round\\? ${prToken}(?:: .*)?$`);
-const gapGrammar = new RegExp(`^accept the (${kind}(?: and ${kind})*) gaps?\\? ${prToken}(?:: .*)?$`);
+const reason = (typed: boolean) => typed ? "" : "(?:: .*)?";
+const roundGrammar = (typed: boolean) => new RegExp(`^run one more review round\\? ${prToken}${reason(typed)}$`);
+const gapGrammar = (typed: boolean) => new RegExp(`^accept the (${kind}(?: and ${kind})*) gaps?\\? ${prToken}${reason(typed)}$`);
 
 export type MergeCard = { head: string; held: string[]; gapKinds: string[] };
 
@@ -54,9 +55,9 @@ const onlyThisPr = (question: string, ref: PrRef) => {
   return namesAnotherPr(text) ? "" : text;
 };
 
-export const isRoundCardFor = (question: string, ref: PrRef) => roundGrammar.test(onlyThisPr(question, ref));
+export const isRoundCardFor = (question: string, ref: PrRef, typed = false) => roundGrammar(typed).test(onlyThisPr(question, ref));
 
-export const gapCardKinds = (question: string, ref: PrRef) => gapGrammar.exec(onlyThisPr(question, ref))?.[1]?.split(" and ");
+export const gapCardKinds = (question: string, ref: PrRef, typed = false) => gapGrammar(typed).exec(onlyThisPr(question, ref))?.[1]?.split(" and ");
 
 export function askedLast(message: string) {
   const lines = message.split("\n").map((line) => line.replace(/^\s*(?:[-*>]|\d+[.)])\s+/, "").replace(/\*\*/g, "").trim()).filter(Boolean);

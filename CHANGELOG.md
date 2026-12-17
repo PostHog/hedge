@@ -17,7 +17,8 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 - A reply that the user types counts as the answer only right after a
   message whose last line is that question. The reply must be the option's
   words or "yes", such as "Merge", "Run one more round", "Accept the gap" or
-  "high".
+  "high". For a typed reply, a round or gap question ends at the PR, and its
+  reason goes on a line above it.
 - A merge answer recorded without `--condition '<head>: merge card'` now
   takes the head from the card. Before, it saved a plain merge decision that
   the merge hook never counted, and the hook asked the user again. Such

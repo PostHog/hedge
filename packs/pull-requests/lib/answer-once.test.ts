@@ -108,9 +108,11 @@ test("a typed run one more round counts only after the round question; a yes to 
   await expect(pr.hedge(...fixes, "--override", `2026-10-25 "yes"`)).rejects.toThrow("answers another question");
   pr.say("yes", `Run one more review round? ${link}: review example/product#43 instead.`);
   await expect(pr.hedge(...fixes, "--override", `2026-10-25 "yes"`)).rejects.toThrow("answers another question");
-  pr.say("don't run one more round", `Run one more review round? ${link}: the budget is spent.`);
+  pr.say("yes", `Run one more review round? ${link}: only if CI passes first.`);
+  await expect(pr.hedge(...fixes, "--override", `2026-10-25 "yes"`)).rejects.toThrow("a typed reply counts only when the last line of your message is");
+  pr.say("don't run one more round", `The budget is spent.\nRun one more review round? ${link}`);
   await expect(pr.hedge(...fixes, "--override", `2026-10-25 "don't run one more round"`)).rejects.toThrow("not \"Run one more round\"");
-  pr.say("Run one more round.", `The budget is spent.\nRun one more review round? ${link}: the fixes need a read.`);
+  pr.say("Run one more round.", `The budget is spent and the fixes need a read.\nRun one more review round? ${link}`);
   await pr.hedge(...fixes, "--override", `2026-10-25 "Run one more round."`);
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
 });
@@ -133,9 +135,11 @@ test("a typed yes right after the gap question accepts the gap; a typed refusal 
   const { pr } = await reviewed("prod-shape");
   await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
   const gap = (words: string) => pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", "prod-shape", "--pr", ref, "--words", `2026-10-25 "${words}"`);
-  pr.say("no, keep the gap open", `Accept the prod-shape gap? ${link}: No production read access`);
+  pr.say("yes", `Accept the prod-shape gap? ${link}: only once CI passes`);
+  await expect(gap("yes")).rejects.toThrow("with the reason on a line above it");
+  pr.say("no, keep the gap open", `No production read access.\nAccept the prod-shape gap? ${link}`);
   await expect(gap("no, keep the gap open")).rejects.toThrow("does not accept the gap");
-  pr.say("yes", `Accept the prod-shape gap? ${link}: No production read access`);
+  pr.say("yes", `No production read access.\nAccept the prod-shape gap? ${link}`);
   await gap("yes");
   expect((await pr.hedge("gate")).code).toBe(0);
 });
@@ -315,8 +319,8 @@ test("a typed yes accepts only the gaps its question asks to accept", async () =
   const { pr } = await reviewed("live-run,prod-shape");
   await pr.hedge("gap", "--kind", "live-run", "--reason", "No sandbox");
   await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
-  pr.say("yes", `Accept the prod-shape gap? ${link}: the live-run gap has no sandbox either`);
-  await expect(pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", "prod-shape", "--kind", "live-run", "--pr", ref, "--words", `2026-10-25 "yes"`)).rejects.toThrow("A typed yes accepts a gap only right after your message that ends with the question");
+  pr.say("yes", `The live-run gap has no sandbox either.\nAccept the prod-shape gap? ${link}`);
+  await expect(pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", "prod-shape", "--kind", "live-run", "--pr", ref, "--words", `2026-10-25 "yes"`)).rejects.toThrow("does not name the live-run gap");
 });
 
 test("a typed Merge reads the agent's gaps from the gate at the merge question's head, not a later gate at another head", async () => {
