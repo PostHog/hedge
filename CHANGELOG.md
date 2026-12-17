@@ -6,6 +6,27 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### Hedge counts the user's answer once
+
+- A merge, gap, round or level answer counts by what its question names, not
+  its exact words: one PR, as `owner/repo#n`, a Markdown link or its URL, and
+  the full head sha, gap kind or held decisions where the card needs them.
+  Punctuation and sentences of context do not matter. A question that names
+  another PR or head, a look-alike name, a condition or a "not" is still
+  refused, by the merge hook's check before the card and by the recorder.
+- A clear yes that the user types right after the question, such as "merge
+  it", "accept the gap", "run one more round" or "high", counts as the answer
+  when the agent's message before it names the PR. A "no", "not", "don't" or
+  "keep" in it refuses it.
+- A merge answer recorded without `--condition '<head>: merge card'` now
+  takes the head from the card. Before, it saved a plain merge decision that
+  the merge hook never counted, and the hook asked the user again. Such
+  decisions that older engines saved now count at the head their card named.
+- In mode supervised, when only the user's gaps hold the gate,
+  `hedge proof gate` prints one card, "Merge <PR> at <head>? It accepts the
+  <kind> gap: <reason>.". Its "Merge" records the gap acceptance and the
+  merge word together.
+
 ### A review round finishes after its worktree is gone
 
 - `hedge proof review --wait` finished no round whose worktree was removed

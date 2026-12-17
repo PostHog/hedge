@@ -3,6 +3,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { access, link, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { normalized, type HeardAnswer } from "./proof-answers.ts";
+import { asksAbout, namesOnly, saysYes } from "./pr-card.ts";
 import { agentsAcceptance, covers, fold, keptOwed, usersAcceptance, type Decision, type DecisionState, type Ledger, type Mark, type PrRef, type Tier } from "./decision-ledger.ts";
 import type { Family, Usage } from "./proof-models.ts";
 import { quietReason, type DeltaKind, type QuietStep, type SameTree } from "./proof-delta.ts";
@@ -536,10 +537,11 @@ export function askGap(identity: ProofIdentity, kind: string, reason: string, au
   return `Ask the user with your question tool. Question: "${gapQuestion(identity, kind, reason)}" Options: "${acceptGapOption}", "${keepGapOption}". When they choose "${acceptGapOption}", run ${recordGapCommand(identity, kind)}`;
 }
 
-export function requireChoice(answer: HeardAnswer, lead: string, [accept, decline]: [string, string], refused: string) {
-  if (answer.source !== "question") throw new Error(`"${answer.words}" is a message the user typed. Only their answer to your question tool counts: ask "${lead} …" with the options "${accept}" and "${decline}"`);
-  if (!normalized(answer.answered).startsWith(normalized(lead))) throw new Error(`"${answer.words}" answers another question ("${answer.answered}"). Ask the question that hedge proof printed, which starts "${lead}"${answer.answered.includes("](") ? ", with the PR as plain owner/repo#n, not a Markdown link" : ""}`);
-  if (![accept, `${accept} (Recommended)`].map(normalized).includes(normalized(answer.words))) throw new Error(`The user chose "${answer.words}", not "${accept}". ${refused}`);
+export function requireRoundChoice(answer: HeardAnswer, ref: PrRef) {
+  const ask = `Ask "${roundQuestion} ${ref.repository}#${ref.pr}: …" with the options "${runOption}" and "${stopOption}"`;
+  if (!asksAbout(answer.answered, /\breview round\b/)) throw new Error(`"${answer.words}" answers another question ("${answer.answered}"), which does not name ${ref.repository}#${ref.pr} and a review round. ${ask}`);
+  if (!namesOnly(answer.answered, ref)) throw new Error(`The question the user answered does not name ${ref.repository}#${ref.pr} as its only PR: "${answer.answered}". ${ask}`);
+  if (!saysYes("round", answer.words)) throw new Error(`The user chose "${answer.words}", not "${runOption}". Stop the review loop`);
 }
 
 type RoundDecision = { decision?: Decision; recorded?: undefined } | { decision: DecisionMark; recorded: true };

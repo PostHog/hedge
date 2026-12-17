@@ -871,6 +871,6 @@ test("a typed reply to a message that starts with the round question is no card 
   await pr.commit("feature.txt", "new\n");
   pr.say("Keep the scope to the guard", "Run one more review round? example/product#42: the review budget is spent.");
   const typed = pr.decide("record", "--mark", "👤", "--class", "scope", "--pr", "example/product#42", "--message", "message-1");
-  await expect(typed).rejects.toThrow(`"Keep the scope to the guard" is a message the user typed. Only their answer to your question tool counts`);
+  await expect(typed).rejects.toThrow(`"Keep the scope to the guard" is a message the user typed. Only their answer to your question tool, or a clear yes typed right after your question, counts`);
   await expect(typed).rejects.not.toThrow("review-round card");
 });
