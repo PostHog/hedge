@@ -18,7 +18,9 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   message whose last line is that question. The reply must be the option's
   words or "yes", such as "Merge", "Run one more round", "Accept the gap" or
   "high". For a typed reply, a round or gap question ends at the PR, and its
-  reason goes on a line above it.
+  reason goes on a line above it. Hedge reads the whole message, so an
+  earlier question in it is never cut off, and a message from an agent or
+  the server between the question and the reply breaks the pair.
 - A merge answer recorded without `--condition '<head>: merge card'` now
   takes the head from the card. Before, it saved a plain merge decision that
   the merge hook never counted, and the hook asked the user again. Such

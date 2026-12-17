@@ -448,13 +448,16 @@ test("a linked thread pairs a typed reply only with the assistant message right 
   expect(words.map((word) => [word.id, word.answered])).toEqual([["u1", ""], ["u2", "Run one more review round?"]]);
 });
 
-test("a typed reply keeps the end of a long assistant message, where the question is, and a second reply in a row answers nothing", async () => {
+test("a typed reply keeps the whole long assistant message, with an earlier question in it, and a second reply or one after an agent's message answers nothing", async () => {
   const at = "2026-10-25T07:02:00Z";
-  const long = `${"Context. ".repeat(150)}\nMerge example/product#42 at its head?`;
+  const long = `Shall I also deploy it?\n${"Context. ".repeat(150)}\nMerge example/product#42 at its head?`;
   const local = [
     { item: { type: "assistant_message", text: long, startedAt: at, updatedAt: at } },
     { item: { type: "user_message", createdBy: "user", creationSource: "web", messageId: "u1", text: "yes", startedAt: at, updatedAt: at } },
     { item: { type: "user_message", createdBy: "user", creationSource: "web", messageId: "u2", text: "and deploy it", startedAt: at, updatedAt: at } },
+    { item: { type: "assistant_message", text: "Merge example/product#42 at its head?", startedAt: at, updatedAt: at } },
+    { item: { type: "user_message", createdBy: "agent", creationSource: "mcp", messageId: "u3", text: "The checks passed", startedAt: at, updatedAt: at } },
+    { item: { type: "user_message", createdBy: "user", creationSource: "web", messageId: "u4", text: "yes", startedAt: at, updatedAt: at } },
   ];
   const client = {
     getShell: async () => ({ projects: [], threads: [{ id: "mcp:thread-1" }] }),
@@ -465,12 +468,12 @@ test("a typed reply keeps the end of a long assistant message, where the questio
     { position: 1, itemId: "a1", type: "assistant_message", text: long, updatedAt: at },
     { position: 2, itemId: "u1", type: "user_message", text: "yes", createdBy: "user", creationSource: "web", updatedAt: at },
     { position: 3, itemId: "u2", type: "user_message", text: "and deploy it", createdBy: "user", creationSource: "web", updatedAt: at },
+    { position: 4, itemId: "a2", type: "assistant_message", text: "Merge example/product#42 at its head?", updatedAt: at },
+    { position: 5, itemId: "u3", type: "user_message", text: "The checks passed", createdBy: "agent", creationSource: "mcp", updatedAt: at },
+    { position: 6, itemId: "u4", type: "user_message", text: "yes", createdBy: "user", creationSource: "web", updatedAt: at },
   ];
-  const linkedClient = { callTool: async () => ({ thread: {}, items: linked, nextPosition: 3, hasMore: false }) };
+  const linkedClient = { callTool: async () => ({ thread: {}, items: linked, nextPosition: 6, hasMore: false }) };
   for (const words of [await readThreadWords(client as never, "thread-1", t3EventStore([])), await readLinkedThreadWords(linkedClient as never, "env-1", "mcp:linked")]) {
-    expect(words.map((word) => word.text)).toEqual(["yes", "and deploy it"]);
-    expect(words[0]!.answered).toEndWith("Merge example/product#42 at its head?");
-    expect(words[0]!.answered).toHaveLength(1000);
-    expect(words[1]!.answered).toBe("");
+    expect(words.map((word) => [word.text, word.answered])).toEqual([["yes", long], ["and deploy it", ""], ["yes", ""]]);
   }
 });

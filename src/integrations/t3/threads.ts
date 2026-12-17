@@ -133,11 +133,8 @@ export async function readThreadWords(client: T3HttpClient, value: string, state
   let lastAssistant = "";
   for (const { item } of items) {
     if (item.type === "assistant_message" && item.text) lastAssistant = item.text;
-    if (item.type === "user_input_request") lastAssistant = "";
-    if (typedByUser(item) && item.text) {
-      words.push({ thread: threadId, id: item.messageId ?? item.id ?? "", text: item.text, answered: lastAssistant.slice(-answeredCap), at: item.updatedAt ?? item.startedAt, source: "typed" });
-      lastAssistant = "";
-    }
+    if (typedByUser(item) && item.text) words.push({ thread: threadId, id: item.messageId ?? item.id ?? "", text: item.text, answered: lastAssistant, at: item.updatedAt ?? item.startedAt, source: "typed" });
+    if (item.type === "user_input_request" || item.type === "user_message") lastAssistant = "";
     const answer = answerOf(item);
     Object.entries(answer?.answers ?? {}).forEach(([question, text], index) => words.push({
       thread: threadId, id: `${item.id}:${index}`, text: resolveAnswerText(item.questions, question, text), answered: (answer!.questionTextById[question] ?? question).slice(0, answeredCap), at: item.updatedAt ?? item.startedAt, source: "question",
@@ -211,11 +208,8 @@ export async function readLinkedThreadWords(client: Pick<T3HttpClient, "callTool
   let lastAssistant = "";
   for (const item of (await readLinkedMessages(client, environmentId, threadId)).items) {
     if (item.type === "assistant_message" && item.text) lastAssistant = item.text;
-    if (item.type === "user_input_request") lastAssistant = "";
-    if (typedByUserRemotely(item) && item.text) {
-      words.push({ thread: threadId, id: item.itemId, text: (await readLinkedItemText(client, environmentId, threadId, item))!, answered: lastAssistant.slice(-answeredCap), at: item.updatedAt, source: "typed" });
-      lastAssistant = "";
-    }
+    if (typedByUserRemotely(item) && item.text) words.push({ thread: threadId, id: item.itemId, text: (await readLinkedItemText(client, environmentId, threadId, item))!, answered: lastAssistant, at: item.updatedAt, source: "typed" });
+    if (item.type === "user_input_request" || item.type === "user_message") lastAssistant = "";
   }
   return words;
 }
