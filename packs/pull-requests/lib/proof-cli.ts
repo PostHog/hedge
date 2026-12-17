@@ -647,12 +647,13 @@ code and the reason. The gate's lines and hedge decision report come from the sa
         throw waited?.failedRead ? new Error(message) : error;
       }
       if (unshared?.failed) gate = unsharedGate(gate, `${gate.reason}. --wait did not wait: the decision ledger may not have taken the failure (${unshared.error})`);
-      const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, landed, { ...onEnd, ...heldGaps(gate) }, gate.judged, gate.pull);
+      const open = gate.code === 0 ? undefined : await cardGaps(head, gate.summary, context);
+      const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, landed, { ...onEnd, ...heldGaps(gate), ...open ? { gapCard: open.map(({ kind }) => kind) } : {} }, gate.judged, gate.pull);
       if (gate.code === 0 && sharing?.failed) gate = unsharedGate(gate, `the gate passed, but its pass is not shared (${sharing.error}), and the merge gate counts only shared passes`);
       const shared = sharing?.line;
       const waitLine = waited?.failedRead ? `ci: --wait stopped early at a failed read of GitHub: ${waited.failedRead}` : undefined;
       const card = gate.code === 0 ? gate.cardOf?.() : undefined;
-      const withGaps = gate.code === 0 || flags.has("--json") ? [] : await gapsCard(head, gate.summary, context);
+      const withGaps = !open || flags.has("--json") ? [] : await gapsCard(head, open, context);
       if (flags.has("--json")) print(JSON.stringify({ ...gate.summary, reason: gate.reason, ...waitLine ? { wait: waitLine } : {}, ...shared ? { ledger: shared } : {}, ...card ? { mergeCard: card } : {} }));
       else for (const line of [...gate.lines, ...waitLine ? [waitLine] : [], ...shared ? [shared] : [], ...card ? [card, ...await mergeQuestion(head, gate, sharing, context)] : [], gate.verdict, ...withGaps]) print(line);
       return gate.code;
@@ -1488,7 +1489,9 @@ function gateIOOf(context: CommandContext, signal: AbortSignal, events: LedgerEv
 
 const seedOf = (pull: PullRequest): Pull => ({ head: pull.head, base: pull.base, defaultBranch: pull.defaultBranch ?? "", open: pull.state === "open", labels: pull.labels, ...pull.branch ? { branch: pull.branch } : {}, ...pull.author ? { author: pull.author } : {} });
 
-async function gapsCard(head: ProofIdentity, summary: ProofSummary, context: CommandContext): Promise<string[]> {
+type OpenGap = { kind: string; reason: string };
+
+async function cardGaps(head: ProofIdentity, summary: ProofSummary, context: CommandContext): Promise<OpenGap[] | undefined> {
   const open = summary.kinds.flatMap((kind) => kind.state === "gap" && !kind.accepted && kind.gap.reason ? [{ kind: kind.kind as string, reason: kind.gap.reason }] : []);
   const settled = (gap: GapProof | undefined) => !gap || gap.accepted !== undefined;
   const onlyGaps = open.length > 0 && summary.code === 3 && summary.owed.state === "owed"
@@ -1496,13 +1499,16 @@ async function gapsCard(head: ProofIdentity, summary: ProofSummary, context: Com
     && summary.review.state === "covered" && !summary.review.unanswered.length && settled(summary.review.panelGap)
     && summary.head.state === "pushed" && (summary.ci.state === "green" || summary.ci.gap?.accepted !== undefined)
     && !summary.lapsed.length && !summary.held && !summary.decisions && !summary.botFindings;
+  return onlyGaps && (await context.modes(head.repository).catch(() => undefined))?.mode === "supervised" ? open : undefined;
+}
+
+async function gapsCard(head: ProofIdentity, open: OpenGap[], context: CommandContext): Promise<string[]> {
   const events = await ledgerOf(context).read().catch(() => undefined);
   if (!events) return [];
   const decisions = fold(events);
   const held = heldGapsOf(events, decisions, head, head.commit, context.env.T3CODE_THREAD_ID).map((id) => heldName(decisions, id));
   const question = gapsPrompt(head, head.commit, held, open.map(({ kind }) => kind));
-  if (!onlyGaps || !mergeCardOf(question, head, head.commit)) return [];
-  if ((await context.modes(head.repository).catch(() => undefined))?.mode !== "supervised") return [];
+  if (!mergeCardOf(question, head, head.commit)) return [];
   return [`gaps the card accepts: ${open.map(({ kind, reason }) => `${kind}: ${reason}`).join("; ")}`,
     `merge question with the gaps (thread ${context.env.T3CODE_THREAD_ID ?? "unset"}): ${question}`,
     `Show the gaps and their reasons in your message, then ask that question as one card in place of the gap cards, with the options "${mergeCardChoice}" and "${keepOpenChoice}", and record the answer, either one, with \`hedge decision record --mark 👤 --class merge --pr ${refText(head)}\`. "${mergeCardChoice}" accepts the gaps at ${head.commit.slice(0, 12)} and is the merge word for it: run the gate again and merge with no second card.`];
@@ -1525,9 +1531,9 @@ function unsharedGate(gate: FinalGate, reason: string): FinalGate {
   return { ...gate, code: 1, reason, summary: { ...gate.summary, code: 1 }, verdict: `gate: fail (exit 1): ${reason}. Fix the ledger's reach, such as the fetch of the profile repo, then run the gate again` };
 }
 
-async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, landed: boolean, held: { onEnd?: true; agentGaps?: string[]; seenGaps?: string[] } = {}, judged?: string[], pull?: PullRequest): Promise<Shared | undefined> {
+async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, landed: boolean, held: { onEnd?: true; agentGaps?: string[]; seenGaps?: string[]; gapCard?: string[] } = {}, judged?: string[], pull?: PullRequest): Promise<Shared | undefined> {
   try {
-    const event: LedgerEvent = { type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), landed, ...pull?.base ? { base: pull.base } : {}, ...passed ? { engineVersion: gateEngineVersion, ...held } : {} };
+    const event: LedgerEvent = { type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), landed, ...pull?.base ? { base: pull.base } : {}, ...passed ? { engineVersion: gateEngineVersion, ...held } : held.gapCard ? { gapCard: held.gapCard } : {} };
     const ledger = ledgerOf(context);
     if (passed && ledger.publish) {
       const published = await ledger.publish(event, judged ?? []);

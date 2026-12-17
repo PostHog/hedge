@@ -477,3 +477,20 @@ test("a typed reply keeps the whole long assistant message, with an earlier ques
     expect(words.map((word) => [word.text, word.answered])).toEqual([["yes", long], ["and deploy it", ""], ["yes", ""]]);
   }
 });
+
+test("a linked thread pairs a typed reply with the whole assistant message, past the part T3 cut", async () => {
+  const at = "2026-10-25T07:02:00Z";
+  const shown = "Merge example/product#42 at its head?";
+  const rest = "\nShall I also deploy it?";
+  const items = [
+    { position: 1, itemId: "a1", type: "assistant_message", text: shown, textTruncated: true, nextTextOffset: shown.length, updatedAt: at },
+    { position: 2, itemId: "u1", type: "user_message", text: "yes", createdBy: "user", creationSource: "web", updatedAt: at },
+  ];
+  const client = {
+    callTool: async (_name: string, args: { itemId?: string }) => args.itemId === "a1"
+      ? { thread: {}, items: [{ position: 1, itemId: "a1", type: "assistant_message", text: rest, textTruncated: false, updatedAt: at }], nextPosition: 1, hasMore: false }
+      : { thread: {}, items, nextPosition: 2, hasMore: false },
+  };
+  const words = await readLinkedThreadWords(client as never, "env-1", "mcp:linked");
+  expect(words.map((word) => [word.id, word.answered])).toEqual([["u1", `${shown}${rest}`]]);
+});

@@ -205,11 +205,12 @@ const touchedSince = (item: Item, after: string) => [item.startedAt, item.update
 
 export async function readLinkedThreadWords(client: Pick<T3HttpClient, "callTool">, environmentId: string, threadId: string): Promise<ThreadWord[]> {
   const words: ThreadWord[] = [];
-  let lastAssistant = "";
+  let lastAssistant: LinkedTimelineItem | undefined;
+  const fullText = async (item: LinkedTimelineItem | undefined) => item ? await readLinkedItemText(client, environmentId, threadId, item) ?? "" : "";
   for (const item of (await readLinkedMessages(client, environmentId, threadId)).items) {
-    if (item.type === "assistant_message" && item.text) lastAssistant = item.text;
-    if (typedByUserRemotely(item) && item.text) words.push({ thread: threadId, id: item.itemId, text: (await readLinkedItemText(client, environmentId, threadId, item))!, answered: lastAssistant, at: item.updatedAt, source: "typed" });
-    if (item.type === "user_input_request" || item.type === "user_message") lastAssistant = "";
+    if (item.type === "assistant_message" && item.text) lastAssistant = item;
+    if (typedByUserRemotely(item) && item.text) words.push({ thread: threadId, id: item.itemId, text: await fullText(item), answered: await fullText(lastAssistant), at: item.updatedAt, source: "typed" });
+    if (item.type === "user_input_request" || item.type === "user_message") lastAssistant = undefined;
   }
   return words;
 }

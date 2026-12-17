@@ -50,7 +50,7 @@ export function proofDirectory(home: string, identity: ProofIdentity) {
   return join(pullRequestDirectory(home, identity), identity.commit);
 }
 
-export type GateResult = { passed: boolean; at: number; onEnd?: true; agentGaps?: string[]; seenGaps?: string[] };
+export type GateResult = { passed: boolean; at: number; onEnd?: true; agentGaps?: string[]; seenGaps?: string[]; gapCard?: string[] };
 
 export const isTextList = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
 
@@ -971,7 +971,7 @@ async function gapAcceptance(weigh: Weigh, gap: Gap | undefined, kind: GapKind):
   const ledger = (Array.isArray(decisions) ? decisions : []).filter(afterGap);
   const accepted = (decision: DecisionState, by: Acceptance["by"]): Weighed => ({
     acceptance: { by, line: `accepted by ${decision.mark} decision ${decision.id} (${decision.answer})`, id: decision.id, mark: decision.mark },
-    ...decision.scope.condition ? { condition: { id: decision.id, kind, condition: decision.scope.condition } } : {},
+    ...decision.scope.condition && decision.scope.condition !== mergeCardCondition(identity.commit) ? { condition: { id: decision.id, kind, condition: decision.scope.condition } } : {},
   });
   const users = usersAcceptance(ledger, identity, kind) ?? (gap ? cardAccepts(ledger, identity, kind, gap) : undefined);
   if (users) return accepted(users, "the user");

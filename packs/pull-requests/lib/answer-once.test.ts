@@ -377,3 +377,15 @@ test("after the agent's gap that a pass counted is voided, the card with the gap
   expect(await gateOutput(pr)).toContain(`merge question with the gaps (thread thread-1): ${card}`);
   expect(await hooks(pr, head).asks(card)).toBeUndefined();
 });
+
+test("the merge hook refuses a card with the gaps when more than those gaps holds the gate, and takes it once only they do", async () => {
+  const { pr, head } = await reviewed("live-run,prod-shape");
+  await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
+  const card = `Merge ${link} at ${head}? It accepts the prod-shape gap.`;
+  expect(await gateOutput(pr)).not.toContain("merge question with the gaps");
+  expect(await hooks(pr, head).asks(card)).toContain("has not passed at the head of example/product#42");
+  await pr.hedge("save", "--kind", "live-run", "feature.txt");
+  expect(await gateOutput(pr)).toContain(`merge question with the gaps (thread thread-1): ${card}`);
+  expect(await hooks(pr, head).asks(card)).toBeUndefined();
+  expect(await hooks(pr, head).asks(`Merge ${link} at ${head}? It accepts the live-run and prod-shape gaps.`)).toContain("has not passed at the head of example/product#42");
+});

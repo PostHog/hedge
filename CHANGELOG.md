@@ -30,7 +30,8 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   reasons for the message before it. Its "Merge" is the merge word and
   accepts those gaps at that head, if the gaps were recorded before the
   answer. When an agent's accepted gap still holds the merge, the card also
-  names it, as the merge hook does.
+  names it, as the merge hook does. The gate records the card's gaps, and
+  the merge hook takes the card only while those gaps alone hold the gate.
 - `hedge proof save` keeps a file without an extension, such as a
   `Dockerfile`, as a `.txt` file. Before, it refused the file.
 - Without gitleaks, the local test run skips the privacy scan tests and
