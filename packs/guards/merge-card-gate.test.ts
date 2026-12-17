@@ -62,18 +62,18 @@ test("the exact card goes out on Claude and Codex, and the merge hook counts the
   expect(await merges([gap(), pass(), card(exact, "Keep it open")])).toBe(false);
 });
 
-test("a card that leaves out the held decision is refused before the user sees it, with a card that names it, and the hook would not have counted it", async () => {
+test("a card in other words is refused before the user sees it, with the exact question, and the hook would not have counted it", async () => {
   for (const question of [`Merge [#9](https://github.com/example/product/pull/9) at ${head}? CI is green.`, `Merge example/product#9 at ${head}?`, mergeCardQuestion(ref, head)]) {
     const refused = await reason(ask(question));
-    expect(refused).toContain(`it must name each held decision as the hook names it, and only those: d-agent for live-run. Ask a card such as "${exact}" with two single-select options, "Merge" and "Keep it open"`);
+    expect(refused).toContain(`Ask exactly the question "${exact}" with two single-select options, "Merge" and "Keep it open"`);
     expect(refused).toContain(`--pr example/product#9 --condition '${head}: merge card'`);
     expect(await merges([gap(), pass(), card(question)])).toBe(false);
   }
 });
 
 test("a card with the right words but a third choice or multi-select is refused, and a question without both card choices is no card", async () => {
-  expect(await reason(ask(exact, [{ label: "Merge", description: "x" }, { label: "Keep it open", description: "y" }, { label: "Later", description: "z" }]))).toContain("Hedge blocked this merge card");
-  expect(await reason(ask(exact, options, "AskUserQuestion", { multiSelect: true }))).toContain("Hedge blocked this merge card");
+  expect(await reason(ask(exact, [{ label: "Merge", description: "x" }, { label: "Keep it open", description: "y" }, { label: "Later", description: "z" }]))).toContain("Ask exactly the question");
+  expect(await reason(ask(exact, options, "AskUserQuestion", { multiSelect: true }))).toContain("Ask exactly the question");
   expect(await reason(ask(exact, [{ label: "Yes", description: "x" }, { label: "No", description: "y" }]))).toBeUndefined();
 });
 
@@ -86,7 +86,7 @@ test("a card that names no PR is refused with the template, and other questions 
 
 test("each question in the call is checked, so a second card in the wrong words is refused", async () => {
   const call = { tool_name: "AskUserQuestion", tool_input: { questions: [{ question: "Which color?", header: "Color", options: [{ label: "Red", description: "x" }, { label: "Blue", description: "y" }], multiSelect: false }, { question: `Merge example/product#9 at ${head}?`, header: "Merge", options, multiSelect: false }] } };
-  expect(await reason(call as ReturnType<typeof ask>)).toContain(`Ask a card such as "${exact}"`);
+  expect(await reason(call as ReturnType<typeof ask>)).toContain(`Ask exactly the question "${exact}"`);
 });
 
 test("before a gate pass at the head the card is refused, and says to run the gate, since the held decisions are not known yet", async () => {
@@ -137,8 +137,8 @@ test("a card for a closed PR is refused, a PR GitHub does not show goes out unch
 });
 
 test("a question that offers the recorder's Merge and Keep it open is a merge card and must offer only them; any other question goes out unchecked, as on main", async () => {
-  expect(await reason(ask(`Merge example/product#9 at ${"c".repeat(40)}?`, [{ label: "**Merge (Recommended)**", description: "x" }, { label: "Keep it open", description: "y" }]))).toContain(`Ask a card such as "${exact}"`);
-  expect(await reason(ask(exact, [{ label: "Merge", description: "x" }, { label: "Keep it open", description: "y" }, { label: "Override the gate", description: "z" }]))).toContain("Hedge blocked this merge card");
+  expect(await reason(ask(`Merge example/product#9 at ${"c".repeat(40)}?`, [{ label: "**Merge (Recommended)**", description: "x" }, { label: "Keep it open", description: "y" }]))).toContain(`Ask exactly the question "${exact}"`);
+  expect(await reason(ask(exact, [{ label: "Merge", description: "x" }, { label: "Keep it open", description: "y" }, { label: "Override the gate", description: "z" }]))).toContain("Ask exactly the question");
   for (const [merge, keep] of [["Merge now", "Keep it open"], ["Merge(Recommended)", "Keep it open"], ["Merge", "Keep it open(Recommended)"], ["Land it", "Keep it open"], ["Escalate emergency", "Keep it open"], ["Close it", "Keep it open in a new tab"]]) {
     expect(await reason(ask(`Merge example/product#9 at ${"c".repeat(40)}?`, [{ label: merge!, description: "x" }, { label: keep!, description: "y" }]))).toBeUndefined();
   }
@@ -149,7 +149,7 @@ test("a question that offers the recorder's Merge and Keep it open is a merge ca
 test("in an exempt repository a gap whose decision was voided holds no card, as in the merge hook", async () => {
   const voided: LedgerEvent = { type: "void", id: "d-agent", reason: "wrong PR", at: "2026-11-16T09:30:00Z" };
   expect(await reason(ask(mergeCardQuestion(ref, head)), { ledger: [gap(), pass(), voided], exempt: "example/*" })).toBeUndefined();
-  expect(await reason(ask(mergeCardQuestion(ref, head)), { ledger: [gap(), pass(), voided] })).toContain(`Ask a card such as "${exact}"`);
+  expect(await reason(ask(mergeCardQuestion(ref, head)), { ledger: [gap(), pass(), voided] })).toContain(`Ask exactly the question "${exact}"`);
 });
 
 test("the hook entry routes the question tools of Claude and Codex to the card check", async () => {
@@ -229,19 +229,16 @@ test("in mode auto or full, from the thread's own or the repository's grant, a r
   expect(await reason(ask(roundCard, roundChoices), granted([grant("supervised", { for: thread })]))).toBeUndefined();
 });
 
-test("a review-round card that names no PR, more than one, or a PR number with a leading zero is refused, in every mode, and one that names one PR in any form goes out", async () => {
-  for (const question of ["Run one more review round? #9: the budget is spent.", "Run one more review round? example/product#09: the budget is spent.", "Run one more review round? [#9](https://github.com/example/product/pull/9): see example/other#3: it found the same."]) {
+test("a review-round card that names its PR in any form but owner/repo#number is refused with that form, in every mode", async () => {
+  for (const question of ["Run one more review round? [#9](https://github.com/example/product/pull/9): the review budget is spent.", "Run one more review round? #9: the budget is spent.", "Run one more review round? example/product#9 the budget is spent.", "Run one more review round? example/product#09: the budget is spent.", "Run one more review round? [#9](https://github.com/example/product/pull/9): see example/other#3: it found the same."]) {
     for (const grants of [[], [grant("full", { for: thread })]]) {
-      expect(await reason(ask(question, roundChoices), granted(grants))).toContain(`a review-round card names exactly one PR, as owner/repo#number, a Markdown link or its URL`);
+      expect(await reason(ask(question, roundChoices), granted(grants))).toContain(`a review-round card names its PR as owner/repo#number, as hedge proof printed it, such as "Run one more review round? PostHog/hedge#12: <why>"`);
     }
-  }
-  for (const question of ["Run one more review round? [#9](https://github.com/example/product/pull/9): the review budget is spent.", "The budget is spent. Run one more review round on example/product#9?"]) {
-    expect(await reason(ask(question, roundChoices), granted([]))).toBeUndefined();
   }
 });
 
 test("a review-round card goes out unchecked, and the log says so, when the mode cannot be read, but its form is checked first", async () => {
-  expect(await reason(ask("Run one more review round? #9: the budget is spent.", roundChoices), { hubDown: true })).toContain("a review-round card names exactly one PR");
+  expect(await reason(ask("Run one more review round? #9: the budget is spent.", roundChoices), { hubDown: true })).toContain("a review-round card names its PR as owner/repo#number");
   const at = where({ hubDown: true });
   expect(await reason(ask(roundCard, roundChoices), at)).toBeUndefined();
   expect(readFileSync(join(at.home, cardLog), "utf8")).toContain("the review-round card could not be checked");
@@ -251,9 +248,8 @@ test("a reworded merge card shows one visible repository, the full current head 
   const plain = `Shall I merge example/product#9 at its head ${head}? An agent accepted d-agent for live-run.`;
   expect(await reason(ask(plain))).toBeUndefined();
   expect(await reason(ask(`Should we ${exact}`))).toBeUndefined();
-  expect(await reason(ask(exact.replace("example/product#9", "#9")))).toBeUndefined();
   for (const question of [
-    exact.replace("example/product#9", "#8"), exact.replace("example/product#9", "fork/product#9"), `${exact.replace("example/product#9", "#9")} See #8.`,
+    exact.replace("example/product#9", "#9"), exact.replace("example/product#9", "fork/product#9"),
     exact.replace("/pull/9", "/pull/8"), exact.replace(head, lowerHead), exact.replace(head, head.slice(0, 8)),
     exact.replace("live-run", "live-run/ui-walk"), exact.replace("live-run", "live-run, d-agent for live-run"),
     exact.replace("live-run", "live-run, d-extra for ui-walk"), plain.replace("merge", "not merge"),
@@ -276,6 +272,6 @@ test("the merge hook shows and accepts a literal label when underscores would hi
   const label = "example/__product__#9";
   const url = "https://github.com/example/__product__/pull/9";
   const shown = `Merge [\`${label}\`](${url}) at ${head}?`;
-  expect(await reason(ask(`Merge [${label}](${url}) at ${head}?`), setup)).toContain(`Ask a card such as "${shown}"`);
+  expect(await reason(ask(`Merge [${label}](${url}) at ${head}?`), setup)).toContain(`Ask exactly the question "${shown}"`);
   expect(await reason(ask(shown), setup)).toBeUndefined();
 });

@@ -3,8 +3,8 @@ import { existsSync, readdirSync } from "node:fs";
 import { access, link, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { normalized, type HeardAnswer } from "./proof-answers.ts";
-import { asksAbout, namesOnly, saysYes } from "./pr-card.ts";
-import { agentsAcceptance, covers, fold, keptOwed, usersAcceptance, type Decision, type DecisionState, type Ledger, type Mark, type PrRef, type Tier } from "./decision-ledger.ts";
+import { choseOption, isRoundCardFor, mergeCardIn, saysYes } from "./pr-card.ts";
+import { agentsAcceptance, covers, fold, keptOpen, keptOwed, live, mergeCardCondition, usersAcceptance, type Decision, type DecisionState, type Ledger, type Mark, type PrRef, type Tier } from "./decision-ledger.ts";
 import type { Family, Usage } from "./proof-models.ts";
 import { quietReason, type DeltaKind, type QuietStep, type SameTree } from "./proof-delta.ts";
 import { captureText, runnerCapture, type Capture } from "./proof-provenance.ts";
@@ -538,10 +538,9 @@ export function askGap(identity: ProofIdentity, kind: string, reason: string, au
 }
 
 export function requireRoundChoice(answer: HeardAnswer, ref: PrRef) {
-  const ask = `Ask "${roundQuestion} ${ref.repository}#${ref.pr}: …" with the options "${runOption}" and "${stopOption}"`;
-  if (!asksAbout(answer.answered, /\breview round\b/)) throw new Error(`"${answer.words}" answers another question ("${answer.answered}"), which does not name ${ref.repository}#${ref.pr} and a review round. ${ask}`);
-  if (!namesOnly(answer.answered, ref)) throw new Error(`The question the user answered does not name ${ref.repository}#${ref.pr} as its only PR: "${answer.answered}". ${ask}`);
-  if (!saysYes("round", answer.words)) throw new Error(`The user chose "${answer.words}", not "${runOption}". Stop the review loop`);
+  const ask = `Ask the question that hedge proof printed, which starts "${roundQuestion} ${ref.repository}#${ref.pr}:", with the PR as owner/repo#n, a Markdown link or its URL, and the options "${runOption}" and "${stopOption}"`;
+  if (!isRoundCardFor(answer.answered, ref)) throw new Error(`"${answer.words}" answers another question ("${answer.answered}"). ${ask}`);
+  if (!(answer.source === "question" ? choseOption(runOption, answer.words) : saysYes("round", answer.words))) throw new Error(`The user chose "${answer.words}", not "${runOption}". Stop the review loop`);
 }
 
 type RoundDecision = { decision?: Decision; recorded?: undefined } | { decision: DecisionMark; recorded: true };
@@ -956,6 +955,13 @@ export type Condition = { id: string; kind: string; condition: string };
 type Weigh = { home: string; identity: ProofIdentity; now: Date; decisions: Decisions; tier: Tier; unread?: string; ci?: CiResult; readOnly?: boolean };
 type Weighed = { acceptance?: Acceptance; lapsed?: { id: string; reason: string }; condition?: Condition; kept?: string };
 
+function cardAccepts(ledger: DecisionState[], identity: ProofIdentity, kind: string, gap: Gap) {
+  const answer = ledger.findLast((decision) => live(decision) && decision.class === "merge" && decision.mark === "👤"
+    && covers(decision, identity) && decision.scope.condition === mergeCardCondition(identity.commit));
+  const accepts = answer && answer.at >= gap.recordedAt && !keptOpen(answer.answer) && mergeCardIn(answer.question, identity)?.gapKinds.includes(kind) === true;
+  return accepts ? answer : undefined;
+}
+
 async function gapAcceptance(weigh: Weigh, gap: Gap | undefined, kind: GapKind): Promise<Weighed> {
   const { home, identity, now, decisions, tier, unread, ci } = weigh;
   if (gap?.acceptance) return { acceptance: { by: "the user", line: `accepted ("${gap.acceptance.instruction}")` } };
@@ -965,7 +971,7 @@ async function gapAcceptance(weigh: Weigh, gap: Gap | undefined, kind: GapKind):
     acceptance: { by, line: `accepted by ${decision.mark} decision ${decision.id} (${decision.answer})`, id: decision.id, mark: decision.mark },
     ...decision.scope.condition ? { condition: { id: decision.id, kind, condition: decision.scope.condition } } : {},
   });
-  const users = usersAcceptance(ledger, identity, kind);
+  const users = usersAcceptance(ledger, identity, kind) ?? (gap ? cardAccepts(ledger, identity, kind, gap) : undefined);
   if (users) return accepted(users, "the user");
   const kept = keptOwed(ledger, identity, kind);
   const agent = agentsAcceptance(ledger, identity, kind);

@@ -219,7 +219,7 @@ function t3EventStore(resolutions: Resolution[]) {
   return writeT3EventStore(join(temporaryHome(), "statev2.sqlite"), resolutions);
 }
 
-test("only the user's own messages and question answers in T3 count as their words", async () => {
+test("only the user's own messages and question answers in T3 count as their words, and a typed message answers only the assistant message right before it", async () => {
   const item = (fields: Record<string, unknown>) => ({ item: { startedAt: "2026-10-25T07:00:00Z", completedAt: "2026-10-25T07:01:00Z", updatedAt: "2026-10-25T07:02:00Z", ...fields } });
   const items = [
     item({ type: "assistant_message", text: "Shall I run round 3?" }),
@@ -231,6 +231,9 @@ test("only the user's own messages and question answers in T3 count as their wor
     item({ id: "q2", requestId: "r2", type: "user_input_request", questionAnswer: { questionTextById: { "0": "Ship it?" }, answers: { "0": "Ship it (Recommended)" } } }),
     item({ id: "q3", requestId: "r3", type: "user_input_request", questionAnswer: { questionTextById: { "0": "Merge it?" }, answers: { "0": "Merge it" } } }),
     item({ id: "q4", requestId: "r4", type: "user_input_request", questionAnswer: { questionTextById: { "0": "Deploy it?" }, answers: { "0": "Deploy it" } } }),
+    item({ type: "assistant_message", text: "Merge it?" }),
+    item({ id: "q5", requestId: "r5", type: "user_input_request" }),
+    item({ type: "user_message", createdBy: "user", creationSource: "web", messageId: "m5", text: "yes" }),
   ];
   const events = t3EventStore([
     { thread: "mcp:thread-1", request: "r1", command: "0f38263e-3c0c-45c0-9c6c-1a73d6000001" },
@@ -248,8 +251,9 @@ test("only the user's own messages and question answers in T3 count as their wor
 
   expect(words.map((word) => [word.thread, word.id, word.text, word.answered, word.source])).toEqual([
     ["mcp:thread-1", "m1", "Yes, run it.", "Shall I run round 3?", "typed"],
-    ["mcp:thread-1", "m2", "Yes from the phone.", "Shall I run round 3?", "typed"],
+    ["mcp:thread-1", "m2", "Yes from the phone.", "", "typed"],
     ["mcp:thread-1", "q1:0", "Accept both (Recommended)", "Accept both gaps?", "question"],
+    ["mcp:thread-1", "m5", "yes", "", "typed"],
   ]);
   expect(new Set(words.map((word) => word.at))).toEqual(new Set(["2026-10-25T07:02:00Z"]));
 });

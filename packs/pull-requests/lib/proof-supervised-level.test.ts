@@ -86,12 +86,10 @@ test("in mode supervised level set refuses a card answered with another level", 
   await expect(pr.hedge("level", "set", "medium", "--message", "request-1:0")).rejects.toThrow(`The user chose "High", not "medium"`);
 });
 
-test("in mode supervised level set takes a choice that joins the level and its recommended mark, and refuses one that names no level", async () => {
+test("in mode supervised level set refuses a choice that joins the level and its recommended mark", async () => {
   const { pr } = await supervisedAt("low");
   pr.choose("Medium(Recommended)", levelCard);
-  expect((await pr.hedge("level", "set", "medium", "--message", "request-1:0")).output).toContain("Review level: medium (set by 👤");
-  pr.choose("Whatever you think", levelCard);
-  await expect(pr.hedge("level", "set", "medium", "--message", "request-2:0")).rejects.toThrow(`The user chose "Whatever you think", which names no level`);
+  await expect(pr.hedge("level", "set", "medium", "--message", "request-1:0")).rejects.toThrow(`The user chose "Medium(Recommended)", which names no level`);
 });
 
 test("in mode supervised level set refuses another PR's card", async () => {
@@ -100,14 +98,12 @@ test("in mode supervised level set refuses another PR's card", async () => {
   await expect(pr.hedge("level", "set", "medium", "--message", "request-1:0")).rejects.toThrow("not the level card");
 });
 
-test("a level card with words after the question counts, and one with a condition after it is refused and leaves the level derived", async () => {
+test("a level card with words after the question is refused before its answer is used, and the level stays derived", async () => {
   const { pr } = await supervisedAt("low");
-  pr.choose("Medium", `${levelCard} Unless the gate fails.`);
+  pr.choose("Medium", `${levelCard} It touches the gate.`);
   await expect(pr.hedge("level", "set", "medium", "--message", "request-1:0")).rejects.toThrow("not the level card");
   expect((await pr.hedge("level")).output).toContain("Review level: low (derived");
   expect((await pr.decide("list", "--class", "review")).output).not.toContain("example/product#42");
-  pr.choose("Medium", `${levelCard} It touches the gate.`);
-  expect((await pr.hedge("level", "set", "medium", "--message", "request-2:0")).output).toContain("Review level: medium (set by 👤");
 });
 
 test("a level the user picked with 👍 through decision record sets the level, and its budget ends the reads without --override", async () => {
@@ -194,10 +190,10 @@ test("a stale head, unclear scope or incomplete question leaves the derived leve
   const ref = "example/product#42";
   const url = "https://github.com/example/product/pull/42";
   const cards = [
-    `Which review level does ${ref} at ${"a".repeat(40)} or ${"b".repeat(40)} get?`,
+    `Which review level does ${ref} at ${"a".repeat(40)} get?`,
     ...["aaaaaaa", "a".repeat(39), "a".repeat(41)].map((sha) => `What review level should ${ref} get for the whole PR (current head ${sha})?`),
-    ...["fork/product#42", "example/product#7", `[#7](${url})`, `[fork/product#42](${url})`, `[${ref}](${url}0)`, `${ref} example/product#7`, "exаmple/product#42", ""].map((slot) => `What review level should ${slot} get?`),
-    "", `"${levelCard}"`, `If green, ${levelCard}`, `${levelCard} Only if CI passes.`,
+    ...["fork/product#42", "example/product#7", `[#42](${url})`, `[fork/product#42](${url})`, `[${ref}](${url}0)`, `${ref} ${ref}`, "exаmple/product#42", ""].map((slot) => `What review level should ${slot} get?`),
+    "", `"${levelCard}"`, `If green, ${levelCard}`, `Ask: ${levelCard}`, `${levelCard} ${levelCard}`,
     `What review level should ${ref} not get?`, levelCard.padEnd(1000),
   ];
   for (const [i, card] of cards.entries()) {

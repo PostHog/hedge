@@ -8,24 +8,25 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ### Hedge counts the user's answer once
 
-- A merge, gap, round or level answer counts by what its question names, not
-  its exact words: one PR, as `owner/repo#n`, a Markdown link or its URL, and
-  the full head sha, gap kind or held decisions where the card needs them.
-  Punctuation and sentences of context do not matter. A question that names
-  another PR or head, a look-alike name, a condition or a "not" is still
-  refused, by the merge hook's check before the card and by the recorder.
-- A clear yes that the user types right after the question, such as "merge
-  it", "accept the gap", "run one more round" or "high", counts as the answer
-  when the agent's message before it names the PR. A "no", "not", "don't" or
-  "keep" in it refuses it.
+- A merge, gap, round or level card counts when its question is the question
+  Hedge printed. The PR can be `owner/repo#n`, a Markdown link or its URL.
+  Case, spaces and the last punctuation mark do not matter. Put context in
+  the message before the card or in the option descriptions, not in the
+  question. The merge hook's check before the card and the recorder use the
+  same rule.
+- A reply that the user types counts as the answer only right after a
+  message whose last line is that question. The reply must be the option's
+  words or "yes", such as "Merge", "Run one more round", "Accept the gap" or
+  "high".
 - A merge answer recorded without `--condition '<head>: merge card'` now
   takes the head from the card. Before, it saved a plain merge decision that
   the merge hook never counted, and the hook asked the user again. Such
   decisions that older engines saved now count at the head their card named.
-- In mode supervised, when only the user's gaps hold the gate,
-  `hedge proof gate` prints one card, "Merge <PR> at <head>? It accepts the
-  <kind> gap: <reason>.". Its "Merge" records the gap acceptance and the
-  merge word together.
+- When only the user's gaps hold the gate, `hedge proof gate` prints one
+  card, "Merge <PR> at <head>? It accepts the <kind> gap.", and the gap
+  reasons for the message before it. Its "Merge" is the merge word and
+  accepts those gaps at that head, if the gaps were recorded before the
+  answer.
 
 ### A review round finishes after its worktree is gone
 

@@ -22,7 +22,7 @@ async function cleanSecondRound(pr: Checkout) {
   return ["review-start", "--scope", "fixes", "--base", head];
 }
 
-test("a refused newer answer with the same words shows its reason next to the used one, and a card that links the PR starts the round", async () => {
+test("a refused newer answer with the same words shows its reason next to the used one, and a fresh plain card starts the round", async () => {
   const pr = await checkout();
   const third = await cleanSecondRound(pr);
   const override = () => pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`, "--thread", "thread-1");
@@ -30,15 +30,15 @@ test("a refused newer answer with the same words shows its reason next to the us
   expect((await override()).code).toBe(0);
   await finishClean(pr, "3");
 
-  pr.choose("Run one more round", "Run one more review round? example/product#43: one more read.");
-  await expect(override()).rejects.toThrow(`Ask the user again. A newer answer with these words was refused: The question the user answered does not name example/product#42 as its only PR: "Run one more review round? example/product#43: one more read."`);
+  pr.choose("Run one more round", "Run one more review round? [#42](https://github.com/example/product/pull/42): one more read.");
+  await expect(override()).rejects.toThrow(`Ask the user again. A newer answer with these words was refused: "Run one more round" answers another question ("Run one more review round? [#42](https://github.com/example/product/pull/42): one more read."). Ask the question that hedge proof printed, which starts "Run one more review round? example/product#42:", with the PR as owner/repo#n, a Markdown link or its URL, and the options "Run one more round" and "Stop here"`);
 
-  pr.choose("Run one more round", "Run one more review round? [example/product#42](https://github.com/example/product/pull/42): one more read.");
+  pr.choose("Run one more round");
   expect((await override()).code).toBe(0);
   expect(existsSync(join(pr.pullRequest, "reviews/4/round.json"))).toBe(true);
 });
 
-test("an override counts only when the user said Run one more round to the round question for the PR; a refusal or an answer to another question never does", async () => {
+test("an override counts only when the user chose Run one more round on the question hedge named; a refusal or a typed reply to another question never does", async () => {
   const pr = await checkout();
   const third = await cleanSecondRound(pr);
   const question = "Run one more review round? example/product#42: Round 2 found no bug in production code that the PR introduced, so the review loop stops.";
@@ -49,8 +49,8 @@ test("an override counts only when the user said Run one more round to the round
 
   pr.choose("Stop here", question);
   await expect(override("Stop here")).rejects.toThrow(`The user chose "Stop here", not "Run one more round"`);
-  pr.say("Run one more round", "Shall I merge it?");
-  await expect(override("Run one more round")).rejects.toThrow("answers another question");
+  pr.say("yes", "Should we stop the review round on example/product#42?");
+  await expect(override("yes")).rejects.toThrow("answers another question");
   pr.choose("Run one more round", "Shall I merge it?");
   await expect(override("Run one more round")).rejects.toThrow("answers another question");
   expect(existsSync(join(pr.pullRequest, "reviews/3"))).toBe(false);
@@ -68,7 +68,7 @@ test("one answer starts one round, counts only on the PR its question names, and
   pr.choose("Run one more round");
   const start = (number: string, ...scope: string[]) => pr.hedge("review-start", "--repo", "example/product", "--pr", number, ...(scope.length ? scope : ["--scope", "full"]), "--override", `2026-10-25 "Run one more round"`, "--thread", "thread-1");
   await expect(start("42", "--scope", "fixes", "--base", base)).rejects.toThrow("Round 1 is --scope full");
-  await expect(start("43")).rejects.toThrow("does not name example/product#43");
+  await expect(start("43")).rejects.toThrow("answers another question");
   const results = await Promise.allSettled([start("42"), start("42")]);
   expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
   expect(existsSync(join(pr.pullRequest, "reviews/1"))).toBe(true);
@@ -428,22 +428,20 @@ test("--thread reads the user's words from the T3 thread through the local T3 se
   } finally { await t3.stop(); }
 });
 
-test("an answer the user typed counts only right after the round question for the PR, whatever its message id looks like", async () => {
+test("a typed answer counts only as yes or the option's words, whatever its message id looks like", async () => {
   const pr = await checkout();
   const third = await cleanSecondRound(pr);
-  pr.say("Run one more round", "Round 2 is clean. Shall I merge it?", "message:123");
-  await expect(pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`, "--thread", "thread-1")).rejects.toThrow("answers another question");
-  pr.say("Run one more round", "Run one more review round? example/product#42: Round 2 found no bug in production code that the PR introduced, so the review loop stops.", "message:124");
-  expect((await pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`, "--thread", "thread-1")).code).toBe(0);
+  pr.say("ok", "Run one more review round? example/product#42: Round 2 found no bug in production code that the PR introduced, so the review loop stops.", "message:123");
+  await expect(pr.hedge(...third, "--override", `2026-10-25 "ok"`, "--thread", "thread-1")).rejects.toThrow(`The user chose "ok", not "Run one more round"`);
 });
 
 test("an approval counts only for the PR its question names", async () => {
   const pr = await checkout();
   const third = await cleanSecondRound(pr);
   pr.choose("Run one more round", "Run one more review round? example/product#43: Round 2 found no bug in production code that the PR introduced, so the review loop stops.");
-  await expect(pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`, "--thread", "thread-1")).rejects.toThrow("does not name example/product#42");
+  await expect(pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`, "--thread", "thread-1")).rejects.toThrow("answers another question");
   pr.choose("Run one more round", "Run one more review round? example/product#420: Round 2 found no bug in production code that the PR introduced, so the review loop stops.");
-  await expect(pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`, "--thread", "thread-1")).rejects.toThrow("does not name example/product#42");
+  await expect(pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`, "--thread", "thread-1")).rejects.toThrow("answers another question");
 });
 
 test("one answer cannot start two rounds of one PR at once, nor one round after another under another spelling of its thread", async () => {
@@ -476,7 +474,7 @@ test("indented findings each need an answer", async () => {
   await expect(pr.hedge("respond", "--round", "1", "responses.md")).rejects.toThrow("Answer findings 2");
 });
 
-test("a gap counts as accepted only when the user accepted it on the card for that kind and PR, or typed it right after that question", async () => {
+test("a gap counts as accepted only when the user chose Accept the gap in the question tool for that kind and PR", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
   await reviewHead(pr);
@@ -485,9 +483,9 @@ test("a gap counts as accepted only when the user accepted it on the card for th
   expect(recorded.output).toContain(`Question: "Accept the prod-shape gap? example/product#42: No sandbox" Options: "Accept the gap", "Keep the gap open". When they choose "Accept the gap", run hedge decision record --mark 👤 --class proof-gap --kind prod-shape --pr example/product#42`);
   const accept = (...words: string[]) => pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42", ...words);
 
-  pr.say("Accept the gap", "Accept the cross-version gap? example/product#42: No sandbox");
+  pr.say("Accept the gap", "Accept the prod-shape gap? example/product#42: No sandbox\nShould I also merge it?");
   await expect(accept()).rejects.toThrow("No answer of the user's to a question tool in thread thread-1 names example/product#42");
-  await expect(accept("--words", `2026-10-25 "Accept the gap"`)).rejects.toThrow("does not name the prod-shape gap");
+  await expect(accept("--words", `2026-10-25 "Accept the gap"`)).rejects.toThrow("The question the user answered does not name example/product#42");
   pr.chooseGap("prod-shape", "No sandbox", "Keep the gap open");
   await expect(accept()).rejects.toThrow(`The user chose "Keep the gap open", which does not accept the gap`);
   pr.chooseGap("cross-version", "No sandbox");

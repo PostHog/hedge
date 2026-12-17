@@ -1,6 +1,6 @@
-import { asksPlainly, mergeWord, cardContent, cardLabel, namesOnly, saysYes } from "./pr-card.ts";
+import { cardLabel, choseOption, mergeCardIn, saysYes } from "./pr-card.ts";
 import type { ThreadWord } from "./proof-answers.ts";
-import { fold, gateEngineVersion, gateOverride, keepOpenChoice, keptOpen as keepsOpen, keptOpenSince, live, mergeCardChoice, mergeCardCondition, mergeCardQuestion, prLink, prRef, sameThread, type DecisionState, type Env, type LedgerEvent, type PrRef } from "./decision-ledger.ts";
+import { fold, gateEngineVersion, gateOverride, keepOpenChoice, keptOpen as keepsOpen, keptOpenSince, live, mergeCardChoice, mergeCardCondition, mergeCardQuestion, prRef, sameThread, type DecisionState, type Env, type LedgerEvent, type PrRef } from "./decision-ledger.ts";
 import { isTextList, latestGateResult, type GateResult } from "./proof.ts";
 import { grantFor, grantOf, noGrant, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "./mode.ts";
 import { normalized } from "./proof-answers.ts";
@@ -60,7 +60,8 @@ const namesLayer = (decision: DecisionState, layer: Layer) => decision.scope.prs
 const usersMergeAt = (decision: DecisionState, layer: Layer) => live(decision) && decision.class === "merge" && decision.mark === "👤" && namesLayer(decision, layer);
 const overrideAt = (decision: DecisionState, layer: Layer) => usersMergeAt(decision, layer) && decision.scope.kinds?.includes(gateOverride) === true && decision.scope.condition?.startsWith(`${layer.head}:`) === true;
 const chosen = (answer: string) => normalized(answer.replace(/^\d{4}-\d{2}-\d{2}\s+/, ""));
-const choseMerge = (decision: DecisionState, layer: Layer) => isMergeCard(decision.question, layer, layer.head) && !keepsOpen(decision.answer) && saysYes("merge", chosen(decision.answer));
+const choseMerge = (decision: DecisionState, layer: Layer) => isMergeCard(decision.question, layer, layer.head) && !keepsOpen(decision.answer)
+  && (choseOption(mergeCardChoice, chosen(decision.answer)) || saysYes("merge", chosen(decision.answer)));
 const askedIn = (decision: DecisionState, thread: string | undefined) => thread === undefined || sameThread(decision.where.thread, thread);
 const cardCondition = (decision: DecisionState, layer: Layer) => (decision.scope.condition ?? mergeCardCondition(layer.head)) === mergeCardCondition(layer.head);
 const mergeCardAt = (decision: DecisionState, layer: Layer) => usersMergeAt(decision, layer) && cardCondition(decision, layer) && choseMerge(decision, layer);
@@ -80,33 +81,28 @@ function agentGapsAt(results: GateResult[], decisions: DecisionState[], layer: L
   return [...new Set([...counted?.agentGaps ?? [], ...unseen.map((decision) => decision.id)])];
 }
 
-export const isMergeCard = (question: string, ref: PrRef, head: string) => {
-  const { heads } = cardContent(question);
-  return namesOnly(question, ref) && heads.length === 1 && heads[0] === head.toLowerCase() && asksPlainly(question, mergeWord);
-};
+export const isMergeCard = (question: string, ref: PrRef, head: string) => mergeCardIn(question, ref)?.head === head.toLowerCase();
 
 export function mergeCardOf(question: string, ref: PrRef, head: string) {
-  if (!isMergeCard(question, ref, head)) return undefined;
-  const { held, gapKinds } = cardContent(question);
-  const ids = held.map((item) => item.split(" ")[0]);
-  return new Set(ids).size === ids.length && fits(mergePrompt(ref, head, held)) ? { held, gapKinds } : undefined;
+  const card = mergeCardIn(question, ref);
+  if (card?.head !== head.toLowerCase()) return undefined;
+  const ids = card.held.map((item) => item.split(" ")[0]);
+  return new Set(ids).size === ids.length && new Set(card.gapKinds).size === card.gapKinds.length && fits(cardQuestion(ref, head, card.held, card.gapKinds, cardLabel(ref))) ? card : undefined;
 }
 
-export type CardGap = { kind: string; reason: string };
-export const gapsPrompt = (ref: PrRef, head: string, gaps: CardGap[]) => {
-  const reasons = gaps.length === 1 ? gaps[0]!.reason : gaps.map(({ kind, reason }) => `${kind}: ${reason}`).join("; ");
-  return `Merge ${prLink(ref, cardLabel(ref))} at ${head}? It accepts the ${gaps.map(({ kind }) => kind).join(" and ")} gap${gaps.length === 1 ? "" : "s"}: ${reasons.replace(/[.\s]+$/, "")}.`;
-};
+const gapsSuffix = (kinds: string[]) => kinds.length ? ` It accepts the ${kinds.join(" and ")} gap${kinds.length === 1 ? "" : "s"}.` : "";
+export const cardQuestion = (ref: PrRef, head: string, held: string[], kinds: string[], label?: string) => `${mergeCardQuestion(ref, head, held, label)}${gapsSuffix(kinds)}`;
+export const gapsPrompt = (ref: PrRef, head: string, kinds: string[]) => cardQuestion(ref, head, [], kinds, cardLabel(ref));
 
 export const mergePrompt = (ref: PrRef, head: string, held?: string[]) =>
   mergeCardQuestion(ref, head, held, cardLabel(ref));
 
 const kindsOf = (decisions: DecisionState[], id: string) => decisions.find((decision) => decision.id === id)?.scope.kinds ?? [];
 export const heldName = (decisions: DecisionState[], id: string) => kindsOf(decisions, id).length ? `${id} for ${kindsOf(decisions, id).join("/")}` : id;
-const cardNames = (decisions: DecisionState[], id: string, question: string) => cardContent(question).held.includes(heldName(decisions, id));
+const cardNames = (decisions: DecisionState[], id: string, decision: DecisionState, layer: Layer) => mergeCardIn(decision.question, layer)?.held.includes(heldName(decisions, id).toLowerCase()) === true;
 
 export const heldGaps = (results: GateResult[], decisions: DecisionState[], layer: Layer, thread: string | undefined) => decisions.some((decision) => overrideAt(decision, layer)) ? []
-  : agentGapsAt(results, decisions, layer).filter((id) => !decisions.some((decision) => mergeWordAt(decision, layer, thread) && cardNames(decisions, id, decision.question)));
+  : agentGapsAt(results, decisions, layer).filter((id) => !decisions.some((decision) => mergeWordAt(decision, layer, thread) && cardNames(decisions, id, decision, layer)));
 
 const heldSince = (decision: DecisionState, layer: Layer) => namesLayer(decision, layer) ? keptOpenSince(decision) : undefined;
 export const isDream = (pull: Pull) => /^(?:dream|deep)\//.test(pull.branch ?? "") || (pull.labels ?? []).some((label) => /^(?:dream|deep-dream)$/i.test(label));

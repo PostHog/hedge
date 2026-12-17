@@ -181,12 +181,11 @@ test("the card the precheck lets through is the one the recorder takes and the m
   try {
     copyLedger();
     const loose = `Merge example/product#42 at ${head}? CI is green.`;
-    const exact = /Ask a card such as "(.*?)" with two single-select options/.exec(await precheck(loose) ?? "")?.[1];
+    const exact = /Ask exactly the question "(.*?)" with two single-select options/.exec(await precheck(loose) ?? "")?.[1];
     expect(exact).toBe(cardQuestion(head, [`${id} for prod-shape`]));
     expect(await precheck(exact!)).toBeUndefined();
-    expect(await precheck(cardQuestion(head))).toContain(`Ask a card such as "${exact}"`);
-    expect((await record(loose)).code).toBe(0);
-    expect(await merges()).toBe(false);
+    expect(await precheck(cardQuestion(head))).toContain(`Ask exactly the question "${exact}"`);
+    await expect(record(loose)).rejects.toThrow("is not the merge card");
     await expect(record(cardQuestion(head, [`${id} for prod-shape/live-run`]))).rejects.toThrow("kinds");
     expect(await merges()).toBe(false);
     const reworded = `Should we merge example/product#42 at head ${head}? An agent accepted ${id} for prod-shape.`;
@@ -267,6 +266,8 @@ test("Keep it open on a legacy card repeating a held decision blocks an earlier 
   pr.clock.now = new Date(Date.parse("2026-10-25T12:05:00Z"));
   const held = "d-agent for live-run";
   const legacy = cardQuestion(head, [held, held]);
+  pr.choose("Keep it open", `Should we ${legacy}`);
+  await expect(pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).rejects.toThrow("is not the merge card");
   pr.choose("Keep it open", legacy);
   const kept = await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`);
   const id = /\[(d-[0-9a-f]+)\]/.exec(kept.output)?.[1] ?? "";
@@ -371,7 +372,7 @@ test("a merge approval cannot use a clipped, conditional, ambiguous or stale que
   const held = "d-agent for live-run";
   const cards = [
     "", question.padEnd(1000), question.replace(head, "b".repeat(40)), question.replace(head, head.slice(0, 12)),
-    question.replace("example/product#42", "#8"), question.replace("example/product#42", "example/product#8"),
+    question.replace("example/product#42", "#42"), question.replace("example/product#42", "example/product#8"),
     question.replaceAll("example/product", "fork/product"), question.replace("/pull/42", "/pull/7"),
     question.replace("product", "prоduct"), `Do not ${question}`, `Ask: "${question}"`, `${question} If CI passes.`,
     `${question} ${question}`, cardQuestion(head, [held, held]), `Merge example/product#42 at ${head}? An agent accepted d-${"b".repeat(885)} for live-run.`,

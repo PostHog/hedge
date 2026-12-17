@@ -30,7 +30,7 @@ import { quietCommitIn, sameTreeIn } from "./proof-delta.ts";
 import { baseDrift, baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
 import { readCriticalPaths } from "./proof-judge.ts";
 import { previewJudge, finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
-import { fits, gapsPrompt, githubApi, githubGateIO, mergeQuestionLines, type GateIO, type Pull } from "./merge-card-question.ts";
+import { gapsPrompt, githubApi, mergeCardOf, githubGateIO, mergeQuestionLines, type GateIO, type Pull } from "./merge-card-question.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
 import { answeredLevel, antiOverengineeringLens, dangerOf, levelCardChoice, levelDecisionOf, lensesOf, levelLine, levelName, levelPrompt, levelQuestion, levelValue, effectiveLevel, rebloatWarning, splitHintLines, type Level, type ReviewLevel } from "./review-level.ts";
@@ -81,10 +81,9 @@ Only the user's --override runs a read past the cap, or a later round with --sco
 proof asks for it, ask the question it prints with your question tool, with the options "Run one more round" and
 "Stop here"; in mode auto and mode full, never solicit that card, and confirm it with your question tool only when the
 user asks for another round, without switching modes. Use the question hedge proof prints when it prints one; otherwise
-ask a question that names the PR, as owner/repo#n, a Markdown link or its URL, and the words "review round", such as
-"Run one more review round? <owner/repo>#<n>: <why>", with the same two options. Their choice of "Run one more round"
-counts, and so does a clear yes they type right after your message that asks it, such as "run one more round" or "yes",
-quoted with the date they gave it, for example --override '2026-10-24 "Run one more round"'. --thread names the T3
+start the question with "Run one more review round? <owner/repo>#<n>:", with the PR as owner/repo#n, a Markdown link or
+its URL, and the same two options. Their choice of "Run one more round" counts, and so does "run one more round" or "yes"
+typed right after your message whose last line is that question, quoted with the date they gave it, for example --override '2026-10-24 "Run one more round"'. --thread names the T3
 thread where they answered and defaults to this one (T3CODE_THREAD_ID). A refusal, a "no", or a general rule, such as
 "ship everything autonomously", does not answer a round. The question names the PR, and an answer to the question of another PR does not count. The
 answer lands in the decision ledger as a 👤 review decision; one answer records one decision and starts one round.
@@ -507,9 +506,10 @@ the line "No load-bearing decisions." where the body renders as GitHub Markdown,
 a review bot's thread on the PR is unresolved with no reply or 👍 of yours after its last comment,
 the commit is not the PR's head on GitHub, its checks are red,
 or the judge failed or was unavailable, or the decision ledger may not have taken its pass; 3 means only unaccepted gaps remain; 75 means only CI that is still running
-holds the gate. In mode supervised, when only the user's gaps hold it, two lines follow the verdict: "merge question with
-the gaps (thread <id>): Merge <PR> at <head>? It accepts the <kind> gap: <reason>." and how to record it. Ask that one card
-in place of the gap cards: "Merge" accepts the gaps and is the merge word for the head. No gap waives the head check. The last line is the verdict: on a pass it names what it covered, and
+holds the gate. In mode supervised, when only the user's gaps hold it, lines follow the verdict: each gap with its reason,
+"merge question with the gaps (thread <id>): Merge <PR> at <head>? It accepts the <kind> gap." and how to record it. Show
+the reasons in your message and ask that one card in place of the gap cards: "Merge" accepts the recorded gaps at that head
+and is the merge word for it. No gap waives the head check. The last line is the verdict: on a pass it names what it covered, and
 on any other exit it names the check that held the gate, also when the gate itself fails with an error. On a pass, the line before the verdict, or after a ledger
 line, starts "merge card:": the merge-risk grade and door, "Review level <level> · reads <n> · <m> min" with the reads
 reserved and the minutes since the PR opened, each gap with who accepted it and why, after "held:" each 🤖 decision as the merge-gate hook names it (in the gate's line only), each item under Known issues, and the minutes from opened to
@@ -1492,15 +1492,16 @@ async function gapsCard(head: ProofIdentity, summary: ProofSummary, context: Com
   const open = summary.kinds.flatMap((kind) => kind.state === "gap" && !kind.accepted && kind.gap.reason ? [{ kind: kind.kind as string, reason: kind.gap.reason }] : []);
   const settled = (gap: GapProof | undefined) => !gap || gap.accepted !== undefined;
   const onlyGaps = open.length > 0 && summary.code === 3 && summary.owed.state === "owed"
-    && summary.kinds.every((kind) => kind.state !== "missing" && kind.state !== "pending" && (kind.state !== "gap" || kind.accepted || open.some((gap) => gap.kind === kind.kind)))
+    && summary.kinds.every((kind) => kind.state !== "missing" && (kind.state !== "gap" || kind.accepted || open.some((gap) => gap.kind === kind.kind)))
     && summary.review.state === "covered" && !summary.review.unanswered.length && settled(summary.review.panelGap)
     && summary.head.state === "pushed" && (summary.ci.state === "green" || summary.ci.gap?.accepted !== undefined)
     && !summary.lapsed.length && !summary.held && !summary.decisions && !summary.botFindings;
-  const question = gapsPrompt(head, head.commit, open);
-  if (!onlyGaps || !fits(question)) return [];
+  const question = gapsPrompt(head, head.commit, open.map(({ kind }) => kind));
+  if (!onlyGaps || !mergeCardOf(question, head, head.commit)) return [];
   if ((await context.modes(head.repository).catch(() => undefined))?.mode !== "supervised") return [];
-  return [`merge question with the gaps (thread ${context.env.T3CODE_THREAD_ID ?? "unset"}): ${question}`,
-    `Ask it as one card in place of the gap cards, with the options "${mergeCardChoice}" and "${keepOpenChoice}", and record the answer, either one, with \`hedge decision record --mark 👤 --class merge --pr ${refText(head)}\`. "${mergeCardChoice}" accepts the gaps and is the merge word for ${head.commit.slice(0, 12)}: run the gate again and merge with no second card.`];
+  return [`gaps the card accepts: ${open.map(({ kind, reason }) => `${kind}: ${reason}`).join("; ")}`,
+    `merge question with the gaps (thread ${context.env.T3CODE_THREAD_ID ?? "unset"}): ${question}`,
+    `Show the gaps and their reasons in your message, then ask that question as one card in place of the gap cards, with the options "${mergeCardChoice}" and "${keepOpenChoice}", and record the answer, either one, with \`hedge decision record --mark 👤 --class merge --pr ${refText(head)}\`. "${mergeCardChoice}" accepts the gaps at ${head.commit.slice(0, 12)} and is the merge word for it: run the gate again and merge with no second card.`];
 }
 
 async function mergeQuestion(head: ProofIdentity, { pull, events }: FinalGate, sharing: Shared | undefined, context: CommandContext): Promise<string[]> {
