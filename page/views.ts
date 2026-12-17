@@ -23,7 +23,7 @@ type Place = { title: string; line: string; href: string; art: Art; tone: Tone; 
 
 const places: Place[] = [
   { title: "Your Mac", line: "Start here with one prompt.", href: "start/", art: scenes.mac, tone: "cream" },
-  { title: "Multiple machines", line: "Agents work while you sleep.", href: "start/#linux", art: scenes.vm, tone: "sky", more: "Hedge grows to any computer that you reach over SSH, such as a cloud VM, a dev server, or a box at home. Your agents keep working there while your Mac sleeps. Linux machines work today, and Macs come next." },
+  { title: "Multiple machines", line: "Add a Linux devbox.", href: "start/#linux", art: scenes.vm, tone: "sky", more: "Hedge grows to any computer that you reach over SSH, such as a cloud VM, a dev server, or a box at home. Your agents keep working there while your Mac sleeps. Linux machines work today, and Macs come next." },
   { title: "Always-on hub", line: "Links machines, keeps secrets.", href: "packs/hub/", art: scenes.hub, tone: "lilac" },
 ];
 
@@ -153,7 +153,7 @@ ${pageJson ? `<script id="hedge-data" type="application/json">${JSON.stringify(p
   const videoBand = (root: string) => {
     if (!firstLesson) return "";
     return `<section class="band band-ink" id="watch" aria-labelledby="watch-h"><div class="wrap watch-band">
-  <header class="band-head"><p class="eyebrow">See how Hedge works · ${minutes(firstLesson.cut.seconds)}</p><h2 id="watch-h">${esc(firstLesson.title)}</h2><p class="lead">Watch the first lesson here, or read it as text.</p></header>
+  <header class="band-head"><p class="eyebrow">See how Hedge works · ${minutes(firstLesson.cut.seconds)}</p><h2 id="watch-h">${esc(firstLesson.title)}</h2><p class="lead">See how packs set up your agents and how your profile keeps their instructions in sync across machines.</p></header>
   ${lessonInPlace(root, firstLesson)}
   <p class="after"><a class="link-arrow" href="${root}learn/${firstLesson.id}/">Read it as text${uiIcons.arrow}</a><a class="link-arrow" href="${root}learn/">All lessons${uiIcons.arrow}</a></p>
 </div></section>`;
@@ -216,21 +216,22 @@ ${shelves
 
   const landing = () => {
     const root = "./";
-    const problems = scenes.problems.map(({ art, tone, title, line }) => `<li class="problem">${stage(root, art, tone)}<h3>${title}</h3><p>${line}</p></li>`).join("");
     const beat = ({ art, title, says }: (typeof scenes.loop)[number], index: number) =>
       `<li class="beat" data-beat-item="${index}"${index === 0 ? ' data-active="true"' : ""}><span class="bubble">${esc(says)}</span>${image(root, art, true)}<button type="button" class="beat-name" data-beat="${index}" aria-expanded="${index === 0 ? "true" : "false"}" aria-controls="beat-panel"><span class="beat-num">${index + 1}</span><span>${esc(title)}</span></button></li>`;
     const beatInfo = ({ title, detail, pack, packLabel }: (typeof scenes.loop)[number], index: number) =>
-      `<div class="beat-info" data-beat-panel="${index}"${index === 0 ? "" : " hidden"}><p><span class="beat-step-tag">Step ${index + 1} of ${scenes.loop.length}</span><b class="beat-info-title">${esc(title)}:</b> ${esc(detail)}</p><a class="link-arrow" href="${root}packs/${pack}/">${esc(packLabel)}${uiIcons.arrow}</a></div>`;
+      `<div class="beat-info" data-beat-panel="${index}"${index === 0 ? "" : " hidden"}><p><b class="sr">${esc(title)}. </b>${esc(detail)}</p><a class="link-arrow" href="${root}packs/${pack}/">${esc(packLabel)}${uiIcons.arrow}</a></div>`;
     const place = ({ title, line, href, art, tone, more }: Place, index: number) => {
       const tip = `place-more-${index}`;
       const info = more ? `<span class="place-more"><button type="button" class="info" aria-label="More about ${title.toLowerCase()}" aria-controls="${tip}">${uiIcons.info}</button><span class="tip" id="${tip}">${more}</span></span>` : "";
-      return `<div class="place"><span class="place-art tone-${tone}">${image(root, art, true)}</span><span><b><a class="place-link" href="${root}${href}"${more ? ` aria-describedby="${tip}"` : ""}>${title}</a>${info}</b>${line}</span><span class="place-go" aria-hidden="true">${uiIcons.arrow}</span></div>`;
+      return `<div class="place"><span class="place-art tone-${tone}">${image(root, art)}</span><span><b><a class="place-link" href="${root}${href}"${more ? ` aria-describedby="${tip}"` : ""}>${title}</a>${info}</b>${line}</span><span class="place-go" aria-hidden="true">${uiIcons.arrow}</span></div>`;
     };
     const body = `<section class="hero hero-ship" id="start"><div class="wrap">
   <div class="ship-head">
-    <h1>Turn Claude Code and Codex into <mark>a&nbsp;team that ships.</mark></h1>
-    <p class="lead">Every change comes back proven, reviewed by a second model, and ready to merge.</p>
-    <p class="cta"><a class="btn btn-yellow big" href="start/"${tracked("get_started_clicked", "hero")}>Get started</a><a class="btn btn-line big" href="packs/">Browse the packs</a></p>
+    <h1>Build what’s <mark>next.</mark></h1>
+    <p class="lead">Give Claude Code or Codex a task. Hedge brings you a pull request with test results and a second model’s review.</p>
+    <p class="cta"><a class="btn btn-yellow big" href="start/"${tracked("get_started_clicked", "hero")}>Get started${uiIcons.arrow}</a>${firstLesson
+      ? `<a class="btn btn-line big" href="#watch">${uiIcons.play}Watch the tour · ${minutes(firstLesson.cut.seconds)}</a>`
+      : `<a class="btn btn-line big" href="packs/">Browse the packs</a>`}</p>
   </div>
   <figure class="ship-stage" aria-label="How a change ships with Hedge">
     <ol class="loop">${scenes.loop.map(beat).join(`<li class="loop-arrow" aria-hidden="true">${uiIcons.arrow}</li>`)}</ol>
@@ -239,13 +240,28 @@ ${shelves
       <div class="beat-panel" id="beat-panel" role="region" aria-label="Step detail">${scenes.loop.map(beatInfo).join("")}</div>
     </div>
   </figure>
-  <p class="hero-summary">Workflow packs of rules, skills, and hooks for <a href="https://t3.codes" target="_blank" rel="noopener">T3 Code</a><span class="summary-sep" aria-hidden="true"> · </span><span class="summary-req">Needs GitHub and a Claude or ChatGPT plan.</span></p>
-  <nav class="runs" id="grow" aria-label="Runs where you want"><span class="eyebrow">Runs where you want</span>${places.map(place).join("")}</nav>
+  <p class="hero-summary">Open source · Runs in <a href="https://t3.codes" target="_blank" rel="noopener">T3 Code</a><span class="summary-sep" aria-hidden="true"> · </span><span class="summary-req">Uses GitHub and your Claude or ChatGPT plan.</span></p>
+</div></section>
+<section class="band" id="inbox" aria-labelledby="inbox-h"><div class="wrap inbox-band">
+  <div class="hero-text">
+    <p class="eyebrow">Optional PostHog pack</p>
+    <h2 id="inbox-h">Let PostHog find the small fixes.</h2>
+    <p class="lead">Choose which Inbox folders Hedge can read. Claude Code picks up one report at a time, reproduces the bug and links a draft pull request back to the report.</p>
+    <a class="link-arrow" href="packs/posthog-self-driving/">Explore the PostHog pack${uiIcons.arrow}</a>
+  </div>
+  <figure class="stage tone-mint inbox-example">
+    ${image(root, packCast["posthog-self-driving"]!.art)}
+    <figcaption><span class="eyebrow">Inbox report</span><strong>Date filter resets on reload</strong><span>Before <s>All time</s></span><span>After <b>Last 7 days</b></span></figcaption>
+  </figure>
 </div></section>
 ${videoBand(root)}
-<section class="band" aria-labelledby="problem-h"><div class="wrap">
-  <header class="band-head"><p class="eyebrow">The problem</p><h2 id="problem-h">Good agents need a good setup.</h2></header>
-  <ul class="problems">${problems}</ul>
+<section class="band" id="setup" aria-labelledby="setup-h"><div class="wrap">
+  <div class="hero-text">
+    <h2 id="setup-h">Start with Base.</h2>
+    <p class="lead"><a href="packs/base/">Base</a> includes <code>/build</code>, code review, proof and shared memory. Add <a href="packs/hub/">Hub</a> to connect machines or <a href="packs/coder/">Compute</a> to run agents in Coder workspaces.</p>
+    <a class="link-arrow" href="packs/">Browse the packs${uiIcons.arrow}</a>
+  </div>
+  <nav class="runs" id="grow" aria-label="Runs where you want"><span class="eyebrow">Runs where you want</span>${places.map(place).join("")}</nav>
 </div></section>
 <section class="band band-ink finale" aria-labelledby="finale-h"><div class="wrap">
   <div class="stage tone-yellow finale-stage finale-pair">${image(root, scenes.finale)}</div>
@@ -255,8 +271,8 @@ ${videoBand(root)}
 </div></section>`;
     return frame({
       root,
-      title: "PostHog Hedge: turn Claude Code and Codex into a team that ships",
-      description: "Hedge sets up Claude Code, Codex, and T3 Code so every change comes back proven, reviewed by a second model, and ready to merge. Start on your Mac, and grow to multiple machines and an always-on hub.",
+      title: "Hedge · Build what’s next with Claude Code and Codex",
+      description: "Give Claude Code or Codex a task. Hedge brings you a pull request with test results and a second model’s review. You decide whether to merge.",
       body,
     });
   };

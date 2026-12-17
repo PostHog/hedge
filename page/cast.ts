@@ -41,41 +41,36 @@ export const emojiFiles = () => ["hedge.png"];
 export const teamRole = (line: string): Role => ({ art: hog("heart-hog"), tone: "yellow", line });
 
 export const scenes = {
-  problems: [
-    { art: hog("burning-money-hog"), tone: "peach" as Tone, title: "Every machine needs its own setup", line: "You add rules, skills, hooks, and sign-ins by hand." },
-    { art: hog("surprised-hog"), tone: "sky" as Tone, title: "Your machines stop matching", line: "Your laptop knows a rule that your devbox does not." },
-    { art: hog("sleeping-hog"), tone: "lilac" as Tone, title: "Agents stop when your Mac sleeps", line: "Work overnight needs a machine that stays on." },
-  ],
   loop: [
     {
       art: hog("professor-hog"),
-      title: "Ask /build",
-      says: "/build fix the login bug",
-      detail: "Small fixes go straight to a branch. Big work becomes a clear map of tickets shaped with you first.",
+      title: "Set the brief",
+      says: "/build save my filters",
+      detail: "You want to reuse a dashboard filter. Hedge asks who should see it. You choose “Only me.”",
       pack: "orchestration",
       packLabel: "Orchestration in Base",
     },
     {
       art: hog("x-ray-hog"),
-      title: "Proof & tests",
-      says: "tests pass, proof saved",
-      detail: "Before review starts, the agent runs the tests, exercises the real app, and saves proof to the pull request.",
+      title: "Build and test",
+      says: "They survive a reload.",
+      detail: "Claude builds the feature, saves “Last 7 days” and reloads the dashboard to check that the filter sticks.",
       pack: "pull-requests",
       packLabel: "Quality gates in Base",
     },
     {
       art: hog("detective-hog"),
-      title: "Second-model review",
-      says: "Codex reviews Claude",
-      detail: "A model from another family reads the diff cold, checks every claim against the code, and flags real issues.",
+      title: "Review the code",
+      says: "Can anyone open them?",
+      detail: "Codex spots a privacy bug. Anyone with the link can open your filter. Claude fixes it and adds a test.",
       pack: "pull-requests",
       packLabel: "Quality gates in Base",
     },
     {
       art: hog("builder-hog-03"),
-      title: "Ready PR",
-      says: "ready for your merge",
-      detail: "You get a clear summary, the merge risk, and the proofs. You decide when to merge.",
+      title: "You decide",
+      says: "Only you. Tests pass.",
+      detail: "A second account can no longer open the link. The pull request shows the checks for this commit. You decide whether to merge.",
       pack: "pull-requests",
       packLabel: "Quality gates in Base",
     },
@@ -100,7 +95,6 @@ export const artFiles = () => [
   ...new Set([
     ...Object.values(packCast).map((role) => role.art.file),
     teamRole("").art.file,
-    ...scenes.problems.map((problem) => problem.art.file),
     ...scenes.loop.map((beat) => beat.art.file),
     ...[scenes.mac, scenes.vm, scenes.hub, scenes.packs, scenes.empty, scenes.lessons, scenes.finale, scenes.extend, scenes.gate, scenes.packsFinale].map((art) => art.file),
     logos.light,
