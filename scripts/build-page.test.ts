@@ -98,12 +98,12 @@ describe("the site build", () => {
     }
   });
 
-  test("the first screen says Turn Claude Code and Codex into a team that ships., with one line, Get started to the start route and Browse the packs, and the #start anchor of the landing page lands on it", () => {
+  test("the landing page leads with a build, a setup link and the first lesson when available", () => {
     const hero = heroOf("index.html");
     const heading = hero.querySelector("h1")!;
     const wordsOf = (element: Element) => element.textContent.replace(/\s+/g, " ").trim();
-    expect(wordsOf(heading)).toBe("Turn Claude Code and Codex into a team that ships.");
-    expect(wordsOf(heading.querySelector("mark")!)).toBe("a team that ships.");
+    expect(wordsOf(heading)).toBe("Build what’s next.");
+    expect(wordsOf(heading.querySelector("mark")!)).toBe("next.");
     const window = rendered("index.html");
     const shownHero = window.document.getElementById("start")!;
     const shownHeading = shownHero.querySelector("h1")!;
@@ -117,8 +117,8 @@ describe("the site build", () => {
       return [yellow.length > 0, style.backgroundImage.includes(yellow), style.color === yellow];
     };
     expect([highlight("light"), highlight("dark")]).toEqual([[true, true, false], [true, false, true]]);
-    expect(textBetween(hero, heading, labelled(hero, "How a change ships with Hedge"))).toBe("Every change comes back proven, reviewed by a second model, and ready to merge. Get started Browse the packs");
-    expect(linksOf("index.html", hero).filter(([label]) => ["Get started", "Browse the packs"].includes(label!))).toEqual([["Get started", "start/index.html"], ["Browse the packs", "packs/index.html"]]);
+    expect(textBetween(hero, heading, labelled(hero, "How a change ships with Hedge"))).toBe("Give Claude Code or Codex a task. Hedge brings you a pull request with test results and a second model’s review. Get started Watch the tour · 3 min");
+    expect(linksOf("index.html", hero.querySelector(".cta")!)).toEqual([["Get started", "start/index.html"], ["Watch the tour · 3 min", "index.html#watch"]]);
     expect(hero.ownerDocument.querySelectorAll("[id=start]")).toHaveLength(1);
   });
 
@@ -126,8 +126,8 @@ describe("the site build", () => {
     for (const [path, html] of pagesOf(files)) expect([path, `${html.match(/<head>[\s\S]*?<\/head>/)![0]} ${visibleText(html)}`.match(/in the cloud|not on your Mac|not on my Mac|cloud boxes|a hub and a node/gi)]).toEqual([path, null]);
   });
 
-  test("the landing title and the footer of every page carry the tagline", () => {
-    expect(page("index.html")).toContain("<title>PostHog Hedge: turn Claude Code and Codex into a team that ships</title>");
+  test("the landing title matches the headline and the shared footer keeps the tagline", () => {
+    expect(page("index.html")).toContain("<title>Hedge · Build what’s next with Claude Code and Codex</title>");
     for (const [path, html] of pagesOf(files)) expect([path, visibleText(html.match(/<footer[\s\S]*?<\/footer>/)![0])]).toEqual([path, expect.stringContaining("Turn Claude Code and Codex into a team that ships.")]);
   });
 
@@ -135,7 +135,7 @@ describe("the site build", () => {
     const window = rendered("index.html");
     const stage = labelled(window.document.getElementById("start")!, "How a change ships with Hedge");
     const steps = [...stage.querySelectorAll("li")].filter((step) => step.getAttribute("aria-hidden") !== "true");
-    expect(steps.map(readText)).toEqual(["/build fix the login bug 1 Ask /build", "tests pass, proof saved 2 Proof & tests", "Codex reviews Claude 3 Second-model review", "ready for your merge 4 Ready PR"]);
+    expect(steps.map(readText)).toEqual(["/build save my filters 1 Set the brief", "They survive a reload. 2 Build and test", "Can anyone open them? 3 Review the code", "Only you. Tests pass. 4 You decide"]);
     const pictures = steps.map((step) => [...step.querySelectorAll("img")]);
     expect(pictures.map((images) => images.length)).toEqual([1, 1, 1, 1]);
     const transparent = (element: Element): boolean => Number(window.getComputedStyle(element).opacity || "1") === 0 || (element.parentElement !== null && transparent(element.parentElement));
@@ -145,16 +145,16 @@ describe("the site build", () => {
   });
 
   test("a bar says where Hedge runs, and links your Mac, multiple machines, and the hub to where each is set up", () => {
-    const bar = labelled(heroOf("index.html"), "Runs where you want");
+    const bar = labelled(rendered("index.html").document.getElementById("main")!, "Runs where you want");
     expect(linksOf("index.html", bar)).toEqual([["Your Mac", "start/index.html"], ["Multiple machines", "start/index.html#linux"], ["Always-on hub", "packs/hub/index.html"]]);
     const places = [...bar.querySelectorAll(".place")].map(readText);
-    expect(["Start here with one prompt.", "Agents work while you sleep.", "Links machines, keeps secrets."].map((line, index) => places[index]!.includes(line))).toEqual([true, true, true]);
+    expect(["Start here with one prompt.", "Add a Linux devbox.", "Links machines, keeps secrets."].map((line, index) => places[index]!.includes(line))).toEqual([true, true, true]);
     expect(opensDetails("start/index.html#linux")).toBe(true);
   });
 
   test("an info button beside the multiple machines link, outside it, holds a hidden note that Hedge grows to any computer while your Mac sleeps", () => {
     const window = rendered("index.html");
-    const bar = labelled(window.document.getElementById("start")!, "Runs where you want");
+    const bar = labelled(window.document.getElementById("main")!, "Runs where you want");
     const buttons = [...bar.querySelectorAll("button")];
     expect(buttons.map((button) => [button.getAttribute("aria-label"), button.closest("a")])).toEqual([["More about multiple machines", null]]);
     const note = window.document.getElementById(buttons[0]!.getAttribute("aria-controls")!)!;
@@ -164,7 +164,7 @@ describe("the site build", () => {
   });
 
   test("the start route links back to the bar, and an old link to how Hedge grows still lands on it", () => {
-    const bar = labelled(heroOf("index.html"), "Runs where you want");
+    const bar = labelled(rendered("index.html").document.getElementById("main")!, "Runs where you want");
     expect([bar.tagName, bar.id]).toEqual(["NAV", "grow"]);
     expect(linksOf("start/index.html", rendered("start/index.html").document.getElementById("how-it-works")!).filter(([, target]) => target!.startsWith("index.html"))).toEqual([["Where Hedge runs", "index.html#grow"]]);
   });
@@ -175,14 +175,16 @@ describe("the site build", () => {
     expect(visibleText(page("packs/hub/index.html"))).toContain("A Mac cannot be the hub yet, and you cannot move the hub to another machine yet.");
   });
 
-  test("below the first screen the landing page has only the first lesson, with one line, the three problem cards, with one line each, and the closing call to action", () => {
+  test("the homepage separates the optional Inbox workflow from Base and links each pack", () => {
     const landing = rendered("index.html").document;
-    expect([...landing.querySelectorAll("main h2")].map(readText)).toEqual(["The tour", "Good agents need a good setup.", "Start your Hedge with one prompt."]);
-    const sentences = (text: string) => text.split(/(?<=\.) /);
-    const lesson = landing.getElementById("watch")!;
-    expect(sentences(textBetween(lesson, lesson.querySelector("h2")!, lesson.querySelector("video")!))).toEqual(["Watch the first lesson here, or read it as text."]);
-    const cards = [...landing.querySelectorAll("[aria-labelledby=problem-h] li")].map((card) => [readText(card.querySelector("h3")!), sentences(textBetween(card, card.querySelector("h3")!))]);
-    expect(cards).toEqual([["Every machine needs its own setup", ["You add rules, skills, hooks, and sign-ins by hand."]], ["Your machines stop matching", ["Your laptop knows a rule that your devbox does not."]], ["Agents stop when your Mac sleeps", ["Work overnight needs a machine that stays on."]]]);
+    const inbox = landing.getElementById("inbox")!;
+    expect(readText(inbox)).toContain("Optional PostHog pack");
+    expect(readText(inbox)).toContain("Choose which reports to fix by project and priority.");
+    expect(readText(inbox)).not.toContain("Inbox folders");
+    expect(readText(inbox)).toContain("draft pull request");
+    expect(linksOf("index.html", inbox)).toEqual([["Explore the PostHog pack", "packs/posthog-self-driving/index.html"]]);
+    const setup = landing.getElementById("setup")!;
+    expect(linksOf("index.html", setup).slice(0, 4)).toEqual([["Base", "packs/base/index.html"], ["Hub", "packs/hub/index.html"], ["Compute", "packs/coder/index.html"], ["Browse the packs", "packs/index.html"]]);
   });
 
   test("the landing page ends with one line and a Get started button to the start route", () => {
@@ -207,6 +209,7 @@ describe("the site build", () => {
 
   test("a build without the lesson media leaves out the lesson band and the lesson in step 3, and every link still leads to a file of the site", async () => {
     const plain = await buildSite({ audience: "public", lessons: [] });
+    expect(page("index.html", plain)).not.toContain('href="#watch"');
     expect(page("index.html", plain)).not.toMatch(/id="watch"|<video|assets\/lessons\//);
     expect(stepOf(page("start/index.html", plain), "how-it-works")).not.toContain("<video");
     expect(visibleText(stepOf(page("start/index.html", plain), "prompt"))).toContain("Read how Hedge works while setup runs.");
@@ -473,7 +476,7 @@ describe("the site build", () => {
 
   test("the credits name the source of every picture in the art folder, and the folder holds no picture that no build shows but the ones kept for a later page", async () => {
     const artDir = join(root, "page/art");
-    const keptUnshown = ["hospital-hog.png"];
+    const keptUnshown = ["hospital-hog.png", "sleeping-hog.png", "surprised-hog.png"];
     const held = readdirSync(artDir).filter((name) => !name.endsWith(".md") && name !== "LICENSE");
     const credits = readFileSync(join(artDir, "README.md"), "utf8");
     expect(held.filter((name) => !new RegExp(`^\\| \`${name}\` \\| \`[^\`]+/${name}\` \\| \`[0-9a-f]{40}\` \\|$`, "m").test(credits))).toEqual([]);

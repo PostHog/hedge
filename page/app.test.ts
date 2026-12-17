@@ -1286,10 +1286,10 @@ describe("the progressive disclosure and polish controls", () => {
 
   test("below-the-fold illustrations stay lazy-loaded while hero illustrations load eagerly", () => {
     const home = visit("index.html");
-    const heroLoading = [...home.document.querySelectorAll(".loop img, .runs img")].map((img) => img.getAttribute("loading"));
-    const belowFoldHome = [...home.document.querySelectorAll(".problems img, .finale img")].map((img) => img.getAttribute("loading"));
-    expect(heroLoading.every((value) => value === null)).toBe(true);
-    expect(belowFoldHome).toEqual(["lazy", "lazy", "lazy", "lazy"]);
+    const heroLoading = [...home.document.querySelectorAll(".loop img")].map((img) => img.getAttribute("loading"));
+    const belowFoldHome = [...home.document.querySelectorAll("#inbox img, .runs img, .finale img")].map((img) => img.getAttribute("loading"));
+    expect(heroLoading).toEqual([null, null, null, null]);
+    expect(belowFoldHome).toEqual(["lazy", "lazy", "lazy", "lazy", "lazy"]);
     const learn = visit("learn/index.html");
     expect(learn.document.querySelector(".finale img")?.getAttribute("loading")).toBe("lazy");
     const lesson = visit("learn/tour/index.html");
