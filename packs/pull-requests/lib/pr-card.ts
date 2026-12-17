@@ -61,7 +61,7 @@ export const gapCardKinds = (question: string, ref: PrRef, typed = false) => gap
 
 export function askedLast(message: string) {
   const lines = message.split("\n").map((line) => line.replace(/^\s*(?:[-*>]|\d+[.)])\s+/, "").replace(/\*\*/g, "").trim()).filter(Boolean);
-  return lines.slice(0, -1).some((line) => line.endsWith("?")) ? "" : lines.at(-1) ?? "";
+  return lines.slice(0, -1).some((line) => /\?(?![\w=&%/-])/.test(line)) ? "" : lines.at(-1) ?? "";
 }
 
 export type YesCard = "merge" | "round" | "gap";

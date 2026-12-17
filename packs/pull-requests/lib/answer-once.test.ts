@@ -389,3 +389,25 @@ test("the merge hook refuses a card with the gaps when more than those gaps hold
   expect(await hooks(pr, head).asks(card)).toBeUndefined();
   expect(await hooks(pr, head).asks(`Merge ${link} at ${head}? It accepts the live-run and prod-shape gaps.`)).toContain("has not passed at the head of example/product#42");
 });
+
+test("an earlier question with text after its question mark, such as Hedge's own gap or round question, makes the last line no lone question", () => {
+  const merge = "Merge example/product#42 at its head?";
+  expect(askedLast(`Accept the prod-shape gap? example/product#42\n${merge}`)).toBe("");
+  expect(askedLast(`Run one more review round? example/product#42\n${merge}`)).toBe("");
+  expect(askedLast(`Shall I? I can.\n${merge}`)).toBe("");
+  expect(askedLast(`The log is at https://example.com/run?id=7.\n${merge}`)).toBe(merge);
+});
+
+test("the record command without --words takes the latest typed reply right after the merge question, a refusal too, over an older card answer", async () => {
+  const { pr, head } = await gated();
+  const question = `Merge ${link} at ${head}?`;
+  pr.say("Merge", question);
+  expect((await recordMerge(pr)).output).toContain(`This is the user's merge word for ${ref} at ${head.slice(0, 12)}`);
+  expect(await hooks(pr, head).merges()).toBe(true);
+  const later = await gated();
+  const laterQuestion = `Merge ${link} at ${later.head}?`;
+  later.pr.choose("Merge", laterQuestion);
+  later.pr.say("Keep it open", laterQuestion);
+  await recordMerge(later.pr);
+  expect(await hooks(later.pr, later.head).merges()).toBe(false);
+});

@@ -324,7 +324,7 @@ export function answeredAt(word: ThreadWord) {
 
 const heardAnswer = (word: ThreadWord): HeardAnswer => ({ thread: word.thread, message: word.id, words: word.text, answered: word.source === "question" ? word.answered : askedLast(word.answered), at: word.at, source: word.source });
 
-function candidates(answers: ThreadWord[], { words, message, prs, kinds = [] }: Hearing, thread: string): ThreadWord[] {
+function candidates(answers: ThreadWord[], { words, message, prs, kinds = [], class: decisionClass, keepOwed, takesTyped }: Hearing, thread: string): ThreadWord[] {
   if (message !== undefined) {
     const named = answers.filter((word) => word.id === message);
     if (!named.length) throw new Error(`No message of the user's in thread ${thread} has the id ${message}`);
@@ -336,7 +336,9 @@ function candidates(answers: ThreadWord[], { words, message, prs, kinds = [] }: 
     if (!said.length) throw new Error(`"${quotes(words).join('" … "')}" is not in a message of the user's in thread ${thread}. Quote their whole answer, so a refusal such as "Do not accept the gap." never reads as an acceptance. Only their answer to a question tool in the T3 app counts`);
     return said;
   }
-  const latest = answers.findLast((word) => word.source === "question" && prs.every((ref) => namesPr(word.answered, ref)) && kinds.every((kind) => namesKind(word.answered, kind)));
+  const typedCounts = decisionClass === "merge" || (decisionClass === "proof-gap" && !keepOwed) || takesTyped === true;
+  const asked = (word: ThreadWord) => word.source === "question" ? word.answered : typedCounts ? askedLast(word.answered) : "";
+  const latest = answers.findLast((word) => asked(word) !== "" && prs.every((ref) => namesPr(asked(word), ref)) && kinds.every((kind) => namesKind(asked(word), kind)));
   if (!latest) throw new Error(`No answer of the user's to a question tool in thread ${thread} names ${[...prs.map(refText), ...kinds.map((kind) => `the ${kind} gap`)].join(", ")}. Ask them with the question tool and name each PR in the question. Only answers they gave in the T3 app count`);
   return [latest];
 }

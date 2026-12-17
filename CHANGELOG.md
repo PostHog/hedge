@@ -20,7 +20,10 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   "high". For a typed reply, a round or gap question ends at the PR, and its
   reason goes on a line above it. Hedge reads the whole message, so an
   earlier question in it is never cut off, and a message from an agent or
-  the server between the question and the reply breaks the pair.
+  the server between the question and the reply breaks the pair. An earlier
+  question in the message, even one with text after its question mark,
+  stops the reply from counting. The record command finds a typed reply
+  without `--words`, and takes the user's latest answer, a refusal too.
 - A merge answer recorded without `--condition '<head>: merge card'` now
   takes the head from the card. Before, it saved a plain merge decision that
   the merge hook never counted, and the hook asked the user again. Such
