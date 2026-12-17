@@ -179,6 +179,8 @@ describe("the site build", () => {
     const landing = rendered("index.html").document;
     const inbox = landing.getElementById("inbox")!;
     expect(readText(inbox)).toContain("Optional PostHog pack");
+    expect(readText(inbox)).toContain("Choose which reports to fix by project and priority.");
+    expect(readText(inbox)).not.toContain("Inbox folders");
     expect(readText(inbox)).toContain("draft pull request");
     expect(linksOf("index.html", inbox)).toEqual([["Explore the PostHog pack", "packs/posthog-self-driving/index.html"]]);
     const setup = landing.getElementById("setup")!;

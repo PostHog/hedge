@@ -246,7 +246,7 @@ ${shelves
   <div class="hero-text">
     <p class="eyebrow">Optional PostHog pack</p>
     <h2 id="inbox-h">Let PostHog find the small fixes.</h2>
-    <p class="lead">Choose which Inbox folders Hedge can read. Claude Code picks up one report at a time, reproduces the bug and links a draft pull request back to the report.</p>
+    <p class="lead">Choose which reports to fix by project and priority. By default, Claude Code takes one Inbox report at a time, tests the fix and links a draft pull request back to the report.</p>
     <a class="link-arrow" href="packs/posthog-self-driving/">Explore the PostHog pack${uiIcons.arrow}</a>
   </div>
   <figure class="stage tone-mint inbox-example">
