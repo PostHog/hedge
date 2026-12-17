@@ -81,7 +81,7 @@ function agentGapsAt(results: GateResult[], decisions: DecisionState[], layer: L
   return [...new Set([...counted?.agentGaps ?? [], ...unseen.map((decision) => decision.id)])];
 }
 
-export function heldGapsOf(events: LedgerEvent[], decisions: DecisionState[], ref: PrRef, head: string, thread: string) {
+export function heldGapsOf(events: LedgerEvent[], decisions: DecisionState[], ref: PrRef, head: string, thread: string | undefined) {
   const gate = events.findLast((event) => event.type === "gate" && sameRepo(event.repository, ref.repository) && event.pr === ref.pr && event.commit === head);
   const layer = { repository: ref.repository, pr: ref.pr, head, base: gate?.type === "gate" && typeof gate.base === "string" ? gate.base : "" };
   return heldGaps(sharedResults(events, layer), decisions, layer, thread);
@@ -98,7 +98,7 @@ export function mergeCardOf(question: string, ref: PrRef, head: string) {
 
 const gapsSuffix = (kinds: string[]) => kinds.length ? ` It accepts the ${kinds.join(" and ")} gap${kinds.length === 1 ? "" : "s"}.` : "";
 export const cardQuestion = (ref: PrRef, head: string, held: string[], kinds: string[], label?: string) => `${mergeCardQuestion(ref, head, held, label)}${gapsSuffix(kinds)}`;
-export const gapsPrompt = (ref: PrRef, head: string, kinds: string[]) => cardQuestion(ref, head, [], kinds, cardLabel(ref));
+export const gapsPrompt = (ref: PrRef, head: string, held: string[], kinds: string[]) => cardQuestion(ref, head, held, kinds, cardLabel(ref));
 
 export const mergePrompt = (ref: PrRef, head: string, held?: string[]) =>
   mergeCardQuestion(ref, head, held, cardLabel(ref));

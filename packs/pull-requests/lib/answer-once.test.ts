@@ -346,3 +346,21 @@ test("a typed Merge counts when an earlier Merge card in the thread already lift
   pr.say("Merge", `Merge ${link} at ${head}?`);
   await recordMerge(pr, "--words", `2026-10-25 "Merge"`);
 });
+
+test("the card with the gaps names the agent's gaps the merge hook still holds, so the hook takes it and its Merge lifts them", async () => {
+  const { pr, head } = await reviewed("live-run,prod-shape");
+  await pr.hedge("gap", "--kind", "live-run", "--reason", "No sandbox");
+  const gapId = "d-0a1b2c3d";
+  const gap: LedgerEvent = { type: "decide", decision: { id: gapId, at: "2026-10-25T11:00:00.000Z", class: "proof-gap", mark: "🤖", question: "Accept the live-run gap?", answer: "no sandbox", effect: "accept", scope: { prs: [ref], kinds: ["live-run"] }, where: { thread: "thread-1", message: "m-gap", machine: "box" } } };
+  appendFileSync(ledgerPath(pr.home), `${JSON.stringify(gap)}\n`);
+  await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
+  const card = `Merge ${link} at ${head}? An agent accepted ${gapId} for live-run. It accepts the prod-shape gap.`;
+  expect(await gateOutput(pr)).toContain(`merge question with the gaps (thread thread-1): ${card}`);
+  pr.clock.now = new Date("2026-10-25T12:05:00Z");
+  const { asks, merges } = hooks(pr, head);
+  expect(await asks(card)).toBeUndefined();
+  pr.choose("Merge", card);
+  await recordMerge(pr);
+  expect((await pr.hedge("gate")).code).toBe(0);
+  expect(await merges()).toBe(true);
+});

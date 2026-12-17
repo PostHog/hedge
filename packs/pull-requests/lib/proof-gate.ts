@@ -105,7 +105,7 @@ export async function finalGate(head: ProofIdentity, context: JudgingContext, { 
     return gate;
   }
   if (!newer) await writeJson(saved, { key: keyOf(pull, landed, await fingerprintOf(home, head, files, checked.decisions)), gate, conditions: checked.conditions, startedAt: startedAt.toISOString() } satisfies SavedGate);
-  if (gate.code !== 0) return gate;
+  if (gate.code !== 0) return { ...gate, ...events ? { events } : {} };
   const seenGaps = Array.isArray(checked.decisions) ? checked.decisions.filter((decision) => decision.mark === "🤖" && decision.class === "proof-gap" && covers(decision, head)).map((decision) => decision.id) : [];
   const held = Array.isArray(checked.decisions) ? heldNames(gate.summary, checked.decisions) : [];
   return { ...gate, seenGaps, pull: latest ?? pull, ...events ? { events } : {}, ...snapshot ? { judged: snapshot } : {}, cardOf: () => mergeCardLine({ ref: head, summary: gate.summary, body: pull.body, timeline: readTimeline(head, pull, run), held }, now?.() ?? new Date()) };
