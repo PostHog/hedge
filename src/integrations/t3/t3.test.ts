@@ -433,3 +433,17 @@ test("a session can ask for the scopes its caller needs, such as access:write to
     ["auth", "session", "revoke", "write-session"],
   ]);
 });
+
+test("a linked thread pairs a typed reply only with the assistant message right before it, never across a question card", async () => {
+  const at = "2026-10-25T07:02:00Z";
+  const items = [
+    { position: 1, itemId: "a1", type: "assistant_message", text: "Merge example/product#42 at its head?", updatedAt: at },
+    { position: 2, itemId: "q1", type: "user_input_request", updatedAt: at },
+    { position: 3, itemId: "u1", type: "user_message", text: "yes", createdBy: "user", creationSource: "web", updatedAt: at },
+    { position: 4, itemId: "a2", type: "assistant_message", text: "Run one more review round?", updatedAt: at },
+    { position: 5, itemId: "u2", type: "user_message", text: "Run one more round", createdBy: "user", creationSource: "web", updatedAt: at },
+  ];
+  const client = { callTool: async () => ({ thread: {}, items, nextPosition: 5, hasMore: false }) };
+  const words = await readLinkedThreadWords(client as never, "env-1", "mcp:linked");
+  expect(words.map((word) => [word.id, word.answered])).toEqual([["u1", ""], ["u2", "Run one more review round?"]]);
+});

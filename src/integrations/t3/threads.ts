@@ -211,6 +211,7 @@ export async function readLinkedThreadWords(client: Pick<T3HttpClient, "callTool
   let lastAssistant = "";
   for (const item of (await readLinkedMessages(client, environmentId, threadId)).items) {
     if (item.type === "assistant_message" && item.text) lastAssistant = item.text;
+    if (item.type === "user_input_request") lastAssistant = "";
     if (typedByUserRemotely(item) && item.text) {
       words.push({ thread: threadId, id: item.itemId, text: (await readLinkedItemText(client, environmentId, threadId, item))!, answered: lastAssistant.slice(-answeredCap), at: item.updatedAt, source: "typed" });
       lastAssistant = "";

@@ -956,10 +956,10 @@ type Weigh = { home: string; identity: ProofIdentity; now: Date; decisions: Deci
 type Weighed = { acceptance?: Acceptance; lapsed?: { id: string; reason: string }; condition?: Condition; kept?: string };
 
 function cardAccepts(ledger: DecisionState[], identity: ProofIdentity, kind: string, gap: Gap) {
-  const answer = ledger.findLast((decision) => live(decision) && decision.class === "merge" && decision.mark === "👤"
+  const answers = ledger.filter((decision) => live(decision) && decision.class === "merge" && decision.mark === "👤"
     && covers(decision, identity) && decision.scope.condition === mergeCardCondition(identity.commit));
-  const accepts = answer && answer.at >= gap.recordedAt && !keptOpen(answer.answer) && mergeCardIn(answer.question, identity)?.gapKinds.includes(kind) === true;
-  return accepts ? answer : undefined;
+  const sinceKept = answers.slice(answers.findLastIndex((answer) => keptOpen(answer.answer)) + 1);
+  return sinceKept.findLast((answer) => answer.at >= gap.recordedAt && mergeCardIn(answer.question, identity)?.gapKinds.includes(kind) === true);
 }
 
 async function gapAcceptance(weigh: Weigh, gap: Gap | undefined, kind: GapKind): Promise<Weighed> {

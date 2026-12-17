@@ -104,6 +104,8 @@ test("a typed run one more round counts only after the round question; a yes to 
   await expect(pr.hedge(...fixes, "--override", `2026-10-25 "run one more round"`)).rejects.toThrow("answers another question");
   pr.say("yes", `Should we stop the review round on ${ref}?`);
   await expect(pr.hedge(...fixes, "--override", `2026-10-25 "yes"`)).rejects.toThrow("answers another question");
+  pr.say("yes", `Run one more review round? ${link}: review example/product#43 instead.`);
+  await expect(pr.hedge(...fixes, "--override", `2026-10-25 "yes"`)).rejects.toThrow("answers another question");
   pr.say("don't run one more round", `Run one more review round? ${link}: the budget is spent.`);
   await expect(pr.hedge(...fixes, "--override", `2026-10-25 "don't run one more round"`)).rejects.toThrow("not \"Run one more round\"");
   pr.say("Run one more round.", `The budget is spent.\nRun one more review round? ${link}: the fixes need a read.`);
@@ -173,4 +175,25 @@ test("the card with the gaps accepts no gap on Keep it open, none recorded after
   pr.choose("Merge", card);
   await recordMerge(pr);
   expect(await gate()).toBe(0);
+});
+
+test("two combined cards at one head each keep the gaps they accepted", async () => {
+  const { pr, head } = await reviewed("live-run,prod-shape");
+  const gate = async () => (await pr.hedge("gate").catch((error: Error) => ({ code: 1, output: error.message }))).code;
+  await pr.hedge("gap", "--kind", "live-run", "--reason", "No sandbox");
+  pr.choose("Merge", `Merge ${link} at ${head}? It accepts the live-run gap.`);
+  await recordMerge(pr);
+  await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
+  pr.choose("Merge", `Merge ${link} at ${head}? It accepts the prod-shape gap.`);
+  await recordMerge(pr);
+  expect(await gate()).toBe(0);
+});
+
+test("a typed Merge counts when the agent's gap the PR once had no longer holds it at the gated head", async () => {
+  const { pr, head } = await gated();
+  const gap: LedgerEvent = { type: "decide", decision: { id: "d-0a1b2c3d", at: "2026-10-25T11:00:00.000Z", class: "proof-gap", mark: "🤖", question: "Accept the live-run gap?", answer: "no sandbox", effect: "accept", scope: { prs: [ref], kinds: ["live-run"] }, where: { thread: "thread-1", message: "m-gap", machine: "box" } } };
+  appendFileSync(ledgerPath(pr.home), `${JSON.stringify(gap)}\n`);
+  expect((await pr.hedge("gate")).code).toBe(0);
+  pr.say("Merge", `Merge ${link} at ${head}?`);
+  await recordMerge(pr, "--words", `2026-10-25 "Merge"`);
 });

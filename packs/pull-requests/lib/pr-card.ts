@@ -48,9 +48,15 @@ export const levelCardIn = (question: string, ref: PrRef) => {
   return match ? { head: match[1] } : undefined;
 };
 
-export const isRoundCardFor = (question: string, ref: PrRef) => roundGrammar.test(cardText(question, ref));
+const namesAnotherPr = (text: string) => /#\d|\/pull\/\d/.test(text);
+const onlyThisPr = (question: string, ref: PrRef) => {
+  const text = cardText(question, ref);
+  return namesAnotherPr(text) ? "" : text;
+};
 
-export const gapCardKinds = (question: string, ref: PrRef) => gapGrammar.exec(cardText(question, ref))?.[1]?.split(" and ");
+export const isRoundCardFor = (question: string, ref: PrRef) => roundGrammar.test(onlyThisPr(question, ref));
+
+export const gapCardKinds = (question: string, ref: PrRef) => gapGrammar.exec(onlyThisPr(question, ref))?.[1]?.split(" and ");
 
 export function askedLast(message: string) {
   const lines = message.split("\n").map((line) => line.replace(/^\s*(?:[-*>]|\d+[.)])\s+/, "").replace(/\*\*/g, "").trim()).filter(Boolean);
