@@ -19,6 +19,69 @@ const reserve = async (home: string, input: string, limit = 1) => {
 
 const state = (home: string) => join(home, ".local/state/hedge/posthog-self-driving/example/app/12");
 
+test("five investigations can fill three slots across batches, then one close admits one replacement", async () => {
+  const home = temp.make("inbox-");
+  const run = (input: string) => takeSlot(home, "example/app", "12", 3, input, new Date(0), "thread:example");
+  const investigate = () => {
+    const id = crypto.randomUUID();
+    const branch = run(`triage\n${id}`);
+    expect(branch).toStartWith("hedge/inbox-");
+    const record = () => readFileSync(join(state(home), "claims", branch.slice(-12)), "utf8").trim();
+    const snapshot = record();
+    expect(run(`promote\n${snapshot}`)).toBe("busy");
+    expect(run(`bind ${crypto.randomUUID()}\n${snapshot}`)).toBe("bound");
+    expect(run(`clear\n${snapshot}`)).toBe("busy");
+    return { id, branch, record, promote: `promote\n${record()}` };
+  };
+  const first = investigate();
+  const second = investigate();
+  const others = Array.from({ length: 3 }, investigate);
+  expect(run(`triage\n${crypto.randomUUID()}`)).toBe("full");
+  expect(run(first.id)).toBe("busy");
+  expect(run(first.promote)).toBe(first.branch);
+  expect(run(first.promote)).toBe("busy");
+  expect(run(second.promote)).toBe(second.branch);
+  for (const other of others) expect(run(`clear\n${other.record()}`)).toBe("cleared");
+  expect(run("capacity")).toBe("available");
+  const pair = [investigate(), investigate()];
+  const results = await Promise.all(pair.map((item) => reserve(home, item.promote, 3)));
+  expect(results.filter((r) => r.startsWith("hedge/"))).toHaveLength(1);
+  expect(run("capacity")).toBe("full");
+  expect(run(`triage\n${crypto.randomUUID()}`)).toBe("full");
+  const waiting = pair.find((item, i) => results[i] !== item.branch)!;
+  expect(run(waiting.promote)).toBe("full");
+  const closed = first.record();
+  expect(run(`clear\n${closed}`)).toBe("cleared");
+  expect(run(waiting.promote)).toBe(waiting.branch);
+  expect(run(`clear\n${closed}`)).toBe("busy");
+  expect(run("capacity")).toBe("full");
+});
+
+test("a different coordinator cannot join a batch, replace a claim or promote a stale reservation", () => {
+  const home = temp.make("inbox-");
+  const run = (input: string, owner = "a") => takeSlot(home, "example/app", "12", 3, input, new Date(0), owner);
+  const id = crypto.randomUUID();
+  const branch = run(`triage\n${id}`);
+  const read = () => readFileSync(join(state(home), "claims", branch.slice(-12)), "utf8").trim();
+  const initial = read();
+  expect(run(`triage\n${crypto.randomUUID()}`, "b")).toBe("busy");
+  expect(run(`bind ${crypto.randomUUID()}\n${initial}`, "b")).toBe("busy");
+  const bind = `bind ${crypto.randomUUID()}\n${initial}`;
+  const lock = holdLock(join(state(home), "reserve.lock"));
+  try {
+    expect(run(bind)).toBe("locked");
+  } finally {
+    lock.release();
+  }
+  expect(run(bind)).toBe("bound");
+  const bound = read();
+  expect(run(`bind ${crypto.randomUUID()}\n${bound}`)).toBe("busy");
+  expect(run(`promote\n${bound}`, "b")).toBe("busy");
+  expect(run(`promote\n${bound}`)).toBe(branch);
+  expect(run(`clear\n${bound}`)).toBe("busy");
+  expect(run(`triage\n${crypto.randomUUID()}`, "b")).toStartWith("hedge/inbox-");
+});
+
 test("a held lock blocks competing admissions and one report wins the last slot", async () => {
   const home = temp.make("inbox-");
   const ids = [crypto.randomUUID(), crypto.randomUUID()];
@@ -97,5 +160,6 @@ test("invalid requests cannot reserve a slot", () => {
   expect(() => take("example/app", "../12", 1, id)).toThrow();
   expect(() => take("example/app", "12", 0.5, id)).toThrow();
   expect(() => take("example/app", "12", 1, "not an id")).toThrow();
+  expect(() => take("example/app", "12", 1, `triage\n${id}`)).toThrow("T3 thread");
   expect(take("example/app", "12", 1, id)).toStartWith("hedge/inbox-");
 });
