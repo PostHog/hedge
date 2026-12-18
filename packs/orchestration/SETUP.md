@@ -2,6 +2,9 @@
 
 Read this when the person picks the Orchestration pack.
 
+Use `/out-of-office` to plan time off and get a private brief on return.
+It starts with a read-only inventory. You choose what to pause and resume.
+
 **Maps** and **side threads** work with defaults. A map is one issue that
 lists tickets; the thread the person wrote in shapes it with them and starts
 one subthread per ticket under its lineage. Maps
