@@ -22,6 +22,11 @@ source decides who is paged, not this command. Set it up to page only you.
 
 A value that starts with a dash goes after an equals sign: --description="-5% errors".
 
+Give each tripwire its own key. On exit 1 or a two-minute timeout, retry once
+with the same key. If the workflow is off, skip the retry. Report any remaining
+failure to the owner. Resolve the same key when the condition clears or the
+owner takes over. Acceptance alone does not confirm delivery.
+
 Each machine sends from its own saved source. With a hub, save it on the hub:
 the next hedge apply on each other machine copies it.
 It prints the HTTP status and incident.io's answer, never the token or the URL.
