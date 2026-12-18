@@ -6,7 +6,7 @@ The workflow that the mode skills and the delivery path in `ship-it` follow.
 
 Only the user switches modes. For an explicit switch, ask "Which mode should thread <id> run in?" with the question tool and record the choice as `hedge mode --help` says. Skip the switch when the requested mode already comes from a grant of this thread or its parent. Follow the mode that `hedge mode set` prints. On refusal, follow the printed instructions. If it says `Not recorded`, ask again once the hub answers. Never reuse that answer. If no next step is given, stop and report the unconfirmed mode.
 
-Replace the tracking issue's mode label with the one from `hedge mode show`. Pass the thread grant and its label to children. For side fixes, independent threads and children without a thread grant, run `hedge mode show --repo <owner/name>` before dispatch. Pass the most specific repository grant and label, otherwise Supervised.
+In each destination thread, run `hedge mode show --repo <owner/name>` for its target repository. Use the mode and tracking issue label it prints. Children inherit a thread grant. Independent threads and side fixes take the most specific repository grant, otherwise Supervised.
 
 ## Steps
 
