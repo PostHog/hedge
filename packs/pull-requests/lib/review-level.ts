@@ -1,4 +1,4 @@
-import { cardLabel, levelCardIn, typedLevel } from "./pr-card.ts";
+import { cardLabel, levelCardIn } from "./pr-card.ts";
 import { optionalStringSetting } from "../../base/lib/settings.ts";
 import { isProductionFile } from "./proof-checkout.ts";
 import { covers, live, refText, riskCalloutOf, tierOf, type DecisionState, type PrRef } from "./decision-ledger.ts";
@@ -109,7 +109,7 @@ export const answeredLevel = (answer: string) => /^(?:(low|medium|high)|\d{4}-\d
 export function levelCardChoice(question: string, choice: string, ref: PrRef) {
   const card = levelCardIn(question, ref);
   if (!card) throw new Error(`The user answered "${question}", not the level card. Ask "${levelPrompt(ref)}" with the options low, medium and high, with the PR as owner/repo#n, a Markdown link or its URL`);
-  const level = typedLevel(choice);
+  const level = /^(low|medium|high)(?: \(recommended\))?$/i.exec(choice.trim())?.[1]?.toLowerCase() as Level | undefined;
   if (!level) throw new Error(`The user chose "${choice}", which names no level. Ask the level card with the options low, medium and high`);
   return { level, head: card.head };
 }

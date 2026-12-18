@@ -3,7 +3,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { access, link, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { normalized, type HeardAnswer } from "./proof-answers.ts";
-import { choseOption, isRoundCardFor, mergeCardIn, saysYes } from "./pr-card.ts";
+import { choseOption, isRoundCardFor, mergeCardIn } from "./pr-card.ts";
 import { agentsAcceptance, covers, fold, keptOpen, keptOwed, live, mergeCardCondition, usersAcceptance, type Decision, type DecisionState, type Ledger, type Mark, type PrRef, type Tier } from "./decision-ledger.ts";
 import type { Family, Usage } from "./proof-models.ts";
 import { quietReason, type DeltaKind, type QuietStep, type SameTree } from "./proof-delta.ts";
@@ -539,10 +539,9 @@ export function askGap(identity: ProofIdentity, kind: string, reason: string, au
 
 export function requireRoundChoice(answer: HeardAnswer, ref: PrRef) {
   const ask = `Ask the question that hedge proof printed, which starts "${roundQuestion} ${ref.repository}#${ref.pr}:", with the PR as owner/repo#n, a Markdown link or its URL, and the options "${runOption}" and "${stopOption}"`;
-  const typed = answer.source !== "question";
-  const typedAsk = typed ? `; a typed reply counts only when the last line of your message is "${roundQuestion} ${ref.repository}#${ref.pr}", with the reason on a line above it` : "";
-  if (!isRoundCardFor(answer.answered, ref, typed)) throw new Error(`"${answer.words}" answers another question ("${answer.answered}"). ${ask}${typedAsk}`);
-  if (!(answer.source === "question" ? choseOption(runOption, answer.words) : saysYes("round", answer.words))) throw new Error(`The user chose "${answer.words}", not "${runOption}". Stop the review loop`);
+  if (answer.source !== "question") throw new Error(`"${answer.words}" is a message the user typed. Only their answer to your question tool counts. ${ask}`);
+  if (!isRoundCardFor(answer.answered, ref)) throw new Error(`"${answer.words}" answers another question ("${answer.answered}"). ${ask}`);
+  if (!choseOption(runOption, answer.words)) throw new Error(`The user chose "${answer.words}", not "${runOption}". Stop the review loop`);
 }
 
 type RoundDecision = { decision?: Decision; recorded?: undefined } | { decision: DecisionMark; recorded: true };
@@ -960,8 +959,8 @@ type Weighed = { acceptance?: Acceptance; lapsed?: { id: string; reason: string 
 function cardAccepts(ledger: DecisionState[], identity: ProofIdentity, kind: string, gap: Gap) {
   const answers = ledger.filter((decision) => live(decision) && decision.class === "merge" && decision.mark === "👤"
     && covers(decision, identity) && decision.scope.condition === mergeCardCondition(identity.commit));
-  const sinceKept = answers.slice(answers.findLastIndex((answer) => keptOpen(answer.answer)) + 1);
-  return sinceKept.findLast((answer) => answer.at >= gap.recordedAt && mergeCardIn(answer.question, identity)?.gapKinds.includes(kind) === true);
+  const lastKept = answers.filter((answer) => keptOpen(answer.answer)).map((answer) => answer.at).sort().at(-1);
+  return answers.findLast((answer) => (lastKept === undefined || answer.at > lastKept) && answer.at >= gap.recordedAt && mergeCardIn(answer.question, identity)?.gapKinds.includes(kind) === true);
 }
 
 async function gapAcceptance(weigh: Weigh, gap: Gap | undefined, kind: GapKind): Promise<Weighed> {

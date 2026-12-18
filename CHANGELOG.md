@@ -14,16 +14,6 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   the message before the card or in the option descriptions, not in the
   question. The merge hook's check before the card and the recorder use the
   same rule.
-- A reply that the user types counts as the answer only right after a
-  message whose last line is that question. The reply must be the option's
-  words or "yes", such as "Merge", "Run one more round", "Accept the gap" or
-  "high". For a typed reply, a round or gap question ends at the PR, and its
-  reason goes on a line above it. Hedge reads the whole message, so an
-  earlier question in it is never cut off, and a message from an agent or
-  the server between the question and the reply breaks the pair. An earlier
-  question in the message, even one with text after its question mark,
-  stops the reply from counting. The record command finds a typed reply
-  without `--words`, and takes the user's latest answer, a refusal too.
 - A merge answer recorded without `--condition '<head>: merge card'` now
   takes the head from the card. Before, it saved a plain merge decision that
   the merge hook never counted, and the hook asked the user again. Such
@@ -35,14 +25,15 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   answer. When an agent's accepted gap still holds the merge, the card also
   names it, as the merge hook does. The gate records the card's gaps, and
   the merge hook takes the card only while those gaps alone hold the gate.
+  A "Keep it open" answered later by time withdraws the card's gaps, as it
+  holds the merge.
 - `hedge proof save` keeps a file without an extension, such as a
   `Dockerfile`, as a `.txt` file. Before, it refused the file.
 - Without gitleaks, the local test run skips the privacy scan tests and
   prints why. CI installs gitleaks and runs them.
 - After a gate pass, the merge hook refuses a merge card that accepts a gap.
-  A `--landed` gate prints no card with the gaps. In mode full, a typed yes
-  to the merge question counts without naming the agent's gaps. The recorder
-  reads the newest gate at the head by its time, not the last row written.
+  A `--landed` gate prints no card with the gaps. The recorder reads the
+  newest gate at the head by its time, not the last row written.
 
 ### A review round finishes after its worktree is gone
 

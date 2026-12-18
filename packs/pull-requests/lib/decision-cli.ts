@@ -1,5 +1,5 @@
-import { heldGapsOf, cardQuestion, heldName, mergeCardOf, mergePrompt } from "./merge-card-question.ts";
-import { askedLast, cardLabel, choseOption, gapCardKinds, mergeCardIn, saysYes } from "./pr-card.ts";
+import { cardQuestion, heldName, mergeCardOf, mergePrompt } from "./merge-card-question.ts";
+import { cardLabel, choseOption, mergeCardIn } from "./pr-card.ts";
 import { normalized, t3ThreadWords, type HeardAnswer, type ThreadWord, type ThreadWords } from "./proof-answers.ts";
 import { renderReport } from "./decision-report.ts";
 import { ledgerMigrated, migrateLedger } from "./decision-migrate.ts";
@@ -42,11 +42,8 @@ Without a hub, the ledger is a file on this machine.
 record with 👤 or 👍 records the user's answer to your question tool. Without --words it takes their latest answer
 in the T3 thread whose question names each --pr and each --kind: after they answer, pass only the mark, class, kinds and PRs, and
 check the answer in the printed line. When it refuses that answer, it says how to list the ids for --message. --message takes an earlier answer by its id. --words quotes the words of an
-answer, with the date they gave it. --thread defaults to this T3 thread (T3CODE_THREAD_ID). Answers to a
-question tool in the T3 app count. A message the user typed counts for a merge card, a proof gap, a review round and
-a review level only when it comes right after your message, with no card or other message between, and the last line
-of your message is Hedge's question for it, with no other line that ends in "?". The typed words are the card's own
-option or "yes": "merge" or "keep it open", "accept the gap", "run one more round", or low, medium or high. Each --pr
+answer, with the date they gave it. --thread defaults to this T3 thread (T3CODE_THREAD_ID). Only answers to a
+question tool in the T3 app count; a typed message does not. Each --pr
 must be named in that question (#n, repo#n, owner/repo#n, a Markdown link or its URL), so one answer covers every PR
 its question named and no other. A card's question is Hedge's question: the PR may be owner/repo#n, a Markdown link
 or its URL, and case, spacing and the final punctuation do not matter; put context in your message before the card. One answer
@@ -194,13 +191,13 @@ const legacyHold = (question: string, ref: PrRef, head: string) => {
   return card?.head === head.toLowerCase() && question.trim().toLowerCase().startsWith(`merge [${refText(ref)}](`.toLowerCase()) ? card : undefined;
 };
 
-function mergeQuestion(scope: Scope, heard: HeardAnswer, head: string, events: LedgerEvent[], fullMode: boolean) {
+function mergeQuestion(scope: Scope, heard: HeardAnswer, head: string, events: LedgerEvent[]) {
   const [ref] = scope.prs;
   if (scope.prs.length !== 1 || !ref) throw new Error("A merge card names exactly one PR: record each PR's card on its own with its own --pr");
   const hold = keptOpen(heard.words);
   const card = mergeCardOf(heard.answered, ref, head) ?? (hold ? legacyHold(heard.answered, ref, head) : undefined);
   if (!card) throw new Error(`The question the user answered is not the merge card. Ask "${mergePrompt(ref, head)}", with the PR as owner/repo#n, a Markdown link or its URL, and put any context in your message before the card. Only to lift an agent's proof gaps, add " An agent accepted <each held decision as the merge hook names it, such as d-1a2b3c4d for live-run/prod-shape>, joined by commas."; ask them again with that question. The question: ${heard.answered}`);
-  const chose = heard.source === "question" ? cardChoices.map(normalized).includes(normalized(heard.words)) : hold || saysYes("merge", heard.words);
+  const chose = cardChoices.map(normalized).includes(normalized(heard.words));
   if (!chose) throw new Error(`The user chose "${heard.words}", not "${mergeCardChoice}" or "${keepOpenChoice}". The merge stays held`);
   const decisions = fold(events);
   if (!hold) {
@@ -208,8 +205,6 @@ function mergeQuestion(scope: Scope, heard: HeardAnswer, head: string, events: L
       const id = name.split(" ")[0]!;
       if (!decisions.some((decision) => decision.id === id) || heldName(decisions, id) !== name) throw new Error(`Cannot confirm the proof kinds for ${id}. Ask again with the exact held decisions`);
     }
-    const unnamed = heard.source === "question" || fullMode ? [] : heldGapsOf(events, decisions, ref, head, heard.thread).filter((id) => !card.held.some((name) => name.split(" ")[0] === id));
-    if (unnamed.length) throw new Error(`An agent accepted proof gaps of ${refText(ref)} (${unnamed.join(", ")}), and a typed yes lifts no hold its question did not name. Run hedge proof gate and ask the merge question it prints`);
   }
   card.gapKinds.forEach(gapKind);
   return { question: cardQuestion(ref, head, card.held, card.gapKinds, cardLabel(ref)), condition: mergeCardCondition(head) };
@@ -224,10 +219,10 @@ function cardHead(input: Hearing, heard: HeardAnswer) {
 
 function refusingRoundAnswer(inner: ((heard: HeardAnswer) => void) | undefined): (heard: HeardAnswer) => void {
   return (heard) => {
-    if (normalized(heard.answered).startsWith(normalized(roundQuestion)) && (heard.source === "question" || saysYes("round", heard.words))) {
+    if (heard.source === "question" && normalized(heard.answered).startsWith(normalized(roundQuestion))) {
       const [, repository = "<owner/repo>", pr = "<n>"] = /([\w.-]+\/[\w.-]+)#(\d+)/.exec(heard.answered) ?? [];
       const card = `The user's "${heard.words}" answers a review-round card, and hedge decision record keeps no review round. `;
-      if (choseOption(runOption, heard.words) || (heard.source !== "question" && saysYes("round", heard.words))) {
+      if (choseOption(runOption, heard.words)) {
         throw new Error(`${card}Pass it to the read instead: hedge proof review --repo ${repository} --pr ${pr} --override '${heard.at.slice(0, 10)} "${heard.words}"' --thread ${heard.thread}, with the --scope and --base that hedge proof printed. `
           + "Ask any design question that came with it as its own question");
       }
@@ -271,7 +266,7 @@ function checkOverride({ class: decisionClass, prs, kinds, condition }: Scope, m
 const quotes = (text: string) => [...text.matchAll(/["“]([^"”]*)["”]/g)].map((match) => normalized(match[1]!)).filter(Boolean);
 const isDatedQuote = (text: string) => /\b\d{4}-\d{2}-\d{2}\b/.test(text) && quotes(text).length > 0;
 
-export type Hearing = Scope & { mark: UsersMark; thread?: string; words?: string; message?: string; keepOwed?: boolean; fits?: (answer: HeardAnswer) => void; takesTyped?: boolean };
+export type Hearing = Scope & { mark: UsersMark; thread?: string; words?: string; message?: string; keepOwed?: boolean; fits?: (answer: HeardAnswer) => void };
 
 export async function hearUser(input: Hearing, context: DecisionContext, ledger: Ledger): Promise<Decision> {
   checkScope(input);
@@ -284,14 +279,12 @@ export async function hearUser(input: Hearing, context: DecisionContext, ledger:
   let tried: ThreadWord[];
   try { tried = candidates(answers, input, thread); } catch (error) { throw refused(error as Error); }
   const events = await ledger.read();
-  const [only] = input.prs;
-  const fullMode = input.class === "merge" && input.prs.length === 1 && only !== undefined && (await modesOf(context)(only.repository).catch(() => undefined))?.mode === "full";
   const refusals: Error[] = [];
   let used: Error | undefined;
   for (const word of tried) {
     const heard = heardAnswer(word);
     try {
-      const { question, condition } = fits(heard, input, events, fullMode);
+      const { question, condition } = fits(heard, input, events);
       const where = { thread: word.thread, message: word.id, machine: thisMachine(context.env) };
       const earlier = answerUse(events, messageKey(where));
       if (earlier) { used ??= withNewer(alreadyUsed(earlier), refusals); continue; }
@@ -324,9 +317,9 @@ export function answeredAt(word: ThreadWord) {
   return iso;
 }
 
-const heardAnswer = (word: ThreadWord): HeardAnswer => ({ thread: word.thread, message: word.id, words: word.text, answered: word.source === "question" ? word.answered : askedLast(word.answered), at: word.at, source: word.source });
+const heardAnswer = (word: ThreadWord): HeardAnswer => ({ thread: word.thread, message: word.id, words: word.text, answered: word.answered, at: word.at, source: word.source });
 
-function candidates(answers: ThreadWord[], { words, message, prs, kinds = [], class: decisionClass, keepOwed, takesTyped }: Hearing, thread: string): ThreadWord[] {
+function candidates(answers: ThreadWord[], { words, message, prs, kinds = [] }: Hearing, thread: string): ThreadWord[] {
   if (message !== undefined) {
     const named = answers.filter((word) => word.id === message);
     if (!named.length) throw new Error(`No message of the user's in thread ${thread} has the id ${message}`);
@@ -338,33 +331,23 @@ function candidates(answers: ThreadWord[], { words, message, prs, kinds = [], cl
     if (!said.length) throw new Error(`"${quotes(words).join('" … "')}" is not in a message of the user's in thread ${thread}. Quote their whole answer, so a refusal such as "Do not accept the gap." never reads as an acceptance. Only their answer to a question tool in the T3 app counts`);
     return said;
   }
-  const typedCounts = decisionClass === "merge" || (decisionClass === "proof-gap" && !keepOwed) || takesTyped === true;
-  const asked = (word: ThreadWord) => word.source === "question" ? word.answered : typedCounts ? askedLast(word.answered) : "";
-  const latest = answers.findLast((word) => asked(word) !== "" && prs.every((ref) => namesPr(asked(word), ref)) && kinds.every((kind) => namesKind(asked(word), kind)));
+  const latest = answers.findLast((word) => word.source === "question" && prs.every((ref) => namesPr(word.answered, ref)) && kinds.every((kind) => namesKind(word.answered, kind)));
   if (!latest) throw new Error(`No answer of the user's to a question tool in thread ${thread} names ${[...prs.map(refText), ...kinds.map((kind) => `the ${kind} gap`)].join(", ")}. Ask them with the question tool and name each PR in the question. Only answers they gave in the T3 app count`);
   return [latest];
 }
 
-function fits(heard: HeardAnswer, input: Hearing, events: LedgerEvent[], fullMode: boolean): { question: string; condition?: string } {
+function fits(heard: HeardAnswer, input: Hearing, events: LedgerEvent[]): { question: string; condition?: string } {
   input.fits?.(heard);
+  if (heard.source !== "question") throw new Error(`"${heard.words}" is a message the user typed. Only their answer to your question tool counts: ask them with it and name each PR in the question`);
   const head = mergeCardHead(input) ?? cardHead(input, heard);
-  const merge = head ? mergeQuestion(input, heard, head, events, fullMode) : undefined;
-  const typedGap = input.class === "proof-gap" && !input.keepOwed;
-  if (heard.source !== "question" && !input.takesTyped && !merge && !typedGap) throw new Error(`"${heard.words}" is a message the user typed. Only their answer to your question tool counts here; a typed yes counts only for a merge card, a proof gap, a review round or a review level: ask them with it and name each PR in the question`);
+  const merge = head ? mergeQuestion(input, heard, head, events) : undefined;
   const unnamed = input.prs.filter((ref) => !namesPr(heard.answered, ref));
   if (unnamed.length) throw new Error(`The question the user answered does not name ${unnamed.map(refText).join(", ")}. An answer covers only the PRs its question named; ask them about the others. The question: ${heard.answered}`);
   const unnamedKinds = (input.kinds ?? []).filter((kind) => !namesKind(heard.answered, kind));
   if (unnamedKinds.length) throw new Error(`The question the user answered does not name the ${unnamedKinds.join(", ")} gap. Ask them about each gap kind by name. The question: ${heard.answered}`);
   if (merge) return { question: merge.question, condition: merge.condition };
-  if (!typedGap) return { question: heard.answered };
+  if (input.class !== "proof-gap" || input.keepOwed) return { question: heard.answered };
   const asked = acceptQuestion(input.kinds ?? []);
-  if (heard.source !== "question") {
-    const [ref] = input.prs;
-    const kinds = ref && input.prs.length === 1 ? gapCardKinds(heard.answered, ref, true) : undefined;
-    if (!kinds || kinds.toSorted().join() !== (input.kinds ?? []).toSorted().join()) throw new Error(`"${heard.words}" is a message the user typed after "${heard.answered}". A typed yes accepts a gap only right after your message that ends with the line "${asked} <owner/repo>#<n>", with the reason on a line above it, for one PR and exactly these gaps; the gap stays open`);
-    if (!saysYes("gap", heard.words)) throw new Error(`The user typed "${heard.words}", which does not accept the gap. The gap stays open`);
-    return { question: heard.answered };
-  }
   if (!acceptsGap(heard.words)) throw new Error(`The user chose "${heard.words}", which does not accept the gap. The gap stays open`);
   if (/^yes\b/.test(normalized(heard.words)) && !normalized(heard.answered).startsWith(normalized(asked))) throw new Error(`The user chose "${heard.words}" to a question that does not ask "${asked}". A plain yes accepts only the question that asks it; the gap stays open. The question: ${heard.answered}`);
   return { question: heard.answered };

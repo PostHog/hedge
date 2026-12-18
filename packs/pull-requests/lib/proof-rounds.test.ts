@@ -38,7 +38,7 @@ test("a refused newer answer with the same words shows its reason next to the us
   expect(existsSync(join(pr.pullRequest, "reviews/4/round.json"))).toBe(true);
 });
 
-test("an override counts only when the user chose Run one more round on the question hedge named; a refusal or a typed reply to another question never does", async () => {
+test("an override counts only when the user chose Run one more round in the question tool hedge named; a refusal or a typed message never does", async () => {
   const pr = await checkout();
   const third = await cleanSecondRound(pr);
   const question = "Run one more review round? example/product#42: Round 2 found no bug in production code that the PR introduced, so the review loop stops.";
@@ -49,8 +49,8 @@ test("an override counts only when the user chose Run one more round on the ques
 
   pr.choose("Stop here", question);
   await expect(override("Stop here")).rejects.toThrow(`The user chose "Stop here", not "Run one more round"`);
-  pr.say("yes", "Should we stop the review round on example/product#42?");
-  await expect(override("yes")).rejects.toThrow("answers another question");
+  pr.say("Run one more round", question);
+  await expect(override("Run one more round")).rejects.toThrow("is a message the user typed");
   pr.choose("Run one more round", "Shall I merge it?");
   await expect(override("Run one more round")).rejects.toThrow("answers another question");
   expect(existsSync(join(pr.pullRequest, "reviews/3"))).toBe(false);
@@ -416,7 +416,7 @@ test("--thread reads the user's words from the T3 thread through the local T3 se
     pr.reader.words = undefined;
     const accept = (words: string, thread = "thread-9") => pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42", "--words", `2026-10-24 "${words}"`, "--thread", thread);
 
-    await expect(pr.hedge("review-start", "--scope", "full", "--override", `2026-10-24 "Run one more round"`, "--thread", "thread-9")).rejects.toThrow("answers another question");
+    await expect(pr.hedge("review-start", "--scope", "full", "--override", `2026-10-24 "Run one more round"`, "--thread", "thread-9")).rejects.toThrow("is a message the user typed");
     await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No sandbox");
     await expect(accept("Accept the gap")).rejects.toThrow("is not in a message of the user's in thread thread-9");
     await expect(accept("Keep the gap open")).rejects.toThrow(`The user chose "Keep the gap open", which does not accept the gap`);
@@ -428,11 +428,11 @@ test("--thread reads the user's words from the T3 thread through the local T3 se
   } finally { await t3.stop(); }
 });
 
-test("a typed answer counts only as yes or the option's words, whatever its message id looks like", async () => {
+test("an answer typed by the user never counts, whatever its message id looks like", async () => {
   const pr = await checkout();
   const third = await cleanSecondRound(pr);
-  pr.say("ok", "Round 2 found no bug in production code that the PR introduced, so the review loop stops.\nRun one more review round? example/product#42", "message:123");
-  await expect(pr.hedge(...third, "--override", `2026-10-25 "ok"`, "--thread", "thread-1")).rejects.toThrow(`The user chose "ok", not "Run one more round"`);
+  pr.say("Run one more round", "Run one more review round? example/product#42: Round 2 found no bug in production code that the PR introduced, so the review loop stops.", "message:123");
+  await expect(pr.hedge(...third, "--override", `2026-10-25 "Run one more round"`, "--thread", "thread-1")).rejects.toThrow("is a message the user typed");
 });
 
 test("an approval counts only for the PR its question names", async () => {
@@ -483,9 +483,9 @@ test("a gap counts as accepted only when the user chose Accept the gap in the qu
   expect(recorded.output).toContain(`Question: "Accept the prod-shape gap? example/product#42: No sandbox" Options: "Accept the gap", "Keep the gap open". When they choose "Accept the gap", run hedge decision record --mark 👤 --class proof-gap --kind prod-shape --pr example/product#42`);
   const accept = (...words: string[]) => pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42", ...words);
 
-  pr.say("Accept the gap", "Accept the prod-shape gap? example/product#42: No sandbox\nShould I also merge it?");
+  pr.say("Accept the gap", "Accept the prod-shape gap? example/product#42: No sandbox");
   await expect(accept()).rejects.toThrow("No answer of the user's to a question tool in thread thread-1 names example/product#42");
-  await expect(accept("--words", `2026-10-25 "Accept the gap"`)).rejects.toThrow("The question the user answered does not name example/product#42");
+  await expect(accept("--words", `2026-10-25 "Accept the gap"`)).rejects.toThrow("is a message the user typed");
   pr.chooseGap("prod-shape", "No sandbox", "Keep the gap open");
   await expect(accept()).rejects.toThrow(`The user chose "Keep the gap open", which does not accept the gap`);
   pr.chooseGap("cross-version", "No sandbox");

@@ -219,7 +219,7 @@ function t3EventStore(resolutions: Resolution[]) {
   return writeT3EventStore(join(temporaryHome(), "statev2.sqlite"), resolutions);
 }
 
-test("only the user's own messages and question answers in T3 count as their words, and a typed message answers only the assistant message right before it", async () => {
+test("only the user's own messages and question answers in T3 count as their words", async () => {
   const item = (fields: Record<string, unknown>) => ({ item: { startedAt: "2026-10-25T07:00:00Z", completedAt: "2026-10-25T07:01:00Z", updatedAt: "2026-10-25T07:02:00Z", ...fields } });
   const items = [
     item({ type: "assistant_message", text: "Shall I run round 3?" }),
@@ -231,9 +231,6 @@ test("only the user's own messages and question answers in T3 count as their wor
     item({ id: "q2", requestId: "r2", type: "user_input_request", questionAnswer: { questionTextById: { "0": "Ship it?" }, answers: { "0": "Ship it (Recommended)" } } }),
     item({ id: "q3", requestId: "r3", type: "user_input_request", questionAnswer: { questionTextById: { "0": "Merge it?" }, answers: { "0": "Merge it" } } }),
     item({ id: "q4", requestId: "r4", type: "user_input_request", questionAnswer: { questionTextById: { "0": "Deploy it?" }, answers: { "0": "Deploy it" } } }),
-    item({ type: "assistant_message", text: "Merge it?" }),
-    item({ id: "q5", requestId: "r5", type: "user_input_request" }),
-    item({ type: "user_message", createdBy: "user", creationSource: "web", messageId: "m5", text: "yes" }),
   ];
   const events = t3EventStore([
     { thread: "mcp:thread-1", request: "r1", command: "0f38263e-3c0c-45c0-9c6c-1a73d6000001" },
@@ -251,9 +248,8 @@ test("only the user's own messages and question answers in T3 count as their wor
 
   expect(words.map((word) => [word.thread, word.id, word.text, word.answered, word.source])).toEqual([
     ["mcp:thread-1", "m1", "Yes, run it.", "Shall I run round 3?", "typed"],
-    ["mcp:thread-1", "m2", "Yes from the phone.", "", "typed"],
+    ["mcp:thread-1", "m2", "Yes from the phone.", "Shall I run round 3?", "typed"],
     ["mcp:thread-1", "q1:0", "Accept both (Recommended)", "Accept both gaps?", "question"],
-    ["mcp:thread-1", "m5", "yes", "", "typed"],
   ]);
   expect(new Set(words.map((word) => word.at))).toEqual(new Set(["2026-10-25T07:02:00Z"]));
 });
@@ -432,65 +428,4 @@ test("a session can ask for the scopes its caller needs, such as access:write to
     ["auth", "session", "issue", "--json", "--ttl", "5m", "--label", "hedge", "--subject", "hedge", "--scope", "access:read", "--scope", "access:write"],
     ["auth", "session", "revoke", "write-session"],
   ]);
-});
-
-test("a linked thread pairs a typed reply only with the assistant message right before it, never across a question card", async () => {
-  const at = "2026-10-25T07:02:00Z";
-  const items = [
-    { position: 1, itemId: "a1", type: "assistant_message", text: "Merge example/product#42 at its head?", updatedAt: at },
-    { position: 2, itemId: "q1", type: "user_input_request", updatedAt: at },
-    { position: 3, itemId: "u1", type: "user_message", text: "yes", createdBy: "user", creationSource: "web", updatedAt: at },
-    { position: 4, itemId: "a2", type: "assistant_message", text: "Run one more review round?", updatedAt: at },
-    { position: 5, itemId: "u2", type: "user_message", text: "Run one more round", createdBy: "user", creationSource: "web", updatedAt: at },
-  ];
-  const client = { callTool: async () => ({ thread: {}, items, nextPosition: 5, hasMore: false }) };
-  const words = await readLinkedThreadWords(client as never, "env-1", "mcp:linked");
-  expect(words.map((word) => [word.id, word.answered])).toEqual([["u1", ""], ["u2", "Run one more review round?"]]);
-});
-
-test("a typed reply keeps the whole long assistant message, with an earlier question in it, and a second reply or one after an agent's message answers nothing", async () => {
-  const at = "2026-10-25T07:02:00Z";
-  const long = `Shall I also deploy it?\n${"Context. ".repeat(150)}\nMerge example/product#42 at its head?`;
-  const local = [
-    { item: { type: "assistant_message", text: long, startedAt: at, updatedAt: at } },
-    { item: { type: "user_message", createdBy: "user", creationSource: "web", messageId: "u1", text: "yes", startedAt: at, updatedAt: at } },
-    { item: { type: "user_message", createdBy: "user", creationSource: "web", messageId: "u2", text: "and deploy it", startedAt: at, updatedAt: at } },
-    { item: { type: "assistant_message", text: "Merge example/product#42 at its head?", startedAt: at, updatedAt: at } },
-    { item: { type: "user_message", createdBy: "agent", creationSource: "mcp", messageId: "u3", text: "The checks passed", startedAt: at, updatedAt: at } },
-    { item: { type: "user_message", createdBy: "user", creationSource: "web", messageId: "u4", text: "yes", startedAt: at, updatedAt: at } },
-  ];
-  const client = {
-    getShell: async () => ({ projects: [], threads: [{ id: "mcp:thread-1" }] }),
-    call: async () => ({ projects: [], threads: [] }),
-    get: async () => ({ projection: { visibleTurnItems: local }, historyCursor: null, hasMoreHistory: false }),
-  };
-  const linked = [
-    { position: 1, itemId: "a1", type: "assistant_message", text: long, updatedAt: at },
-    { position: 2, itemId: "u1", type: "user_message", text: "yes", createdBy: "user", creationSource: "web", updatedAt: at },
-    { position: 3, itemId: "u2", type: "user_message", text: "and deploy it", createdBy: "user", creationSource: "web", updatedAt: at },
-    { position: 4, itemId: "a2", type: "assistant_message", text: "Merge example/product#42 at its head?", updatedAt: at },
-    { position: 5, itemId: "u3", type: "user_message", text: "The checks passed", createdBy: "agent", creationSource: "mcp", updatedAt: at },
-    { position: 6, itemId: "u4", type: "user_message", text: "yes", createdBy: "user", creationSource: "web", updatedAt: at },
-  ];
-  const linkedClient = { callTool: async () => ({ thread: {}, items: linked, nextPosition: 6, hasMore: false }) };
-  for (const words of [await readThreadWords(client as never, "thread-1", t3EventStore([])), await readLinkedThreadWords(linkedClient as never, "env-1", "mcp:linked")]) {
-    expect(words.map((word) => [word.text, word.answered])).toEqual([["yes", long], ["and deploy it", ""], ["yes", ""]]);
-  }
-});
-
-test("a linked thread pairs a typed reply with the whole assistant message, past the part T3 cut", async () => {
-  const at = "2026-10-25T07:02:00Z";
-  const shown = "Merge example/product#42 at its head?";
-  const rest = "\nShall I also deploy it?";
-  const items = [
-    { position: 1, itemId: "a1", type: "assistant_message", text: shown, textTruncated: true, nextTextOffset: shown.length, updatedAt: at },
-    { position: 2, itemId: "u1", type: "user_message", text: "yes", createdBy: "user", creationSource: "web", updatedAt: at },
-  ];
-  const client = {
-    callTool: async (_name: string, args: { itemId?: string }) => args.itemId === "a1"
-      ? { thread: {}, items: [{ position: 1, itemId: "a1", type: "assistant_message", text: rest, textTruncated: false, updatedAt: at }], nextPosition: 1, hasMore: false }
-      : { thread: {}, items, nextPosition: 2, hasMore: false },
-  };
-  const words = await readLinkedThreadWords(client as never, "env-1", "mcp:linked");
-  expect(words.map((word) => [word.id, word.answered])).toEqual([["u1", `${shown}${rest}`]]);
 });

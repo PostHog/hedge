@@ -288,8 +288,8 @@ test("a refusal never waives the judge, typed or chosen in the question tool", a
   expect(recorded.output).toContain(`Question: "Accept the judge gap? example/product#42: The judge reads feature.txt as code" Options: "Accept the gap", "Keep the gap open".`);
   const refuse = () => acceptGap(pr, "judge", "--words", `2026-10-25 "Do not accept the gap."`);
 
-  pr.say("Do not accept the gap.", "The judge reads feature.txt as code\nAccept the judge gap? example/product#42");
-  await expect(refuse()).rejects.toThrow("which does not accept the gap");
+  pr.say("Do not accept the gap.", "Accept the judge gap? example/product#42: The judge reads feature.txt as code");
+  await expect(refuse()).rejects.toThrow("is a message the user typed");
   expect((await pr.hedge("gate")).code).not.toBe(0);
   pr.chooseGap("judge", "The judge reads feature.txt as code", "Do not accept the gap.");
   await expect(refuse()).rejects.toThrow(`The user chose "Do not accept the gap.", which does not accept the gap`);

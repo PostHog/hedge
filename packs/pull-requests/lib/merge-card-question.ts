@@ -1,4 +1,4 @@
-import { cardLabel, choseOption, mergeCardIn, saysYes } from "./pr-card.ts";
+import { cardLabel, choseOption, mergeCardIn } from "./pr-card.ts";
 import type { ThreadWord } from "./proof-answers.ts";
 import { fold, gateEngineVersion, gateOverride, keepOpenChoice, keptOpen as keepsOpen, keptOpenSince, live, mergeCardChoice, mergeCardCondition, mergeCardQuestion, prRef, sameThread, type DecisionState, type Env, type GateResult as LedgerGate, type LedgerEvent, type PrRef } from "./decision-ledger.ts";
 import { isTextList, latestGateResult, type GateResult } from "./proof.ts";
@@ -61,7 +61,7 @@ const usersMergeAt = (decision: DecisionState, layer: Layer) => live(decision) &
 const overrideAt = (decision: DecisionState, layer: Layer) => usersMergeAt(decision, layer) && decision.scope.kinds?.includes(gateOverride) === true && decision.scope.condition?.startsWith(`${layer.head}:`) === true;
 const chosen = (answer: string) => normalized(answer.replace(/^\d{4}-\d{2}-\d{2}\s+/, ""));
 const choseMerge = (decision: DecisionState, layer: Layer) => isMergeCard(decision.question, layer, layer.head) && !keepsOpen(decision.answer)
-  && (choseOption(mergeCardChoice, chosen(decision.answer)) || saysYes("merge", chosen(decision.answer)));
+  && choseOption(mergeCardChoice, chosen(decision.answer));
 const askedIn = (decision: DecisionState, thread: string | undefined) => thread === undefined || sameThread(decision.where.thread, thread);
 const cardCondition = (decision: DecisionState, layer: Layer) => (decision.scope.condition ?? mergeCardCondition(layer.head)) === mergeCardCondition(layer.head);
 const mergeCardAt = (decision: DecisionState, layer: Layer) => usersMergeAt(decision, layer) && cardCondition(decision, layer) && choseMerge(decision, layer);

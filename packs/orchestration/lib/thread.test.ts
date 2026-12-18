@@ -317,7 +317,7 @@ test("hedge thread find names the machine that has a thread, local or linked, wi
   expect(t3.rpcCalls.filter((call) => call.tag === "orchestration.getThreadProjection")).toEqual([]);
 });
 
-test("hedge thread read --words exports only what a person typed in a thread on a linked machine, each with the reply right before it, and no reply past a message an agent or the server sent", async () => {
+test("hedge thread read --words exports only what a person typed in a thread on a linked machine, each with the reply it answered", async () => {
   const long = "z".repeat(60_000);
   const t3 = await stub(fixture([linkedEnvironment], [linkedThread("mcp:talk", { items: [
     linkedItem("user_message", "First ask"),
@@ -334,7 +334,7 @@ test("hedge thread read --words exports only what a person typed in a thread on 
   expect(read.host).toBe("devbox-2");
   expect(read.words.map((word: { thread: string; text: string; answered: string; source: string }) => [word.thread, word.text.length, word.answered, word.source])).toEqual([
     ["mcp:talk", "First ask".length, "", "typed"],
-    ["mcp:talk", 60_000, "", "typed"],
+    ["mcp:talk", 60_000, "Which branch?", "typed"],
   ]);
   expect(read.words[1].text).toBe(long);
 });
