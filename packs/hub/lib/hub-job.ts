@@ -33,7 +33,9 @@ async function collect(stream: ReadableStream<Uint8Array>, cutOff: Promise<void>
   }
 }
 
-export async function spawnText(argv: string[], env: Env, options: { stdin?: string; timeoutMs: number; cwd?: string; after?: Timer }): Promise<Result> {
+export async function spawnText(argv: string[], env: Env, options: { stdin?: string; timeoutMs: number; cwd?: string; after?: Timer; signal?: AbortSignal }): Promise<Result> {
+  const { signal } = options;
+  if (signal?.aborted) return { code: timedOut, stdout: "", stderr: "" };
   const after = options.after ?? realTimer;
   const child = Bun.spawn(argv, {
     cwd: options.cwd, env: env as Record<string, string>, stdin: options.stdin === undefined ? "ignore" : Buffer.from(options.stdin),
@@ -42,15 +44,23 @@ export async function spawnText(argv: string[], env: Env, options: { stdin?: str
   let killed = false;
   let endDrain = () => {};
   const drained = new Promise<void>((resolve) => { endDrain = resolve; });
-  const cancelDeadline = after(options.timeoutMs, () => {
+  let cancelDrain: (() => void) | undefined;
+  const stop = () => {
+    if (killed) return;
     killed = true;
     try { process.kill(-child.pid, "SIGKILL"); } catch {}
-    after(drainMs, endDrain);
-  });
+    cancelDrain = after(drainMs, endDrain);
+  };
+  const cancelDeadline = after(options.timeoutMs, stop);
+  signal?.addEventListener("abort", stop, { once: true });
   try {
     const [stdout, stderr, code] = await Promise.all([collect(child.stdout, drained), collect(child.stderr, drained), Promise.race([child.exited, drained.then(() => timedOut)])]);
     return { code: killed ? timedOut : code, stdout, stderr };
-  } finally { cancelDeadline(); }
+  } finally {
+    signal?.removeEventListener("abort", stop);
+    cancelDeadline();
+    cancelDrain?.();
+  }
 }
 
 export function requireHubRole(home: string, command: string): void {
