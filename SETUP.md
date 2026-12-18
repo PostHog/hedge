@@ -154,10 +154,14 @@ Hedge skips remote Coder sign-in and refuses token grants for these profiles.
 Skip the standalone Coder instructions below, even when both packs are on.
 
 On a PostHog hub, `hedge apply` and `hedge doctor` check whether Coder still
-lists a workspace that the old pool recorded. If the check fails, Hedge stops
-before removing the cleanup jobs. Report the workspace to its owner. Hedge
-does not retire it automatically. Generic grants and box commands stay
-disabled. Existing tokens stay valid until revoked or expired.
+lists a workspace that the old pool recorded. If a workspace remains or Coder
+cannot confirm retirement, Hedge warns you and keeps the old cleanup jobs
+installed. The jobs cannot manage boxes. Other updates and checks continue.
+
+Save your work, unlink each old box and retire it in Coder. Run `hedge apply`
+again. Once Coder confirms that all recorded IDs are gone, a successful apply
+clears those records. Later updates no longer need Coder for this check.
+Generic grants stay disabled. Existing tokens stay valid until revoked or expired.
 
 Follow steps 1 to 11 only on the Coder path at the top of this guide. Never
 start them for a plain setup prompt.

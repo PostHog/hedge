@@ -1,3 +1,4 @@
+import { makesOwnDevbox } from "../../../src/setup/defaults.ts";
 import { homedir } from "node:os";
 import { runCommand } from "../../base/lib/command.ts";
 import { optionalStringSetting, stringSetting } from "../../base/lib/settings.ts";
@@ -12,10 +13,8 @@ const coderOf = (here: Machine) => new Coder({ home: homedir(), env: Bun.env, co
 const hubCoder = () => new Coder({ home: homedir(), env: Bun.env, coderUrl: stringSetting("hub.coderUrl"), template: optionalStringSetting("hub.boxTemplate") ?? "" });
 const packs = profileFileOf(Bun.env).packs;
 await runCommand(() => boxCommand(Bun.argv.slice(2), {
-  posthog: Array.isArray(packs) && packs.includes("posthog"),
-  home: homedir(),
+  posthog: Array.isArray(packs) && makesOwnDevbox(packs),
   peer: () => peerMachine(),
-  workspaces: () => hubCoder().workspaces(10_000),
   machine: () => withoutMacPeers(thisMachine()),
   coder: coderOf,
   tokens: () => ({ here: withoutMacPeers(peerMachine()), hub: stringSetting("hub.alias"), coder: hubCoder() }),

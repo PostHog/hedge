@@ -1,3 +1,4 @@
+import { makesOwnDevbox } from "../setup/defaults.ts";
 import { type Stats, existsSync, readdirSync, readFileSync, lstatSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, normalize, relative, resolve as resolvePath, sep } from "node:path";
 import { isUpstreamDeclaration, upstreamNameFromText } from "./gateway-upstreams.ts";
@@ -183,11 +184,12 @@ export function resolve(profile: Profile, known: KnownMachine, sources: FetchedS
     const rules = (manifest.codexRules ?? []).filter((entry) => fits(pack, { ...entry, plans: entry.plans ?? codexPlans }, `codex rules ${entry.path}`));
     if (rules.length) packFiles.push({ target: `.codex/rules/hedge-${pack}.rules`, content: rules.map((entry) => readFileSync(within(dir, entry.path, pack), "utf8").replace(/\n?$/, "\n")).join("") });
     for (const job of manifest.jobs ?? []) {
-      if (pack === "coder" && job.id === "devbox-grants" && profile.packs.includes("posthog")) {
+      if (!fits(pack, job, `job ${job.id}`)) continue;
+      if (pack === "coder" && job.id === "devbox-grants" && makesOwnDevbox(profile.packs)) {
         plan.dropped.push({ pack, item: `job ${job.id}`, reason: "PostHog profiles disable remote Coder sign-in and renewal", shown: true });
         continue;
       }
-      if (fits(pack, job, `job ${job.id}`)) plan.jobs.push({ ...job, pack });
+      plan.jobs.push({ ...job, pack });
     }
     for (const step of manifest.human ?? []) if (fits(pack, step, `human ${step.id}`)) plan.human.push({ ...step, ...(step.command ? { command: asHedgeLine(step.command) } : {}), pack });
     for (const step of manifest.steps ?? []) {
@@ -514,7 +516,7 @@ function workflowStates(profile: Profile, machine: MachineFile, order: Candidate
   const holds = heldNeeds(profile, machine, names);
   const workflows = order.flatMap(({ manifest }) => (manifest.workflows ?? []).map((workflow) => ({ workflow, pack: manifest.name })));
   const own = workflows.map(({ workflow, pack }) => {
-    if (pack === "hub" && workflow.id === "boxes" && profile.packs.includes("posthog")) return { id: workflow.id, pack, active: false, reason: "PostHog uses hogli worktree boxes" };
+    if (pack === "hub" && workflow.id === "boxes" && makesOwnDevbox(profile.packs)) return { id: workflow.id, pack, active: false, reason: "PostHog uses hogli worktree boxes" };
     const chosen = (byOldName.get(pack)?.has(workflow.id) ?? true) && (profile.workflows[workflow.id] ?? workflow.default);
     const unmet = (workflow.needs ?? []).filter((need) => !holds[need]);
     const unset = held.get(workflow.id);

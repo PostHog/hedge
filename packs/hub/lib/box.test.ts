@@ -28,7 +28,7 @@ function hubHome() {
 
 const onHub = (home: string, fields: Partial<Machine> = {}) => fakeMachine(home, { self: "my-hub", isHub: true, peers: ["devbox-1", "devbox-2"], ...fields });
 const answers = (claim: () => string, threads = () => "") => async (_box: string, command: string) => ({ ...ok, stdout: command.startsWith("cut ") ? `${claim()}\n` : command.includes("box threads") ? threads() : command.includes("t3 pair") ? "pair-code\n" : "" });
-const depsFor = (machine: Machine, coder: BoxDeps["coder"]): BoxDeps => ({ machine: () => machine, coder, home: machine.home, workspaces: () => coder(machine).boxes(), tokens: () => ({ here: machine, hub: "my-hub", coder: coder(machine) }), print: machine.print, readStdin: async () => "", hooks: {} });
+const depsFor = (machine: Machine, coder: BoxDeps["coder"]): BoxDeps => ({ machine: () => machine, coder, posthog: false, tokens: () => ({ here: machine, hub: "my-hub", coder: coder(machine) }), print: machine.print, readStdin: async () => "", hooks: {} });
 
 test("release refuses a workspace that is not a box and deletes nothing", async () => {
   const { machine } = fakeMachine(temp.make("hedge-box-"));
@@ -448,7 +448,7 @@ describe("hedge box grants, while Boxes is off", () => {
       self: "coder.my-hub", isHub: true, devboxes: fields.devboxes ?? ["coder.devbox-1", "coder.devbox-2"],
       onPeer: async (alias, command) => (reached.push(alias), { ...ok, code: alias === fields.failWriteOn && command.startsWith("umask") ? 255 : 0, stdout: command.startsWith("cut ") ? `${alias === "coder.devbox-1" ? "k1" : "k2"}\n` : "" }),
     });
-    const deps: BoxDeps = { machine: boxesOff, coder: boxesOff, home: machine.home, workspaces: boxesOff, tokens: () => ({ here: machine, hub: "coder.hub", coder }), print: (line) => lines.push(line), readStdin: async () => "", hooks: {} };
+    const deps: BoxDeps = { machine: boxesOff, coder: boxesOff, posthog: false, tokens: () => ({ here: machine, hub: "coder.hub", coder }), print: (line) => lines.push(line), readStdin: async () => "", hooks: {} };
     return { deps, created, lines, reached };
   }
 

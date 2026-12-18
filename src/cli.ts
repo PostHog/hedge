@@ -7,7 +7,7 @@ import { branchRef, sourceCache, unpinnedSources, withoutUserinfo } from "./pack
 import { gatedSource, trustClassOf, vouchFor, type ExemptSources, type SourceGate, type Vouch } from "./pack/source-gate.ts";
 import { normalizeRepoKey } from "./pack/source-policy.ts";
 import { anchoredProfileSource, gitValue } from "./profile/profile-source.ts";
-import { defaultSources } from "./setup/defaults.ts";
+import { defaultSources, makesOwnDevbox } from "./setup/defaults.ts";
 import { teamSources } from "./setup/signins.ts";
 import { cannotTell } from "./pack/types.ts";
 import type { AvailableSource, CatalogEntry, FetchedSource, Finding, KnownMachine, LoadedPack, Plan, Profile, ProfileFile, Report, SourceOrigin, SourceRef } from "./pack/types.ts";
@@ -254,13 +254,21 @@ async function reconcile(command: "apply" | "doctor", args: string[], options: C
   });
   const stillHeld = preview ? [] : await holds();
   if (stillHeld.length) return printReport({ ok: false, actions: [], findings: stillHeld, humanLeft: [] }, command, options.print, false), 1;
-  if (plan.machine.role === "hub" && plan.commands.box?.pack === "hub" && plan.packs.some((pack) => pack.name === "posthog")) {
-    if (await spawnPackCommand(plan.commands.box.path, ["pool", "--check-retired"], plan, options)) return 1;
+  let retire: (() => Promise<void>) | undefined;
+  if (plan.machine.role === "hub" && plan.commands.box?.pack === "hub" && makesOwnDevbox(plan.packs.map((pack) => pack.name))) {
+    const { poolRetirement } = await import("../packs/hub/lib/retirement.ts");
+    const result = await poolRetirement(options.home, options.env ?? Bun.env, plan.settings["hub.coderUrl"]);
+    if (result.hold) {
+      plan.preserveJobs = new Set(["box-sweep", "box-nightly"]);
+      options.print(result.hold);
+    }
+    retire = result.finish;
   }
   if (!preview) await remember();
   const adapters = (options.adapters ?? engineAdapters)();
   const issue: Issuer = (entries, node) => issueCredentials(entries, node, plan, sources, options);
   const report = doctor ? await check(plan, { home: options.home, adapters, run: options.run, vouch }) : await apply(plan, { home: options.home, adopt: flags.adopt, adoptFrom: flags.adoptFrom, skip: flags.skip, dryRun: flags.dryRun, adapters, run: options.run, issue, progress: options.print, vouch });
+  if (!preview && report.ok) await retire?.();
   if (flags.toDo) return printToDo(report, held, options.print);
   if (doctor) {
     const drifted = await drift(plan, report.humanLeft);
