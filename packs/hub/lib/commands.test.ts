@@ -141,6 +141,22 @@ test("PostHog owns box management even when the profile lists Coder and turns on
   }
 });
 
+test("box keeps the PostHog grant restriction if the profile disappears during dispatch", async () => {
+  const home = await hubProfile({}, answered, ["hub", "coder", "posthog"]);
+  let output = "";
+  const code = await main(["box", "grants"], {
+    home, engineRoot: join(import.meta.dir, "../../.."), platform: "linux", print: (line) => { output += line; },
+    become: async (argv, env) => {
+      unlinkSync(join(home, "profile/hedge.json"));
+      const result = Bun.spawnSync(argv, { env: { ...env, HOME: home } });
+      output += result.stdout.toString();
+      return result.exitCode;
+    },
+  });
+  expect(code).toBe(1);
+  expect(output).toContain("token renewal are disabled");
+});
+
 test("a PostHog profile can remove a box link after the Boxes workflow turns off", async () => {
   const home = await hubProfile({}, { "hub.alias": "my-hub" }, ["hub", "posthog"]);
   const bin = join(home, ".local/bin");

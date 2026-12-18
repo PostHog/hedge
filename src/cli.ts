@@ -255,7 +255,7 @@ async function reconcile(command: "apply" | "doctor", args: string[], options: C
   const stillHeld = preview ? [] : await holds();
   if (stillHeld.length) return printReport({ ok: false, actions: [], findings: stillHeld, humanLeft: [] }, command, options.print, false), 1;
   let retire: (() => Promise<void>) | undefined;
-  if (plan.machine.role === "hub" && plan.commands.box?.pack === "hub" && makesOwnDevbox(plan.packs.map((pack) => pack.name))) {
+  if (plan.machine.role === "hub" && plan.commands.box?.pack === "hub" && devboxOwner(plan) === "posthog") {
     const { poolRetirement } = await import("../packs/hub/lib/retirement.ts");
     const result = await poolRetirement(options.home, options.env ?? Bun.env, plan.settings["hub.coderUrl"]);
     if (result.hold) {
@@ -723,9 +723,13 @@ async function inPack(plan: Plan, loaded: LoadedPack, options: CliOptions, work:
   finally { assign(saved); }
 }
 
+function devboxOwner(plan: Plan) {
+  return makesOwnDevbox(plan.packs.map((pack) => pack.name)) ? "posthog" : "coder";
+}
+
 export function packEnvironment(plan: Plan, options: Pick<CliOptions, "home" | "engineRoot" | "env">): Record<string, string | undefined> {
   const env = options.env ?? Bun.env;
-  return withLegacyNames({ ...loopbackBypass(env), [callerExceptions]: JSON.stringify({ NO_PROXY: env.NO_PROXY, no_proxy: env.no_proxy }), HOME: options.home, HEDGE_ENGINE_DIR: options.engineRoot, HEDGE_PROFILE_DIR: plan.machine.profileDir, HEDGE_SETTINGS: JSON.stringify(plan.settings), HEDGE_MODELS: JSON.stringify(plan.models), HEDGE_PLAN: plan.ai, HEDGE_HANDLERS: JSON.stringify(handlerPaths(plan)), HEDGE_HANDLER_SUBCOMMANDS: JSON.stringify(handlerSubcommands(plan)) });
+  return withLegacyNames({ ...loopbackBypass(env), [callerExceptions]: JSON.stringify({ NO_PROXY: env.NO_PROXY, no_proxy: env.no_proxy }), HOME: options.home, HEDGE_ENGINE_DIR: options.engineRoot, HEDGE_PROFILE_DIR: plan.machine.profileDir, HEDGE_DEVBOX_OWNER: devboxOwner(plan), HEDGE_SETTINGS: JSON.stringify(plan.settings), HEDGE_MODELS: JSON.stringify(plan.models), HEDGE_PLAN: plan.ai, HEDGE_HANDLERS: JSON.stringify(handlerPaths(plan)), HEDGE_HANDLER_SUBCOMMANDS: JSON.stringify(handlerSubcommands(plan)) });
 }
 
 function handlerPaths(plan: Plan) {

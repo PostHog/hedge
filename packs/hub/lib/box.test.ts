@@ -522,7 +522,7 @@ async function grantsFromProfile(devboxes: string[]) {
   });
   for (const name of ["coder", "ssh"]) chmodSync(join(bin, name), 0o755);
   const { CODER_SESSION_TOKEN: _token, CODER_URL: _url, ...outer } = Bun.env;
-  const env = { ...outer, HOME: home, PATH: `${bin}:${Bun.env.PATH}`, HEDGE_PROFILE_DIR: profile, HEDGE_SETTINGS: JSON.stringify({ "hub.alias": "coder.hub", "hub.coderUrl": "https://coder.example.com" }) };
+  const env = { ...outer, HOME: home, PATH: `${bin}:${Bun.env.PATH}`, HEDGE_PROFILE_DIR: profile, HEDGE_DEVBOX_OWNER: "coder", HEDGE_SETTINGS: JSON.stringify({ "hub.alias": "coder.hub", "hub.coderUrl": "https://coder.example.com" }) };
   const ran = await spawnAsync(["bun", join(import.meta.dir, "../commands/box.ts"), "grants"], { env });
   return { home, peers, ran };
 }
