@@ -12,6 +12,9 @@ _Avoid_: Fleet, the tool, the framework
 The public Hedge installer and CLI that puts packs and a profile onto a machine.
 _Avoid_: Core, framework, starter
 
+**Release channel**:
+Stable delivers engine releases that a maintainer approves. Nightly delivers scheduled builds to machines that opt in. Each release has a signed release manifest that names the channel, tag, commit and checksum of the engine bundle.
+
 **Pack**:
 One of the groups that setup, the site, and `hedge packs` offer: Base, PostHog, Hub, and Compute. `src/catalog.json` names the parts of each pack: the parts that come with it, and the parts that are switches inside it. A part that the catalog hides, such as Security, is in no pack, and a profile that lists it keeps it.
 _Avoid_: Module, plugin, add-on, extension, group
