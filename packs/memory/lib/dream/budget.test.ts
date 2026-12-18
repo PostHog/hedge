@@ -235,7 +235,7 @@ test("a passing index reaches startup through the last complete link, including 
 });
 
 test("an oversized index stops before an incomplete line and names the omitted range", async () => {
-  const home = subtreeHome({ "MEMORY.md": `# Index\n- [Long](long.md) — ${"🧭".repeat(9000)}\n- [Last](last.md)\n` });
+  const home = subtreeHome({ "MEMORY.md": `\n  \n# Index\n- [Long](long.md) — ${"🧭".repeat(9000)}\n- [Last](last.md)\n` });
   const shown = await sessionIndexes({ session_id: "fresh", cwd: home }, "codex", home);
-  expect(shown?.endsWith("# Index\n[… open MEMORY.md from line 2 for the rest]")).toBe(true);
+  expect(shown?.endsWith("# Index\n[… open MEMORY.md from line 4 for the rest]")).toBe(true);
 });

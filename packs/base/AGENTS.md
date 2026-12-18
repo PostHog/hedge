@@ -14,7 +14,7 @@
 ## Questions and the end of a turn
 
 - Ask each decision on a question card. Include the material needed to choose, plain option labels and Markdown links in the question. If cards are unavailable or a skill requires prose, put numbered questions last in the final reply. T3 folds earlier text.
-- Keep an unanswered decision last, including after a wake. Check for unfinished work first. Wait for short jobs before asking. Read **Waits** when installed for card and handoff details.
+- Keep an unanswered decision last, including after a wake. Check for unfinished work first. Wait for short jobs before asking. Before asking, read **Questions** in the T3 guide. Use `send_to_user` for material I need first. Restate any question without an open card in full.
 - End every final reply to me with a short TL;DR of the thread, then my one next action, in exactly one of these forms:
   - `➡️ You can **settle** this thread`: the work is done. The thread owns no open pull request, parks nothing, and asks nothing.
   - `❓ **Read the above** and answer the following questions:`, then the questions of the open question card, or the questions you ask in prose, numbered.

@@ -6,16 +6,12 @@ import { type HookInput, indexLimit, logShown, memoryRoot, type Provider, repoIn
 function renderIndex(path: string, text: string) {
   const full = startupIndex(path, text);
   if (full.length <= indexLimit) return full;
+  const notice = (line: number) => `\n[… open ${path} from line ${line} for the rest]`;
+  const lines = text.split("\n").length;
+  const end = full.lastIndexOf("\n", indexLimit - notice(lines).length);
+  const prefix = full.slice(0, end);
   const leading = text.slice(0, text.length - text.trimStart().length).split("\n").length - 1;
-  let end = full.lastIndexOf("\n", indexLimit);
-  while (end >= 0) {
-    const prefix = full.slice(0, end);
-    const next = leading + prefix.split("\n").length - 1;
-    const result = `${prefix}\n[… open ${path} from line ${next} for the rest]`;
-    if (result.length <= indexLimit) return result;
-    end = full.lastIndexOf("\n", end - 1);
-  }
-  return "Shared memory index is too long. Open it in ~/.agents/memory/.";
+  return prefix + notice(leading + prefix.split("\n").length - 1);
 }
 
 export async function sessionIndexes(input: HookInput, provider: Provider, home: string): Promise<string | undefined> {

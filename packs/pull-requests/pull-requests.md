@@ -6,7 +6,7 @@ The workflow that the mode skills and the delivery path in `ship-it` follow.
 
 Only the user switches modes. For an explicit switch, ask "Which mode should thread <id> run in?" with the question tool and record the choice as `hedge mode --help` says. Skip the switch when the requested mode already comes from a grant of this thread or its parent. Follow the mode that `hedge mode set` prints. On refusal, follow the printed instructions. If it says `Not recorded`, ask again once the hub answers. Never reuse that answer. If no next step is given, stop and report the unconfirmed mode.
 
-Replace the tracking issue's mode label with the one from `hedge mode show`. A child inherits a thread grant. A side fix, independent thread or child without a thread grant takes its most specific repository grant, otherwise Supervised. Check `hedge mode show --repo <owner/name>` before dispatch and pass the resulting mode and label.
+Replace the tracking issue's mode label with the one from `hedge mode show`. Pass the thread grant and its label to children. For side fixes, independent threads and children without a thread grant, run `hedge mode show --repo <owner/name>` before dispatch. Pass the most specific repository grant and label, otherwise Supervised.
 
 ## Steps
 
@@ -19,13 +19,17 @@ Batch each round locally, so CI runs once per round and not once per fix. After 
 
 With `pull-requests.gateOnCandidate` on, batch, then gate. After a review round, fix every finding of the round locally and push once. Then mark that pushed head with `hedge proof candidate`. Run `hedge proof gate`, wait for the final CI, ask the approval bot, and mark the pull request ready only on a candidate. `hedge proof gate` and its judge refuse every other head, the first gate of a pull request too. To count the heads that a gate checked after the first review, print the gate rows of the decision ledger with `hedge decision gates --since <start> --json`, which reads them from the shared ledger, or on the machine without a hub, and read them by `repository`, `pr`, `commit`, `passed`, `at` (when the gate checked the head), and `landed`, count only the rows with `landed` `false`, and count each `commit` once; a gate that waits can share two rows for one head, and a refused gate writes no row. Compare `repository` in lower case, and start from every reviewed PR, so a PR with no counted head counts as zero. Start both samples once every machine that gates writes `landed`. With the setting off, the default, gate any head as before.
 
-Decide or ask me about the review level and each proof gap, as the thread's mode says; `hedge decision record --mark 🤖` refuses where the mode asks me. `hedge proof review --help` sets each level's read cap; no agent read runs past it. Never close and recreate a pull request or split a small fix into a stack to reset a spent read budget. The mode's skill says what else comes to me. Send me `hedge decision report` when the work is done: its Decisions list and its end table.
+Decide or ask me about the review level and each proof gap, as the thread's mode says; `hedge decision record --mark 🤖` refuses where the mode asks me. The mode's skill says what else comes to me. Send me `hedge decision report` when the work is done: its Decisions list and its end table.
 
 Show me a comment before you post it as `pull-requests.commentApproval` says: `people` for comments that a person reads, `all` for every comment, `none` for no comment. This setting replaces the approval rule of `leaving-pr-comments`.
 
 ## Review decisions
 
-Follow `hedge proof respond --help` for triage and `hedge proof review --help` for the current limits. In Auto and Full, set a higher level when step 3 requires it with `hedge proof level set <level> --reason '<why>'`. Do not solicit overrides. At the cap, follow the refusal. Cut scope, revert unread work or record eligible non-blocking issues. In Full, take a permitted closing read only after committing and answering every blocker, before pushing. If a blocker remains, follow the refusal for closing and filing a follow-up. In Auto, hold the PR and report the blocker.
+Follow `hedge proof respond --help` for triage and `hedge proof review --help` for the current limits. Follow refusals. Never recreate a PR or split a small fix into a stack to reset the budget.
+
+- **Supervised** asks only the override questions the refusal names, under the conditions it gives. Ask before cutting scope.
+- **Auto and Full** set a higher level when step 3 requires it with `hedge proof level set <level> --reason '<why>'`. Do not solicit overrides. At the cap, cut scope, revert unread work or record eligible non-blocking issues. In Auto, hold the PR and report an unresolved blocker.
+- **Full** takes a permitted closing read only after committing a fix and a test for each blocker and answering each finding. Run `hedge proof review --scope final` before pushing. If a blocker remains after the closing read or none is allowed, follow the refusal for closing and filing a follow-up.
 
 ## Who reviews
 
