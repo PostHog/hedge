@@ -18,7 +18,7 @@ export const help = `hedge pr: review threads, blockers, review bots, and handov
   hedge pr review --repo <owner/repo> --pr <number> [--deep] [--minutes <n>]
                      Ask the review bot to review the PR's head commit and print its findings; exit 1 on findings, 2 without a bot.
                      It asks nothing and exits 1 when GitHub names no head commit, and exits 1 when the bot reviewed another commit.
-                     It asks for a Deep review when you pass --deep or the merge-risk Tier of the PR body is critical
+                     It asks for Deep only when the PR's merge-risk Tier is critical. Otherwise it asks for Standard and ignores --deep
   hedge pr stamp --repo <owner/repo> --pr <number> [--minutes <n>]
                      Ask the review bot to approve the PR and print its verdict; exit 0 only when it approved, 2 without a bot
   hedge pr forecast --repo <owner/repo> (--pr <number> [--request] | --branch <name> | --paths <file>)
