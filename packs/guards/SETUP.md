@@ -1,6 +1,7 @@
 # Setup note: Guards
 
-Read this when the person picks the Guards pack.
+Read this when the person keeps the Guards pack on or picks it. Base turns
+it on by default. To leave the whole pack off, add `--remove guards`.
 
 Guards are hooks that check each shell command an agent runs and refuse the
 risky ones, such as code piped from the network into a shell. A refusal tells
@@ -15,8 +16,9 @@ start off. Ask with your question tool, in one call:
     carry its last read, an agent's write to the decision ledger, and an
     agent's `hedge set` of a `guards.` setting. To leave it off, add
     `--workflows shell-guards=off`.
-  - `package-age`: installs only package versions at least three days old.
-    To leave it off, add `--workflows package-age=off`.
+  - `package-age`: sets a three-day minimum age when Bun and pnpm select
+    versions. A lockfile can still install a newer version it already pins.
+    To leave it off, add `--workflows package-age=off`. Turning it off removes only unchanged entries marked by Hedge.
 - **Their first name**, for the refusal message. Add
   `--set guards.person=<name>`.
 - **Which GitHub owners agents may use**: their login and their orgs,

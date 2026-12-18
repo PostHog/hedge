@@ -1,0 +1,1 @@
+No MCP server named "plugin:github:github". Configured servers: hedge-hub, plugin:convex:convex

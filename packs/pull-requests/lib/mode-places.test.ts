@@ -39,7 +39,7 @@ const agentGap = ({ repository, pr }: Target): LedgerEvent => ({
     scope: { prs: [`${repository}#${pr}`], kinds: ["live-run"] }, effect: "accept", where: { thread: "thread-1", machine: "box" },
   },
 });
-const onEndPass = ({ repository, pr }: Target, commit: string): LedgerEvent => ({ type: "gate", repository, pr, commit, passed: true, machine: "box", at, onEnd: true, agentGaps: [`d-agent-${pr}`], seenGaps: [`d-agent-${pr}`] });
+const onEndPass = ({ repository, pr }: Target, commit: string): LedgerEvent => ({ type: "gate", engineVersion: "gate-v1", base: "main", repository, pr, commit, passed: true, machine: "box", at, onEnd: true, agentGaps: [`d-agent-${pr}`], seenGaps: [`d-agent-${pr}`] });
 
 async function spendToCeiling(pr: Checkout, targets: Target[], commits: string[]) {
   if (!targets.length) return;
@@ -98,7 +98,7 @@ async function machine(given: Machine, reviewTargets: Target[] = []) {
 
 type At = Awaited<ReturnType<typeof machine>>;
 
-const unreadText = (repositories: string) => `Hedge blocked this merge: the decision ledger could not be read, so no gate pass counts, and the merge gate cannot tell whether an agent accepted a proof gap in ${repositories} itself, and such a gap holds a merge until the person's word. Try again when the ledger can be read.`;
+const unreadText = (repositories: string, why = "EISDIR: illegal operation on a directory, read") => `Hedge blocked this merge: the decision ledger could not be read (${why}), so no gate pass counts, and the merge gate cannot tell whether an agent accepted a proof gap in ${repositories} itself, and such a gap holds a merge until the person's word. Try again when the ledger can be read.`;
 
 const heldAt = (target: Target, head: string) => heldText(`${layer(target, head)} (🤖 d-agent-${target.pr} for live-run)`);
 const merge = (target: Target) => `gh pr comment ${target.pr} --repo ${target.repository} --body '/trunk merge'`;
@@ -281,24 +281,9 @@ describe("an unread decision ledger in the merge hook", () => {
     expect(await hookSays(at)).toBe(unreadText("example/product"));
   });
 
-  test("this machine's last read of a full grant gives show its mode while the ledger is down, and the hook and the commands still stop", async () => {
-    const place = await machine({ grants: [grant("full")] }, [product]);
-    const printed: string[] = [];
-    const show = () => modeCommand(["show", "--repo", product.repository], { home: place.pr.home, cwd: place.pr.repository, env: place.pr.env, print: (text) => printed.push(text), threads: place.threads, threadWords: place.words, now: () => new Date(at) });
-    const shown = "Mode: Full\nfrom: granted 2026-10-25 in thread thread-1\nrepository: example/product\nlabel: mode:full";
-    await show();
-    expect(printed.at(-1)).toBe(shown);
-    rmSync(ledgerPath(place.pr.home));
-    mkdirSync(ledgerPath(place.pr.home));
-    await show();
-    expect(printed.at(-1)).toBe(`${shown}\nledger: the decision ledger could not be read (EISDIR: illegal operation on a directory, read). This is this machine's last read of it, of ${at}, 0 minutes old: a grant since then does not show. The proof and decision commands and the merge hook still need the ledger itself.`);
-    expect(await hookSays(place)).toBe(unreadText("example/product"));
-    expect(await commandsRead(place)).toBe(noLedger);
-  });
-
   test("on the target path, mode supervised holds a gap an agent accepted in mode auto", async () => {
     const place = await machine({ passes: [], events: [agentGap(product)] });
-    appendFileSync(ledgerPath(place.pr.home), `${JSON.stringify({ type: "gate", repository: product.repository, pr: product.pr, commit: place.head, passed: true, machine: "box", at, agentGaps: ["d-agent-42"], seenGaps: ["d-agent-42"] })}\n`);
+    appendFileSync(ledgerPath(place.pr.home), `${JSON.stringify({ type: "gate", engineVersion: "gate-v1", base: "main", repository: product.repository, pr: product.pr, commit: place.head, passed: true, machine: "box", at, agentGaps: ["d-agent-42"], seenGaps: ["d-agent-42"] })}\n`);
     expect(await hookSays(place)).toBe(heldAt(product, place.head));
   });
 });

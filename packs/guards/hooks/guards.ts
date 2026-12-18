@@ -7,6 +7,7 @@ import { encodedCodeRisk } from "../lib/encoded.ts";
 import { allowRuleList, ghRisk, ownerList } from "../lib/gh.ts";
 import { gitRisk, repoList } from "../lib/git.ts";
 import { killRisk } from "../lib/kill.ts";
+import { levelChainRisk } from "../lib/level.ts";
 import { guardSettingRisk } from "../lib/guard-setting.ts";
 import { carryRisk } from "../lib/carry.ts";
 import { roundRisk } from "../lib/round.ts";
@@ -51,7 +52,7 @@ function check(call: ToolCall, home: string, provider: string, { person, owners,
   if (unreadable) return unreadableReason(unreadable, person);
   const command = shellCommand(call.tool_input);
   const cwd = call.cwd ?? "/";
-  return shellRefusal(command) ?? downloadRisk(command, cwd, person) ?? encodedCodeRisk(command, person) ?? ghRisk(command, owners, person, process.env.GH_REPO, allowRules) ?? killRisk(command, person)
+  return shellRefusal(command) ?? downloadRisk(command, cwd, person) ?? encodedCodeRisk(command, person) ?? ghRisk(command, owners, person, process.env.GH_REPO, allowRules) ?? killRisk(command, person) ?? levelChainRisk(command, person)
     ?? gitRisk(command, cwd, person, mainPushRepos) ?? guardSettingRisk(command, person) ?? roundRisk(command, cwd, person, home);
 }
 

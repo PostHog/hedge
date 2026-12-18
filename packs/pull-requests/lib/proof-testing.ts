@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitEnv, template } from "../../../src/testing/git.ts";
@@ -8,10 +8,14 @@ import { proofCommand, type ProofContext } from "./proof-cli.ts";
 import type { ThreadWord, ThreadWords } from "./proof-answers.ts";
 import type { Mode, ReadThreads } from "./mode.ts";
 import { decisionCommand } from "./decision-cli.ts";
-import { ledgerPath, type ModeGrant, type RepoGrant, type Ssh, type SshResult } from "./decision-ledger.ts";
+import { ledgerPath, type ModeGrant, type RepoGrant, type Ssh } from "./decision-ledger.ts";
+import { storeDir } from "./decision-store.ts";
 
 const fixtures: string[] = [];
-export const cleanFixtures = () => fixtures.splice(0).forEach((path) => rmSync(path, { recursive: true, force: true }));
+export const cleanFixtures = () => {
+  servers.splice(0).forEach((server) => server.stop(true));
+  fixtures.splice(0).forEach((path) => rmSync(path, { recursive: true, force: true }));
+};
 
 export function fixture(prefix: string) {
   const directory = mkdtempSync(join(tmpdir(), prefix));
@@ -275,7 +279,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   const hedgeAt = async (cwd: string, pid: number, args: string[]) => {
     const lines: string[] = [];
     const context: ProofContext = {
-      home, cwd, env, pid, print: (line) => lines.push(line), now: () => clock.now, threadWords: reader.words, ssh: hub.ssh, threads: () => t3.threads(),
+      home, cwd, env, pid, print: (line) => lines.push(line), now: () => clock.now, threadWords: reader.words, threads: () => t3.threads(),
       startTime: async (holder) => startTimes.get(holder) ?? "Sun Oct 25 11:00:00 2026",
       ...deadlines.mergeQuestion ? { mergeQuestionDeadline: deadlines.mergeQuestion } : {},
       detach: async (worker) => {
@@ -430,6 +434,11 @@ export async function answerFixed(pr: Checkout, round: string, findings = 1) {
   expect((await pr.hedge("respond", "--round", round, "responses.md")).code).toBe(0);
 }
 
+export function overrideRound(pr: Checkout) {
+  pr.choose("Run one more round");
+  return ["--override", `2026-10-25 "Run one more round"`];
+}
+
 export async function reviewHeadFixed(pr: Checkout, location: string, anchor: string) {
   const head = await reviewHead(pr, productionMajor(location, anchor));
   await answerFixed(pr, "1");
@@ -450,49 +459,134 @@ export const ledgerDecisions = (pr: Checkout) => {
   return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line).decision).filter(Boolean) : [];
 };
 
-type Hub = "up" | "down" | "drops appends" | "loses the acknowledgement of appends" | "stalls on appends" | "stalls after it lands an append";
-const refused = { code: 255, stdout: "", stderr: "ssh: connect to host hedge-hub port 22: Connection refused\n" };
+type Hub = "up" | "down" | "refuses pushes";
+type Hook = (() => unknown) | undefined;
+type Kind = "read" | "append";
+const servers: { stop: (closeActiveConnections?: boolean) => unknown }[] = [];
+const hubs = new WeakMap<Checkout, ReturnType<typeof profileRemote>>();
+const sshUser = "git";
+export const sharedRemote = `${sshUser}@github.com:example/profile.git`;
+
+const plumbing = (bare: string, args: string[], input?: string) => {
+  const result = Bun.spawnSync(["git", "--git-dir", bare, ...args], { env: gitEnv as Record<string, string>, stdin: input === undefined ? "ignore" : new Blob([input]) });
+  if (result.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr.toString()}`);
+  return result.stdout.toString().trim();
+};
+
+export function profileRemote(root: string) {
+  const served = join(root, "github.com");
+  const bare = join(served, "git/example/profile.git");
+  const profile = join(root, "profile");
+  const socket = join(root, "hub.sock");
+  for (const path of [bare, profile]) mkdirSync(path, { recursive: true });
+  plumbing(bare, ["init", "-q", "--bare"]);
+  Bun.spawnSync(["git", "init", "-q", profile], { env: gitEnv as Record<string, string> });
+  Bun.spawnSync(["git", "-C", profile, "remote", "add", "origin", sharedRemote], { env: gitEnv as Record<string, string> });
+  const ssh = join(root, "ssh");
+  writeFileSync(ssh, `#!/bin/sh
+case "$1" in *@github.com) ;; *) exit 255;; esac
+[ -e "${root}/down" ] && { echo "ssh: connect to host github.com port 22: Connection refused" >&2; exit 255; }
+case "$2" in git-receive-pack*) kind=append; [ -e "${root}/refuses-pushes" ] && { echo "ERROR: Permission to example/profile.git denied to the-user." >&2; exit 1; };; *) kind=read;; esac
+cd "${served}/\${1%@*}" || exit 128
+sh -c "git \${2#git-}"; code=$?
+[ -e "${root}/hook-$kind" ] || exit $code
+answer=$("${process.execPath}" -e 'const [kind, socket] = process.argv.slice(-2); console.log(await (await fetch(\`http://hub/\${kind}\`, { unix: socket })).text());' "$kind" "${socket}")
+[ "$answer" = lose ] && { echo "Connection to github.com closed by remote host." >&2; exit 255; }
+exit $code
+`, { mode: 0o755 });
+  const hooks: Partial<Record<Kind, Hook>> = {};
+  let serving = false;
+  const hook = (kind: Kind, run: Hook) => {
+    hooks[kind] = run;
+    if (!run) return rmSync(join(root, `hook-${kind}`), { force: true });
+    writeFileSync(join(root, `hook-${kind}`), "");
+    if (serving) return;
+    serving = true;
+    servers.push(Bun.serve({ unix: socket, fetch: async (request) => new Response(String(await hooks[new URL(request.url).pathname.slice(1) as Kind]?.() ?? "")) }));
+  };
+  const marker = (name: string, on: boolean) => on ? writeFileSync(join(root, name), "") : rmSync(join(root, name), { force: true });
+  const text = () => { try { return plumbing(bare, ["cat-file", "blob", "refs/heads/hedge-decisions:decisions.jsonl"]); } catch { return undefined; } };
+  const lines = () => (text() ?? "").split("\n").filter(Boolean);
+  const write = (content: string) => {
+    const blob = plumbing(bare, ["hash-object", "-w", "--stdin"], content);
+    const tree = plumbing(bare, ["mktree"], `100644 blob ${blob}\tdecisions.jsonl\n`);
+    const parent = text() === undefined ? [] : ["-p", "refs/heads/hedge-decisions"];
+    plumbing(bare, ["update-ref", "refs/heads/hedge-decisions", plumbing(bare, ["commit-tree", tree, ...parent, "-m", "Share decision ledger lines"])]);
+  };
+  const append = (...events: object[]) => write([...lines(), ...events.map((event) => JSON.stringify(event))].map((entry) => `${entry}\n`).join(""));
+  const env = { GIT_SSH_COMMAND: ssh, GIT_SSH_VARIANT: "simple", GIT_ALLOW_PROTOCOL: "file:ssh", HEDGE_PROFILE_DIR: profile };
+  const stall = (kind: Kind) => {
+    let reached = () => {};
+    let release: (outcome?: "lose") => void = () => {};
+    const stalled = new Promise<void>((resolve) => { reached = resolve; });
+    const released = new Promise<"lose" | undefined>((resolve) => { release = resolve; });
+    hook(kind, () => { hook(kind, undefined); reached(); return released; });
+    return { stalled, release };
+  };
+  return { bare, profile, env, hook, stall, marker, lines, write, append };
+}
 
 export function hubAt(pr: Checkout, hub: Hub | boolean = "up") {
-  const remote = join(pr.home, "hub-home");
-  const hosts: string[] = [];
-  const state: { hub: Hub; afterAppend?: () => void; afterRead?: () => void } = { hub: hub === true ? "up" : hub === false ? "down" : hub };
-  let stalled = () => {};
-  const appendStalled = new Promise<void>((resolve) => { stalled = resolve; });
-  const stalls: ((result: SshResult) => void)[] = [];
-  const stall = () => { stalled(); return new Promise<SshResult>((resolve) => stalls.push(resolve)); };
-  const releaseAppends = () => stalls.splice(0).forEach((resolve) => resolve(refused));
-  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "hub.alias": "hedge-hub" });
-  pr.hub.ssh = async (host, command, stdin) => {
-    hosts.push(host);
-    if (state.hub === "down") return refused;
-    if (state.hub === "drops appends" && stdin !== undefined) return { code: 0, stdout: "", stderr: "" };
-    if (state.hub === "stalls on appends" && stdin !== undefined) return stall();
-    const child = Bun.spawn(["bash", "-c", command], { env: { HOME: remote, PATH: process.env.PATH }, stdin: stdin === undefined ? "ignore" : new Blob([stdin]), stdout: "pipe", stderr: "pipe" });
-    const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-    if (stdin !== undefined) state.afterAppend?.();
-    if (stdin === undefined) state.afterRead?.();
-    if (state.hub === "stalls after it lands an append" && stdin !== undefined) return stall();
-    if (state.hub === "loses the acknowledgement of appends" && stdin !== undefined) return refused;
-    return { code, stdout, stderr };
+  const remote = profileRemote(join(pr.home, "..", "hub"));
+  remote.write("");
+  hubs.set(pr, remote);
+  Object.assign(pr.env, remote.env, { HEDGE_SETTINGS: JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "hub.alias": "hedge-hub" }) });
+  const forget = () => rmSync(join(storeDir(pr.home), "fetched"), { force: true });
+  let at: Hub = "up";
+  const state = {
+    get hub() { return at; },
+    set hub(value: Hub) { at = value; remote.marker("down", value === "down"); remote.marker("refuses-pushes", value === "refuses pushes"); },
+    set afterRead(run: Hook) { remote.hook("read", run); },
+    set afterAppend(run: Hook) { remote.hook("append", run); },
   };
-  return { remote, hosts, state, appendStalled, releaseAppends };
+  state.hub = hub === true ? "up" : hub === false ? "down" : hub;
+  const lines = () => remote.lines();
+  const append = (...events: object[]) => { remote.append(...events); forget(); };
+  const rewrite = (text: string) => { remote.write(text); forget(); };
+  return { state, lines, append, rewrite, forget, stall: remote.stall };
 }
 
 let grantsMade = 0;
-const appendGrant = (home: string, mode: Mode, target: { for: string } | { repo: string }, thread: string) => {
+const modeGrant = (mode: Mode, target: { for: string } | { repo: string }, thread: string) => {
   grantsMade += 1;
-  const grant = { type: "mode", mode, ...target, words: `2026-01-01 "mode ${mode}"`, thread, message: `m-in-mode-${grantsMade}`, machine: "box", at: new Date(Date.UTC(2026, 0, 1) + grantsMade * 1000).toISOString() } as ModeGrant | RepoGrant;
+  return { type: "mode", mode, ...target, words: `2026-01-01 "mode ${mode}"`, thread, message: `m-in-mode-${grantsMade}`, machine: "box", at: new Date(Date.UTC(2026, 0, 1) + grantsMade * 1000).toISOString() } as ModeGrant | RepoGrant;
+};
+const appendLocal = (home: string, grant: ModeGrant | RepoGrant) => {
   mkdirSync(join(ledgerPath(home), ".."), { recursive: true });
   appendFileSync(ledgerPath(home), `${JSON.stringify(grant)}\n`);
 };
 
 export const inMode = (pr: Checkout, mode: Mode) => {
   const thread = pr.env.T3CODE_THREAD_ID ?? "thread-1";
-  appendGrant(JSON.parse(pr.env.HEDGE_SETTINGS!)["hub.alias"] ? join(pr.home, "hub-home") : pr.home, mode, { for: thread }, thread);
+  const grant = modeGrant(mode, { for: thread }, thread);
+  const hub = hubs.get(pr);
+  if (!hub) return appendLocal(pr.home, grant);
+  hub.append(grant);
+  rmSync(join(storeDir(pr.home), "fetched"), { force: true });
 };
 
-export const inRepoMode = (home: string, mode: Mode) => appendGrant(home, mode, { repo: "example/product" }, "conductor");
+export function strand(pr: Checkout, round = "1", { hub, keep = false }: { hub?: ReturnType<typeof hubAt>; keep?: boolean } = {}) {
+  const path = join(pr.pullRequest, "reviews", round, "round.json");
+  const reservation = JSON.parse(readFileSync(path, "utf8"));
+  const lines = hub ? hub.lines() : readFileSync(ledgerPath(pr.home), "utf8").split("\n").filter(Boolean);
+  const named = (line: string) => JSON.parse(line).decision?.id === reservation.decision.id;
+  writeFileSync(path, JSON.stringify({ ...reservation, decision: JSON.parse(lines.find(named)!).decision, recorded: false }));
+  if (keep) return reservation.decision.id as string;
+  const kept = lines.filter((line) => !named(line)).map((line) => `${line}\n`).join("");
+  if (hub) hub.rewrite(kept);
+  else writeFileSync(ledgerPath(pr.home), kept);
+  return reservation.decision.id as string;
+}
+
+export function blockAppends(pr: Checkout) {
+  const pending = join(storeDir(pr.home), "pending.jsonl");
+  mkdirSync(storeDir(pr.home), { recursive: true });
+  if (!existsSync(pending)) writeFileSync(pending, "");
+  chmodSync(pending, 0o400);
+  return () => chmodSync(pending, 0o600);
+}
+
+export const inRepoMode = (home: string, mode: Mode) => appendLocal(home, modeGrant(mode, { repo: "example/product" }, "conductor"));
 
 export const acceptGap = (pr: Checkout, kind: string, ...more: string[]) => pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", kind, "--pr", "example/product#42", ...more);
 
@@ -506,7 +600,7 @@ const person = "the person who runs this machine";
 const short = (sha: string) => sha.slice(0, 12);
 export const layer = ({ repository, pr }: Target, head: string) => `${repository}#${pr} at ${short(head)}`;
 export const heldText = (held: string) => `Hedge blocked this merge: an agent accepted proof gaps of ${held} itself, so it merges only on ${person}'s word for that head, whatever else lets it merge: own tooling or a standing merge grant. Only a thread that runs in mode full, which ${person} granted with \`hedge mode set full\`, merges it on its own decision. Show it on a merge card: ask ${person} with the question tool, with exactly the question \`Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>? An agent accepted <each held decision as this message names it, such as d-1a2b3c4d for live-run/prod-shape, joined by commas>.\`, with the options "Merge" and "Keep it open". Record their answer, either one, in this thread with \`hedge decision record --mark 👤 --class merge --pr <owner/repo#n> --condition '<full 40-character head sha>: merge card'\`, and merge again only after "Merge". The answer lifts only the decisions its question named that way, only in the T3 thread that asked it, and a push leaves it behind; a gate pass at the new head that saw no such gap lifts the hold.`;
-export const missingText = (missing: string) => `Hedge blocked this merge: \`hedge proof gate\` has not passed at the head of ${missing}. A missing proof store, a pass at an older head, or a pass that a later failed run at the same head replaced does not count, nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again. Run the gate on each head until it exits 0, then enqueue again. For an incident fix that cannot wait for the gate, ask ${person} with the question tool, naming the PR and its full head sha, with the options "Override the gate" and "Keep the gate closed", and record the answer with \`hedge decision record --mark 👤 --class merge --kind gate-override --pr <owner/repo#n> --condition '<full head sha>: <incident and why>'\`.`;
+export const missingText = (missing: string) => `Hedge blocked this merge: \`hedge proof gate\` has not passed at the head of ${missing}. A missing proof store, a pass at an older head, a pass recorded against another base, such as before a stacked PR retargeted, or a pass that a later failed run at the same head replaced does not count, nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again. Run the gate on each head until it exits 0, then enqueue again. For an incident fix that cannot wait for the gate, ask ${person} with the question tool, naming the PR and its full head sha, with the options "Override the gate" and "Keep the gate closed", and record the answer with \`hedge decision record --mark 👤 --class merge --kind gate-override --pr <owner/repo#n> --condition '<full head sha>: <incident and why>'\`.`;
 export const missingAt = (target: Target, head: string) => missingText(`${layer(target, head)}: run \`hedge proof gate --repo ${target.repository} --pr ${target.pr} --commit ${head}\``);
 
 export async function finishRound(pr: Checkout, round: string) {

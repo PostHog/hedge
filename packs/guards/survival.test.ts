@@ -27,7 +27,7 @@ describe("the package age workflow", () => {
   test("runs hedge package-age as a step on every machine, with its own check", () => {
     expect(plan({ "package-age": false }).steps.map((step) => step.id)).not.toContain("package-age");
     for (const machine of [devbox, mac]) {
-      expect(plan({}, machine).steps.find((step) => step.id === "package-age")).toMatchObject({ run: ["hedge", "package-age"], check: ["hedge", "package-age", "--check"] });
+      expect(plan({}, machine).steps.find((step) => step.id === "package-age")).toMatchObject({ run: ["hedge", "package-age"], check: ["hedge", "package-age", "--check"], left: ["hedge", "package-age", "--left"], undo: ["hedge", "package-age", "--undo"] });
     }
   });
 
@@ -35,8 +35,8 @@ describe("the package age workflow", () => {
     const home = temp.make("home-");
     expect(hedge(home, "--check").code).toBe(1);
     expect(hedge(home)).toMatchObject({ code: 0, stdout: expect.stringContaining("3-day minimum release age") });
-    expect(readFileSync(join(home, ".config/pnpm/config.yaml"), "utf8")).toBe("minimumReleaseAge: 4320\n");
-    expect(readFileSync(join(home, ".bunfig.toml"), "utf8")).toBe("[install]\nminimumReleaseAge = 259200\n");
+    expect(readFileSync(join(home, ".config/pnpm/config.yaml"), "utf8")).toBe("minimumReleaseAge: 4320 # Hedge package-age\n");
+    expect(readFileSync(join(home, ".bunfig.toml"), "utf8")).toBe("[install]\nminimumReleaseAge = 259200 # Hedge package-age\n");
     expect(hedge(home, "--check").code).toBe(0);
     expect(hedge(home)).toEqual({ code: 0, stdout: "" });
   });
@@ -46,8 +46,65 @@ describe("the package age workflow", () => {
     write(join(home, ".config/pnpm/config.yaml"), "store-dir: /data/pnpm");
     write(join(home, ".bunfig.toml"), '[install]\nregistry = "https://registry.example"\n\n[test]\npreload = ["./setup.ts"]\n');
     expect(hedge(home).code).toBe(0);
-    expect(readFileSync(join(home, ".config/pnpm/config.yaml"), "utf8")).toBe("store-dir: /data/pnpm\nminimumReleaseAge: 4320\n");
-    expect(readFileSync(join(home, ".bunfig.toml"), "utf8")).toBe('[install]\nminimumReleaseAge = 259200\nregistry = "https://registry.example"\n\n[test]\npreload = ["./setup.ts"]\n');
+    expect(readFileSync(join(home, ".config/pnpm/config.yaml"), "utf8")).toBe("store-dir: /data/pnpm\nminimumReleaseAge: 4320 # Hedge package-age\n");
+    expect(readFileSync(join(home, ".bunfig.toml"), "utf8")).toBe('[install]\nminimumReleaseAge = 259200 # Hedge package-age\nregistry = "https://registry.example"\n\n[test]\npreload = ["./setup.ts"]\n');
+  });
+
+  test("turning Guards off removes only the settings Hedge added, including after a partial edit", () => {
+    const home = temp.make("home-");
+    const yaml = join(home, ".config/pnpm/config.yaml");
+    const toml = join(home, ".bunfig.toml");
+    const registry = '[install]\r\nregistry = "https://registry.example"\r\n';
+    write(toml, registry);
+    expect(hedge(home).code).toBe(0);
+    expect(hedge(home, "--left").code).toBe(0);
+    write(yaml, readFileSync(yaml, "utf8").replace("4320", "30"));
+    expect(hedge(home, "--undo").code).toBe(0);
+    expect(readFileSync(toml, "utf8")).toBe(registry);
+    expect(readFileSync(yaml, "utf8")).toContain("minimumReleaseAge: 30");
+    expect(hedge(home, "--left").code).toBe(1);
+    expect(hedge(home, "--undo").code).toBe(0);
+  });
+
+  test("a pre-existing age identical to the default survives removal", () => {
+    const home = temp.make("home-");
+    const toml = join(home, ".bunfig.toml");
+    const yaml = join(home, ".config/pnpm/config.yaml");
+    write(toml, "[install]\nminimumReleaseAge = 259200\n");
+    write(yaml, "store-dir: /data/pnpm\n");
+    expect(hedge(home).code).toBe(0);
+    expect(hedge(home, "--undo").code).toBe(0);
+    expect(readFileSync(toml, "utf8")).toBe("[install]\nminimumReleaseAge = 259200\n");
+    expect(readFileSync(yaml, "utf8")).toBe("store-dir: /data/pnpm\n");
+  });
+
+  test("an invalid config leaves the other tool alone, so a failed step owns no settings", () => {
+    for (const invalid of ["pnpm", "Bun"]) {
+      const home = temp.make("home-");
+      const yaml = join(home, ".config/pnpm/config.yaml");
+      const toml = join(home, ".bunfig.toml");
+      if (invalid === "pnpm") write(yaml, "- not a mapping\n");
+      else write(toml, "[install\n");
+      expect(hedge(home).code).toBe(1);
+      expect(existsSync(invalid === "pnpm" ? toml : yaml)).toBe(false);
+    }
+  });
+
+  test("an unreadable or broken config keeps the undo pending until it can be checked", () => {
+    const home = temp.make("home-");
+    const toml = join(home, ".bunfig.toml");
+    expect(hedge(home).code).toBe(0);
+    const saved = readFileSync(toml, "utf8");
+    write(toml, saved + "[unfinished");
+    expect(hedge(home, "--left").code).toBe(3);
+    rmSync(toml);
+    mkdirSync(toml);
+    expect(hedge(home, "--left").code).toBe(3);
+    rmSync(toml, { recursive: true });
+    write(toml, saved);
+    expect(hedge(home, "--left").code).toBe(0);
+    expect(hedge(home, "--undo").code).toBe(0);
+    expect(hedge(home, "--left").code).toBe(1);
   });
 
   test("never changes an age the person chose", () => {
@@ -88,7 +145,7 @@ describe("the package age workflow", () => {
     const home = temp.make("home-");
     write(join(home, ".bunfig.toml"), '[install]\r\nregistry = "https://registry.example"\r\n');
     hedge(home);
-    expect(readFileSync(join(home, ".bunfig.toml"), "utf8")).toBe('[install]\r\nminimumReleaseAge = 259200\r\nregistry = "https://registry.example"\r\n');
+    expect(readFileSync(join(home, ".bunfig.toml"), "utf8")).toBe('[install]\r\nminimumReleaseAge = 259200 # Hedge package-age\r\nregistry = "https://registry.example"\r\n');
   });
 
   test("keeps a pnpm setting written in any YAML form, and leaves a config it cannot edit safely untouched", () => {
@@ -109,7 +166,7 @@ describe("the package age workflow", () => {
   test("finds pnpm's config where pnpm reads it on a Mac", () => {
     const home = temp.make("home-");
     expect(packageAgeCommand([], { home, platform: "darwin", print: () => {} })).toBe(0);
-    expect(readFileSync(join(home, "Library/Preferences/pnpm/config.yaml"), "utf8")).toBe("minimumReleaseAge: 4320\n");
+    expect(readFileSync(join(home, "Library/Preferences/pnpm/config.yaml"), "utf8")).toBe("minimumReleaseAge: 4320 # Hedge package-age\n");
   });
 });
 

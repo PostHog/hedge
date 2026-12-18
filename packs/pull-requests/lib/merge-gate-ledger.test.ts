@@ -28,7 +28,7 @@ test("each gate result, a failure and a pass, lands in the decision ledger at HE
   expect(passed.code).toBe(0);
   expect(passed.output).toContain("merge gate: pass recorded in the decision ledger");
   expect(passed.output.split("\n").at(-1)).toStartWith("gate: pass");
-  expect(events(pr.home).filter((event) => event.type === "gate").at(-1)).toEqual(expect.objectContaining({ type: "gate", repository: "example/product", pr: 42, commit: head, passed: true }));
+  expect(events(pr.home).filter((event) => event.type === "gate").at(-1)).toEqual(expect.objectContaining({ type: "gate", engineVersion: "gate-v1", repository: "example/product", pr: 42, commit: head, passed: true, base: "main" }));
 });
 
 test("the ledger keeps a well-formed gate pass, drops a malformed one, and decisions ignore both", async () => {
@@ -37,9 +37,10 @@ test("the ledger keeps a well-formed gate pass, drops a malformed one, and decis
   const pass = { type: "gate", repository: "example/product", pr: 42, commit: "a".repeat(40), passed: true, machine: "box", at: "2026-11-16T08:00:00Z" };
   const { passed: _, ...unsure } = pass;
   const broken = [{ ...pass, commit: "abc123" }, { ...pass, pr: 0 }, { ...pass, repository: "nobody" }, { ...pass, machine: "" }, { ...pass, passed: "yes" }, unsure];
-  writeFileSync(ledgerFile(home), [pass, ...broken].map((event) => JSON.stringify(event)).join("\n") + "\n");
+  const failedOnOddBase = { ...pass, passed: false, base: 7, at: "2026-11-16T09:00:00Z" };
+  writeFileSync(ledgerFile(home), [pass, ...broken, failedOnOddBase].map((event) => JSON.stringify(event)).join("\n") + "\n");
   const read: LedgerEvent[] = await localLedger(home).read();
-  expect(read).toEqual([pass as LedgerEvent]);
+  expect(read).toEqual([pass, failedOnOddBase] as LedgerEvent[]);
   expect(fold(read)).toEqual([]);
 });
 
@@ -271,7 +272,7 @@ test("a pass another machine shares after --wait starts but before it reads CI a
   };
   const start = pr.clock.now.getTime();
   const shared = join(other, "pass-shared");
-  const pass = { type: "gate", repository: "example/product", pr: 42, commit: head, passed: true, machine: "other-box", at: new Date(start + 60_000).toISOString() };
+  const pass = { type: "gate", engineVersion: "gate-v1", base: "main", repository: "example/product", pr: 42, commit: head, passed: true, machine: "other-box", at: new Date(start + 60_000).toISOString() };
   pr.whileGithubReadsPull(`echo '${JSON.stringify(pass)}' >> "${ledgerFile(pr.home)}"; touch "${shared}"`);
   Object.defineProperty(pr.clock, "now", { get: () => new Date(existsSync(shared) ? start + 120_000 : start), set: () => {}, configurable: true });
   pr.ci([{ name: "test", bucket: "pending" }]);

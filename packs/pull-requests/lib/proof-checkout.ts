@@ -19,15 +19,20 @@ const baseOnly = ["--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse
  * commit, the error names the commands that fix it.
  */
 export function mergeBase(identity: ProofIdentity, run: Run, read?: PullReader) {
+  return baseFork(identity, run, read).commit;
+}
+
+function baseFork(identity: ProofIdentity, run: Run, read?: PullReader) {
   const base = pullRequestDetails(identity, run, read).baseRefName;
   const remotes = remotesOf(identity.repository, run);
   const fresh = remotes.filter((remote) => run(["git", "fetch", ...baseOnly, remote, `+refs/heads/${base}:refs/remotes/${remote}/${base}`]).code === 0);
-  const now = fresh.length ? run(["git", "merge-base", identity.commit, ...fresh.map((remote) => `refs/remotes/${remote}/${base}`)]) : undefined;
-  if (now?.code === 0) return now.stdout.trim();
+  const fetchedTips = fresh.map((remote) => `refs/remotes/${remote}/${base}`);
+  const now = fresh.length ? run(["git", "merge-base", identity.commit, ...fetchedTips]) : undefined;
+  if (now?.code === 0) return { commit: now.stdout.trim(), fetchedTips };
   const found = () => {
     for (const remote of remotes) {
       const result = run(["git", "merge-base", `refs/remotes/${remote}/${base}`, identity.commit]);
-      if (result.code === 0) return result.stdout.trim();
+      if (result.code === 0) return { commit: result.stdout.trim(), fetchedTips: [] };
     }
     return undefined;
   };
@@ -40,6 +45,23 @@ export function mergeBase(identity: ProofIdentity, run: Run, read?: PullReader) 
   if (!remotes.length) throw new Error(`${where}: no remote of this checkout points at ${identity.repository}. Run the command in a checkout of ${identity.repository}, or add one here: git remote add hedge-base https://github.com/${identity.repository}.git && git fetch hedge-base ${base} pull/${identity.pr}/head`);
   if (run(["git", "cat-file", "-e", `${identity.commit}^{commit}`]).code !== 0) throw new Error(`${where}: ${short(identity.commit)} is not in this checkout. Run git fetch ${remotes[0]} pull/${identity.pr}/head`);
   throw new Error(`${where}, after fetching ${base} from ${remotes.join(", ")}: ${short(identity.commit)} shares no history with it`);
+}
+
+export function baseDrift(identity: ProofIdentity, run: Run) {
+  const fork = baseFork(identity, run);
+  const tips = fork.fetchedTips.length ? fork.fetchedTips : baseRefs(identity, run).filter((ref) => run(["git", "rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).code === 0);
+  const newestFork = tips.length ? run(["git", "merge-base", identity.commit, ...tips]) : undefined;
+  const ours = new Set(changedFiles(newestFork?.code === 0 ? newestFork.stdout.trim() : fork.commit, identity.commit, run));
+  const files = [...new Set(tips.flatMap((tip) => changedFiles(identity.commit, tip, run)))].filter((file) => ours.has(file)).sort();
+  const counted = files.length ? run(["git", "rev-list", "--count", ...tips, `^${identity.commit}`, "--", ...files.map((file) => `:(top,literal)${file}`)]) : undefined;
+  if (counted && counted.code !== 0) throw new Error(`Cannot count the base commits that change ${files.join(", ")} (${counted.stderr.trim()})`);
+  return { base: pullRequestDetails(identity, run).baseRefName, files, commits: Number(counted?.stdout.trim() ?? 0) };
+}
+
+function changedFiles(from: string, to: string, run: Run) {
+  const listed = run(["git", "diff", "--name-only", "-z", "--no-renames", "--no-relative", `${from}...${to}`]);
+  if (listed.code !== 0) throw new Error(`Cannot list the files changed from ${short(from)} to ${short(to)} (${listed.stderr.trim()})`);
+  return listed.stdout.split("\0").filter(Boolean);
 }
 
 export function baseTip(identity: ProofIdentity, run: Run) {

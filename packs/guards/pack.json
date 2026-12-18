@@ -4,7 +4,7 @@
   "summary": "Hooks stop an agent's shell commands from running network code, using GitHub outside your owners, or pushing past review.",
   "day": "A prompt injection that tells an agent to pipe a script into a shell gets a refusal that names you, and the agent stops to ask.",
   "cost": "You run nothing. A hook checks each shell command before it starts.",
-  "risk": "A guard can refuse a command you meant. The refusal says why and what to do instead. Every guard is off until you turn it on.",
+  "risk": "A guard can refuse a command you meant. The refusal says why and what to do instead. The shell guards and the package age rule start on with the pack. The merge gate and the other guards stay off until you turn them on.",
   "settings": [
     {
       "key": "guards.person",
@@ -92,7 +92,7 @@
       "id": "package-age",
       "name": "Package age",
       "default": true,
-      "sentence": "Package installs through pnpm and Bun take only versions at least three days old, unless a project or you set another age."
+      "sentence": "When pnpm and Bun select package versions, they require a minimum age of three days unless you or the project set another age. A lockfile can still pin a newer version."
     },
     {
       "id": "oom-survival",
@@ -212,6 +212,8 @@
         "package-age",
         "--check"
       ],
+      "left": ["hedge", "package-age", "--left"],
+      "undo": ["hedge", "package-age", "--undo"],
       "workflow": "package-age"
     },
     {

@@ -1,7 +1,7 @@
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
-import { HubUnreachable, remoteHub, runSsh, type Env, type Ssh, type SshResult } from "../../hub/lib/hub-transport.ts";
+import type { Env, Ssh } from "../../hub/lib/hub-transport.ts";
 
 export const askClasses = ["proof-gap", "review", "merge", "deploy", "secret", "design", "scope", "status"] as const;
 export type AskClass = (typeof askClasses)[number];
@@ -22,7 +22,8 @@ type GrantRow = { type: "mode"; mode: "supervised" | "auto" | "full"; words: str
 export type ModeGrant = GrantRow & { for: string };
 export type RepoGrant = GrantRow & { repo: string };
 export const isScope = (scope: string) => /^(?:\*|[A-Za-z0-9][\w-]*\/(?:\*|(?!\.+$)[\w.-]+))$/.test(scope);
-export type GateResult = { type: "gate"; repository: string; pr: number; commit: string; passed: boolean; machine: string; at: string; landed?: boolean; onEnd?: true; agentGaps?: string[]; seenGaps?: string[] };
+export const gateEngineVersion = "gate-v1";
+export type GateResult = { type: "gate"; engineVersion?: unknown; repository: string; pr: number; commit: string; base?: unknown; passed: boolean; machine: string; at: string; landed?: boolean; onEnd?: true; agentGaps?: string[]; seenGaps?: string[] };
 export type LedgerEvent =
   | { type: "decide"; decision: Decision }
   | { type: "void"; id: string; reason: string; at: string }
@@ -45,8 +46,9 @@ export function keptOpenSince(decision: DecisionState): number | undefined {
   return first.mark === "👤" && keptOpen(first.answer) ? heldAt(decision.at) : undefined;
 }
 export const mergeCardCondition = (head: string) => `${head}: merge card`;
-export const mergeCardQuestion = ({ repository, pr }: PrRef, head: string, held: string[] = []) =>
-  `Merge [${repository}#${pr}](https://github.com/${repository}/pull/${pr}) at ${head}?${held.length ? ` An agent accepted ${held.join(", ")}.` : ""}`;
+export const prLink = (ref: PrRef, label = refText(ref)) => `[${label}](https://github.com/${ref.repository}/pull/${ref.pr})`;
+export const mergeCardQuestion = (ref: PrRef, head: string, held: string[] = [], label = refText(ref)) =>
+  `Merge ${prLink(ref, label)} at ${head}?${held.length ? ` An agent accepted ${held.join(", ")}.` : ""}`;
 const heldList = /^ an agent accepted d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?(?:, d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?)*\.$/;
 export function isMergeCard(question: string, ref: PrRef, head: string): boolean {
   const asked = question.replace(/\s+/g, " ").trim().toLowerCase();
@@ -54,11 +56,12 @@ export function isMergeCard(question: string, ref: PrRef, head: string): boolean
   return asked === card || (asked.startsWith(card) && heldList.test(asked.slice(card.length)));
 }
 export const namesHead = (text: string, head: string) => new RegExp(`(?<![0-9a-f])${head}(?![0-9a-f])`, "i").test(text);
-export const namesId = (text: string, id: string) => new RegExp(`(?<![\\w-])${id.replace(/[^\w-]/g, "\\$&")}(?![\\w-])`).test(text);
+export const cardHeldNames = (question: string) => question.trim().toLowerCase().replace(/\s+/g, " ").split("? an agent accepted ")[1]?.slice(0, -1).split(", ") ?? [];
 
-export { HubUnreachable, type Env, type Ssh, type SshResult };
 
-export type Ledger = { read(): Promise<LedgerEvent[]>; append(...events: LedgerEvent[]): Promise<void> };
+export type { Env, Ssh };
+
+export type Ledger = { read(): Promise<LedgerEvent[]>; append(...events: LedgerEvent[]): Promise<{ shared: true } | { shared: false; why: string } | void> };
 export const eventLines = (events: LedgerEvent[]) => events.map((event) => JSON.stringify(event) + "\n").join("");
 
 const relativePath = ".local/state/hedge/decisions.jsonl";
@@ -68,7 +71,7 @@ const isText = (value: unknown): value is string => typeof value === "string";
 const isTexts = (value: unknown): value is string[] => Array.isArray(value) && value.every(isText);
 const isRef = (value: string) => refPattern.test(value);
 const isFilled = (value: unknown): value is string => isText(value) && value.trim() !== "";
-const isTime = (value: unknown): value is string => isText(value) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value) && Number.isFinite(Date.parse(value));
+export const isTime = (value: unknown): value is string => isText(value) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value) && Number.isFinite(Date.parse(value));
 
 type RawEvent = { type?: unknown; mode?: unknown; for?: unknown; repo?: unknown; repository?: unknown; pr?: unknown; commit?: unknown; passed?: unknown; machine?: unknown; id?: unknown; class?: unknown; reason?: unknown; words?: unknown; at?: unknown; thread?: unknown; message?: unknown; comment?: unknown; decision?: Partial<Record<keyof Decision, unknown>> } | null;
 const inThread = (event: NonNullable<RawEvent>) => isFilled(event.words) && isTime(event.at) && isFilled(event.thread) && isFilled(event.message);
@@ -115,29 +118,6 @@ export function localLedger(home: string): Ledger {
       await appendFile(path, (torn ? "\n" : "") + eventLines(events), { mode: 0o600 });
     },
   };
-}
-
-const remoteFile = `"$HOME/${relativePath}"`;
-
-function sshLedger(hub: string, ssh: Ssh): Ledger {
-  const unreachable = ({ stderr }: SshResult) => new HubUnreachable(`hub ${hub} unreachable over SSH${stderr.trim() ? ` (${stderr.trim().split("\n").at(-1)})` : ""}`);
-  return {
-    read: async () => {
-      const result = await ssh(hub, `f=${remoteFile}; [ ! -e "$f" ] || cat "$f"`);
-      if (result.code !== 0) throw unreachable(result);
-      return parseEvents(result.stdout);
-    },
-    append: async (...events) => {
-      const result = await ssh(hub, `umask 077 && f=${remoteFile} && mkdir -p "$(dirname "$f")" && t=$(mktemp "$f.XXXXXX") && { [ ! -s "$f" ] || [ -z "$(tail -c 1 "$f")" ] || printf '\\n' >> "$t"; } && cat >> "$t" && cat "$t" >> "$f"; s=$?; rm -f "$t"; exit $s`, eventLines(events));
-      if (result.code !== 0) throw unreachable(result);
-    },
-  };
-}
-
-
-export function hubLedger(home: string, env: Env, ssh: Ssh = runSsh): Ledger & { source: string } {
-  const hub = remoteHub(home, env);
-  return hub ? { ...sshLedger(hub, ssh), source: `hub:${hub}` } : { ...localLedger(home), source: "local" };
 }
 
 export const thisMachine = (env: Env) => env.CODER_WORKSPACE_NAME?.trim() || hostname();

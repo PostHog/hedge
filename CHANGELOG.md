@@ -6,6 +6,60 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### A review round finishes after its worktree is gone
+
+- `hedge proof review --wait` finished no round whose worktree was removed
+  after the round started: Git failed with `ENOENT` in the gone directory.
+  When the recorded checkout is gone and every lens is done, the panel now
+  runs its anchor check in the checkout of the command that waits. A
+  lens that `--wait` restarts still runs only in the recorded checkout.
+
+### The mutation sweep can leave dev-only paths to the live-run
+
+- The new setting `pull-requests.sweepExcludedPaths` takes `owner/name=glob`
+  pairs, such as `example/app=scripts/**`. For a critical or one-way-door
+  pull request in that repository, a changed hunk in a matching path needs no
+  killed mutant before the first final read, while the pull request owes a
+  live-run.
+- The refusal lists such hunks as "Hunks covered by live-run (excluded path)",
+  and the gate, the judge and both receipts name them on the live-run. Where
+  the changed hunks cannot be read, the live-run says so instead.
+- While the pull request owes no live-run, such a hunk needs the sweep like
+  any other. With no entry for a repository, nothing changes.
+
+### Base turns on Guards
+
+- A new setup turns on Guards with the rest of Base: the shell guards and
+  three-day minimum age for versions Bun and pnpm select. A lockfile can
+  still install a newer version it already pins. The merge gate and the other guards stay off until you turn them on. Add
+  `--remove guards` to leave the pack off.
+- `--preset starter` and `--preset everyday` turn on Guards too.
+- A profile that answered the pack question before gets one more question,
+  about Guards alone. It is not asked about Memory or another part again.
+  Declining keeps Guards off.
+
+### The decision ledger moves from the hub to the profile repo
+
+- With a hub, the decision ledger is now `decisions.jsonl` on the
+  `hedge-decisions` branch of the private profile repo. A machine reads and
+  writes it through GitHub, not over SSH to the hub, so a node that cannot
+  reach the hub still records decisions and runs proof reviews.
+- A read fetches the branch when this machine's copy is more than 30 seconds
+  old. When GitHub cannot be reached, it reads the last copy and says how old
+  it is. It fails closed when there was never a fetch or the copy is more
+  than a day old.
+- A write goes to a queue on the machine first, then Hedge pushes it. When
+  the push fails, Hedge says the line is saved here but not shared.
+  `hedge decision sync` shares the queue, and a job runs it every five
+  minutes on each machine.
+- The merge hook fetches the branch and shares this machine's queue before
+  each merge. It refuses the merge when the fetch or the push fails.
+- `hedge proof gate` judges on a fresh fetch and shares its pass before it
+  exits 0. It does not share the pass when the ledger changed while it ran.
+- On the hub, `hedge apply` runs `hedge decision migrate`. It copies the
+  hub's file to the branch and fences the old path, so an older engine fails
+  closed and does not write to the old file.
+
 ### An older profile gets one question about the new packs
 
 - A profile from before the pack groups gets one question: turn on the
@@ -184,6 +238,17 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   removes, however it cites its file. hedge reads every diff with `a/` and
   `b/` prefixes and no color, so `diff.noprefix` and `color.ui` in a
   checkout change nothing it reads.
+
+### A team plan serves plain models until you add a personal subscription
+
+- The proxy balancer reserves a Claude or Codex subscription on a team plan
+  for `security/` models only while a personal subscription of the same
+  provider works. Without one, the team plan stays in the shared pool, so
+  plain models such as `gpt-*` keep a subscription. While the plan of
+  another signed-in subscription of that provider is unknown, the team plan
+  keeps its pool.
+- Before, a hub whose only Codex subscription was a team plan served no plain
+  Codex model, and Codex stopped on every machine that used the proxy.
 
 ### A change to the root CHANGELOG.md keeps the review
 

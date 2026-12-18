@@ -79,7 +79,7 @@ Base is in every Hedge. You pick the rest.
 - [Paging (incident.io)](https://posthog.github.io/hedge/packs/incident-io/): an agent that watches a risky change pages you, and only you, when it goes wrong.
 - [MCP gateway](https://posthog.github.io/hedge/packs/mcp-gateway/): the hub signs in to your MCP servers once, and agents on every Linux machine reach them through it. A Mac reaches it only when the hub is a Coder workspace.
 
-Switch Quality gates, Orchestration, Communication, and Memory on
+Switch Quality gates, Orchestration, Communication, Memory, and Guards on
 [the Hedge site](https://posthog.github.io/hedge/), and it builds a setup
 prompt with your picks in it. That prompt sets up a hub and nodes on Coder;
 for your Mac, use the prompt above. [The Packs page](https://posthog.github.io/hedge/packs/) builds a

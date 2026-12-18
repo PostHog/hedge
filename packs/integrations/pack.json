@@ -163,7 +163,7 @@
       "run": [
         "sh",
         "-c",
-        "command -v claude >/dev/null || exit 1; out=$(claude mcp get plugin:github:github 2>/dev/null) || exit 1; printf '%s\\n' \"$out\" | grep -q 'Status: .*Connected' && exit 0; printf '%s\\n' \"$out\" | grep -qE '^ *Issue: HTTP 40[01]([^0-9]|$)' && exit 4; exit 1"
+        "command -v claude >/dev/null || exit 1; plugins=$(claude plugin list --json 2>/dev/null) && printf '%s' \"$plugins\" | bun --no-env-file --config=/dev/null -e 'process.exit((await Bun.stdin.json()).some((plugin) => plugin.id === \"github@claude-plugins-official\" && plugin.enabled === false) ? 0 : 1)' && exit 0; out=$(claude mcp get plugin:github:github 2>/dev/null) || exit 1; printf '%s\\n' \"$out\" | grep -q 'Status: .*Connected' && exit 0; printf '%s\\n' \"$out\" | grep -qE '^ *Issue: HTTP 40[01]([^0-9]|$)' && exit 4; exit 1"
       ],
       "say": "Hedge cannot check whether Claude's GitHub plugin reaches GitHub, because Claude Code does not run here.",
       "todo": "Claude's GitHub plugin cannot reach GitHub. It reads a token from GITHUB_PERSONAL_ACCESS_TOKEN in the environment that starts Claude Code. Create a fine-grained, read-only token on GitHub for the repositories you work in, export it in your shell profile, and start a new shell. You can export \"$(gh auth token)\" instead, but that puts your broad gh token into the environment of every agent you start. This check runs in hedge doctor's shell; an app that starts Claude Code with its own environment, such as T3 Code, needs the token there too. Hedge never stores the token.",
@@ -178,7 +178,7 @@
       "run": [
         "sh",
         "-c",
-        "command -v claude >/dev/null || exit 1; out=$(claude mcp get plugin:context7:context7 2>/dev/null) || exit 1; printf '%s\\n' \"$out\" | grep -q 'Status: .*Connected' && exit 0; printf '%s\\n' \"$out\" | grep -qE 'Status: .*Needs authentication' && exit 4; exit 1"
+        "command -v claude >/dev/null || exit 1; plugins=$(claude plugin list --json 2>/dev/null) && printf '%s' \"$plugins\" | bun --no-env-file --config=/dev/null -e 'process.exit((await Bun.stdin.json()).some((plugin) => plugin.id === \"context7@claude-plugins-official\" && plugin.enabled === false) ? 0 : 1)' && exit 0; out=$(claude mcp get plugin:context7:context7 2>/dev/null) || exit 1; printf '%s\\n' \"$out\" | grep -q 'Status: .*Connected' && exit 0; printf '%s\\n' \"$out\" | grep -qE 'Status: .*Needs authentication' && exit 4; exit 1"
       ],
       "say": "Hedge cannot check whether Claude's Context7 plugin is signed in, because Claude Code does not run here.",
       "todo": "Claude's Context7 plugin is not signed in. In Claude Code, run /mcp, choose plugin:context7:context7, and authenticate.",
