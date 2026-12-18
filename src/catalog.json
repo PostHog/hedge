@@ -1,13 +1,13 @@
 {
-  "revision": 1,
+  "revision": 2,
   "groups": [
     {
       "id": "base",
       "name": "Base",
-      "blurb": "Every Hedge: safe agent rules, tuned T3 defaults, quality gates, maps of tickets and side threads, agents that write in your voice, and one memory that every box shares.",
+      "blurb": "Every Hedge: safe agent rules, guards on risky shell commands, tuned T3 defaults, quality gates, maps of tickets and side threads, agents that write in your voice, and one memory that every box shares.",
       "parts": ["base", "pull-requests", "orchestration", "communication", "memory"],
       "switches": [
-        { "part": "guards", "default": false },
+        { "part": "guards", "default": true, "since": 2 },
         { "part": "integrations", "default": false }
       ]
     },
@@ -42,8 +42,8 @@
   ],
   "hidden": ["security"],
   "presets": {
-    "starter": { "parts": ["pull-requests"], "workflows": {} },
-    "everyday": { "parts": ["pull-requests", "orchestration", "communication", "memory"], "workflows": {} },
+    "starter": { "parts": ["pull-requests", "guards"], "workflows": {} },
+    "everyday": { "parts": ["pull-requests", "orchestration", "communication", "memory", "guards"], "workflows": {} },
     "everything": { "parts": ["pull-requests", "orchestration", "communication", "integrations", "memory", "guards", "slack", "incident-io"], "workflows": {} }
   }
 }

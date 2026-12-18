@@ -2,9 +2,9 @@ import { join } from "node:path";
 import type { Finding, Plan } from "../../pack/types.ts";
 import type { AdapterResult } from "../../reconciler/apply.ts";
 import { readFieldRecord, type FieldRecord } from "../provider-config/adapter.ts";
-import { checkPath, get, isDocument, json, same, samePath, type Document, type Field } from "../provider-config/fields.ts";
+import { checkPath, get, isDocument, json, samePath, type Document, type Field } from "../provider-config/fields.ts";
 import { readState, writeWithBackups, type Write } from "../provider-config/store.ts";
-import { holds, isProjectProviderOverride, isProviderInstance, reconcileKeys, type Reconciled } from "./keys.ts";
+import { holds, isProjectProviderOverride, isProviderInstance, reconcileKeys, sameInstance, type Reconciled } from "./keys.ts";
 import type { T3Rpc } from "./port.ts";
 
 export const settingsTarget = ".t3/userdata/settings.json";
@@ -123,7 +123,7 @@ function keptFinding(target: string, merged: Reconciled, result: AdapterResult) 
   if (merged.kept.length) result.findings.push(finding(`kept:${target}`, `Kept your ${merged.kept.join(", ")} in ${target}. Run hedge apply --adopt ${target} to take Hedge's value.`));
 }
 
-const takes = (field: Field, actual: unknown) => (isProviderInstance(field.path) ? same : holds)(actual, field.value);
+const takes = (field: Field, actual: unknown) => (isProviderInstance(field.path) ? sameInstance : holds)(actual, field.value);
 
 async function throughServer(rpc: T3Rpc, merged: Reconciled, effective: Document, dryRun: boolean, result: AdapterResult): Promise<Field[]> {
   if (merged.removed.length) result.findings.push(finding("t3:dropped", `Hedge no longer sets ${merged.removed.join(", ")} in T3 Code. T3 Code keeps the current value; change it in T3 Code's settings if you like.`));

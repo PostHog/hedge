@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanFixtures, checkout, clean, fakeModel, lockHolder, reviewHeadFixed, verdict, type Checkout, reviewJson } from "./proof-testing.ts";
+import { cleanFixtures, overrideRound, checkout, clean, fakeModel, lockHolder, reviewHeadFixed, verdict, type Checkout, reviewJson } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -32,7 +32,7 @@ async function blockedFinalRead() {
 async function failedPanelFinalRead(reviewer: string, lenses = ["correctness"]) {
   const reviewed = await reviewedPr();
   reviewed.pr.env.HEDGE_PROOF_REVIEWER = reviewer;
-  expect((await finalRead(reviewed.pr, reviewed.reviewed, ...lenses.flatMap((lens) => ["--lens", lens]))).code).toBe(0);
+  expect((await finalRead(reviewed.pr, reviewed.reviewed, ...overrideRound(reviewed.pr), ...lenses.flatMap((lens) => ["--lens", lens]))).code).toBe(0);
   expect((await reviewed.pr.hedge("review", "--wait")).code).toBe(1);
   return reviewed;
 }
@@ -271,7 +271,7 @@ test("a panel final read whose lens answer file exists but is empty is never dro
 test("a panel final read whose lenses have not run yet is never dropped", async () => {
   const { pr, reviewed } = await reviewedPr();
   pr.panel.lostWorkers = true;
-  expect((await finalRead(pr, reviewed, "--lens", "correctness")).code).toBe(0);
+  expect((await finalRead(pr, reviewed, "--lens", "correctness", ...overrideRound(pr))).code).toBe(0);
   pr.panel.lostWorkers = false;
   await pr.commit("feature.txt", "greet the new member\n");
 
@@ -282,7 +282,7 @@ test("a panel final read whose lenses have not run yet is never dropped", async 
 test("a panel final read that stopped before it started its lenses is never dropped", async () => {
   const { pr, reviewed } = await reviewedPr();
   pr.panel.lostWorkers = true;
-  expect((await finalRead(pr, reviewed, "--lens", "correctness")).code).toBe(0);
+  expect((await finalRead(pr, reviewed, "--lens", "correctness", ...overrideRound(pr))).code).toBe(0);
   pr.panel.lostWorkers = false;
   const read = join(reviews(pr), "final-1");
   renameSync(join(read, "panel.json"), join(read, "panel.staged.json"));
@@ -307,7 +307,7 @@ test("a panel final read whose lenses all failed without an answer gives way to 
 test("an unfinished panel round is never dropped for a final read", async () => {
   const { pr, reviewed } = await reviewedPr();
   pr.env.HEDGE_PROOF_REVIEWER = blocked;
-  expect((await pr.hedge("review", "--lens", "correctness", "--scope", "fixes", "--base", reviewed)).code).toBe(0);
+  expect((await pr.hedge("review", "--lens", "correctness", "--scope", "fixes", "--base", reviewed, ...overrideRound(pr))).code).toBe(0);
   expect((await pr.hedge("review", "--wait")).code).toBe(1);
   await pr.commit("feature.txt", "greet the new member\n");
 

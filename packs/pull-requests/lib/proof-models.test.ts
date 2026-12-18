@@ -73,6 +73,24 @@ await Bun.write(argv[argv.indexOf("-o") + 1]!, argv[argv.indexOf("-s") + 1]!);
   },
 );
 
+test("a Codex reviewer that spent its retries on a 429 and then waits stops as quota exhausted, not at the time limit", async () => {
+  const root = mkdtempSync(join(tmpdir(), "hedge-codex-cooldown-"));
+  try {
+    writeFileSync(join(root, "codex"), `#!/bin/sh
+cat >/dev/null
+printf '%s\\n' '{"type":"thread.started","thread_id":"thread-1"}' '{"type":"turn.started"}' '{"type":"error","message":"Reconnecting... 1/5 (exceeded retry limit, last status: 429 Too Many Requests)"}'
+exec tail -f /dev/null
+`, { mode: 0o755 });
+    const codex: ModelRow = { ...row, provider: "codex" };
+    const env = { HOME: root, PATH: `${root}:${process.env.PATH}`, HEDGE_PROOF_QUOTA_GRACE_MS: "0" };
+    expect(await askModel("reviewer", codex, { prompt: "Review it", cwd: root }, env, 2_000)).toEqual({
+      ok: false, model: "review-model", cause: 'quota exhausted: no progress after "Reconnecting... 1/5 (exceeded retry limit, last status: 429 Too Many Requests)"',
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a GPT review lens takes the Codex reviewer row, not a row of another T3 provider listed first", () => {
   const antigravity: ModelRow = { role: "review", work: "Review", provider: "antigravity", model: "gemini-4-neon", effort: "high" };
   const codex: ModelRow = { role: "review-codex", work: "Review Claude's code", provider: "codex", model: "gpt-6.2", effort: "high" };

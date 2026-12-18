@@ -13,6 +13,7 @@ export type LinkedPullRequest = { host: string; repository: string; number: numb
 export type LinkedThread = {
   threadId: string; projectId: string; title: string; status: string; model: string;
   parentThreadId: string | null; relationshipToParent?: "fork" | "subagent" | null; settled: boolean; pinned?: boolean; snoozedUntil: string | null;
+  openPullRequestCount?: number | null; pullRequestCount?: number | null; waitingForInput?: boolean | null;
   pullRequests?: LinkedPullRequest[]; itemCount: number; createdAt: string; updatedAt: string; providerInstanceId?: string; runtimeMode?: string;
 };
 
@@ -28,7 +29,7 @@ export type LinkedTimelineItem = {
 
 export type LinkedThreadRead = { thread: LinkedThreadDetail; items: LinkedTimelineItem[]; nextPosition: number | null; hasMore: boolean };
 
-export type LinkedThreadQuery = { allProjects?: boolean; includeSubagents?: boolean; settled?: boolean };
+export type LinkedThreadQuery = { allProjects?: boolean; includeSubagents?: boolean; settled?: boolean; expandPullRequests?: boolean };
 export type LinkedReadQuery = {
   threadId: string; view?: "messages" | "activity"; afterPosition?: number; limit?: number; maxCharsPerItem?: number; itemId?: string; textOffset?: number;
 };
@@ -36,6 +37,7 @@ export type LinkedReadQuery = {
 type ThreadPage = { threads: LinkedThread[]; nextCursor: number | null };
 type ProjectPage = { projects: { id: string; title: string }[]; nextCursor: number | null };
 
+const prReadConcurrency = 4;
 const pageLimit = 100;
 const pageSafetyLimit = 1_000;
 const maxCharsPerRead = 50_000;
@@ -44,11 +46,41 @@ export async function listLinkedEnvironments(client: Pick<T3Client, "call">): Pr
   return (await client.call<{ links: LinkedEnvironment[] }>("peerLinks.list", {})).links;
 }
 
-export function listLinkedThreads(client: Pick<T3HttpClient, "callTool">, environmentId: string, query: LinkedThreadQuery): Promise<LinkedThread[]> {
-  return pages("t3_thread_list", async (cursor) => {
+export async function listLinkedThreads(client: Pick<T3HttpClient, "callTool">, environmentId: string, { expandPullRequests, ...query }: LinkedThreadQuery): Promise<LinkedThread[]> {
+  const threads = await pages<LinkedThread>("t3_thread_list", async (cursor) => {
     const page = await client.callTool<ThreadPage>("t3_thread_list", { environmentId, ...query, limit: pageLimit, ...(cursor ? { cursor } : {}) });
     return { items: page.threads, nextCursor: page.nextCursor };
   });
+  if (!expandPullRequests) return threads;
+  const short = threads.filter((thread) => !thread.settled && incomplete(thread, thread.pullRequests ?? []));
+  const expand = async (thread: LinkedThread) => {
+    const read = (states?: string[]) => pages<LinkedPullRequest, string>("list_thread_pull_requests", async (cursor) => {
+      const page = await client.callTool<{ pullRequests: LinkedPullRequest[]; nextCursor: string | null }>(
+        "list_thread_pull_requests", { environmentId, threadId: thread.threadId, states, ...(cursor === null ? {} : { cursor }) },
+      );
+      return { items: page.pullRequests, nextCursor: page.nextCursor };
+    });
+    let pullRequests = await read(thread.openPullRequestCount == null ? undefined : ["open"]);
+    if (incomplete(thread, pullRequests)) {
+      const { thread: current } = await readLinkedThread(client, environmentId, { threadId: thread.threadId, limit: 1, maxCharsPerItem: 1 });
+      pullRequests = await read();
+      if ((current.openPullRequestCount ?? current.pullRequestCount) == null || incomplete(current, pullRequests)) {
+        throw new Error(`T3 returned an incomplete PR list for ${thread.threadId}`);
+      }
+    }
+    thread.pullRequests = pullRequests.filter(openLink);
+  };
+  for (let i = 0; i < short.length; i += prReadConcurrency) {
+    await Promise.all(short.slice(i, i + prReadConcurrency).map(expand));
+  }
+  return threads;
+}
+
+const openLink = (pr: LinkedPullRequest) => pr.state == null || pr.state === "open";
+
+function incomplete(thread: LinkedThread, links: LinkedPullRequest[]): boolean {
+  const listed = thread.openPullRequestCount == null ? links : links.filter(openLink);
+  return new Set(listed.map((pr) => pr.url.toLowerCase())).size < (thread.openPullRequestCount ?? thread.pullRequestCount ?? 0);
 }
 
 export function listLinkedProjects(client: Pick<T3HttpClient, "callTool">, environmentId: string): Promise<{ id: string; title: string }[]> {
@@ -102,10 +134,10 @@ async function linkedTarget(client: Pick<T3HttpClient, "callTool">, environmentI
   return { waitsOnCard: detail?.thread?.pendingRequestCount !== 0, providerInstanceId: detail?.thread?.providerInstanceId };
 }
 
-async function pages<T>(tool: string, read: (cursor: number | null) => Promise<{ items: T[]; nextCursor: number | null }>): Promise<T[]> {
+async function pages<T, Cursor extends number | string = number>(tool: string, read: (cursor: Cursor | null) => Promise<{ items: T[]; nextCursor: Cursor | null }>): Promise<T[]> {
   const items: T[] = [];
-  const seen = new Set<number>();
-  let cursor: number | null = null;
+  const seen = new Set<Cursor>();
+  let cursor: Cursor | null = null;
   for (let page = 0; page < pageSafetyLimit; page++) {
     const result = await read(cursor);
     items.push(...result.items);
