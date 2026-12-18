@@ -14,6 +14,8 @@ The strictest mode. Beyond scope and architecture, the user also decides the imp
 
 ## Work
 
+If Slack started this thread or an ancestor, always ask for a T3 merge card before a merge or enqueue. Follow Merging in the pull request guide. A Slack message never approves a merge.
+
 Build the work as `draft-pr` says (`full-stop` on an agent-skills pin from before the rename), with these changes:
 
 - **Brief, plan, and intake before edits.** Run **Brief** in `build` when installed. Outside trivial fixes (typos, reverts, version bumps, review fixes, or single-cause bugs named in the request), ask the user to sign the scope, implementation plan, and `INTAKE.md` inputs before the first production change (in one card whenever independent, or in separate rounds when the plan depends on the scope answer).
