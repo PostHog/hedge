@@ -196,14 +196,17 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     expect(hub.written.filter((one) => one.action === "status")).toEqual([{ eventId: "Ev1", action: "status", statusKey: firstStatusKey, text: ":hourglass_flowing_sand: Working on it..." }]);
     expect(hub.sent[0]!.text.split(newToken).length - 1).toBe(1);
     expect(hub.sent[0]!.text).toContain("This follow-up has a new reply token. Your reply token is");
-    expect(hub.sent[0]!.text).toContain("slack.verbosity is live. A reply keeps the live status message here, so write a final status before you finish.");
+    expect(hub.sent[0]!.text).toContain("slack.verbosity is live.");
     expect(hub.sent[0]!.text).not.toContain("Hedge already posted the status message");
     const refusal = { ok: false as const, code: "denied" as const, message: "the router refused it" };
     const socket = await replies(hub.statePath, refusal, "pairing-1");
     expect([await socket.reply(firstToken, "one"), await socket.reply(newToken, "two")]).toEqual([{ ...refusal, message: `${refusal.message} (${newerTokenHint})` }, refusal]);
     expect(hub.written.filter((one) => one.action === "ephemeral").map((one) => "muteButton" in one && one.muteButton === true)).toEqual([true, false]);
-    expect(hub.launches[0]!.prompt).toContain("Write a final status, such as what you found or shipped, before you finish");
-    expect(hub.launches[0]!.prompt).not.toContain("--keep-status");
+    for (const prompt of [hub.launches[0]!.prompt, hub.sent[0]!.text]) {
+      expect(prompt).toContain("End this turn with a new reply");
+      expect(prompt).toContain("This router keeps the status");
+      expect(prompt).not.toContain("--keep-status");
+    }
   });
 
   test("retires the superseded live status when an active follow-up is accepted, and leaves it alone when reopening a settled thread", async () => {
@@ -213,7 +216,7 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     active.later(1_000);
     await active.admit(mention(second));
     expect(active.launches[0]!.prompt).toContain("--keep-status");
-    expect(active.sent[0]!.text).not.toContain("A reply keeps the live status message here");
+    expect(active.sent[0]!.text).toContain("Hedge removes only this turn's status once Slack confirms the reply");
     expect(active.written.filter((one) => one.action === "retire-status")).toEqual([{ eventId: "Ev2", action: "retire-status", statusKey: firstKey }]);
 
     const reopened = rig([said(root, "why does checkout fail?"), said(second, "one more check")], { verbosity: "live", statusRetire: true, sends: [{ sent: "reopened" }], statePath: hubStatePath() });
