@@ -3,7 +3,8 @@ import { existsSync, readdirSync } from "node:fs";
 import { access, link, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { normalized, type HeardAnswer } from "./proof-answers.ts";
-import { agentsAcceptance, covers, fold, keptOwed, usersAcceptance, type Decision, type DecisionState, type Ledger, type Mark, type PrRef, type Tier } from "./decision-ledger.ts";
+import { choseOption, isRoundCardFor, mergeCardIn } from "./pr-card.ts";
+import { agentsAcceptance, covers, fold, keptOpen, keptOwed, live, mergeCardCondition, usersAcceptance, type Decision, type DecisionState, type Ledger, type Mark, type PrRef, type Tier } from "./decision-ledger.ts";
 import type { Family, Usage } from "./proof-models.ts";
 import { quietReason, type DeltaKind, type QuietStep, type SameTree } from "./proof-delta.ts";
 import { captureText, runnerCapture, type Capture } from "./proof-provenance.ts";
@@ -49,7 +50,7 @@ export function proofDirectory(home: string, identity: ProofIdentity) {
   return join(pullRequestDirectory(home, identity), identity.commit);
 }
 
-export type GateResult = { passed: boolean; at: number; onEnd?: true; agentGaps?: string[]; seenGaps?: string[] };
+export type GateResult = { passed: boolean; at: number; onEnd?: true; agentGaps?: string[]; seenGaps?: string[]; gapCard?: string[] };
 
 export const isTextList = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
 
@@ -70,13 +71,13 @@ export function isScreenshot(path: string, bytes: Buffer): boolean {
 
 export const uiWalkRule = "A UI walk keeps only screenshots of the running app";
 
-export const proofName = (source: string, bytes: Buffer) => createHash("sha256").update(bytes).digest("hex") + extname(source).toLowerCase();
+const proofExtension = (source: string) => extname(source).toLowerCase() || ".txt";
+export const proofName = (source: string, bytes: Buffer) => createHash("sha256").update(bytes).digest("hex") + proofExtension(source);
 
 export async function saveProof(home: string, identity: ProofIdentity, source: string, kind?: string): Promise<string> {
   const bytes = await readFile(source);
   if (!bytes.length) throw new Error(`${source} is empty. Save the output that shows the behavior`);
-  const extension = extname(source).toLowerCase();
-  if (!/^\.[a-z0-9]{1,10}$/.test(extension)) throw new Error("Proof files need a simple file extension");
+  if (!/^\.[a-z0-9]{1,10}$/.test(proofExtension(source))) throw new Error("Proof files need a simple file extension, or none");
   if (kind === "ui-walk" && !isScreenshot(source, bytes)) throw new Error(uiWalkRule);
   const name = proofName(source, bytes);
   const directory = kind === undefined ? proofDirectory(home, identity) : join(proofDirectory(home, identity), evidenceKind(kind));
@@ -536,10 +537,11 @@ export function askGap(identity: ProofIdentity, kind: string, reason: string, au
   return `Ask the user with your question tool. Question: "${gapQuestion(identity, kind, reason)}" Options: "${acceptGapOption}", "${keepGapOption}". When they choose "${acceptGapOption}", run ${recordGapCommand(identity, kind)}`;
 }
 
-export function requireChoice(answer: HeardAnswer, lead: string, [accept, decline]: [string, string], refused: string) {
-  if (answer.source !== "question") throw new Error(`"${answer.words}" is a message the user typed. Only their answer to your question tool counts: ask "${lead} …" with the options "${accept}" and "${decline}"`);
-  if (!normalized(answer.answered).startsWith(normalized(lead))) throw new Error(`"${answer.words}" answers another question ("${answer.answered}"). Ask the question that hedge proof printed, which starts "${lead}"${answer.answered.includes("](") ? ", with the PR as plain owner/repo#n, not a Markdown link" : ""}`);
-  if (![accept, `${accept} (Recommended)`].map(normalized).includes(normalized(answer.words))) throw new Error(`The user chose "${answer.words}", not "${accept}". ${refused}`);
+export function requireRoundChoice(answer: HeardAnswer, ref: PrRef) {
+  const ask = `Ask the question that hedge proof printed, which starts "${roundQuestion} ${ref.repository}#${ref.pr}:", with the PR as owner/repo#n, a Markdown link or its URL, and the options "${runOption}" and "${stopOption}"`;
+  if (answer.source !== "question") throw new Error(`"${answer.words}" is a message the user typed. Only their answer to your question tool counts. ${ask}`);
+  if (!isRoundCardFor(answer.answered, ref)) throw new Error(`"${answer.words}" answers another question ("${answer.answered}"). ${ask}`);
+  if (!choseOption(runOption, answer.words)) throw new Error(`The user chose "${answer.words}", not "${runOption}". Stop the review loop`);
 }
 
 type RoundDecision = { decision?: Decision; recorded?: undefined } | { decision: DecisionMark; recorded: true };
@@ -954,6 +956,13 @@ export type Condition = { id: string; kind: string; condition: string };
 type Weigh = { home: string; identity: ProofIdentity; now: Date; decisions: Decisions; tier: Tier; unread?: string; ci?: CiResult; readOnly?: boolean };
 type Weighed = { acceptance?: Acceptance; lapsed?: { id: string; reason: string }; condition?: Condition; kept?: string };
 
+function cardAccepts(ledger: DecisionState[], identity: ProofIdentity, kind: string, gap: Gap) {
+  const answers = ledger.filter((decision) => live(decision) && decision.class === "merge" && decision.mark === "👤"
+    && covers(decision, identity) && decision.scope.condition === mergeCardCondition(identity.commit));
+  const lastKept = answers.filter((answer) => keptOpen(answer.answer)).map((answer) => answer.at).sort().at(-1);
+  return answers.findLast((answer) => (lastKept === undefined || answer.at > lastKept) && answer.at >= gap.recordedAt && mergeCardIn(answer.question, identity)?.gapKinds.includes(kind) === true);
+}
+
 async function gapAcceptance(weigh: Weigh, gap: Gap | undefined, kind: GapKind): Promise<Weighed> {
   const { home, identity, now, decisions, tier, unread, ci } = weigh;
   if (gap?.acceptance) return { acceptance: { by: "the user", line: `accepted ("${gap.acceptance.instruction}")` } };
@@ -961,9 +970,9 @@ async function gapAcceptance(weigh: Weigh, gap: Gap | undefined, kind: GapKind):
   const ledger = (Array.isArray(decisions) ? decisions : []).filter(afterGap);
   const accepted = (decision: DecisionState, by: Acceptance["by"]): Weighed => ({
     acceptance: { by, line: `accepted by ${decision.mark} decision ${decision.id} (${decision.answer})`, id: decision.id, mark: decision.mark },
-    ...decision.scope.condition ? { condition: { id: decision.id, kind, condition: decision.scope.condition } } : {},
+    ...decision.scope.condition && decision.scope.condition !== mergeCardCondition(identity.commit) ? { condition: { id: decision.id, kind, condition: decision.scope.condition } } : {},
   });
-  const users = usersAcceptance(ledger, identity, kind);
+  const users = usersAcceptance(ledger, identity, kind) ?? (gap ? cardAccepts(ledger, identity, kind, gap) : undefined);
   if (users) return accepted(users, "the user");
   const kept = keptOwed(ledger, identity, kind);
   const agent = agentsAcceptance(ledger, identity, kind);

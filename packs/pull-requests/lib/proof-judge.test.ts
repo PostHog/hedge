@@ -1240,3 +1240,26 @@ test("gate --preview-judge is stale when the PR's head moves while the judge run
   expect(preview.output).toContain("head: the PR head moved to bbbbbbb while the judge ran; preview again");
   expect(lastLine(preview.output)).toBe(`judge preview: stale. ${previewNote}`);
 });
+
+test("once the judge budget is spent, a gap that the user's Merge on the card with the gaps accepted needs no judge for its head binding", async () => {
+  const pr = await checkout();
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 1 });
+  const head = await pr.commit("feature.txt", "greet new members\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "copy only");
+  fakeModel(pr, "JUDGE", verdict({ proof: { verdict: "fail", reason: "the evidence misses the greeting", citations: [] } }));
+  expect((await pr.hedge("gate").catch((error: Error) => ({ output: error.message }))).output).toContain("judge proof: fail");
+  await pr.hedge("require", "--kinds", "prod-shape");
+  await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
+  const card = `Merge [example/product#42](https://github.com/example/product/pull/42) at ${head}? It accepts the prod-shape gap.`;
+  expect((await pr.hedge("gate").catch((error: Error) => ({ output: error.message }))).output).toContain(`merge question with the gaps (thread thread-1): ${card}`);
+  pr.clock.now = new Date("2026-10-25T12:05:00Z");
+  pr.choose("Merge", card);
+  await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42");
+  await pr.hedge("gap", "--kind", "judge", "--reason", "The judge misreads the copy");
+  pr.chooseGap("judge", "The judge misreads the copy");
+  await acceptGap(pr, "judge");
+  const accepted = await pr.hedge("gate");
+  expect(accepted.code).toBe(0);
+  expect(accepted.output).not.toContain("no judge checks the condition");
+});

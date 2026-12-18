@@ -1,11 +1,11 @@
 import { closeSync, existsSync, openSync, statSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { askGap, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, requireClosingMode, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewLabel, reviewNames, reviewRecords, reviewRoots, roundId, roundQuestion, runOption, saveProof, startReview, stopOption, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, recordMalformed, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity } from "./proof.ts";
+import { askGap, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, requireClosingMode, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireRoundChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewLabel, reviewNames, reviewRecords, reviewRoots, roundId, saveProof, startReview, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, recordMalformed, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity, type GapProof, type ProofSummary } from "./proof.ts";
 import { answerNumbers, earlierAnswers, triageRule, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
-import { fold, gateEngineVersion, keptOwed, refText, tierOf, usersAcceptance, thisMachine, type Decision, type LedgerEvent } from "./decision-ledger.ts";
+import { fold, keepOpenChoice, mergeCardChoice, gateEngineVersion, keptOwed, refText, tierOf, usersAcceptance, thisMachine, type Decision, type LedgerEvent } from "./decision-ledger.ts";
 import { LedgerUnavailable } from "./decision-store.ts";
 import { autonomyOf, gradeOf, type Grade } from "./proof-autonomy.ts";
 import { NoMode, t3Threads, type Mode, type Modes, type ReadThreads } from "./mode.ts";
@@ -30,7 +30,7 @@ import { quietCommitIn, sameTreeIn } from "./proof-delta.ts";
 import { baseDrift, baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
 import { readCriticalPaths } from "./proof-judge.ts";
 import { previewJudge, finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
-import { githubApi, githubGateIO, mergeQuestionLines, type GateIO, type Pull } from "./merge-card-question.ts";
+import { gapsPrompt, githubApi, heldGapsOf, heldName, mergeCardOf, githubGateIO, mergeQuestionLines, type GateIO, type Pull } from "./merge-card-question.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { anchorCheck } from "./finding-anchors.ts";
 import { answeredLevel, antiOverengineeringLens, dangerOf, levelCardChoice, levelDecisionOf, lensesOf, levelLine, levelName, levelPrompt, levelQuestion, levelValue, effectiveLevel, rebloatWarning, splitHintLines, type Level, type ReviewLevel } from "./review-level.ts";
@@ -81,9 +81,9 @@ Only the user's --override runs a read past the cap, or a later round with --sco
 proof asks for it, ask the question it prints with your question tool, with the options "Run one more round" and
 "Stop here"; in mode auto and mode full, never solicit that card, and confirm it with your question tool only when the
 user asks for another round, without switching modes. Use the question hedge proof prints when it prints one; otherwise
-start the question with "Run one more review round? <owner/repo>#<n>:" using plain owner/repo#n (not a Markdown link),
-with the same two options. Only their choice of "Run one more round" there counts, quoted with the date they gave it
-(quote the full label when it ends with " (Recommended)"), for example
+start the question with "Run one more review round? <owner/repo>#<n>:", with the PR as owner/repo#n, a Markdown link or
+its URL, and the same two options. Only their choice of "Run one more round" there counts, quoted with the date they
+gave it (quote the full label when it ends with " (Recommended)"), for example
 --override '2026-10-24 "Run one more round"'. --thread names the T3 thread where they answered and defaults to this
 one (T3CODE_THREAD_ID). A typed message, a refusal, or a general rule, such as "ship everything autonomously", does
 not answer a round. The question names the PR, and an answer to the question of another PR does not count. The
@@ -516,12 +516,15 @@ the line "No load-bearing decisions." where the body renders as GitHub Markdown,
 a review bot's thread on the PR is unresolved with no reply or 👍 of yours after its last comment,
 the commit is not the PR's head on GitHub, its checks are red,
 or the judge failed or was unavailable, or the decision ledger may not have taken its pass; 3 means only unaccepted gaps remain; 75 means only CI that is still running
-holds the gate. No gap waives the head check. The last line is the verdict: on a pass it names what it covered, and
+holds the gate. In mode supervised, when only the user's gaps hold it, lines follow the verdict: each gap with its reason,
+"merge question with the gaps (thread <id>): Merge <PR> at <head>? It accepts the <kind> gap." and how to record it. Show
+the reasons in your message and ask that one card in place of the gap cards: "Merge" accepts the recorded gaps at that head
+and is the merge word for it. No gap waives the head check. The last line is the verdict: on a pass it names what it covered, and
 on any other exit it names the check that held the gate, also when the gate itself fails with an error. On a pass, the line before the verdict, or after a ledger
 line, starts "merge card:": the merge-risk grade and door, "Review level <level> · reads <n> · <m> min" with the reads
 reserved and the minutes since the PR opened, each gap with who accepted it and why, after "held:" each 🤖 decision as the merge-gate hook names it (in the gate's line only), each item under Known issues, and the minutes from opened to
 ready and from ready to now; --json carries it as mergeCard. When the merge needs the user's word, the next line,
-"merge question (thread <id>): ...", is the exact question the merge-card hook takes for its card: for a gap an agent accepted,
+"merge question (thread <id>): ...", is a question the merge-card hook takes for its card: for a gap an agent accepted,
 in mode supervised or auto, for a dream PR, and for the user's "Keep it open", in mode full too, with a "merge hold:" line
 after it. A thread granted mode full itself gets none. A lower layer of the stack that holds a gap gets a line before it, and
 a question longer than T3 keeps gets a line that says why it waits; once this thread answered "Merge" on the top card, only
@@ -655,13 +658,15 @@ code and the reason. The gate's lines and hedge decision report come from the sa
         throw waited?.failedRead ? new Error(message) : error;
       }
       if (unshared?.failed) gate = unsharedGate(gate, `${gate.reason}. --wait did not wait: the decision ledger may not have taken the failure (${unshared.error})`);
-      const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, landed, { ...onEnd, ...heldGaps(gate) }, gate.judged, gate.pull);
+      const open = gate.code === 0 || landed ? undefined : await cardGaps(head, gate.summary, context);
+      const sharing = unshared?.failed ? unshared : await shareGateResult(head, gate.code === 0, gatedAt, context, landed, { ...onEnd, ...heldGaps(gate), ...open ? { gapCard: open.map(({ kind }) => kind) } : {} }, gate.judged, gate.pull);
       if (gate.code === 0 && sharing?.failed) gate = unsharedGate(gate, `the gate passed, but its pass is not shared (${sharing.error}), and the merge gate counts only shared passes`);
       const shared = sharing?.line;
       const waitLine = waited?.failedRead ? `ci: --wait stopped early at a failed read of GitHub: ${waited.failedRead}` : undefined;
       const card = gate.code === 0 ? gate.cardOf?.() : undefined;
+      const withGaps = !open || flags.has("--json") ? [] : await gapsCard(head, open, context);
       if (flags.has("--json")) print(JSON.stringify({ ...gate.summary, reason: gate.reason, ...waitLine ? { wait: waitLine } : {}, ...shared ? { ledger: shared } : {}, ...card ? { mergeCard: card } : {} }));
-      else for (const line of [...gate.lines, ...waitLine ? [waitLine] : [], ...shared ? [shared] : [], ...card ? [card, ...await mergeQuestion(head, gate, sharing, context)] : [], gate.verdict]) print(line);
+      else for (const line of [...gate.lines, ...waitLine ? [waitLine] : [], ...shared ? [shared] : [], ...card ? [card, ...await mergeQuestion(head, gate, sharing, context)] : [], gate.verdict, ...withGaps]) print(line);
       return gate.code;
     },
   },
@@ -1315,7 +1320,7 @@ async function decisionOf(options: Map<string, string>, head: ProofIdentity, con
   const words = options.get("--override");
   if (words === undefined) return { mode };
   await mode();
-  const decision = await hearUser({ class: "review", prs: [head], mark: "👤", words, thread: options.get("--thread"), fits: (heard) => requireChoice(heard, `${roundQuestion} ${head.repository}#${head.pr}:`, [runOption, stopOption], "Stop the review loop") }, context, ledgerOf(context));
+  const decision = await hearUser({ class: "review", prs: [head], mark: "👤", words, thread: options.get("--thread"), fits: (heard) => requireRoundChoice(heard, head) }, context, ledgerOf(context));
   return { mode, decision };
 }
 
@@ -1496,6 +1501,31 @@ function gateIOOf(context: CommandContext, signal: AbortSignal, events: LedgerEv
 
 const seedOf = (pull: PullRequest): Pull => ({ head: pull.head, base: pull.base, defaultBranch: pull.defaultBranch ?? "", open: pull.state === "open", labels: pull.labels, ...pull.branch ? { branch: pull.branch } : {}, ...pull.author ? { author: pull.author } : {} });
 
+type OpenGap = { kind: string; reason: string };
+
+async function cardGaps(head: ProofIdentity, summary: ProofSummary, context: CommandContext): Promise<OpenGap[] | undefined> {
+  const open = summary.kinds.flatMap((kind) => kind.state === "gap" && !kind.accepted && kind.gap.reason ? [{ kind: kind.kind as string, reason: kind.gap.reason }] : []);
+  const settled = (gap: GapProof | undefined) => !gap || gap.accepted !== undefined;
+  const onlyGaps = open.length > 0 && summary.code === 3 && summary.owed.state === "owed"
+    && summary.kinds.every((kind) => kind.state !== "missing" && (kind.state !== "gap" || kind.accepted || open.some((gap) => gap.kind === kind.kind)))
+    && summary.review.state === "covered" && !summary.review.unanswered.length && settled(summary.review.panelGap)
+    && summary.head.state === "pushed" && (summary.ci.state === "green" || summary.ci.gap?.accepted !== undefined)
+    && !summary.lapsed.length && !summary.held && !summary.decisions && !summary.botFindings;
+  return onlyGaps && (await context.modes(head.repository).catch(() => undefined))?.mode === "supervised" ? open : undefined;
+}
+
+async function gapsCard(head: ProofIdentity, open: OpenGap[], context: CommandContext): Promise<string[]> {
+  const events = await ledgerOf(context).read().catch(() => undefined);
+  if (!events) return [];
+  const decisions = fold(events);
+  const held = heldGapsOf(events, decisions, head, head.commit, context.env.T3CODE_THREAD_ID).map((id) => heldName(decisions, id));
+  const question = gapsPrompt(head, head.commit, held, open.map(({ kind }) => kind));
+  if (!mergeCardOf(question, head, head.commit)) return [];
+  return [`gaps the card accepts: ${open.map(({ kind, reason }) => `${kind}: ${reason}`).join("; ")}`,
+    `merge question with the gaps (thread ${context.env.T3CODE_THREAD_ID ?? "unset"}): ${question}`,
+    `Show the gaps and their reasons in your message, then ask that question as one card in place of the gap cards, with the options "${mergeCardChoice}" and "${keepOpenChoice}", and record the answer, either one, with \`hedge decision record --mark 👤 --class merge --pr ${refText(head)}\`. "${mergeCardChoice}" accepts the gaps at ${head.commit.slice(0, 12)} and is the merge word for it: run the gate again and merge with no second card.`];
+}
+
 async function mergeQuestion(head: ProofIdentity, { pull, events }: FinalGate, sharing: Shared | undefined, context: CommandContext): Promise<string[]> {
   if (!pull) return [];
   if (!events || !sharing?.event) return ["merge question: unavailable (the gate kept no ledger read with its pass)"];
@@ -1513,9 +1543,9 @@ function unsharedGate(gate: FinalGate, reason: string): FinalGate {
   return { ...gate, code: 1, reason, summary: { ...gate.summary, code: 1 }, verdict: `gate: fail (exit 1): ${reason}. Fix the ledger's reach, such as the fetch of the profile repo, then run the gate again` };
 }
 
-async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, landed: boolean, held: { onEnd?: true; agentGaps?: string[]; seenGaps?: string[] } = {}, judged?: string[], pull?: PullRequest): Promise<Shared | undefined> {
+async function shareGateResult(head: ProofIdentity, passed: boolean, startedAt: Date, context: ProofContext, landed: boolean, held: { onEnd?: true; agentGaps?: string[]; seenGaps?: string[]; gapCard?: string[] } = {}, judged?: string[], pull?: PullRequest): Promise<Shared | undefined> {
   try {
-    const event: LedgerEvent = { type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), landed, ...pull?.base ? { base: pull.base } : {}, ...passed ? { engineVersion: gateEngineVersion, ...held } : {} };
+    const event: LedgerEvent = { type: "gate", repository: head.repository, pr: head.pr, commit: head.commit, passed, machine: thisMachine(context.env), at: startedAt.toISOString(), landed, ...pull?.base ? { base: pull.base } : {}, ...passed ? { engineVersion: gateEngineVersion, ...held } : held.gapCard ? { gapCard: held.gapCard } : {} };
     const ledger = ledgerOf(context);
     if (passed && ledger.publish) {
       const published = await ledger.publish(event, judged ?? []);

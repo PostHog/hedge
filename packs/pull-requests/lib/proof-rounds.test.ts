@@ -30,8 +30,8 @@ test("a refused newer answer with the same words shows its reason next to the us
   expect((await override()).code).toBe(0);
   await finishClean(pr, "3");
 
-  pr.choose("Run one more round", "Run one more review round? [example/product#42](https://github.com/example/product/pull/42): one more read.");
-  await expect(override()).rejects.toThrow(`Ask the user again. A newer answer with these words was refused: "Run one more round" answers another question ("Run one more review round? [example/product#42](https://github.com/example/product/pull/42): one more read."). Ask the question that hedge proof printed, which starts "Run one more review round? example/product#42:", with the PR as plain owner/repo#n, not a Markdown link`);
+  pr.choose("Run one more round", "Run one more review round? [#42](https://github.com/example/product/pull/42): one more read.");
+  await expect(override()).rejects.toThrow(`Ask the user again. A newer answer with these words was refused: "Run one more round" answers another question ("Run one more review round? [#42](https://github.com/example/product/pull/42): one more read."). Ask the question that hedge proof printed, which starts "Run one more review round? example/product#42:", with the PR as owner/repo#n, a Markdown link or its URL, and the options "Run one more round" and "Stop here"`);
 
   pr.choose("Run one more round");
   expect((await override()).code).toBe(0);

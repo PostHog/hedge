@@ -1,6 +1,6 @@
-import { cardLabel, cardNamesPr, cardText } from "./pr-card.ts";
+import { cardLabel, choseOption, mergeCardIn } from "./pr-card.ts";
 import type { ThreadWord } from "./proof-answers.ts";
-import { fold, gateEngineVersion, gateOverride, isMergeCard, keepOpenChoice, keptOpenSince, live, mergeCardChoice, mergeCardCondition, mergeCardQuestion, cardHeldNames, prRef, sameThread, type DecisionState, type Env, type LedgerEvent, type PrRef } from "./decision-ledger.ts";
+import { fold, gateEngineVersion, gateOverride, keepOpenChoice, keptOpen as keepsOpen, keptOpenSince, live, mergeCardChoice, mergeCardCondition, mergeCardQuestion, prRef, sameThread, type DecisionState, type Env, type GateResult as LedgerGate, type LedgerEvent, type PrRef } from "./decision-ledger.ts";
 import { isTextList, latestGateResult, type GateResult } from "./proof.ts";
 import { grantFor, grantOf, noGrant, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "./mode.ts";
 import { normalized } from "./proof-answers.ts";
@@ -48,7 +48,7 @@ const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 export function sharedResults(events: LedgerEvent[], layer: Layer): GateResult[] {
   return events.flatMap((event) => event.type === "gate" && sameRepo(event.repository, layer.repository) && event.pr === layer.pr && event.commit === layer.head
-    ? [{ passed: event.passed && event.engineVersion === gateEngineVersion && event.base === layer.base, at: Date.parse(event.at), ...event.onEnd === true ? { onEnd: true as const } : {}, ...isTextList(event.agentGaps) ? { agentGaps: event.agentGaps } : {}, ...isTextList(event.seenGaps) ? { seenGaps: event.seenGaps } : {} }] : []);
+    ? [{ passed: event.passed && event.engineVersion === gateEngineVersion && event.base === layer.base, at: Date.parse(event.at), ...event.onEnd === true ? { onEnd: true as const } : {}, ...isTextList(event.agentGaps) ? { agentGaps: event.agentGaps } : {}, ...isTextList(event.seenGaps) ? { seenGaps: event.seenGaps } : {}, ...isTextList(event.gapCard) ? { gapCard: event.gapCard } : {} }] : []);
 }
 
 export function latestPassed(results: GateResult[], decidesAllNow: boolean) {
@@ -60,9 +60,11 @@ const namesLayer = (decision: DecisionState, layer: Layer) => decision.scope.prs
 const usersMergeAt = (decision: DecisionState, layer: Layer) => live(decision) && decision.class === "merge" && decision.mark === "👤" && namesLayer(decision, layer);
 const overrideAt = (decision: DecisionState, layer: Layer) => usersMergeAt(decision, layer) && decision.scope.kinds?.includes(gateOverride) === true && decision.scope.condition?.startsWith(`${layer.head}:`) === true;
 const chosen = (answer: string) => normalized(answer.replace(/^\d{4}-\d{2}-\d{2}\s+/, ""));
-const choseMerge = (decision: DecisionState, layer: Layer) => fits(decision.question) && isMergeCard(decision.question, layer, layer.head) && [mergeCardChoice, `${mergeCardChoice} (Recommended)`].map(normalized).includes(chosen(decision.answer));
+const choseMerge = (decision: DecisionState, layer: Layer) => isMergeCard(decision.question, layer, layer.head) && !keepsOpen(decision.answer)
+  && choseOption(mergeCardChoice, chosen(decision.answer));
 const askedIn = (decision: DecisionState, thread: string | undefined) => thread === undefined || sameThread(decision.where.thread, thread);
-const mergeCardAt = (decision: DecisionState, layer: Layer) => usersMergeAt(decision, layer) && decision.scope.condition === mergeCardCondition(layer.head) && choseMerge(decision, layer);
+const cardCondition = (decision: DecisionState, layer: Layer) => (decision.scope.condition ?? mergeCardCondition(layer.head)) === mergeCardCondition(layer.head);
+const mergeCardAt = (decision: DecisionState, layer: Layer) => usersMergeAt(decision, layer) && cardCondition(decision, layer) && choseMerge(decision, layer);
 const mergeWordAt = (decision: DecisionState, layer: Layer, thread: string | undefined) => overrideAt(decision, layer) || (mergeCardAt(decision, layer) && askedIn(decision, thread));
 
 export function overrideIn(decisions: DecisionState[], layer: Layer): boolean {
@@ -79,30 +81,35 @@ function agentGapsAt(results: GateResult[], decisions: DecisionState[], layer: L
   return [...new Set([...counted?.agentGaps ?? [], ...unseen.map((decision) => decision.id)])];
 }
 
-const mergeCard = /^(?:(?:should|shall|can|may) (?:i|we) |ready to )?merge (?:(?:the )?(?:pr|pull request) )?(\S+) at (?:(?:its |the )?head )?([0-9a-f]{40})\?(?: an agent accepted (.+)\.)?$/;
-
-export function canonicalMergeCard(question: string, ref: PrRef, head: string, hold = false) {
-  const match = mergeCard.exec(cardText(question));
-  if (!match || match[2] !== head.toLowerCase()) return undefined;
-  const legacyHold = hold && isMergeCard(question, ref, head);
-  if (!legacyHold && !cardNamesPr(match[1]!, ref)) return undefined;
-  const held = match[3]?.split(", ") ?? [];
-  const ids = held.map((item) => item.split(" ")[0]);
-  if (!legacyHold && new Set(ids).size !== ids.length) return undefined;
-  const stored = mergeCardQuestion(ref, head, held);
-  const prompt = mergePrompt(ref, head, held);
-  return (legacyHold || fits(prompt)) && isMergeCard(stored, ref, head) ? { stored, prompt, held } : undefined;
+export function heldGapsOf(events: LedgerEvent[], decisions: DecisionState[], ref: PrRef, head: string, thread: string | undefined) {
+  const gates = events.filter((event): event is LedgerGate => event.type === "gate" && sameRepo(event.repository, ref.repository) && event.pr === ref.pr && event.commit === head);
+  const gate = gates.toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at) || Number(b.passed) - Number(a.passed)).at(-1);
+  const layer = { repository: ref.repository, pr: ref.pr, head, base: typeof gate?.base === "string" ? gate.base : "" };
+  return heldGaps(sharedResults(events, layer), decisions, layer, thread);
 }
+
+export const isMergeCard = (question: string, ref: PrRef, head: string) => mergeCardIn(question, ref)?.head === head.toLowerCase();
+
+export function mergeCardOf(question: string, ref: PrRef, head: string) {
+  const card = mergeCardIn(question, ref);
+  if (card?.head !== head.toLowerCase()) return undefined;
+  const ids = card.held.map((item) => item.split(" ")[0]);
+  return new Set(ids).size === ids.length && new Set(card.gapKinds).size === card.gapKinds.length && fits(cardQuestion(ref, head, card.held, card.gapKinds, cardLabel(ref))) ? card : undefined;
+}
+
+const gapsSuffix = (kinds: string[]) => kinds.length ? ` It accepts the ${kinds.join(" and ")} gap${kinds.length === 1 ? "" : "s"}.` : "";
+export const cardQuestion = (ref: PrRef, head: string, held: string[], kinds: string[], label?: string) => `${mergeCardQuestion(ref, head, held, label)}${gapsSuffix(kinds)}`;
+export const gapsPrompt = (ref: PrRef, head: string, held: string[], kinds: string[]) => cardQuestion(ref, head, held, kinds, cardLabel(ref));
 
 export const mergePrompt = (ref: PrRef, head: string, held?: string[]) =>
   mergeCardQuestion(ref, head, held, cardLabel(ref));
 
 const kindsOf = (decisions: DecisionState[], id: string) => decisions.find((decision) => decision.id === id)?.scope.kinds ?? [];
 export const heldName = (decisions: DecisionState[], id: string) => kindsOf(decisions, id).length ? `${id} for ${kindsOf(decisions, id).join("/")}` : id;
-const cardNames = (decisions: DecisionState[], id: string, question: string) => cardHeldNames(question).includes(heldName(decisions, id));
+const cardNames = (decisions: DecisionState[], id: string, decision: DecisionState, layer: Layer) => mergeCardIn(decision.question, layer)?.held.includes(heldName(decisions, id).toLowerCase()) === true;
 
 export const heldGaps = (results: GateResult[], decisions: DecisionState[], layer: Layer, thread: string | undefined) => decisions.some((decision) => overrideAt(decision, layer)) ? []
-  : agentGapsAt(results, decisions, layer).filter((id) => !decisions.some((decision) => mergeWordAt(decision, layer, thread) && cardNames(decisions, id, decision.question)));
+  : agentGapsAt(results, decisions, layer).filter((id) => !decisions.some((decision) => mergeWordAt(decision, layer, thread) && cardNames(decisions, id, decision, layer)));
 
 const heldSince = (decision: DecisionState, layer: Layer) => namesLayer(decision, layer) ? keptOpenSince(decision) : undefined;
 export const isDream = (pull: Pull) => /^(?:dream|deep)\//.test(pull.branch ?? "") || (pull.labels ?? []).some((label) => /^(?:dream|deep-dream)$/i.test(label));
@@ -141,7 +148,7 @@ export async function directNeed(layer: Layer, pull: Pull, io: GateIO, events: L
 export const gateCommand = ({ repository, pr, head }: Layer) => `hedge proof gate --repo ${repository} --pr ${pr} --commit ${head}`;
 export const fits = (question: string) => question.length < answeredCap;
 
-export type CardLayers = { top: Layer; gaps: string[]; lower: HeldLayer[]; ungated: Layer[] };
+export type CardLayers = { top: Layer; gaps: string[]; lower: HeldLayer[]; ungated: Layer[]; gapCard?: string[] };
 
 export async function cardLayers(ref: PrRef, io: GateIO, events: LedgerEvent[], decisions: DecisionState[], skips: (repository: string) => boolean): Promise<CardLayers> {
   const layers = await layersOf({ ...ref, via: "merge card" }, io);
@@ -149,6 +156,7 @@ export async function cardLayers(ref: PrRef, io: GateIO, events: LedgerEvent[], 
   const ungated: Layer[] = [];
   const lower: HeldLayer[] = [];
   let gaps: string[] = [];
+  let gapCard: string[] | undefined;
   for (const layer of layers) {
     const results = sharedResults(events, layer);
     const mode = io.mode ? await io.mode(layer.repository, events) : "supervised";
@@ -156,10 +164,10 @@ export async function cardLayers(ref: PrRef, io: GateIO, events: LedgerEvent[], 
     if (!skipped && !overrideIn(decisions, layer) && !latestPassed(results, mode !== "supervised")) ungated.push(layer);
     const scans = !skipped || decisions.some((decision) => agentGap(decision) && inRepository(decision, layer.repository));
     const held = mode === "full" || !scans ? [] : heldGaps(results, decisions, layer, io.thread);
-    if (layer.pr === top.pr) gaps = held;
+    if (layer.pr === top.pr) { gaps = held; gapCard = latestGateResult(results)?.gapCard; }
     else if (held.length) lower.push({ layer, gaps: held });
   }
-  return { top, gaps, lower, ungated };
+  return { top, gaps, lower, ungated, ...gapCard ? { gapCard } : {} };
 }
 
 export const exactQuestion = (decisions: DecisionState[], { layer, gaps }: HeldLayer) => mergePrompt(layer, layer.head, gaps.map((id) => heldName(decisions, id)));

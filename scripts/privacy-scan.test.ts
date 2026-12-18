@@ -61,7 +61,10 @@ function fakeGitHubToken() {
   return "ghp_" + [...randomBytes(36)].map((byte) => alphabet[byte % alphabet.length]).join("");
 }
 
-describe("privacy scan", () => {
+const scans = Bun.which("gitleaks") !== null || process.env.CI !== undefined;
+if (!scans) console.warn("privacy scan tests skipped: gitleaks is missing, and CI runs them");
+
+describe.skipIf(!scans)("privacy scan", () => {
   test("passes a clean diff", () => {
     const { dir, base } = repoWithBase();
     commit(dir, "notes.md", "Nothing private here.\n");
