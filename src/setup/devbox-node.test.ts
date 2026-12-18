@@ -63,6 +63,21 @@ const keepsOwnSsh = (home: string) => {
 const notReached = (address: string) => `${node} does not reach Coder at ${address} over HTTPS, so Hedge makes no Coder token for it and sends none. Sign ${node} in to Coder yourself: install the Coder CLI there from your Coder deployment, run coder login there with an HTTPS address it reaches, and paste a token from ${address}/cli-auth. Then run hedge machine add ${node} again.`;
 
 describe("hedge devbox add signs the workspace in to Coder", () => {
+  test.each([["posthog"], ["coder", "posthog"], ["posthog", "coder"]].map((packs) => ({ packs })))("skips remote Coder sign-in with $packs", async ({ packs }) => {
+    const { home, add } = await signedUp();
+    const profile = profilePath(home);
+    const path = join(profile, "hedge.json");
+    const answers = JSON.parse(readFileSync(path, "utf8"));
+    writeFileSync(path, JSON.stringify({ ...answers, packs: [...answers.packs, ...packs] }));
+    await spawnGit(profile, "commit", "-q", "-am", "Use the team pack");
+    await spawnGit(profile, "push", "-q");
+    const box = fakeMachine(home, { "box:coder": 1 });
+    expect(await add(box)).toBe(0);
+    expect(existsSync(coderFile(home, "session"))).toBe(false);
+    expect(box.coderArgv()).not.toContain("login");
+    expect(machineFile(home).devboxes).toContain(node);
+  });
+
   test("at this machine's Coder address with its own coder login, which keeps the token out of every argv and writes it where only its owner can read it", async () => {
     const { home, add } = await signedUp();
     const box = fakeMachine(home, { "box:coder": 1 });

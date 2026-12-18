@@ -28,7 +28,7 @@ function hubHome() {
 
 const onHub = (home: string, fields: Partial<Machine> = {}) => fakeMachine(home, { self: "my-hub", isHub: true, peers: ["devbox-1", "devbox-2"], ...fields });
 const answers = (claim: () => string, threads = () => "") => async (_box: string, command: string) => ({ ...ok, stdout: command.startsWith("cut ") ? `${claim()}\n` : command.includes("box threads") ? threads() : command.includes("t3 pair") ? "pair-code\n" : "" });
-const depsFor = (machine: Machine, coder: BoxDeps["coder"]): BoxDeps => ({ machine: () => machine, coder, tokens: () => ({ here: machine, hub: "my-hub", coder: coder(machine) }), print: machine.print, readStdin: async () => "", hooks: {} });
+const depsFor = (machine: Machine, coder: BoxDeps["coder"]): BoxDeps => ({ machine: () => machine, coder, posthog: false, tokens: () => ({ here: machine, hub: "my-hub", coder: coder(machine) }), print: machine.print, readStdin: async () => "", hooks: {} });
 
 test("release refuses a workspace that is not a box and deletes nothing", async () => {
   const { machine } = fakeMachine(temp.make("hedge-box-"));
@@ -448,9 +448,22 @@ describe("hedge box grants, while Boxes is off", () => {
       self: "coder.my-hub", isHub: true, devboxes: fields.devboxes ?? ["coder.devbox-1", "coder.devbox-2"],
       onPeer: async (alias, command) => (reached.push(alias), { ...ok, code: alias === fields.failWriteOn && command.startsWith("umask") ? 255 : 0, stdout: command.startsWith("cut ") ? `${alias === "coder.devbox-1" ? "k1" : "k2"}\n` : "" }),
     });
-    const deps: BoxDeps = { machine: boxesOff, coder: boxesOff, tokens: () => ({ here: machine, hub: "coder.hub", coder }), print: (line) => lines.push(line), readStdin: async () => "", hooks: {} };
+    const deps: BoxDeps = { machine: boxesOff, coder: boxesOff, posthog: false, tokens: () => ({ here: machine, hub: "coder.hub", coder }), print: (line) => lines.push(line), readStdin: async () => "", hooks: {} };
     return { deps, created, lines, reached };
   }
+
+  test("a staff profile refuses generic grants and pool operations", async () => {
+    const { deps, created, reached } = grantsOn();
+    const staff = { ...deps, posthog: true };
+    expect(await boxCommand(["grant", "coder.devbox-1"], staff)).toBe(1);
+    expect(await boxCommand(["grant", "coder.devbox-1", "--if-expiring"], staff)).toBe(1);
+    expect(await boxCommand(["grants"], staff)).toBe(1);
+    for (const command of [["spawn"], ["start", "box-test"], ["release", "box-test"], ["nightly"], ["sweep"], ["pool", "refresh"], ["reap"]]) {
+      expect(await boxCommand(command, staff)).toBe(1);
+    }
+    expect(created).toEqual([]);
+    expect(reached).toEqual([]);
+  });
 
   test("grants no token to the hub, under its alias or its own name, nor to a box, when the profile lists them as devboxes", async () => {
     const { deps, created, lines, reached } = grantsOn({ devboxes: ["coder.devbox-1", "coder.hub", "coder.my-hub", "box-lane", "coder.devbox-2"] });

@@ -45,7 +45,7 @@ describe("the Coder pack", () => {
     expect(order(resolveEngine([...sources, requiring], { packs: ["coder", "posthog"] }, mac))).toEqual(["base", "coder", "posthog"]);
   });
 
-  test("stays off beside the posthog team pack that keeps it while that pack is off, stays on while its source does not answer, and stays on when the profile lists it", () => {
+  test("never grants tokens for a PostHog profile, even if the team pack is unavailable", () => {
     const unreachable: FetchedSource = { ref: { name: "team", repo: "example/team-packs", ref: "main" }, error: "the team source did not answer" };
     const blocked = teamSource({ requires: ["coder", "slack"] });
     const grants = (result: Plan) => result.jobs.some((job) => job.id === "devbox-grants");
@@ -53,16 +53,16 @@ describe("the Coder pack", () => {
     for (const [team, posthog, kept] of cases) {
       const carried = resolveEngine([...sources, team], { settings: answers, packs: ["hub", "posthog"] }, hub);
       expect(carried.packs.find((pack) => pack.name === "posthog")).toMatchObject({ available: false, reason: posthog });
-      expect([order(carried).includes("coder"), grants(carried)]).toEqual([kept, kept]);
+      expect([order(carried).includes("coder"), grants(carried)]).toEqual([kept, false]);
       const listed = resolveEngine([...sources, team], { settings: answers, packs: ["hub", "posthog", "coder"] }, hub);
-      expect([order(listed).includes("coder"), grants(listed)]).toEqual([true, true]);
+      expect([order(listed).includes("coder"), grants(listed)]).toEqual([true, false]);
     }
     const helpers: FetchedSource = { ref: { name: "helpers", repo: "example/helper-packs", ref: "main" }, error: "the helper source did not answer" };
     const behind = resolveEngine([...sources, teamSource({ requires: ["coder", "team-helper"] }), helpers], { settings: answers, packs: ["hub", "posthog", "team-helper"] }, hub);
     expect(behind.packs.find((pack) => pack.name === "posthog")).toMatchObject({ available: false, reason: "requires team-helper" });
-    expect([order(behind).includes("coder"), grants(behind)]).toEqual([true, true]);
+    expect([order(behind).includes("coder"), grants(behind)]).toEqual([true, false]);
     const alsoBlocked = resolveEngine([...sources, teamSource({ requires: ["coder", "team-helper", "slack"] }), helpers], { settings: answers, packs: ["hub", "posthog", "team-helper"] }, hub);
-    expect([order(alsoBlocked).includes("coder"), grants(alsoBlocked)]).toEqual([true, true]);
+    expect([order(alsoBlocked).includes("coder"), grants(alsoBlocked)]).toEqual([true, false]);
     const [engine, ...rest] = sources;
     const withoutCoder = { ...engine!, packs: engine!.packs.filter((pack) => pack.manifest.name !== "coder") };
     const missing = resolveEngine([withoutCoder, ...rest, blocked], { settings: answers, packs: ["hub", "posthog"] }, hub);
@@ -107,14 +107,15 @@ describe("the Coder pack", () => {
     }
   });
 
-  test("takes the box template default of the posthog team pack, before and after it requires Coder, with Coder listed after it too, until the profile sets one", () => {
-    const template = { key: "hub.boxTemplate", question: "Which Coder template do new boxes start from?", type: "string" as const, default: "team-linux" };
-    const { "hub.boxTemplate": _, ...unset } = answers;
-    for (const team of [teamSource({ settingPrefixes: ["hub"], settings: [template] }), teamSource({ requires: ["coder"], settingPrefixes: ["hub"], settings: [template] })]) {
-      for (const packs of [["hub", "posthog"], ["hub", "posthog", "coder"]]) {
-        const resolved = (settings: Record<string, string>) => resolveEngine([...sources, team], { packs, workflows: { boxes: true }, settings }, hub);
-        expect([packs, resolved(unset).settings["hub.boxTemplate"], resolved(unset).unanswered]).toEqual([packs, "team-linux", []]);
-        expect(resolved(answers).settings["hub.boxTemplate"]).toBe("linux");
+  test("leaves the generic box pool off when PostHog manages worktree boxes", () => {
+    for (const team of [teamSource({}), teamSource({ requires: ["coder"] })]) {
+      for (const packs of [["hub", "posthog"], ["hub", "posthog", "coder"], ["hub", "coder", "posthog"]]) {
+        const plan = resolveEngine([...sources, team], { packs, workflows: { boxes: true }, settings: answers }, hub);
+        expect(plan.workflows.find((item) => item.id === "boxes")?.active).toBe(false);
+        expect(plan.workflows.find((item) => item.id === "devbox-tokens")?.active).toBe(true);
+        expect(plan.jobs.some((job) => job.id === "devbox-grants")).toBe(false);
+        expect(plan.checks.some((check) => check.id === "coder-session")).toBe(true);
+        expect(plan.settings["hub.boxTemplate"]).toBeUndefined();
       }
     }
   });
