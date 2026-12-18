@@ -2,6 +2,15 @@
 
 How a T3 thread waits, and what Hedge checks before a turn ends.
 
+## Questions
+
+T3 Code folds the text you write between tool calls into one line, so I see only your final reply and your question cards.
+
+- Ask each decision for me with your harness's question tool: `AskUserQuestion` in Claude Code, `request_user_input` in Codex. Give each question options that hold everything I need to choose. In the question text, write each pull request, issue, or thread as a Markdown link, such as [#1234](https://github.com/owner/repo/pull/1234), never wrapped in backticks. Option labels and descriptions show Markdown as raw text, so name it there in plain text. When you cannot use the tool, because the harness has none or Hedge or a skill tells you to ask in prose, ask in your final message, after your last tool call, with the questions numbered.
+- When I must read something before I answer, such as a draft, a list, a summary, or code, send it with T3's `send_to_user` tool before you ask, in more than one message when it is long. When you ask in prose, put it in your final message before the questions. When you can do neither, such as in a read-only session that has a question card but no `send_to_user`, put short material in the question text itself. When it is too long for the question, ask in prose instead, with the material in your final message before the questions.
+- Keep an open question the last thing in the thread. Before you end a turn with a question, check for background work you started: child tasks, background agents and shells, and monitors. When it ends within a few minutes, wait for it, then ask. When it runs longer, ask now. Then end each later turn, such as the one a child's result starts, with the open question until I answer. While a question card is open, it holds the question, so list its questions as the ❓ form in the agent rules says. When no open card holds the question, restate it in full, not a pointer to it.
+- Ask each round of questions for me, such as the unsettled questions of a **Brief** or **Shape** round in `build` or a round of the `grilling` skill, with your harness's question tool when it has one. Give each question its own entry: a short form of its title as the header, its body as the question, your recommendation as the first option marked "(Recommended)", and the other choices after it. I type any other answer in the tool's free-text field. When a round has more questions than one call takes, ask the rest in more calls in the same turn. Make the round's other tool calls first, such as a park comment or a notice. Without a question tool, and in a thread that asks in prose as the Waits guide says, the round is your final message.
+
 ## Thread states
 
 - **Working**: a turn runs, or the thread waits on something that wakes it: a pull request watch, a child task, a thread wait, or a background command.
@@ -35,7 +44,7 @@ Read the live state first: a wake can name an old head. Then do what you can alo
 
 ## Waiting on me
 
-Ask with the question tool in the same turn. A new question card brings the thread back to me even while it waits or is snoozed. A card that was already open when I snoozed the thread stays hidden until the snooze ends. Prose in a hidden thread stays hidden. Keep one pending question card per thread. To message a thread that waits on a card, follow the `t3_thread_send` rule in `~/.agents/AGENTS.md`.
+Ask with the question tool in the same turn. A new question card brings the thread back to me even while it waits or is snoozed. A card that was already open when I snoozed the thread stays hidden until the snooze ends. Prose in a hidden thread stays hidden. Keep one pending question card per thread. To message a thread that waits on a card, follow **Thread messages** in `~/.agents/guides/t3.md`.
 
 A thread whose title starts with a mark in `orchestration.proseTitles` asks in prose: write the questions, numbered, in your last message.
 

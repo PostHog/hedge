@@ -29,6 +29,12 @@ Wiz. Tell them this before they turn it on.
    call the `wiz-discover` tool of `hedge-hub`. It lists Wiz's domains, such as
    threats and vulnerabilities.
 
+## Read a finding
+
+Call `wiz-discover` without arguments to list domains, then with a domain for
+tools and parameters. Use `wiz-execute` to run the read. If access expired or
+was revoked, ask the owner to run `hedge mcp-gateway sign-in wiz` on the hub.
+
 ## What this pack does for you
 
 A Wiz threat alert comes in. You give its link to an agent. It reads the

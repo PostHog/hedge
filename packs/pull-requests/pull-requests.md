@@ -2,6 +2,12 @@
 
 The workflow that the mode skills and the delivery path in `ship-it` follow.
 
+## Mode selection
+
+Only the user switches modes. For an explicit switch, ask "Which mode should thread <id> run in?" with the question tool and record the choice as `hedge mode --help` says. Skip the switch when the requested mode already comes from a grant of this thread or its parent. Follow the mode that `hedge mode set` prints. On refusal, follow the printed instructions. If it says `Not recorded`, ask again once the hub answers. Never reuse that answer. If no next step is given, stop and report the unconfirmed mode.
+
+Replace the tracking issue's mode label with the one from `hedge mode show`. A child inherits a thread grant. A side fix, independent thread or child without a thread grant takes its most specific repository grant, otherwise Supervised. Check `hedge mode show --repo <owner/name>` before dispatch and pass the resulting mode and label.
+
 ## Steps
 
 1. Build it test-first with the `tdd` skill. Pick the test seams yourself and name them in the pull request description. Before the draft, follow **Design pass** in `PANEL.md` of `qa-swarm`. Use its **Combined design check** when that section exists and all its conditions hold. Otherwise run the separate pass and fix what holds.
@@ -16,6 +22,10 @@ With `pull-requests.gateOnCandidate` on, batch, then gate. After a review round,
 Decide or ask me about the review level and each proof gap, as the thread's mode says; `hedge decision record --mark 🤖` refuses where the mode asks me. `hedge proof review --help` sets each level's read cap; no agent read runs past it. Never close and recreate a pull request or split a small fix into a stack to reset a spent read budget. The mode's skill says what else comes to me. Send me `hedge decision report` when the work is done: its Decisions list and its end table.
 
 Show me a comment before you post it as `pull-requests.commentApproval` says: `people` for comments that a person reads, `all` for every comment, `none` for no comment. This setting replaces the approval rule of `leaving-pr-comments`.
+
+## Review decisions
+
+Follow `hedge proof respond --help` for triage and `hedge proof review --help` for the current limits. In Auto and Full, set a higher level when step 3 requires it with `hedge proof level set <level> --reason '<why>'`. Do not solicit overrides. At the cap, follow the refusal. Cut scope, revert unread work or record eligible non-blocking issues. In Full, take a permitted closing read only after committing and answering every blocker, before pushing. If a blocker remains, follow the refusal for closing and filing a follow-up. In Auto, hold the PR and report the blocker.
 
 ## Who reviews
 

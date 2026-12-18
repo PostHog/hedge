@@ -1,6 +1,6 @@
 ---
 name: add-hedge-machine
-description: Add another machine to the person's Hedge, or place their hub. Use when the person wants another machine, node, or hub in their Hedge.
+description: Join a machine to Hedge or place the hub. Use the relevant devbox skill for template repairs.
 ---
 
 # Add a Hedge machine
