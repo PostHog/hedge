@@ -213,9 +213,16 @@ the PR or its repository. --recheck asks GitHub again after you change the repos
     },
   },
   receipt: {
-    usage: "receipt [--not-checked <item>]... | receipt --comment <url>",
-    summary: `Write the PR's public-safe proof receipt into its body, and publish the full receipt when a pack offers a
-publisher. The block sits at the end of the section under the heading the setting pull-requests.receiptHeading names,
+    usage: "receipt [--github | --walkthrough | --body-only] [--not-checked <item>]... | receipt --comment <url>",
+    summary: `Write the PR's public-safe proof receipt into its body. --github also publishes a Markdown Proof ledger
+in the PR's Artifacts tab. --walkthrough includes the ledger and adds an interactive HTML Walkthrough. Both use
+the tested commit and skip the pack publisher. The choice stays with this PR in this proof store. After merge,
+run gate --landed and receipt again on the same head to compare review with deployment evidence. Without a
+GitHub selection, a pack can publish the full receipt. --body-only updates the guarded PR body without uploading
+to any publisher. It stays in effect for this PR in this store until --github or --walkthrough is selected.
+Upgrade all receipt writers first. Older clients ignore this choice and may still publish the full receipt.
+Run one writer at a time. A format change cannot cancel a publication already in progress.
+The block sits at the end of the section under the heading the setting pull-requests.receiptHeading names,
 or with that heading at the end of the body. Only a # heading that GitHub shows at the top level of the body starts
 or ends that section, never an underlined one. When the setting changes, the next run moves the block,
 unless taking it out would join the lists or code blocks around it: then it stays and takes the new heading. Once the gate passed at HEAD, it starts with a **Merge card** line: the
@@ -247,10 +254,12 @@ without a caption or a published URL, which hedge proof publish gives it. Exit 0
 fails, or the page is still over the budget; 2 when the guard refuses a field; 3 when the decision ledger cannot be read. --comment records a comment you
 posted on the PR as its receipt instead: GitHub must show the comment on this PR. hedge proof gate --json and hedge
 decision report link the receipt.`,
-    examples: ["hedge proof receipt --not-checked 'Safari' --not-checked 'the mobile layout'", "hedge proof receipt", "hedge proof receipt --comment https://github.com/owner/name/pull/7#issuecomment-1"],
-    options: ["--comment"], repeatable: ["--not-checked"],
-    run: async ({ options, lists }, identity, context) => {
-      if (!options.has("--comment")) return runReceipt(identity(), lists.get("--not-checked"), context);
+    examples: ["hedge proof receipt --github --not-checked 'Safari' --not-checked 'the mobile layout'", "hedge proof receipt --walkthrough", "hedge proof receipt", "hedge proof receipt --comment https://github.com/owner/name/pull/7#issuecomment-1"],
+    options: ["--comment"], flags: ["--github", "--walkthrough", "--body-only"], repeatable: ["--not-checked"],
+    run: async ({ options, lists, flags }, identity, context) => {
+      if (flags.size > 1) throw usageError("receipt", "Choose one receipt format");
+      if (!options.has("--comment")) return runReceipt(identity(), lists.get("--not-checked"), context, flags);
+      if (flags.size) throw usageError("receipt", "Pass --comment or a GitHub artifact option, not both");
       if (lists.has("--not-checked")) throw usageError("receipt", "Pass --comment or --not-checked, not both");
       const url = required(options, "--comment", "receipt");
       const comment = readComment(url, context.run);

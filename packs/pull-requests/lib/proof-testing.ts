@@ -87,6 +87,27 @@ base=main; [ -f "${github}/base" ] && read -r base < "${github}/base"
 if [ -f "${github}/base-sha" ]; then read -r basesha < "${github}/base-sha"; else basesha=\\"$(git -C "${repository}" rev-parse refs/remotes/origin/main 2>/dev/null)\\"; fi
 body='${JSON.stringify(`Adds the greeting.\n\n${graded("non-critical", "medium")}`)}'; [ -f "${github}/body" ] && body=$(cat "${github}/body")
 case "$*" in
+  "api user --jq .id") echo "\${HEDGE_TEST_ACTOR:-17}"; exit 0;;
+  "api repos/example/product/pulls/42/artifacts?commit_oid=all&per_page=100 --paginate --slurp")
+    [ -f "${github}/artifacts-error" ] && exit 1
+    if [ -f "${github}/artifacts" ]; then jq -s '[group_by(.name,.creator.id) | map(last)]' "${github}/artifacts"; else echo '[[]]'; fi
+    exit 0;;
+  "api repos/example/product/pulls/42/artifacts/"*" --method PUT --silent --input "*)
+    artifact=\${2##*/}
+    if [ "$artifact" = "Walkthrough" ] && [ -f "${github}/tour-error" ]; then cat "${github}/tour-error" >&2; exit 1; fi
+    if [ "$artifact" = "Walkthrough" ] && [ "$HEDGE_TEST_EDIT" = yes ]; then
+      jq -c 'select(.type=="generic") | .body="edited" | .updated_by_actor.id=18' "${github}/artifacts" > "${github}/edit"
+      cat "${github}/edit" >> "${github}/artifacts"
+    fi
+    jq -c --arg name "$artifact" '. + {name: ($name | gsub("%20";" ")), number: (if .type == "generic" then 4 else 5 end), id: 299977, creator: {id:17}, updated_by_actor: {id:17}, created_at: "2026-12-14T19:42:00Z", updated_at: "2026-12-14T19:42:00Z"}' "$7" >> "${github}/artifacts"
+    if [ "$artifact" = "Proof%20ledger" ]; then
+      [ "$HEDGE_TEST_MERGE" = yes ] && touch "${github}/merged-42"
+      if [ "$HEDGE_TEST_OTHER" = yes ]; then
+        jq -c 'select(.creator.id==17) | .creator.id=19 | .number=9' "${github}/artifacts" > "${github}/other"
+        cat "${github}/other" >> "${github}/artifacts"
+      fi
+    fi
+    exit 0;;
   "api graphql "*)
     case "$*" in *"reviewThreads(first: 50, after: "*"-f owner="[Ee]xample" -f repo="[Pp]roduct" -F number="[0-9]*) ;; *) echo "gh: the fake serves the review threads of example/product only" >&2; exit 1;; esac
     all="$*"; n=\${all##*-F number=}; n=\${n%%[!0-9]*}
@@ -215,7 +236,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
     writeFileSync(join(github, "events"), JSON.stringify([{ event: "labeled", created_at: opened }, ...ready.map((at) => ({ event: "ready_for_review", created_at: at }))]));
   };
   const githubBody = (number = 42) => JSON.parse(readFileSync(join(github, existsSync(join(github, `body-${number}`)) ? `body-${number}` : "body"), "utf8")) as string;
-  const githubFault = (fault: "patch-error" | "patch-mangle" | "attach-error" | "attach-drop" | "comment-read-error", text: string | undefined) => text === undefined ? rmSync(join(github, fault), { force: true }) : writeFileSync(join(github, fault), text);
+  const githubFault = (fault: "patch-error" | "patch-mangle" | "attach-error" | "attach-drop" | "comment-read-error" | "artifacts-error" | "tour-error", text: string | undefined) => text === undefined ? rmSync(join(github, fault), { force: true }) : writeFileSync(join(github, fault), text);
   const reviewThreads = (threads: ReviewThread[] | { error: string }, number = 42) => {
     rmSync(join(github, "threads-error"), { force: true });
     if ("error" in threads) return writeFileSync(join(github, "threads-error"), threads.error);
@@ -233,6 +254,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   };
   const checksError = (kind: "check-runs" | "statuses", error: string) => writeFileSync(join(github, `${kind}-error`), error);
   const githubCalls = () => readFileSync(join(github, "calls"), "utf8").trim().split("\n");
+  const artifacts = () => existsSync(join(github, "artifacts")) ? readFileSync(join(github, "artifacts"), "utf8").trim().split("\n").map(line => JSON.parse(line) as { name: string; type: string; commit_oid: string; body: string }) : [];
   ci([{ name: "test", bucket: "pass" }]);
   mkdirSync(join(home, ".agents/guides"), { recursive: true });
   writeFileSync(join(home, ".agents/guides/coding-standards.md"), rubric);
@@ -307,7 +329,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   const decide = (...args: string[]) => decideIn(repository, ...args);
   const pullRequest = join(home, ".local/state/hedge/proof/example/product/42");
   await seedRepository(repository);
-  return { home, repository, pullRequest, env, git, commit, advanceBase, hedge, hedgeIn, hedgeAs, ci, statuses, githubApp, required, pullRequestState, stackedOn, timeline, githubHead, githubCalls, rateLimit, checksError, githubBody, githubFault, githubComment, githubComments, reviewThreads, whileGithubReadsPull, clock, say, choose, chooseGap, reader, t3, panel, hub, pendingCards, decide, decideIn, startTimes, deadlines };
+  return { home, repository, pullRequest, env, git, commit, advanceBase, hedge, hedgeIn, hedgeAs, ci, statuses, githubApp, required, pullRequestState, stackedOn, timeline, githubHead, githubCalls, artifacts, rateLimit, checksError, githubBody, githubFault, githubComment, githubComments, reviewThreads, whileGithubReadsPull, clock, say, choose, chooseGap, reader, t3, panel, hub, pendingCards, decide, decideIn, startTimes, deadlines };
 }
 
 export type Checkout = Awaited<ReturnType<typeof checkout>>;
