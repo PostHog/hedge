@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
 import { quotaLine, quotaWatch } from "./quota.ts";
 
 const quota = "API Error: 429 Too Many Requests\n";
@@ -49,4 +49,28 @@ test("a reconnect line is quota only when it names quota or follows a quota line
   spent.stderr.observe(quota + "ERROR: Reconnecting... 1/5\n");
   await nextTick();
   expect(spent.stalls).toEqual(["ERROR: Reconnecting... 1/5"]);
+});
+
+test("one line that says Codex spent its retries on quota starts the grace, and output after it cancels the grace", () => {
+  jest.useFakeTimers();
+  try {
+    const spent = "Reconnecting... 1/5 (exceeded retry limit, last status: 429 Too Many Requests)\n";
+    const stalls: string[] = [];
+    const waiting = quotaWatch(1_000, (line) => stalls.push(line));
+    waiting.stream().observe(spent);
+    jest.advanceTimersByTime(1_000);
+    expect(stalls).toEqual(["Reconnecting... 1/5 (exceeded retry limit, last status: 429 Too Many Requests)"]);
+
+    const recovered: string[] = [];
+    const recovering = quotaWatch(1_000, (line) => recovered.push(line));
+    const stdout = recovering.stream();
+    stdout.observe(spent);
+    jest.advanceTimersByTime(999);
+    stdout.observe("reading the diff\n");
+    jest.advanceTimersByTime(1_000);
+    expect(recovered).toEqual([]);
+    expect(recovering.waiting()).toBeUndefined();
+  } finally {
+    jest.useRealTimers();
+  }
 });

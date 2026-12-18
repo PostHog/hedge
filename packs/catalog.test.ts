@@ -24,11 +24,26 @@ const workflowFields = ["id", "name", "sentence", "needs", "requires", "default"
 
 describe("the catalog", () => {
   test("an upgrade is pending while the profile's revision is behind and Base turns on a part it lacks, with Memory apart", () => {
-    expect(pendingUpgrade({ packs: ["pull-requests", "security"] })).toEqual({ revision: packCatalog.revision, adds: ["orchestration", "communication"], memory: true });
-    expect(pendingUpgrade({ packs: ["pull-requests", "orchestration", "communication"] })).toEqual({ revision: packCatalog.revision, adds: [], memory: true });
-    expect(pendingUpgrade({ packs: ["pull-requests", "orchestration", "communication", "memory"] })).toBeUndefined();
+    expect(pendingUpgrade({ packs: ["pull-requests", "security"] })).toEqual({ revision: packCatalog.revision, adds: ["orchestration", "communication", "guards"], memory: true });
+    expect(pendingUpgrade({ packs: ["pull-requests", "orchestration", "communication", "guards"] })).toEqual({ revision: packCatalog.revision, adds: [], memory: true });
+    expect(pendingUpgrade({ packs: ["pull-requests", "orchestration", "communication", "memory", "guards"] })).toBeUndefined();
     expect(pendingUpgrade({ packs: ["pull-requests"], catalog: packCatalog.revision })).toBeUndefined();
-    expect(pendingUpgrade({ packs: ["old-name"] }, (name) => (name === "old-name" ? "orchestration" : name))?.adds).toEqual(["pull-requests", "communication"]);
+    expect(pendingUpgrade({ packs: ["old-name"] }, (name) => (name === "old-name" ? "orchestration" : name))?.adds).toEqual(["pull-requests", "communication", "guards"]);
+  });
+
+  test("a profile that answered the first catalog is asked only about Guards, which joined Base after it, and keeps every part it left off", () => {
+    const firstBase = ["pull-requests", "orchestration", "communication", "memory"];
+    expect(pendingUpgrade({ packs: firstBase, catalog: 1 })).toEqual({ revision: 2, adds: ["guards"], memory: false });
+    expect(pendingUpgrade({ packs: ["pull-requests"], catalog: 1 })).toEqual({ revision: 2, adds: ["guards"], memory: false });
+    expect(pendingUpgrade({ packs: [...firstBase, "guards"], catalog: 1 })).toBeUndefined();
+    expect(pendingUpgrade({ packs: ["pull-requests", "guards"], catalog: 1 })).toBeUndefined();
+    expect(pendingUpgrade({ packs: firstBase, catalog: 2 })).toBeUndefined();
+  });
+
+  test("the Starter and Everyday presets turn on Guards with the rest of their parts", () => {
+    expect(packCatalog.presets.starter!.parts).toEqual(["pull-requests", "guards"]);
+    expect(packCatalog.presets.everyday!.parts).toEqual(["pull-requests", "orchestration", "communication", "memory", "guards"]);
+    expect(packCatalog.presets.everything!.parts).toContain("guards");
   });
 
   test("every pack says what it adds to a day and what it costs", () => {
@@ -98,8 +113,9 @@ describe("the catalog", () => {
   test("turns on the recommended default workflows, and names the need that holds one back", () => {
     const plan = resolveEngine([engine, ...skillSources(temp.make("skills-"), engine)], { packs: defaultParts(), workflows: {} }, devbox);
     const state = (id: string) => plan.workflows.find((workflow) => workflow.id === id);
-    expect(defaultParts()).toEqual(["pull-requests", "orchestration", "communication", "memory"]);
-    expect(["maps", "side-threads", "voice", "updates"].map((id) => state(id)?.active)).toEqual([true, true, true, true]);
+    expect(defaultParts()).toEqual(["pull-requests", "orchestration", "communication", "memory", "guards"]);
+    expect(["maps", "side-threads", "voice", "updates", "shell-guards", "package-age"].map((id) => state(id)?.active)).toEqual([true, true, true, true, true, true]);
+    expect(["merge-gate", "git-allowlist", "oom-survival", "gh-stack"].map((id) => state(id)?.active)).toEqual([false, false, false, false]);
     expect(state("previews")).toMatchObject({ active: false, reason: "needs coder" });
   });
 });

@@ -100,6 +100,7 @@ test("after the closing read, a blocker it finds ends the PR without the user: n
 
   const refused = await refusal(pr.hedge("review", "--scope", "final", "--base", closing));
 
+  expect(refused).toContain("Triage each finding by this rule:\n- Fix only a blocker or major");
   expect(refused).toContain(`${spent}, and no read checks the production changes since ${closing.slice(0, 7)}. No agent read runs past the cap in mode full (hedge mode show). ${closingSpent}.`);
   expect(refused).toContain(endWithoutUser);
   expect(refused).toContain("says the work goes on by reopening this PR, never by a new one");
@@ -123,6 +124,7 @@ test("an unanswered blocker gets no closing read, and the refusal says how to ea
   const refused = await refusal(pr.hedge(...next));
 
   expect(refused).toStartWith(spent);
+  expect(refused).toContain("Triage each finding by this rule:\n- Fix only a blocker or major");
   expect(refused).toContain(`. ${retry}: a final read that hedge runs to check the fixes of the latest read's blockers.`);
   expect(refused).toContain(`answer each blocker with hedge proof respond, "<n>. fixed in <sha>: <how>", or "<n>. rejected: <why>" when its trigger does not hold, then run this command again on that commit, before you push it.`);
   expect(refused).not.toContain(capCard);
@@ -185,14 +187,11 @@ test("mode auto gets no closing read", async () => {
   expect((await pr.hedge("review", "--help")).output).toContain("Mode full alone gets one closing read past the cap");
 });
 
-test.each([
-  ["review-start", ["review-start", "--scope", "final"]],
-  ["a panel", ["review", "--lens", "correctness", "--scope", "final"]],
-])("%s never takes the closing read", async (_, command) => {
+test("review-start never takes the closing read", async () => {
   const { pr, read } = await spentOnBlocker("full");
   await respond(pr, "final-1", "fixed: the greeting names the member");
 
-  const refused = await refusal(pr.hedge(...command, "--base", read));
+  const refused = await refusal(pr.hedge("review-start", "--scope", "final", "--base", read));
 
   expect(refused).toContain("No closing read runs: only a final read that hedge runs, hedge proof review --scope final, takes the closing read.");
 });

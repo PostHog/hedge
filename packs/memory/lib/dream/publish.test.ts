@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { git, gitEnv, template, tempDirs } from "../../../../src/testing/git.ts";
 import { writeHome } from "../../../hub/lib/testing.ts";
@@ -329,6 +329,59 @@ test("publish pushes the commit it checked, not one made in the worktree after t
   expect(mainOf(home, "rev-parse", "main")).toBe(checked);
   expect(printed).toEqual([`Hedge dream: pushed ${checked.slice(0, 7)} to main. Kept the worktree ${worktree}: it has commits after ${checked.slice(0, 7)}.`]);
   expect(git(worktree, "log", "-1", "--format=%s")).toBe("Change: late");
+});
+
+test("publish leaves a worktree outside ~/dev/dream, and keeps a dream worktree that holds an ignored file", async () => {
+  const { home, checkout, worktree, io } = await dreamWorktree();
+  const other = join(home, "notes-draft");
+  git(checkout, "worktree", "add", "-q", other, "-b", "draft", "origin/main");
+  commit(other, "Change: other", { "memory/tech/other.md": note("other") });
+  const first = io();
+
+  expect(await dreamCommand(["publish", other], first.io)).toBe(0);
+
+  expect(first.printed).toEqual([`Hedge dream: pushed ${git(other, "rev-parse", "--short", "HEAD")} to main.`]);
+  expect(existsSync(other)).toBe(true);
+  writeHome(join(checkout, ".git/info"), { exclude: "*.draft\n" });
+  writeHome(worktree, { "memory/tech/rule.draft": "unpublished\n" });
+  const second = io();
+
+  expect(await dreamCommand(["publish", worktree], second.io)).toBe(0);
+
+  expect(second.printed).toEqual([`Hedge dream: nothing to publish. Kept the worktree ${worktree}: it holds ignored files: memory/tech/rule.draft.`]);
+  expect(readFileSync(join(worktree, "memory/tech/rule.draft"), "utf8")).toBe("unpublished\n");
+});
+
+test("publish leaves a worktree that a link under ~/dev/dream points to", async () => {
+  const { home, checkout, io } = await dreamWorktree();
+  const other = join(home, "notes-draft");
+  git(checkout, "worktree", "add", "-q", other, "-b", "draft", "origin/main");
+  commit(other, "Change: other", { "memory/tech/other.md": note("other") });
+  const link = join(home, "dev/dream/2026-11-06");
+  symlinkSync(other, link);
+  const { io: dream, printed } = io();
+
+  expect(await dreamCommand(["publish", link], dream)).toBe(0);
+
+  expect(printed).toEqual([`Hedge dream: pushed ${git(other, "rev-parse", "--short", "HEAD")} to main.`]);
+  expect(existsSync(join(other, "memory/tech/other.md"))).toBe(true);
+});
+
+test("publish removes a dream worktree named by its real path when ~/dev is a link to another volume", async () => {
+  const { home, checkout, io } = await dreamWorktree();
+  const volume = join(home, "volume/dev");
+  mkdirSync(join(home, "volume"));
+  renameSync(join(home, "dev"), volume);
+  symlinkSync(volume, join(home, "dev"));
+  const worktree = join(volume, "dream/2026-11-05");
+  git(checkout, "worktree", "repair", worktree);
+  commit(worktree, "Change: new", { "memory/tech/new.md": note("new") });
+  const { io: dream, printed } = io();
+
+  expect(await dreamCommand(["publish", worktree], dream)).toBe(0);
+
+  expect(printed).toEqual([`Hedge dream: pushed ${mainOf(home, "rev-parse", "--short", "main")} to main. Removed the worktree ${worktree}.`]);
+  expect(existsSync(worktree)).toBe(false);
 });
 
 test("publish accepts memory.subtree with a trailing slash, as the memory sync does", async () => {

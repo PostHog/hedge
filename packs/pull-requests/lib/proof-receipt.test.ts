@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { acceptGap, answerFixed, checkout, cleanFixtures, fakeModel, graded, noDecisions, hubAt, inMode, productionMajor, reviewHead, reviewHeadFixed, verdict, type Checkout } from "./proof-testing.ts";
 
@@ -49,6 +49,268 @@ async function provedPr(review: (pr: Checkout) => Promise<unknown> = reviewHead)
 }
 
 const short = (commit: string) => commit.slice(0, 7);
+
+test("a code tour links to this revision and escapes the author's text", async () => {
+  const pr = await checkout();
+  const first = await pr.commit("feature.txt", "first\n");
+  const source = `https://github.com/example/product/blob/${first}/feature.txt#L1`;
+  pr.pullRequestState({ body: `## Problem\n\nNever echo \`<img src=x>\`.\n\n## Flow\n\n- Receive → Queue → Send\n- Retry → Reuse receipt\n\n## Changes\n\n[Another branch](https://github.com/example/product/blob/${first}/../main/a)\n\n[Review this line](${source})\n\n${template}` });
+  expect((await pr.hedge("receipt", "--walkthrough", "--not-checked", "Original branch")).code).toBe(0);
+  const page = pr.artifacts().at(-1)!.body;
+  expect(page).toContain(`href="${source}"`);
+  expect(page).not.toContain("/../main/");
+  expect(page).toContain("&lt;img src=x&gt;");
+  expect(page).not.toContain("<img");
+  expect(page).toContain("<span>Queue</span>");
+  expect(page).toContain('<summary>Retry</summary>');
+});
+
+test("a walkthrough ignores quoted headings, text and code links without losing the surrounding section", async () => {
+  const pr = await checkout();
+  const commit = await pr.commit("feature.txt", "first\n");
+  const source = `https://github.com/example/product/blob/${commit}/feature.txt`;
+  pr.pullRequestState({ body: `## Problem
+
+First symptom. \`<link0>\`
+
+> ## Changes
+>
+> - [Quoted example](${source}#L1)
+>   with a continuation.
+
+Second symptom.
+
+## Changes
+
+- [Actual fix](${source}#L2)
+
+${template}` });
+  expect((await pr.hedge("receipt", "--walkthrough")).code).toBe(0);
+  const page = pr.artifacts().at(-1)!.body;
+  expect(page).toContain("First symptom. &lt;link0&gt; Second symptom.");
+  expect(page).not.toContain("Quoted example");
+  expect(page).not.toContain("with a continuation");
+  expect(page).not.toContain(`${source}#L1`);
+  expect(page).toContain(`href="${source}#L2"`);
+  expect(page).toContain("<b>1</b><span>Actual fix</span>");
+});
+
+test("a walkthrough keeps nested headings in their parent section until a peer or higher heading", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "first\n");
+  pr.pullRequestState({ body: `## Problem
+
+### Changes
+Retries lost the sender.
+
+## Changes
+
+### API
+- Keep the original sender.
+
+### UI
+- Show the sender.
+
+## Notes
+Internal draft.
+
+### Flow
+#### Retry
+- Retry → Restore sender
+
+# Appendix
+- Ignore → Appendix
+
+${template}` });
+  const run = await pr.hedge("receipt", "--walkthrough");
+  expect(run.code, run.output).toBe(0);
+  const page = pr.artifacts().at(-1)!.body;
+  expect(page).toContain("<p>Retries lost the sender.");
+  expect(page).toContain("<b>1</b><span>Keep the original sender.</span>");
+  expect(page).toContain("<b>2</b><span>Show the sender.</span>");
+  expect(page).not.toContain("Internal draft.");
+  expect(page).toContain("<span>Restore sender</span>");
+  expect(page).not.toContain("Appendix");
+});
+
+test("a walkthrough keeps linked words in the explanation and path", async () => {
+  const pr = await checkout();
+  const commit = await pr.commit("feature.txt", "first\n");
+  const url = `https://github.com/example/product/blob/${commit}/feature.txt`;
+  pr.pullRequestState({ body: `## Problem\n\nThe [queue](${url}#L1) stalls.\n\n## Changes\n\n[Resume](${url}#L2) delivery.\n\n## Flow\n\n- [Retry](${url}#L3) → [Send](${url}#L4)\n\n${template}` });
+  const run = await pr.hedge("receipt", "--walkthrough");
+  expect(run.code, run.output).toBe(0);
+  const page = pr.artifacts().at(-1)!.body;
+  expect(page).toContain("The queue stalls.");
+  expect(page).toContain("Resume delivery.");
+  expect(page).toContain("<summary>Retry</summary>");
+  expect(page).toContain("<span>Send</span>");
+});
+
+test("a walkthrough never carries review evidence across a push", async () => {
+  const pr = await checkout();
+  const first = await pr.commit("feature.txt", "first\n");
+  const source = `https://github.com/example/product/blob/${first}/feature.txt#L1`;
+  pr.pullRequestState({ body: `[Review this line](${source})\n\n${template}` });
+  expect((await pr.hedge("receipt", "--walkthrough", "--not-checked", "Original branch")).code).toBe(0);
+  const next = await pr.commit("feature.txt", "second\n");
+  pr.pullRequestState({ merged: true });
+  expect((await pr.hedge("receipt", "--not-checked", "New branch")).code).toBe(0);
+  const later = pr.artifacts().at(-1)!;
+  expect(later.commit_oid).toBe(next);
+  expect(later.body).toContain("No pre-merge receipt");
+  expect(later.body).not.toContain("Original branch");
+  expect(later.body).not.toContain(source);
+});
+
+test("a partial upload retries only the walkthrough", async () => {
+  const { pr, head } = await provedPr();
+  pr.githubFault("tour-error", "gh: rate limit exceeded (HTTP 429)");
+  const failed = await pr.hedge("receipt", "--walkthrough");
+  expect(failed.code).toBe(1);
+  expect(failed.output).toContain("rate limit exceeded (HTTP 429)");
+  expect(pr.githubBody()).toBe(template);
+  pr.githubFault("tour-error", undefined);
+  expect((await pr.hedge("receipt")).code).toBe(0);
+  expect(pr.artifacts().map(doc => doc.name)).toEqual(["Proof ledger", "Walkthrough"]);
+  expect(pr.artifacts()[1]!.body).toContain(`href="https://github.com/example/product/commit/${head}"`);
+  expect(pr.artifacts()[1]!.body).not.toContain("48,213");
+  expect((await pr.hedge("gate", "--json")).output).toContain("https://github.com/example/product/pull/42/artifacts/4");
+});
+
+test("the GitHub receipt refuses a different publisher after a push", async () => {
+  const { pr } = await provedPr();
+  expect((await pr.hedge("receipt", "--walkthrough")).code).toBe(0);
+  await pr.commit("feature.txt", "updated\n");
+  pr.env.HEDGE_TEST_ACTOR = "19";
+  expect((await pr.hedge("receipt")).output).toContain("Check its publisher");
+  expect(pr.artifacts()).toHaveLength(2);
+});
+
+test("a second creator's ledger does not prevent this publisher from updating its own", async () => {
+  const { pr } = await provedPr();
+  pr.env.HEDGE_TEST_OTHER = "yes";
+  expect((await pr.hedge("receipt", "--github")).code).toBe(0);
+  expect((await pr.hedge("receipt", "--not-checked", "Tablet")).code).toBe(0);
+  expect(pr.githubBody()).toContain("Tablet");
+  expect(pr.githubBody()).toContain("/artifacts/4)");
+});
+
+test("a ledger changed during walkthrough publication leaves the PR untouched", async () => {
+  const { pr } = await provedPr();
+  pr.env.HEDGE_TEST_EDIT = "yes";
+  expect((await pr.hedge("receipt", "--walkthrough")).code).toBe(1);
+  expect(pr.githubBody()).toBe(template);
+});
+
+test("a merge between uploads keeps the already published review", async () => {
+  const { pr } = await provedPr();
+  pr.env.HEDGE_TEST_MERGE = "yes";
+  expect((await pr.hedge("receipt", "--walkthrough", "--not-checked", "Tablet")).code).toBe(1);
+  expect((await pr.hedge("receipt", "--not-checked", "Desktop")).code).toBe(0);
+  expect(pr.artifacts().at(-1)!.body).toContain("Tablet");
+});
+
+test("body-only mode keeps the receipt current when the preview is unavailable", async () => {
+  const { pr } = await provedPr();
+  const external = publisher(pr);
+  pr.githubFault("artifacts-error", "unavailable");
+  expect((await pr.hedge("receipt", "--github")).code).toBe(1);
+  expect((await pr.hedge("receipt", "--body-only")).code).toBe(0);
+  expect((await pr.hedge("receipt", "--not-checked", "Touch")).code).toBe(0);
+  expect(pr.githubBody()).toContain("Touch");
+  expect(pr.githubBody()).not.toContain("/artifacts/");
+  expect(external.requests()).toHaveLength(0);
+});
+
+test("an alternate spelling of the proof directory cannot reset body-only mode", async () => {
+  const { pr } = await provedPr();
+  const external = publisher(pr);
+  const alternate = join(pr.pullRequest, "../..", "Product", "42");
+  mkdirSync(join(alternate, ".."), { recursive: true });
+  renameSync(pr.pullRequest, alternate);
+  expect((await pr.hedge("receipt", "--body-only")).code).toBe(0);
+  mkdirSync(pr.pullRequest, { recursive: true });
+  expect((await pr.hedge("receipt")).code).toBe(0);
+  expect(external.requests()).toHaveLength(0);
+});
+
+test("the walkthrough preserves failure markers in recorded evidence", async () => {
+  const { pr } = await provedPr();
+  await pr.hedge("save", "--kind", "live-run", "--ran", "Read the receipt", "--result", "❌ Verified");
+  expect((await pr.hedge("receipt", "--walkthrough")).code).toBe(0);
+  expect(pr.artifacts().at(-1)!.body).toContain("❌ Verified");
+});
+
+test("an unavailable preview leaves the ledger on disk without a link, a PR edit, or a fallback upload", async () => {
+  const { pr } = await provedPr();
+  const external = publisher(pr);
+  pr.githubFault("artifacts-error", "unavailable");
+  const failure = await pr.hedge("receipt", "--github");
+  expect(failure.code).toBe(1);
+  expect(failure.output).toContain("Cannot read PR artifacts");
+  const file = /^Proof ledger: (.*\.md)$/m.exec(failure.output)![1]!;
+  expect(readFileSync(file, "utf8")).toContain("Delivered in one attempt");
+  expect(pr.githubBody()).toBe(template);
+  expect(pr.artifacts()).toEqual([]);
+  expect(external.requests()).toEqual([]);
+  pr.githubFault("artifacts-error", undefined);
+  expect((await pr.hedge("receipt")).code).toBe(0);
+  expect(pr.artifacts()).toHaveLength(1);
+});
+
+test("the GitHub walkthrough keeps the review beside observed post-merge proof, without treating a merge as a deploy", async () => {
+  const pr = await checkout();
+  const head = await pr.commit("feature.txt", "show a greeting\n");
+  pr.pullRequestState({ body: template.replace("## Testing", "## Changes\n\nKeep the sender.\n\n<!-- private hint -->\n\n## Testing") });
+  await pr.hedge("require", "--kinds", "post-deploy-watch");
+  await reviewHead(pr);
+  expect((await pr.hedge("receipt", "--walkthrough", "--not-checked", "Mobile")).code).toBe(0);
+  const html = pr.artifacts()[1]!;
+  expect(html).toMatchObject({ type: "embedded_html", name: "Walkthrough", commit_oid: head });
+  expect(html.body).toContain("Senders were lost.");
+  expect(html.body).toContain("Keep the sender.");
+  expect(html.body).not.toContain("private hint");
+  expect(html.body).toContain("pending until the PR lands");
+  expect(pr.githubBody()).toContain("[Walkthrough](https://github.com/example/product/pull/42/artifacts/5)");
+  pr.pullRequestState({ merged: true });
+  expect((await pr.hedge("receipt", "--github")).code).toBe(0);
+  expect(pr.artifacts().at(-2)!.body).toContain("| post-deploy-watch | no evidence | missing |");
+  expect(pr.artifacts().at(-1)!.name).toBe("Walkthrough");
+  writeFileSync(join(pr.repository, "watch.log"), "observed\n");
+  await pr.hedge("save", "--kind", "post-deploy-watch", "--ran", "Checked the rollout", "--result", "Greeting visible", "watch.log");
+  expect((await pr.hedge("receipt", "--not-checked", "Tablet")).code).toBe(0);
+  const [ledger, tour] = pr.artifacts().slice(-2);
+  for (const report of [ledger, tour]) {
+    expect(report!.body).toContain("At review");
+    expect(report!.body).toContain("Mobile");
+    expect(report!.body).toContain("After merge");
+    expect(report!.body).toContain("Greeting visible");
+    expect(report!.body).toContain("Tablet");
+  }
+  expect(tour!.body).toContain("<details");
+  expect(tour!.body).toContain("2026-10-25");
+});
+
+test("GitHub publishes only the public proof at the tested commit and repairs a missed body edit without another version", async () => {
+  const { pr, head, older } = await provedPr();
+  const external = publisher(pr);
+  pr.githubFault("patch-error", "write failed");
+  await expect(pr.hedge("receipt", "--github", "--not-checked", "Safari")).rejects.toThrow("write failed");
+  expect(pr.artifacts()).toHaveLength(1);
+  const ledger = pr.artifacts()[0]!;
+  expect(ledger).toMatchObject({ name: "Proof ledger", type: "generic", commit_oid: head });
+  expect(ledger.body).toContain("Delivered in one attempt");
+  expect(ledger.body).toContain(short(older));
+  expect(ledger.body).toContain("Safari");
+  expect(ledger.body).not.toContain("48,213");
+  pr.githubFault("patch-error", undefined);
+  expect((await pr.hedge("receipt")).code).toBe(0);
+  expect(pr.githubBody()).toContain("https://github.com/example/product/pull/42/artifacts/4");
+  expect((await pr.hedge("receipt")).output).toContain("receipt current");
+  expect(pr.artifacts()).toHaveLength(1);
+  expect(external.requests()).toEqual([]);
+});
 
 async function reviewAgain(pr: Checkout, round: number, reviewer = "gpt-6.1-sol", findings = "No findings.\n") {
   pr.choose("Run one more round");

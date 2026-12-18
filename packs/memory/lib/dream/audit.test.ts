@@ -237,6 +237,19 @@ test("prepare checks out a dream branch that outlived its worktree, so its commi
   expect(git(worktree, "log", "-1", "--format=%s")).toBe("Update: rule");
 });
 
+test("prepare refuses a ~/dev/dream/<date> folder that is not a worktree of the memory checkout", async () => {
+  const { home } = await hubWithSyncedNotes();
+  const analyst = async () => ({ taskType: "fix", findings: [] });
+  const folder = join(home, "dev/dream/2026-11-05");
+  writeHome(folder, { "MEMORY.md": "# Another repo\n" });
+  const { io, printed, said } = quietIo(home, { git: realGit, checker: () => checker().check, analyst: () => analyst });
+
+  expect(await dreamCommand(["prepare"], io)).toBe(1);
+
+  expect(printed).toEqual([]);
+  expect(said.at(-1)).toBe(`Hedge dream: prepare failed: ${folder} is not a worktree of the memory checkout ${join(home, ".agents/memory")}. Move it away, then prepare again.`);
+});
+
 test("prepare still prints the run and adds the worktree from the last fetched main when the audit fails, and says why", async () => {
   const { home, run } = await hubWithSyncedNotes();
   rmSync(join(home, "origin.git"), { recursive: true });

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { artFiles, emojiFiles, packGroups, videoFiles } from "../page/cast.ts";
+import { artFiles, emojiFiles, videoFiles } from "../page/cast.ts";
 import { captions, isBuilt, type BuiltLesson } from "../page/lessons.ts";
 import type { PageData, PagePack, PageSetting, SettingNeed } from "../page/model.ts";
 import { knownNames, lessonProblems, loadLessons, loadVoice } from "./lessons.ts";
@@ -10,7 +10,7 @@ import type { ChangelogEntry } from "../page/changelog.ts";
 import { site, type ArtSizes } from "../page/views.ts";
 import { engineSettings, loadPacks } from "../src/pack/manifest.ts";
 import type { Audience, LoadedPack, Need, PackManifest, PackSetting, Workflow } from "../src/pack/types.ts";
-import { defaultParts, hubParts, isHidden } from "../src/catalog.ts";
+import { catalogOrder, defaultParts, hubParts, isHidden, packCatalog } from "../src/catalog.ts";
 import { engineRepo, needsHubPacks } from "../src/setup/defaults.ts";
 import { packNamed } from "../src/pack/aliases.ts";
 import { asksAtSetup } from "../src/reconciler/resolve.ts";
@@ -59,7 +59,7 @@ export async function pageData({ audience, team = [] }: PageOptions): Promise<Pa
   const hubRooted = new Set([...needsHubPacks, ...[...engine, ...team].filter(runsOnHub).map((pack) => pack.manifest.name)]);
   const noteOn = (loaded: LoadedPack[], folder: string) => loaded.filter((pack) => existsSync(join(pack.dir, "SETUP.md"))).map((pack) => [pack.manifest.name, `${folder}/packs/${pack.manifest.name}/SETUP.md`]);
   const setupNotes: Record<string, string> = Object.fromEntries([...noteOn(engine, "~/.local/share/hedge/engine"), ...noteOn(team, "~/.local/share/hedge/sources/<source>")]);
-  const grouped = packGroups.flatMap((group) => group.packs);
+  const grouped = catalogOrder();
   const rank = (name: string) => (name === "base" ? -1 : grouped.includes(name) ? grouped.indexOf(name) : grouped.length);
   const packs = manifests.toSorted((left, right) => rank(left.name) - rank(right.name)).map((manifest) => pagePack(manifest, holds, [...needed(manifest.requires ?? [])].filter((name) => name !== manifest.name), manifest.name === "base", setupNotes[manifest.name], [...loaded.values()].filter(shown)));
   const used = new Set(packs.flatMap((pack) => pack.workflows.flatMap((workflow) => workflow.needs)));
@@ -85,7 +85,7 @@ function pagePack(manifest: PackManifest, holds: (need: Need) => boolean, requir
   ];
   return {
     name: manifest.name,
-    title: packTitle(manifest),
+    title: packCatalog.groups.find((group) => group.parts[0] === manifest.name)?.name ?? packTitle(manifest),
     summary: manifest.summary,
     ...(manifest.cost ? { cost: manifest.cost } : {}),
     ...(manifest.risk ? { risk: manifest.risk } : {}),

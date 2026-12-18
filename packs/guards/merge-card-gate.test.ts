@@ -20,7 +20,7 @@ const exact = mergeCardQuestion(ref, head, ["d-agent for live-run"]);
 const options = [{ label: "Merge", description: "Merge it" }, { label: "Keep it open", description: "Hold it" }];
 
 const gap = (id = "d-agent", pr = 9): LedgerEvent => ({ type: "decide", decision: { id, at: "2026-11-16T08:00:00Z", class: "proof-gap", mark: "🤖", question: `Accept the live-run gap? example/product#${pr}: no sandbox`, answer: "Accept the gap", rejected: "Keep the gap open", reason: "x", scope: { prs: [`example/product#${pr}`], kinds: ["live-run"] }, effect: "accept", where: { thread, machine: "hub" } } });
-const pass = (id = "d-agent", pr = 9, commit = head): LedgerEvent => ({ type: "gate", repository: "example/product", pr, commit, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: [id], seenGaps: [id] });
+const pass = (id = "d-agent", pr = 9, commit = head, base = "main"): LedgerEvent => ({ type: "gate", engineVersion: "gate-v1", base, repository: "example/product", pr, commit, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: [id], seenGaps: [id] });
 const card = (question: string, answer = "Merge"): LedgerEvent => ({ type: "decide", decision: { id: "c-card", at: "2026-11-16T10:00:00Z", class: "merge", mark: "👤", question, answer, scope: { prs: ["example/product#9"], condition: `${head}: merge card` }, where: { thread, message: "m-card", machine: "hub" } } });
 
 type Setup = { ledger?: LedgerEvent[]; pulls?: Record<number, Pull>; mode?: Mode; hubDown?: boolean; hang?: boolean; exempt?: string; words?: ThreadWord[] };
@@ -96,13 +96,13 @@ test("before a gate pass at the head the card is refused, and says to run the ga
 
 test("a card names only what the hook still holds: nothing in mode full, and not a gap an earlier card in this thread lifted", async () => {
   expect(await reason(ask(mergeCardQuestion(ref, head)), { mode: "full" })).toBeUndefined();
-  const both: LedgerEvent = { type: "gate", repository: "example/product", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: ["d-agent", "d-other"], seenGaps: ["d-agent", "d-other"] };
+  const both: LedgerEvent = { type: "gate", engineVersion: "gate-v1", base: "main", repository: "example/product", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: ["d-agent", "d-other"], seenGaps: ["d-agent", "d-other"] };
   const first = card(exact);
   expect(await reason(ask(mergeCardQuestion(ref, head, ["d-other for live-run"])), { ledger: [gap(), gap("d-other"), both, first] })).toBeUndefined();
 });
 
 const lowerExact = mergeCardQuestion({ repository: "example/product", pr: 8 }, lowerHead, ["d-low for live-run"]);
-const stacked = { pulls: { 9: { ...top, base: "lower" }, 8: { head: lowerHead, base: "main", defaultBranch: "main", open: true, branch: "lower" } }, ledger: [gap(), pass(), gap("d-low", 8), pass("d-low", 8, lowerHead)] };
+const stacked = { pulls: { 9: { ...top, base: "lower" }, 8: { head: lowerHead, base: "main", defaultBranch: "main", open: true, branch: "lower" } }, ledger: [gap(), pass("d-agent", 9, head, "lower"), gap("d-low", 8), pass("d-low", 8, lowerHead)] };
 const claudeCall = (questions: string[]) => ({ tool_name: "AskUserQuestion", tool_input: { questions: questions.map((question, at) => ({ question, header: `Merge ${at + 1}`, options, multiSelect: false })) } });
 const codexCall = (questions: string[]) => ({ tool_name: "request_user_input", tool_input: { questions: questions.map((question, at) => ({ id: `merge_${at + 1}`, header: "Merge", question, options })) } });
 
@@ -119,7 +119,7 @@ test("on a stack, a card goes out only once each lower layer that holds a gap ha
   expect(kept).toContain(`example/product#8 is held by the user's "Keep it open" (c-keep): ask the user what should change before you ask its card again`);
   expect(kept).not.toContain(lowerExact);
   const bottomHead = "d".repeat(40);
-  const three = { pulls: { ...stacked.pulls, 8: { ...stacked.pulls[8], base: "bottom" }, 7: { head: bottomHead, base: "main", defaultBranch: "main", open: true, branch: "bottom" } }, ledger: [...stacked.ledger, gap("d-bottom", 7), pass("d-bottom", 7, bottomHead)] };
+  const three = { pulls: { ...stacked.pulls, 8: { ...stacked.pulls[8], base: "bottom" }, 7: { head: bottomHead, base: "main", defaultBranch: "main", open: true, branch: "bottom" } }, ledger: [gap(), pass("d-agent", 9, head, "lower"), gap("d-low", 8), pass("d-low", 8, lowerHead, "bottom"), gap("d-bottom", 7), pass("d-bottom", 7, bottomHead)] };
   const order = (await reason(ask(exact), three))!;
   expect(order.indexOf("example/product#7")).toBeLessThan(order.indexOf("example/product#8"));
 });
@@ -181,7 +181,7 @@ test("when one card cannot be checked or stalls, a refusal of another card in th
   expect(await reason(claudeCall([`Merge example/product#9 at ${head}?`, "Merge it now?"]) as ReturnType<typeof ask>, { ...stalled, deadline: new Promise<void>((done) => setImmediate(done)) })).toContain("its question names no PR");
 });
 
-test("a card of exactly T3's 1,000-character cap goes out, and one character more is refused", async () => {
+test("a card below T3's character cap goes out, and one at the cap is refused", async () => {
   const kinds = { "ui-walk": 0, "live-run": 1, "post-deploy-watch": 10 };
   const sized = (length: number) => {
     const named: { id: string; kind: keyof typeof kinds }[] = [];
@@ -194,15 +194,15 @@ test("a card of exactly T3's 1,000-character cap goes out, and one character mor
     });
     const [counted, ...unseen] = gaps;
     const first = named[0]!.id;
-    const gate: LedgerEvent = { type: "gate", repository: "example/product", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: [first], seenGaps: [first] };
+    const gate: LedgerEvent = { type: "gate", engineVersion: "gate-v1", base: "main", repository: "example/product", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: [first], seenGaps: [first] };
     return { question: question(), ledger: [counted!, gate, ...unseen] };
   };
-  const fitting = sized(1000);
-  expect(fitting.question.length).toBe(1000);
+  const fitting = sized(999);
+  expect(fitting.question.length).toBe(999);
   expect(await reason(ask(fitting.question), { ledger: fitting.ledger })).toBeUndefined();
-  const over = sized(1001);
-  expect(over.question.length).toBe(1001);
-  expect(await reason(ask(over.question), { ledger: over.ledger })).toContain("is 1001 characters, and T3 keeps 1000");
+  const over = sized(1000);
+  expect(over.question.length).toBe(1000);
+  expect(await reason(ask(over.question), { ledger: over.ledger })).toContain("is 1000 characters, and T3 keeps 1000");
 });
 
 const roundCard = "Run one more review round? example/product#9: the review budget is spent.";
@@ -242,4 +242,36 @@ test("a review-round card goes out unchecked, and the log says so, when the mode
   const at = where({ hubDown: true });
   expect(await reason(ask(roundCard, roundChoices), at)).toBeUndefined();
   expect(readFileSync(join(at.home, cardLog), "utf8")).toContain("the review-round card could not be checked");
+});
+
+test("a reworded merge card shows one visible repository, the full current head and exactly the held decisions", async () => {
+  const plain = `Shall I merge example/product#9 at its head ${head}? An agent accepted d-agent for live-run.`;
+  expect(await reason(ask(plain))).toBeUndefined();
+  expect(await reason(ask(`Should we ${exact}`))).toBeUndefined();
+  for (const question of [
+    exact.replace("example/product#9", "#9"), exact.replace("example/product#9", "fork/product#9"),
+    exact.replace("/pull/9", "/pull/8"), exact.replace(head, lowerHead), exact.replace(head, head.slice(0, 8)),
+    exact.replace("live-run", "live-run/ui-walk"), exact.replace("live-run", "live-run, d-agent for live-run"),
+    exact.replace("live-run", "live-run, d-extra for ui-walk"), plain.replace("merge", "not merge"),
+    `"${plain}"`, `If green, ${plain}`, `${plain} Unless blocked.`, `${plain} ${plain}`, exact.padEnd(1000),
+  ]) expect(await reason(ask(question))).toBeDefined();
+});
+
+test("a longer kind list cannot lift a gap that shares its prefix", async () => {
+  const longer = exact.replace("live-run", "live-run/ui-walk");
+  expect(await merges([gap(), pass(), card(longer)])).toBe(false);
+});
+
+test("a stored approval at the T3 cutoff cannot lift a hold", async () => {
+  expect(await merges([gap(), pass(), card(exact.padEnd(999))])).toBe(true);
+  expect(await merges([gap(), pass(), card(exact.padEnd(1000))])).toBe(false);
+});
+
+test("the merge hook shows and accepts a literal label when underscores would hide part of the name", async () => {
+  const setup = { ledger: [], exempt: "example/*" };
+  const label = "example/__product__#9";
+  const url = "https://github.com/example/__product__/pull/9";
+  const shown = `Merge [\`${label}\`](${url}) at ${head}?`;
+  expect(await reason(ask(`Merge [${label}](${url}) at ${head}?`), setup)).toContain(`Ask exactly the question "${shown}"`);
+  expect(await reason(ask(shown), setup)).toBeUndefined();
 });

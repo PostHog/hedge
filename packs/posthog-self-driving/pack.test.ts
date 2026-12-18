@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AiPlan, AvailableSource, Profile } from "../../src/pack/types.ts";
 import { tempDirs } from "../../src/testing/git.ts";
-import { devbox, engineSource, resolveEngine, skillSources } from "../../src/testing/packs.ts";
+import { devbox, engineSource, fileContent, resolveEngine, skillSources } from "../../src/testing/packs.ts";
 
 const temp = tempDirs();
 const read = (path: string) => readFileSync(join(import.meta.dir, path), "utf8");
@@ -21,13 +21,30 @@ function planFor(fields: Partial<Profile> & { plan?: AiPlan }) {
   return { plan, job, dropped };
 }
 
-describe("the weekly Inbox fix", () => {
+describe("the self-driving Inbox", () => {
+  test("daily and hourly reuse the one scheduled job and its repository", () => {
+    for (const [cadence, schedule] of [["daily", { every: "1d", at: "06:00" }], ["hourly", { every: "1h" }]] as const) {
+      const { plan } = planFor({ ...weekly, settings: { ...settings, "posthog-self-driving.cadence": cadence } });
+      expect(plan.jobs.filter((item) => item.pack === "posthog-self-driving")).toEqual([
+        expect.objectContaining({ id: "self-driving-weekly", schedule, task: expect.objectContaining({ project: "~/code/app" }) }),
+      ]);
+    }
+  });
+
   test("runs one T3 thread a week in the repo, beside the step that signs Claude Code in to PostHog", () => {
     const { job, plan } = planFor(weekly);
     expect(job).toMatchObject({ id: "self-driving-weekly", runner: "t3", schedule: { every: "1w", weekday: "monday" } });
     expect(job?.task?.project).toBe("~/code/app");
     expect(job?.task?.prompt).toContain("posthog-self-driving skill");
     expect(plan.human.map((step) => step.id)).toContain("posthog-sign-in-claude");
+  });
+
+  test("the scheduled agent gets the configured priorities, scope and scan with the default draft limit", () => {
+    const { plan } = planFor({ ...weekly, settings: { ...settings, "posthog-self-driving.priorities": "P0,P1,P2", "posthog-self-driving.scope": "app/", "posthog-self-driving.scan": "checkout latency" } });
+    const guide = fileContent(plan, ".agents/guides/skill-settings.md");
+    for (const [key, value] of Object.entries({ priorities: "P0,P1,P2", scope: "app/", scan: "checkout latency", limit: 1, delivery: "draft" })) {
+      expect(guide).toContain(`\`posthog-self-driving.${key}\`: \`${value}\``);
+    }
   });
 
   test("stays off until both settings are set, and on a Codex plan", () => {

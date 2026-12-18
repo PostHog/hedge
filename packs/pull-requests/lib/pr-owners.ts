@@ -163,14 +163,14 @@ function asShellThreads(linked: LinkedThread[]): ShellThread[] {
     ...(thread.settled ? { settledAt: thread.updatedAt || "settled" } : {}),
     ...(thread.pinned ? { pinnedAt: thread.updatedAt || "pinned" } : {}),
     ...(thread.parentThreadId ? { lineage: { parentThreadId: thread.parentThreadId, rootThreadId: rootOfLinked(thread), relationshipToParent: thread.relationshipToParent ?? null } } : {}),
-    pullRequests: (thread.pullRequests ?? []).map((pr) => ({ repository: pr.repository, number: pr.number, url: pr.url, ...(pr.state ? { snapshot: { state: pr.state } } : {}) })),
+    pullRequests: (thread.pullRequests ?? []).map((pr) => ({ repository: pr.repository, number: pr.number, url: pr.url, source: pr.source, ...(pr.state ? { snapshot: { state: pr.state } } : {}) })),
   }));
 }
 
 export async function readT3Threads(home: string, environmentId?: string): Promise<ShellThread[] | undefined> {
   return withT3Session(async (client) => {
     if (environmentId && environmentId !== await localEnvironment(client)) {
-      return asShellThreads(await listLinkedThreads(client, environmentId, { allProjects: true, includeSubagents: true }));
+      return asShellThreads(await listLinkedThreads(client, environmentId, { allProjects: true, includeSubagents: true, expandPullRequests: true }));
     }
     return (await readSnapshots(client)).flatMap((snapshot) => snapshot.threads);
   }, { home }).catch(() => undefined);

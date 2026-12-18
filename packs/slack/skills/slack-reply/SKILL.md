@@ -24,14 +24,17 @@ which level is on.
   milestones, such as when you found the cause or opened a PR. Post a full
   answer only when the owner asked you to answer in Slack, or after the owner
   said yes to the text.
-- `live`: keep one status message up to date in place at each meaningful step
-  and routine milestone, and leave step reactions off (the status message
-  carries progress). Posting a reply removes this mark's live status message
-  automatically; write a final status only when you post no reply, starting
-  with `:white_check_mark:` when done or `:warning:` when it could not finish.
-  Post a full answer only when the owner asked you to answer in Slack, or after
-  the owner said yes to the text, or a short interim reply with `--keep-status`
-  for a question or milestone worth notifying people about.
+- `live`: update one status message at each meaningful step. Leave step
+  reactions off. Send a short interim reply only for a question or milestone
+  worth notifying people about.
+
+At `live`, end each turn started by a Slack prompt or Slack follow-up with
+one new thread reply so Slack can notify followers. A later turn started
+in T3 needs its own request to post in Slack. Run `hedge slack-reply`
+without `status`, `edit` or `--keep-status` for the final reply.
+Send the full answer only when the owner asked you to answer in Slack or
+approved the text. Otherwise send a short outcome starting with
+`:white_check_mark:` when done or `:warning:` when blocked.
 
 ## Commands
 
@@ -109,11 +112,10 @@ status edits it. When the prompt says that Hedge started a status message
 that may already show, the first status edits it if it shows, or posts it.
 Otherwise the first status posts it. The router takes one
 edit every 5 seconds and 120 edits per status message, so update it at
-meaningful steps only. When you post a reply without `--keep-status`, do not
-write a final `Done:` status afterward because the reply removes the live
-status message automatically. Write a final status only when you post no reply,
-starting with `:white_check_mark:` when done or `:warning:` when it could not
-finish.
+meaningful steps only. On a follow-up, start a fresh status with the new
+token and use that token for the rest of the turn. Leave earlier replies
+alone. If the prompt says the router keeps the status, mark it complete
+after Slack confirms the reply.
 
 Unmute Hedge in the thread:
 

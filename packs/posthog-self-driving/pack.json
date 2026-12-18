@@ -3,7 +3,7 @@
   "name": "posthog-self-driving",
   "title": "PostHog",
   "summary": "Claude Code and Codex reach your PostHog project through PostHog's MCP server, and each signs in to PostHog on its own.",
-  "day": "You ask an agent what broke for users this week, and it reads your PostHog project: errors, insights, and the reports in your Inbox.",
+  "day": "Work your Inbox on demand, weekly, daily or hourly. Claude Code claims reports in priority order. Optional weekly scans check your code, errors, logs and analytics and file new findings.",
   "cost": "You need a PostHog account. Claude Code and Codex each sign in to PostHog once on each machine, or the hub signs in once for all of them when its MCP gateway is on.",
   "risk": "Agents act in PostHog as you, with the access your sign-in grants, on every machine that signed in. Hedge stores no PostHog token: each tool keeps its own sign-in.",
   "settings": [
@@ -17,6 +17,61 @@
     {
       "key": "posthog-self-driving.repo",
       "question": "Which repo do Inbox fixes go to? Give the folder of the repo as you opened it in T3 Code, such as ~/code/app.",
+      "type": "string",
+      "ask": "never",
+      "optional": true
+    },
+    {
+      "key": "posthog-self-driving.cadence",
+      "question": "How often should the Inbox run?",
+      "type": "choice",
+      "ask": "never",
+      "default": "weekly",
+      "choices": [
+        { "value": "weekly", "label": "Weekly" },
+        { "value": "daily", "label": "Daily" },
+        { "value": "hourly", "label": "Hourly" }
+      ]
+    },
+    {
+      "key": "posthog-self-driving.limit",
+      "question": "How many Inbox pull requests can be in progress at once?",
+      "type": "number",
+      "default": 1
+    },
+    {
+      "key": "posthog-self-driving.delivery",
+      "question": "Stop at draft or follow the repository's mode after linking the pull request?",
+      "type": "choice",
+      "default": "draft",
+      "choices": [
+        { "value": "draft", "label": "Stop at draft" },
+        { "value": "repository", "label": "Follow the repository's mode and merge rules" }
+      ]
+    },
+    {
+      "key": "posthog-self-driving.priorities",
+      "question": "Which priorities can the loop claim, such as P0,P1,P2? Leave empty for your Inbox preference.",
+      "type": "string",
+      "ask": "never",
+      "optional": true
+    },
+    {
+      "key": "posthog-self-driving.scope",
+      "question": "Which repository paths can an Inbox fix touch? Separate them with commas. Leave empty for the whole repository.",
+      "type": "string",
+      "ask": "never",
+      "optional": true
+    },
+    {
+      "key": "posthog-self-driving.dismiss",
+      "question": "Allow dismissal of disproven reports when PostHog can check the claim on dismissal?",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "key": "posthog-self-driving.scan",
+      "question": "Which quality checks and signal sources should the weekly scan use to file new Inbox reports? Leave empty to skip it.",
       "type": "string",
       "ask": "never",
       "optional": true
@@ -40,7 +95,7 @@
     },
     {
       "id": "self-driving-weekly",
-      "name": "Weekly Inbox fix",
+      "name": "Self-driving Inbox",
       "default": false,
       "needs": [
         "always-on devbox"
@@ -53,8 +108,8 @@
         "posthog-self-driving.project",
         "posthog-self-driving.repo"
       ],
-      "sentence": "Each week, an agent takes one actionable report from your PostHog Inbox, fixes it in your repo, and opens a draft pull request that you review.",
-      "risk": "Spends your Claude plan's usage each week, and claims a report in your PostHog Inbox and links the pull request to it."
+      "sentence": "Claude Code claims unowned reports in priority order and links tested fixes to your Inbox. Run weekly, daily or hourly. Start with one open draft at a time.",
+      "risk": "Uses your Claude plan and GitHub access. Optional weekly scans file reports. Repository mode can merge fixes when your rules allow it."
     }
   ],
   "skills": [
@@ -141,7 +196,7 @@
       ],
       "oncePerHedge": true,
       "task": {
-        "prompt": "Run one round of the posthog-self-driving skill. Nobody watches this thread.",
+        "prompt": "Run one scheduled round of the posthog-self-driving skill in this worktree. Nobody watches this thread.",
         "projectSetting": "posthog-self-driving.repo",
         "modelRole": "implementation",
         "workspaceStrategy": "worktree",
