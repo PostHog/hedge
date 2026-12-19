@@ -57,9 +57,9 @@ const percentEncoded = (text: string) => [...text].map((character) => `%${charac
 const twiceEncoded = (text: string) => percentEncoded(text).replaceAll("%", "%25");
 const encodedTimes = (text: string, times: number): string => (times === 1 ? percentEncoded(text) : encodedTimes(text, times - 1).replaceAll("%", "%25"));
 
-type Rig = { visible?: () => boolean; canReply?: boolean; answers?: Array<Started | Failed>; older?: object; probe?: boolean; title?: () => Promise<string>; text?: string; verbosity?: Verbosity; threadMute?: boolean; broadcast?: boolean; routerAnswer?: (action: RouterWriteAction) => Written | Promise<Written>; timer?: Timer; mentioned?: true; stop?: AbortSignal; fingerprint?: string; linkAnswer?: Written };
+type Rig = { visible?: () => boolean; canReply?: boolean; answers?: Array<Started | Failed>; older?: object; probe?: boolean; title?: () => Promise<string>; text?: string; verbosity?: Verbosity; threadMute?: boolean; broadcast?: boolean; statusRetire?: boolean; routerAnswer?: (action: RouterWriteAction) => Written | Promise<Written>; timer?: Timer; mentioned?: true; stop?: AbortSignal; fingerprint?: string; linkAnswer?: Written };
 
-async function issuing({ mentioned, visible = () => true, canReply = true, answers = [], older, probe = false, title, text = "checkout is broken", verbosity, threadMute, broadcast, routerAnswer = () => ({ ok: true }), timer, stop, fingerprint, linkAnswer = { ok: true } }: Rig = {}) {
+async function issuing({ mentioned, visible = () => true, canReply = true, answers = [], older, probe = false, title, text = "checkout is broken", verbosity, threadMute, broadcast, statusRetire, routerAnswer = () => ({ ok: true }), timer, stop, fingerprint, linkAnswer = { ok: true } }: Rig = {}) {
   const slackToken = ["xoxp", "test", "reply"].join("-");
   const slack = startSlackStub([mentioned ? { user: ownerId, ts: "100.1", text: `<@U0HEDGEBOT> ${text}` } : { user: "U0OTHER", ts: "100.1", text, reactions: [{ name: "t3code", users: [ownerId] }, { name: "brain", users: [ownerId] }] }], ownerId, slackToken);
   stops.push(slack.stop);
@@ -93,7 +93,7 @@ async function issuing({ mentioned, visible = () => true, canReply = true, answe
   const source = markSource({
     owner, paired: { team, user: ownerId, botId: "U0HEDGEBOT", ...(fingerprint ? { fingerprint } : {}) }, statePath, now: () => now, log: (line) => logged.push(line), ...(timer ? { timer } : {}), ...(stop ? { stop } : {}),
     slack: slackApi(slackToken, slack.base, async () => {}),
-    router: { write: async (eventId, action) => (routerWrites.push({ eventId, ...action }), routerAnswer(action)), readThread: async () => ({ material: "Sam: checkout is broken", hash: "hash-1", latestTs: "100.1" }), visibleReplies: visible, ...(verbosity ? { verbosity: () => verbosity } : {}), ...(threadMute !== undefined ? { threadMute: () => threadMute } : {}), ...(broadcast !== undefined ? { broadcast: () => broadcast } : {}) },
+    router: { write: async (eventId, action) => (routerWrites.push({ eventId, ...action }), routerAnswer(action)), readThread: async () => ({ material: "Sam: checkout is broken", hash: "hash-1", latestTs: "100.1" }), visibleReplies: visible, ...(verbosity ? { verbosity: () => verbosity } : {}), ...(threadMute !== undefined ? { threadMute: () => threadMute } : {}), ...(broadcast !== undefined ? { broadcast: () => broadcast } : {}), statusRetire: () => statusRetire === true },
     launch,
     capture: async (request) => (captured.push(request.source), { path: "notes/checkout.md", title: "Checkout", url: "https://github.com/example/notes/blob/main/notes/checkout.md", updated: false }),
   });
@@ -417,12 +417,12 @@ describe("a reply token for a T3 thread", () => {
     entry.initialStatusAttempted = true;
     entry.initialStatus = "posted";
 
-    const restarted = await issuing({ older });
-    restarted.source.trigger.router.statusRetire = () => true;
+    const restarted = await issuing({ older, statusRetire: true, routerAnswer: () => ({ ok: false, code: "denied" }) });
     restarted.later(day + 1);
     await restarted.source.retry();
 
     expect(restarted.routerWrites).toEqual([{ eventId: "Ev1", action: "retire-status", statusKey: entry.statusKey }]);
+    expect(restarted.logged).toContain("C1:100.1:reaction: could not finish the first status (denied)");
   });
 
   test("a start given up after a day edits the first status once when T3 never started the thread", async () => {

@@ -936,11 +936,9 @@ async function finishInitialStatus(key: string, entry: Pending | undefined, text
   if (deps.stop?.aborted || deps.router.visibleReplies?.() !== true) return;
   if (!sameOwner(entry.trigger.mark, deps.paired) || (await pairingNow(deps)) !== "match") return;
   if (deps.stop?.aborted || deps.router.visibleReplies?.() !== true) return;
-  if (!byMention(entry.trigger)) {
-    if (deps.router.statusRetire?.() === true) await settledWrite(eventId, { action: "retire-status", statusKey: entry.statusKey }, deps);
-    return;
-  }
-  const outcome = await settledWrite(eventId, { action: "status", statusKey: entry.statusKey, text }, deps);
+  const mention = byMention(entry.trigger);
+  if (!mention && deps.router.statusRetire?.() !== true) return;
+  const outcome = await settledWrite(eventId, mention ? { action: "status", statusKey: entry.statusKey, text } : { action: "retire-status", statusKey: entry.statusKey }, deps);
   if (deliveryOf(outcome) !== "posted") deps.log(`${key}: could not finish the first status (${codeOf(outcome)})`);
 }
 
