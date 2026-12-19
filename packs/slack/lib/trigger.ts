@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { realTimer, titleWaitMs, type Claim, type Launch, type SendAnswer, type Timer } from "./launch.ts";
 import { fenced } from "./fence.ts";
-import { feedbackFor, type Parts } from "./feedback.ts";
+import { feedbackFor, type Feedback, type Parts } from "./feedback.ts";
 import { ackEmoji, capturedEmoji, clockSkewMs, lookUpMark, type Confirmed, type Mark, type Marked, type MarkedMessage, type Paired } from "./marker.ts";
 import type { AgentRouterWrite } from "./router-source.ts";
 import type { SlackApi } from "./slack.ts";
@@ -244,8 +244,7 @@ async function launchTrigger(trigger: Trigger, deps: TriggerDeps): Promise<{ rep
         return kept;
       });
       deps.log(`${key}: sent a follow-up to ${target.threadId} on ${target.where}${closed ? ", which T3 archived or deleted as it arrived" : ""}`);
-      if (!byMention(trigger)) return;
-      await feedbackFor(trigger, key, deps).react(ackEmoji);
+      await triggerFeedback(trigger, key, deps).react(ackEmoji);
       const said: Parts = outcome.sent === "closed" ? [{ text: "Sent the follow-up to " }, ...linkTo(target), { text: ", but T3 archived or deleted that thread as it arrived. Mention Hedge again to start a new one." }] : [{ text: `${sentWords[outcome.sent]} ` }, ...linkTo(target), { text: "." }];
       return { replied: reply(trigger, key, outcome.thread, deps, said) };
     }
@@ -259,7 +258,7 @@ async function launchTrigger(trigger: Trigger, deps: TriggerDeps): Promise<{ rep
       return tokens;
     });
     deps.log(`${key}: started ${started.threadId} on ${started.where}`);
-    if (byMention(trigger)) await feedbackFor(trigger, key, deps).react(ackEmoji);
+    await triggerFeedback(trigger, key, deps).react(ackEmoji);
     return { replied: announce(trigger, key, outcome, deps, replyTokens) };
   } finally {
     inFlight.delete(key);
@@ -317,12 +316,11 @@ async function announce(trigger: Trigger, key: string, { started, name, thread, 
     for (const token of replyTokens) linkToken(state, token, started.url, kept, deps.now());
     return kept;
   });
-  if (!byMention(trigger)) return;
   const link: Parts = started.url ? [{ url: started.url, label: title }] : [{ text: `${title} (thread ${started.threadId})` }];
   const buttons = replyTokens.length > 0 && !trigger.eventId?.startsWith(shortcutEventPrefix) && deps.router.visibleReplies?.() === true;
   const muteButton = buttons && deps.router.threadMute?.() === true;
   const broadcastButton = buttons && deps.router.broadcast?.() === true;
-  await feedbackFor(trigger, key, deps).tell(thread, [{ text: "Started " }, ...link, { text: ` on ${started.where}${incident ? " as an incident, on the incident row of your model table" : ""}.` }], { muteButton, broadcastButton });
+  await triggerFeedback(trigger, key, deps).tell(thread, [{ text: "Started " }, ...link, { text: ` on ${started.where}${incident ? " as an incident, on the incident row of your model table" : ""}.` }], { muteButton, broadcastButton });
 }
 
 async function shownTitle(started: Started, key: string, deps: TriggerDeps): Promise<string | undefined> {
@@ -1183,9 +1181,14 @@ function tellUpdated(entry: Followed, saved: Captured, deps: TriggerDeps, when =
   return followFeedback(key, entry, deps).tell(entry.threadTs, [{ text: `:${deps.owner.captureEmoji}: Updated ` }, { url: saved.url, label: saved.title }, { text: ` ${when}. Check what changed.` }]);
 }
 
+const silentFeedback: Feedback = { react: async () => {}, tell: async () => {} };
+
+function triggerFeedback(trigger: Trigger, key: string, deps: TriggerDeps) {
+  return trigger.kind === "capture" || byMention(trigger) ? feedbackFor(trigger, key, deps) : silentFeedback;
+}
+
 function reply(trigger: Trigger, key: string, thread: string | undefined, deps: TriggerDeps, parts: Parts) {
-  if (trigger.kind !== "capture" && !byMention(trigger)) return Promise.resolve();
-  return feedbackFor(trigger, key, deps).tell(thread, parts);
+  return triggerFeedback(trigger, key, deps).tell(thread, parts);
 }
 
 function title(trigger: Trigger, text: string, emoji: string): string {

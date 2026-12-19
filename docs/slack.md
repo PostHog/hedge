@@ -129,10 +129,9 @@ reaches the hub within a second, and the hub needs no public address.
 3. T3 names the thread from its first message. Until then, the title is
    the start of your message, or `Slack: reaction in <channel ID>` when
    you reacted to someone else's message.
-   For a mention, the shared app's bot reacts with `:eyes:`. When T3 sets
-   the title or after 60 seconds, the trigger
-   posts an ephemeral reply, which only you see, with the thread's link on
-   `app.t3.codes` and its title. On a node or a box, it reads the title there
+   Only a mention gets an `:eyes:` reaction and a private reply. The reply
+   shows the thread's title and link on `app.t3.codes` when T3 sets the
+   title or after 60 seconds. On a node or a box, Hedge reads the title there
    with `hedge slack-trigger title`. When it cannot read the title, the reply
    names the first title. When the trigger restarts during the wait, that
    reply is lost, and its log names the thread.
