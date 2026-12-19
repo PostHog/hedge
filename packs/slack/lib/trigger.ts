@@ -582,7 +582,7 @@ function targetOf(state: State, key: string, threadKey: string, now: number): Ta
   if (mayHaveStarted(entry) || claimed(entry)) return undefined;
   const saved = state.threads?.[threadKey];
   if (!saved || now - saved.updatedAt > keepFor) return undefined;
-  return { where: saved.where, threadId: saved.threadId, title: saved.title, ...(saved.url ? { url: saved.url } : {}), statusKey: newStatusKey() };
+  return { where: saved.where, threadId: saved.threadId, title: saved.title, ...(saved.url ? { url: saved.url } : {}), statusKey: byMention(entry.trigger) ? newStatusKey() : saved.statusKey };
 }
 
 async function start(trigger: Trigger, key: string, pending: Pending, deps: TriggerDeps, locks: string[]): Promise<Outcome> {

@@ -232,6 +232,21 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     }
   });
 
+  test("a silent reaction leaves the mention's live status for the next reply or mention to retire", async () => {
+    const marked = { user: ownerId, ts: second, text: "Check the cart too", reactions: [{ name: "t3code", users: [ownerId] }] };
+    const hub = rig([said(root, "why?"), marked, said(third, "any news?")], { verbosity: "live", statusRetire: true, statePath: hubStatePath() });
+    await hub.admit(mention(root));
+    const firstKey = hub.state().threads![threadKey()]!.statusKey;
+    const before = [...hub.written];
+
+    await hub.admit(reaction(second));
+
+    expect(hub.written).toEqual(before);
+    expect(hub.state().replyTokenHashes![sha256(tokenIn(hub.sent[0]!.text)!)]!.statusKey).toBe(firstKey);
+    await hub.admit(mention(third));
+    expect(hub.written.filter((one) => one.action === "retire-status")).toEqual([{ eventId: "Ev3", action: "retire-status", statusKey: firstKey }]);
+  });
+
   test("retires the superseded live status when an active follow-up is accepted, and leaves it alone when reopening a settled thread", async () => {
     const active = rig([said(root, "why does checkout fail?"), said(second, "also check the cart")], { verbosity: "live", statusRetire: true, statePath: hubStatePath() });
     await active.admit(mention(root));
