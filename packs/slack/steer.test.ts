@@ -115,6 +115,30 @@ async function replies(statePath: string, answer: Written = { ok: true }, finger
 const threadKey = (ts = root, user = ownerId) => `${team}:${user}:C1:${ts}`;
 
 describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
+  test.each(["quiet", "updates", "live"] as const)("reactions start and steer silently at %s until the owner asks in T3", async (verbosity) => {
+    const reactions = [{ name: "t3code", users: [ownerId] }];
+    const hub = rig([
+      { user: ownerId, ts: root, text: "Reply in Slack about checkout", reactions },
+      { user: otherId, ts: second, text: "Check the cart too", reactions },
+    ], { verbosity, statusRetire: true, statePath: hubStatePath() });
+
+    await hub.admit(reaction(root));
+    await hub.admit(reaction(second));
+
+    expect(hub.launches).toHaveLength(1);
+    expect(hub.sent[0]?.threadId).toBe("thread-1");
+    expect(hub.written).toEqual([]);
+    for (const text of [hub.launches[0]!.prompt, hub.sent[0]!.text]) {
+      expect(text).toContain("Only a later explicit request from Nora Example here in T3 allows a Slack reply.");
+      expect(text).not.toContain("hedge slack-reply status");
+      expect(text).not.toContain("hedge slack-reply react");
+      expect(text).not.toContain("End this turn with a new reply");
+    }
+    const socket = await replies(hub.statePath);
+    expect(await socket.reply(tokenIn(hub.sent[0]!.text)!, "The cart is fixed.")).toEqual({ ok: true });
+    expect(socket.writes).toMatchObject([{ eventId: "Ev2", action: "post", text: "The cart is fixed." }]);
+  });
+
   test("sends the owner's second mention to the same T3 thread with a fresh reply token, keeps the status key, and links the token to the thread", async () => {
     const hub = rig([said(root, "why does checkout fail?"), said(second, "also check the cart")], { statePath: hubStatePath() });
     await hub.admit(mention(root));
@@ -166,8 +190,7 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
   });
 
   test("tells a follow-up that got no reply token to ask the owner before anything other people see", () => {
-    const owner = { name: "Nora Example", slackUserId: ownerId } as Parameters<typeof followUp>[0];
-    const trigger = { kind: "message", channel: "C0000000001", ts: "1700000000.000200" } as Parameters<typeof followUp>[1];
+    const trigger = { kind: "message", channel: "C1", ts: second, mark: { team, user: ownerId, at: second, marker: "mention", botId } } as const;
     expect(followUp(owner, trigger, "also check the cart", "https://slack.com/archives/C0000000001/p1700000000000200")).toEndWith("Investigate first and report what you found. Ask Nora Example before anything other people see: Slack messages, GitHub comments, pushes, or PRs.");
   });
 
