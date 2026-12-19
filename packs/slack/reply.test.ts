@@ -408,6 +408,23 @@ describe("a reply token for a T3 thread", () => {
     expect(await rig.replyWith(token)).toEqual(denied);
   });
 
+  test("giving up on a reaction from an older hub only retires the status it already started", async () => {
+    const old = await issuing({ verbosity: "live", answers: [{ failed: "T3 is down" }] });
+    await old.admit(reaction("t3code"));
+    expect(old.routerWrites).toEqual([]);
+    const older = old.state();
+    const entry = older.pending["C1:100.1:reaction"];
+    entry.initialStatusAttempted = true;
+    entry.initialStatus = "posted";
+
+    const restarted = await issuing({ older });
+    restarted.source.trigger.router.statusRetire = () => true;
+    restarted.later(day + 1);
+    await restarted.source.retry();
+
+    expect(restarted.routerWrites).toEqual([{ eventId: "Ev1", action: "retire-status", statusKey: entry.statusKey }]);
+  });
+
   test("a start given up after a day edits the first status once when T3 never started the thread", async () => {
     const rig = await issuingMention({ verbosity: "live", answers: [{ failed: "T3 is down" }] });
     await rig.admit(checkoutMention);
