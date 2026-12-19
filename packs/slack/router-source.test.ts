@@ -426,20 +426,18 @@ describe("the hub's marks through the router", () => {
     return { router, slack, home, saved };
   }
 
-  test("a reaction Slack confirms is claimed and starts a thread that reads the Slack thread itself: the hub checks the mark with the pairing's read-only token, and the router's bot puts :eyes: and the titled reply", async () => {
+  test("a reaction Slack confirms is claimed and starts a thread that reads the Slack thread itself: the hub checks the mark with the pairing's read-only token, and the router stays silent", async () => {
     const { router, slack, home, saved } = await paired([
       { user: person.user, ts: "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] },
     ]);
     const pairingCalls = slack.calls.length;
     const log = watchedLog();
     const { deps, stop, launched } = onDeps(home, router, slack.base, log, { threads: { start: async (request) => (launched.push(request), { id: "thread-1" }), send: async () => true, title: async () => "Checkout breaks on the card form" } });
-    const told = router.slackApi.holdBot("chat.postEphemeral");
     const running = listen(deps);
     await log.until(ready);
 
     await router.slack.send(reaction("100.1"));
-    await told.callArrived;
-    told.release();
+    await log.until(started);
     stop.abort();
     await running;
 
@@ -447,8 +445,7 @@ describe("the hub's marks through the router", () => {
     expect(launched).toEqual([expect.objectContaining({ title: "Slack: checkout is broken", prompt: expect.stringContaining("Read the Slack thread around it with the Slack MCP tool slack_read_thread, with channel_id C1 and message_ts 100.1.") })]);
     expect(listening.map((call) => call.token)).toEqual(Array(listening.length).fill(`Bearer ${saved.userToken}`));
     expect(listening.map((call) => call.method).filter((method) => /history|replies|users\./.test(method))).toEqual([]);
-    expect(router.slackApi.callsOf("reactions.add").map((call) => [call.args.channel, call.args.timestamp, call.args.name])).toEqual([["C1", "100.1", "eyes"]]);
-    expect(router.slackApi.callsOf("chat.postEphemeral").map((call) => [call.args.channel, call.args.user, call.args.text])).toEqual([["C1", person.user, "Started Checkout breaks on the card form (thread thread-1) on this machine."]]);
+    expect(router.slackApi.botCalls.filter((call) => call.args.channel === "C1")).toEqual([]);
   });
 
   test.each([
@@ -506,21 +503,18 @@ describe("the hub's marks through the router", () => {
     await pairHome(newHome, router, slack.base, person);
     const newLog = watchedLog();
     const fresh = onDeps(newHome, router, slack.base, newLog);
-    const eyes = router.slackApi.holdBot("reactions.add");
     const freshRunning = listen(fresh.deps);
     await newLog.until(started);
     release();
     const refused = "C1:100.1: starts nothing: the router did not confirm that this connection holds the mark";
     await oldLog.until((lines) => lines.some((line) => line.endsWith(refused)) && lines.some((line) => line.includes("another pairing")));
-    await eyes.callArrived;
-    eyes.release();
     old.stop.abort();
     await oldRunning;
     fresh.stop.abort();
     await freshRunning;
 
     expect([old.launched, fresh.launched.length]).toEqual([[], 1]);
-    expect(router.slackApi.callsOf("reactions.add").map((call) => call.args.name)).toEqual(["eyes"]);
+    expect(router.slackApi.callsOf("reactions.add")).toEqual([]);
     expect(slack.method("reactions.add")).toEqual([]);
   });
 
