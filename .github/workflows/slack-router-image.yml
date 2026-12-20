@@ -80,6 +80,20 @@ jobs:
         run: docker build --platform "$PLATFORM" --tag hedge-slack-router:ci slack-router
       - name: Start the image and check its files, its user, a signed url_verification with a test signing secret, and its stop
         run: bun slack-router/smoke.ts hedge-slack-router:ci
+      - name: Run the router and database tests on the image just built
+        run: |
+          image=$(docker image inspect hedge-slack-router:ci --format '{{.Id}}')
+          echo "Testing $image on $RUNNER_ARCH"
+          (cd slack-router && bun install --frozen-lockfile)
+          database=$(docker run --detach --rm --network none --tmpfs /var/lib/postgresql/data \
+            -e POSTGRES_DB=router_test -e POSTGRES_HOST_AUTH_METHOD=trust \
+            postgres@sha256:ef9d1517df69c4d27dbb9ddcec14f431a2442628603f4e9daa429b92ae6c3cd1)
+          trap 'docker stop "$database" >/dev/null' EXIT
+          timeout 60 docker exec "$database" sh -ec 'until pg_isready -h 127.0.0.1 -U postgres -d router_test; do sleep 1; done'
+          docker run --rm --network "container:$database" --user "$(id -u):$(id -g)" \
+            --volume "$PWD/slack-router:/work:ro" --workdir /work \
+            --env TEST_DATABASE_URL=postgres://postgres@127.0.0.1:5432/router_test \
+            "$image" sh -ec 'bun --version && bun run typecheck && bun run test && bun run test:postgres'
   push:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/slack-router-v')
     needs: [package, postgres]
