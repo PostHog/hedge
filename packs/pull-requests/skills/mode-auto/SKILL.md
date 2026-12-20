@@ -34,7 +34,7 @@ Come back during the build only for these and anything the user's agent instruct
 - a **critical point**: an unsettled commitment surfaces during the build, or new evidence would change a settled commitment of the brief (scope, architecture, a public contract, durable state ownership, a one-way door, or user-visible behavior);
 - a **safety or external stop**: a secret or sign-in only the user holds, a guard or policy refusal, an unrequested destructive action, an open security finding, or a proof the user named that cannot run.
 
-Pause only the affected slice and keep independent work moving while the card waits.
+Pause only the affected slice and keep independent work moving while the card waits. For a blocker or a user decision, including the merge card, follow **Hand back to me** in `~/.agents/guides/t3.md`.
 
 ## Merge card
 

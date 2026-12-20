@@ -33,7 +33,7 @@ Ask for scores out of 10. Follow the council's **Decide** rule for repeats, up t
 
 ## What still stops a part
 
-These stop only the part they touch. Park that part, go on with the rest, and list it in the final report:
+The following blockers stop only the affected part. Finish independent work. Keep watching only if a specific event lets you resume alone, such as a requested review. Otherwise follow **Hand back to me** in `~/.agents/guides/t3.md` in the final report, even when no card is allowed. Report the blocker without asking for an override.
 
 - a guard or policy refusal: never route around it;
 - a destructive action the user did not ask for, such as deleting data;
