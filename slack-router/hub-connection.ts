@@ -26,8 +26,8 @@ type Stage =
   | { name: "ready"; claims: CredentialClaims }
   | { name: "registered"; state: string };
 
-export type HubSocketData = { stage: Stage; source: string; openedAt: number; closed: boolean; writes: boolean; shortcuts: boolean; allowTargets: boolean; channelThreads: boolean; threadMute: boolean; replyEdit: boolean; broadcast: boolean; statusRetire: boolean; claiming: boolean; querying: boolean; refusedAt: number[]; told?: Choice };
-export type ShortcutHub = { state: "offline" | "older" } | { state: "ready"; generation: number; channelThreads?: boolean };
+export type HubSocketData = { stage: Stage; source: string; openedAt: number; closed: boolean; writes: boolean; shortcuts: boolean; forwardStarts?: boolean; allowTargets: boolean; channelThreads: boolean; threadMute: boolean; replyEdit: boolean; broadcast: boolean; statusRetire: boolean; claiming: boolean; querying: boolean; refusedAt: number[]; told?: Choice };
+export type ShortcutHub = { state: "offline" | "older" } | { state: "ready"; generation: number; forwardStarts?: boolean; channelThreads?: boolean };
 export type BufferedHub = "offline" | "older" | "replaced" | "ready";
 type HubSocket = ServerWebSocket<HubSocketData>;
 type ThreadQuery = { socket: HubSocket; generation: number; resolve?: (options: ThreadOption[]) => void; stop: () => void };
@@ -65,7 +65,7 @@ function signs(key: KeyObject, nonce: Uint8Array, signature: string) {
 export function createHubConnections({ credentialKey, team: allowedTeam, now, monotonic, after, routes, pairing, store, placeDeliveredTo, writes, allowVisibleReplies }: HubOptions) {
   const open = new Set<HubSocket>();
   const latest = new Map<string, Choice>();
-  const shortcutsAt = new Map<string, { generation: number; shortcuts: boolean; allowTargets: boolean; channelThreads: boolean }>();
+  const shortcutsAt = new Map<string, { generation: number; shortcuts: boolean; forwardStarts: boolean; allowTargets: boolean; channelThreads: boolean }>();
   const threadQueries = new Map<string, ThreadQuery>();
   const finishThreads = (requestId: string, options: ThreadOption[]) => {
     const query = threadQueries.get(requestId);
@@ -127,9 +127,10 @@ export function createHubConnections({ credentialKey, team: allowedTeam, now, mo
     sendFrame(socket, { type: "challenge", nonce: toBase64Url(nonce) });
   };
 
-  const hello = (socket: HubSocket, { credential, signingKey: signingSpki, writes, shortcuts, threadMute, replyEdit, broadcast, statusRetire, allowTargets, channelThreads }: Extract<HubToRouter, { credential: string }>) => {
+  const hello = (socket: HubSocket, { credential, signingKey: signingSpki, writes, shortcuts, forwardStarts, threadMute, replyEdit, broadcast, statusRetire, allowTargets, channelThreads }: Extract<HubToRouter, { credential: string }>) => {
     socket.data.writes = writes === true;
     socket.data.shortcuts = writes === true && shortcuts === true;
+    socket.data.forwardStarts = forwardStarts;
     socket.data.threadMute = writes === true && threadMute === true;
     socket.data.replyEdit = writes === true && replyEdit === true;
     socket.data.broadcast = writes === true && broadcast === true;
@@ -175,14 +176,15 @@ export function createHubConnections({ credentialKey, team: allowedTeam, now, mo
     if (isLate(socket)) return refuse(socket);
     if (resumed === "failed") return failedStore(socket);
     if (!resumed) return end(socket, "superseded");
+    const capabilities = { shortcuts: socket.data.shortcuts, forwardStarts: socket.data.forwardStarts !== undefined, allowTargets: socket.data.allowTargets, channelThreads: socket.data.channelThreads };
     const greet = () => {
       socket.data.stage = { name: "ready", claims };
       sendFrame(socket, { type: "ready", claims: true, writes: true, ...(socket.data.writes ? { agentReactions: true, status: true } : {}), ...(socket.data.threadMute ? { threadMute: true } : {}), ...(socket.data.shortcuts ? { shortcuts: true } : {}), ...(socket.data.replyEdit ? { replyEdit: true } : {}), ...(socket.data.broadcast ? { broadcast: true } : {}), ...(socket.data.statusRetire ? { statusRetire: true } : {}), ...(socket.data.allowTargets ? { allowTargets: true as const } : {}), ...(socket.data.channelThreads ? { channelThreads: true as const } : {}) });
-      shortcutsAt.set(eventKey(claims, ""), { generation: claims.generation, shortcuts: socket.data.shortcuts, allowTargets: socket.data.allowTargets, channelThreads: socket.data.channelThreads });
+      shortcutsAt.set(eventKey(claims, ""), { generation: claims.generation, ...capabilities });
       if (socket.data.writes) tell(socket, newest(claims, resumed));
       renewIfDue(socket);
     };
-    const attached = routes.attach(claims, claims.generation, socket, greet, { shortcuts: socket.data.shortcuts, allowTargets: socket.data.allowTargets, channelThreads: socket.data.channelThreads });
+    const attached = routes.attach(claims, claims.generation, socket, greet, capabilities);
     if (attached === "superseded") end(socket, "superseded");
     if (attached === "doubted") failedStore(socket);
   };
@@ -253,14 +255,14 @@ export function createHubConnections({ credentialKey, team: allowedTeam, now, mo
     shortcutHubOf(person: Person): ShortcutHub {
       const socket = activeHubOf(person);
       if (!socket || socket.data.stage.name !== "ready" || routes.isFenced(person)) return { state: "offline" };
-      return socket.data.shortcuts ? { state: "ready", generation: socket.data.stage.claims.generation } : { state: "older" };
+      return socket.data.shortcuts ? { state: "ready", generation: socket.data.stage.claims.generation, forwardStarts: socket.data.forwardStarts } : { state: "older" };
     },
-    bufferedHubOf(person: Person, generation: number): BufferedHub {
+    bufferedHubOf(person: Person, generation: number, requireForwardStarts = false): BufferedHub {
       const current = routes.generationOf(person);
       if (current !== undefined && current !== generation) return "replaced";
       if (!routes.takesEventsFor(person)) return "offline";
       const last = shortcutsAt.get(eventKey(person, ""));
-      return last?.generation === generation && last.shortcuts ? "ready" : "older";
+      return last?.generation === generation && last.shortcuts && (!requireForwardStarts || last.forwardStarts) ? "ready" : "older";
     },
     allowHubOf(person: Person): ShortcutHub {
       const socket = activeHubOf(person);
