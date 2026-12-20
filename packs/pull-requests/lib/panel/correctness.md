@@ -3,10 +3,11 @@ it is wrong and find how it breaks.
 
 - Trace one concrete input through each new branch. Look for results that are
   wrong but silent.
-- Boundaries: empty, single, huge, malformed, malicious, duplicate, and
+- Boundaries: empty, single, huge, malformed, duplicate, and
   off-by-one inputs.
-- For a changed guard, scrubber or parser, list its bypass classes. Report
-  each class the code lets through, with the input.
+- For a changed guard, scrubber or parser, check the documented accepted
+  and rejected cases. Compare the actual result and side effects with the
+  expected ones, including which values are redacted.
 - Data mapping between layers, type coercions, and state mutations.
 - Queries: join and filter conditions, aggregation, deterministic ordering,
   transaction boundaries.

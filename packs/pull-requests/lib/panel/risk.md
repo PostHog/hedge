@@ -1,23 +1,22 @@
-Is the change safe against a hostile caller, and does it hold up at real scale
+Does the change preserve its security controls and hold up at real scale
 and through a deploy?
 
-Security: a finding names the source, the sink, the missing control, an
-exploit request, and why it is reachable. Drop a finding that misses one of
-them. Also drop these findings: defense in depth, a missing header, and a
-rate limit without an exploit chain.
+Check the controls that apply to the changed paths against the code,
+configuration and tests. For a security finding, cite the expected control
+and the observed behavior, the relevant code and the effect under intended
+use. Record unavailable evidence as a gap.
 
-- Access control on every method and action of a changed endpoint,
-  permissions that allow by default, tenant scoping (IDOR), and mass
-  assignment through writable fields.
-- Injection: SQL in values and identifiers, shell, SSRF and open redirects,
-  path traversal, XSS sinks, template injection, prompt injection that reaches
-  a tool or an output sink.
-- Secrets and personal data in code, logs, error reports, or URLs.
-- Authentication: token checks, constant-time comparison, OAuth state and
-  redirect checks, sessions on credential change, webhook signatures.
-- Expensive work before authentication, and unbounded limits from the caller.
-- CI and dependencies: `pull_request_target` with the PR head, loose pins,
-  new install scripts.
+- Verify identity, permissions, tenant scope and writable fields for each
+  changed action. Check denial and error handling before side effects.
+- Check input validation and output encoding at database, shell, network,
+  redirect, file, template and browser boundaries. Verify that model output
+  stays within the permissions of the user who authorized the action.
+- Check the handling of secrets and personal data in code, logs, errors and URLs.
+- Verify token and signature checks, constant-time comparisons, OAuth state
+  and redirects, and session behavior when credentials change.
+- Check authentication before expensive work and bounds on caller-supplied limits.
+- Verify CI permissions, the source of code run by privileged jobs,
+  dependency pins and new install scripts.
 
 Production:
 
