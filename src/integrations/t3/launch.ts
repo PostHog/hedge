@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ModelRow, RuntimeMode } from "../../pack/types.ts";
 import { T3Refusal, type T3Client } from "./session.ts";
 
-export type ThreadLaunch = { title: string; prompt: string; row: ModelRow; commandId?: string; generateTitle?: boolean; runtimeMode?: RuntimeMode };
+export type ThreadLaunch = { title: string; prompt: string; row: ModelRow; commandId?: string; threadId?: string; generateTitle?: boolean; runtimeMode?: RuntimeMode };
 
 const instances = new Map([["claude", { instanceId: "claudeAgent", effort: "effort" }], ["codex", { instanceId: "codex", effort: "reasoningEffort" }]]);
 const launchTimeoutMs = 120_000;
@@ -27,6 +27,7 @@ export async function launchScratchThread(client: Pick<T3Client, "call">, launch
   const options = [...(instance ? [{ id: instance.effort, value: launch.row.effort }] : []), ...(tier ? [{ id: "serviceTier", value: tier }] : [])];
   const { threadId } = await client.call<{ threadId: string }>("orchestration.launchThread", {
     commandId: launch.commandId ?? randomUUID(),
+    ...launch.threadId ? { threadId: launch.threadId } : {},
     projectId,
     title: launch.title,
     generateTitle: launch.generateTitle === true,

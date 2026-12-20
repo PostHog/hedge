@@ -160,6 +160,14 @@ test("a start asks T3 to write the thread's title from its first message only wh
   expect(stub.rpcCalls.filter((call) => call.tag === "orchestration.launchThread").map((call) => (call.payload as { generateTitle: boolean }).generateTitle)).toEqual([false, true]);
 });
 
+test("a start asks T3 for the thread id the caller chose, and lets T3 choose one otherwise", async () => {
+  const stub = await t3();
+  const threads = t3Threads(models, { home: stub.home });
+  await threads.start({ ...request, key: "k1", threadId: "slack:launch:abc" });
+  await threads.start({ ...request, key: "k2" });
+  expect(stub.rpcCalls.filter((call) => call.tag === "orchestration.launchThread").map((call) => (call.payload as { threadId?: string }).threadId)).toEqual(["slack:launch:abc", undefined]);
+});
+
 test("a start runs the thread in full access unless the caller names another runtime mode", async () => {
   const stub = await t3();
   const threads = t3Threads(models, { home: stub.home });

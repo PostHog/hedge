@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { type Hook, printing, runHook } from "../../base/lib/hook.ts";
 import { shellCommand } from "../../base/lib/shell-words.ts";
 import type { Env } from "../../pull-requests/lib/decision-ledger.ts";
-import type { ReadThreads } from "../../pull-requests/lib/mode.ts";
-import { beforeDeadline, sharedEvents, exemptList, mergeCardRisk, roundCardRisk, mergeGateRisk, mergeIntent, realGateIO, realIntentIO, unreadBody, unreadBodyNote, type CardAsk, type GateIO, type IntentIO, type ToolCall } from "../lib/merge-gate.ts";
+import { NoMode, startedFromSlack, t3Threads, type ReadThreads } from "../../pull-requests/lib/mode.ts";
+import { beforeDeadline, sharedEvents, exemptList, mergeCardRisk, roundCardRisk, mergeGateRisk, slackCardRisk, mergeIntent, realGateIO, realIntentIO, unreadBody, unreadBodyNote, type CardAsk, type GateIO, type IntentIO, type ToolCall } from "../lib/merge-gate.ts";
 import { settingsIn } from "../../pull-requests/lib/merge-card-question.ts";
 
 export type Denial = { hookSpecificOutput: { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string } };
@@ -89,3 +89,21 @@ export const hook: Hook = async (_provider, readInput, home) => printing(await a
 export { hook as hedgeHook };
 
 if (import.meta.main) await runHook(hook, { exitOnAnswer: true });
+
+export async function slackMergeGate(call: ToolCall, where: Where): Promise<Denial | undefined> {
+  const intent = mergeIntent(call, shellCommand(call.tool_input), [], where.intent ?? realIntentIO);
+  if (!intent.refusal && !intent.targets.length) return undefined;
+  const refusal = await beforeDeadline(async () => {
+    try {
+      if (!await startedFromSlack(where.home, where.env.T3CODE_THREAD_ID, where.threads ?? t3Threads(where.home))) return undefined;
+    } catch (error) {
+      if (!(error instanceof NoMode)) throw error;
+    }
+    if (intent.refusal) return intent.refusal;
+    const settings = gateSettings(where.home);
+    const env = { ...where.env, HEDGE_SETTINGS: where.env.HEDGE_SETTINGS ?? settings.text };
+    const gate = where.gate ?? { ...realGateIO(where.home, env, where.threads, () => sharedEvents(where.home, env)), ...where.github };
+    return slackCardRisk(intent.targets, gate, settings.person);
+  }, where.deadline);
+  return refusal ? deny(refusal) : undefined;
+}

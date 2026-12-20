@@ -35,6 +35,12 @@ const blocksCommand = "only Hedge's own commands write the decision ledger, its 
 const inspections = "~/.local/state/hedge/source-inspections";
 
 describe("the Base ledger guard on shell calls", () => {
+  test("only Hedge writes Slack launch records", async () => {
+    const { home, state } = homeWithState();
+    expect(await refusalOf(call("Write", { file_path: join(state, "slack-started/threads/a") }), "claude", home)).toBeDefined();
+    expect(await refusalOf(bash("rm -r ~/.local/state/hedge/slack-started"), "codex", home)).toBeDefined();
+  });
+
   test.each([
     `echo '{"type":"approve"}' >> ${approvals}`,
     `tee -a "$HOME/.local/state/hedge/approved-sources.jsonl" < row.json`,

@@ -1,3 +1,4 @@
+import { fullGateInstalled } from "../base/hooks/slack-merge.ts";
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -793,9 +794,15 @@ test("the merge-gate workflow installs the hook, and the installed script refuse
     const file = files.find((item) => item.target === ".config/hedge/hooks/PreToolUse/merge-gate.ts");
     return file && "source" in file ? file.source : undefined;
   };
+  const home = temp.make("hook-");
+  expect(fullGateInstalled(home)).toBe(false);
   expect(hookSource(plan(false).files)).toBeUndefined();
   const source = hookSource(plan(true).files);
   expect(source).toEndWith("packs/guards/hooks/merge-gate.ts");
+  const hooks = join(home, ".config/hedge/hooks/PreToolUse");
+  mkdirSync(hooks, { recursive: true });
+  symlinkSync(source!, join(hooks, "merge-gate.ts"));
+  expect(fullGateInstalled(home)).toBe(true);
   const child = Bun.spawn([process.execPath, source!, "claude"], {
     env: { ...process.env, HOME: temp.make("home-") }, stdin: new Blob([JSON.stringify({ tool_name: "Bash", tool_input: { command: "trunk merge 7" }, cwd: "/" })]), stdout: "pipe",
   });
@@ -1418,7 +1425,7 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await merge({ grants: ownTooling, thread: undefined, ledger: [card(t1)] })).toContain("T3CODE_THREAD_ID is not set");
   });
 
-  test("through the hook, the thread comes from the harness, and an unknown thread counts only its own grant, never a repository default", async () => {
+  test("through the hook, the thread comes from the harness, and an unknown thread cannot establish its origin even with its own grant", async () => {
     const home = homeIn({ "guards.person": "Robin" });
     const grant = (thread: string): LedgerEvent => ({ type: "mode", mode: "full", for: thread, words: '2026-11-16 "mode full"', thread, message: `m-${thread}`, machine: "hub", at: t1 });
     const ledger = (...events: LedgerEvent[]) => writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), [gatePass(9, head), ...events].map((event) => JSON.stringify(event)).join("\n") + "\n");
@@ -1430,7 +1437,7 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await hook(`export T3CODE_THREAD_ID=lane; ${merging(9, "example/product")}`)).toContain("T3CODE_THREAD_ID is not set");
     expect(await hook(merging(9, "example/product"), { T3CODE_THREAD_ID: "ghost" })).toContain("the T3 lineage of thread ghost could not be read (T3 does not list thread ghost)");
     ledger(grant("ghost"));
-    expect(await hook(merging(9, "example/product"), { T3CODE_THREAD_ID: "ghost" })).toBeUndefined();
+    expect(await hook(merging(9, "example/product"), { T3CODE_THREAD_ID: "ghost" })).toContain("the T3 lineage of thread ghost could not be read");
   });
 
   test("through the hook, grants come from the ledger and the T3 lineage, never the settings, and the login from gh", async () => {

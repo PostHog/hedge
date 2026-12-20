@@ -2,7 +2,7 @@ import { cardLabel, cardNamesPr, cardText } from "./pr-card.ts";
 import type { ThreadWord } from "./proof-answers.ts";
 import { fold, gateEngineVersion, gateOverride, isMergeCard, keepOpenChoice, keptOpenSince, live, mergeCardChoice, mergeCardCondition, mergeCardQuestion, cardHeldNames, prRef, sameThread, type DecisionState, type Env, type LedgerEvent, type PrRef } from "./decision-ledger.ts";
 import { isTextList, latestGateResult, type GateResult } from "./proof.ts";
-import { grantFor, grantOf, noGrant, threadMode, type Mode, type ReadThreads, type ResolvedMode } from "./mode.ts";
+import { grantFor, grantOf, noGrant, rememberingThreads, startedFromSlack, threadMode, threadModeOf, type Mode, type ReadThreads, type ResolvedMode, type ThreadMode } from "./mode.ts";
 import { normalized } from "./proof-answers.ts";
 import { answeredCap } from "../../base/lib/t3/index.ts";
 
@@ -17,6 +17,7 @@ export type GateIO = {
   grants?: (repository: string, events: LedgerEvent[]) => Promise<Grants>;
   login?: () => Promise<string | undefined>;
   words?: () => Promise<ThreadWord[]>;
+  fromSlack?: () => Promise<boolean>;
   thread?: string;
 };
 
@@ -120,6 +121,7 @@ export type DirectNeed =
   | { card: true; why: "unread-hold"; hold: string }
   | { card: true; why: "kept"; hold: string }
   | { card: true; why: "dream" }
+  | { card: true; why: "slack" }
   | { card: true; why: "word"; mode: Mode; grants: Grants };
 
 export async function directNeed(layer: Layer, pull: Pull, io: GateIO, events: LedgerEvent[], decisions: DecisionState[]): Promise<DirectNeed> {
@@ -127,6 +129,7 @@ export async function directNeed(layer: Layer, pull: Pull, io: GateIO, events: L
   if (decisions.some((decision) => mergeCardAt(decision, layer) && askedIn(decision, io.thread) && Date.parse(decision.at) > (hold?.since ?? -Infinity))) return { card: false };
   if (hold?.since === Infinity) return { card: true, why: "unread-hold", hold: hold.id };
   if (hold) return { card: true, why: "kept", hold: hold.id };
+  if (await io.fromSlack?.()) return { card: true, why: "slack" };
   const grants = await io.grants?.(layer.repository, events) ?? { repository: noGrant };
   if (grants.own === "full") return { card: false };
   if (isDream(pull)) return { card: true, why: "dream" };
@@ -197,8 +200,11 @@ export const githubApi = (env: Env, signal?: AbortSignal) => async (path: string
   } finally { signal?.removeEventListener("abort", stop); }
 };
 
-export function githubGateIO(env: Env, threads: ReadThreads, api: (path: string) => Promise<unknown>, ledger: () => Promise<LedgerEvent[]>): GateIO {
+export function githubGateIO(env: Env, read: ReadThreads, api: (path: string) => Promise<unknown>, ledger: () => Promise<LedgerEvent[]>, home: string): GateIO {
   const thread = env.T3CODE_THREAD_ID || undefined;
+  const threads = rememberingThreads(read);
+  let slack: Promise<boolean> | undefined;
+  let selected: Promise<ThreadMode> | undefined;
   let own: Promise<ResolvedMode | undefined> | undefined;
   let login: Promise<unknown> | undefined;
   return {
@@ -219,10 +225,8 @@ export function githubGateIO(env: Env, threads: ReadThreads, api: (path: string)
       return issue !== undefined && issue.pull_request === undefined;
     },
     ledger,
-    mode: async (repository, events) => {
-      const granted = await (own ??= grantOf(events, thread, threads));
-      return threadMode(granted, { events }).of(repository).mode;
-    },
+    fromSlack: () => slack ??= startedFromSlack(home, thread, threads),
+    mode: async (repository, events) => (await (selected ??= threadModeOf(home, events, thread, threads))).of(repository).mode,
     grants: async (repository, events) => ({
       own: thread ? grantFor(events, [thread])?.mode : undefined,
       granted: (await (own ??= grantOf(events, thread, threads)))?.mode,
