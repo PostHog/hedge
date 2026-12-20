@@ -29,7 +29,7 @@ Keep the thread Working only when the event you await can wake you and let you c
 
 ## Nothing to wake it
 
-When T3 cannot detect the event, such as a reply by email, follow **Waiting on me**. Never snooze a thread to hide a wait.
+When T3 cannot detect the event, such as a reply by email, follow **Waiting on me**. For a timed check with no open PR and nothing I need to do now, follow the next section. Never snooze a thread to hide a wait.
 
 ## Waiting on its own schedule
 
@@ -51,7 +51,7 @@ Each pull request you open for me, including each stack layer, has one **owning 
 
 - In a map or loop whose lanes run as `delegate_task` subthreads, the conductor or coordinator owns the pull requests, as `~/.agents/guides/t3.md` says.
 - My "Merge" answer on a merge card is my merge word in the thread that asked it, for that pull request at that head. That thread merges or enqueues it in the same turn, as soon as the merge gate lets that head through: a `hedge proof gate` pass at that head, except in a repository that skips the gate. It never hands the word to another thread, and never asks me to repeat it in another thread. A new head voids it.
-- Keep watches for real external waits and through transfer to another thread. A park that needs my action follows **Waiting on me** unless I explicitly asked for a snooze.
+- Keep watches for real external waits and through transfer to another thread. A park that needs my action follows **Waiting on me**. Respect any snooze I requested.
 - Hand each open pull request over before the thread settles, archives, or moves, to a thread on the same machine: `hedge pr handover` finds the new thread only in this machine's T3.
   1. Ask the thread that takes it over to link it with `link_pull_request` and watch it with `watch_pull_request`.
   2. Check with `list_thread_pull_requests` that the new thread links and watches it.

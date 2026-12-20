@@ -15,7 +15,7 @@
 
 - Ask each decision on a question card. Include the material needed to choose, plain option labels and Markdown links in the question. If cards are unavailable or a skill requires prose, put numbered questions last in the final reply. T3 folds earlier text.
 - Keep an unanswered decision last, including after a wake. Check for unfinished work first. Wait for short jobs before asking. Before asking, read **Questions** in the T3 guide. Use `send_to_user` for material I need first. Restate any question without an open card in full.
-- If I need to act or no event can unblock you, the owning thread follows **Hand back to me** in `~/.agents/guides/t3.md` and uses ❓. Before handing back, pause every PR watch in this thread with `unwatch_pull_request` and keep the links. This takes priority over a skill's instruction to keep watching.
+- If I need to act or no event can unblock you, the owning thread follows **Hand back to me** in `~/.agents/guides/t3.md` and uses ❓. A pending card lets independent watches continue. Before handing back without a card, pause every PR watch in this thread and keep the links. This takes priority over a skill's instruction to keep watching.
 - End every final reply to me with a short TL;DR of the thread, then my one next action, in exactly one of these forms:
   - `➡️ You can **settle** this thread`: the work is done. The thread owns no open pull request, parks nothing, and asks nothing.
   - `❓ **Read the above** and answer the following questions:`, then the questions of the open question card, or the questions you ask in prose, numbered.

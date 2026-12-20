@@ -35,9 +35,11 @@ describe("the Pull requests pack", () => {
 
   test("gives the owning thread the handback procedure even without Orchestration", () => {
     const guide = fileContent(withPack(), ".agents/guides/t3.md");
-    const handback = guide.split("## Hand back to me")[1]?.split("\n## ")[0];
+    const handback = guide.split("## Hand back to me")[1]?.split("\n## ")[0] ?? "";
+    const [card, prose] = handback.split("**Without a pending card.**");
+    expect(card).toContain("Keep watches for independent work");
     for (const tool of ["list_thread_pull_requests", "unwatch_pull_request", "watch_pull_request"]) {
-      expect(handback).toContain(`\`${tool}\``);
+      expect(prose).toContain(`\`${tool}\``);
     }
   });
 

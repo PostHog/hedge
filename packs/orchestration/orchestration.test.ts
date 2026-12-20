@@ -32,7 +32,6 @@ describe("the Orchestration pack", () => {
     const guide = fileContent(withPack(), ".agents/guides/waits.md");
     expect(guide).toContain("## Owning thread");
     expect(guide).toContain("**Hand back to me** in `~/.agents/guides/t3.md`");
-    expect(guide).not.toContain("Keep the watch through handoffs and parks");
   });
 
   test("needs the Pull requests pack", () => {
