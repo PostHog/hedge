@@ -28,8 +28,10 @@ describe("the Orchestration pack", () => {
     expect(agents.slice(agents.indexOf("# Orchestration"))).toMatchSnapshot();
   });
 
-  test("writes the Waits guide", () => {
-    expect(fileContent(withPack(), ".agents/guides/waits.md")).toContain("## Owning thread");
+  test("directs the owning thread to the same handback procedure during a wait", () => {
+    const guide = fileContent(withPack(), ".agents/guides/waits.md");
+    expect(guide).toContain("## Owning thread");
+    expect(guide).toContain("**Hand back to me** in `~/.agents/guides/t3.md`");
   });
 
   test("needs the Pull requests pack", () => {

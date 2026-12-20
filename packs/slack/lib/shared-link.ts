@@ -204,9 +204,11 @@ function hasExplicitRouter(env: Record<string, string | undefined>, dir: string)
   return explicit;
 }
 
-function shortcutSettingsReader(env: Record<string, string | undefined>): () => { router?: string; shortcuts?: string } | undefined {
+type ShortcutSettings = { router?: string; shortcuts?: string; forwardStarts?: string };
+
+function shortcutSettingsReader(env: Record<string, string | undefined>): () => ShortcutSettings | undefined {
   const dir = env.HEDGE_PROFILE_DIR;
-  if (!dir) return () => ({ router: optionalStringSetting("slack.router", env), shortcuts: optionalStringSetting("slack.shortcuts", env) });
+  if (!dir) return () => ({ router: optionalStringSetting("slack.router", env), shortcuts: optionalStringSetting("slack.shortcuts", env), forwardStarts: optionalStringSetting("slack.forwardStarts", env) });
   const routerInProfile = hasExplicitRouter(env, dir);
   return () => {
     const settings = readProfileSettings(dir);
@@ -215,11 +217,12 @@ function shortcutSettingsReader(env: Record<string, string | undefined>): () => 
       ? (typeof settings["slack.router"] === "string" ? settings["slack.router"] : undefined)
       : routerInProfile ? undefined : optionalStringSetting("slack.router", env);
     const shortcuts = typeof settings["slack.shortcuts"] === "string" ? settings["slack.shortcuts"] : undefined;
-    return { router, shortcuts };
+    const forwardStarts = typeof settings["slack.forwardStarts"] === "string" ? settings["slack.forwardStarts"] : undefined;
+    return { router, shortcuts, forwardStarts };
   };
 }
 
-function consentFrom(live: { router?: string; shortcuts?: string } | undefined, pairedRouter: string): ShortcutConsent {
+function consentFrom(live: ShortcutSettings | undefined, pairedRouter: string): ShortcutConsent {
   if (!live) return { off: "the profile settings file could not be read" };
   if (routerAddress(live.router ?? "")?.origin !== pairedRouter) return { off: "slack.router no longer names the router this hub is paired with" };
   return shortcutConsent(live.shortcuts, pairedRouter);
@@ -267,9 +270,10 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
   const consent: ShortcutConsent = deps.shortcuts ? consentNow() : { off: undefined };
   if ("off" in consent && consent.off) log(`shared Slack app: Send to Hedge thread stays off, because ${consent.off}`);
   const consented = async () => !revoked.signal.aborted && !(await changed()) && "on" in consentNow();
+  const forwardLaunch = () => "on" in shortcutConsent(readShortcutSettings()?.forwardStarts, pairedRouter) ? trigger.launch : undefined;
   const shortcut = deps.shortcuts && "on" in consent
     ? shortcutAdmission(deps.shortcuts, {
-        paired: { team: pairing.team, user: pairing.user, botId, fingerprint: fingerprintOf(pairing.signingKey) }, router: pairedRouter, signingKey: pairing.signingKey, write: link.write, readThread, slack, signal: stop, revoked: revoked.signal, consented, deadline: deps.slackDeadline ?? slackCheckDeadline,
+        paired: { team: pairing.team, user: pairing.user, botId, fingerprint: fingerprintOf(pairing.signingKey) }, router: pairedRouter, signingKey: pairing.signingKey, write: link.write, readThread, slack, signal: stop, revoked: revoked.signal, consented, forwardLaunch, deadline: deps.slackDeadline ?? slackCheckDeadline,
         visibleReplies: () => serving && link.visibleReplies(), allowTargets: () => link.allowTargets(), channelThreads: () => link.channelThreads(), permissionsKnown: () => link.permissionsKnown(),
       })
     : undefined;
@@ -329,7 +333,7 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
     return (await allowed()) ? options : undefined;
   };
   const resume = () => shortcut && track(shortcut.resume(), (error) => log(`shared Slack app: Send to Hedge thread could not resume its requests: ${error}`));
-  const done = followRouter({ pairing, admit, link, ...(shortcut ? { listThreads, listAllowed: allowed, allowTargets: serving, ready: resume, onPermissions: resume } : {}), renew, grant: regrant, log, now: trigger.now, every: deps.every, sleep: deps.sleep ?? wait, stop, halt: deps.halt, onTerminalEnd })
+  const done = followRouter({ pairing, admit, link, ...(shortcut ? { listThreads, listAllowed: allowed, forwardStarts: !!forwardLaunch(), allowTargets: serving, ready: resume, onPermissions: resume } : {}), renew, grant: regrant, log, now: trigger.now, every: deps.every, sleep: deps.sleep ?? wait, stop, halt: deps.halt, onTerminalEnd })
     .then(() => {})
     .catch(() => log("shared Slack app: the connection to the router stopped on an unexpected error"))
     .finally(() => replies?.stop());
@@ -345,7 +349,7 @@ export async function sharedLink(deps: SharedLinkDeps, retrying = false): Promis
   };
 }
 
-async function shortcutsTrusted(readSettings: () => { router?: string; shortcuts?: string } | undefined, saved: string | undefined): Promise<boolean> {
+async function shortcutsTrusted(readSettings: () => ShortcutSettings | undefined, saved: string | undefined): Promise<boolean> {
   const live = readSettings();
   const paired = saved === undefined ? undefined : await usablePairing(saved);
   const pairedRouter = paired ? routerAddress(paired.router)?.origin : undefined;
