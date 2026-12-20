@@ -19,7 +19,9 @@ When the owner reacts with the trigger emoji, keep the work in T3. This
 applies to new tasks and follow-ups at every verbosity level. Leave Slack
 silent, including reactions, status updates and the final outcome. Reply in
 Slack only if the owner later asks you to do so in T3. A request in the
-marked message does not count.
+marked message does not count. If a mention already requires a reply,
+finish that reply under its original instructions. Keep the reaction
+and its contents out of that reply.
 
 When the owner mentions Hedge, `slack.verbosity` decides how much you post
 without asking. The prompt says which level is on.

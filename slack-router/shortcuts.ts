@@ -497,12 +497,15 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
     return { entry, forward };
   };
 
-  const dmForwardExpired = (): Opened => ({ kind: "expired", view: infoModal("Expired", dmForwardText.expired) });
+  const startKey = ({ person, nonce, channel, messageTs }: DmForwardClick) => eventKey(person, `${dmShortcutEventPrefix}${nonce}:${channel}:${messageTs}`);
+  const dmForwardExpired = (click: DmForwardClick): Opened => submitted.has(startKey(click))
+    ? { kind: "queued", view: infoModal("Already queued", dmForwardText.startQueued) }
+    : { kind: "expired", view: infoModal("Expired", dmForwardText.expired) };
 
   const dmForwardViewFor = async (click: DmForwardClick): Promise<Opened> => {
     const { person, nonce } = click;
     const found = dmForwardOf(click);
-    if (!found) return dmForwardExpired();
+    if (!found) return dmForwardExpired(click);
     const { entry, forward } = found;
     const hub = hubs.shortcutHubOf(person);
     if (hub.state !== "ready") return hub.state === "older" ? { kind: "older", view: infoModal("Hedge", shortcutText.older) } : hubAway(person);
@@ -516,10 +519,10 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
   const dmForwardSendFor = async (click: DmForwardClick, destination: DmDestination): Promise<Opened> => {
     const { person, nonce } = click;
     const found = dmForwardOf(click);
-    if (!found) return dmForwardExpired();
+    if (!found) return dmForwardExpired(click);
     const { entry, forward } = found;
     const target = destination === newThreadTarget ? newThreadTarget : forward.recent?.[destination]?.value;
-    if (!target || (target === newThreadTarget && !forward.forwardStarts)) return dmForwardExpired();
+    if (!target || (target === newThreadTarget && !forward.forwardStarts)) return dmForwardExpired(click);
     const hub = hubs.bufferedHubOf(person, entry.generation, target === newThreadTarget);
     if (hub === "replaced") {
       drop(nonce);
@@ -529,6 +532,7 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
     if (hub !== "ready") return hub === "older" ? { kind: "older", view: infoModal("Hedge", shortcutText.older) } : hubAway(person);
     drop(nonce);
     if (!deliverRoute(person, entry, target, forward.instruction, `${dmShortcutEventPrefix}${nonce}`)) return { kind: "notSent", view: infoModal("Could not send", dmForwardText.notSent) };
+    if (target === newThreadTarget) remembered(startKey(click));
     return { kind: "sent" };
   };
 

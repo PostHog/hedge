@@ -243,6 +243,8 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     await hub.admit(reaction(second));
 
     expect(hub.written).toEqual(before);
+    expect(hub.sent[0]!.text).toContain("Finish any reply already required by an earlier mention under its original instructions.");
+    expect(hub.sent[0]!.text).toContain("Keep this follow-up out of that reply.");
     await hub.admit(mention(third));
     expect(hub.written.filter((one) => one.action === "retire-status")).toEqual([{ eventId: "Ev3", action: "retire-status", statusKey: firstKey }]);
   });

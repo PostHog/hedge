@@ -408,8 +408,9 @@ describe("a reply token for a T3 thread", () => {
     expect(await rig.replyWith(token)).toEqual(denied);
   });
 
-  test.each(["successful retry", "expiry"])("a reaction from an older hub only retires its existing status on %s", async (outcome) => {
-    const old = await issuing({ verbosity: "live", answers: [{ failed: "T3 is down" }] });
+  test.each(["successful retry", "expiry", "replay"])("a reaction from an older hub handles its existing status on %s", async (outcome) => {
+    const replay = outcome === "replay";
+    const old = await issuing({ verbosity: "live", answers: [replay ? { failed: "T3 did not answer", reachedT3: true } : { failed: "T3 is down" }] });
     await old.admit(reaction("t3code"));
     expect(old.routerWrites).toEqual([]);
     const older = old.state();
@@ -424,7 +425,7 @@ describe("a reply token for a T3 thread", () => {
 
     expect(restarted.seen).toHaveLength(expired ? 0 : 1);
     expect(restarted.state().pending).toEqual({});
-    expect(restarted.routerWrites).toEqual([{ eventId: "Ev1", action: "retire-status", statusKey: entry.statusKey }]);
+    expect(restarted.routerWrites).toEqual(replay ? [] : [{ eventId: "Ev1", action: "retire-status", statusKey: entry.statusKey }]);
     if (expired) expect(restarted.logged).toContain("C1:100.1:reaction: could not finish the first status (denied)");
   });
 

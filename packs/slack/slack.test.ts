@@ -131,13 +131,14 @@ const partsText = (action: RouterWriteAction) => (action.action === "ephemeral" 
 const shownWrite = (eventId: string, action: RouterWriteAction) => (action.action === "ephemeral" ? `reply ${partsText(action)}` : action.action === "react" || action.action === "agent-react" ? `:${action.emoji}: on ${eventId}` : action.action === "unreact" ? `removed :${action.emoji}: on ${eventId}` : action.action === "retire-status" ? `retire-status ${action.statusKey}` : action.action === "unmute" ? `unmute on ${eventId}` : `${action.action} ${action.text}`);
 
 function marked(base: Omit<TriggerDeps, "slack" | "router" | "paired">, rig: MarkedRig = {}) {
+  const mentions = new Set<string>();
   const said = rig.said ?? ((ts: string) => ({ user: ownerId, ts, text: "why? :t3code:" }));
   const slack: SlackApi = async (method, args) => {
     if (method === "chat.getPermalink") return { permalink: "https://example.slack.com/archives/C1/p1" };
     if (method !== "reactions.get") return {};
     const message = said(args.timestamp!);
     if (!message) throw new SlackRefusal("reactions.get", "message_not_found");
-    return { type: "message", message: { ...message, text: `<@${botId}> ${message.text}`, reactions: [{ name: deps.owner.emoji, users: [ownerId] }, { name: deps.owner.captureEmoji ?? "brain", users: [ownerId] }] } };
+    return { type: "message", message: { ...message, text: mentions.has(message.ts) ? `<@${botId}> ${message.text}` : message.text, reactions: [{ name: deps.owner.emoji, users: [ownerId] }, { name: deps.owner.captureEmoji ?? "brain", users: [ownerId] }] } };
   };
   const router = {
     write: async (eventId: string, action: RouterWriteAction) => {
@@ -150,6 +151,7 @@ function marked(base: Omit<TriggerDeps, "slack" | "router" | "paired">, rig: Mar
   const deps: TriggerDeps = { ...base, slack, router, paired };
   const source = () => markSource(deps);
   const mark = async (ts: string, emoji?: string) => {
+    if (!emoji) mentions.add(ts);
     const event_ts = (deps.now() / 1000).toFixed(6);
     const event = emoji
       ? { type: "reaction_added", user: ownerId, reaction: emoji, item: { type: "message", channel: "C1", ts }, event_ts }
