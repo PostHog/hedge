@@ -56,6 +56,9 @@ export function forgetOldShown(home: string, now = Date.now()) {
   for (const file of readdirSync(dir)) if (now - statSync(join(dir, file)).mtimeMs > shownKeepDays * 24 * 3600 * 1000) rmSync(join(dir, file), { force: true });
 }
 
-export function clip(text: string, limit: number) {
-  return text.length <= limit ? text : `${text.slice(0, limit)}\n[… open the file for the rest]`;
+export const indexLimit = 16_000;
+
+export function startupIndex(path: string, text: string) {
+  const folder = dirname(path) === "." ? "" : `${dirname(path)}/`;
+  return `Shared memory index ${path}. Its links are relative to ~/.agents/memory/${folder}. Open a memory before you act on its topic.\n\n${text.trim()}`;
 }

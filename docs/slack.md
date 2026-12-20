@@ -581,7 +581,7 @@ Read the trigger's log before you mark the message again: when it says
 `launch failed`, the trigger retries the mark, and a new mark can start a
 second thread.
 
-## Send a message to an open thread
+## Send a message to a T3 Code thread
 
 To send a Slack message to a T3 Code thread that is already open, open the
 message's **More actions** menu (`...`) and choose **Send to Hedge thread**.
@@ -592,11 +592,39 @@ project, status, or pull request, such as `checkout` or `#123`.
 
 You can also forward a Slack message to the shared Hedge app in a direct
 message. Add text in the forward dialog if you want to pass instructions.
-Hedge replies in that message's thread with a **Choose thread** button. The
-button opens the same picker modal with your instructions filled in, and you
-can edit them before you send. It uses the same `slack.shortcuts` setting and
-hub checks. Hedge posts the delivery confirmation in that direct-message thread
-so it stays visible after you reload Slack.
+Hedge shows the options in that direct message. **Choose thread** opens the same
+picker with your instructions filled in. You can edit them before you send.
+You can also click a recent thread to send the message straight to it.
+
+To start a fresh T3 Code thread, click **Start new thread**. This uses your
+forwarding note as the task. If you leave it blank, Hedge asks the agent to
+investigate what the message raises. The original message and any replies
+Hedge can read are context. The agent must ask you before it posts, pushes
+code or opens a pull request. Hedge chooses the machine as it does for a mention.
+Hedge updates the buttons in place and sends no confirmation when the
+thread starts. Follow the work in T3 Code. The agent waits for you to ask
+in a later message there before it replies in Slack. Starting a thread
+does not give it permission to post in the original Slack conversation.
+
+If the start fails or Hedge cannot tell whether it worked, Hedge warns
+you in the direct message. If the router disconnects before it accepts
+the warning, Hedge retries the warning when it reconnects. If Hedge loses
+the launch response, check T3 Code before you forward the message again. Hedge does
+not retry the start. If the launch used a box, Hedge keeps it because a
+thread may be running there. The hub stops idle boxes on its usual schedule.
+
+The button needs a hub and router that support it. It is off by default.
+To turn it on, set both `slack.shortcuts` and `slack.forwardStarts` to your
+paired router's address. Only do this if you trust the router's operator to
+start new T3 Code threads. Hedge can check the original message with Slack,
+but it cannot check the button click.
+
+```sh
+hedge set slack.forwardStarts=https://router.example.com
+```
+
+Set `slack.forwardStarts` to `off` to stop new starts and keep the picker.
+
 Plain top-level direct messages that do not forward a message get a short hint
 at most once a day. Forwarding a message without text (for example, a preview
 restricted by channel permissions) or forwarding more than one message at once
@@ -691,7 +719,8 @@ for more than 25 hours.
 
 ### The answer
 
-Only you see the answer. The shared app's bot confirms in the Slack thread
+When you send to an open thread, only you see the answer.
+The shared app's bot confirms in the Slack thread
 with a message only you see, or in a direct message when the bot is not in
 the channel. It says when the thread is no longer open (settled, archived, or
 deleted), when its machine did not answer, when T3 refused the message, and

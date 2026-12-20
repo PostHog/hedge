@@ -12,6 +12,7 @@ export type RouterFollow = {
   listThreads?: (query: string, replyableOnly?: boolean) => Promise<ThreadOption[] | undefined>;
   listAllowed?: () => Promise<boolean>;
   allowTargets?: boolean;
+  forwardStarts?: boolean;
   ready?: () => void;
   onPermissions?: () => void;
   onTerminalEnd?: (reason: "superseded" | "re-pair") => void;
@@ -342,7 +343,7 @@ function connect(deps: RouterFollow, signing: CryptoKey, credential: () => strin
   };
   deps.stop.addEventListener("abort", stopped);
   socket.addEventListener("ping" as keyof WebSocketEventMap, () => void (heard = now()));
-  socket.onopen = () => send({ type: "hello", credential: credential(), signingKey: pairing.signingKey, ...(deps.link ? { writes: true as const, threadMute: true as const, replyEdit: true as const, broadcast: true as const, statusRetire: true as const } : {}), ...(listThreads ? { shortcuts: true as const } : {}), ...(deps.link && listThreads && deps.allowTargets ? { allowTargets: true as const, channelThreads: true as const } : {}) });
+  socket.onopen = () => send({ type: "hello", credential: credential(), signingKey: pairing.signingKey, ...(deps.link ? { writes: true as const, threadMute: true as const, replyEdit: true as const, broadcast: true as const, statusRetire: true as const } : {}), ...(listThreads ? { shortcuts: true as const, forwardStarts: deps.forwardStarts } : {}), ...(deps.link && listThreads && deps.allowTargets ? { allowTargets: true as const, channelThreads: true as const } : {}) });
   socket.onmessage = (message) => {
     heard = now();
     const text = String(message.data);

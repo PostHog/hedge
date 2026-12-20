@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { recordSlackFollowUp } from "../../base/lib/slack-started.ts";
 import { freeBytes, startRoom } from "../../base/lib/disk.ts";
 import { optionalStringSetting } from "../../base/lib/settings.ts";
 import { readLinkedThread, runT3CliAsync, sendLinkedMessage, steerScopes, steerThread, T3ToolError, withT3Session, type T3HttpClient } from "../../../src/integrations/t3/index.ts";
@@ -16,7 +17,7 @@ import { ackEmoji, clockSkewMs } from "./marker.ts";
 import { authTest, slackApiBase, type Sleep } from "./slack.ts";
 import { Interrupted, secretReader, type ReadSecret, type SecretReader } from "./secret.ts";
 import { mentionPager, pagerSettingsProblem, type Page, type Pager, type PagerSettings } from "./pager.ts";
-import { upgradeOwnAppState, takeTurn, trustStoredTokens, UnsafeTriggerState, type Capture, type Owner, type Share, type Shared, type Upgrade } from "./trigger.ts";
+import { restoreSlackStarts, upgradeOwnAppState, takeTurn, trustStoredTokens, UnsafeTriggerState, type Capture, type Owner, type Share, type Shared, type Upgrade } from "./trigger.ts";
 import { checkedPairing, liveGrant, sharedLink, sharedSecret, shownTeam, shownUser, type Deadline, type Link, type PairingSettings, type SharedLinkDeps } from "./shared-link.ts";
 import { pairAgain, pairWithRouter, PairingEnded, routerAddress, type Pairing as RouterGrant, type PairingEvent, type Refusal } from "./router-client.ts";
 import { codeFiles, type CodeFiles } from "./code-file.ts";
@@ -121,13 +122,14 @@ const triggerState = (deps: SlackCommandDeps) => join(deps.stateDir, "slack-trig
 export function launcher(deps: SlackCommandDeps, run: Run): Launch {
   const nodes = nodesOf(deps.env);
   if (nodes.length) return launchOnNodes(nodes, run, () => takeTurn(triggerState(deps)));
-  if (optionalStringSetting("hub.boxTemplate", deps.env) !== undefined) return launchOnBox(join(deps.env.HEDGE_ENGINE_DIR ?? "", "hedge"), run);
-  return launchHere(deps.threads, roomHere(deps), sendHere(deps));
+  if (optionalStringSetting("hub.boxTemplate", deps.env) !== undefined) return launchOnBox(join(deps.env.HEDGE_ENGINE_DIR ?? "", "hedge"), run, deps.stop);
+  return launchHere(deps.threads, roomHere(deps), deps.home, sendHere(deps));
 }
 
 export const revokeDiagnostic = (exits: string[]) => `T3 auth session revoke failed: ${exits.join(", ")}`;
 
 export const sendHere = (deps: Pick<SlackCommandDeps, "home" | "print">): Send => async (request) => {
+  await recordSlackFollowUp(deps.home, request.threadId);
   let dispatching = false;
   const watched = (client: T3HttpClient) => ({
     call: <T>(tag: string, payload: unknown, timeoutMs?: number) => {
@@ -144,6 +146,7 @@ export async function slackTrigger(args: string[], deps: SlackCommandDeps): Prom
   const flagged = rest.length === 1 && ((mode === "pair" && rest[0] === "--agent") || (mode === "send" && rest[0] === openOnlyFlag));
   const agent = flagged && mode === "pair";
   if ((rest.length && !flagged) || !["pair", "check", "launch", "title", "send"].includes(mode)) return deps.print(usage), 2;
+  if ((mode === "launch" || mode === "send") && deps.env?.T3CODE_THREAD_ID !== undefined) return deps.print("Only the Slack listener can launch or resume a Slack thread."), 1;
   if (mode === "launch") return launchFromStdin(deps);
   if (mode === "title") return titleFromStdin(deps);
   if (mode === "send") return sendFromStdin(deps, flagged);
@@ -292,12 +295,13 @@ const startsDropped = (keys: string[]) => `dropped ${keys.length === 1 ? "1 star
 
 const mayRun = ({ key, box }: { key: string; box?: string }) => `${shownKey(key)}: your old Slack app may have started a T3 thread for this mark${box ? ` on ${box}` : ""}, but it lost T3's answer. Check T3 for that thread before you mark the message again. Before you do, ${cooldown}`;
 
-function tellOwnAppLeftovers(deps: SlackCommandDeps, { owner, now, log }: Logged, statePath: string) {
+async function tellOwnAppLeftovers(deps: SlackCommandDeps, { owner, now, log }: Logged, statePath: string) {
   if (existsSync(join(deps.home, oldAppSecret))) log(`Your old per-user Slack app secret is no longer used. Uninstall your ${appName(owner.name)} app in Slack to revoke its token, then delete ~/${oldAppSecret}.`);
   let upgrade: Upgrade;
   try {
     trustStoredTokens(statePath);
     upgrade = upgradeOwnAppState(statePath, now());
+    await restoreSlackStarts(statePath, deps.home);
   } catch (error) {
     if (error instanceof UnsafeTriggerState) return log(error.message);
     throw error;
@@ -334,7 +338,7 @@ export async function listen(deps: SlackCommandDeps): Promise<void> {
   const now = deps.now ?? Date.now;
   const log = (line: string) => deps.print(`${new Date(now()).toISOString()} ${line}`);
   const statePath = triggerState(deps);
-  tellOwnAppLeftovers(deps, { owner, now, log }, statePath);
+  await tellOwnAppLeftovers(deps, { owner, now, log }, statePath);
   const stop = deps.stop ?? new AbortController().signal;
   const pager = pagerFor(deps, { owner, now, log }, run, stop);
   const active = new Set<Promise<void>>();
@@ -533,7 +537,7 @@ async function checkPairing(deps: SlackCommandDeps): Promise<number> {
 async function launchFromStdin(deps: SlackCommandDeps): Promise<number> {
   const request = JSON.parse(await deps.readStdin()) as Partial<LaunchRequest>;
   if (typeof request.title !== "string" || typeof request.prompt !== "string" || typeof request.commandId !== "string") throw new Error("hedge slack-trigger launch reads {\"title\", \"prompt\", \"commandId\"} as JSON on standard input");
-  const launched = await launchHere(deps.threads, roomHere(deps))({ title: request.title, prompt: request.prompt, commandId: request.commandId, replay: request.replay === true, ...(typeof request.modelRole === "string" ? { modelRole: request.modelRole } : {}) });
+  const launched = await launchHere(deps.threads, roomHere(deps), deps.home)({ title: request.title, prompt: request.prompt, commandId: request.commandId, replay: request.replay === true, ...(typeof request.modelRole === "string" ? { modelRole: request.modelRole } : {}) });
   if ("failed" in launched) return deps.print(JSON.stringify({ failed: launched.failed, ...(launched.reachedT3 ? { reachedT3: true } : {}), ...(launched.noRoom ? { noRoom: true } : {}) })), 1;
   deps.print(JSON.stringify({ threadId: launched.threadId, ...(launched.url ? { url: launched.url } : {}) }));
   return 0;

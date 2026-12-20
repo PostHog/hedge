@@ -3,6 +3,7 @@ import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../../../src/testing/git.ts";
 import { writeHome } from "../../../hub/lib/testing.ts";
+import { sessionIndexes } from "../../hooks/memory-index.ts";
 import { dreamCommand } from "./command.ts";
 import { dreamSettings, hubWithSubtree, note, quietIo } from "./testing.ts";
 
@@ -211,4 +212,30 @@ test("budget on a Bun without Bun.markdown reads one-line code spans as main did
     "wait.md: names `packs/guards/lib/wait.ts`, which the installed engine lacks; check it, then fix or delete the memory",
     "wait.md: names `packs/guards/lib/gone.ts`, which the installed engine lacks; check it, then fix or delete the memory",
   ]);
+});
+
+test("a passing index reaches startup through the last complete link, including the header and Unicode", async () => {
+  const last = "- [Last](last.md) — 🧭";
+  const home = subtreeHome({ "MEMORY.md": last, "last.md": note("last", fresh) });
+  const start = () => sessionIndexes({ session_id: "fresh", cwd: home }, "codex", home);
+  const first = await start();
+  const index = join(home, ".agents/memory/MEMORY.md");
+  const exact = "x".repeat(16_000 - first!.length - 1) + `\n${last}`;
+  await Bun.write(index, `  ${exact}\n`);
+  expect(await run(home, [])).toEqual({ code: 0, lines: ["Memory is within budget."] });
+  const full = await start();
+  expect(full).toHaveLength(16_000);
+  expect(full?.endsWith(last)).toBe(true);
+
+  await Bun.write(index, "x" + exact);
+  expect(await run(home, [])).toEqual({
+    code: 1,
+    lines: ["MEMORY.md: 16001 UTF-16 units at startup including the header; the limit is 16000. Shorten its lines or move a section into an INDEX.md"],
+  });
+});
+
+test("an oversized index stops before an incomplete line and names the omitted range", async () => {
+  const home = subtreeHome({ "MEMORY.md": `\n  \n# Index\n- [Long](long.md) — ${"🧭".repeat(9000)}\n- [Last](last.md)\n` });
+  const shown = await sessionIndexes({ session_id: "fresh", cwd: home }, "codex", home);
+  expect(shown?.endsWith("# Index\n[… open MEMORY.md from line 4 for the rest]")).toBe(true);
 });

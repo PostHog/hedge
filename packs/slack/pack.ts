@@ -86,6 +86,13 @@ export default {
       ask: "never",
       question: "Do you turn on the Send to Hedge thread message shortcut? It is off by default. To turn it on, give the exact https:// address of your router, the same as slack.router, such as https://router.example.com. Then that router's operator can read the titles of your open T3 Code threads and send instructions to them, full-access threads included, because Slack has no API that lets Hedge check a shortcut's form. When you change slack.router, the shortcut stays off until you set this again.",
     });
+    const forwardStarts = hedge.setting({
+      key: "slack.forwardStarts",
+      type: "string",
+      optional: true,
+      ask: "never",
+      question: "May the Slack router start a new T3 Code thread when you forward a message to Hedge? To allow it, set this and slack.shortcuts to the exact https:// address of slack.router. Hedge can verify the message but cannot check your button click with Slack.",
+    });
     const verbosity = hedge.setting({
       key: "slack.verbosity",
       type: "choice",
@@ -102,9 +109,9 @@ export default {
       id: "slack-thread",
       name: "Start a thread from Slack",
       default: true,
-      settings: [userId, emoji, captureEmoji, nodes, verbosity, shortcuts],
+      settings: [userId, emoji, captureEmoji, nodes, verbosity, shortcuts, forwardStarts],
       sentence: "Your reaction with your trigger emoji (default :t3code:), or your mention of `@Hedge`, starts a T3 thread. Its prompt holds the message you marked and asks the agent to read the Slack thread around it. A reaction starts work silently. Ask in T3 if you want a Slack reply. For a mention, the app reacts with :eyes: and shows you a private link. Mention `@Hedge` again in that Slack thread, and your message goes to the same T3 thread while Hedge still tracks it: for 31 days after its last message from Slack, and while the T3 thread exists. After that, a mention starts a new T3 thread. When the router allows visible replies, turn them on in the app's Home tab once your hub is paired, and the T3 thread can post replies in the Slack thread. For mentions, `slack.verbosity` sets how much more it shows: `quiet` posts only when you ask, `updates` also adds reactions and short replies at milestones, and `live` also keeps one status message up to date. With the context library of the Memory pack on, your :brain: reaction saves the thread to your notes.",
-      risk: "Your Slack messages and the threads they belong to become agent prompts. Only your own reactions and mentions start a thread or send a follow-up. With visible replies on, everyone in the channel sees what the T3 thread posts. When you set slack.shortcuts to your router's address, you trust that router's operator to read the titles of your open T3 Code threads and to send instructions to them, full-access threads included, because Slack has no API that lets Hedge check a shortcut's form. Hedge reads the selected message from Slack itself with your token.",
+      risk: "Your Slack messages and the threads they belong to become agent prompts. Your own reactions and mentions start a thread or send a follow-up. With slack.forwardStarts on, you also trust the router to start new threads with instructions from a forwarded message. With visible replies on, everyone in the channel sees what the T3 thread posts. When you set slack.shortcuts to your router's address, you trust that router's operator to read the titles of your open T3 Code threads and to send instructions to them, full-access threads included, because Slack has no API that lets Hedge check a shortcut's form. Hedge reads the selected message from Slack itself with your token.",
     });
     const pagerTimeZone = hedge.setting({
       key: "slack.pagerTimeZone",

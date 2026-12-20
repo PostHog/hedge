@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { isSlackStart, recordedSlackStart } from "../base/lib/slack-started.ts";
 import { startT3Stub } from "../../src/integrations/t3/testing.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import type { RouterWriteAction, Written } from "../../slack-router/wire.ts";
@@ -603,7 +604,7 @@ describe("a mark in a Slack thread whose T3 thread Hedge started", () => {
     await stopped.admit(mention(root));
     let starts = 0;
     const threads = { start: async () => { starts += 1; return { id: "thread-9", url: urlOf("thread-9") }; }, send: async () => true, title: async () => "Title" };
-    const here = rig([said(root, "why?")], { statePath, launch: launchHere(threads, () => ({ critical: false }) as never) });
+    const here = rig([said(root, "why?")], { statePath, launch: launchHere(threads, () => ({ critical: false }) as never, temp.make("home-")) });
 
     here.later(60_000);
     await here.source.retry();
@@ -1366,10 +1367,21 @@ describe("hedge slack-trigger send", () => {
     return { t3, run };
   }
 
+  test("a message sent from Slack to an open thread leaves the card requirement there, with --open-only too", async () => {
+    const node = await machine(exitOf("projectionSettled"));
+    const printed: string[] = [];
+    const deps = { home: node.t3.home, readStdin: async () => JSON.stringify({ threadId: "thread-1", commandId: "command-2", text: "Merge it." }), print: (line: string) => void printed.push(line) };
+    await slackTrigger(["send", "--open-only"], deps as unknown as SlackCommandDeps);
+    expect(await isSlackStart(node.t3.home, "thread-1")).toBe(true);
+    expect(await recordedSlackStart(node.t3.home, "thread-1")).toBe(false);
+  });
+
   test("sends to a settled thread on the node and answers reopened", async () => {
     const node = await machine(exitOf("projectionSettled"));
     const answer = await launchOnNodes(["devbox-1"], node.run, () => 0).send!({ where: "devbox-1", threadId: "thread-1", commandId: "command-1", text: "Also the cart." });
     expect(answer).toEqual({ sent: "reopened", title: "probe" });
+    expect(await isSlackStart(node.t3.home, "thread-1")).toBe(true);
+    expect(await recordedSlackStart(node.t3.home, "thread-1")).toBe(false);
     expect(node.t3.rpcCalls.map((call) => call.tag)).toEqual(["orchestration.getThreadProjection", "orchestration.dispatchCommand", "orchestration.getThreadProjection"]);
   });
 

@@ -88,7 +88,7 @@ async function rig(thread: Message[], { readThread: reader, auth = ownerId, team
     owner: settings, paired: { team, user: auth, botId }, statePath, now: () => now, log: (line) => logged.push(line), stop: stopping.signal,
     slack: slackApi(token, slack.base, async () => {}),
     router: { write: async (eventId, action) => (written.push({ eventId, ...action }), refusing ? { ok: false, code: "denied" } : { ok: true }), readThread },
-    launch: launchHere(t3Threads(models, { home: t3.home }), () => ({ critical: false, message: "" })),
+    launch: launchHere(t3Threads(models, { home: t3.home }), () => ({ critical: false, message: "" }), t3.home),
     share,
     capture: capture === null ? undefined : capture ?? (async (input) => (captured.push(input.source), { path: "notes/checkout.md", title: "Checkout", url: "https://github.com/example/notes/blob/main/notes/checkout.md", updated: captured.length > 1 })),
   });
