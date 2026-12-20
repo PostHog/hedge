@@ -21,7 +21,7 @@ Keep the thread Working with something that wakes it, then end the turn and say 
 
 - **A pull request**: call `watch_pull_request`.
   - With `until: "merged"`, T3 wakes the thread on failed checks, passed required checks, new comments or reviews, conflicts, and once on the merge or close. It does not wake the thread for a merge or close that the thread made itself through the CLI. Use it when you act on the pull request yourself, such as a merge after approval.
-  - With `until: "checks"`, the thread comes to me once the checks finish. Use it for a pull request you hand to me. When I hand it back, such as with a merge word, watch it again with `until: "merged"`.
+  - With `until: "checks"`, the thread comes to me once the checks finish. Use it when I can act only after checks finish. If I can act now, follow **Waiting on me**.
   - A watch ends after many comment-only wakes. When a wake says the watch ended, and the pull request is still open, call `watch_pull_request` again.
 - **A child task**: its completion wakes you. Do not poll it.
 - **Another thread**: call `t3_thread_wait`. When it returns a finished run, act on it in the same turn. When it times out with `next`, end the turn. When it times out without `next`, read its status: while it runs, call it again; when it waits on a question or an approval, answer it or ask me.
@@ -41,17 +41,25 @@ Read the live state first: a wake can name an old head. Then do what you can alo
 
 ## Waiting on me
 
-Ask with the question tool in the same turn. A new question card brings the thread back to me even while it waits or is snoozed. A card that was already open when I snoozed the thread stays hidden until the snooze ends. Prose in a hidden thread stays hidden. Keep one pending question card per thread. To message a thread that waits on a card, follow **Thread messages** in `~/.agents/guides/t3.md`.
+When I owe a decision or action, put the thread in **My move**. This includes a manual merge after a blocked attempt. Use ❓ even if a watch could detect my action. Reserve ⏳ for external waits such as CI, a reviewer or the merge queue.
+
+Ask decisions with the question tool in the same turn. A new question card brings the thread back to me even while it waits or is snoozed. A card that was already open when I snoozed the thread stays hidden until the snooze ends. Prose in a hidden thread stays hidden. Keep one pending question card per thread. To message a thread that waits on a card, follow **Thread messages** in `~/.agents/guides/t3.md`.
 
 A thread whose title starts with a mark in `orchestration.proseTitles` asks in prose: write the questions, numbered, in your last message.
 
+Without a pending card, hand the thread back as follows.
+
+1. Use `list_thread_pull_requests` and `unwatch_pull_request` on every watch that keeps this thread Working, including watches on other pull requests. Check the list again. Keep every link. Finish outstanding waits. Do not start a background wait for my action. If other work must continue, use a card where allowed.
+2. State the action and ask me to reply when done. End with `❓ **Read the above** and reply` or the numbered questions. A stopped watch cannot wake you.
+3. On my reply, check each linked pull request for missed comments, checks and merges. Follow the rollout for a merge. Restore the watches you paused for open work with `watch_pull_request` when you next wait on it. Use `until: "merged"` when you own the merge. A reply alone gives no merge authority.
+
 ## Owning thread
 
-Every open pull request you open for me, each layer of a stack included, has exactly one **owning thread**: the thread that links it and watches it, from its opening until it merges or closes. The owning thread reacts to comments, CI, and conflicts as `babysit-pr` says, and starts the merge once it is ready and I gave the merge word.
+Every open pull request you open for me, each layer of a stack included, has exactly one **owning thread**: the thread that keeps it linked from its opening until it merges or closes. The owning thread reacts to comments, CI, and conflicts as `babysit-pr` says, and starts the merge once it is ready and I gave the merge word.
 
 - In a map or loop whose lanes run as `delegate_task` subthreads, the conductor or coordinator owns the pull requests, as `~/.agents/guides/t3.md` says.
 - My "Merge" answer on a merge card is my merge word in the thread that asked it, for that pull request at that head. That thread merges or enqueues it in the same turn, as soon as the merge gate lets that head through: a `hedge proof gate` pass at that head, except in a repository that skips the gate. It never hands the word to another thread, and never asks me to repeat it in another thread. A new head voids it.
-- Keep the watch through handoffs and parks.
+- Keep the watch through external waits and parks. Pausing it for **Waiting on me** keeps ownership here.
 - Hand each open pull request over before the thread settles, archives, or moves, to a thread on the same machine: `hedge pr handover` finds the new thread only in this machine's T3.
   1. Ask the thread that takes it over to link it with `link_pull_request` and watch it with `watch_pull_request`.
   2. Check with `list_thread_pull_requests` that the new thread links and watches it.
@@ -61,11 +69,11 @@ Every open pull request you open for me, each layer of a stack included, has exa
 
 With the `question-guard` workflow on, the `orchestration` pack checks the first three when a turn ends, and the last when you call the question tool. A turn-end check sends a turn back once; when you end the turn again, it ends. Threads whose title starts with a mark in `orchestration.proseTitles` skip the prose check, and so do most child threads. The checks are a safety net, not the rule: follow this guide whether or not a check fires.
 
-- **A decision in prose in a hidden thread.** When your last message asks me a decision in prose, and the thread stays out of my inbox after the turn because it is snoozed, waits on a task or a thread, or watches checks or an approval, Hedge sends the turn back. Ask with the question tool. When you cannot, because a skill asks in prose or I turned the card down, end the turn with your complete reply again: T3 shows only the last message.
-- **A background command left running.** When a Claude background shell that this turn started still runs and no `t3_background_wait` waits on it, Hedge sends the turn back. Pass it to `t3_background_wait`, or end the turn again when it is a server meant to outlive the turn.
-- **A wait that nothing wakes.** When your last line starts with ⏳ or 🔕 and the thread waits on nothing that wakes it: no pull request watch until it merges or whose checks still run, no running child task or background task, no thread wait, and no scheduled check bound to it, Hedge sends the turn back. Child threads skip this check. Give the wait something that wakes it, as **Waiting on an event** says, or end the turn on my move.
+- **A decision in prose in a hidden thread.** When your last message asks me a decision in prose, and the thread stays out of my inbox after the turn because it is snoozed, waits on a task or a thread, or has an awaited pull request watch, Hedge sends the turn back. Ask with the question tool. When you cannot, because a skill asks in prose or I turned the card down, follow **Waiting on me** and send your complete reply again. T3 shows only the last message.
+- **A background command left running.** When a Claude background shell that this turn started still runs and no `t3_background_wait` waits on it, Hedge sends the turn back. For an external wait, pass it to `t3_background_wait`, or end the turn again when it is a server meant to outlive the turn.
+- **A handoff or a wait that nothing wakes.** Hedge sends back a wait on me or a ❓ reply hidden by other work. Follow **Waiting on me**. When your last line starts with ⏳ or 🔕 and the thread waits on nothing that wakes it: no pull request watch until it merges or whose checks still run, no running child task or background task, no thread wait, and no scheduled check bound to it, Hedge sends the turn back. Child threads skip this check. Give the wait something that wakes it, as **Waiting on an event** says, or end the turn on my move.
 - **A card in a prose thread.** Hedge denies the question tool in a thread whose title starts with a mark in `orchestration.proseTitles`.
 
 With the `pr-owners` workflow on, the `pull-requests` pack refuses to settle or archive a thread with `t3_thread_organize` while it owns an open pull request that no other open thread links. Hand it over first, or close or merge it. It also refuses to settle or snooze a thread I pinned.
 
-The file `~/.config/hedge/ask-guard.off` turns off the background, wake, and card checks on a machine. The prose check stays on.
+The file `~/.config/hedge/ask-guard.off` turns off the background, wake, and card checks on a machine. The prose and handoff checks stay on.

@@ -80,7 +80,14 @@ card check lets a card pass on any error, and while
 
 ### Wake check at Stop
 
-A top-level T3 thread whose last line starts with ⏳ (it waits on someone
+A handoff to the user takes priority over a wait. Hedge sends the agent
+back once if it ends on ⏳ waiting on the user or if a watch or other work
+hides a ❓ reply without a pending card. This also applies in prose threads.
+The agent keeps the PR links, pauses watches that keep the thread Working,
+finishes outstanding waits and asks for a reply. On reply it checks live
+state before resuming. The hook itself only reads thread state.
+
+For external waits, a top-level T3 thread whose last line starts with ⏳ (it waits on someone
 else) or 🔕 (it waits on its own scheduled check) is stopped once when nothing
 can wake it. A fork counts as top-level. Hedge never snoozes or settles the
 thread. A thread that waits

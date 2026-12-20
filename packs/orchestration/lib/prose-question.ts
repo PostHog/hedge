@@ -5,8 +5,19 @@ const decisionPhrases = /\b(should I|shall I|do you want|would you like|want me 
 const nothingNeeded = /[^.?!\n]*\b(nothing|no)\b[^.?!\n]*\b(needs? (you|your)|your (decision|input|answer|go))\b[^.?!\n]*[.!]?/gi;
 const tailLength = 700;
 
+const unquoted = (message: string) => message.replace(/```[\s\S]*?```/g, "").replace(/^>.*$/gm, "").replace(nothingNeeded, "").trim();
+
+export function handoff(message: string, person: string) {
+  const text = unquoted(message);
+  const line = text.split("\n").at(-1)?.trim().replaceAll("\uFE0F", "").replaceAll("**", "");
+  const who = line?.match(/^⏳\s*waiting (?:on|for)\s+(.+)/i)?.[1]?.toLowerCase();
+  const names = [person.toLowerCase(), "you", "your", "the user"];
+  if (who && names.some((name) => who.startsWith(name) && !/[\p{L}\p{N}_-]/u.test(who[name.length] ?? ""))) return "wait";
+  if (/^\s*❓\uFE0F?\s*(?:\*\*)?Read the above/im.test(text) || /\bplease merge\b/i.test(text.slice(-tailLength))) return "reply";
+}
+
 export function asksForDecision(message: string): boolean {
-  const prose = message.replace(/```[\s\S]*?```/g, "").replace(/^>.*$/gm, "").replace(nothingNeeded, "").trim();
+  const prose = unquoted(message);
   const tail = prose.slice(-tailLength);
   if (decisionPhrases.test(tail)) return true;
   const lastLines = tail.split("\n").map((line) => line.trim()).filter(Boolean).slice(-3);

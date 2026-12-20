@@ -4,24 +4,27 @@ import { join } from "node:path";
 import { type Hook, printing, runHook } from "../../base/lib/hook.ts";
 import { matchThread, type ShellThread, t3CliRunner, withT3Session } from "../../base/lib/t3/index.ts";
 import { backgroundReason, unwaitedBackgroundTasks } from "../lib/background-stop.ts";
-import { awaitsChecks, claudeTaskRuns, isSnoozed, stopCheckDeadlineMs, waits, type ProcessTable, type StopHookEvent } from "../lib/thread-waits.ts";
-import { asksForDecision, asksInProse, personName, proseTitles } from "../lib/prose-question.ts";
+import { claudeTaskRuns, isSnoozed, stopCheckDeadlineMs, userFacing, waitsForWork, type ProcessTable, type StopHookEvent } from "../lib/thread-waits.ts";
+import { asksForDecision, asksInProse, handoff, personName, proseTitles } from "../lib/prose-question.ts";
 import { wakeStop } from "../lib/wake-stop.ts";
 
 export type StopEvent = { transcript_path?: string; stop_hook_active?: boolean; last_assistant_message?: string };
 export type StopBlock = { decision: "block"; reason: string };
-export type IsHidden = (threadId: string | undefined, home: string, event: StopHookEvent) => Promise<boolean>;
+export type IsHidden = (threadId: string | undefined, home: string, event: StopHookEvent, action?: ReturnType<typeof handoff>) => Promise<boolean>;
 
 type Line = { type?: string; isMeta?: boolean; message?: { role?: string; content?: unknown }; payload?: { type?: string; role?: string; name?: string; content?: unknown } };
 type Block = { type?: string; text?: string; name?: string };
 type Step = { text: string } | { asked: true };
 
+const handoffReason = (person: string) => `${person} has the next action. Put this thread in My move. `
+  + "Use a question card for decisions where allowed. Without a pending card, use list_thread_pull_requests and unwatch_pull_request for every watch keeping this thread Working. "
+  + "Verify with list_thread_pull_requests. Keep the links and ownership. Respect any user snooze. Finish other waits before handing back. Use ❓ instead of ⏳. Repeat the full request and ask for a reply after the action. "
+  + "On reply, check live state and resume watches on open PRs.";
+
 export const questionToolReason = (person: string) => `Hedge blocked this stop: your last message asks ${person} a decision in prose, `
-  + "and this thread stays out of their inbox after the turn: it is snoozed, waits on a task, Monitor or thread wait, or watches PR checks. "
-  + "Ask it now with the question tool (AskUserQuestion in Claude, request_user_input in Codex): restate the decision in full, with options. "
-  + `A pending question brings the thread back to ${person}. `
-  + `If you cannot ask on a card, because a skill asks in prose or ${person} turned down the card, end the turn with your complete reply again, word for word: `
-  + "T3 shows only the last message, so a pointer such as \"see my previous message\" hides your reply. If you asked nothing, end the turn again.";
+  + "and this thread stays out of their inbox. Ask it now with the question tool (AskUserQuestion in Claude, request_user_input in Codex). "
+  + handoffReason(person)
+  + " If you cannot use a card, send your complete reply again after clearing waits. T3 shows only the last message. If you asked nothing, end the turn again.";
 
 const questionTool = /(^|__)(AskUserQuestion|request_user_input)$/;
 
@@ -75,31 +78,29 @@ export function currentTurn(transcript: string): string[] {
   return lines;
 }
 
-export const hiddenIn = (shell: ReadShell, now = Date.now): IsHidden => async (threadId, home, event) => {
+export const hiddenIn = (shell: ReadShell, now = Date.now): IsHidden => async (threadId, home, event, action) => {
   if (!threadId) return false;
   try {
     const { threads } = await shell();
     const thread = matchThread(threads, threadId, (item) => item.id);
-    if (!thread || thread.lineage?.parentThreadId || asksInProse(thread.title, proseTitles(home))) return false;
-    return isSnoozed(thread, now()) || claudeTaskRuns(event)
-      || waits(threads, thread) || (thread.pullRequests ?? []).some(awaitsChecks);
+    if (!thread || !userFacing(thread)) return false;
+    if (!action && asksInProse(thread.title, proseTitles(home))) return false;
+    return action === "wait" || isSnoozed(thread, now()) || claudeTaskRuns(event, Boolean(action)) || waitsForWork(threads, thread);
   } catch {
     return false;
   }
 };
 
 export async function guardStop(event: StopEvent & StopHookEvent, home: string, threadId = process.env.T3CODE_THREAD_ID, hidden: IsHidden = hiddenIn(liveShell(home))): Promise<StopBlock | undefined> {
-  if (event.stop_hook_active || !event.transcript_path) return undefined;
-  let turn: string[];
-  try {
-    turn = currentTurn(await readFile(event.transcript_path, "utf8"));
-  } catch {
-    return undefined;
-  }
+  if (event.stop_hook_active || !threadId) return undefined;
+  const turn = event.transcript_path ? currentTurn(await readFile(event.transcript_path, "utf8").catch(() => "")) : [];
   const { last, asked } = askedAfterLastMessage(turn, event.last_assistant_message);
-  if (asked || !last || !asksForDecision(last)) return undefined;
-  if (!(await hidden(threadId, home, event))) return undefined;
-  return { decision: "block", reason: questionToolReason(personName(home)) };
+  if (!last) return undefined;
+  const person = personName(home);
+  const action = handoff(last, person);
+  if (!action && (asked || !asksForDecision(last))) return undefined;
+  if (!(await hidden(threadId, home, event, action))) return undefined;
+  return { decision: "block", reason: action ? handoffReason(person) : questionToolReason(person) };
 }
 
 export type ToolEvent = { session_id?: string; agent_id?: string; tool_name?: string; tool_input?: Record<string, unknown> };

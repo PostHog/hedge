@@ -1,4 +1,4 @@
-import type { PullRequestWatch, ShellThread } from "../../base/lib/t3/index.ts";
+import type { ShellPullRequest, ShellThread } from "../../base/lib/t3/index.ts";
 import { subagentParent } from "../../pull-requests/lib/pr-owners.ts";
 
 export type StopHookEvent = {
@@ -35,10 +35,8 @@ export function nestedSession(table: string, pid: number): boolean {
   return false;
 }
 
-const checksRun = (watch: PullRequestWatch) => watch.checksPending ?? (!watch.passed && !watch.failedChecks?.length);
-
-export const claudeTaskRuns = (event: StopHookEvent) =>
-  Boolean(event.background_tasks?.some((task) => ["running", "pending"].includes(task.status ?? "") && task.type !== "shell"));
+export const claudeTaskRuns = (event: StopHookEvent, includeShell = false) =>
+  Boolean(event.background_tasks?.some((task) => ["running", "pending"].includes(task.status ?? "") && (includeShell || task.type !== "shell")));
 
 const runningStatuses = ["preparing", "queued", "starting", "running", "waiting"];
 const holdsCompletion = (task: ShellTask) => task.awaited === true || !["command", "monitor"].includes(task.kind);
@@ -53,10 +51,13 @@ function waitsOnSubagent(threads: ShellThread[], parent: ShellThread, depth = 0)
 
 export const isSnoozed = (thread: ShellThread, now = Date.now()) => Boolean(thread.snoozedUntil && Date.parse(thread.snoozedUntil) > now);
 
-export const awaitsChecks = ({ snapshot, watch }: NonNullable<ShellThread["pullRequests"]>[number]) =>
-  Boolean(watch) && !["merged", "closed"].includes(snapshot?.state?.toLowerCase() ?? "open") && (checksRun(watch!) || Boolean(watch!.awaitingApproval?.length));
+export const userFacing = (thread: ShellThread) => !subagentParent(thread) && !thread.lineage?.sideChat
+  && !thread.lineage?.workflowStep && !thread.delegatedFrom && !thread.pendingRuntimeRequest;
 
-export const waits = (threads: ShellThread[], thread: ShellThread) => awaitsWork(thread) || waitsOnSubagent(threads, thread);
+const awaitedByT3 = ({ source, snapshot, watch }: ShellPullRequest) => source !== "stack-dismissed" && watch
+  && (watch.checksPending !== false || watch.until === "merged" || snapshot?.state?.toLowerCase() === "merged");
+
+export const waitsForWork = (threads: ShellThread[], thread: ShellThread) => awaitsWork(thread) || waitsOnSubagent(threads, thread) || (thread.pullRequests ?? []).some(awaitedByT3);
 
 export async function withinDeadline<T>(run: (signal: AbortSignal) => Promise<T | undefined>, deadline?: () => Promise<void>): Promise<T | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;

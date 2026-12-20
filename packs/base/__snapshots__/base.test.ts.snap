@@ -23,7 +23,7 @@ exports[`the Base pack gives a stable AGENTS.md for plan claude 1`] = `
   - \`❓ **Read the above** and answer the following questions:\`, then the questions of the open question card, or the questions you ask in prose, numbered.
   - \`❓ **Read the above** and reply\`: text above needs my reply, and no question card asks it.
   - \`💤 This thread **snoozes until <date and time>**\`, in my time zone: a snooze or a park that I asked for.
-  - \`⏳ **Waiting on** <who or what>\`: hold a real wake first, such as a watch or running child. Without one, tell me whose reply is due and use the reply form.
+  - \`⏳ **Waiting on** <who or what>\`: use this only for an external wait with a real wake, such as CI or a reviewer. When I owe a decision or action, even a manual merge, use ❓. Without a pending card, clear watches and waits that hide the thread first. Keep PR links and resume on my reply.
   - \`🔕 This thread **settles until its check at <date and time>**\`, in my time zone: the thread waits on its own scheduled check, and owns no open pull request. Bind a \`schedule_task\` to the thread, then settle the thread yourself.
 
   A delegated child ends with the line its task names instead.
@@ -73,7 +73,7 @@ exports[`the Base pack gives a stable AGENTS.md for plan codex 1`] = `
   - \`❓ **Read the above** and answer the following questions:\`, then the questions of the open question card, or the questions you ask in prose, numbered.
   - \`❓ **Read the above** and reply\`: text above needs my reply, and no question card asks it.
   - \`💤 This thread **snoozes until <date and time>**\`, in my time zone: a snooze or a park that I asked for.
-  - \`⏳ **Waiting on** <who or what>\`: hold a real wake first, such as a watch or running child. Without one, tell me whose reply is due and use the reply form.
+  - \`⏳ **Waiting on** <who or what>\`: use this only for an external wait with a real wake, such as CI or a reviewer. When I owe a decision or action, even a manual merge, use ❓. Without a pending card, clear watches and waits that hide the thread first. Keep PR links and resume on my reply.
   - \`🔕 This thread **settles until its check at <date and time>**\`, in my time zone: the thread waits on its own scheduled check, and owns no open pull request. Bind a \`schedule_task\` to the thread, then settle the thread yourself.
 
   A delegated child ends with the line its task names instead.
@@ -123,7 +123,7 @@ exports[`the Base pack gives a stable AGENTS.md for plan both 1`] = `
   - \`❓ **Read the above** and answer the following questions:\`, then the questions of the open question card, or the questions you ask in prose, numbered.
   - \`❓ **Read the above** and reply\`: text above needs my reply, and no question card asks it.
   - \`💤 This thread **snoozes until <date and time>**\`, in my time zone: a snooze or a park that I asked for.
-  - \`⏳ **Waiting on** <who or what>\`: hold a real wake first, such as a watch or running child. Without one, tell me whose reply is due and use the reply form.
+  - \`⏳ **Waiting on** <who or what>\`: use this only for an external wait with a real wake, such as CI or a reviewer. When I owe a decision or action, even a manual merge, use ❓. Without a pending card, clear watches and waits that hide the thread first. Keep PR links and resume on my reply.
   - \`🔕 This thread **settles until its check at <date and time>**\`, in my time zone: the thread waits on its own scheduled check, and owns no open pull request. Bind a \`schedule_task\` to the thread, then settle the thread yourself.
 
   A delegated child ends with the line its task names instead.

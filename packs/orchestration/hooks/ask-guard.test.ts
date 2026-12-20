@@ -171,8 +171,8 @@ describe("the hidden thread check", () => {
   test("lets a prose question through when the thread lands in the person's inbox after the turn", async () => {
     expect(await check({})).toBeUndefined();
     expect(await check({ pendingBackgroundTasks: [{ kind: "command" }] })).toBeUndefined();
-    expect(await check(watched({ passed: true, failedChecks: [] }))).toBeUndefined();
-    expect(await check(watched({ passed: false, failedChecks: [] }, "merged"))).toBeUndefined();
+    expect(await check(watched({ passed: true, failedChecks: [], checksPending: false }))).toBeUndefined();
+    expect(await check(watched({ checksPending: false, awaitingApproval: ["deploy"] }))).toBeUndefined();
     expect(await check({ snoozedUntil: "2020-01-01T00:00:00Z" })).toBeUndefined();
     expect(await check({ pendingBackgroundTasks: [delegated], lineage: { parentThreadId: "mcp:parent" } })).toBeUndefined();
   });
@@ -183,7 +183,7 @@ describe("the hidden thread check", () => {
     ["waiting on an awaited monitor", { pendingBackgroundTasks: [{ kind: "monitor", awaited: true }] }],
     ["in a thread wait", { blockedOnThreadWait: true }],
     ["watching PR checks that still run", watched({ passed: false, failedChecks: [] })],
-    ["watching a run that waits on an approval", watched({ passed: true, failedChecks: [], awaitingApproval: ["deploy"] })],
+    ["awaiting the merge notification", watched({ checksPending: false }, "merged")],
   ])("blocks a prose question while the thread is %s", async (_, thread) => {
     expect(await check(thread as Partial<ShellThread>)).toMatchObject({ decision: "block" });
   });
@@ -376,6 +376,73 @@ describe("the wake guard", () => {
   const watching = (watch: object) => ({ pullRequests: [{ repository: "o/r", number: 140205, url: "https://github.com/o/r/pull/140205", snapshot: { state: "open" }, watch: { headSha: "abc", passed: true, failedChecks: [], awaitingApproval: [], checksPending: false, ...watch } }] });
   const queuedWatch = watching({});
   const watchTask = { kind: "monitor", taskId: "pull-request-watch:github.com/o/r#140205" };
+
+  const manual = "I could not merge. Please merge the PR directly.\n\n⏳ **Waiting on** Robin to merge the PR · Mode: Full";
+  const mergeWatch = watching({ until: "merged" });
+
+  test("sends a manual merge back to the inbox instead of accepting the merge watch", async () => {
+    const blocked = await ends(mergeWatch, manual);
+    expect(blocked?.decision).toBe("block");
+    expect(blocked!.reason).toContain("My move");
+    expect(blocked!.reason).toContain("unwatch_pull_request");
+    expect(blocked!.reason).toContain("list_thread_pull_requests");
+    expect(await ends(mergeWatch, manual, { stop_hook_active: true })).toBeUndefined();
+  });
+
+  const reply = "Merge it in the browser, then tell me here.\n\n❓ **Read the above** and reply · Mode: Full";
+  const card = { pendingRuntimeRequest: { id: "card-1", kind: "user_input" } };
+  const another = { ...mergeWatch.pullRequests[0]!, number: 8, url: "https://github.com/o/r/pull/8" };
+
+  test("checks every link for a hidden reply and lets the handoff through after unwatching", async () => {
+    const first = queuedWatch.pullRequests[0]!;
+    expect((await ends({ pullRequests: [first, another] }, reply))?.reason).toContain("every watch");
+    expect(await ends({ pullRequests: [first, { ...another, watch: null }] }, reply)).toBeUndefined();
+    expect(await ends({ ...mergeWatch, ...card }, reply)).toBeUndefined();
+    expect(await ends(mergeWatch, "⏳ **Waiting on** CI")).toBeUndefined();
+  });
+
+  test.each([
+    "❓ **Read the above** and answer the following questions:\n1. Pick a color.",
+    "Please merge this in the browser.",
+    "Should I publish the draft?",
+    "⏳ **Waiting on** your approval",
+  ])("gives a way out without a card for %s", async (message) => {
+    expect((await ends(mergeWatch, message))?.reason).toContain("unwatch_pull_request");
+    expect(await ends({ ...mergeWatch, ...card }, message)).toBeUndefined();
+  });
+
+  test("a background wait must not hide the request, including in a prose thread", async () => {
+    const task = { pendingBackgroundTasks: [{ kind: "command", awaited: true }] };
+    const where = home("Robin", proseTitles);
+    const blocked = await ends({ ...task, title: "🚨 Incident" }, reply, {}, where);
+    expect(blocked?.reason).toContain("Finish other waits");
+    expect(await ends(task, waitLine)).toBeUndefined();
+    expect(await ends({}, reply, { background_tasks: [{ type: "local_agent", status: "running" }] })).toMatchObject({ decision: "block" });
+  });
+
+  test("a running shell must not send a handoff into a new background wait", async () => {
+    const event = { transcript_path: transcript(claudePrompt("Go"), ...started("bg1"), claudeSays(reply)), background_tasks: [running("bg1")] };
+    const blocked = await ends({}, reply, event);
+    expect(blocked?.reason).toContain("My move");
+    expect(blocked?.reason).not.toContain("t3_background_wait");
+  });
+
+  test("catches a direct action in a prose thread and a reply behind a snooze", async () => {
+    const where = home("Robin", proseTitles);
+    expect((await ends({ ...mergeWatch, title: "🚨 Incident" }, "Please merge the PR.", {}, where))?.reason).toContain("My move");
+    expect((await ends({ ...mergeWatch, snoozedUntil: "2999-01-01T00:00:00Z" }, reply))?.reason).toContain("My move");
+  });
+
+  test("a quoted reply form does not interrupt an external wait", async () => {
+    expect(await ends(mergeWatch, "\n```\n" + reply + "\n```\n" + waitLine)).toBeUndefined();
+  });
+
+  test("an explicit user wait without a watch never prompts the agent to start one", async () => {
+    expect((await ends({}, "⏳ Waiting for you to sign in"))?.reason).toContain("My move");
+    expect(await ends(mergeWatch, "⏳ **Waiting on** Robinson to review")).toBeUndefined();
+    expect(await ends(mergeWatch, "⏳ **Waiting on** the merge queue")).toBeUndefined();
+    expect(await ends({ ...mergeWatch, ...card }, manual)).toBeUndefined();
+  });
 
   test("sends back once a top-level thread that ends on a wait line with nothing that can wake it", async () => {
     const blocked = await ends({});

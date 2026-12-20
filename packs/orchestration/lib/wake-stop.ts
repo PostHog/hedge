@@ -1,8 +1,7 @@
 import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { matchThread, type ShellThread, t3StatePath, t3UserData } from "../../base/lib/t3/index.ts";
-import { subagentParent } from "../../pull-requests/lib/pr-owners.ts";
-import { isSnoozed, nestedSession, realProcesses, waits, withinDeadline, type ProcessTable, type StopHookEvent } from "./thread-waits.ts";
+import { claudeTaskRuns, isSnoozed, nestedSession, realProcesses, userFacing, waitsForWork, withinDeadline, type ProcessTable, type StopHookEvent } from "./thread-waits.ts";
 import { personName } from "./prose-question.ts";
 
 export type WakeStopOptions = { home: string; threadId: string | undefined; shell: () => Promise<{ threads: ShellThread[] }>; processes?: ProcessTable; now?: () => number; deadline?: () => Promise<void> };
@@ -22,8 +21,6 @@ export const noWakeReason = (person: string) => `Hedge blocked this stop: your c
 
 const writtenByT3 = (time: string) => Number.isFinite(Date.parse(time)) && new Date(time).toISOString() === time;
 
-const claudeWakesOnEnd = (event: StopHookEvent) => Boolean(event.background_tasks?.some((task) => ["running", "pending"].includes(task.status ?? "")));
-
 function hasScheduledCheck(home: string, threadId: string): boolean {
   const path = t3StatePath(t3UserData(home));
   if (!existsSync(path)) return false;
@@ -36,15 +33,6 @@ function hasScheduledCheck(home: string, threadId: string): boolean {
   }
 }
 
-const outsideWakeCheck = (thread: ShellThread, now: number) => Boolean(subagentParent(thread) || thread.lineage?.sideChat || thread.lineage?.workflowStep || thread.delegatedFrom || thread.pendingRuntimeRequest || isSnoozed(thread, now));
-
-type ShellPullRequest = NonNullable<ShellThread["pullRequests"]>[number];
-
-const awaitedByT3 = ({ source, snapshot, watch }: ShellPullRequest) => Boolean(watch) && source !== "stack-dismissed"
-  && (watch!.checksPending !== false || watch!.until === "merged" || snapshot?.state?.toLowerCase() === "merged");
-
-const wakes = (threads: ShellThread[], thread: ShellThread) => waits(threads, thread) || (thread.pullRequests ?? []).some(awaitedByT3);
-
 type WakeStopBlock = { decision: "block"; reason: string };
 
 export const wakeStop = (event: StopHookEvent, message: string | undefined, options: WakeStopOptions): Promise<WakeStopBlock | undefined> =>
@@ -53,11 +41,11 @@ export const wakeStop = (event: StopHookEvent, message: string | undefined, opti
 async function check(event: StopHookEvent, message: string | undefined, options: WakeStopOptions, signal: AbortSignal): Promise<WakeStopBlock | undefined> {
   const { home, threadId } = options;
   if (event.stop_hook_active || !threadId || !message || !closesOnWait(message)) return undefined;
-  if (claudeWakesOnEnd(event) || event.session_crons?.length) return undefined;
+  if (claudeTaskRuns(event, true) || event.session_crons?.length) return undefined;
   const processes = options.processes ?? realProcesses;
   if (nestedSession(await processes.table(signal), processes.pid)) return undefined;
   const { threads } = await options.shell();
   const thread = matchThread(threads, threadId, (item) => item.id);
-  if (!thread || outsideWakeCheck(thread, (options.now ?? Date.now)()) || wakes(threads, thread)) return undefined;
+  if (!thread || !userFacing(thread) || isSnoozed(thread, (options.now ?? Date.now)()) || waitsForWork(threads, thread)) return undefined;
   return hasScheduledCheck(home, thread.id) ? undefined : { decision: "block", reason: noWakeReason(personName(home)) };
 }
