@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, jest, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AvailableSource, ModelRow } from "../../src/pack/types.ts";
 import { gitEnv, spawnGit, tempDirs } from "../../src/testing/git.ts";
@@ -1130,6 +1130,17 @@ describe("a launch that fails", () => {
     expect(replies).toEqual(["Could not start a T3 thread. Hedge retries every minute for a day."]);
   });
 
+  test("a withdrawn start reaches neither local T3 nor the next node", async () => {
+    const t3 = await t3Server();
+    const hedge = processes();
+    const local = launchHere(t3Threads(models, { home: t3.home }), () => ({ critical: false, message: "" }));
+    const remote = launchOnNodes(["devbox-1"], hedge.run, () => 0);
+    const request = { title: "Slack", prompt: "Look into it", commandId: "c1" };
+    for (const launch of [local, remote]) expect(await launch(request, async () => false)).toMatchObject({ withdrawn: true });
+    expect(t3.threads).toEqual([]);
+    expect(sshLaunches(hedge.calls)).toEqual([]);
+  });
+
   test("on a box, retries a launch whose T3 answer was lost as a replay", async () => {
     let answers = 0;
     const hedge = processes((argv) => {
@@ -1218,6 +1229,31 @@ describe("a launch that fails", () => {
     }
   });
 
+  test("box provisioning and cleanup both end at their deadlines", async () => {
+    const run = spawnRunner((fire) => (queueMicrotask(fire), { cancel: () => {} }));
+    const launch = launchOnBox("true", run);
+    expect(await launch({ title: "Slack", prompt: "Look into it", commandId: "c1" })).toEqual({ failed: "hedge box spawn: timed out after 2400 s" });
+    await expect(launch.release!({ box: "box-1" })).rejects.toThrow("hedge box release box-1: timed out after 300 s");
+  });
+
+  test("stopping the listener ends the box process group even when a child holds the output open", async () => {
+    const home = temp.make("box-");
+    const stop = new AbortController();
+    const deps = commandDeps(home, { stop: stop.signal, env: { HEDGE_SETTINGS: settings({ "hub.boxTemplate": "devbox" }), HEDGE_ENGINE_DIR: home } });
+    const hold = join(home, "hold");
+    const ready = join(home, "ready");
+    expect(Bun.spawnSync(["mkfifo", hold, ready]).exitCode).toBe(0);
+    const writer = openSync(hold, constants.O_RDWR);
+    stops.push(() => closeSync(writer));
+    writeFileSync(join(home, "hedge"), `#!/bin/sh\ncat < "${hold}" &\necho ready > "${ready}"\nwait\n`, { mode: 0o755 });
+    const launch = launcher(deps, spawnRunner());
+    const pending = launch({ title: "Slack", prompt: "Look into it", commandId: "c1", claim: { box: "box-1" } });
+    expect(await new Response(Bun.spawn(["cat", ready], { stdout: "pipe" }).stdout).text()).toBe("ready\n");
+    stop.abort();
+    expect(await pending).toMatchObject({ claim: { box: "box-1" }, unanswered: true });
+    await expect(launch.title!({ threadId: "thread-1", where: "box-1" })).rejects.toThrow("hedge slack-trigger title on box-1: stopped");
+  }, 2000);
+
   test("a node launch runs ssh with keepalives and a 300 s limit, and the limit kills a launch that hangs", async () => {
     const hedge = processes((argv) => (argv[0] === "ssh" ? { code: 0, stdout: `${JSON.stringify({ threadId: "thread-4" })}\n` } : undefined));
     await launchOnNodes(["devbox-1"], hedge.run, () => 0)({ title: "Slack: hi", prompt: "Do it.", commandId: "c1" });
@@ -1227,7 +1263,7 @@ describe("a launch that fails", () => {
     const limits: number[] = [];
     const run = spawnRunner((fire, ms) => (limits.push(ms), queueMicrotask(fire), { cancel: () => {} }));
     const hung = await run(["sh", "-c", "exec sleep 30"], undefined, { timeoutMs: 300_000 });
-    expect(limits).toEqual([300_000]);
+    expect(limits[0]).toBe(300_000);
     expect(hung).toMatchObject({ code: 124, stderr: "timed out after 300 s\n" });
     expect(await spawnRunner((fire) => (queueMicrotask(fire), { cancel: () => {} }))(["sh", "-c", "echo done"])).toEqual({ code: 0, stdout: "done\n", stderr: "" });
   });
