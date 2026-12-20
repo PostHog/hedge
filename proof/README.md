@@ -1,4 +1,17 @@
-# Fresh-Linux-user proof
+# Verify a change
+
+1. Write a test through a public entry point. Use a disposable home for any
+   state. On a devbox prefix each command with `hedge heavy --`.
+2. Run `bun test <file>` before the fix. Check the failing assertion and
+   actual output. An import error or a missing tool proves nothing.
+3. Run the same case on the fix. Inspect the returned data or installed
+   artifact, including the last expected record. Keep the failing input.
+4. Run `bun run test` and `bun run typecheck`. Report failures and skipped
+   cases. Use the fresh Linux or Mac proof below for installer changes.
+   Use a throwaway container for real-home behavior. Discard it after the
+   run and clean up test directories even after failure.
+
+## Fresh Linux user
 
 `fresh-linux.sh` proves that a newcomer on a fresh Linux machine gets a working
 Hedge from the public one-liner, and that a devbox gets the same setup from

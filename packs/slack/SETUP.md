@@ -16,6 +16,12 @@ router, the same as `slack.router`. Tell them what this trusts: the router's
 operator can then read the titles of their open T3 threads and send
 instructions to them, full-access threads included. When they change
 `slack.router`, the shortcut stays off until they set `slack.shortcuts` again.
+With the shortcut on, they can also forward a message to Hedge in a direct
+message. To add **Start new thread** beside the picker, they can set
+`slack.forwardStarts` to the same router address. This also lets that
+router's operator start new T3 threads. Slack cannot confirm the click to
+the hub. Leave it off unless they trust the router with that access.
+
 The trigger runs on the hub, so it runs while the Mac sleeps, and the
 pairing step below runs on the hub. When a Mac is alone in its profile with
 no hub, the trigger runs on that Mac while it is awake; run steps 3 and 4

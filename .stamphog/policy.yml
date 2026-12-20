@@ -1,0 +1,23 @@
+deny:
+    hedge_delivery:
+        description: 'Hedge installation, updates, releases and agent guards.'
+        rationale: 'A change here can run on every machine that updates Hedge or change which actions an agent can take.'
+        match:
+            paths:
+                - '^get\.sh$'
+                - '^src/update\.ts$'
+                - '^packs/base/commands/agent-update\.ts$'
+                - '^packs/base/lib/node\.release$'
+                - '(?:^|/)pack\.json$'
+                - '^packs/[^/]+/pack\.ts$'
+                - '\.rules$'
+                - '^scripts/(?:[^/]+/)*(?:[^/]+-)?(?:release|publish|sign)(?:[./-]|$)'
+                - '^\.github/actions/(?:publish|release|sign)(?:[-/]|$)'
+                - '^packs/(?:guards|security)(?:/|$)'
+                - '^packs/[^/]+/hooks(?:/|$)'
+    ownership_files:
+        description: 'Changes to who owns a path.'
+        rationale: 'Even a new rule can change who StampHog treats as the owner of a later change.'
+        match:
+            paths:
+                - '(?:^|/)owners\.yaml$'

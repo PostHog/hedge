@@ -340,17 +340,20 @@ test("blockers --record exits 3 when a new head still has the same blockers", ()
   expect(ledger.map((record) => [record.head, record.signature])).toEqual([[head1, "failing:test"], [head1, "failing:test"], [head2, "failing:test"]]);
 });
 
-test("review hands its parsed arguments to the review-bot handler and exits with the handler's code", () => {
+const riskCallout = (tier: string) => `## Problem\n\n<!-- merge-risk -->\n> [!CAUTION]\n> - **Switch-off:** none\n> - **Tier:** ${tier}\n<!-- /merge-risk -->\n`;
+
+test.each([
+  ["non-critical", riskCallout("non-critical")],
+  ["ungraded", ""],
+])("review keeps Standard even with --deep when the PR is %s and returns the bot's exit code", (_, body) => {
   const box = sandbox();
   box.reviewBot(1, head1);
-  box.reply("pull", { body: "", head: { sha: head1 } });
+  box.reply("pull", { body, head: { sha: head1 } });
   const result = box.run("review", "--pr", "12", "--deep", "--repo", "acme/widgets");
-  expect(box.botArgs()).toEqual(["review", "--repo", "acme/widgets", "--pr", "12", "--minutes", "15", "--deep"]);
-  expect(result.out).toBe("bot says hi");
+  expect(box.botArgs()).toEqual(["review", "--repo", "acme/widgets", "--pr", "12", "--minutes", "15"]);
+  expect(result.out).toContain("Ignoring --deep");
   expect(result.code).toBe(1);
 });
-
-const riskCallout = (tier: string) => `## Problem\n\n<!-- merge-risk -->\n> [!CAUTION]\n> - **Switch-off:** none\n> - **Tier:** ${tier}\n<!-- /merge-risk -->\n`;
 
 test("review asks for Deep when the merge-risk Tier says critical, and says so", () => {
   const box = sandbox();

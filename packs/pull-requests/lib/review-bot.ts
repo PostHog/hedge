@@ -77,7 +77,8 @@ export async function reviewRound(request: ReviewBotRequest, env: Env = Bun.env,
     console.log(reason);
     return { outcome: "failed", reason, exitCode: 1 };
   }
-  const deep = request.deep || tierOf(pull.body) === "critical";
+  const deep = tierOf(pull.body) === "critical";
+  if (request.deep && !deep) console.log("Ignoring --deep because the merge-risk Tier is not critical. Asking for a Standard review.");
   if (deep && !request.deep) console.log("The merge-risk Tier is critical, so this asks for a Deep review.");
   const dir = mkdtempSync(join(tmpdir(), "hedge-review-"));
   try {
