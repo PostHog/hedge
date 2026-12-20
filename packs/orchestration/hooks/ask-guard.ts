@@ -99,7 +99,7 @@ export async function guardStop(event: StopEvent & StopHookEvent, home: string, 
   if (!last) return undefined;
   const person = personName(home);
   const action = handoff(last, person);
-  if (action === "external" || (!action && (asked || !asksForDecision(last)))) return undefined;
+  if (!action && (asked || !asksForDecision(last))) return undefined;
   if (!(await hidden(threadId, home, event, action))) return undefined;
   return { decision: "block", reason: action ? handoffReason(person) : questionToolReason(person) };
 }

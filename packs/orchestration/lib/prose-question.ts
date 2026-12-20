@@ -18,18 +18,18 @@ export function handoff(message: string, person: string) {
     if (/^(?:the |a )?manual merge\b/.test(who)) return "wait";
     if (person === fallbackPerson && / to merge\b/.test(who) && text.split("\n").some((part) => direct.test(part.trim()))) return "wait";
   }
-  if (line?.startsWith("⏳") || line?.startsWith("🔕")) {
-    const question = text.split("\n").some((part) => decisionPhrases.exec(part.trim().replaceAll("**", ""))?.index === 0 && /\?(?:\*\*)?$/.test(part.trim()));
-    return question ? "reply" : "external";
-  }
+  if (line?.startsWith("⏳") || line?.startsWith("🔕")) return;
   if (/^\s*❓\uFE0F?\s*(?:\*\*)?Read the above/im.test(text) || direct.test(line ?? "")) return "reply";
 }
 
 export function asksForDecision(message: string): boolean {
   const prose = unquoted(message);
   const tail = prose.slice(-tailLength);
-  if (decisionPhrases.test(tail)) return true;
-  const lastLines = tail.split("\n").map((line) => line.trim()).filter(Boolean).slice(-3);
+  const request = /^(?:⏳|🔕)/.test(prose.split("\n").at(-1)?.trim() ?? "") ? tail
+    .replace(/^[ \t]*(?:>|#{1,6} |[-*] \[x\] ).*$/gim, "")
+    .replace(/“[^”\n]*”|"[^"\n]*"|\[[^\]\n]*\]\([^\n)]*\)/g, "") : tail;
+  if (decisionPhrases.test(request)) return true;
+  const lastLines = request.split("\n").map((line) => line.trim()).filter(Boolean).slice(-3);
   return lastLines.some((line) => /\?(\*\*|_|\))*$/.test(line));
 }
 
