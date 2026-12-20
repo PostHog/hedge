@@ -444,6 +444,32 @@ describe("the wake guard", () => {
     expect(await ends({ ...mergeWatch, ...card }, manual)).toBeUndefined();
   });
 
+  test.each([
+    "[Please merge the release notes](https://example.org)",
+    "The reviewer said “Please merge once green.”",
+    "The reviewer asked “Should I merge?”",
+    reply,
+  ])("keeps an external wait even after quoting %s", async (body) => {
+    expect(await ends(mergeWatch, body + "\n\n⏳ **Waiting on** CI")).toBeUndefined();
+  });
+
+  test("a nested session cannot tell the agent to pause the parent’s watches", async () => {
+    const nested = { pid: 40, table: async () => "1 0 t3\n20 1 claude\n35 20 codex\n40 35 bun\n" };
+    expect(await ends(mergeWatch, manual, {}, home("Robin"), [], nested)).toBeUndefined();
+  });
+
+  test("a server from an earlier turn can stay up for the user", async () => {
+    expect(await ends({}, reply, { background_tasks: [running("server")] })).toBeUndefined();
+  });
+
+  test.each([
+    "⏳ **Waiting on** the manual merge of the PR",
+    "You need to merge the PR by hand.",
+    "Please merge the PR directly.\n\n⏳ **Waiting on** Robin to merge",
+  ])("catches a manual handoff without a configured name: %s", async (message) => {
+    expect((await ends(mergeWatch, message, {}, home()))?.reason).toContain("My move");
+  });
+
   test("sends back once a top-level thread that ends on a wait line with nothing that can wake it", async () => {
     const blocked = await ends({});
     expect(blocked).toEqual({ decision: "block", reason: expect.stringContaining("nothing will wake this thread") });

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { type Hook, printing, runHook } from "../../base/lib/hook.ts";
 import { matchThread, type ShellThread, t3CliRunner, withT3Session } from "../../base/lib/t3/index.ts";
 import { backgroundReason, unwaitedBackgroundTasks } from "../lib/background-stop.ts";
-import { claudeTaskRuns, isSnoozed, stopCheckDeadlineMs, userFacing, waitsForWork, type ProcessTable, type StopHookEvent } from "../lib/thread-waits.ts";
+import { claudeTaskRuns, isSnoozed, nestedSession, realProcesses, stopCheckDeadlineMs, userFacing, waitsForWork, withinDeadline, type ProcessTable, type StopHookEvent } from "../lib/thread-waits.ts";
 import { asksForDecision, asksInProse, handoff, personName, proseTitles } from "../lib/prose-question.ts";
 import { wakeStop } from "../lib/wake-stop.ts";
 
@@ -78,14 +78,15 @@ export function currentTurn(transcript: string): string[] {
   return lines;
 }
 
-export const hiddenIn = (shell: ReadShell, now = Date.now): IsHidden => async (threadId, home, event, action) => {
+export const hiddenIn = (shell: ReadShell, now = Date.now, processes = realProcesses): IsHidden => async (threadId, home, event, action) => {
   if (!threadId) return false;
   try {
     const { threads } = await shell();
     const thread = matchThread(threads, threadId, (item) => item.id);
     if (!thread || !userFacing(thread)) return false;
     if (!action && asksInProse(thread.title, proseTitles(home))) return false;
-    return action === "wait" || isSnoozed(thread, now()) || claudeTaskRuns(event, Boolean(action)) || waitsForWork(threads, thread);
+    if (action !== "wait" && !isSnoozed(thread, now()) && !claudeTaskRuns(event) && !waitsForWork(threads, thread)) return false;
+    return await withinDeadline(async (signal) => !nestedSession(await processes.table(signal), processes.pid)) ?? false;
   } catch {
     return false;
   }
@@ -98,7 +99,7 @@ export async function guardStop(event: StopEvent & StopHookEvent, home: string, 
   if (!last) return undefined;
   const person = personName(home);
   const action = handoff(last, person);
-  if (!action && (asked || !asksForDecision(last))) return undefined;
+  if (action === "external" || (!action && (asked || !asksForDecision(last)))) return undefined;
   if (!(await hidden(threadId, home, event, action))) return undefined;
   return { decision: "block", reason: action ? handoffReason(person) : questionToolReason(person) };
 }
@@ -151,13 +152,20 @@ export type StopDeps = { threadId?: string; processes?: ProcessTable; deadline?:
 
 export async function guardBackground(event: StopEvent & StopHookEvent, home: string, threadId: string | undefined): Promise<StopBlock | undefined> {
   if (event.stop_hook_active || !threadId || !event.transcript_path || !event.background_tasks?.length) return undefined;
-  const ids = unwaitedBackgroundTasks(currentTurn(await readFile(event.transcript_path, "utf8")), event.background_tasks);
-  return ids.length ? { decision: "block", reason: backgroundReason(ids, personName(home)) } : undefined;
+  const turn = currentTurn(await readFile(event.transcript_path, "utf8"));
+  const ids = unwaitedBackgroundTasks(turn, event.background_tasks);
+  if (!ids.length) return undefined;
+  const { last } = askedAfterLastMessage(turn, event.last_assistant_message);
+  const person = personName(home);
+  if (last && handoff(last, person) === "reply") {
+    return { decision: "block", reason: "Keep the handoff in My move. Finish the background command first, or leave a server running without waiting on it. Repeat the full request." };
+  }
+  return { decision: "block", reason: backgroundReason(ids, person) };
 }
 
 async function guardTurnEnd(event: StopEvent & StopHookEvent, home: string, shell: ReadShell, deps: StopDeps) {
   const threadId = "threadId" in deps ? deps.threadId : process.env.T3CODE_THREAD_ID;
-  const prose = await guardStop(event, home, threadId, deps.hidden ?? hiddenIn(shell)).catch(() => undefined);
+  const prose = await guardStop(event, home, threadId, deps.hidden ?? hiddenIn(shell, deps.now, deps.processes)).catch(() => undefined);
   if (prose || existsSync(join(home, killSwitch))) return prose;
   const background = await guardBackground(event, home, threadId).catch(() => undefined);
   if (background) return background;

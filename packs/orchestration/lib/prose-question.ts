@@ -11,9 +11,15 @@ export function handoff(message: string, person: string) {
   const text = unquoted(message);
   const line = text.split("\n").at(-1)?.trim().replaceAll("\uFE0F", "").replaceAll("**", "");
   const who = line?.match(/^⏳\s*waiting (?:on|for)\s+(.+)/i)?.[1]?.toLowerCase();
-  const names = [person.toLowerCase(), "you", "your", "the user"];
-  if (who && names.some((name) => who.startsWith(name) && !/[\p{L}\p{N}_-]/u.test(who[name.length] ?? ""))) return "wait";
-  if (/^\s*❓\uFE0F?\s*(?:\*\*)?Read the above/im.test(text) || /\bplease merge\b/i.test(text.slice(-tailLength))) return "reply";
+  const direct = /^(?:please|you (?:need|have) to) merge\b/i;
+  if (who) {
+    const name = person.toLowerCase();
+    if (who === name || who.startsWith(name + " ") || /^(?:you|the user|(?:the |a )?manual merge)\b/.test(who)) return "wait";
+    if (/^your (?:approval|decision|answer|input|reply|merge|go|ok)\b/.test(who)) return "wait";
+    if (person === fallbackPerson && / to merge\b/.test(who) && text.split("\n").some((part) => direct.test(part.trim()))) return "wait";
+  }
+  if (line?.startsWith("⏳") || line?.startsWith("🔕")) return "external";
+  if (/^\s*❓\uFE0F?\s*(?:\*\*)?Read the above/im.test(text) || direct.test(line ?? "")) return "reply";
 }
 
 export function asksForDecision(message: string): boolean {
