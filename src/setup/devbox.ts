@@ -154,7 +154,7 @@ async function install(box: Machine, host: string, context: DevboxContext) {
   const getSh = `https://raw.githubusercontent.com/${engineRepo}/${bootstrapRevision}/get.sh`;
   await nameBox(box, host);
   const hedgeOnly = `{ grep -qF '/.local/share/hedge/engine' "$installer" || { rm -f "$installer"; exit ${refused}; }; }`;
-  const download = `installer=$(mktemp) && { curl -fsSL ${quote(getSh)} -o "$installer" && ${hedgeOnly} && sh "$installer" --ref ${quote(engineRef)} --install-only; s=$?; rm -f "$installer"; exit $s; }`;
+  const download = `installer=$(mktemp) && { curl -fsSL ${quote(getSh)} -o "$installer" && ${hedgeOnly} && sh "$installer" --profile-ref ${quote(engineRef)} --install-only; s=$?; rm -f "$installer"; exit $s; }`;
   const code = await box.run(["sh", "-c", download]);
   if (code === refused) throw new Error(`Your profile pins the engine at ${engineRef}, from before Fleet became Hedge, so Hedge does not install it on ${host}. Set engine.ref in your profile to a Hedge release, then run hedge machine add ${host} again.`);
   if (code !== 0) throw new Error(`Hedge did not install on the devbox. Fix what it says above, then run ${again(context)} again.`);
@@ -296,7 +296,7 @@ async function applyProfile(box: Machine, host: string, context: DevboxContext) 
   const { url, engineRef } = await context.profile();
   const clone = `[ -d "${boxProfile}/.git" ] || gh repo clone ${quote(url)} "${boxProfile}" -- -q`;
   const withEngine = `sh "${boxEngine}/hedge" apply --profile "${boxProfile}"`;
-  const apply = (await engineCurrent(box, context)) ? withEngine : `sh "${boxEngine}/get.sh" --ref ${quote(engineRef)} --profile "${boxProfile}"`;
+  const apply = (await engineCurrent(box, context)) ? withEngine : `sh "${boxEngine}/get.sh" --profile-ref ${quote(engineRef)} --profile "${boxProfile}"`;
   const applied = (await box.run(["sh", "-c", `${userBus} ${clone} && ${apply}`])) === 0;
   const node = await stepsLeft(box);
   if (applied && node === olderEngine) return context.terminal.print(`  · ${host} runs an older Hedge, which cannot list the steps left for you. Run hedge doctor on ${host} to see them.`);

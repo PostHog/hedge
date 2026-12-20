@@ -23,7 +23,7 @@ describe("hedge devbox add", () => {
     const profile = JSON.parse(readFileSync(answers, "utf8"));
     writeFileSync(answers, JSON.stringify({ ...profile, engine: { ...profile.engine, ref: "v0.0.9", channel: "release" } }));
     git(machineFile(home).profileDir, "commit", "-q", "-am", "pin the engine from before the rename");
-    const box = fakeMachine(home, {}, { installers: { "2ab86c7b07a9e6997085f732d77e387c395ca11c": 'mkdir -p "$HOME/.local/share/fleet/engine" && echo installed > "$HOME/.local/share/fleet/engine/get.sh"\n' } });
+    const box = fakeMachine(home, {}, { installers: { "3eb9856d8dc12fc7968aac5da4f55fb79591c594": 'mkdir -p "$HOME/.local/share/fleet/engine" && echo installed > "$HOME/.local/share/fleet/engine/get.sh"\n' } });
 
     const result = await addNode2(home, box);
 

@@ -114,8 +114,15 @@ describe("profile install.sh shim", () => {
     const result = Bun.spawnSync(["sh", join(dir, "install.sh")], { cwd: box.home, env: { PATH: box.bin, HOME: box.home } });
     expect(result.exitCode).toBe(0);
     const calls = readFileSync(box.log, "utf8");
-    expect(calls).toContain("curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/2ab86c7b07a9e6997085f732d77e387c395ca11c/get.sh -o ");
-    expect(calls).toContain(`get.sh --ref v0.1.0 --profile ${dir}`);
+    expect(calls).toContain("curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/3eb9856d8dc12fc7968aac5da4f55fb79591c594/get.sh -o ");
+    expect(calls).toContain(`get.sh --profile-ref v0.1.0 --profile ${dir}`);
+  });
+
+  test("a tracking profile takes stable even with a historical tag in its ref", () => {
+    const json = '{"engine":{"repo":"PostHog/hedge","ref":"v1.0.0","channel":"track"}}';
+    const result = shim(json, `printf '%s\\n' 'echo "$*" >&2' > "$4"`);
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("--profile-ref stable --profile");
   });
 
   test("fails when the download fails or the pin is missing", () => {
@@ -185,4 +192,21 @@ test("the bootstrap leaves an unsupported user-installed GitHub CLI untouched", 
   const result = getSh(box, ["--install-only"], { env: { HEDGE_ENGINE_REPO: "https://github.com/PostHog/hedge.git" } });
   expect(result).toMatchObject({ code: 1, output: expect.stringContaining("Upgrade ~/.local/bin/gh") });
   expect(readFileSync(gh, "utf8")).toBe(original);
+});
+
+test.each([["--ref", "v1.2.3"], ["--ref", "v1.0.0"], ["--profile-ref", "--profile-ref v1.0.0"]])("the bootstrap passes %s to the checked verifier as %s", (flag, selection) => {
+  const box = sandbox("Linux");
+  box.stub("bun", '[ "$1" = --version ] && { echo 1.3.3; exit 0; }; exit 1');
+  box.stub("gh", "echo --bundle --signer-workflow --signer-digest --source-ref --source-digest --deny-self-hosted-runners");
+  const revision = readFileSync(join(repoRoot, "get.sh"), "utf8").match(/engine_slug\/([a-f0-9]{40})\/src/)![1];
+  for (const file of ["release.ts", "lock.ts"]) box.serve(`https://raw.githubusercontent.com/PostHog/hedge/${revision}/src/${file}`, join(repoRoot, "src", file));
+  const result = getSh(box, ["--install-only", flag, selection.split(" ").at(-1)!], { env: { HEDGE_ENGINE_REPO: "https://github.com/PostHog/hedge.git" } });
+  expect(result.calls).toContain(`/release.ts ${box.home}/.local/share/hedge/engine ${selection}\n`);
+  expect(result.code).toBe(1);
+});
+
+test("the bootstrap refuses a profile floor combined with an exact version", () => {
+  const result = getSh(sandbox("Linux"), ["--profile-ref", "v1.0.0", "--ref", "v2.0.0"]);
+  expect(result.output.trim()).toBe("Hedge: Give --ref only once.");
+  expect(result.calls).not.toContain("curl ");
 });

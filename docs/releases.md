@@ -90,22 +90,31 @@ The verification needs network access to the Sigstore trust roots.
 New machines follow stable. An old tracking client takes one last update
 from main using its old code. The apply step starts the new updater. It
 selects the newest stable release and records the verified tag and commit
-in the local engine checkout. It leaves the shared profile alone. While only the old
-unsigned release exists, the handoff applies the installed engine and
-the next update retries. A failed verification stops the update.
+in the local engine checkout. It leaves the shared profile alone.
+If no eligible release exists, the update stops before applying the profile.
+The next update retries. A failed verification also stops the update.
 The first stable release must include this updater. Do not direct users
 to the new install command until that release has passed verification.
 The older v1.0.0 release has no signed assets and is ineligible.
+
+An explicit `get.sh --ref vX.Y.Z` installs only that verified version.
+The installer stops if the version is missing, unsigned or older than the
+installed stable version. A profile on the release channel sets a minimum
+version within its major until the machine records its own verified pin.
+A profile pinned to v1.0.0 can take a verified v1 release but cannot
+automatically move to v2.
 
 Run `hedge update` to take fixes within the installed major version.
 Run `hedge update --channel nightly` on one machine to try nightly builds.
 Run `hedge update --channel stable` to return to the latest stable release
 or accept a new major version. A failed switch leaves the previous choice.
 
-Existing profile repositories may have a copy of an older `install.sh`.
-Before using one as dotfiles on another machine, compare it with
-`templates/profile/install.sh` from the verified checkout. Replace the old
-bootstrap link and keep any custom steps. Profile pulls, approved external
-pack sources and third-party tools have their own trust policies. Remote
+An old profile's `install.sh` can run before Hedge starts. If it downloads
+`get.sh` from a branch or a profile ref, stop. Do not run it as dotfiles.
+Report the stale installer to the profile maintainer. Hedge leaves custom
+profile scripts unchanged.
+
+Profile pulls, approved external pack sources and third-party tools have
+their own trust policies. Remote
 engine forks cannot use the official release channel. Use a separate local
 checkout for development.

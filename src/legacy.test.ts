@@ -137,7 +137,7 @@ describe("an engine in a Fleet path from before the rename", () => {
     const lines: string[] = [];
     const code = await main(["prune", "--auto"], { home: machine.home, engineRoot: oldRoot(machine.home), platform: "darwin", env: {}, print: (line) => lines.push(line), run: async () => 0 });
     expect(code).toBe(0);
-    expect(lines).toEqual(["Fleet is now Hedge. Hedge does not move an earlier Fleet on a Mac yet. To stop the jobs of the earlier Fleet on this Mac, run: curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/2ab86c7b07a9e6997085f732d77e387c395ca11c/get.sh | sh"]);
+    expect(lines).toEqual(["Fleet is now Hedge. Hedge does not move an earlier Fleet on a Mac yet. To stop the jobs of the earlier Fleet on this Mac, run: curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/3eb9856d8dc12fc7968aac5da4f55fb79591c594/get.sh | sh"]);
   });
 
   test("the launcher is inert when the path it was run by, or the path it resolves to, is a Fleet path", () => {
