@@ -22,7 +22,7 @@ ref_flag=
 ref_given=
 while [ $# -gt 0 ]; do
   case "$1" in
-    --ref) [ -z "$ref_given" ] || fail "Give --ref only once."; [ $# -ge 2 ] && [ -n "$2" ] && [ "${2#-}" = "$2" ] || fail "--ref needs a value. Put flags for hedge after --."; ref_flag=$2; ref_given=1; shift 2 ;;
+    --ref|--profile-ref) [ -z "$ref_given" ] || fail "Give --ref only once."; [ $# -ge 2 ] && [ -n "$2" ] && [ "${2#-}" = "$2" ] || fail "--ref needs a value. Put flags for hedge after --."; ref_flag=$2; ref_given=$1; shift 2 ;;
     --profile) [ $# -ge 2 ] && [ -n "$2" ] && [ "${2#-}" = "$2" ] || fail "--profile needs a directory. Put flags for hedge after --."; profile=$2; shift 2 ;;
     --install-only) install_only=1; shift ;;
     --) shift; break ;;
@@ -197,7 +197,7 @@ if [ -n "$local_engine" ]; then
   [ "$ref" != stable ] || ref=main
 else
   case "$ref" in
-    main|v1.0.0) ref=stable ;;
+    main) ref=stable ;;
     stable|v*) ;;
     *) fail "Choose a stable Hedge release. To opt in to nightly, run hedge update --channel nightly." ;;
   esac
@@ -345,13 +345,15 @@ fetch_engine() {
   if [ -z "$local_engine" ]; then
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
-    source_url="https://raw.githubusercontent.com/$engine_slug/d8713b7ee4e0f27aca98cebc570fc25da42fef0f/src"
+    source_url="https://raw.githubusercontent.com/$engine_slug/1e4b7b628020ff51a3e6a09b45a083ba236f3164/src"
     fetch "$source_url/release.ts" -o "$work/release.ts" || fail "could not download the verifier."
     fetch "$source_url/lock.ts" -o "$work/lock.ts" || fail "could not download the release lock."
-    [ "$(sha256 "$work/release.ts")" = "0b05a1f7b6618eb8b0ee51b0cc2418729d28f5df710544e308f70a0af886175c" ] || fail "release verifier checksum mismatch."
+    [ "$(sha256 "$work/release.ts")" = "1983e63e25a19d5377e1471d1b416e937a6860a47323140eb841d1626cc760bc" ] || fail "release verifier checksum mismatch."
     [ "$(sha256 "$work/lock.ts")" = "20e89c70391b01720e5baeb55846d2e06fbfbb74199fcfc0568972e381afdae7" ] || fail "release lock checksum mismatch."
     if [ "$ref" = stable ]; then
       ref=$(bun --no-env-file --config=/dev/null "$work/release.ts" "$engine_dir") || fail "could not install a verified release."
+    elif [ "$ref_given" = --profile-ref ]; then
+      ref=$(bun --no-env-file --config=/dev/null "$work/release.ts" "$engine_dir" --profile-ref "$ref") || fail "could not install a verified release for this profile."
     else
       ref=$(bun --no-env-file --config=/dev/null "$work/release.ts" "$engine_dir" "$ref") || fail "could not install the verified release."
     fi
