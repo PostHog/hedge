@@ -259,7 +259,6 @@ async function launchTrigger(trigger: Trigger, deps: TriggerDeps): Promise<{ rep
       return tokens;
     });
     deps.log(`${key}: started ${started.threadId} on ${started.where}`);
-    if (!byMention(pending.trigger) && !mayHaveStarted(pending)) await finishInitialStatus(key, pending, deps);
     await triggerFeedback(trigger, key, deps).react(ackEmoji);
     return { replied: announce(trigger, key, outcome, deps, replyTokens) };
   } finally {
@@ -638,6 +637,7 @@ async function start(trigger: Trigger, key: string, pending: Pending, deps: Trig
   if (spinner && deps.stop?.aborted) return stopping;
   const initialStatus = spinner ? await postInitialStatus(key, trigger, statusKey, deps) : undefined;
   if (spinner && deps.stop?.aborted) return stopping;
+  if (!byMention(trigger) && pending.initialStatusAttempted && !mayHaveStarted(pending)) await finishInitialStatus(key, pending, deps);
   if (!markSent(key, deps, true, trigger)) return newerRevision();
   return launchWith(key, launching, deps, { name: title(trigger, message.text ?? "", deps.owner.emoji), text: prompt(deps.owner, trigger, message.text ?? "", permalink, read, reply, level, initialStatus, deps.router.statusRetire?.() === true), thread: message.thread_ts, incident: trigger.kind === "message" && isIncident(message, deps.owner), threadKey, statusKey });
 }
@@ -952,6 +952,10 @@ async function finishInitialStatus(key: string, entry: Pending, deps: TriggerDep
   if (!mention && deps.router.statusRetire?.() !== true) return;
   const outcome = await settledWrite(eventId, mention ? { action: "status", statusKey: entry.statusKey, text: notStartedStatus } : { action: "retire-status", statusKey: entry.statusKey }, deps);
   if (deliveryOf(outcome) !== "posted") deps.log(`${key}: could not finish the first status (${codeOf(outcome)})`);
+  else if (!mention) updateState(deps.statePath, (state) => {
+    const current = state.pending[key];
+    if (current && current.statusKey === entry.statusKey) current.initialStatus = "skipped";
+  });
 }
 
 async function saveToContext(trigger: Trigger, key: string, capture: Capture, deps: TriggerDeps): Promise<{ thread?: string; parts: Parts } | undefined> {

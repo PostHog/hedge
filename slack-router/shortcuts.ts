@@ -499,7 +499,7 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
 
   const startKey = ({ person, nonce, channel, messageTs }: DmForwardClick) => eventKey(person, `${dmShortcutEventPrefix}${nonce}:${channel}:${messageTs}`);
   const dmForwardExpired = (click: DmForwardClick): Opened => submitted.has(startKey(click))
-    ? { kind: "queued", view: infoModal("Already queued", dmForwardText.startQueued) }
+    ? { kind: "requested", view: infoModal("Start requested", "If your hub stayed offline, delivery may have expired. Check T3 Code before forwarding again.") }
     : { kind: "expired", view: infoModal("Expired", dmForwardText.expired) };
 
   const dmForwardViewFor = async (click: DmForwardClick): Promise<Opened> => {
