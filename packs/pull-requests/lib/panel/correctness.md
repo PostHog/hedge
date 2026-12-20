@@ -3,11 +3,11 @@ it is wrong and find how it breaks.
 
 - Trace one concrete input through each new branch. Look for results that are
   wrong but silent.
-- Boundaries: empty, single, huge, malformed, duplicate, and
-  off-by-one inputs.
+- Boundaries: empty, single, huge, malformed, duplicate and off-by-one inputs.
 - For a changed guard, scrubber or parser, check the documented accepted
-  and rejected cases. Compare the actual result and side effects with the
-  expected ones, including which values are redacted.
+  and rejected cases, including boundary values and invalid input in the
+  regression fixtures. Compare the result, redactions and side effects with
+  the expected behavior.
 - Data mapping between layers, type coercions, and state mutations.
 - Queries: join and filter conditions, aggregation, deterministic ordering,
   transaction boundaries.

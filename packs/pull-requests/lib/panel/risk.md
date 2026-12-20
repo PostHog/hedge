@@ -7,7 +7,8 @@ and the observed behavior, the relevant code and the effect under intended
 use. Record unavailable evidence as a gap.
 
 - Verify identity, permissions, tenant scope and writable fields for each
-  changed action. Check denial and error handling before side effects.
+  changed action. Check that access is denied by default and errors stop
+  the action before any side effects.
 - Check input validation and output encoding at database, shell, network,
   redirect, file, template and browser boundaries. Verify that model output
   stays within the permissions of the user who authorized the action.
