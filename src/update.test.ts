@@ -885,11 +885,15 @@ describe("what changed in Hedge", () => {
     saveProfile({});
     for (const _ of [1, 2]) {
       const said = (await startSession(engineRoot, home))?.additionalContext ?? "";
-      expect(said).toContain("A pack upgrade waits for the person's answer: it turns on Orchestration and Communication, and asks about Memory apart.");
+      expect(said).toContain("A pack upgrade waits for the person's answer: it turns on Orchestration, Communication and Guards, and asks about Memory apart.");
       expect(said).toContain("Ask it only in a thread the person writes in, never in a scheduled or delegated session.");
       expect(said).toContain("hedge packs --upgrade");
     }
     saveProfile({ catalog: 1 });
+    const afterFirst = (await startSession(engineRoot, home))?.additionalContext ?? "";
+    expect(afterFirst).toContain("A pack upgrade waits for the person's answer: it turns on Guards.");
+    expect(afterFirst).not.toContain("Memory");
+    saveProfile({ catalog: 2 });
     expect((await startSession(engineRoot, home))?.additionalContext ?? "").not.toContain("pack upgrade");
   });
 

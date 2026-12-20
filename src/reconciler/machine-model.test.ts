@@ -301,7 +301,7 @@ test("with only Mac members and no hub, no once-per-Hedge item runs, not even on
 });
 
 test("a Mac member alone makes no machine of the profile a devbox, and a Linux member beside it does", () => {
-  const devboxWork = (plan: Plan) => plan.workflows.find((state) => state.id === "linked-machines");
+  const devboxWork = (plan: Plan) => plan.workflows.find((state) => state.id === "disk-guard");
   expect(devboxWork(placedPlan(withMacMember(["laptop"]), macNode))).toMatchObject({ active: false, reason: "needs devbox" });
   expect(devboxWork(placedPlan(withMacMember(["laptop", "beta"]), macNode))).toMatchObject({ active: true });
   expect(devboxWork(placedPlan({ ...withMacMember(["laptop"]), systems: {} }, macNode))).toMatchObject({ active: true });

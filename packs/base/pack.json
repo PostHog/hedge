@@ -310,15 +310,6 @@
       "sentence": "Every five minutes, Hedge asks each pack source that follows a branch, such as your skills repository, whether it moved. When it moved forward, Hedge updates the skills, guides, and instructions it brings. A source you edited, such as a changed skill, and a rewritten branch wait for you. Everything else waits for the nightly update."
     },
     {
-      "id": "linked-machines",
-      "name": "Linked machines",
-      "default": true,
-      "needs": [
-        "devbox"
-      ],
-      "sentence": "Your hub and your nodes see each other's threads."
-    },
-    {
       "id": "worktree-cleanup",
       "name": "Worktree cleanup",
       "default": true,
@@ -669,12 +660,6 @@
           }
         ]
       }
-    },
-    {
-      "provider": "t3",
-      "key": "linkedEnvironmentsEnabled",
-      "value": true,
-      "workflow": "linked-machines"
     }
   ],
   "files": [

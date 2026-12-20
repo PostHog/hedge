@@ -5,7 +5,7 @@ import type { Plan } from "./proof-panel.ts";
 import type { Display } from "./proof-display.ts";
 import type { ReviewDisplay } from "./proof-review-display.ts";
 import { endTable, oneLine } from "./proof-end-table.ts";
-import type { KindProof, ProofSummary } from "./proof.ts";
+import { sweepExclusionText, type KindProof, type ProofSummary, type SweepExclusion } from "./proof.ts";
 
 export const receiptOpen = "<!-- hedge-proof-receipt";
 export const receiptClose = "<!-- /hedge-proof-receipt -->";
@@ -125,6 +125,13 @@ export function kindSource(kind: KindProof, head: string) {
   return undefined;
 }
 
+function guardedExclusion(kind: string, excluded: SweepExclusion) {
+  const field = `excluded paths of ${kind}`;
+  if ("unread" in excluded) return guardField(field, sweepExclusionText(excluded));
+  for (const hunk of excluded.hunks) guardField(field, hunk.replace(/:\d+(?:-\d+)?$/, ""));
+  return literal(sweepExclusionText(excluded));
+}
+
 function kindRow(kind: KindProof, input: ReceiptInput, warnings: string[]) {
   const head = input.summary.commit;
   const from = kindSource(kind, head);
@@ -137,7 +144,8 @@ function kindRow(kind: KindProof, input: ReceiptInput, warnings: string[]) {
   if (!lines) warnings.push(`warning: ${kind.kind} has no line of what ran at ${short(from.commit)}. Run hedge proof save --commit ${from.commit} --kind ${kind.kind} --ran '<what ran>' --result '<what it showed>'`);
   const ran = lines ? guardField(`what ran of ${kind.kind}`, lines.ran) : "no line recorded";
   const result = kind.kind === "prod-shape" ? prodShapeResult : lines ? guardField(`result of ${kind.kind}`, lines.result) : "no line recorded";
-  return row([kind.kind, ran, result, from.cell]);
+  const excluded = kind.excluded ? `; ${guardedExclusion(kind.kind, kind.excluded)}` : "";
+  return row([kind.kind, ran, `${result}${excluded}`, from.cell]);
 }
 
 function reviewRow(reviews: ReceiptReview[]) {

@@ -6,6 +6,7 @@ import { connectPairedHub, startCaptureServer, startTestRouter, type TestRouter 
 const hour = 60 * 60_000;
 const team = "T0000000001";
 const key = ["phc", "test", "key"].join("_");
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const started: TestRouter[] = [];
 const captures: ReturnType<typeof startCaptureServer>[] = [];
 const capture = () => {
@@ -32,7 +33,7 @@ const markOnce = async (one: TestRouter, hub: Awaited<ReturnType<typeof connectP
 };
 
 describe("the hourly Slack funnel event", () => {
-  test("sends one event an hour to the batch endpoint with exactly the contract's names and keys, and no Slack, team, or channel ID", async () => {
+  test("sends one capture v1 event an hour with exactly the contract's names and keys, and no Slack, team, or channel ID", async () => {
     const posthog = capture();
     const one = await router({ analytics: { key, url: posthog.url } });
     const marked = await connectPairedHub(one, { team, user: "U0000000001" });
@@ -43,23 +44,31 @@ describe("the hourly Slack funnel event", () => {
     const arrived = posthog.nextRequest();
     one.clock.advance(hour);
     await arrived;
-    expect(posthog.requests).toEqual([
-      {
-        path: "/batch/",
-        contentType: "application/json",
-        body: {
-          api_key: key,
-          batch: [
-            {
-              event: "slack router hour",
-              distinct_id: "hedge-slack-router",
-              timestamp: "2026-12-05T11:00:00.000Z",
-              properties: { $lib: "hedge-router", $process_person_profile: false, observed_at: "2026-12-05T11:00:00.000Z", pairedPeople: 3, firstMarkedPeople: 1, markedPeople1d: 1, markedPeople7d: 1, connectedHubs: 2 },
-            },
-          ],
+    expect(posthog.requests).toHaveLength(1);
+    const [{ path, headers, body }] = posthog.requests;
+    expect(path).toBe("/i/v1/analytics/events");
+    expect(headers).toMatchObject({
+      authorization: `Bearer ${key}`,
+      "content-type": "application/json",
+      "user-agent": "hedge-router/1",
+      "posthog-sdk-info": "hedge-router/1",
+      "posthog-attempt": "1",
+      "posthog-request-id": expect.stringMatching(uuid),
+      "posthog-request-timestamp": "2026-12-05T11:00:00.000Z",
+    });
+    expect(body).toEqual({
+      created_at: "2026-12-05T11:00:00.000Z",
+      batch: [
+        {
+          event: "slack router hour",
+          uuid: expect.stringMatching(uuid),
+          distinct_id: "hedge-slack-router",
+          timestamp: "2026-12-05T11:00:00.000Z",
+          options: { process_person_profile: false },
+          properties: { $lib: "hedge-router", observed_at: "2026-12-05T11:00:00.000Z", pairedPeople: 3, firstMarkedPeople: 1, markedPeople1d: 1, markedPeople7d: 1, connectedHubs: 2 },
         },
-      },
-    ]);
+      ],
+    });
     const next = posthog.nextRequest();
     one.clock.advance(hour);
     await next;
@@ -91,5 +100,26 @@ describe("the hourly Slack funnel event", () => {
     one.clock.advance(hour);
     await next;
     expect(one.logs.map((line) => JSON.parse(line).analyticsFailed)).toEqual([0, 1]);
+  });
+
+  test.each([
+    [{ result: "drop", details: "events_over_quota" }, "analytics drop events_over_quota", 1],
+    [{ result: "retry", details: "rate_limited" }, "analytics retry rate_limited", 1],
+    [{ result: "warning", details: "person_processing_disabled" }, "analytics warning person_processing_disabled", 0],
+    [{ result: "ok" }, "analytics ok", 0],
+  ])("the event's capture result %o is counted in the hour's log line", async (answer, write, failed) => {
+    const posthog = capture();
+    posthog.resultWith(answer);
+    const one = await router({ analytics: { key, url: posthog.url } });
+    const counted = one.clock.cleared(hourReportBudgetMs);
+    one.clock.advance(hour);
+    await counted;
+    const next = posthog.nextRequest();
+    one.clock.advance(hour);
+    await next;
+    expect(one.logs.map((line) => JSON.parse(line)).map(({ writes, analyticsFailed }) => [writes, analyticsFailed])).toEqual([
+      [{}, 0],
+      [{ [write]: 1 }, failed],
+    ]);
   });
 });

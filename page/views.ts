@@ -1,4 +1,5 @@
-import { logoPacks, logos, packCast, packGroups, packVideos, scenes, teamRole, type Art, type Role, type Tone } from "./cast.ts";
+import { groupOf } from "../src/catalog.ts";
+import { logoPacks, logos, packCast, packVideos, scenes, teamRole, type Art, type Role, type Tone } from "./cast.ts";
 import { packFlows } from "./flows.ts";
 import { brandIcons, packIcon, uiIcons } from "./icons.ts";
 import { clock, minutes, shelves, type BuiltLesson } from "./lessons.ts";
@@ -22,7 +23,7 @@ type Place = { title: string; line: string; href: string; art: Art; tone: Tone; 
 
 const places: Place[] = [
   { title: "Your Mac", line: "Start here with one prompt.", href: "start/", art: scenes.mac, tone: "cream" },
-  { title: "Multiple machines", line: "Agents work while you sleep.", href: "start/#linux", art: scenes.vm, tone: "sky", more: "Hedge grows to any computer that you reach over SSH, such as a cloud VM, a dev server, or a box at home. Your agents keep working there while your Mac sleeps. Linux machines work today, and Macs come next." },
+  { title: "Multiple machines", line: "Add a Linux devbox.", href: "start/#linux", art: scenes.vm, tone: "sky", more: "Hedge grows to any computer that you reach over SSH, such as a cloud VM, a dev server, or a box at home. Your agents keep working there while your Mac sleeps. Linux machines work today, and Macs come next." },
   { title: "Always-on hub", line: "Links machines, keeps secrets.", href: "packs/hub/", art: scenes.hub, tone: "lilac" },
 ];
 
@@ -126,9 +127,10 @@ ${pageJson ? `<script id="hedge-data" type="application/json">${JSON.stringify(p
     );
     const fixed = data.teamPacks.map((pack) => packRow(root, packOf(pack), `<span class="tag">Your team's pack</span>`));
     return `<section class="box">
-      <div class="box-head"><span class="box-name">Your Mac</span><span class="sticker">Packs on the first setup</span></div>
-      <p class="box-fact">Hedge sets up these packs on your Mac. Add more at any time on <a href="${root}packs/">the Packs page</a>.</p>
-      <ul class="rows" aria-label="Packs on your Mac">${[...switches, ...fixed].join("")}</ul>
+      <div class="box-head"><span class="box-name">Your Mac</span><span class="sticker">Base included</span></div>
+      <p class="box-fact">Base includes quality gates, orchestration, communication and shared memory. You can <a href="${root}packs/">add more packs</a> later.</p>
+      <details class="by-hand"><summary>Customize Base</summary><ul class="rows" aria-label="Base features">${switches.join("")}</ul></details>
+      ${fixed.length ? `<ul class="rows" aria-label="Your team's packs">${fixed.join("")}</ul>` : ""}
     </section>`;
   };
 
@@ -151,7 +153,7 @@ ${pageJson ? `<script id="hedge-data" type="application/json">${JSON.stringify(p
   const videoBand = (root: string) => {
     if (!firstLesson) return "";
     return `<section class="band band-ink" id="watch" aria-labelledby="watch-h"><div class="wrap watch-band">
-  <header class="band-head"><p class="eyebrow">See how Hedge works · ${minutes(firstLesson.cut.seconds)}</p><h2 id="watch-h">${esc(firstLesson.title)}</h2><p class="lead">Watch the first lesson here, or read it as text.</p></header>
+  <header class="band-head"><p class="eyebrow">See how Hedge works · ${minutes(firstLesson.cut.seconds)}</p><h2 id="watch-h">${esc(firstLesson.title)}</h2><p class="lead">See how packs set up your agents and how your profile keeps their instructions in sync across machines.</p></header>
   ${lessonInPlace(root, firstLesson)}
   <p class="after"><a class="link-arrow" href="${root}learn/${firstLesson.id}/">Read it as text${uiIcons.arrow}</a><a class="link-arrow" href="${root}learn/">All lessons${uiIcons.arrow}</a></p>
 </div></section>`;
@@ -214,21 +216,22 @@ ${shelves
 
   const landing = () => {
     const root = "./";
-    const problems = scenes.problems.map(({ art, tone, title, line }) => `<li class="problem">${stage(root, art, tone)}<h3>${title}</h3><p>${line}</p></li>`).join("");
     const beat = ({ art, title, says }: (typeof scenes.loop)[number], index: number) =>
       `<li class="beat" data-beat-item="${index}"${index === 0 ? ' data-active="true"' : ""}><span class="bubble">${esc(says)}</span>${image(root, art, true)}<button type="button" class="beat-name" data-beat="${index}" aria-expanded="${index === 0 ? "true" : "false"}" aria-controls="beat-panel"><span class="beat-num">${index + 1}</span><span>${esc(title)}</span></button></li>`;
     const beatInfo = ({ title, detail, pack, packLabel }: (typeof scenes.loop)[number], index: number) =>
-      `<div class="beat-info" data-beat-panel="${index}"${index === 0 ? "" : " hidden"}><p><span class="beat-step-tag">Step ${index + 1} of ${scenes.loop.length}</span><b class="beat-info-title">${esc(title)}:</b> ${esc(detail)}</p><a class="link-arrow" href="${root}packs/${pack}/">${esc(packLabel)}${uiIcons.arrow}</a></div>`;
+      `<div class="beat-info" data-beat-panel="${index}"${index === 0 ? "" : " hidden"}><p><b class="sr">${esc(title)}. </b>${esc(detail)}</p><a class="link-arrow" href="${root}packs/${pack}/">${esc(packLabel)}${uiIcons.arrow}</a></div>`;
     const place = ({ title, line, href, art, tone, more }: Place, index: number) => {
       const tip = `place-more-${index}`;
       const info = more ? `<span class="place-more"><button type="button" class="info" aria-label="More about ${title.toLowerCase()}" aria-controls="${tip}">${uiIcons.info}</button><span class="tip" id="${tip}">${more}</span></span>` : "";
-      return `<div class="place"><span class="place-art tone-${tone}">${image(root, art, true)}</span><span><b><a class="place-link" href="${root}${href}"${more ? ` aria-describedby="${tip}"` : ""}>${title}</a>${info}</b>${line}</span><span class="place-go" aria-hidden="true">${uiIcons.arrow}</span></div>`;
+      return `<div class="place"><span class="place-art tone-${tone}">${image(root, art)}</span><span><b><a class="place-link" href="${root}${href}"${more ? ` aria-describedby="${tip}"` : ""}>${title}</a>${info}</b>${line}</span><span class="place-go" aria-hidden="true">${uiIcons.arrow}</span></div>`;
     };
     const body = `<section class="hero hero-ship" id="start"><div class="wrap">
   <div class="ship-head">
-    <h1>Turn Claude Code and Codex into <mark>a&nbsp;team that ships.</mark></h1>
-    <p class="lead">Every change comes back proven, reviewed by a second model, and ready to merge.</p>
-    <p class="cta"><a class="btn btn-yellow big" href="start/"${tracked("get_started_clicked", "hero")}>Get started</a><a class="btn btn-line big" href="packs/">Browse the packs</a></p>
+    <h1>Build what’s <mark>next.</mark></h1>
+    <p class="lead">Give Claude Code or Codex a task. Hedge brings you a pull request with test results and a second model’s review.</p>
+    <p class="cta"><a class="btn btn-yellow big" href="start/"${tracked("get_started_clicked", "hero")}>Get started${uiIcons.arrow}</a>${firstLesson
+      ? `<a class="btn btn-line big" href="#watch">${uiIcons.play}Watch the tour · ${minutes(firstLesson.cut.seconds)}</a>`
+      : `<a class="btn btn-line big" href="packs/">Browse the packs</a>`}</p>
   </div>
   <figure class="ship-stage" aria-label="How a change ships with Hedge">
     <ol class="loop">${scenes.loop.map(beat).join(`<li class="loop-arrow" aria-hidden="true">${uiIcons.arrow}</li>`)}</ol>
@@ -237,13 +240,28 @@ ${shelves
       <div class="beat-panel" id="beat-panel" role="region" aria-label="Step detail">${scenes.loop.map(beatInfo).join("")}</div>
     </div>
   </figure>
-  <p class="hero-summary">Workflow packs of rules, skills, and hooks for <a href="https://t3.codes" target="_blank" rel="noopener">T3 Code</a><span class="summary-sep" aria-hidden="true"> · </span><span class="summary-req">Needs GitHub and a Claude or ChatGPT plan.</span></p>
-  <nav class="runs" id="grow" aria-label="Runs where you want"><span class="eyebrow">Runs where you want</span>${places.map(place).join("")}</nav>
+  <p class="hero-summary">Open source · Runs in <a href="https://t3.codes" target="_blank" rel="noopener">T3 Code</a><span class="summary-sep" aria-hidden="true"> · </span><span class="summary-req">Uses GitHub and your Claude or ChatGPT plan.</span></p>
+</div></section>
+<section class="band" id="inbox" aria-labelledby="inbox-h"><div class="wrap inbox-band">
+  <div class="hero-text">
+    <p class="eyebrow">Optional PostHog pack</p>
+    <h2 id="inbox-h">Let PostHog find the small fixes.</h2>
+    <p class="lead">Choose which reports to fix by project and priority. By default, Claude Code takes one Inbox report at a time, tests the fix and links a draft pull request back to the report.</p>
+    <a class="link-arrow" href="packs/posthog-self-driving/">Explore the PostHog pack${uiIcons.arrow}</a>
+  </div>
+  <figure class="stage tone-mint inbox-example">
+    ${image(root, packCast["posthog-self-driving"]!.art)}
+    <figcaption><span class="eyebrow">Inbox report</span><strong>Date filter resets on reload</strong><span>Before <s>All time</s></span><span>After <b>Last 7 days</b></span></figcaption>
+  </figure>
 </div></section>
 ${videoBand(root)}
-<section class="band" aria-labelledby="problem-h"><div class="wrap">
-  <header class="band-head"><p class="eyebrow">The problem</p><h2 id="problem-h">Good agents need a good setup.</h2></header>
-  <ul class="problems">${problems}</ul>
+<section class="band" id="setup" aria-labelledby="setup-h"><div class="wrap">
+  <div class="hero-text">
+    <h2 id="setup-h">Start with Base.</h2>
+    <p class="lead"><a href="packs/base/">Base</a> includes <code>/build</code>, code review, proof and shared memory. Add <a href="packs/hub/">Hub</a> to connect machines or <a href="packs/coder/">Compute</a> to run agents in Coder workspaces.</p>
+    <a class="link-arrow" href="packs/">Browse the packs${uiIcons.arrow}</a>
+  </div>
+  <nav class="runs" id="grow" aria-label="Runs where you want"><span class="eyebrow">Runs where you want</span>${places.map(place).join("")}</nav>
 </div></section>
 <section class="band band-ink finale" aria-labelledby="finale-h"><div class="wrap">
   <div class="stage tone-yellow finale-stage finale-pair">${image(root, scenes.finale)}</div>
@@ -253,8 +271,8 @@ ${videoBand(root)}
 </div></section>`;
     return frame({
       root,
-      title: "PostHog Hedge: turn Claude Code and Codex into a team that ships",
-      description: "Hedge sets up Claude Code, Codex, and T3 Code so every change comes back proven, reviewed by a second model, and ready to merge. Start on your Mac, and grow to multiple machines and an always-on hub.",
+      title: "Hedge · Build what’s next with Claude Code and Codex",
+      description: "Give Claude Code or Codex a task. Hedge brings you a pull request with test results and a second model’s review. You decide whether to merge.",
       body,
     });
   };
@@ -273,12 +291,12 @@ ${videoBand(root)}
     const step3Media = firstLesson
       ? `<div class="step3-grid">${lessonInPlace(root, firstLesson)}<ul class="ticks step-points">
         <li><span><b>Your profile.</b> A private GitHub repo with your answers. Every machine you add reads it.</span></li>
-        <li><span><b>Packs.</b> Sets of workflows, such as a draft pull request for every fix. You turn a pack on as a whole.</span></li>
+        <li><span><b>Packs.</b> Base comes with every Hedge. Add PostHog, Hub or Compute when you need them.</span></li>
         <li><span><b>Then your first prompt.</b> Setup ends with a first prompt: your agent gives it to you in T3 Code, or the terminal of your Linux VM shows it. Start a new thread in a project of yours, and paste it.</span></li>
       </ul></div>`
       : `<ul class="ticks step-points">
         <li><span><b>Your profile.</b> A private GitHub repo with your answers. Every machine you add reads it.</span></li>
-        <li><span><b>Packs.</b> Sets of workflows, such as a draft pull request for every fix. You turn a pack on as a whole.</span></li>
+        <li><span><b>Packs.</b> Base comes with every Hedge. Add PostHog, Hub or Compute when you need them.</span></li>
         <li><span><b>Then your first prompt.</b> Setup ends with a first prompt: your agent gives it to you in T3 Code, or the terminal of your Linux VM shows it. Start a new thread in a project of yours, and paste it.</span></li>
       </ul>`;
     const body = `<section class="hero hero-small hero-start"><div class="wrap hero-in">
@@ -311,7 +329,7 @@ ${videoBand(root)}
       </aside>
     </div>`)}
     ${startStep("prompt", "Pick your packs, and paste the prompt", `<div class="mac-path" id="mac-path">
-        <p class="step2-intro">Switch packs on or off, and the prompt changes. Start a new thread in T3 Code on your Mac, and paste it. Your agent installs Hedge on your Mac, asks its questions as cards, and opens each sign-in in your browser.</p>
+        <p class="step2-intro">Keep the defaults or customize Base. The prompt updates as you choose. Start a new thread in T3 Code on your Mac, and paste it. Your agent installs Hedge on your Mac, asks its questions as cards, and opens each sign-in in your browser.</p>
         <form id="chooser" class="chooser" autocomplete="off">
           ${box(root)}
           ${promptCard("start", "Your start prompt", startPrompt(data, firstStart), "how-it-works")}
@@ -367,43 +385,49 @@ ${videoBand(root)}
     return `<section class="band band-tight" aria-labelledby="video-h"><div class="wrap"><h2 id="video-h">Watch it work</h2>${clipBox(`<video class="clip" src="${videoPath(root, video.file)}" poster="${videoPath(root, video.poster)}" width="1280" height="720" muted loop playsinline controls preload="none" aria-label="${esc(pack.title)} explainer, a silent loop" aria-describedby="pack-summary${packFlows[pack.name] ? " flow-steps" : ""}"></video>`, `${pack.title} video`, "pack", `${Math.round(video.seconds)} s`)}</div></section>`;
   };
 
-  const packCard = (root: string, pack: PagePack) => {
+  const packChoice = (root: string, pack: PagePack, feature = false) => {
     const role = roleOf(pack);
     const id = `pick-${pack.name}`;
     const name = `${icon(root, pack.name, "mini")}<span class="pack-name">${esc(pack.title)}</span>`;
     const head = pack.always
       ? `<div class="pack-main">${name}</div>`
       : `<input class="sr" type="checkbox" name="pack" id="${id}" value="${esc(pack.name)}"><label class="pack-main" for="${id}">${name}<span class="check" aria-hidden="true"></span></label>`;
-    const scope = needsHub(pack) ? "hub" : "local";
-    const preset = pack.always || onByDefault(pack) ? "default" : "extra";
-    return `<li class="pack-card${pack.always ? " fixed" : ""}" data-scope="${scope}" data-preset="${preset}">
-      ${stage(root, role.art, role.tone, pack.always)}${watchButton(root, pack)}
+    return `<div class="${feature ? "pack-feature" : "pack-face"}">
+      ${feature ? "" : stage(root, role.art, role.tone, pack.always)}${watchButton(root, pack)}
       ${head}
       <p class="pack-line">${esc(role.line)}</p>
       <p class="pack-meta">${packTags(pack)}<a class="more" href="${esc(pack.name)}/" aria-label="${esc(pack.title)} details">Details${uiIcons.arrow}</a></p>
-    </li>`;
+    </div>`;
   };
-
-  const groupedPacks = () => {
-    const team = data.packs.filter((pack) => data.teamPacks.includes(pack.name));
-    const grouped = packGroups.map(({ title, blurb, packs }) => ({ title, blurb, packs: packs.flatMap((name) => data.packs.filter((pack) => pack.name === name)) }));
-    const placed = new Set([...team, ...grouped.flatMap((group) => group.packs)]);
-    return [...grouped, { title: "Your team's packs", packs: team }, { title: "More packs", packs: data.packs.filter((pack) => !placed.has(pack)) }].filter((group) => group.packs.length);
-  };
-
-  const packGroup = (root: string, group: { title: string; blurb?: string; packs: PagePack[] }, index: number) =>
-    `<section class="pack-group" aria-labelledby="group-${index}"><h2 class="group-head" id="group-${index}">${esc(group.title)}</h2>${group.blurb ? `<p class="group-blurb">${esc(group.blurb)}</p>` : ""}<ul class="pack-grid">${group.packs.map((pack) => packCard(root, pack)).join("")}</ul></section>`;
 
   const packs = () => {
     const root = "../";
-    const total = data.packs.length;
-    const localCount = data.packs.filter((pack) => !needsHub(pack)).length;
-    const hubCount = data.packs.filter((pack) => needsHub(pack)).length;
-    const defaultCount = data.packs.filter((pack) => pack.always || onByDefault(pack)).length;
+    const cards = data.packs.filter((pack) => {
+      const group = groupOf(pack.name);
+      return !group || group.parts[0] === pack.name;
+    });
+    const card = (pack: PagePack) => {
+      const group = groupOf(pack.name);
+      const features = group ? data.packs.filter((other) => other !== pack && groupOf(other.name) === group) : [];
+      const options = features.length ? `<details class="sub sub-more pack-options">
+        <summary>Explore ${esc(pack.title)} features</summary>
+        <p class="pack-hint">Select any features you want to add to your existing setup.</p>
+        ${features.map((part) => packChoice(root, part, true)).join("")}
+      </details>` : "";
+      return `<li class="pack-card" data-scope="${needsHub(pack) ? "hub" : "local"}" data-preset="${pack.always || onByDefault(pack) ? "default" : "extra"}">
+        ${packChoice(root, pack)}${options}
+      </li>`;
+    };
+    const grid = (items: PagePack[], title?: string) => items.length ? `<div class="pack-group">${title ? `<h2 class="group-head">${title}</h2>` : ""}<ul class="pack-grid">${items.map(card).join("")}</ul></div>` : "";
+    const team = cards.filter((pack) => data.teamPacks.includes(pack.name));
+    const total = cards.length;
+    const hubCount = cards.filter(needsHub).length;
+    const localCount = total - hubCount;
+    const defaultCount = cards.filter((pack) => pack.always || onByDefault(pack)).length;
     const body = `<section class="hero hero-small packs-hero"><div class="wrap hero-in">
   <div class="hero-text">
     <h1>Choose packs for your <mark>Hedge</mark>.</h1>
-    <p class="lead">Select packs and copy one prompt. Your agent adds them to the Hedge you already run.</p>
+    <p class="lead">Base comes with every Hedge. Choose what to add and copy one prompt for your agent.</p>
     <p class="cta packs-hero-start"><a class="link-arrow" href="${root}start/"${tracked("get_started_clicked", "packs")}>No Hedge yet? Get started${uiIcons.arrow}</a></p>
     <p class="cta packs-hero-extend"><a class="btn btn-line" href="${root}extend/">Add or build a pack${uiIcons.arrow}</a><span class="muted">From another repository, or your own</span></p>
   </div>
@@ -418,12 +442,12 @@ ${videoBand(root)}
     <span class="sr" role="status" id="pack-filter-status"></span>
   </div>
   <form id="picker" class="picker" autocomplete="off">
-    <div class="pack-groups">${groupedPacks().map((group, index) => packGroup(root, group, index)).join("")}</div>
+    <div class="pack-groups">${grid(cards.filter((pack) => !team.includes(pack)))}${grid(team, "Your team's packs")}</div>
     <aside class="tray" aria-label="Install prompt">
       <div class="tray-empty" id="install-empty">${image(root, scenes.empty, true)}<p><b>Select a pack.</b> The install prompt appears here.</p><a class="link-arrow tray-start" href="${root}start/"${tracked("get_started_clicked", "packs-tray")}>No Hedge yet? Get started${uiIcons.arrow}</a></div>
       <div id="install-full" hidden>
         <div class="tray-bar"><p class="tray-count" id="install-count"></p><button type="button" class="tray-clear" id="install-clear">Clear</button></div>
-        <ul class="tray-chips" id="install-chips" aria-label="Selected packs"></ul>
+        <ul class="tray-chips" id="install-chips" aria-label="Selected packs and features"></ul>
         ${promptCard("install", "Install prompt", "", undefined, true, true)}
       </div>
     </aside>
@@ -562,11 +586,13 @@ ${player}`;
     const role = roleOf(pack);
     const flow = packFlows[pack.name];
     const prompt = installPrompt(data, [pack.name]);
+    const group = groupOf(pack.name);
+    const parent = group && group.parts[0] !== pack.name ? group.name : undefined;
     const index = data.packs.indexOf(pack);
     const prev = data.packs[(index - 1 + data.packs.length) % data.packs.length]!;
     const next = data.packs[(index + 1) % data.packs.length]!;
     const step3 = addStep(pack);
-    const pager = `<section class="band band-pager" aria-label="Browse more packs"><div class="wrap"><nav class="pack-pager" aria-label="Adjacent packs"><a class="pager-link pager-prev" href="../${esc(prev.name)}/"><span class="eyebrow">Previous pack</span><strong>${uiIcons.arrow}<span>${esc(prev.title)}</span></strong></a><a class="pager-all" href="../">All packs</a><a class="pager-link pager-next" href="../${esc(next.name)}/"><span class="eyebrow">Next pack</span><strong><span>${esc(next.title)}</span>${uiIcons.arrow}</strong></a></nav></div></section>`;
+    const pager = `<section class="band band-pager" aria-label="Browse more packs"><div class="wrap"><nav class="pack-pager" aria-label="Packs and features"><a class="pager-link pager-prev" href="../${esc(prev.name)}/"><span class="eyebrow">Previous</span><strong>${uiIcons.arrow}<span>${esc(prev.title)}</span></strong></a><a class="pager-all" href="../">All packs</a><a class="pager-link pager-next" href="../${esc(next.name)}/"><span class="eyebrow">Next</span><strong><span>${esc(next.title)}</span>${uiIcons.arrow}</strong></a></nav></div></section>`;
     const add = pack.name === "base"
       ? `<section class="band band-tight" id="add"><div class="wrap"><p class="note">Every Hedge has this pack. You add nothing.</p></div></section>`
       : `<section class="band band-pick band-tight" id="add" aria-labelledby="add-h"><div class="wrap">
@@ -589,6 +615,7 @@ ${player}`;
     const body = `<section class="hero hero-small"><div class="wrap hero-in">
   <div class="hero-text">
     <a class="back" href="../">${uiIcons.arrow}All packs</a>
+    ${parent ? `<p class="eyebrow">Part of ${esc(parent)}</p>` : ""}
     <h1 class="pack-title">${icon(root, pack.name, "big")}<span>${esc(pack.title)}</span></h1>
     <p class="lead" id="pack-summary">${esc(pack.summary)}</p>
     <p class="tags">${packTags(pack, true)}</p>
@@ -607,7 +634,7 @@ ${workflowsSection(pack)}
 ${pack.name === "slack" ? slackEmojiBand(root) : ""}
 ${add}
 ${pager}`;
-    return frame({ root, current: "packs", title: `${pack.title}: a Hedge pack`, description: pack.summary, body });
+    return frame({ root, current: "packs", title: parent ? `${pack.title} in the Hedge ${parent} pack` : `${pack.title}: a Hedge pack`, description: pack.summary, body });
   };
 
   const extend = () => {

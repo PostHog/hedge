@@ -18,7 +18,7 @@ export const faqTopics: FaqTopic[] = [
         id: "devbox-or-hedge",
         question: "How is Hedge different from a devbox or a cloud VM?",
         answer: "A devbox is the compute. Hedge is the workflows and orchestration that run on it.",
-        more: ["Hedge does not make machines. It sets up the ones you bring, such as your Mac, a Linux VM, or your team's devboxes, and links them. The [Coder pack](packs/coder/) makes Coder workspaces your devboxes."],
+        more: ["Hedge does not make machines. It sets up the ones you bring, such as your Mac, a Linux VM, or your team's devboxes, and links them. The [Compute pack](packs/coder/) makes Coder workspaces your devboxes."],
       },
       {
         id: "what-is-different",
@@ -95,13 +95,13 @@ export const faqTopics: FaqTopic[] = [
         id: "build",
         question: "What does /build do?",
         answer: "Type `/build` and say what you want. Small work goes straight to a pull request. Big work becomes a map of tickets that the thread shapes with you first.",
-        more: ["Side work you agree to gets its own thread, so the thread you write in stays on its task. `/build` comes with the [Orchestration pack](packs/orchestration/)."],
+        more: ["Side work you agree to gets its own thread, so the thread you write in stays on its task. `/build` comes with [Orchestration in Base](packs/orchestration/)."],
       },
       {
         id: "read-the-code",
         question: "Do I still have to read the code?",
         answer: "Not line by line. Every pull request comes back proven and reviewed, and you pick how much you stay in the loop: mode supervised, auto, or full.",
-        more: ["Mode supervised asks you at each decision. Mode auto aligns with you on scope up front and brings you one merge question. Mode full decides and merges on its own. See the [Quality gates pack](packs/pull-requests/)."],
+        more: ["Mode supervised asks you at each decision. Mode auto aligns with you on scope up front and brings you one merge question. Mode full decides and merges on its own. See [Quality gates in Base](packs/pull-requests/)."],
       },
       {
         id: "loops-per-repo",

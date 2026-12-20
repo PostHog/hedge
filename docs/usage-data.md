@@ -217,7 +217,7 @@ it stores a Hedge CLI event.
 ## The shared Slack router
 
 The shared Slack router, which the Hedge team runs for the Hedge Slack app,
-sends one event an hour to `us.i.posthog.com/batch/`. It counts how many
+sends one event an hour to `us.i.posthog.com/i/v1/analytics/events`. It counts how many
 people pair the app and use it. It sends totals only: no event names a
 workspace, a person, a channel, or a message. A router that you host
 yourself sends nothing unless you set `HEDGE_ROUTER_POSTHOG_KEY`.
@@ -228,7 +228,7 @@ yourself sends nothing unless you set `HEDGE_ROUTER_POSTHOG_KEY`.
 
 - `distinct_id`: `hedge-slack-router`, the same for every event.
 - `$lib`: `hedge-router`.
-- `$process_person_profile`: `false`, so PostHog makes no person profile.
+- The `process_person_profile` option: `false`, so PostHog makes no person profile.
 - `observed_at`: when the router counted.
 - `pairedPeople`: people whose hub the router confirmed at least once. A
   person whose pairing is revoked still counts. A person revoked before

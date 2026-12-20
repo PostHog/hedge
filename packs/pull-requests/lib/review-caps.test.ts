@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkout, cleanFixtures, fakeModel, graded, inMode, lockHolder, verdict, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, fakeModel, githubRepository, graded, inMode, lockHolder, verdict, type Checkout } from "./proof-testing.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
 import { roundRisk } from "../../guards/lib/round.ts";
 import { readCaps } from "./review-level.ts";
@@ -57,12 +57,27 @@ async function spendTo(pr: Checkout, reviewer: ReturnType<typeof fakeModel>, rea
 const refusal = (run: Promise<unknown>) => run.then(() => "ran", (error: Error) => error.message);
 const capCard = `Question: "Run one more review round? example/product#42:`;
 
+test.each(["fixes", "final"])("a PR verifies the %s delta even when the caller repeats the opening lenses", async (scope) => {
+  const { pr, reviewer } = await pullRequestAt("medium", scope === "fixes" ? "critical" : "non-critical");
+  const base = await panel(pr);
+  await pr.commit("feature.ts", "greet by name\n");
+  reviewer.answer(clean);
+
+  const read = await pr.hedge("review", "--scope", scope, "--base", base, "--lens", "correctness", "--lens", "risk");
+
+  expect(read.output).toContain("VERIFY:\n- closed 1.1");
+  expect(read.output).toContain("Verify read: --lens and --knowledge do not apply");
+  const round = scope === "fixes" ? "2" : "final-1";
+  expect(readFileSync(join(pr.pullRequest, "reviews", round, "findings.md"), "utf8")).toStartWith("VERIFY:");
+});
+
 test.each([["low", 2], ["medium", 3], ["high", 4]] as const)("level %s caps the PR at %d reads in total, round 1 included, and the refusal names no agent read", async (level, cap) => {
   const { pr, reviewer } = await pullRequestAt(level, "non-critical", "auto");
   expect((await pr.hedge("level")).output).toStartWith(`Review level: ${level} (`);
   const next = await spendTo(pr, reviewer, cap);
   const refused = await refusal(pr.hedge(...next));
   expect(refused).toContain(spent(cap, level));
+  expect(refused).toContain("Triage each finding by this rule:\n- Fix only a blocker or major");
   expect(refused).toContain("revert");
   expect(refused).toContain(knownIssues);
   expect(refused).toContain(noRecreate);
@@ -301,18 +316,17 @@ test("at the cap, a read of a base merge that resolved a conflict still runs and
   await expect(pr.hedge("review-start", "--scope", "final", "--base", afterConflict)).rejects.toThrow(spent(2, "low"));
 });
 
-test("a medium-level PR with a clean --scope final --lens read before its first full panel can still run its required full panel", async () => {
+test("a medium-level PR with a clean verify read before its first full panel can still run its required full panel", async () => {
   const { pr } = await pullRequestAt("medium", "non-critical", "full");
   const first = await pr.git("rev-parse", "HEAD");
   await savedRead(pr, "1", "--scope", "full");
   await pr.commit("feature.ts", "greet 2\n");
   fakeModel(pr, "REVIEWER", clean);
   expect((await pr.hedge("review", "--lens", "correctness", "--scope", "final", "--base", first)).code).toBe(0);
-  expect((await pr.hedge("review", "--wait")).code).toBe(0);
   expect((await pr.hedge("gate")).output).toContain("no finished panel round on the PR");
 
   await pr.hedge("review");
-  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  expect((await pr.hedge("review", "--wait", "--round", "2")).code).toBe(0);
   expect((await pr.hedge("gate")).output).not.toContain("no finished panel round on the PR");
 });
 
@@ -397,4 +411,137 @@ test("a round whose only introduced major is answered known buys no fixes round"
 
   expect(await refusal(pr.hedge("review-start", "--scope", "fixes", "--base", first))).toContain("found no bug in production code that the PR introduced");
   expect(existsSync(join(pr.pullRequest, "reviews", "2"))).toBe(false);
+});
+
+test("the last read of the budget waits for a base merge when the base changed files the PR changes, unless --allow-base-drift says to spend it", async () => {
+  const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
+  const base = await panel(pr);
+  await pr.commit("feature.ts", "greet 1\n");
+  reviewer.answer(clean);
+  await pr.advanceBase("notes.md", "the base moves on\n");
+  await pr.advanceBase("feature.ts", "greet everyone\n");
+  const refused = await refusal(pr.hedge("review", "--scope", "final", "--base", base));
+  expect(refused).toContain("main has 1 commit since this PR's merge base that changes files this PR changes: feature.ts");
+  expect(refused).toContain("Merge the base into the PR first");
+  expect(refused).toContain("--allow-base-drift");
+  expect((await pr.hedge("review", "--scope", "final", "--base", base, "--allow-base-drift")).code).toBe(0);
+});
+
+test("review-start also holds the last read for a base merge, unless --allow-base-drift says to spend it", async () => {
+  const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
+  const base = await panel(pr);
+  await pr.commit("feature.ts", "greet 1\n");
+  reviewer.answer(clean);
+  await pr.advanceBase("feature.ts", "greet everyone\n");
+  expect(await refusal(pr.hedge("review-start", "--scope", "final", "--base", base))).toContain("--allow-base-drift");
+  expect((await pr.hedge("review-start", "--scope", "final", "--base", base, "--allow-base-drift")).code).toBe(0);
+});
+
+test("the last read of the budget runs when the base changed only files the PR leaves alone", async () => {
+  const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
+  const base = await panel(pr);
+  await pr.commit("feature.ts", "greet 1\n");
+  reviewer.answer(clean);
+  await pr.advanceBase("notes.md", "the base moves on\n");
+  expect((await pr.hedge("review", "--scope", "final", "--base", base)).code).toBe(0);
+});
+
+test("the last read sees base drift that a second remote fetched while the first remote of the repository is stale", async () => {
+  const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
+  const base = await panel(pr);
+  await pr.commit("feature.ts", "greet 1\n");
+  reviewer.answer(clean);
+  const stale = await pr.git("rev-parse", "refs/remotes/origin/main");
+  await pr.advanceBase("feature.ts", "greet everyone\n");
+  const { bare, url } = await githubRepository(pr, "upstream");
+  await pr.git("push", "-q", bare, "main:refs/heads/main");
+  await pr.git("remote", "add", "upstream", url);
+  await pr.git("update-ref", "refs/remotes/origin/main", stale);
+  expect(await refusal(pr.hedge("review", "--scope", "final", "--base", base))).toContain("main has 1 commit since this PR's merge base that changes files this PR changes: feature.ts");
+});
+
+test("a counted read that is not the last runs while the base changed files the PR changes", async () => {
+  const { pr } = await pullRequestAt("low", "non-critical", "full");
+  await pr.advanceBase("feature.ts", "greet everyone\n");
+  expect((await pr.hedge("review")).code).toBe(0);
+});
+
+test("the last read runs when no fetch works and a stale first remote is behind a base the PR already merged", async () => {
+  const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
+  const base = await panel(pr);
+  await pr.commit("notes.md", "the PR's notes\n");
+  const stale = await pr.git("rev-parse", "refs/remotes/origin/main");
+  await pr.advanceBase("notes.md", "the base's notes\n");
+  await pr.git("merge", "-q", "--no-edit", "-X", "ours", "main");
+  await pr.commit("feature.ts", "greet 1\n");
+  await pr.git("remote", "add", "upstream", "unreachable@github.com:example/product.git");
+  await pr.git("update-ref", "refs/remotes/upstream/main", await pr.git("rev-parse", "main"));
+  await pr.git("update-ref", "refs/remotes/origin/main", stale);
+  reviewer.answer(clean);
+  expect((await pr.hedge("review", "--scope", "final", "--base", base)).code).toBe(0);
+});
+
+test("the last read runs when no fetch works and the base changed only a file the PR took from a base merge that a stale first remote predates", async () => {
+  const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
+  const base = await panel(pr);
+  await pr.commit("feature.ts", "greet 1\n");
+  const stale = await pr.git("rev-parse", "refs/remotes/origin/main");
+  await pr.advanceBase("base-only.ts", "export const one = 1;\n");
+  await pr.git("merge", "-q", "--no-edit", "main");
+  await pr.advanceBase("base-only.ts", "export const one = 2;\n");
+  await pr.git("remote", "add", "upstream", "unreachable@github.com:example/product.git");
+  await pr.git("update-ref", "refs/remotes/upstream/main", await pr.git("rev-parse", "main"));
+  await pr.git("update-ref", "refs/remotes/origin/main", stale);
+  reviewer.answer(clean);
+  expect((await pr.hedge("review", "--scope", "final", "--base", base)).code).toBe(0);
+});
+
+test("the last read waits when no fetch works, a second remote predates a base merge, and the base changes a file the PR set back to that remote's content", async () => {
+  const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
+  const base = await panel(pr);
+  await pr.advanceBase("shared.ts", "a\n");
+  await pr.git("merge", "-q", "--no-edit", "main");
+  const stale = await pr.git("rev-parse", "refs/remotes/origin/main");
+  await pr.advanceBase("shared.ts", "b\n");
+  await pr.git("merge", "-q", "--no-edit", "main");
+  await pr.commit("shared.ts", "a\n");
+  await pr.advanceBase("shared.ts", "c\n");
+  await pr.git("remote", "add", "upstream", "unreachable@github.com:example/product.git");
+  await pr.git("update-ref", "refs/remotes/upstream/main", stale);
+  reviewer.answer(clean);
+  expect(await refusal(pr.hedge("review", "--scope", "final", "--base", base))).toContain("changes files this PR changes: shared.ts");
+});
+
+test("the last read waits when one remote fetches a rewritten base that drops a commit the PR merged, and the other keeps that commit cached", async () => {
+  const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
+  const base = await panel(pr);
+  await pr.advanceBase("dropped.ts", "x\n");
+  await pr.git("merge", "-q", "--no-edit", "main");
+  const dropped = await pr.git("rev-parse", "refs/remotes/origin/main");
+  await pr.git("branch", "-f", "main", "main~1");
+  await pr.advanceBase("dropped.ts", "y\n");
+  const { bare, url } = await githubRepository(pr, "upstream");
+  await pr.git("push", "-q", bare, "main:refs/heads/main");
+  await pr.git("remote", "add", "upstream", url);
+  await pr.git("update-ref", "refs/remotes/origin/main", dropped);
+  await pr.commit("feature.ts", "greet 1\n");
+  reviewer.answer(clean);
+  expect(await refusal(pr.hedge("review", "--scope", "final", "--base", base))).toContain("changes files this PR changes: dropped.ts");
+});
+
+test("the last read runs when a fetched base drops a commit the PR merged and a later one it did not, and a failed remote still caches both", async () => {
+  const { pr, reviewer } = await pullRequestAt("low", "non-critical", "full");
+  const base = await panel(pr);
+  await pr.advanceBase("dropped.ts", "x\n");
+  await pr.git("merge", "-q", "--no-edit", "main");
+  await pr.advanceBase("dropped.ts", "z\n");
+  const stale = await pr.git("rev-parse", "refs/remotes/origin/main");
+  await pr.git("branch", "-f", "main", "main~2");
+  const { bare, url } = await githubRepository(pr, "upstream");
+  await pr.git("push", "-q", bare, "main:refs/heads/main");
+  await pr.git("remote", "add", "upstream", url);
+  await pr.git("update-ref", "refs/remotes/origin/main", stale);
+  await pr.commit("feature.ts", "greet 1\n");
+  reviewer.answer(clean);
+  expect((await pr.hedge("review", "--scope", "final", "--base", base)).code).toBe(0);
 });

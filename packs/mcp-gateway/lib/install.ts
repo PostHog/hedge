@@ -43,10 +43,12 @@ export const waitingNote = (upstream: LocalUpstream, folder: string) =>
 
 const localUpstreams = async (home: string) => (await declaredUpstreams(home)).filter((upstream): upstream is LocalUpstream => upstream.kind === "local");
 
+export const bundleWithoutPathComments = (entry: string) => Bun.build({ entrypoints: [entry], target: "node", format: "esm", minify: { whitespace: true } });
+
 async function localBundles(home: string): Promise<Bundle[]> {
   const bundles: Bundle[] = [];
   for (const upstream of await localUpstreams(home)) {
-    const build = await Bun.build({ entrypoints: [upstream.script], target: "node", format: "esm" }).catch((error: Error) => ({ success: false as const, logs: [error.message], outputs: [] }));
+    const build = await bundleWithoutPathComments(upstream.script).catch((error: Error) => ({ success: false as const, logs: [error.message], outputs: [] }));
     if (!build.success) throw new Error(`${upstream.title} did not build from ${upstream.script}: ${build.logs.join("; ")}`);
     bundles.push({ path: join(localDir(home), `${upstream.name}.mjs`), bytes: Buffer.from(await build.outputs[0]!.arrayBuffer()) });
   }
@@ -128,7 +130,7 @@ export async function install(hub: Hub) {
 }
 
 export async function bridgeBundle(root: string) {
-  const build = await Bun.build({ entrypoints: [join(root, "lib/app-bridge.ts")], target: "node", format: "esm" });
+  const build = await bundleWithoutPathComments(join(root, "lib/app-bridge.ts"));
   if (!build.success) throw new Error(`The app bridge did not build: ${build.logs.join("; ")}`);
   return Buffer.from(await build.outputs[0]!.arrayBuffer());
 }

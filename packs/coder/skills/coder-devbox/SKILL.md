@@ -1,6 +1,6 @@
 ---
 name: coder-devbox
-description: Add, check, or fix a Coder devbox in Hedge, the hub or a node made from a Coder template. Use for a new node, a devbox that does not start, a disk or region change, a devbox that lacks your Hedge profile, or a devbox whose Coder token expired.
+description: Set up or repair a generic Coder template, disk, region or login. For a team template use its installed team devbox skill. To join an existing machine use add-hedge-machine.
 ---
 
 # Coder devbox

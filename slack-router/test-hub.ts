@@ -240,22 +240,25 @@ export async function pairThroughSlack(router: TestRouter, person: { team: strin
 }
 
 export function startCaptureServer() {
-  const requests: { path: string; contentType: string | null; body: unknown }[] = [];
+  const requests: { path: string; headers: Record<string, string>; body: unknown }[] = [];
   let status = 200;
+  let answer: Record<string, string> = { result: "ok" };
   let arrived: () => void = () => undefined;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(request) {
-      requests.push({ path: new URL(request.url).pathname, contentType: request.headers.get("content-type"), body: await request.json() });
+      const body = (await request.json()) as { batch: { uuid: string }[] };
+      requests.push({ path: new URL(request.url).pathname, headers: Object.fromEntries(request.headers), body });
       arrived();
-      return Response.json({ status: 1 }, { status });
+      return Response.json({ results: Object.fromEntries(body.batch.map(({ uuid }) => [uuid, answer])) }, { status });
     },
   });
   return {
-    url: new URL("/batch/", server.url).href,
+    url: new URL("/i/v1/analytics/events", server.url).href,
     requests,
     answerWith: (next: number) => void (status = next),
+    resultWith: (next: Record<string, string>) => void (answer = next),
     nextRequest: () => new Promise<void>((resolve) => (arrived = resolve)),
     stop: () => server.stop(true),
   };

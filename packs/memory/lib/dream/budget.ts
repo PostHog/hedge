@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, type Stats } from "node:fs";
 import { basename, join, posix, relative, resolve } from "node:path";
+import { indexLimit, startupIndex } from "../notes.ts";
 
 export const memoryLimits = {
   indexLines: 180, indexBytes: 24_000, repoIndexLines: 100, repoIndexBytes: 12_000,
@@ -76,8 +77,10 @@ function indexProblems(index: string, text: string): Problem[] {
   const [lineLimit, byteLimit] = main ? [memoryLimits.indexLines, memoryLimits.indexBytes] : [memoryLimits.repoIndexLines, memoryLimits.repoIndexBytes];
   const lines = lineCount(text);
   const bytes = Buffer.byteLength(text);
+  const units = startupIndex(index, text).length;
   const advice = main ? "Shorten its lines or move a section into an INDEX.md" : "Shorten its lines or move notes into topic notes";
   return [
+    ...(units > indexLimit ? [{ file: index, problem: `${units} UTF-16 units at startup including the header; the limit is ${indexLimit}. ${advice}` }] : []),
     ...(lines > lineLimit ? [{ file: index, problem: `${lines} lines; the limit is ${lineLimit}` }] : []),
     ...(bytes > byteLimit ? [{ file: index, problem: `${bytes} bytes; the limit is ${byteLimit}. ${advice}` }] : []),
   ];

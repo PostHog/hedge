@@ -2,6 +2,12 @@
 
 How a T3 thread waits, and what Hedge checks before a turn ends.
 
+## Questions
+
+Read **Questions** in `~/.agents/guides/t3.md` before asking.
+
+- Ask each round of questions for me, such as the unsettled questions of a **Brief** or **Shape** round in `build` or a round of the `grilling` skill, with your harness's question tool when it has one. Give each question its own entry: a short form of its title as the header, its body as the question, your recommendation as the first option marked "(Recommended)", and the other choices after it. I type any other answer in the tool's free-text field. When a round has more questions than one call takes, ask the rest in more calls in the same turn. Make the round's other tool calls first, such as a park comment or a notice. Without a question tool, and in a thread that asks in prose as **Waiting on me** below says, the round is your final message.
+
 ## Thread states
 
 - **Working**: a turn runs, or the thread waits on something that wakes it: a pull request watch, a child task, a thread wait, or a background command.
@@ -35,7 +41,7 @@ Read the live state first: a wake can name an old head. Then do what you can alo
 
 ## Waiting on me
 
-Ask with the question tool in the same turn. A new question card brings the thread back to me even while it waits or is snoozed. A card that was already open when I snoozed the thread stays hidden until the snooze ends. Prose in a hidden thread stays hidden. Keep one pending question card per thread. To message a thread that waits on a card, follow the `t3_thread_send` rule in `~/.agents/AGENTS.md`.
+Ask with the question tool in the same turn. A new question card brings the thread back to me even while it waits or is snoozed. A card that was already open when I snoozed the thread stays hidden until the snooze ends. Prose in a hidden thread stays hidden. Keep one pending question card per thread. To message a thread that waits on a card, follow **Thread messages** in `~/.agents/guides/t3.md`.
 
 A thread whose title starts with a mark in `orchestration.proseTitles` asks in prose: write the questions, numbered, in your last message.
 

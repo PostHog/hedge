@@ -5,7 +5,7 @@ import type { Display } from "./proof-display.ts";
 import { recordPasses, storedVerdicts, verdictLines, type JudgeRecord } from "./proof-judge.ts";
 import { at, kindSource, type ReceiptReview } from "./proof-receipt.ts";
 import type { PublishRequest } from "./proof-receipt-publisher.ts";
-import { carriedAcross, entries, judgeDirectory, pullRequestDirectory, readJson, summaryGaps, type GapProof, type KindProof, type ProofIdentity, type ProofKind, type ProofSummary } from "./proof.ts";
+import { carriedAcross, entries, judgeDirectory, pullRequestDirectory, readJson, summaryGaps, sweepExclusionText, type GapProof, type KindProof, type ProofIdentity, type ProofKind, type ProofSummary } from "./proof.ts";
 import { reviewedFindings } from "./proof-findings.ts";
 
 export const receiptBudget = 900_000;
@@ -238,8 +238,9 @@ function kindPart(page: Page, proof: KindProof, cut: boolean) {
   const from = kindSource(proof, page.summary.commit);
   const lines = from ? page.display.lines[from.commit]?.[kind] : undefined;
   const notes = page.notes[kind] ?? [];
-  if (!lines && !notes.length) return [];
-  return [`## ${kindHeadings[kind]}`, "", ...lines ? [plain(`**What ran:** ${sentence(lines.ran)} **Result:** ${sentence(lines.result)}`), ""] : [], ...notes.flatMap((note) => noteText(note, cut))];
+  if (!lines && !notes.length && !proof.excluded) return [];
+  return [`## ${kindHeadings[kind]}`, "", ...lines ? [plain(`**What ran:** ${sentence(lines.ran)} **Result:** ${sentence(lines.result)}`), ""] : [],
+    ...proof.excluded ? [plain(`**Mutation sweep:** ${sentence(sweepExclusionText(proof.excluded))}`), ""] : [], ...notes.flatMap((note) => noteText(note, cut))];
 }
 
 function roundPart(round: Round, applied: readonly Cut[]) {

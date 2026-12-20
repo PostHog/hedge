@@ -34,11 +34,16 @@ describe("the Pull requests pack", () => {
   });
 
   test("links mode skills that send the driver to the triage rule and name no --agent or confirmation read", () => {
-    const files = withPack().files;
+    const result = withPack();
+    const guide = fileContent(result, ".agents/guides/pull-requests.md");
+    expect(guide).toContain("## Review decisions");
+    expect(guide).toContain("`hedge proof respond --help` for triage");
+    const files = result.files;
     for (const name of ["mode-supervised", "mode-auto", "mode-full"]) {
       const link = files.find((file) => file.target === `.claude/skills/${name}`);
       const skill = readFileSync(join((link as { source: string }).source, "SKILL.md"), "utf8").replace(/\s+/g, " ");
-      expect(skill).toContain("Triage each finding by the triage rule that `hedge proof respond --help` prints");
+      expect(skill).toContain("**Review decisions**");
+      expect(skill).toContain("~/.agents/guides/pull-requests.md");
       expect(skill).not.toContain("--agent");
       expect(skill).not.toMatch(/confirmation read|exempt read|scope-cut/);
     }

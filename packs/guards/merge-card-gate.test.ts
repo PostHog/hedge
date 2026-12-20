@@ -21,7 +21,7 @@ const exact = mergeCardQuestion(ref, head, ["d-agent for live-run"]);
 const options = [{ label: "Merge", description: "Merge it" }, { label: "Keep it open", description: "Hold it" }];
 
 const gap = (id = "d-agent", pr = 9): LedgerEvent => ({ type: "decide", decision: { id, at: "2026-11-16T08:00:00Z", class: "proof-gap", mark: "🤖", question: `Accept the live-run gap? example/product#${pr}: no sandbox`, answer: "Accept the gap", rejected: "Keep the gap open", reason: "x", scope: { prs: [`example/product#${pr}`], kinds: ["live-run"] }, effect: "accept", where: { thread, machine: "hub" } } });
-const pass = (id = "d-agent", pr = 9, commit = head): LedgerEvent => ({ type: "gate", engineVersion: "gate-v1", repository: "example/product", pr, commit, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: [id], seenGaps: [id] });
+const pass = (id = "d-agent", pr = 9, commit = head, base = "main"): LedgerEvent => ({ type: "gate", engineVersion: "gate-v1", base, repository: "example/product", pr, commit, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: [id], seenGaps: [id] });
 const card = (question: string, answer = "Merge"): LedgerEvent => ({ type: "decide", decision: { id: "c-card", at: "2026-11-16T10:00:00Z", class: "merge", mark: "👤", question, answer, scope: { prs: ["example/product#9"], condition: `${head}: merge card` }, where: { thread, message: "m-card", machine: "hub" } } });
 
 type Setup = { ledger?: LedgerEvent[]; pulls?: Record<number, Pull>; mode?: Mode; hubDown?: boolean; hang?: boolean; exempt?: string; words?: ThreadWord[] };
@@ -97,13 +97,13 @@ test("before a gate pass at the head the card is refused, and says to run the ga
 
 test("a card names only what the hook still holds: nothing in mode full, and not a gap an earlier card in this thread lifted", async () => {
   expect(await reason(ask(mergeCardQuestion(ref, head)), { mode: "full" })).toBeUndefined();
-  const both: LedgerEvent = { type: "gate", engineVersion: "gate-v1", repository: "example/product", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: ["d-agent", "d-other"], seenGaps: ["d-agent", "d-other"] };
+  const both: LedgerEvent = { type: "gate", engineVersion: "gate-v1", base: "main", repository: "example/product", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: ["d-agent", "d-other"], seenGaps: ["d-agent", "d-other"] };
   const first = card(exact);
   expect(await reason(ask(mergeCardQuestion(ref, head, ["d-other for live-run"])), { ledger: [gap(), gap("d-other"), both, first] })).toBeUndefined();
 });
 
 const lowerExact = mergeCardQuestion({ repository: "example/product", pr: 8 }, lowerHead, ["d-low for live-run"]);
-const stacked = { pulls: { 9: { ...top, base: "lower" }, 8: { head: lowerHead, base: "main", defaultBranch: "main", open: true, branch: "lower" } }, ledger: [gap(), pass(), gap("d-low", 8), pass("d-low", 8, lowerHead)] };
+const stacked = { pulls: { 9: { ...top, base: "lower" }, 8: { head: lowerHead, base: "main", defaultBranch: "main", open: true, branch: "lower" } }, ledger: [gap(), pass("d-agent", 9, head, "lower"), gap("d-low", 8), pass("d-low", 8, lowerHead)] };
 const claudeCall = (questions: string[]) => ({ tool_name: "AskUserQuestion", tool_input: { questions: questions.map((question, at) => ({ question, header: `Merge ${at + 1}`, options, multiSelect: false })) } });
 const codexCall = (questions: string[]) => ({ tool_name: "request_user_input", tool_input: { questions: questions.map((question, at) => ({ id: `merge_${at + 1}`, header: "Merge", question, options })) } });
 
@@ -120,7 +120,7 @@ test("on a stack, a card goes out only once each lower layer that holds a gap ha
   expect(kept).toContain(`example/product#8 is held by the user's "Keep it open" (c-keep): ask the user what should change before you ask its card again`);
   expect(kept).not.toContain(lowerExact);
   const bottomHead = "d".repeat(40);
-  const three = { pulls: { ...stacked.pulls, 8: { ...stacked.pulls[8], base: "bottom" }, 7: { head: bottomHead, base: "main", defaultBranch: "main", open: true, branch: "bottom" } }, ledger: [...stacked.ledger, gap("d-bottom", 7), pass("d-bottom", 7, bottomHead)] };
+  const three = { pulls: { ...stacked.pulls, 8: { ...stacked.pulls[8], base: "bottom" }, 7: { head: bottomHead, base: "main", defaultBranch: "main", open: true, branch: "bottom" } }, ledger: [gap(), pass("d-agent", 9, head, "lower"), gap("d-low", 8), pass("d-low", 8, lowerHead, "bottom"), gap("d-bottom", 7), pass("d-bottom", 7, bottomHead)] };
   const order = (await reason(ask(exact), three))!;
   expect(order.indexOf("example/product#7")).toBeLessThan(order.indexOf("example/product#8"));
 });
@@ -195,7 +195,7 @@ test("a card below T3's character cap goes out, and one at the cap is refused", 
     });
     const [counted, ...unseen] = gaps;
     const first = named[0]!.id;
-    const gate: LedgerEvent = { type: "gate", engineVersion: "gate-v1", repository: "example/product", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: [first], seenGaps: [first] };
+    const gate: LedgerEvent = { type: "gate", engineVersion: "gate-v1", base: "main", repository: "example/product", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: [first], seenGaps: [first] };
     return { question: question(), ledger: [counted!, gate, ...unseen] };
   };
   const fitting = sized(999);
@@ -323,7 +323,7 @@ test("a Slack queue submission must run alone even when an earlier step changes 
 });
 
 test("checking a Slack stack reads the base branch once across proof and approval", async () => {
-  const at = where({ ledger: [pass(), pass("low", 8, lowerHead)], mode: "full", pulls: { 9: { ...top, base: "first" }, 8: { ...top, head: lowerHead, branch: "first" } } });
+  const at = where({ ledger: [pass("d-agent", 9, head, "first"), pass("low", 8, lowerHead)], mode: "full", pulls: { 9: { ...top, base: "first" }, 8: { ...top, head: lowerHead, branch: "first" } } });
   let reads = 0;
   const gate = { ...at.gate, fromSlack: async () => true, pullFor: async (repo: string, branch: string) => { reads++; return at.gate.pullFor(repo, branch); } };
   const refusal = await mergeGate(enqueue, { ...at, intent, gate });

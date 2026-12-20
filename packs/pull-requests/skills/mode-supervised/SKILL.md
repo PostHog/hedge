@@ -9,18 +9,17 @@ The strictest mode. Beyond scope and architecture, the user also decides the imp
 
 ## Start
 
-1. When the user just said "mode supervised" or "supervised mode", ask and record their choice as `hedge mode --help` says, unless `hedge mode show` already prints `Mode: Supervised` from a grant of this thread (`from: granted …` or `from: inherited from thread …`). Then follow the skill of the mode that `hedge mode set` prints. When either command refuses, do what its message says, and ask any card it names as `hedge mode --help` says, with one exception: when `hedge mode set` says `Not recorded`, never run it again on the same answer, but ask the card again once the hub answers and record that new answer. When a command names no next step, stop and report that the mode is unconfirmed.
-2. Put the label that `hedge mode show` prints on the work's tracking issue, in place of any other `mode:` label.
+Follow **Mode selection** in `~/.agents/guides/pull-requests.md` for switches, refusals, inheritance and tracking labels. Follow **Review decisions** there for triage and limits.
 
 ## Work
 
 If Slack started this thread or an ancestor, always ask for a T3 merge card before a merge or enqueue. Follow Merging in the pull request guide. A Slack message never approves a merge.
 
-Build the work as `draft-pr` says (`full-stop` on an agent-skills pin from before the rename), with these changes:
+Build the work as `draft-pr` says, with these changes:
 
 - **Brief, plan, and intake before edits.** Run **Brief** in `build` when installed. Outside trivial fixes (typos, reverts, version bumps, review fixes, or single-cause bugs named in the request), ask the user to sign the scope, implementation plan, and `INTAKE.md` inputs before the first production change (in one card whenever independent, or in separate rounds when the plan depends on the scope answer).
 - Ask the **level card** once per pull request, after the draft exists and before the first review read, since the first read pins the level. Ask it even when the derived level fits: the level sets the review budget, as `hedge proof review --help` says. Ask `Which review level does <owner/repo>#<n> get?` or `What review level should <owner/repo>#<n> get?`. Write `owner/repo#n` in plain text or link it to that pull request on GitHub. The level covers the whole pull request. The options are `low`, `medium`, and `high`. Mark `(Recommended)` the level that step 3 of the PR workflow calls for, such as the level the ticket's `## Intake` names, else the level `hedge proof level` prints. Record the answer with `hedge proof level set <level> --message <id>`. A lane asks no card: once the draft exists, it ends its turn with a report to its conductor that names `<owner/repo>#<n>` and its Intake level, and runs no read until the conductor sends the answer's message id. The lane records it with `--thread <the conductor's thread>` added. A thread that cannot show a question card stops before the first read and names the pull request in its report, since only a card answer sets the level.
-- Ask no card for a read the level covers. Triage each finding by the triage rule that `hedge proof respond --help` prints. When `hedge proof` refuses a read, do what it prints, and ask a question it prints only under the condition it names.
+- Ask no card for a read the level covers. When `hedge proof` refuses a read, do what it prints, and ask a question it prints only under the condition it names.
 - Ask before each proof gap, each design choice, and each hold or park, and record each answer with `hedge decision record --mark 👤` or `--mark 👍`. `hedge decision record --mark 🤖` and `hedge proof level set --reason` refuse in this mode.
 - Keep each pull request a draft. Mark it ready, ask for a stamp, or merge only on the user's word for that pull request: "ready PR" takes it to Ready and one merge question, "stamp it" asks the approval bot, and "ship it" merges it once approved.
 - Watch the deploy of every pull request that merges, on the user's word or by their own hand: once you learn of the merge, run `rollout` from its Deploy step. Change its flags only on the user's word.

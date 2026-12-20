@@ -35,7 +35,7 @@ Memory holds what recurs. A preference or decision for one pull request, ticket,
   The types: `user` is a fact about me; `feedback` is a correction or preference from me, with its reason; `project` is a fact about ongoing work that the code does not show; `reference` is where outside information lives. The type `project` is not the same as the `projects/` folder: any type can live in any folder.
 
 - Add one line for it to the index of its folder. A repo memory goes in `projects/<repo>/INDEX.md`, with a path relative to that folder. Any other memory goes in `MEMORY.md` under the heading for its folder: `## General` or `## tech/<technology>`. Add the heading or the repo index when it is missing, and give `MEMORY.md` one line for each repo index under `## Repositories`. A line reads `- [Title](path) — hook`.
-- Keep `MEMORY.md` at 180 lines or fewer: Claude Code loads only its first 200 lines. The sync pushes nothing from a machine whose changes make it longer than that, so count the lines after you add one.
+- Keep `MEMORY.md` within 180 lines and 24,000 bytes. Sync blocks growth past 180 lines. Claude loads the main index itself. Each repository index gets 100 lines and 12,000 bytes. Run `hedge dream budget ~/.agents/memory` after edits. Each index with its startup header must also fit in 16,000 UTF-16 units or the hook omits whole lines from the end.
 - Update the memory that covers a fact before you add another. Delete a memory that turned out wrong.
 - Name where a secret lives, never its value. The sync stops when an unpushed change holds a secret: it takes the commits back, leaves the files as they are, and pushes nothing until you remove the secret.
 - Leave the files uncommitted: the sync commits and pushes them.

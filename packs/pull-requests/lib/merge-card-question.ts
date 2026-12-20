@@ -21,7 +21,7 @@ export type GateIO = {
   thread?: string;
 };
 
-export type Layer = { repository: string; pr: number; head: string };
+export type Layer = { repository: string; pr: number; head: string; base: string };
 export type HeldLayer = { layer: Layer; gaps: string[] };
 type StackTop = { repository: string; pr: number; via: string };
 const stackDepth = 12;
@@ -39,7 +39,7 @@ export async function layersOf(target: StackTop, io: GateIO): Promise<Layer[]> {
       if (seen.size === 1 && target.via.includes("comment") && await io.isIssue(target.repository, pr)) return [];
       throw new Error(`cannot read ${target.repository}#${pr} on GitHub`);
     }
-    if (pull.open) layers.push({ repository: target.repository, pr, head: pull.head });
+    if (pull.open) layers.push({ repository: target.repository, pr, head: pull.head, base: pull.base });
     pr = pull.base === pull.defaultBranch ? undefined : await io.pullFor(target.repository, pull.base);
   }
   return layers;
@@ -49,7 +49,7 @@ const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 export function sharedResults(events: LedgerEvent[], layer: Layer): GateResult[] {
   return events.flatMap((event) => event.type === "gate" && sameRepo(event.repository, layer.repository) && event.pr === layer.pr && event.commit === layer.head
-    ? [{ passed: event.passed && event.engineVersion === gateEngineVersion, at: Date.parse(event.at), ...event.onEnd === true ? { onEnd: true as const } : {}, ...isTextList(event.agentGaps) ? { agentGaps: event.agentGaps } : {}, ...isTextList(event.seenGaps) ? { seenGaps: event.seenGaps } : {} }] : []);
+    ? [{ passed: event.passed && event.engineVersion === gateEngineVersion && event.base === layer.base, at: Date.parse(event.at), ...event.onEnd === true ? { onEnd: true as const } : {}, ...isTextList(event.agentGaps) ? { agentGaps: event.agentGaps } : {}, ...isTextList(event.seenGaps) ? { seenGaps: event.seenGaps } : {} }] : []);
 }
 
 export function latestPassed(results: GateResult[], decidesAllNow: boolean) {
