@@ -13,12 +13,14 @@ export function handoff(message: string, person: string) {
   const who = line?.match(/^⏳\s*waiting (?:on|for)\s+(.+)/i)?.[1]?.toLowerCase();
   const direct = /^(?:please|you (?:need|have) to) merge\b/i;
   if (who) {
-    const name = person.toLowerCase();
-    if (who === name || who.startsWith(name + " ") || /^(?:you|the user|(?:the |a )?manual merge)\b/.test(who)) return "wait";
-    if (/^your (?:approval|decision|answer|input|reply|merge|go|ok)\b/.test(who)) return "wait";
+    const names = [person.toLowerCase(), "you", "your", "the user"];
+    if (names.some((name) => who.startsWith(name) && !/[\p{L}\p{N}_-]/u.test(who[name.length] ?? ""))) return "wait";
+    if (/^(?:the |a )?manual merge\b/.test(who)) return "wait";
     if (person === fallbackPerson && / to merge\b/.test(who) && text.split("\n").some((part) => direct.test(part.trim()))) return "wait";
   }
-  if (line?.startsWith("⏳") || line?.startsWith("🔕")) return "external";
+  if (line?.startsWith("⏳") || line?.startsWith("🔕")) {
+    return text.split("\n").some((part) => /\?(?:\*\*)?$/.test(part.trim())) ? "reply" : "external";
+  }
   if (/^\s*❓\uFE0F?\s*(?:\*\*)?Read the above/im.test(text) || direct.test(line ?? "")) return "reply";
 }
 

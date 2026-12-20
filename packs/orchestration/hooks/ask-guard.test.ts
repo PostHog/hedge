@@ -470,6 +470,15 @@ describe("the wake guard", () => {
     expect((await ends(mergeWatch, message, {}, home()))?.reason).toContain("My move");
   });
 
+  test.each([
+    "⏳ **Waiting for** your confirmation",
+    "⏳ Waiting on Robin’s merge",
+    "⏳ Waiting on Robin, then CI",
+    "Should I squash or rebase?\n\n⏳ Waiting on the merge decision",
+  ])("keeps a user decision visible behind a watch: %s", async (message) => {
+    expect((await ends(mergeWatch, message))?.reason).toContain("My move");
+  });
+
   test("sends back once a top-level thread that ends on a wait line with nothing that can wake it", async () => {
     const blocked = await ends({});
     expect(blocked).toEqual({ decision: "block", reason: expect.stringContaining("nothing will wake this thread") });
