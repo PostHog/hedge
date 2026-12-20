@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Window } from "happy-dom";
-import { setupRevision } from "../src/setup/defaults.ts";
+import { setupRevision } from "../src/setup/revisions.ts";
 import { main } from "../src/cli.ts";
 
 const root = join(import.meta.dir, "..");

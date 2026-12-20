@@ -1,4 +1,4 @@
-import { bootstrapRevision } from "./setup/defaults.ts";
+import { bootstrapRevision } from "./setup/revisions.ts";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 

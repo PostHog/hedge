@@ -8,14 +8,16 @@ const repo = "PostHog/hedge";
 const signer = "2fba9c2c37d023d2397a06e34feef6678cd5c9e5";
 const stable = /^v(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})$/;
 const nightly = /^nightly-[0-9]{12}$/;
-export class AwaitingFirstRelease extends Error {}
 
+type ReleaseRequest = string | { exact: string };
 type Pin = { tag: string; commit: string };
 const major = (tag: string) => Number(stable.exec(tag)?.[1]);
 const compare = (a: string, b: string) => nightly.test(a) ? a.localeCompare(b) : Bun.semver.order(a, b);
 
-export function chooseRelease(list: string, current?: Pin, request?: string, profileRef?: string) {
-  const channel = request ?? (current && nightly.test(current.tag) ? "nightly" : "stable");
+export function chooseRelease(list: string, current?: Pin, request?: ReleaseRequest, profileRef?: string) {
+  const exact = typeof request === "object" ? request.exact : undefined;
+  if (exact !== undefined && !stable.test(exact)) throw new Error("Invalid release tag.");
+  const channel = typeof request === "object" ? "stable" : request ?? (current && nightly.test(current.tag) ? "nightly" : "stable");
   if (channel !== "stable" && channel !== "nightly") throw new Error("Choose stable or nightly.");
   const tags = new Map<string, string>();
   for (const line of list.split("\n")) {
@@ -26,11 +28,10 @@ export function chooseRelease(list: string, current?: Pin, request?: string, pro
     if (tags.has(name)) throw new Error("Duplicate release tag.");
     tags.set(name, sha);
   }
-  if (!request && !current && !tags.size && list.includes("\trefs/tags/v1.0.0\n")) throw new AwaitingFirstRelease("No eligible stable release yet.");
   const versions = [...tags.keys()].sort(compare);
   if (profileRef !== undefined && !stable.test(profileRef)) throw new Error("Invalid stable profile pin.");
   const floor = request || channel === "nightly" ? undefined : current?.tag ?? profileRef;
-  const tag = versions.findLast((v) => !floor || major(v) === major(floor));
+  const tag = exact ?? versions.findLast((v) => !floor || major(v) === major(floor));
   if (!tag || !tags.has(tag)) throw new Error("No eligible Hedge release. The installed engine stays in place.");
   const commit = tags.get(tag)!;
   if (floor && compare(tag, floor) < 0) throw new Error("Refusing an older release.");
@@ -41,7 +42,7 @@ export function chooseRelease(list: string, current?: Pin, request?: string, pro
   return { tag, commit, newMajor };
 }
 
-export async function installRelease(dir: string, request?: string, profileRef?: string, env = Bun.env) {
+export async function installRelease(dir: string, request?: ReleaseRequest, profileRef?: string, env = Bun.env) {
   const held = holdLock(join(dir, ".git", "hedge-release.lock"));
   try {
     return await installLocked(dir, request, profileRef, env);
@@ -50,7 +51,7 @@ export async function installRelease(dir: string, request?: string, profileRef?:
   }
 }
 
-async function installLocked(dir: string, request: string | undefined, profileRef: string | undefined, env: NodeJS.ProcessEnv) {
+async function installLocked(dir: string, request: ReleaseRequest | undefined, profileRef: string | undefined, env: NodeJS.ProcessEnv) {
   async function run(cwd: string, args: string[], optional = false) {
     const childEnv = args[0] === "gh" ? { ...env, GH_HOST: "github.com" } : env;
     const child = Bun.spawn(args, { cwd, env: { ...childEnv, GIT_TERMINAL_PROMPT: "0", GIT_NO_REPLACE_OBJECTS: "1" }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 300_000 });
@@ -122,7 +123,10 @@ async function installLocked(dir: string, request: string | undefined, profileRe
 
 if (import.meta.main) {
   try {
-    console.log((await installRelease(process.argv[2]!, undefined, process.argv[3])).tag);
+    const [dir, ref, floor, ...extra] = process.argv.slice(2);
+    if (!dir || extra.length || (ref === "--profile-ref") !== (floor !== undefined)) throw new Error("Invalid release arguments.");
+    const exact = ref === undefined || floor !== undefined ? undefined : { exact: ref };
+    console.log((await installRelease(dir, exact, floor)).tag);
   } catch (error) {
     console.error("Hedge release verification or install failed. Use a current GitHub CLI with attestation support.", (error as Error).message);
     process.exitCode = 1;

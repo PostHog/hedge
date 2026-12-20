@@ -1,4 +1,4 @@
-import { bootstrapRevision, setupRevision } from "../src/setup/defaults.ts";
+import { bootstrapRevision, setupRevision } from "../src/setup/revisions.ts";
 import type { Need, PackSetting } from "../src/pack/types.ts";
 
 export type PageWorkflow = { id: string; name: string; sentence: string; needs: Need[]; default: boolean; risk?: string };

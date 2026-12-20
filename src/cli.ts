@@ -18,7 +18,7 @@ import { apply, check, filesAdapter, humanStepsLeft, type Adapter, type Issuer, 
 import { refresh } from "./refresh.ts";
 import { listedPack, resolve, undoSettings } from "./reconciler/resolve.ts";
 import { undoingPack, undoVariable } from "./reconciler/ledger.ts";
-import { installRelease, AwaitingFirstRelease } from "./release.ts";
+import { installRelease } from "./release.ts";
 import { promptlessGitEnv } from "./repo-env.ts";
 import { officialEngine, readNotice, update } from "./update.ts";
 import { setup, type SetupOptions } from "./setup/setup.ts";
@@ -337,14 +337,8 @@ async function migrateRelease(options: CliOptions, profile: string, args: string
   const saved = (await loadMachine(options.home))?.profileDir;
   if (!saved || resolvePath(hedgeProfile(options, saved)) !== resolvePath(profile)) return;
   const ref = profileRelease((await loadProfile(profile)).engine);
-  try {
-    const release = await installRelease(dir, undefined, ref === "stable" ? undefined : ref, promptlessGitEnv());
-    options.print(`Engine migrated to verified ${release.tag}.`);
-  } catch (error) {
-    if (!(error instanceof AwaitingFirstRelease)) throw error;
-    options.print("Waiting for the first verified stable release. Applying the installed engine.");
-    return;
-  }
+  const release = await installRelease(dir, undefined, ref === "stable" ? undefined : ref, promptlessGitEnv());
+  options.print(`Engine migrated to verified ${release.tag}.`);
   return Bun.spawn(["sh", join(dir, "hedge"), "apply", ...args], { stdio: ["inherit", "inherit", "inherit"], env: { ...Bun.env, HOME: options.home } }).exited;
 }
 

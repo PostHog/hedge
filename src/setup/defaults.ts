@@ -3,9 +3,7 @@ import type { AiPlan, ProfileFile, SourceRef } from "../pack/types.ts";
 import type { Machine } from "./commands.ts";
 
 export const engineRepo = "PostHog/hedge";
-export const bootstrapRevision = "2ab86c7b07a9e6997085f732d77e387c395ca11c";
-export const setupRevision = "30076861abbe438f3cd0343c885c85ec4835b57e";
-export const profileRelease = (engine: ProfileFile["engine"]) => engine.channel === "track" || ["main", "v1.0.0"].includes(engine.ref) ? "stable" : engine.ref;
+export const profileRelease = (engine: ProfileFile["engine"]) => engine.channel === "track" || engine.ref === "main" ? "stable" : engine.ref;
 
 export const ownDevboxPacks = ["posthog"];
 

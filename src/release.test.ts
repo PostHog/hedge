@@ -1,7 +1,7 @@
 import { spawnAsync } from "./testing/spawn.ts";
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chooseRelease, installRelease } from "./release.ts";
 import { isolateGit, spawnGit, tempDirs } from "./testing/git.ts";
@@ -163,12 +163,55 @@ test("the updater refuses main as a channel", async () => {
   expect((await cli(["update", "--channel", "main"])).exitCode).toBe(2);
 });
 
-test("waiting for the first release continues to apply the profile on the next update", async () => {
+test("an unsigned release alone cannot trigger apply through update or the legacy handoff", async () => {
   const { cli, git, root, profile } = await client();
+  const before = await git("rev-parse", "HEAD");
   await git("tag", "-d", "v1.2.3");
   await git("tag", "v1.0.0");
-  expect(await cli(["update"])).toMatchObject({ exitCode: 0, stdout: expect.stringContaining("Waiting for the first verified") });
-  expect(readFileSync(join(root, "applied"), "utf8")).toBe("apply --profile " + profile + "\n");
+  for (const args of [["update"], ["apply", "--profile", profile]]) {
+    const result = await cli(args);
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stdout + result.stderr).toContain("No eligible");
+    expect(existsSync(join(root, "applied"))).toBe(false);
+    expect(await git("rev-parse", "HEAD")).toBe(before);
+  }
+});
+
+test("a legacy release profile keeps its major on the first update", async () => {
+  const { cli, git, profile, answers, sha } = await client();
+  writeFileSync(join(profile, "hedge.json"), answers.replace('"track"', '"release"').replace('"main"', '"v1.0.0"'));
+  await git("tag", "v2.0.0", sha);
+  expect(await cli(["update"])).toMatchObject({ exitCode: 0, stdout: expect.stringContaining("verified v1.2.3") });
+  expect(await git("config", "hedge.release")).toBe("v1.2.3 " + sha);
+});
+
+test("the bootstrap selects the exact tag and refuses unavailable or unsigned versions", async () => {
+  const { engine, env, git, sha, old } = await fixture();
+  await git("tag", "v1.2.4", sha);
+  await git("tag", "v1.0.0", old);
+  const run = (...args: string[]) => spawnAsync([process.execPath, join(import.meta.dir, "release.ts"), engine, ...args], { cwd: engine, env });
+  for (const ref of ["v1.0.0", "v1.2.2", "v1.2.03", "v1.2.3-rc.1", "v1.2.3\n", ""]) {
+    expect((await run(ref)).exitCode).not.toBe(0);
+    expect(await git("rev-parse", "HEAD")).toBe(old);
+  }
+  for (const args of [["--profile-ref"], ["--profile-ref", ""], ["v1.2.3", "v1.2.4"], ["--profile-ref", "v1.2.3", "extra"]]) {
+    expect((await run(...args)).exitCode).not.toBe(0);
+    expect(await git("rev-parse", "HEAD")).toBe(old);
+  }
+  expect(await run("v1.2.3")).toMatchObject({ exitCode: 0, stdout: "v1.2.3\n" });
+  expect(await git("config", "hedge.release")).toBe("v1.2.3 " + sha);
+});
+
+test("an exact tag cannot replace a newer or moved local pin", () => {
+  expect(() => chooseRelease(available, pin("v1.10.0"), { exact: "v1.2.0" })).toThrow("older");
+  expect(() => chooseRelease(available, { tag: "v1.2.0", commit: "b".repeat(40) }, { exact: "v1.2.0" })).toThrow("changed");
+});
+
+test("a bootstrap profile floor admits newer patches but never an unrequested major", async () => {
+  const { engine, env, git, sha } = await fixture();
+  await git("tag", "v2.0.0", sha);
+  const args = [process.execPath, join(import.meta.dir, "release.ts"), engine, "--profile-ref", "v1.0.0"];
+  expect(await spawnAsync(args, { cwd: engine, env })).toMatchObject({ exitCode: 0, stdout: "v1.2.3\n" });
 });
 
 test("the first stable release requires the dedicated source branch", async () => {

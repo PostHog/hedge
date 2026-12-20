@@ -1,4 +1,4 @@
-import { AwaitingFirstRelease, installRelease } from "./release.ts";
+import { installRelease } from "./release.ts";
 import { randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -62,10 +62,6 @@ async function moveEngine(options: UpdateOptions) {
       if (!(await saveOrigin(options, origin))) return 1;
       return await applyProfile(options);
     } catch (error) {
-      if (error instanceof AwaitingFirstRelease) {
-        options.print("Waiting for the first verified stable release. Applying the installed engine.");
-        return applyProfile(options);
-      }
       options.print(`hedge update: ${(error as Error).message}`);
       return 1;
     }
