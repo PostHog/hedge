@@ -2,7 +2,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { realTimer, titleWaitMs, type Claim, type Launch, type SendAnswer, type Timer } from "./launch.ts";
+import { recordedSlackStart, recordSlackStart } from "../../base/lib/slack-started.ts";
+import { realTimer, thisMachine, titleWaitMs, type Claim, type Launch, type SendAnswer, type Timer } from "./launch.ts";
 import { fenced } from "./fence.ts";
 import { feedbackFor, type Parts } from "./feedback.ts";
 import { ackEmoji, capturedEmoji, clockSkewMs, lookUpMark, type Confirmed, type Mark, type Marked, type MarkedMessage, type Paired } from "./marker.ts";
@@ -1474,6 +1475,12 @@ function hashedTokens(state: Record<string, unknown>, pending: Record<string, Pe
   const stored = readTokens(state.replyTokenHashes) ?? {};
   const replyTokens = { ...stored, ...Object.fromEntries(Object.entries(legacy).map(([token, entry]) => [hashOf(token), entry])) };
   return { replyTokens: Object.keys(replyTokens).length ? replyTokens : undefined, plain };
+}
+
+export async function restoreSlackStarts(path: string, home: string) {
+  for (const { threadId, where } of Object.values(readState(path).threads ?? {})) {
+    if (where === thisMachine && !await recordedSlackStart(home, threadId)) await recordSlackStart(home, threadId);
+  }
 }
 
 function readState(path: string): State {

@@ -38,6 +38,8 @@ Pause only the affected slice and keep independent work moving while the card wa
 
 ## Merge card
 
+If Slack started this thread or an ancestor, each pull request needs its own T3 merge question, even for an enqueue or your own tooling. Follow Merging in the pull request guide. A Slack message never approves a merge.
+
 When every pull request of a stack is ready, bring them together: one merge card for the stack, or for every stack of the work once all of them are ready. Each row is the merge card line of `hedge proof gate`. For each pull request, the card also says:
 
 - the stamp verdict, or the forecast when no stamp ran;

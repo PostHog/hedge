@@ -692,6 +692,10 @@
       "target": ".config/hedge/hooks/PreToolUse/secret-guard.ts"
     },
     {
+      "path": "hooks/slack-merge.ts",
+      "target": ".config/hedge/hooks/PreToolUse/slack-merge.ts"
+    },
+    {
       "path": "hooks/ledger-guard.ts",
       "target": ".config/hedge/hooks/PreToolUse/ledger-guard.ts"
     },

@@ -11,12 +11,12 @@ const ledgerFiles = new Set(["decisions.jsonl", "approved-sources.jsonl", "appro
 const hubMirror = /^approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?$/;
 const migratedLedger = /^decisions\.jsonl\.(?:migrated|late-.*)$/;
 const isLedgerFile = (name: string) => ledgerFiles.has(name) || hubMirror.test(name) || migratedLedger.test(name);
-const guardedFolders = ["source-inspections", "decisions"];
+const guardedFolders = ["source-inspections", "decisions", "slack-started"];
 const guardedFolderNames = new Set(["source-inspections"]);
-const decisionsFolder = /(?:^|\/)hedge\/+decisions(?:\/|$)/;
+const decisionsFolder = /(?:^|\/)hedge\/+(?:decisions|slack-started)(?:\/|$)/;
 const expansion = /[$`]/;
 const machinePattern = /(?:^|\/)\.config\/+hedge\/+machine\.json$/;
-const statePattern = /(?:^|\/)(?:\.local\/state\/hedge\/(?:decisions\.jsonl|approved-sources\.(?:jsonl|lock)|approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?|decisions\.jsonl\.(?:migrated|late-[^/]*)|decisions(?:\/.*)?|source-inspections(?:\/.*)?)|\.config\/hedge\/machine\.json)$/s;
+const statePattern = /(?:^|\/)(?:\.local\/state\/hedge\/(?:decisions\.jsonl|approved-sources\.(?:jsonl|lock)|approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?|decisions\.jsonl\.(?:migrated|late-[^/]*)|(?:decisions|source-inspections|slack-started)(?:\/.*)?)|\.config\/hedge\/machine\.json)$/s;
 const readers = new Set(["cat", "head", "tail", "grep", "jq", "wc", "diff", "stat", "ls"]);
 const removers = new Set(["rm", "rmdir", "mv", "unlink", "shred"]);
 export const editPathField: Record<string, string> = { Write: "file_path", Edit: "file_path", MultiEdit: "file_path", NotebookEdit: "notebook_path" };

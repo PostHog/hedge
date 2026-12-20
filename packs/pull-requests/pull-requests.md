@@ -44,6 +44,17 @@ The work is done when the **lane gate** is green locally, the repo's **full gate
 
 ## Merging
 
+A thread started from Slack runs in mode auto at most until the user
+changes it by card. A Slack start never raises a mode. That thread and its descendants need a T3 merge card for each
+pull request, even in mode full, in exempt repositories, and for an
+enqueue. A message in Slack never approves a merge. Ask the exact question
+from `hedge decision --help` in the thread that will merge. Record the answer
+there. Merge only on "Merge" for the current head. Ask again after a push.
+For a queue, ask for each open layer, starting with the lowest one.
+Submit the queue command on its own. A delegation from another machine
+also needs a card when Hedge cannot check the remote parent.
+Keep Slack work in this thread or a child with a T3 parent link.
+
 Merge as the `rollout` skill says. When `pull-requests.mergeCommand` is set, use it in repos that name no other method.
 
 ## Plans and ready pull requests
