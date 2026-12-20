@@ -145,7 +145,10 @@ test("a danger review checks the contract and asks for evidence of each control"
   expect(lens("Risk")).toContain("cite the expected control and the observed behavior");
   expect(lens("Security")).toContain("follow the same identity and permissions across each step");
   expect(lens("Security")).toContain("verify validation and encoding at the point of use");
-  for (const name of ["Risk", "Security"]) expect(lens(name)).toContain("report the missing evidence as a minor in FINDINGS");
+  for (const name of ["Risk", "Security"]) {
+    expect(lens(name)).toContain("report the missing evidence as a minor in FINDINGS");
+    expect(lens(name)).toContain("name the operation and the outcome that lacks evidence");
+  }
 });
 
 test("the help of review, review-start and level names what makes a danger PR and what it gets", async () => {

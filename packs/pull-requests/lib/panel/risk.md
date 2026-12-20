@@ -5,8 +5,7 @@ Check the controls that apply to the changed paths against the code,
 configuration and tests. For a security finding, cite the expected control
 and the observed behavior, the relevant code and the effect under intended
 use. If you cannot verify a control, report the missing evidence as a
-minor in FINDINGS. Name the check or test needed to confirm it. Keep the
-proof requirements below.
+minor in FINDINGS. Name the check or test needed to confirm it.
 
 - Verify identity, permissions, tenant scope and writable fields for each
   changed action. Check that access is denied by default and errors stop
