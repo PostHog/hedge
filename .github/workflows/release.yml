@@ -1,0 +1,23 @@
+name: Release Hedge
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable version including the v prefix, such as v1.2.3
+        required: true
+        type: string
+  schedule:
+    - cron: "17 */6 * * *"
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  stable:
+    if: github.event_name == 'workflow_dispatch' && vars.HEDGE_STABLE_RELEASES == 'enabled'
+    uses: PostHog/hedge/.github/workflows/sign-stable.yml@8952e84cd52fd170c7740a00bdf653f0b9f3bbbb
+  nightly:
+    if: github.event_name == 'schedule' && vars.HEDGE_NIGHTLY_RELEASES == 'enabled'
+    uses: PostHog/hedge/.github/workflows/sign-nightly.yml@8952e84cd52fd170c7740a00bdf653f0b9f3bbbb
