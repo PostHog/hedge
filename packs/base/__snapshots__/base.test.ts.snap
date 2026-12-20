@@ -18,12 +18,13 @@ exports[`the Base pack gives a stable AGENTS.md for plan claude 1`] = `
 
 - Ask each decision on a question card. Include the material needed to choose, plain option labels and Markdown links in the question. If cards are unavailable or a skill requires prose, put numbered questions last in the final reply. T3 folds earlier text.
 - Keep an unanswered decision last, including after a wake. Check for unfinished work first. Wait for short jobs before asking. Before asking, read **Questions** in the T3 guide. Use \`send_to_user\` for material I need first. Restate any question without an open card in full.
+- If I need to act or no event can unblock you, the owning thread follows **Hand back to me** in \`~/.agents/guides/t3.md\` and uses ❓. Before handing back, pause every PR watch in this thread with \`unwatch_pull_request\` and keep the links. This takes priority over a skill's instruction to keep watching.
 - End every final reply to me with a short TL;DR of the thread, then my one next action, in exactly one of these forms:
   - \`➡️ You can **settle** this thread\`: the work is done. The thread owns no open pull request, parks nothing, and asks nothing.
   - \`❓ **Read the above** and answer the following questions:\`, then the questions of the open question card, or the questions you ask in prose, numbered.
   - \`❓ **Read the above** and reply\`: text above needs my reply, and no question card asks it.
   - \`💤 This thread **snoozes until <date and time>**\`, in my time zone: a snooze or a park that I asked for.
-  - \`⏳ **Waiting on** <who or what>\`: hold a real wake first, such as a watch or running child. Without one, tell me whose reply is due and use the reply form.
+  - \`⏳ **Waiting on** <who or what>\`: name the external event that will wake you and let you continue without me, such as a running check or a requested review. Verify the wait covers that event.
   - \`🔕 This thread **settles until its check at <date and time>**\`, in my time zone: the thread waits on its own scheduled check, and owns no open pull request. Bind a \`schedule_task\` to the thread, then settle the thread yourself.
 
   A delegated child ends with the line its task names instead.
@@ -68,12 +69,13 @@ exports[`the Base pack gives a stable AGENTS.md for plan codex 1`] = `
 
 - Ask each decision on a question card. Include the material needed to choose, plain option labels and Markdown links in the question. If cards are unavailable or a skill requires prose, put numbered questions last in the final reply. T3 folds earlier text.
 - Keep an unanswered decision last, including after a wake. Check for unfinished work first. Wait for short jobs before asking. Before asking, read **Questions** in the T3 guide. Use \`send_to_user\` for material I need first. Restate any question without an open card in full.
+- If I need to act or no event can unblock you, the owning thread follows **Hand back to me** in \`~/.agents/guides/t3.md\` and uses ❓. Before handing back, pause every PR watch in this thread with \`unwatch_pull_request\` and keep the links. This takes priority over a skill's instruction to keep watching.
 - End every final reply to me with a short TL;DR of the thread, then my one next action, in exactly one of these forms:
   - \`➡️ You can **settle** this thread\`: the work is done. The thread owns no open pull request, parks nothing, and asks nothing.
   - \`❓ **Read the above** and answer the following questions:\`, then the questions of the open question card, or the questions you ask in prose, numbered.
   - \`❓ **Read the above** and reply\`: text above needs my reply, and no question card asks it.
   - \`💤 This thread **snoozes until <date and time>**\`, in my time zone: a snooze or a park that I asked for.
-  - \`⏳ **Waiting on** <who or what>\`: hold a real wake first, such as a watch or running child. Without one, tell me whose reply is due and use the reply form.
+  - \`⏳ **Waiting on** <who or what>\`: name the external event that will wake you and let you continue without me, such as a running check or a requested review. Verify the wait covers that event.
   - \`🔕 This thread **settles until its check at <date and time>**\`, in my time zone: the thread waits on its own scheduled check, and owns no open pull request. Bind a \`schedule_task\` to the thread, then settle the thread yourself.
 
   A delegated child ends with the line its task names instead.
@@ -118,12 +120,13 @@ exports[`the Base pack gives a stable AGENTS.md for plan both 1`] = `
 
 - Ask each decision on a question card. Include the material needed to choose, plain option labels and Markdown links in the question. If cards are unavailable or a skill requires prose, put numbered questions last in the final reply. T3 folds earlier text.
 - Keep an unanswered decision last, including after a wake. Check for unfinished work first. Wait for short jobs before asking. Before asking, read **Questions** in the T3 guide. Use \`send_to_user\` for material I need first. Restate any question without an open card in full.
+- If I need to act or no event can unblock you, the owning thread follows **Hand back to me** in \`~/.agents/guides/t3.md\` and uses ❓. Before handing back, pause every PR watch in this thread with \`unwatch_pull_request\` and keep the links. This takes priority over a skill's instruction to keep watching.
 - End every final reply to me with a short TL;DR of the thread, then my one next action, in exactly one of these forms:
   - \`➡️ You can **settle** this thread\`: the work is done. The thread owns no open pull request, parks nothing, and asks nothing.
   - \`❓ **Read the above** and answer the following questions:\`, then the questions of the open question card, or the questions you ask in prose, numbered.
   - \`❓ **Read the above** and reply\`: text above needs my reply, and no question card asks it.
   - \`💤 This thread **snoozes until <date and time>**\`, in my time zone: a snooze or a park that I asked for.
-  - \`⏳ **Waiting on** <who or what>\`: hold a real wake first, such as a watch or running child. Without one, tell me whose reply is due and use the reply form.
+  - \`⏳ **Waiting on** <who or what>\`: name the external event that will wake you and let you continue without me, such as a running check or a requested review. Verify the wait covers that event.
   - \`🔕 This thread **settles until its check at <date and time>**\`, in my time zone: the thread waits on its own scheduled check, and owns no open pull request. Bind a \`schedule_task\` to the thread, then settle the thread yourself.
 
   A delegated child ends with the line its task names instead.

@@ -33,6 +33,14 @@ describe("the Pull requests pack", () => {
     expect(withPack().files.filter((file) => file.target.startsWith(".agents/skills/"))).toHaveLength(links.length);
   });
 
+  test("gives the owning thread the handback procedure even without Orchestration", () => {
+    const guide = fileContent(withPack(), ".agents/guides/t3.md");
+    const handback = guide.split("## Hand back to me")[1]?.split("\n## ")[0];
+    for (const tool of ["list_thread_pull_requests", "unwatch_pull_request", "watch_pull_request"]) {
+      expect(handback).toContain(`\`${tool}\``);
+    }
+  });
+
   test("links mode skills that send the driver to the triage rule and name no --agent or confirmation read", () => {
     const result = withPack();
     const guide = fileContent(result, ".agents/guides/pull-requests.md");
@@ -42,6 +50,7 @@ describe("the Pull requests pack", () => {
     for (const name of ["mode-supervised", "mode-auto", "mode-full"]) {
       const link = files.find((file) => file.target === `.claude/skills/${name}`);
       const skill = readFileSync(join((link as { source: string }).source, "SKILL.md"), "utf8").replace(/\s+/g, " ");
+      expect(skill).toContain("**Hand back to me** in `~/.agents/guides/t3.md`");
       expect(skill).toContain("**Review decisions**");
       expect(skill).toContain("~/.agents/guides/pull-requests.md");
       expect(skill).not.toContain("--agent");

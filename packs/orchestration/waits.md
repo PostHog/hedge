@@ -11,25 +11,25 @@ Read **Questions** in `~/.agents/guides/t3.md` before asking.
 ## Thread states
 
 - **Working**: a turn runs, or the thread waits on something that wakes it: a pull request watch, a child task, a thread wait, or a background command.
-- **My move**: the turn ended, and nothing wakes the thread. It is in my inbox.
+- **My move**: a question card needs my answer, or the turn ended with no active wait. It is in my inbox.
 - **Settled**: the thread owns no open pull request and asks nothing. It may wait on its own scheduled check.
 - **Snoozed**: hidden until a date. Snooze a thread only when I ask for it. A snooze hides the thread's pull requests and questions behind a timer.
 
 ## Waiting on an event
 
-Keep the thread Working with something that wakes it, then end the turn and say who or what you wait on.
+Keep the thread Working only when the event you await can wake you and let you continue without me. If you need me now or no such event exists, follow **Waiting on me**. An unrelated watch can hide even a reply marked ❓.
 
 - **A pull request**: call `watch_pull_request`.
   - With `until: "merged"`, T3 wakes the thread on failed checks, passed required checks, new comments or reviews, conflicts, and once on the merge or close. It does not wake the thread for a merge or close that the thread made itself through the CLI. Use it when you act on the pull request yourself, such as a merge after approval.
-  - With `until: "checks"`, the thread comes to me once the checks finish. Use it for a pull request you hand to me. When I hand it back, such as with a merge word, watch it again with `until: "merged"`.
-  - A watch ends after many comment-only wakes. When a wake says the watch ended, and the pull request is still open, call `watch_pull_request` again.
+  - Use `until: "checks"` for a handoff after checks only when this is the last wait. With other waits, use `until: "merged"` and follow **Waiting on me** on the check result if I need to act.
+  - If a watch ends after many comment-only wakes, renew it only if you still need that event.
 - **A child task**: its completion wakes you. Do not poll it.
-- **Another thread**: call `t3_thread_wait`. When it returns a finished run, act on it in the same turn. When it times out with `next`, end the turn. When it times out without `next`, read its status: while it runs, call it again; when it waits on a question or an approval, answer it or ask me.
+- **Another thread**: call `t3_thread_wait`. When it returns a finished run, act on it in the same turn. When it times out with `next`, end the turn. When it times out without `next`, read its status. While it runs, call it again. When it needs input, answer it or follow **Waiting on me**.
 - **A command**, such as a deploy or a CI run: wait in one call that blocks until it ends. When it outlasts the shell's foreground limit and your tools include `t3_background_wait`, run it in the background and pass its task id to `t3_background_wait`. Without that tool, as on Codex, keep the command in one shell session and wait on it in blocking calls that each end within the limit.
 
 ## Nothing to wake it
 
-When the answer comes by email, from a person on Slack, or from another place T3 does not watch, end the turn on my move with what you wait for. To check again at a set time instead, follow the next section. Never snooze a thread to hide a wait.
+When T3 cannot detect the event, such as a reply by email, follow **Waiting on me**. Never snooze a thread to hide a wait.
 
 ## Waiting on its own schedule
 
@@ -41,17 +41,17 @@ Read the live state first: a wake can name an old head. Then do what you can alo
 
 ## Waiting on me
 
-Ask with the question tool in the same turn. A new question card brings the thread back to me even while it waits or is snoozed. A card that was already open when I snoozed the thread stays hidden until the snooze ends. Prose in a hidden thread stays hidden. Keep one pending question card per thread. To message a thread that waits on a card, follow **Thread messages** in `~/.agents/guides/t3.md`.
+Follow **Hand back to me** in `~/.agents/guides/t3.md` in the same turn, including for a blocker without a question. Keep one pending question card per thread. A new card reaches me even if I snoozed the thread. A card already open when I snoozed it stays hidden until the snooze ends. To message a thread that waits on a card, follow **Thread messages** in the T3 guide.
 
 A thread whose title starts with a mark in `orchestration.proseTitles` asks in prose: write the questions, numbered, in your last message.
 
 ## Owning thread
 
-Every open pull request you open for me, each layer of a stack included, has exactly one **owning thread**: the thread that links it and watches it, from its opening until it merges or closes. The owning thread reacts to comments, CI, and conflicts as `babysit-pr` says, and starts the merge once it is ready and I gave the merge word.
+Each pull request you open for me, including each stack layer, has one **owning thread**. It keeps the link until merge, close or transfer. It handles comments, CI and conflicts as `babysit-pr` says and starts the merge once it is ready and I gave the merge word.
 
 - In a map or loop whose lanes run as `delegate_task` subthreads, the conductor or coordinator owns the pull requests, as `~/.agents/guides/t3.md` says.
 - My "Merge" answer on a merge card is my merge word in the thread that asked it, for that pull request at that head. That thread merges or enqueues it in the same turn, as soon as the merge gate lets that head through: a `hedge proof gate` pass at that head, except in a repository that skips the gate. It never hands the word to another thread, and never asks me to repeat it in another thread. A new head voids it.
-- Keep the watch through handoffs and parks.
+- Keep watches for real external waits and through transfer to another thread. A park that needs my action follows **Waiting on me** unless I explicitly asked for a snooze.
 - Hand each open pull request over before the thread settles, archives, or moves, to a thread on the same machine: `hedge pr handover` finds the new thread only in this machine's T3.
   1. Ask the thread that takes it over to link it with `link_pull_request` and watch it with `watch_pull_request`.
   2. Check with `list_thread_pull_requests` that the new thread links and watches it.
