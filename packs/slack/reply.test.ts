@@ -408,7 +408,7 @@ describe("a reply token for a T3 thread", () => {
     expect(await rig.replyWith(token)).toEqual(denied);
   });
 
-  test("giving up on a reaction from an older hub only retires the status it already started", async () => {
+  test.each(["successful retry", "expiry"])("a reaction from an older hub only retires its existing status on %s", async (outcome) => {
     const old = await issuing({ verbosity: "live", answers: [{ failed: "T3 is down" }] });
     await old.admit(reaction("t3code"));
     expect(old.routerWrites).toEqual([]);
@@ -417,12 +417,15 @@ describe("a reply token for a T3 thread", () => {
     entry.initialStatusAttempted = true;
     entry.initialStatus = "posted";
 
-    const restarted = await issuing({ older, statusRetire: true, routerAnswer: () => ({ ok: false, code: "denied" }) });
-    restarted.later(day + 1);
+    const expired = outcome === "expiry";
+    const restarted = await issuing({ older, statusRetire: true, routerAnswer: () => expired ? { ok: false, code: "denied" } : { ok: true } });
+    restarted.later(expired ? day + 1 : 60_000);
     await restarted.source.retry();
 
+    expect(restarted.seen).toHaveLength(expired ? 0 : 1);
+    expect(restarted.state().pending).toEqual({});
     expect(restarted.routerWrites).toEqual([{ eventId: "Ev1", action: "retire-status", statusKey: entry.statusKey }]);
-    expect(restarted.logged).toContain("C1:100.1:reaction: could not finish the first status (denied)");
+    if (expired) expect(restarted.logged).toContain("C1:100.1:reaction: could not finish the first status (denied)");
   });
 
   test("a start given up after a day edits the first status once when T3 never started the thread", async () => {
