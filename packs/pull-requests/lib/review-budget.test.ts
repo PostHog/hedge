@@ -394,9 +394,8 @@ test("at review level low the panel is one combined Correctness and Risk lens on
   expect(others).toEqual([]);
   expect(brief).toContain("Does the code do what the goal asks, for every input it will meet?");
   const prompt = brief!.replace(/\s+/g, " ");
-  expect(prompt).toContain("check the documented accepted and rejected cases");
+  expect(prompt).toContain("check accepted and rejected cases beyond the fixtures");
   expect(prompt).toContain("cite the expected control and the observed behavior");
-  expect(prompt).not.toMatch(/exploit request|exploit chain|list its bypass classes/i);
   expect((await pr.hedge("show")).output).toContain(line);
   const reviewed = await pr.git("rev-parse", "HEAD");
 

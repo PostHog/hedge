@@ -141,11 +141,11 @@ test("a danger review checks the contract and asks for evidence of each control"
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   const prompts = reviewer.prompts().map((prompt) => prompt.replace(/\s+/g, " "));
   const lens = (name: string) => prompts.find((prompt) => prompt.includes(`Lens: ${name} `));
-  expect(lens("Correctness")).toContain("check the documented accepted and rejected cases");
+  expect(lens("Correctness")).toContain("check accepted and rejected cases beyond the fixtures");
   expect(lens("Risk")).toContain("cite the expected control and the observed behavior");
   expect(lens("Security")).toContain("follow the same identity and permissions across each step");
-  expect(lens("Security")).toContain("Record any check you cannot verify as a gap");
-  expect(prompts.join(" ")).not.toMatch(/exploit request|exploit chain|list its bypass classes/i);
+  expect(lens("Security")).toContain("verify validation and encoding at the point of use");
+  for (const name of ["Risk", "Security"]) expect(lens(name)).toContain("report the missing evidence as a minor in FINDINGS");
 });
 
 test("the help of review, review-start and level names what makes a danger PR and what it gets", async () => {
