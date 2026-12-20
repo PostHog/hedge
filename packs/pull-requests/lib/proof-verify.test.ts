@@ -49,7 +49,8 @@ test("a final read after round 1 gets the verify prompt: the delta since the lat
   expect(prompt).toContain("1.1: - major | feature.ts:1 | the greeting drops the name | members see no name | anchor: greet\n  answer: 1. fixed in 1a2b3c4: the greeting names the member");
   expect(prompt).toContain("1.2: - major | feature.ts:2 | the farewell drops the name");
   expect(prompt).not.toContain("1.3:");
-  expect(prompt).toContain("VERIFY:");
+  expect(prompt).toContain("Compare accepted and rejected cases with the contract");
+  expect(prompt).toContain("Start with VERIFY: when there are fixes");
   expect(prompt).toContain("BLOCKERS:");
   expect(prompt).toContain("NOTES:");
   for (const left of ["<pr-description>", "Correctness lens", "<earlier-answers>", "The rubric is", "REVIEW.md"]) expect(prompt).not.toContain(left);
