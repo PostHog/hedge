@@ -8,6 +8,8 @@ place its logic lives, and the contracts it touches. Then compare the diff
 with your sketch. Each concept the diff has and your sketch lacks must earn
 its place. End with the sketch as a `SKETCH:` block after `COVERED`.
 
+- **Changed requirements**: which old constraint no longer applies? Compare a
+  design without it and include migration cost before proposing a rewrite.
 - **Data over code**: a callback, hook, or generic mechanism that hides a
   simple data fact, such as which URL parameter a page reads. Declare the fact
   and build the behavior once.

@@ -45,9 +45,10 @@ test("in mode supervised level set records the user's answer to the level card a
 
 test("a level set run again with the same answer, after its decision landed, voids the gate passes again and records nothing twice", async () => {
   const { pr } = await supervisedAt("low");
-  pr.choose("Medium (Recommended)", levelCard);
+  const original = await pr.git("rev-parse", "HEAD");
+  pr.choose("Medium (Recommended)", `Which review level does example/product#42 get for the whole PR (current head ${original})?`);
   expect((await pr.hedge("level", "set", "medium", "--message", "request-1:0")).code).toBe(0);
-  const head = await pr.git("rev-parse", "HEAD");
+  const head = await pr.commit("feature.ts", "moved");
   const voids = async () => (await localLedger(pr.home).read()).filter((event) => event.type === "gate" && event.commit === head && !event.passed).length;
   const before = await voids();
   const again = await pr.hedge("level", "set", "medium", "--message", "request-1:0");
@@ -131,6 +132,7 @@ test("in mode supervised a level the user set runs the reads of its budget with 
   }
   const refused = await cleanRead(pr, base, 3).then(() => "ran", (error: Error) => error.message);
   expect(refused).toContain(capReached);
+  expect(refused).toContain("Triage each finding by this rule:\n- Fix only a blocker or major");
   expect(refused).toContain(roundCard);
 });
 
@@ -160,10 +162,79 @@ test("reads under two spellings of the repository land in one record, so either 
   expect((await pr.hedge("show", "--round", "1", ...respelled)).output).toContain("round 1");
 });
 
-test("a level card that names the PR as a Markdown link is refused before its answer is used", async () => {
+test("a reworded level card with a matching GitHub link sets the same PR-wide level as the plain card", async () => {
   const { pr } = await supervisedAt("low");
-  pr.choose("High", "Which review level does [example/product#42](https://github.com/example/product/pull/42) get?");
-  await expect(pr.hedge("level", "set", "high", "--message", "request-1:0")).rejects.toThrow("not a Markdown link");
+  pr.choose("High", "What review level should [Example/Product#42](https://github.com/example/product/pull/42) get?");
+  expect((await pr.hedge("level", "set", "high", "--message", "request-1:0")).output).toMatch(setLine("high"));
+  await pr.commit("feature.ts", "new head");
+  expect((await pr.hedge("level")).output).toMatch(setLine("high"));
+});
+
+test("a whole-PR choice checks the current GitHub head and stays high after the first read and a push", async () => {
+  const { pr } = await supervisedAt("low");
+  const head = "a".repeat(40);
+  pr.githubHead(head);
+  pr.choose("High", `Which review level should example/product#42 get for the whole PR (current head ${head})?`);
+  expect((await pr.hedge("level", "set", "high", "--message", "request-1:0")).output).toMatch(setLine("high"));
+  pr.githubHead(undefined);
+  await pr.hedge("review");
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  await pr.commit("feature.ts", "new head");
+  expect((await pr.hedge("level")).output).toMatch(/Review level: high \(set by 👤 .*pinned at the PR's first read/);
+});
+
+test("a stale head, unclear scope or incomplete question leaves the derived level alone", async () => {
+  const { pr } = await supervisedAt("low");
+  const head = await pr.git("rev-parse", "HEAD");
+  pr.githubHead("a".repeat(40));
+  const ref = "example/product#42";
+  const url = "https://github.com/example/product/pull/42";
+  const cards = [
+    `Which review level does ${ref} at ${"a".repeat(40)} get?`,
+    ...["aaaaaaa", "a".repeat(39), "a".repeat(41)].map((sha) => `What review level should ${ref} get for the whole PR (current head ${sha})?`),
+    ...["fork/product#42", "example/product#7", `[#42](${url})`, `[fork/product#42](${url})`, `[${ref}](${url}0)`, `${ref} ${ref}`, "exаmple/product#42", ""].map((slot) => `What review level should ${slot} get?`),
+    "", `"${levelCard}"`, `If green, ${levelCard}`, `Ask: ${levelCard}`, `${levelCard} ${levelCard}`,
+    `What review level should ${ref} not get?`, levelCard.padEnd(1000),
+  ];
+  for (const [i, card] of cards.entries()) {
+    pr.choose("High", card);
+    await expect(pr.hedge("level", "set", "high", "--message", `request-${i + 1}:0`)).rejects.toThrow("not the level card");
+  }
+  pr.choose("High", `Which review level does example/product#42 get for the whole PR (current head ${head})?`);
+  await expect(pr.hedge("level", "set", "high", "--message", `request-${cards.length + 1}:0`)).rejects.toThrow("head changed");
   expect((await pr.hedge("level")).output).toContain("Review level: low (derived");
   expect((await pr.decide("list", "--class", "review")).output).not.toContain("example/product#42");
+});
+
+test("a full hex repository name still identifies a PR without a head", async () => {
+  const { pr } = await supervisedAt("low");
+  const repo = `example/${"a".repeat(40)}`;
+  await pr.git("remote", "set-url", "origin", `https://github.com/${repo}.git`);
+  pr.choose("High", `Which review level should ${repo}#42 get?`.padEnd(999));
+  await pr.hedge("level", "set", "high", "--repo", repo, "--pr", "42", "--message", "request-1:0");
+  await pr.commit("feature.ts", "another change");
+  expect((await pr.hedge("level", "--repo", repo, "--pr", "42")).output).toContain("Review level: high (set by 👤");
+});
+
+test("a repository name that can render as emphasis must be shown literally", async () => {
+  const { pr } = await supervisedAt("low");
+  const repo = "example/__product__";
+  await pr.git("remote", "set-url", "origin", `https://github.com/${repo}.git`);
+  const set = (slot: string, id: number) => {
+    pr.choose("High", `What review level should [${slot}](https://github.com/${repo}/pull/42) get?`);
+    return pr.hedge("level", "set", "high", "--repo", repo, "--pr", "42", "--message", `request-${id}:0`);
+  };
+  await expect(set("example/__product__#42", 1)).rejects.toThrow("not the level card");
+  expect((await set("`example/__product__#42`", 2)).output).toContain("Review level: high (set by 👤");
+});
+
+test("underscores inside words stay visible on plain and linked level cards", async () => {
+  const repo = "example/my_product_name";
+  for (const slot of [`${repo}#42`, `[${repo}#42](https://github.com/${repo}/pull/42)`]) {
+    const { pr } = await supervisedAt("low");
+    await pr.git("remote", "set-url", "origin", `https://github.com/${repo}.git`);
+    pr.choose("High", `What review level should ${slot} get?`);
+    const set = await pr.hedge("level", "set", "high", "--repo", repo, "--pr", "42", "--message", "request-1:0");
+    expect(set.output).toContain("Review level: high (set by 👤");
+  }
 });

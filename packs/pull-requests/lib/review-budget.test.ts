@@ -524,7 +524,7 @@ test("a PR at review level low gets the combined lens in a checkout that has not
 test("a PR at review level low keeps its panel read after a single read the author saved", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: `Greets new members.\n\n${graded("non-critical", "low")}` });
-  const read = await pr.commit("README.md", "Greet new members.\n");
+  await pr.commit("README.md", "Greet new members.\n");
   await pr.hedge("require", "--none", "--reason", "docs only");
   expect((await pr.hedge("review-start", "--scope", "full")).code).toBe(0);
   writeFileSync(join(pr.repository, "findings.md"), "- major | the page names no member | anchor: Greet new members.\n");
@@ -534,7 +534,7 @@ test("a PR at review level low keeps its panel read after a single read the auth
   expect((await pr.hedge("gate")).code).toBe(1);
 
   fakeModel(pr, "REVIEWER", "FINDINGS:\n(none)\nCOVERED: README.md\n");
-  await pr.hedge("review", "--lens", "correctness", "--scope", "fixes", "--base", read);
+  await pr.hedge("review");
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   expect((await pr.hedge("gate")).code).toBe(0);
 });

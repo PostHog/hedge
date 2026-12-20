@@ -2,7 +2,6 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { inflateSync } from "node:zlib";
-import { packCatalog } from "../src/catalog.ts";
 import type { LoadedPack, PackManifest } from "../src/pack/types.ts";
 import { tempDirs } from "../src/testing/git.ts";
 import { spawnAsync } from "../src/testing/spawn.ts";
@@ -99,12 +98,12 @@ describe("the site build", () => {
     }
   });
 
-  test("the first screen says Turn Claude Code and Codex into a team that ships., with one line, Get started to the start route and Browse the packs, and the #start anchor of the landing page lands on it", () => {
+  test("the landing page leads with a build, a setup link and the first lesson when available", () => {
     const hero = heroOf("index.html");
     const heading = hero.querySelector("h1")!;
     const wordsOf = (element: Element) => element.textContent.replace(/\s+/g, " ").trim();
-    expect(wordsOf(heading)).toBe("Turn Claude Code and Codex into a team that ships.");
-    expect(wordsOf(heading.querySelector("mark")!)).toBe("a team that ships.");
+    expect(wordsOf(heading)).toBe("Build what’s next.");
+    expect(wordsOf(heading.querySelector("mark")!)).toBe("next.");
     const window = rendered("index.html");
     const shownHero = window.document.getElementById("start")!;
     const shownHeading = shownHero.querySelector("h1")!;
@@ -118,8 +117,8 @@ describe("the site build", () => {
       return [yellow.length > 0, style.backgroundImage.includes(yellow), style.color === yellow];
     };
     expect([highlight("light"), highlight("dark")]).toEqual([[true, true, false], [true, false, true]]);
-    expect(textBetween(hero, heading, labelled(hero, "How a change ships with Hedge"))).toBe("Every change comes back proven, reviewed by a second model, and ready to merge. Get started Browse the packs");
-    expect(linksOf("index.html", hero).filter(([label]) => ["Get started", "Browse the packs"].includes(label!))).toEqual([["Get started", "start/index.html"], ["Browse the packs", "packs/index.html"]]);
+    expect(textBetween(hero, heading, labelled(hero, "How a change ships with Hedge"))).toBe("Give Claude Code or Codex a task. Hedge brings you a pull request with test results and a second model’s review. Get started Watch the tour · 3 min");
+    expect(linksOf("index.html", hero.querySelector(".cta")!)).toEqual([["Get started", "start/index.html"], ["Watch the tour · 3 min", "index.html#watch"]]);
     expect(hero.ownerDocument.querySelectorAll("[id=start]")).toHaveLength(1);
   });
 
@@ -127,8 +126,8 @@ describe("the site build", () => {
     for (const [path, html] of pagesOf(files)) expect([path, `${html.match(/<head>[\s\S]*?<\/head>/)![0]} ${visibleText(html)}`.match(/in the cloud|not on your Mac|not on my Mac|cloud boxes|a hub and a node/gi)]).toEqual([path, null]);
   });
 
-  test("the landing title and the footer of every page carry the tagline", () => {
-    expect(page("index.html")).toContain("<title>PostHog Hedge: turn Claude Code and Codex into a team that ships</title>");
+  test("the landing title matches the headline and the shared footer keeps the tagline", () => {
+    expect(page("index.html")).toContain("<title>Hedge · Build what’s next with Claude Code and Codex</title>");
     for (const [path, html] of pagesOf(files)) expect([path, visibleText(html.match(/<footer[\s\S]*?<\/footer>/)![0])]).toEqual([path, expect.stringContaining("Turn Claude Code and Codex into a team that ships.")]);
   });
 
@@ -136,7 +135,7 @@ describe("the site build", () => {
     const window = rendered("index.html");
     const stage = labelled(window.document.getElementById("start")!, "How a change ships with Hedge");
     const steps = [...stage.querySelectorAll("li")].filter((step) => step.getAttribute("aria-hidden") !== "true");
-    expect(steps.map(readText)).toEqual(["/build fix the login bug 1 Ask /build", "tests pass, proof saved 2 Proof & tests", "Codex reviews Claude 3 Second-model review", "ready for your merge 4 Ready PR"]);
+    expect(steps.map(readText)).toEqual(["/build save my filters 1 Set the brief", "They survive a reload. 2 Build and test", "Can anyone open them? 3 Review the code", "Only you. Tests pass. 4 You decide"]);
     const pictures = steps.map((step) => [...step.querySelectorAll("img")]);
     expect(pictures.map((images) => images.length)).toEqual([1, 1, 1, 1]);
     const transparent = (element: Element): boolean => Number(window.getComputedStyle(element).opacity || "1") === 0 || (element.parentElement !== null && transparent(element.parentElement));
@@ -146,16 +145,16 @@ describe("the site build", () => {
   });
 
   test("a bar says where Hedge runs, and links your Mac, multiple machines, and the hub to where each is set up", () => {
-    const bar = labelled(heroOf("index.html"), "Runs where you want");
+    const bar = labelled(rendered("index.html").document.getElementById("main")!, "Runs where you want");
     expect(linksOf("index.html", bar)).toEqual([["Your Mac", "start/index.html"], ["Multiple machines", "start/index.html#linux"], ["Always-on hub", "packs/hub/index.html"]]);
     const places = [...bar.querySelectorAll(".place")].map(readText);
-    expect(["Start here with one prompt.", "Agents work while you sleep.", "Links machines, keeps secrets."].map((line, index) => places[index]!.includes(line))).toEqual([true, true, true]);
+    expect(["Start here with one prompt.", "Add a Linux devbox.", "Links machines, keeps secrets."].map((line, index) => places[index]!.includes(line))).toEqual([true, true, true]);
     expect(opensDetails("start/index.html#linux")).toBe(true);
   });
 
   test("an info button beside the multiple machines link, outside it, holds a hidden note that Hedge grows to any computer while your Mac sleeps", () => {
     const window = rendered("index.html");
-    const bar = labelled(window.document.getElementById("start")!, "Runs where you want");
+    const bar = labelled(window.document.getElementById("main")!, "Runs where you want");
     const buttons = [...bar.querySelectorAll("button")];
     expect(buttons.map((button) => [button.getAttribute("aria-label"), button.closest("a")])).toEqual([["More about multiple machines", null]]);
     const note = window.document.getElementById(buttons[0]!.getAttribute("aria-controls")!)!;
@@ -165,7 +164,7 @@ describe("the site build", () => {
   });
 
   test("the start route links back to the bar, and an old link to how Hedge grows still lands on it", () => {
-    const bar = labelled(heroOf("index.html"), "Runs where you want");
+    const bar = labelled(rendered("index.html").document.getElementById("main")!, "Runs where you want");
     expect([bar.tagName, bar.id]).toEqual(["NAV", "grow"]);
     expect(linksOf("start/index.html", rendered("start/index.html").document.getElementById("how-it-works")!).filter(([, target]) => target!.startsWith("index.html"))).toEqual([["Where Hedge runs", "index.html#grow"]]);
   });
@@ -176,14 +175,16 @@ describe("the site build", () => {
     expect(visibleText(page("packs/hub/index.html"))).toContain("A Mac cannot be the hub yet, and you cannot move the hub to another machine yet.");
   });
 
-  test("below the first screen the landing page has only the first lesson, with one line, the three problem cards, with one line each, and the closing call to action", () => {
+  test("the homepage separates the optional Inbox workflow from Base and links each pack", () => {
     const landing = rendered("index.html").document;
-    expect([...landing.querySelectorAll("main h2")].map(readText)).toEqual(["The tour", "Good agents need a good setup.", "Start your Hedge with one prompt."]);
-    const sentences = (text: string) => text.split(/(?<=\.) /);
-    const lesson = landing.getElementById("watch")!;
-    expect(sentences(textBetween(lesson, lesson.querySelector("h2")!, lesson.querySelector("video")!))).toEqual(["Watch the first lesson here, or read it as text."]);
-    const cards = [...landing.querySelectorAll("[aria-labelledby=problem-h] li")].map((card) => [readText(card.querySelector("h3")!), sentences(textBetween(card, card.querySelector("h3")!))]);
-    expect(cards).toEqual([["Every machine needs its own setup", ["You add rules, skills, hooks, and sign-ins by hand."]], ["Your machines stop matching", ["Your laptop knows a rule that your devbox does not."]], ["Agents stop when your Mac sleeps", ["Work overnight needs a machine that stays on."]]]);
+    const inbox = landing.getElementById("inbox")!;
+    expect(readText(inbox)).toContain("Optional PostHog pack");
+    expect(readText(inbox)).toContain("Choose which reports to fix by project and priority.");
+    expect(readText(inbox)).not.toContain("Inbox folders");
+    expect(readText(inbox)).toContain("draft pull request");
+    expect(linksOf("index.html", inbox)).toEqual([["Explore the PostHog pack", "packs/posthog-self-driving/index.html"]]);
+    const setup = landing.getElementById("setup")!;
+    expect(linksOf("index.html", setup).slice(0, 4)).toEqual([["Base", "packs/base/index.html"], ["Hub", "packs/hub/index.html"], ["Compute", "packs/coder/index.html"], ["Browse the packs", "packs/index.html"]]);
   });
 
   test("the landing page ends with one line and a Get started button to the start route", () => {
@@ -208,6 +209,7 @@ describe("the site build", () => {
 
   test("a build without the lesson media leaves out the lesson band and the lesson in step 3, and every link still leads to a file of the site", async () => {
     const plain = await buildSite({ audience: "public", lessons: [] });
+    expect(page("index.html", plain)).not.toContain('href="#watch"');
     expect(page("index.html", plain)).not.toMatch(/id="watch"|<video|assets\/lessons\//);
     expect(stepOf(page("start/index.html", plain), "how-it-works")).not.toContain("<video");
     expect(visibleText(stepOf(page("start/index.html", plain), "prompt"))).toContain("Read how Hedge works while setup runs.");
@@ -243,7 +245,7 @@ describe("the site build", () => {
     const box = boxOf(stepOf(html, "prompt"));
     expect(visibleText(box.match(/<span class="box-name">[^<]*<\/span>/)![0]).trim()).toBe("Your Mac");
     const switches = [...box.matchAll(/<input type="checkbox" role="switch" class="switch" name="([^"]+)"[^>]*?( checked)?>/g)].map((match) => [match[1], Boolean(match[2])]);
-    expect(switches).toEqual(["pull-requests", "orchestration", "communication", "memory"].map((pack) => [`start:${pack}`, true]));
+    expect(switches).toEqual(["pull-requests", "orchestration", "communication", "memory", "guards"].map((pack) => [`start:${pack}`, true]));
     expect(visibleText(box)).not.toMatch(/\bHub\b/);
     expect(localTargets("start/index.html", box)).toContain("packs/index.html");
   });
@@ -267,31 +269,33 @@ describe("the site build", () => {
     expect(installLine(data.engineRepo)).toBe(readFileSync(join(root, "README.md"), "utf8").match(/```sh\n(curl -fsSL [^\n]+get\.sh \| sh)\n```/)![1]!);
   });
 
-  test("the start route lists no pack beyond the switches of step 2", () => {
+  test("the start route offers Base and leaves the other packs for later", () => {
     const html = page("start/index.html");
-    const others = data.packs.filter((pack) => !data.startPacks.includes(pack.name));
-    expect(others.map((pack) => pack.title)).toEqual(["Base", "Guards", "PostHog", "Hub", "MCP gateway", "Slack", "Paging (incident.io)", "Coder"]);
-    const text = visibleText(html.replace(/<footer[\s\S]*?<\/footer>/, "")).replaceAll(`${data.engineRepo.split("/")[0]}/`, "");
-    expect(others.filter((pack) => new RegExp(`\\b${pack.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(text)).map((pack) => pack.title)).toEqual([]);
+    const box = visibleText(boxOf(stepOf(html, "prompt")));
+    expect(box).toContain("Base included");
+    expect(box).not.toMatch(/\b(PostHog|Hub|Compute|Slack)\b/);
+    expect(box).toContain("Guards");
+    expect(visibleText(stepOf(html, "how-it-works"))).toContain("Add PostHog, Hub or Compute when you need them.");
   });
 
   test("the lessons page describes what the lessons teach, without the hub and the nodes", () => {
     expect(page("learn/index.html")).toContain('<meta name="description" content="Video lessons that show how Hedge works: packs, your profile, building features, and shipping safely. Each lesson has its full text.">');
   });
 
-  test("the packs page shows the catalog's groups with their blurbs, Base without a switch, leaves Integrations and Security off it, and lets a visitor add Hub from its page", async () => {
-    const groupsOf = (html: string) =>
-      [...html.matchAll(/<section[^>]*aria-labelledby="(group-\d+)"[^>]*>([\s\S]*?)<\/section>/g)].map(([, id, body]) => [
-        visibleText(body!.match(new RegExp(`<h2[^>]*id="${id}"[^>]*>([\\s\\S]*?)</h2>`))![1]!).trim(),
-        [...body!.matchAll(/<li[\s\S]*?<\/li>/g)].map(([card]) => `${unescaped(card.match(/aria-label="([^"]+) details"/)![1]!)}${/type="checkbox"/.test(card) ? " (switch)" : ""}`),
+  test("the public catalog keeps features inside their packs and preserves their install names", async () => {
+    const choices = (html: string) => {
+      const { document } = parsePage(html, "https://hedge.test/packs/");
+      return [...document.querySelectorAll(".pack-card")].map((card) => [
+        card.querySelector(".pack-name")!.textContent,
+        [...card.querySelectorAll("input")].map((input) => input.value),
       ]);
-    expect(groupsOf(page("packs/index.html"))).toEqual([
-      ["Base", ["Base", "Quality gates (switch)", "Orchestration (switch)", "Communication (switch)", "Memory (switch)", "Guards (switch)"]],
-      ["PostHog", ["PostHog (switch)"]],
-      ["Hub", ["Hub (switch)", "MCP gateway (switch)", "Slack (switch)", "Paging (incident.io) (switch)"]],
-      ["Compute", ["Coder (switch)"]],
+    };
+    expect(choices(page("packs/index.html"))).toEqual([
+      ["Base", ["pull-requests", "orchestration", "communication", "memory", "guards"]],
+      ["PostHog", ["posthog-self-driving"]],
+      ["Hub", ["hub", "mcp-gateway", "slack", "incident-io"]],
+      ["Compute", ["coder"]],
     ]);
-    expect(packCatalog.groups.filter((group) => !unescaped(page("packs/index.html")).includes(`<p class="group-blurb">${group.blurb}</p>`)).map((group) => group.name)).toEqual([]);
     const hub = page("packs/hub/index.html");
     expect([visibleText(hub).includes("You add nothing"), visibleText(hub).includes("Add to your Hedge")]).toEqual([false, true]);
     const copied = promptOn(hub, "install");
@@ -299,7 +303,7 @@ describe("the site build", () => {
     expect([copied.split("\n")[0], copied.match(/^ {3}(hedge packs .*)$/m)?.[1], new URL(t3LinkOn(hub, "install")).searchParams.get("prompt")]).toEqual(["Add this Hedge pack to my setup with me: Hub.", "hedge packs --add hub", copied]);
     expect(Object.keys(files)).not.toContain("packs/integrations/index.html");
     const team = await buildSite({ ...withLessons(), audience: "posthog", team: [teamPack()] });
-    expect(groupsOf(page("packs/index.html", team)).at(-1)).toEqual(["Your team's packs", ["Posthog (switch)"]]);
+    expect(choices(page("packs/index.html", team)).at(-1)).toEqual(["Posthog", ["posthog"]]);
   });
 
   test("the packs page lets a visitor select every pack but Base, and links each pack's own page", () => {
@@ -313,12 +317,12 @@ describe("the site build", () => {
     expect(html).toContain('id="install-t3"');
   });
 
-  test("each pack's card and page says where it runs: on a Mac and on Linux, or only with an always-on Linux hub", () => {
+  test("each pack and feature says where it runs on the picker and on its own page", () => {
     const whereOf = (html: string) => [...html.matchAll(/<span class="tag where">([^<]*)<\/span>/g)].map((match) => unescaped(match[1]!));
     const hubOnly = ["slack", "incident-io", "mcp-gateway", "hub"];
     const expected = data.packs.map((pack) => [pack.name, [hubOnly.includes(pack.name) ? "Needs an always-on Linux hub" : "Mac & Linux"]]);
     expect(data.packs.map((pack) => [pack.name, whereOf(page(`packs/${pack.name}/index.html`))])).toEqual(expected);
-    expect(page("packs/index.html").split('<li class="pack-card').slice(1).map((card) => [card.match(/<a class="more" href="([a-z-]+)\/"/)![1], whereOf(card)])).toEqual(expected);
+    expect(page("packs/index.html").split(/<div class="pack-(?:face|feature)">/).slice(1).map((card) => [card.match(/<a class="more" href="([a-z-]+)\/"/)![1], whereOf(card)])).toEqual(expected);
     const cardLines = [...page("packs/index.html").matchAll(/<p class="pack-line">([^<]*)<\/p>/g)].map((match) => unescaped(match[1]!));
     const flowSteps = data.packs.flatMap((pack) => [...(page(`packs/${pack.name}/index.html`).match(/<ol class="flow" id="flow-steps">[\s\S]*?<\/ol>/)?.[0] ?? "").matchAll(/<span class="flow-step">([^<]*)<\/span>/g)].map((match) => unescaped(match[1]!)));
     expect([cardLines.length, flowSteps.length]).toEqual([data.packs.length, data.packs.flatMap((pack) => packFlows[pack.name] ?? []).length]);
@@ -391,7 +395,7 @@ describe("the site build", () => {
     ]);
     expect(shown("packs/coder/index.html")).toEqual([
       "Settings 2 settings: 1 required while the Hub pack is on, 1 required by an optional workflow",
-      "Your agent sets up Coder with you and syncs it to every machine.",
+      "Your agent sets up Compute with you and syncs it to every machine.",
       [["hub.coderUrl", "Required while the Hub pack is on"], ["hub.boxTemplate", "Required when you turn on Boxes in the Hub pack"]],
     ]);
     const slack = shown("packs/slack/index.html");
@@ -401,7 +405,7 @@ describe("the site build", () => {
     const memory = shown("packs/memory/index.html");
     expect(memory[0]).toBe("Settings 7 settings: 1 set automatically during setup, 1 needed to turn on a workflow, 5 optional");
     expect(memory[2].find(([key]) => key === "memory.repo")).toEqual(["memory.repo", "Default: from your context repo | Set automatically during setup"]);
-    expect(shown("packs/pull-requests/index.html")[0]).toBe("Settings 17 settings: 3 required across optional workflows, 14 optional");
+    expect(shown("packs/pull-requests/index.html")[0]).toBe("Settings 18 settings: 3 required across optional workflows, 15 optional");
     const htmlTitle = await buildSite({
       ...withLessons(),
       audience: "posthog",
@@ -438,15 +442,15 @@ describe("the site build", () => {
     }
   });
 
-  test("every pack shows its own icon and its own hedgehog, the same on its card and on its page, and a team pack gets the team's", async () => {
+  test("the four packs show the same art as their pages, and team packs get their own", async () => {
     const iconOf = (html: string) => html.match(/<span class="icon [^"]*">([\s\S]*?)<\/span>/)![1]!.replace(/(\.\.\/)+assets\//g, "assets/");
     const hogOf = (html: string) => html.match(/<div class="stage tone-\w+"><img src="[^"]*assets\/art\/([\w.-]+)"/)![1]!;
     const cardsOf = (html: string) => html.split('<li class="pack-card').slice(1);
     const cards = cardsOf(page("packs/index.html"));
-    expect(cards).toHaveLength(data.packs.length);
+    expect(cards).toHaveLength(4);
     expect(new Set(cards.map(iconOf)).size).toBe(cards.length);
     expect(new Set(cards.map(hogOf)).size).toBe(cards.length);
-    data.packs.forEach((pack, index) => {
+    data.packs.filter((pack) => ["base", "posthog-self-driving", "hub", "coder"].includes(pack.name)).forEach((pack, index) => {
       const own = page(`packs/${pack.name}/index.html`);
       expect([pack.name, iconOf(own.slice(own.indexOf("<h1"))), hogOf(own)]).toEqual([pack.name, iconOf(cards[index]!), hogOf(cards[index]!)]);
     });
@@ -472,7 +476,7 @@ describe("the site build", () => {
 
   test("the credits name the source of every picture in the art folder, and the folder holds no picture that no build shows but the ones kept for a later page", async () => {
     const artDir = join(root, "page/art");
-    const keptUnshown = ["hospital-hog.png"];
+    const keptUnshown = ["hospital-hog.png", "sleeping-hog.png", "surprised-hog.png"];
     const held = readdirSync(artDir).filter((name) => !name.endsWith(".md") && name !== "LICENSE");
     const credits = readFileSync(join(artDir, "README.md"), "utf8");
     expect(held.filter((name) => !new RegExp(`^\\| \`${name}\` \\| \`[^\`]+/${name}\` \\| \`[0-9a-f]{40}\` \\|$`, "m").test(credits))).toEqual([]);
@@ -488,7 +492,7 @@ describe("the site build", () => {
 
   test("the packs page shows a Watch button on the card of each pack with a video, and no other, and has one large player", () => {
     const html = page("packs/index.html");
-    const cards = html.split('<li class="pack-card').slice(1);
+    const cards = html.split(/<div class="pack-(?:face|feature)">/).slice(1);
     const watched = cards.flatMap((card) => {
       const buttons = [...card.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)].map((button) => visibleText(button[2]!).trim());
       const watch = buttons.filter((label) => label.startsWith("Watch"));
@@ -656,7 +660,7 @@ describe("the site build", () => {
     const teamData = await pageData({ audience: "posthog", team });
     const site = await buildSite({ ...withLessons(), audience: "posthog", team });
     expect(teamData.teamPacks).toEqual(["posthog"]);
-    expect(startPrompt(teamData, firstStart)).toContain("- Packs on the first setup: pull-requests, orchestration, communication, memory, posthog\n");
+    expect(startPrompt(teamData, firstStart)).toContain("- Packs on the first setup: pull-requests, orchestration, communication, memory, guards, posthog\n");
     expect(startPrompt(teamData, { off: teamData.startPacks })).toContain("- Packs on the first setup: posthog\n");
     const start = page("start/index.html", site);
     expect(promptOn(start, "start")).toBe(startPrompt(teamData, firstStart));
@@ -670,7 +674,7 @@ describe("the site build", () => {
 
   test("a team pack that requires the Coder pack puts Coder in the first setup beside it", async () => {
     const teamData = await pageData({ audience: "posthog", team: [teamPack({ title: "PostHog", requires: ["coder"] })] });
-    expect(startPrompt(teamData, firstStart)).toContain("- Packs on the first setup: pull-requests, orchestration, communication, memory, coder, posthog\n");
+    expect(startPrompt(teamData, firstStart)).toContain("- Packs on the first setup: pull-requests, orchestration, communication, memory, guards, coder, posthog\n");
     expect(startPrompt(teamData, { off: teamData.startPacks })).toContain("- Packs on the first setup: coder, posthog\n");
     const withHub = await pageData({ audience: "posthog", team: [teamPack({ title: "PostHog", requires: ["coder", "hub"] })] });
     expect(startPrompt(withHub, { off: withHub.startPacks })).toContain("- Packs on the first setup: coder, posthog\n- Packs once the hub runs: hub");
@@ -848,7 +852,7 @@ describe("the site build", () => {
     expect([run.exitCode, run.stderr]).toEqual([0, ""]);
     const written = readFileSync(join(out, "start/index.html"), "utf8");
     expect(visibleText(boxOf(stepOf(written, "prompt")))).toContain("Posthog");
-    expect(promptOn(written, "start")).toContain("- Packs on the first setup: pull-requests, orchestration, communication, memory, posthog");
+    expect(promptOn(written, "start")).toContain("- Packs on the first setup: pull-requests, orchestration, communication, memory, guards, posthog");
     for (const path of ["packs/index.html", "packs/posthog/index.html", "assets/art/posthog-logo-light.svg", "assets/art/heart-hog.png"]) expect([path, existsSync(join(out, path))]).toEqual([path, true]);
     const single = await spawnAsync(["bun", join(root, "scripts/build-page.ts"), "--out", join(out, "index.html")], { cwd: root });
     expect([single.exitCode, single.stderr.trim()]).toEqual([2, "build-page: --out takes a directory. The site has one HTML file for each route"]);

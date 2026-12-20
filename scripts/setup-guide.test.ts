@@ -120,7 +120,7 @@ function flagValues(flag: string) {
 
 const recommended = defaultParts();
 const pickFlags = (picks: string[]) => [...recommended.filter((pack) => !picks.includes(pack)).flatMap((pack) => ["--remove", pack]), ...picks.filter((pack) => !recommended.includes(pack)).flatMap((pack) => ["--add", pack])];
-const everyPick = [...recommended, "integrations", "guards", "slack", "incident-io"];
+const everyPick = [...recommended, "integrations", "slack", "incident-io"];
 const firstPicks = () => [recommended, ["pull-requests"], everyPick];
 
 function packRows() {
@@ -688,11 +688,11 @@ describe("the agent setup guide", () => {
     const command = setupArgs().replace("<claude|codex|both>", "codex");
     const home = temp.make("home-");
     const box = fakeMachine(home);
-    const first = await hedgeSetup(home, [...command.split(" "), "--add", "guards", "--workflows", "oom-survival=on", "--set", "orchestration.tracker=nora/maps"], [], box);
+    const first = await hedgeSetup(home, [...command.split(" "), "--workflows", "oom-survival=on", "--set", "orchestration.tracker=nora/maps"], [], box);
     const again = await hedgeSetup(home, [...command.split(" "), "--add", "integrations"], [], box);
     expect({ first: first.code, again: again.code }).toEqual({ first: 0, again: 0 });
     expect(again.output).toContain("Reusing your repo nora/nora-hedge");
-    expect(savedAnswers(home).packs).toEqual([...recommended, "guards", "integrations"]);
+    expect(savedAnswers(home).packs).toEqual([...recommended, "integrations"]);
     expect(savedAnswers(home).workflows["oom-survival"]).toBe(true);
     expect(savedAnswers(home).settings["orchestration.tracker"]).toBe("nora/maps");
   });
@@ -794,7 +794,7 @@ describe("the learning and the pack picks of the agent setup guide", () => {
       order: macPath().indexOf("### Mac 2.") < macPath().indexOf("### Mac 3.") && macPath().indexOf("### Mac 3.") < macPath().indexOf("### Mac 4. Pick the packs"),
       afterInstall: pick.includes("Ask this once the install is done and the person has read the **Packs** explainer"),
       multiSelect: pick.includes('Ask a multi-select question with your question tool, "Which packs do you want on this Mac?"'),
-      recommends: pick.includes("Recommend the four that Base turns on: Quality gates, Orchestration, Communication, and Memory."),
+      recommends: pick.includes("Recommend the five that Base turns on: Quality gates, Orchestration, Communication, Memory, and Guards."),
       offered,
       later: pick.includes("Hub, Slack, Paging (incident.io), and MCP gateway need an always-on Linux hub"),
       planOnlyWithCodex: pick.includes("ask the **AI plan** question of step 6 only when `command -v codex` finds Codex here. Otherwise the plan is `claude`."),
@@ -803,7 +803,7 @@ describe("the learning and the pack picks of the agent setup guide", () => {
   });
 
   test("builds a hedge setup command that setup takes for any multi-select of the Mac packs", async () => {
-    expect(words(macStep("Mac 5. Set up Hedge"))).toContain("Add `--remove <pack>` once per pack of the four that Base turns on that they did not pick, and `--add <pack>` once per other pack they picked.");
+    expect(words(macStep("Mac 5. Set up Hedge"))).toContain("Add `--remove <pack>` once per pack of the five that Base turns on that they did not pick, and `--add <pack>` once per other pack they picked.");
     for (const picks of pickSets()) {
       const home = temp.make("home-");
       const result = await hedgeSetup(home, setupFor(macSetupArgs(), picks), [], fakeMachine(home), undefined, 0, "darwin");

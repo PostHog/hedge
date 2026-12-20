@@ -254,10 +254,10 @@ function picker(form: HTMLFormElement, data: PromptData) {
   const isCardVisible = (box: HTMLElement | null): box is HTMLInputElement => Boolean(box && !box.closest<HTMLElement>(".pack-card")?.hidden && !box.closest<HTMLElement>(".pack-group")?.hidden);
   const visibleFallback = (preferred?: string): HTMLElement | null => {
     const exact = preferred ? document.getElementById(`pick-${preferred}`) : null;
-    if (isCardVisible(exact)) return exact;
+    if (isCardVisible(exact)) return exact.closest("details:not([open])")?.querySelector("summary") ?? exact;
     const activeFilter = document.querySelector<HTMLButtonElement>('#pack-filters button[aria-pressed="true"]');
     if (preferred && activeFilter && activeFilter.dataset.filter !== "all") return activeFilter;
-    return boxes.find((box) => isCardVisible(box)) ?? activeFilter ?? boxes[0] ?? null;
+    return boxes.find((box) => isCardVisible(box) && !box.closest("details:not([open])")) ?? activeFilter ?? boxes[0] ?? null;
   };
   const syncJump = () => {
     jump.hidden = selected.length === 0 || trayInView;
@@ -270,8 +270,7 @@ function picker(form: HTMLFormElement, data: PromptData) {
     document.getElementById("install-empty")!.hidden = selected.length > 0;
     document.getElementById("install-full")!.hidden = selected.length === 0;
     const names = installNames(data, selected);
-    const named = names.length;
-    const count = named === 1 ? "1 pack selected" : `${named} packs selected`;
+    const count = `${names.length} selected`;
     document.getElementById("install-count")!.textContent = count;
     if (chips) {
       const cardNames = new Set(boxes.map((box) => box.value));

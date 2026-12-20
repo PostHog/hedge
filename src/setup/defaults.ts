@@ -1,3 +1,4 @@
+import { isFullCommitSha } from "../pack/source-policy.ts";
 import type { AiPlan, ProfileFile, SourceRef } from "../pack/types.ts";
 import type { Machine } from "./commands.ts";
 
@@ -43,8 +44,16 @@ const retiredDefaultRefs: Record<string, string[]> = {
   ],
 };
 
+const defaultSourceFor = (source: SourceRef) => defaultSources.find((item) => item.name === source.name && item.repo.toLowerCase() === source.repo.toLowerCase());
+
+export function defaultPinHint(source: SourceRef) {
+  const current = defaultSourceFor(source);
+  if (!current || current.ref === source.ref.toLowerCase() || !isFullCommitSha(source.ref)) return "";
+  return `. If you reverted Hedge, run hedge update to move forward again. To stay on this engine, set the ref of ${source.name} in hedge.json to ${current.ref}, then run hedge apply`;
+}
+
 export const followCurrentDefaults = (sources: SourceRef[]) =>
   sources.map((source) => {
-    const current = defaultSources.find((item) => item.name === source.name && item.repo.toLowerCase() === source.repo.toLowerCase());
+    const current = defaultSourceFor(source);
     return current && retiredDefaultRefs[source.name]?.includes(source.ref) ? { ...source, ref: current.ref } : source;
   });

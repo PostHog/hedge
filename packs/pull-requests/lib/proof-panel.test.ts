@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { cleanFixtures, settings, checkout, clean, verdict, fakeModel, recordingModel, fixture, stalledOnQuota, acceptGap, answerFixed, hubAt, blockAppends, exitedPid, productionMajor, reviewHead, reviewHeadFixed, models, type Checkout, reviewJson, graded } from "./proof-testing.ts";
+import { cleanFixtures, overrideRound, settings, checkout, clean, verdict, fakeModel, recordingModel, fixture, stalledOnQuota, acceptGap, answerFixed, hubAt, blockAppends, exitedPid, productionMajor, reviewHead, reviewHeadFixed, models, type Checkout, reviewJson, graded } from "./proof-testing.ts";
 import { askModel } from "./proof-models.ts";
 import { processStart, readPlan, withSlot, type PanelIO } from "./proof-panel.ts";
 
@@ -77,6 +77,35 @@ COVERED: feature.txt
   const check = readFileSync(join(pr.pullRequest, "reviews/1/anchors.md"), "utf8");
   expect(check).toContain("Not in the diff, so check it before triage: - feature.txt:1 | minor");
   expect(check).not.toContain("| major |");
+});
+
+test("--wait finishes a round whose lenses are done from the caller's checkout when the worktree that ran them was removed", async () => {
+  const pr = await checkout();
+  await pr.advanceBase("feature.txt", "welcome each member warmly\n");
+  await pr.git("merge", "-q", "--no-edit", "main");
+  await pr.commit("feature.txt", "welcome each member warmly\ngreet the new member\n");
+  await pr.hedge("require", "--none", "--reason", "docs only");
+  fakeModel(pr, "REVIEWER", `FINDINGS:
+- feature.txt:1 | major | Correctness | a cold welcome -> members leave | warm it | sites: feature.txt:1 | anchor: welcome each member warmly
+- feature.txt:2 | minor | Correctness | a typo -> confusion | fix it | sites: feature.txt:2 | anchor: welcome every new member
+COVERED: feature.txt
+`);
+  const removed = fixture("hedge-removed-worktree-");
+  rmSync(removed, { recursive: true });
+  await pr.git("worktree", "add", "--detach", removed, "HEAD");
+  const answering = pr.env.HEDGE_PROOF_REVIEWER;
+  pr.env.HEDGE_PROOF_REVIEWER = `${answering}; if [ "$(ls "${join(pr.home, "reviewer-prompts")}" | wc -l)" -ge ${pairLenses} ]; then rm -rf "${removed}"; fi`;
+
+  await expect(pr.hedgeIn(removed, "review", "--lens", "correctness", "--repo", "example/product", "--pr", "42")).rejects.toThrow("ENOENT");
+  expect(existsSync(removed)).toBe(false);
+  expect(existsSync(join(pr.pullRequest, "reviews/1/findings.md"))).toBe(false);
+  pr.env.HEDGE_PROOF_REVIEWER = answering;
+
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  expect(readFileSync(join(pr.pullRequest, "reviews/1/findings.md"), "utf8")).toContain("## Correctness lens");
+  const anchors = readFileSync(join(pr.pullRequest, "reviews/1/anchors.md"), "utf8");
+  expect(anchors).toContain("Not in the diff, so check it before triage: - feature.txt:2 | minor");
+  expect(anchors).not.toContain("| major |");
 });
 
 test("a lens without a FINDINGS block or a full COVERED list runs once more, then keeps the round unfinished until the same command reruns it", async () => {
@@ -177,7 +206,7 @@ test("a lens reads the whole diff from the round directory and REVIEW.md from th
 
 
 function slotIO(slotCount: number): PanelIO {
-  return { env: {}, pause: () => new Promise((done) => setImmediate(done)), now: () => new Date(), startTime: async () => "Sun Oct 25 11:00:00 2026", slots: fixture("hedge-panel-slots-"), slotCount, pid: process.pid, limit: 60_000 };
+  return { env: {}, pause: () => new Promise((done) => setImmediate(done)), now: () => new Date(), startTime: async () => "Sun Oct 25 11:00:00 2026", slots: fixture("hedge-panel-slots-"), slotCount, pid: process.pid, limit: 60_000, cwd: process.cwd() };
 }
 
 test("claimants that find a dead worker's slot at once reclaim it once, so the panel never runs more lenses than its slots", async () => {
@@ -190,7 +219,7 @@ const [slots, running] = process.argv.slice(2);
 const tick = () => new Promise((done) => setImmediate(done));
 writeFileSync(running + "/ready-" + process.pid, "");
 while (readdirSync(running).filter((name) => name.startsWith("ready-")).length < 4) await tick();
-await withSlot({ env: {}, pause: tick, now: () => new Date(), startTime: async () => "Sun Oct 25 11:00:00 2026", slots, slotCount: 1, pid: process.pid, limit: 60000 }, async () => {
+await withSlot({ env: {}, pause: tick, now: () => new Date(), startTime: async () => "Sun Oct 25 11:00:00 2026", slots, slotCount: 1, pid: process.pid, limit: 60000, cwd: process.cwd() }, async () => {
   writeFileSync(running + "/" + process.pid, "");
   writeFileSync(running + "/most-" + process.pid, String(readdirSync(running).filter((name) => /^\\d+$/.test(name)).length));
   for (let count = 0; count < 2000; count++) await tick();
@@ -286,7 +315,7 @@ test("a claimant that crashed while it reclaimed a slot no longer holds it", asy
   const reviewer = await exitedPid();
   writeFileSync(crashing, `import { withSlot } from ${JSON.stringify(join(import.meta.dir, "proof-panel.ts"))};
 const startTime = async (pid: number) => { if (pid === ${reviewer}) process.kill(process.pid, "SIGKILL"); return "Sun Oct 25 11:00:00 2026"; };
-await withSlot({ env: {}, pause: async () => {}, now: () => new Date(), startTime, slots: ${JSON.stringify(slots)}, slotCount: 1, pid: process.pid, limit: 60000 }, async () => {});
+await withSlot({ env: {}, pause: async () => {}, now: () => new Date(), startTime, slots: ${JSON.stringify(slots)}, slotCount: 1, pid: process.pid, limit: 60000, cwd: process.cwd() }, async () => {});
 `);
   writeFileSync(join(slots, "0"), JSON.stringify({ pid: await exitedPid(), token: "dead", reviewer, reviewerStarted: "Sun Oct 25 10:00:00 2026" }));
   const crashed = Bun.spawn(["bun", crashing], { stdout: "ignore", stderr: "ignore" });
@@ -310,7 +339,7 @@ const startTime = async (pid: number) => {
   if (pid === ${reviewer}) { writeFileSync(${JSON.stringify(inSection)}, ""); process.kill(process.pid, "SIGSTOP"); }
   return "Sun Oct 25 11:00:00 2026";
 };
-await withSlot({ env: {}, pause: () => new Promise((done) => setImmediate(done)), now: () => new Date(), startTime, slots: ${JSON.stringify(slots)}, slotCount: 1, pid: process.pid, limit: 60000 }, async () => {});
+await withSlot({ env: {}, pause: () => new Promise((done) => setImmediate(done)), now: () => new Date(), startTime, slots: ${JSON.stringify(slots)}, slotCount: 1, pid: process.pid, limit: 60000, cwd: process.cwd() }, async () => {});
 `);
   writeFileSync(join(slots, "0"), JSON.stringify({ pid: await exitedPid(), token: "dead", reviewer, reviewerStarted: "Sun Oct 25 10:00:00 2026" }));
   const paused = Bun.spawn(["bun", pausing], { stdout: "ignore", stderr: "inherit" });
@@ -339,7 +368,7 @@ const startTime = async (pid: number) => {
   return "Sun Oct 25 11:00:00 2026";
 };
 const pause = () => { writeFileSync(${JSON.stringify(at("child-waits"))}, ""); return new Promise<void>((done) => setImmediate(done)); };
-await withSlot({ env: {}, pause, now: () => new Date(), startTime, slots: ${JSON.stringify(slots)}, slotCount: 1, pid: process.pid, limit: 60000 }, async () => {
+await withSlot({ env: {}, pause, now: () => new Date(), startTime, slots: ${JSON.stringify(slots)}, slotCount: 1, pid: process.pid, limit: 60000, cwd: process.cwd() }, async () => {
   writeFileSync(${JSON.stringify(at("child-in"))}, "");
   while (!existsSync(${JSON.stringify(at("parent-done"))}) && !existsSync(${JSON.stringify(at("parent-waits"))})) await new Promise((done) => setImmediate(done));
   writeFileSync(${JSON.stringify(at("child-out"))}, "");
@@ -455,7 +484,7 @@ test("the gate needs a finished --lens panel round: a single reviewer never cove
   const before = await single.git("rev-parse", "HEAD");
   await single.commit("feature.txt", "greet the member\n");
   fakeModel(single, "REVIEWER", clean);
-  await single.hedge("review", "--lens", "correctness", "--scope", "fixes", "--base", before);
+  await single.hedge("review");
   expect((await single.hedge("review", "--wait")).code).toBe(0);
   expect((await single.hedge("gate", "--commit", before)).output).toContain("review: HEAD not reviewed, last review covered");
 
@@ -546,7 +575,7 @@ test("after a valid panel, a later panel round whose findings the author saved n
   await answerFixed(pr, "1", 3);
   reviewer.answer(clean);
   await pr.commit("feature.txt", "greet the member\n");
-  await pr.hedge("review", "--lens", "correctness", "--scope", "fixes", "--base", reviewed);
+  await pr.hedge("review", "--lens", "correctness", "--scope", "fixes", "--base", reviewed, ...overrideRound(pr));
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   expect((await pr.hedge("gate")).code).toBe(0);
 
@@ -567,7 +596,7 @@ test("a finished panel round that Fleet captured does not hold a later final rea
   await answerFixed(pr, "1", 3);
   reviewer.answer(clean);
   const fixed = await pr.commit("feature.txt", "greet the member\n");
-  await pr.hedge("review", "--lens", "correctness", "--scope", "fixes", "--base", reviewed);
+  await pr.hedge("review", "--lens", "correctness", "--scope", "fixes", "--base", reviewed, ...overrideRound(pr));
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   const path = join(pr.pullRequest, "reviews/1/round.json");
   writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), capturedBy: "fleet" }));
@@ -612,7 +641,7 @@ test("a round after the PR merged its base reads and demands only the files the 
   await pr.git("merge", "-q", "--no-edit", "main");
   const fixed = await pr.commit("feature.txt", "greet the member\n");
 
-  await pr.hedge("review", "--lens", "correctness", "--scope", "fixes", "--base", reviewed);
+  await pr.hedge("review", "--lens", "correctness", "--scope", "fixes", "--base", reviewed, ...overrideRound(pr));
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   const brief = reviewer.prompts().at(-1)!;
   expect(brief).toContain("+greet the member");
@@ -645,7 +674,7 @@ test("after a base merge, a round keeps the PR's renames and non-ASCII file name
   await pr.commit("grüße.txt", `${greeting}greet the member\n`);
   reviewer.answer("FINDINGS:\n(none)\nCOVERED: grüße.txt\n");
 
-  await pr.hedge("review", "--lens", "correctness", "--scope", "fixes", "--base", reviewed);
+  await pr.hedge("review", "--lens", "correctness", "--scope", "fixes", "--base", reviewed, ...overrideRound(pr));
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   const brief = reviewer.prompts().at(-1)!;
   expect(brief).toContain("rename from feature.txt");
@@ -830,6 +859,17 @@ test("a panel whose plan fails to publish after its decision reached the ledger 
   expect((await pr.hedge(...overrideReview)).code).toBe(0);
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   await expectCountedPanel(pr);
+});
+
+test("a panel interrupted before its plan was saved never retries as a single read", async () => {
+  const { pr } = await overridePanel();
+  pr.panel.lostWorkers = true;
+  await pr.hedge(...overrideReview);
+  const round = join(pr.pullRequest, "reviews/1");
+  rmSync(join(round, "panel.json"));
+
+  await expect(pr.hedge(...overrideReview)).rejects.toThrow("reserved for a panel");
+  expect(existsSync(join(round, "findings.md"))).toBe(false);
 });
 
 test("two --wait commands at once on a staged panel start each lens once, and both print the findings", async () => {
@@ -1071,7 +1111,7 @@ test("a rerun of a failed lens keeps the TESTS block on the finished lens that h
   fakeModel(pr, "REVIEWER", clean);
   const answering = pr.env.HEDGE_PROOF_REVIEWER!;
   pr.env.HEDGE_PROOF_REVIEWER = `prompt=$(cat); if printf '%s\\n' "$prompt" | grep -qx 'Lens: Risk'; then echo 'Looks fine to me.'; else printf '%s\\n' "$prompt" | ${answering}; fi`;
-  const fixes = ["--scope", "fixes", "--base", reviewed];
+  const fixes = ["--scope", "fixes", "--base", reviewed, ...overrideRound(pr)];
   await pr.hedge("review", "--lens", "design", "--lens", "risk", ...fixes);
   const failed = await pr.hedge("review", "--wait");
   expect(failed.output).toContain("design: done");

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { cleanFixtures, lookup, checkout, type Checkout, verdict, fakeModel, hubAt, reviewHead, reviewHeadFixed, finishRound, recordingModel, stalledOnQuota, acceptGap, graded, noDecisions, inMode, settings, ungradedBody } from "./proof-testing.ts";
@@ -319,6 +319,18 @@ test("a judge gap on a new commit needs a new answer", async () => {
   expect((await accept()).code).toBe(0);
 });
 
+test("the gate warns when one judge run is left on a PR, so the next counted gate waits for a passing preview", async () => {
+  const pr = await checkout();
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 3 });
+  await pr.commit("feature.txt", "greet new members\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "Docs only");
+  fakeModel(pr, "JUDGE", verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: ["feature.txt"] } }));
+  expect((await gateAfterResponse(pr, "First answer.\n")).output).not.toContain("judge: one run left");
+  const second = await gateAfterResponse(pr, "Second answer.\n");
+  expect(second.output).toContain("judge: one run left: the judge failed 2 times on this PR, and pull-requests.reviewCeiling allows 3. Declare every owed proof kind, complete HEAD's evidence, and run hedge proof gate --preview-judge until it passes before the next counted gate");
+});
+
 test("once the judge failed as often as the review ceiling allows on a PR, the gate runs it no more, and only an accepted judge gap on HEAD lets the gate pass", async () => {
   const pr = await checkout();
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 3 });
@@ -415,14 +427,13 @@ test("after an upgrade, the failing verdicts the previous engine saved on a PR c
 test("after an upgrade, a verdict the previous engine saved that failed only the shape question spends no judge budget, so the gate asks the judge again", async () => {
   const pr = await checkout();
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...settings, "pull-requests.reviewCeiling": 1 });
-  const head = await pr.commit("feature.txt", "greet new members\n");
+  await pr.commit("feature.txt", "greet new members\n");
   await reviewHead(pr);
   await pr.hedge("require", "--none", "--reason", "Docs only");
   const judge = fakeModel(pr, "JUDGE", verdict());
   const saved = join(pr.pullRequest, "judge");
   mkdirSync(saved, { recursive: true });
-  const shapeOnly = { ...JSON.parse(verdict()), shape: { verdict: "fail", reason: "no picture", citations: [] } };
-  writeFileSync(join(saved, "previous.json"), JSON.stringify({ commit: head, model: "judge-under-test", verdict: shapeOnly, passed: false, judgedAt: "2026-10-24T12:00:00.000Z" }) + "\n");
+  copyFileSync(join(import.meta.dir, "fixtures/proof-6e6ede459/judge.json"), join(saved, "previous.json"));
 
   const gate = await pr.hedge("gate");
 

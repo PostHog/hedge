@@ -36,7 +36,7 @@ export async function fetchSource(ref: SourceRef, cacheRoot: string, loadLimitMs
   const lock = await waitLock(cacheLock(cacheRoot, ref.name), clock.sleep, cacheWaitMs);
   if (!lock) return { ref, error: `another Hedge run kept working in ${dir} for over ${cacheWaitMs / 60_000} minutes` };
   try {
-    return cleaned(await fetchLocked(ref, dir, loadLimitMs));
+    return cleaned(await fetchLocked(ref, await checkoutDir(ref, dir), loadLimitMs));
   } finally {
     lock.release();
   }
@@ -109,6 +109,13 @@ function cacheDir(ref: SourceRef, cacheRoot: string): string | { error: string }
 }
 
 const cacheLock = (cacheRoot: string, name: string) => join(cacheRoot, `${name}.lock`);
+
+async function checkoutDir(ref: SourceRef, dir: string) {
+  if (!isCommitPin(ref.ref) || !existsSync(join(dir, ".git"))) return dir;
+  const copy = join(dir, ".git", "hedge-pins", ref.ref.toLowerCase());
+  if (existsSync(copy)) return copy;
+  return trusted(await lastGood(dir), ref, repoUrl(ref.repo)) ? dir : copy;
+}
 
 const maxShownEdits = 20;
 
@@ -276,7 +283,7 @@ async function branchVerdict(commit: string, shownBranch: string, history: strin
 }
 
 export async function loadedCommit(ref: SourceRef, cacheRoot: string) {
-  return (await lastGood(join(cacheRoot, ref.name)))?.commit;
+  return (await lastGood(await checkoutDir(ref, join(cacheRoot, ref.name))))?.commit;
 }
 
 export type Advance =
@@ -334,8 +341,9 @@ async function advanceLocked(ref: SourceRef, dir: string, from: string, loadLimi
 }
 
 export async function cachedSource(ref: SourceRef, cacheRoot: string, clock: Clock = realClock): Promise<FetchedSource> {
-  const dir = cacheDir(ref, cacheRoot);
-  if (typeof dir !== "string") return { ref, error: dir.error };
+  const root = cacheDir(ref, cacheRoot);
+  if (typeof root !== "string") return { ref, error: root.error };
+  const dir = await checkoutDir(ref, root);
   if (!existsSync(join(dir, ".git"))) return { ref, error: "never fetched; run hedge apply" };
   const lock = await waitLock(cacheLock(cacheRoot, ref.name), clock.sleep, cacheWaitMs);
   if (!lock) return { ref, error: `another Hedge run kept working in ${dir} for over ${cacheWaitMs / 60_000} minutes` };

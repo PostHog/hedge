@@ -64,14 +64,21 @@ const signedIn = { claude: (server: string) => claudeServer(server, "✓ Connect
 const signedOut = { claude: (server: string) => (server === "plugin:github:github" ? claudeServer(server, "✘ Failed to connect", "HTTP 400: Error POSTing to endpoint: bad request: Authorization header is badly formatted") : claudeServer(server, "! Needs authentication")) };
 const unreachable = { claude: (server: string) => claudeServer(server, "✘ Failed to connect") };
 
-type Machine = { claude?: (server: string) => string; codexAuth?: string; codexRows?: string; convex?: boolean; env?: Record<string, string>; exit?: number };
+type Machine = { claude?: (server: string) => string; codexAuth?: string; codexRows?: string; convex?: boolean; cwd?: string; env?: Record<string, string>; exit?: number; turnedOff?: true };
+
+const fixture = (name: string) => readFileSync(join(import.meta.dir, "fixtures", name), "utf8");
+const turnedOffPlugins = fixture("claude-plugin-list-turned-off.json");
+const pluginList = (turnedOff: boolean) => (turnedOff ? turnedOffPlugins : turnedOffPlugins.replaceAll('"enabled": false', '"enabled": true'));
+const noServer = (server: string) => fixture("claude-mcp-get-turned-off.txt").replace("plugin:github:github", server);
 
 function checkRunner(home: string, machine: Machine, plan: Plan): Runner {
   const signIns = new Set(plan.checks.filter((item) => item.pack === "integrations").map((item) => JSON.stringify(item.run)));
   const bin = temp.make("bin-");
-  for (const server of ["plugin:github:github", "plugin:context7:context7"]) writeFileSync(join(bin, server.replaceAll(":", "_")), (machine.claude ?? signedOut.claude)(server));
+  for (const server of ["plugin:github:github", "plugin:context7:context7"]) writeFileSync(join(bin, server.replaceAll(":", "_")), machine.turnedOff ? noServer(server) : (machine.claude ?? signedOut.claude)(server));
+  writeFileSync(join(bin, "claude-plugin-list"), pluginList(machine.turnedOff ?? false));
   writeFileSync(join(bin, "codex-mcp-list"), `Name      Url                           Bearer Token Env Var  Status   Auth         \n${machine.codexRows ?? codexRow(machine.codexAuth ?? "Not logged in")}`);
-  writeFileSync(join(bin, "claude"), `#!/bin/sh\n[ "$1 $2" = "mcp get" ] || exit 2\ncat "${bin}/$(printf %s "$3" | tr : _)"\nexit ${machine.exit ?? 0}\n`);
+  const mcpGet = machine.turnedOff ? `cat "${bin}/$(printf %s "$3" | tr : _)" >&2\nexit 1` : `cat "${bin}/$(printf %s "$3" | tr : _)"\nexit ${machine.exit ?? 0}`;
+  writeFileSync(join(bin, "claude"), `#!/bin/sh\nif [ "$1 $2 $3" = "plugin list --json" ]; then cat "${bin}/claude-plugin-list"; exit ${machine.exit ?? 0}; fi\n[ "$1 $2" = "mcp get" ] || exit 2\n${mcpGet}\n`);
   writeFileSync(join(bin, "codex"), `#!/bin/sh\n[ "$1 $2" = "mcp list" ] || exit 2\ncat "${bin}/codex-mcp-list"\nexit ${machine.exit ?? 0}\n`);
   chmodSync(join(bin, "claude"), 0o755);
   chmodSync(join(bin, "codex"), 0o755);
@@ -80,7 +87,7 @@ function checkRunner(home: string, machine: Machine, plan: Plan): Runner {
     writeFileSync(join(home, ".convex/config.json"), "{}");
   }
   const inherited = Object.fromEntries(Object.entries(Bun.env).filter(([name]) => name !== "CONTEXT7_API_KEY"));
-  return async (command, env = {}) => (signIns.has(JSON.stringify(command)) ? Bun.spawn(command, { stdout: "ignore", stderr: "ignore", env: { ...inherited, PATH: `${bin}:${Bun.env.PATH}`, HOME: home, ...machine.env, ...env } }).exited : 1);
+  return async (command, env = {}) => (signIns.has(JSON.stringify(command)) ? Bun.spawn(command, { cwd: machine.cwd, stdout: "ignore", stderr: "ignore", env: { ...inherited, PATH: `${bin}:${Bun.env.PATH}`, HOME: home, ...machine.env, ...env } }).exited : 1);
 }
 
 const resolve = (plan: AiPlan, workflows: Record<string, boolean>) => resolveEngine([engine, ...skillSources(temp.make("skills-"), engine)], { packs: ["integrations"], plan, workflows }, devbox);
@@ -182,6 +189,17 @@ describe("the Integrations pack", () => {
   test("doctor fails a sign-in check whose provider prints no signed-out state: an endpoint that does not connect, or no context7 server in Codex", async () => {
     const other = "other     https://mcp.example.com/mcp   -                     enabled  Unsupported\n";
     expect(waits(await doctorFindings("both", {}, { claude: unreachable.claude, codexRows: other }))).toEqual([["check:context7-claude", "apply"], ["check:context7-codex", "apply"], ["check:github-token", "apply"]]);
+  });
+
+  test("doctor passes the Claude plugin checks when the person turned those plugins off", async () => {
+    expect(waits(await doctorFindings("both", {}, { codexAuth: "OAuth", turnedOff: true }))).toEqual([]);
+  });
+
+  test("doctor ignores the Bun settings of the checkout it runs in", async () => {
+    const checkout = temp.make("checkout-");
+    writeFileSync(join(checkout, "bunfig.toml"), 'preload = ["./preload.ts"]\n');
+    writeFileSync(join(checkout, "preload.ts"), "process.exit(0);\n");
+    expect(waits(await doctorFindings("both", {}, { claude: unreachable.claude, codexAuth: "OAuth", cwd: checkout }))).toEqual([["check:context7-claude", "apply"], ["check:github-token", "apply"]]);
   });
 
   test("doctor leaves each missing sign-in to the person, and fails a check only when its provider does not run", async () => {

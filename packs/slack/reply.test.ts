@@ -1299,12 +1299,15 @@ describe("a reply from a T3 thread through the real router", () => {
   const testThread = { channel: "C1", threadTs: "100.1" };
   const ready = (lines: string[]) => lines.some((line) => line.includes("connected to the shared Slack app"));
 
-  type Thread = { url?: string; title?: () => Promise<string>; ts?: string };
+  type Thread = { url?: string; title?: () => Promise<string>; ts?: string; followUpTs?: string };
 
   async function hub(settings: Record<string, unknown> = {}, before?: (stateDir: string) => void, thread: Thread = {}, onSecretRead?: (stateDir: string) => void) {
     const router = await startTestRouter({ start: Date.now(), allowVisibleReplies: true });
     stops.push(router.stop);
-    const slack = startSlackStub([{ user: person.user, ts: thread.ts ?? "100.1", text: "checkout is broken", reactions: [{ name: "t3code", users: [person.user] }] }], person.user, undefined, person.team);
+    const marked = (ts: string, text: string) => ({ user: person.user, ts, text, reactions: [{ name: "t3code", users: [person.user] }] });
+    const messages = [marked(thread.ts ?? "100.1", "checkout is broken")];
+    if (thread.followUpTs) messages.push(marked(thread.followUpTs, "also check the cart"));
+    const slack = startSlackStub(messages, person.user, undefined, person.team);
     stops.push(slack.stop);
     const home = temp.make("home-");
     await pairHome(home, router, slack.base, person);
@@ -1324,6 +1327,7 @@ describe("a reply from a T3 thread through the real router", () => {
         if (argv.join(" ") === "git config --get user.name") return { code: 0, stdout: "Nora Example\n", stderr: "" };
         if (argv.includes("spawn")) return { code: 0, stdout: "box-1 env-1\n", stderr: "" };
         if (argv.some((arg) => arg.includes("launch"))) return prompts.push(JSON.parse(request ?? "{}").prompt), { code: 0, stdout: `${JSON.stringify({ threadId: "thread-1" })}\n`, stderr: "" };
+        if (argv.some((arg) => arg.includes("slack-trigger send"))) return prompts.push(JSON.parse(request ?? "{}").text), { code: 0, stdout: JSON.stringify({ sent: "reopened" }), stderr: "" };
         if (argv.some((arg) => arg.includes("title"))) return { code: 0, stdout: `${JSON.stringify({ title: "Checkout breaks" })}\n`, stderr: "" };
         return { code: 1, stdout: "", stderr: "no program runs" };
       },
@@ -1536,6 +1540,42 @@ describe("a reply from a T3 thread through the real router", () => {
     await rig.until((lines) => lines.some((line) => line.includes(": started thread-1")));
 
     expect(rig.prompts.map((prompt) => prompt.includes("slack-reply"))).toEqual([false]);
+  });
+
+  test("each live turn posts its outcome as a new reply and deletes only its own working message", async () => {
+    const ts = "1700000000.000100";
+    const followUpTs = "1700000003.000100";
+    const rig = await started({ "slack.verbosity": "live", "slack.nodes": "devbox-1" }, undefined, { ts, followUpTs });
+    const { slackApi, clock } = rig.router;
+    const send = (file: string, text: string, ...args: string[]) => command(rig.home, rig.stateDir, text).run([...args, "--token-file", file]);
+    const first = tokenFile(rig.token!);
+    for (const ts of ["1700000002.000200", "1700000004.000200", "1700000005.000200"]) slackApi.answerBot("chat.postMessage", { ok: true, channel: "C1", ts });
+    clock.advance(5_000);
+    expect(await send(first, "Checking checkout", "status")).toBe(0);
+    expect(await send(first, "Checkout fixed")).toBe(0);
+
+    slackApi.threadReply(followUpTs, ts);
+    await rig.router.slack.send(reaction(String(clock.now() / 1000), followUpTs));
+    await rig.until((lines) => lines.some((line) => line.includes(": sent a follow-up to thread-1")));
+    const second = tokenFile(rig.prompts[1]!.match(/Your reply token is ([0-9a-f]{64})\./)![1]!);
+    expect(await send(second, "Checking the cart", "status")).toBe(0);
+    clock.advance(5_000);
+    expect(await send(second, "Testing the cart", "status")).toBe(0);
+    expect(await send(second, "Cart fixed")).toBe(0);
+
+    expect(slackApi.botCalls.filter(({ method, args }) => args.channel === "C1" && ["chat.postMessage", "chat.update", "chat.delete"].includes(method))
+      .map(({ method, args }) => [method, args.thread_ts ?? args.ts, args.text?.split("\n")[0] ?? ""])).toEqual([
+      ["chat.postMessage", ts, initialStatusText],
+      ["chat.update", "1700000001.000200", "Checking checkout"],
+      ["chat.postMessage", ts, "Checkout fixed"],
+      ["chat.delete", "1700000001.000200", ""],
+      ["chat.postMessage", ts, "Checking the cart"],
+      ["chat.update", "1700000004.000200", "Testing the cart"],
+      ["chat.postMessage", ts, "Cart fixed"],
+      ["chat.delete", "1700000004.000200", ""],
+    ]);
+    for (const prompt of rig.prompts) expect(prompt).toContain("End this turn with a new reply");
+    expect(rig.prompts[1]).toContain("Start this follow-up with a fresh status");
   });
 
   test("at slack.verbosity live, --keep-status keeps the live status open and a normal reply deletes it", async () => {

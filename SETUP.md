@@ -474,7 +474,7 @@ the packs:
   of the catalog,
   `https://raw.githubusercontent.com/PostHog/hedge/2ab86c7b07a9e6997085f732d77e387c395ca11c/src/catalog.json`:
   give its `blurb`, and name the parts it turns on: Quality gates,
-  Orchestration, Communication, and Memory. For one by one, ask a
+  Orchestration, Communication, Memory, and Guards. For one by one, ask a
   multi-select question with the packs below whose row says "Always". A pack
   whose row says "Step 9" needs a hub that runs, so step 9 offers it. Base
   is always on.
@@ -1159,8 +1159,8 @@ the page name the packs.
 
 Ask a multi-select question with your question tool, "Which packs do you
 want on this Mac?", with one option per pack below, each with its summary
-from step 6. Say that Base is always on. Recommend the four that Base turns
-on: Quality gates, Orchestration, Communication, and Memory.
+from step 6. Say that Base is always on. Recommend the five that Base turns
+on: Quality gates, Orchestration, Communication, Memory, and Guards.
 
 - Quality gates (`pull-requests`)
 - Orchestration (`orchestration`), which needs Quality gates
@@ -1190,7 +1190,7 @@ Build the command from the answers, so setup asks nothing twice:
 export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; hedge setup --chat --devbox skip --plan <claude|codex|both>
 ```
 
-Add `--remove <pack>` once per pack of the four that Base turns on that they
+Add `--remove <pack>` once per pack of the five that Base turns on that they
 did not pick, and `--add <pack>` once per other pack they picked. Add `--share-usage on` or `--share-usage off` from the **Usage**
 answer, and leave it out when they skipped it. Add `--visit <code>` as
 step 7 says.
@@ -1456,8 +1456,8 @@ the page name the packs.
 
 Ask a multi-select question with your question tool, "Which packs do you
 want on this machine?", with the options of Mac 4, each with its summary
-from step 6. Say that Base is always on. Recommend the four that Base turns
-on: Quality gates, Orchestration, Communication, and Memory. Say in one line
+from step 6. Say that Base is always on. Recommend the five that Base turns
+on: Quality gates, Orchestration, Communication, Memory, and Guards. Say in one line
 that Hub, Slack, Paging (incident.io), and MCP gateway need a hub, so
 Linux 7 offers them. When they pick Orchestration without Quality gates,
 say that Orchestration needs it, and add it.

@@ -87,6 +87,27 @@ base=main; [ -f "${github}/base" ] && read -r base < "${github}/base"
 if [ -f "${github}/base-sha" ]; then read -r basesha < "${github}/base-sha"; else basesha=\\"$(git -C "${repository}" rev-parse refs/remotes/origin/main 2>/dev/null)\\"; fi
 body='${JSON.stringify(`Adds the greeting.\n\n${graded("non-critical", "medium")}`)}'; [ -f "${github}/body" ] && body=$(cat "${github}/body")
 case "$*" in
+  "api user --jq .id") echo "\${HEDGE_TEST_ACTOR:-17}"; exit 0;;
+  "api repos/example/product/pulls/42/artifacts?commit_oid=all&per_page=100 --paginate --slurp")
+    [ -f "${github}/artifacts-error" ] && exit 1
+    if [ -f "${github}/artifacts" ]; then jq -s '[group_by(.name,.creator.id) | map(last)]' "${github}/artifacts"; else echo '[[]]'; fi
+    exit 0;;
+  "api repos/example/product/pulls/42/artifacts/"*" --method PUT --silent --input "*)
+    artifact=\${2##*/}
+    if [ "$artifact" = "Walkthrough" ] && [ -f "${github}/tour-error" ]; then cat "${github}/tour-error" >&2; exit 1; fi
+    if [ "$artifact" = "Walkthrough" ] && [ "$HEDGE_TEST_EDIT" = yes ]; then
+      jq -c 'select(.type=="generic") | .body="edited" | .updated_by_actor.id=18' "${github}/artifacts" > "${github}/edit"
+      cat "${github}/edit" >> "${github}/artifacts"
+    fi
+    jq -c --arg name "$artifact" '. + {name: ($name | gsub("%20";" ")), number: (if .type == "generic" then 4 else 5 end), id: 299977, creator: {id:17}, updated_by_actor: {id:17}, created_at: "2026-12-14T19:42:00Z", updated_at: "2026-12-14T19:42:00Z"}' "$7" >> "${github}/artifacts"
+    if [ "$artifact" = "Proof%20ledger" ]; then
+      [ "$HEDGE_TEST_MERGE" = yes ] && touch "${github}/merged-42"
+      if [ "$HEDGE_TEST_OTHER" = yes ]; then
+        jq -c 'select(.creator.id==17) | .creator.id=19 | .number=9' "${github}/artifacts" > "${github}/other"
+        cat "${github}/other" >> "${github}/artifacts"
+      fi
+    fi
+    exit 0;;
   "api graphql "*)
     case "$*" in *"reviewThreads(first: 50, after: "*"-f owner="[Ee]xample" -f repo="[Pp]roduct" -F number="[0-9]*) ;; *) echo "gh: the fake serves the review threads of example/product only" >&2; exit 1;; esac
     all="$*"; n=\${all##*-F number=}; n=\${n%%[!0-9]*}
@@ -215,7 +236,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
     writeFileSync(join(github, "events"), JSON.stringify([{ event: "labeled", created_at: opened }, ...ready.map((at) => ({ event: "ready_for_review", created_at: at }))]));
   };
   const githubBody = (number = 42) => JSON.parse(readFileSync(join(github, existsSync(join(github, `body-${number}`)) ? `body-${number}` : "body"), "utf8")) as string;
-  const githubFault = (fault: "patch-error" | "patch-mangle" | "attach-error" | "attach-drop" | "comment-read-error", text: string | undefined) => text === undefined ? rmSync(join(github, fault), { force: true }) : writeFileSync(join(github, fault), text);
+  const githubFault = (fault: "patch-error" | "patch-mangle" | "attach-error" | "attach-drop" | "comment-read-error" | "artifacts-error" | "tour-error", text: string | undefined) => text === undefined ? rmSync(join(github, fault), { force: true }) : writeFileSync(join(github, fault), text);
   const reviewThreads = (threads: ReviewThread[] | { error: string }, number = 42) => {
     rmSync(join(github, "threads-error"), { force: true });
     if ("error" in threads) return writeFileSync(join(github, "threads-error"), threads.error);
@@ -233,6 +254,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   };
   const checksError = (kind: "check-runs" | "statuses", error: string) => writeFileSync(join(github, `${kind}-error`), error);
   const githubCalls = () => readFileSync(join(github, "calls"), "utf8").trim().split("\n");
+  const artifacts = () => existsSync(join(github, "artifacts")) ? readFileSync(join(github, "artifacts"), "utf8").trim().split("\n").map(line => JSON.parse(line) as { name: string; type: string; commit_oid: string; body: string }) : [];
   ci([{ name: "test", bucket: "pass" }]);
   mkdirSync(join(home, ".agents/guides"), { recursive: true });
   writeFileSync(join(home, ".agents/guides/coding-standards.md"), rubric);
@@ -307,7 +329,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   const decide = (...args: string[]) => decideIn(repository, ...args);
   const pullRequest = join(home, ".local/state/hedge/proof/example/product/42");
   await seedRepository(repository);
-  return { home, repository, pullRequest, env, git, commit, advanceBase, hedge, hedgeIn, hedgeAs, ci, statuses, githubApp, required, pullRequestState, stackedOn, timeline, githubHead, githubCalls, rateLimit, checksError, githubBody, githubFault, githubComment, githubComments, reviewThreads, whileGithubReadsPull, clock, say, choose, chooseGap, reader, t3, panel, hub, pendingCards, decide, decideIn, startTimes, deadlines };
+  return { home, repository, pullRequest, env, git, commit, advanceBase, hedge, hedgeIn, hedgeAs, ci, statuses, githubApp, required, pullRequestState, stackedOn, timeline, githubHead, githubCalls, artifacts, rateLimit, checksError, githubBody, githubFault, githubComment, githubComments, reviewThreads, whileGithubReadsPull, clock, say, choose, chooseGap, reader, t3, panel, hub, pendingCards, decide, decideIn, startTimes, deadlines };
 }
 
 export type Checkout = Awaited<ReturnType<typeof checkout>>;
@@ -432,6 +454,11 @@ export const productionMajor = (location: string, anchor: string) => `- major | 
 export async function answerFixed(pr: Checkout, round: string, findings = 1) {
   writeFileSync(join(pr.repository, "responses.md"), Array.from({ length: findings }, (_, index) => `${index + 1}. fixed: the change keeps the case\n`).join(""));
   expect((await pr.hedge("respond", "--round", round, "responses.md")).code).toBe(0);
+}
+
+export function overrideRound(pr: Checkout) {
+  pr.choose("Run one more round");
+  return ["--override", `2026-10-25 "Run one more round"`];
 }
 
 export async function reviewHeadFixed(pr: Checkout, location: string, anchor: string) {
@@ -595,7 +622,7 @@ const person = "the person who runs this machine";
 const short = (sha: string) => sha.slice(0, 12);
 export const layer = ({ repository, pr }: Target, head: string) => `${repository}#${pr} at ${short(head)}`;
 export const heldText = (held: string) => `Hedge blocked this merge: an agent accepted proof gaps of ${held} itself, so it merges only on ${person}'s word for that head, whatever else lets it merge: own tooling or a standing merge grant. Only a thread that runs in mode full, which ${person} granted with \`hedge mode set full\`, merges it on its own decision. Show it on a merge card: ask ${person} with the question tool, with exactly the question \`Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>? An agent accepted <each held decision as this message names it, such as d-1a2b3c4d for live-run/prod-shape, joined by commas>.\`, with the options "Merge" and "Keep it open". Record their answer, either one, in this thread with \`hedge decision record --mark 👤 --class merge --pr <owner/repo#n> --condition '<full 40-character head sha>: merge card'\`, and merge again only after "Merge". The answer lifts only the decisions its question named that way, only in the T3 thread that asked it, and a push leaves it behind; a gate pass at the new head that saw no such gap lifts the hold.`;
-export const missingText = (missing: string) => `Hedge blocked this merge: \`hedge proof gate\` has not passed at the head of ${missing}. A missing proof store, a pass at an older head, or a pass that a later failed run at the same head replaced does not count, nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again. Run the gate on each head until it exits 0, then enqueue again. For an incident fix that cannot wait for the gate, ask ${person} with the question tool, naming the PR and its full head sha, with the options "Override the gate" and "Keep the gate closed", and record the answer with \`hedge decision record --mark 👤 --class merge --kind gate-override --pr <owner/repo#n> --condition '<full head sha>: <incident and why>'\`.`;
+export const missingText = (missing: string) => `Hedge blocked this merge: \`hedge proof gate\` has not passed at the head of ${missing}. A missing proof store, a pass at an older head, a pass recorded against another base, such as before a stacked PR retargeted, or a pass that a later failed run at the same head replaced does not count, nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again. Run the gate on each head until it exits 0, then enqueue again. For an incident fix that cannot wait for the gate, ask ${person} with the question tool, naming the PR and its full head sha, with the options "Override the gate" and "Keep the gate closed", and record the answer with \`hedge decision record --mark 👤 --class merge --kind gate-override --pr <owner/repo#n> --condition '<full head sha>: <incident and why>'\`.`;
 export const missingAt = (target: Target, head: string) => missingText(`${layer(target, head)}: run \`hedge proof gate --repo ${target.repository} --pr ${target.pr} --commit ${head}\``);
 
 export async function finishRound(pr: Checkout, round: string) {
