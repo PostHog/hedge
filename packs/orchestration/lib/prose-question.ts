@@ -19,7 +19,8 @@ export function handoff(message: string, person: string) {
     if (person === fallbackPerson && / to merge\b/.test(who) && text.split("\n").some((part) => direct.test(part.trim()))) return "wait";
   }
   if (line?.startsWith("⏳") || line?.startsWith("🔕")) {
-    return text.split("\n").some((part) => /\?(?:\*\*)?$/.test(part.trim())) ? "reply" : "external";
+    const question = text.split("\n").some((part) => decisionPhrases.exec(part.trim().replaceAll("**", ""))?.index === 0 && /\?(?:\*\*)?$/.test(part.trim()));
+    return question ? "reply" : "external";
   }
   if (/^\s*❓\uFE0F?\s*(?:\*\*)?Read the above/im.test(text) || direct.test(line ?? "")) return "reply";
 }

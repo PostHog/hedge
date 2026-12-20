@@ -448,6 +448,9 @@ describe("the wake guard", () => {
     "[Please merge the release notes](https://example.org)",
     "The reviewer said “Please merge once green.”",
     "The reviewer asked “Should I merge?”",
+    "## Why did CI fail?\nA flaky test. I reran it.",
+    "- [x] Should I retry?",
+    "  > Should I merge?",
     reply,
   ])("keeps an external wait even after quoting %s", async (body) => {
     expect(await ends(mergeWatch, body + "\n\n⏳ **Waiting on** CI")).toBeUndefined();
