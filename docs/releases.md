@@ -20,8 +20,7 @@ a commit that already has a nightly tag. Both jobs start disabled.
    can run the pinned installer. Keep creation blocked during this step.
    Keep scheduled releases disabled throughout the cutover.
 3. Confirm the signing workflows in `release.yml` point to the reviewed
-   commit and the installer trusts the same commit. For future signer
-   changes, land the signer first and pin its squash commit in a separate PR.
+   commit and the installer trusts the same commit.
 4. After approval, set the repository variable `HEDGE_STABLE_RELEASES` to
    `enabled`. Enable `HEDGE_NIGHTLY_RELEASES` separately when the nightly
    channel is ready.
@@ -38,7 +37,8 @@ the source. All other versions require `main`.
 Keep the installer pull request at that commit. Target it at `main` and
 run its cutover checks on Linux and macOS. Each check installs the release
 into a temporary checkout and compares its verified commit with the pull
-request head. Require both checks and rollout approval before merging.
+request head. It checks that all four pinned commits belong to the history
+in that verified bundle. Require both checks and rollout approval before merging.
 If verification fails, stop the cutover. Keep the previous links and
 investigate the signed release. Never edit or replace published assets.
 
@@ -67,15 +67,30 @@ never become the latest stable release.
 
 Unset the variable for the affected channel and cancel any run in progress.
 This leaves existing releases available. Ship a fix under a new version.
-Never move an existing tag. Before changing a signer pin, distribute a
-verified client that trusts the new signer through the old signing workflow.
+Never move an existing tag.
+
+## Changing the signer
+
+The current client trusts one signer revision. Rotation needs a client
+change first. CI rejects edits to the active publisher while its pin still
+selects the old files.
+
+1. Stage the new signer and its packaging code under separate paths, such
+   as `.github/workflows/next-stable.yml` and `.github/actions/next-publish`.
+   Leave the active workflows, action, packaging script and pins unchanged.
+   Test the staged files and record the reviewed squash commit on `main`.
+2. Add support for both signer identities and their exact revisions. Keep
+   the old publisher selected. Update the pin checks and bootstrap together
+   with the client. Sign this transition release with the old signer.
+3. Confirm clients can verify both identities before switching the publisher.
+   Clients that missed the transition cannot verify a new signer. Keep the
+   transition release available for them.
 
 ## Install and update
 
-The immutable `v1.1.0` tag keeps the original installer and signer commits
-reachable after the squash merge. CI requires each pin to be in the history
-of the tested checkout or that release. It also compares each pinned file
-with the tested copy. For later updates, pin commits already on `main`.
+The immutable `v1.1.0` release keeps the original commits reachable after
+the squash merge. CI compares each pinned file with the tested copy.
+For later updates, pin commits already on `main`.
 
 The one-line command in the README pins the bootstrap to a full commit ID.
 Use a copy of that command you trust. A link to the default branch can
