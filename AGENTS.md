@@ -6,15 +6,10 @@ The public Hedge engine: the `hedge` CLI, `get.sh`, and the public packs.
 - Use Bun. Do not use npm or Yarn.
 - Keep owned code small and typed. Write no comments; let names explain the code.
 - Run `bun run test` and `bun run typecheck` after every change. Keep
-  `bun run test` under 5 seconds, and never wait on real time.
-- The Hedge site is generated, with one HTML file for each route. No built
-  file is in the repository. `bun scripts/build-page.ts` writes the site to
-  `site/`, which git ignores, and the Pages workflow builds it on each push to
-  `main`. After you change a `pack.json`, `src/catalog.json`, or `page/`, build the
-  site and look at each route in a browser. The lessons are left out unless
-  you download the `lessons` release with
-  `gh release download lessons --dir lessons/media` and add
-  `--lesson-media lessons/media`.
+  `bun run test` under 5 seconds, and never wait on real time. See the
+  [verification recipe](proof/README.md) for testing a change.
+- After changing a `pack.json`, `src/catalog.json`, or `page/`, build the site
+  and inspect each route in a browser as [the page recipe](proof/pages.md) says.
 - The hedgehogs and the PostHog logo in `page/art/` are PostHog's own files.
   Never draw, change, or generate one. `page/art/README.md` names the source of
   each file.

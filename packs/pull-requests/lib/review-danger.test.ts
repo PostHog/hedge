@@ -71,7 +71,6 @@ async function readTo(pr: Checkout, path: string, reads: number) {
 }
 
 const highPanel = ["fresh-eyes", "correctness", "risk", "security"];
-const bypassLine = "For a changed guard, scrubber or parser, list its bypass classes. Report each class the code lets through, with the input.";
 const lensesOf = (output: string) => reviewJson(output).lenses.map(({ name }: { name: string }) => name);
 const level = async (pr: Checkout) => (await pr.hedge("level")).output.split("\n")[0]!;
 
@@ -136,14 +135,20 @@ test("a list the setting names but that cannot be read stops the read and names 
   expect(await refusal(pr.hedge("review"))).toContain("Cannot read the critical-path file");
 });
 
-test("the correctness and security lenses ask for each bypass class the code lets through", async () => {
+test("a danger review checks the contract and asks for evidence of each control", async () => {
   const { pr, reviewer } = await pullRequestChanging("packs/guards/lib/merge.ts");
-  expect((await pr.hedge("review")).code).toBe(0);
+  expect(lensesOf((await pr.hedge("review")).output)).toEqual(highPanel);
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
-  const asked = reviewer.prompts().filter((prompt) => prompt.replace(/\s+/g, " ").includes(bypassLine));
-  expect(asked.length).toBe(2);
-  expect(asked.filter((prompt) => prompt.includes("Can an attacker turn this change into access")).length).toBe(1);
-  expect(asked.filter((prompt) => prompt.replace(/\s+/g, " ").includes("Boundaries: empty, single, huge, malformed")).length).toBe(1);
+  const prompts = reviewer.prompts().map((prompt) => prompt.replace(/\s+/g, " "));
+  const lens = (name: string) => prompts.find((prompt) => prompt.includes(`Lens: ${name} `));
+  expect(lens("Correctness")).toContain("check accepted and rejected cases beyond the fixtures");
+  expect(lens("Risk")).toContain("cite the expected control and the observed behavior");
+  expect(lens("Security")).toContain("follow the same identity and permissions across each step");
+  expect(lens("Security")).toContain("verify validation and encoding at the point of use");
+  for (const name of ["Risk", "Security"]) {
+    expect(lens(name)).toContain("report the missing evidence as a minor in FINDINGS");
+    expect(lens(name)).toContain("name the operation and the outcome that lacks evidence");
+  }
 });
 
 test("the help of review, review-start and level names what makes a danger PR and what it gets", async () => {

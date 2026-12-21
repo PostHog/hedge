@@ -1,0 +1,28 @@
+name: Sign nightly Hedge releases
+on: workflow_call
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'PostHog/hedge' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'schedule' &&
+      vars.HEDGE_NIGHTLY_RELEASES == 'enabled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency: hedge-nightly-release
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+          path: publisher
+      - uses: ./publisher/.github/actions/publish
+        with:
+          channel: nightly
+          signer: ${{ job.workflow_sha }}

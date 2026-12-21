@@ -430,26 +430,28 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
 
   const footerOf = (writer: Writer, link: string) => `Sent from <@${writer.user}>'s ${hedgeLink}${link ? ` · ${link}` : ""}`;
 
-  const retireLiveStatus = async (writer: Writer, channel: string, rootTs: string, statusKey: string, signal: AbortSignal) => {
-    if (signal.aborted) return;
+  const retireLiveStatus = async (writer: Writer, channel: string, rootTs: string, statusKey: string, signal: AbortSignal): Promise<Written> => {
+    if (signal.aborted) return unavailable;
     const budget = new AbortController();
     const abort = () => budget.abort();
     const stop = after(rememberCapMs, abort);
     signal.addEventListener("abort", abort, { once: true });
     try {
       const liveStatus = await within(budget.signal, store.answered(store.liveStatusByKey({ team: writer.team, user: writer.user, channel, rootTs, statusKey })));
-      if (!liveStatus) return;
+      if (!liveStatus) return ok;
       const deleted = await slack("chat.delete", { channel, ts: liveStatus.statusTs }, budget.signal);
       if (deleted.ok || deleted.error === "message_not_found") {
         await within(budget.signal, store.answered(store.retireStatus({ team: writer.team, user: writer.user, channel: liveStatus.channel, rootTs, statusKey }, liveStatus.statusTs))).catch(() => undefined);
         await within(budget.signal, store.answered(store.deleteBotPost(writer.team, channel, liveStatus.statusTs))).catch(() => undefined);
         counts.wrote("statusRetire", "ok");
-        return;
+        return ok;
       }
       if (deleted.error === "ratelimited") counts.add("slackRateLimited");
       counts.wrote("statusRetire", "failed");
+      return failureOf(deleted);
     } catch {
       counts.wrote("statusRetire", "failed");
+      return unavailable;
     } finally {
       stop();
       signal.removeEventListener("abort", abort);
@@ -464,8 +466,7 @@ export function createWrites({ store, slack, counts, routes, now, monotonic, aft
     return inOrder({ ...threadPlaceOf(writer, mark, thread), channel: mark.muteChannel }, signal, async () => {
       const gate = await visibleGate(writer, id, mark, thread, signal, live);
       if ("ok" in gate) return gate;
-      await retireLiveStatus(writer, gate.muteChannel, targetRootOf(gate, thread), statusKey, signal);
-      return ok;
+      return retireLiveStatus(writer, gate.muteChannel, targetRootOf(gate, thread), statusKey, signal);
     });
   };
 

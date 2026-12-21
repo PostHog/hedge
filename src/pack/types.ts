@@ -279,6 +279,7 @@ export type Plan = {
   config: Array<Owned<ConfigEntry>>;
   owners: Record<string, string>;
   jobs: Array<Owned<PackJob>>;
+  preserveJobs?: ReadonlySet<string>;
   human: Array<Owned<HumanStep>>;
   steps: Array<Owned<PackStep>>;
   undo?: Array<Owned<PackStep> & { prerequisite?: string[] }>;

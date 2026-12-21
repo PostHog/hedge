@@ -8,6 +8,12 @@ app, in two ways:
   message, the message is the task. On another person's message, the thread
   finds the cause of the problem in that message and proposes the fix.
 
+The trigger emoji starts work silently, even when you react to your own
+message or to a reply. Open T3 Code to see the work. Hedge adds no reaction,
+status, link or reply in Slack. If you have visible replies on, ask the agent
+in T3 to reply in Slack when you want to share the result. A later mention
+of the app in Slack follows your usual reply settings.
+
 A message that an app, a bot or a workflow posted in your name is not your
 own message: Slack shows a `bot_id`, an `app_id` or a `subtype` on it. The
 thread then treats it as another person's message, as data, also when it
@@ -59,7 +65,7 @@ same. Names such as `+1` and `thumbsup` work. A reaction with a skin tone, such
 as `:thumbsup::skin-tone-2:`, counts as `thumbsup`. A value with a space or a
 colon inside it is not an emoji name: the trigger does not start, and its log
 and `hedge slack-trigger check` say why. The same goes for `eyes`, which Hedge
-puts on a message when it starts a thread there: it can be neither
+uses to acknowledge a mention: it can be neither
 `slack.emoji` nor `slack.captureEmoji`.
 
 `hedge set` applies the change, and the running trigger starts again with the
@@ -120,12 +126,12 @@ reaches the hub within a second, and the hub needs no public address.
    fence mark also ends a run. When the fence would make the prompt too
    long for T3, Hedge cuts the message and says to read the rest with
    `slack_read_thread`.
-3. The shared app's bot reacts with `:eyes:`. The thread's first title is the
-   start of your message. A reaction on another person's message gets the
-   first title `Slack: reaction in <channel ID>`, never that person's words.
-   T3 writes the thread's title from its first message. When that title is set, or after 60 seconds, the trigger
-   posts an ephemeral reply, which only you see, with the thread's link on
-   `app.t3.codes` and its title. On a node or a box, it reads the title there
+3. T3 names the thread from its first message. Until then, the title is
+   the start of your message, or `Slack: reaction in <channel ID>` when
+   you reacted to someone else's message.
+   Only a mention gets an `:eyes:` reaction and a private reply. The reply
+   shows the thread's title and link on `app.t3.codes` when T3 sets the
+   title or after 60 seconds. On a node or a box, Hedge reads the title there
    with `hedge slack-trigger title`. When it cannot read the title, the reply
    names the first title. When the trigger restarts during the wait, that
    reply is lost, and its log names the thread.
@@ -135,8 +141,8 @@ reaches the hub within a second, and the hub needs no public address.
    a launch retries on the next node only when SSH could not connect, or the
    node's disk was below the start floor. Any other failure, such as a dropped
    connection or a launch that ran past its 300 s limit, retries on the same
-   node, because T3 there may have the thread already. You get one ephemeral
-   reply about it.
+   node, because T3 there may have the thread already. For a mention you get
+   one private reply about the retry. For a reaction, check the hub log.
 
 `~/.local/state/hedge/slack/slack-trigger.json` keeps the handled messages for 31
 days, so each message starts one thread, and the next node in turn, so a
@@ -575,7 +581,7 @@ Read the trigger's log before you mark the message again: when it says
 `launch failed`, the trigger retries the mark, and a new mark can start a
 second thread.
 
-## Send a message to an open thread
+## Send a message to a T3 Code thread
 
 To send a Slack message to a T3 Code thread that is already open, open the
 message's **More actions** menu (`...`) and choose **Send to Hedge thread**.
@@ -586,11 +592,39 @@ project, status, or pull request, such as `checkout` or `#123`.
 
 You can also forward a Slack message to the shared Hedge app in a direct
 message. Add text in the forward dialog if you want to pass instructions.
-Hedge replies in that message's thread with a **Choose thread** button. The
-button opens the same picker modal with your instructions filled in, and you
-can edit them before you send. It uses the same `slack.shortcuts` setting and
-hub checks. Hedge posts the delivery confirmation in that direct-message thread
-so it stays visible after you reload Slack.
+Hedge shows the options in that direct message. **Choose thread** opens the same
+picker with your instructions filled in. You can edit them before you send.
+You can also click a recent thread to send the message straight to it.
+
+To start a fresh T3 Code thread, click **Start new thread**. This uses your
+forwarding note as the task. If you leave it blank, Hedge asks the agent to
+investigate what the message raises. The original message and any replies
+Hedge can read are context. The agent must ask you before it posts, pushes
+code or opens a pull request. Hedge chooses the machine as it does for a mention.
+Hedge updates the buttons in place and sends no confirmation when the
+thread starts. Follow the work in T3 Code. The agent waits for you to ask
+in a later message there before it replies in Slack. Starting a thread
+does not give it permission to post in the original Slack conversation.
+
+If the start fails or Hedge cannot tell whether it worked, Hedge warns
+you in the direct message. If the router disconnects before it accepts
+the warning, Hedge retries the warning when it reconnects. If Hedge loses
+the launch response, check T3 Code before you forward the message again. Hedge does
+not retry the start. If the launch used a box, Hedge keeps it because a
+thread may be running there. The hub stops idle boxes on its usual schedule.
+
+The button needs a hub and router that support it. It is off by default.
+To turn it on, set both `slack.shortcuts` and `slack.forwardStarts` to your
+paired router's address. Only do this if you trust the router's operator to
+start new T3 Code threads. Hedge can check the original message with Slack,
+but it cannot check the button click.
+
+```sh
+hedge set slack.forwardStarts=https://router.example.com
+```
+
+Set `slack.forwardStarts` to `off` to stop new starts and keep the picker.
+
 Plain top-level direct messages that do not forward a message get a short hint
 at most once a day. Forwarding a message without text (for example, a preview
 restricted by channel permissions) or forwarding more than one message at once
@@ -685,7 +719,8 @@ for more than 25 hours.
 
 ### The answer
 
-Only you see the answer. The shared app's bot confirms in the Slack thread
+When you send to an open thread, only you see the answer.
+The shared app's bot confirms in the Slack thread
 with a message only you see, or in a direct message when the bot is not in
 the channel. It says when the thread is no longer open (settled, archived, or
 deleted), when its machine did not answer, when T3 refused the message, and
@@ -732,11 +767,13 @@ The prompt names the token once, with the exact command to reply, and the
 thread saves one copy of it in a token file, as below. The prompt points
 the thread to the `slack-reply` skill, which every machine with the Slack pack
 gets. The skill holds each `hedge slack-reply` command, its limits, the
-Slack format, and what each answer means. With visible replies on,
+Slack format, and what each answer means. After a reaction, the agent waits
+for a later request from you in T3 before it posts in Slack. After a mention,
 `slack.verbosity` below says when the thread posts. At `quiet`, the thread
 still waits for your ask or your yes before it posts in Slack. Only at
 `updates` and `live` does it post short progress updates without checking
-with you first. It still asks before GitHub comments, pushes, or PRs, unless
+with you first. At `live`, it also posts a short outcome at the end of each
+turn started by a mention. It still asks before GitHub comments, pushes, or PRs, unless
 your task asks for them.
 
 The thread writes its reply with its file tool, not with the shell, to the
@@ -1046,8 +1083,9 @@ hub again, which ends every earlier grant.
 
 ## Show progress in Slack
 
-`slack.verbosity` sets how much a T3 thread shows of its work in the Slack
-thread that started it. It controls what the agent does. It is not a
+`slack.verbosity` sets how much work Hedge shows in Slack when you mention
+the app. Reactions stay silent at every level, including follow-ups in a
+thread where you mentioned Hedge earlier. This setting guides the agent. It is not a
 security gate: visible replies in the Home tab of the shared app, and
 `HEDGE_ROUTER_ALLOW_VISIBLE_REPLIES` on the router, still decide whether
 a T3 thread can post, react or write a status at all.
@@ -1064,20 +1102,29 @@ hedge set slack.verbosity=updates
 - `live`: keeps one status message in the Slack thread up to date at each
   meaningful step and routine milestone, and leaves agent step reactions out of
   the prompt because the status message carries progress. When the trigger
-  starts a new T3 thread from a mention or a reaction, it posts that status
+  starts a new T3 thread from a mention, it posts that status
   message itself first, as `:hourglass_flowing_sand: Working on it...`, so the
-  Slack thread shows at once that work started. Each later follow-up mark gets
+  Slack thread shows at once that work started. Each later mention gets
   its own status key so it starts a fresh status beneath that follow-up instead
   of reusing an earlier mark's status. The thread's own statuses edit that same
   message. Posting a reply with `hedge slack-reply` deletes that mark's live
   status message best-effort once Slack confirms the reply, and marks the
   status row `retired` so no later status for that mark reposts below the reply;
   pass `--keep-status` to keep the live status open on an interim reply while
-  work continues. When the thread posts no reply, it writes one final status
-  starting with `:white_check_mark:` when done or `:warning:` when it could not
-  finish. When the router does not support `statusRetire` yet, the hub drops
-  `retireStatusKey` and posts the reply as before. A follow-up to a thread that
-  already runs posts no new first status, and neither does a capture. When the router refuses the
+  work continues.
+
+  Each turn started by a mention ends with a new reply so Slack can notify
+  followers. A later turn started in T3 needs its own request to post in Slack.
+  The agent posts the full answer if you asked it to answer in Slack or
+  approved the text. Otherwise it posts a short outcome starting with
+  `:white_check_mark:` when done or `:warning:` when blocked. A failed or
+  unconfirmed post leaves the status in place. Earlier replies stay in
+  the thread. When the router does not support `statusRetire` yet, the hub
+  drops `retireStatusKey` and the agent marks the status complete after
+  Slack confirms the reply.
+
+  On a follow-up mention, the agent starts its own status when it begins work.
+  A capture starts no status. When the router refuses the
   first status, such as for a muted thread or a rate limit, the trigger logs
   the error code and starts the T3 thread anyway, and the prompt says that
   the thread's first status posts the message. When the router does not

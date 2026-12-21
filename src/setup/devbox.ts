@@ -7,7 +7,7 @@ import { canBeDevbox, isCoderName } from "../hub/names.ts";
 import { onHub, quote } from "../hub/ssh.ts";
 import { loadProfile, pullProfile, saveAnswers, validHost } from "../profile/profile.ts";
 import type { ExecResult, Machine } from "./commands.ts";
-import { engineRepo } from "./defaults.ts";
+import { engineRepo, makesOwnDevbox } from "./defaults.ts";
 import { type HumanContext, humanStep, pollMs, type SignIn } from "./human.ts";
 import type { Step, StepOutcome } from "./runner.ts";
 import { boxProfile, readSystem, RefusedTarget, userBus } from "./preflight.ts";
@@ -52,6 +52,7 @@ export function overSsh(machine: Machine, host: string): Machine {
 }
 
 export type DevboxContext = {
+  packs: string[];
   terminal: Terminal;
   machine: Machine;
   nonInteractive: boolean;
@@ -123,7 +124,7 @@ export function devboxSteps(host: string, context: DevboxContext): Step[] {
   const chatgpt = chatgptSignIn(box, context.models);
   return [
     auto(host, "install", `Install Hedge on ${host}`, 4, context.terminal, () => install(box, host, context)),
-    ...(isCoderName(host) && context.machine.has("coder") ? [auto(host, "coder", `Sign in to Coder on ${host}`, 1, context.terminal, () => coderOnBox(host, box, context))] : []),
+    ...(isCoderName(host) && !makesOwnDevbox(context.packs) && context.machine.has("coder") ? [auto(host, "coder", `Sign in to Coder on ${host}`, 1, context.terminal, () => coderOnBox(host, box, context))] : []),
     humanStep(on(githubSignIn(box, async () => {})), human),
     ...(context.register ? [context.register] : []),
     auto(host, "profile", `Apply your profile on ${host}`, 3, context.terminal, () => applyProfile(box, host, context)),

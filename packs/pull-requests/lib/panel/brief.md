@@ -13,7 +13,10 @@ manifests, lockfiles, and installed sources of the packages the diff uses,
 and Systems traces
 callers up to their entry paths. Report a
 finding only when you can name its concrete trigger and its concrete
-consequence under intended use. A Design finding names, in
+consequence under intended use. For a missing test or an unverified control,
+name the operation and the outcome that lacks evidence in place of a
+trigger and consequence. Grade any confirmed defect separately. Required
+proofs still apply. A Design finding names, in
 place of a trigger and a consequence, the concepts that exist now and the
 concepts the restructuring deletes. An Anti-Overengineering finding names
 the rung and the replacement, and why the replacement still meets the goal.

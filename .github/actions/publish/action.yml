@@ -1,0 +1,53 @@
+name: Publish Hedge
+description: Attest a release manifest and publish the verified engine bundle.
+inputs:
+  channel:
+    description: Release channel chosen by the signing workflow
+    required: true
+  signer:
+    description: Commit of the signing workflow
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+      with:
+        ref: ${{ github.sha }}
+        fetch-depth: 0
+        persist-credentials: false
+        path: engine
+    - id: package
+      shell: bash
+      working-directory: engine
+      env:
+        CHANNEL: ${{ inputs.channel }}
+        VERSION: ${{ github.event.inputs.version }}
+      run: |
+        tag=$VERSION
+        if [[ $CHANNEL == nightly ]]; then tag=nightly-$(date -u +%Y%m%d%H%M); fi
+        bash "$GITHUB_ACTION_PATH/../../../scripts/package-release.sh" "$CHANNEL" "$tag" "$GITHUB_SHA" "$RUNNER_TEMP/release"
+        if [[ -f $RUNNER_TEMP/release/manifest ]]; then echo "tag=$tag" >> "$GITHUB_OUTPUT"; fi
+    - id: attest
+      if: steps.package.outputs.tag
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      with:
+        subject-path: ${{ runner.temp }}/release/manifest
+        create-storage-record: false
+    - if: steps.package.outputs.tag
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CHANNEL: ${{ inputs.channel }}
+        SIGNER: ${{ inputs.signer }}
+        TAG: ${{ steps.package.outputs.tag }}
+        BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+      run: |
+        cd "$RUNNER_TEMP/release"
+        cp "$BUNDLE" manifest.sigstore.json
+        gh attestation verify manifest --repo PostHog/hedge --bundle manifest.sigstore.json \
+          --signer-workflow "PostHog/hedge/.github/workflows/sign-$CHANNEL.yml" --signer-digest "$SIGNER" \
+          --source-ref refs/heads/main --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+        flags=(--generate-notes)
+        if [[ $CHANNEL == nightly ]]; then flags=(--prerelease --latest=false --notes "Nightly build of $GITHUB_SHA"); fi
+        gh release create "$TAG" --repo PostHog/hedge --target "$GITHUB_SHA" --title "Hedge $TAG" \
+          "${flags[@]}" hedge.bundle manifest manifest.sigstore.json

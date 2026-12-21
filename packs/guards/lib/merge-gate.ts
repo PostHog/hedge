@@ -16,7 +16,7 @@ import { commandsIn, shellRefusal, shellTools, type Command, type Scope } from "
 export type { GateIO, Grants, Pull } from "../../pull-requests/lib/merge-card-question.ts";
 export { exemptList, isExempt } from "../../pull-requests/lib/merge-card-question.ts";
 
-export type MergeTarget = { repository: string; pr: number; via: string; direct?: { head?: string; refusal?: string } };
+export type MergeTarget = { repository: string; pr: number; via: string; compound?: true; direct?: { head?: string; refusal?: string } };
 export type MergeIntent = { targets: MergeTarget[]; exempt?: MergeTarget[]; refusal?: string; unreadOnly?: true };
 
 const enqueueLine = /(?:^|\n)[ \t]*\/trunk[ \t]+merge\b/i;
@@ -416,6 +416,9 @@ export function mergeIntent(call: ToolCall, command: string, exempt: string[], i
     let commands: Command[];
     try { commands = commandsIn(command); }
     catch { return mentionsEnqueue.test(command) || graphqlMerge.test(command) || restMerge.test(command) ? { targets: [], refusal: rawReason } : intent; }
+    const compound = commands.length > 1;
+    const mayEdit = commands.slice(0, -1).some((step) => step.writes.length || !["printf", "echo", "cd"].includes(step.name));
+    const payload = mayEdit ? { ...io, readText: () => undefined } : io;
     const dirs = new Map<Scope, string[]>();
     const cwdIn = (scope: Scope | undefined): string | undefined => scope === undefined ? call.cwd : dirs.get(scope)?.at(-1) ?? cwdIn(scope.parent);
     let parts = 0;
@@ -431,17 +434,37 @@ export function mergeIntent(call: ToolCall, command: string, exempt: string[], i
         dirs.set(found.scope, stack);
         continue;
       }
-      const read = commandIntent(found, command, cwdIn(found.scope), io);
+      const read = commandIntent(found, command, cwdIn(found.scope), payload);
       const one = found.heavy && (read.targets.length || read.refusal || runsAround(found)) ? { targets: [], refusal: heavyReason } : read;
       if (one.targets.length || one.refusal) { parts++; if (one.unreadOnly) unreadParts++; }
       intent = { targets: [...intent.targets, ...one.targets], refusal: intent.refusal ?? one.refusal };
     }
+    if (compound) for (const target of intent.targets) if (!target.direct) target.compound = true;
     if (parts > 0 && parts === unreadParts) intent.unreadOnly = true;
     if ((intent.targets.some((target) => target.direct) && commands.some(writesDecision)) || (intent.targets.length > 0 && commands.some(runsGate))) return { targets: [], refusal: batchReason, ...intent.unreadOnly ? { unreadOnly: true } : {} };
     if (!intent.refusal && (commands.some(builtName) || definesFunction.test(command) || startsBuilt.test(command)) && namesMergeIn([...new Set(commands.flatMap(wordsOf))].join(" "))) return { targets: [], refusal: runTimeNameReason };
   } else if (/github/i.test(tool) || t3Tool.test(tool)) intent = mcpIntent(tool, call.tool_input ?? {});
   const skipping = intent.targets.filter((target) => isExempt(target.repository, exempt));
   return { ...intent, targets: intent.targets.filter((target) => !skipping.includes(target)), ...skipping.length ? { exempt: skipping } : {} };
+}
+
+export async function slackCardRisk(targets: MergeTarget[], gate: GateIO, person: string, known?: LedgerEvent[]): Promise<string | undefined> {
+  const io = { ...gate, pull: once(gate.pull), fromSlack: async () => true };
+  const events = known ?? await io.ledger();
+  const decisions = fold(events);
+  for (const target of targets) {
+    if (target.compound) return "Hedge blocked this enqueue. Submit the queue command on its own so the head and the comment cannot change within the call.";
+    if (target.direct?.refusal) return target.direct.refusal;
+    const pull = await io.pull(target.repository, target.pr);
+    if (!pull && !target.direct && await io.isIssue(target.repository, target.pr)) continue;
+    if (!pull?.open) return `Hedge blocked this merge: cannot confirm an open PR for ${target.repository}#${target.pr}.`;
+    const layers = target.direct ? [target] : (await layersOf(target, io)).reverse();
+    for (const layer of layers) {
+      const current = await io.pull(layer.repository, layer.pr);
+      const refusal = await directRisk({ ...target, pr: layer.pr }, current!, io, events, decisions, person);
+      if (refusal) return refusal;
+    }
+  }
 }
 
 async function directRisk(target: MergeTarget, pull: Pull, io: GateIO, events: LedgerEvent[], decisions: DecisionState[], person: string): Promise<string | undefined> {
@@ -455,6 +478,7 @@ async function directRisk(target: MergeTarget, pull: Pull, io: GateIO, events: L
   if (!need.card) return undefined;
   if (need.why === "unread-hold") return `Hedge blocked this merge: ${person}'s "${keepOpenChoice}" for ${ref} (${need.hold}) has a time the hook cannot read, so no merge card counts as newer. Fix its time in the decision ledger, then ask again. ${card}`;
   if (need.why === "kept") return `Hedge blocked this merge: ${person} chose "${keepOpenChoice}" for ${ref} (${need.hold}). Only their newer "${mergeCardChoice}" on a merge card at its head, asked in this thread, lifts that. ${card}`;
+  if (need.why === "slack") return `Hedge blocked this merge: Slack started this thread or an ancestor. Even in mode full, a Slack message cannot approve a merge or enqueue. ${card}`;
   if (need.why === "dream") return `Hedge blocked this merge: ${ref} is a dream PR, with a dream/ or deep/ branch or a dream or deep-dream label. It merges only on ${person}'s "${mergeCardChoice}" at its head in this thread, or in a thread ${person} granted mode full itself, not by inheritance or a default. ${card}`;
   return `Hedge blocked this merge: ${ref} needs ${person}'s word. This thread runs in mode ${need.mode}${need.grants.granted ? "" : ` (${need.grants.repository.from})`}. An agent merges on its own only in a thread granted mode full, or in mode auto or full in a repository with its own grant at mode full, not the grant for *, when the GitHub login of this machine opened the PR and it is no dream PR. ${card}`;
 }
@@ -474,7 +498,7 @@ export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: 
   const direct = [...intent.targets, ...intent.exempt ?? []].filter((target) => target.direct);
   const loose = intent.refusal ?? direct.find((target) => target.direct?.refusal)?.direct?.refusal;
   if (loose) return loose;
-  const io = { ...given, pull: once(given.pull) };
+  const io = { ...given, pull: once(given.pull), pullFor: once(given.pullFor) };
   let events: LedgerEvent[] | undefined;
   let decisions: DecisionState[] = [];
   let hubError: string | undefined;
@@ -506,6 +530,13 @@ export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: 
       if (hubError !== undefined) return unreadReason([...new Set((intent.exempt ?? []).map((one) => one.repository))], hubError);
       if (!decisions.some((decision) => agentGap(decision) && inRepository(decision, target.repository))) continue;
       for (const layer of await layersOf(target, io)) hold(resultsAt(layer), layer, await modeOf(layer.repository));
+    }
+    if (!missing.length && !held.length) {
+      const queued = [...intent.targets, ...intent.exempt ?? []].filter((target) => !target.direct);
+      if (queued.length && await io.fromSlack?.()) {
+        const refusal = await slackCardRisk(queued, io, person, events);
+        if (refusal) return refusal;
+      }
     }
     if (!missing.length && !held.length) for (const target of direct) {
       await readLedger();
@@ -628,9 +659,9 @@ export async function mergeCardRisk(asks: CardAsk[], given: GateIO, exempt: stri
   return { ...refusals.length ? { refusal: refusals.join(" ") } : {}, ...unchecked.length ? { unchecked: unchecked.join("; ") } : {} };
 }
 
-function once<R>(read: (repository: string, pr: number) => Promise<R>) {
+function once<K extends number | string, R>(read: (repository: string, pr: K) => Promise<R>) {
   const reads = new Map<string, Promise<R>>();
-  return (repository: string, pr: number) => {
+  return (repository: string, pr: K) => {
     const key = `${repository.toLowerCase()}#${pr}`;
     if (!reads.has(key)) reads.set(key, read(repository, pr));
     return reads.get(key)!;
@@ -666,5 +697,5 @@ export async function sharedEvents(home: string, env: Env): Promise<LedgerEvent[
 
 export function realGateIO(home: string, env: Env, threads: ReadThreads = t3Threads(home), ledger: () => Promise<LedgerEvent[]> = () => decisionLedger(home, env).read()): GateIO {
   const thread = env.T3CODE_THREAD_ID;
-  return { ...githubGateIO(env, threads, githubApi(env), ledger), words: async () => thread ? t3ThreadWords(home, true)(thread) : [] };
+  return { ...githubGateIO(env, threads, githubApi(env), ledger, home), words: async () => thread ? t3ThreadWords(home, true)(thread) : [] };
 }

@@ -12,6 +12,9 @@ _Avoid_: Fleet, the tool, the framework
 The public Hedge installer and CLI that puts packs and a profile onto a machine.
 _Avoid_: Core, framework, starter
 
+**Release channel**:
+Stable delivers engine releases that a maintainer approves. Nightly delivers scheduled builds to machines that opt in. Each release has a signed release manifest that names the channel, tag, commit and checksum of the engine bundle.
+
 **Pack**:
 One of the groups that setup, the site, and `hedge packs` offer: Base, PostHog, Hub, and Compute. `src/catalog.json` names the parts of each pack: the parts that come with it, and the parts that are switches inside it. A part that the catalog hides, such as Security, is in no pack, and a profile that lists it keeps it.
 _Avoid_: Module, plugin, add-on, extension, group
@@ -165,7 +168,7 @@ How much review a pull request gets: `low`, `medium`, or `high`. `hedge proof le
 _Avoid_: Review tier, review budget
 
 **Danger PR**:
-A pull request whose first review read finds a danger: the Tier is critical, a changed production file has a path segment with guard, scrub, redact, sanit, pars, auth, permission, secret, token, send, delete or purge in it, or a changed file matches a glob in a code block of the repository's critical-path file. It gets one more read than its review level and the high panel, whose correctness and security lenses list the bypass classes of a changed guard, scrubber or parser. The first read pins it with the level.
+A pull request whose first review read finds a danger: the Tier is critical, a changed production file has a path segment with guard, scrub, redact, sanit, pars, auth, permission, secret, token, send, delete or purge in it, or a changed file matches a glob in a code block of the repository's critical-path file. It gets one more read than its review level and the high panel, whose correctness and security lenses check a changed guard, scrubber or parser against its contract. The first read pins it with the level.
 _Avoid_: Risky PR, sensitive PR
 
 **Mode**:

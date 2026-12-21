@@ -393,7 +393,9 @@ test("at review level low the panel is one combined Correctness and Risk lens on
   const [brief, ...others] = reviewer.prompts();
   expect(others).toEqual([]);
   expect(brief).toContain("Does the code do what the goal asks, for every input it will meet?");
-  expect(brief).toContain("Is the change safe against a hostile caller, and does it hold up at real scale");
+  const prompt = brief!.replace(/\s+/g, " ");
+  expect(prompt).toContain("check accepted and rejected cases beyond the fixtures");
+  expect(prompt).toContain("cite the expected control and the observed behavior");
   expect((await pr.hedge("show")).output).toContain(line);
   const reviewed = await pr.git("rev-parse", "HEAD");
 

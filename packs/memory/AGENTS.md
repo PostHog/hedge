@@ -1,3 +1,3 @@
 # Memory
 
-- Shared memory lives in `~/.agents/memory`. Read `~/.agents/guides/memory.md` at the start of a task, before you research a fact about me, my machines, or a repo, and when you learn something worth keeping.
+Read `~/.agents/guides/memory.md` at task start, before researching me, my machines or a repository, and when learning something worth keeping. Shared notes live in `~/.agents/memory`.
