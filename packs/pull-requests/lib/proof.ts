@@ -263,14 +263,13 @@ const roundCard = (identity: ProofIdentity, lead: string) => `Question: "${round
 const askUser = (identity: ProofIdentity, { lead, next }: Stop) => `${lead} Stop here, or ask the user for one --override read instead of closing and recreating the PR. ${roundCard(identity, lead)} When they choose "${stopOption}": ${next}`;
 const capReached = (identity: ProofIdentity, { lead, next }: Stop, mode: Mode) => `${lead} No agent read runs past the cap in mode ${mode} (hedge mode show). ${next} Do not ask the user for another round: a refusal at the cap is a stop, and an open blocker holds the merge. Only the user's --override runs one: when the user asks for it, confirm it with your question tool. ${roundCard(identity, lead)}`;
 const endWithoutUser = `When a blocker stays open, end the PR without the user: close it with a comment that names each open blocker, keep its branch, and file a follow-up issue that links both and says the work goes on by reopening this PR, never by a new one. Name the closed PR in the final report. Ask the user nothing: no round card, no override card, no question.`;
-const fullCapReached = ({ lead, next }: Stop, closing: Exclude<Closing, true>) => "retry" in closing
-  ? `${lead} Mode full gives this PR one closing read: a final read that hedge runs to check the fixes of the latest read's blockers. ${closing.retry}`
-  : `${lead} No agent read runs past the cap in mode full (hedge mode show). No closing read runs: ${closing.stop}. ${next} ${endWithoutUser}`;
+export const closingStop = (mode: "auto" | "full") => mode === "full" ? endWithoutUser : "Hold the PR and report the blocker. Do not ask for another round.";
 
-type Closing = true | { retry: string } | { stop: string };
+type Council = { approved?: string[]; mode: "auto" | "full"; digest: string };
+type Closing = { evidence: string } | { retry: string } | { stop: string };
 const noClosing: Closing = { stop: "only a final read that hedge runs, hedge proof review --scope final, takes the closing read" };
 
-type Permitted = { conflictRead?: true; pastBudget?: true; closing?: true; from?: string };
+type Permitted = { conflictRead?: true; pastBudget?: true; closing?: true; council?: Council; from?: string };
 
 const modeOf = async (permit: Permit): Promise<Mode> => await permit.mode?.() ?? "supervised";
 
@@ -281,9 +280,14 @@ async function permitReview(identity: ProofIdentity, { spent, stop, counts, deci
   if (!counts || spent < capOf(permit.limits)) return {};
   if (decision?.mark === "👤") return { pastBudget: true };
   const mode = await modeOf(permit);
-  const closed = mode === "full" && closing ? await closing() : noClosing;
-  if (closed === true) return { closing: true };
-  const refusal = mode === "full" ? fullCapReached(stop, closed) : mode === "supervised" ? askUser(identity, stop) : capReached(identity, stop, mode);
+  if (mode === "supervised") throw new Error(`${askUser(identity, stop)}\n\n${triageRule}`);
+  const closed = await closing?.() ?? noClosing;
+  if ("evidence" in closed) return { closing: true, council: { mode, digest: evidenceDigest(closed.evidence) } };
+  const refusal = "retry" in closed
+    ? `${stop.lead} Auto and Full share one closing read. ${closed.retry}`
+    : mode === "full"
+      ? `${stop.lead} No agent read runs past the cap in mode full (hedge mode show). No closing read runs: ${closed.stop}. ${stop.next} ${closingStop(mode)}`
+      : `${capReached(identity, stop, mode)} No closing read runs: ${closed.stop}. ${closingStop(mode)}`;
   throw new Error(`${refusal}\n\n${triageRule}`);
 }
 
@@ -295,25 +299,47 @@ const isBlocker = ({ text, note, test, headed }: AnsweredFinding) => {
   return fields !== undefined && (statedSeverity(fields) ?? shorthandSeverity(fields) ?? "blocker") === "blocker";
 };
 
-async function closingRead(home: string, identity: ProofIdentity, read: string, hedgeRead: boolean): Promise<Closing> {
+async function closingRead(home: string, identity: ProofIdentity, read: string, hedgeRead: boolean, external?: Permit["external"]): Promise<Closing> {
   if (!hedgeRead) return noClosing;
   if (await closingTaken(home, identity)) return { stop: "this PR's one closing read is spent" };
   const latest = (await allFinishedReviews(home, identity)).at(-1);
   if (latest?.directory !== join(pullRequestDirectory(home, identity), "reviews", read)) return { stop: `this final read starts from ${reviewLabel(read)}, which is not the latest read of this PR` };
+  return closingEvidence(latest, external);
+}
+
+const evidenceDigest = (evidence: string) => createHash("sha256").update(evidence).digest("hex");
+
+async function closingEvidence(latest: StoredReview, external?: Permit["external"]): Promise<Closing> {
+  const read = latest.name;
   const findings = await readFile(join(latest.directory, "findings.md"), "utf8");
   const responses = await readFile(join(latest.directory, "responses.md"), "utf8").catch(() => "");
   const blockers = answeredFindings(findings, responses).findings.filter(isBlocker);
-  if (!blockers.length) return { stop: `${reviewLabel(read)} reported no blocker` };
+  if (!blockers.length) {
+    const evidence = await external?.(latest.commit);
+    return evidence ? { evidence: redactSecrets(evidence) } : { stop: `${reviewLabel(read)} reported no blocker` };
+  }
   if (blockers.some(({ answer }) => !answer)) return { retry: `Commit a fix and a test for each open blocker of ${reviewLabel(read)}, answer each blocker with hedge proof respond, "<n>. fixed in <sha>: <how>", or "<n>. rejected: <why>" when its trigger does not hold, then run this command again on that commit, before you push it.` };
   if (blockers.some(({ answer }) => answer?.verdict === "known")) return { stop: `a blocker of ${reviewLabel(read)} is answered known, and a known blocker holds the merge` };
   if (!blockers.some(({ answer }) => answer?.verdict === "fixed")) return { stop: `no blocker of ${reviewLabel(read)} is answered fixed, so no fix needs the read` };
-  return true;
+  return { evidence: redactSecrets(JSON.stringify(blockers.map(({ text, answer }) => [text, answer?.text]))) };
 }
 
-export async function requireClosingMode(reservation: object, mode: () => Promise<Mode>) {
-  if (!("closing" in reservation) || reservation.closing !== true) return;
+export async function currentEvidence(home: string, round: Reservation, external: Permit["external"]) {
+  const latest = (await allFinishedReviews(home, round)).at(-1);
+  if (latest && latest.commit === round.base) {
+    const current = await closingEvidence(latest, external);
+    if ("evidence" in current && evidenceDigest(current.evidence) === round.council?.digest) return current.evidence;
+  }
+  throw new Error("The blocker evidence or reviewed head changed. The closing read cannot cover this fix.");
+}
+
+export async function requireClosingMode(reservation: Reservation, mode: () => Promise<Mode>) {
+  if (reservation.closing !== true) return;
+  if (reservation.unreadable) throw new Error(reservation.lastFailure ?? "Closing read spent");
+  if (!reservation.council) throw new Error("This older closing read is spent and has no independent verdicts. Hold the unverified fix.");
   const now = await mode();
-  if (now !== "full") throw new Error(`This pending read is mode full's closing read, and this thread runs in mode ${now} (hedge mode show). Only a thread in mode full runs it.`);
+  const expected = reservation.council.mode;
+  if (now !== expected) throw new Error(`This pending read is mode ${expected}'s closing read, and this thread runs in mode ${now} (hedge mode show). Only a thread in mode ${expected} runs it.`);
 }
 
 export const roundQuestion = "Run one more review round?";
@@ -324,9 +350,9 @@ export type CapturedBy = "hedge" | "author";
 export type DecisionMark = Pick<Decision, "mark" | "id">;
 export type DropRead = (directory: string) => Promise<boolean>;
 export type OnHistory = (commit: string) => boolean;
-export type ReviewRequest = { pullHead?: PullHead; panel?: boolean; prAdded?: number; antiOverengineering?: true; beforeReserve?: () => Promise<void>; dropUnanswered?: DropRead; onHistory?: OnHistory; mode?: () => Promise<Mode>; opening?: () => Promise<boolean>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; limits: ReadLimits; pin?: Pin; pinNow?: () => Promise<Pin>; cleanBaseMerge?: CleanBaseMerge; baseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; sameTree?: SameTree; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: (start: string) => boolean; firstFinalRead?: () => Promise<void>; lastRead?: () => Promise<void> };
+export type ReviewRequest = { external?: Permit["external"]; pullHead?: PullHead; panel?: boolean; prAdded?: number; antiOverengineering?: true; beforeReserve?: () => Promise<void>; dropUnanswered?: DropRead; onHistory?: OnHistory; mode?: () => Promise<Mode>; opening?: () => Promise<boolean>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; limits: ReadLimits; pin?: Pin; pinNow?: () => Promise<Pin>; cleanBaseMerge?: CleanBaseMerge; baseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; sameTree?: SameTree; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: (start: string) => boolean; firstFinalRead?: () => Promise<void>; lastRead?: () => Promise<void> };
 export type Reserved = { round: number | "final"; id: string; directory: string; from?: string; pastBudget?: true };
-type Permit = { limits: ReadLimits; mode?: () => Promise<Mode>; lastRead?: () => Promise<void> };
+type Permit = { external?: (base: string) => Promise<string | undefined>; limits: ReadLimits; mode?: () => Promise<Mode>; lastRead?: () => Promise<void> };
 
 async function reserveDecided(reviews: string, name: string, record: object, decision: Decision | undefined, stamping: Stamping) {
   await stamping.beforeReserve?.();
@@ -372,10 +398,10 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     if (unfinished) throw new Error("A review is unfinished. Finish it before a final read.");
     if (!finished.some(({ name }) => name.startsWith(finalReadPrefix))) await firstFinalRead?.();
     const read = base === starts[1]?.commit ? starts[1] : latest;
-    const closing = () => closingRead(home, identity, read.name, capturedBy === "hedge" && !stamping.panel);
+    const closing = () => closingRead(home, identity, read.name, capturedBy === "hedge" && !stamping.panel && base === read.commit && readFrom === base && !!onHistory?.(base), permit.external);
     return { ...await permitReview(identity, { spent, stop: fixesUnread(permit.limits, (latestOnHistory || latest).commit), counts: !conflictRead, decision, permit, closing }), ...conflictRead ? { conflictRead: true as const } : {}, from: readFrom };
   };
-  return reserveWeighed(reviews, lockBudget, snapshot, permitRead, async ({ dropping }, { conflictRead, pastBudget, closing, from: readFrom }) => {
+  return reserveWeighed(reviews, lockBudget, snapshot, permitRead, async ({ dropping }, { conflictRead, pastBudget, closing, council, from: readFrom }) => {
     await requireSamePin(identity, stamping.pin, stamping.pinNow);
     for (const name of dropping) if (!await dropUnanswered!(join(reviews, name))) throw new Error(`The reviews changed while this one weighed the budget. ${weighAgain}`);
     await grantCapEra(home, identity);
@@ -383,7 +409,7 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     let read = 1;
     while (taken.has(finalReadPrefix + read)) read++;
     const name = finalReadPrefix + read;
-    await reserveDecided(reviews, name, { ...identity, round: "final", read, scope: "final", base, from: readFrom ?? from, phase, ...conflictRead ? { conflictRead } : {}, ...pastBudget ? { pastBudget } : {}, ...closing ? { closing } : {}, capturedBy }, decision, stamping);
+    await reserveDecided(reviews, name, { ...identity, round: "final", read, scope: "final", base, from: readFrom ?? from, phase, ...conflictRead ? { conflictRead } : {}, ...pastBudget ? { pastBudget } : {}, ...closing ? { closing, council } : {}, capturedBy }, decision, stamping);
     return { round: "final", id: name, directory: join(reviews, name), from: readFrom ?? from, ...pastBudget ? { pastBudget } : {} };
   });
 }
@@ -399,7 +425,7 @@ const coversReview = (base: string, reviewed: string, cleanBaseMerge: CleanBaseM
 export async function startReview(home: string, identity: ProofIdentity, request: ReviewRequest): Promise<Reserved> {
   const { scope, base, phase, decision, cleanBaseMerge = () => undefined, quietCommit = () => undefined, capturedBy = "author", lock, lockBudget, now } = request;
   const from = request.from ?? base;
-  const permit = { limits: request.limits, mode: request.mode, lastRead: request.lastRead };
+  const permit = { external: request.external, limits: request.limits, mode: request.mode, lastRead: request.lastRead };
   if (!["full", "fixes", "final"].includes(scope)) throw new Error("Review scope must be full, fixes, or final");
   if (phase !== undefined && scope !== "final") throw new Error("--phase applies only to final reads");
   if (base !== undefined && !sha.test(base)) throw new Error("Review base needs a full commit SHA");
@@ -545,7 +571,7 @@ export function requireRoundChoice(answer: HeardAnswer, ref: PrRef) {
 }
 
 type RoundDecision = { decision?: Decision; recorded?: undefined } | { decision: DecisionMark; recorded: true };
-export type Reservation = ProofIdentity & { panel?: boolean; round: number | "final"; scope: string; base?: string; from?: string; forkBase?: string; prAdded?: number; antiOverengineering?: true; pastBudget?: boolean; confirmation?: unknown; closing?: unknown; capturedBy?: CapturedBy; reviewer?: string; lastFailure?: string; malformed?: true; unreadable?: true } & RoundDecision;
+export type Reservation = ProofIdentity & { panel?: boolean; round: number | "final"; scope: string; base?: string; from?: string; forkBase?: string; prAdded?: number; antiOverengineering?: true; pastBudget?: boolean; confirmation?: unknown; closing?: unknown; council?: Council; capturedBy?: CapturedBy; reviewer?: string; lastFailure?: string; malformed?: true; unreadable?: true } & RoundDecision;
 
 export const readReservation = (directory: string) => readJson<Reservation | undefined>(join(directory, "round.json"), undefined);
 
@@ -687,7 +713,7 @@ export async function finishReview(home: string, identity: ProofIdentity, round:
   const bytes = await readFile(findings);
   if (!bytes.toString().trim()) throw new Error(`${findings} is empty. Save the reviewer's findings, or "No findings." when it found none`);
   const directory = await roundDirectory(home, identity, round);
-  if ((await requireReservation(directory)).closing === true) throw new Error(`Round ${round} is mode full's closing read, and only hedge captures its reviewer's answer. Run hedge proof review --scope final again on its commit`);
+  if ((await requireReservation(directory)).closing === true) throw new Error(`Round ${round} is a closing read, and only hedge captures its reviewers' answers. Run hedge proof review --scope final again on its commit`);
   if (await panelOutcome(directory) !== "none") throw new Error(`Round ${round} is a panel round, and Hedge saves its findings once every lens is done. Rerun its failed lenses with hedge proof review, or wait for the running ones with hedge proof review --wait. For a PR that the user's rules exempt from the swarm, record hedge proof gap --kind panel --reason <the exception> instead`);
   await storeFindings(directory, identity, round, bytes, reviewer.trim(), "author");
   return directory;
@@ -1132,6 +1158,10 @@ async function finishedReviewsIn(reviews: string, purpose: ReviewPurpose = "cove
     const reservation = await readReservation(directory);
     if (!reservation || reservation.unreadable) continue;
     const hedgeCaptured = reservation.capturedBy === "hedge";
+    if (reservation.council) {
+      const votes = reservation.council.approved;
+      if (!hedgeCaptured || votes?.length !== 2 || votes[0] === votes[1] || reservation.reviewer !== votes.join(", ")) continue;
+    }
     if (purpose === "coverage" && reservation.confirmation === true && (!hedgeCaptured || typeof reservation.reviewer !== "string" || !reservation.reviewer.trim() || !(await savedFindings(directory))?.trim())) continue;
     const findings = await stat(join(directory, "findings.md"), { bigint: true }).catch(() => undefined);
     const panel = await panelOutcome(directory);

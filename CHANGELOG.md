@@ -159,22 +159,17 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 - Job launchers now set `HEDGE_JOB=1`, so a scheduled `hedge` command does
   not count as someone using Hedge. Services restart once to pick it up.
 
-### Mode full ends a spent review cap without the user
+### Auto and Full check a blocker fix at the review cap
 
-- In mode full, a pull request whose review cap is spent while its latest
-  read found blockers gets one closing read. Fix each blocker with a test in
-  a local commit, answer each blocker `fixed` or `rejected`, and run
-  `hedge proof review --scope final` on that commit before you push it. The
-  push then carries the read.
-- Only a final read that hedge runs takes it, never `review-start` or a
-  panel. It counts against the budget and never refills: a dropped closing
-  read, or one under another spelling of the repository, spends it. One
-  that gave no answer runs again on the same commit. Only a thread in mode
-  full runs it, and only hedge captures its answer.
-- Past the closing read, or when it does not apply, the refusal in mode full
-  says how to end the pull request without the user: close it with a
-  follow-up issue that says to reopen it. It no longer prints the review-round card. Modes
-  auto and supervised do not change.
+- Auto and Full share one closing read per PR. It can check a blocker from
+  the last read or an unresolved review bot finding on the last clean head.
+  Commit the fix and regression test on the original branch, then run
+  `hedge proof review --scope final --base <last-reviewed-sha>` before pushing.
+- Two independent reviewers must verify the blocker, test and whole patch.
+  A missing answer can retry on the same commit with unchanged evidence.
+  A refusal spends the attempt. Auto holds the PR and reports the blocker.
+  Full closes the PR and files a follow-up to reopen it. Supervised keeps
+  its current rules.
 
 ### `scripts/proof-eval.ts` grades each blocking item with a model
 

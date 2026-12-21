@@ -32,6 +32,9 @@ import { readCriticalPaths } from "./proof-judge.ts";
 import { previewJudge, finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
 import { githubApi, githubGateIO, mergeQuestionLines, type OpenGap, type GateIO, type Pull } from "./merge-card-question.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
+import { ghThrough } from "./gh.ts";
+import { closingFindings } from "./pr-threads.ts";
+import { checkClosingFix } from "./closing-review.ts";
 import { anchorCheck } from "./finding-anchors.ts";
 import { answeredLevel, antiOverengineeringLens, dangerOf, levelCardChoice, levelDecisionOf, lensesOf, levelLine, levelName, levelPrompt, levelQuestion, levelValue, effectiveLevel, rebloatWarning, splitHintLines, type Level, type ReviewLevel } from "./review-level.ts";
 import { reviewRules } from "./review-rules.ts";
@@ -66,18 +69,20 @@ high, round 1 included, whoever set the level. ${dangerHelp} Every read counts, 
 and the cap is checked on every new reservation; a retry of a reserved read reuses its slot. Every spelling of the
 repository reads and writes the PR's one set of review records; a dropped read and a final read of a merge of the base
 that resolved a conflict count for nothing. Reads that a Hedge engine without the cap left on a PR count for nothing:
-the PR's first read under the cap frees them once, and every read after it counts. No agent read runs past the cap. At the cap, revert the unread production
-commits, list each open non-blocking major under "## Known issues" and answer it "<n>. known: <why>"; an open blocker
-holds the merge.
+the PR's first read under the cap frees them once, and every read after it counts. At the cap, first check whether the
+closing read applies. Otherwise revert unread production commits and list eligible non-blocking majors under
+"## Known issues". An open blocker holds the merge.
 Before the last read under the cap, hedge fetches the base and refuses the read while the base has commits since the PR's
 merge base that change files the PR changes, so that a merge of the base happens while a read is left to cover it. Merge
 the base into the PR first, or pass --allow-base-drift to spend the read without the merge.
-Mode full alone gets one closing read past the cap: a final read that hedge runs, never review-start or a panel, when the
-latest read of the PR found a blocker, answers every blocker fixed or rejected, and fixes at least one. Run it on the
-unpushed fix commit, then push the reviewed commit. It counts, and a dropped closing read, or one under another spelling
-of the repository, spends it too; one that gave no answer runs again on the same commit. Past it, hedge prints how to end
-the PR without the user: close it with a follow-up issue that reopens it.
-Only the user's --override runs a read past the cap, or a later round with --scope full: in mode supervised, when hedge
+Auto and Full share one closing read per PR, including existing PRs. Answer each blocker from the last read with
+hedge proof respond (fixed or rejected, at least one fixed). After a clean read, an unresolved review bot finding
+on that exact GitHub head can also qualify. Commit the fix and regression test locally. Before pushing, run
+hedge proof review --scope final --base <last-reviewed-sha>. Both independent reviewers must verify the blocker,
+test and entire patch. Only Hedge captures the verdicts. A dropped read or another repository spelling still
+spends the attempt. Retry a missing answer only on the same commit with unchanged evidence. If a blocker remains,
+Auto holds the PR and reports it. Full closes it and files a follow-up to reopen it.
+Only the user's --override runs another ordinary read past the cap, or a later round with --scope full: in mode supervised, when hedge
 proof asks for it, ask the question it prints with your question tool, with the options "Run one more round" and
 "Stop here"; in mode auto and mode full, never solicit that card, and confirm it with your question tool only when the
 user asks for another round, without switching modes. Use the question hedge proof prints when it prints one; otherwise
@@ -809,6 +814,12 @@ async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: F
   const { print, home, cwd, env, run } = context;
   const limit = numberSetting("pull-requests.reviewTimeoutMinutes", env) * 60_000;
   const from = reserved.from!;
+  const reservation = await requireReservation(reserved.directory);
+  if (reservation.council) {
+    const { diff, files } = reviewRange(run, from, head.commit, from);
+    await checkClosingFix({ directory: reserved.directory, id: reserved.id, head, author, home, env, cwd: topLevel(run) ?? cwd, limit, diff, files, mode: async () => (await context.modes(head.repository)).mode, external: (base) => closingFindings(head, base, ghThrough(run)) }, reservation.council);
+    return printSavedReview(reserved, context);
+  }
   const { files, leftOut, diff } = reviewRange(run, from, head.commit, mergeBase(head, run));
   const diffFile = join(reserved.directory, "diff.patch");
   const records = await reviewRecords(home, head);
@@ -885,7 +896,7 @@ async function reserveRound(options: Map<string, string>, head: ProofIdentity, c
   const now = context.now ?? (() => new Date());
   const dropUnanswered = (directory: string) => roundStep(directory, context, () => dropFinalRead(directory, head, now()));
   const emptyRange = (start: string) => rangeIsEmpty(context.run, start, head.commit, mergeBase(head, context.run));
-  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, ...prAdded !== undefined ? { prAdded } : {}, ...antiOverengineering ? { antiOverengineering } : {}, ...beforeReserve ? { beforeReserve } : {}, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {}, ...level.danger ? { danger: level.danger } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), firstFinalRead: () => requireMutationSweep(context.home, head, context.run, context.env, pull?.body), lastRead: async () => { if (!options.has(allowBaseDrift)) requireSettledBase(head, context.run); }, quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), sameTree: sameTreeIn(context.run), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
+  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, ...prAdded !== undefined ? { prAdded } : {}, ...antiOverengineering ? { antiOverengineering } : {}, ...beforeReserve ? { beforeReserve } : {}, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, external: (base) => closingFindings(head, base, ghThrough(context.run)), limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {}, ...level.danger ? { danger: level.danger } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), firstFinalRead: () => requireMutationSweep(context.home, head, context.run, context.env, pull?.body), lastRead: async () => { if (!options.has(allowBaseDrift)) requireSettledBase(head, context.run); }, quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), sameTree: sameTreeIn(context.run), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
   return { ...reserved, scope, base, from: reserved.from ?? from, phase: options.get("--phase") };
 }
 
@@ -995,8 +1006,12 @@ async function unrecordedRound(options: Map<string, string>, head: ProofIdentity
 }
 
 function requireSameRequest({ reservation, directory }: { reservation: Reservation; directory: string }, options: Map<string, string>, run: Run) {
-  if (!reservation.decision || reservation.recorded) return;
+  if (!reservation.closing && (!reservation.decision || reservation.recorded)) return;
   const reserved = reservedOptions(reservation);
+  if (reservation.closing) {
+    if (reserved !== requestedOptions(options, reservation, run)) throw new Error(`Retry the closing read with ${reserved} on the same commit.`);
+    return;
+  }
   if (reserved !== requestedOptions(options, reservation, run)) throw new Error(`Review round ${basename(directory)} at this HEAD is reserved with ${reserved}, and its decision is not recorded yet. Run its command again with ${reserved} to record it, or remove ${directory} to drop it`);
 }
 

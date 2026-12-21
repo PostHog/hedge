@@ -143,3 +143,42 @@ async function resolveAnswered(threads: Thread[], gh: Gh): Promise<string[]> {
   }
   return lines;
 }
+
+const closingQuery = `query($owner: String!, $repo: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
+    headRefOid state reviewThreads(first: 50, after: $after) {
+      pageInfo { hasNextPage endCursor }
+      nodes { isResolved isOutdated path comments(first: 1) { nodes {
+        author { __typename login } originalCommit { oid } body url
+      } } }
+    }
+  } }
+}`;
+
+type ClosingThread = {
+  isResolved: boolean;
+  isOutdated: boolean;
+  path: string;
+  comments: { nodes: { author: Author; originalCommit: { oid: string } | null; body: string; url: string }[] };
+};
+
+export async function closingFindings({ repository, pr }: { repository: string; pr: number }, base: string, gh: Gh) {
+  const [owner, repo] = repository.split("/");
+  const findings: string[] = [];
+  let after: string | null = null;
+  do {
+    const result = await graphql(gh, closingQuery, ["-f", `owner=${owner}`, "-f", `repo=${repo}`, "-F", `number=${pr}`], after);
+    const pull = result.data?.repository?.pullRequest;
+    if (result.errors || !pull) throw new Error("Could not check external review threads. Retry before spending the closing read.");
+    if (pull.state !== "OPEN" || pull.headRefOid !== base) return;
+    const page: Page<ClosingThread> = pull.reviewThreads;
+    for (const thread of page.nodes) {
+      if (thread.isResolved !== false || thread.isOutdated !== false) continue;
+      const first = thread.comments.nodes[0];
+      if (first?.author?.__typename !== "Bot" || !knownBots.has(first.author.login) || first.originalCommit?.oid !== base || !first.body.trim()) continue;
+      findings.push(`${thread.path} ${first.url} ${first.body}`);
+    }
+    after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
+  } while (after);
+  return findings.length ? JSON.stringify(findings) : undefined;
+}
