@@ -17,7 +17,7 @@ import { devboxQuestion, devboxSteps, hubSteps, overSsh, profileForBox, type Dev
 import { preflight } from "./preflight.ts";
 import { doneScreen, finalCheck, firstPrompt, repoName, runsByItself } from "./done.ts";
 import { readTimings, usableSeconds } from "../commands/triage-record.ts";
-import { existingProfile, fetchOrigin, profileSteps, refuseLinks, saveSettings, takeFetched } from "./profile.ts";
+import { existingProfile, fetchOrigin, profileSteps, protectConfiguredProfile, refuseLinks, saveSettings, takeFetched } from "./profile.ts";
 import { runSteps, type Step } from "./runner.ts";
 import { chatgptSignIn, claudeSignIn, githubSignIn, memberSources, teamSources } from "./signins.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
@@ -68,6 +68,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const unfinished = Boolean(machine.setup?.done.length) && !checked(machine.setup?.done);
   const box: Machine = { ...realMachine, ...options.machine };
   if (machine.profileDir) {
+    await protectConfiguredProfile(box, machine.profileDir);
     await fastForward(box, options.home, machine.profileDir, terminal.print);
     refuseLinks(machine.profileDir, `Your profile in ${machine.profileDir}`);
   }

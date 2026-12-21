@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadPacks } from "../pack/manifest.ts";
 import type { FetchedSource, PackSetting, SourceRef } from "../pack/types.ts";
@@ -25,6 +25,36 @@ const teamSetup = (home: string, args: string[], replies: string[] = [], options
 const ownerLine = "  --set base.profileOwner=<org|own>   Where should your profile repo live?";
 
 describe("hedge setup asks where the profile repo goes when a team pack keeps profiles in its org", () => {
+  test.each(["existing machine", "fresh machine", "legacy profile"])("protects a signed owner profile automatically during setup (%s)", async (where) => {
+    const home = temp.make("home-");
+    const args = ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"];
+    expect((await teamSetup(home, args)).code).toBe(0);
+    const bare = githubRepo(home, where === "legacy profile" ? "acme/fleet-profile-nora" : "acme/nora-hedge");
+    if (where === "legacy profile") renameSync(githubRepo(home, "acme/nora-hedge"), bare);
+    const rule = join(bare, "protection.json");
+    rmSync(rule);
+    if (where !== "existing machine") {
+      rmSync(join(home, ".config/hedge"), { recursive: true });
+      rmSync(profilePath(home), { recursive: true });
+    }
+    const result = await teamSetup(home, args);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(readFileSync(rule, "utf8")).pushAllowances.nodes).toEqual([{ actor: { id: "owner" } }]);
+    expect((await teamSetup(home, args)).code).toBe(0);
+  });
+
+  test.each(["another-user", "unsigned"])("refuses to protect or use a profile without a valid owner signature (%s)", async (signer) => {
+    const home = temp.make("home-");
+    const args = ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"];
+    expect((await teamSetup(home, args)).code).toBe(0);
+    const bare = githubRepo(home, "acme/nora-hedge");
+    rmSync(join(bare, "protection.json"));
+    writeFileSync(join(bare, "signer"), signer);
+    const result = await teamSetup(home, args);
+    expect(result.code).toBe(1);
+    expect(existsSync(join(bare, "protection.json"))).toBe(false);
+  });
+
   test.each(["unprotected", "another creator", "extra writer"])("leaves an org profile untouched before reading its answers (%s)", async (reason) => {
     const home = temp.make("home-");
     const repo = githubRepo(home, "acme/nora-hedge");
@@ -73,7 +103,7 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
 
     const rerun = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=own"]);
     expect(rerun.code).toBe(1);
-    expect(rerun.output).toContain(`hedge: ${profilePath(home)} is a clone of acme/nora-hedge, not nora/nora-hedge. Move it away or point its origin at nora/nora-hedge, then run hedge setup again.`);
+    expect(rerun.output).toContain("GitHub could not read branch protection for acme/nora-hedge");
     expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
   });
 

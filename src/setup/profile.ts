@@ -212,7 +212,7 @@ async function lookUp(machine: Machine, home: string, packs: PackManifest[], pic
   const located = await locate(machine, home, packs, picked, current);
   const { found, personal, login, dir } = located;
   if (found && !same(found, personal)) await requirePrivate(machine, found);
-  if (found) await checkout(machine, home, dir, found, current ? undefined : await orgProfile(machine, found, login));
+  if (found) await checkout(machine, home, dir, found, await orgProfile(machine, found, login));
   const movable = found !== undefined && same(owner(found), login) && !found.toLowerCase().endsWith(`/${legacyProfileRepoName}`);
   return { ...located, movable };
 }
@@ -515,15 +515,23 @@ async function refuseOtherClone(machine: Machine, dir: string, repo: string) {
   if (other !== undefined) throw new Error(`${dir} is a clone of ${other ? (githubRepoOf(other) ?? "another remote") : "nothing"}, not ${repo}. Move it away or point its origin at ${repo}, then run hedge setup again.`);
 }
 
+async function checkBranch(machine: Machine, dir: string, repo: string, protectedBranch?: string) {
+  if (!protectedBranch) return;
+  const target = await saveTarget(machine, dir);
+  if (target.remoteRef.replace(/^refs\/heads\//, "") !== protectedBranch) throw new Error(`Use the protected branch ${protectedBranch} of ${repo} for your profile.`);
+}
+
+export async function protectConfiguredProfile(machine: Machine, dir: string) {
+  const repo = await githubOrigin(machine, dir);
+  if (!repo) return;
+  const login = await github(machine).login();
+  await checkBranch(machine, dir, repo, await orgProfile(machine, repo, login));
+}
+
 async function checkout(machine: Machine, home: string, dir: string, repo: string, protectedBranch?: string) {
-  const checkBranch = async () => {
-    if (!protectedBranch) return;
-    const target = await saveTarget(machine, dir);
-    if (target.remoteRef.replace(/^refs\/heads\//, "") !== protectedBranch) throw new Error(`Use the protected branch ${protectedBranch} of ${repo} for your profile.`);
-  };
   if (existsSync(join(dir, ".git"))) {
     await refuseOtherClone(machine, dir, repo);
-    await checkBranch();
+    await checkBranch(machine, dir, repo, protectedBranch);
     if (await takeOrigin(machine, home, dir)) throw new Error(`${bothChanged(dir, repo)} Move ${dir} away, then run hedge setup again: it clones ${repo} and saves your answers on top.`);
     return refuseLinks(dir, repo);
   }
@@ -531,7 +539,7 @@ async function checkout(machine: Machine, home: string, dir: string, repo: strin
   await mkdir(join(dir, ".."), { recursive: true });
   const cloned = await machine.exec(["git", "clone", "-q", `https://github.com/${repo}.git`, dir]);
   if (cloned.code !== 0) throw new Error(`could not clone ${repo}: ${lastLine(cloned.output)}`);
-  await checkBranch();
+  await checkBranch(machine, dir, repo, protectedBranch);
   refuseLinks(dir, repo);
 }
 

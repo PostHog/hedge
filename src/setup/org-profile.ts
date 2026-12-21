@@ -3,7 +3,10 @@ import type { Machine } from "./commands.ts";
 const inspect = `query($owner:String!,$name:String!){
   viewer{id login}
   repository(owner:$owner,name:$name){
-    id nameWithOwner visibility viewerPermission isEmpty defaultBranchRef{name branchProtectionRule{...rule}}
+    id nameWithOwner visibility viewerPermission isEmpty defaultBranchRef{
+      name branchProtectionRule{...rule}
+      target{... on Commit{oid signature{isValid signer{id}} tree{entries{name type}}}}
+    }
     branchProtectionRules(first:1){totalCount nodes{...rule}}
   }
 }
@@ -15,7 +18,7 @@ fragment rule on BranchProtectionRule{
 const protect = `mutation($repo:ID!,$user:ID!){
   createBranchProtectionRule(input:{
     repositoryId:$repo,pattern:"main",restrictsPushes:true,pushActorIds:[$user],
-    isAdminEnforced:true,blocksCreations:true,allowsForcePushes:false,allowsDeletions:false
+    isAdminEnforced:true,blocksCreations:true,allowsForcePushes:false,allowsDeletions:false,requiresApprovingReviews:false
   }){branchProtectionRule{id}}
 }`;
 
@@ -29,7 +32,10 @@ type Policy = {
   viewer: { id: string; login: string };
   repository: {
     id: string; nameWithOwner: string; visibility: string; viewerPermission: string;
-    isEmpty: boolean; defaultBranchRef: { name: string; branchProtectionRule: Rule | null } | null;
+    isEmpty: boolean; defaultBranchRef: {
+      name: string; branchProtectionRule: Rule | null;
+      target: { oid: string; signature: { isValid: boolean; signer: { id: string } | null } | null; tree: { entries: { name: string; type: string }[] } };
+    } | null;
     branchProtectionRules: { totalCount: number; nodes: Rule[] };
   };
 };
@@ -55,11 +61,19 @@ export async function orgProfile(machine: Pick<Machine, "exec">, repo: string, l
     return { viewer, repository };
   };
   const { viewer, repository } = await read();
-  if (create) {
-    if (!repository.isEmpty || repository.branchProtectionRules.totalCount !== 0) throw stop;
+  const head = repository.defaultBranchRef;
+  const tip = head?.target;
+  const user = login.toLowerCase();
+  const named = [`${user}-hedge`, `hedge-profile-${user}`, `fleet-profile-${user}`].includes(name!.toLowerCase());
+  const migrate = named && head?.name === "main" && tip?.oid && tip.signature?.isValid && tip.signature.signer?.id === viewer.id
+    && tip.tree.entries.some((entry) => entry.type === "blob" && ["hedge.json", "fleet.json"].includes(entry.name));
+  if (create && (!repository.isEmpty || repository.branchProtectionRules.totalCount !== 0)) throw stop;
+  const install = create || (migrate && repository.branchProtectionRules.totalCount === 0);
+  if (install) {
     await github(protect, { repo: repository.id, user: viewer.id });
   }
-  const checked = create ? (await read()).repository : repository;
+  const checked = install ? (await read()).repository : repository;
+  if (install && (checked.defaultBranchRef?.target.oid !== tip?.oid || checked.defaultBranchRef?.name !== head?.name)) throw stop;
   const rules = checked.branchProtectionRules;
   const branch = checked.defaultBranchRef?.name ?? "main";
   const rule = checked.defaultBranchRef ? checked.defaultBranchRef.branchProtectionRule : rules.totalCount === 1 && rules.nodes[0];

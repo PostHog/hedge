@@ -449,11 +449,16 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
         const repo = `${variables.owner}/${variables.name}`;
         const bare = githubRepo(home, repo);
         const file = join(bare, "protection.json");
+        if (!existsSync(bare)) return result(false, "Not Found");
         const nodes = existsSync(file) ? [JSON.parse(readFileSync(file, "utf8"))] : [];
         const name = readFileSync(join(bare, "HEAD"), "utf8").trim().replace("ref: refs/heads/", "");
         const isEmpty = !existsSync(join(bare, "refs/heads", name));
+        const signer = existsSync(join(bare, "signer")) ? readFileSync(join(bare, "signer"), "utf8") : "owner";
         const repository = { id: repo, nameWithOwner: repo, visibility: "PRIVATE", viewerPermission: "ADMIN", isEmpty,
-          defaultBranchRef: isEmpty ? null : { name, branchProtectionRule: nodes[0] ?? null }, branchProtectionRules: { totalCount: nodes.length, nodes } };
+          defaultBranchRef: isEmpty ? null : { name, branchProtectionRule: nodes[0] ?? null, target: {
+            oid: readFileSync(join(bare, "refs/heads", name), "utf8").trim(), tree: { entries: [{ name: variables.name.startsWith("fleet-profile-") ? "fleet.json" : "hedge.json", type: "blob" }] },
+            signature: signer === "unsigned" ? null : { isValid: true, signer: { id: signer } },
+          } }, branchProtectionRules: { totalCount: nodes.length, nodes } };
         return result(true, JSON.stringify({ data: { viewer: { id: "owner", login: "nora" }, repository } }));
       }
       if (line === "gh api user --jq .id") return result(true, "1\n");
