@@ -209,8 +209,8 @@ describe("the package age workflow", () => {
     expect(existsSync(other.yaml)).toBe(true);
   });
 
-  test("skipping pnpm leaves personal, mixed, empty and edited files alone even on undo", () => {
-    for (const text of ["ignoreScripts: true\n", "ignoreScripts: true\nminimumReleaseAge: 4320 # Hedge package-age\n", "", "minimumReleaseAge: 4320\n", "minimumReleaseAge: 30 # Hedge package-age\n"]) {
+  test("skipping pnpm leaves personal, empty and edited files alone even on undo", () => {
+    for (const text of ["ignoreScripts: true\n", "", "minimumReleaseAge: 4320\n", "minimumReleaseAge: 30 # Hedge package-age\n"]) {
       const { run, yaml } = macHome();
       write(yaml, text);
       expect(run("--skip-pnpm")).toBe(0);
@@ -221,6 +221,23 @@ describe("the package age workflow", () => {
       expect(readFileSync(yaml, "utf8")).toBe(text);
       expect(readdirSync(dirname(yaml))).toEqual(["config.yaml"]);
     }
+  });
+
+  test("skipping keeps a mixed file intact until the workflow is turned off", () => {
+    const { run, yaml, toml } = macHome();
+    const personal = "ignoreScripts: true\n";
+    write(yaml, personal);
+    write(toml, "[install]\nminimumReleaseAge = 0\n");
+    expect(run()).toBe(0);
+    const mixed = readFileSync(yaml, "utf8");
+    expect(mixed).toContain("# Hedge package-age");
+    expect(run("--skip-pnpm")).toBe(0);
+    expect(run()).toBe(0);
+    expect(readFileSync(yaml, "utf8")).toBe(mixed);
+    expect(run("--left")).toBe(0);
+    expect(run("--undo")).toBe(0);
+    expect(run("--left")).toBe(1);
+    expect(readFileSync(yaml, "utf8")).toBe(personal);
   });
 
   test("skipping pnpm never moves a symlink to a matching file", () => {

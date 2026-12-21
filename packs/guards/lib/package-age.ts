@@ -108,6 +108,22 @@ export function packageAgeCommand(args: string[], inputs: PackageAgeInputs): num
   if (mac) flags.push("--skip-pnpm", "--include-pnpm");
   if (args.length > 1 || (action !== undefined && !flags.includes(action))) throw new Error(`usage: hedge package-age [${flags.join("|")}]`);
 
+  const configs = [pnpm(inputs), bun(inputs)];
+  if (action === "--left") {
+    try {
+      const owned = configs.map((config) => removeAge(config, false));
+      return owned.includes(undefined) ? cannotTell : owned.includes(true) ? 0 : 1;
+    } catch { return cannotTell; }
+  }
+  if (action === "--undo") {
+    for (const config of configs) {
+      const removed = removeAge(config, true);
+      if (removed === undefined) return cannotTell;
+      if (removed) inputs.print(`Removed the Hedge minimum release age from ${config.path}.`);
+    }
+    return 0;
+  }
+
   const skip = join(inputs.home, ".config/hedge/skip-pnpm-package-age");
   const marker = mac ? lstatSync(skip, { throwIfNoEntry: false }) : undefined;
   if (marker && !marker.isDirectory()) throw new Error(`Expected a directory at ${skip}.`);
@@ -127,22 +143,7 @@ export function packageAgeCommand(args: string[], inputs: PackageAgeInputs): num
     inputs.print("Hedge will manage pnpm again the next time the package-age workflow runs.");
     return 0;
   }
-  const configs = marker ? [bun(inputs)] : [pnpm(inputs), bun(inputs)];
-  if (action === "--left") {
-    try {
-      const owned = configs.map((config) => removeAge(config, false));
-      return owned.includes(undefined) ? cannotTell : owned.includes(true) ? 0 : 1;
-    } catch { return cannotTell; }
-  }
-  if (action === "--undo") {
-    for (const config of configs) {
-      const removed = removeAge(config, true);
-      if (removed === undefined) return cannotTell;
-      if (removed) inputs.print(`Removed the Hedge minimum release age from ${config.path}.`);
-    }
-    return 0;
-  }
-  const verdicts = configs.map(judge);
+  const verdicts = (marker ? [bun(inputs)] : configs).map(judge);
   if (action === "--check") return verdicts.every((verdict) => verdict.state === "set") ? 0 : 1;
   const unsafe = verdicts.filter(({ state }) => state === "unsafe");
   if (unsafe.length) {

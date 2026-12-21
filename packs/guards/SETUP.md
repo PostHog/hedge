@@ -27,6 +27,8 @@ start off. Ask with your question tool, in one call:
     `hedge-backup-*` folder beside it only if the file contains exactly the
     line Hedge wrote. It leaves personal files and links in place. If the
     sandbox blocks one of those files, pnpm can still fail.
+    Turning off the whole workflow still removes unchanged Hedge entries
+    from both tools, including a Hedge line in a personal pnpm file.
     Run `hedge package-age --include-pnpm` to manage pnpm again on the next
     run of the workflow. Hedge keeps the backup.
 - **Their first name**, for the refusal message. Add
