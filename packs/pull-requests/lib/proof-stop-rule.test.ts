@@ -63,6 +63,13 @@ test("a fixed Anti-Overengineering major cut stops the ordinary loop while still
 
   await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).rejects.toThrow(stops);
   expect((await pr.hedge("review-start", "--scope", "final", "--base", reviewed)).code).toBe(0);
+
+  const bugPr = await checkout();
+  const bugReviewed = await firstRound(bugPr, [
+    "- feature.ts:2 | major | Anti-Overengineering | null input -> crash | guard null | anchor: greet 1",
+  ], ["1. fixed: guarded null input"]);
+  await bugPr.commit("feature.ts", lines(11, "greet"));
+  expect((await bugPr.hedge("review-start", "--scope", "fixes", "--base", bugReviewed)).code).toBe(0);
 });
 
 test("past 1.5 times the production lines of the first review, the next round runs, and the end table still shows the growth", async () => {
