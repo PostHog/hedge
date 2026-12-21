@@ -599,9 +599,9 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
       }
       const sent = await slack(method, call.args, budget.signal);
       if (!sent.ok && sent.error === "ratelimited") {
-        const delay = retrySecondsOf(sent.retryAfter, onRateLimit ? Infinity : undefined) * 1000;
-        dmBlockedUntil[method] = Math.max(dmBlockedUntil[method], monotonic() + Math.min(delay, shortcutLimits.pendingMs));
-        if (delay <= shortcutLimits.pendingMs) onRateLimit?.();
+        const delay = retrySecondsOf(sent.retryAfter, method === "chat.update" ? Infinity : undefined) * 1000;
+        dmBlockedUntil[method] = Math.max(dmBlockedUntil[method], monotonic() + delay);
+        onRateLimit?.();
         counts.add("slackRateLimited");
       }
       if (!sent.ok && !mayHaveSent(sent) && sent.error !== "budget" && call.nonce) drop(call.nonce);

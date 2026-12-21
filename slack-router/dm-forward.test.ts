@@ -420,6 +420,47 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
     await flush(one, hub);
   });
 
+  test.each([300, 2_100])("later picker edits respect a %i second cooldown after a retry", async (seconds) => {
+    const one = await setup();
+    const settings = { ...person, writes: true, shortcuts: true, forwardStarts: true };
+    const { hub } = await connectPairedHub(one, settings);
+    const start = async (ts: string) => {
+      const { post, buttonValue } = await forward(one);
+      const actions = buttonsOf(post).filter((button) => button.action_id === "hedge_dm_forward_start");
+      const container = { type: "message", message_ts: ts, channel_id: dmChannel };
+      return () => one.slack.interact(dmForwardClick(team, person.user, buttonValue, { trigger_id: freshTrigger(), actions, container }));
+    };
+    const first = await start("1700000001.000200");
+    one.slackApi.answerBot("chat.update", {}, 429, { "retry-after": "3" });
+    one.slackApi.answerBot("chat.update", {}, 429, { "retry-after": String(seconds) });
+    await arrivedAfter(one, first, "chat.update");
+    expect((await hub.nextOf("event")).event).toMatchObject({ target: "new" });
+    await arrivedAfter(one, async () => one.clock.advance(3_000), "chat.update");
+    expect(one.slackApi.statusesOf("chat.update")).toEqual([429, 429]);
+
+    const second = await start("1700000002.000200");
+    await second();
+    expect((await hub.nextOf("event")).event).toMatchObject({ target: "new" });
+    await flush(one, hub);
+    await hub.close();
+    const refusedAt = one.clock.monotonic();
+    const expectNoEditAt = async (ms: number) => {
+      one.clock.advance(refusedAt + ms - one.clock.monotonic());
+      await first();
+      expect(updatesOf(one)).toHaveLength(2);
+    };
+    await expectNoEditAt(120_000);
+    if (seconds > 1_800) {
+      await expectNoEditAt(1_800_000);
+      await expectNoEditAt(seconds * 1000);
+    } else {
+      await expectNoEditAt(seconds * 1000 - 1);
+      await arrivedAfter(one, async () => one.clock.advance(1), "chat.update");
+      expect(updatesOf(one).map((edit) => edit.ts)).toEqual(["1700000001.000200", "1700000001.000200", "1700000002.000200"]);
+    }
+    expect(postsOf(one)).toHaveLength(2);
+  });
+
   test.each([false, true])("a second rate limit leaves the private start notice and no third edit (expired delivery: %p)", async (expired) => {
     const one = await setup();
     const settings = { ...person, generation: 1, writes: true, shortcuts: true, forwardStarts: true };
