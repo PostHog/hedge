@@ -52,13 +52,13 @@ test("a merge card that names the PR as a bare owner/repo#n, answered Merge and 
   expect(await merges()).toBe(true);
 });
 
-test("a Merge an older engine recorded without the merge-card condition counts at its head, and only there", async () => {
+test("a Merge an older engine recorded without the merge-card condition cannot authorize a merge", async () => {
   const { pr, head } = await gated();
   const legacy = (id: string, question: string, message: string): LedgerEvent => ({ type: "decide", decision: { id, at: "2026-10-25T12:00:00.000Z", class: "merge", mark: "👤", question, answer: `2026-10-25 "Merge"`, scope: { prs: [ref] }, where: { thread: "thread-1", message, machine: "box" } } });
   appendFileSync(ledgerPath(pr.home), `${JSON.stringify(legacy("d-37c68807", `Merge ${ref} at ${"c".repeat(40)}?`, "request-9:0"))}\n`);
   expect(await hooks(pr, head).merges()).toBe(false);
   appendFileSync(ledgerPath(pr.home), `${JSON.stringify(legacy("d-37c68808", `Merge ${ref} at ${head}?`, "request-10:0"))}\n`);
-  expect(await hooks(pr, head).merges()).toBe(true);
+  expect(await hooks(pr, head).merges()).toBe(false);
 });
 
 test("the merge card counts with the PR as a Markdown link or its URL, and a card with more in its question is refused before the user sees it", async () => {
@@ -113,6 +113,7 @@ test("when the user's gaps are all that hold the gate, it prints one card whose 
   await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
   const held = await pr.hedge("gate").catch((error: Error) => ({ code: 1, output: error.message }));
   const card = printedCard(held.output);
+  expect(held.output.trimEnd().split("\n").at(-1)).toStartWith("gate: fail (exit 3):");
   expect(held.output).toContain("gaps the card accepts: prod-shape: No production read access");
   expect(card).toStartWith(`Merge ${link} at ${head}? It accepts the prod-shape `);
   pr.clock.now = new Date("2026-10-25T12:05:00Z");
@@ -375,7 +376,10 @@ test("a later Keep it open withdraws the gaps of an earlier Merge on the card wi
   pr.choose("Merge", card);
   pr.clock.now = new Date("2026-10-25T12:06:00Z");
   pr.choose("Keep it open", card);
-  await recordMerge(pr);
+  const hold = /\[(d-[0-9a-f]+)\]/.exec((await recordMerge(pr)).output)?.[1];
   await recordMerge(pr, "--message", "request-1:0");
   expect((await pr.hedge("gate").catch((error: Error) => ({ code: 1, output: error.message }))).code).not.toBe(0);
+  const voided: LedgerEvent = { type: "void", id: hold!, at: "2026-10-25T12:07:00Z", reason: "older engine" };
+  appendFileSync(ledgerPath(pr.home), `${JSON.stringify(voided)}\n`);
+  expect(printedCard(await gateOutput(pr))).toBe(card);
 });

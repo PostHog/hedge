@@ -4,7 +4,7 @@ import { access, link, mkdir, readFile, readdir, rename, rm, stat, writeFile } f
 import { basename, dirname, extname, join } from "node:path";
 import { normalized, type HeardAnswer } from "./proof-answers.ts";
 import { choseOption, isRoundCardFor, mergeCardIn } from "./pr-card.ts";
-import { agentsAcceptance, covers, fold, keptOpen, keptOwed, live, mergeCardCondition, usersAcceptance, type Decision, type DecisionState, type Ledger, type Mark, type PrRef, type Tier } from "./decision-ledger.ts";
+import { agentsAcceptance, covers, fold, keptOwed, latestHold, live, mergeCardCondition, usersAcceptance, type Decision, type DecisionState, type Ledger, type Mark, type PrRef, type Tier } from "./decision-ledger.ts";
 import type { Family, Usage } from "./proof-models.ts";
 import { quietReason, type DeltaKind, type QuietStep, type SameTree } from "./proof-delta.ts";
 import { captureText, runnerCapture, type Capture } from "./proof-provenance.ts";
@@ -71,13 +71,13 @@ export function isScreenshot(path: string, bytes: Buffer): boolean {
 
 export const uiWalkRule = "A UI walk keeps only screenshots of the running app";
 
-const proofExtension = (source: string) => extname(source).toLowerCase() || ".txt";
-export const proofName = (source: string, bytes: Buffer) => createHash("sha256").update(bytes).digest("hex") + proofExtension(source);
+export const proofName = (source: string, bytes: Buffer) => createHash("sha256").update(bytes).digest("hex") + extname(source).toLowerCase();
 
 export async function saveProof(home: string, identity: ProofIdentity, source: string, kind?: string): Promise<string> {
   const bytes = await readFile(source);
   if (!bytes.length) throw new Error(`${source} is empty. Save the output that shows the behavior`);
-  if (!/^\.[a-z0-9]{1,10}$/.test(proofExtension(source))) throw new Error("Proof files need a simple file extension, or none");
+  const extension = extname(source).toLowerCase();
+  if (!/^\.[a-z0-9]{1,10}$/.test(extension)) throw new Error("Proof files need a simple file extension");
   if (kind === "ui-walk" && !isScreenshot(source, bytes)) throw new Error(uiWalkRule);
   const name = proofName(source, bytes);
   const directory = kind === undefined ? proofDirectory(home, identity) : join(proofDirectory(home, identity), evidenceKind(kind));
@@ -965,8 +965,8 @@ function cardAccepts(ledger: DecisionState[], identity: ProofIdentity, kind: str
   const answers = ledger.filter((decision) => live(decision) && decision.class === "merge" && decision.mark === "👤"
     && covers(decision, identity) && decision.scope.condition === mergeCardCondition(identity.commit));
   const ref = gapRef(kind, gap);
-  const lastKept = answers.filter((answer) => keptOpen(answer.answer)).map((answer) => answer.at).sort().at(-1);
-  return answers.findLast((answer) => (lastKept === undefined || answer.at > lastKept) && answer.at >= gap.recordedAt && mergeCardIn(answer.question, identity)?.gapRefs.includes(ref) === true);
+  const since = latestHold(ledger, identity)?.since ?? -Infinity;
+  return answers.findLast((answer) => Date.parse(answer.at) > since && answer.at >= gap.recordedAt && mergeCardIn(answer.question, identity)?.gapRefs.includes(ref) === true);
 }
 
 async function gapAcceptance(weigh: Weigh, gap: Gap | undefined, kind: GapKind): Promise<Weighed> {

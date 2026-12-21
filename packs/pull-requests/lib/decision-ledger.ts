@@ -169,6 +169,15 @@ export const refText = ({ repository, pr }: PrRef) => `${repository}#${pr}`;
 const sameRef = (a: PrRef, b: PrRef) => a.repository.toLowerCase() === b.repository.toLowerCase() && a.pr === b.pr;
 export const covers = (decision: Decision, ref: PrRef) => decision.scope.prs.some((text) => sameRef(prRef(text), ref));
 
+export function latestHold(decisions: DecisionState[], ref: PrRef) {
+  let hold: { id: string; since: number } | undefined;
+  for (const decision of decisions) {
+    const since = keptOpenSince(decision);
+    if (since !== undefined && since >= (hold?.since ?? -Infinity) && covers(decision, ref)) hold = { id: decision.id, since };
+  }
+  return hold;
+}
+
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 export function namesPr(question: string, { repository, pr }: PrRef) {

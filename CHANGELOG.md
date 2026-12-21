@@ -16,8 +16,8 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   same rule.
 - A merge answer recorded without `--condition '<head>: merge card'` now
   takes the head from the card. Before, it saved a plain merge decision that
-  the merge hook never counted, and the hook asked the user again. Such
-  decisions that older engines saved now count at the head their card named.
+  the merge hook never counted, and the hook asked the user again. The
+  hook still requires the saved condition, including for older decisions.
 - When only the user's gaps hold the gate, `hedge proof gate` prints one
   card, "Merge <PR> at <head>? It accepts the <kind> (<record>) gap.",
   and the gap reasons for the message before it. "Merge" approves that
@@ -29,8 +29,6 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   the merge hook takes the card only while those gaps alone hold the gate.
   A "Keep it open" answered later by time withdraws the card's gaps, as it
   holds the merge.
-- `hedge proof save` keeps a file without an extension, such as a
-  `Dockerfile`, as a `.txt` file. Before, it refused the file.
 - Without gitleaks, the local test run skips the privacy scan tests and
   prints why. CI installs gitleaks and runs them.
 - After a gate pass, the merge hook refuses a merge card that accepts a gap.

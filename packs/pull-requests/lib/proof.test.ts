@@ -301,8 +301,9 @@ test("saved evidence is kept by content under the commit, a UI walk keeps only s
   expect(statSync(saved[0]!).mode & 0o777).toBe(0o600);
   writeFileSync(join(pr.repository, "Dockerfile"), "FROM oven/bun\n");
   writeFileSync(join(pr.repository, "notes.tar-gz"), "archive\n");
-  expect((await pr.hedge("save", "--kind", "live-run", "Dockerfile")).output).toMatch(/\/[0-9a-f]{64}\.txt$/);
-  await expect(pr.hedge("save", "--kind", "live-run", "notes.tar-gz")).rejects.toThrow("Proof files need a simple file extension, or none");
+  for (const file of ["Dockerfile", "notes.tar-gz"]) {
+    await expect(pr.hedge("save", "--kind", "live-run", file)).rejects.toThrow("Proof files need a simple file extension");
+  }
   await expect(pr.hedge("save", "--kind", "ui-walk", "capture.png")).rejects.toThrow("only screenshots");
   expect((await pr.hedge("save", "--kind", "ui-walk", "greeting.png")).code).toBe(0);
   await expect(pr.hedge("save", "--kind", "smoke", "run.log")).rejects.toThrow("Unknown proof kind smoke");

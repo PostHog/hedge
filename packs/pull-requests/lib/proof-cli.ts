@@ -516,7 +516,7 @@ the line "No load-bearing decisions." where the body renders as GitHub Markdown,
 a review bot's thread on the PR is unresolved with no reply or 👍 of yours after its last comment,
 the commit is not the PR's head on GitHub, its checks are red,
 or the judge failed or was unavailable, or the decision ledger may not have taken its pass; 3 means only unaccepted gaps remain; 75 means only CI that is still running
-holds the gate. In mode supervised, when only the user's gaps hold it, lines follow the verdict: each gap with its reason,
+holds the gate. In mode supervised, when only the user's gaps hold it, lines before the verdict show each gap with its reason,
 "merge question with the gaps (thread <id>): Merge <PR> at <head>? It accepts the <kind> (<record>) gap." and how to record it. Show
 the reasons in your message and copy the record IDs into the card. "Merge" accepts only the listed records at that head
 and is the merge word for it. No gap waives the head check. The last line is the verdict: on a pass it names what it covered, and
@@ -668,7 +668,7 @@ code and the reason. The gate's lines and hedge decision report come from the sa
       const card = gate.code === 0 ? gate.cardOf?.() : undefined;
       const withGaps = !open || sharing?.failed || flags.has("--json") ? [] : await gapsCard(head, open, context);
       if (flags.has("--json")) print(JSON.stringify({ ...gate.summary, reason: gate.reason, ...waitLine ? { wait: waitLine } : {}, ...shared ? { ledger: shared } : {}, ...card ? { mergeCard: card } : {} }));
-      else for (const line of [...gate.lines, ...waitLine ? [waitLine] : [], ...shared ? [shared] : [], ...card ? [card, ...await mergeQuestion(head, gate, sharing, context)] : [], gate.verdict, ...withGaps]) print(line);
+      else for (const line of [...gate.lines, ...waitLine ? [waitLine] : [], ...shared ? [shared] : [], ...card ? [card, ...await mergeQuestion(head, gate, sharing, context)] : [], ...withGaps, gate.verdict]) print(line);
       return gate.code;
     },
   },

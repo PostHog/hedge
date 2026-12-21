@@ -1,6 +1,6 @@
 import { cardLabel, choseOption, mergeCardIn } from "./pr-card.ts";
 import type { ThreadWord } from "./proof-answers.ts";
-import { fold, gateEngineVersion, gateOverride, keepOpenChoice, keptOpen as keepsOpen, keptOpenSince, live, mergeCardChoice, mergeCardCondition, mergeCardQuestion, prRef, sameThread, type DecisionState, type Env, type GateResult as LedgerGate, type LedgerEvent, type PrRef } from "./decision-ledger.ts";
+import { fold, gateEngineVersion, gateOverride, keepOpenChoice, keptOpen as keepsOpen, latestHold, live, mergeCardChoice, mergeCardCondition, mergeCardQuestion, prLink, prRef, sameThread, type DecisionState, type Env, type GateResult as LedgerGate, type LedgerEvent, type PrRef } from "./decision-ledger.ts";
 import { isTextList, latestGateResult, type GateResult } from "./proof.ts";
 import { grantFor, grantOf, noGrant, rememberingThreads, startedFromSlack, threadMode, threadModeOf, type Mode, type ReadThreads, type ResolvedMode, type ThreadMode } from "./mode.ts";
 import { normalized } from "./proof-answers.ts";
@@ -64,8 +64,7 @@ const chosen = (answer: string) => normalized(answer.replace(/^\d{4}-\d{2}-\d{2}
 const choseMerge = (decision: DecisionState, layer: Layer) => isMergeCard(decision.question, layer, layer.head) && !keepsOpen(decision.answer)
   && choseOption(mergeCardChoice, chosen(decision.answer));
 const askedIn = (decision: DecisionState, thread: string | undefined) => thread === undefined || sameThread(decision.where.thread, thread);
-const cardCondition = (decision: DecisionState, layer: Layer) => (decision.scope.condition ?? mergeCardCondition(layer.head)) === mergeCardCondition(layer.head);
-const mergeCardAt = (decision: DecisionState, layer: Layer) => usersMergeAt(decision, layer) && cardCondition(decision, layer) && choseMerge(decision, layer);
+const mergeCardAt = (decision: DecisionState, layer: Layer) => usersMergeAt(decision, layer) && decision.scope.condition === mergeCardCondition(layer.head) && choseMerge(decision, layer);
 const mergeWordAt = (decision: DecisionState, layer: Layer, thread: string | undefined) => overrideAt(decision, layer) || (mergeCardAt(decision, layer) && askedIn(decision, thread));
 
 export function overrideIn(decisions: DecisionState[], layer: Layer): boolean {
@@ -89,7 +88,8 @@ export function heldGapsOf(events: LedgerEvent[], decisions: DecisionState[], re
   return heldGaps(sharedResults(events, layer), decisions, layer, thread);
 }
 
-export const isMergeCard = (question: string, ref: PrRef, head: string) => mergeCardIn(question, ref)?.head === head.toLowerCase();
+const storedCard = (question: string, ref: PrRef) => mergeCardIn(question.replace(prLink(ref), prLink(ref, cardLabel(ref))), ref);
+export const isMergeCard = (question: string, ref: PrRef, head: string) => storedCard(question, ref)?.head === head.toLowerCase();
 
 export function mergeCardOf(question: string, ref: PrRef, head: string) {
   const card = mergeCardIn(question, ref);
@@ -104,16 +104,12 @@ export const mergePrompt = (ref: PrRef, head: string, held: string[] = [], gapRe
 
 const kindsOf = (decisions: DecisionState[], id: string) => decisions.find((decision) => decision.id === id)?.scope.kinds ?? [];
 export const heldName = (decisions: DecisionState[], id: string) => kindsOf(decisions, id).length ? `${id} for ${kindsOf(decisions, id).join("/")}` : id;
-const cardNames = (decisions: DecisionState[], id: string, decision: DecisionState, layer: Layer) => mergeCardIn(decision.question, layer)?.held.includes(heldName(decisions, id).toLowerCase()) === true;
+const cardNames = (decisions: DecisionState[], id: string, decision: DecisionState, layer: Layer) => storedCard(decision.question, layer)?.held.includes(heldName(decisions, id).toLowerCase()) === true;
 
 export const heldGaps = (results: GateResult[], decisions: DecisionState[], layer: Layer, thread: string | undefined) => decisions.some((decision) => overrideAt(decision, layer)) ? []
   : agentGapsAt(results, decisions, layer).filter((id) => !decisions.some((decision) => mergeWordAt(decision, layer, thread) && cardNames(decisions, id, decision, layer)));
 
-const heldSince = (decision: DecisionState, layer: Layer) => namesLayer(decision, layer) ? keptOpenSince(decision) : undefined;
 export const isDream = (pull: Pull) => /^(?:dream|deep)\//.test(pull.branch ?? "") || (pull.labels ?? []).some((label) => /^(?:dream|deep-dream)$/i.test(label));
-
-const latestHold = (decisions: DecisionState[], layer: Layer) =>
-  decisions.flatMap((decision) => { const since = heldSince(decision, layer); return since === undefined ? [] : [{ id: decision.id, since }]; }).sort((a, b) => a.since - b.since).at(-1);
 
 export function keptOpen(decisions: DecisionState[], layer: Layer, thread: string | undefined) {
   const hold = latestHold(decisions, layer);
