@@ -20,8 +20,8 @@ a commit that already has a nightly tag. Both jobs start disabled.
    can run the pinned installer. Keep creation blocked during this step.
    Keep scheduled releases disabled throughout the cutover.
 3. Confirm the signing workflows in `release.yml` point to the reviewed
-   commit and the installer trusts the same commit. Keep that commit in
-   the repository history. Use a merge commit to land changes to the signer.
+   commit and the installer trusts the same commit. For future signer
+   changes, land the signer first and pin its squash commit in a separate PR.
 4. After approval, set the repository variable `HEDGE_STABLE_RELEASES` to
    `enabled`. Enable `HEDGE_NIGHTLY_RELEASES` separately when the nightly
    channel is ready.
@@ -72,9 +72,10 @@ verified client that trusts the new signer through the old signing workflow.
 
 ## Install and update
 
-Use a merge commit for the installer and signer changes. A squash or
-rebase can leave the pinned files outside the history of the main branch.
-The full-history CI job checks that the pinned files match the tested ones.
+The immutable `v1.1.0` tag keeps the original installer and signer commits
+reachable after the squash merge. CI requires each pin to be in the history
+of the tested checkout or that release. It also compares each pinned file
+with the tested copy. For later updates, pin commits already on `main`.
 
 The one-line command in the README pins the bootstrap to a full commit ID.
 Use a copy of that command you trust. A link to the default branch can
