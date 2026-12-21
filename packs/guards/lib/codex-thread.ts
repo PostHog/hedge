@@ -1,6 +1,6 @@
 import { lineage, t3Threads, type ReadThreads } from "../../pull-requests/lib/mode.ts";
 import type { Env } from "../../pull-requests/lib/decision-ledger.ts";
-import { t3CliRunner, withT3Session, type ShellThread, type T3HttpClient } from "../../base/lib/t3/index.ts";
+import { readProviderInstances, t3CliRunnerAsync, withT3Session, type ShellThread, type T3HttpClient } from "../../base/lib/t3/index.ts";
 
 type HookSource = { home: string; env: Env; codexInput?: string; threads?: ReadThreads };
 type Ref = { driver: string; nativeId: string; strength: string };
@@ -34,18 +34,27 @@ async function codexThread(home: string, input: string) {
   const timeoutMs = 5_000;
   return withT3Session(async client => {
     const { threads } = await client.get<{ threads: ActiveThread[] }>("/api/orchestration/shell?omitIdleSubagents=1&omitOlderSettled=1");
-    const running = threads.filter(t => t.status === "running" && t.activeRunId && t.activeProviderThreadId && !t.archivedAt && !t.deletedAt);
-    const found = await Promise.all(running.map(async t => await matches(client, t, session, turn) ? t.id : undefined));
-    const id = only(found.filter(Boolean));
+    const providers = await readProviderInstances(client);
+    const running = threads.filter(t => {
+      const driver = t.providerInstanceId && providers[t.providerInstanceId]?.driver;
+      return (!driver || driver === "codex") && t.status === "running" && t.activeRunId && t.activeProviderThreadId && !t.archivedAt && !t.deletedAt;
+    });
+    const found: string[] = [];
+    while (running.length) {
+      const batch = running.splice(0, 4);
+      const matched = await Promise.all(batch.map(t => matches(client, t, session, turn)));
+      found.push(...batch.filter((_, i) => matched[i]).map(t => t.id));
+      if (found.length > 1) return;
+    }
+    const id = only(found);
     if (id && threads.filter(t => t.id === id).length === 1) return { id, threads };
-  }, { home, ttl: "1m", timeoutMs, runCli: t3CliRunner({ timeoutMs }) });
+  }, { home, ttl: "1m", timeoutMs, runCli: t3CliRunnerAsync({ timeoutMs }) });
 }
 
 export async function hookThread<T extends HookSource>(where: T): Promise<T & HookSource> {
   if (!where.codexInput) return where;
   const current = await codexThread(where.home, where.codexInput);
-  const supplied = where.env.T3CODE_THREAD_ID;
-  if (!current || (supplied && supplied !== current.id)) throw new Error("Cannot match the Codex session and turn to one active T3 thread");
+  if (!current) throw new Error("Cannot match the Codex session and turn to one active T3 thread");
   const threads: ReadThreads = async thread => {
     if (thread) {
       try { lineage(current.threads, thread); return current.threads; } catch {}

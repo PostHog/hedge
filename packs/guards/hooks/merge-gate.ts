@@ -5,7 +5,7 @@ import { shellCommand } from "../../base/lib/shell-words.ts";
 import type { Env } from "../../pull-requests/lib/decision-ledger.ts";
 import { NoMode, startedFromSlack, t3Threads, type ReadThreads } from "../../pull-requests/lib/mode.ts";
 import { hookThread } from "../lib/codex-thread.ts";
-import { beforeDeadline, isCardAsk, isRoundCard, sharedEvents, exemptList, mergeCardRisk, roundCardRisk, mergeGateRisk, slackCardRisk, mergeIntent, realGateIO, realIntentIO, unreadBody, unreadBodyNote, type CardAsk, type GateIO, type IntentIO, type ToolCall } from "../lib/merge-gate.ts";
+import { beforeDeadline, cardDeadline, isCardAsk, isRoundCard, sharedEvents, exemptList, mergeCardRisk, roundCardRisk, mergeGateRisk, slackCardRisk, mergeIntent, realGateIO, realIntentIO, unreadBody, unreadBodyNote, type CardAsk, type GateIO, type IntentIO, type ToolCall } from "../lib/merge-gate.ts";
 import { settingsIn } from "../../pull-requests/lib/merge-card-question.ts";
 
 export type Denial = { hookSpecificOutput: { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string } };
@@ -47,17 +47,23 @@ function logUnchecked(home: string, why: string) {
 export async function mergeCardGate(call: ToolCall, where: Where): Promise<Denial | undefined> {
   const asks = cardAsks(call.tool_input);
   if (!asks.some(ask => isCardAsk(ask) || isRoundCard(ask))) return undefined;
-  try { where = await hookThread(where); }
-  catch { logUnchecked(where.home, "the Codex turn could not be matched to T3"); return undefined; }
+  const deadline = where.deadline ?? cardDeadline();
+  if (where.codexInput) {
+    try {
+      const at = await Promise.race([hookThread(where), deadline]);
+      if (!at) { logUnchecked(where.home, "Codex lookup timed out"); return undefined; }
+      where = at;
+    } catch { logUnchecked(where.home, "the Codex turn could not be matched to T3"); }
+  }
   let settings: GateSettings;
   try { settings = gateSettings(where.home); }
   catch { logUnchecked(where.home, "the guard settings could not be read"); return undefined; }
   const env = { ...where.env, HEDGE_SETTINGS: where.env.HEDGE_SETTINGS ?? settings.text };
   const io = where.gate ?? { ...realGateIO(where.home, env, where.threads), ...where.github };
-  const round = await roundCardRisk(asks, io, settings.person, where.deadline);
+  const round = await roundCardRisk(asks, io, settings.person, deadline);
   if (round.refusal) return deny(round.refusal);
   if (round.unchecked) logUnchecked(where.home, round.unchecked);
-  const check = await mergeCardRisk(asks, io, settings.exempt, settings.person, where.deadline);
+  const check = await mergeCardRisk(asks, io, settings.exempt, settings.person, deadline);
   if (check.refusal) return deny(check.refusal);
   if (check.unchecked) logUnchecked(where.home, check.unchecked);
   return undefined;
