@@ -34,6 +34,15 @@ describe("the Orchestration pack", () => {
     expect(guide).toContain("**Hand back to me** in `~/.agents/guides/t3.md`");
   });
 
+  test("asks owners to match each blocked PR to a wake before waiting", () => {
+    const guide = fileContent(withPack(), ".agents/guides/waits.md");
+    expect(guide).toContain("every page of `list_thread_pull_requests`");
+    expect(guide).toContain("work you can now on each independent PR");
+    expect(guide).toContain("the event that lets you take that step");
+    expect(guide).toContain("a review request on the current head");
+    expect(guide).toContain("A refused card leaves no pending question");
+  });
+
   test("needs the Pull requests pack", () => {
     const result = resolveEngine([engine, ...skillSources(temp.make("skills-"), engine)], { packs: ["orchestration"] });
     expect(result.packs.find((pack) => pack.name === "orchestration")).toMatchObject({ available: false, reason: "requires pull-requests" });
