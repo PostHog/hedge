@@ -8,6 +8,20 @@ Only the user switches modes. For an explicit switch, ask "Which mode should thr
 
 In each destination thread, run `hedge mode show --repo <owner/name>` for its target repository. Use the mode and tracking issue label it prints. Children inherit a thread grant. Independent threads and side fixes take the most specific repository grant, otherwise Supervised.
 
+## Shaping in Auto and Supervised
+
+When `build` is installed, follow its **Brief** and **Shape**. Use the question cards from the T3 guide for grilling rounds. The user's choice to proceed with the settled scope confirms the brief. Skip a separate confirmation.
+
+**Trivial fixes** include typos, reverts, version bumps, review fixes and single-cause bugs whose cause and fix the request names. Skip product questions if these leave scope and behavior settled.
+
+### Without Build
+
+Grill the user before planning a new capability or a substantial product or architecture change, even for one PR. Skip grilling only when the request or an approved brief settles the outcome, scope and major trade-offs. For other changes, bring back any open scope, architecture, contract or user-visible choice.
+
+Check facts yourself. If the goal changes the options, ask who needs the change and why, then wait. Save scope and design for the next round. For example, learn what someone needs a CSV for before asking which rows to export.
+
+Offer the smallest useful scope and explain each trade-off. A familiar pattern can inform your recommendation. Only the user can accept a narrower outcome. Group independent choices, up to four per card, with a recommendation for each. Settle the brief before editing. A request to explore ends with the agreed direction.
+
 ## Steps
 
 1. Build it test-first with the `tdd` skill. Pick the test seams yourself and name them in the pull request description. Before the draft, follow **Design pass** in `PANEL.md` of `qa-swarm`. Use its **Combined design check** when that section exists and all its conditions hold. Otherwise run the separate pass and fix what holds.
