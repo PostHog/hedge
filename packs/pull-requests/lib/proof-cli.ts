@@ -81,7 +81,7 @@ on that exact GitHub head can also qualify. Commit the fix and regression test l
 hedge proof review --scope final --base <last-reviewed-sha>. Both independent reviewers must verify the blocker,
 test and entire patch. Only Hedge captures the verdicts. A dropped read or another repository spelling still
 spends the attempt. Retry a missing answer only on the same commit with the original evidence. A malformed
-approval gets one correction. A new thread still needs its own answer at the gate. If a blocker remains,
+approval spends the attempt. A new thread still needs its own answer at the gate. If a blocker remains,
 Auto holds the PR and reports it. Full closes it and files a follow-up to reopen it.
 Only the user's --override runs another ordinary read past the cap, or a later round with --scope full: in mode supervised, when hedge
 proof asks for it, ask the question it prints with your question tool, with the options "Run one more round" and
@@ -833,10 +833,10 @@ async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: F
     throw new Error(failure);
   }
   if (reservation.council) {
-    const { diff } = reviewRange(run, from, head.commit, from);
+    const { diff, files } = reviewRange(run, from, head.commit, from);
     const changes = gitCommitReader(run, () => baseRefs(head, run)).changes(from, head.commit);
     if (!changes) throw new Error("Cannot check the changed test files. Retry the closing read on this commit.");
-    const failure = await checkClosingFix({ directory: reserved.directory, id: reserved.id, head, author, home, env, cwd: topLevel(run) ?? cwd, limit, diff, changes, mode: async () => (await context.modes(head.repository)).mode, external: (base) => closingFindings(head, base, ghThrough(run)) }, reservation.council);
+    const failure = await checkClosingFix({ directory: reserved.directory, id: reserved.id, head, author, home, env, cwd: topLevel(run) ?? cwd, limit, diff, changes, reviewRules: reviewRules(files, baseTip(head, run), run), mode: async () => (await context.modes(head.repository)).mode, external: (base) => closingFindings(head, base, ghThrough(run)) }, reservation.council);
     if (failure) return reviewerFailure(reserved.directory, failure, "The closing read on this commit", print);
     return printSavedReview(reserved, context);
   }

@@ -5,22 +5,23 @@ type Run = (command: string[]) => { code: number; stdout: string; stderr: string
 export type FileChange = { status: string; oldMode: string; newMode: string; oldBlob: string; newBlob: string; path: string };
 
 const testFiles = [
-  /\.(test|spec)\.[cm]?[jt]sx?$/,
-  /(^|\/)test_[^/]*\.py$/,
-  /_test\.(py|go)$/,
-  /(^|\/)__snapshots__\/[^/]+\.snap$/,
+  { pattern: /\.(test|spec)\.[cm]?[jt]sx?$/, quiet: true },
+  { pattern: /(^|\/)test_[^/]*\.py$/, quiet: true },
+  { pattern: /_test\.(py|go)$/, quiet: true },
+  { pattern: /(^|\/)__snapshots__\/[^/]+\.snap$/, quiet: true },
+  { pattern: /_(test|spec)\.([cm]?[jt]sx?|rb)$/, quiet: false },
 ];
-export const isTestFile = (path: string) => testFiles.some((pattern) => pattern.test(path));
+const testFile = (path: string) => testFiles.find(({ pattern }) => pattern.test(path));
+export const isQuietTestFile = (path: string) => testFile(path)?.quiet === true;
 const regularFile = (mode: string) => mode === "100644" || mode === "100755";
 
 const isChangelog = (path: string) => path === "CHANGELOG.md";
 const keepsFileType = ({ status, oldMode, newMode }: FileChange) => status === "D"
   ? regularFile(oldMode) && newMode === "000000"
   : regularFile(newMode) && ((status === "M" && oldMode === newMode) || (status === "A" && oldMode === "000000"));
-const testChange = (change: FileChange) => isTestFile(change.path) && keepsFileType(change);
-export const regressionTest = (file: FileChange) => file.status !== "D" && keepsFileType(file)
-  && (isTestFile(file.path) || /_(?:test|spec)\.(?:[cm]?[jt]sx?|rb)$/.test(file.path));
-const quietChange = (change: FileChange) => (isTestFile(change.path) || isChangelog(change.path)) && keepsFileType(change);
+const testChange = (change: FileChange) => keepsFileType(change) ? testFile(change.path) : undefined;
+export const regressionTest = (file: FileChange) => file.status !== "D" && !!testChange(file);
+const quietChange = (change: FileChange) => (isQuietTestFile(change.path) || isChangelog(change.path)) && keepsFileType(change);
 
 export type CommitReader = {
   parents(commit: string): string[] | undefined;
@@ -47,7 +48,7 @@ function codeImporter(reader: CommitReader, commit: string, path: string) {
     const naming = reader.filesNaming(commit, name);
     if (naming === undefined) return unlistedImporter;
     for (const importer of naming.filter((candidate) => canImport(file, candidate))) {
-      if (!isTestFile(importer)) return importer;
+      if (!isQuietTestFile(importer)) return importer;
       if (!seen.has(importer)) { seen.add(importer); queue.push(importer); }
     }
   }
@@ -68,10 +69,10 @@ function revertedPrCommit(reader: CommitReader, commit: string, parent: string, 
 }
 
 const testImportedByCode = (reader: CommitReader, commit: string, changes: FileChange[]) =>
-  changes.some((change) => isTestFile(change.path) && importedByCode(reader, commit, change.path));
+  changes.some((change) => isQuietTestFile(change.path) && importedByCode(reader, commit, change.path));
 
 const quietKinds = (changes: FileChange[]): DeltaKind[] =>
-  [...changes.some((change) => isTestFile(change.path)) ? ["test" as const] : [], ...changes.some((change) => isChangelog(change.path)) ? ["changelog" as const] : []];
+  [...changes.some((change) => isQuietTestFile(change.path)) ? ["test" as const] : [], ...changes.some((change) => isChangelog(change.path)) ? ["changelog" as const] : []];
 
 export function quietStep(reader: CommitReader, commit: string): QuietStep | undefined {
   const parents = reader.parents(commit);
@@ -86,7 +87,7 @@ export function quietStep(reader: CommitReader, commit: string): QuietStep | und
 
 export function testOnlyRange(reader: CommitReader, from: string, to: string) {
   const changes = reader.changes(from, to);
-  return Boolean(changes?.length) && changes!.every(testChange) && !testImportedByCode(reader, to, changes!);
+  return Boolean(changes?.length) && changes!.every((change) => testChange(change)?.quiet) && !testImportedByCode(reader, to, changes!);
 }
 
 export function revertsIn(reader: CommitReader, from: string, to: string) {
@@ -116,11 +117,11 @@ function whyNotQuiet(reader: CommitReader, commit: string, parent: string) {
   if (reverted) return reader.inBase(reverted) ? `a revert of ${short(reverted)}, a commit of the base, not of the PR` : `a revert of ${short(reverted)} that is not exact: it does not undo that commit file for file`;
   const changes = reader.changes(parent, commit) ?? [];
   if (!changes.length) return "a commit that changes no file";
-  const code = changes.filter((change) => !isTestFile(change.path) && !isChangelog(change.path)).map((change) => change.path);
+  const code = changes.filter((change) => !isQuietTestFile(change.path) && !isChangelog(change.path)).map((change) => change.path);
   if (code.length) return `a change to a non-test file: ${listed(code)}`;
   const odd = changes.filter((change) => !quietChange(change)).map((change) => change.path);
   if (odd.length) return `a change to the mode or type of a test file: ${listed(odd)}`;
-  for (const { path } of changes.filter((change) => isTestFile(change.path))) {
+  for (const { path } of changes.filter((change) => isQuietTestFile(change.path))) {
     const importer = codeImporter(reader, commit, path);
     if (importer) return `a change to a test that code imports: ${path}, imported by ${importer}`;
   }
