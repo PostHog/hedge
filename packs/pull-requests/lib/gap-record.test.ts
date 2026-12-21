@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, readFileSync } from "node:fs";
 import { ledgerPath, type LedgerEvent } from "./decision-ledger.ts";
-import { checkout, cleanFixtures, inMode, reviewHead, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, hubAt, inMode, reviewHead, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -147,6 +147,25 @@ test("a gap voids a pass that an older failure, arriving after it, would hide by
   appendFileSync(ledgerPath(pr.home), `${row(true, "2026-10-25T11:30:00.000Z")}\n${row(false, "2026-10-25T11:00:00.000Z")}\n`);
   expect((await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access")).output).toContain("voids its gate pass");
   expect(lastGateAt(pr, "c".repeat(40))).toMatchObject({ passed: false, machine: expect.not.stringMatching(/^other$/) });
+});
+
+test("a gap whose void the hub does not take fails, so no one reads its passes as voided", async () => {
+  const pr = await owing();
+  const hub = hubAt(pr);
+  pr.choose("Accept the gap", await gap(pr, "No production read access", 1));
+  await accept(pr);
+  expect((await pr.hedge("gate")).code).toBe(0);
+  hub.state.hub = "refuses pushes";
+  pr.clock.now = new Date("2026-10-25T12:05:00Z");
+  await expect(pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access")).rejects.toThrow("the failed gate rows that void its passes are on this machine only");
+});
+
+test("a plain yes to the gap card counts whatever its case and spacing", async () => {
+  const pr = await owing();
+  const question = await gap(pr, "No production read access", 1);
+  pr.choose("Yes", question.toUpperCase().replace(" GAP?", "  GAP?"));
+  expect((await accept(pr)).code).toBe(0);
+  expect((await pr.hedge("gate")).code).toBe(0);
 });
 
 test("a gap with no gate pass to void says nothing about one", async () => {

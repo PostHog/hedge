@@ -939,11 +939,15 @@ async function withLevelLock<T>(reviews: string, head: ProofIdentity, context: C
 }
 
 async function voidPassedGates(head: ProofIdentity, context: CommandContext, ledger: Ledger) {
-  const commits = [...new Set((await ledger.read()).flatMap((event) => event.type === "gate" && event.passed && event.repository.toLowerCase() === head.repository.toLowerCase() && event.pr === head.pr ? [event.commit] : []))];
-  if (!commits.length) return false;
-  const at = (context.now?.() ?? new Date()).toISOString();
-  await appendHeard(ledger, ...commits.map((commit) => ({ type: "gate" as const, repository: head.repository, pr: head.pr, commit, passed: false, machine: thisMachine(context.env), at })));
-  return true;
+  const voided = new Set<string>();
+  for (;;) {
+    const commits = [...new Set((await ledger.read()).flatMap((event) => event.type === "gate" && event.passed && event.repository.toLowerCase() === head.repository.toLowerCase() && event.pr === head.pr && !voided.has(event.commit) ? [event.commit] : []))];
+    if (!commits.length) return voided.size > 0;
+    const at = (context.now?.() ?? new Date()).toISOString();
+    const outcome = await ledger.append(...commits.map((commit) => ({ type: "gate" as const, repository: head.repository, pr: head.pr, commit, passed: false, machine: thisMachine(context.env), at })));
+    if (outcome && !outcome.shared) throw new Error(`The gap is recorded, but the failed gate rows that void its passes are on this machine only: ${outcome.why}. Run the same hedge proof gap command again once the shared decision ledger answers`);
+    for (const commit of commits) voided.add(commit);
+  }
 }
 
 async function setLevel(head: ProofIdentity, words: string[], options: Map<string, string>, context: CommandContext) {

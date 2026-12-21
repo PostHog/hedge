@@ -349,7 +349,7 @@ function fits(heard: HeardAnswer, input: Hearing, events: LedgerEvent[]): { ques
   if (input.class !== "proof-gap" || input.keepOwed) return { question: heard.answered };
   const asked = acceptQuestion(input.kinds ?? []);
   if (!acceptsGap(heard.words)) throw new Error(`The user chose "${heard.words}", which does not accept the gap. The gap stays open`);
-  if (/^yes\b/.test(normalized(heard.words)) && !normalized(withoutRecords(heard.answered)).startsWith(normalized(asked))) throw new Error(`The user chose "${heard.words}" to a question that does not ask "${asked}". A plain yes accepts only the question that asks it; the gap stays open. The question: ${heard.answered}`);
+  if (/^yes\b/.test(normalized(heard.words)) && !withoutRecords(normalized(heard.answered)).startsWith(normalized(asked))) throw new Error(`The user chose "${heard.words}" to a question that does not ask "${asked}". A plain yes accepts only the question that asks it; the gap stays open. The question: ${heard.answered}`);
   input.shows?.(heard.answered);
   return { question: heard.answered };
 }
