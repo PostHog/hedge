@@ -1017,11 +1017,9 @@ async function unrecordedRound(options: Map<string, string>, head: ProofIdentity
 function requireSameRequest({ reservation, directory }: { reservation: Reservation; directory: string }, options: Map<string, string>, run: Run) {
   if (!reservation.closing && (!reservation.decision || reservation.recorded)) return;
   const reserved = reservedOptions(reservation);
-  if (reservation.closing) {
-    if (reserved !== requestedOptions(options, reservation, run)) throw new Error(`Retry the closing read with ${reserved} on the same commit.`);
-    return;
-  }
-  if (reserved !== requestedOptions(options, reservation, run)) throw new Error(`Review round ${basename(directory)} at this HEAD is reserved with ${reserved}, and its decision is not recorded yet. Run its command again with ${reserved} to record it, or remove ${directory} to drop it`);
+  if (reserved === requestedOptions(options, reservation, run)) return;
+  if (reservation.closing) throw new Error(`Retry the closing read with ${reserved} on the same commit.`);
+  throw new Error(`Review round ${basename(directory)} at this HEAD is reserved with ${reserved}, and its decision is not recorded yet. Run its command again with ${reserved} to record it, or remove ${directory} to drop it`);
 }
 
 const reservedOptions = ({ scope, base, phase }: Reservation & { phase?: string }) =>

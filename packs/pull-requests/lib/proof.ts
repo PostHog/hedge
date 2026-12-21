@@ -290,7 +290,7 @@ async function permitReview(identity: ProofIdentity, { spent, stop, counts, deci
     ? `${stop.lead} Auto and Full share one closing read. ${closed.retry}`
     : mode === "full"
       ? `${stop.lead} No agent read runs past the cap in mode full (hedge mode show). No closing read runs: ${closed.stop}. ${stop.next} ${closingStop(mode)}`
-      : `${capReached(identity, stop, mode)} No closing read runs: ${closed.stop}. ${closingStop(mode)}`;
+      : `${capReached(identity, stop, mode)} No closing read runs: ${closed.stop}.`;
   throw new Error(`${refusal}\n\n${triageRule}`);
 }
 
