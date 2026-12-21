@@ -12,6 +12,8 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   (description, approach, owed proofs, and evidence) and grades substantial
   cuts (a new layer, a duplicate subsystem, an unused contract, or 25 or more
   lines of speculative code) as `major` so the gate requires an answer.
+- Panel briefs now strip the `<!-- merge-risk -->` callout from the pull
+  request description before sending it to lenses.
 - Same-family panel lenses (`fresh-eyes` and `:same`) now prefer an optional
   `fresh-eyes` model row matching the author's family before falling back to
   the review rows.

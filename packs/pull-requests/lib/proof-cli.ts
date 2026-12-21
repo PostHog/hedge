@@ -329,10 +329,11 @@ A new --scope fixes or --scope final read ignores --lens and --knowledge and ver
 --override with --lens requests another panel on that delta. Retrying a reserved panel keeps its lenses.
 A qa-swarm panel runs one reviewer per lens, each with the brief in packs/pull-requests/lib/panel
 of the Hedge engine, filled by hedge, and the lens's hunting grounds from the file of the same name. A lens runs on the
-family of its lane: the fresh-eyes lane on the author's family, the others on the reviewer above. A Security lane lens runs on the
+family of its lane: the fresh-eyes lane and any :same lens use a fresh-eyes row of the author's family when the model
+table has one, else the author's reviewer row; the others run on the reviewer above. A Security lane lens runs on the
 security row of the model table, at its effort, whoever wrote the PR; HEDGE_PROOF_SECURITY_MODEL replaces its model,
 and without either it runs on the reviewer above. :same or :other picks the family, and moves a Security lane lens
-to that family's reviewer.
+off the security row to that family's lane.
 --knowledge adds the repo's review material for a lens, and gives the text of a Team perspective that hedge does
 not list. hedge starts the lenses in the background and returns at once; at most pull-requests.panelSlots reviewers
 run at once on this machine, and the rest wait. Each raw answer is kept in lenses/<name>.md. A lens that ends without
