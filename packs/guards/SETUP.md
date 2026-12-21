@@ -19,6 +19,16 @@ start off. Ask with your question tool, in one call:
   - `package-age`: sets a three-day minimum age when Bun and pnpm select
     versions. A lockfile can still install a newer version it already pins.
     To leave it off, add `--workflows package-age=off`. Turning it off removes only unchanged entries marked by Hedge.
+    On a Mac where a sandbox blocks the global pnpm config, run
+    `hedge package-age --skip-pnpm` to keep the rule only for Bun on that Mac.
+    Other pnpm projects on that Mac lose Hedge's three-day minimum. Project
+    settings and other machines stay the same.
+    Hedge moves `~/Library/Preferences/pnpm/config.yaml` into a new
+    `hedge-backup-*` folder beside it only if the file contains exactly the
+    line Hedge wrote. It leaves personal files and links in place. If the
+    sandbox blocks one of those files, pnpm can still fail.
+    Run `hedge package-age --include-pnpm` to manage pnpm again on the next
+    run of the workflow. Hedge keeps the backup.
 - **Their first name**, for the refusal message. Add
   `--set guards.person=<name>`.
 - **Which GitHub owners agents may use**: their login and their orgs,
