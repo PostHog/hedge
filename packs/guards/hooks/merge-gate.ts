@@ -1,14 +1,15 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Hook, printing, runHook } from "../../base/lib/hook.ts";
+import { type Hook, printing, runHook, t3CodexHook } from "../../base/lib/hook.ts";
 import { shellCommand } from "../../base/lib/shell-words.ts";
 import type { Env } from "../../pull-requests/lib/decision-ledger.ts";
 import { NoMode, startedFromSlack, t3Threads, type ReadThreads } from "../../pull-requests/lib/mode.ts";
-import { beforeDeadline, sharedEvents, exemptList, mergeCardRisk, roundCardRisk, mergeGateRisk, slackCardRisk, mergeIntent, realGateIO, realIntentIO, unreadBody, unreadBodyNote, type CardAsk, type GateIO, type IntentIO, type ToolCall } from "../lib/merge-gate.ts";
+import { hookThread } from "../lib/codex-thread.ts";
+import { beforeDeadline, isCardAsk, isRoundCard, sharedEvents, exemptList, mergeCardRisk, roundCardRisk, mergeGateRisk, slackCardRisk, mergeIntent, realGateIO, realIntentIO, unreadBody, unreadBodyNote, type CardAsk, type GateIO, type IntentIO, type ToolCall } from "../lib/merge-gate.ts";
 import { settingsIn } from "../../pull-requests/lib/merge-card-question.ts";
 
 export type Denial = { hookSpecificOutput: { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string } };
-export type Where = { home: string; env: Env; gate?: GateIO; github?: Pick<GateIO, "pull" | "pullFor">; intent?: IntentIO; deadline?: Promise<void>; threads?: ReadThreads };
+export type Where = { home: string; env: Env; codexInput?: string; gate?: GateIO; github?: Pick<GateIO, "pull" | "pullFor">; intent?: IntentIO; deadline?: Promise<void>; threads?: ReadThreads };
 
 const fallbackPerson = "the person who runs this machine";
 const deny = (reason: string): Denial => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });
@@ -45,7 +46,9 @@ function logUnchecked(home: string, why: string) {
 
 export async function mergeCardGate(call: ToolCall, where: Where): Promise<Denial | undefined> {
   const asks = cardAsks(call.tool_input);
-  if (!asks.length) return undefined;
+  if (!asks.some(ask => isCardAsk(ask) || isRoundCard(ask))) return undefined;
+  try { where = await hookThread(where); }
+  catch { logUnchecked(where.home, "the Codex turn could not be matched to T3"); return undefined; }
   let settings: GateSettings;
   try { settings = gateSettings(where.home); }
   catch { logUnchecked(where.home, "the guard settings could not be read"); return undefined; }
@@ -70,21 +73,25 @@ export async function mergeGate(call: ToolCall, where: Where): Promise<Denial | 
   if (!intent.refusal && !intent.targets.length && !intent.exempt?.length) return undefined;
   const explained = (reason: string) => deny(unreadBody(intent) ? `${unreadBodyNote} ${reason}` : reason);
   if (!settings) return explained(`Hedge blocked this merge: the merge gate could not read its settings (${problem}), so it cannot tell which repositories skip the gate. Fix that file.`);
-  const env = { ...where.env, HEDGE_SETTINGS: where.env.HEDGE_SETTINGS ?? settings.text };
-  const io = where.gate ?? { ...realGateIO(where.home, env, where.threads, () => sharedEvents(where.home, env)), ...where.github };
-  const refusal = await beforeDeadline(() => mergeGateRisk(intent, io, settings.person), where.deadline);
+  const refusal = await beforeDeadline(async () => {
+    if (intent.refusal) return intent.refusal;
+    const at = await hookThread(where);
+    const env = { ...at.env, HEDGE_SETTINGS: at.env.HEDGE_SETTINGS ?? settings.text };
+    const io = at.gate ?? { ...realGateIO(at.home, env, at.threads, () => sharedEvents(at.home, env)), ...at.github };
+    return mergeGateRisk(intent, io, settings.person);
+  }, where.deadline);
   return refusal ? explained(refusal) : undefined;
 }
 
-async function answer(input: string, home: string): Promise<Denial | undefined> {
+async function answer(input: string, home: string, provider: string): Promise<Denial | undefined> {
   let call: ToolCall;
   try { call = JSON.parse(input); }
   catch { return deny("Hedge blocked this call: the merge gate could not read the hook input, which is not JSON."); }
-  const where = { home, env: Bun.env };
+  const where = { home, env: Bun.env, codexInput: t3CodexHook(provider) ? input : undefined };
   return questionTool.test(call.tool_name ?? "") ? mergeCardGate(call, where) : mergeGate(call, where);
 }
 
-export const hook: Hook = async (_provider, readInput, home) => printing(await answer(await readInput(), home));
+export const hook: Hook = async (provider, readInput, home) => printing(await answer(await readInput(), home, provider));
 
 export { hook as hedgeHook };
 
@@ -94,15 +101,16 @@ export async function slackMergeGate(call: ToolCall, where: Where): Promise<Deni
   const intent = mergeIntent(call, shellCommand(call.tool_input), [], where.intent ?? realIntentIO);
   if (!intent.refusal && !intent.targets.length) return undefined;
   const refusal = await beforeDeadline(async () => {
+    const at = await hookThread(where);
     try {
-      if (!await startedFromSlack(where.home, where.env.T3CODE_THREAD_ID, where.threads ?? t3Threads(where.home))) return undefined;
+      if (!await startedFromSlack(at.home, at.env.T3CODE_THREAD_ID, at.threads ?? t3Threads(at.home))) return undefined;
     } catch (error) {
       if (!(error instanceof NoMode)) throw error;
     }
     if (intent.refusal) return intent.refusal;
     const settings = gateSettings(where.home);
-    const env = { ...where.env, HEDGE_SETTINGS: where.env.HEDGE_SETTINGS ?? settings.text };
-    const gate = where.gate ?? { ...realGateIO(where.home, env, where.threads, () => sharedEvents(where.home, env)), ...where.github };
+    const env = { ...at.env, HEDGE_SETTINGS: at.env.HEDGE_SETTINGS ?? settings.text };
+    const gate = at.gate ?? { ...realGateIO(at.home, env, at.threads, () => sharedEvents(at.home, env)), ...at.github };
     return slackCardRisk(intent.targets, gate, settings.person);
   }, where.deadline);
   return refusal ? deny(refusal) : undefined;

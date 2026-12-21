@@ -605,7 +605,7 @@ async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: str
   return {};
 }
 
-const isRoundCard = (ask: CardAsk) => normalized(ask.question).startsWith(normalized(roundQuestion));
+export const isRoundCard = (ask: CardAsk) => normalized(ask.question).startsWith(normalized(roundQuestion));
 function roundRepository(ask: CardAsk): string | undefined {
   const [, repository, pr] = /^\s*\S+(?:\s+\S+){4}\s+([\w.-]+\/[\w.-]+)#([1-9]\d*):/.exec(ask.question) ?? [];
   return repository && normalized(ask.question).startsWith(normalized(`${roundQuestion} ${repository}#${pr}:`)) ? repository : undefined;
