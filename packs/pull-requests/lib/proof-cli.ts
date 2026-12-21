@@ -1,7 +1,7 @@
 import { closeSync, existsSync, openSync, statSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { askGap, gapCardRef, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, requireClosingMode, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireRoundChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewLabel, reviewNames, reviewRecords, reviewRoots, roundId, saveProof, startReview, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, recordMalformed, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity, type GapProof, type ProofSummary } from "./proof.ts";
+import { askGap, gapCardRef, namesRecord, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, requireClosingMode, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireRoundChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewLabel, reviewNames, reviewRecords, reviewRoots, roundId, saveProof, startReview, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, recordMalformed, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity, type GapProof, type ProofSummary } from "./proof.ts";
 import { answerNumbers, earlierAnswers, triageRule, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
@@ -493,11 +493,9 @@ command instead, unless the PR is ungraded or the user keeps the gap owed.`,
       if (await voidPassedGates(identity(), context, ledgerOf(context))) context.print(`gate: a ${kind} gap recorded at ${identity().commit.slice(0, 7)} voids its gate pass. Run hedge proof gate and hedge proof receipt again`);
       const autonomy = autonomyOf(mode, () => gradeAt(identity(), context));
       const decisions = autonomy === "end" ? await readDecisions(ledgerOf(context)) : [];
-      const read = Array.isArray(decisions) ? decisions : undefined;
-      const kept = read && keptOwed(read, identity(), kind);
-      const accepted = read && usersAcceptance(read, identity(), kind);
-      const owed = kept && (!accepted || read.indexOf(kept) > read.indexOf(accepted));
-      context.print(askGap(identity(), kind, gap, read && !owed ? autonomy : "ask"));
+      const bound = Array.isArray(decisions) ? decisions.filter((decision) => namesRecord(decision, kind, gap)) : undefined;
+      const owed = bound && keptOwed(bound, identity(), kind) && !usersAcceptance(bound, identity(), kind);
+      context.print(askGap(identity(), kind, gap, bound && !owed ? autonomy : "ask"));
       return 0;
     },
   },
@@ -941,9 +939,7 @@ async function withLevelLock<T>(reviews: string, head: ProofIdentity, context: C
 }
 
 async function voidPassedGates(head: ProofIdentity, context: CommandContext, ledger: Ledger) {
-  const passed = new Map<string, boolean>();
-  for (const event of await ledger.read()) if (event.type === "gate" && event.repository.toLowerCase() === head.repository.toLowerCase() && event.pr === head.pr) passed.set(event.commit, event.passed);
-  const commits = [...passed].filter(([, pass]) => pass).map(([commit]) => commit);
+  const commits = [...new Set((await ledger.read()).flatMap((event) => event.type === "gate" && event.passed && event.repository.toLowerCase() === head.repository.toLowerCase() && event.pr === head.pr ? [event.commit] : []))];
   if (!commits.length) return false;
   const at = (context.now?.() ?? new Date()).toISOString();
   await appendHeard(ledger, ...commits.map((commit) => ({ type: "gate" as const, repository: head.repository, pr: head.pr, commit, passed: false, machine: thisMachine(context.env), at })));

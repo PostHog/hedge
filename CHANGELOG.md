@@ -15,7 +15,7 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   too, is a new record and needs a new answer. Before, it kept the old
   acceptance. Recording any gap, the first of its kind included, voids
   each gate pass of the PR. A keep-owed answer still holds for a new
-  record until the user accepts the gap again.
+  record until the user accepts that record.
   `hedge decision record` refuses an answer whose card does not name the
   current record, and prints the card to ask.
 - The record match ignores case, spacing and markup, as the other cards do.

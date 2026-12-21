@@ -174,11 +174,11 @@ test("on end, a judge gap the user keeps owed goes back to the user, not to anot
   pr.clock.now = new Date("2026-10-25T12:30:00Z");
   pr.chooseGap("judge", "The judge reads feature.txt as code", "Accept the gap");
   expect((await acceptGap(pr, "judge")).code).toBe(0);
-  expect((await pr.hedge("gap", "--kind", "judge", "--reason", "The judge reads feature.txt as code")).output).toContain("Decide the gap yourself");
+  expect((await pr.hedge("gap", "--kind", "judge", "--reason", "The judge reads feature.txt as code")).output).toContain("Ask the user with your question tool");
 
   await pr.commit("feature.txt", "greet new members twice\n");
   pr.clock.now = new Date("2026-10-25T13:00:00Z");
-  expect((await pr.hedge("gap", "--kind", "judge", "--reason", "The judge reads feature.txt as code")).output).toContain("Decide the gap yourself");
+  expect((await pr.hedge("gap", "--kind", "judge", "--reason", "The judge reads feature.txt as code")).output).toContain("Ask the user with your question tool");
 });
 
 test("on end, the gap prompt follows the gate when the user accepts a gap and later keeps it owed, and a new record of the gap goes back to the user", async () => {

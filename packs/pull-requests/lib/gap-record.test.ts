@@ -141,6 +141,14 @@ test("a gap voids the passes of its own PR, whatever the case of the repository,
   expect(lastGateAt(pr, "b".repeat(40))).toMatchObject({ passed: true });
 });
 
+test("a gap voids a pass that an older failure, arriving after it, would hide by ledger order", async () => {
+  const pr = await owing();
+  const row = (passed: boolean, at: string) => JSON.stringify({ type: "gate", repository: "example/product", pr: 42, commit: "c".repeat(40), passed, machine: "other", at, engineVersion: "gate-v2" });
+  appendFileSync(ledgerPath(pr.home), `${row(true, "2026-10-25T11:30:00.000Z")}\n${row(false, "2026-10-25T11:00:00.000Z")}\n`);
+  expect((await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access")).output).toContain("voids its gate pass");
+  expect(lastGateAt(pr, "c".repeat(40))).toMatchObject({ passed: false, machine: expect.not.stringMatching(/^other$/) });
+});
+
 test("a gap with no gate pass to void says nothing about one", async () => {
   const pr = await owing();
   expect((await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access")).output).not.toContain("voids its gate pass");
