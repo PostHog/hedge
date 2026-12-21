@@ -18,5 +18,30 @@ change which actions an agent can take.
 Helpers outside these paths still follow StampHog's defaults. The defaults
 already require a person to review workflows and changes to this directory.
 
+## Review routes
+
 StampHog reads the policy from `main`. The root [owners.yaml](../owners.yaml)
-gives StampHog ownership context. It does not request reviews.
+gives it ownership context. It does not request reviews.
+
+On the draft and after each push, run
+`hedge pr forecast --repo PostHog/hedge --pr <number>` without `--request`.
+Read the result. The command can exit successfully even when it predicts
+a refusal.
+
+- **Human review.** Report the PR link, rule and matching paths to the PR
+  owner as soon as you know them. For example, `hedge_delivery` covers
+  `packs/slack/pack.ts`. Let the owner request a review manually from
+  someone else with write access. Do not assign reviewers or broadcast.
+- **Eligible for StampHog.** A clean PostHog Review can start StampHog
+  automatically. Check GitHub reviews and StampHog runs for this head.
+  Wait for an active run. If the PR is ready, PostHog Review has finished
+  and there is no approval or run, use
+  `hedge pr stamp --repo PostHog/hedge --pr <number>` once. Add the
+  `stamphog` label only if the command asks you to and it is absent.
+  Fix findings before trying again. For a policy refusal, follow the
+  human review route.
+
+Once a review is pending, watch the PR. When approval arrives, verify the
+independent GitHub approval on the current head, required checks, resolved
+threads and Hedge gates. If authorized, squash with that SHA as the expected
+head. If the head moves, check the new head again.
