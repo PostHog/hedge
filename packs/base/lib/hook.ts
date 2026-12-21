@@ -4,6 +4,8 @@ export type HookResult = { code: number; stdout: string; stderr: string };
 export type ReadInput = () => Promise<string>;
 export type Hook = (provider: string, readInput: ReadInput, home: string) => HookResult | Promise<HookResult>;
 
+export const t3CodexHook = (provider: string) => provider === "codex" && Bun.env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE === "T3 Code" && !Bun.env.T3CODE_THREAD_ID;
+
 const newSessions = new Set(["startup", "clear", "fork"]);
 export const startsNewSession = (source: unknown, env: Record<string, string | undefined>) => env.HEDGE_HEADLESS !== "1" && typeof source === "string" && newSessions.has(source);
 

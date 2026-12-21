@@ -19,6 +19,14 @@ Read **Questions** in `~/.agents/guides/t3.md` before asking.
 
 Keep the thread Working only when the event you await can wake you and let you continue without me. If you need me now or no such event exists, follow **Waiting on me**. An unrelated watch can hide even a reply marked ❓.
 
+Before an owning thread waits, read every page of `list_thread_pull_requests`. Check each open PR you own within this turn's scope, starting at the bottom of each stack. Respect explicit holds. A scheduled check for one PR covers only that PR.
+
+1. Do the work you can now on each independent PR. Check GitHub approval at the current head, the PR's review budget and the proof judge's verdict separately.
+2. For each blocked PR, name the next step and the event that lets you take that step. Verify that it wakes this thread. If another PR must land first, check how its merge will reach you. Watching the dependent PR alone misses that merge.
+3. Before waiting for review, verify a running review or a review request on the current head. Follow the repository's review route for missing requests. Check any team follow-up separately from GitHub. Confirm who owns it and whether it already went out. Report a missing handoff to the owner instead of repeating the request.
+
+If one PR needs me or no event can unblock it, follow **Waiting on me** even when another PR has a working watch. A refused card leaves no pending question for that action. Report the refusal and keep that action blocked.
+
 - **A pull request**: call `watch_pull_request`.
   - With `until: "merged"`, T3 wakes the thread on failed checks, passed required checks, new comments or reviews, conflicts, and once on the merge or close. It does not wake the thread for a merge or close that the thread made itself through the CLI. Use it when you act on the pull request yourself, such as a merge after approval.
   - Use `until: "checks"` for a handoff after checks only when this is the last wait. With other waits, use `until: "merged"` and follow **Waiting on me** on the check result if I need to act.
