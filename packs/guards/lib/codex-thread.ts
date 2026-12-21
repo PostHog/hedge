@@ -16,7 +16,7 @@ const strong = (ref: Ref | null, id: string) => ref?.driver === "codex" && ref.s
 const only = <T>(items: T[]) => items.length === 1 ? items[0] : undefined;
 
 async function matches(client: T3HttpClient, shell: ActiveThread, session: string, turn: string) {
-  const path = `/api/orchestration/threads/${encodeURIComponent(shell.id)}/bounded?deferWork=1&deferTurns=1&pruneOffWindowMessages=1`;
+  const path = `/api/orchestration/threads/${encodeURIComponent(shell.id)}/bounded?deferWork=1&deferTurns=1&pruneOffWindowMessages=1&compactTurnItems=1&dedupeBodies=1&compactItemBodies=1&historyGap=1`;
   const { projection } = await client.get<{ projection: Projection }>(path);
   const { thread, providerThreads, runs, providerTurns } = projection;
   if (thread.id !== shell.id || thread.activeProviderThreadId !== shell.activeProviderThreadId || thread.providerInstanceId !== shell.providerInstanceId) return false;
@@ -31,7 +31,7 @@ async function matches(client: T3HttpClient, shell: ActiveThread, session: strin
 async function codexThread(home: string, input: string) {
   const { session_id: session, turn_id: turn, hook_event_name, agent_id } = JSON.parse(input);
   if (hook_event_name !== "PreToolUse" || agent_id != null || typeof session !== "string" || !session.trim() || typeof turn !== "string" || !turn.trim()) return;
-  const timeoutMs = 3_000;
+  const timeoutMs = 5_000;
   return withT3Session(async client => {
     const { threads } = await client.get<{ threads: ActiveThread[] }>("/api/orchestration/shell?omitIdleSubagents=1&omitOlderSettled=1");
     const running = threads.filter(t => t.status === "running" && t.activeRunId && t.activeProviderThreadId && !t.archivedAt && !t.deletedAt);
