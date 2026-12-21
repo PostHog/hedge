@@ -134,7 +134,7 @@ const liveBox = async (coder: Pick<BoxCoder, "boxes">, box: string, timeoutMs?: 
 const statusById = async (coder: Pick<BoxCoder, "boxes">, id: string, timeoutMs?: number) => (await coder.boxes(timeoutMs)).find((candidate) => candidate.id === id)?.status ?? "gone";
 const peersFor = (here: Machine, devbox?: string) => withoutMacNodes([...new Set([...here.peers, ...(devbox ? [devbox] : [])])]).filter((peer) => peer !== here.self && !(here.isHub && peer === here.settings.alias));
 
-export function lockWait(here: Machine, box: string, waitMs: number): LockOptions {
+export function lockWait(here: Pick<Machine, "say">, box: string, waitMs: number): LockOptions {
   const minutes = Math.ceil(waitMs / 60_000);
   return { waitMs, waiting: () => here.say(`${box} is busy; waiting up to ${minutes} minute${minutes === 1 ? "" : "s"} for the other operation on it to end`) };
 }
