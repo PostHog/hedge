@@ -141,28 +141,35 @@ test.each([linkPeers, renewPeers])("a dead hub relay can be replaced through a f
   const hub = { ...linkTo("my-hub", "2026-12-30T00:00:00Z", "unreachable"), access: "full-access" };
   const { machine, calls } = fakeMachine(temp.make("hedge-peers-"), {
     peers: ["my-hub"], environmentId: async () => hub.environmentId,
-    run: async (argv) => argv[2] === "list" ? { ...ok, stdout: JSON.stringify([hub]) } : ok,
+    run: async (argv) => {
+      if (argv[2] === "unlink") calls.push(`unlink ${argv[3]}`);
+      return argv[2] === "list" ? { ...ok, stdout: JSON.stringify([hub]) } : ok;
+    },
     linkEnvironment: async (input) => {
-      if (input.expectedEnvironmentId !== hub.environmentId) throw new Error("Changing the address needs the expected environment ID");
+      if ("expectedEnvironmentId" in input || !calls.includes("unlink env-my-hub")) throw new Error("Forget the old address before using a loopback forward");
       calls.push(input.url);
       hub.access = input.access;
     },
     onPeer: async () => ({ ...ok, stdout: "pair-code\n" }),
   });
   expect(await run(machine)).toBe(0);
-  expect(calls).toEqual(["http://127.0.0.1:21000"]);
+  expect(calls).toEqual(["unlink env-my-hub", "http://127.0.0.1:21000"]);
   expect(hub.access).toBe("read-only");
 });
 
 test.each([linkPeers, renewPeers])("a replacement forward must reach the same hub before pairing", async (run) => {
   const hub = { ...linkTo("my-hub", "2026-12-30T00:00:00Z", "unreachable"), access: "full-access" };
-  const { machine, calls } = fakeMachine(temp.make("hedge-peers-"), {
+  const { machine, calls, lines } = fakeMachine(temp.make("hedge-peers-"), {
     peers: ["my-hub"], environmentId: async () => "different",
-    run: async (argv) => argv[2] === "list" ? { ...ok, stdout: JSON.stringify([hub]) } : ok,
+    run: async (argv) => {
+      if (argv[2] === "unlink") calls.push("unlink");
+      return argv[2] === "list" ? { ...ok, stdout: JSON.stringify([hub]) } : ok;
+    },
     onPeer: async () => (calls.push("pair"), { ...ok, stdout: "pair-code\n" }),
   });
   expect(await run(machine)).toBe(1);
   expect(calls).toEqual([]);
+  expect(lines.join(" ")).toContain("t3 environment unlink env-my-hub");
 });
 
 test("a hub link with unknown access needs an updated T3 before renewing", async () => {

@@ -60,9 +60,9 @@ export async function unlinkPeer(here: PeerHere, alias: string): Promise<boolean
 async function linkPeer(here: PeerHere, alias: string): Promise<void> {
   const recorded = readRecord(recordOf(here, alias));
   const linked = recorded || isHubName(alias, here.hubAlias, here.devboxes) ? linkFor(alias, await linksHere(here), recorded?.environmentId, here) : undefined;
-  if (recorded && linked?.urls.length) return relink(here, alias, linked);
+  if (linked?.urls.length && (recorded || linked.status === "reachable")) return relink(here, alias, linked);
   if (!(await unlinkPeer(here, alias))) throw new Error(`Unlink the earlier link to ${alias} first.`);
-  await pairPeer(here, alias, linked?.environmentId);
+  await pairPeer(here, alias, recorded ? undefined : linked?.environmentId);
 }
 
 function pairPeer(here: PeerHere, alias: string, expectedId?: string): Promise<string> {
@@ -119,7 +119,7 @@ async function linksHere(here: PeerHere): Promise<PeerLink[]> {
 async function relink(here: PeerHere, alias: string, { urls, environmentId, access }: PeerLink): Promise<void> {
   const hub = isHubName(alias, here.hubAlias, here.devboxes);
   if (hub && !access) throw new Error(`Update T3 to check the access of ${environmentId} before renewing it.`);
-  await pairWith(here, alias, urls, `Cannot renew the link to ${alias}`, (command) => here.onPeer(alias, command), environmentId);
+  await pairWith(here, alias, urls, `Cannot renew the link to ${alias}`, (command) => here.onPeer(alias, command));
   if (hub && linkFor(alias, await linksHere(here), environmentId)?.access !== "read-only") {
     throw new Error(`T3 could not confirm read-only access to ${environmentId}. Check the earlier session on the hub.`);
   }
@@ -158,9 +158,9 @@ export async function restorePeers(here: PeerHere): Promise<number> {
 async function renewPeer(here: PeerHere, alias: string, links: PeerLink[]): Promise<void> {
   const record = readRecord(recordOf(here, alias));
   const linked = linkFor(alias, links, record?.environmentId, here);
-  const staleRelay = !record && linked?.status === "unreachable" && isHubName(alias, here.hubAlias, here.devboxes);
+  const staleRelay = !record && linked?.status !== "reachable" && isHubName(alias, here.hubAlias, here.devboxes);
   if (linked?.urls.length && !staleRelay) await relink(here, alias, linked);
-  else await pairPeer(here, alias, linked?.environmentId);
+  else await pairPeer(here, alias, staleRelay ? linked?.environmentId : undefined);
 }
 
 export async function renewPeers(here: PeerHere): Promise<number> {

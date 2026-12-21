@@ -14,7 +14,7 @@ export type BoxSettings = {
   idleHours: number; reapDays: number; keepDirs: string[]; relayPort: number; httpsHost?: string; warmCommand?: string; proxy?: true;
 };
 
-export type PeerLinkInput = { url: string; alternateUrls: string[]; pairingCode: string; access: "full-access" | "read-only"; expectedEnvironmentId: string };
+export type PeerLinkInput = { url: string; alternateUrls: string[]; pairingCode: string; access: "full-access" | "read-only" };
 
 export type PeerMachine = Clock & {
   home: string;
