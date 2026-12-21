@@ -79,6 +79,22 @@ export const underLegacyPath = (home: string, path: string): boolean => underHom
 
 export const legacyEngine = ".local/share/fleet/engine";
 
+export function installedEngine(home: string, dir: string, configured?: string): boolean {
+  if (!lstatSync(join(dir, ".git"), { throwIfNoEntry: false })?.isDirectory()) return false;
+  const engine = real(dir);
+  if (engine === real(join(home, ".local/share/hedge/engine"))) return true;
+  if (configured?.startsWith("/") && engine === real(configured)) return true;
+  const launcher = join(home, ".local/bin/hedge");
+  try {
+    const file = lstatSync(launcher);
+    if (!file.isFile() || file.size > 16384) return false;
+    const path = /^#!\/bin\/sh\n# Hedge\nexec sh '(\/(?:[^'\n]|'\\'')*)\/hedge' "\$@"\n$/.exec(readFileSync(launcher, "utf8"))?.[1];
+    return !!path && realpathSync(path.replaceAll("'\\''", "'")) === engine;
+  } catch {
+    return false;
+  }
+}
+
 export function fleetEngineInstalled(home: string): boolean {
   return lstatSync(join(home, legacyEngine), { throwIfNoEntry: false }) !== undefined;
 }

@@ -45,7 +45,7 @@ import type { Send } from "./usage/batch.ts";
 import { engineVersion, markActive, nodeCount, packFacts, roleOf } from "./usage/install.ts";
 import { shareUsageCommand } from "./commands/share-usage.ts";
 import { asHedge } from "./reconciler/engine-command.ts";
-import { adoptLegacyEnv, customFleetEngine, fleetNotice, inAnyLegacyPath, isOldJob, profileFile, renamedPath, underLegacyPath, withLegacyNames } from "./legacy.ts";
+import { adoptLegacyEnv, customFleetEngine, fleetNotice, inAnyLegacyPath, installedEngine, isOldJob, profileFile, renamedPath, underLegacyPath, withLegacyNames } from "./legacy.ts";
 import { callerExceptions, keyHelperCommand, loopbackBypass } from "./adapters/provider-config/proxy-route.ts";
 import { importFleet, isCopyOf } from "./import-fleet.ts";
 import { besideTheHubHere } from "./usage/ask.ts";
@@ -342,7 +342,8 @@ const asksHelp = (args: string[]) => args.length === 1 && (args[0] === "--help" 
 
 async function migrateRelease(options: CliOptions, profile: string, args: string[]) {
   const dir = options.engineRoot;
-  if (await gitValue(dir, "symbolic-ref", "-q", "HEAD")) return;
+  if (!installedEngine(options.home, dir, options.env?.HEDGE_ENGINE_DIR)) return;
+  if (await gitValue(dir, "rev-parse", "--abbrev-ref", "HEAD") !== "HEAD") return;
   if (await gitValue(dir, "config", "--local", "--get", "hedge.release")) return;
   if (!officialEngine(await gitValue(dir, "config", "--local", "--get", "remote.origin.url") ?? "")) return;
   const saved = (await loadMachine(options.home))?.profileDir;

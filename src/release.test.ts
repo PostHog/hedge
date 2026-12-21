@@ -148,22 +148,30 @@ async function client(directory?: string) {
   writeFileSync(join(profile, "hedge.json"), answers);
   mkdirSync(join(root, ".config/hedge"), { recursive: true });
   writeFileSync(join(root, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", profileDir: profile }));
-  const cli = (args: string[]) => spawnAsync([process.execPath, "-e", `import { main } from ${JSON.stringify(join(import.meta.dir, "cli.ts"))};
-    process.exitCode = await main(${JSON.stringify(args)}, { home: Bun.env.HOME, engineRoot: process.cwd(), platform: "linux", print: console.log });`], { cwd: engine, env });
-  return { root, cli, git, sha, manifest, write, answers, profile };
+  const cli = (args: string[], cwd = engine, configured?: string) => spawnAsync([process.execPath, "-e", `import { main } from ${JSON.stringify(join(import.meta.dir, "cli.ts"))};
+    process.exitCode = await main(${JSON.stringify(args)}, { home: Bun.env.HOME, engineRoot: process.cwd(), env: { HEDGE_ENGINE_DIR: ${JSON.stringify(configured)} }, platform: "linux", print: console.log });`], { cwd, env });
+  return { root, engine, cli, git, sha, manifest, write, answers, profile };
 }
 
-const customEngine = "alternate path/engine";
+const customEngine = "old install's engine";
 
-test.each([".local/share/hedge/engine", customEngine])("the legacy handoff migrates %s before applying the saved profile", async (directory) => {
-  const { root, cli, git, profile, sha } = await client(directory);
+async function installedClient() {
+  const instance = await client(customEngine);
+  const bin = join(instance.root, ".local/bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "hedge"), `#!/bin/sh\n# Hedge\nexec sh '${instance.root}/old install'\\''s engine/hedge' "$@"\n`);
+  return instance;
+}
+
+test.each(["default", "custom"])("the legacy handoff migrates the %s installation before applying the saved profile", async (kind) => {
+  const { root, cli, git, profile, sha } = kind === "default" ? await client() : await installedClient();
   expect(await cli(["apply", "--profile", profile])).toMatchObject({ exitCode: 0, stdout: expect.stringContaining("migrated to verified v1.2.3") });
   expect(await git("config", "--local", "hedge.release")).toBe("v1.2.3 " + sha);
   expect(readFileSync(join(root, "applied"), "utf8")).toBe("apply --profile " + profile + "\n");
 });
 
 test("a custom engine stops before apply when no signed release is available", async () => {
-  const { root, cli, git, profile } = await client(customEngine);
+  const { root, cli, git, profile } = await installedClient();
   const before = await git("rev-parse", "HEAD");
   await git("tag", "-d", "v1.2.3");
   const result = await cli(["apply", "--profile", profile]);
@@ -174,7 +182,7 @@ test("a custom engine stops before apply when no signed release is available", a
 });
 
 test.each(["working branch", "other origin", "other profile"])("the legacy handoff skips migration for a different context: %s", async (kind) => {
-  const { root, cli, git, profile, answers } = await client(customEngine);
+  const { root, cli, git, profile, answers } = await installedClient();
   if (kind === "working branch") await git("switch", "-q", "-c", "dev");
   if (kind === "other origin") await git("remote", "set-url", "origin", "https://github.com/example/hedge.git");
   const target = kind === "other profile" ? join(root, "other") : profile;
@@ -185,6 +193,31 @@ test.each(["working branch", "other origin", "other profile"])("the legacy hando
   const before = await git("rev-parse", "HEAD");
   const result = await cli(["apply", "--profile", target]);
   expect(result.exitCode).toBe(0);
+  expect(await git("rev-parse", "HEAD")).toBe(before);
+  expect(existsSync(join(root, "verify"))).toBe(false);
+});
+
+test("an explicitly configured engine can migrate without a launcher", async () => {
+  const { engine, cli, git, profile, sha } = await client(customEngine);
+  expect((await cli(["apply", "--profile", profile], engine, engine)).exitCode).toBe(0);
+  expect(await git("config", "--local", "hedge.release")).toBe("v1.2.3 " + sha);
+});
+
+test("apply in an unrelated detached clone does not move it to a release", async () => {
+  const { root, cli, git, profile } = await client("dev");
+  const before = await git("rev-parse", "HEAD");
+  expect((await cli(["apply", "--profile", profile])).exitCode).toBe(0);
+  expect(await git("rev-parse", "HEAD")).toBe(before);
+  expect(existsSync(join(root, "verify"))).toBe(false);
+});
+
+test("apply in a linked worktree leaves the installed engine and worktree alone", async () => {
+  const { root, cli, git, profile } = await installedClient();
+  const worktree = join(root, "worktree");
+  await git("worktree", "add", "-q", "--detach", worktree, "HEAD");
+  const before = await git("rev-parse", "HEAD");
+  expect((await cli(["apply", "--profile", profile], worktree, worktree)).exitCode).toBe(0);
+  expect(await spawnGit(worktree, "rev-parse", "HEAD")).toBe(before);
   expect(await git("rev-parse", "HEAD")).toBe(before);
   expect(existsSync(join(root, "verify"))).toBe(false);
 });
