@@ -154,6 +154,14 @@ test("a retry reuses the first vote only on the same range and evidence", async 
   expect(await refusal(pr.hedge(...next))).toContain("evidence or reviewed head changed");
   expect(await pushRefusal(pr)).toContain("Hedge blocked this push");
   botFinding(pr, read);
+  const file = join(pr.home, "../github/threads-42");
+  const result = JSON.parse(readFileSync(file, "utf8"));
+  const threads = result.data.repository.pullRequest.reviewThreads.nodes;
+  const extra = structuredClone(threads[0]);
+  extra.comments.nodes[0].url += "2";
+  extra.comments.nodes[0].body = "New finding after the first vote";
+  threads.unshift(extra);
+  writeFileSync(file, JSON.stringify(result));
   expect((await pr.hedge(...next)).code).toBe(0);
   expect(await pushRefusal(pr)).toBeUndefined();
 });
@@ -166,6 +174,48 @@ test.each(["feature.ts", "missing.test.ts", "removed.test.ts", "feature.test.ts\
     await pr.git("commit", "-qm", "Remove the old test");
   }
   reviewer.answer(`VERIFIED ${path}`);
+  if (!path.includes("HOLD")) expect(await refusal(pr.hedge(...next))).toContain("malformed");
+  expect(await refusal(pr.hedge(...next))).toContain("Closing read spent");
+  expect(await gate(pr)).toContain("HEAD not reviewed");
+});
+
+test("a GitHub App on the last clean head can report a blocker without a known login", async () => {
+  const { pr, reviewer, next, read } = await spentOnBlocker("auto", clean);
+  pr.githubHead(read);
+  reviewer.answer("VERIFIED feature.test.ts");
+  const author = { __typename: "Bot", login: "project-review" };
+  const comment = { author, originalCommit: { oid: read }, body: "The greeting drops the name.", url: "https://example.org/review" };
+  botFinding(pr, read, { comments: { nodes: [comment] } });
+  expect((await pr.hedge(...next)).code).toBe(0);
+  expect(await pushRefusal(pr)).toBeUndefined();
+});
+
+test("a bot finding cannot open a closing read over an unanswered major", async () => {
+  const { pr, reviewer, next, read } = await spentOnBlocker("auto", major("greet 1"));
+  pr.githubHead(read);
+  botFinding(pr, read);
+  reviewer.answer("VERIFIED feature.test.ts");
+  expect(await refusal(pr.hedge(...next))).toContain("unanswered");
+  expect(await gate(pr)).toContain("HEAD not reviewed");
+});
+
+test("a malformed approval gets one correction in the same read, never credit by itself", async () => {
+  const { pr, reviewer, next } = await spentOnBlocker("full");
+  await respond(pr, "final-1", "fixed: the greeting names the member");
+  reviewer.answer("VERIFIED feature.test.ts");
+  writeFileSync(join(pr.home, "second"), "VERIFIED `feature.test.ts`.");
+  expect(await refusal(pr.hedge(...next))).toContain("malformed");
+  expect(await gate(pr)).toContain("HEAD not reviewed");
+  reviewer.answer("HOLD first reviewer already answered");
+  writeFileSync(join(pr.home, "second"), "VERIFIED feature.test.ts");
+  expect((await pr.hedge(...next)).code).toBe(0);
+});
+
+test("a second malformed approval spends the closing read", async () => {
+  const { pr, reviewer, next } = await spentOnBlocker("auto");
+  await respond(pr, "final-1", "fixed: the greeting names the member");
+  reviewer.answer("VERIFIED feature.test.ts.\nThe test passes.");
+  expect(await refusal(pr.hedge(...next))).toContain("malformed");
   expect(await refusal(pr.hedge(...next))).toContain("Closing read spent");
   expect(await gate(pr)).toContain("HEAD not reviewed");
 });
@@ -175,8 +225,9 @@ test("a resolved, stale or unattributed comment never opens the closing read", a
   pr.githubHead(read);
   reviewer.answer("VERIFIED feature.test.ts");
   const comment = { originalCommit: { oid: read }, body: "The greeting drops the name.", url: "https://example.org/review" };
-  const comments = [{ __typename: "User", login: "posthog" }, { __typename: "Bot", login: "unknown" }].map((author) => ({ comments: { nodes: [{ ...comment, author }] } }));
-  for (const changes of [{ isResolved: true }, { isOutdated: true }, { comments: { nodes: [] } }, ...comments]) {
+  const human = { ...comment, author: { __typename: "User", login: "posthog" } };
+  const stale = { ...comment, author: { __typename: "Bot", login: "posthog" }, originalCommit: { oid: "a".repeat(40) } };
+  for (const changes of [{ isResolved: true }, { isOutdated: true }, ...[[], [human], [stale]].map((nodes) => ({ comments: { nodes } }))]) {
     botFinding(pr, read, changes);
     expect(await refusal(pr.hedge(...next))).toContain("reported no blocker");
   }
@@ -333,6 +384,8 @@ test("a pending single-reviewer read from an older engine cannot give credit", a
   writeFileSync(file, JSON.stringify(old));
   expect(await refusal(pr.hedge(...next))).toContain("older closing read is spent");
   expect(await gate(pr)).toContain("HEAD not reviewed");
+  await pr.git("revert", "--no-edit", "HEAD~2..HEAD");
+  expect(await pushRefusal(pr)).toBeUndefined();
 });
 
 test("one reviewer family cannot fill both seats", async () => {
@@ -342,6 +395,8 @@ test("one reviewer family cannot fill both seats", async () => {
   pr.env.HEDGE_MODELS = JSON.stringify(JSON.parse(pr.env.HEDGE_MODELS!).filter((row: { role: string }) => row.role !== "review-codex"));
   expect(await refusal(pr.hedge(...next))).toContain("independent Claude and GPT reviewers");
   expect(await gate(pr)).toContain("HEAD not reviewed");
+  await pr.git("revert", "--no-edit", "HEAD~2..HEAD");
+  expect(await pushRefusal(pr)).toBeUndefined();
 });
 
 test("a pending closing read runs only in a thread in mode full", async () => {

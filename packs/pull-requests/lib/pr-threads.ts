@@ -175,10 +175,10 @@ export async function closingFindings({ repository, pr }: { repository: string; 
     for (const thread of page.nodes) {
       if (thread.isResolved !== false || thread.isOutdated !== false) continue;
       const first = thread.comments.nodes[0];
-      if (first?.author?.__typename !== "Bot" || !knownBots.has(first.author.login) || first.originalCommit?.oid !== base || !first.body.trim()) continue;
+      if (first?.author?.__typename !== "Bot" || first.originalCommit?.oid !== base || !first.body.trim()) continue;
       findings.push(`${thread.path} ${first.url} ${first.body}`);
     }
     after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
   } while (after);
-  return findings.length ? JSON.stringify(findings) : undefined;
+  return findings.length ? findings : undefined;
 }
