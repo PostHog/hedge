@@ -50,7 +50,7 @@ or its URL, and case, spacing and the final punctuation do not matter; put conte
 records one decision. With --class proof-gap and --kind, the decision accepts those gaps of each PR, and the user's
 choice must start with "Accept", or be "Yes" to a question that starts with "Accept the <kind> (<record>) gap?"; with --keep-owed, it
 keeps them owed whatever an agent decides. A decision of the user's takes the time they answered: record a gap with
-hedge proof gap before you ask, and ask its card. An acceptance counts only for each gap record its question names; the
+hedge proof gap before you ask, and ask its card. An acceptance counts only for each gap record its question names, so ask one gap card per PR; the
 recorder refuses an answer to a gap recorded again since, and prints the new card. --condition names
 what must stay true at HEAD; the judge checks it. Classes: ${askClasses.join(", ")}.
 With --class merge --kind ${gateOverride} and --condition '<full head sha>: <incident and why>', the user's 👤 answer
@@ -415,7 +415,7 @@ async function shownRecords({ class: decisionClass, prs, kinds = [] }: Scope, ke
     if (!unnamed.length) return;
     const names = unnamed.map(({ ref, kind, gap }) => `the ${gapRef(kind, gap)} gap of ${refText(ref)}`).join(" and ");
     const cards = gaps.map(({ ref, kind, gap }) => `"${gapQuestion(ref, kind, gap)}"`).join(" and ");
-    throw new Error(`The question the user answered does not name the current gap record of ${names}: a card accepts only the gap records it names, and a gap recorded again needs a new answer. Ask ${gaps.length === 1 ? "again" : "each card"}: ${cards}`);
+    throw new Error(`The question does not name the current gap record of ${names}: a card accepts only the gap records it names, and a gap recorded again needs a new answer. Ask ${gaps.length === 1 ? "again" : "each card"}: ${cards}`);
   };
 }
 

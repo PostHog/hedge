@@ -817,10 +817,9 @@ const gapPath = (home: string, identity: ProofIdentity, kind: GapKind) => join(p
 export async function recordGap(home: string, identity: ProofIdentity, kind: string, reason: string, now = new Date()) {
   const path = gapPath(home, identity, gapKind(kind));
   if (!reason.trim()) throw new Error("A gap needs the reason the proof could not run");
-  const earlier = await readJson<Gap | undefined>(path, undefined);
   const gap: Gap = { commit: identity.commit, reason, recordedAt: now.toISOString() };
   await writeJson(path, gap);
-  return { gap, replaced: earlier !== undefined };
+  return gap;
 }
 
 async function agentInstructions(home: string) {
@@ -968,8 +967,7 @@ function cardAccepts(ledger: DecisionState[], identity: ProofIdentity, kind: str
 
 async function gapAcceptance(weigh: Weigh, gap: Gap | undefined, kind: GapKind): Promise<Weighed> {
   const { home, identity, now, decisions, tier, unread, ci } = weigh;
-  const afterGap = (decision: DecisionState) => kind !== "judge" || !gap || decision.at >= gap.recordedAt;
-  const ledger = (Array.isArray(decisions) ? decisions : []).filter(afterGap).filter((decision) => !gap || namesRecord(decision, kind, gap));
+  const ledger = (Array.isArray(decisions) ? decisions : []).filter((decision) => !gap || namesRecord(decision, kind, gap));
   const accepted = (decision: DecisionState, by: Acceptance["by"]): Weighed => ({
     acceptance: { by, line: `accepted by ${decision.mark} decision ${decision.id} (${decision.answer})`, id: decision.id, mark: decision.mark },
     ...decision.scope.condition && decision.scope.condition !== mergeCardCondition(identity.commit) ? { condition: { id: decision.id, kind, condition: decision.scope.condition } } : {},

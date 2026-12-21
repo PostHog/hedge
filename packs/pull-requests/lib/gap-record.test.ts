@@ -114,7 +114,19 @@ test("a gap recorded again voids the gate pass that counted the old record", asy
   expect(lastGateAt(pr, head)).toMatchObject({ passed: true });
   pr.clock.now = new Date("2026-10-25T12:05:00Z");
   const again = await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
-  expect(again.output).toContain(`gate: a prod-shape gap recorded again at ${head.slice(0, 7)} voids its gate pass`);
+  expect(again.output).toContain(`gate: a prod-shape gap recorded at ${head.slice(0, 7)} voids its gate pass`);
+  expect(lastGateAt(pr, head)).toMatchObject({ passed: false });
+});
+
+test("the first gap of a kind also voids the gate pass, though no earlier gap file existed", async () => {
+  const pr = await owing();
+  pr.choose("Accept the gap", await gap(pr, "No production read access", 1));
+  await accept(pr);
+  expect((await pr.hedge("gate")).code).toBe(0);
+  const head = await pr.git("rev-parse", "HEAD");
+  pr.clock.now = new Date("2026-10-25T12:05:00Z");
+  const first = await pr.hedge("gap", "--kind", "live-run", "--reason", "No sandbox");
+  expect(first.output).toContain(`gate: a live-run gap recorded at ${head.slice(0, 7)} voids its gate pass`);
   expect(lastGateAt(pr, head)).toMatchObject({ passed: false });
 });
 
