@@ -95,15 +95,12 @@ export function mergeCardOf(question: string, ref: PrRef, head: string) {
   const card = mergeCardIn(question, ref);
   if (card?.head !== head.toLowerCase()) return undefined;
   const ids = card.held.map((item) => item.split(" ")[0]);
-  return new Set(ids).size === ids.length && new Set(card.gapKinds).size === card.gapKinds.length && fits(cardQuestion(ref, head, card.held, card.gapKinds, cardLabel(ref))) ? card : undefined;
+  return new Set(ids).size === ids.length && new Set(card.gapKinds).size === card.gapKinds.length && fits(mergePrompt(ref, head, card.held, card.gapRefs)) ? card : undefined;
 }
 
-const gapsSuffix = (kinds: string[]) => kinds.length ? ` It accepts the ${kinds.join(" and ")} gap${kinds.length === 1 ? "" : "s"}.` : "";
-export const cardQuestion = (ref: PrRef, head: string, held: string[], kinds: string[], label?: string) => `${mergeCardQuestion(ref, head, held, label)}${gapsSuffix(kinds)}`;
-export const gapsPrompt = (ref: PrRef, head: string, held: string[], kinds: string[]) => cardQuestion(ref, head, held, kinds, cardLabel(ref));
-
-export const mergePrompt = (ref: PrRef, head: string, held?: string[]) =>
-  mergeCardQuestion(ref, head, held, cardLabel(ref));
+const gapsSuffix = (gapRefs: string[]) => gapRefs.length ? ` It accepts the ${gapRefs.join(" and ")} gap${gapRefs.length === 1 ? "" : "s"}.` : "";
+export const mergePrompt = (ref: PrRef, head: string, held: string[] = [], gapRefs: string[] = []) =>
+  mergeCardQuestion(ref, head, held, cardLabel(ref)) + gapsSuffix(gapRefs);
 
 const kindsOf = (decisions: DecisionState[], id: string) => decisions.find((decision) => decision.id === id)?.scope.kinds ?? [];
 export const heldName = (decisions: DecisionState[], id: string) => kindsOf(decisions, id).length ? `${id} for ${kindsOf(decisions, id).join("/")}` : id;

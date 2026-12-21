@@ -19,10 +19,12 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   the merge hook never counted, and the hook asked the user again. Such
   decisions that older engines saved now count at the head their card named.
 - When only the user's gaps hold the gate, `hedge proof gate` prints one
-  card, "Merge <PR> at <head>? It accepts the <kind> gap.", and the gap
-  reasons for the message before it. Its "Merge" is the merge word and
-  accepts those gaps at that head, if the gaps were recorded before the
-  answer. When an agent's accepted gap still holds the merge, the card also
+  card, "Merge <PR> at <head>? It accepts the <kind> (<record>) gap.",
+  and the gap reasons for the message before it. "Merge" approves that
+  head and the listed gap records. If a gap changes while the card is open,
+  Hedge asks again for the replacement. If the ledger write fails, Hedge
+  withholds the card until the gate can share the records.
+  When an agent's accepted gap still holds the merge, the card also
   names it, as the merge hook does. The gate records the card's gaps, and
   the merge hook takes the card only while those gaps alone hold the gate.
   A "Keep it open" answered later by time withdraws the card's gaps, as it

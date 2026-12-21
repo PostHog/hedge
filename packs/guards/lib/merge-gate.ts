@@ -580,8 +580,9 @@ async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: str
   const ungated = layered.ungated.map((layer) => `\`${gateCommand(layer)}\``);
   const name = `${top.repository}#${top.pr}`;
   const card = mergeCardOf(ask.question, top, top.head);
-  const sameKinds = (a: string[] | undefined, b: string[]) => a !== undefined && a.toSorted().join() === b.toSorted().join();
-  const onlyItsGapsHold = card !== undefined && card.gapKinds.length > 0 && layered.ungated.length === 1 && layered.ungated[0]!.pr === top.pr && sameKinds(layered.gapCard, card.gapKinds);
+  const sameGaps = (a: string[] | undefined, b: string[]) => a !== undefined && a.toSorted().join() === b.toSorted().join();
+  const onlyItsGapsHold = card !== undefined && card.gapKinds.length > 0 && layered.ungated.length === 1 && layered.ungated[0]!.pr === top.pr && sameGaps(layered.gapCard, card.gapRefs);
+  if (ungated.length && !onlyItsGapsHold && (card?.gapRefs.length || layered.gapCard?.length)) return { refusal: "Hedge blocked this merge card: the latest gate does not confirm these gap records or a lower layer is still blocked. Run hedge proof gate again and copy the full question it prints, including any gap record IDs." };
   if (ungated.length && !onlyItsGapsHold) return { refusal: `Hedge blocked this merge card: \`hedge proof gate\` has not passed at the head of ${name} or a layer below it, so the hook cannot tell yet which held decisions the card must name. Run ${ungated.join(", ")} until it exits 0, then ask the card the merge hook names.` };
   const exactFor = (held: HeldLayer) => exactQuestion(decisions, held);
   const exact = exactFor({ layer: top, gaps });

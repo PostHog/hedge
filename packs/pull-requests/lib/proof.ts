@@ -956,11 +956,17 @@ export type Condition = { id: string; kind: string; condition: string };
 type Weigh = { home: string; identity: ProofIdentity; now: Date; decisions: Decisions; tier: Tier; unread?: string; ci?: CiResult; readOnly?: boolean };
 type Weighed = { acceptance?: Acceptance; lapsed?: { id: string; reason: string }; condition?: Condition; kept?: string };
 
+function gapRef(kind: string, gap: Gap) {
+  const id = createHash("sha256").update(JSON.stringify([kind, gap.commit, gap.recordedAt, gap.reason])).digest("hex").slice(0, 16);
+  return kind + " (" + id + ")";
+}
+
 function cardAccepts(ledger: DecisionState[], identity: ProofIdentity, kind: string, gap: Gap) {
   const answers = ledger.filter((decision) => live(decision) && decision.class === "merge" && decision.mark === "👤"
     && covers(decision, identity) && decision.scope.condition === mergeCardCondition(identity.commit));
+  const ref = gapRef(kind, gap);
   const lastKept = answers.filter((answer) => keptOpen(answer.answer)).map((answer) => answer.at).sort().at(-1);
-  return answers.findLast((answer) => (lastKept === undefined || answer.at > lastKept) && answer.at >= gap.recordedAt && mergeCardIn(answer.question, identity)?.gapKinds.includes(kind) === true);
+  return answers.findLast((answer) => (lastKept === undefined || answer.at > lastKept) && answer.at >= gap.recordedAt && mergeCardIn(answer.question, identity)?.gapRefs.includes(ref) === true);
 }
 
 async function gapAcceptance(weigh: Weigh, gap: Gap | undefined, kind: GapKind): Promise<Weighed> {
@@ -991,7 +997,8 @@ const countedGap = (weighed: Weighed) => ({ condition: weighed.condition, ...lap
 
 const notAccepted = (decisions: Decisions, { lapsed }: Weighed) => lapsed ? `not accepted (🤖 decision ${lapsed.id} lapsed: ${lapsed.reason})` : Array.isArray(decisions) ? "not accepted" : `not accepted: the decision ledger cannot be read (${decisions.unreachable})`;
 
-export type GapProof = { commit?: string; reason?: string; accepted?: { by: Acceptance["by"]; mark?: Mark; id?: string }; lapsed?: { id: string; reason: string }; text: string };
+export const gapCardRef = Symbol("gap card reference");
+export type GapProof = { [gapCardRef]?: string; commit?: string; reason?: string; accepted?: { by: Acceptance["by"]; mark?: Mark; id?: string }; lapsed?: { id: string; reason: string }; text: string };
 
 const acceptedPart = (acceptance: Acceptance | undefined) =>
   acceptance ? { accepted: { by: acceptance.by, ...acceptance.mark ? { mark: acceptance.mark } : {}, ...acceptance.id ? { id: acceptance.id } : {} } } : {};
@@ -1097,7 +1104,7 @@ async function kindStatus(weigh: Weigh, kind: ProofKind, landed: boolean, cleanB
   const gap = await readJson<Gap | undefined>(gapPath(home, identity, kind), undefined);
   const weighed = await gapAcceptance(weigh, gap, kind);
   const acceptance = weighed.acceptance;
-  const gapState = (): KindState => ({ state: "gap", accepted: acceptance !== undefined, gap: gapProof(gap, weighed, decisions) });
+  const gapState = (): KindState => ({ state: "gap", accepted: acceptance !== undefined, gap: { ...gapProof(gap, weighed, decisions), ...gap && !acceptance ? { [gapCardRef]: gapRef(kind, gap) } : {} } });
   if (acceptance?.by === "the user") return { ...status(undefined, gapState()), ...countedGap(weighed) };
   const proved = await provedCommits(home, identity, kind);
   const head = proved.get(identity.commit);

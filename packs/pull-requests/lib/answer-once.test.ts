@@ -4,7 +4,7 @@ import { mergeCardGate, mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { fold, ledgerPath, type LedgerEvent } from "./decision-ledger.ts";
 import { heldGapsOf } from "./merge-card-question.ts";
 import { isRoundCardFor, mergeCardIn } from "./pr-card.ts";
-import { checkout, cleanFixtures, graded, inMode, reviewHead, type Checkout } from "./proof-testing.ts";
+import { checkout, cleanFixtures, graded, hubAt, inMode, reviewHead, type Checkout } from "./proof-testing.ts";
 import { levelCardChoice } from "./review-level.ts";
 
 afterEach(cleanFixtures);
@@ -102,19 +102,25 @@ test("the level card counts with a Markdown link, not with context in its questi
   await expect(pr.hedge("level", "set", "high", "--message", "message-2")).rejects.toThrow("is a message the user typed");
 });
 
+function printedCard(output: string) {
+  const question = output.match(/^merge question with the gaps \(thread thread-1\): (.+)$/m)?.[1];
+  expect(question).toBeDefined();
+  return question!;
+}
+
 test("when the user's gaps are all that hold the gate, it prints one card whose Merge accepts the gaps at that head and gives the merge word", async () => {
   const { pr, head } = await reviewed("prod-shape");
   await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
   const held = await pr.hedge("gate").catch((error: Error) => ({ code: 1, output: error.message }));
-  const card = `Merge ${link} at ${head}? It accepts the prod-shape gap.`;
+  const card = printedCard(held.output);
   expect(held.output).toContain("gaps the card accepts: prod-shape: No production read access");
-  expect(held.output).toContain(`merge question with the gaps (thread thread-1): ${card}`);
+  expect(card).toStartWith(`Merge ${link} at ${head}? It accepts the prod-shape `);
   pr.clock.now = new Date("2026-10-25T12:05:00Z");
   const { asks, merges, refusal } = hooks(pr, head);
   expect(await asks(card)).toBeUndefined();
   pr.choose("Merge", card);
   const recorded = await recordMerge(pr);
-  expect(recorded.output).toContain("also accepts the prod-shape gap");
+  expect(recorded.output).toContain("names the prod-shape gap");
   expect((await pr.hedge("gate")).code).toBe(0);
   expect(await refusal()).toBeUndefined();
   expect(await merges()).toBe(true);
@@ -123,15 +129,17 @@ test("when the user's gaps are all that hold the gate, it prints one card whose 
 test("the card with the gaps accepts no gap on Keep it open, none recorded after the answer, and none at another head", async () => {
   const { pr, head } = await reviewed("prod-shape");
   const gate = async () => (await pr.hedge("gate").catch((error: Error) => ({ code: 1, output: error.message }))).code;
-  const card = `Merge ${link} at ${head}? It accepts the prod-shape gap.`;
-  pr.choose("Merge", card);
+  await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
+  const earlier = printedCard(await gateOutput(pr));
+  pr.choose("Merge", earlier);
   await recordMerge(pr);
   pr.clock.now = new Date("2026-10-25T12:05:00Z");
   await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
-  expect(await gate()).not.toBe(0);
+  const card = printedCard(await gateOutput(pr));
+  expect(card).not.toBe(earlier);
   const other = "c".repeat(40);
-  pr.choose("Merge", `Merge ${link} at ${other}? It accepts the prod-shape gap.`);
-  await recordMerge(pr, "--condition", `${other}: merge card`).catch(() => undefined);
+  pr.choose("Merge", card.replace(head, other));
+  await recordMerge(pr, "--condition", `${other}: merge card`);
   expect(await gate()).not.toBe(0);
   pr.choose("Keep it open", card);
   await recordMerge(pr);
@@ -143,18 +151,55 @@ test("the card with the gaps accepts no gap on Keep it open, none recorded after
 });
 
 test("two combined cards at one head each keep the gaps they accepted", async () => {
-  const { pr, head } = await reviewed("live-run,prod-shape");
-  const gate = async () => (await pr.hedge("gate").catch((error: Error) => ({ code: 1, output: error.message }))).code;
+  const { pr } = await reviewed("live-run,prod-shape");
   await pr.hedge("gap", "--kind", "live-run", "--reason", "No sandbox");
-  pr.choose("Merge", `Merge ${link} at ${head}? It accepts the live-run gap.`);
-  await recordMerge(pr);
   await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
-  pr.choose("Merge", `Merge ${link} at ${head}? It accepts the prod-shape gap.`);
+  const first = printedCard(await gateOutput(pr));
+  pr.clock.now = new Date("2026-10-25T12:01:00Z");
+  await pr.hedge("gap", "--kind", "prod-shape", "--reason", "New reason");
+  pr.choose("Merge", first);
   await recordMerge(pr);
-  expect(await gate()).toBe(0);
+  const second = printedCard(await gateOutput(pr));
+  expect(second).toContain("prod-shape");
+  expect(second).not.toContain("live-run");
+  pr.choose("Merge", second);
+  await recordMerge(pr);
+  expect((await pr.hedge("gate")).code).toBe(0);
 });
 
 const gateOutput = async (pr: Checkout) => (await pr.hedge("gate").catch((error: Error) => ({ code: 1, output: error.message }))).output;
+
+test("the gate withholds the combined card until it can share the gap records", async () => {
+  const { pr } = await reviewed("prod-shape");
+  await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production sample");
+  const hub = hubAt(pr, "refuses pushes");
+  const gate = await pr.hedge("gate");
+  expect(gate.output).toContain("may not have taken the failure");
+  expect(gate.output).not.toContain("merge question with the gaps");
+  hub.state.hub = "up";
+  expect(await gateOutput(pr)).toContain("merge question with the gaps");
+});
+
+test("a changed reason while the card is open needs a new answer", async () => {
+  const { pr } = await reviewed("prod-shape");
+  await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production sample");
+  const first = await pr.hedge("gate");
+  expect(first.output).toContain("No production sample");
+  const question = printedCard(first.output);
+  pr.clock.now = new Date("2026-10-25T12:04:00Z");
+  await pr.hedge("gap", "--kind", "prod-shape", "--reason", "Sample is missing recent records");
+  pr.clock.now = new Date("2026-10-25T12:05:00Z");
+  pr.choose("Merge", question);
+  await recordMerge(pr);
+  const updated = await pr.hedge("gate");
+  expect(updated.output).toContain("Sample is missing recent records");
+  expect(updated.code).toBe(3);
+  const replacement = printedCard(updated.output);
+  expect(replacement).not.toBe(question);
+  pr.choose("Merge", replacement);
+  await recordMerge(pr);
+  expect((await pr.hedge("gate")).code).toBe(0);
+});
 
 test("the help of hedge decision, review and gate says a typed message never counts, and names the card with the gaps", async () => {
   const pr = await checkout();
@@ -163,19 +208,19 @@ test("the help of hedge decision, review and gate says a typed message never cou
   expect(decision).toContain("Only answers to a question tool in the T3 app count; a typed message does not.");
   expect(decision).toContain("(#n, repo#n, owner/repo#n, a Markdown link or its URL)");
   expect(decision).toContain("records --condition '<full head sha>: merge card' itself when you leave it out");
-  expect(decision).toContain(`When hedge proof gate prints "merge question with the gaps", its card ends with "It accepts the <kind> gap."`);
+  expect(decision).toContain(`When hedge proof gate prints "merge question with the gaps", its card ends with "It accepts the <kind> (<record>) gap."`);
   expect(await help(pr.hedge("review", "--help"))).toContain(`Only their choice of "Run one more round" there counts`);
   const gate = await help(pr.hedge("gate", "--help"));
-  expect(gate).toContain(`"merge question with the gaps (thread <id>): Merge <PR> at <head>? It accepts the <kind> gap."`);
+  expect(gate).toContain(`"merge question with the gaps (thread <id>): Merge <PR> at <head>? It accepts the <kind> (<record>) gap."`);
   expect(gate).toContain(`"merge question (thread <id>): ...", is a question the merge-card hook takes for its card`);
   expect(gate).toContain("or your own 🤖 decision in mode auto or full. A refusal or a typed message never accepts it.");
 });
 
 test("the recorder refuses a card with the gaps that names a kind twice or a kind Hedge does not know", async () => {
   const { pr, head } = await gated();
-  pr.choose("Merge", `Merge ${link} at ${head}? It accepts the prod-shape and prod-shape gaps.`);
+  pr.choose("Merge", `Merge ${link} at ${head}? It accepts the prod-shape (0000000000000001) and prod-shape (0000000000000002) gaps.`);
   await expect(recordMerge(pr)).rejects.toThrow("is not the merge card");
-  pr.choose("Merge", `Merge ${link} at ${head}? It accepts the shape gap.`);
+  pr.choose("Merge", `Merge ${link} at ${head}? It accepts the shape (0000000000000001) gap.`);
   await expect(recordMerge(pr)).rejects.toThrow("Unknown gap kind shape");
 });
 
@@ -184,14 +229,16 @@ test("with two open gaps the card names both and leaves out a gap the user accep
   for (const [kind, why] of [["live-run", "No sandbox"], ["prod-shape", "No production read access"], ["ui-walk", "No browser"]] as const) await pr.hedge("gap", "--kind", kind, "--reason", why);
   pr.chooseGap("ui-walk", "No browser");
   await pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", "ui-walk", "--pr", ref);
-  const card = `Merge ${link} at ${head}? It accepts the live-run and prod-shape gaps.`;
   const held = await gateOutput(pr);
-  expect(held).toContain(`merge question with the gaps (thread thread-1): ${card}`);
+  const card = printedCard(held);
+  expect(card).toStartWith(`Merge ${link} at ${head}? It accepts the live-run `);
+  expect(card).toContain(" and prod-shape ");
+  expect(card).not.toContain("ui-walk");
   expect(held).toContain(`with the options "Merge" and "Keep it open", and record the answer`);
   expect(held).toContain(`"Merge" accepts the gaps at ${head.slice(0, 12)} and is the merge word for it`);
   pr.clock.now = new Date("2026-10-25T12:05:00Z");
   pr.choose("Keep it open", card);
-  expect((await recordMerge(pr)).output).not.toContain("also accepts");
+  expect((await recordMerge(pr)).output).not.toContain("This answer names");
   inMode(pr, "auto");
   expect(await gateOutput(pr)).not.toContain("merge question with the gaps");
 });
@@ -208,7 +255,7 @@ test("a gate that waits on more than the user's gaps prints no card with the gap
 test("a voided Merge on the card with the gaps, or an agent's Merge on it, accepts no gap", async () => {
   const { pr, head } = await reviewed("prod-shape");
   await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
-  const card = `Merge ${link} at ${head}? It accepts the prod-shape gap.`;
+  const card = printedCard(await gateOutput(pr));
   pr.clock.now = new Date("2026-10-25T12:05:00Z");
   const agents: LedgerEvent = { type: "decide", decision: { id: "d-4e5f6a7b", at: "2026-10-25T12:05:00.000Z", class: "merge", mark: "🤖", question: card, answer: "Merge", rejected: "Keep it open", reason: "the gaps are small", scope: { prs: [ref], condition: `${head}: merge card` }, where: { thread: "thread-1", machine: "box" } } };
   appendFileSync(ledgerPath(pr.home), `${JSON.stringify(agents)}\n`);
@@ -243,8 +290,8 @@ test("the card with the gaps names the agent's gaps the merge hook still holds, 
   const gap: LedgerEvent = { type: "decide", decision: { id: gapId, at: "2026-10-25T11:00:00.000Z", class: "proof-gap", mark: "🤖", question: "Accept the live-run gap?", answer: "no sandbox", effect: "accept", scope: { prs: [ref], kinds: ["live-run"] }, where: { thread: "thread-1", message: "m-gap", machine: "box" } } };
   appendFileSync(ledgerPath(pr.home), `${JSON.stringify(gap)}\n`);
   await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
-  const card = `Merge ${link} at ${head}? An agent accepted ${gapId} for live-run. It accepts the prod-shape gap.`;
-  expect(await gateOutput(pr)).toContain(`merge question with the gaps (thread thread-1): ${card}`);
+  const card = printedCard(await gateOutput(pr));
+  expect(card).toStartWith(`Merge ${link} at ${head}? An agent accepted ${gapId} for live-run. It accepts the prod-shape `);
   pr.clock.now = new Date("2026-10-25T12:05:00Z");
   const { asks, merges } = hooks(pr, head);
   expect(await asks(card)).toBeUndefined();
@@ -262,28 +309,35 @@ test("after the agent's gap that a pass counted is voided, the card with the gap
   appendFileSync(ledgerPath(pr.home), `${JSON.stringify(gap)}\n`);
   expect((await pr.hedge("gate")).code).toBe(0);
   await pr.decide("void", gapId, "--reason", "the agent had no grant");
-  const card = `Merge ${link} at ${head}? It accepts the live-run gap.`;
-  expect(await gateOutput(pr)).toContain(`merge question with the gaps (thread thread-1): ${card}`);
+  const card = printedCard(await gateOutput(pr));
+  expect(card).toStartWith(`Merge ${link} at ${head}? It accepts the live-run `);
   expect(await hooks(pr, head).asks(card)).toBeUndefined();
 });
 
 test("the merge hook refuses a card with the gaps when more than those gaps holds the gate, and takes it once only they do", async () => {
   const { pr, head } = await reviewed("live-run,prod-shape");
   await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
-  const card = `Merge ${link} at ${head}? It accepts the prod-shape gap.`;
+  const { asks } = hooks(pr, head);
   expect(await gateOutput(pr)).not.toContain("merge question with the gaps");
-  expect(await hooks(pr, head).asks(card)).toContain("has not passed at the head of example/product#42");
   await pr.hedge("save", "--kind", "live-run", "feature.txt");
-  expect(await gateOutput(pr)).toContain(`merge question with the gaps (thread thread-1): ${card}`);
-  expect(await hooks(pr, head).asks(card)).toBeUndefined();
-  expect(await hooks(pr, head).asks(`Merge ${link} at ${head}? It accepts the live-run and prod-shape gaps.`)).toContain("has not passed at the head of example/product#42");
+  const card = printedCard(await gateOutput(pr));
+  expect(await asks(card)).toBeUndefined();
+  expect(await asks(card.replace("prod-shape", "live-run"))).toContain("latest gate does not confirm");
+  await pr.hedge("gap", "--kind", "prod-shape", "--reason", "New reason");
+  const replacement = printedCard(await gateOutput(pr));
+  expect(await asks(card)).toContain("latest gate does not confirm");
+  expect(await asks(replacement)).toBeUndefined();
+  expect(await asks(replacement.replace(/ \([a-f0-9]{16}\)/, ""))).toContain("copy the full question");
+  pr.ci([{ name: "test", bucket: "fail" }]);
+  expect(await gateOutput(pr)).not.toContain("merge question with the gaps");
+  expect(await asks(replacement)).toContain("latest gate does not confirm");
 });
 
 test("after a gate pass the merge hook refuses a card that accepts any gap, a gap Hedge does not know too", async () => {
   const { pr, head } = await gated();
   const { asks } = hooks(pr, head);
-  expect(await asks(`Merge ${link} at ${head}? It accepts the shape gap.`)).toContain("accepts gaps");
-  expect(await asks(`Merge ${link} at ${head}? It accepts the live-run gap.`)).toContain("accepts gaps");
+  expect(await asks(`Merge ${link} at ${head}? It accepts the shape (0000000000000001) gap.`)).toContain("accepts gaps");
+  expect(await asks(`Merge ${link} at ${head}? It accepts the live-run (0000000000000001) gap.`)).toContain("accepts gaps");
   expect(await asks(`Merge ${link} at ${head}?`)).toBeUndefined();
 });
 
@@ -316,7 +370,7 @@ test("the agent's gaps the card names come from the newest gate at the head, eve
 test("a later Keep it open withdraws the gaps of an earlier Merge on the card with the gaps, whichever the agent records first", async () => {
   const { pr, head } = await reviewed("prod-shape");
   await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
-  const card = `Merge ${link} at ${head}? It accepts the prod-shape gap.`;
+  const card = printedCard(await gateOutput(pr));
   pr.clock.now = new Date("2026-10-25T12:05:00Z");
   pr.choose("Merge", card);
   pr.clock.now = new Date("2026-10-25T12:06:00Z");

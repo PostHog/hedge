@@ -1251,10 +1251,11 @@ test("once the judge budget is spent, a gap that the user's Merge on the card wi
   expect((await pr.hedge("gate").catch((error: Error) => ({ output: error.message }))).output).toContain("judge proof: fail");
   await pr.hedge("require", "--kinds", "prod-shape");
   await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
-  const card = `Merge [example/product#42](https://github.com/example/product/pull/42) at ${head}? It accepts the prod-shape gap.`;
-  expect((await pr.hedge("gate").catch((error: Error) => ({ output: error.message }))).output).toContain(`merge question with the gaps (thread thread-1): ${card}`);
+  const result = await pr.hedge("gate");
+  const card = result.output.match(/^merge question with the gaps \(thread thread-1\): (.+)$/m)?.[1];
+  expect(card).toContain(`at ${head}? It accepts the prod-shape `);
   pr.clock.now = new Date("2026-10-25T12:05:00Z");
-  pr.choose("Merge", card);
+  pr.choose("Merge", card!);
   await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42");
   await pr.hedge("gap", "--kind", "judge", "--reason", "The judge misreads the copy");
   pr.chooseGap("judge", "The judge misreads the copy");

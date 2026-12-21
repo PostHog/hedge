@@ -29,17 +29,19 @@ export function cardText(question: string, ref: PrRef): string {
 
 const sha = "([0-9a-f]{40})";
 const heldItem = "d-[a-z0-9]+(?: for [a-z-]+(?:/[a-z-]+)*)?";
-const kind = "[a-z][a-z-]*";
+const gapRef = "[a-z][a-z-]* \\([0-9a-f]{16}\\)";
 const mergeGrammar = new RegExp(`^(?:(?:should|shall|can|may) (?:i|we) |ready to )?merge (?:(?:the )?(?:pr|pull request) )?${prToken} at (?:(?:its |the )?head )?${sha}`
-  + `(?:\\? an agent accepted (${heldItem}(?:, ${heldItem})*))?(?:[?.] it accepts the (${kind}(?: and ${kind})*) gaps?)?$`);
+  + `(?:\\? an agent accepted (${heldItem}(?:, ${heldItem})*))?(?:[?.] it accepts the (${gapRef}(?: and ${gapRef})*) gaps?)?$`);
 const levelGrammar = new RegExp(`^(?:which|what) review level (?:does|should) ${prToken} get(?: for the whole pr \\(current head ${sha}\\))?$`);
 const roundGrammar = new RegExp(`^run one more review round\\? ${prToken}(?:: .*)?$`);
 
-export type MergeCard = { head: string; held: string[]; gapKinds: string[] };
+export type MergeCard = { head: string; held: string[]; gapRefs: string[]; gapKinds: string[] };
 
 export function mergeCardIn(question: string, ref: PrRef): MergeCard | undefined {
   const match = mergeGrammar.exec(cardText(question, ref));
-  return match ? { head: match[1]!, held: match[2]?.split(", ") ?? [], gapKinds: match[3]?.split(" and ") ?? [] } : undefined;
+  if (!match) return undefined;
+  const gapRefs = match[3]?.split(" and ") ?? [];
+  return { head: match[1]!, held: match[2]?.split(", ") ?? [], gapRefs, gapKinds: gapRefs.map((ref) => ref.split(" ")[0]!) };
 }
 
 export const levelCardIn = (question: string, ref: PrRef) => {

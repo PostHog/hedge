@@ -1,4 +1,4 @@
-import { cardQuestion, heldName, mergeCardOf, mergePrompt } from "./merge-card-question.ts";
+import { heldName, mergeCardOf, mergePrompt } from "./merge-card-question.ts";
 import { cardLabel, choseOption, mergeCardIn } from "./pr-card.ts";
 import { normalized, t3ThreadWords, type HeardAnswer, type ThreadWord, type ThreadWords } from "./proof-answers.ts";
 import { renderReport } from "./decision-report.ts";
@@ -61,9 +61,8 @@ leave it out. It lifts the hold on each gap an agent accepted that the card adds
 hook's refusal does, its id with every proof kind it accepts, such as d-1a2b3c4d for live-run/prod-shape. It lifts the hold only in the T3 thread that asked it, so record it there, and merge
 or enqueue from there in the same turn. Their choice of "${keepOpenChoice}" records a hold: the merge hook refuses every
 direct agent merge of that PR, and agents do not enqueue it, until a newer "${mergeCardChoice}" card at its head in the thread that merges. Any other choice is refused.
-When hedge proof gate prints "merge question with the gaps", its card ends with "It accepts the <kind> gap.":
-"${mergeCardChoice}" there is the merge word, and the gate counts it as the user's acceptance of each recorded gap of that
-kind at that head, so run the gate again and merge with no second card. Copy the held list as the hook names it. Keep the question below the T3 limit including its GitHub link.
+When hedge proof gate prints "merge question with the gaps", its card ends with "It accepts the <kind> (<record>) gap.":
+"${mergeCardChoice}" there is the merge word, and the gate counts it as the user's acceptance of the named gap records at that head. Run the gate again. A replacement gap needs a new answer. Copy the held list as the hook names it. Keep the question below the T3 limit including its GitHub link.
 Each option other than --pr and --kind is taken once.
 record with 🤖 records the agent's own decision with the option it rejected. In mode supervised (hedge mode show) it
 refuses every one: ask the user. In mode auto or full it records every class on a graded PR, a critical one included,
@@ -196,7 +195,7 @@ function mergeQuestion(scope: Scope, heard: HeardAnswer, head: string, events: L
   if (scope.prs.length !== 1 || !ref) throw new Error("A merge card names exactly one PR: record each PR's card on its own with its own --pr");
   const hold = keptOpen(heard.words);
   const card = mergeCardOf(heard.answered, ref, head) ?? (hold ? legacyHold(heard.answered, ref, head) : undefined);
-  if (!card) throw new Error(`The question the user answered is not the merge card. Ask "${mergePrompt(ref, head)}", with the PR as owner/repo#n, a Markdown link or its URL, and put any context in your message before the card. Only to lift an agent's proof gaps, add " An agent accepted <each held decision as the merge hook names it, such as d-1a2b3c4d for live-run/prod-shape>, joined by commas."; ask them again with that question. The question: ${heard.answered}`);
+  if (!card) throw new Error(`The question the user answered is not the merge card. Ask "${mergePrompt(ref, head)}", with the PR as owner/repo#n, a Markdown link or its URL, and put any context in your message before the card. Only to lift an agent's proof gaps, add " An agent accepted <each held decision as the merge hook names it, such as d-1a2b3c4d for live-run/prod-shape>, joined by commas."; if the gate printed a combined question, copy that entire question with its gap record IDs. The question: ${heard.answered}`);
   const chose = cardChoices.map(normalized).includes(normalized(heard.words));
   if (!chose) throw new Error(`The user chose "${heard.words}", not "${mergeCardChoice}" or "${keepOpenChoice}". The merge stays held`);
   const decisions = fold(events);
@@ -207,7 +206,7 @@ function mergeQuestion(scope: Scope, heard: HeardAnswer, head: string, events: L
     }
   }
   card.gapKinds.forEach(gapKind);
-  return { question: cardQuestion(ref, head, card.held, card.gapKinds, cardLabel(ref)), condition: mergeCardCondition(head) };
+  return { question: mergePrompt(ref, head, card.held, card.gapRefs), condition: mergeCardCondition(head) };
 }
 
 const asksMerge = ({ class: decisionClass, kinds, condition, mark }: Hearing) => decisionClass === "merge" && !kinds?.length && condition === undefined && mark === "👤";
@@ -425,7 +424,7 @@ async function record(parsed: Parsed, context: DecisionContext, ledger: Ledger) 
   const head = mergeCardHead({ ...scope, condition: decision.scope.condition });
   const [ref] = scope.prs;
   const gapKinds = head && ref && !keptOpen(decision.answer) ? mergeCardIn(decision.question, ref)?.gapKinds ?? [] : [];
-  if (gapKinds.length) context.print(`This answer also accepts the ${gapKinds.join(" and ")} gap${gapKinds.length === 1 ? "" : "s"} of ${refText(ref)} at ${head!.slice(0, 12)}. Run hedge proof gate again; it needs no other card.`);
+  if (gapKinds.length) context.print(`This answer names the ${gapKinds.join(" and ")} gap${gapKinds.length === 1 ? "" : "s"} of ${refText(ref)} at ${head!.slice(0, 12)}. Run hedge proof gate again to confirm acceptance. A replacement gap needs a new answer.`);
   if (head) context.print(keptOpen(decision.answer) ? holdFor(scope.prs) : heldAny(decisions, decision) ? mergeOverHold(head, scope.prs) : enqueueFrom(head, scope.prs, decision.where.thread, context.env.T3CODE_THREAD_ID));
   return 0;
 }
