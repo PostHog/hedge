@@ -167,13 +167,14 @@ export async function link(coder: Pick<Coder, "binary" | "env" | "ssh">, here: M
   return linkTarget(here, { name: box, record: linkFile(here, box), unit, forward: (port) => startUnit(coder, here, unit, t3Forward(box, port)), onTarget: (command) => coder.ssh(box, command) });
 }
 
-export async function linkTarget(here: Linker, target: Target): Promise<string> {
+export async function linkTarget(here: Linker, target: Target, expectedId?: string): Promise<string> {
   const port = here.freePort();
   await target.forward(port);
   try {
     const url = `http://127.0.0.1:${port}`;
     const environmentId = await environmentAt(here, url);
-    await pairWith(here, target.name, [url], `Cannot link ${target.name}`, target.onTarget);
+    if (expectedId && environmentId !== expectedId) throw new Error(`The forward for ${target.name} reached a different T3 environment.`);
+    await pairWith(here, target.name, [url], `Cannot link ${target.name}`, target.onTarget, environmentId);
     await mkdir(dirname(target.record), { recursive: true, mode: 0o700 });
     await writePrivateFile(target.record, `${JSON.stringify({ environmentId, port } satisfies Link)}\n`);
     here.say(`linked ${target.name} as T3 environment ${environmentId} at ${url}`);
@@ -184,12 +185,12 @@ export async function linkTarget(here: Linker, target: Target): Promise<string> 
   }
 }
 
-export async function pairWith(here: Pick<Linker, "self" | "hubAlias" | "devboxes" | "linkEnvironment">, name: string, urls: string[], failure: string, onTarget: Target["onTarget"]): Promise<void> {
+export async function pairWith(here: Pick<Linker, "self" | "hubAlias" | "devboxes" | "linkEnvironment">, name: string, urls: string[], failure: string, onTarget: Target["onTarget"], expectedEnvironmentId: string): Promise<void> {
   const readOnly = isHubName(name, here.hubAlias, here.devboxes);
   const issued = await onTarget(pairCommand(here.self, readOnly));
   const pairingCode = issued.code === 0 ? issued.stdout.trim() : "";
   if (!pairingCode) throw new Error(`${name} did not issue a pairing code${issued.code === 0 ? "." : `: ${issued.stderr.trim()}`}`);
-  const input: PeerLinkInput = { url: urls[0]!, alternateUrls: urls.slice(1), pairingCode, access: readOnly ? "read-only" : "full-access" };
+  const input: PeerLinkInput = { url: urls[0]!, alternateUrls: urls.slice(1), pairingCode, expectedEnvironmentId, access: readOnly ? "read-only" : "full-access" };
   try { await here.linkEnvironment(input); }
   catch (error) { throw new Error(`${failure}: ${(error as Error).message.replaceAll(pairingCode, "[pairing code]")}`); }
 }

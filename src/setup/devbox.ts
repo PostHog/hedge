@@ -5,7 +5,7 @@ import type { AiPlan, MachineFile, ModelRow } from "../pack/types.ts";
 import { restartCommand } from "../adapters/t3/service.ts";
 import { canBeDevbox, isCoderName, isHubName } from "../hub/names.ts";
 import { onHub, quote } from "../hub/ssh.ts";
-import { loadProfile, pullProfile, saveAnswers, validHost } from "../profile/profile.ts";
+import { hubHolder, loadProfile, pullProfile, saveAnswers, validHost } from "../profile/profile.ts";
 import type { ExecResult, Machine } from "./commands.ts";
 import { engineRepo, makesOwnDevbox } from "./defaults.ts";
 import { type HumanContext, humanStep, pollMs, type SignIn } from "./human.ts";
@@ -76,8 +76,9 @@ export async function profileForBox(machine: Machine, profileDir: string | undef
   if (!profileDir) throw new Error("no profile yet");
   const origin = await machine.exec(["git", "-C", profileDir, "config", "--get", "remote.origin.url"]);
   if (origin.code !== 0) throw new Error(`${profileDir} has no origin to clone on the devbox`);
-  const { engine, hub, devboxes } = await loadProfile(profileDir);
-  return { url: origin.output.trim(), engineRef: engine.channel === "track" ? "main" : engine.ref, hub, devboxes };
+  const profile = await loadProfile(profileDir);
+  const { engine, devboxes } = profile;
+  return { url: origin.output.trim(), engineRef: engine.channel === "track" ? "main" : engine.ref, hub: hubHolder(profile), devboxes };
 }
 
 /** Asks which SSH host is the devbox, or takes it from --devbox. Skipping leaves a plan for this machine only. */

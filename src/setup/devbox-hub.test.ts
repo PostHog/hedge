@@ -11,18 +11,26 @@ const temp = tempDirs();
 afterEach(() => temp.cleanup());
 
 describe("hedge devbox add with a hub", () => {
-  async function withHub(hub = "coder.hedge-hub") {
+  async function withHub(hub = "coder.hedge-hub", legacy = false) {
     const home = temp.make("home-");
     expect((await hedgeSetup(home, ["--preset", "starter", "--plan", "claude"], ["", ""])).code).toBe(0);
     const profile = profilePath(home);
     const answers = JSON.parse(readFileSync(join(profile, "hedge.json"), "utf8"));
-    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...answers, hub }, null, 2) + "\n");
+    const topology = legacy ? { packs: [...answers.packs, "hub"], settings: { ...answers.settings, "hub.alias": hub } } : { hub };
+    writeFileSync(join(profile, "hedge.json"), JSON.stringify({ ...answers, ...topology }, null, 2) + "\n");
     await spawnGit(profile, "commit", "-q", "-am", "Name the hub");
     await spawnGit(profile, "push", "-q");
     const io = scripted([]);
     const options = { home, engineRoot, platform: "linux" as const, print: io.terminal.print, terminal: io.terminal };
     return { home, io, add: (host: string, box: ReturnType<typeof fakeMachine>) => main(["devbox", "add", host], { ...options, setup: { machine: box.machine } }) };
   }
+
+  test("adding the hub from a profile using hub.alias makes its link read-only", async () => {
+    const { home, add } = await withHub("coder.hedge-hub", true);
+    const box = fakeMachine(home);
+    expect(await add("coder.hedge-hub", box)).toBe(0);
+    expect(box.calls.map((call) => call.command.join(" "))).toContain("t3 environment link https://box-1.relay.example --pairing-code BOXCODE --access read-only");
+  });
 
   test("adding a node from the hub limits only the link back to the hub", async () => {
     const { home, add } = await withHub();
