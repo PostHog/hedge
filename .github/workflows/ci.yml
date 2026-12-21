@@ -99,6 +99,7 @@ jobs:
           for pin in "$signer" "$bootstrap" "$guide" "$client"; do
             [[ $pin =~ ^[a-f0-9]{40}$ ]]
             test "$(git cat-file -t "$pin")" = commit
+            git merge-base --is-ancestor "$pin" HEAD || git merge-base --is-ancestor "$pin" refs/tags/v1.1.0
           done
           grep -Fx "    uses: PostHog/hedge/.github/workflows/sign-nightly.yml@$signer" .github/workflows/release.yml
           grep -Fq "const signer = \"$signer\"" src/release.ts

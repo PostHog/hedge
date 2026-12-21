@@ -89,8 +89,11 @@ selects the old files.
 ## Install and update
 
 The immutable `v1.1.0` release keeps the original commits reachable after
-the squash merge. CI compares each pinned file with the tested copy.
-For later updates, pin commits already on `main`.
+the squash merge. On every PR and push to `main`, CI checks that the tested
+checkout or the first release retains each pin. It compares the pinned files
+with the tested copies. The tag alone cannot satisfy the cutover checks,
+which require all four pins in the verified bundle. For later updates, pin
+commits already on `main`.
 
 The one-line command in the README pins the bootstrap to a full commit ID.
 Use a copy of that command you trust. A link to the default branch can
