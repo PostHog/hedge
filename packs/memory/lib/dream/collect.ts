@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import type { Env, Result } from "../../../hub/lib/process.ts";
 import { peersOf, quote, remoteHedge } from "../../../hub/lib/machine.ts";
 import { readSeen, unreachedPath, type Unreached } from "./analyze.ts";
@@ -27,20 +27,34 @@ const identifier = (value: unknown) => typeof value === "string" && /^[\w.-]{1,1
 const sourceName = (name: string) => /^[\w][\w.@-]{0,127}$/.test(name);
 const field = (value: unknown) => typeof value === "string" && value.length <= 4096 && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value);
 const timestamp = (value: string) => field(value) && /^\d{4}-\d\d-\d\dT/.test(value) && Number.isFinite(Date.parse(value));
-const paths = (items: string[]) => Array.isArray(items) && items.every((path) => field(path) && /^[\w./-]+\.md$/.test(path) && path.split("/").every((part) => part && part !== "." && part !== ".."));
+
+function memoryPaths(items: string[] = []): string[] | undefined {
+  if (!Array.isArray(items)) return;
+  const paths: string[] = [];
+  for (const path of items) {
+    if (!field(path) || !path.endsWith(".md") || path.includes("//") || /[\\:]/.test(path)) return;
+    const plain = posix.normalize(path);
+    if (posix.isAbsolute(plain) || plain.startsWith("../")) return;
+    paths.push(plain);
+  }
+  return paths;
+}
 
 function readDigest(raw: Digest, machine: string): Digest | undefined {
   if (!raw || !Array.isArray(raw.entries)) return;
-  const { provider, session, cwd, repo, model, endedAt, toolCalls, tokens, skills = [], memoryReads = [], memoryWrites = [], indexesLoaded, effort } = raw;
+  const { provider, session, cwd, repo, model, endedAt, toolCalls, tokens, skills = [], effort } = raw;
   if (!sourceName(machine) || !identifier(session) || (provider !== "claude" && provider !== "codex")) return;
   const entries = raw.entries.filter((entry) => entry && timestamp(entry.at) && ["user", "assistant", "error"].includes(entry.role) && typeof entry.text === "string")
     .map(({ at, role, text }) => ({ at, role, text }));
   if (!entries.some((entry) => entry.role === "user")) return;
   const startedAt = raw.startedAt || entries[0]!.at;
   if (![cwd, repo, model].every(field) || !timestamp(startedAt) || !timestamp(endedAt) || ![toolCalls, tokens].every(Number.isFinite)) return;
-  if (!Array.isArray(skills) || !skills.every(field) || !paths(memoryReads) || !paths(memoryWrites) || (indexesLoaded !== undefined && !paths(indexesLoaded))) return;
+  const memoryReads = memoryPaths(raw.memoryReads);
+  const memoryWrites = memoryPaths(raw.memoryWrites);
+  const indexesLoaded = memoryPaths(raw.indexesLoaded);
+  if (!Array.isArray(skills) || !skills.every(field) || !memoryReads || !memoryWrites || !indexesLoaded) return;
   const item: Digest = { machine, provider, session, cwd, repo, model, startedAt, endedAt, toolCalls, tokens, skills, memoryReads, memoryWrites, entries };
-  if (indexesLoaded) item.indexesLoaded = indexesLoaded;
+  if (raw.indexesLoaded !== undefined) item.indexesLoaded = indexesLoaded;
   if (effort) {
     const { tokens, toolCalls, errors, seconds } = effort;
     if (![tokens, toolCalls, errors, seconds].every(Number.isFinite)) return;

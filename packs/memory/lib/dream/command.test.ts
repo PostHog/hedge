@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { tempDirs } from "../../../../src/testing/git.ts";
 import { writeHome } from "../../../hub/lib/testing.ts";
 import type { Result } from "../../../hub/lib/process.ts";
-import { inboxDir, type Digest } from "./digest.ts";
+import { digestLines, inboxDir, type Digest } from "./digest.ts";
+import { logShown, repoIndexPath } from "../notes.ts";
 import type { ModelRow } from "../../../base/lib/models.ts";
 import { quote } from "../../../hub/lib/machine.ts";
 import { AnalystFailure, analystCommand, analystPrompt, analystTimeoutMs, failureOf, modelAnalyst, modelAsk, reasonOf, render, type Analyst, type Spawn } from "./analyze.ts";
@@ -91,6 +92,34 @@ test("collect attributes sessions to the peer, keeps only supported fields and s
   expect(files).toHaveLength(1);
   expect(JSON.parse(readFileSync(join(dir, files[0]!), "utf8"))).toEqual(digest());
   expect(readFileSync(join(printed[0]!, "collect.md"), "utf8")).toContain("Not reached: none.");
+});
+
+test.each(["café", "my project"])("collect preserves the index for %s and normalizes memory reads", async (repo) => {
+  const peer = temp.make("dream-peer-");
+  const base = { sessionId: "s-1", timestamp: "2026-11-05T03:00:00Z", cwd: join(peer, "dev", repo) };
+  const read = { type: "tool_use", id: "read", name: "Read", input: { file_path: "~/.agents/memory/./MEMORY.md" } };
+  writeHome(peer, { ".claude/projects/-app/s-1.jsonl": [
+    JSON.stringify({ ...base, type: "user", message: { content: "Read the index" } }),
+    JSON.stringify({ ...base, type: "assistant", message: { content: [read] } }),
+  ].join("\n") });
+  logShown(peer, { session: "s-1", via: "index", note: repoIndexPath(repo) });
+  const text = digestLines(peer, "peer", now - 86_400_000, now, {});
+  expect(JSON.parse(text).memoryReads).toEqual(["./MEMORY.md"]);
+  const { io: dream, printed } = io(hubHome(), { peers: () => ["peer"], onPeer: async () => ok(text) });
+  expect(await dreamCommand(["collect"], dream)).toBe(0);
+  const dir = join(printed[0]!, "digests");
+  expect(readdirSync(dir)).toHaveLength(1);
+  const saved = JSON.parse(readFileSync(join(dir, readdirSync(dir)[0]!), "utf8"));
+  expect(saved.memoryReads).toEqual(["MEMORY.md"]);
+  expect(saved.indexesLoaded).toEqual([repoIndexPath(repo)]);
+});
+
+test("collect refuses paths outside memory and invalid index names", async () => {
+  const records = ["/root.md", "tech/../../outside.md", "bad\nname.md", "bad//name.md", "..\\outside.md"];
+  const text = records.map((path) => line(digest({ indexesLoaded: [path] }))).join("");
+  const { io: dream, printed } = io(hubHome(), { peers: () => ["peer"], onPeer: async () => ok(text) });
+  expect(await dreamCommand(["collect"], dream)).toBe(0);
+  expect(readdirSync(join(printed[0]!, "digests"))).toEqual([]);
 });
 
 test("collect keeps usable entries from older digests and attributes saved boxes to their inbox file", async () => {
