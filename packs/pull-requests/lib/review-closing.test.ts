@@ -141,6 +141,22 @@ test.each(["auto", "full"] as const)("an unresolved bot finding on the last clea
   expect(await pushRefusal(pr)).toBeUndefined();
 });
 
+test("a finding edited during voting cannot give the fix credit", async () => {
+  const { pr, reviewer, next, read } = await spentOnBlocker("auto", clean);
+  pr.githubHead(read);
+  botFinding(pr, read);
+  reviewer.answer("VERIFIED feature.test.ts");
+  const file = join(pr.home, "../github/threads-42");
+  writeFileSync(join(pr.home, "../bin/claude"), `#!/bin/sh
+cat >/dev/null
+sed 's/drops the name/uses the wrong name/' "${file}" > "${file}.edited" && mv "${file}.edited" "${file}"
+echo VERIFIED feature.test.ts
+`, { mode: 0o755 });
+
+  expect(await refusal(pr.hedge(...next))).toContain("evidence or reviewed head changed");
+  expect(await gate(pr)).toContain("HEAD not reviewed");
+});
+
 test("a retry reuses the first vote only on the same range and evidence", async () => {
   const { pr, reviewer, next, read } = await spentOnBlocker("auto", clean);
   pr.githubHead(read);
