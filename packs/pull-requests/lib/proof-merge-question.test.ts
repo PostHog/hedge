@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { mergeCardGate } from "../../guards/hooks/merge-gate.ts";
 import { recordSlackStart } from "../../base/lib/slack-started.ts";
 import { ledgerPath, mergeCardQuestion, type LedgerEvent } from "./decision-ledger.ts";
-import { checkout, cleanFixtures, graded, hubAt, inMode, inRepoMode, reviewHead, verdict, type Checkout } from "./proof-testing.ts";
+import { gapCard, checkout, cleanFixtures, graded, hubAt, inMode, inRepoMode, reviewHead, verdict, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -32,7 +32,7 @@ async function withHeldGap() {
   await passing(pr);
   await pr.hedge("require", "--kinds", "prod-shape");
   await pr.hedge("gap", "--kind", "prod-shape", "--reason", reason);
-  const decided = await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42", "--question", `Accept the prod-shape gap? example/product#42: ${reason}`, "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows");
+  const decided = await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42", "--question", gapCard(pr.home, "prod-shape"), "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows");
   const id = /\[(d-[0-9a-f]+)\]/.exec(decided.output)![1]!;
   return { pr, id, head: await pr.git("rev-parse", "HEAD") };
 }

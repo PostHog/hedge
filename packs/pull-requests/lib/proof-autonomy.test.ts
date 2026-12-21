@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { acceptGap, checkout, cleanFixtures, fakeModel, finishRound, graded, inMode, recordingModel, reviewHead, verdict, type Checkout } from "./proof-testing.ts";
+import { gapCard, acceptGap, checkout, cleanFixtures, fakeModel, finishRound, graded, inMode, recordingModel, reviewHead, verdict, type Checkout } from "./proof-testing.ts";
 import type { Mode } from "./mode.ts";
 
 afterEach(cleanFixtures);
@@ -48,13 +48,13 @@ test("on end, a gap prints the agent's own decision, and the ledger takes it", a
   await pr.commit("feature.txt", "new\n");
 
   const gap = await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
-  expect(gap.output).toContain(`Decide the gap yourself: run hedge decision record --mark 🤖 --class proof-gap --kind prod-shape --pr example/product#42 --question 'Accept the prod-shape gap? example/product#42: No production read access' --answer 'Accept the gap' --rejected 'Keep the gap open' --reason '<your reason>'`);
+  expect(gap.output).toContain(`Decide the gap yourself: run hedge decision record --mark 🤖 --class proof-gap --kind prod-shape --pr example/product#42 --question '${gapCard(pr.home, "prod-shape")}' --answer 'Accept the gap' --rejected 'Keep the gap open' --reason '<your reason>'`);
   expect(gap.output).toContain("the user reads it in hedge decision report, under Decisions");
   expect(gap.output).not.toContain("Ask the user with your question tool");
 
-  const recorded = await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42", "--question", "Accept the prod-shape gap? example/product#42: No production read access", "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows");
+  const recorded = await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42", "--question", gapCard(pr.home, "prod-shape"), "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows");
   expect(recorded.code).toBe(0);
-  expect((await pr.decide("list", "--class", "proof-gap")).output).toContain("🤖 **Accept the prod-shape gap? example/product#42: No production read access** Accept the gap");
+  expect((await pr.decide("list", "--class", "proof-gap")).output).toContain(`🤖 **${gapCard(pr.home, "prod-shape")}** Accept the gap`);
 });
 
 test("on end, a panel gap, any gap on a one-way door, and a product gap on a critical PR go to the agent", async () => {
@@ -71,7 +71,7 @@ test("on end, a panel gap, any gap on a one-way door, and a product gap on a cri
 });
 
 const acceptAlone = (pr: Checkout, kind: string, reason: string) =>
-  pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", kind, "--pr", "example/product#42", "--question", `Accept the ${kind} gap? example/product#42: ${reason}`, "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows");
+  pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", kind, "--pr", "example/product#42", "--question", gapCard(pr.home, kind, reason), "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows");
 
 test("on end, the gate counts the agent's acceptance of a panel gap and of a product gap on a one-way door", async () => {
   const pr = await checkout();
@@ -149,7 +149,7 @@ test("on end, the printed decision command quotes a gap reason so the shell pass
   const printed = (await pr.hedge("gap", "--kind", "prod-shape", "--reason", reason)).output;
   const args = /run hedge decision record (.*?) --reason '<your reason>'/.exec(printed)![1]!;
   const split = Bun.spawnSync(["bash", "-c", `printf '%s\\0' ${args}`]).stdout.toString().split("\0");
-  expect(split[split.indexOf("--question") + 1]).toBe(`Accept the prod-shape gap? example/product#42: ${reason}`);
+  expect(split[split.indexOf("--question") + 1]).toBe(gapCard(pr.home, "prod-shape", reason));
 });
 
 test("on end, a judge gap the user keeps owed goes back to the user, not to another agent acceptance", async () => {
@@ -181,7 +181,7 @@ test("on end, a judge gap the user keeps owed goes back to the user, not to anot
   expect((await pr.hedge("gap", "--kind", "judge", "--reason", "The judge reads feature.txt as code")).output).toContain("Decide the gap yourself");
 });
 
-test("on end, the gap prompt follows the gate when the user accepts a gap and later keeps it owed", async () => {
+test("on end, the gap prompt follows the gate when the user accepts a gap and later keeps it owed, and a new record of the gap goes back to the user", async () => {
   const pr = await checkout();
   decideAtEnd(pr);
   pr.pullRequestState({ body: graded("non-critical") });
@@ -197,7 +197,10 @@ test("on end, the gap prompt follows the gate when the user accepts a gap and la
 
   expect((await pr.hedge("gate")).output).toContain("accepted by 👤 decision");
   const again = await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
-  expect(again.output).toContain("Decide the gap yourself");
+  expect(again.output).toContain(`Ask the user with your question tool. Question: "${gapCard(pr.home, "prod-shape")}"`);
+  expect(again.output).not.toContain("Decide the gap yourself");
+  expect((await pr.hedge("gate")).output).toContain("prod-shape: gap from");
+  expect((await pr.hedge("gate")).output).not.toContain("accepted by 👤 decision");
 });
 
 test("on ask, a gap reads no merge-risk grade from GitHub", async () => {

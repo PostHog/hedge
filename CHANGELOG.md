@@ -6,6 +6,18 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### A gap acceptance covers the gap record the user saw
+
+- The plain gap card now names its gap record: "Accept the <kind>
+  (<record>) gap? <owner/repo#n>: <reason>". The user's or an agent's
+  acceptance counts only for each record its question names.
+- A gap recorded again, with another reason or the same one, is a new
+  record and needs a new answer. Before, it kept the old acceptance.
+  `hedge decision record` refuses an answer to a record that was replaced
+  while the card was open, and prints the new card.
+- An acceptance recorded before this change names no record, so the gate
+  asks again for each recorded gap it covered.
+
 ### Hedge counts the user's answer once
 
 - A merge, gap, round or level card counts when its question is the question

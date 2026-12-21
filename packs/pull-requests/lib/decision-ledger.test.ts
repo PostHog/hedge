@@ -2,13 +2,13 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fold, type LedgerEvent } from "./decision-ledger.ts";
-import { acceptGap, checkout, clean, cleanFixtures, exitedPid, fakeModel, graded, noDecisions, hubAt, inMode, inRepoMode, ledgerDecisions, reviewHead, reviewHeadFixed, settings, strand, ungradedBody, type Checkout, reviewJson } from "./proof-testing.ts";
+import { acceptGap, checkout, gapCard, clean, cleanFixtures, exitedPid, fakeModel, graded, noDecisions, hubAt, inMode, inRepoMode, ledgerDecisions, reviewHead, reviewHeadFixed, settings, strand, ungradedBody, type Checkout, reviewJson } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
 const lineOf = (output: string, start: string) => output.split("\n").find((line) => line.startsWith(start));
 const idIn = (output: string) => /\[(d-[0-9a-f]+)\]/.exec(output)![1]!;
-const agent = (pr: Checkout, kind: string, ...prs: string[]) => pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", kind, ...(prs.length ? prs : ["example/product#42"]).flatMap((ref) => ["--pr", ref]), "--question", `Accept the ${kind} gap?`, "--answer", "Accept it", "--rejected", "Ask the user", "--reason", "The proof cannot run here");
+const agent = (pr: Checkout, kind: string, ...prs: string[]) => pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", kind, ...(prs.length ? prs : ["example/product#42"]).flatMap((ref) => ["--pr", ref]), "--question", gapCard(pr.home, kind), "--answer", "Accept it", "--rejected", "Ask the user", "--reason", "The proof cannot run here");
 
 async function owing(pr: Checkout, kind: string, reason = "No sandbox") {
   await pr.commit("feature.txt", "new\n");
@@ -17,22 +17,28 @@ async function owing(pr: Checkout, kind: string, reason = "No sandbox") {
   await pr.hedge("gap", "--kind", kind, "--reason", reason);
 }
 
-test("a gap reason recorded again after the user's acceptance leaves the gap accepted (2026-11-12)", async () => {
+test("a gap recorded again after the user's acceptance needs a new answer to its new card", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
   await reviewHead(pr);
   await pr.hedge("require", "--kinds", "prod-shape");
   await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
-  pr.choose("Accept the gap", "Accept the prod-shape gap? example/product#42: No production read access");
+  pr.chooseGap("prod-shape", "No production read access");
   const recorded = await pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42");
   expect(recorded.code).toBe(0);
-  const id = idIn(recorded.output);
 
+  pr.clock.now = new Date("2026-10-25T12:05:00Z");
   await pr.hedge("gap", "--kind", "prod-shape", "--reason", "Still no production read access, reworded");
   const gate = await pr.hedge("gate");
   const short = (await pr.git("rev-parse", "HEAD")).slice(0, 7);
-  expect(lineOf(gate.output, "prod-shape:")).toBe(`prod-shape: gap from ${short}, accepted by 👤 decision ${id} (2026-10-25 "Accept the gap"): Still no production read access, reworded`);
-  expect(gate.code).toBe(0);
+  expect(lineOf(gate.output, "prod-shape:")).toBe(`prod-shape: gap from ${short}, not accepted: Still no production read access, reworded`);
+  expect(gate.code).not.toBe(0);
+
+  pr.chooseGap("prod-shape", "Still no production read access, reworded");
+  const id = idIn((await pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42")).output);
+  const accepted = await pr.hedge("gate");
+  expect(lineOf(accepted.output, "prod-shape:")).toBe(`prod-shape: gap from ${short}, accepted by 👤 decision ${id} (2026-10-25 "Accept the gap"): Still no production read access, reworded`);
+  expect(accepted.code).toBe(0);
 });
 
 test("a gate read in mode supervised counts the panel gap an agent accepted in mode auto", async () => {
@@ -45,7 +51,7 @@ test("a gate read in mode supervised counts the panel gap an agent accepted in m
   writeFileSync(join(pr.repository, "findings.md"), "No findings.\n");
   await pr.hedge("review-finish", "--round", "1", "--reviewer", "gpt-6.1-sol", "findings.md");
   await pr.hedge("gap", "--kind", "panel", "--reason", "A prune lane runs no QA swarm");
-  const id = idIn((await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "panel", "--pr", "example/product#42", "--question", "Accept the panel gap?", "--answer", "Accept it", "--rejected", "Ask the user", "--reason", "A prune lane")).output);
+  const id = idIn((await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "panel", "--pr", "example/product#42", "--question", gapCard(pr.home, "panel"), "--answer", "Accept it", "--rejected", "Ask the user", "--reason", "A prune lane")).output);
 
   inMode(pr, "supervised");
   const gate = await pr.hedge("gate");
@@ -57,7 +63,7 @@ test("a gate read in mode supervised counts the panel gap an agent accepted in m
 test("one answer whose question names three PRs accepts the gap on each of them and no fourth", async () => {
   const pr = await checkout();
   await owing(pr, "prod-shape");
-  pr.choose("Accept the gap", "Accept the prod-shape gap? example/product#42, product#43 and https://github.com/example/product/pull/44: No sandbox");
+  pr.choose("Accept the gap", gapCard(pr.home, "prod-shape").replace("example/product#42:", "example/product#42, product#43 and https://github.com/example/product/pull/44:"));
   const prs = ["example/product#42", "example/product#43", "https://github.com/example/product/pull/44"].flatMap((ref) => ["--pr", ref]);
   const id = idIn((await pr.decide("record", "--mark", "👍", "--class", "proof-gap", "--kind", "prod-shape", ...prs)).output);
 
@@ -119,7 +125,7 @@ test("--message takes an earlier answer by its id, and --words or --message alon
   await expect(acceptGap(pr, "prod-shape", "--message", "request-9:0")).rejects.toThrow("No message of the user's in thread thread-1 has the id request-9:0");
   await expect(acceptGap(pr, "prod-shape", "--message", "request-1:0", "--words", `2026-10-25 "Accept the gap (Recommended)"`)).rejects.toThrow("Pass --message or --words, not both");
   const recorded = await acceptGap(pr, "prod-shape", "--message", "request-1:0");
-  expect(recorded.output).toBe(`- 👤 **Accept the prod-shape gap? example/product#42: No sandbox** 2026-10-25 "Accept the gap (Recommended)" (the user, proof-gap, thread mcp:thread-1) [${idIn(recorded.output)}]`);
+  expect(recorded.output).toBe(`- 👤 **${gapCard(pr.home, "prod-shape")}** 2026-10-25 "Accept the gap (Recommended)" (the user, proof-gap, thread mcp:thread-1) [${idIn(recorded.output)}]`);
 });
 
 test("a plain yes accepts the gap the question named; an answer that keeps it open or says no never does", async () => {
@@ -132,7 +138,7 @@ test("a plain yes accepts the gap the question named; an answer that keeps it op
   expect((await pr.hedge("gate")).code).toBe(0);
 });
 
-test("a legacy acceptance in the gap file still counts, and survives a new reason", async () => {
+test("a legacy acceptance in the gap file still counts, and a new record of the gap needs a new answer", async () => {
   const pr = await checkout();
   await owing(pr, "prod-shape");
   const head = await pr.git("rev-parse", "HEAD");
@@ -143,7 +149,7 @@ test("a legacy acceptance in the gap file still counts, and survives a new reaso
   expect(lineOf(gate.output, "prod-shape:")).toBe(`prod-shape: gap from ${head.slice(0, 7)}, accepted ("2026-10-20 "Accept the gap""): No sandbox`);
 
   await pr.hedge("gap", "--kind", "prod-shape", "--reason", "The sandbox has no production rows");
-  expect(lineOf((await pr.hedge("gate")).output, "prod-shape:")).toBe(`prod-shape: gap from ${head.slice(0, 7)}, accepted ("2026-10-20 "Accept the gap""): The sandbox has no production rows`);
+  expect(lineOf((await pr.hedge("gate")).output, "prod-shape:")).toBe(`prod-shape: gap from ${head.slice(0, 7)}, not accepted: The sandbox has no production rows`);
 });
 
 test("with a hub, the ledger is the hedge-decisions branch of the profile repo: a decision lands there and the gate reads it", async () => {
@@ -297,7 +303,7 @@ test("record without --message takes the latest answer that names each PR and ea
   pr.chooseGap("prod-shape", "No sandbox");
   pr.chooseGap("cross-version", "No old client");
   const recorded = await acceptGap(pr, "prod-shape");
-  expect(recorded.output).toStartWith("- 👤 **Accept the prod-shape gap? example/product#42: No sandbox**");
+  expect(recorded.output).toStartWith(`- 👤 **${gapCard(pr.home, "prod-shape")}**`);
   expect((await pr.hedge("gate")).code).toBe(0);
 });
 
@@ -642,7 +648,7 @@ test("the user reverses an agent decision with their words in the thread: it pri
   await expect(pr.decide("reverse", id, "--words", `2026-10-25 "Words they never typed"`, "--thread", "thread-1")).rejects.toThrow(`"words they never typed" is not in a message of the user's in thread thread-1`);
   const reversed = await pr.decide("reverse", id, "--words", `2026-10-25 "No, run the prod-shape proof"`, "--thread", "thread-1");
   expect(reversed.code).toBe(0);
-  const line = `- 👤 **Accept the prod-shape gap?** 2026-10-25 "No, run the prod-shape proof" (reversed 2026-10-25 from ~~🤖 Accept it Rejected: Ask the user.~~) (the user, proof-gap, thread thread-1) [${id}]`;
+  const line = `- 👤 **${gapCard(pr.home, "prod-shape")}** 2026-10-25 "No, run the prod-shape proof" (reversed 2026-10-25 from ~~🤖 Accept it Rejected: Ask the user.~~) (the user, proof-gap, thread thread-1) [${id}]`;
   expect(reversed.output).toBe(line);
 
   const gate = await pr.hedge("gate");
@@ -673,7 +679,7 @@ test("a reversal takes only the user's own words in the T3 app, never a GitHub c
 
   pr.clock.now = new Date("2026-10-25T13:00:00Z");
   pr.say("Reverse that one");
-  expect((await reverse()).output).toStartWith(`- 👤 **Accept the prod-shape gap?** 2026-10-25 "Reverse that one" (reversed 2026-10-25 from ~~🤖 Accept it`);
+  expect((await reverse()).output).toStartWith(`- 👤 **${gapCard(pr.home, "prod-shape")}** 2026-10-25 "Reverse that one" (reversed 2026-10-25 from ~~🤖 Accept it`);
   expect((await pr.hedge("gate")).code).toBe(3);
 });
 async function reviewPr(pr: Checkout, n: number) {

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { cleanFixtures, lookup, checkout, type Checkout, verdict, fakeModel, hubAt, reviewHead, reviewHeadFixed, finishRound, recordingModel, stalledOnQuota, acceptGap, graded, noDecisions, inMode, settings, ungradedBody } from "./proof-testing.ts";
+import { gapCard, cleanFixtures, lookup, checkout, type Checkout, verdict, fakeModel, hubAt, reviewHead, reviewHeadFixed, finishRound, recordingModel, stalledOnQuota, acceptGap, graded, noDecisions, inMode, settings, ungradedBody } from "./proof-testing.ts";
 import { ledgerPath, riskCalloutOf, tierOf } from "./decision-ledger.ts";
 import { withoutReceipt } from "./proof-receipt.ts";
 import { judgePrompt, type JudgeInput } from "./proof-judge.ts";
@@ -153,7 +153,7 @@ test("in mode auto on a graded PR the agent's own judge decision accepts a judge
   pr.pullRequestState({ body: ungradedBody });
   await pr.hedge("require", "--none", "--reason", "Docs only");
   fakeModel(pr, "JUDGE", verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: ["feature.txt"] } }));
-  const decide = () => pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "judge", "--pr", "example/product#42", "--question", "Accept the judge gap?", "--answer", "Accept it", "--rejected", "Ask the user", "--reason", "feature.txt is the greeting copy, not code");
+  const decide = () => pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "judge", "--pr", "example/product#42", "--question", gapCard(pr.home, "judge"), "--answer", "Accept it", "--rejected", "Ask the user", "--reason", "feature.txt is the greeting copy, not code");
 
   expect((await pr.hedge("gate")).output).toContain("judge gap: when the judge is wrong, record hedge proof gap --kind judge --reason <why>, then grade the PR with merge-risk before you decide it: an agent never decides on an ungraded PR");
   await expect(decide()).rejects.toThrow("example/product#42 is ungraded");
@@ -244,7 +244,7 @@ test("an answer the user gave before the judge gap was recorded never accepts it
 
   pr.clock.now = new Date("2026-10-25T13:00:00Z");
   await pr.hedge("gap", "--kind", "judge", "--reason", "feature.txt is the greeting copy, not code");
-  await acceptGap(pr, "judge");
+  await expect(acceptGap(pr, "judge")).rejects.toThrow("was recorded again after the question the user answered");
   const gate = await pr.hedge("gate");
   expect(gate.output).toContain("judge gap: not accepted: feature.txt is the greeting copy, not code");
   expect(gate.code).toBe(3);
@@ -285,17 +285,17 @@ test("a refusal never waives the judge, typed or chosen in the question tool", a
   fakeModel(pr, "JUDGE", verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: ["feature.txt"] } }));
   expect((await pr.hedge("gate")).code).toBe(1);
   const recorded = await pr.hedge("gap", "--kind", "judge", "--reason", "The judge reads feature.txt as code");
-  expect(recorded.output).toContain(`Question: "Accept the judge gap? example/product#42: The judge reads feature.txt as code" Options: "Accept the gap", "Keep the gap open".`);
+  expect(recorded.output).toContain(`Question: "${gapCard(pr.home, "judge")}" Options: "Accept the gap", "Keep the gap open".`);
   const refuse = () => acceptGap(pr, "judge", "--words", `2026-10-25 "Do not accept the gap."`);
 
-  pr.say("Do not accept the gap.", "Accept the judge gap? example/product#42: The judge reads feature.txt as code");
+  pr.say("Do not accept the gap.", gapCard(pr.home, "judge"));
   await expect(refuse()).rejects.toThrow("is a message the user typed");
   expect((await pr.hedge("gate")).code).not.toBe(0);
   pr.chooseGap("judge", "The judge reads feature.txt as code", "Do not accept the gap.");
   await expect(refuse()).rejects.toThrow(`The user chose "Do not accept the gap.", which does not accept the gap`);
   const gate = await pr.hedge("gate");
   expect(gate.code).not.toBe(0);
-  expect(gate.output).toContain(`judge gap: not accepted: The judge reads feature.txt as code. Ask the user with your question tool. Question: "Accept the judge gap? example/product#42: The judge reads feature.txt as code" Options: "Accept the gap", "Keep the gap open". When they choose "Accept the gap", run hedge decision record --mark 👤 --class proof-gap --kind judge --pr example/product#42`);
+  expect(gate.output).toContain(`judge gap: not accepted: The judge reads feature.txt as code. Ask the user with your question tool. Question: "${gapCard(pr.home, "judge")}" Options: "Accept the gap", "Keep the gap open". When they choose "Accept the gap", run hedge decision record --mark 👤 --class proof-gap --kind judge --pr example/product#42`);
 });
 
 test("a judge gap on a new commit needs a new answer", async () => {
@@ -314,7 +314,7 @@ test("a judge gap on a new commit needs a new answer", async () => {
   await pr.commit("feature.txt", "greet every new member\n");
   pr.clock.now = new Date("2026-10-25T13:00:00Z");
   await pr.hedge("gap", "--kind", "judge", "--reason", reason);
-  await expect(accept()).rejects.toThrow("Ask the user again");
+  await expect(accept()).rejects.toThrow("was recorded again after the question the user answered");
   pr.chooseGap("judge", reason);
   expect((await accept()).code).toBe(0);
 });

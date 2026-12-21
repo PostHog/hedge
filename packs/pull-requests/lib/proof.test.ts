@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { standingFor } from "./proof.ts";
 
-import { cleanFixtures, fixture, checkout, reviewHead, finishRound, markPanel, graded, acceptGap, inMode, ledgerDecisions, ungradedBody } from "./proof-testing.ts";
+import { cleanFixtures, fixture, gapCard, checkout, reviewHead, finishRound, markPanel, graded, acceptGap, inMode, ledgerDecisions, ungradedBody } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -233,7 +233,7 @@ test("an override and a gap acceptance need the user's words from the T3 thread 
   await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
   pr.chooseGap("prod-shape", "No production read access", "Accept the gap (Recommended)");
   expect((await acceptGap(pr, "prod-shape", "--words", `2026-10-25 "Accept the gap (Recommended)" for prod-shape on #42`, "--thread", "thread-1")).code).toBe(0);
-  expect(ledgerDecisions(pr).at(-1)).toMatchObject({ class: "proof-gap", effect: "accept", question: "Accept the prod-shape gap? example/product#42: No production read access", where: { message: "request-2:0" } });
+  expect(ledgerDecisions(pr).at(-1)).toMatchObject({ class: "proof-gap", effect: "accept", question: gapCard(pr.home, "prod-shape"), where: { message: "request-2:0" } });
 });
 
 test("the gate fails until the owed proofs are recorded, and a recorded none prints its reason", async () => {
@@ -488,8 +488,8 @@ test("require records the author family of the session, and refuses a family tha
 test("one answer accepts the gap of the kind and PR its question names, however the agent words what it answers", async () => {
   const pr = await checkout();
   await pr.commit("feature.txt", "new\n");
-  pr.chooseGap("prod-shape", "No sandbox");
   await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No sandbox");
+  pr.chooseGap("prod-shape", "No sandbox");
   expect((await acceptGap(pr, "prod-shape", "--words", `2026-10-25 "Accept the gap" for PR 42`)).code).toBe(0);
   await expect(pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#43", "--words", `2026-10-25 "Accept the gap" for PR 43`)).rejects.toThrow("does not name example/product#43");
 });

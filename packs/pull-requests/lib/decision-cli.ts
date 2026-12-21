@@ -6,7 +6,7 @@ import { ledgerMigrated, migrateLedger } from "./decision-migrate.ts";
 import { decisionLedger } from "./decision-store.ts";
 import { laneSecretLines } from "../../hub/lib/secret-lane-source.ts";
 import { readPullRequest, runIn } from "./pr-ci.ts";
-import { gapKind, refuseInstructionQuote, roundQuestion, runOption, stopOption, usedAnswer } from "./proof.ts";
+import { acceptsRecord, currentGap, gapKind, gapQuestion, refuseInstructionQuote, withoutRecords, roundQuestion, runOption, stopOption, usedAnswer } from "./proof.ts";
 import { commandModes, t3Threads, type Modes, type ReadThreads } from "./mode.ts";
 import {
   answerUse, sameThread, askClasses, gateOverride, keepOpenChoice, isTime, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, overrideChoice, covers, decisionLine, fold, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
@@ -48,9 +48,10 @@ must be named in that question (#n, repo#n, owner/repo#n, a Markdown link or its
 its question named and no other. A card's question is Hedge's question: the PR may be owner/repo#n, a Markdown link
 or its URL, and case, spacing and the final punctuation do not matter; put context in your message before the card. One answer
 records one decision. With --class proof-gap and --kind, the decision accepts those gaps of each PR, and the user's
-choice must start with "Accept", or be "Yes" to a question that starts with "Accept the <kind> gap?"; with --keep-owed, it
+choice must start with "Accept", or be "Yes" to a question that starts with "Accept the <kind> (<record>) gap?"; with --keep-owed, it
 keeps them owed whatever an agent decides. A decision of the user's takes the time they answered: record a gap with
-hedge proof gap before you ask, since a judge gap counts only answers given after it was recorded. --condition names
+hedge proof gap before you ask, and ask its card. An acceptance counts only for each gap record its question names; the
+recorder refuses an answer to a gap recorded again since, and prints the new card. --condition names
 what must stay true at HEAD; the judge checks it. Classes: ${askClasses.join(", ")}.
 With --class merge --kind ${gateOverride} and --condition '<full head sha>: <incident and why>', the user's 👤 answer
 lets the merge gate pass that one PR at that head without a hedge proof gate pass; a push leaves it behind. Only 👤
@@ -265,7 +266,7 @@ function checkOverride({ class: decisionClass, prs, kinds, condition }: Scope, m
 const quotes = (text: string) => [...text.matchAll(/["“]([^"”]*)["”]/g)].map((match) => normalized(match[1]!)).filter(Boolean);
 const isDatedQuote = (text: string) => /\b\d{4}-\d{2}-\d{2}\b/.test(text) && quotes(text).length > 0;
 
-export type Hearing = Scope & { mark: UsersMark; thread?: string; words?: string; message?: string; keepOwed?: boolean; fits?: (answer: HeardAnswer) => void };
+export type Hearing = Scope & { mark: UsersMark; thread?: string; words?: string; message?: string; keepOwed?: boolean; fits?: (answer: HeardAnswer) => void; shows?: (question: string) => void };
 
 export async function hearUser(input: Hearing, context: DecisionContext, ledger: Ledger): Promise<Decision> {
   checkScope(input);
@@ -348,7 +349,8 @@ function fits(heard: HeardAnswer, input: Hearing, events: LedgerEvent[]): { ques
   if (input.class !== "proof-gap" || input.keepOwed) return { question: heard.answered };
   const asked = acceptQuestion(input.kinds ?? []);
   if (!acceptsGap(heard.words)) throw new Error(`The user chose "${heard.words}", which does not accept the gap. The gap stays open`);
-  if (/^yes\b/.test(normalized(heard.words)) && !normalized(heard.answered).startsWith(normalized(asked))) throw new Error(`The user chose "${heard.words}" to a question that does not ask "${asked}". A plain yes accepts only the question that asks it; the gap stays open. The question: ${heard.answered}`);
+  if (/^yes\b/.test(normalized(heard.words)) && !normalized(withoutRecords(heard.answered)).startsWith(normalized(asked))) throw new Error(`The user chose "${heard.words}" to a question that does not ask "${asked}". A plain yes accepts only the question that asks it; the gap stays open. The question: ${heard.answered}`);
+  input.shows?.(heard.answered);
   return { question: heard.answered };
 }
 
@@ -404,6 +406,16 @@ export async function decideAlone(input: AgentDecision, context: DecisionContext
   };
 }
 
+async function shownRecords({ class: decisionClass, prs, kinds = [] }: Scope, keepOwed: boolean, home: string) {
+  if (decisionClass !== "proof-gap" || keepOwed) return () => {};
+  const gaps = (await Promise.all(prs.flatMap((ref) => kinds.map(async (kind) => ({ ref, kind, gap: await currentGap(home, ref, kind) })))))
+    .flatMap(({ ref, kind, gap }) => gap ? [{ ref, kind, gap }] : []);
+  return (question: string) => {
+    const replaced = gaps.find(({ kind, gap }) => !acceptsRecord(question, kind, gap));
+    if (replaced) throw new Error(`The ${replaced.kind} gap of ${refText(replaced.ref)} was recorded again after the question the user answered. Ask again: "${gapQuestion(replaced.ref, replaced.kind, replaced.gap)}"`);
+  };
+}
+
 async function record(parsed: Parsed, context: DecisionContext, ledger: Ledger) {
   const mark = required(parsed, "--mark");
   const scope: Scope = { class: askClass(required(parsed, "--class")), prs: prsOf(parsed), kinds: parsed.lists.get("--kind"), condition: parsed.options.get("--condition") };
@@ -411,13 +423,15 @@ async function record(parsed: Parsed, context: DecisionContext, ledger: Ledger) 
   if (keepOwed && scope.class !== "proof-gap") throw new Error("--kind and --keep-owed belong to --class proof-gap");
   checkOverride(scope, mark);
   checkMergeCard(scope, mark);
+  const showsRecords = await shownRecords(scope, keepOwed, context.home);
   let decision: Decision;
   if (mark === "🤖") {
     if (parsed.options.has("--words") || parsed.options.has("--message") || keepOwed) throw new Error("--words, --message and --keep-owed are the user's: an agent decision takes --question, --answer, --rejected and --reason");
+    showsRecords(required(parsed, "--question"));
     decision = await decideAlone({ ...scope, question: required(parsed, "--question"), answer: required(parsed, "--answer"), rejected: required(parsed, "--rejected"), reason: required(parsed, "--reason"), thread: parsed.options.get("--thread"), link: parsed.options.get("--link") }, { ...context, modes: modesOf(context) }, ledger);
   } else if (mark === "👤" || mark === "👍") {
     for (const option of ["--question", "--answer", "--rejected", "--reason", "--link"]) if (parsed.options.has(option)) throw new Error(`${option} belongs to the agent's own decision. The user's decision takes its question and answer from T3`);
-    decision = await hearUser({ ...scope, mark, keepOwed, thread: parsed.options.get("--thread"), words: parsed.options.get("--words"), message: parsed.options.get("--message"), fits: refusingRoundAnswer(fitsOverride(scope)) }, context, ledger);
+    decision = await hearUser({ ...scope, mark, keepOwed, thread: parsed.options.get("--thread"), words: parsed.options.get("--words"), message: parsed.options.get("--message"), fits: refusingRoundAnswer(fitsOverride(scope)), shows: showsRecords }, context, ledger);
   } else throw new Error("--mark takes 👤 (the user's own answer), 👍 (they accepted the recommended default) or 🤖 (the agent's own decision)");
   const decisions = await appendDecision(ledger, decision);
   context.print(decisionLine(decision));

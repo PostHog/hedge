@@ -1,7 +1,7 @@
 import { closeSync, existsSync, openSync, statSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { askGap, gapCardRef, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, requireClosingMode, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireRoundChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewLabel, reviewNames, reviewRecords, reviewRoots, roundId, saveProof, startReview, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, recordMalformed, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity, type GapProof, type ProofSummary } from "./proof.ts";
+import { askGap, gapCardRef, namesRecord, levelLockDirectory, pinnedLevel, pullRequestDirectory, savedFindings, summaryGaps, authorOf, ciRunningCode, readDecisions, finishReview, requireClosingMode, listStanding, panelCommit, proofDirectory, readJson, readOwed, recordGap, recordGapCommand, recordStanding, requireRoundChoice, requireNone, requireProofs, requireReservation, respondToReview, reuseProof, reviewDirectory, reviewLabel, reviewNames, reviewRecords, reviewRoots, roundId, saveProof, startReview, storeCapturedFindings, unfinishedReview, writeJson, markRecorded, readReservation, recordReceipt, roundDirectories, unrecordedElsewhere, recordFailure, recordMalformed, dropFinalRead, droppedFinalReads, type Reservation, type CapturedBy, type ProofIdentity, type GapProof, type ProofSummary } from "./proof.ts";
 import { answerNumbers, earlierAnswers, triageRule, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
@@ -469,11 +469,12 @@ list the standing rules.`,
   },
   gap: {
     usage: "gap --kind <kind> --reason <why it could not run>",
-    summary: `Record why an owed proof could not run. It prints a question that names the gap kind and the PR, with the
-options "Accept the gap" and "Keep the gap open". Ask it with your question tool. When the user chooses "Accept the
-gap", record their answer with hedge decision record --mark 👤 --class proof-gap --kind <kind> --pr <owner/repo#n>:
-it lands in the decision ledger and the gate counts it. A gap recorded again, such as with another reason, keeps
-its acceptance. An agent's own 🤖 decision covers every kind on a graded PR in mode auto or
+    summary: `Record why an owed proof could not run. It prints a question that names the gap kind, its record and the PR,
+"Accept the <kind> (<record>) gap? <owner/repo#n>: <reason>", with the options "Accept the gap" and "Keep the gap
+open". Ask it with your question tool. When the user chooses "Accept the gap", record their answer with hedge decision
+record --mark 👤 --class proof-gap --kind <kind> --pr <owner/repo#n>: it lands in the decision ledger and the gate
+counts it for that record only. A gap recorded again, even with the same reason, is a new record and needs a new
+answer to its new card. An agent's own 🤖 decision covers every kind on a graded PR in mode auto or
 full, and none in mode supervised. A standing
 rule (hedge proof standing) covers the kinds it still takes. The user's acceptance settles the kind: the gate then
 ignores that kind's evidence, and the judge does not see it. Kind ci records that CI cannot run on HEAD, such as on
@@ -492,9 +493,9 @@ command instead, unless the PR is ungraded or the user keeps the gap owed.`,
       context.print(JSON.stringify(gap));
       const autonomy = autonomyOf(mode, () => gradeAt(identity(), context));
       const decisions = autonomy === "end" ? await readDecisions(ledgerOf(context)) : [];
-      const afterGap = Array.isArray(decisions) ? decisions.filter((decision) => kind !== "judge" || decision.at >= gap.recordedAt) : undefined;
+      const afterGap = Array.isArray(decisions) ? decisions.filter((decision) => (kind !== "judge" || decision.at >= gap.recordedAt) && namesRecord(decision, kind, gap)) : undefined;
       const owed = afterGap && keptOwed(afterGap, identity(), kind) && !usersAcceptance(afterGap, identity(), kind);
-      context.print(askGap(identity(), kind, reason, afterGap && !owed ? autonomy : "ask"));
+      context.print(askGap(identity(), kind, gap, afterGap && !owed ? autonomy : "ask"));
       return 0;
     },
   },

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { join } from "node:path";
 import { fold, localLedger, type LedgerEvent } from "./decision-ledger.ts";
-import { checkout, cleanFixtures, graded, heldText, inMode, inRepoMode, layer, ledgerDecisions, missingAt, reviewHead, settings, verdict, type Checkout } from "./proof-testing.ts";
+import { gapCard, checkout, cleanFixtures, graded, heldText, inMode, inRepoMode, layer, ledgerDecisions, missingAt, reviewHead, settings, verdict, type Checkout } from "./proof-testing.ts";
 import type { Mode } from "./mode.ts";
 
 afterEach(cleanFixtures);
@@ -333,7 +333,7 @@ describe("a gate pass, an agent-accepted gap and an agent decision recorded unde
   }
 
   const agentGapIn = async (pr: Checkout, kind: string) => {
-    const decided = await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", kind, "--pr", "example/product#42", "--question", `Accept the ${kind} gap? example/product#42: ${reason}`, "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows");
+    const decided = await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", kind, "--pr", "example/product#42", "--question", gapCard(pr.home, kind), "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows");
     return /\[(d-[0-9a-f]+)\]/.exec(decided.output)![1]!;
   };
 

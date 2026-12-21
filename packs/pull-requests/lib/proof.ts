@@ -527,14 +527,13 @@ export async function usedAnswer(home: string, answer: HeardAnswer) {
 
 export const acceptGapOption = "Accept the gap";
 export const keepGapOption = "Keep the gap open";
-const gapLead = (identity: ProofIdentity, kind: string) => `Accept the ${kind} gap? ${identity.repository}#${identity.pr}:`;
-export const gapQuestion = (identity: ProofIdentity, kind: string, reason: string) => `${gapLead(identity, kind)} ${reason}`;
+export const gapQuestion = (identity: PrRef, kind: string, gap: Gap) => `Accept the ${gapRef(kind, gap)} gap? ${identity.repository}#${identity.pr}: ${gap.reason}`;
 
 export const recordGapCommand = (identity: ProofIdentity, kind: string) => `hedge decision record --mark 👤 --class proof-gap --kind ${kind} --pr ${identity.repository}#${identity.pr}`;
 
-export function askGap(identity: ProofIdentity, kind: string, reason: string, autonomy: Autonomy) {
-  if (autonomy === "end") return `Decide the gap yourself: run hedge decision record --mark 🤖 --class proof-gap --kind ${kind} --pr ${identity.repository}#${identity.pr} --question ${shellQuoted(gapQuestion(identity, kind, reason))} --answer ${shellQuoted(acceptGapOption)} --rejected ${shellQuoted(keepGapOption)} --reason '<your reason>'. Keep the gap open while the proof can still run. It lands in the ledger as a 🤖 proof-gap decision, and ${endTableNote}.`;
-  return `Ask the user with your question tool. Question: "${gapQuestion(identity, kind, reason)}" Options: "${acceptGapOption}", "${keepGapOption}". When they choose "${acceptGapOption}", run ${recordGapCommand(identity, kind)}`;
+export function askGap(identity: ProofIdentity, kind: string, gap: Gap, autonomy: Autonomy) {
+  if (autonomy === "end") return `Decide the gap yourself: run hedge decision record --mark 🤖 --class proof-gap --kind ${kind} --pr ${identity.repository}#${identity.pr} --question ${shellQuoted(gapQuestion(identity, kind, gap))} --answer ${shellQuoted(acceptGapOption)} --rejected ${shellQuoted(keepGapOption)} --reason '<your reason>'. Keep the gap open while the proof can still run. It lands in the ledger as a 🤖 proof-gap decision, and ${endTableNote}.`;
+  return `Ask the user with your question tool. Question: "${gapQuestion(identity, kind, gap)}" Options: "${acceptGapOption}", "${keepGapOption}". When they choose "${acceptGapOption}", run ${recordGapCommand(identity, kind)}`;
 }
 
 export function requireRoundChoice(answer: HeardAnswer, ref: PrRef) {
@@ -811,7 +810,7 @@ export async function authorOf(home: string, identity: ProofIdentity) {
   return author;
 }
 
-type Gap = { commit: string; reason: string; recordedAt: string; acceptance?: { instruction: string; acceptedAt: string; answer?: HeardAnswer } };
+export type Gap = { commit: string; reason: string; recordedAt: string; acceptance?: { instruction: string; acceptedAt: string; answer?: HeardAnswer } };
 
 const gapPath = (home: string, identity: ProofIdentity, kind: GapKind) => join(pullRequestDirectory(home, identity), "gaps", `${kind}.json`);
 
@@ -819,9 +818,8 @@ export async function recordGap(home: string, identity: ProofIdentity, kind: str
   const path = gapPath(home, identity, gapKind(kind));
   if (!reason.trim()) throw new Error("A gap needs the reason the proof could not run");
   const earlier = await readJson<Gap | undefined>(path, undefined);
-  const sameCommit = earlier?.commit === identity.commit;
-  const kept = earlier?.acceptance && (kind !== "judge" || sameCommit) ? { acceptance: earlier.acceptance } : {};
-  const gap: Gap = { commit: identity.commit, reason, recordedAt: kind === "judge" && sameCommit ? earlier.recordedAt : now.toISOString(), ...kept };
+  const sameJudge = kind === "judge" && earlier?.commit === identity.commit;
+  const gap: Gap = { commit: identity.commit, reason, recordedAt: sameJudge ? earlier.recordedAt : now.toISOString() };
   await writeJson(path, gap);
   return gap;
 }
@@ -926,7 +924,7 @@ export async function judgeGap(home: string, identity: ProofIdentity, now: Date,
   const gap = await readJson<Gap | undefined>(gapPath(home, identity, "judge"), undefined);
   if (gap?.commit !== identity.commit) return undefined;
   const weighed = await gapAcceptance({ home, identity, now, decisions, tier }, gap, "judge");
-  return { reason: gap.reason, acceptance: weighed.acceptance, lapsed: weighed.lapsed, kept: weighed.kept, line: weighed.acceptance?.line ?? notAccepted(decisions, weighed), condition: weighed.condition };
+  return { record: gap, reason: gap.reason, acceptance: weighed.acceptance, lapsed: weighed.lapsed, kept: weighed.kept, line: weighed.acceptance?.line ?? notAccepted(decisions, weighed), condition: weighed.condition };
 }
 
 export type JudgeGap = NonNullable<Awaited<ReturnType<typeof judgeGap>>>;
@@ -956,7 +954,7 @@ export type Condition = { id: string; kind: string; condition: string };
 type Weigh = { home: string; identity: ProofIdentity; now: Date; decisions: Decisions; tier: Tier; unread?: string; ci?: CiResult; readOnly?: boolean };
 type Weighed = { acceptance?: Acceptance; lapsed?: { id: string; reason: string }; condition?: Condition; kept?: string };
 
-function gapRef(kind: string, gap: Gap) {
+export function gapRef(kind: string, gap: Gap) {
   const id = createHash("sha256").update(JSON.stringify([kind, gap.commit, gap.recordedAt, gap.reason])).digest("hex").slice(0, 16);
   return kind + " (" + id + ")";
 }
@@ -973,7 +971,7 @@ async function gapAcceptance(weigh: Weigh, gap: Gap | undefined, kind: GapKind):
   const { home, identity, now, decisions, tier, unread, ci } = weigh;
   if (gap?.acceptance) return { acceptance: { by: "the user", line: `accepted ("${gap.acceptance.instruction}")` } };
   const afterGap = (decision: DecisionState) => kind !== "judge" || !gap || decision.at >= gap.recordedAt;
-  const ledger = (Array.isArray(decisions) ? decisions : []).filter(afterGap);
+  const ledger = (Array.isArray(decisions) ? decisions : []).filter(afterGap).filter((decision) => !gap || namesRecord(decision, kind, gap));
   const accepted = (decision: DecisionState, by: Acceptance["by"]): Weighed => ({
     acceptance: { by, line: `accepted by ${decision.mark} decision ${decision.id} (${decision.answer})`, id: decision.id, mark: decision.mark },
     ...decision.scope.condition && decision.scope.condition !== mergeCardCondition(identity.commit) ? { condition: { id: decision.id, kind, condition: decision.scope.condition } } : {},
@@ -996,6 +994,15 @@ const lapseOf = ({ lapsed }: Weighed) => lapsed && { lapsed: lapsed.id };
 const countedGap = (weighed: Weighed) => ({ condition: weighed.condition, ...lapseOf(weighed) });
 
 const notAccepted = (decisions: Decisions, { lapsed }: Weighed) => lapsed ? `not accepted (🤖 decision ${lapsed.id} lapsed: ${lapsed.reason})` : Array.isArray(decisions) ? "not accepted" : `not accepted: the decision ledger cannot be read (${decisions.unreachable})`;
+
+export const withoutRecords = (question: string) => question.replace(/ \([0-9a-f]{16}\)(?=(?: and [^?]*)? gaps?\?)/g, "");
+export const acceptsRecord = (question: string, kind: string, gap: Gap) => /^Accept the ([^?]+) gaps?\?/.exec(question)?.[1]!.split(/, | and /).includes(gapRef(kind, gap)) === true;
+export const namesRecord = (decision: DecisionState, kind: string, gap: Gap) =>
+  decision.class !== "proof-gap" || decision.effect !== "accept" || acceptsRecord(decision.question, kind, gap);
+
+export async function currentGap(home: string, ref: PrRef, kind: string) {
+  return await readJson<Gap | undefined>(join(prDirectory(home, ref), "gaps", `${gapKind(kind)}.json`), undefined);
+}
 
 export const gapCardRef = Symbol("gap card reference");
 export type GapProof = { [gapCardRef]?: string; commit?: string; reason?: string; accepted?: { by: Acceptance["by"]; mark?: Mark; id?: string }; lapsed?: { id: string; reason: string }; text: string };

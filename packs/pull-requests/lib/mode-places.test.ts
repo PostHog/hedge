@@ -9,7 +9,7 @@ import { fold, ledgerPath, localLedger, sameThread, type LedgerEvent, type ModeG
 import { modeCommand } from "./mode-cli.ts";
 import { modeQuestion, type Mode } from "./mode.ts";
 import type { ThreadWord } from "./proof-answers.ts";
-import { checkout, cleanFixtures, graded, heldText, layer, missingAt, settings, type Checkout, type Target } from "./proof-testing.ts";
+import { checkout, cleanFixtures, gapCard, graded, heldText, layer, missingAt, settings, type Checkout, type Target } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -135,23 +135,23 @@ const ceilingMode = (text: string) => !text.startsWith(ceilingPrefix) ? undefine
   : text.includes("No agent read runs past the cap in mode auto (hedge mode show).") ? "auto"
   : text.includes("Stop here, or ask the user for one --override read") ? "supervised"
   : undefined;
-const gapQuestion = ({ repository, pr }: Target) => `Accept the prod-shape gap? ${repository}#${pr}: ${reason}`;
-const decideGap = (target: Target) => `Decide the gap yourself: run hedge decision record --mark 🤖 --class proof-gap --kind prod-shape --pr ${target.repository}#${target.pr} --question '${gapQuestion(target)}' --answer 'Accept the gap' --rejected 'Keep the gap open' --reason '<your reason>'. Keep the gap open while the proof can still run. It lands in the ledger as a 🤖 proof-gap decision, and the user reads it in hedge decision report, under Decisions.`;
+const gapQuestion = (home: string, { repository, pr }: Target) => gapCard(home, "prod-shape", reason, pr, repository);
+const decideGap = (home: string, target: Target) => `Decide the gap yourself: run hedge decision record --mark 🤖 --class proof-gap --kind prod-shape --pr ${target.repository}#${target.pr} --question '${gapQuestion(home, target)}' --answer 'Accept the gap' --rejected 'Keep the gap open' --reason '<your reason>'. Keep the gap open while the proof can still run. It lands in the ledger as a 🤖 proof-gap decision, and the user reads it in hedge decision report, under Decisions.`;
 const supervisedRefused = ({ repository, pr }: Target) => `${repository}#${pr}: the thread runs in mode supervised (hedge mode show), where an agent decides nothing alone. Ask the user with your question tool`;
-const askGap = (target: Target) => `Ask the user with your question tool. Question: "${gapQuestion(target)}" Options: "Accept the gap", "Keep the gap open". When they choose "Accept the gap", run hedge decision record --mark 👤 --class proof-gap --kind prod-shape --pr ${target.repository}#${target.pr}`;
+const askGap = (home: string, target: Target) => `Ask the user with your question tool. Question: "${gapQuestion(home, target)}" Options: "Accept the gap", "Keep the gap open". When they choose "Accept the gap", run hedge decision record --mark 👤 --class proof-gap --kind prod-shape --pr ${target.repository}#${target.pr}`;
 
-const recordedIn = async (home: string, target: Target) => fold(await localLedger(home).read()).some((decision) => !decision.voided && decision.mark === "🤖" && decision.effect === "accept" && decision.question === gapQuestion(target) && decision.scope.prs.includes(`${target.repository}#${target.pr}`) && decision.scope.kinds?.includes("prod-shape")) ? "recorded" : "exit 0 without an accepted gap in the ledger";
+const recordedIn = async (home: string, target: Target) => fold(await localLedger(home).read()).some((decision) => !decision.voided && decision.mark === "🤖" && decision.effect === "accept" && decision.question === gapQuestion(home, target) && decision.scope.prs.includes(`${target.repository}#${target.pr}`) && decision.scope.kinds?.includes("prod-shape")) ? "recorded" : "exit 0 without an accepted gap in the ledger";
 
 async function commandsRead({ pr, lastRound }: At, target = product) {
   const named = ["--repo", target.repository, "--pr", String(target.pr)];
   const failed = (error: Error) => error.message;
   const ceiling = await pr.hedge("review-start", ...named, "--scope", "fixes", "--base", lastRound).then(() => "started", failed);
   const gap = await pr.hedge("gap", ...named, "--kind", "prod-shape", "--reason", reason).then(({ output }) => output.split("\n").at(-1)!, failed);
-  const decision = await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", `${target.repository}#${target.pr}`, "--question", gapQuestion(target), "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows").then(({ code, output }) => code === 0 ? recordedIn(pr.home, target) : output, failed);
+  const decision = await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", `${target.repository}#${target.pr}`, "--question", gapQuestion(pr.home, target), "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows").then(({ code, output }) => code === 0 ? recordedIn(pr.home, target) : output, failed);
   const reviewMode = ceilingMode(ceiling);
-  const mode = reviewMode === "full" && gap === decideGap(target) ? "full"
-    : reviewMode === "auto" && gap === decideGap(target) ? "auto"
-    : reviewMode === "supervised" && gap === askGap(target) ? "supervised"
+  const mode = reviewMode === "full" && gap === decideGap(pr.home, target) ? "full"
+    : reviewMode === "auto" && gap === decideGap(pr.home, target) ? "auto"
+    : reviewMode === "supervised" && gap === askGap(pr.home, target) ? "supervised"
     : undefined;
   if (mode === undefined) return ceiling === gap && gap === decision ? ceiling : `${ceiling} | ${gap} | ${decision}`;
   return decision === (mode === "supervised" ? supervisedRefused(target) : "recorded") ? mode : `${mode} | ${decision}`;
@@ -373,12 +373,12 @@ describe("the proof and decision commands read the grant once a run, at the firs
       const calls: [string, ...string[]][] = [
         ["proof.ts", "review-start", ...named, "--scope", "fixes", "--base", at.lastRound],
         ["proof.ts", "gap", ...named, "--kind", "prod-shape", "--reason", reason],
-        ["decision.ts", "record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42", "--question", gapQuestion(product), "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows"],
+        ["decision.ts", "record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42", "--question", "<shown card>", "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows"],
       ];
       const run = async (path: string, [file, ...args]: [string, ...string[]]) => {
         const before = readFileSync(ledger, "utf8");
         rmSync(landed, { force: true });
-        const raw = await entry(path, file, ...args);
+        const raw = await entry(path, file, ...args.map((arg) => arg === "<shown card>" ? gapQuestion(at.pr.home, product) : arg));
         const answer = args[0] === "review-start" && raw ? ceilingMode(raw) ?? raw : raw;
         const recorded = await recordedIn(at.pr.home, product);
         const grantLanded = existsSync(landed);
@@ -390,10 +390,10 @@ describe("the proof and decision commands read the grant once a run, at the firs
         for (const call of calls) answers.push(await run(path, call));
         return answers;
       };
-      expect(await runs(at.pr.env.PATH!)).toEqual([{ grantLanded: false, answer: "full" }, { grantLanded: false, answer: decideGap(product) }, { grantLanded: false, recorded: "recorded" }]);
-      expect(await runs(`${landing}:${at.pr.env.PATH}`)).toEqual([{ grantLanded: true, answer: "supervised" }, { grantLanded: true, answer: decideGap(product) }, { grantLanded: true, recorded: "recorded" }]);
+      expect(await runs(at.pr.env.PATH!)).toEqual([{ grantLanded: false, answer: "full" }, { grantLanded: false, answer: decideGap(at.pr.home, product) }, { grantLanded: false, recorded: "recorded" }]);
+      expect(await runs(`${landing}:${at.pr.env.PATH}`)).toEqual([{ grantLanded: true, answer: "supervised" }, { grantLanded: true, answer: decideGap(at.pr.home, product) }, { grantLanded: true, recorded: "recorded" }]);
       appendFileSync(ledger, readFileSync(join(landing, "grant.jsonl")));
-      expect(await runs(at.pr.env.PATH!)).toEqual([{ grantLanded: false, answer: "supervised" }, { grantLanded: false, answer: askGap(product) }, { grantLanded: false, recorded: "exit 0 without an accepted gap in the ledger" }]);
+      expect(await runs(at.pr.env.PATH!)).toEqual([{ grantLanded: false, answer: "supervised" }, { grantLanded: false, answer: askGap(at.pr.home, product) }, { grantLanded: false, recorded: "exit 0 without an accepted gap in the ledger" }]);
     } finally { await stub.stop(); }
   });
 

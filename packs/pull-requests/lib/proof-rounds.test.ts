@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startT3Stub } from "../../base/lib/t3/testing.ts";
-import { cleanFixtures, settings, lookup, checkout, graded, fakeModel, reviewHead, reviewHeadFixed, finishRound, recordingModel, stalledOnQuota, blanks, ledgerDecisions, type Checkout, reviewJson } from "./proof-testing.ts";
+import { gapQuestion } from "./proof.ts";
+import { cleanFixtures, gapCard, settings, lookup, checkout, graded, fakeModel, reviewHead, reviewHeadFixed, finishRound, recordingModel, stalledOnQuota, blanks, ledgerDecisions, type Checkout, reviewJson } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -392,7 +393,7 @@ test("--thread reads the user's words from the T3 thread through the local T3 se
   const pr = await checkout();
   const head = await pr.commit("feature.txt", "new\n");
   const at = "2026-10-24T10:00:00Z";
-  const question = "Accept the prod-shape gap? example/product#42: No sandbox";
+  const question = gapQuestion({ repository: "example/product", pr: 42 }, "prod-shape", { commit: head, reason: "No sandbox", recordedAt: pr.clock.now.toISOString() });
   const answer = (id: string, words: string) => ({ item: { id, requestId: `${id}-request`, type: "user_input_request", questionAnswer: { questionTextById: { "0": question }, answers: { "0": words } }, startedAt: at } });
   const items = [
     { item: { type: "assistant_message", text: "Prod shape has no sandbox. Accept the gap?", startedAt: at } },
@@ -480,10 +481,10 @@ test("a gap counts as accepted only when the user chose Accept the gap in the qu
   await reviewHead(pr);
   await pr.hedge("require", "--kinds", "prod-shape");
   const recorded = await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No sandbox");
-  expect(recorded.output).toContain(`Question: "Accept the prod-shape gap? example/product#42: No sandbox" Options: "Accept the gap", "Keep the gap open". When they choose "Accept the gap", run hedge decision record --mark 👤 --class proof-gap --kind prod-shape --pr example/product#42`);
+  expect(recorded.output).toContain(`Question: "${gapCard(pr.home, "prod-shape")}" Options: "Accept the gap", "Keep the gap open". When they choose "Accept the gap", run hedge decision record --mark 👤 --class proof-gap --kind prod-shape --pr example/product#42`);
   const accept = (...words: string[]) => pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42", ...words);
 
-  pr.say("Accept the gap", "Accept the prod-shape gap? example/product#42: No sandbox");
+  pr.say("Accept the gap", gapCard(pr.home, "prod-shape"));
   await expect(accept()).rejects.toThrow("No answer of the user's to a question tool in thread thread-1 names example/product#42");
   await expect(accept("--words", `2026-10-25 "Accept the gap"`)).rejects.toThrow("is a message the user typed");
   pr.chooseGap("prod-shape", "No sandbox", "Keep the gap open");

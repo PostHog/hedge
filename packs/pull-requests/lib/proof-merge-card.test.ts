@@ -5,9 +5,11 @@ import { join } from "node:path";
 import { mergeCardGate, mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { hearUser, type Hearing } from "./decision-cli.ts";
 import { mergeCardQuestion } from "./decision-ledger.ts";
-import { checkout, cleanFixtures, graded, noDecisions, reviewHead, settings, inRepoMode, type Checkout } from "./proof-testing.ts";
+import { gapCard, checkout, cleanFixtures, graded, noDecisions, reviewHead, settings, inRepoMode, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
+
+const recordOf = (pr: Checkout, kind: string) => /^Accept the (.+) gap\?/.exec(gapCard(pr.home, kind))![1]!;
 
 const knownIssues = `\n## Known issues\n\n- major: feature.txt:1 The greeting repeats on reload.\n- major: feature.txt:2 The farewell is missing.\n${noDecisions}`;
 const reason = "No production read access";
@@ -22,7 +24,7 @@ async function agentAcceptedGap(body = graded("non-critical", "medium")) {
   await reviewHead(pr);
   await pr.hedge("require", "--kinds", "prod-shape");
   await pr.hedge("gap", "--kind", "prod-shape", "--reason", reason);
-  const decided = await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42", "--question", `Accept the prod-shape gap? example/product#42: ${reason}`, "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows");
+  const decided = await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", "example/product#42", "--question", gapCard(pr.home, "prod-shape"), "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows");
   const id = /\[(d-[0-9a-f]+)\]/.exec(decided.output)?.[1];
   expect(id).toBeDefined();
   return { pr, id, head: await pr.git("rev-parse", "HEAD") };
@@ -41,7 +43,7 @@ test("the merge card line names each held decision once, with every kind it acce
   await pr.hedge("require", "--kinds", "prod-shape,live-run,cross-version");
   await pr.hedge("gap", "--kind", "live-run", "--reason", "No sandbox");
   await pr.hedge("gap", "--kind", "cross-version", "--reason", "No old client");
-  const decided = await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "live-run", "--kind", "cross-version", "--pr", "example/product#42", "--question", "Accept the live-run and cross-version gaps? example/product#42: No sandbox", "--answer", "Accept the gaps", "--rejected", "Keep the gaps open", "--reason", "The hook runs in its own tests");
+  const decided = await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "live-run", "--kind", "cross-version", "--pr", "example/product#42", "--question", `Accept the ${recordOf(pr, "live-run")} and ${recordOf(pr, "cross-version")} gaps? example/product#42: No sandbox`, "--answer", "Accept the gaps", "--rejected", "Keep the gaps open", "--reason", "The hook runs in its own tests");
   const other = /\[(d-[0-9a-f]+)\]/.exec(decided.output)?.[1];
   const gate = await pr.hedge("gate");
   expect(gate.code).toBe(0);
@@ -159,7 +161,7 @@ test("a gate pass with a gap the agent accepted holds the merge, own tooling inc
     expect(await mergeOn("example/*")).toBeUndefined();
     await pr.hedge("require", "--kinds", "live-run");
     await pr.hedge("gap", "--kind", "live-run", "--reason", "No sandbox");
-    await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "live-run", "--pr", "example/product#42", "--question", "Accept the live-run gap? example/product#42: No sandbox", "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The hook runs in its own tests");
+    await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "live-run", "--pr", "example/product#42", "--question", gapCard(pr.home, "live-run"), "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The hook runs in its own tests");
     expect(await mergeOn("example/*")).toBeDefined();
   } finally { rmSync(other, { recursive: true, force: true }); }
 });
@@ -315,7 +317,8 @@ test("a merge word lifts an agent's gap decision only when its card named every 
   await reviewHead(pr);
   await pr.hedge("require", "--kinds", "live-run");
   await pr.hedge("gap", "--kind", "live-run", "--reason", "No sandbox");
-  const decided = await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--kind", "live-run", "--pr", "example/product#42", "--question", "Accept the live-run gap? example/product#42: No sandbox", "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The hook runs in its own tests");
+  await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
+  const decided = await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--kind", "live-run", "--pr", "example/product#42", "--question", `Accept the ${recordOf(pr, "live-run")} and ${recordOf(pr, "prod-shape")} gaps? example/product#42: No sandbox`, "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The hook runs in its own tests");
   const id = /\[(d-[0-9a-f]+)\]/.exec(decided.output)?.[1] ?? "";
   const head = await pr.git("rev-parse", "HEAD");
   expect((await pr.hedge("gate")).code).toBe(0);
@@ -325,7 +328,6 @@ test("a merge word lifts an agent's gap decision only when its card named every 
   pr.choose("Merge", cardQuestion(head, [`${id} for live-run`]));
   await expect(pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).rejects.toThrow("kinds");
   await pr.hedge("require", "--kinds", "prod-shape");
-  await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
   const gate = await pr.hedge("gate");
   expect(gate.output).toContain(`prod-shape: gap from ${head.slice(0, 7)}, accepted by 🤖 decision ${id}`);
   const held = / · held: ([^·]+) · /.exec(gate.output)?.[1];
