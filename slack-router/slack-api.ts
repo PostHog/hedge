@@ -31,9 +31,8 @@ export async function botTeamOf(slack: SlackCall, signal: AbortSignal) {
 
 export const slackRetrySeconds = { fallback: 5, min: 1, max: 120 };
 
-export function retrySecondsOf(retryAfter: string | undefined) {
+export function retrySecondsOf(retryAfter: string | undefined, max = slackRetrySeconds.max) {
   if (retryAfter === undefined || !/^\d+$/.test(retryAfter)) return slackRetrySeconds.fallback;
   const seconds = Number(retryAfter);
-  if (!Number.isFinite(seconds)) return slackRetrySeconds.max;
-  return Math.min(slackRetrySeconds.max, Math.max(slackRetrySeconds.min, seconds));
+  return Math.min(max, Math.max(slackRetrySeconds.min, seconds));
 }

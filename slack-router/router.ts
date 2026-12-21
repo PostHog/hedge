@@ -158,6 +158,7 @@ export async function startRouter(options: RouterOptions & { hostname?: string; 
       stopSweepingMarks();
       stopReporting();
       stopPinging();
+      shortcuts.stop();
       server.stop(true);
       void store.close();
       counts.writeAllHours();

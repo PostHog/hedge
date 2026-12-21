@@ -575,14 +575,18 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
     registerPlace(person, id, place, entry.generation);
     if (target !== newThreadTarget) rememberTarget(person, target);
     counts.received(shortcutCallback);
-    if (entry.forward?.promptTs) clearPrompt(entry.forward.place.channel, entry.forward.promptTs, target === newThreadTarget ? dmForwardText.startQueued : dmForwardText.accepted);
+    if (entry.forward?.promptTs) clearPrompt(entry.forward.place.channel, entry.forward.promptTs, target);
     return true;
   };
 
   type DmWrite = { args: Record<string, unknown>; kind: string; nonce?: string };
 
-  const runDmWrite = (method: DmMethod, label: string, work: () => Promise<DmWrite>) => {
-    if (monotonic() < dmBlockedUntil[method] || dmInFlight >= dmForwardInFlightLimit) return counts.wrote(label, "limited");
+  const runDmWrite = (method: DmMethod, label: string, work: () => Promise<DmWrite>, onRateLimit?: () => void) => {
+    if (monotonic() < dmBlockedUntil[method]) {
+      onRateLimit?.();
+      return counts.wrote(label, "limited");
+    }
+    if (dmInFlight >= dmForwardInFlightLimit) return counts.wrote(label, "limited");
     dmInFlight += 1;
     const budget = new AbortController();
     const stop = after(writeBudgetMs, () => budget.abort());
@@ -590,11 +594,14 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
       const call = await work();
       if (monotonic() < dmBlockedUntil[method] || budget.signal.aborted) {
         if (call.nonce) drop(call.nonce);
+        if (!budget.signal.aborted) onRateLimit?.();
         return counts.wrote(label, budget.signal.aborted ? "failed" : "limited");
       }
       const sent = await slack(method, call.args, budget.signal);
       if (!sent.ok && sent.error === "ratelimited") {
-        dmBlockedUntil[method] = Math.max(dmBlockedUntil[method], monotonic() + retrySecondsOf(sent.retryAfter) * 1000);
+        const delay = retrySecondsOf(sent.retryAfter, onRateLimit ? Infinity : undefined) * 1000;
+        dmBlockedUntil[method] = Math.max(dmBlockedUntil[method], monotonic() + Math.min(delay, shortcutLimits.pendingMs));
+        if (delay <= shortcutLimits.pendingMs) onRateLimit?.();
         counts.add("slackRateLimited");
       }
       if (!sent.ok && !mayHaveSent(sent) && sent.error !== "budget" && call.nonce) drop(call.nonce);
@@ -607,8 +614,26 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
       });
   };
 
-  const clearPrompt = (channel: string, ts: string, text: string) =>
-    runDmWrite("chat.update", "dmForwardUpdate", async () => ({ args: { channel, ts, text, blocks: [], link_names: false, parse: "none" }, kind: "ok" }));
+  const pendingEdits = new Set<() => void>();
+  let stopped = false;
+
+  const clearPrompt = (channel: string, ts: string, target: string) => {
+    const start = target === newThreadTarget;
+    const text = start ? dmForwardText.startQueued : dmForwardText.accepted;
+    const edit = async () => ({ args: { channel, ts, text, blocks: [], link_names: false, parse: "none" }, kind: "ok" });
+    const expires = monotonic() + shortcutLimits.pendingMs;
+    const retry = () => {
+      if (stopped || pendingEdits.size >= dmForwardInFlightLimit || dmBlockedUntil["chat.update"] > expires) return;
+      const delay = Math.max(1, Math.ceil(dmBlockedUntil["chat.update"] - monotonic()));
+      const cancel = after(delay, () => {
+        pendingEdits.delete(cancel);
+        if (monotonic() < dmBlockedUntil["chat.update"]) return retry();
+        runDmWrite("chat.update", "dmForwardUpdate", edit);
+      });
+      pendingEdits.add(cancel);
+    };
+    runDmWrite("chat.update", "dmForwardUpdate", edit, start ? retry : undefined);
+  };
 
   const suggest = async (payload: Record<string, unknown>) => {
     const person = actorOf(payload, team);
@@ -792,5 +817,10 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
       });
     },
     sweep: forgetOld,
+    stop() {
+      stopped = true;
+      for (const cancel of pendingEdits) cancel();
+      pendingEdits.clear();
+    },
   };
 }
