@@ -26,7 +26,8 @@ gives it ownership context. It does not request reviews.
 On the draft and after each push, run
 `hedge pr forecast --repo PostHog/hedge --pr <number>` without `--request`.
 Read the result. The command can exit successfully even when it predicts
-a refusal.
+a refusal. If the forecast is unavailable, check the paths above and
+report the failure to the PR owner. Leave review requests to the owner.
 
 - **Human review.** Report the PR link, rule and matching paths to the PR
   owner as soon as you know them. For example, `hedge_delivery` covers
@@ -35,7 +36,8 @@ a refusal.
 - **Eligible for StampHog.** A clean PostHog Review can start StampHog
   automatically. Check GitHub reviews and StampHog runs for this head.
   Wait for an active run. If the PR is ready, PostHog Review has finished
-  and there is no approval or run, use
+  and there is no approval or run, check whether your mode or the user
+  allows you to request a stamp. Only then run
   `hedge pr stamp --repo PostHog/hedge --pr <number>` once. Add the
   `stamphog` label only if the command asks you to and it is absent.
   Fix findings before trying again. For a policy refusal, follow the
