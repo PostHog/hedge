@@ -43,6 +43,9 @@ Evidence: ${evidence}
 Full patch:
 ${diff}`;
   const approved = council.approved ?? [];
+  const saveVotes = (lastFailure?: string) => writeJson(join(directory, "round.json"), {
+    ...round, council: { ...council, approved }, ...lastFailure ? { unreadable: true, lastFailure } : {},
+  });
   const pinned = { ...env, HEDGE_PROOF_REVIEWER: undefined, HEDGE_PROOF_REVIEWER_MODEL: undefined };
   if (approved.some((model, i) => model !== reviewers[i]?.model)) throw new Error("Retry with the original closing reviewers.");
   for (const row of reviewers.slice(approved.length)) {
@@ -55,12 +58,12 @@ ${diff}`;
     if (!test || !isTestFile(test) || !files.includes(test)) {
       const reason = redactSecrets(answer.text).slice(0, 1500);
       const failure = `Closing read spent. ${answer.model} did not verify the fix: ${reason}. ${closingStop(council.mode)}`;
-      await writeJson(join(directory, "round.json"), { ...round, unreadable: true, lastFailure: failure });
+      await saveVotes(failure);
       await storeCapturedFindings(directory, head, roundId(id), failure, answer.model);
       throw new Error(failure);
     }
     approved.push(answer.model);
-    await writeJson(join(directory, "round.json"), { ...round, council: { ...council, approved } });
+    await saveVotes();
   }
   await validate();
   await storeCapturedFindings(directory, head, roundId(id), "No findings.", approved.join(", "));

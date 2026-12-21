@@ -72,7 +72,9 @@ async function spentOnBlocker(mode: "full" | "auto", last = blocker("greet 1"), 
   const bin = join(pr.home, "../bin");
   writeFileSync(join(bin, "codex"), `#!/bin/sh
 cat > "${pr.home}/reviewer-prompts/council"
-while [ "$1" != -o ]; do shift; done
+while [ "$#" -gt 0 ] && [ "$1" != -s ]; do shift; done
+[ "$2" = read-only ] || exit 1
+while [ "$#" -gt 0 ] && [ "$1" != -o ]; do shift; done
 cat "${pr.home}/reviewer-answer" > "$2"
 `, { mode: 0o755 });
   writeFileSync(join(bin, "claude"), `#!/bin/sh
