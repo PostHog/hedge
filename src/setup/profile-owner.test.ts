@@ -97,6 +97,34 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect(expired).toBe(false);
   });
 
+  test("an offline rerun keeps the local profile without asking for a new login", async () => {
+    const home = temp.make("home-");
+    const args = ["--non-interactive", ...starter, "--devbox", "skip"];
+    expect((await hedgeSetup(home, args)).code).toBe(0);
+    const box = fakeMachine(home);
+    const exec = box.machine.exec;
+    box.machine.exec = async (cmd, options) => {
+      if (cmd.join(" ") === "gh api user --jq .login" || cmd.includes("fetch") || cmd.includes("status") && cmd.includes("auth")) return { code: 1, output: "offline", stdout: "" };
+      return exec(cmd, options);
+    };
+    const result = await hedgeSetup(home, args, [], box);
+    expect(result.output).toContain("Setup goes on with the copy");
+    expect(result.code).toBe(0);
+  });
+
+  test("a resumed personal choice leaves an existing organization profile alone", async () => {
+    const home = temp.make("home-");
+    const args = ["--chat", ...starter, "--devbox", "skip"];
+    expect((await teamSetup(home, [...args, "--set", "base.profileOwner=org"])).code).toBe(0);
+    const rule = join(githubRepo(home, "acme/nora-hedge"), "protection.json");
+    rmSync(rule);
+    rmSync(profilePath(home), { recursive: true });
+    writeFileSync(join(home, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", setup: { done: ["bootstrap"], draft: { settings: { "base.profileOwner": "own" } } } }));
+    const result = await teamSetup(home, args);
+    expect(result.code).toBe(1);
+    expect(existsSync(rule)).toBe(false);
+  });
+
   test.each(["another creator", "extra writer"])("leaves an org profile untouched before reading its answers (%s)", async (reason) => {
     const home = temp.make("home-");
     const repo = githubRepo(home, "acme/nora-hedge");

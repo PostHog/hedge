@@ -72,9 +72,13 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const machine: KnownMachine = thisMachine(await loadMachine(options.home), options.platform, options.env ?? process.env);
   const unfinished = Boolean(machine.setup?.done.length) && !checked(machine.setup?.done);
   const box: Machine = { ...realMachine, ...options.machine };
-  const needsLogin = machine.profileDir && !(await protectConfiguredProfile(box, machine.profileDir, flags.set[ownerSetting]));
+  let needsLogin = false;
   if (machine.profileDir) {
-    if (!needsLogin) await fastForward(box, options.home, machine.profileDir, terminal.print);
+    const verified = await protectConfiguredProfile(box, machine.profileDir, flags.set[ownerSetting]);
+    const unreached = await fetchOrigin(box, options.home, machine.profileDir);
+    if (unreached !== undefined) terminal.print(`  · Your profile's origin could not be reached (${unreached}). Setup goes on with the copy in ${machine.profileDir}.`);
+    else if (verified) await fastForward(box, machine.profileDir);
+    else needsLogin = true;
     refuseLinks(machine.profileDir, `Your profile in ${machine.profileDir}`);
   }
   const savedProfile = machine.profileDir ? await loadProfile(machine.profileDir) : undefined;
@@ -170,7 +174,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     if (Object.keys(fromFlags).length) await context.answer(answered(progress.draft, fromFlags));
   };
   const startFromExisting = async () => {
-    const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks, flags.set[ownerSetting]);
+    const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks, flags.set[ownerSetting] ?? progress.draft.settings?.[ownerSetting]);
     if (!existing) return;
     const saved = profileDraft(existing);
     const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
@@ -384,9 +388,7 @@ function chatgptStep(signIn: SignIn, human: HumanContext, plan: Plan): Step {
   return balanced ? optionalStep(signIn, human, proxyServesCodex) : humanStep(signIn, human);
 }
 
-async function fastForward(box: Machine, home: string, dir: string, print: (line: string) => void) {
-  const unreached = await fetchOrigin(box, home, dir);
-  if (unreached !== undefined) return print(`  · Your profile's origin could not be reached (${unreached}). Setup goes on with the copy in ${dir}.`);
+async function fastForward(box: Machine, dir: string) {
   const failed = await takeFetched(box, dir);
   if (failed && Number((await box.exec(["git", "-C", dir, "rev-list", "--count", "@{upstream}..HEAD"])).output.trim()) > 0) throw new Error(divergedFromOrigin(dir));
   if (failed) throw new Error(`could not take the new commits of your profile in ${dir}: ${failed.output.trim().split("\n").at(-1)}. Run git -C ${dir} pull, then run hedge setup again.`);
