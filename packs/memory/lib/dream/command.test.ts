@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tempDirs } from "../../../../src/testing/git.ts";
 import { writeHome } from "../../../hub/lib/testing.ts";
 import type { Result } from "../../../hub/lib/process.ts";
-import type { Digest } from "./digest.ts";
+import { inboxDir, type Digest } from "./digest.ts";
 import type { ModelRow } from "../../../base/lib/models.ts";
 import { quote } from "../../../hub/lib/machine.ts";
 import { AnalystFailure, analystCommand, analystPrompt, analystTimeoutMs, failureOf, modelAnalyst, modelAsk, reasonOf, render, type Analyst, type Spawn } from "./analyze.ts";
@@ -78,6 +78,33 @@ test("collect runs only on the hub", async () => {
   const home = temp.make("hedge-dream-");
   writeHome(home, { ".config/hedge/machine.json": JSON.stringify({ schema: 1, role: "devbox" }) });
   await expect(dreamCommand(["collect"], io(home).io)).rejects.toThrow("runs only on the hub");
+});
+
+test("collect attributes sessions to the peer, keeps only supported fields and skips invalid records", async () => {
+  const home = hubHome();
+  const good = { ...digest({ machine: "other-host" }), extra: "unrecognized" };
+  const malformed = digest({ session: "s-2", memoryReads: ["not a memory file"] });
+  const { io: dream, printed } = io(home, { peers: () => ["devbox-1"], onPeer: async () => ok(line(good) + line(malformed)) });
+  expect(await dreamCommand(["collect"], dream)).toBe(0);
+  const dir = join(printed[0]!, "digests");
+  const files = readdirSync(dir);
+  expect(files).toHaveLength(1);
+  expect(JSON.parse(readFileSync(join(dir, files[0]!), "utf8"))).toEqual(digest());
+  expect(readFileSync(join(printed[0]!, "collect.md"), "utf8")).toContain("Not reached: none.");
+});
+
+test("collect keeps usable entries from older digests and attributes saved boxes to their inbox file", async () => {
+  const home = hubHome();
+  const older = { ...digest(), skills: undefined, memoryWrites: undefined, startedAt: "", entries: [null, ...digest().entries] };
+  const { io: dream, printed } = io(home, { peers: () => ["devbox-1"], onPeer: async () => ok(JSON.stringify(older)) });
+  const inbox = inboxDir(home, dream.env);
+  mkdirSync(inbox, { recursive: true });
+  writeFileSync(join(inbox, "box-a-123.jsonl"), line(digest({ session: "saved" })));
+  expect(await dreamCommand(["collect"], dream)).toBe(0);
+  const dir = join(printed[0]!, "digests");
+  const items = readdirSync(dir).map((name) => JSON.parse(readFileSync(join(dir, name), "utf8")));
+  expect(items).toContainEqual(digest());
+  expect(items).toContainEqual(digest({ session: "saved", machine: "box-a" }));
 });
 
 test("collect reads the hub, every peer over SSH with the engine launcher, and the running boxes, keeps the longest copy of a session, and names what it could not reach", async () => {

@@ -24,6 +24,18 @@ describe("hedge devbox add with a hub", () => {
     return { home, io, add: (host: string, box: ReturnType<typeof fakeMachine>) => main(["devbox", "add", host], { ...options, setup: { machine: box.machine } }) };
   }
 
+  test("adding a node from the hub limits only the link back to the hub", async () => {
+    const { home, add } = await withHub();
+    const file = join(home, ".config/hedge/machine.json");
+    writeFileSync(file, JSON.stringify({ ...machineFile(home), role: "hub", name: "coder.hedge-hub" }));
+    const box = fakeMachine(home, {}, { connectHere: true });
+    expect(await add("coder.hedge-node-1", box)).toBe(0);
+    expect(remote(box)).toContain("t3 environment link https://here.relay.example --pairing-code HERECODE --access read-only");
+    const local = box.calls.map((call) => call.command.join(" "));
+    expect(local).toContain("t3 pair --ttl 5m --label coder.hedge-node-1 --scope orchestration:read");
+    expect(local).toContain("t3 environment link https://box-1.relay.example --pairing-code BOXCODE --access full-access");
+  });
+
   test("hedge devbox add lists the node in the profile, and the hub takes it before the node asks it for a credential and links it in T3 Code once the node runs T3", async () => {
     const { home, io, add } = await withHub();
     const box = fakeMachine(home);

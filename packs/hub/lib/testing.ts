@@ -22,6 +22,7 @@ export function fakeMachine(home: string, fields: Partial<Machine> = {}) {
   const machine: Machine = {
     home,
     self: "devbox-1",
+    hubAlias: "my-hub",
     workspace: "devbox-1",
     isHub: false,
     peers: ["my-hub", "devbox-2"],

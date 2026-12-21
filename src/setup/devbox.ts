@@ -1,9 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import type { AiPlan, ModelRow } from "../pack/types.ts";
+import type { AiPlan, MachineFile, ModelRow } from "../pack/types.ts";
 import { restartCommand } from "../adapters/t3/service.ts";
-import { canBeDevbox, isCoderName } from "../hub/names.ts";
+import { canBeDevbox, isCoderName, isHubName } from "../hub/names.ts";
 import { onHub, quote } from "../hub/ssh.ts";
 import { loadProfile, pullProfile, saveAnswers, validHost } from "../profile/profile.ts";
 import type { ExecResult, Machine } from "./commands.ts";
@@ -52,6 +52,7 @@ export function overSsh(machine: Machine, host: string): Machine {
 }
 
 export type DevboxContext = {
+  localMachine?: MachineFile;
   packs: string[];
   terminal: Terminal;
   machine: Machine;
@@ -63,7 +64,7 @@ export type DevboxContext = {
   plan: AiPlan;
   models: ModelRow[];
   /** The profile's clone URL and the engine ref it pins, so the box runs what this machine runs. */
-  profile(): Promise<{ url: string; engineRef: string }>;
+  profile(): Promise<{ url: string; engineRef: string; hub?: string }>;
   rerun?: string;
   engineRoot?: string;
   leftForYou?(steps: LeftStep[]): void;
@@ -75,8 +76,8 @@ export async function profileForBox(machine: Machine, profileDir: string | undef
   if (!profileDir) throw new Error("no profile yet");
   const origin = await machine.exec(["git", "-C", profileDir, "config", "--get", "remote.origin.url"]);
   if (origin.code !== 0) throw new Error(`${profileDir} has no origin to clone on the devbox`);
-  const { engine } = await loadProfile(profileDir);
-  return { url: origin.output.trim(), engineRef: engine.channel === "track" ? "main" : engine.ref };
+  const { engine, hub } = await loadProfile(profileDir);
+  return { url: origin.output.trim(), engineRef: engine.channel === "track" ? "main" : engine.ref, hub };
 }
 
 /** Asks which SSH host is the devbox, or takes it from --devbox. Skipping leaves a plan for this machine only. */
@@ -501,20 +502,22 @@ export function pairing(output: string): { url: string; code: string } | undefin
 /** This machine links the devbox through its T3 Connect address; the devbox links back only when T3 Connect is on here too. */
 async function linkBothWays(host: string, box: Machine, context: DevboxContext) {
   const here = hostname();
-  const link = async (from: Machine, fromName: string, address: string, to: Machine, toName: string) => {
-    const paired = await from.exec(["t3", "pair", "--ttl", "5m", "--label", toName]);
+  const link = async (from: Machine, fromName: string, address: string, to: Machine, toName: string, readOnly: boolean) => {
+    const paired = await from.exec(["t3", "pair", "--ttl", "5m", "--label", toName, ...(readOnly ? ["--scope", "orchestration:read"] : [])]);
     const found = paired.code === 0 ? pairing(paired.output) : undefined;
     if (!found) throw new Error(`${fromName} did not give a pairing code. Check that T3 Code runs there, then run ${again(context)} again.`);
-    const linked = await to.exec(["t3", "environment", "link", address, "--pairing-code", found.code, "--access", "full-access"]);
+    const linked = await to.exec(["t3", "environment", "link", address, "--pairing-code", found.code, "--access", readOnly ? "read-only" : "full-access"]);
     if (linked.code !== 0) throw new Error(`could not link ${fromName} from ${toName}: ${linked.output.trim().split("\n").at(-1) ?? ""}`);
   };
   const boxAddress = await connectAddressWithin(box);
   const limit = boxAddress ? undefined : await tunnelLimitReached(box);
   if (limit) throw new Error(`${host} has no T3 Connect tunnel: T3 Code there says ${limit}. Free one: run t3 connect logout on a machine that no longer needs T3 Connect, or unlink it in T3 Connect. Then run ${restartCommand} on ${host}, and run ${again(context)} again.`);
   if (!boxAddress) throw new Error(`${host} has no T3 Connect address yet. Update T3 Code on ${host}, then run ${again(context)} again.`);
-  await link(box, host, boxAddress, context.machine, here);
+  const { hub } = await context.profile();
+  const hereIsHub = context.localMachine?.role === "hub" || isHubName(context.localMachine?.name, hub) || isHubName(here, hub);
+  await link(box, host, boxAddress, context.machine, here, isHubName(host, hub));
   const connectHere = await addressHere(context.machine, again(context));
-  if (connectHere.address) await link(context.machine, here, connectHere.address, box, host);
+  if (connectHere.address) await link(context.machine, here, connectHere.address, box, host, hereIsHub);
   else if (connectHere.on) throw new Error(`T3 Connect is on here, but Hedge could not find this machine's tunnel address. Update T3 Code here, then run ${again(context)} again so ${host} links back.`);
   else context.terminal.print(`  · ${host} does not link back to this machine, because T3 Connect is off here. Turn it on with t3 up --connect, and T3 Code on ${host} can pair with this machine.`);
 }

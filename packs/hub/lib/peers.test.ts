@@ -25,6 +25,7 @@ test("linking peers never targets this machine and names each peer it could not 
   const forwarded: string[] = [];
   const { machine, lines } = fakeMachine(temp.make("hedge-peers-"), {
     run: async (argv) => {
+      if (argv[2] === "list") return { ...ok, stdout: "[]" };
       if (argv[0] !== "systemd-run") return ok;
       forwarded.push(argv.find((arg) => arg.startsWith("--unit="))!);
       return { ...ok, code: 1, stderr: "no user bus" };
@@ -79,6 +80,48 @@ test("linking a name that is not a peer refuses before it links anything", async
 });
 
 const now = Date.parse("2026-10-30T00:00:00Z");
+test("a node can read the hub but can still start full-access work on other nodes", async () => {
+  const home = temp.make("hedge-peers-");
+  const { machine, calls } = fakeMachine(home, {
+    run: async (argv) => argv[2] === "list" ? { ...ok, stdout: "[]" } : ok,
+    onPeer: async (alias, command) => (calls.push(`peer ${alias}: ${command}`), { ...ok, stdout: "pair-code\n" }),
+  });
+  expect(await linkPeers(machine)).toBe(0);
+  expect(calls.filter((call) => call.startsWith("link "))).toEqual([
+    "link http://127.0.0.1:21000 with read-only access",
+    "link http://127.0.0.1:21000 with full-access access",
+  ]);
+  expect(calls.find((call) => call.startsWith("peer my-hub:"))).toContain("--scope orchestration:read");
+});
+
+test.each(["my-hub", "coder.my-hub"])("renewal narrows a long-lived link to %s and keeps the node link", async (hubAlias) => {
+  const links = ["my-hub", "devbox-2"].map((name) => ({ ...linkTo(name, "2026-12-30T00:00:00Z"), access: "full-access" }));
+  const { machine, calls } = fakeMachine(temp.make("hedge-peers-"), {
+    hubAlias, peers: [hubAlias, "devbox-2"],
+    now: () => now,
+    linkEnvironment: async (input) => {
+      links[0]!.access = input.access;
+      calls.push(`link ${input.url} with ${input.access} access`);
+    },
+    onPeer: async () => ({ ...ok, stdout: "pair-code\n" }),
+    run: async (argv) => argv[2] === "list" ? { ...ok, stdout: JSON.stringify(links) } : ok,
+  });
+  expect(await renewPeers(machine)).toBe(0);
+  expect(await renewPeers(machine)).toBe(0);
+  expect(calls).toEqual(["link https://my-hub.relay.example.com with read-only access"]);
+});
+
+test("renewal reports when T3 keeps the old hub access", async () => {
+  const hub = { ...linkTo("my-hub", "2026-12-30T00:00:00Z"), access: "full-access" };
+  const { machine, lines } = fakeMachine(temp.make("hedge-peers-"), {
+    hubAlias: "my-hub", peers: ["coder.my-hub"],
+    onPeer: async () => ({ ...ok, stdout: "pair-code\n" }),
+    run: async () => ({ ...ok, stdout: JSON.stringify([hub]) }),
+  });
+  expect(await renewPeers(machine)).toBe(1);
+  expect(lines.join(" ")).toContain("could not confirm read-only access to env-my-hub");
+});
+
 const linkTo = (label: string, expiresAt: string, status: PeerLink["status"] = "reachable"): PeerLink => ({ environmentId: `env-${label}`, label, urls: [`https://${label}.relay.example.com`], status, expiresAt });
 
 test("renewal links missing peers and links that lapse within a week, and leaves lasting links alone", () => {
@@ -348,6 +391,7 @@ test("renewal of a recorded peer that T3 no longer lists pairs first, and unlink
 test("a peer whose pairing times out fails alone while the others still link", async () => {
   const home = temp.make("hedge-peers-");
   const { machine, lines } = fakeMachine(home, {
+    run: async (argv) => argv[2] === "list" ? { ...ok, stdout: "[]" } : ok,
     onPeer: async (alias) => (alias === "my-hub" ? { code: 124, stdout: "", stderr: "timed out after 300000 ms" } : { ...ok, stdout: "pair-code\n" }),
   });
   expect(await linkPeers(machine)).toBe(1);

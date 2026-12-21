@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Env, Result } from "../../../hub/lib/process.ts";
 import { peersOf, quote, remoteHedge } from "../../../hub/lib/machine.ts";
 import { readSeen, unreachedPath, type Unreached } from "./analyze.ts";
-import { digestLines, memoryCheckout, parseSince, sessionKeepDays, stateDir, type Digest } from "./digest.ts";
+import { digestSources, memoryCheckout, parseSince, sessionKeepDays, stateDir, type Digest } from "./digest.ts";
 
 export type DreamBoxes = { running(): Promise<string[]>; ssh(box: string, command: string): Promise<Result> };
 export type CollectIo = {
@@ -23,13 +23,44 @@ export function dreamPeers(hub: string, devboxes: string[], self: string): strin
 
 type Answer = { digests: Digest[]; cut: boolean };
 
+const identifier = (value: unknown) => typeof value === "string" && /^[\w.-]{1,128}$/.test(value);
+const field = (value: unknown) => typeof value === "string" && value.length <= 4096 && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value);
+const timestamp = (value: string) => field(value) && /^\d{4}-\d\d-\d\dT/.test(value) && Number.isFinite(Date.parse(value));
+const paths = (items: string[]) => Array.isArray(items) && items.every((path) => field(path) && /^[\w./-]+\.md$/.test(path) && path.split("/").every((part) => part && part !== "." && part !== ".."));
+
+function readDigest(raw: Digest, machine: string): Digest | undefined {
+  if (!raw || !Array.isArray(raw.entries)) return;
+  const { provider, session, cwd, repo, model, endedAt, toolCalls, tokens, skills = [], memoryReads = [], memoryWrites = [], indexesLoaded, effort } = raw;
+  if (!identifier(machine) || !identifier(session) || (provider !== "claude" && provider !== "codex")) return;
+  const entries = raw.entries.filter((entry) => entry && timestamp(entry.at) && ["user", "assistant", "error"].includes(entry.role) && typeof entry.text === "string")
+    .map(({ at, role, text }) => ({ at, role, text }));
+  const startedAt = raw.startedAt || entries[0]?.at || endedAt;
+  if (![cwd, repo, model].every(field) || !timestamp(startedAt) || !timestamp(endedAt) || ![toolCalls, tokens].every(Number.isFinite)) return;
+  if (!Array.isArray(skills) || !skills.every(field) || !paths(memoryReads) || !paths(memoryWrites) || (indexesLoaded !== undefined && !paths(indexesLoaded))) return;
+  const item: Digest = { machine, provider, session, cwd, repo, model, startedAt, endedAt, toolCalls, tokens, skills, memoryReads, memoryWrites, entries };
+  if (indexesLoaded) item.indexesLoaded = indexesLoaded;
+  if (effort) {
+    const { tokens, toolCalls, errors, seconds } = effort;
+    if (![tokens, toolCalls, errors, seconds].every(Number.isFinite)) return;
+    item.effort = { tokens, toolCalls, errors, seconds };
+  }
+  return item;
+}
+
 function parseAnswer(text: string, source: string, say: (line: string) => void): Answer {
   const lines = text.split("\n").filter((line) => line.trim());
   const digests: Digest[] = [];
   let cut = false;
+  let skipped = 0;
   for (const line of lines) {
-    try { digests.push(JSON.parse(line)); cut = false; } catch { say(`Hedge dream: skipped a broken digest line from ${source}`); cut = true; }
+    let raw: Digest;
+    try { raw = JSON.parse(line); } catch { cut = true; skipped++; continue; }
+    cut = false;
+    const item = readDigest(raw, source);
+    if (item) digests.push(item);
+    else skipped++;
   }
+  if (skipped) say(`Hedge dream: skipped ${skipped} invalid digest lines from ${source}`);
   return { digests, cut };
 }
 
@@ -45,11 +76,15 @@ export const collectedDir = (run: string) => join(run, "collected");
 
 async function gather(since: number, run: string, io: CollectIo) {
   const remote = remoteHedge(`dream digest --since ${quote(new Date(since).toISOString())}`);
-  const gathered = parseAnswer(digestLines(io.home, io.self, since, io.now(), io.env), io.self, io.say).digests;
+  const gathered: Digest[] = [];
+  for (const { text, machine } of digestSources(io.home, io.self, since, io.now(), io.env)) {
+    gathered.push(...parseAnswer(text, machine, io.say).digests);
+  }
   const reached: Reached[] = [{ machine: io.self, sessions: gathered.length }];
   const failed: string[] = [];
   const unreached: Unreached[] = [];
   const ask = async (machine: string, call: () => Promise<Result>, failure: (answer: Result) => string) => {
+    if (!identifier(machine)) throw new Error("Invalid dream source name");
     const saved = join(collectedDir(run), `${machine}.jsonl`);
     let text: string;
     if (existsSync(saved)) {

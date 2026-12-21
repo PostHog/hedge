@@ -8,12 +8,12 @@ import { proxyPort, relayPortOf } from "./run.ts";
 import hubPack from "../pack.json";
 import { quote, remoteHedge, type Machine, type PeerLinkInput, type PeerMachine } from "./machine.ts";
 import { GatewayClientError, gatewayPort, localGatewayUrl, readGatewayClient, writePrivateFile, type GatewaySettings } from "../../mcp-gateway/lib/client.ts";
-import { boxPrefix, isBoxName } from "../../../src/hub/names.ts";
+import { boxPrefix, isBoxName, isHubName } from "../../../src/hub/names.ts";
 import { poolFile, recorded } from "./pool.ts";
 
 export type BoxCoder = Pick<Coder, "binary" | "env" | "boxes" | "ssh" | "sshAfterStartup" | "remove" | "stop" | "extend" | "start" | "create" | "run">;
 type Link = { environmentId: string; port: number };
-export type Linker = Pick<PeerMachine, "home" | "self" | "run" | "now" | "sleep" | "freePort" | "environmentId" | "linkEnvironment" | "say">;
+export type Linker = Pick<PeerMachine, "home" | "self" | "hubAlias" | "run" | "now" | "sleep" | "freePort" | "environmentId" | "linkEnvironment" | "say">;
 type Target = { name: string; record: string; unit: string; forward(port: number): Promise<void>; onTarget(command: string): Promise<Result> };
 
 export const t3Port = 3773;
@@ -27,7 +27,7 @@ const proxyKeyPath = ".config/hedge/cli-proxy.key";
 export const t3Of = (here: Pick<Machine, "home">) => join(here.home, ".local/bin/t3");
 export const linkFile = (here: Pick<Machine, "home">, box: string) => join(here.home, ".config/hedge/boxes", `${box}.json`);
 export const unitOf = (box: string, purpose: "hub" | "t3") => `hedge-box-${box}-${purpose}`;
-export const pairCommand = (here: Pick<Machine, "self">) => `~/.local/bin/t3 pair --ttl 5m --label ${here.self} | sed -n 's/^Token: //p'`;
+const pairCommand = (self: string, readOnly: boolean) => `~/.local/bin/t3 pair --ttl 5m --label ${self}${readOnly ? " --scope orchestration:read" : ""} | sed -n 's/^Token: //p'`;
 
 export const boxNameFor = (name: string) => `${boxPrefix}${slugFor(name.startsWith(boxPrefix) ? name.slice(boxPrefix.length) : name)}`;
 
@@ -184,11 +184,12 @@ export async function linkTarget(here: Linker, target: Target): Promise<string> 
   }
 }
 
-export async function pairWith(here: Pick<Linker, "self" | "linkEnvironment">, name: string, urls: string[], failure: string, onTarget: Target["onTarget"]): Promise<void> {
-  const issued = await onTarget(pairCommand(here));
+export async function pairWith(here: Pick<Linker, "self" | "hubAlias" | "linkEnvironment">, name: string, urls: string[], failure: string, onTarget: Target["onTarget"]): Promise<void> {
+  const readOnly = isHubName(name, here.hubAlias);
+  const issued = await onTarget(pairCommand(here.self, readOnly));
   const pairingCode = issued.code === 0 ? issued.stdout.trim() : "";
   if (!pairingCode) throw new Error(`${name} did not issue a pairing code${issued.code === 0 ? "." : `: ${issued.stderr.trim()}`}`);
-  const input: PeerLinkInput = { url: urls[0]!, alternateUrls: urls.slice(1), pairingCode, access: "full-access" };
+  const input: PeerLinkInput = { url: urls[0]!, alternateUrls: urls.slice(1), pairingCode, access: readOnly ? "read-only" : "full-access" };
   try { await here.linkEnvironment(input); }
   catch (error) { throw new Error(`${failure}: ${(error as Error).message.replaceAll(pairingCode, "[pairing code]")}`); }
 }
