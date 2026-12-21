@@ -585,7 +585,7 @@ async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: str
   if (ungated.length && !onlyItsGapsHold && (card?.gapRefs.length || layered.gapCard?.length)) return { refusal: "Hedge blocked this merge card: the latest gate does not confirm these gap records or a lower layer is still blocked. Run hedge proof gate again and copy the full question it prints, including any gap record IDs." };
   if (ungated.length && !onlyItsGapsHold) return { refusal: `Hedge blocked this merge card: \`hedge proof gate\` has not passed at the head of ${name} or a layer below it, so the hook cannot tell yet which held decisions the card must name. Run ${ungated.join(", ")} until it exits 0, then ask the card the merge hook names.` };
   const exactFor = (held: HeldLayer) => exactQuestion(decisions, held);
-  const exact = exactFor({ layer: top, gaps });
+  const exact = exactQuestion(decisions, { layer: top, gaps }, onlyItsGapsHold ? layered.gapCard : undefined);
   const long = tooLongLayer(decisions, layered, io.thread);
   const tooLong = long && exactFor(long);
   if (tooLong) return { refusal: `Hedge blocked this merge card: the exact question "${tooLong.slice(0, 80)}…" is ${tooLong.length} characters, and T3 keeps ${answeredCap}, so the recorded answer would not name every held decision. Clear some held decisions with a gate pass that does not rely on them, then ask again.` };
@@ -603,7 +603,7 @@ async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: str
     : card.held.toSorted().join() !== named.join() ? (named.length ? `it must name each held decision as the hook names it, and only those: ${named.join(", ")}` : `it names held decisions, and ${name} holds none`)
     : undefined;
   if (why) {
-    return { refusal: `Hedge blocked this merge card, so ${person} sees no card that the merge hook would not count: ${why}. Ask exactly the question "${exact}" with ${choicesText}, and put any context in your message before the card; the PR may also be plain owner/repo#n or its URL. Record ${person}'s answer, either one, in this thread with ${recordFor(top)}.${stack}` };
+    return { refusal: `Hedge blocked this merge card, so ${person} sees no card that the merge hook would not count: ${why}. Ask exactly the question "${exact}" with ${choicesText}, and put any context in your message before the card; the PR may also be its URL. Record ${person}'s answer, either one, in this thread with ${recordFor(top)}.${stack}` };
   }
   if (lower.length) return { refusal: `Hedge blocked this merge card: the card for ${name} is right, but the merge hook also holds a lower layer of its stack, so ${person} would be asked again.${stack}` };
   return {};
@@ -618,7 +618,7 @@ const roundCardReason = (repository: string, mode: Mode, person: string) => `Hed
   + "Run the read yourself while the cap allows one. A refusal at the cap is a stop, not a card: revert the unread commit, list its finding under Known issues, and report it. "
   + `Ask this card only right after ${person} asks for another round in a message they type in this thread.`;
 
-const roundCardForm = `Hedge blocked this card: a review-round card names its PR as owner/repo#number, as hedge proof printed it, such as "${roundQuestion} PostHog/hedge#12: <why>", or as a Markdown link with that label, so hedge proof review --override can read the answer. Ask it again in that form.`;
+const roundCardForm = `Hedge blocked this card: a review-round card names its PR as owner/repo#number, as hedge proof printed it, such as "${roundQuestion} PostHog/hedge#12: <why>", or as a Markdown link with that label, so hedge proof review --override can read the answer. Copy any backticks around the label. Keep the reason in plain ASCII without other issue or PR numbers.`;
 
 async function roundCardCheck(asks: CardAsk[], io: GateIO, person: string): Promise<CardCheck> {
   const rounds = asks.filter(isRoundCard);
