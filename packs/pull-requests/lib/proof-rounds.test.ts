@@ -22,6 +22,19 @@ async function cleanSecondRound(pr: Checkout) {
   return ["review-start", "--scope", "fixes", "--base", head];
 }
 
+test("the printed round question works for a repository name with Markdown emphasis", async () => {
+  const pr = await checkout();
+  const repository = "example/__product__";
+  await pr.git("remote", "set-url", "origin", `https://github.com/${repository}.git`);
+  const hedge = (command: string, ...args: string[]) => pr.hedge(command, "--repo", repository, "--pr", "42", ...args);
+  const [command, ...args] = await cleanSecondRound({ ...pr, hedge });
+  const refusal = await hedge(command!, ...args).then(() => "", (error: Error) => error.message);
+  const question = /Question: "([^"]+)"/.exec(refusal)?.[1];
+  expect(question).toStartWith("Run one more review round? `example/__product__#42`:");
+  pr.choose("Run one more round", question!);
+  expect((await hedge(command!, ...args, "--override", '2026-10-25 "Run one more round"', "--thread", "thread-1")).code).toBe(0);
+});
+
 test("a refused newer answer with the same words shows its reason next to the used one, and a fresh plain card starts the round", async () => {
   const pr = await checkout();
   const third = await cleanSecondRound(pr);
@@ -30,8 +43,8 @@ test("a refused newer answer with the same words shows its reason next to the us
   expect((await override()).code).toBe(0);
   await finishClean(pr, "3");
 
-  pr.choose("Run one more round", "Run one more review round? [example/product#42](https://github.com/example/product/pull/42): one more read.");
-  await expect(override()).rejects.toThrow(`Ask the user again. A newer answer with these words was refused: "Run one more round" answers another question ("Run one more review round? [example/product#42](https://github.com/example/product/pull/42): one more read."). Ask the question that hedge proof printed, which starts "Run one more review round? example/product#42:", with the PR as plain owner/repo#n, not a Markdown link`);
+  pr.choose("Run one more round", "Run one more review round? [#42](https://github.com/example/product/pull/42): one more read.");
+  await expect(override()).rejects.toThrow(`Ask the user again. A newer answer with these words was refused: "Run one more round" answers another question ("Run one more review round? [#42](https://github.com/example/product/pull/42): one more read."). Ask the question that hedge proof printed, which starts "Run one more review round? example/product#42:", with the PR as owner/repo#n, a Markdown link or its URL, and the options "Run one more round" and "Stop here"`);
 
   pr.choose("Run one more round");
   expect((await override()).code).toBe(0);

@@ -24,7 +24,7 @@ export type ModeGrant = GrantRow & { for: string };
 export type RepoGrant = GrantRow & { repo: string };
 export const isScope = (scope: string) => /^(?:\*|[A-Za-z0-9][\w-]*\/(?:\*|(?!\.+$)[\w.-]+))$/.test(scope);
 export const gateEngineVersion = "gate-v1";
-export type GateResult = { type: "gate"; engineVersion?: unknown; repository: string; pr: number; commit: string; base?: unknown; passed: boolean; machine: string; at: string; landed?: boolean; onEnd?: true; agentGaps?: string[]; seenGaps?: string[] };
+export type GateResult = { type: "gate"; engineVersion?: unknown; repository: string; pr: number; commit: string; base?: unknown; passed: boolean; machine: string; at: string; landed?: boolean; onEnd?: true; agentGaps?: string[]; seenGaps?: string[]; gapCard?: string[] };
 export type LedgerEvent =
   | { type: "decide"; decision: Decision }
   | { type: "void"; id: string; reason: string; at: string }
@@ -50,14 +50,7 @@ export const mergeCardCondition = (head: string) => `${head}: merge card`;
 export const prLink = (ref: PrRef, label = refText(ref)) => `[${label}](https://github.com/${ref.repository}/pull/${ref.pr})`;
 export const mergeCardQuestion = (ref: PrRef, head: string, held: string[] = [], label = refText(ref)) =>
   `Merge ${prLink(ref, label)} at ${head}?${held.length ? ` An agent accepted ${held.join(", ")}.` : ""}`;
-const heldList = /^ an agent accepted d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?(?:, d-[a-z0-9]+(?: for [a-z-]+(?:\/[a-z-]+)*)?)*\.$/;
-export function isMergeCard(question: string, ref: PrRef, head: string): boolean {
-  const asked = question.replace(/\s+/g, " ").trim().toLowerCase();
-  const card = mergeCardQuestion(ref, head).toLowerCase();
-  return asked === card || (asked.startsWith(card) && heldList.test(asked.slice(card.length)));
-}
 export const namesHead = (text: string, head: string) => new RegExp(`(?<![0-9a-f])${head}(?![0-9a-f])`, "i").test(text);
-export const cardHeldNames = (question: string) => question.trim().toLowerCase().replace(/\s+/g, " ").split("? an agent accepted ")[1]?.slice(0, -1).split(", ") ?? [];
 
 
 export type { Env, Ssh };
@@ -175,6 +168,15 @@ export function prRef(value: string): PrRef {
 export const refText = ({ repository, pr }: PrRef) => `${repository}#${pr}`;
 const sameRef = (a: PrRef, b: PrRef) => a.repository.toLowerCase() === b.repository.toLowerCase() && a.pr === b.pr;
 export const covers = (decision: Decision, ref: PrRef) => decision.scope.prs.some((text) => sameRef(prRef(text), ref));
+
+export function latestHold(decisions: DecisionState[], ref: PrRef) {
+  let hold: { id: string; since: number } | undefined;
+  for (const decision of decisions) {
+    const since = keptOpenSince(decision);
+    if (since !== undefined && since >= (hold?.since ?? -Infinity) && covers(decision, ref)) hold = { id: decision.id, since };
+  }
+  return hold;
+}
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 

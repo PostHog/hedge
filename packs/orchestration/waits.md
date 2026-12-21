@@ -50,6 +50,7 @@ A thread whose title starts with a mark in `orchestration.proseTitles` asks in p
 Each pull request you open for me, including each stack layer, has one **owning thread**. It keeps the link until merge, close or transfer. It handles comments, CI and conflicts as `babysit-pr` says and starts the merge once it is ready and I gave the merge word.
 
 - In a map or loop whose lanes run as `delegate_task` subthreads, the conductor or coordinator owns the pull requests, as `~/.agents/guides/t3.md` says.
+- Ask Hedge's question as it prints it, with the PR as `owner/repo#n`, a Markdown link or its URL, and put context before it, never in it. Record my answer with the command the card names, and never ask me again.
 - My "Merge" answer on a merge card is my merge word in the thread that asked it, for that pull request at that head. That thread merges or enqueues it in the same turn, as soon as the merge gate lets that head through: a `hedge proof gate` pass at that head, except in a repository that skips the gate. It never hands the word to another thread, and never asks me to repeat it in another thread. A new head voids it.
 - Keep watches for real external waits and through transfer to another thread. A park that needs my action follows **Waiting on me**. Respect any snooze I requested.
 - Hand each open pull request over before the thread settles, archives, or moves, to a thread on the same machine: `hedge pr handover` finds the new thread only in this machine's T3.

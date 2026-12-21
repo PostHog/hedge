@@ -151,6 +151,10 @@ _Avoid_: Claim file, answer log
 The append-only log of the person's approvals of outside pack sources, at `~/.local/state/hedge/approved-sources.jsonl`, owned by the engine and on the hub when the profile has one. Each `approve` row names one source, one commit, its capability, the audit verdict, and the source's revoke epoch. Each `revoke` row raises that epoch, and an approval from an earlier epoch no longer counts. Only `hedge source` commands write it, under one lock, and the Base pack refuses an agent's write to it. No command writes or reads it yet; the source gate will.
 _Avoid_: Allowlist, trust store, approved list
 
+**Merge card**:
+A question card that asks the person to merge one pull request at one head. Its question is the one Hedge prints, with the pull request as `owner/repo#n`, a Markdown link or its URL, and the full head sha. When an agent accepted proof gaps, it also names each held decision. When only the person's gaps hold the gate, `hedge proof gate` prints one card that also says "It accepts the <kind> (<record>) gap". Its "Merge" accepts only the listed gap records at that head. The person's "Merge" is their merge word for that head in the thread that asked.
+_Avoid_: Merge prompt, merge question
+
 **Ask class**:
 The kind of question a decision answers, such as a review round, a proof gap, or a status ask. Each decision names one.
 _Avoid_: Decision type, category

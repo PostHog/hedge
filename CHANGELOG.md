@@ -6,6 +6,35 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### Hedge counts the user's answer once
+
+- A merge, gap, round or level card counts when its question is the question
+  Hedge printed. The PR can be `owner/repo#n`, a Markdown link or its URL.
+  Case, spaces and the last punctuation mark do not matter. Put context in
+  the message before the card or in the option descriptions, not in the
+  question. The merge hook's check before the card and the recorder use the
+  same rule.
+- A merge answer recorded without `--condition '<head>: merge card'` now
+  takes the head from the card. Before, it saved a plain merge decision that
+  the merge hook never counted, and the hook asked the user again. The
+  hook still requires the saved condition, including for older decisions.
+- When only the user's gaps hold the gate, `hedge proof gate` prints one
+  card, "Merge <PR> at <head>? It accepts the <kind> (<record>) gap.",
+  and the gap reasons for the message before it. "Merge" approves that
+  head and the listed gap records. If a gap changes while the card is open,
+  Hedge asks again for the replacement. If the ledger write fails, Hedge
+  withholds the card until the gate can share the records.
+  When an agent's accepted gap still holds the merge, the card also
+  names it, as the merge hook does. The gate records the card's gaps, and
+  the merge hook takes the card only while those gaps alone hold the gate.
+  A "Keep it open" answered later by time withdraws the card's gaps, as it
+  holds the merge.
+- Without gitleaks, the local test run skips the privacy scan tests and
+  prints why. CI installs gitleaks and runs them.
+- After a gate pass, the merge hook refuses a merge card that accepts a gap.
+  A `--landed` gate prints no card with the gaps. The recorder reads the
+  newest gate at the head by its time, not the last row written.
+
 ### A review round finishes after its worktree is gone
 
 - `hedge proof review --wait` finished no round whose worktree was removed
