@@ -28,3 +28,12 @@ The public Hedge engine: the `hedge` CLI, `get.sh`, and the public packs.
   The `privacy` CI job enforces this with gitleaks and a deny-list that lives
   outside this repo.
 - Write documentation in simplified technical English.
+
+## Pull requests to main
+
+- Check the [review route](.stamphog/README.md) on the draft and after each
+  push. If a person must review, tell the PR owner why and which paths
+  matched. Leave the review request to them.
+- A clean PostHog Review alone does not count as approval. When authorized
+  to merge, use squash and pin the merge to the approved head SHA. Never
+  bypass the review requirement or ask the owner to do so.
