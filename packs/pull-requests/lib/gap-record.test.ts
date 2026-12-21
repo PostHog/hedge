@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, readFileSync } from "node:fs";
 import { ledgerPath, type LedgerEvent } from "./decision-ledger.ts";
+import { latestGateResult } from "./proof.ts";
 import { checkout, cleanFixtures, hubAt, inMode, reviewHead, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
@@ -178,6 +179,16 @@ test("a plain yes to the gap card counts whatever its case and spacing", async (
   pr.choose("Yes", question.toUpperCase().replace(" GAP?", "  GAP?"));
   expect((await accept(pr)).code).toBe(0);
   expect((await pr.hedge("gate")).code).toBe(0);
+});
+
+test("a gap voids a pass stamped by a machine whose clock runs ahead, with a void that sorts no earlier than that pass", async () => {
+  const pr = await owing();
+  const ahead = "2026-10-25T13:00:00.000Z";
+  appendFileSync(ledgerPath(pr.home), `${JSON.stringify({ type: "gate", repository: "example/product", pr: 42, commit: "e".repeat(40), passed: true, machine: "other", at: ahead, engineVersion: "gate-v2" })}\n`);
+  pr.clock.now = new Date("2026-10-25T12:05:00Z");
+  await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
+  const rows = readFileSync(ledgerPath(pr.home), "utf8").trim().split("\n").map((line) => JSON.parse(line) as LedgerEvent).filter((event): event is Extract<LedgerEvent, { type: "gate" }> => event.type === "gate" && event.commit === "e".repeat(40));
+  expect(latestGateResult(rows.map((event) => ({ passed: event.passed, at: Date.parse(event.at) })))).toMatchObject({ passed: false });
 });
 
 test("a gap with no gate pass to void says nothing about one", async () => {

@@ -944,12 +944,13 @@ async function voidPassedGates(head: ProofIdentity, context: CommandContext, led
   if (fetched && !fetched.shared) throw unshared(fetched.why);
   const voided = new Set<string>();
   for (;;) {
-    const commits = [...new Set((await ledger.read()).flatMap((event) => event.type === "gate" && event.passed && event.repository.toLowerCase() === head.repository.toLowerCase() && event.pr === head.pr && !voided.has(event.commit) ? [event.commit] : []))];
-    if (!commits.length) return voided.size > 0;
-    const at = (context.now?.() ?? new Date()).toISOString();
-    const outcome = await ledger.append(...commits.map((commit) => ({ type: "gate" as const, repository: head.repository, pr: head.pr, commit, passed: false, machine: thisMachine(context.env), at })));
+    const latest = new Map<string, number>();
+    for (const event of await ledger.read()) if (event.type === "gate" && event.passed && event.repository.toLowerCase() === head.repository.toLowerCase() && event.pr === head.pr && !voided.has(event.commit)) latest.set(event.commit, Math.max(latest.get(event.commit) ?? -Infinity, Date.parse(event.at) || -Infinity));
+    if (!latest.size) return voided.size > 0;
+    const now = (context.now?.() ?? new Date()).getTime();
+    const outcome = await ledger.append(...[...latest].map(([commit, passedAt]) => ({ type: "gate" as const, repository: head.repository, pr: head.pr, commit, passed: false, machine: thisMachine(context.env), at: new Date(Math.max(now, passedAt)).toISOString() })));
     if (outcome && !outcome.shared) throw unshared(outcome.why);
-    for (const commit of commits) voided.add(commit);
+    for (const commit of latest.keys()) voided.add(commit);
   }
 }
 
