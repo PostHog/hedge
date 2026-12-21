@@ -17,7 +17,7 @@ const isChangelog = (path: string) => path === "CHANGELOG.md";
 const keepsFileType = ({ status, oldMode, newMode }: FileChange) => status === "D"
   ? regularFile(oldMode) && newMode === "000000"
   : regularFile(newMode) && ((status === "M" && oldMode === newMode) || (status === "A" && oldMode === "000000"));
-const testChange = (change: FileChange) => isTestFile(change.path) && keepsFileType(change);
+export const testChange = (change: FileChange) => isTestFile(change.path) && keepsFileType(change);
 const quietChange = (change: FileChange) => (isTestFile(change.path) || isChangelog(change.path)) && keepsFileType(change);
 
 export type CommitReader = {

@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { redactSecrets } from "../../base/hooks/secret-guard.ts";
 import { askModel, familyOf, reviewerRow, sameFamilyRow, type Family } from "./proof-models.ts";
 import { closingStop, currentEvidence, recordFailure, requireClosingMode, requireReservation, roundId, storeCapturedFindings, writeJson, type ProofIdentity, type Reservation } from "./proof.ts";
-import { isTestFile } from "./proof-delta.ts";
+import { testChange, type FileChange } from "./proof-delta.ts";
 import type { Mode } from "./mode.ts";
 
 type Check = {
@@ -15,13 +15,13 @@ type Check = {
   home: string;
   limit: number;
   diff: string;
-  files: string[];
+  changes: FileChange[];
   mode: () => Promise<Mode>;
   external: (base: string) => Promise<string | undefined>;
 };
 
 export async function checkClosingFix(check: Check, council: NonNullable<Reservation["council"]>) {
-  const { directory, id, head, author, env, cwd, limit, diff, files } = check;
+  const { directory, id, head, author, env, cwd, limit, diff, changes } = check;
   const round = await requireReservation(directory);
   const base = round.base!;
   const validate = async () => {
@@ -55,7 +55,7 @@ ${diff}`;
       throw new Error(`The reviewer ${answer.model} gave no findings (${answer.cause}). Retry this closing read on the same commit.`);
     }
     const test = /^VERIFIED ([^\r\n]+)$/.exec(answer.text.trim())?.[1];
-    if (!test || !isTestFile(test) || !files.includes(test)) {
+    if (!test || !changes.some((file) => file.path === test && file.status !== "D" && testChange(file))) {
       const reason = redactSecrets(answer.text).slice(0, 1500);
       const failure = `Closing read spent. ${answer.model} did not verify the fix: ${reason}. ${closingStop(council.mode)}`;
       await saveVotes(failure);

@@ -26,7 +26,7 @@ import { addedLines, isLockfile } from "./pr-size.ts";
 import { parseVerify, submittedFixes, unreadableFindings, verifiedFindings, verifyPrompt, type SubmittedFix, type VerifyInput } from "./proof-verify.ts";
 import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
-import { quietCommitIn, sameTreeIn } from "./proof-delta.ts";
+import { gitCommitReader, quietCommitIn, sameTreeIn } from "./proof-delta.ts";
 import { baseDrift, baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
 import { readCriticalPaths } from "./proof-judge.ts";
 import { previewJudge, finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
@@ -816,8 +816,10 @@ async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: F
   const from = reserved.from!;
   const reservation = await requireReservation(reserved.directory);
   if (reservation.council) {
-    const { diff, files } = reviewRange(run, from, head.commit, from);
-    await checkClosingFix({ directory: reserved.directory, id: reserved.id, head, author, home, env, cwd: topLevel(run) ?? cwd, limit, diff, files, mode: async () => (await context.modes(head.repository)).mode, external: (base) => closingFindings(head, base, ghThrough(run)) }, reservation.council);
+    const { diff } = reviewRange(run, from, head.commit, from);
+    const changes = gitCommitReader(run, () => baseRefs(head, run)).changes(from, head.commit);
+    if (!changes) throw new Error("Cannot check the changed test files. Retry the closing read on this commit.");
+    await checkClosingFix({ directory: reserved.directory, id: reserved.id, head, author, home, env, cwd: topLevel(run) ?? cwd, limit, diff, changes, mode: async () => (await context.modes(head.repository)).mode, external: (base) => closingFindings(head, base, ghThrough(run)) }, reservation.council);
     return printSavedReview(reserved, context);
   }
   const { files, leftOut, diff } = reviewRange(run, from, head.commit, mergeBase(head, run));

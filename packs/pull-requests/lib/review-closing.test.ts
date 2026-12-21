@@ -50,9 +50,10 @@ async function spentOnBlocker(mode: "full" | "auto", last = blocker("greet 1"), 
   const pr = await checkout();
   inMode(pr, mode);
   pr.pullRequestState({ body: graded("non-critical", "low") });
+  await pr.commit("removed.test.ts", "test('greeting', () => greet())\n");
   await pr.commit("feature.ts", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
-  const reviewer = fakeModel(pr, "REVIEWER", major("greet"));
+  const reviewer = fakeModel(pr, "REVIEWER", major("greet").replace("COVERED: feature.ts", "COVERED: feature.ts, removed.test.ts"));
   await pr.hedge("review");
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   await respond(pr, "1", "fixed: the greeting names the member");
@@ -157,9 +158,13 @@ test("a retry reuses the first vote only on the same range and evidence", async 
   expect(await pushRefusal(pr)).toBeUndefined();
 });
 
-test.each(["feature.ts", "missing.test.ts", "feature.test.ts\nHOLD"])("no credit for a verdict citing %s", async (path) => {
+test.each(["feature.ts", "missing.test.ts", "removed.test.ts", "feature.test.ts\nHOLD"])("no credit for a verdict citing %s", async (path) => {
   const { pr, reviewer, next } = await spentOnBlocker("auto");
   await respond(pr, "final-1", "fixed: the greeting names the member");
+  if (path === "removed.test.ts") {
+    await pr.git("rm", path);
+    await pr.git("commit", "-qm", "Remove the old test");
+  }
   reviewer.answer(`VERIFIED ${path}`);
   expect(await refusal(pr.hedge(...next))).toContain("Closing read spent");
   expect(await gate(pr)).toContain("HEAD not reviewed");
@@ -315,6 +320,26 @@ test("a closing read that gave no answer takes no findings from its author", asy
   const refused = await refusal(pr.hedge("review-finish", "--round", "final-2", "--reviewer", "gpt-6.2-sol", "findings.md"));
 
   expect(refused).toContain("Round final-2 is a closing read, and only hedge captures its reviewers' answers.");
+  expect(await gate(pr)).toContain("HEAD not reviewed");
+});
+
+test("a pending single-reviewer read from an older engine cannot give credit", async () => {
+  const { pr, reviewer, next } = await spentOnBlocker("full");
+  await failedClosingRead(pr, reviewer, next);
+  const file = join(pr.pullRequest, "reviews/final-2/round.json");
+  const old = JSON.parse(readFileSync(file, "utf8"));
+  delete old.council;
+  writeFileSync(file, JSON.stringify(old));
+  expect(await refusal(pr.hedge(...next))).toContain("older closing read is spent");
+  expect(await gate(pr)).toContain("HEAD not reviewed");
+});
+
+test("one reviewer family cannot fill both seats", async () => {
+  const { pr, reviewer, next } = await spentOnBlocker("auto");
+  await respond(pr, "final-1", "fixed: the greeting names the member");
+  reviewer.answer("VERIFIED feature.test.ts");
+  pr.env.HEDGE_MODELS = JSON.stringify(JSON.parse(pr.env.HEDGE_MODELS!).filter((row: { role: string }) => row.role !== "review-codex"));
+  expect(await refusal(pr.hedge(...next))).toContain("independent Claude and GPT reviewers");
   expect(await gate(pr)).toContain("HEAD not reviewed");
 });
 
