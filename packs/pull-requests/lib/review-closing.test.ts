@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { isolateGit } from "../../../src/testing/git.ts";
 import { guardCall } from "../../guards/hooks/guards.ts";
+import { diffCap } from "./proof-review.ts";
 import { checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } from "./proof-testing.ts";
 
 isolateGit();
@@ -72,6 +73,7 @@ async function spentOnBlocker(mode: "full" | "auto", last = blocker("greet 1"), 
   await pr.commit("feature.test.ts", "expect(greet('Ada')).toBe('Hello Ada')\n");
   const bin = join(pr.home, "../bin");
   writeFileSync(join(bin, "codex"), `#!/bin/sh
+if [ "$1" = sandbox ]; then test -f "${pr.home}/can-read"; exit $?; fi
 cat > "${pr.home}/reviewer-prompts/council"
 while [ "$#" -gt 0 ] && [ "$1" != -s ]; do shift; done
 [ "$2" = read-only ] || exit 1
@@ -179,15 +181,63 @@ test.each(["feature.ts", "missing.test.ts", "removed.test.ts", "feature.test.ts\
   expect(await gate(pr)).toContain("HEAD not reviewed");
 });
 
-test("a GitHub App on the last clean head can report a blocker without a known login", async () => {
+test.each([{ __typename: "Bot", login: "project-review" }, { __typename: "User", login: "posthog-security-review-bot" }])("a review app or service account %j can report a blocker", async (author) => {
   const { pr, reviewer, next, read } = await spentOnBlocker("auto", clean);
   pr.githubHead(read);
   reviewer.answer("VERIFIED feature.test.ts");
-  const author = { __typename: "Bot", login: "project-review" };
   const comment = { author, originalCommit: { oid: read }, body: "The greeting drops the name.", url: "https://example.org/review" };
   botFinding(pr, read, { comments: { nodes: [comment] } });
   expect((await pr.hedge(...next)).code).toBe(0);
   expect(await pushRefusal(pr)).toBeUndefined();
+});
+
+test.each(["greeting_test.ts", "spec/greeting_spec.rb"])("the regression convention %s can verify a fix", async (path) => {
+  const { pr, reviewer, next } = await spentOnBlocker("auto");
+  await respond(pr, "final-1", "fixed: greet by name");
+  mkdirSync(join(pr.repository, "spec"));
+  await pr.commit(path, "test the greeting by name\n");
+  reviewer.answer("VERIFIED " + path);
+  expect((await pr.hedge(...next)).code).toBe(0);
+});
+
+test("the entire closing input fits in a read-only review without shell access", async () => {
+  const { pr, reviewer, next } = await spentOnBlocker("auto");
+  await respond(pr, "final-1", "fixed: greet by name");
+  reviewer.answer("VERIFIED feature.test.ts");
+  expect((await pr.hedge(...next)).code).toBe(0);
+  const prompt = reviewer.prompts().at(-1)!;
+  expect(prompt).toContain("No shell access is required");
+  expect(prompt).toContain("-greet 1");
+  expect(prompt).toContain("+greet by name");
+  expect(prompt).toContain("the greeting drops the name");
+});
+
+test("sandbox unavailable for a large closing patch leaves the attempt free", async () => {
+  const { pr, reviewer, next } = await spentOnBlocker("auto");
+  await respond(pr, "final-1", "fixed: greet by name");
+  await pr.commit("fixture.txt", "hello\n".repeat(diffCap / 6) + "last greeting\n");
+  reviewer.answer("VERIFIED feature.test.ts");
+  expect(await refusal(pr.hedge(...next))).toContain("sandbox");
+  expect(readdirSync(join(pr.pullRequest, "reviews"))).not.toContain("final-2");
+  writeFileSync(join(pr.home, "can-read"), "");
+  expect((await pr.hedge(...next)).code).toBe(0);
+  const prompt = reviewer.prompts().at(-1)!;
+  expect(prompt.length).toBeLessThan(diffCap);
+  for (const [name, content] of [["diff.patch", "+last greeting"], ["evidence.json", "the greeting drops the name"]] as const) {
+    const file = join(pr.pullRequest, "reviews/final-2", name);
+    expect(prompt).toContain(file);
+    expect(readFileSync(file, "utf8")).toContain(content);
+  }
+});
+
+test("a dated first closing reviewer can appear on the receipt", async () => {
+  const { pr, reviewer, next } = await spentOnBlocker("auto");
+  await respond(pr, "final-1", "fixed: greet by name");
+  pr.env.HEDGE_MODELS = pr.env.HEDGE_MODELS!.replace('"review-model"', '"review-model-20250929"');
+  reviewer.answer("VERIFIED feature.test.ts");
+  expect((await pr.hedge(...next)).code).toBe(0);
+  expect((await pr.hedge("receipt")).code).toBe(0);
+  expect(pr.githubBody()).toContain("review-model-20250929");
 });
 
 test("a bot finding cannot open a closing read over an unanswered major", async () => {
@@ -225,7 +275,7 @@ test("a resolved, stale or unattributed comment never opens the closing read", a
   pr.githubHead(read);
   reviewer.answer("VERIFIED feature.test.ts");
   const comment = { originalCommit: { oid: read }, body: "The greeting drops the name.", url: "https://example.org/review" };
-  const human = { ...comment, author: { __typename: "User", login: "posthog" } };
+  const human = { ...comment, author: { __typename: "User", login: "contributor" } };
   const stale = { ...comment, author: { __typename: "Bot", login: "posthog" }, originalCommit: { oid: "a".repeat(40) } };
   for (const changes of [{ isResolved: true }, { isOutdated: true }, ...[[], [human], [stale]].map((nodes) => ({ comments: { nodes } }))]) {
     botFinding(pr, read, changes);

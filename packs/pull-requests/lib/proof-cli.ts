@@ -34,7 +34,7 @@ import { githubApi, githubGateIO, mergeQuestionLines, type OpenGap, type GateIO,
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { ghThrough } from "./gh.ts";
 import { closingFindings } from "./pr-threads.ts";
-import { checkClosingFix, closingReviewers } from "./closing-review.ts";
+import { checkClosingFix, closingReviewers, needsFiles } from "./closing-review.ts";
 import { anchorCheck } from "./finding-anchors.ts";
 import { answeredLevel, antiOverengineeringLens, dangerOf, levelCardChoice, levelDecisionOf, lensesOf, levelLine, levelName, levelPrompt, levelQuestion, levelValue, effectiveLevel, rebloatWarning, splitHintLines, type Level, type ReviewLevel } from "./review-level.ts";
 import { reviewRules } from "./review-rules.ts";
@@ -309,8 +309,9 @@ runs again with the lenses it started with when you pass no --lens.
 row when verifying submitted fixes if the table has one matching the cross-family rule, else the review
 row for a PR that Claude wrote, and the review-codex row for a PR that Codex wrote when the table has one, else the
 review row. On the both plan that reviewer is the family that did not write the PR; on a single plan it is a fresh
-session of that provider. A Claude reviewer gets only the Read, Grep, and Glob tools. A Codex reviewer runs without the
-Codex sandbox, which cannot start where Linux refuses user namespaces, and its prompt tells it to work read-only. hedge builds the prompt of a full read from the diff, the PR title and description, and the coding
+session of that provider. A Claude reviewer gets only the Read, Grep, and Glob tools. A closing read keeps Codex
+read-only and supplies both sides of the patch. Larger patches need a working sandbox. Other Codex reviews run without
+the Codex sandbox, which cannot start where Linux refuses user namespaces. Their prompts require read-only work. hedge builds the prompt of a full read from the diff, the PR title and description, and the coding
 standards in ~/.agents/guides/coding-standards.md, and saves the reviewer's answer as the findings. hedge checks each
 finding's anchor against the diff and prints the result after the findings; it keeps it apart, in anchors.md. Answer them with hedge proof respond. Scope and --base work as for
 review-start. When the reviewer gives no answer, the round stays reserved and the next hedge proof review on the same
@@ -905,7 +906,15 @@ async function reserveRound(options: Map<string, string>, head: ProofIdentity, c
   const now = context.now ?? (() => new Date());
   const dropUnanswered = (directory: string) => roundStep(directory, context, () => dropFinalRead(directory, head, now()));
   const emptyRange = (start: string) => rangeIsEmpty(context.run, start, head.commit, mergeBase(head, context.run));
-  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, ...prAdded !== undefined ? { prAdded } : {}, ...antiOverengineering ? { antiOverengineering } : {}, ...beforeReserve ? { beforeReserve } : {}, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, checkCouncil: async () => { closingReviewers(await authorOf(context.home, head), context.env); }, external: (base) => closingFindings(head, base, ghThrough(context.run)), limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {}, ...level.danger ? { danger: level.danger } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), firstFinalRead: () => requireMutationSweep(context.home, head, context.run, context.env, pull?.body), lastRead: async () => { if (!options.has(allowBaseDrift)) requireSettledBase(head, context.run); }, quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), sameTree: sameTreeIn(context.run), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
+  const checkCouncil = async (evidence: string) => {
+    closingReviewers(await authorOf(context.home, head), context.env);
+    if (!from) throw new Error("A closing read needs a reviewed base commit.");
+    const { diff } = reviewRange(context.run, from, head.commit, from);
+    if (needsFiles(diff, evidence) && context.run(["codex", "sandbox", "--", "true"]).code !== 0) {
+      throw new Error("The closing patch needs file access but the Codex sandbox cannot start. Reduce the patch or use a supported host. No attempt was reserved.");
+    }
+  };
+  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, ...prAdded !== undefined ? { prAdded } : {}, ...antiOverengineering ? { antiOverengineering } : {}, ...beforeReserve ? { beforeReserve } : {}, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, checkCouncil, external: (base) => closingFindings(head, base, ghThrough(context.run)), limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {}, ...level.danger ? { danger: level.danger } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), firstFinalRead: () => requireMutationSweep(context.home, head, context.run, context.env, pull?.body), lastRead: async () => { if (!options.has(allowBaseDrift)) requireSettledBase(head, context.run); }, quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), sameTree: sameTreeIn(context.run), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
   return { ...reserved, scope, base, from: reserved.from ?? from, phase: options.get("--phase") };
 }
 

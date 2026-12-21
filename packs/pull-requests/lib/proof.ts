@@ -283,7 +283,7 @@ async function permitReview(identity: ProofIdentity, { spent, stop, counts, deci
   if (mode === "supervised") throw new Error(`${askUser(identity, stop)}\n\n${triageRule}`);
   const closed = await closing?.() ?? noClosing;
   if ("evidence" in closed) {
-    await permit.checkCouncil?.();
+    await permit.checkCouncil?.(redactSecrets(JSON.stringify(closed.evidence)));
     return { closing: true, council: { mode, digests: closed.evidence.map(evidenceDigest) } };
   }
   const refusal = "retry" in closed
@@ -360,7 +360,7 @@ export type DropRead = (directory: string) => Promise<boolean>;
 export type OnHistory = (commit: string) => boolean;
 export type ReviewRequest = { checkCouncil?: Permit["checkCouncil"]; external?: Permit["external"]; pullHead?: PullHead; panel?: boolean; prAdded?: number; antiOverengineering?: true; beforeReserve?: () => Promise<void>; dropUnanswered?: DropRead; onHistory?: OnHistory; mode?: () => Promise<Mode>; opening?: () => Promise<boolean>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; limits: ReadLimits; pin?: Pin; pinNow?: () => Promise<Pin>; cleanBaseMerge?: CleanBaseMerge; baseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; sameTree?: SameTree; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: (start: string) => boolean; firstFinalRead?: () => Promise<void>; lastRead?: () => Promise<void> };
 export type Reserved = { round: number | "final"; id: string; directory: string; from?: string; pastBudget?: true };
-type Permit = { checkCouncil?: () => Promise<void>; external?: (base: string) => Promise<string[] | undefined>; limits: ReadLimits; mode?: () => Promise<Mode>; lastRead?: () => Promise<void> };
+type Permit = { checkCouncil?: (evidence: string) => Promise<void>; external?: (base: string) => Promise<string[] | undefined>; limits: ReadLimits; mode?: () => Promise<Mode>; lastRead?: () => Promise<void> };
 
 async function reserveDecided(reviews: string, name: string, record: object, decision: Decision | undefined, stamping: Stamping) {
   await stamping.beforeReserve?.();
@@ -1513,7 +1513,9 @@ export async function reviewRecords(home: string, identity: ProofIdentity, purpo
   return Promise.all((await finishedReviewsIn(reviews, purpose)).map(async ({ name, commit, reviewer }) => {
     const reservation = await readJson<Reservation | undefined>(join(reviews, name, "round.json"), undefined);
     return {
-      label: reviewLabel(name), directory: join(reviews, name), commit, reviewer, capturedBy: reservation?.capturedBy ?? "author", ...reservation?.prAdded !== undefined ? { prAdded: reservation.prAdded } : {},
+      label: reviewLabel(name), directory: join(reviews, name), commit, reviewer,
+      ...reservation?.council?.approved?.length === 2 ? { closingReviewers: reservation.council.approved } : {},
+      capturedBy: reservation?.capturedBy ?? "author", ...reservation?.prAdded !== undefined ? { prAdded: reservation.prAdded } : {},
       findings: await readFile(join(reviews, name, "findings.md"), "utf8"),
       responses: await readFile(join(reviews, name, "responses.md"), "utf8").catch(() => undefined),
     };
