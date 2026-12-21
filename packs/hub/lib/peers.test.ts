@@ -124,6 +124,42 @@ test("renewal reports when T3 keeps the old hub access", async () => {
 
 const linkTo = (label: string, expiresAt: string, status: PeerLink["status"] = "reachable"): PeerLink => ({ environmentId: `env-${label}`, label, urls: [`https://${label}.relay.example.com`], status, expiresAt });
 
+test("a separately configured short name stays a full-access node", async () => {
+  const node = { ...linkTo("build", "2026-12-30T00:00:00Z"), access: "full-access" };
+  const { machine, calls } = fakeMachine(temp.make("hedge-peers-"), {
+    hubAlias: "coder.build", peers: ["build"], devboxes: ["build"],
+    run: async (argv) => argv[2] === "list" ? { ...ok, stdout: JSON.stringify([node]) } : ok,
+    onPeer: async () => ({ ...ok, stdout: "pair-code\n" }),
+  });
+  expect(await renewPeers(machine)).toBe(0);
+  expect(calls).toEqual([]);
+  expect(await linkPeers(machine)).toBe(0);
+  expect(calls).toContain("link http://127.0.0.1:21000 with full-access access");
+});
+
+test.each([linkPeers, renewPeers])("a dead hub relay can be replaced through a fresh forward", async (run) => {
+  const hub = { ...linkTo("my-hub", "2026-12-30T00:00:00Z", "unreachable"), access: "full-access" };
+  const { machine, calls } = fakeMachine(temp.make("hedge-peers-"), {
+    peers: ["my-hub"], environmentId: async () => hub.environmentId,
+    run: async (argv) => argv[2] === "list" ? { ...ok, stdout: JSON.stringify([hub]) } : ok,
+    linkEnvironment: async (input) => { calls.push(input.url); hub.access = input.access; },
+    onPeer: async () => ({ ...ok, stdout: "pair-code\n" }),
+  });
+  expect(await run(machine)).toBe(0);
+  expect(calls).toEqual(["http://127.0.0.1:21000"]);
+  expect(hub.access).toBe("read-only");
+});
+
+test("a hub link with unknown access needs an updated T3 before renewing", async () => {
+  const { machine, calls, lines } = fakeMachine(temp.make("hedge-peers-"), {
+    peers: ["my-hub"],
+    run: async () => ({ ...ok, stdout: JSON.stringify([linkTo("my-hub", "2026-12-30T00:00:00Z")]) }),
+  });
+  expect(await renewPeers(machine)).toBe(1);
+  expect(lines.join(" ")).toContain("Update T3");
+  expect(calls).toEqual([]);
+});
+
 test("renewal links missing peers and links that lapse within a week, and leaves lasting links alone", () => {
   const links = [linkTo("box-1", "2026-11-27T00:00:00Z"), linkTo("box-2", "2026-11-05T00:00:00Z"), linkTo("box-3", "2026-10-29T00:00:00Z", "expired"), linkTo("mac", "2026-11-01T00:00:00Z")];
   expect(peersToRenew(["box-1", "box-2", "box-3", "box-4"], links, now)).toEqual(["box-2", "box-3", "box-4"]);

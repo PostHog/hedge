@@ -64,7 +64,7 @@ export type DevboxContext = {
   plan: AiPlan;
   models: ModelRow[];
   /** The profile's clone URL and the engine ref it pins, so the box runs what this machine runs. */
-  profile(): Promise<{ url: string; engineRef: string; hub?: string }>;
+  profile(): Promise<{ url: string; engineRef: string; hub?: string; devboxes?: string[] }>;
   rerun?: string;
   engineRoot?: string;
   leftForYou?(steps: LeftStep[]): void;
@@ -76,8 +76,8 @@ export async function profileForBox(machine: Machine, profileDir: string | undef
   if (!profileDir) throw new Error("no profile yet");
   const origin = await machine.exec(["git", "-C", profileDir, "config", "--get", "remote.origin.url"]);
   if (origin.code !== 0) throw new Error(`${profileDir} has no origin to clone on the devbox`);
-  const { engine, hub } = await loadProfile(profileDir);
-  return { url: origin.output.trim(), engineRef: engine.channel === "track" ? "main" : engine.ref, hub };
+  const { engine, hub, devboxes } = await loadProfile(profileDir);
+  return { url: origin.output.trim(), engineRef: engine.channel === "track" ? "main" : engine.ref, hub, devboxes };
 }
 
 /** Asks which SSH host is the devbox, or takes it from --devbox. Skipping leaves a plan for this machine only. */
@@ -513,9 +513,9 @@ async function linkBothWays(host: string, box: Machine, context: DevboxContext) 
   const limit = boxAddress ? undefined : await tunnelLimitReached(box);
   if (limit) throw new Error(`${host} has no T3 Connect tunnel: T3 Code there says ${limit}. Free one: run t3 connect logout on a machine that no longer needs T3 Connect, or unlink it in T3 Connect. Then run ${restartCommand} on ${host}, and run ${again(context)} again.`);
   if (!boxAddress) throw new Error(`${host} has no T3 Connect address yet. Update T3 Code on ${host}, then run ${again(context)} again.`);
-  const { hub } = await context.profile();
-  const hereIsHub = context.localMachine?.role === "hub" || isHubName(context.localMachine?.name, hub) || isHubName(here, hub);
-  await link(box, host, boxAddress, context.machine, here, isHubName(host, hub));
+  const { hub, devboxes } = await context.profile();
+  const hereIsHub = context.localMachine?.role === "hub" || isHubName(context.localMachine?.name ?? here, hub, devboxes);
+  await link(box, host, boxAddress, context.machine, here, isHubName(host, hub, devboxes));
   const connectHere = await addressHere(context.machine, again(context));
   if (connectHere.address) await link(context.machine, here, connectHere.address, box, host, hereIsHub);
   else if (connectHere.on) throw new Error(`T3 Connect is on here, but Hedge could not find this machine's tunnel address. Update T3 Code here, then run ${again(context)} again so ${host} links back.`);

@@ -24,6 +24,7 @@ export function dreamPeers(hub: string, devboxes: string[], self: string): strin
 type Answer = { digests: Digest[]; cut: boolean };
 
 const identifier = (value: unknown) => typeof value === "string" && /^[\w.-]{1,128}$/.test(value);
+const sourceName = (name: string) => /^[\w][\w.@-]{0,127}$/.test(name);
 const field = (value: unknown) => typeof value === "string" && value.length <= 4096 && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value);
 const timestamp = (value: string) => field(value) && /^\d{4}-\d\d-\d\dT/.test(value) && Number.isFinite(Date.parse(value));
 const paths = (items: string[]) => Array.isArray(items) && items.every((path) => field(path) && /^[\w./-]+\.md$/.test(path) && path.split("/").every((part) => part && part !== "." && part !== ".."));
@@ -31,10 +32,11 @@ const paths = (items: string[]) => Array.isArray(items) && items.every((path) =>
 function readDigest(raw: Digest, machine: string): Digest | undefined {
   if (!raw || !Array.isArray(raw.entries)) return;
   const { provider, session, cwd, repo, model, endedAt, toolCalls, tokens, skills = [], memoryReads = [], memoryWrites = [], indexesLoaded, effort } = raw;
-  if (!identifier(machine) || !identifier(session) || (provider !== "claude" && provider !== "codex")) return;
+  if (!sourceName(machine) || !identifier(session) || (provider !== "claude" && provider !== "codex")) return;
   const entries = raw.entries.filter((entry) => entry && timestamp(entry.at) && ["user", "assistant", "error"].includes(entry.role) && typeof entry.text === "string")
     .map(({ at, role, text }) => ({ at, role, text }));
-  const startedAt = raw.startedAt || entries[0]?.at || endedAt;
+  if (!entries.some((entry) => entry.role === "user")) return;
+  const startedAt = raw.startedAt || entries[0]!.at;
   if (![cwd, repo, model].every(field) || !timestamp(startedAt) || !timestamp(endedAt) || ![toolCalls, tokens].every(Number.isFinite)) return;
   if (!Array.isArray(skills) || !skills.every(field) || !paths(memoryReads) || !paths(memoryWrites) || (indexesLoaded !== undefined && !paths(indexesLoaded))) return;
   const item: Digest = { machine, provider, session, cwd, repo, model, startedAt, endedAt, toolCalls, tokens, skills, memoryReads, memoryWrites, entries };
@@ -84,7 +86,11 @@ async function gather(since: number, run: string, io: CollectIo) {
   const failed: string[] = [];
   const unreached: Unreached[] = [];
   const ask = async (machine: string, call: () => Promise<Result>, failure: (answer: Result) => string) => {
-    if (!identifier(machine)) throw new Error("Invalid dream source name");
+    if (!sourceName(machine)) {
+      failed.push("invalid source");
+      unreached.push({ machine: "unknown", reason: "invalid source" });
+      return;
+    }
     const saved = join(collectedDir(run), `${machine}.jsonl`);
     let text: string;
     if (existsSync(saved)) {

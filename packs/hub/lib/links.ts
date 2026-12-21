@@ -13,7 +13,7 @@ import { poolFile, recorded } from "./pool.ts";
 
 export type BoxCoder = Pick<Coder, "binary" | "env" | "boxes" | "ssh" | "sshAfterStartup" | "remove" | "stop" | "extend" | "start" | "create" | "run">;
 type Link = { environmentId: string; port: number };
-export type Linker = Pick<PeerMachine, "home" | "self" | "hubAlias" | "run" | "now" | "sleep" | "freePort" | "environmentId" | "linkEnvironment" | "say">;
+export type Linker = Pick<PeerMachine, "home" | "self" | "hubAlias" | "devboxes" | "run" | "now" | "sleep" | "freePort" | "environmentId" | "linkEnvironment" | "say">;
 type Target = { name: string; record: string; unit: string; forward(port: number): Promise<void>; onTarget(command: string): Promise<Result> };
 
 export const t3Port = 3773;
@@ -184,8 +184,8 @@ export async function linkTarget(here: Linker, target: Target): Promise<string> 
   }
 }
 
-export async function pairWith(here: Pick<Linker, "self" | "hubAlias" | "linkEnvironment">, name: string, urls: string[], failure: string, onTarget: Target["onTarget"]): Promise<void> {
-  const readOnly = isHubName(name, here.hubAlias);
+export async function pairWith(here: Pick<Linker, "self" | "hubAlias" | "devboxes" | "linkEnvironment">, name: string, urls: string[], failure: string, onTarget: Target["onTarget"]): Promise<void> {
+  const readOnly = isHubName(name, here.hubAlias, here.devboxes);
   const issued = await onTarget(pairCommand(here.self, readOnly));
   const pairingCode = issued.code === 0 ? issued.stdout.trim() : "";
   if (!pairingCode) throw new Error(`${name} did not issue a pairing code${issued.code === 0 ? "." : `: ${issued.stderr.trim()}`}`);

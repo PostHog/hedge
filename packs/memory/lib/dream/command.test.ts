@@ -127,6 +127,20 @@ test("collect reads the hub, every peer over SSH with the engine launcher, and t
   expect(said.join("\n")).toContain("Not reached: devbox-2 (exit 255: ssh: connect timed out); box-b (exit 1)");
 });
 
+test("collect accepts SSH user names and continues past a bad source", async () => {
+  const { io: dream, printed } = io(hubHome(), { peers: () => ["bad/name", "me@devbox"], onPeer: async () => ok(line(digest())) });
+  expect(await dreamCommand(["collect"], dream)).toBe(0);
+  expect(readdirSync(join(printed[0]!, "digests"))).toEqual(["me@devbox-claude-s-1-20261104110000.json"]);
+  expect(readFileSync(join(printed[0]!, "collect.md"), "utf8")).toContain("invalid source");
+});
+
+test("a newer copy with no usable user message cannot displace a valid session", async () => {
+  const damaged = digest({ endedAt: "2026-11-04T12:00:00Z", entries: [{ role: "user", text: "hi", at: "" }, digest().entries[1]!] });
+  const { io: dream, printed } = io(hubHome(), { peers: () => ["devbox-1"], onPeer: async () => ok(line(digest()) + line(damaged)) });
+  expect(await dreamCommand(["collect"], dream)).toBe(0);
+  expect(readdirSync(join(printed[0]!, "digests"))).toEqual(["devbox-1-claude-s-1-20261104110000.json"]);
+});
+
 test("collect skips the boxes when the Boxes workflow is off", async () => {
   const { io: dream, said } = io(hubHome());
   expect(await dreamCommand(["collect"], dream)).toBe(0);
