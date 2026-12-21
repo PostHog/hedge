@@ -213,9 +213,7 @@ async function lookUp(machine: Machine, home: string, packs: PackManifest[], pic
   const { found, personal, login, dir } = located;
   if (found && !same(found, personal)) await requirePrivate(machine, found);
   if (found) {
-    if (choice === "own") refuseOtherOwner(found, true, choice, login, located.org, dir);
-    if (existsSync(join(dir, ".git"))) await refuseOtherClone(machine, dir, found);
-    await checkout(machine, home, dir, found, await profilePolicy(machine, dir, found, login));
+    await checkout(machine, home, dir, found, await profilePolicy(machine, dir, found, login, choice));
   }
   const movable = found !== undefined && same(owner(found), login) && !found.toLowerCase().endsWith(`/${legacyProfileRepoName}`);
   return { ...located, movable };
@@ -525,8 +523,12 @@ async function checkBranch(machine: Machine, dir: string, repo: string, protecte
   if (target.remoteRef.replace(/^refs\/heads\//, "") !== protectedBranch) throw new Error(`Use the protected branch ${protectedBranch} of ${repo} for your profile.`);
 }
 
-async function profilePolicy(machine: Machine, dir: string, repo: string, login: string) {
+async function profilePolicy(machine: Machine, dir: string, repo: string, login: string, choice?: unknown) {
   if (same(owner(repo), login)) return;
+  await refuseOtherClone(machine, dir, repo);
+  refuseLinks(dir, repo);
+  const selected = choice ?? savedSettings(dir)[ownerSetting];
+  if (selected === "own") refuseOtherOwner(repo, true, selected, login, owner(repo), dir);
   const tracked = existsSync(join(dir, ".git")) ? (await saveTarget(machine, dir)).remoteRef.replace(/^refs\/heads\//, "") : undefined;
   return orgProfile(machine, repo, login, false, tracked);
 }
@@ -536,8 +538,7 @@ export async function protectConfiguredProfile(machine: Machine, dir: string, ch
   if (!repo) return true;
   const login = await github(machine).login().catch(() => undefined);
   if (!login) return false;
-  if (choice === "own") refuseOtherOwner(repo, true, choice, login, owner(repo), dir);
-  await profilePolicy(machine, dir, repo, login);
+  await profilePolicy(machine, dir, repo, login, choice);
   return true;
 }
 

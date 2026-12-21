@@ -113,6 +113,21 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect(result.code).toBe(0);
   });
 
+  test("a configured personal choice stops a rule change before fetching", async () => {
+    const home = temp.make("home-");
+    const args = ["--chat", ...starter, "--devbox", "skip"];
+    expect((await teamSetup(home, [...args, "--set", "base.profileOwner=org"])).code).toBe(0);
+    const rule = join(githubRepo(home, "acme/nora-hedge"), "protection.json");
+    rmSync(rule);
+    const path = join(profilePath(home), "hedge.json");
+    const profile = JSON.parse(readFileSync(path, "utf8"));
+    profile.settings["base.profileOwner"] = "own";
+    writeFileSync(path, JSON.stringify(profile));
+    const result = await teamSetup(home, args);
+    expect(existsSync(rule)).toBe(false);
+    expect(result.output).toContain("base.profileOwner=own");
+  });
+
   test("a resumed personal choice leaves an existing organization profile alone", async () => {
     const home = temp.make("home-");
     const args = ["--chat", ...starter, "--devbox", "skip"];
