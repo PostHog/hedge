@@ -389,6 +389,7 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
     const click = dmForwardClick(team, person.user, buttonValue, { actions: [start] });
     await arrivedAfter(one, () => one.slack.interact(click), "chat.update");
 
+    expect(updatesOf(one).at(-1)).toMatchObject({ channel: dmChannel, ts: "1700000001.000200", blocks: "[]", text: "Queued for Hedge. Check T3 Code for the new thread." });
     const older = await shortcutHub(one);
     await flush(one, older);
     await older.close();
@@ -397,6 +398,25 @@ describe("forwarding a Slack message via direct message to Hedge", () => {
     expect(request.event).toMatchObject({ channel: sourceChannel, ts: sourceTs, target: "new" });
     const again = await forward(one);
     expect(buttonsOf(again.post).map((button) => button.action_id)).toEqual(["hedge_dm_forward_open"]);
+  });
+
+  test.each([false, true])("a second click after a rate-limited picker update reports only the request (expired delivery: %p)", async (expired) => {
+    const one = await setup();
+    const settings = { ...person, generation: 1, writes: true, shortcuts: true, forwardStarts: true };
+    const { hub } = await connectPairedHub(one, settings);
+    const { post, buttonValue } = await forward(one);
+    const actions = buttonsOf(post).filter((button) => button.action_id === "hedge_dm_forward_start");
+    if (expired) await hub.close();
+    one.slackApi.answerBot("chat.update", {}, 429, { "retry-after": "30" });
+    await arrivedAfter(one, () => one.slack.interact(dmForwardClick(team, person.user, buttonValue, { actions })), "chat.update");
+    if (expired) one.clock.advance(graceMs);
+    else expect((await hub.nextOf("event")).event).toMatchObject({ target: "new" });
+
+    const stale = await openPicker(one, buttonValue, { actions });
+    expect(stale.title.text).toBe("Start requested");
+    expect(stale.blocks[0]).toMatchObject({ text: { text: "If your hub stayed offline, delivery may have expired. Check T3 Code before forwarding again." } });
+    expect(postsOf(one)).toHaveLength(1);
+    await flush(one, expired ? (await connectPairedHub(one, settings)).hub : hub);
   });
 
   test("offers one-click buttons for the last two open targets of either surface, sends with the DM note and no modal, also while modal opens back off, and refuses a stale, closed, foreign, or offline click with the modal", async () => {

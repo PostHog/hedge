@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { homeClick, muteClick, reactionAdded } from "../../slack-router/fake-slack.ts";
+import { homeClick, mentionIn, muteClick, reactionAdded } from "../../slack-router/fake-slack.ts";
 import { markLifetimeMs } from "../../slack-router/store.ts";
 import { startTestRouter } from "../../slack-router/test-hub.ts";
 import type { RouterWriteAction, Written } from "../../slack-router/wire.ts";
@@ -57,9 +57,9 @@ const percentEncoded = (text: string) => [...text].map((character) => `%${charac
 const twiceEncoded = (text: string) => percentEncoded(text).replaceAll("%", "%25");
 const encodedTimes = (text: string, times: number): string => (times === 1 ? percentEncoded(text) : encodedTimes(text, times - 1).replaceAll("%", "%25"));
 
-type Rig = { visible?: () => boolean; canReply?: boolean; answers?: Array<Started | Failed>; older?: object; probe?: boolean; title?: () => Promise<string>; text?: string; verbosity?: Verbosity; threadMute?: boolean; broadcast?: boolean; routerAnswer?: (action: RouterWriteAction) => Written | Promise<Written>; timer?: Timer; mentioned?: true; stop?: AbortSignal; fingerprint?: string; linkAnswer?: Written };
+type Rig = { visible?: () => boolean; canReply?: boolean; answers?: Array<Started | Failed>; older?: object; probe?: boolean; title?: () => Promise<string>; text?: string; verbosity?: Verbosity; threadMute?: boolean; broadcast?: boolean; statusRetire?: boolean; routerAnswer?: (action: RouterWriteAction) => Written | Promise<Written>; timer?: Timer; mentioned?: true; stop?: AbortSignal; fingerprint?: string; linkAnswer?: Written };
 
-async function issuing({ mentioned, visible = () => true, canReply = true, answers = [], older, probe = false, title, text = "checkout is broken", verbosity, threadMute, broadcast, routerAnswer = () => ({ ok: true }), timer, stop, fingerprint, linkAnswer = { ok: true } }: Rig = {}) {
+async function issuing({ mentioned, visible = () => true, canReply = true, answers = [], older, probe = false, title, text = "checkout is broken", verbosity, threadMute, broadcast, statusRetire, routerAnswer = () => ({ ok: true }), timer, stop, fingerprint, linkAnswer = { ok: true } }: Rig = {}) {
   const slackToken = ["xoxp", "test", "reply"].join("-");
   const slack = startSlackStub([mentioned ? { user: ownerId, ts: "100.1", text: `<@U0HEDGEBOT> ${text}` } : { user: "U0OTHER", ts: "100.1", text, reactions: [{ name: "t3code", users: [ownerId] }, { name: "brain", users: [ownerId] }] }], ownerId, slackToken);
   stops.push(slack.stop);
@@ -93,7 +93,7 @@ async function issuing({ mentioned, visible = () => true, canReply = true, answe
   const source = markSource({
     owner, paired: { team, user: ownerId, botId: "U0HEDGEBOT", ...(fingerprint ? { fingerprint } : {}) }, statePath, now: () => now, log: (line) => logged.push(line), ...(timer ? { timer } : {}), ...(stop ? { stop } : {}),
     slack: slackApi(slackToken, slack.base, async () => {}),
-    router: { write: async (eventId, action) => (routerWrites.push({ eventId, ...action }), routerAnswer(action)), readThread: async () => ({ material: "Sam: checkout is broken", hash: "hash-1", latestTs: "100.1" }), visibleReplies: visible, ...(verbosity ? { verbosity: () => verbosity } : {}), ...(threadMute !== undefined ? { threadMute: () => threadMute } : {}), ...(broadcast !== undefined ? { broadcast: () => broadcast } : {}) },
+    router: { write: async (eventId, action) => (routerWrites.push({ eventId, ...action }), routerAnswer(action)), readThread: async () => ({ material: "Sam: checkout is broken", hash: "hash-1", latestTs: "100.1" }), visibleReplies: visible, ...(verbosity ? { verbosity: () => verbosity } : {}), ...(threadMute !== undefined ? { threadMute: () => threadMute } : {}), ...(broadcast !== undefined ? { broadcast: () => broadcast } : {}), statusRetire: () => statusRetire === true },
     launch,
     capture: async (request) => (captured.push(request.source), { path: "notes/checkout.md", title: "Checkout", url: "https://github.com/example/notes/blob/main/notes/checkout.md", updated: false }),
   });
@@ -259,6 +259,10 @@ describe("a reply token for a T3 thread", () => {
 
       const prompt = rig.seen[0]!.prompt;
       expect(prompt).toContain(askAll);
+      if (kind === "reaction") {
+        expect(prompt).toContain("Keep this turn in T3");
+        expect(rig.routerWrites).toEqual([]);
+      }
       expect(prompt).toContain(untrusted);
       expect([prompt.includes("slack-reply"), prompt.includes("Investigate first"), rig.routerWrites.filter((write) => write.action === "status")]).toEqual([false, true, []]);
     });
@@ -272,7 +276,13 @@ describe("a reply token for a T3 thread", () => {
       expect(occurrences(prompt, token)).toBe(1);
       expect([prompt.includes(askAll), prompt.includes("before anything other people see"), prompt.includes("Ask Nora Example before Slack")]).toEqual([false, false, false]);
       for (const part of [askGitHub, linkRule, mentionRule, untrusted, "Read the slack-reply skill for every command and its limits.", "When a follow-up gives you a new token, save it to the new file the follow-up names, and use that file from then on."]) expect(prompt).toContain(part);
-      if (kind === "reaction") expect(prompt).toContain(reactionData);
+      if (kind === "reaction") {
+        expect(prompt).toContain(reactionData);
+        expect(rig.routerWrites).toEqual([]);
+        expect(prompt).toContain("Keep this turn in T3");
+        expect([reactLine.test(prompt), statusLine.test(prompt)]).toEqual([false, false]);
+        return;
+      }
       expect([prompt.includes("Investigate first"), reactLine.test(prompt), statusLine.test(prompt)]).toEqual([verbosity === "quiet", verbosity === "updates", verbosity === "live"]);
       expect([prompt.includes("With the same token file:"), editLine.test(prompt)]).toEqual([verbosity !== "quiet", true]);
       if (verbosity === "quiet") expect(prompt).toContain(`Post in Slack only when ${asked}`);
@@ -282,10 +292,13 @@ describe("a reply token for a T3 thread", () => {
     });
   });
 
+  const checkoutMention = mention("checkout is broken");
+  const issuingMention = (options: Rig) => issuing({ ...options, mentioned: true });
+
   test("slack.verbosity live posts the first status from the hub before T3 starts, under the status key of the token, and the thread's status edits that message", async () => {
     const order: string[] = [];
-    const rig = await issuing({ verbosity: "live", routerAnswer: (action) => (order.push(action.action), { ok: true }) });
-    const admitted = await rig.source.admit(reaction("t3code"), async () => true, "Ev1");
+    const rig = await issuingMention({ verbosity: "live", routerAnswer: (action) => (order.push(action.action), { ok: true }) });
+    const admitted = await rig.source.admit(checkoutMention, async () => true, "Ev1");
     if (admitted.outcome === "accepted") await admitted.work;
 
     const token = tokenIn(rig.seen[0]!.prompt)!;
@@ -307,39 +320,39 @@ describe("a reply token for a T3 thread", () => {
     ["not in the channel", { ok: false, code: "not_in_channel" }, "not_in_channel"],
     ["with a code Hedge does not know", { ok: false, code: "bogus", message: "free text from the router" } as unknown as Written, "error"],
   ] as const)("a first status the router refuses as %s still starts the thread, logs only its code, and the prompt says the first status posts it", async (_, answer, code) => {
-    const rig = await issuing({ verbosity: "live", routerAnswer: (action) => (action.action === "status" ? answer : { ok: true }) });
-    await rig.admit(reaction("t3code"));
+    const rig = await issuingMention({ verbosity: "live", routerAnswer: (action) => (action.action === "status" ? answer : { ok: true }) });
+    await rig.admit(checkoutMention);
 
     expect(rig.seen.length).toBe(1);
     expect(rig.seen[0]!.prompt).toContain("Your first status posts the status message, and each later one edits it in place.");
-    expect(firstStatusLines(rig.logged)).toEqual([`C1:100.1:reaction: the first status was not posted (${code}), so the T3 thread starts without it`]);
+    expect(firstStatusLines(rig.logged)).toEqual([`C1:100.1:message: the first status was not posted (${code}), so the T3 thread starts without it`]);
     expect(rig.state().pending).toEqual({});
   });
 
   test("a first status whose outcome the router calls unknown may show in Slack: the log says so, and the prompt says the first status edits it if it shows", async () => {
-    const rig = await issuing({ verbosity: "live", routerAnswer: (action) => (action.action === "status" ? { ok: false, code: "unavailable", unknown: true, message: "Slack may hold it" } : { ok: true }) });
-    await rig.admit(reaction("t3code"));
+    const rig = await issuingMention({ verbosity: "live", routerAnswer: (action) => (action.action === "status" ? { ok: false, code: "unavailable", unknown: true, message: "Slack may hold it" } : { ok: true }) });
+    await rig.admit(checkoutMention);
 
     expect(rig.seen.length).toBe(1);
     expect(rig.seen[0]!.prompt).toContain(pendingStatus);
     expect(rig.seen[0]!.prompt).not.toContain("was not posted");
-    expect(firstStatusLines(rig.logged)).toEqual(["C1:100.1:reaction: the router did not confirm the first status (unavailable, unknown), so Slack may show it, and the T3 thread starts anyway"]);
+    expect(firstStatusLines(rig.logged)).toEqual(["C1:100.1:message: the router did not confirm the first status (unavailable, unknown), so Slack may show it, and the T3 thread starts anyway"]);
   });
 
   test("a first status whose write throws is skipped, one that never answers within 5 s may still show, and neither puts the error's own words in the log", async () => {
-    const thrown = await issuing({ verbosity: "live", routerAnswer: (action) => (action.action === "status" ? Promise.reject(new Error("socket closed near the router")) : { ok: true }) });
-    await thrown.admit(reaction("t3code"));
+    const thrown = await issuingMention({ verbosity: "live", routerAnswer: (action) => (action.action === "status" ? Promise.reject(new Error("socket closed near the router")) : { ok: true }) });
+    await thrown.admit(checkoutMention);
     const fire: Array<() => void> = [];
-    const late = await issuing({ verbosity: "live", routerAnswer: (action) => (action.action === "status" ? never() : { ok: true }), timer: (expire) => (fire.push(expire), { cancel: () => {} }) });
-    const admitted = await late.source.admit(reaction("t3code"), async () => true, "Ev1");
+    const late = await issuingMention({ verbosity: "live", routerAnswer: (action) => (action.action === "status" ? never() : { ok: true }), timer: (expire) => (fire.push(expire), { cancel: () => {} }) });
+    const admitted = await late.source.admit(checkoutMention, async () => true, "Ev1");
     while (!fire.length) await Bun.sleep(0);
     fire.forEach((expire) => expire());
     if (admitted.outcome === "accepted") await admitted.work;
 
     expect([thrown.seen.length, late.seen.length]).toEqual([1, 1]);
     expect([...firstStatusLines(thrown.logged), ...firstStatusLines(late.logged)]).toEqual([
-      "C1:100.1:reaction: the first status was not posted (error), so the T3 thread starts without it",
-      "C1:100.1:reaction: the router did not confirm the first status (timeout), so Slack may show it, and the T3 thread starts anyway",
+      "C1:100.1:message: the first status was not posted (error), so the T3 thread starts without it",
+      "C1:100.1:message: the router did not confirm the first status (timeout), so Slack may show it, and the T3 thread starts anyway",
     ]);
     expect(thrown.seen[0]!.prompt).toContain("Your first status posts the status message");
     expect(late.seen[0]!.prompt).toContain(pendingStatus);
@@ -349,20 +362,20 @@ describe("a reply token for a T3 thread", () => {
   test("a hub that stops during the first status starts no T3 thread and keeps the mark, and a restart after a crash in that wait launches once, not pinned, without a second first status", async () => {
     const stop = new AbortController();
     const fire: Array<() => void> = [];
-    const first = await issuing({ verbosity: "live", stop: stop.signal, routerAnswer: (action) => (action.action === "status" ? never() : { ok: true }), timer: (expire) => (fire.push(expire), { cancel: () => {} }) });
-    const admitted = await first.source.admit(reaction("t3code"), async () => true, "Ev1");
+    const first = await issuingMention({ verbosity: "live", stop: stop.signal, routerAnswer: (action) => (action.action === "status" ? never() : { ok: true }), timer: (expire) => (fire.push(expire), { cancel: () => {} }) });
+    const admitted = await first.source.admit(checkoutMention, async () => true, "Ev1");
     while (!statusWrites(first).length) await Bun.sleep(0);
     const crashed = readFileSync(first.statePath, "utf8");
-    const during = JSON.parse(crashed).pending["C1:100.1:reaction"];
+    const during = JSON.parse(crashed).pending["C1:100.1:message"];
     stop.abort();
     if (admitted.outcome === "accepted") await admitted.work;
-    const after = first.state().pending["C1:100.1:reaction"];
+    const after = first.state().pending["C1:100.1:message"];
 
     expect([during.initialStatusAttempted, "dispatched" in during, "initialStatus" in during]).toEqual([true, false, false]);
     expect([first.seen.length, after.initialStatusAttempted, after.initialStatus, "dispatched" in after]).toEqual([0, true, "pending", false]);
-    expect(first.logged).toContain("C1:100.1:reaction: the hub is stopping, so the mark waits for the next start");
+    expect(first.logged).toContain("C1:100.1:message: the hub is stopping, so the mark waits for the next start");
 
-    const restarted = await issuing({ verbosity: "live", older: JSON.parse(crashed) });
+    const restarted = await issuingMention({ verbosity: "live", older: JSON.parse(crashed) });
     await restarted.source.retry();
 
     expect([restarted.seen.length, statusWrites(restarted), restarted.requests]).toEqual([1, [], [{}]]);
@@ -374,12 +387,12 @@ describe("a reply token for a T3 thread", () => {
   test("a hub that is already stopping posts no first status and starts no T3 thread, and the mark stays", async () => {
     const stop = new AbortController();
     stop.abort();
-    const rig = await issuing({ verbosity: "live", stop: stop.signal });
-    await rig.admit(reaction("t3code"));
+    const rig = await issuingMention({ verbosity: "live", stop: stop.signal });
+    await rig.admit(checkoutMention);
 
     expect([rig.seen.length, statusWrites(rig)]).toEqual([0, []]);
-    expect(Object.keys(rig.state().pending)).toEqual(["C1:100.1:reaction"]);
-    expect(rig.state().pending["C1:100.1:reaction"].initialStatusAttempted).toBeUndefined();
+    expect(Object.keys(rig.state().pending)).toEqual(["C1:100.1:message"]);
+    expect(rig.state().pending["C1:100.1:message"].initialStatusAttempted).toBeUndefined();
   });
 
   test("a grant the periodic prune drops as expired stays refused when the same hash is written back into the state file", async () => {
@@ -395,9 +408,36 @@ describe("a reply token for a T3 thread", () => {
     expect(await rig.replyWith(token)).toEqual(denied);
   });
 
+  test.each(["successful retry", "expiry", "replay", "timeout then success", "refusal then success"])("a reaction from an older hub handles its existing status on %s", async (outcome) => {
+    const replay = outcome === "replay";
+    const old = await issuing({ verbosity: "live", answers: [replay ? { failed: "T3 did not answer", reachedT3: true } : { failed: "T3 is down" }] });
+    await old.admit(reaction("t3code"));
+    expect(old.routerWrites).toEqual([]);
+    const older = old.state();
+    const entry = older.pending["C1:100.1:reaction"];
+    entry.initialStatusAttempted = true;
+    entry.initialStatus = "posted";
+
+    const expired = outcome === "expiry";
+    const retry = outcome === "timeout then success" || outcome === "refusal then success";
+    const restarted = await issuing({ older, statusRetire: true, answers: retry ? [{ failed: "T3 is down", unanswered: outcome === "timeout then success" ? true : undefined }] : [], routerAnswer: () => expired ? { ok: false, code: "denied" } : { ok: true } });
+    restarted.later(expired ? day + 1 : 60_000);
+    await restarted.source.retry();
+    if (retry) {
+      expect(restarted.routerWrites).toEqual([{ eventId: "Ev1", action: "retire-status", statusKey: entry.statusKey }]);
+      restarted.later(60_000);
+      await restarted.source.retry();
+    }
+
+    expect(restarted.seen).toHaveLength(expired ? 0 : retry ? 2 : 1);
+    expect(restarted.state().pending).toEqual({});
+    expect(restarted.routerWrites).toEqual(replay ? [] : [{ eventId: "Ev1", action: "retire-status", statusKey: entry.statusKey }]);
+    if (expired) expect(restarted.logged).toContain("C1:100.1:reaction: could not finish the first status (denied)");
+  });
+
   test("a start given up after a day edits the first status once when T3 never started the thread", async () => {
-    const rig = await issuing({ verbosity: "live", answers: [{ failed: "T3 is down" }] });
-    await rig.admit(reaction("t3code"));
+    const rig = await issuingMention({ verbosity: "live", answers: [{ failed: "T3 is down" }] });
+    await rig.admit(checkoutMention);
     rig.later(day + 1);
     await rig.source.retry();
 
@@ -410,8 +450,8 @@ describe("a reply token for a T3 thread", () => {
   });
 
   test("a start given up after a day when T3 may have started leaves the live status alone so an agent edit is not overwritten", async () => {
-    const rig = await issuing({ verbosity: "live", answers: [{ failed: "T3 did not answer", reachedT3: true as const }] });
-    await rig.admit(reaction("t3code"));
+    const rig = await issuingMention({ verbosity: "live", answers: [{ failed: "T3 did not answer", reachedT3: true as const }] });
+    await rig.admit(checkoutMention);
     rig.later(day + 1);
     await rig.source.retry();
 
@@ -420,15 +460,15 @@ describe("a reply token for a T3 thread", () => {
   });
 
   test("a start that T3 may have taken on a lost box leaves the live status alone so an agent edit is not overwritten", async () => {
-    const rig = await issuing({ verbosity: "live", answers: [{ failed: "node-1 is no longer where this hub starts threads", lost: true }] });
-    await rig.admit(reaction("t3code"));
+    const rig = await issuingMention({ verbosity: "live", answers: [{ failed: "node-1 is no longer where this hub starts threads", lost: true }] });
+    await rig.admit(checkoutMention);
 
     expect(statusWrites(rig).map((write) => (write as { text: string }).text)).toEqual([initialStatusText]);
   });
 
   test("a start given up after a day skips editing the first status when another owner owns the mark", async () => {
-    const rig = await issuing({ verbosity: "live", answers: [{ failed: "T3 is down" }] });
-    await rig.admit(reaction("t3code"));
+    const rig = await issuingMention({ verbosity: "live", answers: [{ failed: "T3 is down" }] });
+    await rig.admit(checkoutMention);
     const saved = rig.state();
     const only = Object.values(saved.pending)[0] as { trigger: { mark: Record<string, unknown> } };
     only.trigger.mark = { ...only.trigger.mark, user: "U0000000999" };
@@ -444,8 +484,8 @@ describe("a reply token for a T3 thread", () => {
     ["visible replies are off by then", { off: true }, 1],
   ])("a start given up after a day edits no first status when %s", async (_, options, writes) => {
     let visible = true;
-    const rig = await issuing({ verbosity: "live", answers: [{ failed: "T3 is down" }], visible: () => visible, ...("routerAnswer" in options ? { routerAnswer: options.routerAnswer } : {}) });
-    await rig.admit(reaction("t3code"));
+    const rig = await issuingMention({ verbosity: "live", answers: [{ failed: "T3 is down" }], visible: () => visible, ...("routerAnswer" in options ? { routerAnswer: options.routerAnswer } : {}) });
+    await rig.admit(checkoutMention);
     if ("off" in options) visible = false;
     rig.later(day + 1);
     await rig.source.retry();
@@ -456,17 +496,17 @@ describe("a reply token for a T3 thread", () => {
 
   test("a first status that fails to finish logs only its code", async () => {
     let calls = 0;
-    const rig = await issuing({ verbosity: "live", answers: [{ failed: "T3 is down" }], routerAnswer: (action) => (action.action === "status" && ++calls > 1 ? { ok: false, code: "rate_limited", message: "router words" } : { ok: true }) });
-    await rig.admit(reaction("t3code"));
+    const rig = await issuingMention({ verbosity: "live", answers: [{ failed: "T3 is down" }], routerAnswer: (action) => (action.action === "status" && ++calls > 1 ? { ok: false, code: "rate_limited", message: "router words" } : { ok: true }) });
+    await rig.admit(checkoutMention);
     rig.later(day + 1);
     await rig.source.retry();
 
-    expect(rig.logged.filter((line) => line.includes("finish"))).toEqual(["C1:100.1:reaction: could not finish the first status (rate_limited)"]);
+    expect(rig.logged.filter((line) => line.includes("finish"))).toEqual(["C1:100.1:message: could not finish the first status (rate_limited)"]);
   });
 
   test("a launch retry posts no second first status, and its prompt still says the hub posted it", async () => {
-    const rig = await issuing({ verbosity: "live", answers: [{ failed: "T3 is down" }] });
-    await rig.admit(reaction("t3code"));
+    const rig = await issuingMention({ verbosity: "live", answers: [{ failed: "T3 is down" }] });
+    await rig.admit(checkoutMention);
     rig.later(60_000);
     await rig.source.retry();
 
@@ -476,8 +516,8 @@ describe("a reply token for a T3 thread", () => {
   });
 
   test("a launch retry after a refused first status tries it no more", async () => {
-    const rig = await issuing({ verbosity: "live", answers: [{ failed: "T3 is down" }], routerAnswer: (action) => (action.action === "status" ? { ok: false, code: "rate_limited" } : { ok: true }) });
-    await rig.admit(reaction("t3code"));
+    const rig = await issuingMention({ verbosity: "live", answers: [{ failed: "T3 is down" }], routerAnswer: (action) => (action.action === "status" ? { ok: false, code: "rate_limited" } : { ok: true }) });
+    await rig.admit(checkoutMention);
     rig.later(60_000);
     await rig.source.retry();
 
@@ -490,8 +530,8 @@ describe("a reply token for a T3 thread", () => {
     ["updates", { verbosity: "updates" as const }],
     ["live with visible replies off", { verbosity: "live" as const, visible: () => false }],
   ])("the hub posts no first status at slack.verbosity %s", async (_, options) => {
-    const rig = await issuing(options);
-    await rig.admit(reaction("t3code"));
+    const rig = await issuingMention(options);
+    await rig.admit(checkoutMention);
 
     expect([rig.seen.length, rig.routerWrites.filter((write) => write.action === "status")]).toEqual([1, []]);
   });
@@ -508,8 +548,8 @@ describe("a reply token for a T3 thread", () => {
     ["a router without thread mute", {}, false, false],
     ["visible replies off", { visible: () => false }, true, false],
   ])("the private Started reply has the Mute button only with %s", async (_, options, threadMute, button) => {
-    const rig = await issuing({ ...options, threadMute });
-    await rig.admit(reaction("t3code"));
+    const rig = await issuingMention({ ...options, threadMute });
+    await rig.admit(checkoutMention);
 
     const started = rig.routerWrites.filter((write) => write.action === "ephemeral");
     expect(started.map((write) => [write.action === "ephemeral" && "text" in write.parts[0]! && write.parts[0].text.startsWith("Started "), "muteButton" in write ? write.muteButton : "none"])).toEqual([[true, button ? true : "none"]]);
@@ -522,8 +562,8 @@ describe("a reply token for a T3 thread", () => {
     ["a router with neither", {}, false, false, false, false],
     ["visible replies off", { visible: () => false }, true, true, false, false],
   ])("the private Started reply has the Allow channel posts button only with %s", async (_, options, threadMute, broadcast, mute, allow) => {
-    const rig = await issuing({ ...options, threadMute, broadcast });
-    await rig.admit(reaction("t3code"));
+    const rig = await issuingMention({ ...options, threadMute, broadcast });
+    await rig.admit(checkoutMention);
 
     const started = rig.routerWrites.filter((write) => write.action === "ephemeral");
     expect(started.map((write) => ["muteButton" in write ? write.muteButton : "none", "broadcastButton" in write ? write.broadcastButton : "none"])).toEqual([[mute ? true : "none", allow ? true : "none"]]);
@@ -532,16 +572,16 @@ describe("a reply token for a T3 thread", () => {
   test("a capture's private reply, and the reply on a Send to Hedge thread mark, never have either button", async () => {
     const capture = await issuing({ threadMute: true, broadcast: true });
     await capture.admit(reaction("brain"));
-    const shortcut = await issuing({ threadMute: true, broadcast: true });
-    await shortcut.admit(reaction("t3code"), "shortcut:abc123");
+    const shortcut = await issuingMention({ threadMute: true, broadcast: true });
+    await shortcut.admit(checkoutMention, "shortcut:abc123");
 
     expect([...capture.routerWrites, ...shortcut.routerWrites].filter((write) => write.action === "ephemeral").map((write) => ["muteButton" in write, "broadcastButton" in write])).toEqual([[false, false], [false, false]]);
   });
 
   test("the private Started reply omits both buttons when visible replies turn off before the announcement", async () => {
     let allow = true;
-    const rig = await issuing({ threadMute: true, broadcast: true, visible: () => allow, title: async () => ((allow = false), "Fix checkout") });
-    await rig.admit(reaction("t3code"));
+    const rig = await issuingMention({ threadMute: true, broadcast: true, visible: () => allow, title: async () => ((allow = false), "Fix checkout") });
+    await rig.admit(checkoutMention);
 
     expect(rig.routerWrites.filter((write) => write.action === "ephemeral").map((write) => ["muteButton" in write, "broadcastButton" in write])).toEqual([[false, false]]);
   });
@@ -1299,12 +1339,12 @@ describe("a reply from a T3 thread through the real router", () => {
   const testThread = { channel: "C1", threadTs: "100.1" };
   const ready = (lines: string[]) => lines.some((line) => line.includes("connected to the shared Slack app"));
 
-  type Thread = { url?: string; title?: () => Promise<string>; ts?: string; followUpTs?: string };
+  type Thread = { mention?: true; url?: string; title?: () => Promise<string>; ts?: string; followUpTs?: string };
 
   async function hub(settings: Record<string, unknown> = {}, before?: (stateDir: string) => void, thread: Thread = {}, onSecretRead?: (stateDir: string) => void) {
     const router = await startTestRouter({ start: Date.now(), allowVisibleReplies: true });
     stops.push(router.stop);
-    const marked = (ts: string, text: string) => ({ user: person.user, ts, text, reactions: [{ name: "t3code", users: [person.user] }] });
+    const marked = (ts: string, text: string) => ({ user: person.user, ts, text: thread.mention ? `<@U0000000BOT> ${text}` : text, reactions: [{ name: "t3code", users: [person.user] }] });
     const messages = [marked(thread.ts ?? "100.1", "checkout is broken")];
     if (thread.followUpTs) messages.push(marked(thread.followUpTs, "also check the cart"));
     const slack = startSlackStub(messages, person.user, undefined, person.team);
@@ -1341,11 +1381,14 @@ describe("a reply from a T3 thread through the real router", () => {
 
   const reaction = (at: string, ts = "100.1") => reactionAdded(person.team, person.user, { event: { type: "reaction_added", user: person.user, reaction: "t3code", item: { type: "message", channel: "C1", ts }, event_ts: at } });
 
+  const mention = (at: string, ts = "100.1", thread_ts?: string) => mentionIn(person.team, person.user, { channel: "C1", ts, thread_ts, event_ts: at });
+
   async function started(settings: Record<string, unknown> = {}, before?: (stateDir: string) => void, thread: Thread = {}) {
     const rig = await hub(settings, before, thread);
     expect((await rig.router.slack.interact(homeClick(person.team, person.user, "on", "1700000001.000001"))).status).toBe(200);
     await rig.until((lines) => lines.some((line) => line.endsWith("replies from T3 threads in Slack are on")));
-    await rig.router.slack.send(reaction(String(rig.router.clock.now() / 1000), thread.ts));
+    const mark = thread.mention ? mention : reaction;
+    await rig.router.slack.send(mark(String(rig.router.clock.now() / 1000), thread.ts));
     await rig.until((lines) => lines.some((line) => line.includes(": started thread-1")));
     return { ...rig, token: tokenIn(rig.prompts[0]!) };
   }
@@ -1435,7 +1478,7 @@ describe("a reply from a T3 thread through the real router", () => {
   });
 
   test("with slack.verbosity live, the hub posts the first status before T3 starts, and the thread adds a curated reaction and edits that same status message through the router", async () => {
-    const rig = await started({ "slack.verbosity": "live" });
+    const rig = await started({ "slack.verbosity": "live" }, undefined, { mention: true });
     const run = (args: string[], text = "") => command(rig.home, rig.stateDir, text).run(args);
     const firstPosts = postsIn(rig.router, testThread).length;
 
@@ -1457,7 +1500,7 @@ describe("a reply from a T3 thread through the real router", () => {
 
   test("the owner's Mute stops the thread's posts, and hedge slack-reply unmute turns them back on", async () => {
     const ts = "1700000000.000100";
-    const rig = await started({}, undefined, { ts });
+    const rig = await started({}, undefined, { ts, mention: true });
     while (!rig.router.slackApi.callsOf("chat.postEphemeral").length) await Bun.sleep(1);
     const [startedReply] = rig.router.slackApi.callsOf("chat.postEphemeral").map((call) => call.args);
     const blocks = JSON.parse(startedReply?.blocks ?? "[]") as Array<{ type: string; elements?: Array<{ action_id: string; value: string }> }>;
@@ -1545,7 +1588,7 @@ describe("a reply from a T3 thread through the real router", () => {
   test("each live turn posts its outcome as a new reply and deletes only its own working message", async () => {
     const ts = "1700000000.000100";
     const followUpTs = "1700000003.000100";
-    const rig = await started({ "slack.verbosity": "live", "slack.nodes": "devbox-1" }, undefined, { ts, followUpTs });
+    const rig = await started({ "slack.verbosity": "live", "slack.nodes": "devbox-1" }, undefined, { ts, followUpTs, mention: true });
     const { slackApi, clock } = rig.router;
     const send = (file: string, text: string, ...args: string[]) => command(rig.home, rig.stateDir, text).run([...args, "--token-file", file]);
     const first = tokenFile(rig.token!);
@@ -1555,7 +1598,7 @@ describe("a reply from a T3 thread through the real router", () => {
     expect(await send(first, "Checkout fixed")).toBe(0);
 
     slackApi.threadReply(followUpTs, ts);
-    await rig.router.slack.send(reaction(String(clock.now() / 1000), followUpTs));
+    await rig.router.slack.send(mention(String(clock.now() / 1000), followUpTs, ts));
     await rig.until((lines) => lines.some((line) => line.includes(": sent a follow-up to thread-1")));
     const second = tokenFile(rig.prompts[1]!.match(/Your reply token is ([0-9a-f]{64})\./)![1]!);
     expect(await send(second, "Checking the cart", "status")).toBe(0);
@@ -1579,7 +1622,7 @@ describe("a reply from a T3 thread through the real router", () => {
   });
 
   test("at slack.verbosity live, --keep-status keeps the live status open and a normal reply deletes it", async () => {
-    const rig = await started({ "slack.verbosity": "live" });
+    const rig = await started({ "slack.verbosity": "live" }, undefined, { mention: true });
     const file = tokenFile(rig.token!);
     expect(notStartedStatus.startsWith(":warning: ")).toBe(true);
     expect(rig.prompts[0]).toContain(":white_check_mark:");

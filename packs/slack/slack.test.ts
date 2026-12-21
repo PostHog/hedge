@@ -11,7 +11,7 @@ import { secretStore } from "../../src/runner/context.ts";
 import { restoreSlackStarts } from "./lib/trigger.ts";
 import { recordedSlackStart } from "../base/lib/slack-started.ts";
 import { startedFromSlack } from "../pull-requests/lib/mode.ts";
-import { reactionAdded } from "../../slack-router/fake-slack.ts";
+import { mentionIn, reactionAdded } from "../../slack-router/fake-slack.ts";
 import { startTestRouter } from "../../slack-router/test-hub.ts";
 import type { RouterWriteAction } from "../../slack-router/wire.ts";
 import { launcher, listen, listenUntilSignalled, ownerOf, slackTrigger, type SlackCommandDeps } from "./lib/command.ts";
@@ -131,13 +131,14 @@ const partsText = (action: RouterWriteAction) => (action.action === "ephemeral" 
 const shownWrite = (eventId: string, action: RouterWriteAction) => (action.action === "ephemeral" ? `reply ${partsText(action)}` : action.action === "react" || action.action === "agent-react" ? `:${action.emoji}: on ${eventId}` : action.action === "unreact" ? `removed :${action.emoji}: on ${eventId}` : action.action === "retire-status" ? `retire-status ${action.statusKey}` : action.action === "unmute" ? `unmute on ${eventId}` : `${action.action} ${action.text}`);
 
 function marked(base: Omit<TriggerDeps, "slack" | "router" | "paired">, rig: MarkedRig = {}) {
+  const mentions = new Set<string>();
   const said = rig.said ?? ((ts: string) => ({ user: ownerId, ts, text: "why? :t3code:" }));
   const slack: SlackApi = async (method, args) => {
     if (method === "chat.getPermalink") return { permalink: "https://example.slack.com/archives/C1/p1" };
     if (method !== "reactions.get") return {};
     const message = said(args.timestamp!);
     if (!message) throw new SlackRefusal("reactions.get", "message_not_found");
-    return { type: "message", message: { ...message, reactions: [{ name: deps.owner.emoji, users: [ownerId] }, { name: deps.owner.captureEmoji ?? "brain", users: [ownerId] }] } };
+    return { type: "message", message: { ...message, text: mentions.has(message.ts) ? `<@${botId}> ${message.text}` : message.text, reactions: [{ name: deps.owner.emoji, users: [ownerId] }, { name: deps.owner.captureEmoji ?? "brain", users: [ownerId] }] } };
   };
   const router = {
     write: async (eventId: string, action: RouterWriteAction) => {
@@ -149,8 +150,12 @@ function marked(base: Omit<TriggerDeps, "slack" | "router" | "paired">, rig: Mar
   };
   const deps: TriggerDeps = { ...base, slack, router, paired };
   const source = () => markSource(deps);
-  const mark = async (ts: string, emoji = deps.owner.emoji) => {
-    const event = { type: "reaction_added", user: ownerId, reaction: emoji, item: { type: "message", channel: "C1", ts }, event_ts: (deps.now() / 1000).toFixed(6) };
+  const mark = async (ts: string, emoji?: string) => {
+    if (!emoji) mentions.add(ts);
+    const event_ts = (deps.now() / 1000).toFixed(6);
+    const event = emoji
+      ? { type: "reaction_added", user: ownerId, reaction: emoji, item: { type: "message", channel: "C1", ts }, event_ts }
+      : { type: "app_mention", user: ownerId, channel: "C1", ts, event_ts };
     const admitted = await source().admit(event, granted, ts);
     if (admitted.outcome === "accepted") await admitted.work;
     return admitted.outcome;
@@ -215,7 +220,8 @@ describe("hedge slack-trigger run", () => {
       await deps.until((lines) => lines.some((line) => line.includes("connected to the shared Slack app")));
       return async () => (stop.abort(), await running);
     };
-    return { router, slack, home, deps, env, mark, markAt, replies, start };
+    const mention = (ts: string) => router.slack.send(mentionIn(person.team, person.user, { channel: "C1", ts, event_ts: String(router.clock.now() / 1000) }));
+    return { router, slack, home, deps, env, mark, markAt, mention, replies, start };
   }
 
   test("with the Boxes workflow on, a thread starts on the next box from the pool", async () => {
@@ -225,18 +231,18 @@ describe("hedge slack-trigger run", () => {
       if (argv.slice(1, 4).join(" ") === "box run box-7") return { code: 0, stdout: `${JSON.stringify({ threadId: "thread-on-box" })}\n` };
       return undefined;
     });
-    const hub = await pairedHub([{ user: person.user, ts: "200.1", text: "deploy check :t3code:", reactions: [{ name: "t3code", users: [person.user] }] }], () => ({ run: hedge.run }));
+    const hub = await pairedHub([{ user: person.user, ts: "200.1", text: `<@${sharedBot}> deploy check` }], () => ({ run: hedge.run }));
     hub.deps.env = hub.env({ "hub.boxTemplate": "devbox" });
     const told = hub.router.slackApi.holdBot("chat.postEphemeral");
     const end = await hub.start();
-    await hub.mark("200.1");
+    await hub.mention("200.1");
     await told.callArrived;
     told.release();
     await end();
 
     const ran = hedge.calls.filter((call) => call.argv[0] === "/opt/fleet-engine/hedge");
     expect(ran.map((call) => call.argv.slice(1).join(" "))).toEqual(["box spawn", "box run box-7 -- hedge slack-trigger launch", "box run box-7 -- hedge slack-trigger title"]);
-    expect(JSON.parse(ran[1]!.input!)).toMatchObject({ title: "Slack: deploy check", prompt: expect.stringContaining("> deploy check :t3code:") });
+    expect(JSON.parse(ran[1]!.input!)).toMatchObject({ title: "Slack: deploy check", prompt: expect.stringContaining(`> <@${sharedBot}> deploy check`) });
     expect(JSON.parse(ran[2]!.input!)).toEqual({ threadId: "thread-on-box" });
     expect(hub.replies()).toEqual(["Started <https://app.t3.codes/threads/env-box-7/thread-on-box|Check the deploy> on box-7."]);
   });
@@ -248,13 +254,13 @@ describe("hedge slack-trigger run", () => {
       if (argv.at(-1)!.endsWith("slack-trigger title")) return { code: 0, stdout: `${JSON.stringify({ title: `Generated on ${argv.at(-2)} for ${JSON.parse(input!).threadId}` })}\n` };
       return { code: 0, stdout: `${JSON.stringify({ threadId: `t-${++launched}`, url: `https://app.t3.codes/threads/env-${argv.at(-2)}/t-${launched}` })}\n` };
     });
-    const said = (ts: string, text: string): Message => ({ user: person.user, ts, text, alone: true, reactions: [{ name: "t3code", users: [person.user] }] });
+    const said = (ts: string, text: string): Message => ({ user: person.user, ts, text: `<@${sharedBot}> ${text}`, alone: true });
     const hub = await pairedHub([said("210.1", "first :t3code:"), said("210.2", "second :t3code:"), said("210.3", "third :t3code:")], () => ({ run: hedge.run }));
     hub.deps.env = hub.env({ "slack.nodes": "devbox-1 devbox-2", "hub.boxTemplate": "devbox" });
     const end = await hub.start();
     for (const ts of ["210.1", "210.2", "210.3"]) {
       const told = hub.router.slackApi.holdBot("chat.postEphemeral");
-      await hub.mark(ts);
+      await hub.mention(ts);
       await told.callArrived;
       told.release();
     }
@@ -282,12 +288,12 @@ describe("hedge slack-trigger run", () => {
 
   test("starts no thread on a disk below the start floor, logs why, and names the devbox with the most room", async () => {
     const t3 = await t3Server();
-    const hub = await pairedHub([{ user: person.user, ts: "300.1", text: "full disk :t3code:", reactions: [{ name: "t3code", users: [person.user] }] }], () => ({ threads: t3Threads(models, { home: t3.home }), freeBytes: gigabytes(3) }));
+    const hub = await pairedHub([{ user: person.user, ts: "300.1", text: `<@${sharedBot}> full disk` }], () => ({ threads: t3Threads(models, { home: t3.home }), freeBytes: gigabytes(3) }));
     mkdirSync(join(hub.home, ".local/state/hedge"), { recursive: true });
     writeFileSync(join(hub.home, ".local/state/hedge/disk-free.json"), JSON.stringify({ checkedAt: new Date().toISOString(), boxes: { "devbox-small": 30 * 1024 ** 3, "devbox-big": 200 * 1024 ** 3 } }));
     const told = hub.router.slackApi.holdBot("chat.postEphemeral");
     const end = await hub.start();
-    await hub.mark("300.1");
+    await hub.mention("300.1");
     await told.callArrived;
     told.release();
     await end();
@@ -352,13 +358,11 @@ describe("hedge slack-trigger run", () => {
     const path = statePath(hub.home);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, JSON.stringify({ handled: { "C1:300.1": Date.now() - 60_000 }, pending: {}, followed: { "C1:400.1": { channel: "C1", threadTs: "400.1", latestTs: "400.1", failures: 0, shared: [] } } }));
-    const told = hub.router.slackApi.holdBot("chat.postEphemeral");
     const end = await hub.start();
     await hub.mark("300.1");
     await hub.mark("400.1", "brain");
     await hub.mark("500.1");
-    await told.callArrived;
-    told.release();
+    await hub.deps.until((lines) => lines.some((line) => line.endsWith("C1:500.1:message: started thread-on-box on box-7")));
     await end();
 
     expect(boxLaunches(hedge)).toEqual([expect.stringContaining("message 500.1")]);
@@ -612,12 +616,10 @@ describe("hedge slack-trigger run", () => {
       const hub = await pairedHub([ownMark("1.1"), ownMark("500.1")], () => ({ run: hedge.run }));
       hub.deps.env = hub.env({ "hub.boxTemplate": "devbox" });
       writeLegacy(hub.home, fixture);
-      const told = hub.router.slackApi.holdBot("chat.postEphemeral");
       const end = await hub.start();
       await hub.mark("1.1");
       await hub.mark("500.1");
-      await told.callArrived;
-      told.release();
+      await hub.deps.until((lines) => lines.some((line) => line.endsWith("C1:500.1:message: started thread-on-box on box-7")));
       await end();
 
       expect(boxLaunches(hedge)).toEqual([expect.stringContaining("message 500.1")]);
@@ -631,12 +633,10 @@ describe("hedge slack-trigger run", () => {
     hub.deps.env = hub.env({ "hub.boxTemplate": "devbox" });
     const plain = "b".repeat(64);
     writeLegacy(hub.home, "afterLostAnswer", { replyTokens: { [plain]: { eventId: "Ev0", team: "T0TEAM", user: ownerId, expiresAt: Date.now() + 3_600_000 } } });
-    const told = hub.router.slackApi.holdBot("chat.postEphemeral");
     const end = await hub.start();
     await hub.mark("1.1");
     await hub.mark("500.1");
-    await told.callArrived;
-    told.release();
+    await hub.deps.until((lines) => lines.some((line) => line.endsWith("C1:500.1:message: started thread-on-box on box-7")));
     await end();
 
     expect(boxLaunches(hedge)).toEqual([expect.stringContaining("message 500.1")]);
@@ -659,12 +659,10 @@ describe("hedge slack-trigger run", () => {
       hub.deps.now = () => hub.router.clock.now() + ahead;
       writeLegacy(hub.home, "afterLostAnswer");
       const upgradedAt = hub.router.clock.now();
-      const told = hub.router.slackApi.holdBot("chat.postEphemeral");
       const end = await hub.start();
       await hub.markAt("1.1", upgradedAt - 500);
       await hub.markAt("500.1", upgradedAt - 400);
-      await told.callArrived;
-      told.release();
+      await hub.deps.until((lines) => lines.some((line) => line.endsWith("C1:500.1:message: started thread-on-box on box-7")));
       const replayedLaunches = boxLaunches(hedge).length;
       ahead = clockSkewMs + 1_000;
       await hub.markAt("1.1", upgradedAt + clockSkewMs + 500);
@@ -1035,7 +1033,7 @@ describe("an incident", () => {
       { owner, now: () => 1_700_000_000_000, log: () => {}, statePath: join(temp.make("state-"), "slack-trigger.json"), launch: async (request) => (requests.push(request), { threadId: "T1", where: "this machine" }) },
       { said: (ts) => ({ user, ts, text, ...app }), written: (line) => void (line.startsWith("reply ") && replies.push(line.slice(6))) },
     );
-    await mark("1.1");
+    await mark("1.1", user === ownerId ? undefined : owner.emoji);
     return { role: requests[0]?.modelRole, reply: replies.at(-1) };
   }
 

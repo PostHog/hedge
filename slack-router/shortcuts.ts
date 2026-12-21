@@ -53,6 +53,7 @@ const dmForwardText = {
   pairedAgain: "Your Hedge hub was paired again. Forward the message to Hedge again.",
   notSent: "Your Hedge hub could not receive this request right now. Check that it is running and forward the message again.",
   accepted: "Queued for Hedge. The delivery confirmation appears in this thread.",
+  startQueued: "Queued for Hedge. Check T3 Code for the new thread.",
 };
 export const allowText = {
   older: "Update your Hedge hub with `hedge update` so it can take Allow Hedge to post here, then try again.",
@@ -496,12 +497,15 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
     return { entry, forward };
   };
 
-  const dmForwardExpired = (): Opened => ({ kind: "expired", view: infoModal("Expired", dmForwardText.expired) });
+  const startKey = ({ person, nonce, channel, messageTs }: DmForwardClick) => eventKey(person, `${dmShortcutEventPrefix}${nonce}:${channel}:${messageTs}`);
+  const dmForwardExpired = (click: DmForwardClick): Opened => submitted.has(startKey(click))
+    ? { kind: "requested", view: infoModal("Start requested", "If your hub stayed offline, delivery may have expired. Check T3 Code before forwarding again.") }
+    : { kind: "expired", view: infoModal("Expired", dmForwardText.expired) };
 
   const dmForwardViewFor = async (click: DmForwardClick): Promise<Opened> => {
     const { person, nonce } = click;
     const found = dmForwardOf(click);
-    if (!found) return dmForwardExpired();
+    if (!found) return dmForwardExpired(click);
     const { entry, forward } = found;
     const hub = hubs.shortcutHubOf(person);
     if (hub.state !== "ready") return hub.state === "older" ? { kind: "older", view: infoModal("Hedge", shortcutText.older) } : hubAway(person);
@@ -515,10 +519,10 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
   const dmForwardSendFor = async (click: DmForwardClick, destination: DmDestination): Promise<Opened> => {
     const { person, nonce } = click;
     const found = dmForwardOf(click);
-    if (!found) return dmForwardExpired();
+    if (!found) return dmForwardExpired(click);
     const { entry, forward } = found;
     const target = destination === newThreadTarget ? newThreadTarget : forward.recent?.[destination]?.value;
-    if (!target || (target === newThreadTarget && !forward.forwardStarts)) return dmForwardExpired();
+    if (!target || (target === newThreadTarget && !forward.forwardStarts)) return dmForwardExpired(click);
     const hub = hubs.bufferedHubOf(person, entry.generation, target === newThreadTarget);
     if (hub === "replaced") {
       drop(nonce);
@@ -528,6 +532,7 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
     if (hub !== "ready") return hub === "older" ? { kind: "older", view: infoModal("Hedge", shortcutText.older) } : hubAway(person);
     drop(nonce);
     if (!deliverRoute(person, entry, target, forward.instruction, `${dmShortcutEventPrefix}${nonce}`)) return { kind: "notSent", view: infoModal("Could not send", dmForwardText.notSent) };
+    if (target === newThreadTarget) remembered(startKey(click));
     return { kind: "sent" };
   };
 
@@ -570,7 +575,7 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
     registerPlace(person, id, place, entry.generation);
     if (target !== newThreadTarget) rememberTarget(person, target);
     counts.received(shortcutCallback);
-    if (entry.forward?.promptTs) clearPrompt(entry.forward.place.channel, entry.forward.promptTs);
+    if (entry.forward?.promptTs) clearPrompt(entry.forward.place.channel, entry.forward.promptTs, target === newThreadTarget ? dmForwardText.startQueued : dmForwardText.accepted);
     return true;
   };
 
@@ -602,8 +607,8 @@ export function createShortcuts({ signatures, team, store, slack, counts, routes
       });
   };
 
-  const clearPrompt = (channel: string, ts: string) =>
-    runDmWrite("chat.update", "dmForwardUpdate", async () => ({ args: { channel, ts, text: dmForwardText.accepted, blocks: [], link_names: false, parse: "none" }, kind: "ok" }));
+  const clearPrompt = (channel: string, ts: string, text: string) =>
+    runDmWrite("chat.update", "dmForwardUpdate", async () => ({ args: { channel, ts, text, blocks: [], link_names: false, parse: "none" }, kind: "ok" }));
 
   const suggest = async (payload: Record<string, unknown>) => {
     const person = actorOf(payload, team);
