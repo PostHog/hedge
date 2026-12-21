@@ -11,12 +11,18 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 - The plain gap card now names its gap record: "Accept the <kind>
   (<record>) gap? <owner/repo#n>: <reason>". The user's or an agent's
   acceptance counts only for each record its question names.
-- A gap recorded again, with another reason or the same one, is a new
-  record and needs a new answer. Before, it kept the old acceptance.
-  `hedge decision record` refuses an answer to a record that was replaced
-  while the card was open, and prints the new card.
-- An acceptance recorded before this change names no record, so the gate
-  asks again for each recorded gap it covered.
+- A gap recorded again, with another reason or the same one, a judge gap
+  too, is a new record and needs a new answer. Before, it kept the old
+  acceptance. Recording it again also voids the gate pass at that head.
+  `hedge decision record` refuses an answer whose card does not name the
+  current record, and prints the card to ask.
+- The record match ignores case, spacing and markup, as the other cards do.
+- Gate passes now carry `gate-v2`, so a pass an older engine saved stops
+  authorizing a merge. Run `hedge proof gate` again on each open PR after
+  the update.
+- An acceptance recorded before this change names no record, including one
+  stored in the gap file by older engines, so the gate asks again for each
+  recorded gap it covered.
 
 ### Hedge counts the user's answer once
 

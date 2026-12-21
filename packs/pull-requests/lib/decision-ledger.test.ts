@@ -138,18 +138,15 @@ test("a plain yes accepts the gap the question named; an answer that keeps it op
   expect((await pr.hedge("gate")).code).toBe(0);
 });
 
-test("a legacy acceptance in the gap file still counts, and a new record of the gap needs a new answer", async () => {
+test("a legacy acceptance in the gap file names no gap record, so the gate asks again", async () => {
   const pr = await checkout();
   await owing(pr, "prod-shape");
   const head = await pr.git("rev-parse", "HEAD");
   const legacy = { commit: head, reason: "No sandbox", recordedAt: "2026-10-20T10:00:00.000Z", acceptance: { instruction: `2026-10-20 "Accept the gap"`, acceptedAt: "2026-10-20T10:05:00.000Z" } };
   writeFileSync(join(pr.pullRequest, "gaps/prod-shape.json"), JSON.stringify(legacy));
   const gate = await pr.hedge("gate");
-  expect(gate.code).toBe(0);
-  expect(lineOf(gate.output, "prod-shape:")).toBe(`prod-shape: gap from ${head.slice(0, 7)}, accepted ("2026-10-20 "Accept the gap""): No sandbox`);
-
-  await pr.hedge("gap", "--kind", "prod-shape", "--reason", "The sandbox has no production rows");
-  expect(lineOf((await pr.hedge("gate")).output, "prod-shape:")).toBe(`prod-shape: gap from ${head.slice(0, 7)}, not accepted: The sandbox has no production rows`);
+  expect(gate.code).not.toBe(0);
+  expect(lineOf(gate.output, "prod-shape:")).toBe(`prod-shape: gap from ${head.slice(0, 7)}, not accepted: No sandbox`);
 });
 
 test("with a hub, the ledger is the hedge-decisions branch of the profile repo: a decision lands there and the gate reads it", async () => {

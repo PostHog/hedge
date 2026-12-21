@@ -244,7 +244,7 @@ test("an answer the user gave before the judge gap was recorded never accepts it
 
   pr.clock.now = new Date("2026-10-25T13:00:00Z");
   await pr.hedge("gap", "--kind", "judge", "--reason", "feature.txt is the greeting copy, not code");
-  await expect(acceptGap(pr, "judge")).rejects.toThrow("was recorded again after the question the user answered");
+  await expect(acceptGap(pr, "judge")).rejects.toThrow("does not name the current gap record of the judge (");
   const gate = await pr.hedge("gate");
   expect(gate.output).toContain("judge gap: not accepted: feature.txt is the greeting copy, not code");
   expect(gate.code).toBe(3);
@@ -314,7 +314,7 @@ test("a judge gap on a new commit needs a new answer", async () => {
   await pr.commit("feature.txt", "greet every new member\n");
   pr.clock.now = new Date("2026-10-25T13:00:00Z");
   await pr.hedge("gap", "--kind", "judge", "--reason", reason);
-  await expect(accept()).rejects.toThrow("was recorded again after the question the user answered");
+  await expect(accept()).rejects.toThrow("does not name the current gap record of the judge (");
   pr.chooseGap("judge", reason);
   expect((await accept()).code).toBe(0);
 });

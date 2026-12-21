@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 import { join } from "node:path";
 import { mergeCardGate } from "../../guards/hooks/merge-gate.ts";
 import { recordSlackStart } from "../../base/lib/slack-started.ts";
-import { ledgerPath, mergeCardQuestion, type LedgerEvent } from "./decision-ledger.ts";
+import { gateEngineVersion, ledgerPath, mergeCardQuestion, type LedgerEvent } from "./decision-ledger.ts";
 import { gapCard, checkout, cleanFixtures, graded, hubAt, inMode, inRepoMode, reviewHead, verdict, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
@@ -54,7 +54,7 @@ const keepOpen = async (pr: Checkout, at: { repository: string; pr: number }, he
 };
 
 const lowerGatePass = (pr: Checkout, agentGaps: string[], onEnd: boolean) =>
-  appendFileSync(ledgerPath(pr.home), `${JSON.stringify({ type: "gate", engineVersion: "gate-v1", base: "main", repository: lower.repository, pr: lower.pr, commit: lowerHead, passed: true, machine: "box", at: "2026-10-25T11:00:00Z", landed: false, ...onEnd ? { onEnd: true } : {}, agentGaps, seenGaps: [] })}\n`);
+  appendFileSync(ledgerPath(pr.home), `${JSON.stringify({ type: "gate", engineVersion: gateEngineVersion, base: "main", repository: lower.repository, pr: lower.pr, commit: lowerHead, passed: true, machine: "box", at: "2026-10-25T11:00:00Z", landed: false, ...onEnd ? { onEnd: true } : {}, agentGaps, seenGaps: [] })}\n`);
 
 const githubFile = (pr: Checkout, name: string) => join(pr.repository, "../github", name);
 

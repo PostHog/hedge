@@ -818,10 +818,9 @@ export async function recordGap(home: string, identity: ProofIdentity, kind: str
   const path = gapPath(home, identity, gapKind(kind));
   if (!reason.trim()) throw new Error("A gap needs the reason the proof could not run");
   const earlier = await readJson<Gap | undefined>(path, undefined);
-  const sameJudge = kind === "judge" && earlier?.commit === identity.commit;
-  const gap: Gap = { commit: identity.commit, reason, recordedAt: sameJudge ? earlier.recordedAt : now.toISOString() };
+  const gap: Gap = { commit: identity.commit, reason, recordedAt: now.toISOString() };
   await writeJson(path, gap);
-  return gap;
+  return { gap, replaced: earlier !== undefined };
 }
 
 async function agentInstructions(home: string) {
@@ -969,7 +968,6 @@ function cardAccepts(ledger: DecisionState[], identity: ProofIdentity, kind: str
 
 async function gapAcceptance(weigh: Weigh, gap: Gap | undefined, kind: GapKind): Promise<Weighed> {
   const { home, identity, now, decisions, tier, unread, ci } = weigh;
-  if (gap?.acceptance) return { acceptance: { by: "the user", line: `accepted ("${gap.acceptance.instruction}")` } };
   const afterGap = (decision: DecisionState) => kind !== "judge" || !gap || decision.at >= gap.recordedAt;
   const ledger = (Array.isArray(decisions) ? decisions : []).filter(afterGap).filter((decision) => !gap || namesRecord(decision, kind, gap));
   const accepted = (decision: DecisionState, by: Acceptance["by"]): Weighed => ({
@@ -996,7 +994,7 @@ const countedGap = (weighed: Weighed) => ({ condition: weighed.condition, ...lap
 const notAccepted = (decisions: Decisions, { lapsed }: Weighed) => lapsed ? `not accepted (🤖 decision ${lapsed.id} lapsed: ${lapsed.reason})` : Array.isArray(decisions) ? "not accepted" : `not accepted: the decision ledger cannot be read (${decisions.unreachable})`;
 
 export const withoutRecords = (question: string) => question.replace(/ \([0-9a-f]{16}\)(?=(?: and [^?]*)? gaps?\?)/g, "");
-export const acceptsRecord = (question: string, kind: string, gap: Gap) => /^Accept the ([^?]+) gaps?\?/.exec(question)?.[1]!.split(/, | and /).includes(gapRef(kind, gap)) === true;
+export const acceptsRecord = (question: string, kind: string, gap: Gap) => /^accept the ([^?]+) gaps?\?/.exec(normalized(question))?.[1]!.split(/, | and /).includes(gapRef(kind, gap)) === true;
 export const namesRecord = (decision: DecisionState, kind: string, gap: Gap) =>
   decision.class !== "proof-gap" || decision.effect !== "accept" || acceptsRecord(decision.question, kind, gap);
 

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { ledgerPath, type LedgerEvent } from "./decision-ledger.ts";
 import { checkout, cleanFixtures, inMode, reviewHead, type Checkout } from "./proof-testing.ts";
 
@@ -41,7 +41,7 @@ test("a gap recorded again while its card is open needs a new answer, and the re
   expect(replaced).not.toBe(shown);
   pr.clock.now = new Date("2026-10-25T12:03:00Z");
   pr.choose("Accept the gap", shown);
-  await expect(accept(pr)).rejects.toThrow(`was recorded again after the question the user answered. Ask again: "${replaced}"`);
+  await expect(accept(pr)).rejects.toThrow(`a gap recorded again needs a new answer. Ask again: "${replaced}"`);
   const gate = await pr.hedge("gate");
   expect(prodShape(gate.output)).toContain("not accepted");
   pr.choose("Accept the gap", replaced);
@@ -101,4 +101,63 @@ test("one card that names two gap records accepts both, and a record replaced af
   const gate = await pr.hedge("gate");
   expect(prodShape(gate.output)).toContain("accepted by 👤 decision");
   expect(gate.output.split("\n").find((line) => line.startsWith("live-run:"))).toContain("not accepted");
+});
+
+const lastGateAt = (pr: Checkout, head: string) => readFileSync(ledgerPath(pr.home), "utf8").trim().split("\n").map((line) => JSON.parse(line) as LedgerEvent).findLast((event) => event.type === "gate" && event.commit === head);
+
+test("a gap recorded again voids the gate pass that counted the old record", async () => {
+  const pr = await owing();
+  pr.choose("Accept the gap", await gap(pr, "No production read access", 1));
+  await accept(pr);
+  expect((await pr.hedge("gate")).code).toBe(0);
+  const head = await pr.git("rev-parse", "HEAD");
+  expect(lastGateAt(pr, head)).toMatchObject({ passed: true });
+  pr.clock.now = new Date("2026-10-25T12:05:00Z");
+  const again = await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
+  expect(again.output).toContain(`gate: a prod-shape gap recorded again at ${head.slice(0, 7)} voids its gate pass`);
+  expect(lastGateAt(pr, head)).toMatchObject({ passed: false });
+});
+
+test("the card counts whatever its case, spacing or markup, as Hedge's other cards do", async () => {
+  const pr = await owing();
+  const question = await gap(pr, "No production read access", 1);
+  pr.choose("Accept the gap", `**${question.toLowerCase().replace("the ", "the  ")}**`);
+  expect((await accept(pr)).code).toBe(0);
+  expect((await pr.hedge("gate")).code).toBe(0);
+});
+
+test("a plain yes to one card that names two gap records accepts both", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.txt", "new\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--kinds", "prod-shape,live-run");
+  const named = async (kind: string, reason: string) => /Accept the (\S+ \([0-9a-f]{16}\)) gap\?/.exec((await pr.hedge("gap", "--kind", kind, "--reason", reason)).output)![1]!;
+  pr.choose("Yes", `Accept the ${await named("prod-shape", "No production read access")} and ${await named("live-run", "No sandbox")} gaps? ${ref}: no access to either`);
+  expect((await pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", "prod-shape", "--kind", "live-run", "--pr", ref)).code).toBe(0);
+  expect((await pr.hedge("gate")).code).toBe(0);
+});
+
+test("a question that is not the gap card, or only quotes it, accepts no recorded gap", async () => {
+  const pr = await owing();
+  inMode(pr, "full");
+  const question = await gap(pr, "No production read access", 1);
+  const decide = (asked: string) => pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "prod-shape", "--pr", ref, "--question", asked, "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "The change reads no stored rows");
+  await expect(decide(`Skip the prod-shape proof? ${ref}`)).rejects.toThrow("does not name the current gap record");
+  await expect(decide(`The lane asked: ${question}`)).rejects.toThrow("does not name the current gap record");
+});
+
+test("keeping a gap owed needs no current record, so an answer to an older card still keeps it owed", async () => {
+  const pr = await owing();
+  const shown = await gap(pr, "No production read access", 1);
+  await gap(pr, "The sample covers every table", 2);
+  pr.choose("Keep the gap open", shown);
+  expect((await pr.decide("record", "--mark", "👤", "--class", "proof-gap", "--kind", "prod-shape", "--keep-owed", "--pr", ref)).code).toBe(0);
+});
+
+test("a judge gap recorded again at the same head with the same reason is a new record", async () => {
+  const pr = await owing();
+  const judgeCard = async () => /Accept the judge \([0-9a-f]{16}\) gap\?/.exec((await pr.hedge("gap", "--kind", "judge", "--reason", "The judge reads feature.txt as code")).output)![0];
+  const first = await judgeCard();
+  pr.clock.now = new Date("2026-10-25T12:05:00Z");
+  expect(await judgeCard()).not.toBe(first);
 });

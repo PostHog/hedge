@@ -6,7 +6,7 @@ import { ledgerMigrated, migrateLedger } from "./decision-migrate.ts";
 import { decisionLedger } from "./decision-store.ts";
 import { laneSecretLines } from "../../hub/lib/secret-lane-source.ts";
 import { readPullRequest, runIn } from "./pr-ci.ts";
-import { acceptsRecord, currentGap, gapKind, gapQuestion, refuseInstructionQuote, withoutRecords, roundQuestion, runOption, stopOption, usedAnswer } from "./proof.ts";
+import { acceptsRecord, currentGap, gapKind, gapQuestion, gapRef, refuseInstructionQuote, withoutRecords, roundQuestion, runOption, stopOption, usedAnswer } from "./proof.ts";
 import { commandModes, t3Threads, type Modes, type ReadThreads } from "./mode.ts";
 import {
   answerUse, sameThread, askClasses, gateOverride, keepOpenChoice, isTime, keptOpen, keptOpenSince, mergeCardChoice, mergeCardCondition, overrideChoice, covers, decisionLine, fold, isUsers, live, messageKey, namesKind, namesPr, prRef, refText, thisMachine, tierOf,
@@ -411,8 +411,11 @@ async function shownRecords({ class: decisionClass, prs, kinds = [] }: Scope, ke
   const gaps = (await Promise.all(prs.flatMap((ref) => kinds.map(async (kind) => ({ ref, kind, gap: await currentGap(home, ref, kind) })))))
     .flatMap(({ ref, kind, gap }) => gap ? [{ ref, kind, gap }] : []);
   return (question: string) => {
-    const replaced = gaps.find(({ kind, gap }) => !acceptsRecord(question, kind, gap));
-    if (replaced) throw new Error(`The ${replaced.kind} gap of ${refText(replaced.ref)} was recorded again after the question the user answered. Ask again: "${gapQuestion(replaced.ref, replaced.kind, replaced.gap)}"`);
+    const unnamed = gaps.filter(({ kind, gap }) => !acceptsRecord(question, kind, gap));
+    if (!unnamed.length) return;
+    const names = unnamed.map(({ ref, kind, gap }) => `the ${gapRef(kind, gap)} gap of ${refText(ref)}`).join(" and ");
+    const cards = gaps.map(({ ref, kind, gap }) => `"${gapQuestion(ref, kind, gap)}"`).join(" and ");
+    throw new Error(`The question the user answered does not name the current gap record of ${names}: a card accepts only the gap records it names, and a gap recorded again needs a new answer. Ask ${gaps.length === 1 ? "again" : "each card"}: ${cards}`);
   };
 }
 

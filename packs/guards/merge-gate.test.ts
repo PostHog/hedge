@@ -4,7 +4,7 @@ import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { decisionCommand } from "../pull-requests/lib/decision-cli.ts";
-import { localLedger, mergeCardQuestion, type Decision, type LedgerEvent } from "../pull-requests/lib/decision-ledger.ts";
+import { gateEngineVersion, localLedger, mergeCardQuestion, type Decision, type LedgerEvent } from "../pull-requests/lib/decision-ledger.ts";
 import { type Mode, type ReadThreads, type ResolvedMode } from "../pull-requests/lib/mode.ts";
 import type { ModeGrant } from "../pull-requests/lib/decision-ledger.ts";
 import { tempDirs } from "../../src/testing/git.ts";
@@ -476,7 +476,7 @@ const pulls: Record<number, Pull> = {
   6: { head: lower, base: "main", defaultBranch: "main", open: true },
   9: { head, base: "main", defaultBranch: "main", open: true },
 };
-const gatePass = (pr: number, commit: string, passed = true, at = "2026-11-16T08:00:00Z", base = pulls[pr]?.base ?? "main"): LedgerEvent => ({ type: "gate", engineVersion: "gate-v1", base, repository: "Example/Product", pr, commit, passed, machine: "box-2", at });
+const gatePass = (pr: number, commit: string, passed = true, at = "2026-11-16T08:00:00Z", base = pulls[pr]?.base ?? "main"): LedgerEvent => ({ type: "gate", engineVersion: gateEngineVersion, base, repository: "Example/Product", pr, commit, passed, machine: "box-2", at });
 const override = (commit: string, mark: Decision["mark"] = "👤", pr = 9): LedgerEvent => ({
   type: "decide", decision: {
     id: `o-${commit.slice(0, 1)}-${mark}`, at: "2026-11-16T08:00:00Z", class: "merge", mark, question: `Merge example/product#${pr} without a gate pass?`, answer: "Override",
@@ -524,7 +524,7 @@ describe("the gate pass each layer needs", () => {
     expect(await risk(one(9), gate({ ledger: [gatePass(9, head, true, "2026-11-16T08:00:00Z", "layer-1"), gatePass(9, head, true, "2026-11-16T09:00:00Z")] }))).toBeUndefined();
   });
 
-  test.each([undefined, null, 1, "", "gate-v0", "gate-v2", "gate-v1 ", "unknown", true, { version: "gate-v1" }])("a pass from an unrecognized gate engine (%j) cannot authorize a merge", async (engineVersion) => {
+  test.each([undefined, null, 1, "", "gate-v0", "gate-v1", "gate-v3", "gate-v2 ", "unknown", true, { version: "gate-v2" }])("a pass from an unrecognized gate engine (%j) cannot authorize a merge", async (engineVersion) => {
     const pass = { ...gatePass(9, head), engineVersion };
     expect(await risk(one(9), gate({ ledger: [pass] }))).toContain("has not passed");
   });
@@ -729,7 +729,7 @@ describe("the PreToolUse hook", () => {
     });
     const where = (ledger: LedgerEvent[], github = true) => ({ home: homeWith({ "guards.merge-gate-exempt": "own/*" }), env: {}, gate: gate({ ledger, github }), intent: io });
     const merge = (ledger: LedgerEvent[], github = true) => mergeGate(call(merging(9, "own/tooling")), where(ledger, github));
-    const pass = (seenGaps?: string[], agentGaps: string[] | undefined = seenGaps && []): LedgerEvent => ({ type: "gate", engineVersion: "gate-v1", base: "main", repository: "own/tooling", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T07:30:00Z", ...agentGaps ? { agentGaps } : {}, ...seenGaps ? { seenGaps } : {} });
+    const pass = (seenGaps?: string[], agentGaps: string[] | undefined = seenGaps && []): LedgerEvent => ({ type: "gate", engineVersion: gateEngineVersion, base: "main", repository: "own/tooling", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T07:30:00Z", ...agentGaps ? { agentGaps } : {}, ...seenGaps ? { seenGaps } : {} });
     expect((await merge([agentGap("own/tooling")]))?.hookSpecificOutput.permissionDecisionReason).toContain(`an agent accepted proof gaps of own/tooling#9 at ${head.slice(0, 12)} (🤖 d-agent for live-run) itself`);
     expect(await merge([agentGap("own/tooling"), pass(["d-agent"])])).toBeUndefined();
     expect(await merge([agentGap("own/tooling"), pass([])])).toBeDefined();
@@ -764,7 +764,7 @@ describe("the PreToolUse hook", () => {
 
   test("a thread in mode full merges a head with a gap an agent accepted on its own decision, and only in mode full", async () => {
     const gap: LedgerEvent = { type: "decide", decision: { id: "d-agent", at: "2026-11-16T08:00:00Z", class: "proof-gap", mark: "🤖", question: "Accept the live-run gap? example/product#9: no sandbox", answer: "Accept the gap", rejected: "Keep the gap open", reason: "x", scope: { prs: ["example/product#9"], kinds: ["live-run"] }, effect: "accept", where: { thread: "t", machine: "hub" } } };
-    const passed: LedgerEvent = { type: "gate", engineVersion: "gate-v1", base: "main", repository: "example/product", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: ["d-agent"], seenGaps: ["d-agent"] };
+    const passed: LedgerEvent = { type: "gate", engineVersion: gateEngineVersion, base: "main", repository: "example/product", pr: 9, commit: head, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: ["d-agent"], seenGaps: ["d-agent"] };
     const merge = (mode: Mode, exempt = "") => mergeGate(call(merging(9, "example/product")), { home: homeWith({ "guards.merge-gate-exempt": exempt }), env: {}, gate: { ...gate({ ledger: [gap, passed] }), mode: async () => mode }, intent: io });
     expect(await merge("full")).toBeUndefined();
     expect(await merge("full", "example/*")).toBeUndefined();
@@ -823,7 +823,7 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     const tool = async (tool_name: string, tool_input: Record<string, unknown>) => (await mergeGate({ tool_name, tool_input, cwd: "/" }, where))?.hookSpecificOutput.permissionDecisionReason;
     return Object.assign(hook, { home, bin, tool });
   };
-  const pass = (repository: string, pr: number, commit: string, base = "main"): LedgerEvent => ({ type: "gate", engineVersion: "gate-v1", base, repository, pr, commit, passed: true, machine: "box-2", at: "2026-11-16T08:00:00Z" });
+  const pass = (repository: string, pr: number, commit: string, base = "main"): LedgerEvent => ({ type: "gate", engineVersion: gateEngineVersion, base, repository, pr, commit, passed: true, machine: "box-2", at: "2026-11-16T08:00:00Z" });
   const openHead = (branch: string) => `repos/example/product/pulls?state=open&per_page=2&head=example:${branch}`;
   const closedHead = (branch: string) => `repos/example/product/pulls?state=closed&sort=created&direction=desc&per_page=1&head=example:${branch}`;
 
@@ -1250,7 +1250,7 @@ describe("the merge gate reads a thread's grant from the decision ledger alone",
     mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
     writeFileSync(join(home, ".local/state/hedge/settings.json"), "{}");
     const heads: Record<string, string> = { "own/tools": "a".repeat(40), "own/other": "b".repeat(40) };
-    const pass = (repository: string, pr: number) => ({ type: "gate", engineVersion: "gate-v1", base: "main", repository, pr, commit: heads[repository], passed: true, machine: "box", at: t2 });
+    const pass = (repository: string, pr: number) => ({ type: "gate", engineVersion: gateEngineVersion, base: "main", repository, pr, commit: heads[repository], passed: true, machine: "box", at: t2 });
     writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), [row("full", "m1", t1), pass("own/tools", 9), pass("own/other", 7)].map((event) => JSON.stringify(event)).join("\n") + "\n");
     let restarting = false;
     const github = { pull: async (repository: string) => { if (repository === "own/other") restarting = true; return { head: heads[repository]!, base: "main", defaultBranch: "main", open: true }; }, pullFor: async () => undefined };
@@ -1576,7 +1576,7 @@ describe("the merge hook is the one authority for agent merges", () => {
     const everyFull = { "guards.person": "Robin", "pull-requests.mode": "full", "pull-requests.repoModes": "posthog/posthog=full, other/tools=full", "pull-requests.autonomy": "end", "pull-requests.threadMode": "full" };
     const hook = async (repository: string, author: string) => {
       const home = homeIn(everyFull);
-      const pass: LedgerEvent = { type: "gate", engineVersion: "gate-v1", base: "main", repository, pr: 9, commit: head, passed: true, machine: "box-2", at: t0 };
+      const pass: LedgerEvent = { type: "gate", engineVersion: gateEngineVersion, base: "main", repository, pr: 9, commit: head, passed: true, machine: "box-2", at: t0 };
       writeFileSync(join(home, ".local/state/hedge/decisions.jsonl"), [pass, ...recorded].map((event) => JSON.stringify(event)).join("\n") + "\n");
       const bin = fakeGh({
         [`repos/${repository}/pulls/9`]: { head: { sha: head, ref: "feature" }, base: { ref: "main", repo: { default_branch: "main" } }, state: "open", user: { login: author }, labels: [] },

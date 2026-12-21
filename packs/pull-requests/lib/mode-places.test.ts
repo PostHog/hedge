@@ -5,7 +5,7 @@ import { recordSlackStart } from "../../base/lib/slack-started.ts";
 import type { ShellThread } from "../../base/lib/t3/index.ts";
 import { startT3Stub } from "../../../src/integrations/t3/testing.ts";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
-import { fold, ledgerPath, localLedger, sameThread, type LedgerEvent, type ModeGrant, type RepoGrant } from "./decision-ledger.ts";
+import { fold, gateEngineVersion, ledgerPath, localLedger, sameThread, type LedgerEvent, type ModeGrant, type RepoGrant } from "./decision-ledger.ts";
 import { modeCommand } from "./mode-cli.ts";
 import { modeQuestion, type Mode } from "./mode.ts";
 import type { ThreadWord } from "./proof-answers.ts";
@@ -41,7 +41,7 @@ const agentGap = ({ repository, pr }: Target): LedgerEvent => ({
     scope: { prs: [`${repository}#${pr}`], kinds: ["live-run"] }, effect: "accept", where: { thread: "thread-1", machine: "box" },
   },
 });
-const onEndPass = ({ repository, pr }: Target, commit: string): LedgerEvent => ({ type: "gate", engineVersion: "gate-v1", base: "main", repository, pr, commit, passed: true, machine: "box", at, onEnd: true, agentGaps: [`d-agent-${pr}`], seenGaps: [`d-agent-${pr}`] });
+const onEndPass = ({ repository, pr }: Target, commit: string): LedgerEvent => ({ type: "gate", engineVersion: gateEngineVersion, base: "main", repository, pr, commit, passed: true, machine: "box", at, onEnd: true, agentGaps: [`d-agent-${pr}`], seenGaps: [`d-agent-${pr}`] });
 
 async function spendToCeiling(pr: Checkout, targets: Target[], commits: string[]) {
   if (!targets.length) return;
@@ -343,7 +343,7 @@ describe("an unread decision ledger in the merge hook", () => {
 
   test("on the target path, mode supervised holds a gap an agent accepted in mode auto", async () => {
     const place = await machine({ passes: [], events: [agentGap(product)] });
-    appendFileSync(ledgerPath(place.pr.home), `${JSON.stringify({ type: "gate", engineVersion: "gate-v1", base: "main", repository: product.repository, pr: product.pr, commit: place.head, passed: true, machine: "box", at, agentGaps: ["d-agent-42"], seenGaps: ["d-agent-42"] })}\n`);
+    appendFileSync(ledgerPath(place.pr.home), `${JSON.stringify({ type: "gate", engineVersion: gateEngineVersion, base: "main", repository: product.repository, pr: product.pr, commit: place.head, passed: true, machine: "box", at, agentGaps: ["d-agent-42"], seenGaps: ["d-agent-42"] })}\n`);
     expect(await hookSays(place)).toBe(heldAt(product, place.head));
   });
 });
