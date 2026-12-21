@@ -161,4 +161,4 @@ export function verifiedFindings({ verdicts, blockers, notes }: VerifyAnswer, fi
 }
 
 export const unreadableFindings = (cause: string, fixes: SubmittedFix[]) =>
-  stored(fixes.map(({ id }) => ({ id, open: unreadable })), fixes, [`- blocker | verify | ${unreadable} (${cause}) | the next read reads this delta again; at the cap only the user's --override runs it`], []);
+  stored(fixes.map(({ id }) => ({ id, open: unreadable })), fixes, [`- blocker | verify | ${unreadable} (${cause}) | this read does not spend a budget slot. Run the review again for this delta`], []);
