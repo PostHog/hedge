@@ -3,10 +3,12 @@ it is wrong and find how it breaks.
 
 - Trace one concrete input through each new branch. Look for results that are
   wrong but silent.
-- Boundaries: empty, single, huge, malformed, malicious, duplicate, and
+- Boundaries: empty, single, huge, invalid, malformed, duplicate and
   off-by-one inputs.
-- For a changed guard, scrubber or parser, list its bypass classes. Report
-  each class the code lets through, with the input.
+- For a changed guard, scrubber or parser, check accepted and rejected
+  cases beyond the fixtures. Derive boundary examples from the contract
+  independently of the tests. Compare results, redactions and side effects
+  with the expected behavior.
 - Data mapping between layers, type coercions, and state mutations.
 - Queries: join and filter conditions, aggregation, deterministic ordering,
   transaction boundaries.
