@@ -80,7 +80,7 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect(existsSync(rule)).toBe(false);
   });
 
-  test("an expired GitHub login goes through setup sign-in before loading updates", async () => {
+  test.each(["ssh", "https"])("an expired GitHub login goes through setup sign-in before loading updates (%s)", async (transport) => {
     const home = temp.make("home-");
     const args = ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"];
     expect((await teamSetup(home, args)).code).toBe(0);
@@ -90,6 +90,7 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     box.machine.exec = async (cmd, options) => {
       if (cmd.join(" ") === "gh auth setup-git") expired = false;
       if (expired && cmd.join(" ") === "gh api user --jq .login") return { code: 1, output: "Sign in", stdout: "" };
+      if (expired && transport === "https" && cmd.includes("fetch")) return { code: 1, output: "fatal: Authentication failed", stdout: "" };
       return exec(cmd, options);
     };
     const result = await hedgeSetup(home, args, [], box, teamSource({ profileOrg: "acme" }));

@@ -76,9 +76,9 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   if (machine.profileDir) {
     const verified = await protectConfiguredProfile(box, machine.profileDir, flags.set[ownerSetting]);
     const unreached = await fetchOrigin(box, options.home, machine.profileDir);
-    if (unreached !== undefined) terminal.print(`  · Your profile's origin could not be reached (${unreached}). Setup goes on with the copy in ${machine.profileDir}.`);
-    else if (verified) await fastForward(box, machine.profileDir);
-    else needsLogin = true;
+    if (!verified && (unreached === undefined || /authentication failed|could not read (username|password)|invalid credentials/i.test(unreached))) needsLogin = true;
+    else if (unreached !== undefined) terminal.print(`  · Your profile's origin could not be reached (${unreached}). Setup goes on with the copy in ${machine.profileDir}.`);
+    else await fastForward(box, machine.profileDir);
     refuseLinks(machine.profileDir, `Your profile in ${machine.profileDir}`);
   }
   const savedProfile = machine.profileDir ? await loadProfile(machine.profileDir) : undefined;
