@@ -921,6 +921,13 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     expect(await fromCodex(temp.make("launch-"), launch, "../base/hooks/slack-merge.ts")).toBe("");
   });
 
+  test.each(["t3_thread_launch", "create_threads", "t3_thread_send"])("Codex preserves Slack review for %s", tool => withCodex(async ({ home }) => {
+    const call = { ...codexCall, tool_name: "mcp__t3_code__" + tool, tool_input: { threadId: "unrelated" } };
+    expect(await fromCodex(home, call, "../base/hooks/slack-merge.ts")).toBe("");
+    await recordSlackStart(home, "t");
+    expect(await fromCodex(home, call, "../base/hooks/slack-merge.ts")).toContain("Keep Slack work");
+  }));
+
   test.each(["turn", "stale"])("Codex merge cards still check the question with turn %s", turn_id => withCodex(async where => {
     const question = { question: "Merge example/product#9?", options: ["Merge", "Keep it open"] };
     const card = { ...codexCall, turn_id, tool_name: "request_user_input", tool_input: { questions: [question] } };
