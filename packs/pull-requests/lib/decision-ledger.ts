@@ -221,9 +221,8 @@ export function keptOwed(decisions: DecisionState[], ref: PrRef, kind: string) {
 
 export type Tier = "critical" | "non-critical" | "ungraded";
 
-const riskCalloutPattern = /<!--\s*merge-risk\s*-->([\s\S]*?)<!--\s*\/merge-risk\s*-->/;
-export const riskCalloutOf = (body: string) => riskCalloutPattern.exec(body)?.[1];
-export const withoutRiskCallout = (body: string) => body.replace(new RegExp(riskCalloutPattern.source, "g"), "").replace(/\n{3,}/g, "\n\n").trim();
+export const riskCalloutOf = (body: string) => /<!--\s*merge-risk\s*-->([\s\S]*?)<!--\s*\/merge-risk\s*-->/.exec(body)?.[1];
+export const withoutRiskCallout = (body: string) => body.replace(/<!--\s*merge-risk\s*-->[\s\S]*?<!--\s*\/merge-risk\s*-->/g, "").replace(/\n{3,}/g, "\n\n").trim();
 
 const rollbackCostHigh = /^[\s>*-]*Rollback cost\s*\**\s*:[^\w\n]*high\b/im;
 const oneWayDoorBullet = /^[\s>]*[-*]\s*\**one-way door\**\s*:/im;

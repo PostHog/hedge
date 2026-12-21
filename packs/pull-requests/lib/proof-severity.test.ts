@@ -30,6 +30,7 @@ test("the anti-overengineering lens receives the PR description without its merg
   const body = "Adds the greeting.\n\n<!-- merge-risk -->\n**Merge risk: low**\n\n**Tier:** non-critical\n<!-- /merge-risk -->\n\nKeeps the footer.";
   const prompt = lensBrief({ ...panelLenses.get("anti-overengineering")!, name: "anti-overengineering", row: reviewRow, security: false, knowledge: "" }, { ...brief, body });
 
+  expect(prompt).toContain("Context (every lens except Design):");
   expect(prompt).toContain("PR description: Adds the greeting.\n\nKeeps the footer.");
   expect(prompt).not.toContain("Merge risk: low");
   expect(prompt).not.toContain("Tier:");
