@@ -55,6 +55,7 @@ async function spentOnBlocker(mode: "full" | "auto", last = blocker("greet 1"), 
   await pr.commit("feature.ts", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   const reviewer = fakeModel(pr, "REVIEWER", major("greet").replace("COVERED: feature.ts", "COVERED: feature.ts, removed.test.ts"));
+  pr.env.HEDGE_PROOF_REVIEWER_MODEL = "panel-reviewer";
   await pr.hedge("review");
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
   await respond(pr, "1", "fixed: the greeting names the member");
@@ -252,8 +253,9 @@ test("a dated first closing reviewer can appear on the receipt", async () => {
   pr.env.HEDGE_MODELS = pr.env.HEDGE_MODELS!.replace('"review-model"', '"review-model-20250929"');
   reviewer.answer("VERIFIED feature.test.ts");
   expect((await pr.hedge(...next)).code).toBe(0);
-  expect((await pr.hedge("receipt")).code).toBe(0);
-  expect(pr.githubBody()).toContain("review-model-20250929");
+  const receipt = await pr.hedge("receipt");
+  expect(receipt.code, receipt.output).toBe(0);
+  expect(pr.githubBody()).toContain("review-model-20250929, review-codex-model");
 });
 
 test("a bot finding cannot open a closing read over an unanswered major", async () => {
