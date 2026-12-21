@@ -208,11 +208,15 @@ async function locate(machine: Machine, home: string, packs: PackManifest[], pic
   return { gh, login, exists, name, org, team, dir, found, personal };
 }
 
-async function lookUp(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string) {
+async function lookUp(machine: Machine, home: string, packs: PackManifest[], picked: string[], current?: string, choice?: unknown) {
   const located = await locate(machine, home, packs, picked, current);
   const { found, personal, login, dir } = located;
   if (found && !same(found, personal)) await requirePrivate(machine, found);
-  if (found) await checkout(machine, home, dir, found, await orgProfile(machine, found, login));
+  if (found) {
+    if (choice === "own") refuseOtherOwner(found, true, choice, login, located.org, dir);
+    if (existsSync(join(dir, ".git"))) await refuseOtherClone(machine, dir, found);
+    await checkout(machine, home, dir, found, await profilePolicy(machine, dir, found, login));
+  }
   const movable = found !== undefined && same(owner(found), login) && !found.toLowerCase().endsWith(`/${legacyProfileRepoName}`);
   return { ...located, movable };
 }
@@ -228,14 +232,14 @@ const owner = (repo: string) => repo.split("/")[0]!;
 
 const same = (a: string | undefined, b: string | undefined) => a !== undefined && b !== undefined && a.toLowerCase() === b.toLowerCase();
 
-export async function existingProfile(machine: Machine, home: string, packs: PackManifest[], picked: string[]): Promise<Profile | undefined> {
-  const { found, dir } = await lookUp(machine, home, packs, picked);
+export async function existingProfile(machine: Machine, home: string, packs: PackManifest[], picked: string[], choice?: unknown): Promise<Profile | undefined> {
+  const { found, dir } = await lookUp(machine, home, packs, picked, undefined, choice);
   return found && existsSync(profileFile(dir)) ? loadProfile(dir) : undefined;
 }
 
 async function makeProfile(context: ProfileContext): Promise<void> {
   const { terminal, machine, home, draft } = context;
-  const { gh, login, exists, name, org, team, dir, found, movable } = await lookUp(machine, home, context.packs(), draft.packs ?? [], context.current);
+  const { gh, login, exists, name, org, team, dir, found, movable } = await lookUp(machine, home, context.packs(), draft.packs ?? [], context.current, draft.settings?.[ownerSetting]);
   const create = (repo: string) => machine.exec(["gh", "repo", "create", repo, "--private", "--description", "My Hedge profile"]);
   const saved = found ? savedSettings(dir) : {};
   const owned = { ...saved, ...draft.settings }[ownerSetting];
@@ -313,7 +317,7 @@ async function makeProfile(context: ProfileContext): Promise<void> {
 }
 
 async function adoptProfile({ terminal, machine, home, adopted, packs }: ProfileContext, repo: string, dir: string, login: string): Promise<void> {
-  const branch = await orgProfile(machine, repo, login);
+  const branch = await profilePolicy(machine, dir, repo, login);
   const fresh = !existsSync(dir);
   let target: PushTarget;
   try {
@@ -521,11 +525,20 @@ async function checkBranch(machine: Machine, dir: string, repo: string, protecte
   if (target.remoteRef.replace(/^refs\/heads\//, "") !== protectedBranch) throw new Error(`Use the protected branch ${protectedBranch} of ${repo} for your profile.`);
 }
 
-export async function protectConfiguredProfile(machine: Machine, dir: string) {
+async function profilePolicy(machine: Machine, dir: string, repo: string, login: string) {
+  if (same(owner(repo), login)) return;
+  const tracked = existsSync(join(dir, ".git")) ? (await saveTarget(machine, dir)).remoteRef.replace(/^refs\/heads\//, "") : undefined;
+  return orgProfile(machine, repo, login, false, tracked);
+}
+
+export async function protectConfiguredProfile(machine: Machine, dir: string, choice?: string) {
   const repo = await githubOrigin(machine, dir);
-  if (!repo) return;
-  const login = await github(machine).login();
-  await checkBranch(machine, dir, repo, await orgProfile(machine, repo, login));
+  if (!repo) return true;
+  const login = await github(machine).login().catch(() => undefined);
+  if (!login) return false;
+  if (choice === "own") refuseOtherOwner(repo, true, choice, login, owner(repo), dir);
+  await profilePolicy(machine, dir, repo, login);
+  return true;
 }
 
 async function checkout(machine: Machine, home: string, dir: string, repo: string, protectedBranch?: string) {

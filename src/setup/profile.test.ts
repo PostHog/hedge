@@ -1086,12 +1086,15 @@ describe("hedge setup with a profile repo typed as owner/name", () => {
   ])("stops on a linked $name in a profile it finds by its usual name, before it reads or writes through the link", async ({ file }) => {
     const home = temp.make("home-");
     await seededRepo(home, "acme/nora-hedge", { answers: file === "hedge.json" ? "answers.json" : "hedge.json", also: (clone) => (file === "hedge.json" && rmSync(join(clone, "hedge.json"), { force: true }), symlinkSync("../../outside-the-profile", join(clone, file))) });
+    const rule = join(githubRepo(home, "acme/nora-hedge"), "protection.json");
+    rmSync(rule, { force: true });
     mkdirSync(join(outside(home), ".."), { recursive: true });
     writeFileSync(outside(home), "not a profile\n");
 
     const result = await teamSetup(home, starter, ["", ""]);
 
     expect(result.code).toBe(1);
+    expect(existsSync(rule)).toBe(false);
     expect(result.output).toContain(`hedge: acme/nora-hedge holds ${file} as a link.`);
     expect(readFileSync(outside(home), "utf8")).toBe("not a profile\n");
     expect(await remoteLog(home, "acme/nora-hedge")).toBe("My profile");

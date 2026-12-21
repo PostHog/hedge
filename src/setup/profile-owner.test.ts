@@ -55,7 +55,49 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect(existsSync(join(bare, "protection.json"))).toBe(false);
   });
 
-  test.each(["unprotected", "another creator", "extra writer"])("leaves an org profile untouched before reading its answers (%s)", async (reason) => {
+  test("resumes an interrupted creation of an empty owner profile", async () => {
+    const home = temp.make("home-");
+    const bare = githubRepo(home, "acme/nora-hedge");
+    await spawnGit(home, "init", "-q", "--bare", "-b", "main", bare);
+    const result = await teamSetup(home, ["--non-interactive", ...starter, "--set", "base.profileOwner=org"]);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(readFileSync(join(bare, "protection.json"), "utf8"))).toMatchObject({
+      pattern: "main", restrictsPushes: true, blocksCreations: true, isAdminEnforced: true,
+      requiresApprovingReviews: false, allowsForcePushes: false, allowsDeletions: false,
+      pushAllowances: { totalCount: 1, nodes: [{ actor: { id: "owner" } }] },
+    });
+  });
+
+  test.each(["own", "branch"])("does not change protection when setup rejects the selected %s", async (choice) => {
+    const home = temp.make("home-");
+    const args = ["--chat", ...starter, "--devbox", "skip"];
+    expect((await teamSetup(home, [...args, "--set", "base.profileOwner=org"])).code).toBe(0);
+    const rule = join(githubRepo(home, "acme/nora-hedge"), "protection.json");
+    rmSync(rule);
+    if (choice === "branch") await spawnGit(profilePath(home), "config", "branch.main.merge", "refs/heads/other");
+    const result = await teamSetup(home, [...args, "--set", `base.profileOwner=${choice === "own" ? "own" : "org"}`]);
+    expect(result.code).toBe(1);
+    expect(existsSync(rule)).toBe(false);
+  });
+
+  test("an expired GitHub login goes through setup sign-in before loading updates", async () => {
+    const home = temp.make("home-");
+    const args = ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"];
+    expect((await teamSetup(home, args)).code).toBe(0);
+    const box = fakeMachine(home, {}, { org: true });
+    const exec = box.machine.exec;
+    let expired = true;
+    box.machine.exec = async (cmd, options) => {
+      if (cmd.join(" ") === "gh auth setup-git") expired = false;
+      if (expired && cmd.join(" ") === "gh api user --jq .login") return { code: 1, output: "Sign in", stdout: "" };
+      return exec(cmd, options);
+    };
+    const result = await hedgeSetup(home, args, [], box, teamSource({ profileOrg: "acme" }));
+    expect(result.code).toBe(0);
+    expect(expired).toBe(false);
+  });
+
+  test.each(["another creator", "extra writer"])("leaves an org profile untouched before reading its answers (%s)", async (reason) => {
     const home = temp.make("home-");
     const repo = githubRepo(home, "acme/nora-hedge");
     await spawnGit(home, "init", "-q", "--bare", "-b", "main", repo);
@@ -103,7 +145,7 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
 
     const rerun = await teamSetup(home, ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=own"]);
     expect(rerun.code).toBe(1);
-    expect(rerun.output).toContain("GitHub could not read branch protection for acme/nora-hedge");
+    expect(rerun.output).toContain("acme/nora-hedge is not in your own account");
     expect(existsSync(githubRepo(home, "nora/nora-hedge"))).toBe(false);
   });
 

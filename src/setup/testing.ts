@@ -441,9 +441,10 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
       if (line === "gh api graphql --input -") {
         const { query, variables } = JSON.parse(run.input!);
         if (query.startsWith("mutation")) {
-          const repo = variables.repo;
-          if (variables.user !== "owner" || !existsSync(githubRepo(home, repo))) return result(false, "Not Found");
-          protectRepo(home, repo);
+          const { repositoryId: repo, pushActorIds, ...settings } = variables.input;
+          if (!existsSync(githubRepo(home, repo))) return result(false, "Not Found");
+          const pushAllowances = { totalCount: pushActorIds.length, nodes: pushActorIds.map((id: string) => ({ actor: { id } })) };
+          writeFileSync(join(githubRepo(home, repo), "protection.json"), JSON.stringify({ ...settings, creator: { login: "nora" }, pushAllowances }));
           return result(true, JSON.stringify({ data: { createBranchProtectionRule: { branchProtectionRule: { id: "rule" } } } }));
         }
         const repo = `${variables.owner}/${variables.name}`;
@@ -454,9 +455,14 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
         const name = readFileSync(join(bare, "HEAD"), "utf8").trim().replace("ref: refs/heads/", "");
         const isEmpty = !existsSync(join(bare, "refs/heads", name));
         const signer = existsSync(join(bare, "signer")) ? readFileSync(join(bare, "signer"), "utf8") : "owner";
+        const listing = isEmpty ? "" : (await realGit(home, ["--git-dir", bare, "ls-tree", "HEAD"])).output.trim();
+        const entries = listing.split("\n").filter(Boolean).map((line) => {
+          const [mode, type] = line.split(" ");
+          return { mode: parseInt(mode!, 8), type, name: line.split("\t")[1] };
+        });
         const repository = { id: repo, nameWithOwner: repo, visibility: "PRIVATE", viewerPermission: "ADMIN", isEmpty,
           defaultBranchRef: isEmpty ? null : { name, branchProtectionRule: nodes[0] ?? null, target: {
-            oid: readFileSync(join(bare, "refs/heads", name), "utf8").trim(), tree: { entries: [{ name: variables.name.startsWith("fleet-profile-") ? "fleet.json" : "hedge.json", type: "blob" }] },
+            oid: readFileSync(join(bare, "refs/heads", name), "utf8").trim(), tree: { entries },
             signature: signer === "unsigned" ? null : { isValid: true, signer: { id: signer } },
           } }, branchProtectionRules: { totalCount: nodes.length, nodes } };
         return result(true, JSON.stringify({ data: { viewer: { id: "owner", login: "nora" }, repository } }));

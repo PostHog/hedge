@@ -17,7 +17,7 @@ import { devboxQuestion, devboxSteps, hubSteps, overSsh, profileForBox, type Dev
 import { preflight } from "./preflight.ts";
 import { doneScreen, finalCheck, firstPrompt, repoName, runsByItself } from "./done.ts";
 import { readTimings, usableSeconds } from "../commands/triage-record.ts";
-import { existingProfile, fetchOrigin, profileSteps, protectConfiguredProfile, refuseLinks, saveSettings, takeFetched } from "./profile.ts";
+import { existingProfile, fetchOrigin, ownerSetting, profileSteps, protectConfiguredProfile, refuseLinks, saveSettings, takeFetched } from "./profile.ts";
 import { runSteps, type Step } from "./runner.ts";
 import { chatgptSignIn, claudeSignIn, githubSignIn, memberSources, teamSources } from "./signins.ts";
 import { Stopped, type Terminal } from "./terminal.ts";
@@ -64,16 +64,22 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   let waits = 0;
   const terminal: Terminal = { ...options.terminal, ask: (prompt) => (waits++, options.terminal.ask(prompt)) };
   let flags: SetupFlags;
+  try { flags = parseSetupFlags(args); } catch (error) {
+    if (!(error instanceof FlagError)) throw error;
+    terminal.print(`hedge setup: ${error.message}`);
+    return 2;
+  }
   const machine: KnownMachine = thisMachine(await loadMachine(options.home), options.platform, options.env ?? process.env);
   const unfinished = Boolean(machine.setup?.done.length) && !checked(machine.setup?.done);
   const box: Machine = { ...realMachine, ...options.machine };
+  const needsLogin = machine.profileDir && !(await protectConfiguredProfile(box, machine.profileDir, flags.set[ownerSetting]));
   if (machine.profileDir) {
-    await protectConfiguredProfile(box, machine.profileDir);
-    await fastForward(box, options.home, machine.profileDir, terminal.print);
+    if (!needsLogin) await fastForward(box, options.home, machine.profileDir, terminal.print);
     refuseLinks(machine.profileDir, `Your profile in ${machine.profileDir}`);
   }
   const savedProfile = machine.profileDir ? await loadProfile(machine.profileDir) : undefined;
   const progress = { done: (machine.setup?.done ?? []).filter((id) => id !== consentStepId), draft: savedProfile ? profileDraft(savedProfile) : withInferred(machine.setup ?? { done: [] }) };
+  if (needsLogin) progress.done = reopen(progress.done, ["github"]);
   const profileSource = machine.profileDir ? await anchoredProfileSource(machine.profileSource, machine.profileDir) : machine.profileSource;
   if (profileSource) machine.profileSource = profileSource;
   const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft, profileSource), options.home);
@@ -91,7 +97,6 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     }
   }
   try {
-    flags = parseSetupFlags(args);
     const saved = progress.draft;
     const picked = picksFrom(flags, catalog, saved);
     const fromFlags = settingsFrom(flags, catalog);
@@ -144,6 +149,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   };
   const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
   const addTeamSources = async () => {
+    if (needsLogin && machine.profileDir && !(await protectConfiguredProfile(box, machine.profileDir, flags.set[ownerSetting]))) throw new Error("GitHub could not verify the profile account. Run hedge setup again.");
     for (const ref of await memberSources(box)) {
       if (catalog.sources.some((source) => source.ref.name === ref.name)) continue;
       const fetched = await fetchTeam(ref);
@@ -164,7 +170,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
     if (Object.keys(fromFlags).length) await context.answer(answered(progress.draft, fromFlags));
   };
   const startFromExisting = async () => {
-    const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks);
+    const existing = await existingProfile(box, options.home, catalog.packs.map((pack) => pack.manifest), progress.draft.packs ?? catalog.teamPacks, flags.set[ownerSetting]);
     if (!existing) return;
     const saved = profileDraft(existing);
     const sources = [...existing.sources, ...(progress.draft.sources ?? []).filter((ref) => !existing.sources.some((kept) => kept.name === ref.name))];
