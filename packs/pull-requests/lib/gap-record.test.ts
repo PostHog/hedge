@@ -130,6 +130,22 @@ test("the first gap of a kind also voids the gate pass, though no earlier gap fi
   expect(lastGateAt(pr, head)).toMatchObject({ passed: false });
 });
 
+test("a gap voids the passes of its own PR, whatever the case of the repository, and leaves other PRs' passes alone", async () => {
+  const pr = await owing();
+  const at = "2026-10-25T11:00:00.000Z";
+  const pass = (repository: string, number: number, commit: string) => JSON.stringify({ type: "gate", repository, pr: number, commit, passed: true, machine: "other", at, engineVersion: "gate-v2" });
+  appendFileSync(ledgerPath(pr.home), `${pass("Example/Product", 42, "a".repeat(40))}\n${pass("example/product", 43, "b".repeat(40))}\n`);
+  const recorded = await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
+  expect(recorded.output).toContain("voids its gate pass");
+  expect(lastGateAt(pr, "a".repeat(40))).toMatchObject({ passed: false });
+  expect(lastGateAt(pr, "b".repeat(40))).toMatchObject({ passed: true });
+});
+
+test("a gap with no gate pass to void says nothing about one", async () => {
+  const pr = await owing();
+  expect((await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access")).output).not.toContain("voids its gate pass");
+});
+
 test("the card counts whatever its case, spacing or markup, as Hedge's other cards do", async () => {
   const pr = await owing();
   const question = await gap(pr, "No production read access", 1);

@@ -203,6 +203,26 @@ test("on end, the gap prompt follows the gate when the user accepts a gap and la
   expect((await pr.hedge("gate")).output).not.toContain("accepted by 👤 decision");
 });
 
+test("a judge gap recorded again keeps the user's keep-owed at the gate, so an agent's acceptance of the new record does not pass it", async () => {
+  const pr = await checkout();
+  decideAtEnd(pr);
+  pr.pullRequestState({ body: graded("non-critical") });
+  await pr.commit("feature.txt", "greet new members\n");
+  await reviewHead(pr);
+  await pr.hedge("require", "--none", "--reason", "Docs only");
+  fakeModel(pr, "JUDGE", verdict({ owed: { verdict: "fail", reason: "feature.txt is code, not docs", citations: ["feature.txt"] } }));
+  await pr.hedge("gap", "--kind", "judge", "--reason", "The judge reads feature.txt as code");
+  pr.chooseGap("judge", "The judge reads feature.txt as code", "Keep the gap open");
+  expect((await acceptGap(pr, "judge", "--keep-owed")).code).toBe(0);
+
+  pr.clock.now = new Date("2026-10-25T12:30:00Z");
+  await pr.hedge("gap", "--kind", "judge", "--reason", "The judge reads feature.txt as code");
+  await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "judge", "--pr", "example/product#42", "--question", gapCard(pr.home, "judge", "The judge reads feature.txt as code"), "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "Docs only").catch(() => undefined);
+  const gate = await pr.hedge("gate");
+  expect(gate.code).not.toBe(0);
+  expect(gate.output).toContain("The judge reads feature.txt as code. Ask the user with your question tool");
+});
+
 test("on ask, a gap reads no merge-risk grade from GitHub", async () => {
   const pr = await checkout();
   pr.pullRequestState({ body: graded("non-critical"), unreadable: "stalled" });

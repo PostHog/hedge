@@ -490,8 +490,7 @@ command instead, unless the PR is ungraded or the user keeps the gap owed.`,
       const { mode } = await context.modes(identity().repository);
       const gap = await recordGap(context.home, identity(), kind, reason, context.now?.());
       context.print(JSON.stringify(gap));
-      await voidPassedGates(identity(), context, ledgerOf(context));
-      context.print(`gate: a ${kind} gap recorded at ${identity().commit.slice(0, 7)} voids its gate pass. Run hedge proof gate and hedge proof receipt again`);
+      if (await voidPassedGates(identity(), context, ledgerOf(context))) context.print(`gate: a ${kind} gap recorded at ${identity().commit.slice(0, 7)} voids its gate pass. Run hedge proof gate and hedge proof receipt again`);
       const autonomy = autonomyOf(mode, () => gradeAt(identity(), context));
       const decisions = autonomy === "end" ? await readDecisions(ledgerOf(context)) : [];
       const read = Array.isArray(decisions) ? decisions : undefined;
@@ -941,19 +940,14 @@ async function withLevelLock<T>(reviews: string, head: ProofIdentity, context: C
   return withRoundLock(reviews, lock, () => withRoundLock(level, lock, step));
 }
 
-function voidGatePasses(head: ProofIdentity, context: CommandContext, ledger: Ledger) {
-  const pushed = readPullRequest(head, context.run).head;
-  const at = (context.now?.() ?? new Date()).toISOString();
-  return appendHeard(ledger, ...[...new Set([head.commit, ...isCommitSha(pushed) ? [pushed] : []])].map((commit) => ({ type: "gate" as const, repository: head.repository, pr: head.pr, commit, passed: false, machine: thisMachine(context.env), at })));
-}
-
 async function voidPassedGates(head: ProofIdentity, context: CommandContext, ledger: Ledger) {
   const passed = new Map<string, boolean>();
   for (const event of await ledger.read()) if (event.type === "gate" && event.repository.toLowerCase() === head.repository.toLowerCase() && event.pr === head.pr) passed.set(event.commit, event.passed);
   const commits = [...passed].filter(([, pass]) => pass).map(([commit]) => commit);
-  if (!commits.length) return;
+  if (!commits.length) return false;
   const at = (context.now?.() ?? new Date()).toISOString();
-  return appendHeard(ledger, ...commits.map((commit) => ({ type: "gate" as const, repository: head.repository, pr: head.pr, commit, passed: false, machine: thisMachine(context.env), at })));
+  await appendHeard(ledger, ...commits.map((commit) => ({ type: "gate" as const, repository: head.repository, pr: head.pr, commit, passed: false, machine: thisMachine(context.env), at })));
+  return true;
 }
 
 async function setLevel(head: ProofIdentity, words: string[], options: Map<string, string>, context: CommandContext) {
@@ -967,9 +961,14 @@ async function setLevel(head: ProofIdentity, words: string[], options: Map<strin
     if (before.pinned) throw new Error(`The review level of ${refText(head)} is pinned at ${before.level} by its first read. A level set, a regrade or a voided level decision changes nothing on this PR; a level is set before the first read`);
     const ledger = ledgerOf(context);
     const decided = await levelDecision(head, level, before.level, options, context, ledger);
-    await voidGatePasses(head, context, ledger);
+    const voidPasses = () => {
+      const pushed = readPullRequest(head, context.run).head;
+      const at = (context.now?.() ?? new Date()).toISOString();
+      return appendHeard(ledger, ...[...new Set([head.commit, ...isCommitSha(pushed) ? [pushed] : []])].map((commit) => ({ type: "gate" as const, repository: head.repository, pr: head.pr, commit, passed: false, machine: thisMachine(context.env), at })));
+    };
+    await voidPasses();
     if (decided) await appendOnce(ledger, decided);
-    await voidGatePasses(head, context, ledger);
+    await voidPasses();
   });
   context.print(levelLine(await levelAt(head, context)));
   context.print(`gate: a level set at ${short(head.commit)} voids its gate pass. Run hedge proof gate and hedge proof receipt again`);
