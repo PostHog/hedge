@@ -25,8 +25,7 @@ export const hedgeHook: Hook = async (provider, readInput, home) => {
     if (send || shellSend || /__(t3_thread_launch|create_threads)$/.test(call.tool_name)) {
       const { startedFromSlack, t3Threads } = await import("../../pull-requests/lib/mode.ts");
       const { hookThread } = await import("../../guards/lib/codex-thread.ts");
-      const at = await hookThread(where).catch(() => undefined);
-      if (!at) return quiet;
+      const at = await hookThread(where);
       const threads = at.threads ?? t3Threads(home);
       if (!await startedFromSlack(home, at.env.T3CODE_THREAD_ID, threads)) return quiet;
       const { threadId, environmentId } = call.tool_input;

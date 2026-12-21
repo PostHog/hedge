@@ -916,9 +916,12 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     expect(await fromCodex(home, codexCall, hook)).toContain("Slack started");
   }));
 
-  test("Codex thread launches do not require a merge identity", async () => {
+  test("Codex without a verified origin can delegate but cannot start a separate thread", async () => {
+    const home = temp.make("launch-");
     const launch = { ...codexCall, tool_name: "mcp__t3_code__t3_thread_launch", tool_input: {}, agent_id: "child" };
-    expect(await fromCodex(temp.make("launch-"), launch, "../base/hooks/slack-merge.ts")).toBe("");
+    const base = "../base/hooks/slack-merge.ts";
+    expect(await fromCodex(home, launch, base)).toContain("Cannot match the Codex session");
+    expect(await fromCodex(home, { ...launch, tool_name: "mcp__t3_code__delegate_task" }, base)).toBe("");
   });
 
   test.each(["t3_thread_launch", "create_threads", "t3_thread_send"])("Codex preserves Slack review for %s", tool => withCodex(async ({ home }) => {
