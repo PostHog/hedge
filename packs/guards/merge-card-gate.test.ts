@@ -372,7 +372,13 @@ test("the merge hook shows and accepts a literal label when underscores would hi
   const shown = `Merge [\`${label}\`](${url}) at ${head}?`;
   expect(await reason(ask(`Merge [${label}](${url}) at ${head}?`), setup)).toContain(`Ask exactly the question "${shown}"`);
   expect(await reason(ask(shown), setup)).toBeUndefined();
-  const stored = [gap(), pass(), card(exact)].map((event) => JSON.parse(JSON.stringify(event).replaceAll("example/product", "example/__product__")));
+  const approval = card(exact.replaceAll("example/product", "Example/__Product__"));
+  const stored = [gap(), pass(), approval].map((event): LedgerEvent => {
+    if (event.type === "gate") return { ...event, repository: "example/__product__" };
+    if (event.type !== "decide") return event;
+    const { decision } = event;
+    return { ...event, decision: { ...decision, scope: { ...decision.scope, prs: [label] } } };
+  });
   const command = `gh pr merge 9 --repo example/__product__ --squash --match-head-commit ${head}`;
   expect(await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { ...where({ ledger: stored }), intent })).toBeUndefined();
 });

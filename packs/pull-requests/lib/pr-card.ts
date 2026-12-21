@@ -1,5 +1,5 @@
 import { answeredCap } from "../../base/lib/t3/index.ts";
-import { normalized, refText, type PrRef } from "./decision-ledger.ts";
+import { normalized, prLink, refText, type PrRef } from "./decision-ledger.ts";
 
 export const cardLabel = (ref: PrRef) => /_.*_/.test(ref.repository) && /(?<![a-z0-9])_|_(?![a-z0-9])/i.test(ref.repository)
   ? "`" + refText(ref) + "`" : refText(ref);
@@ -36,6 +36,12 @@ const levelGrammar = new RegExp(`^(?:which|what) review level (?:does|should) ${
 const roundGrammar = new RegExp(`^run one more review round\\? ${prToken}(?:: .*)?$`);
 
 export type MergeCard = { head: string; held: string[]; gapRefs: string[]; gapKinds: string[] };
+
+export function storedCard(question: string, ref: PrRef) {
+  const label = cardLabel(ref);
+  const text = label === refText(ref) ? question : question.replace(new RegExp(escaped(prLink(ref)), "i"), prLink(ref, label));
+  return mergeCardIn(text, ref);
+}
 
 export function mergeCardIn(question: string, ref: PrRef): MergeCard | undefined {
   const match = mergeGrammar.exec(cardText(question, ref));

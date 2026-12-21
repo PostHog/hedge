@@ -1,6 +1,6 @@
-import { cardLabel, choseOption, mergeCardIn } from "./pr-card.ts";
+import { cardLabel, choseOption, mergeCardIn, storedCard } from "./pr-card.ts";
 import type { ThreadWord } from "./proof-answers.ts";
-import { fold, gateEngineVersion, gateOverride, keepOpenChoice, keptOpen as keepsOpen, latestHold, live, mergeCardChoice, mergeCardCondition, mergeCardQuestion, prLink, prRef, sameThread, type DecisionState, type Env, type GateResult as LedgerGate, type LedgerEvent, type PrRef } from "./decision-ledger.ts";
+import { fold, gateEngineVersion, gateOverride, keepOpenChoice, keptOpen as keepsOpen, latestHold, live, mergeCardChoice, mergeCardCondition, mergeCardQuestion, prRef, sameThread, type DecisionState, type Env, type GateResult as LedgerGate, type LedgerEvent, type PrRef } from "./decision-ledger.ts";
 import { isTextList, latestGateResult, type GateResult } from "./proof.ts";
 import { grantFor, grantOf, noGrant, rememberingThreads, startedFromSlack, threadMode, threadModeOf, type Mode, type ReadThreads, type ResolvedMode, type ThreadMode } from "./mode.ts";
 import { normalized } from "./proof-answers.ts";
@@ -88,7 +88,6 @@ export function heldGapsOf(events: LedgerEvent[], decisions: DecisionState[], re
   return heldGaps(sharedResults(events, layer), decisions, layer, thread);
 }
 
-const storedCard = (question: string, ref: PrRef) => mergeCardIn(question.replace(prLink(ref), prLink(ref, cardLabel(ref))), ref);
 export const isMergeCard = (question: string, ref: PrRef, head: string) => storedCard(question, ref)?.head === head.toLowerCase();
 
 export function mergeCardOf(question: string, ref: PrRef, head: string) {

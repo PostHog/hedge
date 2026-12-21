@@ -1,5 +1,5 @@
 import { heldName, mergeCardOf, mergePrompt } from "./merge-card-question.ts";
-import { cardLabel, choseOption, mergeCardIn } from "./pr-card.ts";
+import { choseOption, mergeCardIn, storedCard } from "./pr-card.ts";
 import { normalized, t3ThreadWords, type HeardAnswer, type ThreadWord, type ThreadWords } from "./proof-answers.ts";
 import { renderReport } from "./decision-report.ts";
 import { ledgerMigrated, migrateLedger } from "./decision-migrate.ts";
@@ -186,7 +186,7 @@ const mergeCardHead = ({ class: decisionClass, kinds, condition }: Scope) => {
 const cardChoices = [mergeCardChoice, keepOpenChoice].flatMap((choice) => [choice, `${choice} (Recommended)`]);
 
 const legacyHold = (question: string, ref: PrRef, head: string) => {
-  const card = mergeCardIn(question.replaceAll(`[${refText(ref)}](`, `[${cardLabel(ref)}](`), ref);
+  const card = storedCard(question, ref);
   return card?.head === head.toLowerCase() && question.trim().toLowerCase().startsWith(`merge [${refText(ref)}](`.toLowerCase()) ? card : undefined;
 };
 
