@@ -9,10 +9,13 @@ import { peerMachine, thisMachine, type Machine } from "../lib/machine.ts";
 
 const coderOf = (here: Machine) => new Coder({ home: homedir(), env: Bun.env, coderUrl: here.settings.coderUrl, template: here.settings.template });
 
+const hubCoder = () => new Coder({ home: homedir(), env: Bun.env, coderUrl: stringSetting("hub.coderUrl"), template: optionalStringSetting("hub.boxTemplate") ?? "" });
 await runCommand(() => boxCommand(Bun.argv.slice(2), {
+  posthog: Bun.env.HEDGE_DEVBOX_OWNER !== "coder",
+  peer: () => peerMachine(),
   machine: () => withoutMacPeers(thisMachine()),
   coder: coderOf,
-  tokens: () => ({ here: withoutMacPeers(peerMachine()), hub: stringSetting("hub.alias"), coder: new Coder({ home: homedir(), env: Bun.env, coderUrl: stringSetting("hub.coderUrl"), template: optionalStringSetting("hub.boxTemplate") ?? "" }) }),
+  tokens: () => ({ here: withoutMacPeers(peerMachine()), hub: stringSetting("hub.alias"), coder: hubCoder() }),
   print: (line) => console.log(line),
   readStdin: () => Bun.stdin.text(),
   hooks: dreamHooks(Bun.env, homedir(), () => coderOf(thisMachine())),

@@ -14,7 +14,7 @@ import { isSlackTs, noAllowTargets, notAfter, notConnected, type RouterWrite } f
 import type { Admission } from "./shared.ts";
 import { SlackRefusal, type SlackApi } from "./slack.ts";
 import { lastWholeReplyOf, repliesAfter, replyCountOf, ThreadTooLong, UnreadableThread, type ReadThread, type ThreadRead } from "./thread-read.ts";
-import { checkTriggerState, finishShortcut, holdShortcut, investigateFirst, markAllowDispatched, markAllowReceipt, markShortcutDispatched, markStartReceipt, markThreadSent, ownerById, pendingShortcutsOf, promptLimit, revokeAllowTokenHash, storedTokenHashesOf, threadSentUpTo, UnsafeTriggerState, wasHandled, type AllowReceipt, type Owner, type PendingShortcut } from "./trigger.ts";
+import { checkTriggerState, finishShortcut, holdShortcut, investigateFirst, markAllowDispatched, markAllowReceipt, markShortcutDispatched, markStartFailed, markThreadSent, ownerById, pendingShortcutsOf, promptLimit, revokeAllowTokenHash, storedTokenHashesOf, threadSentUpTo, UnsafeTriggerState, wasHandled, type AllowReceipt, type Owner, type PendingShortcut } from "./trigger.ts";
 
 export type ThreadRoute = { kind: "local" } | { kind: "node"; node: string } | { kind: "linked"; environmentId: string };
 export type OpenThread = { host: string; route: ThreadRoute; threadId: string; title: string; project: string; status: string; pullRequests: string[]; updatedAt: string; url?: string };
@@ -385,7 +385,7 @@ function threadBlock(owner: string, message: SelectedMessage, context: ThreadCon
 function instructionOf(owner: string, request: ShortcutRequest, message: SelectedMessage, own: boolean) {
   if (request.target === newThreadTarget) {
     const task = request.instruction ? `${owner}'s forwarding note is your task:\n\n${quoted(request.instruction)}` : "Look into what the forwarded message raises.";
-    return `${task}\n\n${investigateFirst(owner)}`;
+    return `${task}\n\n${investigateFirst(owner)} Report here in T3 Code. Do not post or reply in Slack unless ${owner} explicitly asks you to in a later message in this T3 Code thread. The forwarding note does not count as that request.`;
   }
   if (request.instruction) return `${owner}'s instruction (follow this):\n\n${quoted(request.instruction)}`;
   if (own && message.text !== "") return `${owner} wrote the selected message, so it is ${owner}'s instruction (follow this):\n\n${quoted(message.text)}\n\nAsk ${owner} before anything other people see: Slack messages, GitHub comments, pushes, or PRs, unless the message asks for them.`;
@@ -635,37 +635,31 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
       if (prompt === undefined) return await end("sent nothing: the prompt is longer than T3 takes", [{ text: failures.tooLong }]);
       const waiting = pendingShortcutsOf(statePath)[eventId];
       if (!waiting || waiting.dispatched) return log(`${at}: sent nothing: the request no longer waits on this hub`);
-      const note = "omitted" in context ? ` Hedge did not attach the full Slack thread, because ${context.omitted}; the thread can read it with slack_read_thread.` : "";
       if (!found) {
         if (await halted()) return;
         const launch = link.forwardLaunch?.();
         if (!launch) return await end("start disabled", [{ text: failures.startOff }]);
-        const title = "Forwarded Slack message";
-        if (!markShortcutDispatched(statePath, eventId, { threadTitle: title })) return log(`${at}: the request no longer waits on this hub`);
+        if (!markShortcutDispatched(statePath, eventId, {})) return log(`${at}: the request no longer waits on this hub`);
         dispatched = true;
         const beforeDispatch = () => standing().then((state) => state === "ok" && !!link.forwardLaunch?.()).catch(() => false);
-        const result = await launch({ title, prompt: prompt.text, commandId: commandIdOf(eventId) }, beforeDispatch);
+        const result = await launch({ title: "Forwarded Slack message", prompt: prompt.text, commandId: commandIdOf(eventId) }, beforeDispatch);
         if ("failed" in result) {
           const uncertain = result.reachedT3 || result.unanswered;
           const reason = screened(result.failed, clean(), "details withheld");
           log(`${at}: ${uncertain ? "launch outcome unknown" : "launch failed"}: ${fit(flat(reason), 500)}`);
-          if (uncertain) return await sendStartReceipt(entry);
+          if (uncertain) return await sendStartWarning(entry);
           if (result.claim) await launch.release?.(result.claim).catch(() => log(`${at}: could not release the box after the launch failed`));
           if (result.withdrawn) {
             const state = await standing();
             if (state === "revoked") return finish(eventId);
             if (state === "ok" && !link.forwardLaunch?.()) return await end("start disabled", [{ text: failures.startOff }]);
           }
-          const failed = markStartReceipt(statePath, eventId);
-          if (failed && !link.signal.aborted) await sendStartReceipt(failed);
+          const failed = markStartFailed(statePath, eventId);
+          if (failed && !link.signal.aborted) await sendStartWarning(failed);
           return;
         }
-        const thread = shownThread("a new T3 Code thread", result.url, clean());
-        const receipt = thread.url ? thread : shownThread(`T3 Code thread ${result.threadId} on ${result.where}`, undefined, clean());
-        log(`${at}: started`);
-        const started = markStartReceipt(statePath, eventId, receipt);
-        if (started) await sendStartReceipt(started, note);
-        return;
+        doneReceipt(eventId);
+        return log(`${at}: started`);
       }
       const shown = shownThread(found.thread.title, found.thread.url, clean());
       let withdraw: "stopped" | "revoked" | "gone" | undefined;
@@ -688,10 +682,11 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
       if (outcome.failure) return await end(`${outcome.uncertain ? "outcome unknown" : "sent nothing"}: ${outcome.kind}${without}`, [{ text: outcome.failure }]);
       const waitsInQueue = "sent" in delivered && (delivered.sent === "queued" || delivered.sent === "held");
       if (prompt.sentThrough && !waitsInQueue) markThreadSent(statePath, entry.target, entry.channel, message.rootTs, prompt.sentThrough, deps.now());
+      const note = "omitted" in context ? ` Hedge did not attach the full Slack thread, because ${context.omitted}; the thread can read it with slack_read_thread.` : "";
       return await end(`sent: ${outcome.kind}${without}`, [{ text: "Sent to " }, partOf(shown), { text: `${outcome.detail ?? ""}.${note}` }]);
     } catch {
       log(`${at}: ${dispatched ? "outcome unknown" : "sent nothing"}: unexpected`);
-      if (dispatched && entry.target === newThreadTarget) return await sendStartReceipt(entry);
+      if (dispatched && entry.target === newThreadTarget) return await sendStartWarning(entry);
       try {
         finish(eventId);
       } catch {
@@ -718,13 +713,10 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
       log(`${eventId}: could not record the request as done, so Hedge checks it again later`);
     }
   };
-  const sendStartReceipt = async (entry: PendingShortcut, note = "") => {
-    if (link.revoked.aborted || deps.now() - entry.since > markLifetimeMs) return doneReceipt(entry.eventId);
-    const parts = entry.startReceipt === "started"
-      ? [{ text: "Started " }, partOf(shownThread(entry.threadTitle ?? "", entry.threadUrl, clean())), { text: `.${note}` }]
-      : [{ text: entry.startReceipt === "failed" ? failures.startFailed : failures.startUnknown }];
-    const written = await tell(entry.eventId, parts);
-    if (retryableReceipt(written) && !link.revoked.aborted) return log(`${entry.eventId}: will retry the private confirmation when the router answers`);
+  const sendStartWarning = async (entry: PendingShortcut) => {
+    if (entry.startReceipt === "started" || link.revoked.aborted || deps.now() - entry.since > markLifetimeMs) return doneReceipt(entry.eventId);
+    const written = await tell(entry.eventId, [{ text: entry.startReceipt === "failed" ? failures.startFailed : failures.startUnknown }]);
+    if (retryableReceipt(written) && !link.revoked.aborted) return log(`${entry.eventId}: will retry the private warning when the router answers`);
     doneReceipt(entry.eventId);
   };
   const sendAllowReceipt = async (entry: PendingShortcut, recovered = false) => {
@@ -860,7 +852,7 @@ export function shortcutAdmission(deps: ShortcutDeps, link: ShortcutLink): Short
       if (!entry.receipt) log(`${entry.eventId}: outcome unknown: Hedge restarted while it sent the request, so it does not send it again`);
       return trackReceipt(entry, true);
     }
-    if (entry.target === newThreadTarget) return enqueue(entry.eventId, () => sendStartReceipt(entry));
+    if (entry.target === newThreadTarget) return enqueue(entry.eventId, () => sendStartWarning(entry));
     log(`${entry.eventId}: outcome unknown: Hedge restarted while it sent the request, so it does not send it again`);
     finish(entry.eventId);
     const shown = shownThread(entry.threadTitle ?? "", entry.threadUrl, clean());

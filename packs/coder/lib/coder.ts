@@ -113,9 +113,12 @@ export class Coder {
     return result.stdout;
   }
 
+  async workspaces(timeoutMs?: number) {
+    return JSON.parse(await this.must(["list", "-o", "json"], timeoutMs)) as Array<{ id: string; name: string; template_name: string; last_used_at: string; latest_build: { status: string } }>;
+  }
+
   async boxes(timeoutMs?: number): Promise<Box[]> {
-    const workspaces = JSON.parse(await this.must(["list", "-o", "json"], timeoutMs)) as Array<{ id: string; name: string; template_name: string; last_used_at: string; latest_build: { status: string } }>;
-    return workspaces
+    return (await this.workspaces(timeoutMs))
       .filter((workspace) => workspace.name.startsWith(boxPrefix))
       .map((workspace) => ({ name: workspace.name, id: workspace.id, template: workspace.template_name, status: workspace.latest_build.status, lastUsedAt: workspace.last_used_at }));
   }

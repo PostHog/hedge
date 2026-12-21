@@ -52,9 +52,9 @@ ${fixList(input.fixes)}
 Do two jobs.
 
 1. Check each fix above against the code at ${input.commit}.
-2. Hunt for a bug that this diff's own added lines bring in. The lines that make a fix are the likeliest place for a new bug. Walk each hunk of the diff. For each added line that adds an exception, a skip, an early return, a fallback, a default, or a wider match, ask what the surrounding check, guard, or scanner exists to stop, and build an input that the new line now lets past it. For each write, check, or step that moved, ask what happens when it fails, runs twice, runs at the same time as another run, or is interrupted. Follow each such line into the code it calls and the callers that rely on it in this checkout. Report each bug, data loss, or security hole you find under BLOCKERS, anchored on the added or removed line that causes it.
+2. Check each hunk for regressions introduced by this diff. Follow changed lines through their callers and the code they call. For an exception, skip, early return, fallback, default or wider match, identify the rule the surrounding check enforces. Compare accepted and rejected cases with the contract, including boundary cases beyond the fixtures. Check each write, check or moved step for failure, retries, concurrency and interruption.
 
-Answer in these three blocks, and write nothing else:
+Start with VERIFY: when there are fixes. Use only the blocks below, with no preamble or code fences.
 
 VERIFY:
 - closed <id>

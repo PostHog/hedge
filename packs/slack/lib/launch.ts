@@ -3,6 +3,7 @@ import { onHost } from "../../../src/hub/ssh.ts";
 import { threadUrl, UnansweredLaunch, type Steered, type SteerRequest, type SteerState } from "../../../src/integrations/t3/index.ts";
 import type { Threads } from "../../../src/sdk/index.ts";
 import type { DiskStatus } from "../../base/lib/disk.ts";
+import { recordedSlackStart, recordSlackStart, slackThreadId } from "../../base/lib/slack-started.ts";
 import { spawnText } from "../../hub/lib/hub-job.ts";
 import type { Started } from "./trigger.ts";
 
@@ -59,18 +60,28 @@ export const spawnRun = spawnRunner();
 const lastLine = (text: string) => text.trim().split("\n").at(-1)?.trim() ?? "";
 const why = (result: { code: number; stderr: string; stdout: string }) => lastLine(result.stderr) || lastLine(result.stdout) || `exit ${result.code}`;
 
-export function launchHere(threads: Threads, room: () => DiskStatus, send?: Send): Launch {
+export function launchHere(threads: Threads, room: () => DiskStatus, home: string, send?: Send): Launch {
   const launch: Launch = async ({ title, prompt, commandId, replay, claim, pinned, modelRole = "implementation" }, beforeDispatch) => {
     if ((replay || pinned) && claim) return { failed: `${claim.box} is no longer where this hub starts threads`, lost: true };
     const disk = replay ? undefined : room();
     if (disk?.critical) return { failed: disk.message.replaceAll("\n", " "), noRoom: true };
     if (beforeDispatch && !(await beforeDispatch())) return withdrawn;
+    const chosen = slackThreadId(commandId);
+    let threadId: string | undefined;
     try {
-      const { id, url } = await threads.start({ key: commandId, title, prompt, modelRole, generateTitle: true, runtimeMode: "auto" });
-      return { threadId: id, url, where: thisMachine };
+      if (!replay || await recordedSlackStart(home, chosen)) {
+        threadId = chosen;
+        await recordSlackStart(home, chosen);
+      }
+    } catch (error) { return { failed: `Hedge could not record the Slack start: ${(error as Error).message}` }; }
+    let started: { id: string; url?: string };
+    try {
+      started = await threads.start({ key: commandId, threadId, title, prompt, modelRole, generateTitle: true, runtimeMode: "auto" });
     } catch (error) {
       return error instanceof UnansweredLaunch ? { failed: error.message, reachedT3: true } : { failed: (error as Error).message };
     }
+    try { if (started.id !== threadId) await recordSlackStart(home, started.id); } catch (error) { return { failed: `Hedge could not record the Slack start of thread ${started.id}: ${(error as Error).message}`, reachedT3: true }; }
+    return { threadId: started.id, url: started.url, where: thisMachine };
   };
   launch.title = ({ threadId }) => threads.title({ id: threadId, waitMs: titleWaitMs });
   if (send) launch.send = async ({ where, ...request }) => (where === thisMachine ? send(request) : { gone: `${where} is not this machine` });

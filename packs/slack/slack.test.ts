@@ -4,11 +4,14 @@ import { dirname, join } from "node:path";
 import type { AvailableSource, ModelRow } from "../../src/pack/types.ts";
 import { gitEnv, spawnGit, tempDirs } from "../../src/testing/git.ts";
 import { devbox, engineSource, mac, resolveEngine, skillSources } from "../../src/testing/packs.ts";
-import { t3CliRunner, t3Threads } from "../../src/integrations/t3/index.ts";
+import { t3CliRunner, t3Threads, UnansweredLaunch, type ShellThread } from "../../src/integrations/t3/index.ts";
 import { startT3Stub, type T3Stub } from "../../src/integrations/t3/testing.ts";
 import type { Threads } from "../../src/sdk/index.ts";
 import { secretStore } from "../../src/runner/context.ts";
-import { reactionAdded } from "../../slack-router/fake-slack.ts";
+import { restoreSlackStarts } from "./lib/trigger.ts";
+import { recordedSlackStart } from "../base/lib/slack-started.ts";
+import { startedFromSlack } from "../pull-requests/lib/mode.ts";
+import { mentionIn, reactionAdded } from "../../slack-router/fake-slack.ts";
 import { startTestRouter } from "../../slack-router/test-hub.ts";
 import type { RouterWriteAction } from "../../slack-router/wire.ts";
 import { launcher, listen, listenUntilSignalled, ownerOf, slackTrigger, type SlackCommandDeps } from "./lib/command.ts";
@@ -128,13 +131,14 @@ const partsText = (action: RouterWriteAction) => (action.action === "ephemeral" 
 const shownWrite = (eventId: string, action: RouterWriteAction) => (action.action === "ephemeral" ? `reply ${partsText(action)}` : action.action === "react" || action.action === "agent-react" ? `:${action.emoji}: on ${eventId}` : action.action === "unreact" ? `removed :${action.emoji}: on ${eventId}` : action.action === "retire-status" ? `retire-status ${action.statusKey}` : action.action === "unmute" ? `unmute on ${eventId}` : `${action.action} ${action.text}`);
 
 function marked(base: Omit<TriggerDeps, "slack" | "router" | "paired">, rig: MarkedRig = {}) {
+  const mentions = new Set<string>();
   const said = rig.said ?? ((ts: string) => ({ user: ownerId, ts, text: "why? :t3code:" }));
   const slack: SlackApi = async (method, args) => {
     if (method === "chat.getPermalink") return { permalink: "https://example.slack.com/archives/C1/p1" };
     if (method !== "reactions.get") return {};
     const message = said(args.timestamp!);
     if (!message) throw new SlackRefusal("reactions.get", "message_not_found");
-    return { type: "message", message: { ...message, reactions: [{ name: deps.owner.emoji, users: [ownerId] }, { name: deps.owner.captureEmoji ?? "brain", users: [ownerId] }] } };
+    return { type: "message", message: { ...message, text: mentions.has(message.ts) ? `<@${botId}> ${message.text}` : message.text, reactions: [{ name: deps.owner.emoji, users: [ownerId] }, { name: deps.owner.captureEmoji ?? "brain", users: [ownerId] }] } };
   };
   const router = {
     write: async (eventId: string, action: RouterWriteAction) => {
@@ -146,8 +150,12 @@ function marked(base: Omit<TriggerDeps, "slack" | "router" | "paired">, rig: Mar
   };
   const deps: TriggerDeps = { ...base, slack, router, paired };
   const source = () => markSource(deps);
-  const mark = async (ts: string, emoji = deps.owner.emoji) => {
-    const event = { type: "reaction_added", user: ownerId, reaction: emoji, item: { type: "message", channel: "C1", ts }, event_ts: (deps.now() / 1000).toFixed(6) };
+  const mark = async (ts: string, emoji?: string) => {
+    if (!emoji) mentions.add(ts);
+    const event_ts = (deps.now() / 1000).toFixed(6);
+    const event = emoji
+      ? { type: "reaction_added", user: ownerId, reaction: emoji, item: { type: "message", channel: "C1", ts }, event_ts }
+      : { type: "app_mention", user: ownerId, channel: "C1", ts, event_ts };
     const admitted = await source().admit(event, granted, ts);
     if (admitted.outcome === "accepted") await admitted.work;
     return admitted.outcome;
@@ -212,7 +220,8 @@ describe("hedge slack-trigger run", () => {
       await deps.until((lines) => lines.some((line) => line.includes("connected to the shared Slack app")));
       return async () => (stop.abort(), await running);
     };
-    return { router, slack, home, deps, env, mark, markAt, replies, start };
+    const mention = (ts: string) => router.slack.send(mentionIn(person.team, person.user, { channel: "C1", ts, event_ts: String(router.clock.now() / 1000) }));
+    return { router, slack, home, deps, env, mark, markAt, mention, replies, start };
   }
 
   test("with the Boxes workflow on, a thread starts on the next box from the pool", async () => {
@@ -222,18 +231,18 @@ describe("hedge slack-trigger run", () => {
       if (argv.slice(1, 4).join(" ") === "box run box-7") return { code: 0, stdout: `${JSON.stringify({ threadId: "thread-on-box" })}\n` };
       return undefined;
     });
-    const hub = await pairedHub([{ user: person.user, ts: "200.1", text: "deploy check :t3code:", reactions: [{ name: "t3code", users: [person.user] }] }], () => ({ run: hedge.run }));
+    const hub = await pairedHub([{ user: person.user, ts: "200.1", text: `<@${sharedBot}> deploy check` }], () => ({ run: hedge.run }));
     hub.deps.env = hub.env({ "hub.boxTemplate": "devbox" });
     const told = hub.router.slackApi.holdBot("chat.postEphemeral");
     const end = await hub.start();
-    await hub.mark("200.1");
+    await hub.mention("200.1");
     await told.callArrived;
     told.release();
     await end();
 
     const ran = hedge.calls.filter((call) => call.argv[0] === "/opt/fleet-engine/hedge");
     expect(ran.map((call) => call.argv.slice(1).join(" "))).toEqual(["box spawn", "box run box-7 -- hedge slack-trigger launch", "box run box-7 -- hedge slack-trigger title"]);
-    expect(JSON.parse(ran[1]!.input!)).toMatchObject({ title: "Slack: deploy check", prompt: expect.stringContaining("> deploy check :t3code:") });
+    expect(JSON.parse(ran[1]!.input!)).toMatchObject({ title: "Slack: deploy check", prompt: expect.stringContaining(`> <@${sharedBot}> deploy check`) });
     expect(JSON.parse(ran[2]!.input!)).toEqual({ threadId: "thread-on-box" });
     expect(hub.replies()).toEqual(["Started <https://app.t3.codes/threads/env-box-7/thread-on-box|Check the deploy> on box-7."]);
   });
@@ -245,13 +254,13 @@ describe("hedge slack-trigger run", () => {
       if (argv.at(-1)!.endsWith("slack-trigger title")) return { code: 0, stdout: `${JSON.stringify({ title: `Generated on ${argv.at(-2)} for ${JSON.parse(input!).threadId}` })}\n` };
       return { code: 0, stdout: `${JSON.stringify({ threadId: `t-${++launched}`, url: `https://app.t3.codes/threads/env-${argv.at(-2)}/t-${launched}` })}\n` };
     });
-    const said = (ts: string, text: string): Message => ({ user: person.user, ts, text, alone: true, reactions: [{ name: "t3code", users: [person.user] }] });
+    const said = (ts: string, text: string): Message => ({ user: person.user, ts, text: `<@${sharedBot}> ${text}`, alone: true });
     const hub = await pairedHub([said("210.1", "first :t3code:"), said("210.2", "second :t3code:"), said("210.3", "third :t3code:")], () => ({ run: hedge.run }));
     hub.deps.env = hub.env({ "slack.nodes": "devbox-1 devbox-2", "hub.boxTemplate": "devbox" });
     const end = await hub.start();
     for (const ts of ["210.1", "210.2", "210.3"]) {
       const told = hub.router.slackApi.holdBot("chat.postEphemeral");
-      await hub.mark(ts);
+      await hub.mention(ts);
       await told.callArrived;
       told.release();
     }
@@ -279,12 +288,12 @@ describe("hedge slack-trigger run", () => {
 
   test("starts no thread on a disk below the start floor, logs why, and names the devbox with the most room", async () => {
     const t3 = await t3Server();
-    const hub = await pairedHub([{ user: person.user, ts: "300.1", text: "full disk :t3code:", reactions: [{ name: "t3code", users: [person.user] }] }], () => ({ threads: t3Threads(models, { home: t3.home }), freeBytes: gigabytes(3) }));
+    const hub = await pairedHub([{ user: person.user, ts: "300.1", text: `<@${sharedBot}> full disk` }], () => ({ threads: t3Threads(models, { home: t3.home }), freeBytes: gigabytes(3) }));
     mkdirSync(join(hub.home, ".local/state/hedge"), { recursive: true });
     writeFileSync(join(hub.home, ".local/state/hedge/disk-free.json"), JSON.stringify({ checkedAt: new Date().toISOString(), boxes: { "devbox-small": 30 * 1024 ** 3, "devbox-big": 200 * 1024 ** 3 } }));
     const told = hub.router.slackApi.holdBot("chat.postEphemeral");
     const end = await hub.start();
-    await hub.mark("300.1");
+    await hub.mention("300.1");
     await told.callArrived;
     told.release();
     await end();
@@ -349,13 +358,11 @@ describe("hedge slack-trigger run", () => {
     const path = statePath(hub.home);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, JSON.stringify({ handled: { "C1:300.1": Date.now() - 60_000 }, pending: {}, followed: { "C1:400.1": { channel: "C1", threadTs: "400.1", latestTs: "400.1", failures: 0, shared: [] } } }));
-    const told = hub.router.slackApi.holdBot("chat.postEphemeral");
     const end = await hub.start();
     await hub.mark("300.1");
     await hub.mark("400.1", "brain");
     await hub.mark("500.1");
-    await told.callArrived;
-    told.release();
+    await hub.deps.until((lines) => lines.some((line) => line.endsWith("C1:500.1:message: started thread-on-box on box-7")));
     await end();
 
     expect(boxLaunches(hedge)).toEqual([expect.stringContaining("message 500.1")]);
@@ -609,12 +616,10 @@ describe("hedge slack-trigger run", () => {
       const hub = await pairedHub([ownMark("1.1"), ownMark("500.1")], () => ({ run: hedge.run }));
       hub.deps.env = hub.env({ "hub.boxTemplate": "devbox" });
       writeLegacy(hub.home, fixture);
-      const told = hub.router.slackApi.holdBot("chat.postEphemeral");
       const end = await hub.start();
       await hub.mark("1.1");
       await hub.mark("500.1");
-      await told.callArrived;
-      told.release();
+      await hub.deps.until((lines) => lines.some((line) => line.endsWith("C1:500.1:message: started thread-on-box on box-7")));
       await end();
 
       expect(boxLaunches(hedge)).toEqual([expect.stringContaining("message 500.1")]);
@@ -628,12 +633,10 @@ describe("hedge slack-trigger run", () => {
     hub.deps.env = hub.env({ "hub.boxTemplate": "devbox" });
     const plain = "b".repeat(64);
     writeLegacy(hub.home, "afterLostAnswer", { replyTokens: { [plain]: { eventId: "Ev0", team: "T0TEAM", user: ownerId, expiresAt: Date.now() + 3_600_000 } } });
-    const told = hub.router.slackApi.holdBot("chat.postEphemeral");
     const end = await hub.start();
     await hub.mark("1.1");
     await hub.mark("500.1");
-    await told.callArrived;
-    told.release();
+    await hub.deps.until((lines) => lines.some((line) => line.endsWith("C1:500.1:message: started thread-on-box on box-7")));
     await end();
 
     expect(boxLaunches(hedge)).toEqual([expect.stringContaining("message 500.1")]);
@@ -656,12 +659,10 @@ describe("hedge slack-trigger run", () => {
       hub.deps.now = () => hub.router.clock.now() + ahead;
       writeLegacy(hub.home, "afterLostAnswer");
       const upgradedAt = hub.router.clock.now();
-      const told = hub.router.slackApi.holdBot("chat.postEphemeral");
       const end = await hub.start();
       await hub.markAt("1.1", upgradedAt - 500);
       await hub.markAt("500.1", upgradedAt - 400);
-      await told.callArrived;
-      told.release();
+      await hub.deps.until((lines) => lines.some((line) => line.endsWith("C1:500.1:message: started thread-on-box on box-7")));
       const replayedLaunches = boxLaunches(hedge).length;
       ahead = clockSkewMs + 1_000;
       await hub.markAt("1.1", upgradedAt + clockSkewMs + 500);
@@ -1032,7 +1033,7 @@ describe("an incident", () => {
       { owner, now: () => 1_700_000_000_000, log: () => {}, statePath: join(temp.make("state-"), "slack-trigger.json"), launch: async (request) => (requests.push(request), { threadId: "T1", where: "this machine" }) },
       { said: (ts) => ({ user, ts, text, ...app }), written: (line) => void (line.startsWith("reply ") && replies.push(line.slice(6))) },
     );
-    await mark("1.1");
+    await mark("1.1", user === ownerId ? undefined : owner.emoji);
     return { role: requests[0]?.modelRole, reply: replies.at(-1) };
   }
 
@@ -1103,25 +1104,108 @@ describe("a launch that fails", () => {
     const rows = fixture.rows ?? [...models];
     let disk = { critical: false, message: "" };
     const { deps, mark, retry, replies, later } = rig([]);
-    deps.launch = launchHere(t3Threads(rows, { home: t3.home }), () => disk);
+    deps.launch = launchHere(t3Threads(rows, { home: t3.home }), () => disk, t3.home);
     await mark("1.1");
     fixture.repair?.(rows);
     disk = { critical: true, message: "3.0G free, below the 25G floor." };
     later(60_000);
     await retry();
-    return { threads: t3.threads, replies };
+    return { threads: t3.threads, replies, launches: t3.rpcCalls.filter((call) => call.tag === "orchestration.launchThread").map((call) => (call.payload as { threadId?: string }).threadId) };
   }
 
-  test("still reports a thread T3 started before its answer was lost, after the disk fell below the start floor", async () => {
-    const { threads, replies } = await retryBelowTheFloor({ firstLaunch: "lost" });
+  test("still reports a thread T3 started before its answer was lost, after the disk fell below the start floor, and asks T3 for the same thread id both times", async () => {
+    const { threads, replies, launches } = await retryBelowTheFloor({ firstLaunch: "lost" });
     expect(threads.map((thread) => thread.id)).toEqual(["thread-1"]);
     expect(replies.at(-1)).toBe("Started <https://app.t3.codes/threads/env-here/thread-1|Slack: why?> on this machine.");
+    expect(launches).toHaveLength(2);
+    expect(launches[0]).toMatch(/^slack:launch:/);
+    expect(launches[1]).toBe(launches[0]);
   });
 
   test("checks the start floor again on a retry whose launch failed before it reached T3", async () => {
     const { threads, replies } = await retryBelowTheFloor({ rows: [], firstLaunch: "fine", repair: (rows) => rows.push(...models) });
     expect(threads).toEqual([]);
     expect(replies).toEqual(["Could not start a T3 thread. Hedge retries every minute for a day."]);
+  });
+
+  const down = async (): Promise<ShellThread[]> => { throw new Error("T3 is down"); };
+
+  test("records the thread id it asks T3 for before T3 sees the launch, so the thread's first turn reads as Slack-started also when T3's answer is lost", async () => {
+    const home = temp.make("home-");
+    const asked: { threadId?: string; recorded: boolean }[] = [];
+    const threads: Threads = {
+      start: async ({ threadId }) => {
+        asked.push({ threadId, recorded: await startedFromSlack(home, threadId, down) });
+        if (asked.length === 1) throw new UnansweredLaunch("T3 did not answer");
+        return { id: threadId! };
+      },
+      send: async () => true,
+      title: async () => "Title",
+    };
+    const launch = launchHere(threads, () => ({ critical: false, message: "" }), home);
+    const request = { title: "Slack: why?", prompt: "why?", commandId: "command-9" };
+    expect(await launch(request)).toEqual({ failed: "T3 did not answer", reachedT3: true });
+    const started = await launch({ ...request, replay: true });
+    expect(asked.map(({ recorded }) => recorded)).toEqual([true, true]);
+    expect(asked[1]!.threadId).toBe(asked[0]!.threadId!);
+    expect(started).toEqual({ threadId: asked[0]!.threadId!, url: undefined, where: "this machine" });
+  });
+
+  test("restores local Slack starts saved by an older trigger", async () => {
+    const home = temp.make("home-");
+    const state = join(home, "trigger.json");
+    const target = { threadId: "existing", title: "Existing", where: "this machine", updatedAt: 1, statusKey: "a".repeat(32) };
+    await Bun.write(state, JSON.stringify({ threads: { previous: target } }));
+    chmodSync(state, 0o600);
+    await restoreSlackStarts(state, home);
+    expect(await startedFromSlack(home, "existing", down)).toBe(true);
+  });
+
+  test("replays a launch from before the upgrade with the original command and no new id", async () => {
+    const home = temp.make("home-");
+    const threads: Threads = {
+      start: async ({ key, threadId }) => {
+        if (threadId !== undefined || key !== "older-command") throw new Error("T3 RPC request failed: Failed to launch thread");
+        return { id: "original" };
+      },
+      send: async () => true,
+      title: async () => "Title",
+    };
+    const launch = launchHere(threads, () => ({ critical: false, message: "" }), home);
+    expect(await launch({ title: "test", prompt: "test", commandId: "older-command", replay: true })).toMatchObject({ threadId: "original" });
+    expect(await startedFromSlack(home, "original", down)).toBe(true);
+  });
+
+  test("records the thread id T3 answers when T3 chose its own", async () => {
+    const home = temp.make("home-");
+    const threads: Threads = { start: async () => ({ id: "thread-old" }), send: async () => true, title: async () => "Title" };
+    await launchHere(threads, () => ({ critical: false, message: "" }), home)({ title: "Slack: why?", prompt: "why?", commandId: "command-1" });
+    expect(await startedFromSlack(home, "thread-old", down)).toBe(true);
+  });
+
+  test("records nothing for a launch the disk floor stops", async () => {
+    const home = temp.make("home-");
+    const threads: Threads = { start: async () => ({ id: "thread-1" }), send: async () => true, title: async () => "Title" };
+    const launched = await launchHere(threads, () => ({ critical: true, message: "3.0G free" }), home)({ title: "Slack: why?", prompt: "why?", commandId: "command-1" });
+    expect([launched, existsSync(join(home, ".local/state/hedge/slack-started"))]).toEqual([{ failed: "3.0G free", noRoom: true }, false]);
+  });
+
+  test("a T3 agent cannot use the Slack service commands to record a launch", async () => {
+    const home = temp.make("node-home-");
+    const deps = commandDeps(home, { env: { T3CODE_THREAD_ID: "lane" }, readStdin: async () => { throw new Error("read service request"); } });
+    for (const action of ["launch", "send"]) {
+      for (const id of ["lane", ""]) expect(await slackTrigger([action], { ...deps, env: { T3CODE_THREAD_ID: id } })).toBe(1);
+    }
+    expect(existsSync(join(home, ".local/state/hedge/slack-started"))).toBe(false);
+  });
+
+  test("hedge slack-trigger launch on a node records the start in that node's home", async () => {
+    const home = temp.make("node-home-");
+    const threads: Threads = { start: async ({ threadId }) => ({ id: threadId! }), send: async () => true, title: async () => "Title" };
+    const deps = commandDeps(home, { threads, readStdin: async () => JSON.stringify({ title: "Slack: why?", prompt: "why?", commandId: "command-3" }) });
+    expect(await slackTrigger(["launch"], deps)).toBe(0);
+    const { threadId } = JSON.parse(deps.printed.at(-1)!) as { threadId: string };
+    expect(await startedFromSlack(home, threadId, down)).toBe(true);
   });
 
   test("checks the start floor again on a retry whose launch T3 refused", async () => {
@@ -1133,12 +1217,21 @@ describe("a launch that fails", () => {
   test("a withdrawn start reaches neither local T3 nor the next node", async () => {
     const t3 = await t3Server();
     const hedge = processes();
-    const local = launchHere(t3Threads(models, { home: t3.home }), () => ({ critical: false, message: "" }));
+    const local = launchHere(t3Threads(models, { home: t3.home }), () => ({ critical: false, message: "" }), t3.home);
     const remote = launchOnNodes(["devbox-1"], hedge.run, () => 0);
     const request = { title: "Slack", prompt: "Look into it", commandId: "c1" };
     for (const launch of [local, remote]) expect(await launch(request, async () => false)).toMatchObject({ withdrawn: true });
     expect(t3.threads).toEqual([]);
     expect(sshLaunches(hedge.calls)).toEqual([]);
+    expect(existsSync(join(t3.home, ".local/state/hedge/slack-started"))).toBe(false);
+  });
+
+  test("a start that passes its last check, such as a forwarded message, leaves the Slack start on record", async () => {
+    const t3 = await t3Server();
+    const local = launchHere(t3Threads(models, { home: t3.home }), () => ({ critical: false, message: "" }), t3.home);
+    const launched = await local({ title: "Slack", prompt: "Look into it", commandId: "c1" }, async () => true);
+    if ("failed" in launched) throw new Error(launched.failed);
+    expect(await recordedSlackStart(t3.home, launched.threadId)).toBe(true);
   });
 
   test("on a box, retries a launch whose T3 answer was lost as a replay", async () => {
@@ -1674,7 +1767,7 @@ describe("the reply waits for the title T3 writes", () => {
           timers.add(timer);
           return { cancel: () => void timers.delete(timer) };
         },
-        launch: launchHere(real ? real({ now: () => now, sleep: later }) : threads, () => ({ critical: false, message: "" })),
+        launch: launchHere(real ? real({ now: () => now, sleep: later }) : threads, () => ({ critical: false, message: "" }), temp.make("home-")),
       },
       {
         said: (ts) => ({ user: ownerId, ts, text: `why ${ts}? :t3code:` }),

@@ -69,6 +69,7 @@ export function jobsAdapter(options: JobsOptions = {}): Adapter {
         run,
         result,
         outage: sourceOutage(plan),
+        preserve: new Set([...(plan.preserveJobs ?? [])].filter((id) => !plan.quarantine?.jobs.includes(id))),
         gated: new Set([...plan.dropped.filter((entry) => entry.check && entry.item.startsWith("job ")).map((entry) => entry.item.slice("job ".length)), ...(plan.quarantine?.jobs ?? [])]),
         quarantined: cronHeld.length > 0,
         quarantinedIds: new Set(plan.quarantine?.jobs ?? []),
@@ -93,7 +94,7 @@ export function jobsAdapter(options: JobsOptions = {}): Adapter {
   };
 }
 
-type Context = { home: string; dryRun: boolean; run: CommandRunner; result: AdapterResult; outage: boolean; gated: Set<string>; quarantined: boolean; quarantinedIds: ReadonlySet<string>; quarantinedServices: readonly string[] };
+type Context = { home: string; dryRun: boolean; run: CommandRunner; result: AdapterResult; outage: boolean; preserve: ReadonlySet<string>; gated: Set<string>; quarantined: boolean; quarantinedIds: ReadonlySet<string>; quarantinedServices: readonly string[] };
 type Scripts = Map<string, Write>;
 
 function unreached(result: AdapterResult, runner: JobRunner) {
@@ -136,7 +137,7 @@ async function removeLauncher(home: string, id: string) {
   if (!(await linkOnPath(home, launcherTarget(id)))) await rm(inside(home, launcherTarget(id)), { force: true });
 }
 
-async function reconcileCron(jobs: TimedJob[], scripts: Scripts, { home, dryRun, run, result, outage, gated, quarantined }: Context, keep: Set<string> = new Set(), hold: Set<string> = new Set()): Promise<boolean> {
+async function reconcileCron(jobs: TimedJob[], scripts: Scripts, { home, dryRun, run, result, outage, preserve, gated, quarantined }: Context, keep: Set<string> = new Set(), hold: Set<string> = new Set()): Promise<boolean> {
   const listed = await run(["crontab", "-l"]);
   const empty = listed.code !== 0 && /no crontab/i.test(listed.stderr ?? "");
   if (listed.code !== 0 && !empty) {
@@ -157,7 +158,7 @@ async function reconcileCron(jobs: TimedJob[], scripts: Scripts, { home, dryRun,
     return false;
   }
   const wanted = new Map(jobs.map((job) => [job.id, cronLine(job.id, cronExpression(job.schedule), inside(home, launcherTarget(job.id)))]));
-  const changes = reconcileCrontab(empty ? "" : listed.stdout, wanted, (id) => (outage && !gated.has(id)) || hold.has(id));
+  const changes = reconcileCrontab(empty ? "" : listed.stdout, wanted, (id) => (outage && !gated.has(id)) || hold.has(id) || preserve.has(id));
   const kept = new Set([...changes.text.matchAll(/# hedge:([A-Za-z0-9._-]+)$/gm)].map((match) => match[1]!));
   if ([...hold].some((id) => kept.has(id))) unreached(result, "cron");
   const owner = (id: string) => jobs.find((job) => job.id === id) ?? id;
@@ -174,7 +175,7 @@ async function reconcileCron(jobs: TimedJob[], scripts: Scripts, { home, dryRun,
   return true;
 }
 
-async function reconcileLaunchd(jobs: Array<Owned<PackJob>>, scripts: Scripts, { home, dryRun, run, result, uid, outage, gated, quarantinedIds }: Context & { uid: number }) {
+async function reconcileLaunchd(jobs: Array<Owned<PackJob>>, scripts: Scripts, { home, dryRun, run, result, uid, outage, preserve, gated, quarantinedIds }: Context & { uid: number }) {
   const agents = join(home, "Library/LaunchAgents");
   const domain = `gui/${uid}`;
   const present = (await readdir(agents).catch(() => [] as string[])).filter((name) => name.startsWith(labelPrefix) && name.endsWith(".plist"));
@@ -233,7 +234,7 @@ async function reconcileLaunchd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
   for (const name of present) {
     const label = name.slice(0, -".plist".length);
     const id = label.slice(labelPrefix.length);
-    if ((outage && !gated.has(id)) || jobs.some((job) => `${labelPrefix}${job.id}` === label)) continue;
+    if (preserve.has(id) || (outage && !gated.has(id)) || jobs.some((job) => `${labelPrefix}${job.id}` === label)) continue;
     const plistText = await readFile(join(agents, name), "utf8").catch(() => undefined);
     if (plistText === undefined || plistText !== (await written(id))) {
       if (quarantinedIds.has(id)) {
@@ -258,7 +259,7 @@ async function reconcileLaunchd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
   }
   for (const id of quarantinedIds) {
     const name = `${labelPrefix}${id}.plist`;
-    if (!jobId.test(id) || jobs.some((job) => job.id === id) || present.includes(name)) continue;
+    if (preserve.has(id) || !jobId.test(id) || jobs.some((job) => job.id === id) || present.includes(name)) continue;
     const label = `${labelPrefix}${id}`;
     if ((await state(label)) === "absent") {
       if (!dryRun) await Promise.all([removeLauncher(home, id), removeCopy(id)]);
@@ -280,7 +281,7 @@ async function reconcileLaunchd(jobs: Array<Owned<PackJob>>, scripts: Scripts, {
   if (outage || dryRun || (await linkOnPath(home, jobsFolder))) return;
   const copies = (await readdir(inside(home, jobsFolder)).catch(() => [] as string[])).filter((name) => name.endsWith(".plist")).map((name) => name.slice(0, -".plist".length));
   for (const id of copies) {
-    if (!jobId.test(id) || jobs.some((job) => job.id === id) || present.includes(`${labelPrefix}${id}.plist`)) continue;
+    if (preserve.has(id) || !jobId.test(id) || jobs.some((job) => job.id === id) || present.includes(`${labelPrefix}${id}.plist`)) continue;
     await removeLauncher(home, id);
     await removeCopy(id);
   }

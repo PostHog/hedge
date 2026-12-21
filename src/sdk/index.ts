@@ -83,7 +83,7 @@ export type Context = {
   onHub: boolean;
 };
 
-export type ThreadStart = { key: string; title: string; prompt: string; modelRole: string; generateTitle?: boolean; runtimeMode?: RuntimeMode };
+export type ThreadStart = { key: string; threadId?: string; title: string; prompt: string; modelRole: string; generateTitle?: boolean; runtimeMode?: RuntimeMode };
 export type StartedThread = { id: string; url?: string };
 export type ThreadSend = { id: string; text: string };
 export type ThreadTitle = { id: string; waitMs: number };

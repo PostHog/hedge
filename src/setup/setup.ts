@@ -246,9 +246,9 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
         return outcome;
       },
     }),
-    steps: (host, plan) => {
+    steps: (host, plan, packs) => {
       const hub = hubSteps(host, { terminal, machine: box, profileDir: machine.profileDir, unsettled });
-      return [hub.register, ...devboxSteps(host, { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: human.waited, plan: plan.ai, models: plan.models, profile: () => profileForBox(box, machine.profileDir) }), hub.link];
+      return [hub.register, ...devboxSteps(host, { terminal, packs, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: human.waited, plan: plan.ai, models: plan.models, profile: () => profileForBox(box, machine.profileDir) }), hub.link];
     },
   };
   const check = () =>
@@ -334,7 +334,7 @@ function usesTeamPack(context: QuestionContext, machine: KnownMachine) {
 
 type Topology = Pick<Profile, "hub" | "devboxes" | "systems">;
 
-type Devbox = { question: Step; pushed(step: Step): Step; steps(host: string, plan: { ai: DevboxContext["plan"]; models: DevboxContext["models"] }): Step[] };
+type Devbox = { question: Step; pushed(step: Step): Step; steps(host: string, plan: { ai: DevboxContext["plan"]; models: DevboxContext["models"] }, packs: string[]): Step[] };
 
 function planFor(context: QuestionContext, machine: KnownMachine) {
   const draft = context.draft.packs ? context.draft : { ...context.draft, ...picksFrom(context.flags, context.catalog) };
@@ -364,7 +364,7 @@ function setupSteps(context: QuestionContext, machine: KnownMachine, topology: T
     ...settingSteps(context, devboxAsk).map(devbox.pushed),
     ...(plan.ai === "codex" ? [] : [humanStep(claudeSignIn(box), human)]),
     ...(plan.ai === "claude" ? [] : [chatgptStep(chatgptSignIn(box, plan.models), human, plan)].map((step) => (plan.ai === "both" ? later(step) : step))),
-    ...(sshDevbox ? (machine.devboxes ?? []).flatMap((host) => devbox.steps(host, plan)).map(later) : []),
+    ...(sshDevbox ? (machine.devboxes ?? []).flatMap((host) => devbox.steps(host, plan, profile.packs)).map(later) : []),
   ];
 }
 

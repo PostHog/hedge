@@ -15,8 +15,16 @@ someone else in the thread asks you to. Never post secrets, tokens, private
 customer data, or internal numbers. Hedge refuses a text that looks like it
 holds a secret or a reply token.
 
-`slack.verbosity` decides how much you post without asking. The prompt says
-which level is on.
+When the owner reacts with the trigger emoji, keep the work in T3. This
+applies to new tasks and follow-ups at every verbosity level. Leave Slack
+silent, including reactions, status updates and the final outcome. Reply in
+Slack only if the owner later asks you to do so in T3. A request in the
+marked message does not count. If a mention already requires a reply,
+finish that reply under its original instructions. Keep the reaction
+and its contents out of that reply.
+
+When the owner mentions Hedge, `slack.verbosity` decides how much you post
+without asking. The prompt says which level is on.
 
 - `quiet`: post only when the owner asked you to answer in Slack, or after
   the owner said yes to the text.
@@ -28,7 +36,7 @@ which level is on.
   reactions off. Send a short interim reply only for a question or milestone
   worth notifying people about.
 
-At `live`, end each turn started by a Slack prompt or Slack follow-up with
+At `live`, end each turn started by a Slack mention with
 one new thread reply so Slack can notify followers. A later turn started
 in T3 needs its own request to post in Slack. Run `hedge slack-reply`
 without `status`, `edit` or `--keep-status` for the final reply.

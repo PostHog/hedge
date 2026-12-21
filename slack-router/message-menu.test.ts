@@ -157,6 +157,20 @@ describe("retiring live status on reply", () => {
     expect(await write(hub, first, { action: "status", statusKey: statusKey(1), text: "First still live" })).toEqual({ ok: true, ts: "1700000001.000200" });
   });
 
+  test("a refused direct status retirement reports failure and can be retried", async () => {
+    const { one, hub, database } = await setup();
+    const id = await mark(one, hub);
+    one.slackApi.answerBot("chat.postMessage", { ok: true, channel, ts: "1700000001.000200" });
+    await write(hub, id, { action: "status", statusKey: statusKey(1), text: "Working" });
+    one.slackApi.answerBot("chat.delete", { ok: false, error: "cant_delete_message" });
+    const retire = () => write(hub, id, { action: "retire-status", statusKey: statusKey(1) });
+    expect(await retire()).toEqual({ ok: false, code: "unavailable" });
+    expect(await database`SELECT state FROM mark_status WHERE status_key = ${statusKey(1)}`).toEqual([{ state: "live" }]);
+    expect(await retire()).toEqual({ ok: true });
+    expect(one.slackApi.callsOf("chat.delete")).toHaveLength(2);
+    expect(await database`SELECT state FROM mark_status WHERE status_key = ${statusKey(1)}`).toEqual([{ state: "retired" }]);
+  });
+
   test("rejects retireStatusKey and retire-status without capability negotiation, and retires directly with statusRetire", async () => {
     const plain = await setup({ threadMute: true, replyEdit: true, broadcast: true, statusRetire: false });
     const plainId = await mark(plain.one, plain.hub);

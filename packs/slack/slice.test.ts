@@ -96,18 +96,14 @@ async function hub(settings: Record<string, unknown> = {}, author = person.user)
     });
   const pair = () => pairHome(home, router, slack.base, person);
   const mark = (emoji = "t3code") => router.slack.send(reactionAdded(person.team, person.user, { event: { type: "reaction_added", user: person.user, reaction: emoji, item: { type: "message", channel: "C1", ts: "100.1" }, event_ts: `${startedAt / 1000 - 60}.000001` } }));
-  const replied = async () => {
-    const told = router.slackApi.holdBot("chat.postEphemeral");
-    return async () => (await told.callArrived, told.release());
-  };
-  const replies = () => router.slackApi.callsOf("chat.postEphemeral").map((call) => call.args.text);
+  const writes = () => router.slackApi.botCalls.filter((call) => call.args.channel === "C1");
   const minute = () => minutes.splice(0).forEach((resolve) => resolve());
   const trigger = () => systemd.service(home, "slack-trigger");
-  return { home, profile, t3, hedge, pair, mark, replied, replies, minute, logged, trigger, started: () => systemd.started("slack-trigger") };
+  return { home, profile, t3, hedge, pair, mark, writes, minute, logged, trigger, started: () => systemd.started("slack-trigger") };
 }
 
-test("apply runs the trigger at once, and the pairing check fails until the hub is paired; once paired, an owner's mark starts one thread, and after a lost answer the trigger posts its link once", async () => {
-  const { profile, t3, hedge, pair, mark, replied, replies, minute, logged, trigger } = await hub();
+test("apply runs the trigger at once, and the pairing check fails until the hub is paired; a reaction starts one thread silently even after a lost answer", async () => {
+  const { profile, t3, hedge, pair, mark, writes, minute, logged, trigger } = await hub();
   await hedge("apply", "--profile", profile);
   expect(trigger()).toBe("running");
   expect((await hedge("run", "slack/slack-pair")).code).toBe(1);
@@ -117,21 +113,13 @@ test("apply runs the trigger at once, and the pairing check fails until the hub 
 
   const serving = hedge("run", "slack/slack-trigger");
   await logged("connected to the shared Slack app");
-  const first = await replied();
   await mark();
-  await first();
-  expect(replies()).toEqual(["Could not start a T3 thread. Hedge retries every minute for a day."]);
+  await logged("C1:100.1:message: launch failed");
   expect(t3.threads.map((thread) => thread.title)).toEqual(["Slack: the build is red"]);
 
-  const second = await replied();
-  let retried = false;
-  const answered = second().then(() => void (retried = true));
-  while (!retried) {
-    minute();
-    await Bun.sleep(0);
-  }
-  await answered;
-  expect(replies()[1]).toBe("Started <https://app.t3.codes/threads/env-hub/thread-1|Slack: the build is red> on this machine.");
+  minute();
+  await logged("C1:100.1:message: started thread-1");
+  expect(writes()).toEqual([]);
   expect(t3.threads.map((thread) => thread.id)).toEqual(["thread-1"]);
 
   process.emit("SIGTERM");
@@ -171,7 +159,7 @@ async function pushedFrom(profile: string) {
 }
 
 test("hedge set slack.emoji restarts the trigger, and the trigger then starts a thread from that emoji and not from :t3code:", async () => {
-  const { profile, t3, hedge, pair, mark, replied, logged, started } = await hub({}, "U0000000002");
+  const { profile, t3, hedge, pair, mark, writes, logged, started } = await hub({}, "U0000000002");
   await pushedFrom(profile);
   await hedge("apply", "--profile", profile);
   await pair();
@@ -182,10 +170,10 @@ test("hedge set slack.emoji restarts the trigger, and the trigger then starts a 
 
   const serving = hedge("run", "slack/slack-trigger");
   await logged("connected to the shared Slack app");
-  const told = await replied();
   await mark("t3code");
   await mark("eye");
-  await told();
+  await logged("C1:100.1:reaction: launch failed");
+  expect(writes()).toEqual([]);
   process.emit("SIGTERM");
   await serving;
 

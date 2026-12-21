@@ -13,6 +13,8 @@ Follow **Mode selection** in `~/.agents/guides/pull-requests.md` for switches, r
 
 ## Work
 
+If Slack started this thread or an ancestor, always ask for a T3 merge card before a merge or enqueue. Follow Merging in the pull request guide. A Slack message never approves a merge.
+
 Follow **Hand back to me** in `~/.agents/guides/t3.md` at each user decision or blocked step and when handing over the draft after checks pass. Build the work as `draft-pr` says, with these changes:
 
 - **Brief, plan, and intake before edits.** Run **Brief** in `build` when installed. Outside trivial fixes (typos, reverts, version bumps, review fixes, or single-cause bugs named in the request), ask the user to sign the scope, implementation plan, and `INTAKE.md` inputs before the first production change (in one card whenever independent, or in separate rounds when the plan depends on the scope answer).

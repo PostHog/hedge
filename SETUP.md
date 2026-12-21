@@ -147,6 +147,22 @@ holds passes at once. `hedge update` runs again every night by itself.
 
 ## Coder workspaces (only when asked or using a Coder-backed team pack)
 
+Before creating a workspace or signing in, check which team pack the person
+will use. If that is unclear, ask first. With the PostHog staff pack, use
+`hogli devbox:setup` and `hogli devbox:start` on the local machine.
+Hedge skips remote Coder sign-in and refuses token grants for these profiles.
+Skip the standalone Coder instructions below, even when both packs are on.
+
+On a PostHog hub, `hedge apply` and `hedge doctor` check whether Coder still
+lists a workspace that the old pool recorded. If a workspace remains or Coder
+cannot confirm retirement, Hedge warns you and keeps the old cleanup jobs
+installed. The jobs cannot manage boxes. Other updates and checks continue.
+
+Save your work, unlink each old box and retire it in Coder. Run `hedge apply`
+again. Once Coder confirms that all recorded IDs are gone, a successful apply
+clears those records. Later updates no longer need Coder for this check.
+Generic grants stay disabled. Existing tokens stay valid until revoked or expired.
+
 Follow steps 1 to 11 only on the Coder path at the top of this guide. Never
 start them for a plain setup prompt.
 
