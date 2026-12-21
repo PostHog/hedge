@@ -158,6 +158,26 @@ echo VERIFIED feature.test.ts
   expect(await gate(pr)).toContain("HEAD not reviewed");
 });
 
+test.each(["codex", "claude"])("when the %s closing reviewer runs out of quota, exit 4 and retry only unfinished votes", async (provider) => {
+  const { pr, reviewer, next } = await spentOnBlocker("auto");
+  await respond(pr, "final-1", "fixed: greet by name");
+  reviewer.answer("VERIFIED feature.test.ts");
+  const cli = join(pr.home, "../bin", provider);
+  const available = readFileSync(cli);
+  writeFileSync(cli, "#!/bin/sh\ncat >/dev/null\necho 'API Error: 429 Too Many Requests' >&2\nexit 1\n");
+
+  const stopped = await pr.hedge(...next);
+  expect(stopped.code).toBe(4);
+  expect(stopped.output).toContain("quota exhausted");
+  expect(await gate(pr)).toContain("HEAD not reviewed");
+
+  writeFileSync(cli, available);
+  if (provider === "claude") reviewer.answer("HOLD first reviewer ran again");
+  writeFileSync(join(pr.home, "second"), "VERIFIED feature.test.ts");
+  expect((await pr.hedge(...next)).code).toBe(0);
+  expect(await pushRefusal(pr)).toBeUndefined();
+});
+
 test("a retry reuses the first vote only on the same range and evidence", async () => {
   const { pr, reviewer, next, read } = await spentOnBlocker("auto", clean);
   pr.githubHead(read);

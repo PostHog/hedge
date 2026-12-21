@@ -2,7 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { redactSecrets } from "../../base/hooks/secret-guard.ts";
 import { askModel, familyOf, reviewerRow, sameFamilyRow, type Family } from "./proof-models.ts";
-import { closingStop, currentEvidence, recordFailure, recordMalformed, requireClosingMode, requireReservation, roundId, storeCapturedFindings, writeJson, type ProofIdentity, type Reservation } from "./proof.ts";
+import { closingStop, currentEvidence, recordMalformed, requireClosingMode, requireReservation, roundId, storeCapturedFindings, writeJson, type ProofIdentity, type Reservation } from "./proof.ts";
 import { regressionTest, type FileChange } from "./proof-delta.ts";
 import { diffCap } from "./proof-review.ts";
 import type { Mode } from "./mode.ts";
@@ -71,10 +71,7 @@ ${await closingInput(directory, diff, evidence)}`;
   if (approved.some((model, i) => model !== reviewers[i]?.model)) throw new Error("Retry with the original closing reviewers.");
   for (const row of reviewers.slice(approved.length)) {
     const answer = await askModel("reviewer", row, { prompt, cwd, readOnly: true, readable: [directory] }, pinned, limit, true);
-    if (!answer.ok) {
-      await recordFailure(directory, answer.cause);
-      throw new Error(`The reviewer ${answer.model} gave no findings (${redactSecrets(answer.cause)}). Retry this closing read on the same commit.`);
-    }
+    if (!answer.ok) return { ...answer, cause: redactSecrets(answer.cause) };
     const test = /^VERIFIED ([^\r\n]+)$/.exec(answer.text.trim())?.[1];
     if (!test || !changes.some((file) => file.path === test && regressionTest(file))) {
       const reason = redactSecrets(answer.text).slice(0, 1500);

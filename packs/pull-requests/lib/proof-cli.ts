@@ -812,6 +812,15 @@ function historyOf(records: Awaited<ReturnType<typeof reviewRecords>>) {
   return secret ? `[left out: an earlier finding or answer carries a ${secret}]` : history;
 }
 
+async function reviewerFailure(directory: string, answer: { cause: string; model: string }, label: string, print: CommandContext["print"]) {
+  const unsaved = await recordFailure(directory, answer.cause).then(() => "", (error: Error) => ` hedge could not save this cause: ${error.message}`);
+  if (isQuotaExhausted(answer.cause)) {
+    print(`The reviewer ${answer.model} stopped: ${answer.cause}. ${label} stays reserved; run hedge proof review again once the quota is back.${unsaved}`);
+    return quotaExitCode;
+  }
+  throw new Error(`The reviewer ${answer.model} gave no findings (${answer.cause}). ${label} stays reserved; run hedge proof review again to retry it.${unsaved}`);
+}
+
 async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: Family, context: CommandContext) {
   const { print, home, cwd, env, run } = context;
   const limit = numberSetting("pull-requests.reviewTimeoutMinutes", env) * 60_000;
@@ -827,7 +836,8 @@ async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: F
     const { diff } = reviewRange(run, from, head.commit, from);
     const changes = gitCommitReader(run, () => baseRefs(head, run)).changes(from, head.commit);
     if (!changes) throw new Error("Cannot check the changed test files. Retry the closing read on this commit.");
-    await checkClosingFix({ directory: reserved.directory, id: reserved.id, head, author, home, env, cwd: topLevel(run) ?? cwd, limit, diff, changes, mode: async () => (await context.modes(head.repository)).mode, external: (base) => closingFindings(head, base, ghThrough(run)) }, reservation.council);
+    const failure = await checkClosingFix({ directory: reserved.directory, id: reserved.id, head, author, home, env, cwd: topLevel(run) ?? cwd, limit, diff, changes, mode: async () => (await context.modes(head.repository)).mode, external: (base) => closingFindings(head, base, ghThrough(run)) }, reservation.council);
+    if (failure) return reviewerFailure(reserved.directory, failure, "The closing read on this commit", print);
     return printSavedReview(reserved, context);
   }
   const { files, leftOut, diff } = reviewRange(run, from, head.commit, mergeBase(head, run));
@@ -840,14 +850,7 @@ async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: F
   await writeFile(diffFile, diff, { mode: 0o600 });
   const answer = await askModel("reviewer", row, { prompt, cwd: topLevel(run) ?? cwd, readable: [join(home, ".agents/skills"), reserved.directory] }, env, limit);
   const label = reserved.round === "final" ? "The final read" : `Round ${reserved.round}`;
-  if (!answer.ok) {
-    const unsaved = await recordFailure(reserved.directory, answer.cause).then(() => "", (error: Error) => ` hedge could not save this cause: ${error.message}`);
-    if (isQuotaExhausted(answer.cause)) {
-      print(`The reviewer ${answer.model} stopped: ${answer.cause}. ${label} stays reserved; run hedge proof review again once the quota is back.${unsaved}`);
-      return quotaExitCode;
-    }
-    throw new Error(`The reviewer ${answer.model} gave no findings (${answer.cause}). ${label} stays reserved; run hedge proof review again to retry it.${unsaved}`);
-  }
+  if (!answer.ok) return reviewerFailure(reserved.directory, answer, label, print);
   if (fixes) return saveVerifyRead(reserved, head, { ...answer, label }, fixes, diff, print);
   const anchors = anchorCheck(answer.text, diff, records);
   await storeCapturedFindings(reserved.directory, head, roundId(reserved.id), answer.text, answer.model, answer.usage);
