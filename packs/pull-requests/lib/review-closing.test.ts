@@ -328,6 +328,7 @@ test("a pending single-reviewer read from an older engine cannot give credit", a
   await failedClosingRead(pr, reviewer, next);
   const file = join(pr.pullRequest, "reviews/final-2/round.json");
   const old = JSON.parse(readFileSync(file, "utf8"));
+  old.capturedBy = "hedge";
   delete old.council;
   writeFileSync(file, JSON.stringify(old));
   expect(await refusal(pr.hedge(...next))).toContain("older closing read is spent");

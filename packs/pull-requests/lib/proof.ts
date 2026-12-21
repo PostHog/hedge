@@ -409,7 +409,7 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     let read = 1;
     while (taken.has(finalReadPrefix + read)) read++;
     const name = finalReadPrefix + read;
-    await reserveDecided(reviews, name, { ...identity, round: "final", read, scope: "final", base, from: readFrom ?? from, phase, ...conflictRead ? { conflictRead } : {}, ...pastBudget ? { pastBudget } : {}, ...closing ? { closing, council } : {}, capturedBy }, decision, stamping);
+    await reserveDecided(reviews, name, { ...identity, round: "final", read, scope: "final", base, from: readFrom ?? from, phase, ...conflictRead ? { conflictRead } : {}, ...pastBudget ? { pastBudget } : {}, ...closing ? { closing, council, capturedBy: "council" } : { capturedBy } }, decision, stamping);
     return { round: "final", id: name, directory: join(reviews, name), from: readFrom ?? from, ...pastBudget ? { pastBudget } : {} };
   });
 }
@@ -571,7 +571,7 @@ export function requireRoundChoice(answer: HeardAnswer, ref: PrRef) {
 }
 
 type RoundDecision = { decision?: Decision; recorded?: undefined } | { decision: DecisionMark; recorded: true };
-export type Reservation = ProofIdentity & { panel?: boolean; round: number | "final"; scope: string; base?: string; from?: string; forkBase?: string; prAdded?: number; antiOverengineering?: true; pastBudget?: boolean; confirmation?: unknown; closing?: unknown; council?: Council; capturedBy?: CapturedBy; reviewer?: string; lastFailure?: string; malformed?: true; unreadable?: true } & RoundDecision;
+export type Reservation = ProofIdentity & { panel?: boolean; round: number | "final"; scope: string; base?: string; from?: string; forkBase?: string; prAdded?: number; antiOverengineering?: true; pastBudget?: boolean; confirmation?: unknown; closing?: unknown; council?: Council; capturedBy?: CapturedBy | "council"; reviewer?: string; lastFailure?: string; malformed?: true; unreadable?: true } & RoundDecision;
 
 export const readReservation = (directory: string) => readJson<Reservation | undefined>(join(directory, "round.json"), undefined);
 
@@ -622,11 +622,13 @@ const droppedName = (entry: string) => /^final-\d+/.exec(entry)?.[0] ?? entry;
 const droppedEntry = /^final-\d+-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 type DroppedRead = { head: string; droppedAt: string; cause?: string };
 
+const pendingOwner = (round: Reservation) => round.capturedBy === "council" && round.closing === true && round.council ? "hedge" : round.capturedBy;
+
 export async function unansweredFinalRead(directory: string, head: ProofIdentity, override = false) {
   const reservation = await readReservation(directory);
   if (reservation?.round !== "final" || await hasFindings(directory)) return undefined;
   if (override && reservation.commit === head.commit) requireActiveRound(reservation);
-  if (reservation.confirmation !== true && (reservation.capturedBy !== "hedge" || reservation.commit === head.commit)) return undefined;
+  if (reservation.confirmation !== true && (pendingOwner(reservation) !== "hedge" || reservation.commit === head.commit)) return undefined;
   if (await panelOutcome(directory) === "none") return { cause: reservation.lastFailure };
   const cause = await unansweredPanelCause(directory);
   return cause === undefined ? undefined : { cause };
@@ -676,7 +678,7 @@ export async function unfinishedReview(home: string, identity: ProofIdentity, ca
     const directory = join(reviews, name);
     const reservation = await readReservation(directory);
     const finished = await hasFindings(directory);
-    if (reservation?.capturedBy !== capturedBy || reservation.commit !== identity.commit || finished) continue;
+    if (!reservation || pendingOwner(reservation) !== capturedBy || reservation.commit !== identity.commit || finished) continue;
     if (reservation.confirmation === true) continue;
     if (capturedBy === "hedge" && reservation.scope !== "full" && !reservation.base) { await rm(directory, { recursive: true, force: true }); continue; }
     return { reservation, directory };
