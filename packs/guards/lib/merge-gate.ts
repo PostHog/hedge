@@ -605,7 +605,7 @@ async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: str
   return {};
 }
 
-const isRoundCard = (ask: CardAsk) => normalized(ask.question).startsWith(normalized(roundQuestion));
+export const isRoundCard = (ask: CardAsk) => normalized(ask.question).startsWith(normalized(roundQuestion));
 function roundRepository(ask: CardAsk): string | undefined {
   const [, repository, pr] = /^\s*\S+(?:\s+\S+){4}\s+([\w.-]+\/[\w.-]+)#([1-9]\d*):/.exec(ask.question) ?? [];
   return repository && normalized(ask.question).startsWith(normalized(`${roundQuestion} ${repository}#${pr}:`)) ? repository : undefined;
@@ -631,15 +631,15 @@ async function roundCardCheck(asks: CardAsk[], io: GateIO, person: string): Prom
   return {};
 }
 
-export async function roundCardRisk(asks: CardAsk[], io: GateIO, person: string, deadline: Promise<void> = after(cardDeadlineMs)): Promise<CardCheck> {
+export async function roundCardRisk(asks: CardAsk[], io: GateIO, person: string, deadline: Promise<void> = cardDeadline()): Promise<CardCheck> {
   const unchecked = { unchecked: "the review-round card could not be checked" };
   const checked = roundCardCheck(asks, io, person).catch(() => unchecked);
   return await Promise.race([checked, deadline.then(() => unchecked)]);
 }
 
-const cardDeadlineMs = 8_000;
+export const cardDeadline = () => after(8_000);
 
-export async function mergeCardRisk(asks: CardAsk[], given: GateIO, exempt: string[], person: string, deadline: Promise<void> = after(cardDeadlineMs)): Promise<CardCheck> {
+export async function mergeCardRisk(asks: CardAsk[], given: GateIO, exempt: string[], person: string, deadline: Promise<void> = cardDeadline()): Promise<CardCheck> {
   let events: Promise<LedgerEvent[]> | undefined;
   const io = { ...given, pull: once(given.pull), ledger: () => events ??= given.ledger() };
   const refusals: string[] = [];

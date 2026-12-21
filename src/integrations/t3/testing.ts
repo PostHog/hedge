@@ -11,6 +11,7 @@ export type T3Fixture = {
   shell: ShellSnapshot;
   archived?: ShellSnapshot;
   turnItems?: Record<string, TurnItem[]>;
+  projections?: Record<string, object>;
   history?: Record<string, TurnItem[][]>;
   resolutions?: Resolution[];
   links?: LinkedEnvironment[];
@@ -111,6 +112,8 @@ export async function startT3Stub(fixture: T3Fixture): Promise<T3Stub> {
       if (bounded) {
         httpReads.push(url.pathname);
         const id = decodeURIComponent(bounded[1]!);
+        const projection = fixture.projections?.[id];
+        if (projection) return Response.json({ projection, historyCursor: null, hasMoreHistory: false });
         const items = fixture.turnItems?.[id];
         const older = fixture.history?.[id] ?? [];
         return items ? Response.json({ projection: { visibleTurnItems: items }, historyCursor: older.length ? `page-${older.length - 1}` : null, hasMoreHistory: older.length > 0 }) : new Response(null, { status: 404 });
