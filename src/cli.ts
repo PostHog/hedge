@@ -342,7 +342,7 @@ const asksHelp = (args: string[]) => args.length === 1 && (args[0] === "--help" 
 
 async function migrateRelease(options: CliOptions, profile: string, args: string[]) {
   const dir = options.engineRoot;
-  if (dir !== join(options.home, ".local/share/hedge/engine")) return;
+  if (await gitValue(dir, "symbolic-ref", "-q", "HEAD")) return;
   if (await gitValue(dir, "config", "--local", "--get", "hedge.release")) return;
   if (!officialEngine(await gitValue(dir, "config", "--local", "--get", "remote.origin.url") ?? "")) return;
   const saved = (await loadMachine(options.home))?.profileDir;

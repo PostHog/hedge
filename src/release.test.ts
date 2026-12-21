@@ -40,11 +40,12 @@ test("missing, ambiguous, moved or older releases cannot replace an installed re
     expect(() => chooseRelease(available, undefined, ref)).toThrow();
 });
 
-async function fixture() {
+async function fixture(directory = ".local/share/hedge/engine") {
   const root = temp.make("release-");
-  const engine = join(root, ".local/share/hedge/engine");
+  const engine = join(root, directory);
   const assets = join(root, "assets");
-  mkdirSync(engine, { recursive: true });
+  mkdirSync(join(engine, "packs/base"), { recursive: true });
+  writeFileSync(join(engine, "packs/base/pack.json"), JSON.stringify({ schema: 1, name: "base", summary: "Base." }));
   mkdirSync(assets);
   const git = (...args: string[]) => spawnGit(engine, ...args);
   await git("init", "-q", "-b", "main");
@@ -138,8 +139,8 @@ test("an empty or duplicate local pin cannot turn into a fresh install", async (
   expect(await git("rev-parse", "HEAD")).toBe(old);
 });
 
-async function client() {
-  const { git, root, engine, env, manifest, write, sha } = await fixture();
+async function client(directory?: string) {
+  const { git, root, engine, env, manifest, write, sha } = await fixture(directory);
   await git("remote", "add", "origin", "https://github.com/PostHog/hedge.git");
   const profile = join(root, "profile");
   mkdirSync(profile);
@@ -152,10 +153,40 @@ async function client() {
   return { root, cli, git, sha, manifest, write, answers, profile };
 }
 
-test("the legacy apply handoff verifies stable", async () => {
-  const { root, cli, profile } = await client();
+const customEngine = "alternate path/engine";
+
+test.each([".local/share/hedge/engine", customEngine])("the legacy handoff migrates %s before applying the saved profile", async (directory) => {
+  const { root, cli, git, profile, sha } = await client(directory);
   expect(await cli(["apply", "--profile", profile])).toMatchObject({ exitCode: 0, stdout: expect.stringContaining("migrated to verified v1.2.3") });
+  expect(await git("config", "--local", "hedge.release")).toBe("v1.2.3 " + sha);
   expect(readFileSync(join(root, "applied"), "utf8")).toBe("apply --profile " + profile + "\n");
+});
+
+test("a custom engine stops before apply when no signed release is available", async () => {
+  const { root, cli, git, profile } = await client(customEngine);
+  const before = await git("rev-parse", "HEAD");
+  await git("tag", "-d", "v1.2.3");
+  const result = await cli(["apply", "--profile", profile]);
+  expect(result.exitCode).not.toBe(0);
+  expect(result.stdout + result.stderr).toContain("No eligible");
+  expect(await git("rev-parse", "HEAD")).toBe(before);
+  expect(existsSync(join(root, "applied"))).toBe(false);
+});
+
+test.each(["working branch", "other origin", "other profile"])("the legacy handoff skips migration for a different context: %s", async (kind) => {
+  const { root, cli, git, profile, answers } = await client(customEngine);
+  if (kind === "working branch") await git("switch", "-q", "-c", "dev");
+  if (kind === "other origin") await git("remote", "set-url", "origin", "https://github.com/example/hedge.git");
+  const target = kind === "other profile" ? join(root, "other") : profile;
+  if (target !== profile) {
+    mkdirSync(target);
+    writeFileSync(join(target, "hedge.json"), answers);
+  }
+  const before = await git("rev-parse", "HEAD");
+  const result = await cli(["apply", "--profile", target]);
+  expect(result.exitCode).toBe(0);
+  expect(await git("rev-parse", "HEAD")).toBe(before);
+  expect(existsSync(join(root, "verify"))).toBe(false);
 });
 
 test("the updater refuses main as a channel", async () => {
