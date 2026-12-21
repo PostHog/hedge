@@ -5,8 +5,8 @@ import { askGap, gapCardRef, namesRecord, levelLockDirectory, pinnedLevel, pullR
 import { answerNumbers, earlierAnswers, triageRule, type FinishedRead } from "./proof-findings.ts";
 import { ledgerRoot, type PullHead } from "./proof-store.ts";
 import { AnswerTaken, appendHeard, appendOnce, decideAlone, hearUser, ledgerHolds, ledgerOf, modesOf } from "./decision-cli.ts";
-import { fold, gateEngineVersion, keptOwed, refText, tierOf, usersAcceptance, thisMachine, type Decision, type Ledger, type LedgerEvent } from "./decision-ledger.ts";
-import { LedgerUnavailable } from "./decision-store.ts";
+import { fold, gateEngineVersion, keptOwed, refText, tierOf, usersAcceptance, thisMachine, type Decision, type LedgerEvent } from "./decision-ledger.ts";
+import { LedgerUnavailable, type DecisionLedger } from "./decision-store.ts";
 import { autonomyOf, gradeOf, type Grade } from "./proof-autonomy.ts";
 import { NoMode, rememberingThreads, t3Threads, type Mode, type Modes, type ReadThreads } from "./mode.ts";
 import { ciOf, readComment, readPullRequest, restJson, runIn, type PullRequest } from "./pr-ci.ts";
@@ -938,14 +938,17 @@ async function withLevelLock<T>(reviews: string, head: ProofIdentity, context: C
   return withRoundLock(reviews, lock, () => withRoundLock(level, lock, step));
 }
 
-async function voidPassedGates(head: ProofIdentity, context: CommandContext, ledger: Ledger) {
+async function voidPassedGates(head: ProofIdentity, context: CommandContext, ledger: DecisionLedger) {
+  const unshared = (why: string) => new Error(`The gap is recorded, but the failed gate rows that void its passes are on this machine only: ${why}. Run the same hedge proof gap command again once the shared decision ledger answers`);
+  const fetched = await ledger.sync?.();
+  if (fetched && !fetched.shared) throw unshared(fetched.why);
   const voided = new Set<string>();
   for (;;) {
     const commits = [...new Set((await ledger.read()).flatMap((event) => event.type === "gate" && event.passed && event.repository.toLowerCase() === head.repository.toLowerCase() && event.pr === head.pr && !voided.has(event.commit) ? [event.commit] : []))];
     if (!commits.length) return voided.size > 0;
     const at = (context.now?.() ?? new Date()).toISOString();
     const outcome = await ledger.append(...commits.map((commit) => ({ type: "gate" as const, repository: head.repository, pr: head.pr, commit, passed: false, machine: thisMachine(context.env), at })));
-    if (outcome && !outcome.shared) throw new Error(`The gap is recorded, but the failed gate rows that void its passes are on this machine only: ${outcome.why}. Run the same hedge proof gap command again once the shared decision ledger answers`);
+    if (outcome && !outcome.shared) throw unshared(outcome.why);
     for (const commit of commits) voided.add(commit);
   }
 }

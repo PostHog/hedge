@@ -160,6 +160,18 @@ test("a gap whose void the hub does not take fails, so no one reads its passes a
   await expect(pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access")).rejects.toThrow("the failed gate rows that void its passes are on this machine only");
 });
 
+test("a gap voids a shared pass that this machine's cached copy of the ledger has not fetched yet", async () => {
+  const pr = await owing();
+  const hub = hubAt(pr);
+  pr.choose("Accept the gap", await gap(pr, "No production read access", 1));
+  await accept(pr);
+  const unseen = "d".repeat(40);
+  hub.appendUnfetched({ type: "gate", repository: "example/product", pr: 42, commit: unseen, passed: true, machine: "other", at: "2026-10-25T12:01:00.000Z", engineVersion: "gate-v2" });
+  pr.clock.now = new Date("2026-10-25T12:01:10Z");
+  await pr.hedge("gap", "--kind", "prod-shape", "--reason", "No production read access");
+  expect(hub.lines().map((line) => JSON.parse(line) as LedgerEvent).findLast((event) => event.type === "gate" && event.commit === unseen)).toMatchObject({ passed: false });
+});
+
 test("a plain yes to the gap card counts whatever its case and spacing", async () => {
   const pr = await owing();
   const question = await gap(pr, "No production read access", 1);

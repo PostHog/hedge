@@ -566,7 +566,8 @@ export function hubAt(pr: Checkout, hub: Hub | boolean = "up") {
   const lines = () => remote.lines();
   const append = (...events: object[]) => { remote.append(...events); forget(); };
   const rewrite = (text: string) => { remote.write(text); forget(); };
-  return { state, lines, append, rewrite, forget, stall: remote.stall };
+  const appendUnfetched = (...events: object[]) => remote.append(...events);
+  return { state, lines, append, appendUnfetched, rewrite, forget, stall: remote.stall };
 }
 
 let grantsMade = 0;
