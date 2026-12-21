@@ -496,6 +496,7 @@ function locationOf(field: string) {
   return colon > 0 && /^\d+(?:-\d+)?$/.test(plain.slice(colon + 1)) ? plain.slice(0, colon).trim() : undefined;
 }
 const tailField = /^(?:anchor|sites):/i;
+const antiOverengineeringLens = /^[*_`]*anti-overengineering[*_`]*$/i;
 
 function isIntroducedProductionDefect({ text, note, test, answer }: AnsweredFinding) {
   if (note || test || answer?.verdict === "rejected" || answer?.verdict === "known") return false;
@@ -503,7 +504,9 @@ function isIntroducedProductionDefect({ text, note, test, answer }: AnsweredFind
   const severity = fields && statedSeverity(fields);
   if (!fields || (severity !== "blocker" && severity !== "major")) return false;
   const tail = fields.findIndex((field) => tailField.test(field));
-  if (fields.slice(0, tail < 0 ? undefined : tail).some((field) => /^[*_]*\[base\]/i.test(field))) return false;
+  const head = fields.slice(0, tail < 0 ? undefined : tail);
+  if (head.some((field) => /^[*_]*\[base\]/i.test(field))) return false;
+  if (severity === "major" && head.slice(1, 3).some((field) => antiOverengineeringLens.test(field.trim()))) return false;
   const site = fields.slice(0, 2).map(locationOf).find(Boolean);
   return site === undefined || isProductionFile(site);
 }

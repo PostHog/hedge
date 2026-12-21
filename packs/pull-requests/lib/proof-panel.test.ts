@@ -1157,7 +1157,11 @@ test("a medium panel casts fresh-eyes on a matching fresh-eyes model row and kee
     expect.stringMatching(/^exec --json -m review-model /),
     expect.stringMatching(/^exec --json -m review-model /),
   ]);
-  const help = (await gptPr.hedge("review", "--help")).output;
+});
+
+test("hedge proof review --help documents the fresh-eyes model row for same-family lenses", async () => {
+  const pr = await checkout();
+  const help = (await pr.hedge("review", "--help")).output;
   expect(help).toContain("fresh-eyes row");
   expect(help).toContain("off the security row to that family's lane");
 });
