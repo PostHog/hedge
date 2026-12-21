@@ -28,7 +28,7 @@ test("only the installer launcher for this checkout identifies a custom engine",
   const script = (path: string) => `#!/bin/sh\n# Hedge\nexec sh '${path}/hedge' "$@"\n`;
   for (const content of ["", script(home), script(engine).repeat(2), script(engine).replace("# Hedge", "# custom")]) {
     writeFileSync(launcher, content);
-    expect(installedEngine(home, engine, "")).toBe(false);
+    expect(installedEngine(home, engine)).toBe(false);
   }
   writeFileSync(launcher, script(join(home, "alias")));
   expect(installedEngine(home, engine)).toBe(true);

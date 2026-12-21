@@ -197,17 +197,12 @@ test.each(["working branch", "other origin", "other profile"])("the legacy hando
   expect(existsSync(join(root, "verify"))).toBe(false);
 });
 
-test("an explicitly configured engine can migrate without a launcher", async () => {
-  const { engine, cli, git, profile, sha } = await client(customEngine);
-  expect((await cli(["apply", "--profile", profile], engine, engine)).exitCode).toBe(0);
-  expect(await git("config", "--local", "hedge.release")).toBe("v1.2.3 " + sha);
-});
-
-test("apply in an unrelated detached clone does not move it to a release", async () => {
-  const { root, cli, git, profile } = await client("dev");
+test.each(["unset", "set to the clone"])("apply leaves a detached clone alone with HEDGE_ENGINE_DIR %s", async (configured) => {
+  const { root, engine, cli, git, profile } = await client("dev");
   const before = await git("rev-parse", "HEAD");
-  expect((await cli(["apply", "--profile", profile])).exitCode).toBe(0);
+  expect((await cli(["apply", "--profile", profile], engine, configured === "unset" ? undefined : engine)).exitCode).toBe(0);
   expect(await git("rev-parse", "HEAD")).toBe(before);
+  await expect(git("config", "--local", "hedge.release")).rejects.toThrow();
   expect(existsSync(join(root, "verify"))).toBe(false);
 });
 
@@ -215,6 +210,7 @@ test("apply in a linked worktree leaves the installed engine and worktree alone"
   const { root, cli, git, profile } = await installedClient();
   const worktree = join(root, "worktree");
   await git("worktree", "add", "-q", "--detach", worktree, "HEAD");
+  writeFileSync(join(root, ".local/bin/hedge"), `#!/bin/sh\n# Hedge\nexec sh '${worktree}/hedge' "$@"\n`);
   const before = await git("rev-parse", "HEAD");
   expect((await cli(["apply", "--profile", profile], worktree, worktree)).exitCode).toBe(0);
   expect(await spawnGit(worktree, "rev-parse", "HEAD")).toBe(before);

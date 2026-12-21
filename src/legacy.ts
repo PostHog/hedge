@@ -79,11 +79,10 @@ export const underLegacyPath = (home: string, path: string): boolean => underHom
 
 export const legacyEngine = ".local/share/fleet/engine";
 
-export function installedEngine(home: string, dir: string, configured?: string): boolean {
+export function installedEngine(home: string, dir: string): boolean {
   if (!lstatSync(join(dir, ".git"), { throwIfNoEntry: false })?.isDirectory()) return false;
   const engine = real(dir);
   if (engine === real(join(home, ".local/share/hedge/engine"))) return true;
-  if (configured?.startsWith("/") && engine === real(configured)) return true;
   const launcher = join(home, ".local/bin/hedge");
   try {
     const file = lstatSync(launcher);
