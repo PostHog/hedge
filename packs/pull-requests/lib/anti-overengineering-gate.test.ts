@@ -33,6 +33,10 @@ test("low panel at 400 non-lockfile added lines runs anti-overengineering on its
   expect(claude.calls()[0]).toContain("--model trim-model");
   expect(claude.calls()[0]).toContain("--effort high");
   expect(codex.calls()[0]).toContain("-m override-model");
+  const antiPrompt = readFileSync(join(pr.pullRequest, "reviews/1/lenses/anti-overengineering.prompt.md"), "utf8");
+  expect(antiPrompt).toContain("PR description:");
+  expect(antiPrompt).toContain("**Tier:** non-critical");
+  expect(antiPrompt).toContain("Grade a substantial cut `major`:");
 });
 
 test("custom reviewer command keeps its explicit display label for a pinned anti-overengineering lens", async () => {

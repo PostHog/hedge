@@ -33,7 +33,7 @@ const lensSpecs: Record<string, LensSpec> = {
   risk: { title: "Risk", lane: "review", context: true },
   security: { title: "Security", lane: "security", context: true },
   design: { title: "Design", lane: "review", context: false },
-  "anti-overengineering": { title: "Anti-Overengineering", lane: "anti-overengineering", context: false },
+  "anti-overengineering": { title: "Anti-Overengineering", lane: "anti-overengineering", context: true },
   systems: { title: "Systems", lane: "review", context: true },
   ui: { title: "UI", lane: "fresh-eyes", context: true },
   sweep: { title: "Sweep", lane: "review", context: true },

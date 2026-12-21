@@ -18,11 +18,20 @@ test("a single reviewer grades a missing test minor, so it needs no answer", () 
   expect(prompt).not.toContain("a missing test for changed behavior, or wrong behavior");
 });
 
-test.each(["correctness", "design", "anti-overengineering"])("the %s lens grades a missing test minor and a major only for a bug or a contract break", (name) => {
+test.each(["correctness", "design"])("the %s lens grades a missing test minor and a major only for a bug or a contract break", (name) => {
   const prompt = lensPrompt(name);
 
   expect(prompt).toContain("A missing test is a **minor**.");
   expect(prompt).not.toMatch(/is `major`/);
+});
+
+test("the anti-overengineering lens receives the PR description and grades substantial cuts major", () => {
+  const prompt = lensBrief({ ...panelLenses.get("anti-overengineering")!, name: "anti-overengineering", row: reviewRow, security: false, knowledge: "" }, { ...brief, body: "Adds the greeting." });
+
+  expect(prompt).toContain("PR description: Adds the greeting.");
+  expect(prompt).toContain("A missing test is a **minor**.");
+  expect(prompt).toContain("Grade a substantial cut `major`:");
+  expect(prompt.replace(/\s+/g, " ")).toContain("Grade a smaller cut `minor`, and grade lines alone a `nit`.");
 });
 
 test("the judge needs no answer to a TESTS item after round 1, and never rates a missing test or a rubric breach high", async () => {

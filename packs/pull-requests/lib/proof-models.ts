@@ -36,6 +36,8 @@ export function verifyRow(author: Family, env: Record<string, string | undefined
 }
 
 export function sameFamilyRow(author: Family, env: Record<string, string | undefined>) {
+  const fresh = modelTable(env).find((row) => row.role === "fresh-eyes" && familyOf(row) === author);
+  if (fresh) return fresh;
   const reviewers = modelTable(env).filter((row) => ["review", "review-codex"].includes(row.role));
   return reviewers.find((row) => familyOf(row) === author) ?? reviewerRow(author, env);
 }

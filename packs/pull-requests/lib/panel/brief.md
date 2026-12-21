@@ -56,7 +56,7 @@ none>. Raise a finding that cuts, replaces, or narrows a kept part only
 against what the code builds beyond the reason. Report a bug in a kept part
 as usual.
 
-Context (every lens except Design and Anti-Overengineering):
+Context (every lens except Design):
 Approach: <approach, or none>
 Danger areas: <hunks>
 PR description: <current body, without its merge-risk callout>

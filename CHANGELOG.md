@@ -6,6 +6,17 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### Anti-Overengineering context, `fresh-eyes` routing, and `gpt-6.3-astra` pricing
+
+- The Anti-Overengineering review lens now receives the pull request context
+  (description, approach, owed proofs, and evidence) and grades substantial
+  cuts (a new layer, a duplicate subsystem, an unused contract, or 25 or more
+  lines of speculative code) as `major` so the gate requires an answer.
+- Same-family panel lenses (`fresh-eyes` and `:same`) now prefer an optional
+  `fresh-eyes` model row matching the author's family before falling back to
+  the review rows.
+- `hedge cost report` now includes list-price weights for `gpt-6.3-astra`.
+
 ### Hedge counts the user's answer once
 
 - A merge, gap, round or level card counts when its question is the question
