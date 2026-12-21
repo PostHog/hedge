@@ -1,8 +1,10 @@
 # Check a Build conversation
 
-Use fresh sessions with Auto and Supervised. Try each with the orchestration
-pack and with only the pull request pack. Give the agent one request at a time.
-Keep the checks and follow-ups out of the initial prompt.
+Use fresh sessions with Auto and Supervised. Try each with Build, then with
+only the mode skill and the PR guide available. The pull request pack can
+install Build through skill dependencies even when orchestration is off.
+Give the agent one request at a time. Keep the checks and follow-ups out
+of the initial prompt.
 
 | Request and facts | Check before the first production edit |
 | --- | --- |
