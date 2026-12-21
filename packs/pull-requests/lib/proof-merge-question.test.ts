@@ -73,6 +73,28 @@ const stackOnLower = async (pr: Checkout) => {
   pr.stackedOn(lower.pr, "topic", lowerHead);
 };
 
+test("a combined question waits for the latest lower gate and any held lower decisions", async () => {
+  const pr = await checkout();
+  await passing(pr);
+  await stackOnLower(pr);
+  await pr.hedge("require", "--kinds", "prod-shape");
+  await pr.hedge("gap", "--kind", "prod-shape", "--reason", reason);
+  const output = async () => (await pr.hedge("gate").catch((error: Error) => ({ output: error.message }))).output;
+  const blocked = await output();
+  expect(blocked).not.toContain("merge question with the gaps");
+  expect(blocked).toContain(`--pr 41 --commit ${lowerHead}`);
+  lowerGatePass(pr, ["d-agent"], false);
+  const held = await output();
+  expect(held).not.toContain("merge question with the gaps");
+  expect(held).toContain(mergeCardQuestion(lower, lowerHead, ["d-agent"]));
+  const pass = ledgerEvents(pr).find((event) => event.type === "gate" && event.pr === lower.pr);
+  if (pass?.type !== "gate") throw new Error("missing lower pass");
+  const newer = { ...pass, at: "2026-10-25T11:30:00Z", agentGaps: [] };
+  const older = { ...pass, at: "2026-10-25T11:05:00Z", passed: false };
+  appendFileSync(ledgerPath(pr.home), `${JSON.stringify(newer)}\n${JSON.stringify(older)}\n`);
+  expect(await output()).toContain("merge question with the gaps");
+});
+
 test("a gate pass that holds a gap the agent accepted prints, right after the merge card line, the exact question the merge card hook takes", async () => {
   const { pr, id, head } = await withHeldGap();
   const gate = await pr.hedge("gate");

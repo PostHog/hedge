@@ -1,8 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import { mergeCardGate, mergeGate } from "../../guards/hooks/merge-gate.ts";
-import { fold, ledgerPath, type LedgerEvent } from "./decision-ledger.ts";
-import { heldGapsOf } from "./merge-card-question.ts";
+import { ledgerPath, type LedgerEvent } from "./decision-ledger.ts";
 import { isRoundCardFor, mergeCardIn } from "./pr-card.ts";
 import { checkout, cleanFixtures, gapCard, graded, hubAt, inMode, reviewHead, type Checkout } from "./proof-testing.ts";
 import { levelCardChoice } from "./review-level.ts";
@@ -27,13 +26,13 @@ async function gated() {
   return at;
 }
 
-function hooks(pr: Checkout, head: string) {
+function hooks(pr: Checkout, head: string, multiSelect = false) {
   const where = {
     home: pr.home, env: { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS!, T3CODE_THREAD_ID: "thread-1" }, threads: () => pr.t3.threads(),
     github: { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined },
     intent: { readText: () => undefined, checkoutRepo: () => "example/product", aliases: () => ({}) },
   };
-  const asks = async (...questions: string[]) => (await mergeCardGate({ tool_name: "AskUserQuestion", tool_input: { questions: questions.map((question) => ({ question, header: "Merge", options: [{ label: "Merge" }, { label: "Keep it open" }], multiSelect: false })) } }, where))?.hookSpecificOutput.permissionDecisionReason;
+  const asks = async (...questions: string[]) => (await mergeCardGate({ tool_name: "AskUserQuestion", tool_input: { questions: questions.map((question) => ({ question, header: "Merge", options: [{ label: "Merge" }, { label: "Keep it open" }], multiSelect })) } }, where))?.hookSpecificOutput.permissionDecisionReason;
   const refusal = async () => (await mergeGate({ tool_name: "Bash", tool_input: { command: `gh pr merge 42 --repo example/product --merge --match-head-commit ${head}` }, cwd: "/" }, where))?.hookSpecificOutput.permissionDecisionReason;
   return { asks, refusal, merges: async () => await refusal() === undefined };
 }
@@ -119,6 +118,7 @@ test("when the user's gaps are all that hold the gate, it prints one card whose 
   pr.clock.now = new Date("2026-10-25T12:05:00Z");
   const { asks, merges, refusal } = hooks(pr, head);
   expect(await asks(card)).toBeUndefined();
+  expect(await hooks(pr, head, true).asks(card)).toContain(`Ask exactly the question "${card}"`);
   pr.choose("Merge", card);
   const recorded = await recordMerge(pr);
   expect(recorded.output).toContain("names the prod-shape gap");
@@ -352,20 +352,6 @@ test("a landed gate prints no card with the gaps for a merged PR whose post-depl
   const landed = (await pr.hedge("gate", "--landed").catch((error: Error) => ({ code: 1, output: error.message }))).output;
   expect(landed).toContain("post-deploy-watch");
   expect(landed).not.toContain("merge question with the gaps");
-});
-
-test("the agent's gaps the card names come from the newest gate at the head, even when an older failed row arrives after it", async () => {
-  const { pr, head } = await gated();
-  const gapId = "d-0a1b2c3d";
-  const gap: LedgerEvent = { type: "decide", decision: { id: gapId, at: "2026-10-25T11:00:00.000Z", class: "proof-gap", mark: "🤖", question: "Accept the live-run gap?", answer: "no sandbox", effect: "accept", scope: { prs: [ref], kinds: ["live-run"] }, where: { thread: "thread-1", message: "m-gap", machine: "box" } } };
-  const passed = readFileSync(ledgerPath(pr.home), "utf8").trim().split("\n").map((line) => JSON.parse(line) as LedgerEvent).findLast((event) => event.type === "gate")!;
-  const newer = { ...passed, at: "2026-10-25T12:01:00.000Z", agentGaps: [], seenGaps: [gapId] } as LedgerEvent;
-  const { base: _base, agentGaps: _agentGaps, seenGaps: _seenGaps, ...older } = { ...passed, at: "2026-10-25T11:10:00.000Z", passed: false } as Record<string, unknown>;
-  const events = [gap, newer, older as LedgerEvent];
-  const product = { repository: "example/product", pr: 42 };
-  expect(heldGapsOf(events, fold(events), product, head, "thread-1")).toEqual([]);
-  expect(heldGapsOf([gap, older as LedgerEvent, newer], fold(events), product, head, "thread-1")).toEqual([]);
-  expect(heldGapsOf([gap, older as LedgerEvent], fold(events), product, head, "thread-1")).toEqual([gapId]);
 });
 
 test("a later Keep it open withdraws the gaps of an earlier Merge on the card with the gaps, whichever the agent records first", async () => {
