@@ -5,7 +5,7 @@ import { loadPacks } from "../pack/manifest.ts";
 import type { FetchedSource, PackSetting, SourceRef } from "../pack/types.ts";
 import { isolateGit, spawnGit, tempDirs } from "../testing/git.ts";
 import { profilePath } from "./profile.ts";
-import { fakeMachine, githubRepo, hedgeSetup, pushedAnswers } from "./testing.ts";
+import { fakeMachine, githubRepo, hedgeSetup, protectRepo, pushedAnswers } from "./testing.ts";
 
 isolateGit();
 const temp = tempDirs();
@@ -25,6 +25,20 @@ const teamSetup = (home: string, args: string[], replies: string[] = [], options
 const ownerLine = "  --set base.profileOwner=<org|own>   Where should your profile repo live?";
 
 describe("hedge setup asks where the profile repo goes when a team pack keeps profiles in its org", () => {
+  test.each(["unprotected", "another creator", "extra writer"])("leaves an org profile untouched before reading its answers (%s)", async (reason) => {
+    const home = temp.make("home-");
+    const repo = githubRepo(home, "acme/nora-hedge");
+    await spawnGit(home, "init", "-q", "--bare", "-b", "main", repo);
+    if (reason === "another creator") protectRepo(home, "acme/nora-hedge", "lee");
+    if (reason === "extra writer") protectRepo(home, "acme/nora-hedge", "nora", ["owner", "guest"]);
+    const result = await teamSetup(home, ["--non-interactive", ...starter, "--set", "base.profileOwner=org"]);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("acme/nora-hedge");
+    expect(result.output).toContain("push");
+    expect(existsSync(profilePath(home))).toBe(false);
+    expect(existsSync(join(repo, "refs/heads/main"))).toBe(false);
+  });
+
   test("a run without a person creates no repo and lists the question with its answers", async () => {
     for (const flag of ["--chat", "--non-interactive"]) {
       const home = temp.make("home-");
