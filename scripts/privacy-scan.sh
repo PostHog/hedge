@@ -121,8 +121,10 @@ case "$mode" in
     range="$mode..HEAD"
     merged_tree=
     [ "$mode" != --all ] || range=HEAD
+    main_parent=$(git rev-parse --quiet --verify HEAD^1 2>/dev/null) || main_parent=
     if [ "${GITHUB_EVENT_NAME:-}" = pull_request ] && [ -n "${PR_HEAD:-}" ] &&
-      [ "$(git log -1 --format='%H %P' HEAD 2>/dev/null)" = "${GITHUB_SHA:-} $mode $PR_HEAD" ]; then
+      [ "$(git log -1 --format='%H %P' HEAD 2>/dev/null)" = "${GITHUB_SHA:-} $main_parent $PR_HEAD" ] &&
+      git merge-base --is-ancestor "$mode" "$main_parent" 2>/dev/null; then
       range="$mode..$PR_HEAD"
       merged_tree=$GITHUB_SHA
     fi

@@ -90,6 +90,23 @@ describe.skipIf(!scans)("privacy scan", () => {
     expect(check(event)).toBe(1);
   });
 
+  test("the GitHub test merge still counts after main moved past the base of the pull request", () => {
+    const { dir, base } = repoWithBase();
+    git(dir, "switch", "-q", "-c", "change");
+    commit(dir, "notes.md", "Clean\n");
+    const head = git(dir, "rev-parse", "HEAD");
+    git(dir, "switch", "-q", "main");
+    commit(dir, "main.md", "Clean\n");
+    const moved = git(dir, "rev-parse", "HEAD");
+    git(dir, "merge", "--no-ff", "-m", "Test merge", head);
+    git(dir, "commit", "--amend", "--author", `Runner <${plantedTerm}@example.com>`, "--no-edit");
+    const event = { GITHUB_EVENT_NAME: "pull_request", GITHUB_SHA: git(dir, "rev-parse", "HEAD"), PR_HEAD: head };
+    const check = (from: string) => scan(dir, from, denylist, undefined, event).code;
+    expect(check(base)).toBe(0);
+    expect(check(moved)).toBe(0);
+    expect(check(head)).toBe(1);
+  });
+
   test("both filters check submitted history including real merges, and the test merge's files", () => {
     const { dir, base } = repoWithBase();
     commit(dir, "notes.md", "Clean\n");
