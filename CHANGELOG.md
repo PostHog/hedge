@@ -100,6 +100,8 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   none more than 24 hours after its planned time. It never starts a paused or
   deleted task, a repeating task, a task that ran again since, or a thread
   that is settled, snoozed, archived or stopped.
+- Hedge looks again right before each start, so it leaves a check alone that
+  you ran, paused or settled while the start of another one failed.
 - After an hour without a start, one alert thread names the check, its
   planned time and the disk space.
 
