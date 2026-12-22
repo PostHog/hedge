@@ -197,6 +197,21 @@ onLinux("a prune pass keeps the older copy when a worktree comes back under the 
   expect(kept.sort()).toEqual(["b\n", "c\n"]);
 });
 
+onLinux("a prune pass keeps a worktree whose thread opens again while Hedge copies its lockfile", async () => {
+  const { base, repo, root } = await repository();
+  const resumed = join(root, "repo/resumed");
+  await sh(repo, "git", "worktree", "add", "-q", "-b", "resumed", resumed);
+  await writeFile(join(resumed, "pnpm-lock.yaml"), "b\n");
+  const statePath = t3State(join(base, "statev2.sqlite"), [{ worktreePath: resumed, settledAt }]);
+  const opened = t3State(join(base, "opened.sqlite"), [{ worktreePath: resumed }]);
+  await writeFile(join(repo, ".git/hooks/reference-transaction"), `#!/bin/sh\ncp '${opened}' '${statePath}'\n`, { mode: 0o755 });
+
+  const verdict = pass(base, root, statePath).find(({ path }) => path === resumed);
+
+  expect(verdict).toMatchObject({ remove: false, reason: "uncommitted changes" });
+  expect(await readFile(join(resumed, "pnpm-lock.yaml"), "utf8")).toBe("b\n");
+});
+
 onLinux("a prune pass keeps a worktree whose changed lockfile it cannot copy", async () => {
   const { base, repo, root } = await repository();
   const settled = join(root, "repo/settled");

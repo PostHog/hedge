@@ -401,12 +401,14 @@ function removeIfDecided(facts: Facts, verdict: Verdict, options: PruneOptions, 
   const failed = (error: string) => ({ ...verdict, remove: false, reason: `removal failed: ${error}` });
   if (inside(facts.path, processDirectories())) return { ...verdict, remove: false, reason: "a process started inside it" };
   (options.makeWritable ?? makeWritable)(facts.path);
-  if (facts.kind === "worktree" && facts.dirty && !uncommitted(facts.path).disposable) return failed("new uncommitted changes");
+  if (facts.kind === "worktree" && facts.dirty) {
+    if (!uncommitted(facts.path).disposable) return failed("new uncommitted changes");
+    if (!copyChanges(facts.path)) return failed("no copy of its uncommitted changes");
+  }
   const decided = decideNow(readState(options.statePath));
   if (!decided.remove) return decided;
   if (facts.kind !== "worktree") return run(removeTreeCommand(facts.path), undefined, 600_000).ok ? decided : failed("rm failed");
   const common = dirname(git(facts.path, "rev-parse", "--path-format=absolute", "--git-common-dir").out);
-  if (facts.dirty && !copyChanges(facts.path)) return failed("no copy of its uncommitted changes");
   const removed = Bun.spawnSync(["git", "-C", common, "worktree", "remove", ...(facts.dirty ? ["--force"] : []), facts.path], { stderr: "pipe", timeout: 600_000 });
   return removed.exitCode === 0 ? decided : failed(removed.stderr.toString().trim());
 }
