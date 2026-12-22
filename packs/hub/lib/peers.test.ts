@@ -124,17 +124,17 @@ test("renewal reports when T3 keeps the old hub access", async () => {
 
 const linkTo = (label: string, expiresAt: string, status: PeerLink["status"] = "reachable"): PeerLink => ({ environmentId: `env-${label}`, label, urls: [`https://${label}.relay.example.com`], status, expiresAt });
 
-test("a separately configured short name stays a full-access node", async () => {
+test.each([linkPeers, renewPeers])("a hub alias also listed as a node can only get read access", async (run) => {
   const node = { ...linkTo("build", "2026-12-30T00:00:00Z"), access: "full-access" };
   const { machine, calls } = fakeMachine(temp.make("hedge-peers-"), {
     hubAlias: "coder.build", peers: ["build"], devboxes: ["build"],
     run: async (argv) => argv[2] === "list" ? { ...ok, stdout: JSON.stringify([node]) } : ok,
-    onPeer: async () => ({ ...ok, stdout: "pair-code\n" }),
+    onPeer: async (_, command) => (calls.push(command), { ...ok, stdout: "pair-code\n" }),
+    linkEnvironment: async (input) => { node.access = input.access; },
   });
-  expect(await renewPeers(machine)).toBe(0);
-  expect(calls).toEqual([]);
-  expect(await linkPeers(machine)).toBe(0);
-  expect(calls).toContain("link http://127.0.0.1:21000 with full-access access");
+  expect(await run(machine)).toBe(0);
+  expect(node.access).toBe("read-only");
+  expect(calls[0]).toContain("--scope orchestration:read");
 });
 
 test.each([linkPeers, renewPeers])("a dead hub relay can be replaced through a fresh forward", async (run) => {
@@ -169,7 +169,8 @@ test.each([linkPeers, renewPeers])("a replacement forward must reach the same hu
   });
   expect(await run(machine)).toBe(1);
   expect(calls).toEqual([]);
-  expect(lines.join(" ")).toContain("t3 environment unlink env-my-hub");
+  expect(lines.join(" ")).toContain("expected env-my-hub");
+  expect(lines.join(" ")).not.toContain("unlink");
 });
 
 test("a hub link with unknown access needs an updated T3 before renewing", async () => {

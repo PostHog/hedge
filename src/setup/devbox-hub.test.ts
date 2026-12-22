@@ -32,6 +32,13 @@ describe("hedge devbox add with a hub", () => {
     expect(box.calls.map((call) => call.command.join(" "))).toContain("t3 environment link https://box-1.relay.example --pairing-code BOXCODE --access read-only");
   });
 
+  test("a hub alias added as a devbox still gets read-only access", async () => {
+    const { home, add } = await withHub("hedge-hub");
+    const box = fakeMachine(home);
+    expect(await add("coder.hedge-hub", box)).toBe(0);
+    expect(box.calls.map((call) => call.command.join(" "))).toContain("t3 environment link https://box-1.relay.example --pairing-code BOXCODE --access read-only");
+  });
+
   test("adding a node from the hub limits only the link back to the hub", async () => {
     const { home, add } = await withHub();
     const file = join(home, ".config/hedge/machine.json");

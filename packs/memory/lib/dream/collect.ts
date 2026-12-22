@@ -42,12 +42,11 @@ function memoryPaths(items: string[] = []): string[] | undefined {
 
 function readDigest(raw: Digest, machine: string): Digest | undefined {
   if (!raw || !Array.isArray(raw.entries)) return;
-  const { provider, session, cwd, repo, model, endedAt, toolCalls, tokens, skills = [], effort } = raw;
+  const { provider, session, cwd, repo, model, startedAt, endedAt, toolCalls, tokens, skills = [], effort } = raw;
   if (!sourceName(machine) || !identifier(session) || (provider !== "claude" && provider !== "codex")) return;
-  const entries = raw.entries.filter((entry) => entry && timestamp(entry.at) && ["user", "assistant", "error"].includes(entry.role) && typeof entry.text === "string")
-    .map(({ at, role, text }) => ({ at, role, text }));
+  if (!raw.entries.every((entry) => entry && timestamp(entry.at) && ["user", "assistant", "error"].includes(entry.role) && typeof entry.text === "string")) return;
+  const entries = raw.entries.map(({ at, role, text }) => ({ at, role, text }));
   if (!entries.some((entry) => entry.role === "user")) return;
-  const startedAt = raw.startedAt || entries[0]!.at;
   if (![cwd, repo, model].every(field) || !timestamp(startedAt) || !timestamp(endedAt) || ![toolCalls, tokens].every(Number.isFinite)) return;
   const memoryReads = memoryPaths(raw.memoryReads);
   const memoryWrites = memoryPaths(raw.memoryWrites);

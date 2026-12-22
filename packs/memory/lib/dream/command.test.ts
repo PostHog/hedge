@@ -112,6 +112,16 @@ test.each(["café", "my project"])("collect preserves the index for %s and norma
   const saved = JSON.parse(readFileSync(join(dir, readdirSync(dir)[0]!), "utf8"));
   expect(saved.memoryReads).toEqual(["MEMORY.md"]);
   expect(saved.indexesLoaded).toEqual([repoIndexPath(repo)]);
+  expect(await dreamCommand(["analyze", printed[0]!], dream)).toBe(0);
+  expect(readFileSync(join(printed[0]!, "findings.md"), "utf8")).toContain(`Session: peer claude s-1 (${repo})`);
+});
+
+test("analysis escapes Markdown syntax in repository names", async () => {
+  const item = digest({ repo: "app [demo](url) <b> & *test*" });
+  const { io: dream, printed } = io(hubHome(), { peers: () => ["peer"], onPeer: async () => ok(line(item)) });
+  expect(await dreamCommand(["collect"], dream)).toBe(0);
+  expect(await dreamCommand(["analyze", printed[0]!], dream)).toBe(0);
+  expect(readFileSync(join(printed[0]!, "findings.md"), "utf8")).toContain(String.raw`(app \[demo\]\(url\) &lt;b&gt; &amp; \*test\*)`);
 });
 
 test("collect refuses paths outside memory and invalid index names", async () => {
@@ -122,9 +132,17 @@ test("collect refuses paths outside memory and invalid index names", async () =>
   expect(readdirSync(join(printed[0]!, "digests"))).toEqual([]);
 });
 
-test("collect keeps usable entries from older digests and attributes saved boxes to their inbox file", async () => {
+test("collect skips partially malformed digests and keeps unrelated sessions", async () => {
+  const broken = { ...digest({ session: "bad" }), entries: [digest().entries[0], { role: "assistant", text: "missing time" }] };
+  const text = [broken, digest({ session: "missing-start", startedAt: undefined }), digest()].map((item) => JSON.stringify(item)).join("\n");
+  const { io: dream, printed } = io(hubHome(), { peers: () => ["peer"], onPeer: async () => ok(text) });
+  expect(await dreamCommand(["collect"], dream)).toBe(0);
+  expect(readdirSync(join(printed[0]!, "digests"))).toEqual(["peer-claude-s-1-20261104110000.json"]);
+});
+
+test("collect accepts older digests without optional arrays and attributes saved boxes to their inbox file", async () => {
   const home = hubHome();
-  const older = { ...digest(), skills: undefined, memoryWrites: undefined, startedAt: "", entries: [null, ...digest().entries] };
+  const older = { ...digest(), skills: undefined, memoryWrites: undefined };
   const { io: dream, printed } = io(home, { peers: () => ["devbox-1"], onPeer: async () => ok(JSON.stringify(older)) });
   const inbox = inboxDir(home, dream.env);
   mkdirSync(inbox, { recursive: true });

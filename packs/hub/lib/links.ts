@@ -13,7 +13,7 @@ import { poolFile, recorded } from "./pool.ts";
 
 export type BoxCoder = Pick<Coder, "binary" | "env" | "boxes" | "ssh" | "sshAfterStartup" | "remove" | "stop" | "extend" | "start" | "create" | "run">;
 type Link = { environmentId: string; port: number };
-export type Linker = Pick<PeerMachine, "home" | "self" | "hubAlias" | "devboxes" | "run" | "now" | "sleep" | "freePort" | "environmentId" | "linkEnvironment" | "say">;
+export type Linker = Pick<PeerMachine, "home" | "self" | "hubAlias" | "run" | "now" | "sleep" | "freePort" | "environmentId" | "linkEnvironment" | "say">;
 type Target = { name: string; record: string; unit: string; forward(port: number): Promise<void>; onTarget(command: string): Promise<Result> };
 
 export const t3Port = 3773;
@@ -174,7 +174,7 @@ export async function linkTarget(here: Linker, target: Target, expectedId?: stri
     const url = `http://127.0.0.1:${port}`;
     const environmentId = await environmentAt(here, url);
     if (expectedId) {
-      if (environmentId !== expectedId) throw new Error(`The forward for ${target.name} reached a different T3 environment. If you replaced the hub, verify the old link, run t3 environment unlink ${expectedId} and try again.`);
+      if (environmentId !== expectedId) throw new Error(`The forward for ${target.name} reached a different T3 environment, expected ${expectedId}.`);
       const removed = await here.run([t3Of(here), "environment", "unlink", expectedId]);
       if (removed.code !== 0) throw new Error(`Could not unlink the stale address of ${expectedId}: ${removed.stderr.trim()}`);
     }
@@ -189,8 +189,8 @@ export async function linkTarget(here: Linker, target: Target, expectedId?: stri
   }
 }
 
-export async function pairWith(here: Pick<Linker, "self" | "hubAlias" | "devboxes" | "linkEnvironment">, name: string, urls: string[], failure: string, onTarget: Target["onTarget"]): Promise<void> {
-  const readOnly = isHubName(name, here.hubAlias, here.devboxes);
+export async function pairWith(here: Pick<Linker, "self" | "hubAlias" | "linkEnvironment">, name: string, urls: string[], failure: string, onTarget: Target["onTarget"]): Promise<void> {
+  const readOnly = isHubName(name, here.hubAlias);
   const issued = await onTarget(pairCommand(here.self, readOnly));
   const pairingCode = issued.code === 0 ? issued.stdout.trim() : "";
   if (!pairingCode) throw new Error(`${name} did not issue a pairing code${issued.code === 0 ? "." : `: ${issued.stderr.trim()}`}`);
