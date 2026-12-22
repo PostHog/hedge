@@ -568,7 +568,7 @@ const choicesFit = (ask: CardAsk) => !ask.multiSelect && ask.options.length === 
 const cardTemplate = `Merge [<owner/repo>#<n>](https://github.com/<owner/repo>/pull/<n>) at <full head sha>?`;
 const choicesText = `two single-select options, "${mergeCardChoice}" and "${keepOpenChoice}"`;
 
-async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: string): Promise<CardCheck> {
+async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: string, off?: string): Promise<CardCheck> {
   const ref = onePr(ask.question);
   if (!ref) return { refusal: `Hedge blocked this merge card: its question ${namedPrs(ask.question).length ? "names more than one PR" : "names no PR"}, and a merge card names exactly one, as owner/repo#n, a Markdown link or its URL. Run \`hedge proof gate\` at the PR's head; the merge hook's refusal names the question. A merge card asks \`${cardTemplate}\`, followed by " An agent accepted <each held decision>." when the hook names held decisions, with ${choicesText}.` };
   const pull = await io.pull(ref.repository, ref.pr);
@@ -576,7 +576,9 @@ async function checkCard(ask: CardAsk, io: GateIO, exempt: string[], person: str
   if (!pull.open) return { refusal: `Hedge blocked this merge card: ${ref.repository}#${ref.pr} is not an open PR on GitHub, so the merge hook would refuse its merge. Name the open PR to merge.` };
   const events = await io.ledger();
   const decisions = fold(events);
-  const layered = await cardLayers(ref, io, events, decisions, (repository) => isExempt(repository, exempt));
+  const layered = ref.repository.toLowerCase() === off
+    ? { top: { ...ref, head: pull.head, base: pull.base }, gaps: [], lower: [], ungated: [] }
+    : await cardLayers(ref, io, events, decisions, (repository) => isExempt(repository, exempt));
   const { top, gaps, lower } = layered;
   const ungated = layered.ungated.map((layer) => `\`${gateCommand(layer)}\``);
   const name = `${top.repository}#${top.pr}`;
@@ -644,7 +646,7 @@ export async function roundCardRisk(asks: CardAsk[], io: GateIO, person: string,
 
 export const cardDeadline = () => after(8_000);
 
-export async function mergeCardRisk(asks: CardAsk[], given: GateIO, exempt: string[], person: string, deadline: Promise<void> = cardDeadline()): Promise<CardCheck> {
+export async function mergeCardRisk(asks: CardAsk[], given: GateIO, exempt: string[], person: string, deadline: Promise<void> = cardDeadline(), off?: string): Promise<CardCheck> {
   let events: Promise<LedgerEvent[]> | undefined;
   const io = { ...given, pull: once(given.pull), ledger: () => events ??= given.ledger() };
   const refusals: string[] = [];
@@ -652,7 +654,7 @@ export async function mergeCardRisk(asks: CardAsk[], given: GateIO, exempt: stri
   const cards = asks.filter(isCardAsk);
   const check = async (ask: CardAsk) => {
     try {
-      const found = await checkCard(ask, io, exempt, person);
+      const found = await checkCard(ask, io, exempt, person, off);
       if (found.refusal) refusals.push(found.refusal);
       if (found.unchecked) unchecked.push(found.unchecked);
     } catch { unchecked.push("a read of the hub, GitHub or T3 failed"); }

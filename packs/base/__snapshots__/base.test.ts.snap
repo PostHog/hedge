@@ -5,7 +5,7 @@ exports[`the Base pack gives a stable AGENTS.md for plan claude 1`] = `
 
 A repository's own governance comes first. Guides in \`~/.agents/guides/\` bind like this file. Where two rules differ on a secret, private data, publishing or a destructive action, the stricter one wins. Elsewhere the section named after me wins, here and inside a guide, then the more specific rule.
 
-When Hedge's hook says “Project workflow off” this turn, use that repository's own workflow. Skip global build, worth, mode, PR, review, proof and turn-end rules only there. Keep the limits below and Slack approval. Never change guard settings. Each child checks its own repository.
+When Hedge's hook says “Project workflow off” this turn, use that repository's own workflow. Skip global build, worth, mode, PR, review, proof and turn-end rules only there. Keep the limits below. PR holds and Slack approval apply to merges and enqueues. Direct pushes need no PR. Never change guard settings. Each child checks its own repository.
 
 ## Limits
 
@@ -52,7 +52,7 @@ exports[`the Base pack gives a stable AGENTS.md for plan codex 1`] = `
 
 A repository's own governance comes first. Guides in \`~/.agents/guides/\` bind like this file. Where two rules differ on a secret, private data, publishing or a destructive action, the stricter one wins. Elsewhere the section named after me wins, here and inside a guide, then the more specific rule.
 
-When Hedge's hook says “Project workflow off” this turn, use that repository's own workflow. Skip global build, worth, mode, PR, review, proof and turn-end rules only there. Keep the limits below and Slack approval. Never change guard settings. Each child checks its own repository.
+When Hedge's hook says “Project workflow off” this turn, use that repository's own workflow. Skip global build, worth, mode, PR, review, proof and turn-end rules only there. Keep the limits below. PR holds and Slack approval apply to merges and enqueues. Direct pushes need no PR. Never change guard settings. Each child checks its own repository.
 
 ## Limits
 
@@ -99,7 +99,7 @@ exports[`the Base pack gives a stable AGENTS.md for plan both 1`] = `
 
 A repository's own governance comes first. Guides in \`~/.agents/guides/\` bind like this file. Where two rules differ on a secret, private data, publishing or a destructive action, the stricter one wins. Elsewhere the section named after me wins, here and inside a guide, then the more specific rule.
 
-When Hedge's hook says “Project workflow off” this turn, use that repository's own workflow. Skip global build, worth, mode, PR, review, proof and turn-end rules only there. Keep the limits below and Slack approval. Never change guard settings. Each child checks its own repository.
+When Hedge's hook says “Project workflow off” this turn, use that repository's own workflow. Skip global build, worth, mode, PR, review, proof and turn-end rules only there. Keep the limits below. PR holds and Slack approval apply to merges and enqueues. Direct pushes need no PR. Never change guard settings. Each child checks its own repository.
 
 ## Limits
 

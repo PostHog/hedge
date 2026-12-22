@@ -39,6 +39,9 @@ describe("the Base ledger guard on shell calls", () => {
     const { home, state } = homeWithState();
     expect(await refusalOf(call("Write", { file_path: join(state, "settings.json") }), "claude", home)).toBeDefined();
     expect(await refusalOf(bash("echo '{}' > ~/.local/state/hedge/settings.json"), "codex", home)).toBeDefined();
+    expect(await refusalOf(bash('echo "{}" > "$XDG_STATE_HOME/hedge/settings.json"'), "codex", home)).toBeDefined();
+    expect(await refusalOf(bash('state=$HOME/.local/state; echo "{}" > "$state/hedge/settings.json"'), "codex", home)).toBeDefined();
+    expect(await refusalOf(bash('echo "{}" > "$state/app/settings.json"'), "codex", home)).toBeUndefined();
     expect(await refusalOf(bash("echo '{}' > ./settings.json", home), "codex", home)).toBeUndefined();
   });
 

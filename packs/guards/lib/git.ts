@@ -652,10 +652,12 @@ export function pushesIn(command: string, cwd: string): Pushed[] {
 
 const plainWord = "[\\w@%+./][\\w@%+=:,./-]*";
 const plainFlag = "-[uqv]|--(?:set-upstream|quiet|verbose|progress|porcelain|atomic|tags|follow-tags|force-with-lease(?:=[\\w./:-]+)?)";
-const plainPush = new RegExp(`^\\s*git(?: +-C +${plainWord})? +push(?: +(?:${plainFlag}|${plainWord}))*(?: +2>&1)?\\s*$`);
+const plainPush = new RegExp(`^\\s*git(?: +-C +(${plainWord}))? +push(?: +(?:${plainFlag}|${plainWord}))*(?: +2>&1)?\\s*$`);
 
 export function workflowOffPush(command: string, cwd: string, home: string): string | undefined {
-  if (!plainPush.test(command)) return undefined;
+  const match = plainPush.exec(command);
+  // Git follows symlinks before "..", whereas gitCall normalizes the path first.
+  if (!match || match[1]?.split("/").includes("..")) return undefined;
   const [push] = pushesIn(command, cwd);
   if (!push || push.remote !== "origin" || push.unplaced || push.repositories.length !== 1) return;
   const slug = workflowOff(home, push.dir);

@@ -56,6 +56,10 @@ describe("a push to main of a repository whose project workflow is off", () => {
     expect(await push("git push origin HEAD:main", tree)).toBeUndefined();
   });
 
+  test("keeps the normal check when git -C would need to resolve a parent directory", async () => {
+    expect(await push("git -C ../project push origin main", other)).toContain("pushes to `main`");
+  });
+
   test.each([
     "git push elsewhere main",
     "git push https://github.com/example/other.git main",
@@ -184,8 +188,13 @@ describe("a merge into a repository whose project workflow is off", () => {
     git(slack, "clone", "-q", project, cwd);
     git(cwd, "remote", "set-url", "origin", "https://github.com/example/project.git");
     expect(await merge(merging("example/project"), cwd, slack)).toContain("Slack started this thread");
-    const ask = async (repository: string) => reasonOf(await mergeCardGate({ tool_name: "AskUserQuestion", tool_input: { questions: [{ question: mergeCardQuestion({ repository, pr: 9 }, head), options: [{ label: "Merge" }, { label: "Keep it open" }] }] }, cwd }, where(slack)));
+    const previous: GateIO = { ...gate, ledger: async () => [
+      { type: "decide", decision: { id: "d-agent", at: "2026-11-16T08:00:00Z", class: "proof-gap", mark: "🤖", question: "Accept the live-run gap? example/project#9", answer: "Accept the gap", reason: "no sandbox", scope: { prs: ["example/project#9"], kinds: ["live-run"] }, effect: "accept", where: { thread: "lane", machine: "hub" } } },
+      { type: "gate", engineVersion: "gate-v1", base: "main", repository: "example/project", pr: 9, commit: head, passed: true, machine: "hub", at: "2026-11-16T09:00:00Z", agentGaps: ["d-agent"], seenGaps: ["d-agent"] },
+    ] };
+    const ask = async (repository: string, sha = head) => reasonOf(await mergeCardGate({ tool_name: "AskUserQuestion", tool_input: { questions: [{ question: mergeCardQuestion({ repository, pr: 9 }, sha), options: [{ label: "Merge" }, { label: "Keep it open" }] }] }, cwd }, { ...where(slack), gate: previous }));
     expect(await ask("example/project")).toBeUndefined();
+    expect(await ask("example/project", "b".repeat(40))).toContain("at its head");
     expect(await ask("example/other")).toContain("has not passed at the head of example/other#9");
   });
 });

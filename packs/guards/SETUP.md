@@ -43,8 +43,10 @@ an unknown checkout or a changed origin keeps the normal workflow. A
 matching session follows the repository's rules for building, direct
 pushes, review and proof. Run a push to origin or a merge on its own.
 Mixed commands keep the usual checks. Secret redaction, machine safeguards,
-Git hooks, a person's “Keep it open” decision, Slack approval and GitHub's
-rules still apply. Hedge reads the decision ledger to check for a hold.
+Git hooks and GitHub's rules still apply. When enabled, the merge gate
+still checks the decision ledger for a person's “Keep it open” decision
+and requires Slack-started threads to get approval for merges and enqueues.
+Direct pushes have no PR approval step.
 
 `merge-gate` makes an agent's Trunk enqueue or merge wait for a
 `hedge proof gate` pass at the head of each open layer of the PR's stack, or

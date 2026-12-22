@@ -65,7 +65,7 @@ export async function mergeCardGate(call: ToolCall, where: Where): Promise<Denia
   if (round.refusal) return deny(round.refusal);
   if (round.unchecked) logUnchecked(where.home, round.unchecked);
   const off = workflowOff(where.home, call.cwd);
-  const check = await mergeCardRisk(asks, io, off ? [...settings.exempt, off] : settings.exempt, settings.person, deadline);
+  const check = await mergeCardRisk(asks, io, settings.exempt, settings.person, deadline, off);
   if (check.refusal) return deny(check.refusal);
   if (check.unchecked) logUnchecked(where.home, check.unchecked);
   return undefined;

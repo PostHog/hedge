@@ -30,6 +30,7 @@ async function project() {
 test("a new session learns that only this checkout skips Hedge's project workflow", async () => {
   const { home, repo, event } = await project();
   expect(event(repo).hookSpecificOutput?.additionalContext).toContain("Project workflow off for example/project");
+  expect(event(repo).hookSpecificOutput?.additionalContext).toContain("Run each push to origin or merge on its own");
   expect(event(home)).toEqual({});
 });
 

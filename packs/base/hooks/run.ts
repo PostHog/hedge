@@ -34,7 +34,7 @@ export async function dispatch(dir: string, provider: string, input: string, run
   const problems = results.filter((result) => result.code !== 0 && result.code !== 2).map((result) => `hedge hook ${result.name}: ${result.stderr.trim() || `exit ${result.code}`}\n`).join("");
   const blockJson = results.find((result) => result.json?.decision === "block")?.json;
   const outputs = results.flatMap((result) => (result.json?.hookSpecificOutput ? [result.json.hookSpecificOutput] : []));
-  if (project) outputs.push({ hookEventName: event, additionalContext: "Project workflow off for " + project + " this turn." });
+  if (project) outputs.push({ hookEventName: event, additionalContext: "Project workflow off for " + project + " this turn. Run each push to origin or merge on its own. Mixed commands keep normal checks." });
   const protect = mergeSpecific(provider, outputs);
   const blocked = results.find((result) => result.code === 2);
   const answer = (decision: Decision): HookResult => ({ code: 0, stdout: `${JSON.stringify(decision)}\n`, stderr: problems });

@@ -13,7 +13,7 @@ const migratedLedger = /^decisions\.jsonl\.(?:migrated|late-.*)$/;
 const isLedgerFile = (name: string) => ledgerFiles.has(name) || hubMirror.test(name) || migratedLedger.test(name);
 const guardedEntries = ["source-inspections", "decisions", "slack-started", "settings.json"];
 const guardedFolderNames = new Set(["source-inspections"]);
-const decisionsFolder = /(?:^|\/)hedge\/+(?:decisions|slack-started)(?:\/|$)/;
+const expandedState = /(?:^|\/)hedge\/+(?:(?:decisions|slack-started)(?:\/|$)|settings\.json$)/;
 const expansion = /[$`]/;
 const machinePattern = /(?:^|\/)\.config\/+hedge\/+machine\.json$/;
 const statePattern = /(?:^|\/)(?:\.local\/state\/hedge\/(?:settings\.json|decisions\.jsonl|approved-sources\.(?:jsonl|lock)|approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?|decisions\.jsonl\.(?:migrated|late-[^/]*)|(?:decisions|source-inspections|slack-started)(?:\/.*)?)|\.config\/hedge\/machine\.json)$/s;
@@ -48,7 +48,7 @@ const mentionsLedger = (text: string) => {
   const words = wordsOf(text);
   const expands = expansion.test(text);
   const script = words.length > 1;
-  return words.some((word) => namesLedger(word) || (expands && decisionsFolder.test(normalize(word))) || (script && statePattern.test(normalize(word))));
+  return words.some((word) => namesLedger(word) || (expands && expandedState.test(normalize(word))) || (script && statePattern.test(normalize(word))));
 };
 const mentionsLedgerAppend = (text: string) => wordsOf(text).includes(ledgerAppendCall);
 
