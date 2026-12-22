@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { link, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { anchorCheck } from "./finding-anchors.ts";
+import { withoutRiskCallout } from "./decision-ledger.ts";
 import { readJson, roundId, storeCapturedFindings, writeJson, type ProofIdentity } from "./proof.ts";
 import { askModel, familyOf, isQuotaExhausted, otherFamily, quotaExitCode, reviewerRow, roleRow, sameFamilyRow, securityRow, type Family, type Usage } from "./proof-models.ts";
 import type { ModelRow } from "../../base/lib/models.ts";
@@ -33,7 +34,7 @@ const lensSpecs: Record<string, LensSpec> = {
   risk: { title: "Risk", lane: "review", context: true },
   security: { title: "Security", lane: "security", context: true },
   design: { title: "Design", lane: "review", context: false },
-  "anti-overengineering": { title: "Anti-Overengineering", lane: "anti-overengineering", context: false },
+  "anti-overengineering": { title: "Anti-Overengineering", lane: "anti-overengineering", context: true },
   systems: { title: "Systems", lane: "review", context: true },
   ui: { title: "UI", lane: "fresh-eyes", context: true },
   sweep: { title: "Sweep", lane: "review", context: true },
@@ -88,7 +89,7 @@ export function lensBrief(lens: Lens, input: BriefInput, tests: Pick<Lens, "name
     goal: input.title, "the PRs below this one, or none": fromDescription, base: input.base, sha: input.commit,
     "ledger entries that are fixed, rejected, or decided": input.settled || "none",
     "each Complexity reason of the spec the change builds, or none": fromDescription, "approach, or none": fromDescription,
-    hunks: "not marked; read the whole diff", "current body, without its merge-risk callout": capped(input.body, 20_000),
+    hunks: "not marked; read the whole diff", "current body, without its merge-risk callout": capped(withoutRiskCallout(input.body), 20_000),
     "the owed kinds": input.owed, "accessible capture links or proof paths, tested commits, and gaps": "the proof links in the PR description",
     "lens name and hunting grounds": `${lens.title}\n\n${lens.text}`, "the repo knowledge for this lens, or nothing": lens.knowledge,
     "who reports a test that breaks the outside-in test rule": testsRule(lens, tests), "the TESTS block, or nothing": lens.name === tests.name ? testsBlock : "",

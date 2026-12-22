@@ -428,7 +428,7 @@ printf '%s' '{"type":"result","result":"No findings.","usage":{"input_tokens":10
 `, { mode: 0o755 });
   evalCase("claude-read", { verdict: "clean" });
 
-  const { code } = await evaluate({ HEDGE_PROOF_REVIEWER_MODEL: "claude-opus-5-5", CLAUDE_CONFIG_DIR: join(scratch, "home/.claude") });
+  const { code } = await evaluate({ HEDGE_PROOF_REVIEWER_MODEL: "claude-opus-5-6", CLAUDE_CONFIG_DIR: join(scratch, "home/.claude") });
 
   expect(code).toBe(0);
   const args = readFileSync(join(prompts, "claude.args"), "utf8");

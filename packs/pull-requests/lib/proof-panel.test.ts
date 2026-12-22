@@ -1127,3 +1127,41 @@ test("a rerun of a failed lens keeps the TESTS block on the finished lens that h
   expect(risk).not.toContain("TESTS:\n");
   expect(risk).toContain("The Design lens alone reports a test");
 });
+
+test("a medium panel casts fresh-eyes on a matching fresh-eyes model row and keeps the other family on its review row", async () => {
+  const freshCodex = { role: "fresh-eyes", work: "Fresh eyes", provider: "codex", model: "fresh-codex-model", effort: "high" };
+
+  const gptPr = await checkout();
+  gptPr.pullRequestState({ body: `Greets new members.\n\n${graded("non-critical", "medium")}` });
+  await gptPr.commit("feature.txt", "greet\n");
+  gptPr.env.CLAUDE_CODE_SESSION_ID = undefined;
+  gptPr.env.CODEX_THREAD_ID = "codex-thread";
+  gptPr.env.HEDGE_MODELS = JSON.stringify([...models, freshCodex]);
+  await gptPr.hedge("require", "--none", "--reason", "docs only");
+  const gptCodex = recordingModel(gptPr, "codex", clean);
+  const gptClaude = recordingModel(gptPr, "claude", clean);
+  await gptPr.hedge("review");
+  expect(gptCodex.calls().map((call) => call.split(" -s ")[0])).toEqual([expect.stringMatching(/^exec --json -m fresh-codex-model /)]);
+  expect(gptClaude.calls()).toHaveLength(2);
+
+  const claudePr = await checkout();
+  claudePr.pullRequestState({ body: `Greets new members.\n\n${graded("non-critical", "medium")}` });
+  await claudePr.commit("feature.txt", "greet\n");
+  claudePr.env.HEDGE_MODELS = JSON.stringify([...models, freshCodex]);
+  await claudePr.hedge("require", "--none", "--reason", "docs only");
+  const claudeCodex = recordingModel(claudePr, "codex", clean);
+  const claudeClaude = recordingModel(claudePr, "claude", clean);
+  await claudePr.hedge("review");
+  expect(claudeClaude.calls()).toHaveLength(1);
+  expect(claudeCodex.calls().map((call) => call.split(" -s ")[0])).toEqual([
+    expect.stringMatching(/^exec --json -m review-model /),
+    expect.stringMatching(/^exec --json -m review-model /),
+  ]);
+});
+
+test("hedge proof review --help documents the fresh-eyes model row for same-family lenses", async () => {
+  const pr = await checkout();
+  const help = (await pr.hedge("review", "--help")).output;
+  expect(help).toContain("fresh-eyes row");
+  expect(help).toContain("off the security row to that family's lane");
+});
