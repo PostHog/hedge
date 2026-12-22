@@ -45,23 +45,27 @@ const holdsCompletion = (task: ShellTask) => task.awaited === true || !["command
 const awaitsWork = (thread: ShellThread) => Boolean(thread.blockedOnThreadWait) || (thread.pendingBackgroundTasks ?? []).some(holdsCompletion);
 const maxChildDepth = 8;
 
-function waitsOnSubagent(threads: ShellThread[], parent: ShellThread, depth = 0): boolean {
+function someSubagent(threads: ShellThread[], parent: ShellThread, matches: (child: ShellThread) => boolean, depth = 0): boolean {
   return depth < maxChildDepth && threads.some((child) => subagentParent(child) === parent.id && !child.settledAt && !child.archivedAt && !child.deletedAt
-    && (Boolean(child.activeRunId || child.pendingRuntimeRequest || runningStatuses.includes(child.activityRunStatus ?? child.status))
-      || awaitsWork(child) || waitsOnSubagent(threads, child, depth + 1)));
+    && (matches(child) || someSubagent(threads, child, matches, depth + 1)));
 }
+
+const busy = (child: ShellThread) => Boolean(child.activeRunId || child.pendingRuntimeRequest || runningStatuses.includes(child.activityRunStatus ?? child.status)) || awaitsWork(child);
 
 export const isSnoozed = (thread: ShellThread, now = Date.now()) => Boolean(thread.snoozedUntil && Date.parse(thread.snoozedUntil) > now);
 
-export function needsUserAction(thread: ShellThread, after?: string | null): boolean {
+export function needsUserAction(thread: Pick<ShellThread, "pendingBackgroundTasks">, after?: string | null): boolean {
   return (thread.pendingBackgroundTasks ?? []).some((task) => task.needsUserAction === true
     && (!after || !task.needsUserActionAt || Date.parse(task.needsUserActionAt) > Date.parse(after)));
 }
 
+export const childNeedsUserAction = (threads: ShellThread[], parent: ShellThread) =>
+  someSubagent(threads, parent, (child) => child.creationSource !== "provider" && needsUserAction(child));
+
 export const awaitsChecks = ({ snapshot, watch }: NonNullable<ShellThread["pullRequests"]>[number]) =>
   Boolean(watch) && !["merged", "closed"].includes(snapshot?.state?.toLowerCase() ?? "open") && (checksRun(watch!) || Boolean(watch!.awaitingApproval?.length));
 
-export const waits = (threads: ShellThread[], thread: ShellThread) => awaitsWork(thread) || waitsOnSubagent(threads, thread);
+export const waits = (threads: ShellThread[], thread: ShellThread) => awaitsWork(thread) || someSubagent(threads, thread, busy);
 
 export async function withinDeadline<T>(run: (signal: AbortSignal) => Promise<T | undefined>, deadline?: () => Promise<void>): Promise<T | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
