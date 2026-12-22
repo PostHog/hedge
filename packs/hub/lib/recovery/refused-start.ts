@@ -7,7 +7,7 @@ export type StartContext = { home: string; env: Record<string, string | undefine
 type Client = Pick<T3HttpClient, "call" | "get">;
 type StartSweep = StartContext & { entries: Record<string, Tries>; disk: DiskStatus };
 type RefusedRun = { thread: StoppedThread; runId: string; requestedAt: string; taskId?: string };
-type RefusedCheck = { title: string; name: string; thread: StoppedThread; runId: string; plannedAt: string };
+type RefusedCheck = RefusedRun & { title: string; name: string; plannedAt: string };
 type StartOutcome = { succeeded: boolean; started?: RefusedCheck };
 
 const refusedSetup = /^(?:Workspace preparation failed during run setup script: )?Setup script exited with 75\b/;
@@ -33,9 +33,12 @@ export async function sweepRefusedStarts(client: Client, threads: StoppedThread[
   for (const { runId } of checks) entries[runId] ??= { tries: 0 };
   const sweep = { ...context, entries, disk: context.room() };
   const { succeeded, started } = sweep.disk.critical ? reportWaiting(checks, sweep) : await startNext(client, checks, sweep);
-  const alerted = await alertOverdue(checks.filter((check) => check !== started), sweep);
-  await saveTries(context.home, stateFile, entries);
-  return succeeded && alerted && readAll;
+  try {
+    const alerted = await alertOverdue(client, checks.filter((check) => check !== started), sweep);
+    return succeeded && alerted && readAll;
+  } finally {
+    await saveTries(context.home, stateFile, entries);
+  }
 }
 
 async function refusedRuns(client: Client, threads: StoppedThread[], { print }: StartContext): Promise<RefusedRun[]> {
@@ -53,10 +56,10 @@ async function refusedRuns(client: Client, threads: StoppedThread[], { print }: 
 async function lostChecks(client: Client, runs: RefusedRun[], { stillRefused }: StartContext): Promise<RefusedCheck[]> {
   const tasks = await listScheduledTasks(client);
   const latestRuns = new Map((await stillRefused()).map(({ id, latestRunId }) => [id, latestRunId]));
-  return runs.filter(({ thread }) => latestRuns.get(thread.id) === thread.latestRunId).flatMap(({ thread, runId, requestedAt, taskId }) => {
-    const task = tasks.find(({ id }) => id === taskId);
-    if (!task || !lostItsRun(task, requestedAt)) return [];
-    return { title: task.title, name: `${task.title} (${thread.id})`, thread, runId, plannedAt: task.schedule.runAt! };
+  return runs.filter(({ thread }) => latestRuns.get(thread.id) === thread.latestRunId).flatMap((run) => {
+    const task = tasks.find(({ id }) => id === run.taskId);
+    if (!task || !lostItsRun(task, run.requestedAt)) return [];
+    return { ...run, title: task.title, name: `${task.title} (${run.thread.id})`, plannedAt: task.schedule.runAt! };
   }).sort((a, b) => Date.parse(a.plannedAt) - Date.parse(b.plannedAt));
 }
 
@@ -69,12 +72,14 @@ function reportWaiting(checks: RefusedCheck[], { disk, now, print }: StartSweep)
   return { succeeded: true };
 }
 
-async function startNext(client: Client, checks: RefusedCheck[], { entries, now, print }: StartSweep): Promise<StartOutcome> {
+async function startNext(client: Client, checks: RefusedCheck[], sweep: StartSweep): Promise<StartOutcome> {
+  const { entries, now, print } = sweep;
   let succeeded = true;
   for (const check of checks.filter((candidate) => !stale(candidate, now))) {
     const entry = entries[check.runId]!;
     if (entry.tries >= maxStartTries) continue;
     try {
+      if (!(await lostChecks(client, [check], sweep)).length) continue;
       await startAgain(client, check, entry.tries + 1);
       entry.tries += 1;
       print(`${check.name}: started after the machine had refused it for lack of room, try ${entry.tries} of ${maxStartTries}.`);
@@ -87,9 +92,10 @@ async function startNext(client: Client, checks: RefusedCheck[], { entries, now,
   return { succeeded };
 }
 
-async function alertOverdue(checks: RefusedCheck[], sweep: StartSweep): Promise<boolean> {
+async function alertOverdue(client: Client, checks: RefusedCheck[], sweep: StartSweep): Promise<boolean> {
   const { entries, disk, env, now, print } = sweep;
-  const overdue = checks.filter(({ runId, plannedAt }) => now - Date.parse(plannedAt) >= alertAfterMs && !entries[runId]!.alerted);
+  const late = checks.filter(({ runId, plannedAt }) => now - Date.parse(plannedAt) >= alertAfterMs && !entries[runId]!.alerted);
+  const overdue = late.length ? await lostChecks(client, late, sweep) : [];
   if (!overdue.length) return true;
   const count = overdue.length === 1 ? "1 scheduled check" : `${overdue.length} scheduled checks`;
   const list = overdue.map((check) => `- ${check.name}, planned for ${check.plannedAt}: ${nextStep(check, sweep)}`).join("\n");
