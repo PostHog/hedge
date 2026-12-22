@@ -152,7 +152,7 @@ function reviewRow(reviews: ReceiptReview[]) {
   if (!reviews.length) return row(["Review", "no finished review", "", ""]);
   const models = [...new Set(reviews.flatMap((review) => review.lenses
     ? review.lenses.map(({ model }) => guardModel(`panel model of ${review.label}`, model))
-    : review.reviewer ? [guardModel(`reviewer of ${review.label}`, review.reviewer)] : []))];
+    : (review.closingReviewers ?? (review.reviewer ? [review.reviewer] : [])).map((model) => guardModel(`reviewer of ${review.label}`, model))))];
   const labels = reviews.map((review) => guardField("review label", review.label));
   const lenses = Math.max(0, ...reviews.map((review) => review.lenses?.length ?? 0));
   const who = lenses ? `${lenses}-lens panel (${models.join(", ")})` : `single reviewer (${models.join(", ") || "unnamed"})`;

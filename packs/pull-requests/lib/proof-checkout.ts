@@ -1,6 +1,6 @@
 import { freshPull, type PullReader, type Run } from "./pr-ci.ts";
 import { plainDiff, reviewedDiff } from "./proof-review.ts";
-import { isTestFile } from "./proof-delta.ts";
+import { isQuietTestFile } from "./proof-delta.ts";
 import type { CleanBaseMerge, ProofIdentity } from "./proof.ts";
 
 const short = (commit: string) => commit.slice(0, 7);
@@ -90,7 +90,7 @@ export function diffOf(from: string, to: string, run: Run) {
 const docsFile = /\.(md|mdx|markdown|rst)$/i;
 const lockFile = /(^|\/)([^/]+\.lockb?|package-lock\.json|pnpm-lock\.yaml|go\.sum)$/;
 const generatedFile = /(^|\/)(__generated__|generated)\/|\.(generated|gen|min)\.[a-z]+$|\.pb\.go$|_pb2\.pyi?$/;
-const authored = (path: string) => !isTestFile(path) && ![docsFile, lockFile, generatedFile].some((pattern) => pattern.test(path));
+const authored = (path: string) => !isQuietTestFile(path) && ![docsFile, lockFile, generatedFile].some((pattern) => pattern.test(path));
 export const isProductionFile = authored;
 
 function changedLines(identity: ProofIdentity, run: Run, start: string) {
@@ -128,7 +128,7 @@ export function diffSize(identity: ProofIdentity, run: Run, start: string): Diff
   try {
     if (start === identity.commit) return undefined;
     const changed = changedLines(identity, offline(run), start)?.filter(({ lines }) => Number.isFinite(lines));
-    return changed && { production: linesOf(changed, authored), tests: linesOf(changed, isTestFile), docs: linesOf(changed, (path) => docsFile.test(path)) };
+    return changed && { production: linesOf(changed, authored), tests: linesOf(changed, isQuietTestFile), docs: linesOf(changed, (path) => docsFile.test(path)) };
   } catch { return undefined; }
 }
 
@@ -162,6 +162,6 @@ export function cleanBaseMerge(identity: ProofIdentity, run: Run, conflicted = f
     if (!bases.some((ref) => run(["git", "merge-base", "--is-ancestor", baseSide, ref]).code === 0)) return undefined;
     const remerge = run(["env", "LC_ALL=C", "git", "show", "--no-color", "--remerge-diff", "--format=", "--no-relative", "--no-ext-diff", "--no-textconv", commit]);
     if (remerge.code !== 0) return undefined;
-    return !remerge.stdout.trim() || (conflicted && /^remerge CONFLICT /m.test(remerge.stdout)) ? reviewedSide : undefined;
+    return (conflicted ? /^remerge CONFLICT /m.test(remerge.stdout) : !remerge.stdout.trim()) ? reviewedSide : undefined;
   };
 }

@@ -46,6 +46,32 @@ test("a fixed blocker or major in production code that the PR introduced buys th
   expect((await pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).code).toBe(0);
 });
 
+test("a fixed Anti-Overengineering major cut stops the ordinary loop while still requiring an answer", async () => {
+  const pr = await checkout();
+  inMode(pr, "auto");
+  await pr.commit("feature.ts", lines(10, "greet"));
+  pr.pullRequestState({ body: graded("non-critical", "medium") });
+  await pr.hedge("require", "--none", "--reason", "fixture");
+  expect((await pr.hedge("review-start", "--scope", "full")).code).toBe(0);
+  writeFileSync(join(pr.repository, "findings.md"), "- feature.ts:2 | major | Anti-Overengineering | delete: unused cache layer -> drop it | delete cache | anchor: greet 1\n");
+  expect((await pr.hedge("review-finish", "--round", "1", "--reviewer", "gpt-6.1-sol", "findings.md")).code).toBe(0);
+  expect((await pr.hedge("gate")).output).toContain("unanswered findings 1");
+  writeFileSync(join(pr.repository, "responses.md"), "1. fixed: removed the unused cache layer\n");
+  expect((await pr.hedge("respond", "--round", "1", "responses.md")).code).toBe(0);
+  const reviewed = await pr.git("rev-parse", "HEAD");
+  await pr.commit("feature.ts", lines(8, "greet"));
+
+  await expect(pr.hedge("review-start", "--scope", "fixes", "--base", reviewed)).rejects.toThrow(stops);
+  expect((await pr.hedge("review-start", "--scope", "final", "--base", reviewed)).code).toBe(0);
+
+  const bugPr = await checkout();
+  const bugReviewed = await firstRound(bugPr, [
+    "- feature.ts:2 | major | Anti-Overengineering | null input -> crash | guard null | anchor: greet 1",
+  ], ["1. fixed: guarded null input"]);
+  await bugPr.commit("feature.ts", lines(11, "greet"));
+  expect((await bugPr.hedge("review-start", "--scope", "fixes", "--base", bugReviewed)).code).toBe(0);
+});
+
 test("past 1.5 times the production lines of the first review, the next round runs, and the end table still shows the growth", async () => {
   const pr = await checkout();
   const reviewed = await firstRound(pr, ["- major | feature.ts:2 | the greeting drops the last name | anchor: greet 1"], ["1. fixed: the greeting keeps it"]);
