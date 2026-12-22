@@ -55,7 +55,8 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 - A final read of a base merge that resolved a conflict spends no review
   budget. Hedge now also grants it when you reverted unread or reviewed
   commits before the merge, as long as the gate carries a finished read to the
-  commit below it. The gate still fails until that read is done.
+  commit below it. Past the gate's carry limits the read counts. The gate still
+  fails until that read is done.
 - When a commit that no read covers sits below such a merge, the refusal at
   the cap now names that commit.
 

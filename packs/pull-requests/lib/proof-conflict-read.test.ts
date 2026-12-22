@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { spawnAsync } from "../../../src/testing/spawn.ts";
 import { checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
@@ -198,19 +199,46 @@ test("at the cap, a revert that reaches below a conflict merge a read covered sp
   expect(await refusal(finalRead(pr, read))).toContain(spent);
 });
 
-test.each<[string, number, (pr: Checkout, latest: string) => Promise<unknown>]>([
-  ["edited back", 28, async (pr) => { await pr.commit("feature.ts", "greet by surname\n"); await pr.commit("feature.ts", "greet by name\n"); }],
-  ["reverted", 29, (pr, latest) => pr.git("revert", "--no-edit", latest)],
-])("at the cap, a conflict merge gets no free read when the gate no longer carries the %s code below it", async (_, carried, restore) => {
+const editedBack = async (pr: Checkout) => { await pr.commit("feature.ts", "greet by surname\n"); await pr.commit("feature.ts", "greet by name\n"); };
+const revertedLatest = (pr: Checkout, latest: string) => pr.git("revert", "--no-edit", latest);
+const shell = async (pr: Checkout, script: string) => expect(await spawnAsync(["sh", "-ec", script], { cwd: pr.repository, env: pr.env })).toMatchObject({ exitCode: 0 });
+const testOnly = (pr: Checkout, count: number) => shell(pr, `for i in $(seq ${count}); do echo "test(\\"note ${count} $i\\", () => {});" > notes.test.ts; git add notes.test.ts; git commit -qm "Test $i"; done`);
+const cleanMerges = (pr: Checkout, count: number) => shell(pr, `for i in $(seq ${count}); do git checkout -q main; echo "step ${count} $i" > base.md; git add base.md; git commit -qm "Base $i"; git update-ref refs/remotes/origin/main HEAD; git checkout -q feature; git merge -q --no-edit refs/remotes/origin/main; done`);
+
+test.each<[string, (pr: Checkout, latest: string) => Promise<unknown>, (pr: Checkout, count: number) => Promise<unknown>, number]>([
+  ["28 test-only commits on edited back code", editedBack, testOnly, 28],
+  ["29 test-only commits on a revert", revertedLatest, testOnly, 29],
+  ["20 clean merges on a revert", revertedLatest, cleanMerges, 20],
+  ["20 clean merges on edited back code", editedBack, cleanMerges, 20],
+])("at the cap, a conflict merge gets its free read as far as the gate carries the code below it, and no further: %s", async (_, restore, add, carried) => {
   const { pr, latest } = await spentPullRequest();
   await restore(pr, latest);
-  for (let count = 1; count <= carried; count++) await pr.commit("notes.test.ts", `test("note ${count}", () => {});\n`);
-  expect((await pr.hedge("gate")).output).toContain("review: final read carried from");
-  await pr.commit("notes.test.ts", "test(\"one more note\", () => {});\n");
+  await add(pr, carried);
+  expect((await pr.hedge("gate")).output).not.toContain("review: HEAD not reviewed");
+  const last = await head(pr);
+  await add(pr, 1);
   expect((await pr.hedge("gate")).output).toContain("review: HEAD not reviewed");
+  await mergeWithConflict(pr, "first note");
+  expect(await refusal(finalRead(pr, latest))).toContain(spent);
+
+  await pr.git("reset", "-q", "--hard", last);
+  await mergeWithConflict(pr, "second note");
+  await pr.commit("late.test.ts", "test(\"late\", () => {});\n");
+  expect((await finalRead(pr, latest)).code).toBe(0);
+});
+
+test("at the cap, a conflict merge gets its free read after separate commits put the last read's files back", async () => {
+  const { pr, latest } = await spentPullRequest();
+  writeFileSync(join(pr.repository, "feature.ts"), "greet by surname\n");
+  await pr.git("add", "--all");
+  await pr.commit("feature.test.ts", "test(\"surname\", () => {});\n");
+  await pr.commit("feature.ts", "greet by name\n");
+  await pr.git("rm", "-q", "feature.test.ts");
+  await pr.git("commit", "-q", "-m", "Drop the test");
+  expect((await pr.hedge("gate")).output).toContain("review: final read carried from");
   await mergeWithConflict(pr, "note");
 
-  expect(await refusal(finalRead(pr, latest))).toContain(spent);
+  expect((await finalRead(pr, latest)).code).toBe(0);
 });
 
 test("at the cap, a refusal does not call a commit unread that the last read covered with a later one", async () => {
