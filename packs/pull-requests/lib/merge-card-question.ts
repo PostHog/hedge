@@ -166,7 +166,7 @@ export type CardLayers = { layers: Layer[]; top: Layer; gaps: string[]; lower: H
 
 export async function cardLayers(ref: PrRef, io: GateIO, events: LedgerEvent[], decisions: DecisionState[], skips: (repository: string) => boolean): Promise<CardLayers> {
   const layers = await layersOf({ ...ref, via: "merge card" }, io);
-  const top = layers.find((layer) => layer.pr === ref.pr) ?? layers[0]!;
+  const top = layers.find((layer) => layer.pr === ref.pr)!;
   const ungated: Layer[] = [];
   const lower: HeldLayer[] = [];
   let gaps: string[] = [];

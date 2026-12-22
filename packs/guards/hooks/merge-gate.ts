@@ -67,7 +67,7 @@ export async function mergeCardGate(call: ToolCall, where: Where): Promise<Denia
   const env = { ...where.env, HEDGE_SETTINGS: where.env.HEDGE_SETTINGS ?? settings.text };
   let words: string[] = [];
   try { words = settings.words(); }
-  catch (error) { logUnchecked(where.home, (error as Error).message); }
+  catch (error) { if (asks.some(isCardAsk)) return deny(`Hedge blocked this merge card: ${(error as Error).message}. The merge hook refuses every merge until that setting is fixed.`); }
   const io = { ...where.gate ?? { ...realGateIO(where.home, env, where.threads), ...where.github }, wordRepos: words };
   const round = await roundCardRisk(asks, io, settings.person, deadline);
   if (round.refusal) return deny(round.refusal);
