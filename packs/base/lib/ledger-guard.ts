@@ -1120,10 +1120,11 @@ function mayName(raw: string, text: string, names: string[], globOpts: GlobOptio
 }
 
 const plainWord = /^[\w./@,+%{}-]+$/;
+const letterRange = /[^\d/{,]\.\.|\.\.[^\d/]/;
 
 function namesOtherFile(raw: string): boolean {
   const ending = raw.slice(raw.lastIndexOf("}") + 1).toLowerCase();
-  return plainWord.test(raw) && /\.[^./]+$/.test(ending) && !scriptEntries.some((name) => name === basename(ending) || name.endsWith(ending));
+  return plainWord.test(raw) && !letterRange.test(raw) && /\.[^./]+$/.test(ending) && !scriptEntries.some((name) => name === basename(ending) || name.endsWith(ending));
 }
 
 function scriptAt(command: Command, globOpts: GlobOptions, skipFiles: boolean): number | undefined {
