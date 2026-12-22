@@ -14,15 +14,18 @@ export type Where = { home: string; env: Env; codexInput?: string; gate?: GateIO
 const fallbackPerson = "the person who runs this machine";
 const deny = (reason: string): Denial => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });
 
+const missingSettings = (file: string): never => { throw new Error(`${file} is missing, and hedge apply writes it`); };
+
 type GateSettings = { person: string; exempt: string[]; words: () => string[]; text: string };
 
 function gateSettings(home: string, env: Env): GateSettings {
   const file = join(home, ".local/state/hedge/settings.json");
   const applied = existsSync(file);
   const text = applied ? readFileSync(file, "utf8") : env.HEDGE_SETTINGS || "{}";
+  const found = applied || !!env.HEDGE_SETTINGS;
   const settings = settingsIn(applied ? file : "HEDGE_SETTINGS", text);
   const person = settings["guards.person"];
-  return { person: typeof person === "string" && person.trim() ? person.trim() : fallbackPerson, exempt: exemptList(settings["guards.merge-gate-exempt"]), words: () => wordRepos(settings), text };
+  return { person: typeof person === "string" && person.trim() ? person.trim() : fallbackPerson, exempt: exemptList(settings["guards.merge-gate-exempt"]), words: () => found ? wordRepos(settings) : missingSettings(file), text };
 }
 
 const questionTool = /(^|__)(AskUserQuestion|request_user_input)$/;

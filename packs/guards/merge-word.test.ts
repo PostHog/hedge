@@ -44,9 +44,9 @@ const direct = `gh pr merge 9 --repo ${repository} --squash --match-head-commit 
 const read: IntentIO = { readText: () => undefined, checkoutRepo: () => repository, aliases: () => ({ land: "pr merge" }) };
 const lane: ReadThreads = async () => [{ id: "lane", title: "lane", projectId: "p", status: "idle" }];
 
-type Setup = { baseOnly?: boolean; session?: string; issue?: boolean; name?: string; hiddenBranches?: boolean; ledger?: LedgerEvent[]; pulls?: Record<number, Pull>; listed?: unknown; exempt?: string; thread?: string; threads?: ReadThreads; unreadable?: boolean; slackStart?: string };
+type Setup = { baseOnly?: boolean; session?: string; issue?: boolean; name?: string | null; hiddenBranches?: boolean; ledger?: LedgerEvent[]; pulls?: Record<number, Pull>; listed?: unknown; exempt?: string; thread?: string; threads?: ReadThreads; unreadable?: boolean; slackStart?: string };
 const github = (pulls: Record<number, Pull>, { name = repository, hiddenBranches, issue }: Setup) => async (path: string): Promise<unknown> => {
-  const shown = (pr: number, pull: Pull) => ({ number: pr, head: { sha: pull.head, ref: pull.branch ?? "feature" }, base: { ref: pull.base, repo: { default_branch: pull.defaultBranch, full_name: name } }, state: pull.open ? "open" : "closed", user: { login: pull.author } });
+  const shown = (pr: number, pull: Pull) => ({ number: pr, head: { sha: pull.head, ref: pull.branch ?? "feature" }, base: { ref: pull.base, repo: { default_branch: pull.defaultBranch, ...name === null ? {} : { full_name: name } } }, state: pull.open ? "open" : "closed", user: { login: pull.author } });
   const [, number] = /\/pulls\/(\d+)$/.exec(path) ?? [];
   if (number) return pulls[Number(number)] && shown(Number(number), pulls[Number(number)]!);
   const [, state, branch] = /\/pulls\?state=(open|closed)&.*head=[^:]+:(.+)$/.exec(path) ?? [];
@@ -215,6 +215,13 @@ describe("a repository in guards.merge-word-repos", () => {
     expect(await refusal(enqueue, { pulls: {}, ledger: [fullGrant()], exempt: "acme/*", issue: true })).toBeUndefined();
   });
 
+  test("a PR whose repository GitHub leaves out is refused while the list holds a name, exempt or not", async () => {
+    for (const call of [enqueue, direct]) for (const exempt of ["", "acme/*"]) for (const name of [null, ""]) {
+      expect(await refusal(call, { name, exempt, listed: "acme/other", ledger: full })).toContain("GitHub does not say which repository holds acme/shop#9");
+      expect(await refusal(call, { name, exempt, listed: "", ledger: full })).toBeUndefined();
+    }
+  });
+
   test("owner/* and any case list a repository, and one the setting does not list keeps its grants", async () => {
     for (const listed of ["acme/*", "other/app, ACME/Shop"]) expect(await refusal(enqueue, { ledger: full, listed })).toContain(question(9));
     for (const listed of [undefined, null, "", "acme/shopfront", "other/*"]) for (const call of [enqueue, direct]) expect(await refusal(call, { ledger: full, listed })).toBeUndefined();
@@ -242,6 +249,7 @@ describe("a repository in guards.merge-word-repos", () => {
       expect(await refusal(call, { ledger: full, session })).toContain(question(9));
       expect(await refusal(call, { ledger: [...full, answer(9)], session })).toBeUndefined();
       expect(await refusal(call, { ledger: full, session: "{" })).toContain("could not read its settings");
+      expect(await refusal(call, { ledger: [...full, answer(9)], session: "" })).toContain("settings.json is missing, and hedge apply writes it");
     }
   });
 });

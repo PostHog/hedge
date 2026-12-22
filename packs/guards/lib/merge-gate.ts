@@ -470,6 +470,7 @@ async function renameRisk(targets: MergeTarget[], io: GateIO, person: string): P
   for (const target of targets) {
     const pull = await io.pull(target.repository, target.pr);
     if (!pull && !(await layersOf(target, io)).length) continue;
+    if (pull && !pull.repository) return `Hedge blocked this merge: GitHub does not say which repository holds ${target.repository}#${target.pr}, so the gate cannot tell whether ${wordReposSetting} lists it. Try again when GitHub shows it.`;
     const current = pull?.repository ?? target.repository;
     if (current.toLowerCase() !== target.repository.toLowerCase() && [target.repository, current].some((name) => isListed(name, io))) return `Hedge blocked this merge: GitHub now calls ${target.repository} ${current}, and ${listedText(person)} ${isListed(current, io) ? `Run it again with ${current}, so its answers and gate passes match.` : `The setting does not list the new name. Ask ${person} to put ${current} in ${wordReposSetting} before any merge there.`}`;
   }
