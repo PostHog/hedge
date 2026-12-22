@@ -12,9 +12,11 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   where each open pull request of a stack needs your own "Merge" at its
   current head before an agent enqueues or merges it. No mode, grant or
   exemption replaces the answer. The list is empty by default. The merge hook
-  refuses when it cannot read the decision ledger or an entry of the list.
-- In every repository, the merge hook now refuses a merge when the settings file
-  that `hedge apply` writes is missing, since the list could be in it.
+  refuses when it cannot read the decision ledger or an entry of the list, and
+  when the pull request is not open.
+- In every repository, the merge hook now refuses a merge when the session has
+  no settings and the file that `hedge apply` writes is missing, since the list
+  could be in it.
 - In every repository, the merge hook now refuses when GitHub answers 404 for
   the pull requests of a base branch, since a layer below could be missing.
 - `hedge proof gate` prints the merge question of each layer in a listed

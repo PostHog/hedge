@@ -172,6 +172,15 @@ describe("a repository in guards.merge-word-repos", () => {
     expect(await refusal(`git push && ${enqueue}`, { ledger: [...full, answer(9)] })).toContain("on its own");
   });
 
+  test("a PR that is not open is refused, since a reopen in the same call or a later one would let it in without its answer", async () => {
+    const closed = { pulls: { 9: { ...alone[9]!, open: false } }, ledger: full };
+    for (const call of [enqueue, direct]) for (const before of ["", `gh pr reopen 9 --repo ${repository} && `]) {
+      expect(await refusal(`${before}${call}`, closed)).toContain("acme/shop#9 is not an open PR on GitHub");
+      expect(await refusal(`${before}${call}`, { ...closed, exempt: repository })).toContain("acme/shop#9 is not an open PR on GitHub");
+    }
+    expect(await refusal(enqueue, { ...closed, listed: "" })).toBeUndefined();
+  });
+
   test("a direct merge of a stacked PR with another command in the same call is refused, since that command could move a lower layer", async () => {
     expect(await refusal(`git push origin lower && ${direct}`, { pulls: stack, ledger: [...full, answer(8), answer(9)] })).toContain("on its own");
     expect(await refusal(`git push && ${direct}`, { ledger: [...full, answer(9)] })).toBeUndefined();
