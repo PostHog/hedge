@@ -53,6 +53,11 @@ function waitsOnSubagent(threads: ShellThread[], parent: ShellThread, depth = 0)
 
 export const isSnoozed = (thread: ShellThread, now = Date.now()) => Boolean(thread.snoozedUntil && Date.parse(thread.snoozedUntil) > now);
 
+export function needsUserAction(thread: ShellThread, after?: string | null): boolean {
+  return (thread.pendingBackgroundTasks ?? []).some((task) => task.needsUserAction === true
+    && (!after || !task.needsUserActionAt || Date.parse(task.needsUserActionAt) > Date.parse(after)));
+}
+
 export const awaitsChecks = ({ snapshot, watch }: NonNullable<ShellThread["pullRequests"]>[number]) =>
   Boolean(watch) && !["merged", "closed"].includes(snapshot?.state?.toLowerCase() ?? "open") && (checksRun(watch!) || Boolean(watch!.awaitingApproval?.length));
 

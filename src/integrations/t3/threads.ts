@@ -10,11 +10,13 @@ export type ShellPullRequest = { repository: string; number: number; url: string
 
 export type ShellThread = {
   id: string; title: string; projectId: string; status: string;
-  activeRunId?: string | null; activityRunStatus?: string | null; pendingBackgroundTasks?: { kind: string; taskId?: string; childThreadId?: string; awaited?: boolean }[];
+  activeRunId?: string | null; activityRunStatus?: string | null;
+  pendingBackgroundTasks?: { kind: string; taskId?: string; childThreadId?: string; awaited?: boolean; needsUserAction?: boolean; needsUserActionAt?: string }[];
   blockedOnThreadWait?: boolean; delegatedFrom?: { environmentId?: string; threadId?: string } | null;
   createdAt?: string; latestUserMessageAt?: string | null; latestRunRequestedAt?: string | null;
   latestRunStartedAt?: string | null; latestRunCompletedAt?: string | null;
-  archivedAt?: string | null; deletedAt?: string | null; settledAt?: string | null; pinnedAt?: string | null; snoozedUntil?: string | null; worktreePath?: string | null;
+  archivedAt?: string | null; deletedAt?: string | null; settledAt?: string | null; pinnedAt?: string | null; worktreePath?: string | null;
+  snoozedAt?: string | null; snoozedUntil?: string | null;
   modelSelection?: { model: string }; providerInstanceId?: string; runtimeMode?: string; lastError?: string | null;
   pendingRuntimeRequest?: unknown; latestVisibleMessage?: { updatedAt: string; text: string } | null;
   branch?: string | null; latestUserAuthoredMessageAt?: string | null;

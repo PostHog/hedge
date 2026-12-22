@@ -188,6 +188,22 @@ describe("the hidden thread check", () => {
     expect(await check(thread as Partial<ShellThread>)).toMatchObject({ decision: "block" });
   });
 
+  test("a task that needs the user brings the thread back even with other work in flight", async () => {
+    const monitor = { taskId: "task", kind: "monitor", awaited: true };
+    const login = { taskId: "login", kind: "command", awaited: true, needsUserAction: true };
+    const thread = { ...watched({ passed: false }), pendingRuntimeRequest: null, pendingBackgroundTasks: [monitor, login] };
+    expect(await check(thread, "Waiting for your sign-in.")).toBeUndefined();
+    expect(await check({ ...thread, pendingBackgroundTasks: [monitor] }, "Waiting for your sign-in.")).toMatchObject({ decision: "block" });
+  });
+
+  test("only a new action brings a snoozed thread back", async () => {
+    const snooze = { snoozedAt: "2026-12-01T12:00:00Z", snoozedUntil: "2999-01-01T00:00:00Z" };
+    const action = (needsUserActionAt: string) => ({ kind: "monitor", awaited: true, needsUserAction: true, needsUserActionAt });
+    const first = action(snooze.snoozedAt);
+    expect(await check({ ...snooze, pendingBackgroundTasks: [first] })).toMatchObject({ decision: "block" });
+    expect(await check({ ...snooze, pendingBackgroundTasks: [first, action("2026-12-01T12:01:00Z")] })).toBeUndefined();
+  });
+
   test("blocks a prose question while Claude runs a background agent", async () => {
     expect(await check({}, question, { background_tasks: [{ id: "a1", type: "local_agent", status: "running" }] })).toMatchObject({ decision: "block" });
     expect(await check({}, question, { background_tasks: [{ id: "s1", type: "shell", status: "running" }] })).toBeUndefined();
