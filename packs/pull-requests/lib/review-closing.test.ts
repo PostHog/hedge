@@ -190,6 +190,23 @@ test("a correction gets one attempt and needs both votes even after the first re
   expect(await refusal(pr.hedge(...next))).toContain(closingSpent);
 });
 
+test("a secret in the objection reaches neither the author nor the reviewers", async () => {
+  const { pr, reviewer, next } = await spentOnBlocker("auto");
+  await respond(pr, "final-1", "fixed: greet by name");
+  const secret = "ghp_" + "a1B2".repeat(9);
+  reviewer.answer(correctable(`remove ${secret} from the guest case`));
+  const held = await refusal(pr.hedge(...next));
+  expect(held).toContain("from the guest case");
+  expect(held).not.toContain(secret);
+  await pr.commit("feature.test.ts", "test Ada and guest");
+  reviewer.answer("VERIFIED feature.test.ts");
+  expect((await pr.hedge(...next)).code).toBe(0);
+  for (const prompt of [reviewer.prompts().at(-1)!, readFileSync(join(pr.home, "second-prompt"), "utf8")]) {
+    expect(prompt).toContain("from the guest case");
+    expect(prompt).not.toContain(secret);
+  }
+});
+
 test("only the first reviewer of the first closing read can ask for a correction", async () => {
   const first = await spentOnBlocker("auto");
   await respond(first.pr, "final-1", "fixed: greet by name");
@@ -242,8 +259,8 @@ test.each([
   ["a HOLD before a correctable decision", `HOLD\n${objection}`],
   ["a HOLD after a correctable decision", `${objection}\nHOLD`],
   ["an approval after a correctable decision", `${objection}\nVERIFIED feature.test.ts`],
-  ["two decisions in one object", objection.replace("{", '{"decision":"HOLD",')],
-  ["an unknown field", objection.replace("}", ',"verdict":"HOLD"}')],
+  ["two decisions in one object", `{"decision":"HOLD",${objection.slice(1)}`],
+  ["an unknown field", `${objection.slice(0, -1)},"verdict":"HOLD"}`],
   ["another decision", objection.replace("CORRECTABLE", "HOLD")],
   ["a truncated decision", objection.slice(0, -2)],
   ["a blank objection", correctable(" ")],
