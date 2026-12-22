@@ -14,7 +14,7 @@ import { isCommitSha } from "./proof-end-table.ts";
 import { askModel, family, isQuotaExhausted, otherFamily, modelLabel, quotaExitCode, readRubric, reviewerRow, sessionFamily, skillReferences, verifyRow, type Family, type Usage } from "./proof-models.ts";
 import { runProof, type RunIO } from "./proof-run.ts";
 import { requireMutationSweep } from "./proof-mutation-sweep.ts";
-import { combinedLens, lensBrief, lensIdle, lensLog, panelLenses, panelLines, publishPanel, readPlan, recordWorker, requeueFailed, resolveLens, runLens, stagedPlan, stagePanel, testsLens, waitForPanel, withRoundLock, lockNewRound, processStart, roundLock, RoundBusy, RoundGone, type Lens, type LockOwner, type PanelIO, type Plan, type RoundLock, type StartTime } from "./proof-panel.ts";
+import { combinedLens, lensBrief, lensIdle, lensLog, panelLenses, panelLines, publishPanel, readPlan, recordWorker, requeueFailed, resolveLens, runLens, stagedPlan, stagePanel, waitForPanel, withRoundLock, lockNewRound, processStart, roundLock, RoundBusy, RoundGone, type Lens, type LockOwner, type PanelIO, type Plan, type RoundLock, type StartTime } from "./proof-panel.ts";
 import { attachProofs, githubRequest, publishProof, type GitHub } from "./proof-publish.ts";
 import { displayLine, recordCaption, recordLines } from "./proof-display.ts";
 import { prodShapeResult, receiptClose, receiptOpen } from "./proof-receipt.ts";
@@ -68,10 +68,12 @@ const overrideHelp = `The PR's review level, which hedge proof level prints, set
 high, round 1 included, whoever set the level. ${dangerHelp} Every read counts, clean reads included, in every phase and every mode,
 and the cap is checked on every new reservation; a retry of a reserved read reuses its slot. Every spelling of the
 repository reads and writes the PR's one set of review records; a dropped read and a final read of a merge of the base
-that resolved a conflict count for nothing. Reads that a Hedge engine without the cap left on a PR count for nothing:
-the PR's first read under the cap frees them once, and every read after it counts. At the cap, first check whether the
-closing read applies. Otherwise revert unread production commits and list eligible non-blocking majors under
-"## Known issues". An open blocker holds the merge.
+that resolved a conflict count for nothing. That merge gets its free read once a read, or the gate's carry of one, covers
+every PR commit below it, such as after exact reverts. When unread commits below it end that carry, the refusal names
+where it stops.
+Reads that a Hedge engine without the cap left on a PR count for nothing: the PR's first read under the cap frees them
+once, and every read after it counts. At the cap, first check whether the closing read applies. Otherwise revert unread
+production commits and list eligible non-blocking majors under "## Known issues". An open blocker holds the merge.
 Before the last read under the cap, hedge fetches the base and refuses the read while the base has commits since the PR's
 merge base that change files the PR changes, so that a merge of the base happens while a read is left to cover it. Merge
 the base into the PR first, or pass --allow-base-drift to spend the read without the merge.
@@ -120,7 +122,7 @@ Never close and recreate a PR or split a small fix into a stack to reset a spent
 const earlierHelp = `Every full read by one reviewer gets the earlier findings with their answers, each named
 <round>.<n>, such as final-2.1, and the oldest left out past ${historyCap.toLocaleString("en")} characters. The reviewer marks a finding that repeats one answered
 rejected or known minor, with [answered <round>.<n>], while the answer still holds; such a finding needs no answer, and
-the read can count as clean. A tagged TESTS item still gets an answer. A repeat of a fixed finding keeps its severity.
+the read can count as clean. A tagged TESTS item needs an answer only in round 1. A repeat of a fixed finding keeps its severity.
 Each finding and answer is cut at 2,000 characters. When any of them carries a secret, the read gets none of them.`;
 
 const subcommands: Record<string, Subcommand> = {
@@ -1274,8 +1276,7 @@ async function panelBriefs(reserved: { directory: string; from?: string }, head:
     lenses: lenses.map((lens) => ({ name: lens.name, title: lens.title, ...castOf(lens, env) })),
     changedFiles, from, cwd: topLevel(run) ?? cwd, readable: [join(home, ".agents/skills"), reserved.directory],
   };
-  const tests = testsLens(lenses);
-  return { plan, briefs: new Map(briefed.map((lens) => [lens.name, lensBrief(lens, input, tests)])) };
+  return { plan, briefs: new Map(briefed.map((lens) => [lens.name, lensBrief(lens, input)])) };
 }
 
 async function rerunPanel(pending: { directory: string; reservation: { scope: string; base?: string; from?: string } }, options: Map<string, string>, head: ProofIdentity, lenses: Lens[], context: CommandContext) {

@@ -6,6 +6,36 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### Codex can hear audio with GPT-6.3 Astra
+
+- The hub now pins CLIProxyAPI 8.1.24. The older 8.1.11 removed `audio` from
+  the model list it gives Codex, so Codex replaced each sound with a note that
+  the model has no audio input.
+- After `hedge update` on the hub, start a new Codex thread on GPT-6.3 Astra
+  to use sounds.
+- Codex 0.144 and older cannot read the new model list and show only their
+  built-in models. `codex --version` prints yours. Hedge keeps the Codex it
+  installed up to date.
+
+### Signed releases, one machine at a time
+
+- `hedge update --channel stable` moves a machine to signed releases. It checks
+  the signature, the tag and the commit before it moves the engine. `--channel
+  nightly` follows signed nightlies. Without the option, nothing changes.
+- A `v*` tag starts a stable release, which waits for an approval in Slack.
+  Releases stay turned off until the first one is ready.
+
+### Coding standards leave more to the agent
+
+- Agents may write a short comment for a reason the code cannot show.
+- Tests through the entry point a caller uses are a preference. Reviewers no
+  longer list tests to rewrite in a `TESTS:` block. They note a test that
+  cannot catch a real bug as a minor, which needs no answer. Hedge still reads
+  the block in reviews that already have one.
+- Panel reviewers count style only when it breaks a rule of the repository.
+- `hedge decisions` prints only the decisions table, without the
+  "Involvement" line.
+
 ### Anti-Overengineering context, `fresh-eyes` routing, and `gpt-6.3-astra` pricing
 
 - The Anti-Overengineering review lens now receives the pull request context
@@ -19,6 +49,26 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   `fresh-eyes` model row matching the author's family before falling back to
   the review rows.
 - `hedge cost report` now includes list-price weights for `gpt-6.3-astra`.
+
+### A conflict merge after a revert gets its free read
+
+- A final read of a base merge that resolved a conflict spends no review
+  budget. Hedge now also grants it when you reverted unread or reviewed
+  commits before the merge, as long as the gate carries a finished read to the
+  commit below it. Past the gate's carry limits the read counts. The gate still
+  fails until that read is done.
+- When that carry stops before it reaches a finished read, the refusal at the
+  cap now names the commit where it stops.
+
+### A wait on CI that T3 will not announce
+
+- T3 tells a thread about passed checks once per commit. A rerun at the same
+  commit, such as after an edit of the pull request description, passes in
+  silence. A thread that ended its turn to wait on that rerun stayed idle,
+  though its checks were green.
+- With the question guard on, Hedge now sends such a turn back once and names
+  the command that waits for the checks. A wait on a review, a merge or a
+  first run of the checks ends the turn as before.
 
 ### Hedge counts the user's answer once
 
@@ -49,6 +99,16 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   A `--landed` gate prints no card with the gaps. The recorder reads the
   newest gate at the head by its time, not the last row written.
 
+### Worktrees that Rust builds kept on disk
+
+- A Rust build can rewrite `Cargo.lock`. Hedge counted that as uncommitted
+  work, so it kept the worktree of a settled thread for good, and a full disk
+  then refused new scheduled runs.
+- The automatic clean-up now treats a changed `Cargo.lock` like a changed
+  pnpm or Bun lockfile. A worktree with any other change stays.
+- Before it removes a worktree with a changed lockfile, Hedge keeps a copy in
+  Git. The clean-up log names the refs for `git stash apply`.
+
 ### A review round finishes after its worktree is gone
 
 - `hedge proof review --wait` finished no round whose worktree was removed
@@ -69,6 +129,21 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   the changed hunks cannot be read, the live-run says so instead.
 - While the pull request owes no live-run, such a hunk needs the sweep like
   any other. With no entry for a repository, nothing changes.
+
+### A one-time check that found no room still runs
+
+- A one-time scheduled task whose checkout setup stops with exit code 75, as
+  `hedge disk --start` does below its floor, no longer goes missing. T3 marks
+  such a task as failed and never runs it again. With provider recovery on,
+  `hedge recover` starts it once the machine has room for new threads.
+- Hedge starts one check per sweep, tries each at most four times, and starts
+  none more than 24 hours after its planned time. It never starts a paused or
+  deleted task, a repeating task, a task that ran again since, or a thread
+  that is settled, snoozed, archived or stopped.
+- After an hour without a start, one alert thread names the check, its
+  planned time and the disk space.
+- Hedge looks again right before each start and before that alert, so it
+  neither starts nor reports a check that you ran, paused or settled meanwhile.
 
 ### Base turns on Guards
 

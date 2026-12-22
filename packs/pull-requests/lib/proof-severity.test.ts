@@ -14,14 +14,14 @@ const lensPrompt = (name: string) => lensBrief({ ...panelLenses.get(name)!, name
 test("a single reviewer grades a missing test minor, so it needs no answer", () => {
   const prompt = reviewPrompt(review);
 
-  expect(prompt).toContain("A major is a broken repo review rule or wrong behavior with a workaround. A missing test for changed behavior is a minor.");
+  expect(prompt).toContain("A major is a broken repo review rule or wrong behavior with a workaround. A missing test, or one that would still pass when the behavior breaks, is a minor.");
   expect(prompt).not.toContain("a missing test for changed behavior, or wrong behavior");
 });
 
 test.each(["correctness", "design"])("the %s lens grades a missing test minor and a major only for a bug or a contract break", (name) => {
   const prompt = lensPrompt(name);
 
-  expect(prompt).toContain("A missing test is a **minor**.");
+  expect(prompt).toContain("A missing test is a **minor**, and so is a test that would still pass when the\nbehavior it names breaks.");
   expect(prompt).not.toMatch(/is `major`/);
 });
 
@@ -33,7 +33,7 @@ test("the anti-overengineering lens receives the PR description without its merg
   expect(prompt).toContain("PR description: Adds the greeting.\n\nKeeps\n\n\n\nspacing.");
   expect(prompt).not.toContain("Merge risk: low");
   expect(prompt).not.toContain("Tier:");
-  expect(prompt).toContain("A missing test is a **minor**.");
+  expect(prompt).toContain("A missing test is a **minor**, and so is a test that would still pass when the\nbehavior it names breaks.");
   expect(prompt).toContain("Grade a substantial cut `major`:");
   expect(prompt.replace(/\s+/g, " ")).toContain("Grade a smaller cut `minor`, and grade lines alone a `nit`.");
   expect(prompt.replace(/\s+/g, " ")).toContain("or a substantial Anti-Overengineering cut.");
