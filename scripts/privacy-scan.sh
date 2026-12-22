@@ -78,10 +78,19 @@ denied() {
 scan_commit() {
   commit=$1
   short=$(git rev-parse --short "$commit" 2>/dev/null) || broken "could not read commit $commit"
+  git log -1 --format='%an%n%n%cn%n%n%B' "$commit" >"$work/names-and-message" 2>/dev/null || broken "could not read commit $short"
+  denied "$work/names-and-message" "the author, committer, or message of commit $short"
   git log -1 --format='%an%n%ae%n%cn%n%ce%n%B' "$commit" >"$work/blobs/message-$commit" 2>/dev/null || broken "could not read commit $short"
-  denied "$work/blobs/message-$commit" "the author, committer, or message of commit $short"
+  awk 'NR == 2 || NR == 4 { gsub(/@/, "\n"); print } NR == 4 { exit }' "$work/blobs/message-$commit" >"$work/email-parts" 2>/dev/null ||
+    broken "could not read email fields of commit $short"
+  denied "$work/email-parts" "the author or committer email components of commit $short"
   feed "message-$commit" "$work/blobs/message-$commit"
+  scan_tree "$commit" "$short"
+}
 
+scan_tree() {
+  commit=$1
+  short=$2
   git diff-tree -r -m --root --no-renames --no-commit-id --name-only -z "$commit" >"$work/paths" 2>/dev/null || broken "could not list commit $short"
   tr '\0' '\n' <"$work/paths" >"$work/blobs/paths-$commit" 2>/dev/null || broken "could not list commit $short"
   feed "paths-$commit" "$work/blobs/paths-$commit"
@@ -114,9 +123,18 @@ case "$mode" in
     ;;
   *)
     range="$mode..HEAD"
+    merged_tree=
     [ "$mode" != --all ] || range=HEAD
+    main_parent=$(git rev-parse --quiet --verify HEAD^1 2>/dev/null) || main_parent=
+    if [ "${GITHUB_EVENT_NAME:-}" = pull_request ] && [ -n "${PR_HEAD:-}" ] &&
+      [ "$(git log -1 --format='%H %P' HEAD 2>/dev/null)" = "${GITHUB_SHA:-} $main_parent $PR_HEAD" ] &&
+      git merge-base --is-ancestor "$mode" "$main_parent" 2>/dev/null; then
+      range="$mode..$PR_HEAD"
+      merged_tree=$GITHUB_SHA
+    fi
     git rev-list --reverse "$range" >"$work/commits" 2>/dev/null || broken "could not list the commits in $range"
     while read -r commit; do scan_commit "$commit"; done <"$work/commits"
+    [ -z "$merged_tree" ] || scan_tree "$merged_tree" "$merged_tree"
     ;;
 esac
 

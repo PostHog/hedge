@@ -5,7 +5,7 @@ change which actions an agent can take.
 
 [The policy](policy.yml) adds two rules to StampHog's defaults.
 
-- `hedge_delivery` requires a person to review `get.sh`, `src/update.ts`,
+- `hedge_delivery` requires a person to review `get.sh`, `src/update.ts`, `src/release.ts`,
   `packs/base/commands/agent-update.ts`, `packs/base/lib/node.release`,
   release scripts and actions, the guards and security packs, and every
   pack's `hooks/` directory. It also covers every `pack.json`, every

@@ -11,10 +11,10 @@ import { numberSetting, stringSetting } from "../../base/lib/settings.ts";
 
 const modes = ["plan", "install", "doctor", "accounts", "usage", "catalog", "connect", "disconnect", "check", "key", "remove", "left"];
 const plans = ["claude", "codex", "both"];
-const version = "8.1.11";
+const version = "8.1.24";
 const archives: Record<string, [string, string]> = {
-  x64: ["linux_amd64", "413014c2c65798a49ba4d2727c981da440fb856a8416ca92cd0a0b96aaa65af2"],
-  arm64: ["linux_aarch64", "18ae208ace5df35ddf8ecfca82ef5dbf4aadedb02042ce4c836b5d7161934547"],
+  x64: ["linux_amd64", "6d0880bb50a93fd58470a9459b61036835a64f674f6598c5bf0f09b368058e25"],
+  arm64: ["linux_aarch64", "b748c01c50bd4266b6ab2b5904337a5696992698581b3f228c630e080191550a"],
 };
 
 const pageVersion = "1.27.3-fleet.3";
