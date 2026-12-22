@@ -24,7 +24,7 @@ import { publisherSeam } from "./proof-receipt-publisher.ts";
 import { historyCap, plainDiff, reviewPrompt } from "./proof-review.ts";
 import { addedLines, isLockfile } from "./pr-size.ts";
 import { parseVerify, submittedFixes, unreadableFindings, verifiedFindings, verifyPrompt, type SubmittedFix, type VerifyInput } from "./proof-verify.ts";
-import { secretKinds } from "../../base/hooks/secret-guard.ts";
+import { redactSecrets, secretKinds } from "../../base/hooks/secret-guard.ts";
 import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
 import { quietCommitIn, sameTreeIn } from "./proof-delta.ts";
 import { baseDrift, baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
@@ -344,7 +344,8 @@ lenses run as one combined lens. Each reviewer runs without the user's settings,
 hedge keeps its token use as usage in lenses/<name>.json, or in round.json for one reviewer.
 A final read, --scope final, is a verify read: it reads the delta from --base to HEAD and the findings answered
 fixed since, gives a verdict on each fix, and lists blockers on changed lines only, without a lens, rubric, PR body or
-earlier answers.
+earlier answers. hedge keeps the reviewer's raw answer in answer.md and saves each line outside the verdict format,
+such as prose or a verdict for a finding that was not answered fixed, as a note.
 When the merge-risk callout marks the PR critical in its Tier line or a one-way door, its first final read needs
 mutation-sweep evidence at HEAD. Each changed production hunk from the merge base to HEAD, without the hunks that only
 delete lines, needs a line "killed <path>:<line> by <test>" whose line is in that hunk, or "equivalent <path>:<line>
@@ -847,6 +848,7 @@ function fixesSince(records: Awaited<ReturnType<typeof reviewRecords>>, from: st
 type VerifyAnswerText = { text: string; model: string; usage?: Usage; label: string };
 
 async function saveVerifyRead(reserved: SingleRound, head: ProofIdentity, answer: VerifyAnswerText, fixes: SubmittedFix[], diff: string, print: CommandContext["print"]) {
+  await writeFile(join(reserved.directory, "answer.md"), `${redactSecrets(answer.text).trim()}\n`, { mode: 0o600 });
   const parsed = parseVerify(answer.text, fixes.map(({ id }) => id));
   const readable = !("malformed" in parsed);
   if (!readable && !await recordMalformed(reserved.directory, parsed.malformed)) throw new Error(`The reviewer ${answer.model} gave no readable verdict (${parsed.malformed}). ${answer.label} stays reserved; run hedge proof review again to retry it.`);

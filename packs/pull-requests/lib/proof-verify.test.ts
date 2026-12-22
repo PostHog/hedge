@@ -50,7 +50,7 @@ test("a final read after round 1 gets the verify prompt: the delta since the lat
   expect(prompt).toContain("1.2: - major | feature.ts:2 | the farewell drops the name");
   expect(prompt).not.toContain("1.3:");
   expect(prompt).toContain("Compare accepted and rejected cases with the contract");
-  expect(prompt).toContain("Start with VERIFY: when there are fixes");
+  expect(prompt).toContain("Start with VERIFY:, and use only the blocks below");
   expect(prompt).toContain("BLOCKERS:");
   expect(prompt).toContain("NOTES:");
   for (const left of ["<pr-description>", "Correctness lens", "<earlier-answers>", "The rubric is", "REVIEW.md"]) expect(prompt).not.toContain(left);
@@ -89,7 +89,7 @@ test("each read after round 1 reads the delta from the latest reviewed commit, n
   expect(prompt).toContain(`${first}..`);
   expect(prompt).toContain("+keep it");
   expect(prompt).not.toContain("+greet the member");
-  expect(prompt).toContain("<fixes>\n(none)\n</fixes>");
+  expect(prompt).toContain("No finding was answered fixed since the latest review");
 });
 
 test("closed lines and notes need no answer, and a clean verify read reviews HEAD", async () => {
@@ -172,19 +172,66 @@ test("a second malformed answer is saved as an unreadable read: one blocker and 
   expect(reviewer.prompts().at(-1)).toContain("1.1: - major | feature.ts:1");
 });
 
-test("No findings. is a valid verify answer when no fix was submitted", async () => {
+async function rejectedPullRequest(answer: string) {
   const pr = await checkout();
   await pr.commit("feature.ts", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   const reviewed = await reviewHead(pr, "- major | feature.ts:1 | the greeting drops the name | members see no name | anchor: greet\n");
   await respond(pr, "1", "1. rejected: the base drops the name the same way\n");
   await pr.commit("feature.ts", "greet the member\n");
-  const reviewer = fakeModel(pr, "REVIEWER", "No findings.\n");
+  const reviewer = fakeModel(pr, "REVIEWER", answer);
+  return { pr, reviewed, reviewer };
+}
+
+const rawAnswer = (pr: Checkout, round: string) => readFileSync(join(pr.pullRequest, "reviews", round, "answer.md"), "utf8");
+
+test("No findings. is a valid verify answer when no fix was submitted, and that prompt asks for no VERIFY block", async () => {
+  const { pr, reviewed, reviewer } = await rejectedPullRequest("No findings.\n");
 
   expect((await finalRead(pr, reviewed)).code).toBe(0);
 
-  expect(reviewer.prompts().at(-1)).toContain("<fixes>\n(none)\n</fixes>");
+  const prompt = reviewer.prompts().at(-1)!;
+  expect(prompt).toContain("No finding was answered fixed since the latest review, so there is no fix to check. Write no VERIFY block.");
+  expect(prompt).not.toContain("VERIFY:\n- closed <id>");
+  expect(prompt).not.toContain("<fixes>");
   expect(await gate(pr)).toContain("review: HEAD reviewed in final read 1");
+});
+
+for (const [shape, answer, note] of [
+  ["prose before the blocks", "I read the delta. Nothing was answered fixed, so there is nothing to verify.\n\nNOTES:\n- the greeting could name the team too\n", "- I read the delta. Nothing was answered fixed, so there is nothing to verify."],
+  ["a VERIFY line that is no verdict", "VERIFY:\n- nothing to verify: no finding was answered fixed\n\nNOTES:\n- the greeting could name the team too\n", "- nothing to verify: no finding was answered fixed"],
+  ["a verdict for a finding that was rejected", "VERIFY:\n- open 1.1 | the greeting still drops the name\n\nNOTES:\n- the greeting could name the team too\n", "- open 1.1 | the greeting still drops the name"],
+]) {
+  test(`with no fix to verify, ${shape} is saved as a note, and the read reviews HEAD`, async () => {
+    const { pr, reviewed, reviewer } = await rejectedPullRequest(answer);
+
+    expect((await finalRead(pr, reviewed)).code).toBe(0);
+
+    expect(saved(pr, "final-1")).toBe(`VERIFY:\n\nFINDINGS:\nNo findings.\n\nNOTES:\n${note}\n- the greeting could name the team too\n`);
+    expect(rawAnswer(pr, "final-1")).toBe(answer);
+    expect(roundJson(pr, "final-1").malformed).toBeUndefined();
+    expect(reviewer.prompts()).toHaveLength(1);
+    expect(await gate(pr)).toContain("review: HEAD reviewed in final read 1");
+  });
+}
+
+test("prose around the verdicts of submitted fixes is saved as a note, and the verdicts still count", async () => {
+  const answer = "Both fixes hold.\nVERIFY:\n- closed 1.1\n- closed 1.2\n- closed 1.3\n";
+  const { pr, reviewed } = await fixedPullRequest(answer);
+
+  expect((await finalRead(pr, reviewed)).code).toBe(0);
+
+  expect(saved(pr, "final-1")).toBe("VERIFY:\n- closed 1.1\n- closed 1.2\n\nFINDINGS:\nNo findings.\n\nNOTES:\n- Both fixes hold.\n- closed 1.3\n");
+  expect(rawAnswer(pr, "final-1")).toBe(answer);
+  expect(await gate(pr)).toContain("review: HEAD reviewed in final read 1");
+});
+
+test("a malformed verify answer is kept as the raw answer too", async () => {
+  const { pr, reviewed } = await fixedPullRequest("VERIFY:\n- closed 1.1\n");
+
+  await failure(finalRead(pr, reviewed));
+
+  expect(rawAnswer(pr, "final-1")).toBe("VERIFY:\n- closed 1.1\n");
 });
 
 test("the verify parser takes exactly one verdict per submitted fix, in its three blocks", () => {
@@ -195,9 +242,10 @@ test("the verify parser takes exactly one verdict per submitted fix, in its thre
     notes: [],
   });
   expect(parseVerify("VERIFY:\n- closed 1.1\n- closed 1.1\n- closed 1.2\n", ids)).toEqual({ malformed: "a second verdict for 1.1" });
-  expect(parseVerify("VERIFY:\n- closed 1.1\n- closed 1.2\n- closed 1.9\n", ids)).toEqual({ malformed: "a verdict for 1.9, which was not submitted" });
+  expect(parseVerify("VERIFY:\n- closed 1.1\n- closed 1.2\n- closed 1.9\n", ids)).toEqual({ verdicts: [{ id: "1.1" }, { id: "1.2" }], blockers: [], notes: ["- closed 1.9"] });
   expect(parseVerify("VERIFY:\n- closed 1.1\n- open 1.2\n", ids)).toEqual({ malformed: "open 1.2 gives no evidence" });
-  expect(parseVerify("All fixes hold.\nVERIFY:\n- closed 1.1\n- closed 1.2\n", ids)).toEqual({ malformed: "text outside the VERIFY, BLOCKERS and NOTES blocks" });
+  expect(parseVerify("All fixes hold.\nVERIFY:\n- closed 1.1\n- closed 1.2\n", ids)).toEqual({ verdicts: [{ id: "1.1" }, { id: "1.2" }], blockers: [], notes: ["All fixes hold."] });
+  expect(parseVerify("VERIFY:\n- closed 1.1\n- 1.2 holds\n", ids)).toEqual({ malformed: "no verdict for 1.2" });
   expect(parseVerify("VERIFY:\n- closed 1.1\n- closed 1.2\nBLOCKERS:\nthe reader breaks\n", ids)).toEqual({ malformed: "a BLOCKERS line that is no list item" });
   expect(parseVerify("VERIFY:\n- closed 1.1\nVERIFY:\n- closed 1.2\n", ids)).toEqual({ malformed: "a second VERIFY block" });
   expect(parseVerify("No findings.\n", ids)).toEqual({ malformed: "no verdict for 1.1, 1.2" });
