@@ -221,7 +221,20 @@ export function keptOwed(decisions: DecisionState[], ref: PrRef, kind: string) {
 
 export type Tier = "critical" | "non-critical" | "ungraded";
 
-export const riskCalloutOf = (body: string) => /<!--\s*merge-risk\s*-->([\s\S]*?)<!--\s*\/merge-risk\s*-->/.exec(body)?.[1];
+const riskCalloutPattern = /<!--\s*merge-risk\s*-->([\s\S]*?)<!--\s*\/merge-risk\s*-->/g;
+export const riskCalloutOf = (body: string) => body.matchAll(riskCalloutPattern).next().value?.[1];
+
+export function withoutRiskCallout(body: string) {
+  let result = "", at = 0;
+  for (const match of body.matchAll(riskCalloutPattern)) {
+    const raw = body.slice(at, match.index);
+    const before = (at > 0 ? raw.replace(/^(?:\r?\n)+/, "") : raw).replace(/(?:\r?\n)+$/, "");
+    result = result && before ? `${result}\n\n${before}` : result + before;
+    at = match.index + match[0].length;
+  }
+  const rest = body.slice(at).replace(/^(?:\r?\n)+/, "");
+  return (result && rest ? `${result}\n\n${rest}` : result + rest).trim();
+}
 
 const rollbackCostHigh = /^[\s>*-]*Rollback cost\s*\**\s*:[^\w\n]*high\b/im;
 const oneWayDoorBullet = /^[\s>]*[-*]\s*\**one-way door\**\s*:/im;

@@ -17,7 +17,7 @@ const trimRow = { role: "anti-overengineering", work: "Trim bloat", provider: "c
 
 test("low panel at 400 non-lockfile added lines runs anti-overengineering on its pinned model row and prints the split hint", async () => {
   const pr = await checkout();
-  pr.pullRequestState({ body: graded("non-critical", "low") });
+  pr.pullRequestState({ body: `Adds the module.\n\n${graded("non-critical", "low")}` });
   pr.env.HEDGE_MODELS = withExtraModels([trimRow]);
   pr.env.HEDGE_PROOF_REVIEWER_MODEL = "override-model";
   const claude = recordingModel(pr, "claude", clean);
@@ -33,6 +33,11 @@ test("low panel at 400 non-lockfile added lines runs anti-overengineering on its
   expect(claude.calls()[0]).toContain("--model trim-model");
   expect(claude.calls()[0]).toContain("--effort high");
   expect(codex.calls()[0]).toContain("-m override-model");
+  const antiPrompt = readFileSync(join(pr.pullRequest, "reviews/1/lenses/anti-overengineering.prompt.md"), "utf8");
+  expect(antiPrompt).toContain("PR description: Adds the module.");
+  expect(antiPrompt).not.toContain("**Tier:** non-critical");
+  expect(antiPrompt).not.toContain("Merge risk:");
+  expect(antiPrompt).toContain("Grade a substantial cut `major`:");
 });
 
 test("custom reviewer command keeps its explicit display label for a pinned anti-overengineering lens", async () => {

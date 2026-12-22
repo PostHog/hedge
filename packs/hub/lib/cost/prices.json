@@ -18,6 +18,7 @@
         "gpt-6.2-sol": { "input": 2, "cacheRead": 0.1, "cacheWrite": 2, "output": 10 },
         "gpt-6.1-sol": { "input": 2, "cacheRead": 0.1, "cacheWrite": 2, "output": 10 },
         "gpt-6.2-astra": { "input": 8, "cacheRead": 0.4, "cacheWrite": 8, "output": 40 },
+        "gpt-6.3-astra": { "input": 8, "cacheRead": 0.4, "cacheWrite": 8, "output": 40 },
         "gpt-6-luna": { "input": 0.1, "cacheRead": 0.01, "cacheWrite": 0.1, "output": 0.5 }
       }
     }

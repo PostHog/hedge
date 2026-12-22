@@ -31,8 +31,9 @@ style.
 Give each finding a severity. A **blocker** breaks behavior users or callers
 rely on, loses or corrupts data, or opens a security hole on a path a real
 input takes. A **major** is a real bug or a contract break with a narrower
-reach. A missing test is a **minor**. A **minor** or a **nit** is noted and
-needs no answer. <who reports a test that breaks the outside-in test rule>
+reach, or a substantial Anti-Overengineering cut.
+A missing test is a **minor**. A **minor** or a **nit** is noted and needs no
+answer. <who reports a test that breaks the outside-in test rule>
 
 End with:
 
@@ -56,7 +57,7 @@ none>. Raise a finding that cuts, replaces, or narrows a kept part only
 against what the code builds beyond the reason. Report a bug in a kept part
 as usual.
 
-Context (every lens except Design and Anti-Overengineering):
+Context (every lens except Design):
 Approach: <approach, or none>
 Danger areas: <hunks>
 PR description: <current body, without its merge-risk callout>

@@ -262,6 +262,17 @@ test("hedge cost report prices the review model gpt-6.1-sol at its own list pric
   expect((await reportOf(home)).unpriced).toEqual([]);
 });
 
+test("hedge cost report prices gpt-6.3-astra at its own list price and weights it above gpt-6.2-sol", async () => {
+  const home = await quotaHub([["codex", "codex-init", "thread-init"], ["codex", "codex-astra", "thread-astra"], ["codex", "codex-sol", "thread-sol"]], {
+    "2026-12-04T00:25:00Z": [{ time: "00:25:00", session: "codex-init", model: "gpt-6.2-sol", used: 1, resetsAt: newWeekEnds }],
+    "2026-12-04T00:35:00Z": [{ time: "00:35:00", session: "codex-sol", model: "gpt-6.2-sol" }],
+    "2026-12-04T00:40:00Z": [{ time: "00:40:00", session: "codex-astra", model: "gpt-6.3-astra", used: 6, resetsAt: newWeekEnds }],
+  }, everyFiveMinutes("00:00:00", 9));
+  const daily = await reportOf(home);
+  expect(daily.unpriced).toEqual([]);
+  expect(ppByThread(daily)).toEqual({ "thread-init": 1, "thread-astra": 4, "thread-sol": 1 });
+});
+
 test("hedge cost report counts a skill of any name, constructor included", async () => {
   const home = await quotaHub([["claude", "claude-new", "thread-new"]], {
     "2026-12-04T00:30:00Z": [{ time: "00:30:00", session: "claude-new", model: opus, used: 2, resetsAt: newWeekEnds }],
