@@ -28,7 +28,7 @@ export async function recoverCommand(args: string[], context: RecoverContext): P
     const sweep: Sweep = { client, context, availability: () => (report ??= currentAvailability(context)), failed: false };
     for (const thread of threads.filter((candidate) => stoppedOnLimit(candidate, now, byId))) await continueLimited(sweep, thread);
     await sweepOutages(sweep, threads, now, byId);
-    await sweepStarts(sweep, threads.filter((thread) => startRefused(thread, now) && !held(thread, now, byId)), now);
+    await sweepStarts(sweep, refusedIn(threads, now), now);
     return sweep.failed;
   }, { ...context.session, scopes: recoveryScopes });
   return failed ? 1 : 0;
@@ -41,10 +41,16 @@ async function continueLimited(sweep: Sweep, thread: StoppedThread) {
   if (sent) sweep.context.print(`${label(thread)}: continued after a usage limit; ${provider} is available.`);
 }
 
+function refusedIn(threads: StoppedThread[], now: number): StoppedThread[] {
+  const byId = new Map(threads.map((thread) => [thread.id, thread]));
+  return threads.filter((thread) => startRefused(thread) && !held(thread, now, byId));
+}
+
 async function sweepStarts(sweep: Sweep, refused: StoppedThread[], now: number) {
   const { home, env, print, room = startRoom(home, env) } = sweep.context;
+  const stillRefused = async () => refusedIn(await listLocalThreads(sweep.client), now);
   try {
-    if (!(await sweepRefusedStarts(sweep.client, refused, { home, env, print, room, now }))) sweep.failed = true;
+    if (!(await sweepRefusedStarts(sweep.client, refused, { home, env, print, room, stillRefused, now }))) sweep.failed = true;
   } catch (error) {
     print(`Could not check for refused scheduled starts: ${(error as Error).message}`);
     sweep.failed = true;

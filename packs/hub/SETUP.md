@@ -48,7 +48,7 @@ provider recovery never knows that a provider has capacity, and continues nothin
 
 Provider recovery also starts a one-time scheduled check that the machine
 refused for lack of disk space. It waits until there is room for new threads,
-for up to 24 hours after the planned time. If a check still waits after an
+for up to 24 hours after the planned time. If a check did not start within an
 hour, an alert thread names it. To drop a check, settle its thread or pause
 its task.
 

@@ -45,7 +45,7 @@ async function machine(checks: Check[], others: ThreadFields[] = []) {
   const inbox = t3Inbox(() => threads);
   const retries = new Set<string>();
   const agentStarts: { thread: string; afterSetup: boolean }[] = [];
-  const state = { freeGigabytes: 30, setupRefuses: false, listsTasks: true, takesMessages: true };
+  const state = { freeGigabytes: 30, setupRefuses: false, listsTasks: true, unreachable: "", now: 0, whileHedgeReads: () => {} };
   const begin = (check: Check, run: Run, afterSetup: boolean) => {
     if (state.setupRefuses && afterSetup) return void Object.assign(check.thread, { latestRunId: run.id, latestRunRequestedAt: run.requestedAt });
     agentStarts.push({ thread: check.thread.id as string, afterSetup });
@@ -54,7 +54,7 @@ async function machine(checks: Check[], others: ThreadFields[] = []) {
   const rpc = (tag: string, payload: unknown) => {
     const command = payload as { type?: string; commandId: string; threadId: string; runId?: string };
     const check = checks.find(({ thread }) => thread.id === command.threadId);
-    if (!state.takesMessages) return undefined;
+    if (command.threadId === state.unreachable) return undefined;
     if (tag !== "orchestration.dispatchCommand" || !check) return inbox.rpc(tag, payload);
     if (command.type === "prepared-run.retry") {
       if (retries.has(command.commandId)) return { sequence: 1 };
@@ -66,7 +66,7 @@ async function machine(checks: Check[], others: ThreadFields[] = []) {
     const before = inbox.delivered().length;
     const taken = inbox.rpc(tag, payload);
     if (inbox.delivered().length === before) return taken;
-    const run = { id: `run:thread:${command.threadId}:ordinal:${check.runs.length + 1}`, userMessageId: command.commandId, requestedAt: check.runs[0]!.requestedAt };
+    const run = { id: `run:thread:${command.threadId}:ordinal:${check.runs.length + 1}`, userMessageId: command.commandId, requestedAt: new Date(state.now).toISOString() };
     check.runs.push(run);
     check.messages.push({ id: command.commandId });
     begin(check, run, check.thread.lastErrorCode !== "workspace_preparation_failed");
@@ -75,17 +75,24 @@ async function machine(checks: Check[], others: ThreadFields[] = []) {
   const stub = await startT3Stub({
     shell: { projects: [], threads } as unknown as ShellSnapshot, rpc,
     projections: Object.fromEntries(checks.map(({ thread, runs, messages }) => [thread.id, { visibleTurnItems: [], runs, messages }])),
-    tools: (name) => (name === "list_scheduled_tasks" && state.listsTasks ? { tasks: checks.flatMap(({ task }) => task ?? []) } : undefined),
+    tools: (name) => {
+      if (name !== "list_scheduled_tasks" || !state.listsTasks) return undefined;
+      state.whileHedgeReads();
+      return { tasks: checks.flatMap(({ task }) => task ?? []) };
+    },
   });
   stubs.push(stub);
   const home = recoveryHome(temp.make("home-"));
   const t3 = fakeT3(temp.make("t3-"));
   const env = { HEDGE_MODELS: JSON.stringify(modelRows), HEDGE_SETTINGS: JSON.stringify({ "hub.threadFolder": "~/notes", "base.startFloorGigabytes": 25 }), PATH: t3.path, HOME: home };
   const lines: string[] = [];
-  const run = (now: number) => recoverCommand([], {
-    home, env, fetch: fakeProxy({ "claude-test-1": 200 }).fetch, now: () => now, print: (line) => lines.push(line), session: { home: stub.home },
-    room: startRoom(home, env, () => state.freeGigabytes * gigabyte, () => 1),
-  });
+  const run = (now: number) => {
+    state.now = now;
+    return recoverCommand([], {
+      home, env, fetch: fakeProxy({ "claude-test-1": 200 }).fetch, now: () => now, print: (line) => lines.push(line), session: { home: stub.home },
+      room: startRoom(home, env, () => state.freeGigabytes * gigabyte, () => 1),
+    });
+  };
   return { run, state, lines, agentStarts, inbox, t3, toolCalls: stub.toolCalls };
 }
 
@@ -152,12 +159,39 @@ test("leaves a refused start alone when a person holds it, saw it, or T3 runs it
   expect(box.t3.started()).toEqual([]);
 });
 
-test("forgets a check a day after its time, since its answer is stale by then", async () => {
+test("does not start a check a day after its time, since its answer is stale by then", async () => {
   const box = await machine([refusedCheck("mail")]);
   box.state.freeGigabytes = 10;
   await box.run(at("20:05"));
   box.state.freeGigabytes = 30;
   await box.run(at("20:05", "11"));
+  expect(box.agentStarts).toEqual([]);
+});
+
+test("reports a check once when the machine was off for its whole day", async () => {
+  const box = await machine([refusedCheck("mail")]);
+  for (const day of ["12", "13", "15"]) expect(await box.run(at("08:00", day))).toBe(0);
+  expect(box.agentStarts).toEqual([]);
+  expect(box.lines).toEqual(["Started an alert thread for 1 scheduled check that could not start."]);
+  expect(box.t3.started().map(({ prompt }) => prompt)).toEqual([expect.stringContaining("- Check mail (mail), planned for 2026-11-10T20:00:00.000Z: Hedge no longer starts it, because its time was more than 24 hours ago.")]);
+});
+
+test("leaves a check alone that a person settles while Hedge reads the scheduled tasks", async () => {
+  const check = refusedCheck("mail");
+  const box = await machine([check]);
+  box.state.whileHedgeReads = () => void Object.assign(check.thread, { settledAt: iso("21:05") });
+  expect(await box.run(at("21:05"))).toBe(0);
+  expect(box.agentStarts).toEqual([]);
+  expect(box.t3.started()).toEqual([]);
+});
+
+test("counts the day from the planned time, so a check that Hedge tried again late does not get another day", async () => {
+  const box = await machine([refusedCheck("mail")]);
+  box.state.setupRefuses = true;
+  await box.run(at("19:50", "11"));
+  box.state.setupRefuses = false;
+  await box.run(at("20:05", "11"));
+  expect(box.lines.filter((line) => line.includes("started after"))).toEqual(["Check mail (mail): started after the machine had refused it for lack of room, try 1 of 4."]);
   expect(box.agentStarts).toEqual([]);
 });
 
@@ -211,11 +245,18 @@ test("tries the alert again on the next sweep when it could not start", async ()
 
 test("spends no try on a start that T3 did not take", async () => {
   const box = await machine([refusedCheck("mail", { fresh: true })]);
-  box.state.takesMessages = false;
+  box.state.unreachable = "mail";
   for (const time of ["20:05", "20:10", "20:15", "20:20", "20:25"]) expect(await box.run(at(time))).toBe(1);
-  box.state.takesMessages = true;
+  box.state.unreachable = "";
   expect(await box.run(at("20:30"))).toBe(0);
   expect(box.agentStarts).toEqual([{ thread: "mail", afterSetup: true }]);
+});
+
+test("starts the next check when T3 does not take the first one", async () => {
+  const box = await machine([refusedCheck("first"), refusedCheck("second", { planned: "20:01" })]);
+  box.state.unreachable = "first";
+  expect(await box.run(at("20:05"))).toBe(1);
+  expect(box.agentStarts.map(({ thread }) => thread)).toEqual(["second"]);
 });
 
 test("continues limited threads and reports the failure when T3 does not list its scheduled tasks", async () => {

@@ -8,7 +8,6 @@ export type StoppedThread = {
   lastErrorClass?: string | null;
   lastErrorCode?: string | null;
   latestRunId: string | null;
-  latestRunRequestedAt?: string | null;
   latestRunStartedAt?: string | null;
   latestRunCompletedAt?: string | null;
   latestRunStopRequested?: boolean;

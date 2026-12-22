@@ -12,9 +12,10 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   `hedge disk --start` does below its floor, no longer goes missing. T3 marks
   such a task as failed and never runs it again. With provider recovery on,
   `hedge recover` starts it once the machine has room for new threads.
-- Hedge starts one check per sweep, tries each at most four times, and leaves
-  a check alone after 24 hours. It never starts a paused or deleted task, a
-  repeating task, or a thread that is settled, snoozed, archived or stopped.
+- Hedge starts one check per sweep, tries each at most four times, and starts
+  none more than 24 hours after its planned time. It never starts a paused or
+  deleted task, a repeating task, or a thread that is settled, snoozed,
+  archived or stopped.
 - After an hour without a start, one alert thread names the check, its
   planned time and the disk space.
 
