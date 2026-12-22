@@ -188,6 +188,46 @@ describe("the Base ledger guard on shell calls", () => {
     expect(await refusalOf(bash(command))).toContain(blocksCommand);
   });
 
+  test.each([
+    "bun report.ts photos/{one,two}.png photos/*.png",
+    "node resize.js {small,large}.jpg $width",
+    "tsx pack.ts models/{a,{b,c}}.glb models/{d,e}.glb",
+    "deno run pack.ts page-{1..3}.html `date`",
+    "cd /tmp/shop; for s in one two; do du -h photos/$s; done\ncat > report.ts <<'E'\nfor (const p of process.argv.slice(2)) console.log(p);\nE\nbun report.ts photos/{one,two}.png photos/*.png 2>&1 | cut -c1-80 | head",
+  ])("allows a script whose brace argument cannot name a Hedge entry: %s", async (command) => {
+    expect(await refusalOf(bash(command))).toBeUndefined();
+  });
+
+  test.each([
+    "bun src/{cli,x}.ts $S < row.json",
+    "bun src/cli.{ts,js} $S < row.json",
+    "bun src/{x,cl}i.ts $S < row.json",
+    "bun src/{x.,cli.}ts $S < row.json",
+    "bun src/{CL,x}I.TS $S < row.json",
+    "bun {src,x}/cli.ts $S < row.json",
+    "bun {src/cl,x}i $S < row.json",
+    "bun {x.png,src/cli.ts} $S < row.json",
+    "bun x.png{,/../src/cli.ts} $S < row.json",
+    "bun {x.png,src/cli.ts}'' $S < row.json",
+    "bun {src/cli,x}'.ts' $S < row.json",
+    "bun {src/cli,x}.t\\s $S < row.json",
+    "bun {src/cli.ts,x}/. $S < row.json",
+    "bun {src/cli,x.png}.{ts,js} $S < row.json",
+    "C='src/cli.ts source'; bun $C{a,b}.png $S < row.json",
+    "bun `echo src/cli.ts source`{a,b}.png $S < row.json",
+    "bun {a,b}.png src/cli.ts $S < row.json",
+    "bun {a,b}.png src/{cli,x}.ts $S < row.json",
+    "bun {a,b}.png source --ledger-append < row.json",
+    "{hedge,x} $S < row.json",
+    "{x.png,~/.local/bin/hedge} $S < row.json",
+    "sh {~/.local/bin/hedge,x.png} $S < row.json",
+    "sh {src/cli,x}.ts $S < row.json",
+    "{src/cli,x}.ts $S < row.json",
+    "ssh hub 'bun src/{cli,x}.ts $S' < row.json",
+  ])("refuses a brace word that can name a Hedge entry: %s", async (command) => {
+    expect(await refusalOf(bash(command))).toContain(blocksCommand);
+  });
+
   test("refuses a globbed launcher path while a file in the folder matches the globbed flag", async () => {
     const folder = temp.make("cwd-");
     writeFileSync(join(folder, "--ledger-append"), "");
