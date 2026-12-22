@@ -8,7 +8,7 @@ import { allowRuleList, ghRisk, ownerList } from "../lib/gh.ts";
 import { gitRisk, repoList, workflowOffPush } from "../lib/git.ts";
 import { killRisk } from "../lib/kill.ts";
 import { levelChainRisk } from "../lib/level.ts";
-import { guardSettingRisk } from "../lib/guard-setting.ts";
+import { guardSettingRisk } from "../../base/lib/guard-setting.ts";
 import { carryRisk } from "../lib/carry.ts";
 import { roundRisk } from "../lib/round.ts";
 import { shellCommand, shellRefusal, shellTools } from "../../base/lib/shell-words.ts";

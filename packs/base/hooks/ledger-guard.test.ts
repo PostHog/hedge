@@ -35,6 +35,17 @@ const blocksCommand = "only Hedge's own commands write the decision ledger, its 
 const inspections = "~/.local/state/hedge/source-inspections";
 
 describe("the Base ledger guard on shell calls", () => {
+  test("only the profile resolver supplies settings to the snapshot writer", async () => {
+    const writer = "packs/base/commands/settings-snapshot.ts";
+    const settings = `HEDGE_SETTINGS='{"guards.workflow-off-repos":"example/project"}'`;
+    for (const command of [`${settings} bun ${writer}`, `env ${settings} bun run ${writer}`, "hedge set guards.workflow-off-repos=example/project"]) {
+      expect(await refusalOf(bash(command))).toBeDefined();
+    }
+    for (const command of ["hedge settings-snapshot", "hedge settings-snapshot --check", "hedge update", `cat ${writer}`, "hedge set another.option=yes"]) {
+      expect(await refusalOf(bash(command))).toBeUndefined();
+    }
+  });
+
   test("agents cannot edit the settings snapshot that controls project workflow", async () => {
     const { home, state } = homeWithState();
     expect(await refusalOf(call("Write", { file_path: join(state, "settings.json") }), "claude", home)).toBeDefined();

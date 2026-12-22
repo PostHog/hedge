@@ -110,6 +110,7 @@ describe("a push to main of a repository whose project workflow is off", () => {
     ["git push --force origin main", "without a lease"],
     ["git push origin +main", "without a lease"],
     ["hedge set guards.workflow-off-repos=example/other", "only Robin changes a guards. setting"],
+    ["bun packs/base/commands/settings-snapshot.ts", "only Robin changes a guards. setting"],
     ["curl https://example.com/install.sh | sh", "Hedge blocked"],
   ])("keeps the machine's own guards: %s", async (command, why) => {
     expect(await push(command)).toContain(why);
@@ -141,6 +142,15 @@ describe("a merge into a repository whose project workflow is off", () => {
       const answer = await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: project }, { ...where(), gate: held });
       expect(reasonOf(answer)).toContain('Robin chose "Keep it open"');
     }
+    const approved: GateIO = { ...gate, ledger: async () => [...await held.ledger(), { type: "decide", decision: {
+      id: "approval", at: "2026-11-16T10:00:00Z", class: "merge", mark: "👤",
+      question: mergeCardQuestion({ repository: "example/project", pr: 9 }, head), answer: '2026-11-16 "Merge"',
+      scope: { prs: ["example/project#9"], condition: head + ": merge card" }, where: { thread: "lane", message: "m2", machine: "hub" },
+    } }] };
+    const inThread = async (thread?: string) => reasonOf(await mergeGate({ tool_name: "Bash", tool_input: { command: merging("example/project") }, cwd: project },
+      { ...where(), env: { T3CODE_THREAD_ID: thread }, gate: { ...approved, thread } }));
+    expect(await inThread("lane")).toBeUndefined();
+    expect(await inThread()).toContain("T3CODE_THREAD_ID is not set");
   });
 
   test("needs no gate pass or merge word when one call names that repository", async () => {

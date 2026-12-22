@@ -65,9 +65,11 @@ test("the applied profile reaches a linked worktree and stops applying on the ne
   expect(event(tree)).toEqual({});
   const engine = await engineSource();
   const sources = [engine, ...skillSources(homes.make(), engine)];
-  const apply = (settings: Record<string, string>) => settingsSnapshotCommand([], home, resolveEngine(sources, { packs: ["guards"], settings }, devbox).settings);
+  const apply = (settings: Record<string, string>, workflows = {}) => settingsSnapshotCommand([], home, resolveEngine(sources, { packs: ["guards"], settings, workflows }, devbox).settings);
   await apply({ "guards.workflow-off-repos": "example/project=~/dev/flat" });
   expect(event(tree, "UserPromptSubmit").hookSpecificOutput?.additionalContext).toContain("Project workflow off for example/project");
+  await apply({ "guards.workflow-off-repos": "example/project=~/dev/flat" }, { "shell-guards": false, "merge-gate": true });
+  expect(event(tree).hookSpecificOutput?.additionalContext).toContain("Project workflow off for example/project");
   await apply({});
   expect(event(tree)).toEqual({});
 });

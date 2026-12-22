@@ -1,5 +1,6 @@
 import { readlinkSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
+import { changesGuard } from "./guard-setting.ts";
 import { commandsIn, pipelinesIn, shellCommand, shellInput, shells, shellTools, type Command, type Scope } from "./shell-words.ts";
 
 export type ToolCall = { tool_name: string; tool_input: Record<string, unknown>; cwd?: string };
@@ -242,7 +243,8 @@ function callsLedgerAppend(command: Command, shadowed: ReadonlySet<string>): boo
 }
 
 export const writesLedger = (command: Command, shadowed: ReadonlySet<string> = emptySet) =>
-  [...command.writes, ...nonChdirPrefix(command, shadowed)].some(mentionsLedger)
+  changesGuard(command, "guards.workflow-off-repos")
+  || [...command.writes, ...nonChdirPrefix(command, shadowed)].some(mentionsLedger)
   || (!reads(command, shadowed) && [...command.args, command.chdir ?? ""].some(mentionsLedger))
   || callsLedgerAppend(command, shadowed);
 
