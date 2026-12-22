@@ -1119,7 +1119,15 @@ function mayName(raw: string, text: string, names: string[], globOpts: GlobOptio
   return last === undefined || names.some((name) => segmentMatches(last, { kind: "literal", text: name }, globOpts));
 }
 
-function scriptAt(command: Command, globOpts: GlobOptions): number | undefined {
+const plainWord = /^[\w./@,+%{}-]+$/;
+const letterRange = /[^\d/{,]\.\.|\.\.[^\d/]/;
+
+function namesOtherFile(raw: string): boolean {
+  const ending = raw.slice(raw.lastIndexOf("}") + 1).toLowerCase();
+  return plainWord.test(raw) && !letterRange.test(raw) && /\.[^./]+$/.test(ending) && !scriptEntries.some((name) => name === basename(ending) || name.endsWith(ending));
+}
+
+function scriptAt(command: Command, globOpts: GlobOptions, skipFiles: boolean): number | undefined {
   const { name, args, rawArgs } = command;
   if (name === "source" || name === ".") return args.length ? 0 : undefined;
   if (scriptShells.has(name)) {
@@ -1127,21 +1135,21 @@ function scriptAt(command: Command, globOpts: GlobOptions): number | undefined {
     return input && "script" in input ? input.index : undefined;
   }
   if (!runtimes.has(name)) return undefined;
-  const found = args.findIndex((arg, at) => !arg.startsWith("-") && (mayName(rawArgs[at]!, arg, scriptEntries, globOpts) || command.argExpands[at] === true));
+  const found = args.findIndex((arg, at) => !arg.startsWith("-") && !(skipFiles && namesOtherFile(rawArgs[at]!)) && (mayName(rawArgs[at]!, arg, scriptEntries, globOpts) || command.argExpands[at] === true));
   return found < 0 ? undefined : found;
 }
 
-function hedgeArgsAt(command: Command, globOpts: GlobOptions): number | "dynamic" | undefined {
+function hedgeArgsAt(command: Command, globOpts: GlobOptions, skipFiles: boolean): number | "dynamic" | undefined {
   if (mayName(command.rawName, command.name, hedgeEntries, globOpts)) return 0;
   if (dynamicName(command)) return "dynamic";
-  const script = scriptAt(command, globOpts);
+  const script = scriptAt(command, globOpts, skipFiles);
   if (script === undefined) return undefined;
   if (mayName(command.rawArgs[script]!, command.args[script]!, runtimes.has(command.name) ? scriptEntries : hedgeEntries, globOpts)) return script + 1;
   return dynamicArg(command, script) ? "dynamic" : undefined;
 }
 
-function expandsLedgerCall(command: Command, globOpts: GlobOptions): boolean {
-  const at = hedgeArgsAt(command, globOpts);
+function expandsLedgerCall(command: Command, globOpts: GlobOptions, skipFiles = false): boolean {
+  const at = hedgeArgsAt(command, globOpts, skipFiles);
   if (at === undefined) return false;
   if (at === "dynamic") return command.args.some((arg) => arg.includes("ledger"));
   return dynamicArg(command, at) || (command.args[at] === "source" && dynamicArg(command, at + 1));
@@ -1391,7 +1399,7 @@ function shellRisk(program: string, cwd: string, home: string, depth = 0, inheri
   }
   const basesFor = (index: number) => [...commandBases[index]!];
   if (commands.some((command, index) => writesLedger(command, shadowed) || basesFor(index).some((base) => writesLedgerAt(command, base, home, state, shadowed, globOpts)))) return commandReason;
-  if (commands.some((command) => expandsLedgerCall(command, globOpts) || (depth > 0 && dynamicName(command)))) return commandReason;
+  if (commands.some((command) => (expandsLedgerCall(command, globOpts) && expandsLedgerCall(command, globOpts, true)) || (depth > 0 && dynamicName(command)))) return commandReason;
   let flatIndex = 0;
   for (const pipeline of pipelines) {
     for (let index = 0; index < pipeline.length; index++, flatIndex++) {

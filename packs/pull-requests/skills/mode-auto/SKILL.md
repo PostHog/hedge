@@ -24,7 +24,7 @@ Follow **Mode selection** in `~/.agents/guides/pull-requests.md` for switches, r
 1. **Grill before planning.** Follow **Shaping in Auto and Supervised** in the PR guide. Wait for the user to settle open choices before editing. A choice to park stops the build.
 2. **Own implementation and routine intake.** Decide slices, names, file layout, test seams, and routine `INTAKE.md` items yourself and write them on the issue or plan. Never bring mechanical code-path rows to the user.
 3. **Build to Ready.** Build the work as `draft-pr` says, with **Ready on green** on: mark each pull request ready once it passes the ready gate, and, when the repo has an approval bot, ask it for its verdict, which goes on the merge card. Never merge on the stamp alone. The user's word for one pull request changes its stop: "draft PR" holds it at Draft with Ready on green off, "ready PR" keeps this mode's Ready stop and brings that pull request's merge card on its own, apart from its stack, and "ship it" merges it once approved.
-4. Follow **Review decisions** in the PR guide. Hold unresolved blockers.
+4. Follow **Review decisions** in the PR guide. Use the closing read there before pushing a blocker fix at the cap. Hold and report any unresolved blocker.
 5. **Proof.** Run every proof that can run. Decide which proof gaps you accept, and record each with `hedge decision record --mark 🤖`.
 
 ## Mid-flight stops

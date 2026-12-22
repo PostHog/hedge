@@ -6,6 +6,7 @@ deny:
             paths:
                 - '^get\.sh$'
                 - '^src/update\.ts$'
+                - '^src/release\.ts$'
                 - '^packs/base/commands/agent-update\.ts$'
                 - '^packs/base/lib/node\.release$'
                 - '(?:^|/)pack\.json$'
