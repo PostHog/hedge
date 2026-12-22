@@ -43,6 +43,8 @@ async function mergeWithConflict(pr: Checkout, note: string, more: Record<string
   return head(pr);
 }
 
+const editedBack = async (pr: Checkout) => { await pr.commit("feature.ts", "greet by surname\n"); await pr.commit("feature.ts", "greet by name\n"); };
+
 test("at the cap, a conflict merge after reverts that restore reviewed code gets its own read, and the gate holds until that read is done", async () => {
   const { pr, reviewer, panel, latest } = await spentPullRequest();
   const unread = await pr.commit("feature.ts", "greet by surname\n");
@@ -62,8 +64,7 @@ test("at the cap, a conflict merge after reverts that restore reviewed code gets
 
 test("at the cap, a conflict merge after one commit that puts the last read's files back gets its own read", async () => {
   const { pr, latest } = await spentPullRequest();
-  await pr.commit("feature.ts", "greet by surname\n");
-  await pr.commit("feature.ts", "greet by name\n");
+  await editedBack(pr);
   await mergeWithConflict(pr, "note");
 
   expect((await finalRead(pr, latest)).code).toBe(0);
@@ -199,7 +200,6 @@ test("at the cap, a revert that reaches below a conflict merge a read covered sp
   expect(await refusal(finalRead(pr, read))).toContain(spent);
 });
 
-const editedBack = async (pr: Checkout) => { await pr.commit("feature.ts", "greet by surname\n"); await pr.commit("feature.ts", "greet by name\n"); };
 const revertedLatest = (pr: Checkout, latest: string) => pr.git("revert", "--no-edit", latest);
 const shell = async (pr: Checkout, script: string) => expect(await spawnAsync(["sh", "-ec", script], { cwd: pr.repository, env: pr.env })).toMatchObject({ exitCode: 0 });
 const testOnly = (pr: Checkout, count: number) => shell(pr, `for i in $(seq ${count}); do echo "test(\\"note ${count} $i\\", () => {});" > notes.test.ts; git add notes.test.ts; git commit -qm "Test $i"; done`);
@@ -216,7 +216,7 @@ test.each<[string, (pr: Checkout, latest: string) => Promise<unknown>, (pr: Chec
   await add(pr, carried);
   expect((await pr.hedge("gate")).output).not.toContain("review: HEAD not reviewed");
   const last = await head(pr);
-  await add(pr, 1);
+  await add(pr, 2);
   expect((await pr.hedge("gate")).output).toContain("review: HEAD not reviewed");
   await mergeWithConflict(pr, "first note");
   expect(await refusal(finalRead(pr, latest))).toContain(spent);
@@ -253,4 +253,17 @@ test("at the cap, a refusal does not call a commit unread that the last read cov
 
   expect(refused).toContain(spent);
   expect(refused).not.toContain("no read covers");
+});
+
+test("saved evidence still counts after the PR's files are edited back", async () => {
+  const pr = await checkout();
+  await pr.commit("feature.ts", "greet by name\n");
+  await pr.hedge("require", "--kinds", "live-run");
+  writeFileSync(join(pr.home, "live.log"), "greeted by name\n");
+  await pr.hedge("save", "--kind", "live-run", join(pr.home, "live.log"));
+  const proved = await head(pr);
+
+  await editedBack(pr);
+
+  expect((await pr.hedge("gate")).output).toContain(`live-run: evidence of ${proved.slice(0, 7)} carried across 2 quiet commit(s) (unchanged tree)`);
 });
