@@ -278,7 +278,9 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
     const reads = readsEnqueue(sent, raw);
     const unread = reads ? {} : { unreadOnly: true as const };
     const repos = values(gh, "-R", "--repo");
-    if (new Set(repos).size > 1 || (repos.length && gh.operands.some(arg => prUrl.test(arg)))) return { targets: [], refusal: cliReason };
+    const urlRepo = gh.operands.find(arg => !arg.startsWith("-"))?.match(prUrl)?.[1];
+    if (urlRepo) repos.push(urlRepo);
+    if (new Set(repos.map(repo => repo.toLowerCase().replace(/^github\.com\//, ""))).size > 1) return { targets: [], refusal: cliReason, ...unread };
     if (!named) return { targets: [], refusal: unnamedReason(reads ? "posts `/trunk merge`" : "posts a comment"), ...unread };
     return { targets: [{ ...named, via: `gh ${gh.group} comment${reads ? "" : unreadVia}` }], ...unread };
   }
