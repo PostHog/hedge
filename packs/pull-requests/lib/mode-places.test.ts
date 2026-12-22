@@ -10,7 +10,7 @@ import { mergeCardOf } from "./merge-card-question.ts";
 import { modeCommand } from "./mode-cli.ts";
 import { modeQuestion, type Mode } from "./mode.ts";
 import type { ThreadWord } from "./proof-answers.ts";
-import { checkout, cleanFixtures, graded, heldText, layer, missingAt, settings, type Checkout, type Target } from "./proof-testing.ts";
+import { ownPull, checkout, cleanFixtures, graded, heldText, layer, missingAt, settings, type Checkout, type Target } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -108,7 +108,7 @@ const heldAt = (target: Target, head: string) => heldText(target, head, `d-a${ta
 const merge = (target: Target) => `gh pr comment ${target.pr} --repo ${target.repository} --body '/trunk merge'`;
 
 async function hookSays({ pr, head, threads }: At, command = merge(product)) {
-  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+  const github = ownPull(head);
   const env = { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS, T3CODE_THREAD_ID: pr.env.T3CODE_THREAD_ID };
   const intent = { readText: () => undefined, checkoutRepo: () => undefined, aliases: () => ({}) };
   const denied = await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { home: pr.home, env, github, intent, threads, deadline: new Promise(() => {}) });

@@ -24,6 +24,7 @@ export function fixture(prefix: string) {
 }
 
 export const settings = { "pull-requests.receiptHeading": "Testing", "pull-requests.reviewCeiling": 6, "pull-requests.reviewTimeoutMinutes": 20, "pull-requests.panelSlots": 3 };
+export const ownPull = (head: string) => ({ pull: async () => ({ head, base: "main", defaultBranch: "main", open: true, author: "robin-gh" }), pullFor: async () => undefined, login: async () => "robin-gh" });
 export const lookup = { role: "lookup", work: "Find files", provider: "claude", model: "lookup-model", effort: "medium" };
 export const models = [lookup, { role: "review", work: "Review Claude's code", provider: "codex", model: "review-model", effort: "high" }, { role: "review-codex", work: "Review Codex's code", provider: "claude", model: "review-codex-model", effort: "high" }];
 
@@ -141,8 +142,8 @@ case "$*" in
     created=null; [ -f "${github}/created" ] && created=$(cat "${github}/created")
     headref=feature; [ -f "${github}/head-ref" ] && headref=$(cat "${github}/head-ref"); headrepo='{"full_name":"example/product"}'; [ -f "${github}/head-repo" ] && headrepo=$(cat "${github}/head-repo")
     labels='[]'; [ -f "${github}/labels-$n" ] && labels=$(cat "${github}/labels-$n")
-    user=; [ -f "${github}/author-$n" ] && user=$(printf ',"user":{"login":"%s"}' "$(cat "${github}/author-$n")")
-    printf '{"number":%s,"title":"Greet new members","body":%s,"draft":%s,"state":"%s","created_at":%s,"merged_at":%s,"labels":%s,"head":{"sha":"%s","ref":"%s","repo":%s},"base":{"ref":"%s","sha":%s,"repo":{"default_branch":"%s"}}%s}\\n' "$n" "$body" "$draft" "$state" "$created" "$merged" "$labels" "$head" "$headref" "$headrepo" "$base" "$basesha" "$defaultbranch" "$user"; exit 0;;
+    user=the-user; [ -f "${github}/author-$n" ] && user=$(cat "${github}/author-$n")
+    printf '{"number":%s,"title":"Greet new members","body":%s,"draft":%s,"state":"%s","created_at":%s,"merged_at":%s,"labels":%s,"head":{"sha":"%s","ref":"%s","repo":%s},"base":{"ref":"%s","sha":%s,"repo":{"default_branch":"%s"}},"user":{"login":"%s"}}\\n' "$n" "$body" "$draft" "$state" "$created" "$merged" "$labels" "$head" "$headref" "$headrepo" "$base" "$basesha" "$defaultbranch" "$user"; exit 0;;
   "api --paginate "*"/issues/"[0-9]*"/events "*)
     filter=; previous=
     for arg in "$@"; do [ "$previous" = "--jq" ] && filter=$arg; previous=$arg; done

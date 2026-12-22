@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gitEnv } from "../../../src/testing/git.ts";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
-import { cleanFixtures, fixture } from "./proof-testing.ts";
+import { cleanFixtures, fixture, ownPull } from "./proof-testing.ts";
 import { decisionCommand } from "./decision-cli.ts";
 import { modeCommand } from "./mode-cli.ts";
 import { ledgerPath, localLedger, type GateResult } from "./decision-ledger.ts";
@@ -496,7 +496,7 @@ test("the installed merge hook on a machine with a hub refuses a merge while it 
   await shared.migrate();
   const node = shared.machine("node");
   await node.ledger.append(gate(9));
-  const where = { home: node.home, env: shared.env, github: { pull: async () => ({ head: "9".repeat(40), base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined }, intent: { ...realIntentIO, ghRepo: undefined, aliases: () => ({}) }, threads: async () => [] };
+  const where = { home: node.home, env: shared.env, github: ownPull("9".repeat(40)), intent: { ...realIntentIO, ghRepo: undefined, aliases: () => ({}) }, threads: async () => [] };
   const merge = async () => (await mergeGate({ tool_name: "Bash", tool_input: { command: `gh pr merge 9 --repo example/product --squash --match-head-commit ${"9".repeat(40)}` }, cwd: "/" }, where))?.hookSpecificOutput.permissionDecisionReason;
 
   shared.unreachable();

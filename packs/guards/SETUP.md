@@ -41,12 +41,27 @@ waits for the person's merge word for that head. That word is their "Merge"
 answer on a merge card, and it counts only in the T3 thread that asked it, so
 that thread merges or enqueues the PR itself.
 
+Elsewhere, a direct merge that needs the person's word also takes a "ship it"
+that they type in the T3 thread that merges. A Slack message, an agent's
+message and quoted text never count. The message can name PRs, as
+`ship it owner/repo#n`. Without a name it counts only while the thread links
+one open PR. It survives later pushes. It stops counting after a newer "Keep
+it open" or a message that takes it back, while a reviewer requests changes or
+a required review is missing, when an agent accepts a proof gap that no card
+showed, and when the PR is graded critical and was not when they typed it.
+
+A PR that a bot or another person opened, or whose author GitHub does not
+show, merges or enters the queue only on the person's word that names it: a
+"Merge" on its card or a typed message. No mode or grant replaces that word.
+"Another person" means another account than the machine's GitHub login.
+
 Some repositories need the person's own answer before every merge. Put them in
 `--set guards.merge-word-repos=<owner/name or owner/*, ...>`. The list is
 empty by default. In a listed repository, each open PR of the stack waits for
-the person's "Merge" at its current head, for an enqueue and for a direct
-merge. No mode, grant or exemption replaces that answer, and a push needs a
-new one. The answer counts only in the T3 thread that asked it. The person's
+the person's "Merge" at its current head, or for a typed "ship it" that names
+it, for an enqueue and for a direct merge. No mode, grant or exemption
+replaces that word. A push needs a new "Merge", but keeps a typed "ship it".
+The word counts only in the T3 thread where the person gave it. The person's
 gate override at that head also counts, from any thread, though a direct merge
 outside mode full can still need its merge card. The setting works only while
 `merge-gate` is on. When a listed repository gets a new name on GitHub, put the

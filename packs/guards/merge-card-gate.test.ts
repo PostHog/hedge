@@ -27,7 +27,7 @@ const pass = (id = "d-agent", pr = 9, commit = head, base = "main"): LedgerEvent
 const card = (question: string, answer = "Merge"): LedgerEvent => ({ type: "decide", decision: { id: "c-card", at: "2026-11-16T10:00:00Z", class: "merge", mark: "👤", question, answer, scope: { prs: ["example/product#9"], condition: `${head}: merge card` }, where: { thread, message: "m-card", machine: "hub" } } });
 
 type Setup = { ledger?: LedgerEvent[]; pulls?: Record<number, Pull>; mode?: Mode; hubDown?: boolean; hang?: boolean; exempt?: string; listed?: string; words?: ThreadWord[] };
-const top: Pull = { head, base: "main", defaultBranch: "main", open: true };
+const top: Pull = { head, base: "main", defaultBranch: "main", open: true, author: "robin-gh" };
 
 function where(setup: Setup = {}) {
   const home = temp.make("merge-card-");
@@ -41,6 +41,7 @@ function where(setup: Setup = {}) {
     pull: async (_repository, pr) => setup.hang ? never : pulls[pr] && { repository: "example/product", ...pulls[pr] },
     pullFor: async (_repository, branch) => Number(Object.entries(pulls).find(([, pull]) => pull.branch === branch)?.[0]) || undefined,
     isIssue: async () => false,
+    login: async () => "robin-gh",
     ledger: async () => { if (setup.hubDown) throw new Error("the hub did not answer"); const read = await localLedger(home).read(); expect(read).toEqual(written); return read; },
     mode: async () => setup.mode ?? "auto",
     words: async () => setup.words ?? [],
@@ -105,13 +106,13 @@ test("a card names only what the hook still holds: nothing in mode full, and not
 });
 
 const lowerExact = mergeCardQuestion({ repository: "example/product", pr: 8 }, lowerHead, ["d-low for live-run"]);
-const stacked = { pulls: { 9: { ...top, base: "lower" }, 8: { head: lowerHead, base: "main", defaultBranch: "main", open: true, branch: "lower" } }, ledger: [gap(), pass("d-agent", 9, head, "lower"), gap("d-low", 8), pass("d-low", 8, lowerHead)] };
+const stacked = { pulls: { 9: { ...top, base: "lower" }, 8: { head: lowerHead, base: "main", defaultBranch: "main", open: true, author: "robin-gh", branch: "lower" } }, ledger: [gap(), pass("d-agent", 9, head, "lower"), gap("d-low", 8), pass("d-low", 8, lowerHead)] };
 const claudeCall = (questions: string[]) => ({ tool_name: "AskUserQuestion", tool_input: { questions: questions.map((question, at) => ({ question, header: `Merge ${at + 1}`, options, multiSelect: false })) } });
 const codexCall = (questions: string[]) => ({ tool_name: "request_user_input", tool_input: { questions: questions.map((question, at) => ({ id: `merge_${at + 1}`, header: "Merge", question, options })) } });
 
 const bottomHead = "d".repeat(40);
 const bottomExact = mergeCardQuestion({ repository: "example/product", pr: 7 }, bottomHead, ["d-bottom for live-run"]);
-const three = { pulls: { ...stacked.pulls, 8: { ...stacked.pulls[8], base: "bottom" }, 7: { head: bottomHead, base: "main", defaultBranch: "main", open: true, branch: "bottom" } }, ledger: [gap(), pass("d-agent", 9, head, "lower"), gap("d-low", 8), pass("d-low", 8, lowerHead, "bottom"), gap("d-bottom", 7), pass("d-bottom", 7, bottomHead)] };
+const three = { pulls: { ...stacked.pulls, 8: { ...stacked.pulls[8], base: "bottom" }, 7: { head: bottomHead, base: "main", defaultBranch: "main", open: true, author: "robin-gh", branch: "bottom" } }, ledger: [gap(), pass("d-agent", 9, head, "lower"), gap("d-low", 8), pass("d-low", 8, lowerHead, "bottom"), gap("d-bottom", 7), pass("d-bottom", 7, bottomHead)] };
 const lowerAnswer = (answer: string): LedgerEvent => ({ type: "decide", decision: { id: `c-low-${answer.length}`, at: "2026-11-16T10:00:00Z", class: "merge", mark: "👤", question: lowerExact, answer, scope: { prs: ["example/product#8"], condition: `${lowerHead}: merge card` }, where: { thread, message: "m-low", machine: "hub" } } });
 const several = (questions: string[], setup: Setup) => reason(claudeCall(questions), setup);
 const inOrder = (questions: string[]) => `Ask one card with exactly these questions, lowest layer first, each with two single-select options, "Merge" and "Keep it open": ${questions.map((question) => `"${question}"`).join(", ")}.`;

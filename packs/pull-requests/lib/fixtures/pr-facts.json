@@ -1,0 +1,198 @@
+{
+  "edited": {
+    "data": {
+      "repository": {
+        "pullRequest": {
+          "body": "## Merge Danger\n\n<!-- merge-risk -->\n**Merge risk: medium**\n\n**Tier:** critical (e: who may approve a merge)\n<!-- /merge-risk -->",
+          "reviewDecision": "REVIEW_REQUIRED",
+          "latestOpinionatedReviews": {
+            "nodes": [],
+            "pageInfo": {
+              "hasNextPage": false
+            }
+          },
+          "userContentEdits": {
+            "nodes": [
+              {
+                "editedAt": "2026-12-22T09:36:26Z",
+                "diff": "## Merge Danger\n\n<!-- merge-risk -->\n**Merge risk: medium**\n\n**Tier:** critical (e: who may approve a merge)\n<!-- /merge-risk -->"
+              },
+              {
+                "editedAt": "2026-12-22T08:53:40Z",
+                "diff": "## Merge Danger\n\n<!-- merge-risk -->\n**Merge risk: medium**\n\n**Tier:** non-critical\n<!-- /merge-risk -->"
+              }
+            ]
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "statusCheckRollup": {
+                    "state": "FAILURE"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "neverEdited": {
+    "data": {
+      "repository": {
+        "pullRequest": {
+          "body": "## Problem",
+          "reviewDecision": "APPROVED",
+          "latestOpinionatedReviews": {
+            "nodes": [
+              {
+                "state": "APPROVED",
+                "author": {
+                  "login": "a-reviewer"
+                }
+              }
+            ],
+            "pageInfo": {
+              "hasNextPage": false
+            }
+          },
+          "userContentEdits": {
+            "nodes": []
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "statusCheckRollup": {
+                    "state": "SUCCESS"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "checkPages": [
+    {
+      "data": {
+        "repository": {
+          "pullRequest": {
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "statusCheckRollup": {
+                      "contexts": {
+                        "pageInfo": {
+                          "hasNextPage": true,
+                          "endCursor": "MTAw"
+                        },
+                        "nodes": [
+                          {
+                            "name": "test",
+                            "conclusion": "FAILURE",
+                            "startedAt": "2026-12-22T10:15:06Z",
+                            "isRequired": true,
+                            "checkSuite": {
+                              "workflowRun": {
+                                "workflow": {
+                                  "name": "CI"
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "name": "test",
+                            "conclusion": "SUCCESS",
+                            "startedAt": "2026-12-22T10:16:20Z",
+                            "isRequired": true,
+                            "checkSuite": {
+                              "workflowRun": {
+                                "workflow": {
+                                  "name": "CI"
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "name": "lint",
+                            "conclusion": "FAILURE",
+                            "startedAt": "2026-12-22T10:15:06Z",
+                            "isRequired": false,
+                            "checkSuite": {
+                              "workflowRun": {
+                                "workflow": {
+                                  "name": "CI"
+                                }
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "data": {
+        "repository": {
+          "pullRequest": {
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "statusCheckRollup": {
+                      "contexts": {
+                        "pageInfo": {
+                          "hasNextPage": false,
+                          "endCursor": "MTAy"
+                        },
+                        "nodes": [
+                          {
+                            "name": "build",
+                            "conclusion": null,
+                            "startedAt": "2026-12-22T10:15:06Z",
+                            "isRequired": true,
+                            "checkSuite": {
+                              "workflowRun": {
+                                "workflow": {
+                                  "name": "CI"
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "name": "scan",
+                            "conclusion": "FAILURE",
+                            "startedAt": "2026-12-22T10:15:06Z",
+                            "isRequired": false,
+                            "checkSuite": {
+                              "workflowRun": null
+                            }
+                          },
+                          {
+                            "context": "review-bot",
+                            "state": "SUCCESS",
+                            "isRequired": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  ]
+}

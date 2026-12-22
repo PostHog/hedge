@@ -30,7 +30,7 @@ import { gitCommitReader, quietCommitIn, sameTreeIn } from "./proof-delta.ts";
 import { baseDrift, baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
 import { readCriticalPaths } from "./proof-judge.ts";
 import { previewJudge, finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
-import { githubApi, githubGateIO, mergeQuestionLines, settingsIn, wordRepos, type OpenGap, type GateIO, type Pull } from "./merge-card-question.ts";
+import { githubApi, githubGateIO, mergeQuestionLines, settingsIn, wordRepos, type GithubApi, type OpenGap, type GateIO, type Pull } from "./merge-card-question.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { ghThrough } from "./gh.ts";
 import { closingFindings } from "./pr-threads.ts";
@@ -534,7 +534,8 @@ reserved and the minutes since the PR opened, each gap with who accepted it and 
 ready and from ready to now; --json carries it as mergeCard. When the merge needs the user's word, the next line,
 "merge question (thread <id>): ...", is a question the merge-card hook takes for its card: for a gap an agent accepted,
 in mode supervised or auto, for a dream PR, and for the user's "Keep it open", in mode full too, with a "merge hold:" line
-after it. A thread granted mode full itself gets none, unless guards.merge-word-repos lists the repository. When lower layers of the stack
+after it. A thread granted mode full itself gets none, unless guards.merge-word-repos lists the repository or the PR is not by this machine's GitHub login.
+A "ship it" that the user typed in the thread also replaces the question while the merge-gate hook counts it. When lower layers of the stack
 need an answer too, the line starts "merge questions" and names one card with the exact question of each layer that needs one, lowest
 first; the hook takes that card, and each answer counts only for its own PR and head. A lower layer kept open gets a line that says to
 ask what should change first, and a question longer than T3 keeps gets a line that says why it waits. A "Keep it open" whose time the hook cannot read gets a line that says to fix that time first. The
@@ -1521,15 +1522,15 @@ const timeLimit = (ms: number, signal: AbortSignal) => new Promise<void>((resolv
 
 function gateIOOf(context: CommandContext, signal: AbortSignal, events: LedgerEvent[]): GateIO {
   const read = githubApi(context.env, signal);
-  const api = async (path: string) => {
-    const found = await read(path);
+  const api: GithubApi = async (path, fields) => {
+    const found = await read(path, fields);
     if (found === undefined) throw new Error(`GitHub answered 404 for ${path}`);
     return found;
   };
-  return { ...githubGateIO(context.env, context.knownThreads, api, () => Promise.resolve(events), context.home), wordRepos: wordRepos(settingsIn("HEDGE_SETTINGS", context.env.HEDGE_SETTINGS || "{}")) };
+  return { ...githubGateIO(context.env, context.knownThreads, api, () => Promise.resolve(events), context.home, context.threadWords && (() => context.threadWords!)), wordRepos: wordRepos(settingsIn("HEDGE_SETTINGS", context.env.HEDGE_SETTINGS || "{}")) };
 }
 
-const seedOf = (pull: PullRequest): Pull => ({ head: pull.head, base: pull.base, defaultBranch: pull.defaultBranch ?? "", open: pull.state === "open", labels: pull.labels, ...pull.branch ? { branch: pull.branch } : {}, ...pull.author ? { author: pull.author } : {} });
+const seedOf = (pull: PullRequest): Pull => ({ head: pull.head, base: pull.base, defaultBranch: pull.defaultBranch ?? "", open: pull.state === "open", labels: pull.labels, ...pull.branch ? { branch: pull.branch } : {}, ...pull.author ? { author: pull.author } : {}, ...pull.bot ? { bot: true } : {}, ...pull.createdAt ? { createdAt: pull.createdAt } : {} });
 
 async function cardGaps(head: ProofIdentity, summary: ProofSummary, context: CommandContext): Promise<OpenGap[] | undefined> {
   const open = summary.kinds.flatMap((kind) => kind.state === "gap" && !kind.accepted && kind.gap.reason && kind.gap[gapCardRef] ? [{ kind: kind.kind as string, ref: kind.gap[gapCardRef], reason: kind.gap.reason }] : []);

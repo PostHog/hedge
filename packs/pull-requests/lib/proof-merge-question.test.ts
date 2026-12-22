@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { mergeCardGate, mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { recordSlackStart } from "../../base/lib/slack-started.ts";
 import { ledgerPath, mergeCardQuestion, type LedgerEvent } from "./decision-ledger.ts";
-import { checkout, cleanFixtures, graded, hubAt, inMode, inRepoMode, reviewHead, verdict, type Checkout } from "./proof-testing.ts";
+import { ownPull, checkout, cleanFixtures, graded, hubAt, inMode, inRepoMode, reviewHead, verdict, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -101,7 +101,7 @@ test("a gate pass that holds a gap the agent accepted prints, right after the me
   expect(gate.code).toBe(0);
   const exact = mergeCardQuestion(ref, head, [`${id} for prod-shape`]);
   expect(afterCard(gate.output)).toEqual([`merge question (thread thread-1): ${exact}`]);
-  const where = { home: pr.home, env: { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS!, T3CODE_THREAD_ID: "thread-1" }, threads: () => pr.t3.threads(), github: { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined } };
+  const where = { home: pr.home, env: { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS!, T3CODE_THREAD_ID: "thread-1" }, threads: () => pr.t3.threads(), github: ownPull(head) };
   const card = (question: string) => mergeCardGate({ tool_name: "AskUserQuestion", tool_input: { questions: [{ question, header: "Merge", options: [{ label: "Merge" }, { label: "Keep it open" }], multiSelect: false }] } }, where);
   expect(await card(exact)).toBeUndefined();
   expect(await card(mergeCardQuestion(ref, head))).toBeDefined();
@@ -208,7 +208,7 @@ test("a stacked PR whose lower layer holds a gap prints one card for both layers
   expect(line).toContain(`--pr example/product#41 --condition '${lowerHead}: merge card'\`, \`hedge decision record --mark 👤 --class merge --pr example/product#42 --condition '${head}: merge card'\``);
   const options = [{ label: "Merge" }, { label: "Keep it open" }];
   const layers: Record<number, { head: string; base: string; branch?: string }> = { 42: { head, base: "topic" }, 41: { head: lowerHead, base: "main", branch: "topic" } };
-  const where = { home: pr.home, env: { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS!, T3CODE_THREAD_ID: "thread-1" }, threads: () => pr.t3.threads(), github: { pull: async (_repository: string, number: number) => ({ ...layers[number]!, defaultBranch: "main", open: true }), pullFor: async () => 41 } };
+  const where = { home: pr.home, env: { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS!, T3CODE_THREAD_ID: "thread-1" }, threads: () => pr.t3.threads(), github: { ...ownPull(head), pull: async (_repository: string, number: number) => ({ ...await ownPull(head).pull(), ...layers[number]! }), pullFor: async () => 41 } };
   const printed = [...line!.matchAll(/"(Merge \[[^"]+)"/g)].map((match) => ({ question: match[1], options }));
   expect(await mergeCardGate({ tool_name: "AskUserQuestion", tool_input: { questions: printed } }, where)).toBeUndefined();
   expect(await mergeCardGate({ tool_name: "AskUserQuestion", tool_input: { questions: printed.toReversed() } }, where)).toBeDefined();
@@ -362,7 +362,7 @@ test("a dream label added while the judge reads still prints the merge question 
   expect(afterCard(gate.output)).toEqual([`merge question (thread thread-1): ${mergeCardQuestion(ref, head)}`]);
 });
 
-test("under a mode full grant for the repository, a PR by the signed-in GitHub user prints no merge question, one by someone else prints it, and an unread login prints it as unavailable", async () => {
+test("under a mode full grant for the repository, a PR by the signed-in GitHub user prints no merge question, and one by someone else or an unread login prints it", async () => {
   const { pr, head } = await withoutGaps();
   inRepoMode(pr.home, "full");
   pr.pullRequestState({ author: "the-user" });
@@ -378,5 +378,5 @@ test("under a mode full grant for the repository, a PR by the signed-in GitHub u
   writeFileSync(githubFile(pr, "user-error"), "gh: Not Found (HTTP 404)");
   const unread = await pr.hedge("gate");
   expect(unread.code).toBe(0);
-  expect(afterCard(unread.output)).toEqual(["merge question: unavailable (GitHub answered 404 for user)"]);
+  expect(afterCard(unread.output)).toEqual([`merge question (thread thread-1): ${mergeCardQuestion(ref, head)}`]);
 });

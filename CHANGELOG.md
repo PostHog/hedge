@@ -6,6 +6,20 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### A typed ship it is your merge word, and PRs by others need it
+
+- A "ship it" that you type in a T3 thread lets the agent merge that work
+  without a merge card, once the checks and the required reviews pass. It
+  survives later pushes. A Slack message, an agent's message or quoted text
+  never counts.
+- The message can name pull requests, as `ship it owner/repo#n`. Without a
+  name it counts only while the thread links one open pull request.
+- It stops counting after a newer "Keep it open" or a message that takes it
+  back, while a reviewer requests changes, after an agent accepts a proof gap
+  that you have not seen, and when the pull request becomes critical.
+- A pull request that a bot or another person opened now merges or enters the
+  queue only on your word that names it, in every mode and every repository.
+
 ### One merge card for a whole stack
 
 - One question card can hold the merge question of every pull request of a
