@@ -6,7 +6,7 @@ import { ledgerPath, localLedger, mergeCardQuestion, type LedgerEvent } from "..
 import { githubGateIO } from "../pull-requests/lib/merge-card-question.ts";
 import type { ReadThreads } from "../pull-requests/lib/mode.ts";
 import { recordSlackStart } from "../base/lib/slack-started.ts";
-import { mergeCardGate, mergeGate } from "./hooks/merge-gate.ts";
+import { mergeCardGate, mergeGate, slackMergeGate } from "./hooks/merge-gate.ts";
 import type { IntentIO, Pull } from "./lib/merge-gate.ts";
 
 const temp = tempDirs();
@@ -43,7 +43,7 @@ const direct = `gh pr merge 9 --repo ${repository} --squash --match-head-commit 
 const read: IntentIO = { readText: () => undefined, checkoutRepo: () => repository, aliases: () => ({ land: "pr merge" }) };
 const lane: ReadThreads = async () => [{ id: "lane", title: "lane", projectId: "p", status: "idle" }];
 
-type Setup = { session?: string; issue?: boolean; name?: string; hiddenBranches?: boolean; ledger?: LedgerEvent[]; pulls?: Record<number, Pull>; listed?: unknown; exempt?: string; thread?: string; threads?: ReadThreads; unreadable?: boolean; slackStart?: string };
+type Setup = { baseOnly?: boolean; session?: string; issue?: boolean; name?: string; hiddenBranches?: boolean; ledger?: LedgerEvent[]; pulls?: Record<number, Pull>; listed?: unknown; exempt?: string; thread?: string; threads?: ReadThreads; unreadable?: boolean; slackStart?: string };
 const github = (pulls: Record<number, Pull>, { name = repository, hiddenBranches, issue }: Setup) => async (path: string): Promise<unknown> => {
   const shown = (pr: number, pull: Pull) => ({ number: pr, head: { sha: pull.head, ref: pull.branch ?? "feature" }, base: { ref: pull.base, repo: { default_branch: pull.defaultBranch, full_name: name } }, state: pull.open ? "open" : "closed", user: { login: pull.author } });
   const [, number] = /\/pulls\/(\d+)$/.exec(path) ?? [];
@@ -65,7 +65,7 @@ async function refusal(call: string | { tool_name: string; tool_input: Record<st
   const env = { T3CODE_THREAD_ID: "thread" in setup ? setup.thread : "lane", ...setup.session === undefined ? {} : { HEDGE_SETTINGS: setup.session } };
   const gate = githubGateIO(env, setup.threads ?? lane, github(pulls, setup), () => localLedger(home).read(), home);
   const tool = typeof call === "string" ? { tool_name: "Bash", tool_input: { command: call }, cwd: "/" } : call;
-  return (await (tool.tool_name === "AskUserQuestion" ? mergeCardGate : mergeGate)(tool, { home, env, gate, intent: read }))?.hookSpecificOutput.permissionDecisionReason;
+  return (await (tool.tool_name === "AskUserQuestion" ? mergeCardGate : setup.baseOnly ? slackMergeGate : mergeGate)(tool, { home, env, gate, intent: read }))?.hookSpecificOutput.permissionDecisionReason;
 }
 const question = (pr: number) => mergeCardQuestion({ repository, pr }, heads[pr]!);
 
@@ -139,6 +139,17 @@ describe("a repository in guards.merge-word-repos", () => {
     }
   });
 
+  test("a repository the list does not hold still needs the card in a thread that Slack started, with merge-gate on or off", async () => {
+    for (const baseOnly of [false, true]) for (const call of [enqueue, direct]) {
+      expect(await refusal(call, { slackStart: "lane", baseOnly, listed: "", ledger: full })).toContain(question(9));
+      expect(await refusal(call, { slackStart: "lane", baseOnly, listed: "", ledger: [...full, answer(9)] })).toBeUndefined();
+    }
+    const answered = { slackStart: "lane", baseOnly: true, listed: "", ledger: [...full, answer(9)] };
+    expect(await refusal(`git push && ${enqueue}`, answered)).toContain("on its own");
+    expect(await refusal(`git push && ${direct}`, answered)).toBeUndefined();
+    expect(await refusal(enqueue, { ...answered, ledger: full, session: '{"guards.person":"Robin"}' })).toContain("If Robin already answered");
+  });
+
   test("a stack GitHub does not show refuses, since a lower layer could wait for its answer", async () => {
     for (const call of [enqueue, direct]) for (const exempt of ["", "acme/*"]) expect(await refusal(call, { pulls: stack, ledger: [...full, answer(9)], exempt, hiddenBranches: true })).toContain("could not check it (GitHub showed no pull request list for the branch lower in acme/shop)");
   });
@@ -201,6 +212,7 @@ describe("a repository in guards.merge-word-repos", () => {
   test("owner/* and any case list a repository, and one the setting does not list keeps its grants", async () => {
     for (const listed of ["acme/*", "other/app, ACME/Shop"]) expect(await refusal(enqueue, { ledger: full, listed })).toContain(question(9));
     for (const listed of [undefined, null, "", "acme/shopfront", "other/*"]) for (const call of [enqueue, direct]) expect(await refusal(call, { ledger: full, listed })).toBeUndefined();
+    expect(await refusal(direct, { ledger: passes, listed: "" })).toContain(question(9));
   });
 
   test("an entry that can never match, or a value that is no text, refuses every merge instead of leaving the repository open", async () => {
