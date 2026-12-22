@@ -467,6 +467,7 @@ test.each([
 
 async function lockedCopy() {
   const shared = await world();
+  shared.clock.at = Date.now() - 2 * 24 * 3600_000;
   legacy(shared.hub.home, "");
   await shared.migrate();
   const node = shared.machine("node");
@@ -487,13 +488,39 @@ test("a ref lock left by a killed Git writer does not block a fresh merge check 
   const { shared, node, holder, lock } = await lockedCopy();
   holder.kill("SIGKILL");
   await holder.exited;
-  expect(statSync(lock).size).toBe(0);
+  expect(existsSync(lock)).toBe(true);
 
   expect(await sharedEvents(node.home, shared.env)).toEqual([gate(1, "hub")]);
   expect(await node.ledger.append(gate(2))).toEqual({ shared: true });
   expect(await shared.branch()).toBe(`${line(gate(1, "hub"))}\n${line(gate(2))}\n`);
   shared.unreachable();
   await expect(sharedEvents(node.home, shared.env)).rejects.toThrow("needs a fresh fetch");
+});
+
+test("a reader waiting on ref lock recovery sees the fresh copy before the sync finishes", async () => {
+  const { shared, node, holder } = await lockedCopy();
+  holder.kill("SIGKILL");
+  await holder.exited;
+  const [ready, resume] = ["ready", "resume"].map((name) => join(shared.root, name));
+  expect(Bun.spawnSync(["mkfifo", ready, resume]).exitCode).toBe(0);
+  const pause = `echo paused > "${ready}"\nread reply < "${resume}"`;
+  shared.onGit("fetch", pause);
+  const sync = Bun.spawn([process.execPath, join(import.meta.dir, "../commands/decision.ts"), "sync"], { env: { ...shared.env, HOME: node.home } });
+  await readFile(ready);
+  shared.onGit("cat-file", pause);
+  let waiting = true;
+  const reader = gitLedger({ home: node.home, env: shared.env, remote, machine: node.name, sleep: async () => {
+    if (!waiting) return;
+    waiting = false;
+    writeFileSync(resume, "go\n");
+    await readFile(ready);
+  } });
+  try {
+    expect(await reader.read()).toEqual([gate(1, "hub")]);
+  } finally {
+    writeFileSync(resume, "go\n");
+    expect(await sync.exited).toBe(0);
+  }
 });
 
 test("a refresh leaves a live Git writer's ref lock in place and keeps its new copy after the writer commits", async () => {
