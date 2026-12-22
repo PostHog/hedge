@@ -398,7 +398,7 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     const offPanel = !fromLatest && finished.find((review) => review.panel && !onHistory?.(review.commit));
     if (offPanel) throw new Error(`The first panel read ${offPanel.commit}, which is not on HEAD's history, so a final read from ${short(base)} would skip what no panel of this PR read. Ask the user how to review this PR again`);
     const unfinished = (await Promise.all(names.map(async (name) => !saved.includes(name) || await panelOutcome(join(reviews, name)) === "unfinished"))).some(Boolean);
-    const belowConflict = carryBelowConflict(walk, (commit) => cleanBaseMerge(commit) ? undefined : baseMerge(commit), identity.commit);
+    const belowConflict = carryBelowConflict(walk, baseMerge, identity.commit);
     const conflictRead = belowConflict.carried && onHistory?.(base) !== false;
     const carriedNote = carried ? `HEAD needs no final read: ${carried.quiet.length ? `final read carried from ${short(carried.from)}: ${quietReason(carried.kinds)}. hedge proof gate counts the carry.` : `hedge proof gate carries the review of ${short(carried.from)} across ${carried.merges.length} clean merge(s) of the base.`}` : "";
     const readFrom = from ?? base;
@@ -1265,12 +1265,12 @@ function walkToReview(start: string, reviewed: Set<string>, cleanBaseMerge: Clea
 
 type GateWalk = (start: string, cancelledAbove?: Map<string, string>) => CarriedFrom | StoppedAt;
 
-function carryBelowConflict(walk: GateWalk, conflictMerge: CleanBaseMerge, start: string): { carried: boolean; unread?: string } {
+function carryBelowConflict(walk: GateWalk, baseMerge: CleanBaseMerge, start: string): { carried: boolean; unread?: string } {
   let found = walk(start);
   let crossed = false;
   while (!isCarried(found)) {
     const { stoppedAt, belowRead, cancelled } = found;
-    const below = stoppedAt && !belowRead ? conflictMerge(stoppedAt) : undefined;
+    const below = stoppedAt && !belowRead ? baseMerge(stoppedAt) : undefined;
     if (!below) return { carried: false, unread: crossed && !belowRead ? stoppedAt : undefined };
     crossed = true;
     found = walk(below, cancelled);
