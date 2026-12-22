@@ -8,7 +8,7 @@ type Client = Pick<T3HttpClient, "call" | "get">;
 type StartSweep = StartContext & { entries: Record<string, Tries>; disk: DiskStatus };
 type RefusedRun = { thread: StoppedThread; runId: string; requestedAt: string; taskId?: string };
 type RefusedCheck = RefusedRun & { title: string; name: string; plannedAt: string };
-type StartOutcome = { succeeded: boolean; handled: RefusedCheck[] };
+type StartOutcome = { succeeded: boolean; started?: RefusedCheck };
 
 const refusedSetup = /^(?:Workspace preparation failed during run setup script: )?Setup script exited with 75\b/;
 const resumeCommand = /^hedge-start-resume:(.+):\d+$/;
@@ -32,10 +32,13 @@ export async function sweepRefusedStarts(client: Client, threads: StoppedThread[
   const entries = readTries(context.home, stateFile);
   for (const { runId } of checks) entries[runId] ??= { tries: 0 };
   const sweep = { ...context, entries, disk: context.room() };
-  const { succeeded, handled } = sweep.disk.critical ? reportWaiting(checks, sweep) : await startNext(client, checks, sweep);
-  const alerted = await alertOverdue(checks.filter((check) => !handled.includes(check)), sweep);
-  await saveTries(context.home, stateFile, entries);
-  return succeeded && alerted && readAll;
+  const { succeeded, started } = sweep.disk.critical ? reportWaiting(checks, sweep) : await startNext(client, checks, sweep);
+  try {
+    const alerted = await alertOverdue(client, checks.filter((check) => check !== started), sweep);
+    return succeeded && alerted && readAll;
+  } finally {
+    await saveTries(context.home, stateFile, entries);
+  }
 }
 
 async function refusedRuns(client: Client, threads: StoppedThread[], { print }: StartContext): Promise<RefusedRun[]> {
@@ -66,36 +69,33 @@ function lostItsRun({ enabled, schedule, nextRunAt, lastRunAt }: ScheduledTask, 
 
 function reportWaiting(checks: RefusedCheck[], { disk, now, print }: StartSweep): StartOutcome {
   for (const { name } of checks.filter((check) => !stale(check, now))) print(`${name}: waits for room. ${disk.message.split("\n")[0]}`);
-  return { succeeded: true, handled: [] };
+  return { succeeded: true };
 }
 
 async function startNext(client: Client, checks: RefusedCheck[], sweep: StartSweep): Promise<StartOutcome> {
   const { entries, now, print } = sweep;
-  const handled: RefusedCheck[] = [];
   let succeeded = true;
   for (const check of checks.filter((candidate) => !stale(candidate, now))) {
     const entry = entries[check.runId]!;
     if (entry.tries >= maxStartTries) continue;
     try {
-      if (!(await lostChecks(client, [check], sweep)).length) {
-        handled.push(check);
-        continue;
-      }
+      if (!(await lostChecks(client, [check], sweep)).length) continue;
       await startAgain(client, check, entry.tries + 1);
       entry.tries += 1;
       print(`${check.name}: started after the machine had refused it for lack of room, try ${entry.tries} of ${maxStartTries}.`);
-      return { succeeded, handled: [...handled, check] };
+      return { succeeded, started: check };
     } catch (error) {
       print(`${check.name}: could not start it again: ${(error as Error).message}`);
       succeeded = false;
     }
   }
-  return { succeeded, handled };
+  return { succeeded };
 }
 
-async function alertOverdue(checks: RefusedCheck[], sweep: StartSweep): Promise<boolean> {
+async function alertOverdue(client: Client, checks: RefusedCheck[], sweep: StartSweep): Promise<boolean> {
   const { entries, disk, env, now, print } = sweep;
-  const overdue = checks.filter(({ runId, plannedAt }) => now - Date.parse(plannedAt) >= alertAfterMs && !entries[runId]!.alerted);
+  const late = checks.filter(({ runId, plannedAt }) => now - Date.parse(plannedAt) >= alertAfterMs && !entries[runId]!.alerted);
+  const overdue = late.length ? await lostChecks(client, late, sweep) : [];
   if (!overdue.length) return true;
   const count = overdue.length === 1 ? "1 scheduled check" : `${overdue.length} scheduled checks`;
   const list = overdue.map((check) => `- ${check.name}, planned for ${check.plannedAt}: ${nextStep(check, sweep)}`).join("\n");
