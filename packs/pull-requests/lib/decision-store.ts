@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile, appendFile } from "node:fs/promises";
 import { join } from "node:path";
 import { spawnRunner } from "../../../src/adapters/run.ts";
@@ -67,9 +67,16 @@ export function ledgerRepo(context: StoreContext) {
   const fetchedPath = join(storeDir(context.home), "fetched");
 
   async function fetch(timeoutMs: number): Promise<Unfetched | undefined> {
+    const until = performance.now() + timeoutMs;
     const copy = await fetchedCopy(context.home);
-    const id = existsSync(join(repo, `${copy.ref}.lock`)) ? crypto.randomUUID().replaceAll("-", "") : copy.id;
-    const fetched = await git(["fetch", "--quiet", "--no-tags", context.remote, `+${branchRef}:${localRef(id)}`], timeoutMs);
+    const into = (ref: string, ms: number) => git(["fetch", "--quiet", "--no-tags", context.remote, `+${branchRef}:${ref}`], ms);
+    let id = copy.id;
+    let fetched = await into(copy.ref, timeoutMs);
+    const remaining = Math.floor(until - performance.now());
+    if (fetched.code !== 0 && remaining > 0 && fetched.stderr.includes(`cannot lock ref '${copy.ref}'`)) {
+      id = crypto.randomUUID().replaceAll("-", "");
+      fetched = await into(localRef(id), remaining);
+    }
     if (fetched.code === 0) {
       const temporary = `${fetchedPath}.${crypto.randomUUID()}`;
       const stamp = now().toISOString();

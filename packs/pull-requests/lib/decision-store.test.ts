@@ -484,6 +484,25 @@ async function lockedCopy(onHub = false) {
   return { shared, node, holder, lock: join(repo, `${ref}.lock`) };
 }
 
+test("a ref lock reported during fetch recovers without waiting for another sync", async () => {
+  const shared = await world();
+  legacy(shared.hub.home, line(gate(1)));
+  await shared.migrate();
+  const node = shared.machine("node");
+  shared.onGit("fetch", `cat >&2 <<'ERROR'
+error: cannot lock ref 'refs/heads/hedge-decisions': Unable to create '/tmp/cache/./refs/heads/hedge-decisions.lock': File exists.
+
+Another git process seems to be running in this repository, e.g.
+an editor opened by 'git commit'. Please make sure all processes
+are terminated then try again. If it still fails, a git process
+may have crashed in this repository earlier:
+remove the file manually to continue.
+ERROR
+exit 1`, true);
+
+  expect(await sharedEvents(node.home, shared.env)).toEqual([gate(1)]);
+});
+
 test("a migration retry cannot publish an older copy while a hub sync recovers a ref lock", async () => {
   const { shared, holder } = await lockedCopy(true);
   holder.kill("SIGKILL");
