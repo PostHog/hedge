@@ -19,7 +19,7 @@ Some work never waits for you. In every mode, supervised, auto, and full, the ag
 
 ## Mode supervised asks you often
 
-First, mode supervised. CI and the bots are green before the pull request comes to you. So you never babysit a broken build. But it asks you before every decision. The plan. A review level other than the one Hedge derives. Each proof gap. Each design choice. Each hold or park. It stops at the draft. You read it, and you mark it ready yourself.
+First, mode supervised. CI and the bots are green before the pull request comes to you. So you never babysit a broken build. But it asks you before every decision. The plan. The review level, low, medium, or high. Each proof gap. Each design choice. Each hold or park. It stops at the draft. You read it, and you mark it ready yourself.
 
 ## Mode auto brings one merge card
 
@@ -27,7 +27,7 @@ Mode auto decides the routine calls itself. The plan. The review level. Small pr
 
 ## Mode full runs on its own
 
-Mode full makes every call alone. Hard calls go to a council of models. Such as a gap on a critical change, or a one-way door. Each model gives its advice once. Then the agent decides. It merges on a green gate. And it sends you one report at the end. But some stops hold even here. A failed merge gate. A guard or policy refusal. A destructive action you did not ask for. A secret or sign-in only you hold. A review that GitHub requires, or a danger area. It never bypasses branch protection. Each stop parks only that part. The rest goes on.
+Mode full makes every call alone. Hard calls go to a council of models. Such as a gap on a critical change, or a one-way door. Each model scores the call out of ten. It runs up to three rounds, to reach nine. Then it merges on a green gate. And it sends you one report at the end. But some stops hold even here. A failed merge gate. A guard or policy refusal. A destructive action you did not ask for. A secret or sign-in only you hold. A review that GitHub requires, or a danger area. It never bypasses branch protection. Each stop parks only that part. The rest goes on.
 
 ## A phrase moves one pull request
 
