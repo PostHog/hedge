@@ -670,9 +670,9 @@ function stackRefusal(stack: Stack, asked: AskedRow[], thread: string | undefine
   if (tooLong) return `Hedge blocked this merge card: the exact question "${tooLong.slice(0, 80)}…" is ${tooLong.length} characters, and T3 keeps ${answeredCap}, so the recorded answer would not name every held decision. Clear some held decisions with a gate pass that does not rely on them, then ask again.`;
   const isAsked = (layer: Layer) => asked.some(({ ref }) => isRow(ref, layer));
   const heldAt = (layer: Layer): HeldLayer => layer.pr === top.pr ? { layer, gaps } : lower.find((held) => held.layer.pr === layer.pr) ?? { layer, gaps: [] };
-  const isOpen = (layer: Layer) => thread === undefined || cardNeed(decisions, layer, thread).card || (layer.pr === top.pr && (gaps.length > 0 || onlyItsGapsHold));
+  const isOpen = (layer: Layer) => cardNeed(decisions, layer, thread).card || (layer.pr === top.pr && (gaps.length > 0 || onlyItsGapsHold));
   const required = lower.filter(({ queueOnly }) => !queueOnly).toReversed();
-  const belowFirst = onlyItsGapsHold && required.length > 0;
+  const belowFirst = onlyItsGapsHold && lower.length > 0;
   const needed = layers.toReversed().filter((layer) => required.some((held) => held.layer.pr === layer.pr) || (isAsked(layer) && isOpen(layer))).map(heldAt);
   const rowProblem = ({ ask, ref }: AskedRow) => {
     const found = needed.find((held) => isRow(held.layer, ref));
@@ -694,7 +694,7 @@ function stackRefusal(stack: Stack, asked: AskedRow[], thread: string | undefine
       : omitted.length ? `the merge hook also needs an answer for ${omitted.map(({ layer }) => refOf(layer)).join(", ")}, below ${name} in its stack`
       : asked.some(({ ref }, at) => !isRow(ref, needed[at]!.layer)) ? "its questions are not in stack order, lowest layer first" : undefined);
   if (!why) return undefined;
-  const next = belowFirst ? required : needed;
+  const next = belowFirst ? lower.toReversed() : needed;
   const kept = next.filter(({ layer }) => layer.pr !== top.pr).flatMap(({ layer }) => {
     const hold = keptOpen(decisions, layer, thread);
     return hold ? [`${refOf(layer)} is held by ${person}'s "${keepOpenChoice}" (${hold}): ask ${person} what should change before you ask its card again.`] : [];
@@ -743,7 +743,7 @@ export const cardDeadline = () => after(8_000);
 
 export async function mergeCardRisk(asks: CardAsk[], given: GateIO, exempt: string[], person: string, deadline: Promise<void> = cardDeadline()): Promise<CardCheck> {
   let events: Promise<LedgerEvent[]> | undefined;
-  const io = { ...given, pull: once(given.pull), pullFor: once(given.pullFor), ledger: () => events ??= given.ledger() };
+  const io = { ...given, thread: given.thread ?? "", pull: once(given.pull), pullFor: once(given.pullFor), ledger: () => events ??= given.ledger() };
   const refusals: string[] = [];
   const unchecked: string[] = [];
   const stacks: Stack[] = [];

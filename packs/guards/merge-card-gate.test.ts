@@ -274,6 +274,11 @@ test("the card with the gaps goes out only when no layer below its PR still wait
     expect(refused).not.toContain(question);
   }
   expect(await several([question], { ...held, ledger: [...held.ledger, lowerAnswer("Merge")] })).toBeUndefined();
+  const fromSlack = where({ ...stacked, ledger: [waiting, lowerPass] });
+  const slackStart = { ...fromSlack, gate: { ...fromSlack.gate, fromSlack: async () => true } };
+  const lowerPlain = mergeCardQuestion({ repository: "example/product", pr: 8 }, lowerHead);
+  for (const rows of [[lowerPlain, question], [question]]) expect(await reason(claudeCall(rows), slackStart)).toContain(`Ask exactly the question "${lowerPlain}"`);
+  expect(await reason(claudeCall([lowerPlain]), slackStart)).toBeUndefined();
 });
 
 test("when T3 cannot show the thread's ancestry, a Slack refusal still names the exact question, and a stale card is still refused", async () => {
@@ -294,6 +299,10 @@ test("without a thread the card check does not take an answer from another threa
   const at = where({ ledger: [{ ...pass(), agentGaps: [], seenGaps: [] } as LedgerEvent, card(plain)] });
   expect(await reason(ask(plain), at)).toContain("already has its answer");
   expect(await reason(ask(plain), { ...at, gate: { ...at.gate, thread: undefined } })).toBeUndefined();
+  const held = where({ ledger: [gap(), pass(), card(exact)] });
+  const nowhere = { ...held, gate: { ...held.gate, thread: undefined } };
+  expect(await reason(ask(exact), nowhere)).toBeUndefined();
+  expect(await reason(ask(plain), nowhere)).toContain("it must name each held decision");
 });
 
 test("a wrong entry in guards.merge-word-repos refuses a merge card and lets other questions out", async () => {
@@ -333,6 +342,8 @@ test("a card on Codex's async question tool is refused, since its answer arrives
   const titled = (title: string, choices = ["Merge", "Keep it open"]) => ({ ...event, tool_input: { questions: [{ title, options: choices }] } });
   const answer = async (call: object) => (await hook("codex", async () => JSON.stringify(call), temp.make("async-"))).stdout;
   expect(await answer(event)).toBe("");
+  const hidden = titled(`${roundQuestion} example/product#9: why`, ["Run one more round", "Stop here"]);
+  expect(await answer({ ...hidden, tool_input: { questions: hidden.tool_input.questions.map((row) => ({ ...row, question: "Which color?" })) } })).toContain("Ask it with request_user_input");
   for (const question of [exact, `${roundQuestion} example/product#9: why`]) expect(await answer(titled(question, question === exact ? undefined : ["Run one more round", "Stop here"]))).toContain("Ask it with request_user_input");
 });
 

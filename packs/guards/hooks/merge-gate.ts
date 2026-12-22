@@ -32,10 +32,10 @@ const questionTool = /(^|__)(AskUserQuestion|request_user_input|request_user_inp
 const asyncReason = "Hedge blocked this card: request_user_input_async returns at once, and its answer arrives as a message, which Hedge does not count. Ask it with request_user_input, which waits for the answer.";
 export const cardLog = ".local/state/hedge/logs/merge-card.log";
 
-function cardAsks(input: Record<string, unknown> = {}): CardAsk[] {
+function cardAsks(input: Record<string, unknown> = {}, shown: "question" | "title"): CardAsk[] {
   const questions = Array.isArray(input.questions) ? input.questions as Record<string, unknown>[] : [];
   return questions.flatMap((item) => {
-    const question = item?.question ?? item?.title;
+    const question = item?.[shown];
     if (typeof question !== "string") return [];
     const options = Array.isArray(item.options) ? item.options.flatMap((option) => typeof option?.label === "string" ? [option.label as string] : typeof option === "string" ? [option] : []) : [];
     return [{ question, options, multiSelect: item.multiSelect === true }];
@@ -50,9 +50,10 @@ function logUnchecked(home: string, why: string) {
 }
 
 export async function mergeCardGate(call: ToolCall, where: Where): Promise<Denial | undefined> {
-  const asks = cardAsks(call.tool_input);
+  const answersLater = call.tool_name?.endsWith("request_user_input_async") === true;
+  const asks = cardAsks(call.tool_input, answersLater ? "title" : "question");
   if (!asks.some(ask => isCardAsk(ask) || isRoundCard(ask))) return undefined;
-  if (call.tool_name?.endsWith("request_user_input_async")) return deny(asyncReason);
+  if (answersLater) return deny(asyncReason);
   const deadline = where.deadline ?? cardDeadline();
   if (where.codexInput) {
     try {
