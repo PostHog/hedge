@@ -6,6 +6,17 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### Codex can hear audio with GPT-6.3 Astra
+
+- The hub now pins CLIProxyAPI 8.1.24. The older 8.1.11 removed `audio` from
+  the model list it gives Codex, so Codex replaced each sound with a note that
+  the model has no audio input.
+- After `hedge update` on the hub, start a new Codex thread on GPT-6.3 Astra
+  to use sounds.
+- Codex 0.144 and older cannot read the new model list and show only their
+  built-in models. `codex --version` prints yours. Hedge keeps the Codex it
+  installed up to date.
+
 ### Signed releases, one machine at a time
 
 - `hedge update --channel stable` moves a machine to signed releases. It checks

@@ -87,3 +87,20 @@ test("a catalog younger than 3 hours is not fetched again unless forced", async 
   expect(await refreshCodexCatalog({ path, fetch: counted, now: Date.now, log: () => {} })).toBe(false);
   expect(fetched).toBe(0);
 });
+
+test("a refresh keeps the audio input that upstream lists for a model, in the catalog and in the registry the proxy checks it against", async () => {
+  const dir = temp.make("codex-catalog-");
+  const [path, registryPath] = [join(dir, "catalog.json"), join(dir, "registry.json")];
+  const hears = ["text", "image", "audio"];
+  const lists: Record<string, unknown> = {
+    "https://raw.githubusercontent.com/router-for-me/models/refs/heads/main/codex_client_models.json": { models: [{ slug: "gpt-6.3-astra", input_modalities: hears }] },
+    "https://raw.githubusercontent.com/router-for-me/models/refs/heads/main/models.json": { "codex-pro": [{ id: "gpt-6.3-astra", supportedInputModalities: hears }] },
+  };
+  const upstream = (async (url: string) => {
+    if (!(url in lists)) throw new Error(`unexpected request to ${url}`);
+    return Response.json(lists[url]);
+  }) as unknown as typeof fetch;
+  await refreshCodexCatalog({ path, registryPath, now: () => 1_800_000_000_000, log: () => {}, force: true, fetch: upstream });
+  expect(JSON.parse(readFileSync(path, "utf8")).models[0].input_modalities).toEqual(hears);
+  expect(JSON.parse(readFileSync(registryPath, "utf8"))["codex-pro"][0].supportedInputModalities).toEqual(hears);
+});
