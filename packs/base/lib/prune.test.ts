@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdir, mkdtemp, readdir, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
@@ -55,7 +55,7 @@ test("keeps a landed or merged worktree while an open thread that is not a subag
 test("removes a worktree of a closed thread whose only changes are ones tools make, and keeps it while the thread is open", () => {
   const settled = { status: "completed", archived: false, deleted: false, settled: true, wake: null, pending: false, activeAt: 0, openLead: false };
   const touched = { ...idle, landed: false, dirty: true, disposable: true };
-  expect(decide({ ...touched, thread: settled }, limits)).toMatchObject({ remove: true, reason: "T3 thread is settled; commits stay on feature; drops lockfile and tool output changes" });
+  expect(decide({ ...touched, thread: settled }, limits)).toMatchObject({ remove: true, reason: "T3 thread is settled; commits stay on feature; its lockfile changes stay under refs/hedge/pruned/a" });
   expect(decide({ ...touched, thread: { ...settled, settled: false } }, limits).reason).toBe("uncommitted changes");
   expect(decide({ ...touched, thread: settled, disposable: false }, limits).reason).toBe("uncommitted changes");
 });
@@ -64,6 +64,9 @@ test("counts only lockfiles, symlinks, generated Convex code, and tool run outpu
   const symlinks = new Set(["node_modules"]);
   const disposable = (...entries: string[]) => onlyDisposable(entries.map((entry) => `${entry}\0`).join(""), (path) => symlinks.has(path));
   expect(disposable(" M pnpm-lock.yaml", "M  bun.lock", "?? node_modules", "?? .coherence/runs/a.jsonl", "?? .preview-sandbox/", " M convex/_generated/api.d.ts")).toBe(true);
+  expect(disposable(" M rust/node/Cargo.lock")).toBe(true);
+  expect(disposable(" M rust/node/Cargo.lock", " M rust/node/Cargo.toml")).toBe(false);
+  expect(disposable("?? rust/node/Cargo.lock")).toBe(false);
   expect(disposable(" M pnpm-lock.yaml", " M package.json")).toBe(false);
   expect(disposable("?? notes.md")).toBe(false);
   expect(disposable("?? .coherence/")).toBe(false);
@@ -71,7 +74,9 @@ test("counts only lockfiles, symlinks, generated Convex code, and tool run outpu
   expect(disposable("R  pnpm-lock.yaml", "src/lock.ts")).toBe(false);
 });
 
+const output = async (cwd: string, ...command: string[]) => (await spawnAsync(command, { cwd })).stdout.toString();
 const sh = async (cwd: string, ...command: string[]) => expect((await spawnAsync(command, { cwd })).exitCode).toBe(0);
+const copies = async (repo: string, name: string) => (await output(repo, "git", "for-each-ref", "--format=%(refname)", `refs/hedge/pruned/${name}`)).split("\n").filter(Boolean);
 const commit = async (cwd: string, message: string) => sh(cwd, "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", message);
 
 /** A repository whose main branch is also origin/main, with an empty T3 worktree root next to it. */
@@ -171,6 +176,54 @@ onLinux("a prune pass removes a settled worktree that has only tool changes and 
   expect(verdicts.find((verdict) => verdict.path === edited)).toMatchObject({ remove: false, reason: "uncommitted changes" });
   expect(await readdir(join(root, "repo"))).toEqual(["edited"]);
   expect(await readdir(shared)).toEqual(["kept"]);
+  const [copy] = await copies(repo, "tooled");
+  await sh(repo, "git", "stash", "apply", "-q", copy!);
+  expect(await output(repo, "git", "diff", "--name-only")).toBe("pnpm-lock.yaml\n");
+  expect(await readFile(join(repo, "pnpm-lock.yaml"), "utf8")).toBe("b\n");
+});
+
+onLinux("a prune pass keeps the older copy when a worktree comes back under the same name", async () => {
+  const { base, repo, root } = await repository();
+  const again = join(root, "repo/again");
+  const statePath = t3State(join(base, "statev2.sqlite"), [{ worktreePath: again, settledAt }]);
+  for (const lockfile of ["b\n", "c\n"]) {
+    await sh(repo, "git", "worktree", "add", "-q", "--detach", again);
+    await writeFile(join(again, "pnpm-lock.yaml"), lockfile);
+    pass(base, root, statePath);
+  }
+
+  const kept = await Promise.all((await copies(repo, "again")).map((copy) => output(repo, "git", "show", `${copy}:pnpm-lock.yaml`)));
+
+  expect(kept.sort()).toEqual(["b\n", "c\n"]);
+});
+
+onLinux("a prune pass keeps a worktree whose thread opens again while Hedge copies its lockfile", async () => {
+  const { base, repo, root } = await repository();
+  const resumed = join(root, "repo/resumed");
+  await sh(repo, "git", "worktree", "add", "-q", "-b", "resumed", resumed);
+  await writeFile(join(resumed, "pnpm-lock.yaml"), "b\n");
+  const statePath = t3State(join(base, "statev2.sqlite"), [{ worktreePath: resumed, settledAt }]);
+  const opened = t3State(join(base, "opened.sqlite"), [{ worktreePath: resumed }]);
+  await writeFile(join(repo, ".git/hooks/reference-transaction"), `#!/bin/sh\ncp '${opened}' '${statePath}'\n`, { mode: 0o755 });
+
+  const verdict = pass(base, root, statePath).find(({ path }) => path === resumed);
+
+  expect(verdict).toMatchObject({ remove: false, reason: "uncommitted changes" });
+  expect(await readFile(join(resumed, "pnpm-lock.yaml"), "utf8")).toBe("b\n");
+});
+
+onLinux("a prune pass keeps a worktree whose changed lockfile it cannot copy", async () => {
+  const { base, repo, root } = await repository();
+  const settled = join(root, "repo/settled");
+  await sh(repo, "git", "worktree", "add", "-q", "-b", "settled", settled);
+  await writeFile(join(settled, "pnpm-lock.yaml"), "b\n");
+  await sh(repo, "git", "update-ref", "refs/hedge/pruned", "HEAD");
+  const statePath = t3State(join(base, "statev2.sqlite"), [{ worktreePath: settled, settledAt }]);
+
+  const verdict = pass(base, root, statePath).find(({ path }) => path === settled);
+
+  expect(verdict).toMatchObject({ remove: false, reason: "removal failed: no copy of its uncommitted changes" });
+  expect(await readFile(join(settled, "pnpm-lock.yaml"), "utf8")).toBe("b\n");
 });
 
 const watching = (number: number) => ({ host: "github.com", repository: "acme/app", number, watch: { startedAt: "2026-09-21T00:00:00Z" } });
