@@ -65,12 +65,15 @@ function tierAt({ body, edits }: PrFacts, sent: number) {
   return then && tierOf(then.body);
 }
 
-const isNewer = ({ sent, at, source }: ThreadWord, than: number) => !(Date.parse((source === "typed" ? sent : at) ?? "") < than);
+const timeOf = ({ sent, at, source }: ThreadWord) => {
+  const time = Date.parse((source === "typed" ? sent : at) ?? "");
+  return Number.isNaN(time) ? Infinity : time;
+};
 const ends = ({ source, text }: ThreadWord) => source === "typed" ? shipWord(text) === undefined : !choseOption(mergeCardChoice, text);
 
-async function stopped<P extends PrState>(layer: TypedLayer, pull: P, newer: ThreadWord[], sent: number, io: Required<TypedIO<P>>, { unseenGaps, heldSince }: TypedAt): Promise<Stop | undefined> {
+async function stopped<P extends PrState>(layer: TypedLayer, pull: P, endedAt: number, sent: number, io: Required<TypedIO<P>>, { unseenGaps, heldSince }: TypedAt): Promise<Stop | undefined> {
   if (heldSince !== undefined && heldSince >= sent) return { why: 'a "Keep it open" is newer' };
-  if (newer.some(ends)) return { why: "a newer message or answer in this thread ended it" };
+  if (endedAt >= sent) return { why: "a newer message or answer in this thread ended it" };
   if (unseenGaps) return { why: "an agent accepted a proof gap that no merge card showed" };
   const facts = await io.facts(layer.repository, layer.pr);
   if (facts.head !== layer.head) return { why: "the PR got another head while Hedge read it", wait: true };
@@ -87,6 +90,7 @@ export async function typedMergeWord<P extends PrState>(layer: TypedLayer, pull:
   const created = Date.parse(pull.createdAt ?? "");
   if (!typed || !linked || !facts || !checks || Number.isNaN(created)) return { counts: false };
   const words = await typed(new Date(created).toISOString());
+  const endedAt = words.filter(ends).reduce((latest, word) => Math.max(latest, timeOf(word)), -Infinity);
   let first: Stop | undefined;
   for (const word of words.toReversed()) {
     const named = word.source === "typed" ? shipWord(word.text) : undefined;
@@ -94,7 +98,7 @@ export async function typedMergeWord<P extends PrState>(layer: TypedLayer, pull:
     if (named === undefined || !(sent >= created)) continue;
     const meant = await meaning(named, layer, await linked(), word.answered, sent, at.mustName, io);
     if (!meant) continue;
-    const stop: Stop | undefined = meant.why ? meant : await stopped(layer, pull, words.filter((other) => other !== word && isNewer(other, sent)), sent, { ...io, typed, linked, facts, checks }, at);
+    const stop: Stop | undefined = meant.why ? meant : await stopped(layer, pull, endedAt, sent, { ...io, typed, linked, facts, checks }, at);
     if (!stop) return { counts: true };
     if (stop.wait) return { counts: false, ...stop };
     first ??= stop;
