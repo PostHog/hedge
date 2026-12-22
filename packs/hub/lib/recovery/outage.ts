@@ -3,7 +3,6 @@ import { stringSetting } from "../../../base/lib/settings.ts";
 import { spawnText, threadModel, threadScript } from "../hub-job.ts";
 import { readTries, saveTries, type Tries } from "./tries.ts";
 
-export type OutageEntry = Tries & { triedAt?: string };
 export type RanOut = { name: string; error: string };
 
 type Env = Record<string, string | undefined>;
@@ -11,8 +10,8 @@ type Env = Record<string, string | undefined>;
 const alertTimeoutMs = 600_000;
 const outageFile = "outage-resume.json";
 
-export const readOutages = (home: string) => readTries<OutageEntry>(home, outageFile, (entry) => entry.triedAt);
-export const saveOutages = (home: string, threads: Record<string, OutageEntry>) => saveTries(home, outageFile, threads);
+export const readOutages = (home: string) => readTries(home, outageFile);
+export const saveOutages = (home: string, threads: Record<string, Tries>) => saveTries(home, outageFile, threads);
 
 export function alertOutages(threads: RanOut[], env: Env): Promise<boolean> {
   const count = threads.length === 1 ? "1 thread keeps" : `${threads.length} threads keep`;

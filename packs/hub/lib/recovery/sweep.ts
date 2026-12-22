@@ -1,7 +1,8 @@
 import { listLocalThreads, recoveryScopes, sendContinue, withT3Session, type ContinueMessage, type StoppedThread, type T3HttpClient, type T3SessionOptions } from "../../../base/lib/t3/index.ts";
 import { currentAvailability, type Availability, type ProvidersContext, type Provider } from "./availability.ts";
-import { alertOutages, readOutages, saveOutages, type OutageEntry } from "./outage.ts";
+import { alertOutages, readOutages, saveOutages } from "./outage.ts";
 import { startRefused, sweepRefusedStarts, type StartContext } from "./refused-start.ts";
+import type { Tries } from "./tries.ts";
 import { startRoom } from "../../../base/lib/disk.ts";
 import { isQuotaError } from "../../../base/lib/quota.ts";
 
@@ -60,13 +61,13 @@ async function sweepStarts(sweep: Sweep, refused: StoppedThread[], now: number) 
 async function sweepOutages(sweep: Sweep, threads: StoppedThread[], now: number, byId: Map<string, StoppedThread>) {
   const { home } = sweep.context;
   const saved = readOutages(home);
-  const next: Record<string, OutageEntry> = {};
+  const next: Record<string, Tries> = {};
   const ranOut: StoppedThread[] = [];
   for (const thread of threads) {
     const entry = saved[thread.id];
     if (entry && held(thread, now, byId) && (thread.activeRunId || thread.status === "failed")) next[thread.id] = entry;
     if (!stoppedByOutage(thread, now, byId)) continue;
-    const kept: OutageEntry = entry ?? { tries: 0 };
+    const kept: Tries = entry ?? { tries: 0 };
     next[thread.id] = kept;
     if (kept.tries >= maxOutageTries) {
       if (!kept.alerted) ranOut.push(thread);

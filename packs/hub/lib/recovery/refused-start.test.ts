@@ -170,20 +170,24 @@ test("does not start a check a day after its time, since its answer is stale by 
 
 test("reports a check once when the machine was off for its whole day", async () => {
   const box = await machine([refusedCheck("mail")]);
-  for (const day of ["12", "13", "15"]) expect(await box.run(at("08:00", day))).toBe(0);
+  for (const day of ["12", "13"]) expect(await box.run(at("08:00", day))).toBe(0);
+  box.state.freeGigabytes = 10;
+  expect(await box.run(at("08:00", "15"))).toBe(0);
   expect(box.agentStarts).toEqual([]);
   expect(box.lines).toEqual(["Started an alert thread for 1 scheduled check that could not start."]);
   expect(box.t3.started().map(({ prompt }) => prompt)).toEqual([expect.stringContaining("- Check mail (mail), planned for 2026-11-10T20:00:00.000Z: Hedge no longer starts it, because its time was more than 24 hours ago.")]);
 });
 
-test("leaves a check alone that a person settles while Hedge reads the scheduled tasks", async () => {
-  const check = refusedCheck("mail");
-  const box = await machine([check]);
-  box.state.whileHedgeReads = () => void Object.assign(check.thread, { settledAt: iso("21:05") });
-  expect(await box.run(at("21:05"))).toBe(0);
-  expect(box.agentStarts).toEqual([]);
-  expect(box.t3.started()).toEqual([]);
-});
+for (const [does, change] of [["settles", { settledAt: iso("21:05") }], ["writes in", { latestRunId: "run:thread:mail:ordinal:2" }]] as const) {
+  test(`leaves a check alone that a person ${does} while Hedge reads the scheduled tasks`, async () => {
+    const check = refusedCheck("mail");
+    const box = await machine([check]);
+    box.state.whileHedgeReads = () => void Object.assign(check.thread, change);
+    expect(await box.run(at("21:05"))).toBe(0);
+    expect(box.agentStarts).toEqual([]);
+    expect(box.t3.started()).toEqual([]);
+  });
+}
 
 test("counts the day from the planned time, so a check that Hedge tried again late does not get another day", async () => {
   const box = await machine([refusedCheck("mail")]);

@@ -5,8 +5,7 @@ import { readTries, saveTries, type Tries } from "./tries.ts";
 
 export type StartContext = { home: string; env: Record<string, string | undefined>; now: number; room: () => DiskStatus; stillRefused: () => Promise<StoppedThread[]>; print: (line: string) => void };
 type Client = Pick<T3HttpClient, "call" | "callTool" | "get">;
-type StartEntry = Tries & { requestedAt: string };
-type StartSweep = StartContext & { entries: Record<string, StartEntry>; disk: DiskStatus };
+type StartSweep = StartContext & { entries: Record<string, Tries>; disk: DiskStatus };
 type RefusedCheck = { title: string; name: string; thread: StoppedThread; runId: string; requestedAt: string };
 type StartOutcome = { succeeded: boolean; started?: RefusedCheck };
 
@@ -28,8 +27,8 @@ export async function sweepRefusedStarts(client: Client, threads: StoppedThread[
   const found = await refusedChecks(client, threads);
   if (!found.length) return true;
   const checks = await untouched(found, context);
-  const entries = savedEntries(checks, context);
-  for (const { runId, requestedAt } of checks) entries[runId] ??= { tries: 0, requestedAt };
+  const entries = readTries(context.home, stateFile);
+  for (const { runId } of checks) entries[runId] ??= { tries: 0 };
   const sweep = { ...context, entries, disk: context.room() };
   const { succeeded, started } = sweep.disk.critical ? reportWaiting(checks, sweep) : await startNext(client, checks, sweep);
   const alerted = await alertOverdue(checks.filter((check) => check !== started), sweep);
@@ -40,12 +39,6 @@ export async function sweepRefusedStarts(client: Client, threads: StoppedThread[
 async function untouched(checks: RefusedCheck[], { stillRefused }: StartContext): Promise<RefusedCheck[]> {
   const latestRuns = new Map((await stillRefused()).map(({ id, latestRunId }) => [id, latestRunId]));
   return checks.filter(({ thread }) => latestRuns.get(thread.id) === thread.latestRunId);
-}
-
-function savedEntries(checks: RefusedCheck[], { home, now }: StartContext): Record<string, StartEntry> {
-  const saved = readTries<StartEntry>(home, stateFile, (entry) => entry.requestedAt);
-  const waiting = new Set(checks.map(({ runId }) => runId));
-  return Object.fromEntries(Object.entries(saved).filter(([runId, entry]) => waiting.has(runId) || !stale(entry, now)));
 }
 
 function reportWaiting(checks: RefusedCheck[], { disk, now, print }: StartSweep): StartOutcome {
