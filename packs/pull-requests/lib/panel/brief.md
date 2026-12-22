@@ -24,16 +24,17 @@ When one cause breaks the same rule at
 more than one site, report it once and list every site. End every finding
 with its anchor: the line at `<file>:<line>`, copied verbatim from the diff.
 
-Style counts only when it breaks a named standard: the repo's documented rules
-or the coding preferences in the user's agent instructions. Structure is not
-style.
+Style counts only when it breaks one of the repo's documented rules. Structure is
+not style.
 
 Give each finding a severity. A **blocker** breaks behavior users or callers
 rely on, loses or corrupts data, or opens a security hole on a path a real
 input takes. A **major** is a real bug or a contract break with a narrower
 reach, or a substantial Anti-Overengineering cut.
-A missing test is a **minor**. A **minor** or a **nit** is noted and needs no
-answer. <who reports a test that breaks the outside-in test rule>
+A missing test is a **minor**, and so is a test that would still pass when the
+behavior it names breaks. How a test is built is a preference, not a finding.
+Write no `TESTS:` block, also where the coding standards below ask for one.
+A **minor** or a **nit** is noted and needs no answer.
 
 End with:
 
@@ -43,7 +44,6 @@ FINDINGS:
 - Anti-Overengineering form: <file>:<line> | <severity> | Anti-Overengineering | <rung>: <what the diff builds> -> <replacement, and why it still meets the goal> | <cut> | sites: <file:line, ...> | anchor: <the line at file:line>
 (or "(none)")
 COVERED: <every changed file you cleared or flagged>
-<the TESTS block, or nothing>
 
 You are done when every changed file is cleared or flagged against every
 hunting ground of your lens.
