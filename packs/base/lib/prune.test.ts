@@ -64,6 +64,9 @@ test("counts only lockfiles, symlinks, generated Convex code, and tool run outpu
   const symlinks = new Set(["node_modules"]);
   const disposable = (...entries: string[]) => onlyDisposable(entries.map((entry) => `${entry}\0`).join(""), (path) => symlinks.has(path));
   expect(disposable(" M pnpm-lock.yaml", "M  bun.lock", "?? node_modules", "?? .coherence/runs/a.jsonl", "?? .preview-sandbox/", " M convex/_generated/api.d.ts")).toBe(true);
+  expect(disposable(" M rust/node/Cargo.lock")).toBe(true);
+  expect(disposable(" M rust/node/Cargo.lock", " M rust/node/Cargo.toml")).toBe(false);
+  expect(disposable("?? rust/node/Cargo.lock")).toBe(false);
   expect(disposable(" M pnpm-lock.yaml", " M package.json")).toBe(false);
   expect(disposable("?? notes.md")).toBe(false);
   expect(disposable("?? .coherence/")).toBe(false);

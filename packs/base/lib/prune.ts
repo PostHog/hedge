@@ -85,7 +85,7 @@ export function evictable(facts: Facts, options: IdleLimits): boolean {
   return facts.kind === "worktree" && !facts.inUse && !facts.dirty && facts.unreferenced === 0 && !busy && !facts.thread?.pending && idle >= idleWindow(facts, options);
 }
 
-const installLockfiles = new Set(["pnpm-lock.yaml", "bun.lock", "bun.lockb"]);
+const installLockfiles = new Set(["pnpm-lock.yaml", "bun.lock", "bun.lockb", "Cargo.lock"]);
 const toolOutput = ["convex/_generated/", ".coherence/runs/", ".preview-sandbox/"];
 const inToolOutput = (path: string) => toolOutput.some((directory) => path.startsWith(directory) || path.includes(`/${directory}`));
 

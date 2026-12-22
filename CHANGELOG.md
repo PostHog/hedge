@@ -35,6 +35,14 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   A `--landed` gate prints no card with the gaps. The recorder reads the
   newest gate at the head by its time, not the last row written.
 
+### Worktrees that Rust builds kept on disk
+
+- A Rust build can rewrite `Cargo.lock`. Hedge counted that as uncommitted
+  work, so it kept the worktree of a settled thread for good, and a full disk
+  then refused new scheduled runs.
+- The automatic clean-up now treats a changed `Cargo.lock` like a changed
+  pnpm or Bun lockfile. A worktree with any other change stays.
+
 ### A review round finishes after its worktree is gone
 
 - `hedge proof review --wait` finished no round whose worktree was removed
