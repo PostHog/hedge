@@ -158,6 +158,8 @@ test("a repository in guards.merge-word-repos prints the merge question in a thr
   pr.choose("Merge", mergeCardQuestion(ref, head));
   expect((await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).code).toBe(0);
   expect(afterCard((await pr.hedge("gate")).output)).toEqual([]);
+  delete pr.env.T3CODE_THREAD_ID;
+  expect((await pr.hedge("gate")).output).toContain(mergeCardQuestion(ref, head));
 });
 
 test("a dream PR under an inherited mode full still prints the merge question, and a plain PR under it prints none", async () => {

@@ -6,7 +6,7 @@ import type { Env } from "../../pull-requests/lib/decision-ledger.ts";
 import { NoMode, startedFromSlack, t3Threads, type ReadThreads } from "../../pull-requests/lib/mode.ts";
 import { hookThread } from "../lib/codex-thread.ts";
 import { beforeDeadline, cardDeadline, isCardAsk, isRoundCard, sharedEvents, exemptList, mergeCardRisk, roundCardRisk, mergeGateRisk, slackCardRisk, mergeIntent, realGateIO, realIntentIO, unreadBody, unreadBodyNote, type CardAsk, type GateIO, type IntentIO, type ToolCall } from "../lib/merge-gate.ts";
-import { isExempt as lists, settingsIn, wordRepos } from "../../pull-requests/lib/merge-card-question.ts";
+import { settingsIn, wordRepos } from "../../pull-requests/lib/merge-card-question.ts";
 
 export type Denial = { hookSpecificOutput: { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string } };
 export type Where = { home: string; env: Env; codexInput?: string; gate?: GateIO; github?: Pick<GateIO, "pull" | "pullFor">; intent?: IntentIO; deadline?: Promise<void>; threads?: ReadThreads };
@@ -84,7 +84,7 @@ export async function mergeGate(call: ToolCall, where: Where): Promise<Denial | 
     const at = await hookThread(where);
     const env = { ...at.env, HEDGE_SETTINGS: at.env.HEDGE_SETTINGS ?? settings.text };
     const io = at.gate ?? { ...realGateIO(at.home, env, at.threads, () => sharedEvents(at.home, env)), ...at.github };
-    return mergeGateRisk(intent, settings.words.length ? { ...io, needsAnswer: (repository) => lists(repository, settings.words) } : io, settings.person);
+    return mergeGateRisk(intent, { ...io, wordRepos: settings.words }, settings.person);
   }, where.deadline);
   return refusal ? explained(refusal) : undefined;
 }

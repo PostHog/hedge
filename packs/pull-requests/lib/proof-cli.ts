@@ -30,7 +30,7 @@ import { gitCommitReader, quietCommitIn, sameTreeIn } from "./proof-delta.ts";
 import { baseDrift, baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
 import { readCriticalPaths } from "./proof-judge.ts";
 import { previewJudge, finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
-import { githubApi, githubGateIO, isExempt, mergeQuestionLines, settingsIn, wordRepos, type OpenGap, type GateIO, type Pull } from "./merge-card-question.ts";
+import { githubApi, githubGateIO, mergeQuestionLines, settingsIn, wordRepos, type OpenGap, type GateIO, type Pull } from "./merge-card-question.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { ghThrough } from "./gh.ts";
 import { closingFindings } from "./pr-threads.ts";
@@ -1525,8 +1525,7 @@ function gateIOOf(context: CommandContext, signal: AbortSignal, events: LedgerEv
     if (found === undefined) throw new Error(`GitHub answered 404 for ${path}`);
     return found;
   };
-  const words = wordRepos(settingsIn("HEDGE_SETTINGS", context.env.HEDGE_SETTINGS || "{}"));
-  return { ...githubGateIO(context.env, context.knownThreads, api, () => Promise.resolve(events), context.home), ...words.length ? { needsAnswer: (repository: string) => isExempt(repository, words) } : {} };
+  return { ...githubGateIO(context.env, context.knownThreads, api, () => Promise.resolve(events), context.home), wordRepos: wordRepos(settingsIn("HEDGE_SETTINGS", context.env.HEDGE_SETTINGS || "{}")) };
 }
 
 const seedOf = (pull: PullRequest): Pull => ({ head: pull.head, base: pull.base, defaultBranch: pull.defaultBranch ?? "", open: pull.state === "open", labels: pull.labels, ...pull.branch ? { branch: pull.branch } : {}, ...pull.author ? { author: pull.author } : {} });

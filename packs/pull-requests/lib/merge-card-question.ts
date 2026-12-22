@@ -18,7 +18,7 @@ export type GateIO = {
   login?: () => Promise<string | undefined>;
   words?: () => Promise<ThreadWord[]>;
   fromSlack?: () => Promise<boolean>;
-  needsAnswer?: (repository: string) => boolean;
+  wordRepos?: string[];
   thread?: string;
 };
 
@@ -113,15 +113,19 @@ export type AnswerNeed =
   | { card: false }
   | { card: true; why: "unread-hold"; hold: string }
   | { card: true; why: "kept"; hold: string }
-  | { card: true; why: "listed" };
+  | { card: true; why: "unanswered" };
 
-export function answerNeed(decisions: DecisionState[], layer: Layer, thread: string | undefined): AnswerNeed {
+function unanswered(decisions: DecisionState[], layer: Layer, counts: (decision: DecisionState) => boolean): AnswerNeed {
   const hold = latestHold(decisions, layer);
-  const answers = (decision: DecisionState) => overrideAt(decision, layer) || (thread !== undefined && mergeWordAt(decision, layer, thread));
-  if (decisions.some((decision) => answers(decision) && Date.parse(decision.at) > (hold?.since ?? -Infinity))) return { card: false };
-  if (!hold) return { card: true, why: "listed" };
+  if (decisions.some((decision) => counts(decision) && Date.parse(decision.at) > (hold?.since ?? -Infinity))) return { card: false };
+  if (!hold) return { card: true, why: "unanswered" };
   return { card: true, why: hold.since === Infinity ? "unread-hold" : "kept", hold: hold.id };
 }
+
+export const isListed = (repository: string, io: GateIO) => isExempt(repository, io.wordRepos ?? []);
+
+export const answerNeed = (decisions: DecisionState[], layer: Layer, thread: string | undefined): AnswerNeed =>
+  unanswered(decisions, layer, (decision) => overrideAt(decision, layer) || (thread !== undefined && mergeCardAt(decision, layer) && askedIn(decision, thread)));
 
 export type DirectNeed =
   | AnswerNeed
@@ -130,12 +134,13 @@ export type DirectNeed =
   | { card: true; why: "word"; mode: Mode; grants: Grants };
 
 export async function directNeed(layer: Layer, pull: Pull, io: GateIO, events: LedgerEvent[], decisions: DecisionState[]): Promise<DirectNeed> {
-  const hold = latestHold(decisions, layer);
-  if (decisions.some((decision) => mergeCardAt(decision, layer) && askedIn(decision, io.thread) && Date.parse(decision.at) > (hold?.since ?? -Infinity))) return { card: false };
-  if (hold?.since === Infinity) return { card: true, why: "unread-hold", hold: hold.id };
-  if (hold) return { card: true, why: "kept", hold: hold.id };
+  if (isListed(layer.repository, io)) {
+    const listed = answerNeed(decisions, layer, io.thread);
+    if (listed.card) return listed;
+  }
+  const need = unanswered(decisions, layer, (decision) => mergeCardAt(decision, layer) && askedIn(decision, io.thread));
+  if (!need.card || need.why !== "unanswered") return need;
   if (await io.fromSlack?.()) return { card: true, why: "slack" };
-  if (io.needsAnswer?.(layer.repository) && answerNeed(decisions, layer, io.thread).card) return { card: true, why: "listed" };
   const grants = await io.grants?.(layer.repository, events) ?? { repository: noGrant };
   if (grants.own === "full") return { card: false };
   if (isDream(pull)) return { card: true, why: "dream" };
@@ -177,17 +182,18 @@ export const exactQuestion = (decisions: DecisionState[], { layer, gaps }: HeldL
 export const tooLongLayer = (decisions: DecisionState[], { top, gaps, lower }: CardLayers, thread: string | undefined) =>
   [{ layer: top, gaps }, ...lower.filter((held) => !keptOpen(decisions, held.layer, thread))].find((held) => !fits(exactQuestion(decisions, held)));
 
-export function exemptList(value: unknown): string[] {
-  if (value !== undefined && value !== null && typeof value !== "string") throw new Error("guards.merge-gate-exempt is not text");
-  return typeof value === "string" ? value.split(/[\s,]+/).map((entry) => entry.trim().toLowerCase()).filter(Boolean) : [];
+function repositoryList(given: unknown, key: string): string[] {
+  const value = given ?? "";
+  if (typeof value !== "string") throw new Error(`${key} is not text`);
+  return value.toLowerCase().split(/[\s,]+/).filter(Boolean);
 }
+
+export const exemptList = (value: unknown) => repositoryList(value, "guards.merge-gate-exempt");
 
 export const wordReposSetting = "guards.merge-word-repos";
 
 export function wordRepos(settings: Record<string, unknown>): string[] {
-  const value = settings[wordReposSetting] ?? "";
-  if (typeof value !== "string") throw new Error(`${wordReposSetting} is not text`);
-  const entries = value.split(/[\s,]+/).filter(Boolean).map((entry) => entry.toLowerCase());
+  const entries = repositoryList(settings[wordReposSetting], wordReposSetting);
   const wrong = entries.find((entry) => !/^[\w.-]+\/(?:\*|[\w.-]+)$/.test(entry));
   if (wrong) throw new Error(`${wordReposSetting} holds ${wrong}, which is neither owner/name nor owner/*`);
   return entries;
@@ -218,6 +224,8 @@ export const githubApi = (env: Env, signal?: AbortSignal) => async (path: string
   } finally { signal?.removeEventListener("abort", stop); }
 };
 
+const fail = (why: string): never => { throw new Error(why); };
+
 export function githubGateIO(env: Env, read: ReadThreads, api: (path: string) => Promise<unknown>, ledger: () => Promise<LedgerEvent[]>, home: string): GateIO {
   const thread = env.T3CODE_THREAD_ID || undefined;
   const threads = rememberingThreads(read);
@@ -232,11 +240,10 @@ export function githubGateIO(env: Env, read: ReadThreads, api: (path: string) =>
     },
     pullFor: async (repository, branch) => {
       const head = `head=${repository.split("/")[0]}:${encodeURIComponent(branch)}`;
-      const open = await api(`repos/${repository}/pulls?state=open&per_page=2&${head}`) as { number: number }[] | undefined;
-      if (open && open.length > 1) throw new Error(`more than one open PR in ${repository} has the head branch ${branch}`);
-      if (open?.[0]) return open[0].number;
-      const closed = await api(`repos/${repository}/pulls?state=closed&sort=created&direction=desc&per_page=1&${head}`) as { number: number }[] | undefined;
-      return closed?.[0]?.number;
+      const list = async (query: string) => await api(`repos/${repository}/pulls?${query}&${head}`) as { number: number }[] | undefined ?? fail(`GitHub showed no pull request list for the branch ${branch} in ${repository}`);
+      const open = await list("state=open&per_page=2");
+      if (open.length > 1) throw new Error(`more than one open PR in ${repository} has the head branch ${branch}`);
+      return (open[0] ?? (await list("state=closed&sort=created&direction=desc&per_page=1"))[0])?.number;
     },
     isIssue: async (repository, number) => {
       const issue = await api(`repos/${repository}/issues/${number}`) as { pull_request?: unknown } | undefined;
