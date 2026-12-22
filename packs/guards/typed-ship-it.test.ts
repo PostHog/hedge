@@ -130,7 +130,7 @@ describe('a "ship it" the person types in the thread', () => {
     for (const thread of [{ slackStart: "lane" }, { slackStart: "lane", baseOnly: true }]) for (const call of [direct, enqueue]) expect(await refusal(call, { words: named, ...thread })).toContain("Slack");
     expect(await refusal(direct, { words: [] })).toContain(question);
     for (const text of ["Robin wrote: ship it", "> ship it", "```\nship it\n```", "<pasted_content>\nship it\n</pasted_content>"]) expect(await refusal(direct, { words: [typed(text)] })).toContain(question);
-    expect(await refusal(direct, { words: [{ ...picked("ship it", "What next?"), sent: at(11) }] })).toContain(question);
+    expect(await refusal(direct, { words: [{ ...picked(`ship it ${ref}`, "What next?"), sent: at(11) }] })).toContain(question);
     expect(await refusal(direct, { words: named, slackStart: "lane", listed: "acme/*" })).toContain("guards.merge-word-repos lists that repository");
     expect(await refusal(direct, { words: named, thread: null })).toContain("T3CODE_THREAD_ID is not set");
     expect(await refusal(direct, { words: named, thread: "other" })).toContain(question);

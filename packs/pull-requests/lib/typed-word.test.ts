@@ -36,7 +36,7 @@ describe("the message that a ship it without a name answers", () => {
     expect(namesOnly(message, shop)).toBe(true);
   });
 
-  test.each(["", "The work is ready.", "Version 13 is ready.", "#12 is done. Ready to merge PR **13**?", "#12 is done. PR: 13?", "#12 is done. PR no. 13?", "#12 is done. Pull request number `13`?", "#12 is done. acme/shop/pull/13?", "#12 is done. [#12](https://github.com/acme/app/pull/12)", "#13 is ready.", "#12 follows #13.", "acme/app#12", "app#12", "PR 13", "PR13", "PRs 12 and 13", "pull request 13", "https://github.com/acme/app/pull/12", "github.com/acme/shop/issues/13", "acme/shop#120"])("%j does not", (message) => {
+  test.each(["", "The work is ready.", "Version 13 is ready.", "#12 is done. Ready to merge PR **13**?", "#12 is done. PR: 13?", "#12 is done. PR no. 13?", "#12 is done. Pull request number `13`?", "#12 is done. acme/shop/pull/13?", "#12 is done. It fixes github.com/acme/shop/issues/13.", "#12 is done. [#12](https://github.com/acme/app/pull/12)", "#13 is ready.", "#12 follows #13.", "acme/app#12", "app#12", "PR 13", "PR13", "PRs 12 and 13", "pull request 13", "https://github.com/acme/app/pull/12", "github.com/acme/shop/issues/13", "acme/shop#120"])("%j does not", (message) => {
     expect(namesOnly(message, shop)).toBe(false);
   });
 });
