@@ -83,9 +83,10 @@ on that exact GitHub head can also qualify. Commit the fix and regression test l
 hedge proof review --scope final --base <last-reviewed-sha>. Both independent reviewers must verify the blocker,
 test and entire patch. Only Hedge captures the verdicts. A dropped read or another repository spelling still
 spends the attempt. Retry a missing answer only on the same commit with the original evidence. A malformed
-approval spends the attempt. If the first reviewer replies HOLD with a reason, commit one correction on top
-of the rejected patch in the same mode. Rerun the same command with the original base. Both reviewers must
-verify the full patch against the original evidence and the HOLD. A second HOLD ends the read.
+approval or a HOLD spends the attempt, whatever its reason says. Only the first reviewer's structured CORRECTABLE
+decision, which Hedge records as it votes, allows one correction. Commit it on top of the rejected patch in the
+same mode. Rerun the same command with the original base. Both reviewers must verify the full patch against the
+original evidence and the objection. Any other verdict on the correction ends the read.
 A new thread still needs its own answer at the gate. If a blocker remains,
 Auto holds the PR and reports it. Full closes it and files a follow-up to reopen it.
 Only the user's --override runs another ordinary read past the cap, or a later round with --scope full: in mode supervised, when hedge

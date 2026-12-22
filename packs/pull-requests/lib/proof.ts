@@ -264,9 +264,9 @@ const roundCard = (identity: ProofIdentity, lead: string) => `Question: "${round
 const askUser = (identity: ProofIdentity, { lead, next }: Stop) => `${lead} Stop here, or ask the user for one --override read instead of closing and recreating the PR. ${roundCard(identity, lead)} When they choose "${stopOption}": ${next}`;
 const capReached = (identity: ProofIdentity, { lead, next }: Stop, mode: Mode) => `${lead} No agent read runs past the cap in mode ${mode} (hedge mode show). ${next} Do not ask the user for another round: a refusal at the cap is a stop, and an open blocker holds the merge. Only the user's --override runs one: when the user asks for it, confirm it with your question tool. ${roundCard(identity, lead)}`;
 const endWithoutUser = `When a blocker stays open, end the PR without the user: close it with a comment that names each open blocker, keep its branch, and file a follow-up issue that links both and says the work goes on by reopening this PR, never by a new one. Name the closed PR in the final report. Ask the user nothing: no round card, no override card, no question.`;
-const closingStop = (mode: "auto" | "full") => mode === "full" ? endWithoutUser : "Hold the PR and report the blocker. Do not ask for another round.";
+export const closingStop = (mode: "auto" | "full") => mode === "full" ? endWithoutUser : "Hold the PR and report the blocker. Do not ask for another round.";
 
-type Council = { approved?: string[]; correction?: string; mode: "auto" | "full"; digests: string[] };
+type Council = { approved?: string[]; correctable?: string; correction?: string; mode: "auto" | "full"; digests: string[] };
 type Closing = { evidence: string[]; correction?: string } | { retry: string } | { stop: string };
 const noClosing: Closing = { stop: "only a final read that hedge runs, hedge proof review --scope final, takes the closing read" };
 
@@ -296,36 +296,7 @@ async function permitReview(identity: ProofIdentity, { spent, stop, counts, deci
   throw new Error(`${refusal}\n\n${advice}`);
 }
 
-const correctionStep = (base: string) => `Commit one correction on top of this patch and rerun hedge proof review --scope final --base ${base} before pushing.`;
-const oldFailureLimit = 1500;
-
-function concreteHold(answer: string) {
-  const reason = /^HOLD(?:\s+|:\s*)([\s\S]+)$/.exec(answer)?.[1];
-  return !!reason && /[\p{L}\p{N}]/u.test(reason) && !/^\s*(?:HOLD|VERIFIED)\b/m.test(reason);
-}
-
-export function closingFailure(model: string, reason: string, council: Council, base: string) {
-  const correctable = !council.correction && !council.approved?.length && concreteHold(reason);
-  const next = correctable ? correctionStep(base) : closingStop(council.mode);
-  const feedback = correctable ? reason : reason.slice(0, oldFailureLimit);
-  return `Closing read spent. ${model} did not verify the fix: ${feedback}. ${next}`;
-}
-
-async function firstHold(directory: string, round: Reservation, mode: Council["mode"]) {
-  const { council, lastFailure, reviewer, base } = round;
-  if (!base || !reviewer || !lastFailure || round.capturedBy !== "hedge" || round.unreadable !== true ||
-      council?.mode !== mode || council.correction || council.approved?.length !== 0 ||
-      await savedFindings(directory) !== lastFailure + "\n") return;
-  const prefix = `Closing read spent. ${reviewer} did not verify the fix: `;
-  if (!lastFailure.startsWith(prefix)) return;
-  for (const next of [closingStop(mode), correctionStep(base)]) {
-    const suffix = ". " + next;
-    if (!lastFailure.endsWith(suffix)) continue;
-    const reason = lastFailure.slice(prefix.length, -suffix.length);
-    if (next === closingStop(mode) && reason.length >= oldFailureLimit) return;
-    if (concreteHold(reason)) return `On ${round.commit}, ${reviewer} replied: ${reason}`;
-  }
-}
+export const correctionStep = (base: string) => `Commit one correction on top of this patch and rerun hedge proof review --scope final --base ${base} before pushing.`;
 
 const isBlocker = ({ text, note, test, headed }: AnsweredFinding) => {
   const fields = !note && !test && !headed ? fieldsOutsideCode(text) ?? [text] : undefined;
@@ -342,8 +313,9 @@ async function closingRead(home: string, identity: ProofIdentity, read: Finished
     if (attempts.length !== 1 || !round || !sha.test(round.commit) || !corrected(round.commit) ||
         round.round !== "final" || round.base !== read.commit || round.from !== round.base || round.repository?.toLowerCase() !== identity.repository.toLowerCase() || round.pr !== identity.pr ||
         dirname(directory) !== join(pullRequestDirectory(home, identity), "reviews")) return spent;
-    const correction = await firstHold(directory, round, mode);
-    if (!correction) return spent;
+    const { commit, reviewer, council } = round;
+    if (council?.mode !== mode || !council.correctable) return spent;
+    const correction = `On ${commit}, ${reviewer} asked for one correction: ${council.correctable}`;
     const original = await originalEvidence(home, round, external);
     return { evidence: [...original, correction], correction };
   }
