@@ -51,8 +51,8 @@ async function refusedRuns(client: Client, threads: StoppedThread[], { print }: 
 }
 
 async function lostChecks(client: Client, runs: RefusedRun[], { stillRefused }: StartContext): Promise<RefusedCheck[]> {
-  const [threads, tasks] = await Promise.all([stillRefused(), listScheduledTasks(client)]);
-  const latestRuns = new Map(threads.map(({ id, latestRunId }) => [id, latestRunId]));
+  const tasks = await listScheduledTasks(client);
+  const latestRuns = new Map((await stillRefused()).map(({ id, latestRunId }) => [id, latestRunId]));
   return runs.filter(({ thread }) => latestRuns.get(thread.id) === thread.latestRunId).flatMap(({ thread, runId, requestedAt, taskId }) => {
     const task = tasks.find(({ id }) => id === taskId);
     if (!task || !lostItsRun(task, requestedAt)) return [];

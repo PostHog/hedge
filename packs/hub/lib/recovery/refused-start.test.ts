@@ -47,7 +47,7 @@ async function machine(checks: Check[], others: ThreadFields[] = []) {
   const inbox = t3Inbox(() => threads);
   const retries = new Set<string>();
   const agentStarts: { thread: string; afterSetup: boolean }[] = [];
-  const state = { freeGigabytes: 30, setupRefuses: false, listsTasks: true, unreachable: "", unreadable: "", now: 0, whileHedgeReads: () => {} };
+  const state = { freeGigabytes: 30, setupRefuses: false, listsTasks: true, unreachable: "", unreadable: "", now: 0, whileHedgeReads: () => {}, whileT3ListsTasks: () => {} };
   const begin = (check: Check, run: Run, afterSetup: boolean) => {
     if (state.setupRefuses && afterSetup) return void Object.assign(check.thread, { latestRunId: run.id, latestRunRequestedAt: run.requestedAt });
     agentStarts.push({ thread: check.thread.id as string, afterSetup });
@@ -82,7 +82,11 @@ async function machine(checks: Check[], others: ThreadFields[] = []) {
         return id === state.unreadable ? undefined : checks.find(({ thread }) => thread.id === id);
       },
     }),
-    stream: (tag) => (tag === "scheduledTasks.subscribe" && state.listsTasks ? { tasks: checks.flatMap(({ task }) => task ?? []) } : undefined),
+    stream: (tag) => {
+      if (tag !== "scheduledTasks.subscribe" || !state.listsTasks) return undefined;
+      state.whileT3ListsTasks();
+      return { tasks: checks.flatMap(({ task }) => task ?? []) };
+    },
   });
   stubs.push(stub);
   const home = recoveryHome(temp.make("home-"));
@@ -200,6 +204,14 @@ for (const [does, change] of Object.entries(personDuringTheRead)) {
     expect(box.t3.started()).toEqual([]);
   });
 }
+
+test("leaves a check alone that a person settles while T3 lists the scheduled tasks", async () => {
+  const check = refusedCheck("mail");
+  const box = await machine([check]);
+  box.state.whileT3ListsTasks = () => void (check.thread.settledAt = iso("21:05"));
+  expect(await box.run(at("21:05"))).toBe(0);
+  expect(box.agentStarts).toEqual([]);
+});
 
 test("counts the day from the planned time, so a check that Hedge tried again late does not get another day", async () => {
   const box = await machine([refusedCheck("mail")]);
