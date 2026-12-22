@@ -206,6 +206,16 @@ test("a lower layer the user kept open asks for what should change, and only a r
   expect(merge).not.toContain("already answered");
 });
 
+test("a wrong card for a top layer the user kept open asks for what should change, and prints no question to copy", async () => {
+  const kept = { ledger: [gap(), pass(), card(exact, "Keep it open")] };
+  const refused = await reason(ask(mergeCardQuestion(ref, head)), kept);
+  expect(refused).toContain("it must name each held decision");
+  expect(refused).toContain(`example/product#9 is held by the user's "Keep it open"`);
+  expect(refused).toContain("ask the user what should change before you ask its card again");
+  expect(refused).not.toContain(exact);
+  expect(await reason(ask(exact), kept)).toBeUndefined();
+});
+
 test("every refusal of the merge hook names the exact question of each layer that needs one, and the card hook takes that card", async () => {
   const direct = `gh pr merge 9 --repo example/product --squash --match-head-commit ${head}`;
   const plain = { ...stacked, ledger: [pass("x", 9, head, "lower"), pass("x", 8, lowerHead)].map((event) => ({ ...event, agentGaps: [], seenGaps: [] })) as LedgerEvent[] };
@@ -299,6 +309,9 @@ test("without a thread the card check does not take an answer from another threa
   const at = where({ ledger: [{ ...pass(), agentGaps: [], seenGaps: [] } as LedgerEvent, card(plain)] });
   expect(await reason(ask(plain), at)).toContain("already has its answer");
   expect(await reason(ask(plain), { ...at, gate: { ...at.gate, thread: undefined } })).toBeUndefined();
+  const odd = card(plain) as Extract<LedgerEvent, { type: "decide" }>;
+  const colon = where({ ledger: [{ ...pass(), agentGaps: [], seenGaps: [] } as LedgerEvent, { ...odd, decision: { ...odd.decision, where: { ...odd.decision.where, thread: "lane:" } } }] });
+  expect(await reason(ask(plain), { ...colon, gate: { ...colon.gate, thread: undefined } })).toBeUndefined();
   const held = where({ ledger: [gap(), pass(), card(exact)] });
   const nowhere = { ...held, gate: { ...held.gate, thread: undefined } };
   expect(await reason(ask(exact), nowhere)).toBeUndefined();
