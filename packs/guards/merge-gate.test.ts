@@ -633,11 +633,13 @@ function fakeGh(responses: Record<string, unknown>) {
 
 function homeIn(settings?: unknown) {
   const home = temp.make("home-");
-  if (settings !== undefined) {
-    mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
-    writeFileSync(join(home, ".local/state/hedge/settings.json"), typeof settings === "string" ? settings : JSON.stringify(settings));
-  }
+  if (settings !== undefined) writeSettings(home, settings);
   return home;
+}
+
+function writeSettings(home: string, settings: unknown) {
+  mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
+  writeFileSync(join(home, ".local/state/hedge/settings.json"), typeof settings === "string" ? settings : JSON.stringify(settings));
 }
 
 describe("an old standing-order row in the ledger", () => {
@@ -807,7 +809,7 @@ test("the merge-gate workflow installs the hook, and the installed script refuse
   symlinkSync(source!, join(hooks, "merge-gate.ts"));
   expect(fullGateInstalled(home)).toBe(true);
   const child = Bun.spawn([process.execPath, source!, "claude"], {
-    env: { ...process.env, HOME: temp.make("home-") }, stdin: new Blob([JSON.stringify({ tool_name: "Bash", tool_input: { command: "trunk merge 7" }, cwd: "/" })]), stdout: "pipe",
+    env: { ...process.env, HOME: homeIn({}) }, stdin: new Blob([JSON.stringify({ tool_name: "Bash", tool_input: { command: "trunk merge 7" }, cwd: "/" })]), stdout: "pipe",
   });
   const answer = JSON.parse(await new Response(child.stdout).text());
   expect(await child.exited).toBe(0);
@@ -888,6 +890,7 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
       projections: Object.fromEntries(runs.map(run => [run.shell.id, run.projection])),
     });
     try {
+      writeSettings(server.home, {});
       await localLedger(server.home).append(laneFull, pass("example/product", 9, head));
       const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
       await check({ home: server.home, github, env: {}, codexInput: JSON.stringify(codexCall) });
@@ -1287,7 +1290,7 @@ test("the installed hook reads gh's aliases from GH_CONFIG_DIR, and a FIFO as a 
   writeFileSync(join(config, "config.yml"), "aliases:\n    \"pr land\": 'pr merge 9 --repo example/product'\n");
   const answer = async (command: string, cwd: string) => {
     const child = Bun.spawn([process.execPath, join(import.meta.dir, "hooks/merge-gate.ts"), "claude"], {
-      env: { ...process.env, HOME: temp.make("home-"), GH_CONFIG_DIR: config }, cwd, timeout: 4_000,
+      env: { ...process.env, HOME: homeIn({}), GH_CONFIG_DIR: config }, cwd, timeout: 4_000,
       stdin: new Blob([JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd })]), stdout: "pipe",
     });
     const output = await new Response(child.stdout).text();

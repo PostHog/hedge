@@ -30,7 +30,7 @@ import { gitCommitReader, quietCommitIn, sameTreeIn } from "./proof-delta.ts";
 import { baseDrift, baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
 import { readCriticalPaths } from "./proof-judge.ts";
 import { previewJudge, finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
-import { githubApi, githubGateIO, mergeQuestionLines, type OpenGap, type GateIO, type Pull } from "./merge-card-question.ts";
+import { githubApi, githubGateIO, mergeQuestionLines, settingsIn, wordRepos, type OpenGap, type GateIO, type Pull } from "./merge-card-question.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
 import { ghThrough } from "./gh.ts";
 import { closingFindings } from "./pr-threads.ts";
@@ -534,11 +534,11 @@ reserved and the minutes since the PR opened, each gap with who accepted it and 
 ready and from ready to now; --json carries it as mergeCard. When the merge needs the user's word, the next line,
 "merge question (thread <id>): ...", is a question the merge-card hook takes for its card: for a gap an agent accepted,
 in mode supervised or auto, for a dream PR, and for the user's "Keep it open", in mode full too, with a "merge hold:" line
-after it. A thread granted mode full itself gets none. A lower layer of the stack that holds a gap gets a line before it, and
+after it. A thread granted mode full itself gets none, unless guards.merge-word-repos lists the repository. A lower layer of the stack that needs its own answer gets a line before it, and
 a question longer than T3 keeps gets a line that says why it waits; once this thread answered "Merge" on the top card, only
 the lower line prints. A "Keep it open" whose time the hook cannot read gets a line that says to fix that time first. The
 question reads the ledger the gate judged plus the pass it just shared, with no hub read after the pass, and it does not read
-settings.json, so a lower layer needs a gate pass even in a repository guards.merge-gate-exempt lists; the merge hook still
+the exempt list, so a lower layer needs a gate pass even in a repository guards.merge-gate-exempt lists; the merge hook still
 reads the live ledger and honors that setting at merge time. A failed GitHub read, or none within 8 seconds, which stops
 the read, prints "merge question: unavailable (<why>)" and leaves the pass as it is; --json leaves the question out. A pass records the gaps that 🤖 decisions accepted, here
 and in the ledger, and the merge-gate hook then holds that head until the user chooses "Merge" on a merge card that
@@ -1524,7 +1524,7 @@ function gateIOOf(context: CommandContext, signal: AbortSignal, events: LedgerEv
     if (found === undefined) throw new Error(`GitHub answered 404 for ${path}`);
     return found;
   };
-  return githubGateIO(context.env, context.knownThreads, api, () => Promise.resolve(events), context.home);
+  return { ...githubGateIO(context.env, context.knownThreads, api, () => Promise.resolve(events), context.home), wordRepos: wordRepos(settingsIn("HEDGE_SETTINGS", context.env.HEDGE_SETTINGS || "{}")) };
 }
 
 const seedOf = (pull: PullRequest): Pull => ({ head: pull.head, base: pull.base, defaultBranch: pull.defaultBranch ?? "", open: pull.state === "open", labels: pull.labels, ...pull.branch ? { branch: pull.branch } : {}, ...pull.author ? { author: pull.author } : {} });

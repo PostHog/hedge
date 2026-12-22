@@ -107,7 +107,7 @@ test("a gate run that throws after a pass at the same head is shared, so another
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
   const mergeThere = async () => {
     writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(ledgerFile(pr.home), "utf8"));
-    return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: undefined }, github });
+    return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: "{}" }, github });
   };
   try {
     expect((await pr.hedge("gate")).code).toBe(0);
@@ -160,7 +160,7 @@ test("a gate run that finds no mode records no failure, so the merge hook still 
     pr.t3.threads = lane;
     expect(events(pr.home).filter((event) => event.type === "gate").map((event) => event.passed)).toEqual([true]);
     writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(ledgerFile(pr.home), "utf8"));
-    for (const home of [pr.home, other]) expect(await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home, env: { HEDGE_SETTINGS: undefined }, github })).toBeUndefined();
+    for (const home of [pr.home, other]) expect(await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home, env: { HEDGE_SETTINGS: "{}" }, github })).toBeUndefined();
   } finally {
     pr.t3.threads = lane;
     rmSync(other, { recursive: true, force: true });
@@ -211,7 +211,7 @@ test("a --wait run without a mode shares its pending failure and keeps it after 
     expect(stopped).toContain("No mode: the T3 lineage of thread thread-1 could not be read (T3 is restarting)");
   } finally { pr.t3.threads = lane; }
   expect(events(pr.home).filter((event) => event.type === "gate" && event.commit === head).at(-1)).toEqual(expect.objectContaining({ passed: false }));
-  const merge = await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined }, github });
+  const merge = await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: "{}" }, github });
   expect(merge?.hookSpecificOutput.permissionDecisionReason).toContain("has not passed at the head of example/product#42");
 });
 
@@ -226,7 +226,7 @@ test("a gate run leaves the last pass standing while it reads T3", async () => {
   const lane = pr.t3.threads;
   const whileT3Reads: unknown[] = [];
   pr.t3.threads = async () => {
-    if (!whileT3Reads.length) whileT3Reads.push(await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: undefined }, github }) ?? "allowed");
+    if (!whileT3Reads.length) whileT3Reads.push(await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: "{}" }, github }) ?? "allowed");
     return lane();
   };
   try { expect((await pr.hedge("gate")).code).toBe(0); } finally { pr.t3.threads = lane; }
@@ -268,7 +268,7 @@ test("a pass another machine shares after --wait starts but before it reads CI a
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
   const mergeThere = async () => {
     writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(ledgerFile(pr.home), "utf8"));
-    return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: undefined }, github });
+    return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: "{}" }, github });
   };
   const start = pr.clock.now.getTime();
   const shared = join(other, "pass-shared");
@@ -299,7 +299,7 @@ test("while --wait waits for CI at a head that passed before, another machine's 
   const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
   const mergeThere = async () => {
     writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(ledgerFile(pr.home), "utf8"));
-    return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: undefined }, github });
+    return mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: other, env: { HEDGE_SETTINGS: "{}" }, github });
   };
   try {
     expect((await pr.hedge("gate")).code).toBe(0);

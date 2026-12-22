@@ -551,6 +551,22 @@ _2026-12-08 · [#654](https://github.com/PostHog/hedge/pull/654) · [60da64a](ht
 - Count the `pull-requests.gateOnCandidate` trial with this command. The
   ledger guard still refuses an agent's own read of the ledger file over SSH.
 
+### Repositories where every merge needs your answer
+
+- `guards.merge-word-repos` lists repositories, as `owner/name` or `owner/*`,
+  where each open pull request of a stack needs your own "Merge" at its
+  current head before an agent enqueues or merges it. No mode, grant or
+  exemption replaces the answer. The list is empty by default. The merge hook
+  refuses when it cannot read the decision ledger or an entry of the list, and
+  when the pull request is not open.
+- In every repository, the merge hook now refuses a merge when the session has
+  no settings and the file that `hedge apply` writes is missing, since the list
+  could be in it.
+- In every repository, the merge hook now refuses when GitHub answers 404 for
+  the pull requests of a base branch, since a layer below could be missing.
+- `hedge proof gate` prints the merge question of each layer in a listed
+  repository in mode full too, lowest first.
+
 ## [2026-12-08]
 
 Visual highlights: [posthog.github.io/hedge/changelog/#2026-12-08](https://posthog.github.io/hedge/changelog/#2026-12-08).

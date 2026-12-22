@@ -149,6 +149,36 @@ test("a thread granted mode full itself prints no merge question", async () => {
   expect(gate.output).not.toContain("merge question");
 });
 
+test("a repository in guards.merge-word-repos prints the merge question in a thread granted mode full, until this thread answered it", async () => {
+  const { pr, head } = await withoutGaps();
+  inMode(pr, "full");
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "guards.merge-word-repos": "example/*" });
+  const asked = `merge question (thread thread-1): ${mergeCardQuestion(ref, head)}`;
+  expect(afterCard((await pr.hedge("gate")).output)).toEqual([asked]);
+  pr.choose("Merge", mergeCardQuestion(ref, head));
+  expect((await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).code).toBe(0);
+  expect(afterCard((await pr.hedge("gate")).output)).toEqual([]);
+  delete pr.env.T3CODE_THREAD_ID;
+  expect((await pr.hedge("gate")).output).toContain(mergeCardQuestion(ref, head));
+});
+
+test("an unanswered lower layer in guards.merge-word-repos prints its question first, also after the top one is answered", async () => {
+  const { pr, head } = await withoutGaps();
+  inMode(pr, "full");
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "guards.merge-word-repos": "example/product" });
+  await stackOnLower(pr);
+  lowerGatePass(pr, [], false);
+  const both = afterCard((await pr.hedge("gate")).output);
+  expect(both).toHaveLength(2);
+  expect(both[0]).toContain(`ask "${mergeCardQuestion(lower, lowerHead)}"`);
+  expect(both[1]).toBe(`merge question (thread thread-1): ${mergeCardQuestion(ref, head)}`);
+  pr.choose("Merge", mergeCardQuestion(ref, head));
+  expect((await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).code).toBe(0);
+  const lowest = afterCard((await pr.hedge("gate")).output);
+  expect(lowest).toHaveLength(1);
+  expect(lowest[0]).toContain(`ask "${mergeCardQuestion(lower, lowerHead)}"`);
+});
+
 test("a dream PR under an inherited mode full still prints the merge question, and a plain PR under it prints none", async () => {
   const { pr, head } = await withoutGaps();
   underInheritedFull(pr);
@@ -168,7 +198,7 @@ test("a stacked PR whose lower layer holds a gap says to ask and record the lowe
   lowerGatePass(pr, ["d-0a1b2c3d"], true);
   const lowerExact = mergeCardQuestion(lower, lowerHead, ["d-0a1b2c3d"]);
   const top = `merge question (thread thread-1): ${mergeCardQuestion(ref, head, [`${id} for prod-shape`])}`;
-  const first = (step: string) => `merge question: first ask the card of each lower layer that holds a gap, alone, and record its answer before you ask this one: ${step}`;
+  const first = (step: string) => `merge question: first ask the card of each lower layer that needs one, alone, and record its answer before you ask this one: ${step}`;
   const gate = await pr.hedge("gate");
   expect(gate.code).toBe(0);
   expect(afterCard(gate.output)).toEqual([first(`ask "${lowerExact}" and record it with \`hedge decision record --mark 👤 --class merge --pr example/product#41 --condition '${lowerHead}: merge card'\``), top]);
@@ -282,7 +312,7 @@ test("once this thread answered Merge on the top card, a lower layer that holds 
   expect((await pr.decide("record", "--mark", "👤", "--class", "merge", "--pr", "example/product#42", "--condition", `${head}: merge card`)).code).toBe(0);
   const gate = await pr.hedge("gate");
   expect(gate.code).toBe(0);
-  expect(afterCard(gate.output)).toEqual([`merge question: first ask the card of each lower layer that holds a gap, alone, and record its answer: ask "${mergeCardQuestion(lower, lowerHead, ["d-0a1b2c3d"])}" and record it with \`hedge decision record --mark 👤 --class merge --pr example/product#41 --condition '${lowerHead}: merge card'\``]);
+  expect(afterCard(gate.output)).toEqual([`merge question: first ask the card of each lower layer that needs one, alone, and record its answer: ask "${mergeCardQuestion(lower, lowerHead, ["d-0a1b2c3d"])}" and record it with \`hedge decision record --mark 👤 --class merge --pr example/product#41 --condition '${lowerHead}: merge card'\``]);
 });
 
 test("a Keep it open whose time the merge hook cannot read prints a blocker, not a card a fresh answer would lift", async () => {
