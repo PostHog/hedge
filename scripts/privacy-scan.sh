@@ -79,14 +79,14 @@ scan_commit() {
   commit=$1
   short=$(git rev-parse --short "$commit" 2>/dev/null) || broken "could not read commit $commit"
   git log -1 --format='%an%n%ae%n%cn%n%ce%n%B' "$commit" >"$work/blobs/message-$commit" 2>/dev/null || broken "could not read commit $short"
-  metadata="$work/blobs/message-$commit"
-  if [ "$commit" = "$test_merge" ]; then
-    sed '2s/.*//' "$metadata" >"$work/test-merge" 2>/dev/null || broken "could not read test merge metadata"
-    metadata="$work/test-merge"
-  fi
-  denied "$metadata" "the author, committer, or message of commit $short"
+  denied "$work/blobs/message-$commit" "the author, committer, or message of commit $short"
   feed "message-$commit" "$work/blobs/message-$commit"
+  scan_tree "$commit" "$short"
+}
 
+scan_tree() {
+  commit=$1
+  short=$2
   git diff-tree -r -m --root --no-renames --no-commit-id --name-only -z "$commit" >"$work/paths" 2>/dev/null || broken "could not list commit $short"
   tr '\0' '\n' <"$work/paths" >"$work/blobs/paths-$commit" 2>/dev/null || broken "could not list commit $short"
   feed "paths-$commit" "$work/blobs/paths-$commit"
@@ -118,15 +118,17 @@ case "$mode" in
     feed text "$work/blobs/text"
     ;;
   *)
-    test_merge=
+    range="$mode..HEAD"
+    merged_tree=
+    [ "$mode" != --all ] || range=HEAD
     if [ "${GITHUB_EVENT_NAME:-}" = pull_request ] && [ -n "${PR_HEAD:-}" ] &&
       [ "$(git log -1 --format='%H %P' HEAD 2>/dev/null)" = "${GITHUB_SHA:-} $mode $PR_HEAD" ]; then
-      test_merge=$GITHUB_SHA
+      range="$mode..$PR_HEAD"
+      merged_tree=$GITHUB_SHA
     fi
-    range="$mode..HEAD"
-    [ "$mode" != --all ] || range=HEAD
     git rev-list --reverse "$range" >"$work/commits" 2>/dev/null || broken "could not list the commits in $range"
     while read -r commit; do scan_commit "$commit"; done <"$work/commits"
+    [ -z "$merged_tree" ] || scan_tree "$merged_tree" "$merged_tree"
     ;;
 esac
 
