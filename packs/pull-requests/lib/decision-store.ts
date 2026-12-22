@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile, appendFile } from "node:fs/promises";
 import { join } from "node:path";
 import { spawnRunner } from "../../../src/adapters/run.ts";
@@ -45,6 +45,15 @@ export function ago(ms: number) {
   return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }
 
+export async function fetchedCopy(home: string) {
+  const path = join(storeDir(home), "fetched");
+  const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return ""; throw error; });
+  const [stamp, ref = branchRef] = text.split("\n");
+  if (ref !== branchRef && !/^refs\/hedge\/[a-f0-9-]{36}$/.test(ref)) throw new LedgerUnavailable("The local decision ledger ref cannot be read.");
+  const time = Date.parse(stamp);
+  return { ref, time: Number.isNaN(time) ? undefined : time };
+}
+
 export function ledgerRepo(context: StoreContext) {
   const now = context.now ?? (() => new Date());
   const repo = join(storeDir(context.home), "repo");
@@ -56,21 +65,23 @@ export function ledgerRepo(context: StoreContext) {
   const fetchedPath = join(storeDir(context.home), "fetched");
 
   async function fetch(timeoutMs: number): Promise<Unfetched | undefined> {
-    const fetched = await git(["fetch", "--quiet", "--no-tags", context.remote, `+${branchRef}:${branchRef}`], timeoutMs);
-    if (fetched.code === 0) return void (await writeFile(fetchedPath, now().toISOString()));
+    const { ref } = await fetchedCopy(context.home);
+    const target = existsSync(join(repo, `${ref}.lock`)) ? `refs/hedge/${crypto.randomUUID()}` : ref;
+    const fetched = await git(["fetch", "--quiet", "--no-tags", context.remote, `+${branchRef}:${target}`], timeoutMs);
+    if (fetched.code === 0) {
+      const temporary = `${fetchedPath}.${crypto.randomUUID()}`;
+      const stamp = now().toISOString();
+      await writeFile(temporary, target === branchRef ? stamp : `${stamp}\n${target}`);
+      await rename(temporary, fetchedPath);
+      return;
+    }
     if (/couldn't find remote ref/i.test(fetched.stderr)) return { missing: true, why: `${withoutCredentials(context.remote)} has no ${ledgerBranch} branch yet: run hedge decision migrate on the hub` };
     return { missing: false, why: `could not fetch ${withoutCredentials(context.remote)}: ${gitError(fetched.stderr)}` };
   }
 
-  async function lastFetched() {
-    const text = await readFile(fetchedPath, "utf8").catch(() => "");
-    const time = Date.parse(text);
-    return Number.isNaN(time) ? undefined : time;
-  }
-
   async function snapshot(): Promise<{ parent?: string; text: string }> {
-    const parsed = await git(["rev-parse", "--verify", "--quiet", branchRef], readDeadline);
-    if (parsed.code === 1 && parsed.stdout.trim() === "") return { text: "" };
+    const { ref } = await fetchedCopy(context.home);
+    const parsed = await git(["rev-parse", "--verify", "--quiet", ref], readDeadline);
     if (parsed.code !== 0) throw new LedgerUnavailable(`The shared decision ledger cannot be read: git rev-parse failed: ${gitError(parsed.stderr)}`);
     const parent = parsed.stdout.trim();
     const blob = await git(["cat-file", "blob", `${parent}:${sharedFile}`], readDeadline);
@@ -93,11 +104,11 @@ export function ledgerRepo(context: StoreContext) {
   async function push(made: string, parent: string | undefined, timeoutMs: number) {
     const pushed = await git(["push", "--quiet", context.remote, `${made}:${branchRef}`], timeoutMs);
     if (pushed.code !== 0) return gitError(pushed.stderr) || `git push exited ${pushed.code}`;
-    await git(["update-ref", branchRef, made, ...(parent ? [parent] : [])], timeoutMs);
+    await git(["update-ref", (await fetchedCopy(context.home)).ref, made, ...(parent ? [parent] : [])], timeoutMs);
     return undefined;
   }
 
-  return { git, fetch, lastFetched, snapshot, must, commit, push };
+  return { git, fetch, snapshot, must, commit, push };
 }
 
 export function gitLedger(context: StoreContext) {
@@ -191,17 +202,25 @@ export function gitLedger(context: StoreContext) {
   });
 
   async function fresh() {
-    const fetched = await repo.lastFetched();
+    const { time: fetched } = await fetchedCopy(context.home);
     const at = now().getTime();
     if (fetched !== undefined && at >= fetched && at - fetched <= freshFor) return;
-    const failed = await repo.fetch(readDeadline);
-    if (!failed) return;
+    const result = await synced(readDeadline, async (until) => {
+      const { time } = await fetchedCopy(context.home);
+      const current = now().getTime();
+      if (time !== undefined && current >= time && current - time <= freshFor && time !== fetched) return { shared: true };
+      const remaining = until - current;
+      if (remaining <= 0) return { shared: false, why: "the deadline passed" };
+      const failure = await repo.fetch(remaining);
+      return failure ? { shared: false, why: failure.why } : { shared: true };
+    });
+    if (result.shared) return;
     const after = now().getTime();
-    if (fetched !== undefined && (at < fetched || after < fetched)) throw new LedgerUnavailable(`The shared decision ledger was last fetched at a time after this machine's clock, so Hedge cannot tell how old its copy is and does not trust it: ${failed.why}.`);
-    if (fetched === undefined) throw new LedgerUnavailable(`The shared decision ledger cannot be read: ${failed.why}. Decisions recorded here stay on this machine until it can.`);
+    if (fetched !== undefined && (at < fetched || after < fetched)) throw new LedgerUnavailable(`The shared decision ledger was last fetched at a time after this machine's clock, so Hedge cannot tell how old its copy is and does not trust it: ${result.why}.`);
+    if (fetched === undefined) throw new LedgerUnavailable(`The shared decision ledger cannot be read: ${result.why}. Decisions recorded here stay on this machine until it can.`);
     const age = Math.max(at, after) - fetched;
-    if (age > staleAfter) throw new LedgerUnavailable(`The shared decision ledger was last fetched ${ago(age)} ago, more than a day, so Hedge does not trust it: ${failed.why}.`);
-    context.notice?.(`Could not fetch the shared decision ledger, so this reads the copy fetched ${ago(age)} ago: ${failed.why}.`);
+    if (age > staleAfter) throw new LedgerUnavailable(`The shared decision ledger was last fetched ${ago(age)} ago, more than a day, so Hedge does not trust it: ${result.why}.`);
+    context.notice?.(`Could not fetch the shared decision ledger, so this reads the copy fetched ${ago(age)} ago: ${result.why}.`);
   }
 
   async function view() {

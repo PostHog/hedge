@@ -39,7 +39,7 @@ async function world() {
   };
   writeFileSync(join(profile, "hedge.json"), JSON.stringify({ hub: "hub" }));
   const env: Record<string, string | undefined> = {
-    ...gitEnv, PATH: `${bin}:${process.env.PATH}`, GIT_SSH_COMMAND: ssh, GIT_SSH_VARIANT: "simple", GIT_ALLOW_PROTOCOL: "file:ssh",
+    ...gitEnv, HOME: root, PATH: `${bin}:${process.env.PATH}`, GIT_SSH_COMMAND: ssh, GIT_SSH_VARIANT: "simple", GIT_ALLOW_PROTOCOL: "file:ssh",
     HEDGE_PROFILE_DIR: profile, HEDGE_SETTINGS: JSON.stringify({ "hub.alias": "hub" }),
   };
   const git = async (cwd: string, ...args: string[]) => {
@@ -463,6 +463,54 @@ test.each([
 
   expect(failure).toContain("could not fetch https://127.0.0.1:9/example/profile.git");
   for (const fragment of fragments) expect(`${failure} ${appended.shared ? "" : appended.why}`).not.toContain(fragment);
+});
+
+async function lockedCopy() {
+  const shared = await world();
+  legacy(shared.hub.home, "");
+  await shared.migrate();
+  const node = shared.machine("node");
+  await node.ledger.read();
+  await shared.hub.ledger.append(gate(1, "hub"));
+  const repo = join(node.home, ".local/state/hedge/decisions/repo");
+  const ref = "refs/heads/hedge-decisions";
+  const before = await shared.git(repo, "rev-parse", ref);
+  const holder = Bun.spawn([realGit, "-C", repo, "update-ref", "--stdin"], { env: shared.env, stdin: "pipe", stdout: "pipe" });
+  holder.stdin.write(`verify ${ref} ${before}\nprepare\n`);
+  await holder.stdin.flush();
+  const prepared = await holder.stdout.getReader().read();
+  expect(new TextDecoder().decode(prepared.value)).toBe("prepare: ok\n");
+  return { shared, node, holder, lock: join(repo, `${ref}.lock`) };
+}
+
+test("a ref lock left by a killed Git writer does not block a fresh merge check or a queued decision", async () => {
+  const { shared, node, holder, lock } = await lockedCopy();
+  holder.kill("SIGKILL");
+  await holder.exited;
+  expect(statSync(lock).size).toBe(0);
+
+  expect(await sharedEvents(node.home, shared.env)).toEqual([gate(1, "hub")]);
+  expect(await node.ledger.append(gate(2))).toEqual({ shared: true });
+  expect(await shared.branch()).toBe(`${line(gate(1, "hub"))}\n${line(gate(2))}\n`);
+  shared.unreachable();
+  await expect(sharedEvents(node.home, shared.env)).rejects.toThrow("needs a fresh fetch");
+});
+
+test("a refresh leaves a live Git writer's ref lock in place and keeps its new copy after the writer commits", async () => {
+  const { shared, node, holder, lock } = await lockedCopy();
+  try {
+    const original = statSync(lock);
+    shared.clock.at += 31_000;
+    expect(await node.ledger.read()).toEqual([gate(1, "hub")]);
+    expect(statSync(lock).ino).toBe(original.ino);
+    holder.stdin.write("commit\n");
+    holder.stdin.end();
+    expect(await holder.exited).toBe(0);
+    expect(existsSync(lock)).toBe(false);
+    expect(await shared.machine("node").ledger.read()).toEqual([gate(1, "hub")]);
+  } finally {
+    holder.kill();
+  }
 });
 
 test("the merge gate reads the branch from a fresh fetch, and refuses a failed fetch and lines this machine has not shared", async () => {
