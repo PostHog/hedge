@@ -889,7 +889,7 @@ async function reserveHedgeReview(options: Map<string, string>, head: ProofIdent
   return reserveRound(options, head, context, "hedge", async () => level, meta);
 }
 
-const onHistoryOf = (head: ProofIdentity, run: Run) => (commit: string) => commit === head.commit || run(["git", "merge-base", "--is-ancestor", commit, head.commit]).code === 0;
+const onHistoryOf = (head: ProofIdentity, run: Run) => (commit: string, tip = head.commit) => commit === tip || run(["git", "merge-base", "--is-ancestor", commit, tip]).code === 0;
 
 function requireCheckoutOfPull(options: Map<string, string>, head: ProofIdentity, run: Run) {
   if (options.has("--commit")) return;

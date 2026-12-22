@@ -359,7 +359,7 @@ export const stopOption = "Stop here";
 export type CapturedBy = "hedge" | "author";
 export type DecisionMark = Pick<Decision, "mark" | "id">;
 export type DropRead = (directory: string) => Promise<boolean>;
-export type OnHistory = (commit: string) => boolean;
+export type OnHistory = (commit: string, tip?: string) => boolean;
 export type ReviewRequest = { checkCouncil?: Permit["checkCouncil"]; external?: Permit["external"]; pullHead?: PullHead; panel?: boolean; prAdded?: number; antiOverengineering?: true; beforeReserve?: () => Promise<void>; dropUnanswered?: DropRead; onHistory?: OnHistory; mode?: () => Promise<Mode>; opening?: () => Promise<boolean>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; limits: ReadLimits; pin?: Pin; pinNow?: () => Promise<Pin>; cleanBaseMerge?: CleanBaseMerge; baseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; sameTree?: SameTree; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: (start: string) => boolean; firstFinalRead?: () => Promise<void>; lastRead?: () => Promise<void> };
 export type Reserved = { round: number | "final"; id: string; directory: string; from?: string; pastBudget?: true };
 type Permit = { checkCouncil?: (evidence: string) => Promise<void>; external?: (base: string) => Promise<string[] | undefined>; limits: ReadLimits; mode?: () => Promise<Mode>; lastRead?: () => Promise<void> };
@@ -400,6 +400,8 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     const unfinished = (await Promise.all(names.map(async (name) => !saved.includes(name) || await panelOutcome(join(reviews, name)) === "unfinished"))).some(Boolean);
     const belowConflict = carryBelowConflict(walk, baseMerge, identity.commit);
     const conflictRead = belowConflict.carried && onHistory?.(base) !== false;
+    const stoppedAt = onHistory?.(base) ? belowConflict.stoppedAt : undefined;
+    const unread = stoppedAt && !finished.some((review) => onHistory!(stoppedAt, review.commit)) ? stoppedAt : undefined;
     const carriedNote = carried ? `HEAD needs no final read: ${carried.quiet.length ? `final read carried from ${short(carried.from)}: ${quietReason(carried.kinds)}. hedge proof gate counts the carry.` : `hedge proof gate carries the review of ${short(carried.from)} across ${carried.merges.length} clean merge(s) of the base.`}` : "";
     const readFrom = from ?? base;
     if (emptyRange?.(readFrom)) throw new Error(nothingToRead(readFrom, carried));
@@ -408,7 +410,7 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     if (!finished.some(({ name }) => name.startsWith(finalReadPrefix))) await firstFinalRead?.();
     const read = base === starts[1]?.commit ? starts[1] : latest;
     const closing = () => closingRead(home, identity, read.name, capturedBy === "hedge" && !stamping.panel && base === read.commit && readFrom === base && !!onHistory?.(base), permit.external);
-    return { ...await permitReview(identity, { spent, stop: { ...fixesUnread(permit.limits, (latestOnHistory || latest).commit), ...belowConflict.unread && latestOnHistory === latest ? { note: paidConflictRead(belowConflict.unread) } : {} }, counts: !conflictRead, decision, permit, closing }), ...conflictRead ? { conflictRead: true as const } : {}, from: readFrom };
+    return { ...await permitReview(identity, { spent, stop: { ...fixesUnread(permit.limits, (latestOnHistory || latest).commit), ...unread ? { note: paidConflictRead(unread) } : {} }, counts: !conflictRead, decision, permit, closing }), ...conflictRead ? { conflictRead: true as const } : {}, from: readFrom };
   };
   return reserveWeighed(reviews, lockBudget, snapshot, permitRead, async ({ dropping }, { conflictRead, pastBudget, closing, council, from: readFrom }) => {
     await requireSamePin(identity, stamping.pin, stamping.pinNow);
@@ -1265,13 +1267,13 @@ function walkToReview(start: string, reviewed: Set<string>, cleanBaseMerge: Clea
 
 type GateWalk = (start: string, cancelledAbove?: Map<string, string>) => CarriedFrom | StoppedAt;
 
-function carryBelowConflict(walk: GateWalk, baseMerge: CleanBaseMerge, start: string): { carried: boolean; unread?: string } {
+function carryBelowConflict(walk: GateWalk, baseMerge: CleanBaseMerge, start: string): { carried: boolean; stoppedAt?: string } {
   let found = walk(start);
   let crossed = false;
   while (!isCarried(found)) {
     const { stoppedAt, belowRead, cancelled } = found;
     const below = stoppedAt && !belowRead ? baseMerge(stoppedAt) : undefined;
-    if (!below) return { carried: false, unread: crossed && !belowRead ? stoppedAt : undefined };
+    if (!below) return { carried: false, stoppedAt: crossed ? stoppedAt : undefined };
     crossed = true;
     found = walk(below, cancelled);
   }

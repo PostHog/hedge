@@ -246,6 +246,11 @@ test.each<[string, Step[], Step, number]>([
   expect(await readIsFree(fixture("hedge-conflict-read-"), [...restore, ...steps(step, limit + 1), ...above], restored)).toBe(false);
 });
 
+test("a conflict merge gets its free read up to the gate's carry limit of test-only commits above it", async () => {
+  expect(await readIsFree(fixture("hedge-conflict-read-"), ["conflict merge", ...steps("test-only", carryLimits.quiet)])).toBe(true);
+  expect(await readIsFree(fixture("hedge-conflict-read-"), ["conflict merge", ...steps("test-only", carryLimits.quiet + 1)])).toBe(false);
+});
+
 test("only a merge of the base that conflicted counts as a conflict merge", async () => {
   const { pr } = await reviewedPullRequest();
   const identity = { repository: "example/product", pr: 42, commit: await head(pr) };
@@ -258,6 +263,15 @@ test("only a merge of the base that conflicted counts as a conflict merge", asyn
   const parentOf = cleanBaseMerge(identity, run, true, () => ({ base: "main" }) as never);
 
   expect([parentOf(clean), parentOf(conflict)]).toEqual([undefined, clean]);
+});
+
+test("at the cap, a refusal after a reset names the commit that neither the dropped read nor another one covered", async () => {
+  const { pr, panel } = await spentPullRequest();
+  await pr.git("reset", "-q", "--hard", panel);
+  const unread = await pr.commit("feature.ts", "greet by surname\n");
+  await mergeWithConflict(pr, "note");
+
+  expect(await refusal(finalRead(pr, panel))).toContain(unreadBelow(unread));
 });
 
 test("at the cap, a refusal after a reset does not call a commit unread that the dropped read covered", async () => {
