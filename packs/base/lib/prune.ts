@@ -51,9 +51,11 @@ type IdleLimits = Pick<PruneOptions, "now" | "minIdleHours" | "unownedIdleHours"
 const owned = (facts: Facts) => Boolean(facts.thread) || facts.agent || facts.stateUnknown;
 const idleWindow = (facts: Facts, options: IdleLimits) => owned(facts) ? options.minIdleHours : options.unownedIdleHours;
 
+const prunedCopies = (path: string) => `refs/hedge/pruned/${basename(path)}`;
+
 export function decide(facts: Facts, options: IdleLimits & Pick<PruneOptions, "agentIdleHours">): Verdict {
   const keep = (reason: string) => ({ path: facts.path, remove: false, reason });
-  const remove = (reason: string) => ({ path: facts.path, remove: true, reason: facts.dirty ? `${reason}; drops lockfile and tool output changes` : reason });
+  const remove = (reason: string) => ({ path: facts.path, remove: true, reason: facts.dirty ? `${reason}; its lockfile changes stay under ${prunedCopies(facts.path)}` : reason });
   const idle = (options.now - facts.lastActivity) / hour;
   const closed = facts.thread && closedAs(facts.thread);
   if (facts.kind === "main") return keep("primary checkout");
@@ -85,7 +87,7 @@ export function evictable(facts: Facts, options: IdleLimits): boolean {
   return facts.kind === "worktree" && !facts.inUse && !facts.dirty && facts.unreferenced === 0 && !busy && !facts.thread?.pending && idle >= idleWindow(facts, options);
 }
 
-const installLockfiles = new Set(["pnpm-lock.yaml", "bun.lock", "bun.lockb"]);
+const installLockfiles = new Set(["pnpm-lock.yaml", "bun.lock", "bun.lockb", "Cargo.lock"]);
 const toolOutput = ["convex/_generated/", ".coherence/runs/", ".preview-sandbox/"];
 const inToolOutput = (path: string) => toolOutput.some((directory) => path.startsWith(directory) || path.includes(`/${directory}`));
 
@@ -389,12 +391,20 @@ function inspect(path: string, processes: Processes, branches: Map<string, strin
 
 const makeWritable = (path: string) => { run(["find", path, "-xdev", "-type", "d", "!", "-perm", "-u+w", "-exec", "chmod", "u+w", "{}", "+"], undefined, 600_000); };
 
+function copyChanges(path: string): boolean {
+  const copy = git(path, "stash", "create");
+  return copy.ok && (!copy.out || git(path, "update-ref", `${prunedCopies(path)}/${copy.out}`, copy.out).ok);
+}
+
 function removeIfDecided(facts: Facts, verdict: Verdict, options: PruneOptions, decideNow: (state: T3State) => Verdict): Verdict {
   if (!verdict.remove || options.dryRun) return verdict;
   const failed = (error: string) => ({ ...verdict, remove: false, reason: `removal failed: ${error}` });
   if (inside(facts.path, processDirectories())) return { ...verdict, remove: false, reason: "a process started inside it" };
   (options.makeWritable ?? makeWritable)(facts.path);
-  if (facts.kind === "worktree" && facts.dirty && !uncommitted(facts.path).disposable) return failed("new uncommitted changes");
+  if (facts.kind === "worktree" && facts.dirty) {
+    if (!uncommitted(facts.path).disposable) return failed("new uncommitted changes");
+    if (!copyChanges(facts.path)) return failed("no copy of its uncommitted changes");
+  }
   const decided = decideNow(readState(options.statePath));
   if (!decided.remove) return decided;
   if (facts.kind !== "worktree") return run(removeTreeCommand(facts.path), undefined, 600_000).ok ? decided : failed("rm failed");
