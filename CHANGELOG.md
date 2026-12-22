@@ -25,6 +25,17 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 - A `v*` tag starts a stable release, which waits for an approval in Slack.
   Releases stay turned off until the first one is ready.
 
+### Coding standards leave more to the agent
+
+- Agents may write a short comment for a reason the code cannot show.
+- Tests through the entry point a caller uses are a preference. Reviewers no
+  longer list tests to rewrite in a `TESTS:` block. They note a test that
+  cannot catch a real bug as a minor, which needs no answer. Hedge still reads
+  the block in reviews that already have one.
+- Panel reviewers count style only when it breaks a rule of the repository.
+- `hedge decisions` prints only the decisions table, without the
+  "Involvement" line.
+
 ### Anti-Overengineering context, `fresh-eyes` routing, and `gpt-6.3-astra` pricing
 
 - The Anti-Overengineering review lens now receives the pull request context
