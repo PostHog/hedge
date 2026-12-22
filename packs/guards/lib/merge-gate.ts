@@ -467,17 +467,18 @@ async function askSteps(targets: MergeTarget[], { io, events, decisions, skips, 
     const topNeeds = gaps.length > 0 || (target.direct ? (await directNeed(top, (await io.pull(top.repository, top.pr))!, io, events, decisions)).card : await rowNeed(decisions, top, io) !== undefined);
     needed.push(...[...lower.filter(({ queueOnly }) => !target.direct || !queueOnly).toReversed(), ...topNeeds ? [{ layer: top, gaps }] : []].filter(({ layer }) => !hasRow(needed.map((one) => one.layer), layer)));
   }
-  const holds = needed.flatMap(({ layer }) => {
-    const need = cardNeed(decisions, layer, io.thread);
-    return "hold" in need ? [holdText(need, layer, person)] : [];
+  const rows = cardRows(decisions, needed);
+  const holds = rows.flatMap((row) => {
+    const need = cardNeed(decisions, row.layer, io.thread);
+    return "hold" in need ? [holdText(need, row, person)] : [];
   });
-  return [...holds, cardSteps(cardRows(decisions, needed), person)].join(" ");
+  return holds.length ? holds.join(" ") : cardSteps(rows, person);
 }
 
-function holdText(need: Extract<AnswerNeed, { hold: string }>, layer: Layer, person: string) {
+function holdText(need: Extract<AnswerNeed, { hold: string }>, { layer, question }: CardRow, person: string) {
   const ref = `${layer.repository}#${layer.pr}`;
   return need.why === "unread-hold" ? `${person}'s "${keepOpenChoice}" for ${ref} (${need.hold}) has a time the hook cannot read, so no merge card counts as newer. Fix its time in the decision ledger, then ask again.`
-    : `${person} chose "${keepOpenChoice}" for ${ref} (${need.hold}). Ask ${person} what should change before you ask its card again. Only their newer "${mergeCardChoice}" on a merge card at its head, asked in this thread, lifts that.`;
+    : `${person} chose "${keepOpenChoice}" for ${ref} (${need.hold}). Ask ${person} what should change before you ask its card again. Only their newer "${mergeCardChoice}" on a merge card at its head, asked in this thread, lifts that: ask "${question}" with the options "${mergeCardChoice}" and "${keepOpenChoice}", and record their answer, either one, with ${recordCommand(layer)}.`;
 }
 
 const listedText = (person: string) => `${wordReposSetting} lists that repository, so each open PR of the stack merges or enters the queue only on ${person}'s own "${mergeCardChoice}" at its current head. No mode or grant replaces it.`;

@@ -194,6 +194,9 @@ test("a lower layer the user kept open asks for what should change, and only a r
   expect(reversed).not.toContain(lowerExact);
   const merge = (await mergeGate(enqueue, { ...where(kept), intent }))?.hookSpecificOutput.permissionDecisionReason;
   expect(merge).toContain('the user chose "Keep it open" for example/product#8 (c-low-12). Ask the user what should change before you ask its card again.');
+  expect(merge).toContain(`ask "${lowerExact}"`);
+  expect(merge).not.toContain("already answered");
+  expect(merge).not.toContain("Ask one card");
 });
 
 test("every refusal of the merge hook names the exact question of each layer that needs one, and the card hook takes that card", async () => {
