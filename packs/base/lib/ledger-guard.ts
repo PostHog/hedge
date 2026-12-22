@@ -1115,7 +1115,7 @@ const fixedEnding = /^[\w./@,:+=%-]*[\w@,:+=%-]$/;
 function braceMayName(raw: string): boolean {
   const ending = raw.slice(raw.lastIndexOf("}") + 1).toLowerCase();
   if (expansion.test(raw) || !fixedEnding.test(ending)) return true;
-  return braceEntries.some((name) => ending.includes("/") ? name === basename(ending) : name.endsWith(ending));
+  return braceEntries.some((name) => name === basename(ending) || name.endsWith(ending));
 }
 
 function mayName(raw: string, text: string, names: string[], globOpts: GlobOptions): boolean {

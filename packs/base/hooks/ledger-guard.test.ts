@@ -229,7 +229,7 @@ describe("the Base ledger guard on shell calls", () => {
     "bun {src/cli,x}.ts/.. $S < row.json",
     "bun {src/[,/}c]li.ts $S < row.json",
     "bun {src/a[,/}{c],d}li.ts $S < row.json",
-    "bun {src,x}/lib/../cli.ts $S < row.json",
+    "bun {src,x}/CLI.TS $S < row.json",
     "bun {src/cli.ts,x}/. $S < row.json",
     "bun {src/cli,x.png}.{ts,js} $S < row.json",
     "C='src/cli.ts source'; bun $C{a,b}.png $S < row.json",
