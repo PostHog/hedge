@@ -851,7 +851,7 @@ function writesLedgerAt(command: Command, cwd: string, home: string, state: Reso
   if (reads(command, shadowed) || changesFolder.has(name)) return false;
   // A directory destination can leave the file name implicit, including in -tDIR.
   const protectedPath = (arg: string) => stateHolder.test(arg) || isLedgerPath(located(arg, base, home), home, state);
-  if (command.chdir && protectedPath(command.chdir)) return true;
+  if (protectedPath(command.chdir ?? "")) return true;
   for (const arg of command.args) {
     if (protectedPath(arg)) return true;
     const equals = arg.indexOf("=");

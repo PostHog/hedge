@@ -80,6 +80,13 @@ describe("the Base ledger guard on shell calls", () => {
     expect(await refusalOf(bash("ls ~/linked"), "codex", home)).toBeUndefined();
   });
 
+  test("the working directory stays protected when a writer names no destination", async () => {
+    const { home } = homeWithState();
+    for (const folder of ["decisions", "slack-started"]) {
+      expect(await refusalOf(bash(`cd "$XDG_STATE_HOME/hedge" && cd ${folder} && make`), "codex", home)).toContain(blocksCommand);
+    }
+  });
+
   test("only Hedge writes Slack launch records", async () => {
     const { home, state } = homeWithState();
     expect(await refusalOf(call("Write", { file_path: join(state, "slack-started/threads/a") }), "claude", home)).toBeDefined();
