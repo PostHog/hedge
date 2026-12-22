@@ -295,12 +295,18 @@ async function permitReview(identity: ProofIdentity, { spent, stop, counts, deci
 }
 
 const correctionStep = (base: string) => `Commit one correction on top of this patch and rerun hedge proof review --scope final --base ${base} before pushing.`;
-const concreteHold = (answer: string) => /^HOLD(?:\s+|:\s*)[\s\S]*[\p{L}\p{N}]/u.test(answer) && !/\bVERIFIED\b/.test(answer);
+const oldFailureLimit = 1500;
+
+function concreteHold(answer: string) {
+  const reason = /^HOLD(?:\s+|:\s*)([\s\S]+)$/.exec(answer)?.[1];
+  return !!reason && /[\p{L}\p{N}]/u.test(reason) && !/^\s*(?:HOLD|VERIFIED)\b/m.test(reason);
+}
 
 export function closingFailure(model: string, reason: string, council: Council, base: string) {
   const correctable = !council.correction && !council.approved?.length && concreteHold(reason);
   const next = correctable ? correctionStep(base) : closingStop(council.mode);
-  return `Closing read spent. ${model} did not verify the fix: ${reason}. ${next}`;
+  const feedback = correctable ? reason : reason.slice(0, oldFailureLimit);
+  return `Closing read spent. ${model} did not verify the fix: ${feedback}. ${next}`;
 }
 
 async function firstHold(directory: string, round: Reservation, mode: Council["mode"]) {
@@ -314,6 +320,7 @@ async function firstHold(directory: string, round: Reservation, mode: Council["m
     const suffix = ". " + next;
     if (!lastFailure.endsWith(suffix)) continue;
     const reason = lastFailure.slice(prefix.length, -suffix.length);
+    if (next === closingStop(mode) && reason.length >= oldFailureLimit) return;
     if (concreteHold(reason)) return `On ${round.commit}, ${reviewer} replied: ${reason}`;
   }
 }
@@ -331,7 +338,7 @@ async function closingRead(home: string, identity: ProofIdentity, read: Finished
     const spent = { stop: "this PR's one closing read is spent" };
     const { directory, round } = attempts[0]!;
     if (attempts.length !== 1 || !round || !sha.test(round.commit) || !corrected(round.commit) ||
-        round.round !== "final" || round.base !== read.commit || round.from !== round.base || round.repository !== identity.repository || round.pr !== identity.pr ||
+        round.round !== "final" || round.base !== read.commit || round.from !== round.base || round.repository?.toLowerCase() !== identity.repository.toLowerCase() || round.pr !== identity.pr ||
         dirname(directory) !== join(pullRequestDirectory(home, identity), "reviews")) return spent;
     const correction = await firstHold(directory, round, mode);
     if (!correction) return spent;

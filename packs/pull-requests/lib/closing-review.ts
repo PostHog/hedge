@@ -80,7 +80,7 @@ ${await closingInput(directory, diff, evidence)}`;
     if (!answer.ok) return { ...answer, cause: redactSecrets(answer.cause) };
     const test = /^VERIFIED ([^\r\n]+)$/.exec(answer.text.trim())?.[1];
     if (!test || !changes.some((file) => file.path === test && regressionTest(file))) {
-      const reason = redactSecrets(answer.text).slice(0, 1500);
+      const reason = redactSecrets(answer.text);
       const failure = closingFailure(answer.model, reason, { ...council, approved }, base);
       await saveVotes(failure);
       await storeCapturedFindings(directory, head, roundId(id), failure, answer.model);

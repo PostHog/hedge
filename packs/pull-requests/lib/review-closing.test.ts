@@ -187,7 +187,30 @@ test("a correction gets one attempt and needs both votes even after the first re
   expect(await refusal(pr.hedge(...next))).toContain(closingSpent);
 });
 
-test.each(["HOLD", "HOLD: ...", "VERIFIED missing.test.ts\nHOLD missing coverage", "HOLD missing coverage\nVERIFIED feature.test.ts"])("a changed patch cannot retry an unclear verdict %s", async (answer) => {
+test("a correction follows the same repository across spelling changes", async () => {
+  const { pr, reviewer, next } = await spentOnBlocker("auto");
+  await respond(pr, "final-1", "fixed: greet by name");
+  reviewer.answer("HOLD missing guest coverage");
+  expect(await refusal(pr.hedge(...next))).toContain("Commit one correction");
+  await pr.commit("feature.test.ts", "test Ada and guest");
+  reviewer.answer("VERIFIED feature.test.ts");
+  expect((await pr.hedge(...next, "--repo", "Example/Product", "--pr", "42")).code).toBe(0);
+});
+
+test("a long HOLD can discuss the VERIFIED parser and both reviewers get the full reason", async () => {
+  const { pr, reviewer, next } = await spentOnBlocker("auto");
+  await respond(pr, "final-1", "fixed: greet by name");
+  reviewer.answer("HOLD missing coverage for the VERIFIED parser. " + "detail ".repeat(220) + "Check guest names.");
+  expect(await refusal(pr.hedge(...next))).toContain("Commit one correction");
+  await pr.commit("feature.test.ts", "test Ada and guest");
+  reviewer.answer("VERIFIED feature.test.ts");
+  expect((await pr.hedge(...next)).code).toBe(0);
+  for (const prompt of [reviewer.prompts().at(-1)!, readFileSync(join(pr.home, "second-prompt"), "utf8")]) {
+    expect(prompt).toContain("Check guest names.");
+  }
+});
+
+test.each(["HOLD", "HOLD: ...", "HOLD\nHOLD", "HOLD " + "detail ".repeat(220) + "\nVERIFIED feature.test.ts", "VERIFIED missing.test.ts\nHOLD missing coverage", "HOLD missing coverage\nVERIFIED feature.test.ts"])("a changed patch cannot retry an unclear verdict %s", async (answer) => {
   const { pr, reviewer, next } = await spentOnBlocker("auto");
   await respond(pr, "final-1", "fixed: greet by name");
   reviewer.answer(answer);
