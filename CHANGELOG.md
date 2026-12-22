@@ -34,6 +34,16 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   the review rows.
 - `hedge cost report` now includes list-price weights for `gpt-6.3-astra`.
 
+### A wait on CI that T3 will not announce
+
+- T3 tells a thread about passed checks once per commit. A rerun at the same
+  commit, such as after an edit of the pull request description, passes in
+  silence. A thread that ended its turn to wait on that rerun stayed idle,
+  though its checks were green.
+- With the question guard on, Hedge now sends such a turn back once and names
+  the command that waits for the checks. A wait on a review, a merge or a
+  first run of the checks ends the turn as before.
+
 ### Hedge counts the user's answer once
 
 - A merge, gap, round or level card counts when its question is the question
@@ -93,6 +103,19 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   the changed hunks cannot be read, the live-run says so instead.
 - While the pull request owes no live-run, such a hunk needs the sweep like
   any other. With no entry for a repository, nothing changes.
+
+### A one-time check that found no room still runs
+
+- A one-time scheduled task whose checkout setup stops with exit code 75, as
+  `hedge disk --start` does below its floor, no longer goes missing. T3 marks
+  such a task as failed and never runs it again. With provider recovery on,
+  `hedge recover` starts it once the machine has room for new threads.
+- Hedge starts one check per sweep, tries each at most four times, and starts
+  none more than 24 hours after its planned time. It never starts a paused or
+  deleted task, a repeating task, a task that ran again since, or a thread
+  that is settled, snoozed, archived or stopped.
+- After an hour without a start, one alert thread names the check, its
+  planned time and the disk space.
 
 ### Base turns on Guards
 

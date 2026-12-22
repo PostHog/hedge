@@ -47,3 +47,13 @@ Once a review is pending, watch the PR. When approval arrives, verify the
 independent GitHub approval on the current head, required checks, resolved
 threads and Hedge gates. If authorized, squash with that SHA as the expected
 head. If the head moves, check the new head again.
+
+## Release gate
+
+A person approves each stable release on a card in Slack.
+
+- [release.yml](release.yml) sets who can approve and the Slack channel.
+  `self_approve` lets any approver approve, also the person who started the
+  release.
+- The approvers are the owners of `.github/workflows/release.yml` in
+  [owners.yaml](../owners.yaml).

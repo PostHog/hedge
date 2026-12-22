@@ -141,9 +141,9 @@ class T3Rpc {
     try { decoded = JSON.parse(raw); } catch { return; }
     for (const value of Array.isArray(decoded) ? decoded : [decoded]) {
       if (!value || typeof value !== "object") continue;
-      const message = value as { _tag?: string; requestId?: string; exit?: { _tag: string; value?: unknown; cause?: unknown } };
+      const message = value as { _tag?: string; requestId?: string; values?: unknown[]; exit?: { _tag: string; value?: unknown; cause?: unknown } };
       if (message._tag === "Ping") this.socket.send(JSON.stringify({ _tag: "Pong" }));
-      if (message._tag === "Chunk") this.socket.send(JSON.stringify({ _tag: "Ack", requestId: String(message.requestId) }));
+      if (message._tag === "Chunk") this.takeFirstValue(String(message.requestId), message.values?.[0]);
       if (message._tag === "Exit") {
         const pending = this.pending.get(String(message.requestId));
         this.pending.delete(String(message.requestId));
@@ -152,6 +152,12 @@ class T3Rpc {
       }
       if (message._tag === "Defect" || message._tag === "ClientProtocolError") this.rejectPending("T3 RPC protocol failed");
     }
+  }
+
+  private takeFirstValue(requestId: string, value: unknown): void {
+    this.socket.send(JSON.stringify({ _tag: "Interrupt", requestId, interruptors: [] }));
+    this.pending.get(requestId)?.resolve(value);
+    this.pending.delete(requestId);
   }
 
   private rejectPending(message: string): void {
