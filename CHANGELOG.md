@@ -574,6 +574,8 @@ _2026-12-08 · [#654](https://github.com/PostHog/hedge/pull/654) · [60da64a](ht
   unless it has turned critical, a person objects, or a proof gap came up
   that you have not seen. A pull request that a bot or another person
   opened needs your word by name, in every mode.
+  The merge hook cannot read a typed "ship it" yet, so it can still make the
+  agent ask you on a card.
 - In mode auto, agents no longer build an explainer before every merge card.
   In mode full, the council gives one round of advice without scores, and the
   final report is short.
