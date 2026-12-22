@@ -535,7 +535,7 @@ ready and from ready to now; --json carries it as mergeCard. When the merge need
 "merge question (thread <id>): ...", is a question the merge-card hook takes for its card: for a gap an agent accepted,
 in mode supervised or auto, for a dream PR, and for the user's "Keep it open", in mode full too, with a "merge hold:" line
 after it. A thread granted mode full itself gets none, unless guards.merge-word-repos lists the repository or the PR is not by this machine's GitHub login.
-A "ship it" that the user typed in the thread also replaces the question while the merge-gate hook counts it. When lower layers of the stack
+A "ship it" that the user typed in the thread also replaces the question while the merge-gate hook counts it or waits only for a check or a review. When lower layers of the stack
 need an answer too, the line starts "merge questions" and names one card with the exact question of each layer that needs one, lowest
 first; the hook takes that card, and each answer counts only for its own PR and head. A lower layer kept open gets a line that says to
 ask what should change first, and a question longer than T3 keeps gets a line that says why it waits. A "Keep it open" whose time the hook cannot read gets a line that says to fix that time first. The

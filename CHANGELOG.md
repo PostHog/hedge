@@ -13,10 +13,13 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   survives later pushes. A Slack message, an agent's message or quoted text
   never counts.
 - The message can name pull requests, as `ship it owner/repo#n`. Without a
-  name it counts only while the thread links one open pull request.
-- It stops counting after a newer "Keep it open" or a message that takes it
-  back, while a reviewer requests changes, after an agent accepts a proof gap
-  that you have not seen, and when the pull request becomes critical.
+  name it counts only while the thread links one open pull request and the
+  message you answer names no other one.
+- Any newer message or answer from you in that thread ends it, except another
+  "ship it" or a "Merge". So does an accepted proof gap that you have not seen,
+  or a pull request that becomes critical.
+- While a review or a check is missing, or a reviewer requests changes, the
+  agent waits and asks you nothing.
 - A pull request that a bot or another person opened now merges or enters the
   queue only on your word that names it, in every mode and every repository.
 

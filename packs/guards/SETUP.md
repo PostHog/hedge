@@ -45,12 +45,16 @@ Elsewhere, a direct merge that needs the person's word also takes a "ship it"
 that they type in the T3 thread that merges. A Slack message, an agent's
 message and quoted text never count. The message can name PRs, as
 `ship it owner/repo#n`. Without a name it counts only while the thread links
-one open PR. It survives later pushes. The merge waits while a required check
-is not green (any check, when the repository requires none), while a required
-review is missing and while a reviewer requests changes. The message stops
-counting after a newer "Keep it open" or a message that takes it back, when an
-agent accepts a proof gap that no card showed, and when the PR is graded
-critical and was not when they typed it.
+one open PR and the message they answer names no other. A dream PR must be
+named. It survives later pushes. The merge waits, and asks for no card, while a
+required check is not green (any check, when the repository requires none),
+while a required review is missing and while a reviewer requests changes.
+
+Any newer message or answer from the person in that thread ends it, except
+another "ship it", a "Merge", or an answer on a card about another PR. It also
+stops counting after a newer "Keep it open", when an agent accepts a proof gap
+that no card showed, and when the PR is graded critical and was not when they
+typed it.
 
 A PR that a bot or another person opened, or whose author GitHub does not
 show, merges or enters the queue only on the person's word that names it: a

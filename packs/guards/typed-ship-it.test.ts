@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../src/testing/git.ts";
 import { recordSlackStart } from "../base/lib/slack-started.ts";
 import { ledgerPath, localLedger, mergeCardQuestion, type LedgerEvent } from "../pull-requests/lib/decision-ledger.ts";
-import { githubApi, githubGateIO, type GithubApi } from "../pull-requests/lib/merge-card-question.ts";
+import { githubApi, githubGateIO, mergeQuestionLines, type GithubApi } from "../pull-requests/lib/merge-card-question.ts";
 import type { ShellThread } from "../../src/integrations/t3/index.ts";
+import type { CiResult } from "../pull-requests/lib/proof.ts";
 import type { ThreadWord } from "../pull-requests/lib/proof-answers.ts";
 import raw from "../pull-requests/lib/fixtures/pr-facts.json";
 import { mergeGate, slackMergeGate } from "./hooks/merge-gate.ts";
@@ -21,11 +22,10 @@ const lowerHead = "b".repeat(40);
 const older = "c".repeat(40);
 const at = (hour: number, minute = 0) => `2026-11-16T${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}:00Z`;
 
-type Check = { checkSuite?: object; name?: string; context?: string; conclusion?: string | null; state?: string; startedAt?: string | null; isRequired: boolean };
-type Pr = { author?: string | null; type?: string; head?: string; base?: string; branch?: string; state?: string; created?: string; closed?: string; body?: string; edits?: { editedAt: string; diff: string | null }[] | null; reviews?: string[]; decision?: string | null; checks?: Check[]; moreReviews?: boolean };
+type Pr = { author?: string | null; head?: string; headAtRead?: string; base?: string; branch?: string; state?: string; created?: string; closed?: string; body?: string; edits?: { editedAt: string; diff: string | null }[] | null; reviews?: string[]; decision?: string | null; moreReviews?: boolean };
 type Setup = {
   prs?: Record<string, Pr>; words?: ThreadWord[] | "unreadable"; links?: { ref: string; linkedAt?: string; source?: string }[]; ledger?: LedgerEvent[]; login?: string | null;
-  listed?: string; exempt?: string; ungated?: boolean; thread?: string | null; slackStart?: string; noFacts?: boolean; baseOnly?: boolean;
+  listed?: string; exempt?: string; ungated?: boolean; thread?: string | null; slackStart?: string; noFacts?: boolean; baseOnly?: boolean; checks?: CiResult["state"];
 };
 
 const risk = (tier: string) => `## Merge Danger\n\n<!-- merge-risk -->\n**Merge risk: medium**\n\n**Tier:** ${tier}\n<!-- /merge-risk -->`;
@@ -43,18 +43,16 @@ const api = (prs: Record<string, Pr>, { login, noFacts }: Setup): GithubApi => a
   if (path === "graphql") {
     const pr = prs[`${fields.owner}/${fields.name}#${fields.number}`];
     if (noFacts || !pr) return { data: null, errors: [{ message: "no" }] };
-    const green = pr.checks?.every(({ conclusion, state }) => (conclusion ?? state) === "SUCCESS") ?? true;
-    if (String(fields.query).includes("contexts(")) return { data: { repository: { pullRequest: { commits: { nodes: [{ commit: { statusCheckRollup: pr.checks?.length === 0 ? null : { contexts: { nodes: pr.checks, pageInfo: { hasNextPage: false, endCursor: "x" } } } } }] } } } } };
     return { data: { repository: { pullRequest: {
-      body: pr.body ?? risk("non-critical"), reviewDecision: pr.decision ?? null,
+      headRefOid: pr.headAtRead ?? pr.head ?? head, body: pr.body ?? risk("non-critical"), reviewDecision: pr.decision ?? null,
       latestOpinionatedReviews: { nodes: (pr.reviews ?? []).map((state) => ({ state, author: { login: "a-reviewer" } })), pageInfo: { hasNextPage: pr.moreReviews === true } },
-      userContentEdits: pr.edits === null ? null : { nodes: pr.edits ?? [] }, commits: { nodes: [{ commit: { statusCheckRollup: pr.checks?.length === 0 ? null : { state: green ? "SUCCESS" : "FAILURE" } } }] },
+      userContentEdits: pr.edits === null ? null : { nodes: pr.edits ?? [] },
     } } } };
   }
   const [, slug, number] = /^repos\/([^/]+\/[^/]+)\/pulls\/(\d+)$/.exec(path) ?? [];
   const show = (name: string, id: number, pr: Pr) => ({
     number: id, head: { sha: pr.head ?? head, ref: pr.branch ?? "feature" }, base: { ref: pr.base ?? "main", repo: { default_branch: "main", full_name: name } }, state: pr.state ?? "open",
-    created_at: pr.created ?? at(8), closed_at: pr.closed ?? null, user: pr.author === null ? undefined : { login: pr.author ?? "robin-gh", type: pr.type ?? "User" }, labels: [],
+    created_at: pr.created ?? at(8), closed_at: pr.closed ?? null, user: pr.author === null ? undefined : { login: pr.author ?? "robin-gh" }, labels: [],
   });
   if (slug) { const pr = prs[`${slug}#${number}`]; return pr && show(slug, Number(number), pr); }
   const [, name, state, branch] = /^repos\/([^/]+\/[^/]+)\/pulls\?state=(open|closed)&.*head=[^:]+:(.+)$/.exec(path) ?? [];
@@ -73,10 +71,11 @@ async function refusal(call: string | { tool_name: string; tool_input: Record<st
   writeFileSync(ledgerPath(home), [...setup.ungated ? [] : [pass()], ...setup.ledger ?? []].map((event) => `${JSON.stringify(event)}\n`).join(""));
   if (setup.slackStart) await recordSlackStart(home, setup.slackStart);
   const links = setup.links ?? [{ ref }];
-  const threads = async (): Promise<ShellThread[]> => [{ id: "lane", title: "lane", projectId: "p", status: "idle", pullRequests: links.map(({ ref: name, linkedAt = at(8, 1), source = "created" }) => ({ repository: name.split("#")[0]!, number: Number(name.split("#")[1]), url: "", source, linkedAt })) }];
+  const threads = async (): Promise<ShellThread[]> => [{ id: "other", title: "other", projectId: "p", status: "idle" }, { id: "lane", title: "lane", projectId: "p", status: "idle", pullRequests: links.map(({ ref: name, linkedAt = at(8, 1), source = "created" }) => ({ repository: name.split("#")[0]!, number: Number(name.split("#")[1]), url: "", source, linkedAt })) }];
   const env = { T3CODE_THREAD_ID: setup.thread === null ? undefined : setup.thread ?? "lane" };
-  const words = (since: string) => async () => { if (setup.words === "unreadable") throw new Error("Cannot read T3 thread lane (offline)"); return (setup.words ?? []).filter((word) => !(Date.parse(word.sent ?? word.at) < Date.parse(since))); };
-  const gate = githubGateIO(env, threads, api({ [ref]: {}, ...setup.prs }, setup), () => localLedger(home).read(), home, words);
+  const words = (since: string) => async (thread: string) => { if (setup.words === "unreadable") throw new Error("Cannot read T3 thread lane (offline)"); return (setup.words ?? []).filter((word) => word.thread === thread && !(Date.parse(word.sent ?? word.at) < Date.parse(since))); };
+  const checks = (): CiResult => ({ state: setup.checks ?? "green", detail: "what CI says" });
+  const gate = { ...githubGateIO(env, threads, api({ [ref]: {}, ...setup.prs }, setup), () => localLedger(home).read(), home, words), checks };
   const tool = typeof call === "string" ? { tool_name: "Bash", tool_input: { command: call }, cwd: "/" } : call;
   return (await (setup.baseOnly ? slackMergeGate : mergeGate)(tool, { home, env, gate, intent }))?.hookSpecificOutput.permissionDecisionReason;
 }
@@ -95,18 +94,26 @@ describe('a "ship it" the person types in the thread', () => {
 
   test("replaces neither the gate pass nor the checks", async () => {
     expect(await refusal(direct, { words: named, ungated: true })).toContain("has not passed");
-    const required = (conclusion: string | null, name = "test"): Check => ({ name, conclusion, startedAt: at(9), isRequired: true });
-    const optional = (conclusion: string | null, name = "lint"): Check => ({ ...required(conclusion, name), isRequired: false });
-    for (const setup of [{}, { ungated: true, exempt: "acme/*" }]) {
-      const after = (checks: Check[]) => refusal(direct, { words: named, ...setup, prs: { [ref]: { checks } } });
-      for (const conclusion of [null, "FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED"]) expect(await after([required("SUCCESS", "build"), required(conclusion)])).toContain("these checks are not green: test.");
-      expect(await after([{ context: "deploy", state: "PENDING", isRequired: true }])).toContain("these checks are not green: deploy.");
-      expect(await after([required("SUCCESS"), { ...required(null), startedAt: null }])).toContain("not green: test.");
-      expect(await after([optional("FAILURE")])).toContain("not green: lint.");
-      for (const checks of [[], [required("SUCCESS")], [required("SUCCESS"), optional("FAILURE")], [required("SKIPPED"), optional("FAILURE")], [required("FAILURE"), { ...required("SUCCESS"), startedAt: at(10) }]]) expect(await after(checks)).toBeUndefined();
-      const from = (name: string, check: Check): Check => ({ ...check, checkSuite: { workflowRun: { workflow: { name } } } });
-      expect(await after([from("CI", required("FAILURE")), from("Nightly", { ...required("SUCCESS"), startedAt: at(10) })])).toContain("not green: test.");
+    for (const setup of [{}, { ungated: true, exempt: "acme/*" }, { listed: "acme/*" }]) for (const call of "listed" in setup ? [direct, enqueue] : [direct]) {
+      for (const checks of ["red", "pending"] as const) {
+        const reason = await refusal(call, { words: named, checks, ...setup });
+        expect(reason).toBe('Hedge blocked this merge: The "ship it" Robin typed covers acme/shop#9, but its checks are not green: what CI says. Fix or wait for that, then run this merge again, and ask no card for it.');
+      }
+      for (const checks of ["none", "unknown"] as const) {
+        const reason = await refusal(call, { words: named, checks, ...setup });
+        expect(reason).toContain("its checks do not show that they passed: what CI says");
+        expect(reason).toContain(question);
+      }
+      expect(await refusal(call, { words: named, checks: "green", ...setup })).toBeUndefined();
     }
+  });
+
+  test("in a stack asks only for the layer without a word, and says what the other one waits for", async () => {
+    const stack: Setup = { listed: "acme/*", ungated: true, ledger: [pass(9, head, "lower"), pass(8, lowerHead)], prs: { [ref]: { base: "lower", decision: "REVIEW_REQUIRED" }, "acme/shop#8": { head: lowerHead, branch: "lower" } }, words: named };
+    const reason = await refusal(enqueue, stack);
+    expect(reason).toContain("covers acme/shop#9, but a required review is missing");
+    expect(reason).toContain(`with the question "${mergeCardQuestion({ repository, pr: 8 }, lowerHead)}"`);
+    expect(reason).not.toContain(question);
   });
 
   test("survives a later push, while the merge names the head the gate checked", async () => {
@@ -123,6 +130,8 @@ describe('a "ship it" the person types in the thread', () => {
     expect(await refusal(direct, { words: [{ ...picked("ship it", "What next?"), sent: at(11) }] })).toContain(question);
     expect(await refusal(direct, { words: named, slackStart: "lane", listed: "acme/*" })).toContain("guards.merge-word-repos lists that repository");
     expect(await refusal(direct, { words: named, thread: null })).toContain("T3CODE_THREAD_ID is not set");
+    expect(await refusal(direct, { words: named, thread: "other" })).toContain(question);
+    expect(await refusal(direct, { words: [{ ...typed(`ship it ${ref}`), thread: "other" }], thread: "other" })).toBeUndefined();
   });
 
   test("written before the PR existed, or with no time of its own, does not count", async () => {
@@ -140,11 +149,10 @@ describe('a "ship it" the person types in the thread', () => {
     expect(await refusal(direct, two({}, { linkedAt: "" }))).toContain(`this thread also links ${other}`);
     expect(await refusal(direct, two({}, { source: "stack-dismissed" }))).toBeUndefined();
     expect(await refusal(direct, { ...two({}), prs: {} })).toContain(`this thread also links ${other}`);
-    expect(await refusal(direct, { words: shipIt, links: [{ ref }, ...Array.from({ length: 12 }, (_, index) => ({ ref: `acme/app#${index + 20}` }))] })).toContain("this thread links more than 12");
     expect(await refusal(direct, { words: shipIt, links: [] })).toContain("this thread did not link this one yet");
     expect(await refusal(direct, { words: shipIt, links: [{ ref, linkedAt: at(11) }] })).toContain("this thread did not link this one yet");
-    expect(await refusal(direct, { words: [typed("ship it", { answered: `${other} is ready.` })] })).toContain("it answers a message about another one");
-    expect(await refusal(direct, { words: [typed("ship it", { answered: `${ref} is ready. It follows ${other}.` })] })).toBeUndefined();
+    for (const answered of [`${other} is ready.`, `${ref} is ready. It follows ${other}.`, "Ready to merge #8?", "Is PR 8 good to go?", `${"Long report. ".repeat(100)}Merge #8 next?`, ""]) expect(await refusal(direct, { words: [typed("ship it", { answered })] })).toContain("the message it answers does not leave this one alone");
+    for (const answered of [`${ref} is ready.`, "PR 9 is ready.", "[#9](https://github.com/acme/shop/pull/9) is green."]) expect(await refusal(direct, { words: [typed("ship it", { answered })] })).toBeUndefined();
   });
 
   test("says why the newest one does not count", async () => {
@@ -174,16 +182,15 @@ describe('a "ship it" the person types in the thread', () => {
     for (const more of [{ ref: "acme/app#9" }, { ref: "acme/app#9", linkedAt: at(11) }, { ref: "acme/app#9", linkedAt: "" }]) expect(await refusal(direct, { words: [typed("ship it #9")], links: [{ ref }, more] })).toContain("it names #9 without its repository");
   });
 
-  test("stops counting after a newer Keep it open, on a card opened before or after it or in the ledger, and after a message that takes it back", async () => {
-    for (const later of [picked("Keep it open", question), typed("wait", { sent: at(11) }), typed(`don't merge ${ref} yet`, { sent: at(11) })]) expect(await refusal(direct, { words: [...shipIt, later] })).toContain("a newer message or answer takes it back");
-    for (const answered of [picked("Keep it open", question), picked("Wait", "Ship it now?"), { ...picked("Keep it open", question), at: "" }]) expect(await refusal(direct, { words: [answered, ...shipIt] })).toContain("a newer message or answer takes it back");
-    for (const other of [picked("Keep it open", question, at(9)), picked("Keep it open", mergeCardQuestion({ repository, pr: 8 }, head)), picked("Blue", "Which color?")]) expect(await refusal(direct, { words: [other, ...shipIt] })).toBeUndefined();
+  test("stops counting after any newer message or answer, unless that one is a ship it or a Merge, or its card is about another PR", async () => {
+    const ended = "a newer message or answer in this thread ended it";
+    for (const text of ["wait", "hang on", "leave it open", "I withdraw my approval", "not now", "don't do it", "thanks", `don't merge ${ref} yet`, "keep acme/app#3 open"]) expect(await refusal(direct, { words: [...named, typed(text, { sent: at(11) })] })).toContain(ended);
+    for (const answered of [picked("Keep it open", question), picked("Not now", "Ship it now?"), picked("Not now", "Ship #8 now?"), { ...picked("Keep it open", question), at: "" }]) for (const words of [[...named, answered], [answered, ...named]]) expect(await refusal(direct, { words })).toContain(ended);
+    for (const other of [picked("Keep it open", question, at(9)), picked("Keep it open", mergeCardQuestion({ repository, pr: 8 }, head)), picked("Merge", mergeCardQuestion({ repository, pr: 9 }, older)), typed("ship it acme/app#3", { sent: at(11) }), typed("wait", { sent: at(9) })]) expect(await refusal(direct, { words: [other, ...named] })).toBeUndefined();
     expect(await refusal(direct, { words: shipIt, ledger: [card("Keep it open", at(11))] })).toContain('Robin chose "Keep it open"');
     expect(await refusal(direct, { words: shipIt, ledger: [mode("full", { for: "lane" }), card("Keep it open", at(11))] })).toContain('a "Keep it open" is newer');
     expect(await refusal(direct, { words: shipIt, ledger: [card("Keep it open", at(9))] })).toBeUndefined();
     expect(await refusal(direct, { words: [...shipIt, typed("wait", { sent: at(11) }), typed("ship it", { sent: at(12) })] })).toBeUndefined();
-    for (const other of ["wait with acme/app#3", "don't merge #3", "hold acme/app#3 and #4."]) expect(await refusal(direct, { words: [...shipIt, typed(other, { sent: at(11) })] })).toBeUndefined();
-    for (const both of ["don't merge this until acme/app#3 lands", "wait for acme/app#3", "hold acme/app#3 and #9"]) expect(await refusal(direct, { words: [...shipIt, typed(both, { sent: at(11) })] })).toContain("takes it back");
   });
 
   test("stops counting when the PR is graded critical now and nothing shows that it was then", async () => {
@@ -204,12 +211,17 @@ describe('a "ship it" the person types in the thread', () => {
     expect(await refusal(direct, { words: named, ledger: [mode("full", { for: "lane" }), gap], prs: { [ref]: { author: "someone" } } })).toContain("an agent accepted a proof gap that no merge card showed");
   });
 
-  test("waits for reviews: an open request for changes, a required review, or reviews the hook cannot read", async () => {
-    expect(await refusal(direct, { words: named, prs: { [ref]: { reviews: ["APPROVED", "CHANGES_REQUESTED"] } } })).toContain("a-reviewer requested changes");
-    expect(await refusal(direct, { words: named, prs: { [ref]: { decision: "REVIEW_REQUIRED" } } })).toContain("a required review is missing");
+  test("waits, without asking for a card, for an open request for changes, a required review and a head that moved during the read", async () => {
+    for (const [pr, why] of [[{ reviews: ["APPROVED", "CHANGES_REQUESTED"] }, "a-reviewer requested changes"], [{ decision: "REVIEW_REQUIRED" }, "a required review is missing"], [{ headAtRead: older }, "the PR got another head while Hedge read it"]] as const) {
+      const reason = await refusal(direct, { words: named, prs: { [ref]: pr as Pr } });
+      expect(reason).toContain(`covers acme/shop#9, but ${why}.`);
+      expect(reason).not.toContain(question);
+    }
     expect(await refusal(direct, { words: named, prs: { [ref]: { reviews: ["APPROVED", "DISMISSED"], decision: "APPROVED" } } })).toBeUndefined();
-    expect(await refusal(direct, { words: named, prs: { [ref]: { moreReviews: true } } })).toContain("it could not be checked");
-    expect(await refusal(direct, { words: named, noFacts: true })).toContain("it could not be checked");
+  });
+
+  test("asks for the card when the hook cannot read the reviews or the thread", async () => {
+    for (const setup of [{ prs: { [ref]: { moreReviews: true } } }, { noFacts: true }]) expect(await refusal(direct, { words: named, ...setup })).toContain("it could not be checked");
     expect(await refusal(direct, { words: "unreadable" })).toContain("it could not be checked (Cannot read T3 thread lane (offline))");
   });
 });
@@ -225,7 +237,7 @@ describe("a repository in guards.merge-word-repos", () => {
       expect(top).toContain(lower);
       expect(top).not.toContain(question);
       expect((await refusal(call, stack))!.split("guards.merge-word-repos lists that repository")).toHaveLength(2);
-      expect(top).toContain('or on a "ship it" Robin types in this thread that names it');
+      expect(top).toContain('or, unless Slack started this thread, on a "ship it" Robin types in it that names the PR');
       expect(await refusal(call, { ...stack, words: [typed("ship it acme/shop#8 acme/shop#9")] })).toBeUndefined();
     }
   });
@@ -233,7 +245,7 @@ describe("a repository in guards.merge-word-repos", () => {
 
 describe("a PR that the login of this machine did not open", () => {
   const others: [string, Setup][] = [
-    ["another person", { prs: { [ref]: { author: "someone" } } }], ["a bot", { prs: { [ref]: { author: "renovate[bot]", type: "Bot" } } }], ["a bot under the machine's login", { prs: { [ref]: { type: "Bot" } } }],
+    ["another person", { prs: { [ref]: { author: "someone" } } }], ["a bot", { prs: { [ref]: { author: "renovate[bot]" } } }],
     ["no known author", { prs: { [ref]: { author: null } } }], ["an unread login", { login: null }],
   ];
   const grants = [[], [mode("full", { for: "lane" })], [mode("full", { repo: repository })], [mode("full", { repo: "*" })]];
@@ -251,8 +263,8 @@ describe("a PR that the login of this machine did not open", () => {
   test("the refusal names who opened each layer", async () => {
     const stack: Setup = { ungated: true, prs: { [ref]: { base: "lower", author: null }, "acme/shop#8": { head: lowerHead, branch: "lower", author: "someone" } }, ledger: [pass(9, head, "lower"), pass(8, lowerHead)] };
     const reason = await refusal(enqueue, stack);
-    expect(reason).toContain("someone opened acme/shop#8");
-    expect(reason).toContain("An account that GitHub does not show opened acme/shop#9");
+    expect(reason).toContain("opened acme/shop#8 (author: someone)");
+    expect(reason).toContain("opened acme/shop#9 (author: not shown)");
   });
 
   test("without the full gate, a Slack thread's direct merge of one still needs the word", async () => {
@@ -269,7 +281,7 @@ describe("a PR that the login of this machine did not open", () => {
   test("one of them below an own PR needs its word before the stack goes out", async () => {
     const stack: Setup = { ungated: true, prs: { [ref]: { base: "lower" }, "acme/shop#8": { head: lowerHead, branch: "lower", author: "someone" } }, ledger: [mode("full", { for: "lane" }), pass(9, head, "lower"), pass(8, lowerHead)] };
     for (const call of [enqueue, direct]) {
-      expect(await refusal(call, stack)).toContain("someone opened acme/shop#8");
+      expect(await refusal(call, stack)).toContain("opened acme/shop#8 (author: someone)");
       expect(await refusal(call, { ...stack, words: [typed("ship it acme/shop#8")] })).toBeUndefined();
     }
   });
@@ -312,27 +324,50 @@ test("the refusal of a direct merge without a word says that a typed ship it let
 
 test("the reader sends numbers to GitHub as numbers, and an answer with errors in it could not be checked", async () => {
   const bin = temp.make("gh-");
-  writeFileSync(join(bin, "gh"), `#!/bin/sh\nprintf 'HTTP/2.0 200 OK\\r\\n\\r\\n["%s","%s"]' "$4" "$6"\n`, { mode: 0o755 });
-  expect(await githubApi({ PATH: `${bin}:${process.env.PATH}` })("graphql", { owner: "acme", number: 9 })).toEqual(["-f", "-F"]);
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\nprintf 'HTTP/2.0 200 OK\\r\\n\\r\\n["%s","%s","%s","%s","%s"]' "$3" "$4" "$5" "$6" "$7"\n`, { mode: 0o755 });
+  expect(await githubApi({ PATH: `${bin}:${process.env.PATH}` })("graphql", { owner: "acme", number: 9 })).toEqual(["graphql", "-f", "owner=acme", "-F", "number=9"]);
   const answers: GithubApi = async () => ({ ...raw.neverEdited, errors: [{ message: "partial" }] });
-  await expect(githubGateIO({}, async () => [], answers, async () => [], temp.make("facts-")).facts!(repository, 9)).rejects.toThrow("GitHub showed no reviews and checks");
+  await expect(githubGateIO({}, async () => [], answers, async () => [], temp.make("facts-")).facts!(repository, 9)).rejects.toThrow("GitHub showed no reviews of acme/shop#9");
 });
 
-test("the reader takes GitHub's real answers: an edited description, newest edit first, one never edited, and checks over two pages", async () => {
-  const asked: unknown[] = [];
-  const read = (facts: unknown) => {
-    const pages = [...raw.checkPages];
-    const answers: GithubApi = async (_path, fields = {}) => { if (!String(fields.query).includes("contexts(")) return facts; asked.push(fields.after); return pages.shift(); };
-    return githubGateIO({}, async () => [], answers, async () => [], temp.make("facts-")).facts!(repository, 9);
-  };
+test("the reader takes GitHub's real answers: an edited description, newest edit first, and one never edited", async () => {
+  const read = (facts: unknown) => githubGateIO({}, async () => [], async () => facts, async () => [], temp.make("facts-")).facts!(repository, 9);
   const edited = await read(raw.edited);
-  expect(edited).toMatchObject({ objections: [], review: "REVIEW_REQUIRED", waiting: ["build"] });
-  expect(asked).toEqual([undefined, "MTAw"]);
+  expect(edited).toMatchObject({ head, objections: [], review: "REVIEW_REQUIRED" });
   expect(edited.edits!.map((edit) => [edit.at, /Tier:\*\* ([\w-]+)/.exec(edit.body!)![1]])).toEqual([["2026-12-22T09:36:26Z", "critical"], ["2026-12-22T08:53:40Z", "non-critical"]]);
-  expect(await read(raw.neverEdited)).toEqual({ body: "## Problem", edits: [], objections: [], review: "APPROVED", waiting: [] });
+  expect(await read(raw.neverEdited)).toEqual({ head, body: "## Problem", edits: [], objections: [], review: "APPROVED" });
 });
 
-test("a pull request with more pages of checks than the reader takes could not be checked", async () => {
-  const answers: GithubApi = async (_path, fields = {}) => String(fields.query).includes("contexts(") ? raw.checkPages[0] : raw.edited;
-  await expect(githubGateIO({}, async () => [], answers, async () => [], temp.make("facts-")).facts!(repository, 9)).rejects.toThrow("has more checks than Hedge reads");
+test("the checks come from the verdict of the proof gate at the head the hook judged, with a required check that has not reported yet", () => {
+  const bin = temp.make("gh-");
+  const asked = join(bin, "asked");
+  writeFileSync(join(bin, "gh"), `#!/bin/sh
+echo "$*" >> "${asked}"
+case "$*" in
+  *rules/branches/main*) echo '[{"type":"required_status_checks","ruleset_id":1,"parameters":{"required_status_checks":[{"context":"test"},{"context":"build"}]}}]';;
+  *branches/main*) echo '{}';;
+  *commits/${head}/check-runs*) echo '{"id":1,"name":"build","status":"completed","conclusion":"success","app":1}';;
+  *commits/${head}/statuses*) ;;
+  *) exit 1;;
+esac
+`, { mode: 0o755 });
+  const home = temp.make("checks-");
+  const io = githubGateIO({ PATH: `${bin}:${process.env.PATH}`, HEDGE_SETTINGS: "{}" }, async () => [], async () => undefined, async () => [], home);
+  const pull = { head, base: "main", defaultBranch: "main", open: true };
+  const layer = { repository, pr: 9, head, base: "main" };
+  expect(io.checks!(layer, pull)).toMatchObject({ state: "pending", detail: expect.stringContaining("required not reported yet: test") });
+  const reads = readFileSync(asked, "utf8");
+  io.checks!(layer, pull);
+  expect(readFileSync(asked, "utf8")).toBe(reads);
+  expect(existsSync(join(home, ".local"))).toBe(false);
+  expect(io.checks!({ ...layer, head: older }, pull).state).toBe("unknown");
+});
+
+test("a stack whose layers were opened in order reads each pull request and the thread once", async () => {
+  const prs: Record<string, Pr> = { "acme/shop#7": { head: older, branch: "seven", created: at(6) }, "acme/shop#8": { head: lowerHead, branch: "eight", base: "seven", created: at(7) }, [ref]: { base: "eight", created: at(8) } };
+  const reads: string[] = [];
+  const read = api(prs, {});
+  const io = { ...githubGateIO({ T3CODE_THREAD_ID: "lane" }, async () => [{ id: "lane", title: "lane", projectId: "p", status: "idle" }], (path, fields) => { reads.push(path); return read(path, fields); }, async () => [pass(9, head, "eight"), pass(8, lowerHead, "seven"), pass(7, older)], temp.make("reads-"), (since) => async () => { reads.push(`words since ${since}`); return []; }), wordRepos: ["acme/*"] };
+  expect(await mergeQuestionLines({ repository, pr: 9 }, (await io.pull(repository, 9))!, io)).toEqual([expect.stringContaining("merge questions")]);
+  expect(reads.filter((path) => /pulls\/\d+$|^words/.test(path)).sort()).toEqual([...[7, 8, 9].map((pr) => `repos/acme/shop/pulls/${pr}`), "words since 2026-11-16T06:00:00.000Z"]);
 });

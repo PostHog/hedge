@@ -382,7 +382,7 @@ test("under a mode full grant for the repository, a PR by the signed-in GitHub u
   expect(afterCard(unread.output)).toEqual([`merge question (thread thread-1): ${mergeCardQuestion(ref, head)}`]);
 });
 
-test("a typed ship it takes the PRs it names off the merge question of a stack in a listed repository, until the user takes it back", async () => {
+test("a typed ship it takes the PRs it names off the merge question of a stack in a listed repository, until the user types something else", async () => {
   const { pr, head } = await withoutGaps();
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "guards.merge-word-repos": "example/product" });
   await stackOnLower(pr);
@@ -409,5 +409,5 @@ test("a typed ship it takes the PRs it names off the merge question of a stack i
   say("ship it #42");
   expect(await lines()).toEqual([]);
   say("wait with #42");
-  expect(await lines()).toEqual([`merge question (thread thread-1): ${topExact}`]);
+  expect(await lines()).toEqual([expect.stringContaining(`"${lowerExact}", "${topExact}".`)]);
 });

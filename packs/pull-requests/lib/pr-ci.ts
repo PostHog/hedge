@@ -5,9 +5,9 @@ import type { CiResult, ProofIdentity } from "./proof.ts";
 
 export type Run = (command: string[]) => { code: number; stdout: string; stderr: string };
 
-export const runIn = (cwd: string, env: Record<string, string | undefined>): Run => (command) => {
+export const runIn = (cwd: string, env: Record<string, string | undefined>, until?: number): Run => (command) => {
   try {
-    const child = Bun.spawnSync(command, { cwd, env: env as Record<string, string>, stdout: "pipe", stderr: "pipe" });
+    const child = Bun.spawnSync(command, { cwd, env: env as Record<string, string>, stdout: "pipe", stderr: "pipe", ...until === undefined ? {} : { timeout: Math.max(1, until - Date.now()) } });
     return { code: child.exitCode ?? 1, stdout: child.stdout.toString(), stderr: child.stderr.toString() };
   } catch (error) {
     return { code: 127, stdout: "", stderr: `${command[0]}: ${(error as Error).message}` };

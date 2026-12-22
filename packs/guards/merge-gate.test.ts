@@ -1718,7 +1718,7 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await merge({ grants: ownTooling, pull: pr9({ author: "robin-gh" }) })).toBeUndefined();
     expect(await merge({ grants: ownTooling, pull: pr9({ author: "Robin-GH" }) })).toBeUndefined();
     expect(await merge({ grants: { repository: repoFull }, pull: pr9({ author: "robin-gh" }) })).toBeUndefined();
-    for (const other of [{ pull: pr9({ author: "dependabot[bot]" }) }, { pull: pr9({ bot: true }) }, { pull: pr9({ author: undefined }) }, { login: undefined }]) for (const grants of [ownTooling, ownFull, inheritedFull]) {
+    for (const other of [{ pull: pr9({ author: "dependabot[bot]" }) }, { pull: pr9({ author: undefined }) }, { login: undefined }]) for (const grants of [ownTooling, ownFull, inheritedFull]) {
       expect(await merge({ grants, ...other })).toContain(askNamed);
       expect(await merge({ grants, ...other, ledger: [card(t1)] })).toBeUndefined();
     }

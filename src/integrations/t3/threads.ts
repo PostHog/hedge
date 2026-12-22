@@ -129,14 +129,15 @@ export async function readThreadWords(client: T3HttpClient, value: string, state
   const answerOf = (item: TurnItem["item"]) => item.type === "user_input_request" && answeredInClient().has(item.requestId ?? "") ? item.questionAnswer : undefined;
   const userWordAt = ({ item }: TurnItem) => (typedByUser(item) && Boolean(item.text)) || Object.keys(answerOf(item)?.answers ?? {}).length > 0;
   const items = await readTurnItems(client, threadId, (oldest, _page, read) => since !== undefined ? !oldest || Date.parse(oldest.item.startedAt) >= Date.parse(since) : !latestOnly || !read.some(userWordAt));
+  const cap = since === undefined ? answeredCap : undefined;
   const words: ThreadWord[] = [];
   let lastAssistant = "";
   for (const { item } of items) {
     if (item.type === "assistant_message" && item.text) lastAssistant = item.text;
-    if (typedByUser(item) && item.text) words.push({ thread: threadId, id: item.messageId ?? item.id ?? "", text: item.text, answered: lastAssistant.slice(0, answeredCap), at: item.updatedAt ?? item.startedAt, sent: item.startedAt, source: "typed" });
+    if (typedByUser(item) && item.text) words.push({ thread: threadId, id: item.messageId ?? item.id ?? "", text: item.text, answered: lastAssistant.slice(0, cap), at: item.updatedAt ?? item.startedAt, ...since === undefined ? {} : { sent: item.startedAt }, source: "typed" });
     const answer = answerOf(item);
     Object.entries(answer?.answers ?? {}).forEach(([question, text], index) => words.push({
-      thread: threadId, id: `${item.id}:${index}`, text: resolveAnswerText(item.questions, question, text), answered: (answer!.questionTextById[question] ?? question).slice(0, answeredCap), at: item.updatedAt ?? item.startedAt, source: "question",
+      thread: threadId, id: `${item.id}:${index}`, text: resolveAnswerText(item.questions, question, text), answered: (answer!.questionTextById[question] ?? question).slice(0, cap), at: item.updatedAt ?? item.startedAt, source: "question",
     }));
   }
   return words;

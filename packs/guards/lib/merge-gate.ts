@@ -9,7 +9,7 @@ import { sameRef, type PrRef } from "../../pull-requests/lib/decision-ledger.ts"
 import { normalized, t3ThreadWords } from "../../pull-requests/lib/proof-answers.ts";
 import { answeredCap } from "../../base/lib/t3/index.ts";
 import { isRoundCardFor, namedPrs, onePr } from "../../pull-requests/lib/pr-card.ts";
-import { agentGap, byOther, cardLayers, cardNeed, cardRows, mergeCardOf, directNeed, exactQuestion, gateCommand, githubApi, githubGateIO, isExempt, heldGaps, heldName, inRepository, isListed, keptOpen, namedNeed, rowNeed, recordCommand, stackCard, latestPassed, layersOf, overrideIn, sharedResults, tooLongLayer, wordReposSetting, type AnswerNeed, type CardLayers, type CardRow, type GateIO, type HeldLayer, type Layer, type Pull } from "../../pull-requests/lib/merge-card-question.ts";
+import { agentGap, byOther, cardLayers, cardNeed, cardRows, mergeCardOf, directNeed, exactQuestion, gateCommand, githubApi, githubGateIO, isExempt, heldGaps, heldName, inRepository, isListed, keptOpen, namedNeed, once, rowNeed, recordCommand, stackCard, latestPassed, layersOf, overrideIn, sharedResults, tooLongLayer, wordReposSetting, type AnswerNeed, type CardLayers, type CardRow, type GateIO, type HeldLayer, type Layer, type Pull } from "../../pull-requests/lib/merge-card-question.ts";
 import { endpointOf, fieldName, ghGroups, inOrder, parseGh, values, type Gh } from "./gh.ts";
 import { aliasesIn, githubSlug, operandsOf, stackArgs } from "./git.ts";
 import { commandsIn, shellRefusal, shellTools, type Command, type Scope } from "../../base/lib/shell-words.ts";
@@ -482,7 +482,7 @@ function holdText(need: Extract<AnswerNeed, { hold: string }>, layer: Layer, per
     : `${person} chose "${keepOpenChoice}" for ${ref} (${need.hold}). Ask ${person} what should change before you ask its card again. Only their newer "${mergeCardChoice}" on a merge card at its head, asked in this thread, lifts that.`;
 }
 
-const listedText = (person: string) => `${wordReposSetting} lists that repository, so each open PR of the stack merges or enters the queue only on ${person}'s own "${mergeCardChoice}" at its current head, or on a "ship it" ${person} types in this thread that names it. No mode or grant replaces it.`;
+const listedText = (person: string) => `${wordReposSetting} lists that repository, so each open PR of the stack merges or enters the queue only on ${person}'s own "${mergeCardChoice}" at its current head or, unless Slack started this thread, on a "ship it" ${person} types in it that names the PR. No mode or grant replaces it.`;
 
 const slackText = "Slack started this thread or an ancestor. Even in mode full, a Slack message cannot approve a merge or enqueue.";
 
@@ -497,8 +497,9 @@ async function renameRisk(targets: MergeTarget[], io: GateIO, person: string): P
   }
 }
 
-const otherText = ({ repository, pr }: Layer, author: string | undefined, person: string) => `${author ?? "An account that GitHub does not show"} opened ${repository}#${pr}, not the GitHub login of this machine, so in every mode it merges or enters the queue only on ${person}'s word that names it: "${mergeCardChoice}" on its card, or a message ${person} types in this thread, such as "ship it ${repository}#${pr}".`;
+const otherText = ({ repository, pr }: Layer, author: string | undefined, person: string) => `GitHub does not show that the login of this machine opened ${repository}#${pr} (author: ${author ?? "not shown"}), so in every mode it merges or enters the queue only on ${person}'s word that names it: "${mergeCardChoice}" on its card or, unless Slack started this thread, a message ${person} types in it, such as "ship it ${repository}#${pr}".`;
 const typedText = (layer: Layer, typed: string | undefined, person: string) => typed ? [`The "ship it" ${person} typed does not count for ${layer.repository}#${layer.pr}: ${typed}.`] : [];
+const waitText = (layer: Layer, wait: string, person: string) => `The "ship it" ${person} typed covers ${layer.repository}#${layer.pr}, but ${wait}. Fix or wait for that, then run this merge again, and ask no card for it.`;
 
 async function answersRisk(targets: MergeTarget[], judged: Judged): Promise<string | undefined> {
   const { io, person } = judged;
@@ -511,11 +512,14 @@ async function answersRisk(targets: MergeTarget[], judged: Judged): Promise<stri
     if (!listed && !others.includes(true)) continue;
     if (target.compound && layers.length > (target.direct ? 1 : 0)) return aloneReason;
     const why: string[] = [];
+    const waits: string[] = [];
     for (const { layer, pull } of layers) {
       const named = await namedNeed(layer, pull, io, judged);
       if (named.card) why.push(named.from === "listed" ? listedText(person) : otherText(layer, pull.author, person), ...typedText(layer, named.typed, person));
+      else if (named.wait) waits.push(waitText(layer, named.wait, person));
     }
-    if (why.length) return io.thread ? `Hedge blocked this merge: ${[...new Set(why)].join(" ")} ${await askSteps([target], judged)}` : threadReason(person);
+    if (why.length) return io.thread ? `Hedge blocked this merge: ${[...new Set(why), ...waits].join(" ")} ${await askSteps([target], judged)}` : threadReason(person);
+    if (waits.length) return `Hedge blocked this merge: ${waits.join(" ")}`;
   }
 }
 
@@ -546,7 +550,7 @@ async function directRisk(target: MergeTarget, pull: Pull, judged: Judged): Prom
   if (target.direct?.head !== undefined && target.direct.head !== pull.head) return `Hedge blocked this merge: the merge names the head ${target.direct.head}, but ${ref} is at ${pull.head} on GitHub, the head the merge gate checked. Check that head, then name it.`;
   if (!io.thread) return threadReason(person);
   const need = await directNeed(layer, pull, io, judged);
-  if (!need.card) return undefined;
+  if (!need.card) return need.wait && `Hedge blocked this merge: ${waitText(layer, need.wait, person)}`;
   const steps = [...typedText(layer, need.typed, person), await askSteps([target], judged)].join(" ");
   if ("hold" in need) return `Hedge blocked this merge: ${steps}`;
   if (need.why === "unanswered") return `Hedge blocked this merge: ${ref} needs ${person}'s word that names it. ${steps}`;
@@ -774,15 +778,6 @@ export async function mergeCardRisk(asks: CardAsk[], given: GateIO, exempt: stri
     if (refusal) refusals.push(refusal);
   }
   return { ...refusals.length ? { refusal: [...new Set(refusals)].join(" ") } : {}, ...unchecked.length ? { unchecked: unchecked.join("; ") } : {} };
-}
-
-function once<K extends number | string, R>(read: (repository: string, pr: K) => Promise<R>) {
-  const reads = new Map<string, Promise<R>>();
-  return (repository: string, pr: K) => {
-    const key = `${repository.toLowerCase()}#${pr}`;
-    if (!reads.has(key)) reads.set(key, read(repository, pr));
-    return reads.get(key)!;
-  };
 }
 
 export const unreadBody = (intent: MergeIntent) => intent.unreadOnly === true;
