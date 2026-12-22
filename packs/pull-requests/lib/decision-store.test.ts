@@ -465,14 +465,14 @@ test.each([
   for (const fragment of fragments) expect(`${failure} ${appended.shared ? "" : appended.why}`).not.toContain(fragment);
 });
 
-async function lockedCopy() {
+async function lockedCopy(onHub = false) {
   const shared = await world();
   shared.clock.at = Date.now() - 2 * 24 * 3600_000;
   legacy(shared.hub.home, "");
   await shared.migrate();
-  const node = shared.machine("node");
+  const node = onHub ? shared.hub : shared.machine("node");
   await node.ledger.read();
-  await shared.hub.ledger.append(gate(1, "hub"));
+  await shared.machine("writer").ledger.append(gate(1, "hub"));
   const repo = join(node.home, ".local/state/hedge/decisions/repo");
   const ref = "refs/heads/hedge-decisions";
   const before = await shared.git(repo, "rev-parse", ref);
@@ -483,6 +483,26 @@ async function lockedCopy() {
   expect(new TextDecoder().decode(prepared.value)).toBe("prepare: ok\n");
   return { shared, node, holder, lock: join(repo, `${ref}.lock`) };
 }
+
+test("a migration retry cannot publish an older copy while a hub sync recovers a ref lock", async () => {
+  const { shared, holder } = await lockedCopy(true);
+  holder.kill("SIGKILL");
+  await holder.exited;
+  const ready = join(shared.root, "fetch-ready");
+  const resume = join(shared.root, "fetch-resume");
+  expect(Bun.spawnSync(["mkfifo", ready, resume]).exitCode).toBe(0);
+  shared.onGit("fetch", `echo paused > "${ready}"\nread reply < "${resume}"`);
+  const sync = shared.hub.ledger.sync();
+  await readFile(ready);
+  try {
+    await expect(shared.migrate()).rejects.toThrow("another sync");
+  } finally {
+    writeFileSync(resume, "go\n");
+    expect(await sync).toEqual({ shared: true });
+  }
+  expect((await shared.migrate()).code).toBe(0);
+  expect((await command(shared.hub.home, shared.env, "migrate", "--check")).code).toBe(0);
+});
 
 test("a ref lock left by a killed Git writer does not block a fresh merge check or a queued decision", async () => {
   const { shared, node, holder, lock } = await lockedCopy();

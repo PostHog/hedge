@@ -45,13 +45,15 @@ export function ago(ms: number) {
   return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }
 
+const localRef = (id?: string) => id ? `refs/hedge/${id}` : branchRef;
+
 export async function fetchedCopy(home: string) {
   const path = join(storeDir(home), "fetched");
   const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return ""; throw error; });
-  const [stamp, ref = branchRef] = text.split("\n");
-  if (ref !== branchRef && !/^refs\/hedge\/[a-f0-9-]{36}$/.test(ref)) throw new LedgerUnavailable("The local decision ledger ref cannot be read.");
+  const [stamp, id, extra] = text.split("\n");
+  if (extra !== undefined || (id !== undefined && !/^[0-9a-f]{32}$/.test(id))) throw new LedgerUnavailable("The local decision ledger ref cannot be read.");
   const time = Date.parse(stamp);
-  return { ref, time: Number.isNaN(time) ? undefined : time };
+  return { id, ref: localRef(id), time: Number.isNaN(time) ? undefined : time };
 }
 
 export function ledgerRepo(context: StoreContext) {
@@ -65,13 +67,13 @@ export function ledgerRepo(context: StoreContext) {
   const fetchedPath = join(storeDir(context.home), "fetched");
 
   async function fetch(timeoutMs: number): Promise<Unfetched | undefined> {
-    const { ref } = await fetchedCopy(context.home);
-    const target = existsSync(join(repo, `${ref}.lock`)) ? `refs/hedge/${crypto.randomUUID()}` : ref;
-    const fetched = await git(["fetch", "--quiet", "--no-tags", context.remote, `+${branchRef}:${target}`], timeoutMs);
+    const copy = await fetchedCopy(context.home);
+    const id = existsSync(join(repo, `${copy.ref}.lock`)) ? crypto.randomUUID().replaceAll("-", "") : copy.id;
+    const fetched = await git(["fetch", "--quiet", "--no-tags", context.remote, `+${branchRef}:${localRef(id)}`], timeoutMs);
     if (fetched.code === 0) {
       const temporary = `${fetchedPath}.${crypto.randomUUID()}`;
       const stamp = now().toISOString();
-      await writeFile(temporary, target === branchRef ? stamp : `${stamp}\n${target}`);
+      await writeFile(temporary, id ? `${stamp}\n${id}` : stamp);
       await rename(temporary, fetchedPath);
       return;
     }
@@ -108,7 +110,17 @@ export function ledgerRepo(context: StoreContext) {
     return undefined;
   }
 
-  return { git, fetch, snapshot, must, commit, push };
+  async function synced(deadlineMs: number, work: (until: number) => Promise<Shared>): Promise<Shared> {
+    const until = now().getTime() + deadlineMs;
+    const dir = storeDir(context.home);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const held = await waitLock(join(dir, "sync.lock"), context.sleep ?? Bun.sleep, deadlineMs);
+    if (!held) return { shared: false, why: "another sync of this machine did not end in time" };
+    try { return await work(until); }
+    finally { held.release(); }
+  }
+
+  return { git, fetch, snapshot, must, commit, push, synced };
 }
 
 export function gitLedger(context: StoreContext) {
@@ -165,18 +177,9 @@ export function gitLedger(context: StoreContext) {
     return { shared: false, why };
   }
 
-  async function synced(deadlineMs: number, work: (until: number) => Promise<Shared>): Promise<Shared> {
-    const until = now().getTime() + deadlineMs;
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    const held = await waitLock(join(dir, "sync.lock"), sleep, deadlineMs);
-    if (!held) return { shared: false, why: "another sync of this machine did not end in time" };
-    try { return await work(until); }
-    finally { held.release(); }
-  }
+  const sync = (deadlineMs = writeDeadline) => repo.synced(deadlineMs, async (until) => share(await queued(async () => textLines(await pendingText())), until));
 
-  const sync = (deadlineMs = writeDeadline) => synced(deadlineMs, async (until) => share(await queued(async () => textLines(await pendingText())), until));
-
-  const publish = (pass: LedgerEvent, judged: string[], deadlineMs = writeDeadline) => synced(deadlineMs, async (until) => {
+  const publish = (pass: LedgerEvent, judged: string[], deadlineMs = writeDeadline) => repo.synced(deadlineMs, async (until) => {
     const left = () => Math.max(1, until - now().getTime());
     let why = "GitHub did not take the pass before the deadline";
     for (let attempt = 0; attempt < 5 && now().getTime() < until; attempt++) {
@@ -210,7 +213,7 @@ export function gitLedger(context: StoreContext) {
       const { time } = await fetchedCopy(context.home);
       return time !== fetched && recent(time, now().getTime());
     };
-    const result = await synced(readDeadline, async (until) => {
+    const result = await repo.synced(readDeadline, async (until) => {
       if (await refreshed()) return { shared: true };
       const failure = await repo.fetch(Math.max(1, until - now().getTime()));
       return failure ? { shared: false, why: failure.why } : { shared: true };
