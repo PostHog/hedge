@@ -25,11 +25,9 @@ Run `ship-it` to its Merge stop on the approval bot's stamp, as "stamp it, ship 
 
 ## The council
 
-Check the request, prior decisions and existing contracts first. Decide reversible details inside them yourself, such as how many examples fit in an existing layout.
+Check the request, prior decisions and existing contracts first, and decide inside them yourself.
 
-Ask `council` before choosing between alternatives that materially change scope, user outcomes, access, risk, ownership, contracts or rollback. Apply this test to the brief, critical points, grilling and prototypes. Always consult it for a critical PR's gaps or merge, a one-way door or an explicit council request.
-
-Ask for scores out of 10. Follow the council's **Decide** rule for repeats, up to three rounds per decision. Then decide and record your reason. No score grants permission or lifts a stop.
+Ask `council` once before you choose between alternatives that materially change scope, user outcomes, access, risk, ownership, contracts or rollback, before a one-way door, for a critical PR's gaps or merge, or when the user asks for it. Then decide and record your reason. Its advice grants no permission and lifts no stop.
 
 ## What still stops a part
 
@@ -51,4 +49,4 @@ Once a part stops or parks and the user replies with a decision or go-ahead, suc
 
 ## Final report
 
-Send one report when all the work is done: every pull request with its merge commit and rollout state, `hedge decision report` for every pull request, each council round with its scores, each gap you accepted, each known issue, and each parked part with what it needs from the user.
+Send one short report when all the work is done: what changed for the user, each pull request with its rollout state, and what needs the user, such as a parked part, an accepted gap or a known issue. The decision ledger holds the rest.

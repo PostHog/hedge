@@ -19,6 +19,9 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   unless it has turned critical, a person objects, or a proof gap came up
   that you have not seen. A pull request that a bot or another person
   opened needs your word by name, in every mode.
+- In mode auto, agents no longer build an explainer before every merge card.
+  In mode full, the council gives one round of advice without scores, and the
+  final report is short.
 - Commands and procedures live in the guides, which agents open when the
   work needs them.
 
