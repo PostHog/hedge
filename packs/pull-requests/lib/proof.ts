@@ -257,7 +257,7 @@ const knownIssuesStep = `For each open non-blocking major, list it in a "## Know
 type Stop = { lead: string; next: string; note?: string };
 const budgetLead = (limits: ReadLimits) => `The review budget of ${capOf(limits)} reads at review level ${limits.level}${limits.danger ? " with a danger read" : ""} is spent`;
 const revertSince = (latest: string) => `Revert only the unread production commit(s) since ${short(latest)} (never a merge of the base: the gate carries a revert of a PR commit).`;
-const paidConflictRead = (unread: string) => `HEAD holds a merge of the base that resolved a conflict. A read of that merge spends no budget once every PR commit below it is read, but no read covers ${short(unread)}.`;
+const paidConflictRead = (stoppedAt: string) => `HEAD holds a merge of the base that resolved a conflict. A read of that merge spends no budget when the gate carries a review to the commit below it, but that carry stops at ${short(stoppedAt)}.`;
 const fixesUnread = (limits: ReadLimits, latest: string): Stop => ({ lead: `${budgetLead(limits)}, and no read checks the production changes since ${short(latest)}.`, next: `${revertSince(latest)} When a merge of the base holds them, such as a conflict resolution, a revert cannot reach them, and the PR stays held until a read checks them. ${knownIssuesStep}` });
 const roundSpent = (limits: ReadLimits): Stop => ({ lead: `${budgetLead(limits)}.`, next: `No Known issues item stands in for an unreviewed production change; revert only unread production commits. ${knownIssuesStep}` });
 const roundCard = (identity: ProofIdentity, lead: string) => `Question: "${roundQuestion} ${cardLabel(identity)}: ${lead}" Options: "${runOption}", "${stopOption}". When they choose "${runOption}", run this command again with --override '<date> "<their full option label>"' (such as '${runOption}', including " (Recommended)" if present).`;
@@ -359,7 +359,7 @@ export const stopOption = "Stop here";
 export type CapturedBy = "hedge" | "author";
 export type DecisionMark = Pick<Decision, "mark" | "id">;
 export type DropRead = (directory: string) => Promise<boolean>;
-export type OnHistory = (commit: string, tip?: string) => boolean;
+export type OnHistory = (commit: string) => boolean;
 export type ReviewRequest = { checkCouncil?: Permit["checkCouncil"]; external?: Permit["external"]; pullHead?: PullHead; panel?: boolean; prAdded?: number; antiOverengineering?: true; beforeReserve?: () => Promise<void>; dropUnanswered?: DropRead; onHistory?: OnHistory; mode?: () => Promise<Mode>; opening?: () => Promise<boolean>; scope: string; base?: string; from?: string; forkBase?: string; decision?: Decision; phase?: string; limits: ReadLimits; pin?: Pin; pinNow?: () => Promise<Pin>; cleanBaseMerge?: CleanBaseMerge; baseMerge?: CleanBaseMerge; quietCommit?: QuietCommit; sameTree?: SameTree; capturedBy?: CapturedBy; lock?: LockRound; lockBudget: LockBudget; now: () => Date; emptyRange?: (start: string) => boolean; firstFinalRead?: () => Promise<void>; lastRead?: () => Promise<void> };
 export type Reserved = { round: number | "final"; id: string; directory: string; from?: string; pastBudget?: true };
 type Permit = { checkCouncil?: (evidence: string) => Promise<void>; external?: (base: string) => Promise<string[] | undefined>; limits: ReadLimits; mode?: () => Promise<Mode>; lastRead?: () => Promise<void> };
@@ -400,8 +400,6 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     const unfinished = (await Promise.all(names.map(async (name) => !saved.includes(name) || await panelOutcome(join(reviews, name)) === "unfinished"))).some(Boolean);
     const belowConflict = carryBelowConflict(walk, baseMerge, identity.commit);
     const conflictRead = belowConflict.carried && onHistory?.(base) !== false;
-    const stoppedAt = onHistory?.(base) ? belowConflict.stoppedAt : undefined;
-    const unread = stoppedAt && !finished.some((review) => onHistory!(stoppedAt, review.commit)) ? stoppedAt : undefined;
     const carriedNote = carried ? `HEAD needs no final read: ${carried.quiet.length ? `final read carried from ${short(carried.from)}: ${quietReason(carried.kinds)}. hedge proof gate counts the carry.` : `hedge proof gate carries the review of ${short(carried.from)} across ${carried.merges.length} clean merge(s) of the base.`}` : "";
     const readFrom = from ?? base;
     if (emptyRange?.(readFrom)) throw new Error(nothingToRead(readFrom, carried));
@@ -410,7 +408,7 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     if (!finished.some(({ name }) => name.startsWith(finalReadPrefix))) await firstFinalRead?.();
     const read = base === starts[1]?.commit ? starts[1] : latest;
     const closing = () => closingRead(home, identity, read.name, capturedBy === "hedge" && !stamping.panel && base === read.commit && readFrom === base && !!onHistory?.(base), permit.external);
-    return { ...await permitReview(identity, { spent, stop: { ...fixesUnread(permit.limits, (latestOnHistory || latest).commit), ...unread ? { note: paidConflictRead(unread) } : {} }, counts: !conflictRead, decision, permit, closing }), ...conflictRead ? { conflictRead: true as const } : {}, from: readFrom };
+    return { ...await permitReview(identity, { spent, stop: { ...fixesUnread(permit.limits, (latestOnHistory || latest).commit), ...belowConflict.stoppedAt ? { note: paidConflictRead(belowConflict.stoppedAt) } : {} }, counts: !conflictRead, decision, permit, closing }), ...conflictRead ? { conflictRead: true as const } : {}, from: readFrom };
   };
   return reserveWeighed(reviews, lockBudget, snapshot, permitRead, async ({ dropping }, { conflictRead, pastBudget, closing, council, from: readFrom }) => {
     await requireSamePin(identity, stamping.pin, stamping.pinNow);

@@ -72,7 +72,7 @@ test("at the cap, a conflict merge after one commit that puts the last read's fi
   expect((await finalRead(pr, latest)).code).toBe(0);
 });
 
-const unreadBelow = (commit: string) => `HEAD holds a merge of the base that resolved a conflict. A read of that merge spends no budget once every PR commit below it is read, but no read covers ${commit.slice(0, 7)}.`;
+const carryStopsAt = (commit: string) => `HEAD holds a merge of the base that resolved a conflict. A read of that merge spends no budget when the gate carries a review to the commit below it, but that carry stops at ${commit.slice(0, 7)}.`;
 
 test.each<[string, (pr: Checkout, latest: string) => Promise<string>]>([
   ["an unread commit", (pr) => pr.commit("feature.ts", "greet by surname\n")],
@@ -103,7 +103,7 @@ test.each<[string, (pr: Checkout, latest: string) => Promise<string>]>([
   const refused = await refusal(finalRead(pr, latest));
 
   expect(refused).toContain(spent);
-  expect(refused).toContain(unreadBelow(unread));
+  expect(refused).toContain(carryStopsAt(unread));
   expect((await pr.hedge("gate")).output).toContain("review: HEAD not reviewed");
 });
 
@@ -111,7 +111,7 @@ test("at the cap, reverting the unread commit after the conflict merge brings ba
   const { pr, latest } = await spentPullRequest();
   const unread = await pr.commit("snapshot.json", "{}\n");
   await mergeWithConflict(pr, "note");
-  expect(await refusal(finalRead(pr, latest))).toContain(unreadBelow(unread));
+  expect(await refusal(finalRead(pr, latest))).toContain(carryStopsAt(unread));
   await pr.git("revert", "--no-edit", unread);
 
   expect((await finalRead(pr, latest)).code).toBe(0);
@@ -139,7 +139,7 @@ test("at the cap, a second conflict merge gets its own read, and unread code bet
   const unread = await pr.commit("feature.ts", "greet loudly\n");
   await mergeWithConflict(pr, "third note");
 
-  expect(await refusal(finalRead(pr, second))).toContain(unreadBelow(unread));
+  expect(await refusal(finalRead(pr, second))).toContain(carryStopsAt(unread));
 });
 
 test("at the cap, an edit inside a merge of the base that had no conflict spends the budget, also after a revert", async () => {
@@ -178,15 +178,12 @@ test("a read the user orders of code that is back at the last read spends the bu
   expect(await refusal(finalRead(pr, read))).toContain(spent);
 });
 
-test("at the cap, a conflict merge after a revert of code the last read kept gets no free read, and no read commit is named unread", async () => {
+test("at the cap, a conflict merge after a revert of code the last read kept gets no free read", async () => {
   const { pr, guide, latest } = await spentPullRequest();
   await pr.git("revert", "--no-edit", guide);
   await mergeWithConflict(pr, "note");
 
-  const refused = await refusal(finalRead(pr, latest));
-
-  expect(refused).toContain(spent);
-  expect(refused).not.toContain("no read covers");
+  expect(await refusal(finalRead(pr, latest))).toContain(spent);
 });
 
 test("at the cap, a revert that reaches below a conflict merge a read covered spends the budget, also under a new conflict merge", async () => {
@@ -246,6 +243,22 @@ test.each<[string, Step[], Step, number]>([
   expect(await readIsFree(fixture("hedge-conflict-read-"), [...restore, ...steps(step, limit + 1), ...above], restored)).toBe(false);
 });
 
+test("at the cap, the gate's carry and the free read end at the same test-only commit on a revert", async () => {
+  const { pr, latest } = await spentPullRequest();
+  await pr.git("revert", "--no-edit", latest);
+  await testOnly(pr, carryLimits.quiet - 1);
+  const last = await head(pr);
+  expect((await pr.hedge("gate")).output).toContain("review: final read carried from");
+  await testOnly(pr, 1);
+  expect((await pr.hedge("gate")).output).toContain("review: HEAD not reviewed");
+  await mergeWithConflict(pr, "first note");
+  expect(await refusal(finalRead(pr, latest))).toContain(spent);
+
+  await pr.git("reset", "-q", "--hard", last);
+  await mergeWithConflict(pr, "second note");
+  expect((await finalRead(pr, latest)).code).toBe(0);
+});
+
 test("a conflict merge gets its free read up to the gate's carry limit of test-only commits above it", async () => {
   expect(await readIsFree(fixture("hedge-conflict-read-"), ["conflict merge", ...steps("test-only", carryLimits.quiet)])).toBe(true);
   expect(await readIsFree(fixture("hedge-conflict-read-"), ["conflict merge", ...steps("test-only", carryLimits.quiet + 1)])).toBe(false);
@@ -265,27 +278,13 @@ test("only a merge of the base that conflicted counts as a conflict merge", asyn
   expect([parentOf(clean), parentOf(conflict)]).toEqual([undefined, clean]);
 });
 
-test("at the cap, a refusal after a reset names the commit that neither the dropped read nor another one covered", async () => {
+test("at the cap, a refusal after a reset names the commit where the gate's carry stops", async () => {
   const { pr, panel } = await spentPullRequest();
   await pr.git("reset", "-q", "--hard", panel);
   const unread = await pr.commit("feature.ts", "greet by surname\n");
   await mergeWithConflict(pr, "note");
 
-  expect(await refusal(finalRead(pr, panel))).toContain(unreadBelow(unread));
-});
-
-test("at the cap, a refusal after a reset does not call a commit unread that the dropped read covered", async () => {
-  const { pr, panel } = await reviewedPullRequest();
-  const kept = await pr.commit("feature.ts", "greet by name\n");
-  await pr.commit("extra.ts", "wave\n");
-  expect((await finalRead(pr, panel)).code).toBe(0);
-  await pr.git("reset", "-q", "--hard", kept);
-  await mergeWithConflict(pr, "note");
-
-  const refused = await refusal(finalRead(pr, panel));
-
-  expect(refused).toContain(spent);
-  expect(refused).not.toContain("no read covers");
+  expect(await refusal(finalRead(pr, panel))).toContain(carryStopsAt(unread));
 });
 
 test("at the cap, a conflict merge gets its free read after separate commits put the last read's files back", async () => {
@@ -300,31 +299,6 @@ test("at the cap, a conflict merge gets its free read after separate commits put
   await mergeWithConflict(pr, "note");
 
   expect((await finalRead(pr, latest)).code).toBe(0);
-});
-
-test("at the cap, a refusal past the gate's carry limit names no read commit as unread", async () => {
-  const { pr, latest } = await spentPullRequest();
-  await testOnly(pr, 31);
-  await mergeWithConflict(pr, "note");
-
-  const refused = await refusal(finalRead(pr, latest));
-
-  expect(refused).toContain(spent);
-  expect(refused).not.toContain("no read covers");
-});
-
-test("at the cap, a refusal does not call a commit unread that the last read covered with a later one", async () => {
-  const { pr, panel } = await reviewedPullRequest();
-  await pr.commit("feature.ts", "greet by name\n");
-  const latest = await pr.commit("extra.ts", "wave\n");
-  expect((await finalRead(pr, panel)).code).toBe(0);
-  await pr.git("revert", "--no-edit", latest);
-  await mergeWithConflict(pr, "note");
-
-  const refused = await refusal(finalRead(pr, latest));
-
-  expect(refused).toContain(spent);
-  expect(refused).not.toContain("no read covers");
 });
 
 test("saved evidence still counts after the PR's files are edited back", async () => {

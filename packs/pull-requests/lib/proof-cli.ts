@@ -69,7 +69,7 @@ high, round 1 included, whoever set the level. ${dangerHelp} Every read counts, 
 and the cap is checked on every new reservation; a retry of a reserved read reuses its slot. Every spelling of the
 repository reads and writes the PR's one set of review records; a dropped read and a final read of a merge of the base
 that resolved a conflict count for nothing. That merge gets its free read once a read, or the gate's carry of one, covers
-every PR commit below it, such as after exact reverts. A refusal names the commit that none covers.
+every PR commit below it, such as after exact reverts. A refusal names the commit where that carry stops.
 Reads that a Hedge engine without the cap left on a PR count for nothing: the PR's first read under the cap frees them
 once, and every read after it counts. At the cap, first check whether the closing read applies. Otherwise revert unread
 production commits and list eligible non-blocking majors under "## Known issues". An open blocker holds the merge.
@@ -889,7 +889,7 @@ async function reserveHedgeReview(options: Map<string, string>, head: ProofIdent
   return reserveRound(options, head, context, "hedge", async () => level, meta);
 }
 
-const onHistoryOf = (head: ProofIdentity, run: Run) => (commit: string, tip = head.commit) => commit === tip || run(["git", "merge-base", "--is-ancestor", commit, tip]).code === 0;
+const onHistoryOf = (head: ProofIdentity, run: Run) => (commit: string) => commit === head.commit || run(["git", "merge-base", "--is-ancestor", commit, head.commit]).code === 0;
 
 function requireCheckoutOfPull(options: Map<string, string>, head: ProofIdentity, run: Run) {
   if (options.has("--commit")) return;
