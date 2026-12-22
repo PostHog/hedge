@@ -47,7 +47,7 @@ async function machine(checks: Check[], others: ThreadFields[] = []) {
   const inbox = t3Inbox(() => threads);
   const retries = new Set<string>();
   const agentStarts: { thread: string; afterSetup: boolean }[] = [];
-  const state = { freeGigabytes: 30, setupRefuses: false, listsTasks: true, unreachable: "", unreadable: "", now: 0, whileHedgeReads: () => {}, whileT3ListsTasks: () => {} };
+  const state = { freeGigabytes: 30, setupRefuses: false, listsTasks: true, unreachable: "", unreadable: "", now: 0, whileHedgeReads: () => {}, whileT3ListsTasks: () => {}, whileAStartFails: () => {} };
   const begin = (check: Check, run: Run, afterSetup: boolean) => {
     if (state.setupRefuses && afterSetup) return void Object.assign(check.thread, { latestRunId: run.id, latestRunRequestedAt: run.requestedAt });
     agentStarts.push({ thread: check.thread.id as string, afterSetup });
@@ -56,7 +56,7 @@ async function machine(checks: Check[], others: ThreadFields[] = []) {
   const rpc = (tag: string, payload: unknown) => {
     const command = payload as { type?: string; commandId: string; threadId: string; runId?: string };
     const check = checks.find(({ thread }) => thread.id === command.threadId);
-    if (command.threadId === state.unreachable) return undefined;
+    if (command.threadId === state.unreachable) return void state.whileAStartFails();
     if (tag !== "orchestration.dispatchCommand" || !check) return inbox.rpc(tag, payload);
     if (command.type === "prepared-run.retry") {
       if (retries.has(command.commandId)) return { sequence: 1 };
@@ -185,7 +185,7 @@ test("reports a check once when the machine was off for its whole day", async ()
   expect(box.t3.started().map(({ prompt }) => prompt)).toEqual([expect.stringContaining("- Check mail (mail), planned for 2026-11-10T20:00:00.000Z: Hedge no longer starts it, because its time was more than 24 hours ago.")]);
 });
 
-const personDuringTheRead: Record<string, (check: Check) => void> = {
+const personMeanwhile: Record<string, (check: Check) => void> = {
   settles: ({ thread }) => void (thread.settledAt = iso("21:05")),
   "writes in": ({ thread }) => void (thread.latestRunId = "run:thread:mail:ordinal:2"),
   pauses: ({ task }) => void (task!.enabled = false),
@@ -194,7 +194,7 @@ const personDuringTheRead: Record<string, (check: Check) => void> = {
   "runs now": ({ task }) => void (task!.lastRunAt = iso("21:05")),
 };
 
-for (const [does, change] of Object.entries(personDuringTheRead)) {
+for (const [does, change] of Object.entries(personMeanwhile)) {
   test(`leaves a check alone that a person ${does} while Hedge reads its runs`, async () => {
     const check = refusedCheck("mail");
     const box = await machine([check]);
@@ -204,6 +204,60 @@ for (const [does, change] of Object.entries(personDuringTheRead)) {
     expect(box.t3.started()).toEqual([]);
   });
 }
+
+for (const [does, change] of Object.entries(personMeanwhile)) {
+  test(`leaves the next check alone that a person ${does} while the start of the first one fails`, async () => {
+    const next = refusedCheck("mail", { planned: "20:01" });
+    const box = await machine([refusedCheck("first"), next]);
+    box.state.unreachable = "first";
+    box.state.whileAStartFails = () => change(next);
+    expect(await box.run(at("21:05"))).toBe(1);
+    expect(box.agentStarts).toEqual([]);
+    expect(box.t3.started().map(({ prompt }) => prompt.match(/^- Check \w+/gm))).toEqual([["- Check first"]]);
+  });
+}
+
+test("leaves a check out of the late alert that a person settles while the first start fails and the second one starts", async () => {
+  const last = refusedCheck("mail", { planned: "20:02" });
+  const box = await machine([refusedCheck("first"), refusedCheck("second", { planned: "20:01" }), last]);
+  box.state.unreachable = "first";
+  box.state.whileAStartFails = () => void (last.thread.settledAt = iso("21:05"));
+  expect(await box.run(at("21:05"))).toBe(1);
+  expect(box.agentStarts.map(({ thread }) => thread)).toEqual(["second"]);
+  expect(box.t3.started().map(({ prompt }) => prompt.match(/^- Check \w+/gm))).toEqual([["- Check first"]]);
+});
+
+test("sends no late alert for a check that T3 started without an answer", async () => {
+  const check = refusedCheck("mail");
+  const box = await machine([check]);
+  box.state.unreachable = "mail";
+  box.state.whileAStartFails = () => void Object.assign(check.thread, { status: "running", latestRunStartedAt: iso("21:05") });
+  expect(await box.run(at("21:05"))).toBe(1);
+  expect(box.t3.started()).toEqual([]);
+});
+
+test("starts nothing and spends no try when T3 stops listing the tasks before a start", async () => {
+  const box = await machine([refusedCheck("mail")]);
+  box.state.whileT3ListsTasks = () => void (box.state.listsTasks = false);
+  expect(await box.run(at("20:05"))).toBe(1);
+  expect(box.agentStarts).toEqual([]);
+  box.state.whileT3ListsTasks = () => {};
+  box.state.listsTasks = true;
+  expect(await box.run(at("20:10"))).toBe(0);
+  expect(box.lines.at(-1)).toContain("try 1 of 4");
+});
+
+test("keeps the count of tries when T3 stops listing the tasks before the late alert", async () => {
+  const box = await machine([refusedCheck("mail"), refusedCheck("other", { planned: "20:01" })]);
+  box.state.setupRefuses = true;
+  let lists = 0;
+  box.state.whileT3ListsTasks = () => void (box.state.listsTasks = ++lists !== 2);
+  expect(await box.run(at("21:05"))).toBe(1);
+  box.state.whileT3ListsTasks = () => {};
+  box.state.listsTasks = true;
+  await box.run(at("21:10"));
+  expect(box.lines.filter((line) => line.startsWith("Check mail (mail): started"))).toEqual([1, 2].map((tries) => `Check mail (mail): started after the machine had refused it for lack of room, try ${tries} of 4.`));
+});
 
 test("leaves a check alone that a person settles while T3 lists the scheduled tasks", async () => {
   const check = refusedCheck("mail");

@@ -102,6 +102,8 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   that is settled, snoozed, archived or stopped.
 - After an hour without a start, one alert thread names the check, its
   planned time and the disk space.
+- Hedge looks again right before each start and before that alert, so it
+  neither starts nor reports a check that you ran, paused or settled meanwhile.
 
 ### Base turns on Guards
 
