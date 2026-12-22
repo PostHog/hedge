@@ -1,6 +1,6 @@
 ---
 name: mode-auto
-description: Trigger this if the user says 'mode auto' or 'auto mode', or when `hedge mode show` prints `Mode: Auto` for this thread. The agent aligns on unsettled scope and architecture with the user up front, decides implementation, review, and proof details on its own, and brings one merge card per ready stack.
+description: "Use when the user says 'mode auto' or 'auto mode', or when `hedge mode show` prints `Mode: Auto`. The user settles scope up front and merges. The agent decides the rest."
 ---
 
 # Mode auto

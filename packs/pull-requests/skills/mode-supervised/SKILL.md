@@ -1,6 +1,6 @@
 ---
 name: mode-supervised
-description: Trigger this if the user says 'mode supervised' or 'supervised mode', or when `hedge mode show` prints `Mode: Supervised` for this thread. The user decides scope, architecture, implementation plan, intake, design choices, proof gaps, and delivery stops.
+description: "Use when the user says 'mode supervised' or 'supervised mode', or when `hedge mode show` prints `Mode: Supervised`. The user decides scope, plan, proof gaps and delivery."
 ---
 
 # Mode supervised

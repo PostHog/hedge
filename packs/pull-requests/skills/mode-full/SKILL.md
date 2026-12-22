@@ -1,6 +1,6 @@
 ---
 name: mode-full
-description: Trigger this if the user says 'mode full' or 'full mode', or when `hedge mode show` prints `Mode: Full` for this thread. The agent decides everything, accepts gaps, stamps and merges on its own, with the council for hard calls, and reports once at the end.
+description: "Use when the user says 'mode full' or 'full mode', or when `hedge mode show` prints `Mode: Full`. The agent decides, merges and rolls out on its own."
 ---
 
 # Mode full
