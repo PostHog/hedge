@@ -5,7 +5,7 @@ import { checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } fro
 
 afterEach(cleanFixtures);
 
-const clean = "FINDINGS:\n(none)\nCOVERED: feature.ts, notes.md\n";
+const clean = "FINDINGS:\n(none)\nCOVERED: feature.ts, notes.md, guide.md\n";
 const spent = "The review budget of 2 reads at review level low is spent";
 const head = (pr: Checkout) => pr.git("rev-parse", "HEAD");
 const refusal = (run: Promise<unknown>) => run.then(() => "ran", (error: Error) => error.message);
@@ -15,20 +15,21 @@ async function reviewedPullRequest() {
   const pr = await checkout();
   inMode(pr, "auto");
   pr.pullRequestState({ body: graded("non-critical", "low") });
+  const guide = await pr.commit("guide.md", "how to greet\n");
   await pr.commit("notes.md", "the first note\n");
   await pr.commit("feature.ts", "greet\n");
   await pr.hedge("require", "--none", "--reason", "fixture");
   const reviewer = fakeModel(pr, "REVIEWER", clean);
   await pr.hedge("review");
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
-  return { pr, reviewer, panel: await head(pr) };
+  return { pr, reviewer, guide, panel: await head(pr) };
 }
 
 async function spentPullRequest() {
-  const { pr, reviewer, panel } = await reviewedPullRequest();
+  const { pr, reviewer, guide, panel } = await reviewedPullRequest();
   const latest = await pr.commit("feature.ts", "greet by name\n");
   expect((await finalRead(pr, panel)).code).toBe(0);
-  return { pr, reviewer, panel, latest };
+  return { pr, reviewer, guide, panel, latest };
 }
 
 async function mergeWithConflict(pr: Checkout, note: string, more: Record<string, string> = {}) {
@@ -171,4 +172,15 @@ test("a read the user orders of code that is back at the last read spends the bu
 
   await pr.commit("feature.ts", "greet loudly\n");
   expect(await refusal(finalRead(pr, read))).toContain(spent);
+});
+
+test("at the cap, a conflict merge after a revert of code the last read kept gets no free read, and no read commit is named unread", async () => {
+  const { pr, guide, latest } = await spentPullRequest();
+  await pr.git("revert", "--no-edit", guide);
+  await mergeWithConflict(pr, "note");
+
+  const refused = await refusal(finalRead(pr, latest));
+
+  expect(refused).toContain(spent);
+  expect(refused).not.toContain("no read covers");
 });
