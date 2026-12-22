@@ -257,7 +257,7 @@ const knownIssuesStep = `For each open non-blocking major, list it in a "## Know
 type Stop = { lead: string; next: string; note?: string };
 const budgetLead = (limits: ReadLimits) => `The review budget of ${capOf(limits)} reads at review level ${limits.level}${limits.danger ? " with a danger read" : ""} is spent`;
 const revertSince = (latest: string) => `Revert only the unread production commit(s) since ${short(latest)} (never a merge of the base: the gate carries a revert of a PR commit).`;
-const paidConflictRead = (stoppedAt: string) => `HEAD holds a merge of the base that resolved a conflict. A read of that merge spends no budget when the gate carries a review to the commit below it, but that carry stops at ${short(stoppedAt)}.`;
+const paidConflictRead = (stoppedAt: string) => `HEAD holds a merge of the base that resolved a conflict. A read of that merge spends no budget when the gate carries a review to the commit below it, but that carry stops at ${short(stoppedAt)}. A carry spans at most ${carryLimits.merges} clean merges of the base and ${carryLimits.quiet} other commits.`;
 const fixesUnread = (limits: ReadLimits, latest: string): Stop => ({ lead: `${budgetLead(limits)}, and no read checks the production changes since ${short(latest)}.`, next: `${revertSince(latest)} When a merge of the base holds them, such as a conflict resolution, a revert cannot reach them, and the PR stays held until a read checks them. ${knownIssuesStep}` });
 const roundSpent = (limits: ReadLimits): Stop => ({ lead: `${budgetLead(limits)}.`, next: `No Known issues item stands in for an unreviewed production change; revert only unread production commits. ${knownIssuesStep}` });
 const roundCard = (identity: ProofIdentity, lead: string) => `Question: "${roundQuestion} ${cardLabel(identity)}: ${lead}" Options: "${runOption}", "${stopOption}". When they choose "${runOption}", run this command again with --override '<date> "<their full option label>"' (such as '${runOption}', including " (Recommended)" if present).`;
@@ -388,7 +388,7 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     return { ...await readsSpent(home, identity, dropping), reviews: await finishedReviews(home, identity), dropping };
   };
   const permitRead = async ({ spent, names, finished: saved, reviews: finished }: Awaited<ReturnType<typeof snapshot>>): Promise<Permitted> => {
-    const { found: carried, walk } = gateCarry(identity, finished, cleanBaseMerge, quietCommit, sameTree);
+    const { found: carried, walk, fromHead } = gateCarry(identity, finished, cleanBaseMerge, quietCommit, sameTree);
     const latest = finished.at(-1);
     if (!latest) throw new Error("A final read needs a finished earlier review");
     const latestOnHistory = onHistory && finished.findLast((review) => onHistory(review.commit));
@@ -398,7 +398,7 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     const offPanel = !fromLatest && finished.find((review) => review.panel && !onHistory?.(review.commit));
     if (offPanel) throw new Error(`The first panel read ${offPanel.commit}, which is not on HEAD's history, so a final read from ${short(base)} would skip what no panel of this PR read. Ask the user how to review this PR again`);
     const unfinished = (await Promise.all(names.map(async (name) => !saved.includes(name) || await panelOutcome(join(reviews, name)) === "unfinished"))).some(Boolean);
-    const belowConflict = carryBelowConflict(walk, baseMerge, identity.commit);
+    const belowConflict = carryBelowConflict(fromHead, walk, baseMerge);
     const conflictRead = belowConflict.carried && onHistory?.(base) !== false;
     const carriedNote = carried ? `HEAD needs no final read: ${carried.quiet.length ? `final read carried from ${short(carried.from)}: ${quietReason(carried.kinds)}. hedge proof gate counts the carry.` : `hedge proof gate carries the review of ${short(carried.from)} across ${carried.merges.length} clean merge(s) of the base.`}` : "";
     const readFrom = from ?? base;
@@ -1229,9 +1229,8 @@ function walkToReview(start: string, reviewed: Set<string>, cleanBaseMerge: Clea
   const kinds = new Set<DeltaKind>();
   const cancelled = new Map(cancelledAbove);
   let commit: string | undefined = start;
-  let stoppedAt: string | undefined;
   let belowRead = false;
-  while (commit && merges.length <= carryLimits.merges && quiet.length <= carryLimits.quiet) {
+  while (commit) {
     if (reviewed.has(commit)) {
       if (!cancelled.size) return { from: commit, merges, quiet, kinds: [...kinds] };
       belowRead = true;
@@ -1239,9 +1238,9 @@ function walkToReview(start: string, reviewed: Set<string>, cleanBaseMerge: Clea
     const undone = cancelled.get(commit);
     if (undone) { cancelled.delete(commit); commit = undone; continue; }
     const merged = cleanBaseMerge(commit);
-    if (merged) { merges.push(commit); commit = merged; continue; }
-    const step = quietCommit(commit);
-    if (step) {
+    if (merged && merges.length < carryLimits.merges) { merges.push(commit); commit = merged; continue; }
+    const step: QuietStep | undefined = merged ? undefined : quietCommit(commit);
+    if (step && quiet.length < carryLimits.quiet) {
       quiet.push(commit);
       if (step.cancels) cancelled.set(step.cancels.commit, step.cancels.parent);
       step.kinds.forEach((kind) => kinds.add(kind));
@@ -1256,17 +1255,16 @@ function walkToReview(start: string, reviewed: Set<string>, cleanBaseMerge: Clea
         return { from: restored.from, merges, quiet, kinds: [...kinds] };
       }
     }
-    stoppedAt = commit;
     break;
   }
   const restored = cancelledAbove.size ? undefined : sameTree?.(start, reviewed, carryLimits.quiet);
-  return restored ? { from: restored.from, merges: [], quiet: restored.commits, kinds: ["unchanged"] } : { stoppedAt, belowRead, cancelled };
+  return restored ? { from: restored.from, merges: [], quiet: restored.commits, kinds: ["unchanged"] } : { stoppedAt: commit, belowRead, cancelled };
 }
 
 type GateWalk = (start: string, cancelledAbove?: Map<string, string>) => CarriedFrom | StoppedAt;
 
-function carryBelowConflict(walk: GateWalk, baseMerge: CleanBaseMerge, start: string): { carried: boolean; stoppedAt?: string } {
-  let found = walk(start);
+function carryBelowConflict(fromHead: ReturnType<GateWalk>, walk: GateWalk, baseMerge: CleanBaseMerge): { carried: boolean; stoppedAt?: string } {
+  let found = fromHead;
   let crossed = false;
   while (!isCarried(found)) {
     const { stoppedAt, belowRead, cancelled } = found;
@@ -1285,8 +1283,8 @@ function gateCarry(identity: ProofIdentity, finished: FinishedReview[], cleanBas
   const latest = counted.at(-1)?.commit;
   const latestTree: SameTree | undefined = sameTree && latest ? (start, _, limit) => sameTree(start, new Set([latest]), limit) : undefined;
   const walk: GateWalk = (start, cancelledAbove) => walkToReview(start, reviewed, cleanBaseMerge, quietCommit, latestTree, cancelledAbove);
-  const found = walk(identity.commit);
-  return { counted, walk, found: isCarried(found) ? found : undefined };
+  const fromHead = walk(identity.commit);
+  return { counted, walk, fromHead, found: isCarried(fromHead) ? fromHead : undefined };
 }
 
 export type ReviewBudget = { level: Level; danger?: true; cap: number; spent: number };

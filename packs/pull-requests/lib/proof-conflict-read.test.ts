@@ -72,7 +72,7 @@ test("at the cap, a conflict merge after one commit that puts the last read's fi
   expect((await finalRead(pr, latest)).code).toBe(0);
 });
 
-const carryStopsAt = (commit: string) => `HEAD holds a merge of the base that resolved a conflict. A read of that merge spends no budget when the gate carries a review to the commit below it, but that carry stops at ${commit.slice(0, 7)}.`;
+const carryStopsAt = (commit: string) => `HEAD holds a merge of the base that resolved a conflict. A read of that merge spends no budget when the gate carries a review to the commit below it, but that carry stops at ${commit.slice(0, 7)}. A carry spans at most 20 clean merges of the base and 30 other commits.`;
 
 test.each<[string, (pr: Checkout, latest: string) => Promise<string>]>([
   ["an unread commit", (pr) => pr.commit("feature.ts", "greet by surname\n")],
@@ -246,13 +246,14 @@ test.each<[string, Step[], Step, number]>([
 test("at the cap, the gate's carry and the free read end at the same test-only commit on a revert", async () => {
   const { pr, latest } = await spentPullRequest();
   await pr.git("revert", "--no-edit", latest);
+  const revert = await head(pr);
   await testOnly(pr, carryLimits.quiet - 1);
   const last = await head(pr);
   expect((await pr.hedge("gate")).output).toContain("review: final read carried from");
   await testOnly(pr, 1);
   expect((await pr.hedge("gate")).output).toContain("review: HEAD not reviewed");
   await mergeWithConflict(pr, "first note");
-  expect(await refusal(finalRead(pr, latest))).toContain(spent);
+  expect(await refusal(finalRead(pr, latest))).toContain(carryStopsAt(revert));
 
   await pr.git("reset", "-q", "--hard", last);
   await mergeWithConflict(pr, "second note");
