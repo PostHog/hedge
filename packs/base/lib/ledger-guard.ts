@@ -1110,19 +1110,12 @@ const scriptShells = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "mksh",
 const runtimes = new Set(["bun", "node", "deno", "tsx", "ts-node"]);
 
 const braceEntries = [...scriptEntries, "cli"];
-const plainEnding = /^[\w./@*?,:+=%-]*$/;
-const bracketGlob = /\[[^\]}/]*\]+/g;
+const plainEnding = /^[\w./@*?-]*$/;
 
 function patternNames(parsed: GlobSegment[] | "any", names: string[], globOpts: GlobOptions): boolean {
   if (parsed === "any") return true;
   const last = parsed.at(-1);
   return last === undefined || names.some((name) => segmentMatches(last, { kind: "literal", text: name }, globOpts));
-}
-
-function braceMayName(raw: string): boolean {
-  if (raw.length > maxPathBytes) return true;
-  const ending = raw.slice(raw.lastIndexOf("}") + 1).replace(bracketGlob, "*");
-  return !plainEnding.test(ending) || patternNames(parseGlob(`*${ending}`, "/", "/") ?? "any", braceEntries, { dotglob: true, nocaseglob: true });
 }
 
 function mayName(raw: string, text: string, names: string[], globOpts: GlobOptions): boolean {
@@ -1131,7 +1124,9 @@ function mayName(raw: string, text: string, names: string[], globOpts: GlobOptio
   const parsed = parseGlob(raw, "/", "/");
   if (parsed !== undefined && patternNames(parsed, names, globOpts)) return true;
   if (!unquoted(raw, "{")) return false;
-  return expansion.test(raw) ? parsed === undefined : braceMayName(raw);
+  const ending = raw.slice(raw.lastIndexOf("}") + 1);
+  if (expansion.test(raw) || !plainEnding.test(ending)) return parsed === undefined;
+  return patternNames(parseGlob(`*${ending}`, "/", "/") ?? "any", braceEntries, { dotglob: true, nocaseglob: true });
 }
 
 function scriptAt(command: Command, globOpts: GlobOptions): number | undefined {

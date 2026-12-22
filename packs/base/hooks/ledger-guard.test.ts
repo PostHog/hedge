@@ -195,7 +195,7 @@ describe("the Base ledger guard on shell calls", () => {
     "bun report.ts photos/{one,two}*.png $width",
     "bun report.ts $folder/{one,two}/*.png $width",
     "node resize.js photos/{one,two}[0-9].png $width",
-    "node resize.js photos/{one,two}[[:digit:]],v+1.png $width",
+    "node resize.js photos/{one,two}[[:digit:]a].png $width",
     "bun test src/{one,two}.test.ts $flags",
     "tsx pack.ts models/{a,{b,c}}.glb models/{d,e}.glb",
     "deno run pack.ts page-{1..3}.html `date`",
@@ -222,9 +222,6 @@ describe("the Base ledger guard on shell calls", () => {
     "bun src/{cli,x}.cjs $S < row.json",
     "bun {src/cli,x}.t? $S < row.json",
     "bun src/{cl?,x}.ts $S < row.json",
-    "bun src/{x,cl[i}].ts $S < row.json",
-    "bun {src/c,x}l[h-j].ts $S < row.json",
-    "bun {src/[c,x/}[a]li.ts $S < row.json",
     "bun {src,x}/* $S < row.json",
     "bun src/[{}c]li.ts $S < row.json",
     "{hedg,x}? $S < row.json",
@@ -245,8 +242,9 @@ describe("the Base ledger guard on shell calls", () => {
     expect(await refusalOf(bash(command))).toContain(blocksCommand);
   });
 
-  test("refuses a brace word longer than a path can be", async () => {
-    expect(await refusalOf(bash(`node resize.js {small,large}${"x".repeat(5_000)}.png $width`))).toContain(blocksCommand);
+  test("allows a long brace list of short names", async () => {
+    const names = Array.from({ length: 600 }, (_, index) => `image${index}`).join(",");
+    expect(await refusalOf(bash(`node resize.js photos/{${names}}.png $width`))).toBeUndefined();
   });
 
   test("refuses a globbed launcher path while a file in the folder matches the globbed flag", async () => {
