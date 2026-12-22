@@ -79,7 +79,7 @@ export function ledgerRepo(context: StoreContext) {
     return { missing: false, why: `could not fetch ${withoutCredentials(context.remote)}: ${gitError(fetched.stderr)}` };
   }
 
-  async function snapshot(): Promise<{ parent?: string; text: string }> {
+  async function snapshot(): Promise<{ parent: string; text: string }> {
     const { ref } = await fetchedCopy(context.home);
     const parsed = await git(["rev-parse", "--verify", "--quiet", ref], readDeadline);
     if (parsed.code !== 0) throw new LedgerUnavailable(`The shared decision ledger cannot be read: git rev-parse failed: ${gitError(parsed.stderr)}`);
@@ -204,17 +204,18 @@ export function gitLedger(context: StoreContext) {
   async function fresh() {
     const { time: fetched } = await fetchedCopy(context.home);
     const at = now().getTime();
-    if (fetched !== undefined && at >= fetched && at - fetched <= freshFor) return;
-    const result = await synced(readDeadline, async (until) => {
+    const recent = (time: number | undefined, current: number) => time !== undefined && current >= time && current - time <= freshFor;
+    if (recent(fetched, at)) return;
+    const refreshed = async () => {
       const { time } = await fetchedCopy(context.home);
-      const current = now().getTime();
-      if (time !== undefined && current >= time && current - time <= freshFor && time !== fetched) return { shared: true };
-      const remaining = until - current;
-      if (remaining <= 0) return { shared: false, why: "the deadline passed" };
-      const failure = await repo.fetch(remaining);
+      return time !== fetched && recent(time, now().getTime());
+    };
+    const result = await synced(readDeadline, async (until) => {
+      if (await refreshed()) return { shared: true };
+      const failure = await repo.fetch(Math.max(1, until - now().getTime()));
       return failure ? { shared: false, why: failure.why } : { shared: true };
     });
-    if (result.shared) return;
+    if (result.shared || await refreshed()) return;
     const after = now().getTime();
     if (fetched !== undefined && (at < fetched || after < fetched)) throw new LedgerUnavailable(`The shared decision ledger was last fetched at a time after this machine's clock, so Hedge cannot tell how old its copy is and does not trust it: ${result.why}.`);
     if (fetched === undefined) throw new LedgerUnavailable(`The shared decision ledger cannot be read: ${result.why}. Decisions recorded here stay on this machine until it can.`);
