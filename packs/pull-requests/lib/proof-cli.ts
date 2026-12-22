@@ -68,7 +68,8 @@ const overrideHelp = `The PR's review level, which hedge proof level prints, set
 high, round 1 included, whoever set the level. ${dangerHelp} Every read counts, clean reads included, in every phase and every mode,
 and the cap is checked on every new reservation; a retry of a reserved read reuses its slot. Every spelling of the
 repository reads and writes the PR's one set of review records; a dropped read and a final read of a merge of the base
-that resolved a conflict count for nothing. Reads that a Hedge engine without the cap left on a PR count for nothing:
+that resolved a conflict count for nothing. That merge gets its free read once a read, or the gate's carry of one, covers
+every PR commit below it, such as after exact reverts. A refusal names the commit that none covers. Reads that a Hedge engine without the cap left on a PR count for nothing:
 the PR's first read under the cap frees them once, and every read after it counts. At the cap, first check whether the
 closing read applies. Otherwise revert unread production commits and list eligible non-blocking majors under
 "## Known issues". An open blocker holds the merge.

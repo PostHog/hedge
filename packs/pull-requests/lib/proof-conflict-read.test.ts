@@ -1,0 +1,147 @@
+import { afterEach, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } from "./proof-testing.ts";
+
+afterEach(cleanFixtures);
+
+const clean = "FINDINGS:\n(none)\nCOVERED: feature.ts, notes.md\n";
+const spent = "The review budget of 2 reads at review level low is spent";
+const head = (pr: Checkout) => pr.git("rev-parse", "HEAD");
+const refusal = (run: Promise<unknown>) => run.then(() => "ran", (error: Error) => error.message);
+const finalRead = (pr: Checkout, base: string, ...more: string[]) => pr.hedge("review", "--scope", "final", "--base", base, ...more);
+
+async function spentPullRequest() {
+  const pr = await checkout();
+  inMode(pr, "auto");
+  pr.pullRequestState({ body: graded("non-critical", "low") });
+  await pr.commit("notes.md", "the first note\n");
+  await pr.commit("feature.ts", "greet\n");
+  await pr.hedge("require", "--none", "--reason", "fixture");
+  const reviewer = fakeModel(pr, "REVIEWER", clean);
+  await pr.hedge("review");
+  expect((await pr.hedge("review", "--wait")).code).toBe(0);
+  const panel = await head(pr);
+  const latest = await pr.commit("feature.ts", "greet by name\n");
+  expect((await finalRead(pr, panel)).code).toBe(0);
+  return { pr, reviewer, panel, latest };
+}
+
+async function mergeWithConflict(pr: Checkout, note: string, more: Record<string, string> = {}) {
+  await pr.advanceBase("notes.md", `the base's ${note}\n`);
+  await pr.git("merge", "-q", "-m", "Merge main", "refs/remotes/origin/main").catch(() => undefined);
+  expect(await pr.git("diff", "--name-only", "--diff-filter=U")).toBe("notes.md");
+  for (const [file, text] of Object.entries({ "notes.md": `both the base's and the PR's ${note}\n`, ...more })) writeFileSync(join(pr.repository, file), text);
+  await pr.git("add", "--all");
+  await pr.git("commit", "-q", "--no-edit");
+  return head(pr);
+}
+
+test("at the cap, a conflict merge after reverts that restore reviewed code gets its own read, and the gate holds until that read is done", async () => {
+  const { pr, reviewer, panel, latest } = await spentPullRequest();
+  const unread = await pr.commit("feature.ts", "greet by surname\n");
+  await pr.git("revert", "--no-edit", unread, latest);
+  expect((await pr.hedge("gate")).output).toContain(`review: final read carried from ${panel.slice(0, 7)}: revert of a PR commit`);
+  await mergeWithConflict(pr, "note");
+  expect((await pr.hedge("gate")).output).toContain("review: HEAD not reviewed");
+
+  expect((await finalRead(pr, latest)).code).toBe(0);
+
+  expect(reviewer.prompts().at(-1)).toContain("both the base's and the PR's note");
+  expect((await pr.hedge("gate")).output).toContain("review: HEAD reviewed in final read 2");
+  const read = await head(pr);
+  await pr.commit("feature.ts", "greet loudly\n");
+  expect(await refusal(finalRead(pr, read))).toContain(spent);
+});
+
+test("at the cap, a conflict merge after one commit that puts the last read's files back gets its own read", async () => {
+  const { pr, latest } = await spentPullRequest();
+  await pr.commit("feature.ts", "greet by surname\n");
+  await pr.commit("feature.ts", "greet by name\n");
+  await mergeWithConflict(pr, "note");
+
+  expect((await finalRead(pr, latest)).code).toBe(0);
+});
+
+const unreadBelow = (commit: string) => `HEAD holds a merge of the base that resolved a conflict. A read of that merge spends no budget once every PR commit below it is read, but no read covers ${commit.slice(0, 7)}.`;
+
+test.each<[string, (pr: Checkout, latest: string) => Promise<string>]>([
+  ["an unread commit", (pr) => pr.commit("feature.ts", "greet by surname\n")],
+  ["an unread commit under a revert of the last read", async (pr, latest) => {
+    const unread = await pr.commit("snapshot.json", "{}\n");
+    await pr.git("revert", "--no-edit", latest);
+    return unread;
+  }],
+  ["a revert that undoes one of two files", async (pr) => {
+    writeFileSync(join(pr.repository, "feature.ts"), "greet by surname\n");
+    await pr.git("add", "feature.ts");
+    const both = await pr.commit("extra.ts", "wave\n");
+    await pr.git("revert", "--no-commit", both);
+    await pr.git("checkout", both, "--", "extra.ts");
+    await pr.git("commit", "-q", "-m", `Revert "Change extra.ts"\n\nThis reverts commit ${both}.`);
+    return head(pr);
+  }],
+  ["a commit that only claims to be a revert", async (pr, latest) => {
+    writeFileSync(join(pr.repository, "feature.ts"), "greet nobody\n");
+    await pr.git("commit", "-qa", "-m", `Revert "Greet by name"\n\nThis reverts commit ${latest}.`);
+    return head(pr);
+  }],
+])("at the cap, a conflict merge on top of %s gets no free read, and the refusal names the unread commit", async (_, build) => {
+  const { pr, latest } = await spentPullRequest();
+  const unread = await build(pr, latest);
+  await mergeWithConflict(pr, "note");
+
+  const refused = await refusal(finalRead(pr, latest));
+
+  expect(refused).toContain(spent);
+  expect(refused).toContain(unreadBelow(unread));
+  expect((await pr.hedge("gate")).output).toContain("review: HEAD not reviewed");
+});
+
+test("at the cap, reverting the unread commit after the conflict merge brings back the merge's own read", async () => {
+  const { pr, latest } = await spentPullRequest();
+  const unread = await pr.commit("snapshot.json", "{}\n");
+  await mergeWithConflict(pr, "note");
+  expect(await refusal(finalRead(pr, latest))).toContain(unreadBelow(unread));
+  await pr.git("revert", "--no-edit", unread);
+
+  expect((await finalRead(pr, latest)).code).toBe(0);
+});
+
+test("a conflict resolution that also changes reviewed code after a revert reaches the reviewer, and the gate holds until then", async () => {
+  const { pr, reviewer, latest } = await spentPullRequest();
+  await pr.git("revert", "--no-edit", latest);
+  await mergeWithConflict(pr, "note", { "feature.ts": "greet and delete\n" });
+  expect((await pr.hedge("gate")).output).toContain("review: HEAD not reviewed");
+
+  expect((await finalRead(pr, latest)).code).toBe(0);
+
+  expect(reviewer.prompts().at(-1)).toContain("+greet and delete");
+});
+
+test("at the cap, a second conflict merge gets its own read, and unread code between two conflict merges does not", async () => {
+  const { pr, latest } = await spentPullRequest();
+  await pr.git("revert", "--no-edit", latest);
+  const first = await mergeWithConflict(pr, "first note");
+  expect((await finalRead(pr, latest)).code).toBe(0);
+  const second = await mergeWithConflict(pr, "second note");
+  expect((await finalRead(pr, first)).code).toBe(0);
+
+  const unread = await pr.commit("feature.ts", "greet loudly\n");
+  await mergeWithConflict(pr, "third note");
+
+  expect(await refusal(finalRead(pr, second))).toContain(unreadBelow(unread));
+});
+
+test("at the cap, an edit inside a merge of the base that had no conflict spends the budget, also after a revert", async () => {
+  const { pr, latest } = await spentPullRequest();
+  await pr.git("revert", "--no-edit", latest);
+  await pr.advanceBase("base.md", "the base moves on\n");
+  await pr.git("merge", "-q", "--no-commit", "refs/remotes/origin/main");
+  await pr.commit("feature.ts", "greet quietly\n");
+
+  const refused = await refusal(finalRead(pr, latest));
+
+  expect(refused).toContain(spent);
+  expect(refused).not.toContain("resolved a conflict");
+});

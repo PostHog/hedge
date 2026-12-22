@@ -50,6 +50,15 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   the review rows.
 - `hedge cost report` now includes list-price weights for `gpt-6.3-astra`.
 
+### A conflict merge after a revert gets its free read
+
+- A final read of a base merge that resolved a conflict spends no review
+  budget. Hedge now also grants it when you reverted unread or reviewed
+  commits before the merge, as long as the gate carries the last read to the
+  commit below it. The gate still fails until that read is done.
+- When a commit that no read covers sits below such a merge, the refusal at
+  the cap now names that commit.
+
 ### A wait on CI that T3 will not announce
 
 - T3 tells a thread about passed checks once per commit. A rerun at the same
