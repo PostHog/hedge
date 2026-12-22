@@ -62,6 +62,7 @@ const api = (prs: Record<string, Pr>, { login, noFacts }: Setup): GithubApi => a
   throw new Error(`unexpected read of ${path}`);
 };
 
+const link = { repository, number: 9, url: `https://github.com/${repository}/pull/9`, source: "created", linkedAt: at(8, 1) };
 const enqueue = `gh pr comment 9 --repo ${repository} --body '/trunk merge'`;
 const direct = `gh pr merge 9 --repo ${repository} --squash --match-head-commit ${head}`;
 const intent: IntentIO = { readText: () => undefined, checkoutRepo: () => repository, aliases: () => ({ land: "pr merge" }) };
@@ -72,7 +73,7 @@ async function refusal(call: string | { tool_name: string; tool_input: Record<st
   writeFileSync(join(home, ".local/state/hedge/settings.json"), JSON.stringify({ "guards.person": "Robin", "guards.merge-gate-exempt": setup.exempt ?? "", "guards.merge-word-repos": setup.listed ?? "" }));
   writeFileSync(ledgerPath(home), [...setup.ungated ? [] : [pass()], ...setup.ledger ?? []].map((event) => `${JSON.stringify(event)}\n`).join(""));
   if (setup.slackStart) await recordSlackStart(home, setup.slackStart);
-  const threads = async (): Promise<ShellThread[]> => [{ id: "other", title: "other", projectId: "p", status: "idle" }, { id: "lane", title: "lane", projectId: "p", status: "idle" }];
+  const threads = async (): Promise<ShellThread[]> => [{ id: "other", title: "other", projectId: "p", status: "idle" }, { id: "lane", title: "lane", projectId: "p", status: "idle", pullRequests: [link] }];
   const env = { T3CODE_THREAD_ID: setup.thread === null ? undefined : setup.thread ?? "lane" };
   const words = (since: string) => async (thread: string) => { if (setup.words === "unreadable") throw new Error("Cannot read T3 thread lane (offline)"); return (setup.words ?? []).filter((word) => word.thread === thread && !(Date.parse(word.sent ?? word.at) < Date.parse(since))); };
   const checks = (): CiResult => ({ state: setup.checks ?? "green", detail: "what CI says" });
