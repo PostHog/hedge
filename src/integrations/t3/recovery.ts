@@ -55,10 +55,10 @@ export async function retryPreparation(client: Pick<T3Client, "call">, retry: { 
   await client.call("orchestration.dispatchCommand", { type: "prepared-run.retry", ...retry });
 }
 
-export type ScheduledTask = { scheduledTaskId: string; title: string; enabled: boolean; schedule: { type: string }; nextRunAt: string | null };
+export type ScheduledTask = { id: string; title: string; enabled: boolean; schedule: { type: string; runAt?: string }; nextRunAt: string | null; lastRunAt: string | null };
 
-export async function listScheduledTasks(client: Pick<T3HttpClient, "callTool">): Promise<ScheduledTask[]> {
-  return (await client.callTool<{ tasks: ScheduledTask[] }>("list_scheduled_tasks", {})).tasks;
+export async function listScheduledTasks(client: Pick<T3Client, "call">): Promise<ScheduledTask[]> {
+  return (await client.call<{ tasks: ScheduledTask[] }>("scheduledTasks.subscribe", {})).tasks;
 }
 
 export type ThreadRuns = {

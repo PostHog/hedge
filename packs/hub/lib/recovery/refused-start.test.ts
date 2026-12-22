@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { startT3Stub, type T3Stub } from "../../../../src/integrations/t3/testing.ts";
+import refusedStarts from "../../../../src/integrations/t3/fixtures/refused-starts.json";
 import type { ShellSnapshot } from "../../../../src/integrations/t3/threads.ts";
 import { tempDirs } from "../../../../src/testing/git.ts";
 import { startRoom } from "../../../base/lib/disk.ts";
@@ -21,15 +22,16 @@ const restoredCheckout = { lastErrorClass: "provider_error", lastErrorCode: null
 const freshCheckout = { lastErrorClass: "validation_error", lastErrorCode: "workspace_preparation_failed", lastError: "Workspace preparation failed during run setup script: Setup script exited with 75." };
 
 type Run = { id: string; userMessageId: string; requestedAt: string };
-type Check = { task: ThreadFields | undefined; thread: ThreadFields; runs: Run[]; messages: { id: string; scheduledTaskId?: string }[] };
+type Check = { task?: ThreadFields; thread: ThreadFields; runs: Run[]; messages: { id: string; scheduledTaskId?: string }[] };
 
-function refusedCheck(id: string, { fresh = false, planned = "20:00", task = {}, thread = {} }: { fresh?: boolean; planned?: string; task?: ThreadFields | null; thread?: ThreadFields } = {}): Check {
+type Refusal = { fresh?: boolean; planned?: string; requested?: number; task?: ThreadFields; thread?: ThreadFields };
+
+function refusedCheck(id: string, { fresh = false, planned = "20:00", requested = at(planned), task = {}, thread = {} }: Refusal = {}): Check {
   const scheduledTaskId = `scheduled-task:${id}`;
-  const run = { id: `run:thread:${id}:ordinal:1`, userMessageId: `scheduled-task-message:${scheduledTaskId}`, requestedAt: iso(planned) };
+  const run = { id: `run:thread:${id}:ordinal:1`, userMessageId: `scheduled-task-message:${scheduledTaskId}`, requestedAt: new Date(requested).toISOString() };
   return {
-    task: task === null ? undefined : {
-      scheduledTaskId, title: `Check ${id}`, enabled: true, projectId: "project", boundThreadId: fresh ? null : id, freshSession: false, sendMode: "queue",
-      schedule: { type: "once", runAt: iso(planned) }, nextRunAt: null, lastRunStatus: "failed", prompt: `Look at ${id}`, ...task,
+    task: {
+      id: scheduledTaskId, title: `Check ${id}`, enabled: true, schedule: { type: "once", runAt: iso(planned) }, nextRunAt: null, lastRunAt: run.requestedAt, ...task,
     },
     thread: limitedThread(id, {
       ...(fresh ? freshCheckout : restoredCheckout), latestRunId: run.id, latestRunRequestedAt: run.requestedAt,
@@ -45,7 +47,7 @@ async function machine(checks: Check[], others: ThreadFields[] = []) {
   const inbox = t3Inbox(() => threads);
   const retries = new Set<string>();
   const agentStarts: { thread: string; afterSetup: boolean }[] = [];
-  const state = { freeGigabytes: 30, setupRefuses: false, listsTasks: true, unreachable: "", now: 0, whileHedgeReads: () => {} };
+  const state = { freeGigabytes: 30, setupRefuses: false, listsTasks: true, unreachable: "", unreadable: "", now: 0, whileHedgeReads: () => {} };
   const begin = (check: Check, run: Run, afterSetup: boolean) => {
     if (state.setupRefuses && afterSetup) return void Object.assign(check.thread, { latestRunId: run.id, latestRunRequestedAt: run.requestedAt });
     agentStarts.push({ thread: check.thread.id as string, afterSetup });
@@ -74,12 +76,13 @@ async function machine(checks: Check[], others: ThreadFields[] = []) {
   };
   const stub = await startT3Stub({
     shell: { projects: [], threads } as unknown as ShellSnapshot, rpc,
-    projections: Object.fromEntries(checks.map(({ thread, runs, messages }) => [thread.id, { visibleTurnItems: [], runs, messages }])),
-    tools: (name) => {
-      if (name !== "list_scheduled_tasks" || !state.listsTasks) return undefined;
-      state.whileHedgeReads();
-      return { tasks: checks.flatMap(({ task }) => task ?? []) };
-    },
+    projections: new Proxy({}, {
+      get: (_, id) => {
+        state.whileHedgeReads();
+        return id === state.unreadable ? undefined : checks.find(({ thread }) => thread.id === id);
+      },
+    }),
+    stream: (tag) => (tag === "scheduledTasks.subscribe" && state.listsTasks ? { tasks: checks.flatMap(({ task }) => task ?? []) } : undefined),
   });
   stubs.push(stub);
   const home = recoveryHome(temp.make("home-"));
@@ -93,7 +96,7 @@ async function machine(checks: Check[], others: ThreadFields[] = []) {
       room: startRoom(home, env, () => state.freeGigabytes * gigabyte, () => 1),
     });
   };
-  return { run, state, lines, agentStarts, inbox, t3, toolCalls: stub.toolCalls };
+  return { run, state, lines, agentStarts, inbox, t3, thread: (id: string) => threads.find((thread) => thread.id === id)!, reads: () => [...stub.httpReads, ...stub.rpcTags] };
 }
 
 for (const fresh of [false, true]) {
@@ -141,7 +144,7 @@ test("leaves a refused start alone when a person holds it, saw it, or T3 runs it
   const box = await machine([
     typed,
     refusedCheck("paused", { task: { enabled: false } }),
-    refusedCheck("deleted", { task: null }),
+    { ...refusedCheck("deleted"), task: undefined },
     refusedCheck("nightly", { task: { schedule: { type: "daily", time: "20:00" }, nextRunAt: "2026-11-11T20:00:00.000Z" } }),
     refusedCheck("webhook", { task: { schedule: { type: "webhook" } } }),
     refusedCheck("moved", { task: { nextRunAt: "2026-11-11T20:00:00.000Z" } }),
@@ -178,11 +181,20 @@ test("reports a check once when the machine was off for its whole day", async ()
   expect(box.t3.started().map(({ prompt }) => prompt)).toEqual([expect.stringContaining("- Check mail (mail), planned for 2026-11-10T20:00:00.000Z: Hedge no longer starts it, because its time was more than 24 hours ago.")]);
 });
 
-for (const [does, change] of [["settles", { settledAt: iso("21:05") }], ["writes in", { latestRunId: "run:thread:mail:ordinal:2" }]] as const) {
-  test(`leaves a check alone that a person ${does} while Hedge reads the scheduled tasks`, async () => {
+const personDuringTheRead: Record<string, (check: Check) => void> = {
+  settles: ({ thread }) => void (thread.settledAt = iso("21:05")),
+  "writes in": ({ thread }) => void (thread.latestRunId = "run:thread:mail:ordinal:2"),
+  pauses: ({ task }) => void (task!.enabled = false),
+  deletes: (check) => void delete check.task,
+  "gives a new time to": ({ task }) => void (task!.nextRunAt = iso("22:00")),
+  "runs now": ({ task }) => void (task!.lastRunAt = iso("21:05")),
+};
+
+for (const [does, change] of Object.entries(personDuringTheRead)) {
+  test(`leaves a check alone that a person ${does} while Hedge reads its runs`, async () => {
     const check = refusedCheck("mail");
     const box = await machine([check]);
-    box.state.whileHedgeReads = () => void Object.assign(check.thread, change);
+    box.state.whileHedgeReads = () => change(check);
     expect(await box.run(at("21:05"))).toBe(0);
     expect(box.agentStarts).toEqual([]);
     expect(box.t3.started()).toEqual([]);
@@ -197,6 +209,37 @@ test("counts the day from the planned time, so a check that Hedge tried again la
   await box.run(at("20:05", "11"));
   expect(box.lines.filter((line) => line.includes("started after"))).toEqual(["Check mail (mail): started after the machine had refused it for lack of room, try 1 of 4."]);
   expect(box.agentStarts).toEqual([]);
+});
+
+test("counts the day from the planned time when T3 itself ran the check late", async () => {
+  const box = await machine([refusedCheck("mail", { requested: at("19:55", "11") })]);
+  await box.run(at("20:05", "11"));
+  expect(box.agentStarts).toEqual([]);
+  expect(box.t3.started().map(({ prompt }) => prompt)).toEqual([expect.stringContaining("- Check mail (mail), planned for 2026-11-10T20:00:00.000Z: Hedge no longer starts it")]);
+});
+
+for (const [then, second] of [["ran", { status: "completed", latestRunStartedAt: iso("20:03"), lastError: null, lastErrorClass: null, lastErrorCode: null }], ["broke halfway", { latestRunStartedAt: iso("20:03"), lastError: "The agent stopped." }], ["was refused too", {}]] as const) {
+  test(`does not start a check twice that a person ran again in a second thread, which ${then}`, async () => {
+    const first = refusedCheck("mail", { fresh: true, task: { lastRunAt: iso("20:02") } });
+    const again = refusedCheck("again", { fresh: true, requested: at("20:02"), thread: second });
+    again.messages[0]!.scheduledTaskId = "scheduled-task:mail";
+    const box = await machine([first, { ...again, task: undefined }]);
+    for (const time of ["20:05", "20:10", "20:15"]) expect(await box.run(at(time))).toBe(0);
+    expect(box.agentStarts.map(({ thread }) => thread)).toEqual(then === "was refused too" ? ["again"] : []);
+  });
+}
+
+test("starts both checks that a real T3 refused, from the raw answers it gave", async () => {
+  const [frame] = refusedStarts.scheduledTasks.values;
+  const box = await machine(structuredClone(refusedStarts.threads.map((thread, index) => {
+    const { runs, messages } = refusedStarts.runs[index]!.projection;
+    const task = frame!.tasks.find(({ id }) => messages.some((message) => "scheduledTaskId" in message && message.scheduledTaskId === id));
+    return { thread, runs, messages, task };
+  })));
+  const planned = Date.parse(frame!.tasks[0]!.schedule.runAt);
+  for (const minutes of [5, 10, 15]) expect(await box.run(planned + minutes * 60_000)).toBe(0);
+  expect(box.lines).toEqual([expect.stringMatching(/^Offer check \(.+\): started after/), expect.stringMatching(/^Flag cleanup \(.+\): started after/)]);
+  expect(box.agentStarts.length).toBe(2);
 });
 
 test("reports a check that waits an hour for room in one alert thread, and still starts it once there is room", async () => {
@@ -263,6 +306,16 @@ test("starts the next check when T3 does not take the first one", async () => {
   expect(box.agentStarts.map(({ thread }) => thread)).toEqual(["second"]);
 });
 
+test("starts the next check when T3 does not show the runs of the first one", async () => {
+  const box = await machine([refusedCheck("first"), refusedCheck("second", { planned: "20:01" })]);
+  box.state.unreadable = "first";
+  expect(await box.run(at("20:05"))).toBe(1);
+  expect(box.lines[0]).toStartWith("Thread first (first): could not read its runs: ");
+  Object.assign(box.thread("second"), { settledAt: iso("20:06") });
+  expect(await box.run(at("20:10"))).toBe(1);
+  expect(box.agentStarts.map(({ thread }) => thread)).toEqual(["second"]);
+});
+
 test("continues limited threads and reports the failure when T3 does not list its scheduled tasks", async () => {
   const box = await machine([refusedCheck("mail")], [limitedThread("limited")]);
   box.state.listsTasks = false;
@@ -275,5 +328,5 @@ test("continues limited threads and reports the failure when T3 does not list it
 test("reads no scheduled tasks while no start was refused", async () => {
   const box = await machine([], [limitedThread("limited")]);
   await box.run(at("20:05"));
-  expect(box.toolCalls).toEqual([]);
+  expect(box.reads()).toEqual(["orchestration.dispatchCommand"]);
 });

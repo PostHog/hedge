@@ -4,9 +4,10 @@ import { startAlert } from "./outage.ts";
 import { readTries, saveTries, type Tries } from "./tries.ts";
 
 export type StartContext = { home: string; env: Record<string, string | undefined>; now: number; room: () => DiskStatus; stillRefused: () => Promise<StoppedThread[]>; print: (line: string) => void };
-type Client = Pick<T3HttpClient, "call" | "callTool" | "get">;
+type Client = Pick<T3HttpClient, "call" | "get">;
 type StartSweep = StartContext & { entries: Record<string, Tries>; disk: DiskStatus };
-type RefusedCheck = { title: string; name: string; thread: StoppedThread; runId: string; requestedAt: string };
+type RefusedRun = { thread: StoppedThread; runId: string; requestedAt: string; taskId?: string };
+type RefusedCheck = { title: string; name: string; thread: StoppedThread; runId: string; plannedAt: string };
 type StartOutcome = { succeeded: boolean; started?: RefusedCheck };
 
 const refusedSetup = /^(?:Workspace preparation failed during run setup script: )?Setup script exited with 75\b/;
@@ -16,7 +17,7 @@ const alertAfterMs = 60 * 60_000;
 const staleAfterMs = 24 * 60 * 60_000;
 const stateFile = "refused-starts.json";
 
-const stale = ({ requestedAt }: { requestedAt: string }, now: number) => !(now - Date.parse(requestedAt) < staleAfterMs);
+const stale = ({ plannedAt }: RefusedCheck, now: number) => now - Date.parse(plannedAt) >= staleAfterMs;
 
 export function startRefused(thread: StoppedThread): boolean {
   return thread.status === "failed" && Boolean(thread.latestRunId) && !thread.latestRunStartedAt && !thread.latestRunStopRequested
@@ -24,21 +25,43 @@ export function startRefused(thread: StoppedThread): boolean {
 }
 
 export async function sweepRefusedStarts(client: Client, threads: StoppedThread[], context: StartContext): Promise<boolean> {
-  const found = await refusedChecks(client, threads);
-  if (!found.length) return true;
-  const checks = await untouched(found, context);
+  const runs = await refusedRuns(client, threads, context);
+  const readAll = runs.length === threads.length;
+  const checks = runs.length ? await lostChecks(client, runs, context) : [];
+  if (!checks.length) return readAll;
   const entries = readTries(context.home, stateFile);
   for (const { runId } of checks) entries[runId] ??= { tries: 0 };
   const sweep = { ...context, entries, disk: context.room() };
   const { succeeded, started } = sweep.disk.critical ? reportWaiting(checks, sweep) : await startNext(client, checks, sweep);
   const alerted = await alertOverdue(checks.filter((check) => check !== started), sweep);
   await saveTries(context.home, stateFile, entries);
-  return succeeded && alerted;
+  return succeeded && alerted && readAll;
 }
 
-async function untouched(checks: RefusedCheck[], { stillRefused }: StartContext): Promise<RefusedCheck[]> {
-  const latestRuns = new Map((await stillRefused()).map(({ id, latestRunId }) => [id, latestRunId]));
-  return checks.filter(({ thread }) => latestRuns.get(thread.id) === thread.latestRunId);
+async function refusedRuns(client: Client, threads: StoppedThread[], { print }: StartContext): Promise<RefusedRun[]> {
+  const found: RefusedRun[] = [];
+  for (const thread of threads) {
+    try {
+      found.push({ thread, ...scheduledRun(await readThreadRuns(client, thread.id), thread.latestRunId!) });
+    } catch (error) {
+      print(`${thread.title} (${thread.id}): could not read its runs: ${(error as Error).message}`);
+    }
+  }
+  return found;
+}
+
+async function lostChecks(client: Client, runs: RefusedRun[], { stillRefused }: StartContext): Promise<RefusedCheck[]> {
+  const [threads, tasks] = await Promise.all([stillRefused(), listScheduledTasks(client)]);
+  const latestRuns = new Map(threads.map(({ id, latestRunId }) => [id, latestRunId]));
+  return runs.filter(({ thread }) => latestRuns.get(thread.id) === thread.latestRunId).flatMap(({ thread, runId, requestedAt, taskId }) => {
+    const task = tasks.find(({ id }) => id === taskId);
+    if (!task || !lostItsRun(task, requestedAt)) return [];
+    return { title: task.title, name: `${task.title} (${thread.id})`, thread, runId, plannedAt: task.schedule.runAt! };
+  }).sort((a, b) => Date.parse(a.plannedAt) - Date.parse(b.plannedAt));
+}
+
+function lostItsRun({ enabled, schedule, nextRunAt, lastRunAt }: ScheduledTask, requestedAt: string): boolean {
+  return enabled && schedule.type === "once" && !nextRunAt && Date.parse(lastRunAt ?? "") <= Date.parse(requestedAt);
 }
 
 function reportWaiting(checks: RefusedCheck[], { disk, now, print }: StartSweep): StartOutcome {
@@ -66,10 +89,10 @@ async function startNext(client: Client, checks: RefusedCheck[], { entries, now,
 
 async function alertOverdue(checks: RefusedCheck[], sweep: StartSweep): Promise<boolean> {
   const { entries, disk, env, now, print } = sweep;
-  const overdue = checks.filter(({ runId, requestedAt }) => now - Date.parse(requestedAt) >= alertAfterMs && !entries[runId]!.alerted);
+  const overdue = checks.filter(({ runId, plannedAt }) => now - Date.parse(plannedAt) >= alertAfterMs && !entries[runId]!.alerted);
   if (!overdue.length) return true;
   const count = overdue.length === 1 ? "1 scheduled check" : `${overdue.length} scheduled checks`;
-  const list = overdue.map((check) => `- ${check.name}, planned for ${check.requestedAt}: ${nextStep(check, sweep)}`).join("\n");
+  const list = overdue.map((check) => `- ${check.name}, planned for ${check.plannedAt}: ${nextStep(check, sweep)}`).join("\n");
   const alerted = await startAlert(`${count} could not start`, `This machine refused to set up the checkout of these one-time scheduled checks, so they did not run:
 ${list}
 
@@ -87,25 +110,11 @@ function nextStep(check: RefusedCheck, { entries, now }: StartSweep): string {
   return "Hedge starts it once the machine has room.";
 }
 
-async function refusedChecks(client: Client, threads: StoppedThread[]): Promise<RefusedCheck[]> {
-  if (!threads.length) return [];
-  const tasks = new Map((await listScheduledTasks(client)).filter(lostWithoutNextRun).map((task) => [task.scheduledTaskId, task]));
-  const checks: RefusedCheck[] = [];
-  for (const thread of threads) {
-    const scheduled = scheduledRun(await readThreadRuns(client, thread.id), thread.latestRunId!);
-    const task = tasks.get(scheduled?.taskId ?? "");
-    if (scheduled && task) checks.push({ title: task.title, name: `${task.title} (${thread.id})`, thread, runId: scheduled.runId, requestedAt: scheduled.requestedAt });
-  }
-  return checks.sort((a, b) => Date.parse(a.requestedAt) - Date.parse(b.requestedAt));
-}
-
-const lostWithoutNextRun = (task: ScheduledTask) => task.enabled && task.schedule.type === "once" && !task.nextRunAt;
-
-function scheduledRun({ runs, messages }: ThreadRuns, latestRunId: string): { runId: string; requestedAt: string; taskId?: string } | undefined {
-  const latest = runs.find(({ id }) => id === latestRunId);
-  const resumedRunId = resumeCommand.exec(latest?.userMessageId ?? "")?.[1];
-  const run = resumedRunId ? runs.find(({ id }) => id === resumedRunId) : latest;
-  return run && { runId: run.id, requestedAt: run.requestedAt, taskId: messages.find(({ id }) => id === run.userMessageId)?.scheduledTaskId };
+function scheduledRun({ runs, messages }: ThreadRuns, latestRunId: string): Omit<RefusedRun, "thread"> {
+  const latest = runs.find(({ id }) => id === latestRunId)!;
+  const resumedRunId = resumeCommand.exec(latest.userMessageId)?.[1];
+  const run = runs.find(({ id }) => id === resumedRunId) ?? latest;
+  return { runId: run.id, requestedAt: run.requestedAt, taskId: messages.find(({ id }) => id === run.userMessageId)?.scheduledTaskId };
 }
 
 function startAgain(client: Client, { title, thread, runId }: RefusedCheck, tries: number): Promise<void> {
