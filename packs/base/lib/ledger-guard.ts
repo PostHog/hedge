@@ -1110,7 +1110,8 @@ const scriptShells = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "mksh",
 const runtimes = new Set(["bun", "node", "deno", "tsx", "ts-node"]);
 
 const braceEntries = [...scriptEntries, "cli"];
-const plainEnding = /^[\w./@*?-]*$/;
+const plainEnding = /^[\w./@*?,:+=%-]*$/;
+const bracketGlob = /\[[^\]}/]*\]+/g;
 
 function patternNames(parsed: GlobSegment[] | "any", names: string[], globOpts: GlobOptions): boolean {
   if (parsed === "any") return true;
@@ -1119,7 +1120,8 @@ function patternNames(parsed: GlobSegment[] | "any", names: string[], globOpts: 
 }
 
 function braceMayName(raw: string): boolean {
-  const ending = raw.slice(raw.lastIndexOf("}") + 1);
+  if (raw.length > maxPathBytes) return true;
+  const ending = raw.slice(raw.lastIndexOf("}") + 1).replace(bracketGlob, "*");
   return !plainEnding.test(ending) || patternNames(parseGlob(`*${ending}`, "/", "/") ?? "any", braceEntries, { dotglob: true, nocaseglob: true });
 }
 
