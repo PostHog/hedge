@@ -18,12 +18,13 @@ export function shipWord(text: string): string | undefined {
   return match && [...named.matchAll(link)].every(([, label, to]) => namesPr(label!, onePr(to!)!)) ? named.replace(link, "$2") : undefined;
 }
 
-const mention = new RegExp(`(?:(?<![\\w.-])(?:github\\.com/)?${slug}/${slug}/(?:pull|issues)/|(?:(?<![\\w.-])${slug}(?:/${slug})?)?#)\\d+`, "gi");
-const spoken = /(?<![a-z0-9])(?:PR|pull(?:[^a-z0-9]+request)?)(s?)[^a-z0-9]*(?:(?:no|nr|number)[^a-z0-9]*)?(\d+)/gi;
+const single = new RegExp(`^${one}$`, "i");
 
-export function namesOnly(message: string, ref: PrRef) {
-  const found = message.match(mention) ?? [];
-  return found.length > 0 && found.every((text) => namesPr(text, ref)) && [...message.matchAll(spoken)].every(([, plural, pr]) => !plural && Number(pr) === ref.pr);
+export function asksToShip(message: string, ref: PrRef) {
+  const line = message.trimEnd().split("\n").at(-1)!;
+  const named = line.endsWith("?") ? shipWord(line.slice(0, -1)) ?? "" : "";
+  const asked = single.test(named) ? onePr(named) : undefined;
+  return asked !== undefined && sameRef(asked, ref);
 }
 
 export type LinkedPr = PrRef & { linkedAt?: string };
@@ -48,7 +49,7 @@ async function onlyOne(ref: PrRef, links: LinkedPr[], answered: string, sent: nu
     if (sameRef(other, ref)) continue;
     if (!before((await io.pull(other.repository, other.pr))?.closedAt, sent)) return `it names no PR, and this thread also links ${other.repository}#${other.pr}`;
   }
-  return namesOnly(answered, ref) ? undefined : "it names no PR, and the message it answers does not name this one alone";
+  return asksToShip(answered, ref) ? undefined : `it names no PR, and the message it answers does not end with the line "Ship it ${ref.repository}#${ref.pr}?"`;
 }
 
 async function meaning(named: string, ref: PrRef, links: LinkedPr[], answered: string, sent: number, mustName: boolean, io: Pick<TypedIO, "pull">): Promise<{ why?: string } | undefined> {

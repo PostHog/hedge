@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { startT3Stub, type T3Stub } from "../../base/lib/t3/testing.ts";
 import { t3ThreadWords } from "./proof-answers.ts";
-import { namesOnly, shipWord } from "./typed-word.ts";
+import { asksToShip, shipWord } from "./typed-word.ts";
 
 let t3: T3Stub | undefined;
 afterEach(async () => { await t3?.stop(); t3 = undefined; });
@@ -32,18 +32,18 @@ describe("a typed message that is a merge word", () => {
 });
 
 describe("the message that a ship it without a name answers", () => {
-  test.each(["#12 is ready.", "acme/shop#12 and shop#12 are the same.", "PR #12 passed 340 tests.", "github.com/acme/shop/pull/12 is ready.", "PR 12 is acme/shop#12.", "[#12](https://github.com/acme/shop/pull/12) https://github.com/acme/shop/pull/12/files", "Pull request #12 is ready."])("%j names the PR alone", (message) => {
-    expect(namesOnly(message, shop)).toBe(true);
+  test.each([
+    "Ship it acme/shop#12?", "PR 8 is merged, and 340 tests passed.\n\nShip it acme/shop#12?\n", "ship it: https://github.com/acme/shop/pull/12?", "Ship it [#12](https://github.com/acme/shop/pull/12)?", "Ship it Acme/Shop#12?",
+  ])("%j asks about the PR in its last line", (message) => {
+    expect(asksToShip(message, shop)).toBe(true);
   });
 
-  test.each(["", "The work is ready.", "PR 12 is ready.", "PR **12**", "Ready to merge this PR? 12 checks passed.", "#12 is done. Ready to merge PR\n13?", "#12 is done. Ready to merge PR\n\n- 13?", "#12 is done. Ready to merge _PR_ 13?", "#12 is done. Pull\nrequest 13?", "#12 is done. See shop/pull/13.", "#12 is done. Next is acme/app/pull/12.", "#12 is done. PRs 12", "Version 13 is ready.", "#12 is done. Ready to merge PR **13**?", "#12 is done. PR: 13?", "#12 is done. PR no. 13?", "#12 is done. Pull request number `13`?", "#12 is done. acme/shop/pull/13?", "#12 is done. It fixes github.com/acme/shop/issues/13.", "#12 is done. [#12](https://github.com/acme/app/pull/12)", "#13 is ready.", "#12 follows #13.", "acme/app#12", "app#12", "PR 13", "PR13", "PRs 12 and 13", "pull request 13", "https://github.com/acme/app/pull/12", "github.com/acme/shop/issues/13", "acme/shop#120"])("%j does not", (message) => {
-    expect(namesOnly(message, shop)).toBe(false);
+  test.each([
+    "", "?", "Ship it?", "acme/shop#12 is ready.", "Ship it acme/shop#12", "Ship it acme/shop#12.", "acme/shop#12 is done. Ready to merge PR&nbsp;13?", "Ship it acme/shop#12?\n\nReady to merge PR 13?", "Is it time? Ship it acme/shop#12?", "Do not ship it acme/shop#12?",
+    "Ship it acme/shop#13?", "Ship it acme/app#12?", "Ship it app#12?", "Ship it shop#12?", "Ship it #12?", "Ship it acme/shop#120?", "Ship it acme/shop#12 and acme/shop#13?", "Ship it acme/shop#12, acme/shop#12?", "Ship it [#12](https://github.com/acme/app/pull/12)?", "Ship it acme/shop#12 now?",
+  ])("%j does not", (message) => {
+    expect(asksToShip(message, shop)).toBe(false);
   });
-});
-
-test("one very long word in the answered message does not slow the check down", () => {
-  expect(namesOnly(`${"a".repeat(100_000)} #12`, shop)).toBe(true);
-  expect(namesOnly(`${"a".repeat(100_000)} #13`, shop)).toBe(false);
 });
 
 test("the reader of the thread stops paging back at the time it was given", async () => {
