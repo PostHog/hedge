@@ -66,15 +66,18 @@ describe("the Base ledger guard on shell calls", () => {
     expect(await write("project")).toBeUndefined();
   });
 
-  test("a copy or move into the state directory cannot replace the settings snapshot", async () => {
+  test("directory writes protect the settings snapshot regardless of the writer", async () => {
     const { home, state } = homeWithState();
     mkdirSync(join(state, "logs"));
     symlinkSync(state, join(home, "linked"));
-    for (const command of ["cp", "mv"]) {
+    for (const command of ["cp", "mv", "install", "ln", "rsync"]) {
       expect(await refusalOf(bash(`${command} /tmp/settings.json ~/.local/state/hedge/logs/..`), "codex", home)).toBeDefined();
       expect(await refusalOf(bash(`${command} /tmp/settings.json ~/linked`), "codex", home)).toBeDefined();
       expect(await refusalOf(bash(`${command} /tmp/settings.json ~/project`), "codex", home)).toBeUndefined();
     }
+    symlinkSync(state, join(home, "state"));
+    expect(await refusalOf(bash("cp -ftstate settings.json", home), "codex", home)).toBeDefined();
+    expect(await refusalOf(bash("ls ~/linked"), "codex", home)).toBeUndefined();
   });
 
   test("only Hedge writes Slack launch records", async () => {

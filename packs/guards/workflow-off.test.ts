@@ -194,6 +194,12 @@ describe("a merge into a repository whose project workflow is off", () => {
     ]) expect(await merge(command)).toContain("Hedge blocked");
   });
 
+  test("a failed Slack lineage check keeps the merge blocked", async () => {
+    const threads = async () => { throw new Error("T3 unavailable"); };
+    const answer = await mergeGate({ tool_name: "Bash", tool_input: { command: merging("example/project") }, cwd: project }, { ...where(), threads });
+    expect(reasonOf(answer)).toContain("T3 unavailable");
+  });
+
   test("a failed decision read keeps the merge blocked", async () => {
     const unreadable = { ...gate, ledger: async () => { throw new Error("ledger unavailable"); } };
     const answer = await mergeGate({ tool_name: "Bash", tool_input: { command: merging("example/project") }, cwd: project }, { ...where(), gate: unreadable });
