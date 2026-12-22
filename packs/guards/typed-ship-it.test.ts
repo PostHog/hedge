@@ -201,7 +201,7 @@ describe('a "ship it" the person types in the thread', () => {
     expect(await refusal(direct, { words: [typed("wait", { sent: at(11) }), typed("wait", { sent: at(9) }), ...named] })).toContain(ended);
     expect(await refusal(direct, { words: [...named, typed("wait")] })).toContain(ended);
     expect(await refusal(direct, { words: [{ ...typed("wait", { sent: at(9) }), at: at(11) }, ...named] })).toBeUndefined();
-    expect(await refusal(direct, { words: [{ ...picked("ship it", `What about ${ref}?`, at(9)), sent: at(10) }] })).toContain(question);
+    expect(await refusal(direct, { words: [{ ...picked("ship it", `Ship it ${ref}?`, at(9)), sent: at(10) }] })).toContain(question);
     expect(await refusal(direct, { words: shipIt, links: [{ ref: "Acme/Shop#9" }] })).toBeUndefined();
   });
 
