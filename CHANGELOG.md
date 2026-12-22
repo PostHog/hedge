@@ -14,8 +14,8 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   `hedge recover` starts it once the machine has room for new threads.
 - Hedge starts one check per sweep, tries each at most four times, and starts
   none more than 24 hours after its planned time. It never starts a paused or
-  deleted task, a repeating task, or a thread that is settled, snoozed,
-  archived or stopped.
+  deleted task, a repeating task, a task that ran again since, or a thread
+  that is settled, snoozed, archived or stopped.
 - After an hour without a start, one alert thread names the check, its
   planned time and the disk space.
 
