@@ -8,7 +8,7 @@ import { asDevbox, besideTheHub, divergedFromOrigin, loadMachine, loadProfile, s
 import { anchoredProfileSource } from "../profile/profile-source.ts";
 import { heldNeeds, resolve } from "../reconciler/resolve.ts";
 import { defaultPlan, defaultSources, engineRepo, makesOwnDevbox } from "./defaults.ts";
-import { FlagError, hasPicks, parseSetupFlags, type SetupFlags } from "./flags.ts";
+import { FlagError, hasPicks, parseSettingValue, parseSetupFlags, type SetupFlags } from "./flags.ts";
 import { answered, packList, packsStep, picksFrom, title, plansStep, settingSteps, settingsFrom, skippable, waitsForTeams, teamPicks, type Catalog, type Draft, type QuestionContext } from "./questions.ts";
 import { realMachine, type Machine } from "./commands.ts";
 import { inboxSteps } from "./inbox.ts";
@@ -64,7 +64,16 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   let waits = 0;
   const terminal: Terminal = { ...options.terminal, ask: (prompt) => (waits++, options.terminal.ask(prompt)) };
   let flags: SetupFlags;
-  try { flags = parseSetupFlags(args); } catch (error) {
+  const catalog = await loadCatalog(options.engineRoot, [], options.home);
+  try {
+    flags = parseSetupFlags(args);
+    const raw = flags.set[ownerSetting];
+    if (raw !== undefined) {
+      const setting = catalog.packs.flatMap((pack) => pack.manifest.settings ?? []).find((item) => item.key === ownerSetting);
+      if (!setting) throw new FlagError(`--set ${ownerSetting}: no pack has this setting`);
+      flags.set[ownerSetting] = String(parseSettingValue(setting, raw));
+    }
+  } catch (error) {
     if (!(error instanceof FlagError)) throw error;
     terminal.print(`hedge setup: ${error.message}`);
     return 2;
@@ -76,7 +85,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   if (machine.profileDir) {
     const verified = await protectConfiguredProfile(box, machine.profileDir, flags.set[ownerSetting]);
     let unreached = await fetchOrigin(box, options.home, machine.profileDir);
-    if (!verified && (unreached === undefined || /authentication failed|could not read (username|password)|invalid credentials|returned error: 403/i.test(unreached))) {
+    if (!verified && (unreached === undefined || /authentication failed|could not read (username|password)|invalid credentials/i.test(unreached))) {
       const signIn = humanStep(githubSignIn(box, async () => {}), human);
       if (await signIn.run() === "unanswered") return 2;
       if (!(await protectConfiguredProfile(box, machine.profileDir, flags.set[ownerSetting]))) throw new Error("GitHub could not verify the profile account. Run hedge setup again.");
@@ -91,7 +100,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const progress = { done: (machine.setup?.done ?? []).filter((id) => id !== consentStepId), draft: savedProfile ? profileDraft(savedProfile) : withInferred(machine.setup ?? { done: [] }) };
   const profileSource = machine.profileDir ? await anchoredProfileSource(machine.profileSource, machine.profileDir) : machine.profileSource;
   if (profileSource) machine.profileSource = profileSource;
-  const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft, profileSource), options.home);
+  await addCachedTeams(catalog, teamRefs(progress.draft, profileSource), options.home);
   const doneAtStart = [...progress.done];
   const kept = () => (machine.profileDir ? progress.done.filter((id) => progress.done.includes("profile") || doneAtStart.includes(id) || !isStepOf(id, askedAgain)) : progress.done);
   const remember = () => saveMachine(options.home, { ...machine, setup: machine.profileDir ? { done: kept() } : { done: progress.done, ...withoutInferred(progress.draft) } });
@@ -469,11 +478,15 @@ export async function loadCatalog(engineRoot: string, team: SourceRef[], home: s
       catalog.teamPacks.push(...source.packs.map((pack) => pack.manifest.name));
     },
   };
+  await addCachedTeams(catalog, team, home);
+  return catalog;
+}
+
+async function addCachedTeams(catalog: Catalog, team: SourceRef[], home: string) {
   for (const ref of team) {
     const cached = await cachedSource(branchRef(ref), sourceCache(home));
     if (!("error" in cached)) catalog.add({ ...cached, ref });
   }
-  return catalog;
 }
 
 function printNeeds(terminal: Terminal, steps: Step[], open: string[], settings: PackSetting[]) {

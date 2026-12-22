@@ -106,6 +106,19 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     const result = await teamSetup(home, [...args, `base.profileOwner=${value}`]);
     expect(existsSync(rule)).toBe(false);
     expect(result.code).not.toBe(0);
+    if (value === "invalid") expect(result.output).toContain("base.profileOwner takes one of org, own");
+  });
+
+  test("repository lookups distinguish personal and organization profiles and missing names", async () => {
+    const home = temp.make("home-");
+    const { machine } = fakeMachine(home);
+    const lookup = (repo: string) => machine.exec(["gh", "api", `repos/${repo}`, "--jq", "[.full_name, .owner.type] | @tsv"]);
+    expect((await lookup("nora/missing")).code).not.toBe(0);
+    for (const owner of ["nora", "acme"]) {
+      const repo = `${owner}/profile`;
+      mkdirSync(githubRepo(home, repo), { recursive: true });
+      expect((await lookup(repo)).stdout.trim()).toBe(`${repo}\t${owner === "nora" ? "User" : "Organization"}`);
+    }
   });
 
   test("refuses an existing force push exception", async () => {

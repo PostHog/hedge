@@ -531,9 +531,9 @@ async function profilePolicy(machine: Machine, dir: string, repo: string, login:
   }
   await refuseOtherClone(machine, dir, repo);
   refuseLinks(dir, repo);
-  const selected = typeof choice === "string" ? choice.trim() : choice ?? savedSettings(dir)[ownerSetting];
-  if (selected !== undefined && selected !== "org" && selected !== "own") throw new Error(`${ownerSetting} must be org or own.`);
+  const selected = choice ?? savedSettings(dir)[ownerSetting];
   if (selected === "own") refuseOtherOwner(repo, true, selected, login, owner(repo), dir);
+  if (selected !== undefined && selected !== "org") throw new Error(`Check the saved ${ownerSetting} before changing profile permissions.`);
   const tracked = existsSync(join(dir, ".git")) ? (await saveTarget(machine, dir)).remoteRef.replace(/^refs\/heads\//, "") : undefined;
   return orgProfile(machine, repo, login, false, tracked, selected === "org");
 }

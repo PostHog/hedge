@@ -438,7 +438,12 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
       if (line === "hogli devbox:status") return result(devbox);
       if (line === "hogli devbox:start") return (devbox = true), result(true, "up");
       if (line === "gh api user --jq .login") return result(true, "nora\n");
-      if (line.endsWith("--jq [.full_name, .owner.type] | @tsv")) return result(true, `${command[2]!.slice(6)}\tUser\n`);
+      const identity = /^gh api repos\/(\S+\/\S+) --jq \[\.full_name, \.owner\.type\] \| @tsv$/.exec(line);
+      if (identity) {
+        const repo = identity[1]!;
+        if (!existsSync(githubRepo(home, repo))) return result(false, "Not Found");
+        return result(true, `${repo}\t${repo.toLowerCase().startsWith("nora/") ? "User" : "Organization"}\n`);
+      }
       const pinned = /^gh api repos\/(\S+\/\S+)\/contents\/(hedge|fleet)\.json\?ref=([0-9a-f]+) --jq \.content$/.exec(line);
       if (pinned) {
         const saved = await realGit(home, ["--git-dir", githubRepo(home, pinned[1]!), "show", `${pinned[3]}:${pinned[2]}.json`]);
