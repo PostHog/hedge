@@ -51,9 +51,11 @@ type IdleLimits = Pick<PruneOptions, "now" | "minIdleHours" | "unownedIdleHours"
 const owned = (facts: Facts) => Boolean(facts.thread) || facts.agent || facts.stateUnknown;
 const idleWindow = (facts: Facts, options: IdleLimits) => owned(facts) ? options.minIdleHours : options.unownedIdleHours;
 
+const prunedCopy = (path: string) => `refs/hedge/pruned/${basename(path)}`;
+
 export function decide(facts: Facts, options: IdleLimits & Pick<PruneOptions, "agentIdleHours">): Verdict {
   const keep = (reason: string) => ({ path: facts.path, remove: false, reason });
-  const remove = (reason: string) => ({ path: facts.path, remove: true, reason: facts.dirty ? `${reason}; drops lockfile and tool output changes` : reason });
+  const remove = (reason: string) => ({ path: facts.path, remove: true, reason: facts.dirty ? `${reason}; its lockfile changes stay on ${prunedCopy(facts.path)}` : reason });
   const idle = (options.now - facts.lastActivity) / hour;
   const closed = facts.thread && closedAs(facts.thread);
   if (facts.kind === "main") return keep("primary checkout");
@@ -389,6 +391,11 @@ function inspect(path: string, processes: Processes, branches: Map<string, strin
 
 const makeWritable = (path: string) => { run(["find", path, "-xdev", "-type", "d", "!", "-perm", "-u+w", "-exec", "chmod", "u+w", "{}", "+"], undefined, 600_000); };
 
+function copyChanges(path: string): boolean {
+  const copy = git(path, "stash", "create");
+  return copy.ok && (!copy.out || git(path, "update-ref", prunedCopy(path), copy.out).ok);
+}
+
 function removeIfDecided(facts: Facts, verdict: Verdict, options: PruneOptions, decideNow: (state: T3State) => Verdict): Verdict {
   if (!verdict.remove || options.dryRun) return verdict;
   const failed = (error: string) => ({ ...verdict, remove: false, reason: `removal failed: ${error}` });
@@ -399,6 +406,7 @@ function removeIfDecided(facts: Facts, verdict: Verdict, options: PruneOptions, 
   if (!decided.remove) return decided;
   if (facts.kind !== "worktree") return run(removeTreeCommand(facts.path), undefined, 600_000).ok ? decided : failed("rm failed");
   const common = dirname(git(facts.path, "rev-parse", "--path-format=absolute", "--git-common-dir").out);
+  if (facts.dirty && !copyChanges(facts.path)) return failed("no copy of its uncommitted changes");
   const removed = Bun.spawnSync(["git", "-C", common, "worktree", "remove", ...(facts.dirty ? ["--force"] : []), facts.path], { stderr: "pipe", timeout: 600_000 });
   return removed.exitCode === 0 ? decided : failed(removed.stderr.toString().trim());
 }

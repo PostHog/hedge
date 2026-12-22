@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdir, mkdtemp, readdir, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
@@ -55,7 +55,7 @@ test("keeps a landed or merged worktree while an open thread that is not a subag
 test("removes a worktree of a closed thread whose only changes are ones tools make, and keeps it while the thread is open", () => {
   const settled = { status: "completed", archived: false, deleted: false, settled: true, wake: null, pending: false, activeAt: 0, openLead: false };
   const touched = { ...idle, landed: false, dirty: true, disposable: true };
-  expect(decide({ ...touched, thread: settled }, limits)).toMatchObject({ remove: true, reason: "T3 thread is settled; commits stay on feature; drops lockfile and tool output changes" });
+  expect(decide({ ...touched, thread: settled }, limits)).toMatchObject({ remove: true, reason: "T3 thread is settled; commits stay on feature; its lockfile changes stay on refs/hedge/pruned/a" });
   expect(decide({ ...touched, thread: { ...settled, settled: false } }, limits).reason).toBe("uncommitted changes");
   expect(decide({ ...touched, thread: settled, disposable: false }, limits).reason).toBe("uncommitted changes");
 });
@@ -74,6 +74,7 @@ test("counts only lockfiles, symlinks, generated Convex code, and tool run outpu
   expect(disposable("R  pnpm-lock.yaml", "src/lock.ts")).toBe(false);
 });
 
+const output = async (cwd: string, ...command: string[]) => (await spawnAsync(command, { cwd })).stdout.toString();
 const sh = async (cwd: string, ...command: string[]) => expect((await spawnAsync(command, { cwd })).exitCode).toBe(0);
 const commit = async (cwd: string, message: string) => sh(cwd, "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", message);
 
@@ -174,6 +175,23 @@ onLinux("a prune pass removes a settled worktree that has only tool changes and 
   expect(verdicts.find((verdict) => verdict.path === edited)).toMatchObject({ remove: false, reason: "uncommitted changes" });
   expect(await readdir(join(root, "repo"))).toEqual(["edited"]);
   expect(await readdir(shared)).toEqual(["kept"]);
+  expect(await output(repo, "git", "show", "refs/hedge/pruned/tooled:pnpm-lock.yaml")).toBe("b\n");
+  await sh(repo, "git", "stash", "apply", "-q", "refs/hedge/pruned/tooled");
+  expect(await output(repo, "git", "status", "--porcelain")).toBe(" M pnpm-lock.yaml\n");
+});
+
+onLinux("a prune pass keeps a worktree whose changed lockfile it cannot copy", async () => {
+  const { base, repo, root } = await repository();
+  const settled = join(root, "repo/settled");
+  await sh(repo, "git", "worktree", "add", "-q", "-b", "settled", settled);
+  await writeFile(join(settled, "pnpm-lock.yaml"), "b\n");
+  await sh(repo, "git", "update-ref", "refs/hedge/pruned", "HEAD");
+  const statePath = t3State(join(base, "statev2.sqlite"), [{ worktreePath: settled, settledAt }]);
+
+  const verdict = pass(base, root, statePath).find(({ path }) => path === settled);
+
+  expect(verdict).toMatchObject({ remove: false, reason: "removal failed: no copy of its uncommitted changes" });
+  expect(await readFile(join(settled, "pnpm-lock.yaml"), "utf8")).toBe("b\n");
 });
 
 const watching = (number: number) => ({ host: "github.com", repository: "acme/app", number, watch: { startedAt: "2026-09-21T00:00:00Z" } });
