@@ -15,14 +15,19 @@ async function engine() {
   await spawnGit(dir, "add", "hedge");
   await spawnGit(dir, "commit", "-qm", "engine");
   const commit = await spawnGit(dir, "rev-parse", "HEAD");
+  const tagOnMain = async (tag: string) => {
+    await spawnGit(dir, "tag", "-a", tag, "-m", tag);
+    await spawnGit(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
+  };
   const out = join(dir, "release");
   const build = (channel: string, tag: string, sha = commit) =>
     spawnAsync(["bash", join(import.meta.dir, "package-release.sh"), channel, tag, sha, out], { cwd: dir, env: { ...gitEnv, HOME: dir } });
-  return { build, commit, dir, out };
+  return { build, commit, dir, out, tagOnMain };
 }
 
 test.each([["stable", "v1.2.3"], ["nightly", "nightly-202612140600"]])("a %s release ships the selected commit and its SHA-256", async (channel, tag) => {
-  const { build, commit, dir, out } = await engine();
+  const { build, commit, dir, out, tagOnMain } = await engine();
+  if (channel === "stable") await tagOnMain(tag);
   writeFileSync(join(dir, "hedge"), "uncommitted");
   expect(await build(channel, tag)).toMatchObject({ exitCode: 0 });
   const bundle = join(out, "hedge.bundle");
@@ -65,19 +70,24 @@ test("a shallow checkout cannot publish a bundle that needs missing history", as
 });
 
 test("a second nightly for the same commit skips publishing", async () => {
-  const { dir, out, build } = await engine();
+  const { dir, out, build, tagOnMain } = await engine();
   await spawnGit(dir, "tag", "nightly-202612140000");
   expect(await build("nightly", "nightly-202612140600")).toMatchObject({ exitCode: 0 });
   expect(existsSync(out)).toBe(false);
+  await tagOnMain("v1.2.3");
   expect(await build("stable", "v1.2.3")).toMatchObject({ exitCode: 0 });
 });
 
-test("a stable release cannot reuse a tag on a different commit", async () => {
-  const { dir, out, build } = await engine();
-  await spawnGit(dir, "tag", "v1.2.3");
-  await spawnGit(dir, "commit", "--allow-empty", "-qm", "next");
-  expect(await build("stable", "v1.2.3", await spawnGit(dir, "rev-parse", "HEAD"))).toMatchObject({
-    exitCode: 1, stderr: "Release tag v1.2.3 already exists.\n",
-  });
+test("a stable release needs its tag on the release commit, and that commit on main", async () => {
+  const { commit, dir, out, build, tagOnMain } = await engine();
+  expect(await build("stable", "v1.2.3")).toMatchObject({ exitCode: 1, stderr: "Release tag v1.2.3 does not point at the release commit.\n" });
+  await tagOnMain("v1.2.3");
+  await spawnGit(dir, "commit", "--allow-empty", "-qm", "not merged");
+  const unmerged = await spawnGit(dir, "rev-parse", "HEAD");
+  expect(await build("stable", "v1.2.3", unmerged)).toMatchObject({ exitCode: 1, stderr: "Release tag v1.2.3 does not point at the release commit.\n" });
+  await spawnGit(dir, "tag", "v1.2.4");
+  expect(await build("stable", "v1.2.4", unmerged)).toMatchObject({ exitCode: 1, stderr: "The release commit is not on main.\n" });
   expect(existsSync(out)).toBe(false);
+  await spawnGit(dir, "checkout", "-q", commit);
+  expect(await build("stable", "v1.2.3")).toMatchObject({ exitCode: 0 });
 });

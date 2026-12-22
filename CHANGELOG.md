@@ -6,6 +6,14 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### Signed releases, one machine at a time
+
+- `hedge update --channel stable` moves a machine to signed releases. It checks
+  the signature, the tag and the commit before it moves the engine. `--channel
+  nightly` follows signed nightlies. Without the option, nothing changes.
+- A `v*` tag starts a stable release, which waits for an approval in Slack.
+  Releases stay turned off until the first one is ready.
+
 ### Anti-Overengineering context, `fresh-eyes` routing, and `gpt-6.3-astra` pricing
 
 - The Anti-Overengineering review lens now receives the pull request context
