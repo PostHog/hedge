@@ -399,9 +399,9 @@ async function startFinalRead(home: string, identity: ProofIdentity, base: strin
     if (offPanel) throw new Error(`The first panel read ${offPanel.commit}, which is not on HEAD's history, so a final read from ${short(base)} would skip what no panel of this PR read. Ask the user how to review this PR again`);
     const unfinished = (await Promise.all(names.map(async (name) => !saved.includes(name) || await panelOutcome(join(reviews, name)) === "unfinished"))).some(Boolean);
     const quietWalk = walkSince(identity, counted, cleanBaseMerge, quietCommit, sameTree);
-    const conflictWalk = !isCarried(quietWalk) ? walkSince(identity, counted, baseMerge, quietCommit, sameTree) : undefined;
+    const conflictWalk = !isCarried(quietWalk) ? walkSince(identity, counted, (commit, belowRead) => (belowRead ? cleanBaseMerge : baseMerge)(commit), quietCommit, sameTree) : undefined;
     const conflictRead = conflictWalk !== undefined && isCarried(conflictWalk) && onHistory?.(base) !== false;
-    const unread = conflictWalk && unreadBelowConflict(conflictWalk, counted, cleanBaseMerge);
+    const unread = conflictWalk && unreadBelowConflict(conflictWalk, cleanBaseMerge);
     const carriedNote = carried ? `HEAD needs no final read: ${carried.quiet.length ? `final read carried from ${short(carried.from)}: ${quietReason(carried.kinds)}. hedge proof gate counts the carry.` : `hedge proof gate carries the review of ${short(carried.from)} across ${carried.merges.length} clean merge(s) of the base.`}` : "";
     const readFrom = from ?? base;
     if (emptyRange?.(readFrom)) throw new Error(nothingToRead(readFrom, carried));
@@ -1218,7 +1218,7 @@ function reviewedThroughMerges(start: string, reviewed: Set<string>, cleanBaseMe
 }
 
 type CarriedFrom = { from: string; merges: string[]; quiet: string[]; kinds: DeltaKind[] };
-type StoppedAt = { stoppedAt?: string; merges: string[] };
+type StoppedAt = { unread?: string; merges: string[] };
 const isCarried = (walk: CarriedFrom | StoppedAt): walk is CarriedFrom => "from" in walk;
 
 function reviewedThrough(...walk: Parameters<typeof walkToReview>) {
@@ -1226,17 +1226,24 @@ function reviewedThrough(...walk: Parameters<typeof walkToReview>) {
   return isCarried(found) ? found : undefined;
 }
 
-function walkToReview(start: string, reviewed: Set<string>, cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit, limits = carryLimits, sameTree?: SameTree): CarriedFrom | StoppedAt {
+type MergeWalk = (commit: string, belowRead: boolean) => string | undefined;
+
+function walkToReview(start: string, reviewed: Set<string>, baseMerge: MergeWalk, quietCommit: QuietCommit, limits = carryLimits, sameTree?: SameTree): CarriedFrom | StoppedAt {
   const merges: string[] = [];
   const quiet: string[] = [];
   const kinds = new Set<DeltaKind>();
   const cancelled = new Map<string, string>();
   let commit: string | undefined = start;
+  let belowRead = false;
   while (commit && merges.length <= limits.merges && quiet.length <= limits.quiet) {
+    if (reviewed.has(commit)) {
+      if (!cancelled.size) return { from: commit, merges, quiet, kinds: [...kinds] };
+      belowRead = true;
+      limits = carryLimits;
+    }
     const undone = cancelled.get(commit);
     if (undone) { cancelled.delete(commit); commit = undone; continue; }
-    if (reviewed.has(commit) && !cancelled.size) return { from: commit, merges, quiet, kinds: [...kinds] };
-    const merged = cleanBaseMerge(commit);
+    const merged = baseMerge(commit, belowRead);
     if (merged) { merges.push(commit); commit = merged; continue; }
     const step = quietCommit(commit);
     if (step) {
@@ -1247,7 +1254,7 @@ function walkToReview(start: string, reviewed: Set<string>, cleanBaseMerge: Clea
       continue;
     }
     if (!cancelled.size && sameTree) {
-      const restored = sameTree(commit, reviewed, limits.quiet - quiet.length);
+      const restored = sameTree(commit, reviewed, carryLimits.quiet - quiet.length);
       if (restored) {
         quiet.push(...restored.commits);
         kinds.add("unchanged");
@@ -1256,24 +1263,22 @@ function walkToReview(start: string, reviewed: Set<string>, cleanBaseMerge: Clea
     }
     break;
   }
-  const restored = sameTree?.(start, reviewed, limits.quiet);
-  return restored ? { from: restored.from, merges: [], quiet: restored.commits, kinds: ["unchanged"] } : { stoppedAt: commit, merges };
+  const restored = sameTree?.(start, reviewed, carryLimits.quiet);
+  return restored ? { from: restored.from, merges: [], quiet: restored.commits, kinds: ["unchanged"] } : { unread: belowRead ? undefined : commit, merges };
 }
 
 const commitsOf = (reviews: FinishedReview[]) => new Set(reviews.map((review) => review.commit));
 
 function latestTree(counted: FinishedReview[], sameTree: SameTree | undefined): SameTree | undefined {
   const latest = counted.at(-1)?.commit;
-  return sameTree && latest ? (start, _, limit) => sameTree(start, new Set([latest]), Math.min(limit, carryLimits.quiet)) : undefined;
+  return sameTree && latest ? (start, _, limit) => sameTree(start, new Set([latest]), limit) : undefined;
 }
 
-const walkSince = (identity: ProofIdentity, counted: FinishedReview[], baseMerge: CleanBaseMerge, quietCommit: QuietCommit, sameTree: SameTree | undefined) =>
+const walkSince = (identity: ProofIdentity, counted: FinishedReview[], baseMerge: MergeWalk, quietCommit: QuietCommit, sameTree: SameTree | undefined) =>
   walkToReview(identity.commit, commitsOf(counted), baseMerge, quietCommit, unlimited, latestTree(counted, sameTree));
 
-function unreadBelowConflict(walk: CarriedFrom | StoppedAt, counted: FinishedReview[], cleanBaseMerge: CleanBaseMerge) {
-  if (isCarried(walk) || !walk.stoppedAt || commitsOf(counted).has(walk.stoppedAt)) return undefined;
-  return walk.merges.some((merge) => !cleanBaseMerge(merge)) ? walk.stoppedAt : undefined;
-}
+const unreadBelowConflict = (walk: CarriedFrom | StoppedAt, cleanBaseMerge: CleanBaseMerge) =>
+  !isCarried(walk) && walk.merges.some((merge) => !cleanBaseMerge(merge)) ? walk.unread : undefined;
 
 function gateCarry(identity: ProofIdentity, finished: FinishedReview[], cleanBaseMerge: CleanBaseMerge, quietCommit: QuietCommit, sameTree?: SameTree) {
   const firstPanel = finished.find((review) => review.panel);

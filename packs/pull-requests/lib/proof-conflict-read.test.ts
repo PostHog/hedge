@@ -184,3 +184,45 @@ test("at the cap, a conflict merge after a revert of code the last read kept get
   expect(refused).toContain(spent);
   expect(refused).not.toContain("no read covers");
 });
+
+test("at the cap, a revert that reaches below a conflict merge a read covered spends the budget, also under a new conflict merge", async () => {
+  const { pr, latest } = await spentPullRequest();
+  const read = await mergeWithConflict(pr, "first note");
+  expect((await finalRead(pr, latest)).code).toBe(0);
+  await pr.git("revert", "--no-edit", latest);
+  expect((await pr.hedge("gate")).output).toContain("review: HEAD not reviewed");
+  expect(await refusal(finalRead(pr, read))).toContain(spent);
+
+  await mergeWithConflict(pr, "second note");
+
+  expect(await refusal(finalRead(pr, read))).toContain(spent);
+});
+
+test.each<[string, number, (pr: Checkout, latest: string) => Promise<unknown>]>([
+  ["edited back", 28, async (pr) => { await pr.commit("feature.ts", "greet by surname\n"); await pr.commit("feature.ts", "greet by name\n"); }],
+  ["reverted", 29, (pr, latest) => pr.git("revert", "--no-edit", latest)],
+])("at the cap, a conflict merge gets no free read when the gate no longer carries the %s code below it", async (_, carried, restore) => {
+  const { pr, latest } = await spentPullRequest();
+  await restore(pr, latest);
+  for (let count = 1; count <= carried; count++) await pr.commit("notes.test.ts", `test("note ${count}", () => {});\n`);
+  expect((await pr.hedge("gate")).output).toContain("review: final read carried from");
+  await pr.commit("notes.test.ts", "test(\"one more note\", () => {});\n");
+  expect((await pr.hedge("gate")).output).toContain("review: HEAD not reviewed");
+  await mergeWithConflict(pr, "note");
+
+  expect(await refusal(finalRead(pr, latest))).toContain(spent);
+});
+
+test("at the cap, a refusal does not call a commit unread that the last read covered with a later one", async () => {
+  const { pr, panel } = await reviewedPullRequest();
+  await pr.commit("feature.ts", "greet by name\n");
+  const latest = await pr.commit("extra.ts", "wave\n");
+  expect((await finalRead(pr, panel)).code).toBe(0);
+  await pr.git("revert", "--no-edit", latest);
+  await mergeWithConflict(pr, "note");
+
+  const refused = await refusal(finalRead(pr, latest));
+
+  expect(refused).toContain(spent);
+  expect(refused).not.toContain("no read covers");
+});
