@@ -41,6 +41,11 @@ describe("the message that a ship it without a name answers", () => {
   });
 });
 
+test("one very long word in the answered message does not slow the check down", () => {
+  expect(namesOnly(`${"a".repeat(100_000)} #12`, shop)).toBe(true);
+  expect(namesOnly(`${"a".repeat(100_000)} #13`, shop)).toBe(false);
+});
+
 test("the reader of the thread stops paging back at the time it was given", async () => {
   const page = (id: string, startedAt: string) => [{ item: { id, messageId: id, startedAt, type: "user_message", createdBy: "user", creationSource: "web", text: id } }];
   t3 = await startT3Stub({ shell: { projects: [], threads: [{ id: "lane", title: "Lane", projectId: "project", status: "idle" }] }, turnItems: { lane: page("ship it", "2026-10-25T10:00:00Z") }, history: { lane: [page("oldest", "2026-10-25T07:00:00Z"), page("older", "2026-10-25T08:00:00Z")] } });

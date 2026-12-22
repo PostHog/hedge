@@ -417,12 +417,12 @@ export function mergeIntent(call: ToolCall, command: string, exempt: string[], i
     let commands: Command[];
     try { commands = commandsIn(command); }
     catch { return mentionsEnqueue.test(command) || graphqlMerge.test(command) || restMerge.test(command) ? { targets: [], refusal: rawReason } : intent; }
-    const compound = commands.length > 1;
     const mayEdit = commands.slice(0, -1).some((step) => step.writes.length || !["printf", "echo", "cd"].includes(step.name));
     const payload = mayEdit ? { ...io, readText: () => undefined } : io;
     const dirs = new Map<Scope, string[]>();
     const cwdIn = (scope: Scope | undefined): string | undefined => scope === undefined ? call.cwd : dirs.get(scope)?.at(-1) ?? cwdIn(scope.parent);
     let parts = 0;
+    let queueing = 0;
     let unreadParts = 0;
     for (const found of commands) {
       const name = basename(found.name);
@@ -438,9 +438,10 @@ export function mergeIntent(call: ToolCall, command: string, exempt: string[], i
       const read = commandIntent(found, command, cwdIn(found.scope), payload);
       const one = found.heavy && (read.targets.length || read.refusal || runsAround(found)) ? { targets: [], refusal: heavyReason } : read;
       if (one.targets.length || one.refusal) { parts++; if (one.unreadOnly) unreadParts++; }
+      if (one.targets.length && !one.targets.some((target) => target.direct)) queueing++;
       intent = { targets: [...intent.targets, ...one.targets], refusal: intent.refusal ?? one.refusal };
     }
-    if (compound) for (const target of intent.targets) target.compound = true;
+    if (commands.length > Math.max(queueing, 1)) for (const target of intent.targets) target.compound = true;
     if (parts > 0 && parts === unreadParts) intent.unreadOnly = true;
     if ((intent.targets.some((target) => target.direct) && commands.some(writesDecision)) || (intent.targets.length > 0 && commands.some(runsGate))) return { targets: [], refusal: batchReason, ...intent.unreadOnly ? { unreadOnly: true } : {} };
     if (!intent.refusal && (commands.some(builtName) || definesFunction.test(command) || startsBuilt.test(command)) && namesMergeIn([...new Set(commands.flatMap(wordsOf))].join(" "))) return { targets: [], refusal: runTimeNameReason };
@@ -507,10 +508,11 @@ async function answersRisk(targets: MergeTarget[], judged: Judged): Promise<stri
     const listed = isListed(target.repository, io);
     const top = await io.pull(target.repository, target.pr);
     if (top?.open === false && (listed || await byOther(top, io))) return `Hedge blocked this merge: ${target.repository}#${target.pr} is not an open PR on GitHub. Reopen it on its own, then ask for its "${mergeCardChoice}".`;
+    if (target.compound && !target.direct) return aloneReason;
     const layers = await Promise.all((await layersOf(target, io)).reverse().map(async (layer) => ({ layer, pull: (await io.pull(layer.repository, layer.pr))! })));
     const others = await Promise.all(layers.map(({ pull }) => byOther(pull, io)));
     if (!listed && !others.includes(true)) continue;
-    if (target.compound && layers.length > (target.direct ? 1 : 0)) return aloneReason;
+    if (target.compound && layers.length > 1) return aloneReason;
     const why: string[] = [];
     const waits: string[] = [];
     for (const { layer, pull } of layers) {

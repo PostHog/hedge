@@ -307,6 +307,14 @@ describe("a PR that the login of this machine did not open", () => {
 
   test("a call with another command in it is refused for an enqueue, since a push in it could change the PR", async () => {
     expect(await refusal(`git push && ${enqueue}`, { prs: { [ref]: { author: "someone" } }, words: named })).toContain("on its own");
+    expect(await refusal(`${enqueue} && ${enqueue}`)).toBeUndefined();
+    expect(await refusal(`${direct} && ${enqueue}`, { ledger: [mode("full", { for: "lane" })] })).toContain("on its own");
+    const closed = { "acme/shop#8": { author: "someone", branch: "lower", state: "closed" }, [ref]: { base: "lower" } };
+    for (const [first, prs] of [["gh pr reopen 8 --repo acme/shop", closed], ["gh pr edit 9 --repo acme/shop --base lower", {}]] as const) for (const exempt of ["", "acme/*"]) {
+      const ledger = [pass(9, head, prs === closed ? "lower" : "main")];
+      expect(await refusal(enqueue, { prs, exempt, ledger, ungated: true })).toBeUndefined();
+      expect(await refusal(`${first} && ${enqueue}`, { prs, exempt, ledger, ungated: true })).toContain("on its own");
+    }
   });
 
   test("every spelling of a merge or enqueue the gate knows waits for the word", async () => {

@@ -18,7 +18,7 @@ export function shipWord(text: string): string | undefined {
   return match && [...named.matchAll(link)].every(([, label, to]) => namesPr(label!, onePr(to!)!)) ? named.replace(link, "$2") : undefined;
 }
 
-const mention = new RegExp(`\\b(?:PR|pull request)(s?)(?:\\s+(?:no|nr|number)\\b)?[^\\w\\n]*(\\d+)|(?:(?:github\\.com/)?${slug}/${slug}/(?:pull|issues)/|(?:${slug}(?:/${slug})?)?#)\\d+`, "gi");
+const mention = new RegExp(`\\b(?:PR|pull request)(s?)(?:\\s+(?:no|nr|number)\\b)?[^\\w\\n]*(\\d+)|(?:(?<![\\w.-])(?:github\\.com/)?${slug}/${slug}/(?:pull|issues)/|(?:(?<![\\w.-])${slug}(?:/${slug})?)?#)\\d+`, "gi");
 
 export function namesOnly(message: string, ref: PrRef) {
   const found = [...message.matchAll(mention)];
