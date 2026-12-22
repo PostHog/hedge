@@ -38,6 +38,7 @@ describe("the Pull requests pack", () => {
     const handback = guide.split("## Hand back to me")[1]?.split("\n## ")[0] ?? "";
     const [card, prose] = handback.split("**Without a pending card.**");
     expect(card).toContain("Keep watches for independent work");
+    expect(card).toContain("Register ordinary waits separately");
     expect(card).toContain("needsUserAction: true");
     expect(card).toContain("`matched`");
     expect(prose.split("`unwatch_pull_request`")[0]).toContain("**With a pending card**");

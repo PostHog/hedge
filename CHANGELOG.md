@@ -10,8 +10,9 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 - When a sign-in needs you, agents with T3's action flag can mark the
   running task **Needs you**. Finish signing in and the thread resumes.
-  Hedge shows the action in local open activity and skips the extra
-  question reminder. Agents without the flag ask you to reply when done.
+  On the local machine, Hedge shows the action in open activity and
+  skips the extra question reminder. Agents without the flag ask you to
+  reply when done.
 
 ### Hedge counts the user's answer once
 

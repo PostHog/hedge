@@ -4,7 +4,7 @@ import {
 } from "../../base/lib/t3/index.ts";
 import { linkedPullRequests, subagentParent } from "../../pull-requests/lib/pr-owners.ts";
 import { liveStatuses, pickMachine, readEachMachine, readMachines, type MachineReport } from "./machines.ts";
-import { needsUserAction } from "./thread-waits.ts";
+import { childNeedsUserAction, needsUserAction } from "./thread-waits.ts";
 
 export type Work = {
   id: string; title: string; project: string; status: string; branch: string | null;
@@ -93,13 +93,13 @@ export async function readOpenWork(client: T3Client): Promise<OpenWork[]> {
 const parkedTail = 20;
 const parkedTextCap = 4000;
 
-function parkedOnWatch(thread: ShellThread): boolean {
-  return !thread.activeRunId && !waitingOnUser(thread) && isWaiting(thread);
+function parkedOnWatch(thread: ShellThread, threads: ShellThread[]): boolean {
+  return !thread.activeRunId && !waitingOnUser(thread) && isWaiting(thread) && !childNeedsUserAction(threads, thread);
 }
 
 export async function readParkedThreads(client: T3HttpClient): Promise<ParkedThreads> {
   const shell = await client.getShell<ShellSnapshot>();
-  const parked = shell.threads.filter((thread) => !thread.deletedAt && !thread.archivedAt && !thread.settledAt && !thread.lineage?.parentThreadId && parkedOnWatch(thread));
+  const parked = shell.threads.filter((thread) => !thread.deletedAt && !thread.archivedAt && !thread.settledAt && !thread.lineage?.parentThreadId && parkedOnWatch(thread, shell.threads));
   return eachThread(parked, async (thread): Promise<ParkedThread[]> => {
     const items = (await readTurnItems(client, thread.id, () => false)).map(({ item }) => item);
     const last = items.filter((item) => item.type === "user_message" || (item.type === "assistant_message" && item.text)).at(-1);
