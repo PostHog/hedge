@@ -69,7 +69,7 @@ ${capped(input.diff, diffCap)}
 `;
 }
 
-function repoRules(rules: string) {
+export function repoRules(rules: string) {
   return rules ? `
 The repo's review rules, from the REVIEW.md files above the changed files. Each one records a problem that reviewers missed before:
 

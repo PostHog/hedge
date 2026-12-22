@@ -10,7 +10,7 @@
       "providerInstanceId": "claudeAgent",
       "modelSelection": {
         "instanceId": "redacted",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "options": [
           {
             "id": "redacted",
@@ -611,7 +611,7 @@
       "providerInstanceId": "claudeAgent",
       "modelSelection": {
         "instanceId": "redacted",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "options": [
           {
             "id": "redacted",
@@ -733,7 +733,7 @@
       "providerInstanceId": "claudeAgent",
       "modelSelection": {
         "instanceId": "redacted",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "options": [
           {
             "id": "redacted",
