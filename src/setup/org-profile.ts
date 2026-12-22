@@ -13,6 +13,7 @@ const inspect = `query($owner:String!,$name:String!){
 fragment rule on BranchProtectionRule{
   pattern creator{login} isAdminEnforced restrictsPushes blocksCreations allowsDeletions allowsForcePushes lockBranch requiresApprovingReviews
   pushAllowances(first:1){totalCount nodes{actor{... on User{id}}}}
+  bypassForcePushAllowances(first:1){totalCount}
 }`;
 
 const protect = `mutation($input:CreateBranchProtectionRuleInput!){
@@ -23,6 +24,7 @@ type Rule = {
   pattern: string; creator: { login: string } | null; isAdminEnforced: boolean; restrictsPushes: boolean;
   blocksCreations: boolean; allowsDeletions: boolean; allowsForcePushes: boolean; lockBranch: boolean; requiresApprovingReviews: boolean;
   pushAllowances: { totalCount: number; nodes: { actor: { id?: string } | null }[] };
+  bypassForcePushAllowances: { totalCount: number };
 };
 
 type Policy = {
@@ -37,9 +39,8 @@ type Policy = {
   };
 };
 
-export async function orgProfile(machine: Pick<Machine, "exec">, repo: string, login: string, create = false, tracked?: string) {
+export async function orgProfile(machine: Pick<Machine, "exec">, repo: string, login: string, create = false, tracked?: string, choseOrg = false) {
   const [owner, name] = repo.split("/");
-  if (owner!.toLowerCase() === login.toLowerCase()) return;
   const stop = new Error(`Check the contents of ${repo} before using it. In GitHub, create a classic rule for its default branch yourself. Restrict pushes and branch creation to ${login} only. Disallow bypasses, deletion and force pushes. Run hedge setup again.`);
   const github = async (query: string, variables: Record<string, unknown>) => {
     const answer = await machine.exec(["gh", "api", "graphql", "--input", "-"], { input: JSON.stringify({ query, variables }) });
@@ -69,10 +70,19 @@ export async function orgProfile(machine: Pick<Machine, "exec">, repo: string, l
     const link = entries.find((entry) => entry.mode === 0o120000 && ["hedge.json", "fleet.json", "README.md", "about-me.md", "install.sh"].includes(entry.name));
     if (link) throw new Error(`${repo} holds ${link.name} as a link. Replace the link with a file, then run hedge setup again.`);
   }
-  const migrate = head?.name === "main" && tip?.oid && tip.signature?.isValid && tip.signature.signer?.id === viewer.id
-    && entries.some((entry) => entry.type === "blob" && [0o100644, 0o100755].includes(entry.mode) && ["hedge.json", "fleet.json"].includes(entry.name));
+  const file = ["hedge.json", "fleet.json"].find((name) => entries.some((entry) => entry.type === "blob" && [0o100644, 0o100755].includes(entry.mode) && entry.name === name));
+  const migrate = head?.name === "main" && tip?.oid && tip.signature?.isValid && tip.signature.signer?.id === viewer.id && file;
   if (create && (!repository.isEmpty || !unprotected)) throw stop;
   const install = named && unprotected && (repository.isEmpty || migrate);
+  if (install && migrate && !choseOrg) {
+    const saved = await machine.exec(["gh", "api", `repos/${repo}/contents/${file}?ref=${tip.oid}`, "--jq", ".content"]);
+    if (saved.code !== 0) throw stop;
+    let preference;
+    try { preference = JSON.parse(Buffer.from(saved.stdout, "base64").toString("utf8")).settings?.["base.profileOwner"]; }
+    catch { throw stop; }
+    if (preference === "own") throw new Error(`${repo} specifies base.profileOwner=own. Check the profile owner before using this organization profile.`);
+    if (preference !== undefined && preference !== "org") throw stop;
+  }
   if (install) {
     await github(protect, { input: {
       repositoryId: repository.id, pattern: "main", restrictsPushes: true, pushActorIds: [viewer.id],
@@ -87,6 +97,6 @@ export async function orgProfile(machine: Pick<Machine, "exec">, repo: string, l
   if (rule && (rule.lockBranch || rule.requiresApprovingReviews)) throw new Error(`The rule on ${repo} prevents automatic profile updates. Check branch locking and required reviews.`);
   if (checked.id !== repository.id || (create && !checked.isEmpty) || !rule || rule.pattern !== branch
     || rule.creator?.login !== login || !rule.isAdminEnforced || !rule.restrictsPushes || !rule.blocksCreations || rule.allowsDeletions !== false || rule.allowsForcePushes !== false
-    || rule.pushAllowances.totalCount !== 1 || rule.pushAllowances.nodes[0]?.actor?.id !== viewer.id) throw stop;
+    || rule.bypassForcePushAllowances?.totalCount !== 0 || rule.pushAllowances.totalCount !== 1 || rule.pushAllowances.nodes[0]?.actor?.id !== viewer.id) throw stop;
   return branch;
 }

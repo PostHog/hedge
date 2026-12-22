@@ -48,7 +48,7 @@ export const githubRepo = (home: string, repo: string) => join(home, "github-rem
 export function protectRepo(home: string, repo: string, creator = "nora", actors = ["owner"]) {
   const pattern = readFileSync(join(githubRepo(home, repo), "HEAD"), "utf8").trim().replace("ref: refs/heads/", "");
   const rule = { pattern, creator: { login: creator }, isAdminEnforced: true, restrictsPushes: true, blocksCreations: true, allowsDeletions: false, allowsForcePushes: false,
-    pushAllowances: { totalCount: actors.length, nodes: actors.map((id) => ({ actor: { id } })) } };
+    bypassForcePushAllowances: { totalCount: 0 }, pushAllowances: { totalCount: actors.length, nodes: actors.map((id) => ({ actor: { id } })) } };
   writeFileSync(join(githubRepo(home, repo), "protection.json"), JSON.stringify(rule));
 }
 
@@ -438,13 +438,19 @@ export function fakeMachine(home: string, polls: Partial<Record<SignInName, numb
       if (line === "hogli devbox:status") return result(devbox);
       if (line === "hogli devbox:start") return (devbox = true), result(true, "up");
       if (line === "gh api user --jq .login") return result(true, "nora\n");
+      if (line.endsWith("--jq [.full_name, .owner.type] | @tsv")) return result(true, `${command[2]!.slice(6)}\tUser\n`);
+      const pinned = /^gh api repos\/(\S+\/\S+)\/contents\/(hedge|fleet)\.json\?ref=([0-9a-f]+) --jq \.content$/.exec(line);
+      if (pinned) {
+        const saved = await realGit(home, ["--git-dir", githubRepo(home, pinned[1]!), "show", `${pinned[3]}:${pinned[2]}.json`]);
+        return result(saved.code === 0, Buffer.from(saved.stdout).toString("base64"));
+      }
       if (line === "gh api graphql --input -") {
         const { query, variables } = JSON.parse(run.input!);
         if (query.startsWith("mutation")) {
           const { repositoryId: repo, pushActorIds, ...settings } = variables.input;
           if (!existsSync(githubRepo(home, repo))) return result(false, "Not Found");
           const pushAllowances = { totalCount: pushActorIds.length, nodes: pushActorIds.map((id: string) => ({ actor: { id } })) };
-          writeFileSync(join(githubRepo(home, repo), "protection.json"), JSON.stringify({ ...settings, creator: { login: "nora" }, pushAllowances }));
+          writeFileSync(join(githubRepo(home, repo), "protection.json"), JSON.stringify({ ...settings, creator: { login: "nora" }, pushAllowances, bypassForcePushAllowances: { totalCount: 0 } }));
           return result(true, JSON.stringify({ data: { createBranchProtectionRule: { branchProtectionRule: { id: "rule" } } } }));
         }
         const repo = `${variables.owner}/${variables.name}`;

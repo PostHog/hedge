@@ -524,13 +524,18 @@ async function checkBranch(machine: Machine, dir: string, repo: string, protecte
 }
 
 async function profilePolicy(machine: Machine, dir: string, repo: string, login: string, choice?: unknown) {
-  if (same(owner(repo), login)) return;
+  if (same(owner(repo), login)) {
+    const [canonical, kind] = (await github(machine).gh("api", `repos/${repo}`, "--jq", "[.full_name, .owner.type] | @tsv")).split("\t");
+    if (!same(canonical, repo) || kind !== "User") throw new Error(`GitHub resolves ${repo} to a different owner or name. Check the repository and update the profile origin before running setup again.`);
+    return;
+  }
   await refuseOtherClone(machine, dir, repo);
   refuseLinks(dir, repo);
-  const selected = choice ?? savedSettings(dir)[ownerSetting];
+  const selected = typeof choice === "string" ? choice.trim() : choice ?? savedSettings(dir)[ownerSetting];
+  if (selected !== undefined && selected !== "org" && selected !== "own") throw new Error(`${ownerSetting} must be org or own.`);
   if (selected === "own") refuseOtherOwner(repo, true, selected, login, owner(repo), dir);
   const tracked = existsSync(join(dir, ".git")) ? (await saveTarget(machine, dir)).remoteRef.replace(/^refs\/heads\//, "") : undefined;
-  return orgProfile(machine, repo, login, false, tracked);
+  return orgProfile(machine, repo, login, false, tracked, selected === "org");
 }
 
 export async function protectConfiguredProfile(machine: Machine, dir: string, choice?: string) {

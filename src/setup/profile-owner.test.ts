@@ -80,10 +80,83 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
     expect(existsSync(rule)).toBe(false);
   });
 
-  test.each(["ssh", "https"])("an expired GitHub login goes through setup sign-in before loading updates (%s)", async (transport) => {
+  test("a transfer redirect stops setup before fetching from the old personal URL", async () => {
+    const home = temp.make("home-");
+    const args = ["--non-interactive", ...starter, "--devbox", "skip"];
+    expect((await hedgeSetup(home, args)).code).toBe(0);
+    const box = fakeMachine(home);
+    const exec = box.machine.exec;
+    let fetched = false;
+    box.machine.exec = async (cmd, opts) => {
+      if (cmd[0] === "git" && cmd.includes("fetch")) fetched = true;
+      if (cmd[2] === "repos/nora/nora-hedge") return { code: 0, stdout: "acme/nora-hedge\tOrganization\n", output: "acme/nora-hedge\tOrganization\n" };
+      return exec(cmd, opts);
+    };
+    const result = await hedgeSetup(home, args, [], box);
+    expect(fetched).toBe(false);
+    expect(result.output).toContain("update the profile origin");
+  });
+
+  test.each([" own ", "invalid"])("validates %s before a policy change", async (value) => {
+    const home = temp.make("home-");
+    const args = ["--chat", ...starter, "--devbox", "skip", "--set"];
+    expect((await teamSetup(home, [...args, "base.profileOwner=org"])).code).toBe(0);
+    const rule = join(githubRepo(home, "acme/nora-hedge"), "protection.json");
+    rmSync(rule);
+    const result = await teamSetup(home, [...args, `base.profileOwner=${value}`]);
+    expect(existsSync(rule)).toBe(false);
+    expect(result.code).not.toBe(0);
+  });
+
+  test("refuses an existing force push exception", async () => {
     const home = temp.make("home-");
     const args = ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"];
     expect((await teamSetup(home, args)).code).toBe(0);
+    const rule = join(githubRepo(home, "acme/nora-hedge"), "protection.json");
+    const changed = JSON.stringify({ ...JSON.parse(readFileSync(rule, "utf8")), bypassForcePushAllowances: { totalCount: 1 } });
+    writeFileSync(rule, changed);
+    expect((await teamSetup(home, args)).code).toBe(1);
+    expect(readFileSync(rule, "utf8")).toBe(changed);
+  });
+
+  test("the signed remote choice is checked before a fresh migration", async () => {
+    const home = temp.make("home-");
+    const args = ["--chat", ...starter, "--devbox", "skip"];
+    expect((await teamSetup(home, [...args, "--set", "base.profileOwner=org"])).code).toBe(0);
+    const path = join(profilePath(home), "hedge.json");
+    const saved = JSON.parse(readFileSync(path, "utf8"));
+    saved.settings["base.profileOwner"] = "own";
+    writeFileSync(path, JSON.stringify(saved));
+    await spawnGit(profilePath(home), "commit", "-qam", "Prefer my personal profile");
+    await spawnGit(profilePath(home), "push", "-q");
+    const rule = join(githubRepo(home, "acme/nora-hedge"), "protection.json");
+    rmSync(rule);
+    rmSync(join(home, ".config/hedge"), {recursive:true});
+    rmSync(profilePath(home), {recursive:true});
+    const result = await teamSetup(home, args);
+    expect(existsSync(rule)).toBe(false);
+    expect(result.output).toContain("base.profileOwner=own");
+  });
+
+  test.each(["fetch ok", "https"])("recovery reloads remote changes after an expired GitHub login (%s)", async (transport) => {
+    const home = temp.make("home-");
+    const args = ["--chat", ...starter, "--devbox", "skip", "--set", "base.profileOwner=org"];
+    expect((await teamSetup(home, args)).code).toBe(0);
+    const remote = githubRepo(home, "acme/nora-hedge");
+    const local = join(profilePath(home), "hedge.json");
+    const original = JSON.parse(readFileSync(local, "utf8"));
+    original.packs = ["pull-requests"];
+    writeFileSync(local, JSON.stringify(original));
+    await spawnGit(profilePath(home), "commit", "-qam", "Start with pull requests");
+    await spawnGit(profilePath(home), "push", "-q");
+    const writer = join(home, "writer");
+    await spawnGit(home, "clone", "-q", remote, writer);
+    const path = join(writer, "hedge.json");
+    const saved = JSON.parse(readFileSync(path, "utf8"));
+    saved.packs = [...new Set([...saved.packs, "guards"])];
+    writeFileSync(path, JSON.stringify(saved));
+    await spawnGit(writer, "commit", "-qam", "Enable guards");
+    await spawnGit(writer, "push", "-q");
     const box = fakeMachine(home, {}, { org: true });
     const exec = box.machine.exec;
     let expired = true;
@@ -93,9 +166,11 @@ describe("hedge setup asks where the profile repo goes when a team pack keeps pr
       if (expired && transport === "https" && cmd.includes("fetch")) return { code: 1, output: "fatal: Authentication failed", stdout: "" };
       return exec(cmd, options);
     };
-    const result = await hedgeSetup(home, args, [], box, teamSource({ profileOrg: "acme" }));
+    const result = await hedgeSetup(home, ["--chat", "--devbox", "skip", "--remove", "pull-requests"], [], box, teamSource({ profileOrg: "acme" }));
     expect(result.code).toBe(0);
     expect(expired).toBe(false);
+    expect((await pushedAnswers(home, "acme/nora-hedge")).packs).toContain("guards");
+    expect((await pushedAnswers(home, "acme/nora-hedge")).packs).not.toContain("pull-requests");
   });
 
   test("an offline rerun keeps the local profile without asking for a new login", async () => {

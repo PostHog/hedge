@@ -72,18 +72,23 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
   const machine: KnownMachine = thisMachine(await loadMachine(options.home), options.platform, options.env ?? process.env);
   const unfinished = Boolean(machine.setup?.done.length) && !checked(machine.setup?.done);
   const box: Machine = { ...realMachine, ...options.machine };
-  let needsLogin = false;
+  const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
   if (machine.profileDir) {
     const verified = await protectConfiguredProfile(box, machine.profileDir, flags.set[ownerSetting]);
-    const unreached = await fetchOrigin(box, options.home, machine.profileDir);
-    if (!verified && (unreached === undefined || /authentication failed|could not read (username|password)|invalid credentials/i.test(unreached))) needsLogin = true;
-    else if (unreached !== undefined) terminal.print(`  · Your profile's origin could not be reached (${unreached}). Setup goes on with the copy in ${machine.profileDir}.`);
+    let unreached = await fetchOrigin(box, options.home, machine.profileDir);
+    if (!verified && (unreached === undefined || /authentication failed|could not read (username|password)|invalid credentials|returned error: 403/i.test(unreached))) {
+      const signIn = humanStep(githubSignIn(box, async () => {}), human);
+      if (await signIn.run() === "unanswered") return 2;
+      if (!(await protectConfiguredProfile(box, machine.profileDir, flags.set[ownerSetting]))) throw new Error("GitHub could not verify the profile account. Run hedge setup again.");
+      unreached = await fetchOrigin(box, options.home, machine.profileDir);
+      if (unreached !== undefined) throw new Error(`Could not refresh the profile after sign-in: ${unreached}`);
+    }
+    if (unreached !== undefined) terminal.print(`  · Your profile's origin could not be reached (${unreached}). Setup goes on with the copy in ${machine.profileDir}.`);
     else await fastForward(box, machine.profileDir);
     refuseLinks(machine.profileDir, `Your profile in ${machine.profileDir}`);
   }
   const savedProfile = machine.profileDir ? await loadProfile(machine.profileDir) : undefined;
   const progress = { done: (machine.setup?.done ?? []).filter((id) => id !== consentStepId), draft: savedProfile ? profileDraft(savedProfile) : withInferred(machine.setup ?? { done: [] }) };
-  if (needsLogin) progress.done = reopen(progress.done, ["github"]);
   const profileSource = machine.profileDir ? await anchoredProfileSource(machine.profileSource, machine.profileDir) : machine.profileSource;
   if (profileSource) machine.profileSource = profileSource;
   const catalog = await loadCatalog(options.engineRoot, teamRefs(progress.draft, profileSource), options.home);
@@ -151,9 +156,7 @@ export async function setup(args: string[], options: SetupOptions): Promise<numb
       await remember();
     },
   };
-  const human: HumanContext = { terminal, machine: box, nonInteractive: flags.nonInteractive, chat: flags.chat, waited: () => void waits++ };
   const addTeamSources = async () => {
-    if (needsLogin && machine.profileDir && !(await protectConfiguredProfile(box, machine.profileDir, flags.set[ownerSetting]))) throw new Error("GitHub could not verify the profile account. Run hedge setup again.");
     for (const ref of await memberSources(box)) {
       if (catalog.sources.some((source) => source.ref.name === ref.name)) continue;
       const fetched = await fetchTeam(ref);
