@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { installRelease, releasePin, type ReleaseChannel } from "./release.ts";
 import { lstatSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { checkParents } from "./files/install.ts";
 import { refuseLegacyPath } from "./legacy.ts";
+import { holdLock } from "./lock.ts";
 import { repoUrl, withoutUserinfo } from "./pack/sources.ts";
 import type { ProfileFile } from "./pack/types.ts";
 import { engineRepo } from "./setup/defaults.ts";
@@ -15,6 +17,7 @@ export type UpdateOptions = {
   engineDir: string;
   profileDir: string;
   engine: ProfileFile["engine"];
+  channel?: ReleaseChannel;
   print: (line: string) => void;
   runApply: () => Promise<number>;
 };
@@ -35,15 +38,27 @@ export function noticePath(home: string) {
 export async function readNotice(home: string): Promise<string | undefined> {
   const file = Bun.file(noticePath(home));
   if (!(await file.exists())) return undefined;
-  const notice = (await file.json()) as { newMajor?: string };
+  const notice = (await file.json()) as { newMajor?: string; signed?: boolean };
+  if (notice.newMajor && notice.signed) return signedNotice(notice.newMajor);
   return notice.newMajor ? `Hedge ${notice.newMajor} is out. It is a new major version, so hedge update does not apply it. Read its changelog, then change the engine ref in your profile.` : undefined;
 }
 
+const signedNotice = (tag: string) => `Hedge ${tag} is out. It is a new major version. Run hedge update --channel stable to take it.`;
+
 export async function update(given: UpdateOptions): Promise<number> {
-  return moveEngine({ ...given, print: (line: string) => given.print(withoutUserinfo(line)) });
+  const options = { ...given, print: (line: string) => given.print(withoutUserinfo(line)) };
+  const common = await git(options.engineDir, "rev-parse", "--git-common-dir");
+  if (!common.ok) return options.print(`hedge update: ${options.engineDir} is not an engine checkout: ${common.err}`), 1;
+  const held = holdLock(resolve(options.engineDir, common.out, "hedge-release.lock"));
+  try {
+    return await moveEngine(options);
+  } finally {
+    held.release();
+  }
 }
 
 async function moveEngine(options: UpdateOptions) {
+  if (options.channel || (await releasePin(options.engineDir))) return moveToVerifiedRelease(options);
   const origin = await ready(options);
   if (!origin) return 1;
   if (!(await stateFolderReady(options))) return 1;
@@ -56,6 +71,24 @@ async function moveEngine(options: UpdateOptions) {
   if (moved.notice) await saveNotice(options, moved.notice.newMajor);
   if (!(await recordRelease(options, moved))) return 1;
   if (!(await saveOrigin(options, origin))) return 1;
+  return applyProfile(options);
+}
+
+async function moveToVerifiedRelease(options: UpdateOptions) {
+  const origin = await git(options.engineDir, "config", "--get", "remote.origin.url");
+  if (githubRepo(origin.out) !== engineRepo.toLowerCase()) return options.print(`hedge update: signed releases come only from ${engineRepo}, and this engine comes from ${origin.out || "no remote"}.`), 1;
+  if (!(await stateFolderReady(options))) return 1;
+  const before = (await git(options.engineDir, "rev-parse", "HEAD")).out;
+  const release = await installRelease(options.engineDir, options.channel);
+  options.print(`Engine is at signed release ${release.tag}.`);
+  if (release.newMajor) options.print(signedNotice(release.newMajor));
+  if (before !== release.commit) await printWhatChanged(options, before, release.commit);
+  if (release.noticeError) options.print(`hedge update: warning: could not check for a new major version: ${release.noticeError}`);
+  else await saveNotice(options, release.newMajor, true);
+  return applyProfile(options);
+}
+
+async function applyProfile(options: UpdateOptions) {
   const profileMoved = await pullProfile(options);
   const applied = await options.runApply();
   return applied === 0 && !profileMoved ? 1 : applied;
@@ -209,7 +242,7 @@ async function changelogAt(engineDir: string, commit: string) {
   return shown.ok ? shown.out : "";
 }
 
-async function saveNotice(options: UpdateOptions, newMajor: string | undefined) {
+async function saveNotice(options: UpdateOptions, newMajor: string | undefined, signed?: boolean) {
   const path = noticePath(options.home);
   try {
     await checkParents(options.home, noticeFile);
@@ -217,7 +250,7 @@ async function saveNotice(options: UpdateOptions, newMajor: string | undefined) 
     if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${path} is a link, so Hedge does not write the update notice there.`);
     if (!newMajor) return await rm(path, { force: true });
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, JSON.stringify({ newMajor }) + "\n");
+    await writeFile(path, JSON.stringify({ newMajor, signed }) + "\n");
   } catch (error) {
     options.print(`hedge update: warning: could not ${newMajor ? "save" : "clear"} the new major notice in ${path}, so hedge doctor may name the wrong release: ${(error as Error).message}`);
   }

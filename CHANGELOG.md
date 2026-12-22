@@ -6,32 +6,35 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
-### One merge card for a whole stack
+### Codex can hear audio with GPT-6.3 Astra
 
-- One question card can hold the merge question of every pull request of a
-  stack that needs your answer, lowest first. `hedge proof gate` prints the
-  card, and the merge hook's refusal names the same questions. Each answer
-  still counts only for its own pull request and head. A card with a
-  reversed, missing, repeated or outdated question is refused before you see
-  it.
-- The hook refuses a merge card on Codex's `request_user_input_async`, since
-  its answer arrives as a message that Hedge does not count.
+- The hub now pins CLIProxyAPI 8.1.24. The older 8.1.11 removed `audio` from
+  the model list it gives Codex, so Codex replaced each sound with a note that
+  the model has no audio input.
+- After `hedge update` on the hub, start a new Codex thread on GPT-6.3 Astra
+  to use sounds.
+- Codex 0.144 and older cannot read the new model list and show only their
+  built-in models. `codex --version` prints yours. Hedge keeps the Codex it
+  installed up to date.
 
-### Repositories where every merge needs your answer
+### Signed releases, one machine at a time
 
-- `guards.merge-word-repos` lists repositories, as `owner/name` or `owner/*`,
-  where each open pull request of a stack needs your own "Merge" at its
-  current head before an agent enqueues or merges it. No mode, grant or
-  exemption replaces the answer. The list is empty by default. The merge hook
-  refuses when it cannot read the decision ledger or an entry of the list, and
-  when the pull request is not open.
-- In every repository, the merge hook now refuses a merge when the session has
-  no settings and the file that `hedge apply` writes is missing, since the list
-  could be in it.
-- In every repository, the merge hook now refuses when GitHub answers 404 for
-  the pull requests of a base branch, since a layer below could be missing.
-- `hedge proof gate` prints the merge question of each layer in a listed
-  repository in mode full too, lowest first.
+- `hedge update --channel stable` moves a machine to signed releases. It checks
+  the signature, the tag and the commit before it moves the engine. `--channel
+  nightly` follows signed nightlies. Without the option, nothing changes.
+- A `v*` tag starts a stable release, which waits for an approval in Slack.
+  Releases stay turned off until the first one is ready.
+
+### Coding standards leave more to the agent
+
+- Agents may write a short comment for a reason the code cannot show.
+- Tests through the entry point a caller uses are a preference. Reviewers no
+  longer list tests to rewrite in a `TESTS:` block. They note a test that
+  cannot catch a real bug as a minor, which needs no answer. Hedge still reads
+  the block in reviews that already have one.
+- Panel reviewers count style only when it breaks a rule of the repository.
+- `hedge decisions` prints only the decisions table, without the
+  "Involvement" line.
 
 ### Anti-Overengineering context, `fresh-eyes` routing, and `gpt-6.3-astra` pricing
 
@@ -129,6 +132,8 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   that is settled, snoozed, archived or stopped.
 - After an hour without a start, one alert thread names the check, its
   planned time and the disk space.
+- Hedge looks again right before each start and before that alert, so it
+  neither starts nor reports a check that you ran, paused or settled meanwhile.
 
 ### Base turns on Guards
 
@@ -545,6 +550,33 @@ _2026-12-08 · [#654](https://github.com/PostHog/hedge/pull/654) · [60da64a](ht
   writes to end a gate pass.
 - Count the `pull-requests.gateOnCandidate` trial with this command. The
   ledger guard still refuses an agent's own read of the ledger file over SSH.
+
+### Repositories where every merge needs your answer
+
+- `guards.merge-word-repos` lists repositories, as `owner/name` or `owner/*`,
+  where each open pull request of a stack needs your own "Merge" at its
+  current head before an agent enqueues or merges it. No mode, grant or
+  exemption replaces the answer. The list is empty by default. The merge hook
+  refuses when it cannot read the decision ledger or an entry of the list, and
+  when the pull request is not open.
+- In every repository, the merge hook now refuses a merge when the session has
+  no settings and the file that `hedge apply` writes is missing, since the list
+  could be in it.
+- In every repository, the merge hook now refuses when GitHub answers 404 for
+  the pull requests of a base branch, since a layer below could be missing.
+- `hedge proof gate` prints the merge question of each layer in a listed
+  repository in mode full too, lowest first.
+
+### One merge card for a whole stack
+
+- One question card can hold the merge question of every pull request of a
+  stack that needs your answer, lowest first. `hedge proof gate` prints the
+  card, and the merge hook's refusal names the same questions. Each answer
+  still counts only for its own pull request and head. A card with a
+  reversed, missing, repeated or outdated question is refused before you see
+  it.
+- The hook refuses a merge card on Codex's `request_user_input_async`, since
+  its answer arrives as a message that Hedge does not count.
 
 ## [2026-12-08]
 
