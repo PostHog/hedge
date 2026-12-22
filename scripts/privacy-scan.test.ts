@@ -96,7 +96,19 @@ describe.skipIf(!scans)("privacy scan", () => {
     expect(result.output).not.toContain(token);
   });
 
-  test("ignores email addresses only in the author and committer fields", () => {
+  for (const field of ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"]) {
+    test(`checks each part of ${field} for private terms`, () => {
+      for (const address of [`${plantedTerm}@example.com`, `test@${plantedTerm}`, plantedTerm, `test@other@${plantedTerm}`]) {
+        const { dir, base } = repoWithBase();
+        gitWithEnv(dir, { ...gitEnv(), [field]: address }, "commit", "--allow-empty", "-m", "Change");
+        const result = scan(dir, base, `^${plantedTerm}$`);
+        expect(result.code).toBe(1);
+        expect(result.output).toContain("matches a deny-list term");
+      }
+    });
+  }
+
+  test("checks complete addresses in messages but splits Git attribution", () => {
     const { dir, base } = repoWithBase();
     commit(dir, "notes.md", "Clean\n");
     expect(scan(dir, base, "@").code).toBe(0);

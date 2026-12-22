@@ -81,6 +81,9 @@ scan_commit() {
   git log -1 --format='%an%n%n%cn%n%n%B' "$commit" >"$work/names-and-message" 2>/dev/null || broken "could not read commit $short"
   denied "$work/names-and-message" "the author, committer, or message of commit $short"
   git log -1 --format='%an%n%ae%n%cn%n%ce%n%B' "$commit" >"$work/blobs/message-$commit" 2>/dev/null || broken "could not read commit $short"
+  awk 'NR == 2 || NR == 4 { gsub(/@/, "\n"); print } NR == 4 { exit }' "$work/blobs/message-$commit" >"$work/email-parts" 2>/dev/null ||
+    broken "could not read email fields of commit $short"
+  denied "$work/email-parts" "the author or committer email components of commit $short"
   feed "message-$commit" "$work/blobs/message-$commit"
   scan_tree "$commit" "$short"
 }
