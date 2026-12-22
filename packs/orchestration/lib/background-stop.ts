@@ -5,7 +5,9 @@ type TurnLine = { message?: { content?: unknown }; toolUseResult?: { backgroundT
 
 export const backgroundReason = (ids: string[], person: string) => `Hedge blocked this stop: background task ${ids.join(", ")} started this turn and still runs, `
   + "and nothing waits on it, so its result lands after the turn and nobody acts on it. "
-  + `Call t3_background_wait with taskIds ${JSON.stringify(ids)}, then end the turn; T3 wakes this thread when it ends. `
+  + `Use t3_background_wait for taskIds ${JSON.stringify(ids)}. `
+  + `If a task needs ${person} to act, wait on it separately with needsUserAction: true and check its id in matched. `
+  + "Then end the turn. T3 wakes this thread when the task ends. "
   + "If the task is a server meant to outlive the turn, end the turn again. "
   + `If you are not sure, stop and ask ${person}.`;
 

@@ -4,6 +4,7 @@ import {
 } from "../../base/lib/t3/index.ts";
 import { linkedPullRequests, subagentParent } from "../../pull-requests/lib/pr-owners.ts";
 import { liveStatuses, pickMachine, readEachMachine, readMachines, type MachineReport } from "./machines.ts";
+import { needsUserAction } from "./thread-waits.ts";
 
 export type Work = {
   id: string; title: string; project: string; status: string; branch: string | null;
@@ -69,6 +70,8 @@ export async function readWorkSince(client: T3HttpClient, since: Date): Promise<
   })));
 }
 
+const waitingOnUser = (thread: ShellThread) => Boolean(thread.pendingRuntimeRequest) || needsUserAction(thread);
+
 export async function readOpenWork(client: T3Client): Promise<OpenWork[]> {
   const shell = await client.getShell<ShellSnapshot>();
   const projects = new Map(shell.projects.map((project) => [project.id, project.title]));
@@ -83,7 +86,7 @@ export async function readOpenWork(client: T3Client): Promise<OpenWork[]> {
     id: thread.id, title: thread.title, project: projects.get(thread.projectId) ?? thread.projectId,
     status: thread.activityRunStatus ?? thread.status, branch: thread.branch ?? null,
     pullRequests: linkedPullRequests(thread),
-    messages: [], snoozedUntil: thread.snoozedUntil ?? null, waiting: Boolean(thread.pendingRuntimeRequest), updatedAt: lastActivityAt(thread), runtimeMode: thread.runtimeMode,
+    messages: [], snoozedUntil: thread.snoozedUntil ?? null, waiting: waitingOnUser(thread), updatedAt: lastActivityAt(thread), runtimeMode: thread.runtimeMode,
   })));
 }
 
@@ -91,7 +94,7 @@ const parkedTail = 20;
 const parkedTextCap = 4000;
 
 function parkedOnWatch(thread: ShellThread): boolean {
-  return !thread.activeRunId && !thread.pendingRuntimeRequest && isWaiting(thread);
+  return !thread.activeRunId && !waitingOnUser(thread) && isWaiting(thread);
 }
 
 export async function readParkedThreads(client: T3HttpClient): Promise<ParkedThreads> {

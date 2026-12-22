@@ -6,6 +6,13 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### T3 shows when a task needs you
+
+- When a sign-in needs you, agents with T3's action flag can mark the
+  running task **Needs you**. Finish signing in and the thread resumes.
+  Hedge shows the action in local open activity and skips the extra
+  question reminder. Agents without the flag ask you to reply when done.
+
 ### Hedge counts the user's answer once
 
 - A merge, gap, round or level card counts when its question is the question

@@ -31,6 +31,7 @@ describe("the Orchestration pack", () => {
   test("directs the owning thread to the same handback procedure during a wait", () => {
     const guide = fileContent(withPack(), ".agents/guides/waits.md");
     expect(guide).toContain("## Owning thread");
+    expect(guide).toContain("**Needs you**");
     expect(guide).toContain("**Hand back to me** in `~/.agents/guides/t3.md`");
   });
 

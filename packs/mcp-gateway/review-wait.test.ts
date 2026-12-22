@@ -539,6 +539,7 @@ describe("the parked question sweep", () => {
     ["it asks the person nothing", watching("t-1"), [["assistant_message", "Merged. Nothing needs your decision.", 1]]],
     ["the person wrote after the question", watching("t-1"), [["assistant_message", asks, 1], ["user_message", "Why not both?", 2]]],
     ["a question tool request is pending", watching("t-1", { pendingRuntimeRequest: { id: "r-1" } }), [["assistant_message", asks, 1]]],
+    ["T3 shows Needs you", watching("t-1", { pendingBackgroundTasks: [{ kind: "command", awaited: true, needsUserAction: true }] }), [["assistant_message", "Waiting for your sign-in.", 1]]],
     ["the person snoozed it", watching("t-1", { snoozedUntil: iso(after(600)) }), [["assistant_message", asks, 1]]],
     ["its turn still runs", watching("t-1", { activeRunId: "run-1" }), [["assistant_message", asks, 1]]],
     ["it only waits on a background shell", watching("t-1", { pendingBackgroundTasks: [{ kind: "command" }] }), [["assistant_message", asks, 1]]],
