@@ -347,6 +347,15 @@ test("after a Slack start a card for an enqueue leaves out no layer in the middl
   for (const card of [rows, rows.slice(0, 2), rows.slice(0, 1), rows.slice(2)]) expect(await reason(claudeCall(card), slack)).toBeUndefined();
 });
 
+test("after a Slack start the direct merge of a stack above another person's PR takes the card its own refusal asks for", async () => {
+  const at = where({ ...three, ledger: [pass("x", 9, head, "lower"), pass("x", 8, lowerHead, "bottom"), pass("x", 7, bottomHead)].map((event) => ({ ...event, agentGaps: [], seenGaps: [] })) as LedgerEvent[] });
+  const pull: typeof at.gate.pull = async (repository, pr) => { const found = await at.gate.pull(repository, pr); return found && pr === 7 ? { ...found, author: "someone" } : found; };
+  const slack = { ...at, gate: { ...at.gate, pull, fromSlack: async () => true } };
+  const rows = [[7, bottomHead], [9, head]].map(([pr, commit]) => mergeCardQuestion({ repository: "example/product", pr: Number(pr) }, String(commit)));
+  expect((await mergeGate(direct, { ...slack, intent }))?.hookSpecificOutput.permissionDecisionReason).toContain(inOrder(rows));
+  expect(await reason(claudeCall(rows), slack)).toBeUndefined();
+});
+
 test("a layer needs its row for a listed repository too, not only for a held gap, and after a Slack start only the enqueue needs the lower one", async () => {
   const plain = { ...stacked, ledger: [pass("x", 9, head, "lower"), pass("x", 8, lowerHead)].map((event) => ({ ...event, agentGaps: [], seenGaps: [] })) as LedgerEvent[], mode: "full" as const };
   const rows = [mergeCardQuestion({ repository: "example/product", pr: 8 }, lowerHead), mergeCardQuestion(ref, head)];

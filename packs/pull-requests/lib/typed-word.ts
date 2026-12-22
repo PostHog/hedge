@@ -18,11 +18,12 @@ export function shipWord(text: string): string | undefined {
   return match && [...named.matchAll(link)].every(([, label, to]) => namesPr(label!, onePr(to!)!)) ? named.replace(link, "$2") : undefined;
 }
 
-const mention = new RegExp(`\\b(?:PR|pull request)(s?)(?:\\s+(?:no|nr|number)\\b)?[^\\w\\n]*(\\d+)|(?:(?<![\\w.-])(?:github\\.com/)?${slug}/${slug}/(?:pull|issues)/|(?:(?<![\\w.-])${slug}(?:/${slug})?)?#)\\d+`, "gi");
+const mention = new RegExp(`(?:(?<![\\w.-])(?:github\\.com/)?${slug}/${slug}/(?:pull|issues)/|(?:(?<![\\w.-])${slug}(?:/${slug})?)?#)\\d+`, "gi");
+const spoken = /(?<![a-z0-9])(?:PR|pull(?:[^a-z0-9]+request)?)(s?)[^a-z0-9]*(?:(?:no|nr|number)[^a-z0-9]*)?(\d+)/gi;
 
 export function namesOnly(message: string, ref: PrRef) {
-  const found = [...message.matchAll(mention)];
-  return found.length > 0 && found.every(([text, plural, pr]) => pr ? !plural && Number(pr) === ref.pr : namesPr(text, ref));
+  const found = message.match(mention) ?? [];
+  return found.length > 0 && found.every((text) => namesPr(text, ref)) && [...message.matchAll(spoken)].every(([, plural, pr]) => !plural && Number(pr) === ref.pr);
 }
 
 export type LinkedPr = PrRef & { linkedAt?: string };

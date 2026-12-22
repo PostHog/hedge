@@ -687,7 +687,7 @@ function stackRefusal(stack: Stack, asked: AskedRow[], thread: string | undefine
   const isAsked = (layer: Layer) => asked.some(({ ref }) => sameRef(ref, layer));
   const heldAt = (layer: Layer): HeldLayer => layer.pr === top.pr ? { layer, gaps } : lower.find((held) => held.layer.pr === layer.pr) ?? { layer, gaps: [] };
   const isOpen = (layer: Layer) => cardNeed(decisions, layer, thread).card || (layer.pr === top.pr && (gaps.length > 0 || onlyItsGapsHold));
-  const forQueue = lower.some(({ layer }) => isAsked(layer));
+  const forQueue = lower.some(({ layer, queueOnly }) => queueOnly && isAsked(layer));
   const required = lower.filter(({ queueOnly }) => forQueue || !queueOnly).toReversed();
   const belowFirst = onlyItsGapsHold && lower.length > 0;
   const needed = layers.toReversed().filter((layer) => required.some((held) => held.layer.pr === layer.pr) || (isAsked(layer) && isOpen(layer))).map(heldAt);

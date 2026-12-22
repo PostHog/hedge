@@ -157,8 +157,8 @@ describe('a "ship it" the person types in the thread', () => {
     expect(await refusal(direct, { ...two({}), prs: {} })).toContain(`this thread also links ${other}`);
     expect(await refusal(direct, { words: shipIt, links: [] })).toContain("this thread did not link this one yet");
     expect(await refusal(direct, { words: shipIt, links: [{ ref, linkedAt: at(11) }] })).toContain("this thread did not link this one yet");
-    for (const answered of ["The work is ready.", `${ref} is ready. Ready to merge PR **8**?`, `${other} is ready.`, `${ref} is ready. It follows ${other}.`, "Ready to merge #8?", "Is PR 8 good to go?", `${"Long report. ".repeat(100)}Merge #8 next?`, ""]) expect(await refusal(direct, { words: [typed("ship it", { answered })] })).toContain("the message it answers does not name this one alone");
-    for (const answered of [`${ref} is ready.`, "PR 9 is ready.", "[#9](https://github.com/acme/shop/pull/9) is green."]) expect(await refusal(direct, { words: [typed("ship it", { answered })] })).toBeUndefined();
+    for (const answered of ["The work is ready.", `${ref} is ready. Ready to merge PR **8**?`, `${ref} is done. Ready to merge PR\n8?`, "Ready to merge this PR? 9 checks passed.", `${other} is ready.`, `${ref} is ready. It follows ${other}.`, "Ready to merge #8?", "Is PR 8 good to go?", `${"Long report. ".repeat(100)}Merge #8 next?`, ""]) expect(await refusal(direct, { words: [typed("ship it", { answered })] })).toContain("the message it answers does not name this one alone");
+    for (const answered of [`${ref} is ready.`, "PR #9 is ready.", "[#9](https://github.com/acme/shop/pull/9) is green."]) expect(await refusal(direct, { words: [typed("ship it", { answered })] })).toBeUndefined();
   });
 
   test("says why the newest one does not count", async () => {
