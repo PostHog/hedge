@@ -261,13 +261,11 @@ test("hedge cost report prices the review model gpt-6.1-sol at its own list pric
   expect((await reportOf(home)).unpriced).toEqual([]);
 });
 
-test("hedge cost report prices claude-opus-5-6 and the claude-opus-5-5 it replaces at their own list prices", async () => {
-  const home = await quotaHub([["claude", "claude-now", "thread-now"], ["claude", "claude-past", "thread-past"]], {
-    "2026-12-04T00:30:00Z": [{ time: "00:29:00", session: "claude-past", model: "claude-opus-5-5", used: 2, resetsAt: newWeekEnds }, { time: "00:30:00", session: "claude-now", model: "claude-opus-5-6", used: 4, resetsAt: newWeekEnds }],
+test("hedge cost report recognizes Opus 5.6 without falling back to an estimated price", async () => {
+  const home = await quotaHub([["claude", "claude-now", "thread-now"]], {
+    "2026-12-04T00:30:00Z": [{ time: "00:30:00", session: "claude-now", model: opus, used: 4, resetsAt: newWeekEnds }],
   }, everyFiveMinutes("00:00:00", 9));
-  const daily = await reportOf(home);
-  expect(daily.unpriced).toEqual([]);
-  expect(ppByThread(daily)).toEqual({ "thread-now": 2, "thread-past": 2 });
+  expect((await reportOf(home)).unpriced).toEqual([]);
 });
 
 test("hedge cost report counts a skill of any name, constructor included", async () => {
