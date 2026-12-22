@@ -168,7 +168,9 @@ describe('a "ship it" the person types in the thread', () => {
     expect(await refusal(direct, { words: [typed("wait", at(11)), typed("wait", at(9)), ...named] })).toContain(ended);
     expect(await refusal(direct, { words: [...named, typed("wait")] })).toContain(ended);
     expect(await refusal(direct, { words: [{ ...typed("wait", at(9)), at: at(11) }, ...named] })).toBeUndefined();
-    expect(await refusal(direct, { words: [{ ...picked(`ship it ${ref}`, "What next?", at(9)), sent: at(10) }] })).toContain(question);
+    const chosen = await refusal(direct, { words: [{ ...picked(`ship it ${ref}`, "What next?", at(9)), sent: at(10) }] });
+    expect(chosen).toContain(question);
+    expect(chosen).not.toContain("does not count");
   });
 
   test("stops counting when the PR is graded critical now and nothing shows that it was then", async () => {
@@ -236,6 +238,13 @@ describe("a PR that the login of this machine did not open", () => {
       expect(await refusal(call, { ...setup, ledger: [...ledger, card("Merge", at(10))], exempt })).toBeUndefined();
       expect(await refusal(call, { ...setup, ledger: [...ledger, card("Merge", at(10), older)], exempt })).toContain(question);
     }
+  });
+
+  test("in one call with an own PR of the same number in another repository, only the other person's needs the word", async () => {
+    const both = `${enqueue} && gh pr comment 9 --repo acme/app --body '/trunk merge'`;
+    const ledger = [{ ...pass(), repository: "acme/app" }];
+    expect(await refusal(both, { prs: { "acme/app#9": { author: "someone" } }, ledger })).toContain("opened acme/app#9 (author: someone)");
+    expect(await refusal(both, { prs: { "acme/app#9": {} }, ledger })).toBeUndefined();
   });
 
   test("the refusal names who opened each layer", async () => {
