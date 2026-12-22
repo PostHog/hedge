@@ -1,3 +1,6 @@
 version: 1
 owners: ['@Silthus']
 alias_files: []
+rules:
+    - match: '/.github/workflows/release.yml'
+      owners: ['@Silthus', team-devex]

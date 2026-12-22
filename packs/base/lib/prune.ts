@@ -119,7 +119,8 @@ function run(command: string[], cwd?: string, timeout = 60_000): { ok: boolean; 
   return { ok: result.exitCode === 0, out: result.stdout.toString().trim() };
 }
 const git = (cwd: string, ...args: string[]) => run(["git", "--no-optional-locks", "-C", cwd, ...args]);
-const mtime = (path: string) => { try { return statSync(path).mtimeMs; } catch { return 0; } };
+const mtime = (path: string) => { try { return lstatSync(path).mtimeMs; } catch { return 0; } };
+const newestEntry = (path: string) => { try { return Math.max(0, ...readdirSync(path).map((name) => mtime(join(path, name)))); } catch { return 0; } };
 const isDirectory = (path: string) => { try { return lstatSync(path).isDirectory(); } catch { return false; } };
 const children = (path: string) => isDirectory(path) ? readdirSync(path).map((name) => join(path, name)).filter(isDirectory) : [];
 
@@ -367,7 +368,7 @@ function inspect(path: string, processes: Processes, branches: Map<string, strin
   if (!gitDir.ok || !commonDir.ok || !resolve(gitDir.out).startsWith(resolve(commonDir.out))) return { ...base, kind: "broken" };
   if (resolve(gitDir.out) === resolve(commonDir.out)) return { ...base, kind: "main" };
   const common = dirname(commonDir.out);
-  const lastActivity = Math.max(base.lastActivity, mtime(join(gitDir.out, "HEAD")), mtime(join(gitDir.out, "logs/HEAD")));
+  const lastActivity = Math.max(newestEntry(path), lastSeenInside(path, processes.seen), mtime(join(gitDir.out, "HEAD")), mtime(join(gitDir.out, "logs/HEAD")));
   if (!branches.has(common)) {
     const name = defaultBranch(common);
     if (name && options.fetch) run(["git", "-C", common, "fetch", "--quiet", "--no-tags", "origin", name.replace(/^origin\//, "")], undefined, 180_000);

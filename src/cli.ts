@@ -63,7 +63,8 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
   hedge doctor [--profile <dir>] [--to-do]
                      Check this machine against your profile without changing it,
                      or print the steps left for you as JSON
-  hedge update       Move the engine and your profile forward, then apply
+  hedge update       Move the engine and your profile forward, then apply. With
+                     --channel stable or nightly, this machine takes signed releases
   hedge refresh      Fetch the pack sources that follow a branch, and when one moved,
                      update the files, skills, guides, and instructions of your packs
   hedge packs [--add <pack>]... [--remove <pack>]... [--workflows <id=on|off,...>] [--set <pack.key=value>]...
@@ -335,7 +336,9 @@ async function change(command: keyof typeof changes | "hub", args: string[], opt
 const asksHelp = (args: string[]) => args.length === 1 && (args[0] === "--help" || args[0] === "-h");
 
 async function runUpdate(args: string[], options: CliOptions) {
-  if (args.length) return options.print("Usage: hedge update"), asksHelp(args) ? 0 : 2;
+  const [flag, channel, ...extra] = args;
+  const asked = channel === "stable" || channel === "nightly" ? channel : undefined;
+  if (args.length && (flag !== "--channel" || !asked || extra.length)) return options.print("Usage: hedge update [--channel stable|nightly]"), asksHelp(args) ? 0 : 2;
   const machine = await loadMachine(options.home);
   if (!machine?.profileDir) throw new Error(noProfile("hedge apply --profile <dir>"));
   const profileDir = hedgeProfile(options, machine.profileDir);
@@ -345,6 +348,7 @@ async function runUpdate(args: string[], options: CliOptions) {
     engineDir: options.engineRoot,
     profileDir,
     engine: profile.engine,
+    channel: asked,
     print: options.print,
     runApply: async () => {
       const newEngine = (args: string[]) => Bun.spawn(["sh", join(options.engineRoot, "hedge"), ...args], { stdio: ["inherit", "inherit", "inherit"], env: { ...Bun.env, HOME: options.home } }).exited;

@@ -262,11 +262,9 @@ onLinux("hedge prune on a home keeps the landed worktree of an open top-level th
   await sh(repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD");
   const root = join(home, ".t3/worktrees/repo");
   const [lead, subagent, fork, woken] = ["lead", "subagent", "fork", "woken"].map((name) => join(root, name));
-  const old = new Date(Date.now() - 48 * 3600_000);
   for (const path of [lead, subagent, fork, woken]) {
     await sh(repo, "git", "worktree", "add", "-q", "-b", basename(path), path);
-    const gitDir = join(repo, ".git/worktrees", basename(path));
-    for (const touched of [path, join(gitDir, "HEAD"), join(gitDir, "logs/HEAD")]) await utimes(touched, old, old);
+    await idleSinceYesterday(repo, path);
   }
   await mkdir(join(home, ".t3/userdata"), { recursive: true });
   t3State(join(home, ".t3/userdata/statev2.sqlite"), [
@@ -579,6 +577,62 @@ onLinux("under disk pressure, a prune pass evicts an idle worktree and keeps one
   expect(verdicts.find((verdict) => verdict.path === used)).toMatchObject({ remove: false, reason: "active 0.5h ago" });
   expect(verdicts.find((verdict) => verdict.path === unused)?.remove).toBe(true);
   expect(await readdir(join(root, "repo"))).toEqual(["used"]);
+});
+
+async function idleSinceYesterday(repo: string, path: string): Promise<void> {
+  const yesterday = new Date(Date.now() - 24 * 3600_000);
+  const gitDir = join(repo, ".git/worktrees", basename(path));
+  const entries = (await readdir(path)).map((name) => join(path, name));
+  for (const touched of [...entries, path, join(gitDir, "HEAD"), join(gitDir, "logs/HEAD")]) await utimes(touched, yesterday, yesterday);
+}
+
+async function watchmanSyncs(path: string): Promise<void> {
+  const cookie = join(path, `.watchman-cookie-host-${process.pid}-1`);
+  await writeFile(cookie, "");
+  await rm(cookie);
+}
+
+onLinux("a prune pass removes the landed worktree of a settled thread that Watchman watches, and keeps one with a new file at its top", async () => {
+  const { base, repo, root } = await repository();
+  const [watched, edited] = ["watched", "edited"].map((name) => join(root, "repo", name));
+  for (const path of [watched, edited]) {
+    await sh(repo, "git", "worktree", "add", "-q", "-b", basename(path), path);
+    await idleSinceYesterday(repo, path);
+  }
+  await watchmanSyncs(watched);
+  await writeFile(join(edited, "notes.md"), "draft\n");
+  const statePath = t3State(join(base, "statev2.sqlite"), [{ worktreePath: watched, settledAt }, { worktreePath: edited, settledAt }]);
+
+  const verdicts = pass(base, root, statePath, { now: Date.now() + 60_000 });
+
+  expect(verdicts.find((verdict) => verdict.path === watched)).toMatchObject({ remove: true, reason: "all commits are on origin/main" });
+  expect(verdicts.find((verdict) => verdict.path === edited)).toMatchObject({ remove: false, reason: "active 0.0h ago" });
+});
+
+onLinux("a prune pass keeps a folder that Git does not track while it was made just now, even with old files moved into it", async () => {
+  const { base, root } = await repository();
+  const fresh = join(root, "repo/fresh");
+  const lastWeek = new Date(Date.now() - 7 * 24 * 3600_000);
+  await mkdir(fresh, { recursive: true });
+  await writeFile(join(fresh, "notes.md"), "kept\n");
+  await utimes(join(fresh, "notes.md"), lastWeek, lastWeek);
+
+  const verdicts = pass(base, root, t3State(join(base, "statev2.sqlite"), []), { now: Date.now() + 60_000 });
+
+  expect(verdicts).toEqual([{ path: fresh, remove: false, reason: "active 0.0h ago" }]);
+});
+
+onLinux("under disk pressure, a prune pass evicts a worktree that Watchman watches", async () => {
+  const { base, repo, root } = await repository();
+  const watched = join(root, "repo/watched");
+  await sh(repo, "git", "worktree", "add", "-q", "-b", "watched", watched);
+  await idleSinceYesterday(repo, watched);
+  await watchmanSyncs(watched);
+  const lines: string[] = [];
+
+  pass(base, root, t3State(join(base, "statev2.sqlite"), [{ worktreePath: watched }]), pressured(Date.now() + 60_000, lines));
+
+  expect(evicted(lines)).toEqual([watched]);
 });
 
 onLinux("removes a worktree whose branch has a merged pull request, asking the lookup it was given", async () => {

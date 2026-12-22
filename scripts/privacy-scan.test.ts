@@ -14,7 +14,11 @@ afterEach(() => {
 });
 
 function git(dir: string, ...args: string[]) {
-  const result = Bun.spawnSync(["git", ...args], { cwd: dir, env: gitEnv() });
+  return gitWithEnv(dir, gitEnv(), ...args);
+}
+
+function gitWithEnv(dir: string, env: ReturnType<typeof gitEnv>, ...args: string[]) {
+  const result = Bun.spawnSync(["git", ...args], { cwd: dir, env });
   if (result.exitCode !== 0) throw new Error(result.stderr.toString());
   return result.stdout.toString().trim();
 }
@@ -69,6 +73,111 @@ describe.skipIf(!scans)("privacy scan", () => {
     const { dir, base } = repoWithBase();
     commit(dir, "notes.md", "Nothing private here.\n");
     expect(scan(dir, base)).toMatchObject({ code: 0 });
+  });
+
+  test("checks both names for private terms and both emails for secrets", () => {
+    const { dir, base } = repoWithBase();
+    const token = fakeGitHubToken();
+    const email = `${token}@example.com`;
+    const env = {
+      ...gitEnv(),
+      GIT_AUTHOR_NAME: plantedTerm,
+      GIT_COMMITTER_NAME: plantedTerm,
+      GIT_AUTHOR_EMAIL: email,
+      GIT_COMMITTER_EMAIL: email,
+    };
+    gitWithEnv(dir, env, "commit", "--allow-empty", "-m", "Change");
+    const result = scan(dir, base);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("line 1, matches a deny-list term");
+    expect(result.output).toContain("line 3, matches a deny-list term");
+    expect(result.output).toMatch(/gitleaks rule .* matched message-\w+, line 2\./);
+    expect(result.output).toMatch(/gitleaks rule .* matched message-\w+, line 4\./);
+    expect(result.output).not.toContain(token);
+  });
+
+  for (const field of ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"]) {
+    test(`checks each part of ${field} for private terms`, () => {
+      for (const address of [`${plantedTerm}@example.com`, `test@${plantedTerm}`, plantedTerm, `test@other@${plantedTerm}`]) {
+        const { dir, base } = repoWithBase();
+        gitWithEnv(dir, { ...gitEnv(), [field]: address }, "commit", "--allow-empty", "-m", "Change");
+        const result = scan(dir, base, `^${plantedTerm}$`);
+        expect(result.code).toBe(1);
+        expect(result.output).toContain("matches a deny-list term");
+      }
+    });
+  }
+
+  test("checks complete addresses in messages but splits Git attribution", () => {
+    const { dir, base } = repoWithBase();
+    commit(dir, "notes.md", "Clean\n");
+    expect(scan(dir, base, "@").code).toBe(0);
+    commit(dir, "notes.md", "Updated\n", gitEnv().GIT_AUTHOR_EMAIL);
+    expect(scan(dir, base, "@").code).toBe(1);
+  });
+
+  test("PR history ends at the submitted head only for the exact GitHub test merge", () => {
+    const { dir, base } = repoWithBase();
+    commit(dir, "notes.md", "Clean\n");
+    const head = git(dir, "rev-parse", "HEAD");
+    git(dir, "switch", "-q", "--detach", base);
+    git(dir, "merge", "--no-ff", "-m", `Test merge ${plantedTerm}`, head);
+    git(dir, "commit", "--amend", "--author", `${plantedTerm} <${gitEnv().GIT_AUTHOR_EMAIL}>`, "--no-edit");
+    const event = { GITHUB_EVENT_NAME: "pull_request", GITHUB_SHA: git(dir, "rev-parse", "HEAD"), PR_HEAD: head };
+    const check = (env: Record<string, string>, from = base) => scan(dir, from, denylist, undefined, env).code;
+    expect(check(event)).toBe(0);
+    expect(check({ ...event, GITHUB_EVENT_NAME: "push" })).toBe(1);
+    expect(check({ ...event, PR_HEAD: "" })).toBe(1);
+    expect(check({ ...event, PR_HEAD: base })).toBe(1);
+    expect(check({ ...event, GITHUB_SHA: head })).toBe(1);
+    expect(check(event, "--all")).toBe(1);
+    commit(dir, "next.md", "Clean\n");
+    expect(check(event)).toBe(1);
+  });
+
+  test("the GitHub test merge still counts after main moved past the base of the pull request", () => {
+    const { dir, base } = repoWithBase();
+    git(dir, "switch", "-q", "-c", "change");
+    commit(dir, "notes.md", "Clean\n");
+    const head = git(dir, "rev-parse", "HEAD");
+    git(dir, "switch", "-q", "main");
+    commit(dir, "main.md", "Clean\n");
+    const moved = git(dir, "rev-parse", "HEAD");
+    git(dir, "merge", "--no-ff", "-m", "Test merge", head);
+    git(dir, "commit", "--amend", "--author", `${plantedTerm} <${gitEnv().GIT_AUTHOR_EMAIL}>`, "--no-edit");
+    const event = { GITHUB_EVENT_NAME: "pull_request", GITHUB_SHA: git(dir, "rev-parse", "HEAD"), PR_HEAD: head };
+    const check = (from: string) => scan(dir, from, denylist, undefined, event).code;
+    expect(check(base)).toBe(0);
+    expect(check(moved)).toBe(0);
+    expect(check(head)).toBe(1);
+  });
+
+  test("both filters check submitted history including real merges, and the test merge's files", () => {
+    const { dir, base } = repoWithBase();
+    commit(dir, "notes.md", "Clean\n");
+    git(dir, "commit", "--amend", "--author", `${plantedTerm} <${gitEnv().GIT_AUTHOR_EMAIL}>`, "--no-edit");
+    const author = git(dir, "rev-parse", "--short", "HEAD");
+    git(dir, "switch", "-q", "-c", "side");
+    commit(dir, "side.md", "Clean\n");
+    git(dir, "switch", "-q", "main");
+    const token = fakeGitHubToken();
+    git(dir, "merge", "--no-ff", "-m", `Merge ${plantedTerm} ${token}`, "side");
+    const head = git(dir, "rev-parse", "HEAD");
+    git(dir, "switch", "-q", "--detach", base);
+    git(dir, "merge", "--no-ff", "--no-commit", head);
+    const path = `${plantedTerm}.md`;
+    commit(dir, path, `${plantedTerm}\n${token}\n`, "Test merge");
+    const merge = git(dir, "rev-parse", "HEAD");
+    const result = scan(dir, base, denylist, undefined, { GITHUB_EVENT_NAME: "pull_request", GITHUB_SHA: merge, PR_HEAD: head });
+    expect(result.code).toBe(1);
+    const blob = git(dir, "rev-parse", `HEAD:${path}`);
+    expect(result.output).toContain(`message of commit ${author}, line 1`);
+    expect(result.output).toContain(`message of commit ${git(dir, "rev-parse", "--short", head)}, line 5`);
+    expect(result.output).toContain("changed path(s)");
+    expect(result.output).toContain(`blob ${blob}`);
+    expect(result.output).toContain(`matched message-${head},`);
+    expect(result.output).toContain(`matched ${blob},`);
+    expect(result.output).not.toContain(token);
   });
 
   test("fails closed when the deny-list is missing or empty", () => {

@@ -1,50 +1,82 @@
 # Cut a Hedge release
 
-A stable release needs a maintainer to start it and a reviewer to approve it.
-A nightly is a prerelease. The scheduled job runs every six hours and skips
-a commit that already has a nightly tag. Both jobs start disabled.
+Stable and nightly releases start turned off. Complete [Turn releases on](#turn-releases-on)
+before pushing the first tag. A tag can update older machines immediately.
 
-## Before the first release
+## Release
 
-1. In the repository settings, create the `Release` environment. Allow
-   deployments from `main` only. Require a maintainer to review each run.
-   Enable **Prevent self-review** and disable administrator bypass. Have
-   another maintainer available to approve the run. A new environment
-   has no required reviewers until you configure them.
-2. Restrict creation, updates and deletion of release tags to the release
-   process. Enable immutable releases. Do not give the entire GitHub
-   Actions app a tag ruleset exception and assume it protects one workflow.
-   Older clients trust version tags without checking any signature until
-   they run the updated installer or updater. The first stable release
-   must contain the verified updater. Treat its tag as a deployment.
-3. Confirm the signing workflows in `release.yml` point to the reviewed
-   commit and the installer trusts the same commit. Keep that commit in
-   the repository history. Use a merge commit to land changes to the signer.
-4. After approval, set the repository variable `HEDGE_STABLE_RELEASES` to
-   `enabled`. Enable `HEDGE_NIGHTLY_RELEASES` separately when the nightly
-   channel is ready.
+1. Before every tag, repeat the [check for older installations](#turn-releases-on)
+   in step 2. Stop if any machine could install the tag before approval.
+2. Tag a commit on `main` and push the tag. Only repository administrators can
+   create `v*` tags.
 
-## Publish
+   ```sh
+   git tag -a v1.2.3 -m "Hedge 1.2.3"
+   git push origin v1.2.3
+   ```
 
-In Actions, select **Release Hedge** and **Run workflow**. Select `main`
-and enter an unused version such as `v1.2.3`. Check the commit and version
-before approving the deployment. A new merge does not change a pending run.
+3. Approve the card in Slack. [The release gate](../.stamphog/README.md#release-gate)
+   says who can approve.
 
-The workflow publishes three files.
+The workflow refuses a commit outside the history of `main`. Machines on
+signed channels wait for publication. Never move or reuse a release tag.
 
-- `hedge.bundle` contains the Git history at the selected commit.
-- `manifest` contains one line with the channel, tag, full commit ID and
-  SHA-256 of the bundle, separated by single spaces.
-- `manifest.sigstore.json` is the GitHub attestation for the manifest.
+A release has three files:
 
-The signing workflow checks out its own packaging code at its pinned
-revision. It verifies the attestation before publishing. Stable tags use
-`vMAJOR.MINOR.PATCH`. Nightlies use `nightly-YYYYMMDDhhmm` in UTC and
-never become the latest stable release.
+- `hedge.bundle`: the Git history of the released commit.
+- `manifest`: the channel, tag, commit and SHA-256 of the bundle.
+- `manifest.sigstore.json`: the GitHub attestation for the manifest.
 
-## Stop publishing
+## Try a release on one machine
 
-Unset the variable for the affected channel and cancel any run in progress.
-This leaves existing releases available. Ship a fix under a new version.
-Never move an existing tag. Before changing a signer pin, distribute a
-verified client that trusts the new signer through the old signing workflow.
+`hedge update --channel stable` moves one machine to signed releases. Later
+updates stay on them and in the same major version. Run the same command to take
+a new major. `--channel nightly` follows nightlies.
+
+The updater checks the signing workflow and its commit, the tag, the released
+commit and the checksum before it moves the engine. It needs a GitHub CLI with
+`gh attestation verify --signer-digest`.
+
+Removing the local pin restores the profile's channel. Only do this to
+return to unsigned updates. First confirm that the profile uses
+`"channel": "track"` and `"ref": "main"`. Stop if it uses the old
+`release` channel. With no update running, run
+`git -C ~/.local/share/hedge/engine config --unset hedge.release` for the
+default installation. Use the actual engine directory for a custom install.
+
+## Turn releases on
+
+1. Merge the signer and [pin its commit](#change-the-signer). The previous
+   signer ignores tag pushes.
+2. Check every installation before pushing any `v*` tag. The old `release`
+   channel installs tags before approval. For each such profile, set
+   `engine.channel` to `track` and `engine.ref` to `main` in `hedge.json`.
+   Sync the profile to each machine. From the reviewed checkout on `main`,
+   run `sh get.sh --ref main --install-only` on each old installation.
+   Run `hedge update` and confirm that the engine follows main.
+   This temporary step still trusts `main`. Stop if a machine is unreachable
+   or any installation still follows unsigned tags.
+3. Configure the `Release` environment for `v*` tags. Confirm that the release
+   gate is active. Removing required GitHub reviewers needs separate approval.
+4. Set the repository variable `HEDGE_STABLE_RELEASES` to `enabled`.
+   `HEDGE_NIGHTLY_RELEASES` turns on nightlies, which need no approval.
+
+To stop publishing, unset the variable and cancel the run.
+
+## Change the signer
+
+`release.yml` runs the signing workflow at a fixed commit, and the updater trusts
+only that commit. A change to the signing workflows, the publish action or
+`package-release.sh` has no effect until both name its commit on `main`:
+
+1. Merge the signing code with the existing signer pins.
+2. For the first release, set both workflow references in `release.yml` and the
+   signer in `src/release.ts` to the merged commit in a follow-up pull request.
+
+For later rotations, first ship an updater that trusts both signer commits.
+Sign that transition release with the old signer. Keep the old signer active
+until each machine has installed the transition and can verify the new signer.
+An offline machine that missed the transition cannot select it automatically
+after the switch. Before rotating, test recovery on a copy of that old client.
+If a machine missed the switch, stop and report it. Reinstall only from an
+independently verified transition release. Keep signature checks enabled.

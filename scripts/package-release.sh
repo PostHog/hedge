@@ -28,7 +28,16 @@ if [[ $channel == nightly ]]; then
     exit 0
   fi
 fi
-if git show-ref --verify --quiet "refs/tags/$tag"; then
+if [[ $channel == stable ]]; then
+  if [[ $(git rev-parse --quiet --verify "refs/tags/$tag^{commit}") != "$commit" ]]; then
+    echo "Release tag $tag does not point at the release commit." >&2
+    exit 1
+  fi
+  if ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+    echo "The release commit is not on main." >&2
+    exit 1
+  fi
+elif git show-ref --verify --quiet "refs/tags/$tag"; then
   echo "Release tag $tag already exists." >&2
   exit 1
 fi
