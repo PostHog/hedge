@@ -609,10 +609,13 @@ onLinux("a prune pass removes the landed worktree of a settled thread that Watch
   expect(verdicts.find((verdict) => verdict.path === edited)).toMatchObject({ remove: false, reason: "active 0.0h ago" });
 });
 
-onLinux("a prune pass keeps an empty folder made in the worktree root just now", async () => {
+onLinux("a prune pass keeps a folder that Git does not track while it was made just now, even with old files moved into it", async () => {
   const { base, root } = await repository();
   const fresh = join(root, "repo/fresh");
+  const lastWeek = new Date(Date.now() - 7 * 24 * 3600_000);
   await mkdir(fresh, { recursive: true });
+  await writeFile(join(fresh, "notes.md"), "kept\n");
+  await utimes(join(fresh, "notes.md"), lastWeek, lastWeek);
 
   const verdicts = pass(base, root, t3State(join(base, "statev2.sqlite"), []), { now: Date.now() + 60_000 });
 
