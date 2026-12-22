@@ -7,7 +7,7 @@ import { engineRepo } from "./setup/defaults.ts";
 
 export type ReleaseChannel = "stable" | "nightly";
 export type ReleasePin = { tag: string; commit: string };
-export type InstalledRelease = ReleasePin & { newMajor?: string };
+export type InstalledRelease = ReleasePin & { newMajor?: string; noticeError?: string };
 
 const signer = "69f5f210319b3b0937c842c48b6536380885fbeb";
 const stable = /^v(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})$/;
@@ -58,14 +58,19 @@ async function install(dir: string, work: string, asked: ReleaseChannel | undefi
   const { candidates, newerMajors } = releaseCandidates(tags, current, asked);
   const before = (await git("rev-parse", "--verify", "HEAD")).trim();
   const packages = () => run(dir, [process.execPath, "install", "--frozen-lockfile", "--production"]);
-  const newMajor = await firstPublished(newerMajors, work, run);
+  const notice = await firstPublished(newerMajors, work, run).then(
+    (release) => ({ newMajor: release?.tag }),
+    (error: Error) => ({ noticeError: error.message }),
+  );
+  const finish = async ({ tag, commit }: ReleasePin) => {
+    await packages();
+    if (channelOf(tag) === "stable") await git("update-ref", `refs/hedge/releases/${tag}`, commit);
+    return { tag, commit, ...notice };
+  };
 
   const found = await firstPublished(candidates, work, run, current?.tag);
   if (!found) throw new Error("No published Hedge release for this channel. The installed engine stays in place.");
-  if (current && found.tag === current.tag && before === current.commit) {
-    await packages();
-    return { ...current, newMajor: newMajor?.tag };
-  }
+  if (current && found.tag === current.tag && before === current.commit) return finish(current);
 
   const { tag } = found;
   const { commit, digest } = readManifest(found.manifest ?? (await download(tag, "manifest", work, run)), tag);
@@ -80,15 +85,13 @@ async function install(dir: string, work: string, asked: ReleaseChannel | undefi
   await git("config", "--local", "hedge.release", `${tag} ${commit}`);
   try {
     await git("checkout", "-q", "--detach", commit);
-    await packages();
-    if (channelOf(tag) === "stable") await git("update-ref", `refs/hedge/releases/${tag}`, commit);
+    return await finish({ tag, commit });
   } catch (error) {
     await git("config", "--local", ...(current ? ["hedge.release", `${current.tag} ${current.commit}`] : ["--unset", "hedge.release"]));
     await git("checkout", "-q", "--detach", before);
     await packages();
     throw error;
   }
-  return { tag, commit, newMajor: newMajor?.tag };
 }
 
 type Run = (cwd: string, args: string[]) => Promise<string>;

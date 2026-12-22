@@ -38,9 +38,12 @@ export function noticePath(home: string) {
 export async function readNotice(home: string): Promise<string | undefined> {
   const file = Bun.file(noticePath(home));
   if (!(await file.exists())) return undefined;
-  const notice = (await file.json()) as { newMajor?: string };
+  const notice = (await file.json()) as { newMajor?: string; signed?: boolean };
+  if (notice.newMajor && notice.signed) return signedNotice(notice.newMajor);
   return notice.newMajor ? `Hedge ${notice.newMajor} is out. It is a new major version, so hedge update does not apply it. Read its changelog, then change the engine ref in your profile.` : undefined;
 }
+
+const signedNotice = (tag: string) => `Hedge ${tag} is out. It is a new major version. Run hedge update --channel stable to take it.`;
 
 export async function update(given: UpdateOptions): Promise<number> {
   const options = { ...given, print: (line: string) => given.print(withoutUserinfo(line)) };
@@ -78,9 +81,10 @@ async function moveToVerifiedRelease(options: UpdateOptions) {
   const before = (await git(options.engineDir, "rev-parse", "HEAD")).out;
   const release = await installRelease(options.engineDir, options.channel);
   options.print(`Engine is at signed release ${release.tag}.`);
-  if (release.newMajor) options.print(`Hedge ${release.newMajor} is out. It is a new major version. Run hedge update --channel stable to take it.`);
+  if (release.newMajor) options.print(signedNotice(release.newMajor));
   if (before !== release.commit) await printWhatChanged(options, before, release.commit);
-  await saveNotice(options, undefined);
+  if (release.noticeError) options.print(`hedge update: warning: could not check for a new major version: ${release.noticeError}`);
+  else await saveNotice(options, release.newMajor, true);
   return applyProfile(options);
 }
 
@@ -238,7 +242,7 @@ async function changelogAt(engineDir: string, commit: string) {
   return shown.ok ? shown.out : "";
 }
 
-async function saveNotice(options: UpdateOptions, newMajor: string | undefined) {
+async function saveNotice(options: UpdateOptions, newMajor: string | undefined, signed?: boolean) {
   const path = noticePath(options.home);
   try {
     await checkParents(options.home, noticeFile);
@@ -246,7 +250,7 @@ async function saveNotice(options: UpdateOptions, newMajor: string | undefined) 
     if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${path} is a link, so Hedge does not write the update notice there.`);
     if (!newMajor) return await rm(path, { force: true });
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, JSON.stringify({ newMajor }) + "\n");
+    await writeFile(path, JSON.stringify({ newMajor, signed }) + "\n");
   } catch (error) {
     options.print(`hedge update: warning: could not ${newMajor ? "save" : "clear"} the new major notice in ${path}, so hedge doctor may name the wrong release: ${(error as Error).message}`);
   }

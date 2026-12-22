@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { releaseCandidates } from "./release.ts";
+import { readNotice } from "./update.ts";
 import { isolateGit, spawnGit, tempDirs } from "./testing/git.ts";
 import { spawnAsync } from "./testing/spawn.ts";
 
@@ -56,7 +57,7 @@ async function machine() {
   const stub = (name: string, body: string) => writeFileSync(join(root, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   stub("curl", `file="${assets}/\${6#https://github.com/PostHog/hedge/releases/download/}"
 [ ! -f "${root}/offline" ] || { echo "curl: (6) no network" >&2; exit 6; }
-[ ! -f "${root}/broken" ] || { printf 503; exit 0; }
+[ ! -f "${root}/broken" ] && [ ! -f "$file.broken" ] || { printf 503; exit 0; }
 if [ -f "$file" ]; then cp "$file" "$5"; printf 200; else printf 404; fi`);
   stub("gh", `[ ! -f "${root}/old-gh" ] || { echo "unknown flag: --signer-digest" >&2; exit 1; }
 [ "$GH_HOST" = github.com ] && grep -qx signed manifest.sigstore.json && echo "$*" > "${root}/verified"`);
@@ -98,6 +99,31 @@ test("a machine that asks for stable installs the signed release, records it, an
   await git("checkout", "-q", "--detach", first);
   expect(await update()).toMatchObject({ exitCode: 0, output: expect.stringContaining("Hedge v2.0.0 is out") });
   expect(await git("rev-parse", "HEAD")).toBe(first);
+  expect(await readNotice(root)).toContain("hedge update --channel stable");
+  expect((await update("--channel", "stable")).exitCode).toBe(0);
+  expect(await readNotice(root)).toBeUndefined();
+});
+
+test("a failed newer major lookup warns without blocking a signed patch", async () => {
+  const { git, assets, publish, update, applied } = await machine();
+  const first = await publish("v1.2.0");
+  const patch = await publish("v1.2.1");
+  await publish("v2.0.0");
+  writeFileSync(join(assets, "v2.0.0", "manifest.broken"), "");
+  await git("checkout", "-q", "--detach", first);
+  await git("config", "hedge.release", `v1.2.0 ${first}`);
+  expect(await update()).toMatchObject({ exitCode: 0, output: expect.stringContaining("503") });
+  expect(await git("rev-parse", "HEAD")).toBe(patch);
+  expect(applied()).toBe("v1.2.1");
+});
+
+test("an interrupted stable checkout repairs its missing release ref", async () => {
+  const { git, publish, update } = await machine();
+  const first = await publish("v1.2.0");
+  await git("checkout", "-q", "--detach", first);
+  await git("config", "hedge.release", `v1.2.0 ${first}`);
+  expect((await update()).exitCode).toBe(0);
+  expect(await git("rev-parse", "--verify", "refs/hedge/releases/v1.2.0")).toBe(first);
 });
 
 test("a tag that waits for its approval does not stop updates and is not announced", async () => {
