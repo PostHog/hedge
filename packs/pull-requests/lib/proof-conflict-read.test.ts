@@ -241,6 +241,17 @@ test("at the cap, a conflict merge gets its free read after separate commits put
   expect((await finalRead(pr, latest)).code).toBe(0);
 });
 
+test("at the cap, a refusal past the gate's carry limit names no read commit as unread", async () => {
+  const { pr, latest } = await spentPullRequest();
+  await testOnly(pr, 31);
+  await mergeWithConflict(pr, "note");
+
+  const refused = await refusal(finalRead(pr, latest));
+
+  expect(refused).toContain(spent);
+  expect(refused).not.toContain("no read covers");
+});
+
 test("at the cap, a refusal does not call a commit unread that the last read covered with a later one", async () => {
   const { pr, panel } = await reviewedPullRequest();
   await pr.commit("feature.ts", "greet by name\n");

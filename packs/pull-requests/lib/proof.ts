@@ -1229,6 +1229,7 @@ function walkToReview(start: string, reviewed: Set<string>, cleanBaseMerge: Clea
   const kinds = new Set<DeltaKind>();
   const cancelled = new Map(cancelledAbove);
   let commit: string | undefined = start;
+  let stoppedAt: string | undefined;
   let belowRead = false;
   while (commit && merges.length <= carryLimits.merges && quiet.length <= carryLimits.quiet) {
     if (reviewed.has(commit)) {
@@ -1255,10 +1256,11 @@ function walkToReview(start: string, reviewed: Set<string>, cleanBaseMerge: Clea
         return { from: restored.from, merges, quiet, kinds: [...kinds] };
       }
     }
+    stoppedAt = commit;
     break;
   }
   const restored = cancelledAbove.size ? undefined : sameTree?.(start, reviewed, carryLimits.quiet);
-  return restored ? { from: restored.from, merges: [], quiet: restored.commits, kinds: ["unchanged"] } : { stoppedAt: commit, belowRead, cancelled };
+  return restored ? { from: restored.from, merges: [], quiet: restored.commits, kinds: ["unchanged"] } : { stoppedAt, belowRead, cancelled };
 }
 
 type GateWalk = (start: string, cancelledAbove?: Map<string, string>) => CarriedFrom | StoppedAt;
