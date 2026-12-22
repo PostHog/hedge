@@ -270,6 +270,7 @@ describe("a PR that the login of this machine did not open", () => {
     const reason = await refusal(enqueue, stack);
     expect(reason).toContain("opened acme/shop#8 (author: someone)");
     expect(reason).toContain("opened acme/shop#9 (author: not shown)");
+    expect(reason).toContain('or, unless Slack started this thread or an ancestor, a message Robin types in it, such as "ship it acme/shop#9"');
   });
 
   test("without the full gate, a Slack thread's direct merge of one still needs the word", async () => {
