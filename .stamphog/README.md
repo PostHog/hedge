@@ -50,43 +50,10 @@ head. If the head moves, check the new head again.
 
 ## Release gate
 
-The StampHog release gate holds the stable release job until a person
-approves it from a card in Slack. It is off until a repository administrator
-adds it to the `Release` environment. The two files it reads are ready.
+A person approves each stable release on a card in Slack.
 
-- [release.yml](release.yml) sets who can approve and where the card goes.
-  `second_person` means that the approver did not start the release and added
-  no unreviewed code to it. A StampHog approval does not count as a review.
-- [owners.yaml](../owners.yaml) names the approvers. They are the owners of
-  `.github/workflows/release.yml`.
-
-The gate reads both files at the last release it approved. A change to them
-applies from the release after the one that contains it. The first release
-under the gate has no earlier release, so it uses its own files.
-
-Nightly releases have no environment, so the gate does not hold them.
-
-### Turn it on
-
-Publish `v1.1.0` and finish the [installer cutover](../docs/releases.md)
-first. That release comes from `first-stable`, a branch with a commit that
-is not merged. The gate refuses such a commit.
-
-1. Give the
-   [PostHog Release Gate](https://github.com/apps/posthog-release-gate) app
-   access to this repository.
-2. Ask each approver, and each person who merges to `main`, to link their
-   GitHub account in PostHog. The gate blocks a release with code from an
-   account that it cannot match to a person. An approver must also connect
-   their Slack account to PostHog.
-3. In the `Release` environment, add the app as a deployment protection rule.
-   Keep administrator bypass off.
-4. Remove the required reviewers from the environment. Otherwise each release
-   needs both approvals.
-5. Start a release. Check that the card arrives in the channel and that the
-   person who started the release cannot approve it.
-
-To go back, add the required reviewers first and then remove the gate.
-
-The gate rejects a release that nobody approves in 24 hours. Start the
-release again to get a new card.
+- [release.yml](release.yml) sets who can approve and the Slack channel.
+  `second_person` excludes whoever started the release or added unreviewed
+  code to it.
+- The approvers are the owners of `.github/workflows/release.yml` in
+  [owners.yaml](../owners.yaml).
