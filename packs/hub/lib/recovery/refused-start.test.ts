@@ -211,8 +211,9 @@ for (const [does, change] of Object.entries(personMeanwhile)) {
     const box = await machine([refusedCheck("first"), next]);
     box.state.unreachable = "first";
     box.state.whileAStartFails = () => change(next);
-    expect(await box.run(at("20:05"))).toBe(1);
+    expect(await box.run(at("21:05"))).toBe(1);
     expect(box.agentStarts).toEqual([]);
+    expect(box.t3.started().map(({ prompt }) => prompt.match(/^- Check \w+/gm))).toEqual([["- Check first"]]);
   });
 }
 

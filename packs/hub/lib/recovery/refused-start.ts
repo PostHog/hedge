@@ -8,7 +8,7 @@ type Client = Pick<T3HttpClient, "call" | "get">;
 type StartSweep = StartContext & { entries: Record<string, Tries>; disk: DiskStatus };
 type RefusedRun = { thread: StoppedThread; runId: string; requestedAt: string; taskId?: string };
 type RefusedCheck = RefusedRun & { title: string; name: string; plannedAt: string };
-type StartOutcome = { succeeded: boolean; started?: RefusedCheck };
+type StartOutcome = { succeeded: boolean; handled: RefusedCheck[] };
 
 const refusedSetup = /^(?:Workspace preparation failed during run setup script: )?Setup script exited with 75\b/;
 const resumeCommand = /^hedge-start-resume:(.+):\d+$/;
@@ -32,8 +32,8 @@ export async function sweepRefusedStarts(client: Client, threads: StoppedThread[
   const entries = readTries(context.home, stateFile);
   for (const { runId } of checks) entries[runId] ??= { tries: 0 };
   const sweep = { ...context, entries, disk: context.room() };
-  const { succeeded, started } = sweep.disk.critical ? reportWaiting(checks, sweep) : await startNext(client, checks, sweep);
-  const alerted = await alertOverdue(checks.filter((check) => check !== started), sweep);
+  const { succeeded, handled } = sweep.disk.critical ? reportWaiting(checks, sweep) : await startNext(client, checks, sweep);
+  const alerted = await alertOverdue(checks.filter((check) => !handled.includes(check)), sweep);
   await saveTries(context.home, stateFile, entries);
   return succeeded && alerted && readAll;
 }
@@ -66,27 +66,31 @@ function lostItsRun({ enabled, schedule, nextRunAt, lastRunAt }: ScheduledTask, 
 
 function reportWaiting(checks: RefusedCheck[], { disk, now, print }: StartSweep): StartOutcome {
   for (const { name } of checks.filter((check) => !stale(check, now))) print(`${name}: waits for room. ${disk.message.split("\n")[0]}`);
-  return { succeeded: true };
+  return { succeeded: true, handled: [] };
 }
 
 async function startNext(client: Client, checks: RefusedCheck[], sweep: StartSweep): Promise<StartOutcome> {
   const { entries, now, print } = sweep;
+  const handled: RefusedCheck[] = [];
   let succeeded = true;
   for (const check of checks.filter((candidate) => !stale(candidate, now))) {
     const entry = entries[check.runId]!;
     if (entry.tries >= maxStartTries) continue;
     try {
-      if (!(await lostChecks(client, [check], sweep)).length) continue;
+      if (!(await lostChecks(client, [check], sweep)).length) {
+        handled.push(check);
+        continue;
+      }
       await startAgain(client, check, entry.tries + 1);
       entry.tries += 1;
       print(`${check.name}: started after the machine had refused it for lack of room, try ${entry.tries} of ${maxStartTries}.`);
-      return { succeeded, started: check };
+      return { succeeded, handled: [...handled, check] };
     } catch (error) {
       print(`${check.name}: could not start it again: ${(error as Error).message}`);
       succeeded = false;
     }
   }
-  return { succeeded };
+  return { succeeded, handled };
 }
 
 async function alertOverdue(checks: RefusedCheck[], sweep: StartSweep): Promise<boolean> {
