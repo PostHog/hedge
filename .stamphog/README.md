@@ -53,7 +53,7 @@ head. If the head moves, check the new head again.
 A person approves each stable release on a card in Slack.
 
 - [release.yml](release.yml) sets who can approve and the Slack channel.
-  `second_person` excludes whoever started the release or added unreviewed
-  code to it.
+  `self_approve` lets any approver approve, also the person who started the
+  release.
 - The approvers are the owners of `.github/workflows/release.yml` in
   [owners.yaml](../owners.yaml).
