@@ -26,7 +26,7 @@ export type StoppedThread = {
   limitRecovery?: { autoResume: boolean } | null;
 };
 
-export type ContinueMessage = { threadId: string; runId: string; commandId: string; continuesRun: boolean };
+export type ContinueMessage = { threadId: string; runId: string; commandId: string; continuesRun: boolean; text?: string };
 
 export const recoveryScopes = ["orchestration:read", "orchestration:operate", "access:read"];
 export const continueText = "Continue where you left off.";
@@ -42,7 +42,7 @@ export async function sendContinue(client: Pick<T3Client, "call">, message: Cont
     messageId: message.commandId,
     threadId: message.threadId,
     ...(message.continuesRun ? { manualContinuationOfRunId: message.runId } : {}),
-    text: continueText,
+    text: message.text ?? continueText,
     attachments: [],
     dispatchMode: { type: "start_immediately" },
     createdBy: "user",

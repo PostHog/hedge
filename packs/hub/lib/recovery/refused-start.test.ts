@@ -86,7 +86,7 @@ async function machine(checks: Check[], others: ThreadFields[] = []) {
     home, env, fetch: fakeProxy({ "claude-test-1": 200 }).fetch, now: () => now, print: (line) => lines.push(line), session: { home: stub.home },
     room: startRoom(home, env, () => state.freeGigabytes * gigabyte, () => 1),
   });
-  return { run, state, lines, agentStarts, t3, toolCalls: stub.toolCalls };
+  return { run, state, lines, agentStarts, inbox, t3, toolCalls: stub.toolCalls };
 }
 
 for (const fresh of [false, true]) {
@@ -108,6 +108,15 @@ for (const fresh of [false, true]) {
     expect(box.t3.started()).toEqual([]);
   });
 }
+
+test("tells the agent of a restored checkout that its scheduled run never started, since T3 replays that prompt only as history", async () => {
+  const box = await machine([refusedCheck("mail")]);
+  await box.run(at("20:05"));
+  expect(box.inbox.delivered()).toEqual([{
+    threadId: "mail",
+    text: "Your scheduled run \"Check mail\" did not start at its time, because this machine had no room for its checkout. There is room now. Do what its prompt asks: it is the last scheduled message above.",
+  }]);
+});
 
 test("starts one check per sweep, the longest waiting first, so their checkouts do not fill the disk together", async () => {
   const box = await machine([refusedCheck("late", { planned: "20:02" }), refusedCheck("early", { planned: "20:01", fresh: true })]);
@@ -182,6 +191,13 @@ for (const fresh of [false, true]) {
     expect(box.agentStarts).toEqual([]);
   });
 }
+
+test("sends no alert for a check that starts in the same sweep, even when it is first seen after an hour", async () => {
+  const box = await machine([refusedCheck("mail")]);
+  for (const time of ["22:00", "22:05"]) expect(await box.run(at(time))).toBe(0);
+  expect(box.agentStarts).toEqual([{ thread: "mail", afterSetup: true }]);
+  expect(box.t3.started()).toEqual([]);
+});
 
 test("tries the alert again on the next sweep when it could not start", async () => {
   const box = await machine([refusedCheck("mail")]);

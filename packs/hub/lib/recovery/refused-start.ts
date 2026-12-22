@@ -7,7 +7,8 @@ export type StartContext = { home: string; env: Record<string, string | undefine
 type Client = Pick<T3HttpClient, "call" | "callTool" | "get">;
 type StartEntry = Tries & { requestedAt: string };
 type StartSweep = StartContext & { entries: Record<string, StartEntry>; disk: DiskStatus };
-type RefusedCheck = { name: string; thread: StoppedThread; runId: string; requestedAt: string };
+type RefusedCheck = { title: string; name: string; thread: StoppedThread; runId: string; requestedAt: string };
+type StartOutcome = { succeeded: boolean; started?: RefusedCheck };
 
 const refusedSetup = /^(?:Workspace preparation failed during run setup script: )?Setup script exited with 75\b/;
 const resumeCommand = /^hedge-start-resume:(.+):\d+$/;
@@ -29,10 +30,10 @@ export async function sweepRefusedStarts(client: Client, threads: StoppedThread[
   const entries = savedEntries(context);
   for (const { runId, requestedAt } of checks) entries[runId] ??= { tries: 0, requestedAt };
   const sweep = { ...context, entries, disk: context.room() };
-  const started = sweep.disk.critical ? reportWaiting(checks, sweep) : await startNext(client, checks, sweep);
-  const alerted = await alertOverdue(checks, sweep);
+  const { succeeded, started } = sweep.disk.critical ? reportWaiting(checks, sweep) : await startNext(client, checks, sweep);
+  const alerted = await alertOverdue(checks.filter((check) => check !== started), sweep);
   await saveTries(context.home, stateFile, entries);
-  return started && alerted;
+  return succeeded && alerted;
 }
 
 function savedEntries({ home, now }: StartContext): Record<string, StartEntry> {
@@ -40,12 +41,12 @@ function savedEntries({ home, now }: StartContext): Record<string, StartEntry> {
   return Object.fromEntries(Object.entries(saved).filter(([, entry]) => !stale(entry.requestedAt, now)));
 }
 
-function reportWaiting(checks: RefusedCheck[], { disk, print }: StartSweep): true {
+function reportWaiting(checks: RefusedCheck[], { disk, print }: StartSweep): StartOutcome {
   for (const { name } of checks) print(`${name}: waits for room. ${disk.message.split("\n")[0]}`);
-  return true;
+  return { succeeded: true };
 }
 
-async function startNext(client: Client, checks: RefusedCheck[], { entries, print }: StartSweep): Promise<boolean> {
+async function startNext(client: Client, checks: RefusedCheck[], { entries, print }: StartSweep): Promise<StartOutcome> {
   let succeeded = true;
   for (const check of checks) {
     const entry = entries[check.runId]!;
@@ -54,13 +55,13 @@ async function startNext(client: Client, checks: RefusedCheck[], { entries, prin
       await startAgain(client, check, entry.tries + 1);
       entry.tries += 1;
       print(`${check.name}: started after the machine had refused it for lack of room, try ${entry.tries} of ${maxStartTries}.`);
-      break;
+      return { succeeded, started: check };
     } catch (error) {
       print(`${check.name}: could not start it again: ${(error as Error).message}`);
       succeeded = false;
     }
   }
-  return succeeded;
+  return { succeeded };
 }
 
 async function alertOverdue(checks: RefusedCheck[], { entries, disk, env, now, print }: StartSweep): Promise<boolean> {
@@ -88,7 +89,7 @@ async function refusedChecks(client: Client, threads: StoppedThread[], now: numb
   for (const thread of threads) {
     const scheduled = scheduledRun(await readThreadRuns(client, thread.id), thread.latestRunId!);
     const task = tasks.get(scheduled?.taskId ?? "");
-    if (scheduled && task && !stale(scheduled.requestedAt, now)) checks.push({ name: `${task.title} (${thread.id})`, thread, runId: scheduled.runId, requestedAt: scheduled.requestedAt });
+    if (scheduled && task && !stale(scheduled.requestedAt, now)) checks.push({ title: task.title, name: `${task.title} (${thread.id})`, thread, runId: scheduled.runId, requestedAt: scheduled.requestedAt });
   }
   return checks.sort((a, b) => Date.parse(a.requestedAt) - Date.parse(b.requestedAt));
 }
@@ -102,7 +103,9 @@ function scheduledRun({ runs, messages }: ThreadRuns, latestRunId: string): { ru
   return run && { runId: run.id, requestedAt: run.requestedAt, taskId: messages.find(({ id }) => id === run.userMessageId)?.scheduledTaskId };
 }
 
-function startAgain(client: Client, { thread, runId }: RefusedCheck, tries: number): Promise<void> {
+function startAgain(client: Client, { title, thread, runId }: RefusedCheck, tries: number): Promise<void> {
   const start = { threadId: thread.id, runId, commandId: `hedge-start-resume:${runId}:${tries}` };
-  return thread.lastErrorCode === preparationFailedCode ? retryPreparation(client, start) : sendContinue(client, { ...start, continuesRun: false });
+  if (thread.lastErrorCode === preparationFailedCode) return retryPreparation(client, start);
+  const text = `Your scheduled run "${title}" did not start at its time, because this machine had no room for its checkout. There is room now. Do what its prompt asks: it is the last scheduled message above.`;
+  return sendContinue(client, { ...start, continuesRun: false, text });
 }
