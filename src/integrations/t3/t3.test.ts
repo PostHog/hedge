@@ -294,6 +294,9 @@ test("a read since a time pages back until a page starts before it, and gives a 
     ["before", "2026-10-25T08:00:00Z"], ["at the time", "2026-10-25T09:00:00Z"], ["after", "2026-10-25T10:00:00Z"], ["latest", "2026-10-25T11:30:00Z"],
   ]);
   expect(t3.httpReads).toEqual([`${path}/bounded`, `${path}/history?cursor=page-2`, `${path}/history?cursor=page-1`]);
+  t3.httpReads.length = 0;
+  await read("2026-10-25T08:00:00Z");
+  expect(t3.httpReads.at(-1)).toBe(`${path}/history?cursor=page-0`);
   expect((await read("2026-10-25T11:15:00Z")).map((word) => word.text)).toEqual(["latest"]);
   expect((await read("2026-10-25T06:00:00Z")).map((word) => word.text)).toEqual(["first", "before", "at the time", "after", "latest"]);
 });

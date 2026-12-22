@@ -47,8 +47,8 @@ export function takesBack(given: string, ref: PrRef): boolean {
 }
 
 export type LinkedPr = PrRef & { linkedAt?: string };
-export type PrFacts = { body: string; edits?: { at: string; body?: string }[]; objections: string[]; review?: string; waiting: string[] };
-type PrState = { open: boolean; createdAt?: string; closedAt?: string };
+export type PrFacts = { body: string; edits?: { at: string; body: string }[]; objections: string[]; review?: string; waiting: string[] };
+type PrState = { createdAt?: string; closedAt?: string };
 export type TypedIO = {
   typed?: (since: string) => Promise<ThreadWord[]>;
   linked?: () => Promise<LinkedPr[]>;
@@ -66,7 +66,7 @@ async function onlyOne(ref: PrRef, links: LinkedPr[], word: ThreadWord, sent: nu
   for (const link of links) {
     if (sameRef(link, ref)) continue;
     const other = await io.pull(link.repository, link.pr);
-    if (!other || other.open || !before(other.closedAt, sent)) return `it names no PR, and this thread also links ${link.repository}#${link.pr}`;
+    if (!before(other?.closedAt, sent)) return `it names no PR, and this thread also links ${link.repository}#${link.pr}`;
   }
   const shown = namedPrs(word.answered);
   return shown.length && !shown.some((one) => sameRef(one, ref)) ? "it names no PR, and it answers a message about another one" : undefined;
@@ -85,7 +85,7 @@ function tierAt({ body, edits }: PrFacts, sent: number) {
   if (!edits) return undefined;
   if (!edits.length) return tierOf(body);
   const then = edits.filter(({ at }) => Date.parse(at) <= sent).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
-  return then?.body === undefined ? undefined : tierOf(then.body);
+  return then && tierOf(then.body);
 }
 
 const isNewer = (word: ThreadWord, sent: number) => !(Date.parse((word.source === "typed" ? word.sent : word.at) ?? "") < sent);

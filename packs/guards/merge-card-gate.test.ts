@@ -291,6 +291,9 @@ test("when T3 cannot show the thread's ancestry, a Slack refusal still names the
   const stale = await reason(ask(mergeCardQuestion(ref, "c".repeat(40))), { ...at, gate: { ...at.gate, fromSlack: unread } });
   expect(stale).toContain(`Ask exactly the question "${mergeCardQuestion(ref, head)}"`);
   expect(stale).not.toContain("example/product#8");
+  const listed = where({ ...plain, listed: "example/*" });
+  const alone = await reason(ask(mergeCardQuestion(ref, head)), { ...listed, gate: { ...listed.gate, fromSlack: unread } });
+  expect(alone).toContain("also needs an answer for example/product#8");
   const noBranches = { ...at.gate, fromSlack: async () => true, pullFor: async () => { throw new Error("GitHub did not answer"); } };
   expect((await slackMergeGate(direct, { ...at, gate: noBranches, intent }))?.hookSpecificOutput.permissionDecisionReason).toContain(`"${mergeCardQuestion(ref, head)}"`);
 });

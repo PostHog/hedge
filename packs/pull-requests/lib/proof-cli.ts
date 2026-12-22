@@ -1530,7 +1530,7 @@ function gateIOOf(context: CommandContext, signal: AbortSignal, events: LedgerEv
   return { ...githubGateIO(context.env, context.knownThreads, api, () => Promise.resolve(events), context.home, context.threadWords && (() => context.threadWords!)), wordRepos: wordRepos(settingsIn("HEDGE_SETTINGS", context.env.HEDGE_SETTINGS || "{}")) };
 }
 
-const seedOf = (pull: PullRequest): Pull => ({ head: pull.head, base: pull.base, defaultBranch: pull.defaultBranch ?? "", open: pull.state === "open", labels: pull.labels, ...pull.branch ? { branch: pull.branch } : {}, ...pull.author ? { author: pull.author } : {}, ...pull.bot ? { bot: true } : {}, ...pull.createdAt ? { createdAt: pull.createdAt } : {} });
+const seedOf = (pull: PullRequest): Pull => ({ head: pull.head, base: pull.base, defaultBranch: pull.defaultBranch ?? "", open: pull.state === "open", labels: pull.labels, ...pull.branch ? { branch: pull.branch } : {}, ...pull.author ? { author: pull.author } : {}, ...pull.createdAt ? { createdAt: pull.createdAt } : {} });
 
 async function cardGaps(head: ProofIdentity, summary: ProofSummary, context: CommandContext): Promise<OpenGap[] | undefined> {
   const open = summary.kinds.flatMap((kind) => kind.state === "gap" && !kind.accepted && kind.gap.reason && kind.gap[gapCardRef] ? [{ kind: kind.kind as string, ref: kind.gap[gapCardRef], reason: kind.gap.reason }] : []);

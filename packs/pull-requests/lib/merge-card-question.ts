@@ -152,7 +152,7 @@ export async function namedNeed(layer: Layer, pull: Pull, io: GateIO, seen: Seen
   if (!listed && !await byOther(pull, io)) return { card: false };
   const need = answerNeed(seen.decisions, layer, io.thread);
   if (!need.card) return need;
-  const typed: TypedAnswer = need.why === "unread-hold" ? { counts: false } : await typedFor(layer, io, seen, true);
+  const typed: TypedAnswer = await typedFor(layer, io, seen, true);
   return typed.counts ? { card: false } : { card: true, need, from: listed ? "listed" : "other", typed: typed.why };
 }
 
@@ -175,7 +175,7 @@ async function directCard(layer: Layer, pull: Pull, io: GateIO, { events, decisi
   if (grants.granted === "full") return { card: false };
   const mode = grants.granted ?? grants.repository.mode;
   const ownTooling = grants.repository.mode === "full" && grants.repository.repo !== undefined && grants.repository.repo !== "*" && mode !== "supervised";
-  if (ownTooling && !await byOther(pull, io)) return { card: false };
+  if (ownTooling) return { card: false };
   return { card: true, why: "word", mode, grants };
 }
 
@@ -183,7 +183,7 @@ export async function directNeed(layer: Layer, pull: Pull, io: GateIO, seen: See
   const named = await namedNeed(layer, pull, io, seen);
   if (named.card) return { ...named.need, typed: named.typed };
   const need = await directCard(layer, pull, io, seen);
-  if (!need.card || need.why === "slack" || need.why === "unread-hold") return need;
+  if (!need.card) return need;
   const typed = await typedFor(layer, io, seen, isDream(pull) || isListed(layer.repository, io) || await byOther(pull, io));
   return typed.counts ? { card: false } : { ...need, typed: typed.why };
 }
@@ -320,7 +320,7 @@ async function prFacts(api: GithubApi, ref: PrRef): Promise<PrFacts> {
   const checks = found.commits.nodes[0]?.commit.statusCheckRollup?.state;
   return {
     body: found.body,
-    edits: found.userContentEdits?.nodes.map(({ editedAt, diff }) => ({ at: editedAt, ...diff === null ? {} : { body: diff } })),
+    edits: found.userContentEdits?.nodes.map(({ editedAt, diff }) => ({ at: editedAt, body: diff ?? "" })),
     objections: found.latestOpinionatedReviews.nodes.filter(({ state }) => state === "CHANGES_REQUESTED").map(({ author }) => author?.login ?? "a reviewer"),
     review: found.reviewDecision ?? undefined,
     waiting: checks === undefined || checks === "SUCCESS" ? [] : await waitingChecks(api, ref),
