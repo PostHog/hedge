@@ -58,7 +58,7 @@ async function machine() {
 [ ! -f "${root}/offline" ] || { echo "curl: (6) no network" >&2; exit 6; }
 [ ! -f "${root}/broken" ] || { printf 503; exit 0; }
 if [ -f "$file" ]; then cp "$file" "$5"; printf 200; else printf 404; fi`);
-  stub("gh", `[ "$3" != --help ] || { echo "--bundle --signer-workflow --signer-digest --source-ref --source-digest --deny-self-hosted-runners"; exit 0; }
+  stub("gh", `[ ! -f "${root}/old-gh" ] || { echo "unknown flag: --signer-digest" >&2; exit 1; }
 [ "$GH_HOST" = github.com ] && grep -qx signed manifest.sigstore.json && echo "$*" > "${root}/verified"`);
 
   await git("remote", "add", "origin", "https://github.com/PostHog/hedge.git");
@@ -173,17 +173,43 @@ test("an engine from another repository cannot take signed releases", async () =
   expect(await git("rev-parse", "HEAD")).toBe(old);
 });
 
-test("a pin that cannot be saved restores the earlier engine, and the next update finishes", async () => {
-  const { engine, git, old, publish, update, start } = await machine();
-  const released = await publish("v1.2.0");
+test("a GitHub CLI without the signer flags stops the update and names the flag", async () => {
+  const { root, git, old, publish, update, start } = await machine();
+  await publish("v1.2.0");
   await start();
-  const lock = join(engine, ".git/config.lock");
-  writeFileSync(lock, "");
-  expect((await update("--channel", "stable")).exitCode).toBe(1);
+  writeFileSync(join(root, "old-gh"), "");
+  expect(await update("--channel", "stable")).toMatchObject({ exitCode: 1, output: expect.stringContaining("unknown flag: --signer-digest") });
   expect(await git("rev-parse", "HEAD")).toBe(old);
-  rmSync(lock);
-  expect((await update("--channel", "stable")).exitCode).toBe(0);
+});
+
+test("a machine stopped in the middle of its first signed update stays on signed releases", async () => {
+  const { engine, root, git, old, publish, update, start } = await machine();
+  const released = await publish("v1.2.0");
+  await git("commit", "-q", "--allow-empty", "-m", "newer main");
+  await start();
+  const hook = join(engine, ".git/hooks/post-checkout");
+  mkdirSync(join(engine, ".git/hooks"), { recursive: true });
+  writeFileSync(hook, `#!/bin/sh\ngit config hedge.release > "${root}/pinned"\n`, { mode: 0o755 });
+  await update("--channel", "stable");
+  expect(readFileSync(join(root, "pinned"), "utf8")).toBe(`v1.2.0 ${released}\n`);
+  rmSync(hook);
+  await git("checkout", "-q", "--detach", old);
+  expect((await update()).exitCode).toBe(0);
   expect(await git("rev-parse", "HEAD")).toBe(released);
+});
+
+test("a release that cannot be installed restores the earlier engine and pin", async () => {
+  const { engine, git, old, publish, update } = await machine();
+  const first = await publish("v1.2.0");
+  writeFileSync(join(engine, "package.json"), '{"name":"test","dependencies":{"missing":"file:./missing"}}');
+  await publish("v1.3.0");
+  for (const [from, saved] of [[old, undefined], [first, `v1.2.0 ${first}`]] as const) {
+    await git("checkout", "-q", "--detach", from);
+    if (saved) await git("config", "hedge.release", saved);
+    expect((await update(...(saved ? [] : ["--channel", "stable"]))).exitCode).toBe(1);
+    expect(await git("rev-parse", "HEAD")).toBe(from);
+    expect(await git("config", "--default", "", "hedge.release")).toBe(saved ?? "");
+  }
 });
 
 test("hedge update refuses any other channel or argument", async () => {

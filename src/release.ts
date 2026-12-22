@@ -13,7 +13,6 @@ export type InstalledRelease = ReleasePin & { newMajor?: string };
 const signer = "69f5f210319b3b0937c842c48b6536380885fbeb";
 const stable = /^v(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})$/;
 const nightly = /^nightly-[0-9]{12}$/;
-const verifyFlags = ["--bundle", "--signer-workflow", "--signer-digest", "--source-ref", "--source-digest", "--deny-self-hosted-runners"];
 
 const channelOf = (tag: string): ReleaseChannel => (nightly.test(tag) ? "nightly" : "stable");
 const major = (tag: string) => Number(stable.exec(tag)?.[1]);
@@ -81,12 +80,13 @@ async function install(dir: string, work: string, asked: ReleaseChannel | undefi
   if ((await git("bundle", "list-heads", bundle)) !== `${commit} HEAD\n`) throw new Error("Unexpected Hedge bundle commit.");
   await git("fetch", "-q", "--no-tags", bundle, "HEAD");
   if (!/^100(?:755|644) blob /.test(await git("ls-tree", commit, "--", "hedge"))) throw new Error("The release has no hedge launcher.");
-  await git("checkout", "-q", "--detach", commit);
+  await git("config", "--local", "hedge.release", `${tag} ${commit}`);
   try {
+    await git("checkout", "-q", "--detach", commit);
     await packages();
     if (channelOf(tag) === "stable") await git("update-ref", `refs/hedge/releases/${tag}`, commit);
-    await git("config", "--local", "hedge.release", `${tag} ${commit}`);
   } catch (error) {
+    await git("config", "--local", ...(current ? ["hedge.release", `${current.tag} ${current.commit}`] : ["--unset", "hedge.release"]));
     await git("checkout", "-q", "--detach", before);
     await packages();
     throw error;
@@ -99,7 +99,7 @@ type Run = (cwd: string, args: string[]) => Promise<string>;
 const runner = (env: NodeJS.ProcessEnv): Run => async (cwd, args) => {
   const child = Bun.spawn(args, { cwd, env: { ...env, GH_HOST: "github.com", GIT_TERMINAL_PROMPT: "0", GIT_NO_REPLACE_OBJECTS: "1" }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 300_000 });
   const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
-  if (code !== 0) throw new Error(`${args.slice(0, 3).join(" ")} failed. ${err.trim().slice(-500)}`);
+  if (code !== 0) throw new Error(`${args.slice(0, 3).join(" ")} failed. ${err.trim().slice(0, 1000)}`);
   return out;
 };
 
@@ -125,9 +125,6 @@ function readManifest(manifest: string | undefined, tag: string): { commit: stri
 }
 
 async function verifyManifest(tag: string, commit: string, work: string, run: Run): Promise<void> {
-  const help = (await run(work, ["gh", "attestation", "verify", "--help"])).split(/\s+/);
-  const missing = verifyFlags.find((flag) => !help.includes(flag));
-  if (missing) throw new Error(`GitHub CLI lacks ${missing}. Upgrade gh, then run hedge update again.`);
   if ((await download(tag, "manifest.sigstore.json", work, run)) === undefined) throw new Error(`Hedge ${tag} has no signature.`);
   const channel = channelOf(tag);
   await run(work, [
