@@ -425,6 +425,7 @@ describe("the wake guard", () => {
   test.each([
     ["whose pass T3 has not told at this commit", watching({ ...told, passed: false, passedChecks: [], checksPending: true }), ciLine],
     ["whose other checks T3 still owes a wake for", watching({ ...told, owedChecks: ["deploy"], checksPending: true }), ciLine],
+    ["after a push, while T3 still holds the pass of the commit before it", watching({ ...told, checksPending: undefined }), ciLine],
     ["read by a T3 that does not say which checks it told", watching({ until: "merged" }), ciLine],
     ["when the closing line waits on a person, not on CI", watching(told), "CI is green.\n\n⏳ **Waiting on** a review of [#140205](https://github.com/o/r/pull/140205)"],
     ["on a merged PR, whose merge wakes the thread", { pullRequests: [{ ...watching(told).pullRequests[0]!, snapshot: { state: "merged" } }] }, ciLine],

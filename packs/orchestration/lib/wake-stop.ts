@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
-import { matchThread, type ShellThread, t3StatePath, t3UserData } from "../../base/lib/t3/index.ts";
+import { matchThread, type PullRequestWatch, type ShellThread, t3StatePath, t3UserData } from "../../base/lib/t3/index.ts";
 import { subagentParent } from "../../pull-requests/lib/pr-owners.ts";
 import { isSnoozed, nestedSession, realProcesses, waits, withinDeadline, type ProcessTable, type StopHookEvent } from "./thread-waits.ts";
 import { personName } from "./prose-question.ts";
@@ -52,7 +52,8 @@ const wakes = (threads: ShellThread[], thread: ShellThread) => waits(threads, th
 
 const waitsOnChecks = /\bCI\b|\bchecks\b/;
 const isWatchTask = ({ taskId }: { taskId?: string }) => Boolean(taskId?.startsWith("pull-request-watch:"));
-const passTold = ({ watch }: ShellPullRequest) => Boolean(watch!.passedChecks?.length) && !watch!.owedChecks?.length;
+const readSincePush = ({ checksPending }: PullRequestWatch) => checksPending !== undefined;
+const passTold = ({ watch }: ShellPullRequest) => readSincePush(watch!) && Boolean(watch!.passedChecks?.length) && !watch!.owedChecks?.length;
 
 function toldPasses(threads: ShellThread[], thread: ShellThread, message: string): ShellPullRequest[] {
   const line = closingLine(message);
