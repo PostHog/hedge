@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { installRelease, releasePin, type ReleaseChannel } from "./release.ts";
 import { lstatSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -15,6 +16,7 @@ export type UpdateOptions = {
   engineDir: string;
   profileDir: string;
   engine: ProfileFile["engine"];
+  channel?: ReleaseChannel;
   print: (line: string) => void;
   runApply: () => Promise<number>;
 };
@@ -44,6 +46,7 @@ export async function update(given: UpdateOptions): Promise<number> {
 }
 
 async function moveEngine(options: UpdateOptions) {
+  if (options.channel || (await releasePin(options.engineDir))) return moveToVerifiedRelease(options);
   const origin = await ready(options);
   if (!origin) return 1;
   if (!(await stateFolderReady(options))) return 1;
@@ -56,6 +59,23 @@ async function moveEngine(options: UpdateOptions) {
   if (moved.notice) await saveNotice(options, moved.notice.newMajor);
   if (!(await recordRelease(options, moved))) return 1;
   if (!(await saveOrigin(options, origin))) return 1;
+  return applyProfile(options);
+}
+
+async function moveToVerifiedRelease(options: UpdateOptions) {
+  const origin = await git(options.engineDir, "config", "--get", "remote.origin.url");
+  if (githubRepo(origin.out) !== engineRepo.toLowerCase()) return options.print(`hedge update: signed releases come only from ${engineRepo}, and this engine comes from ${origin.out || "no remote"}.`), 1;
+  if (!(await stateFolderReady(options))) return 1;
+  const before = (await git(options.engineDir, "rev-parse", "HEAD")).out;
+  const release = await installRelease(options.engineDir, options.channel);
+  options.print(`Engine is at signed release ${release.tag}.`);
+  if (release.newMajor) options.print(`Hedge ${release.newMajor} is out. It is a new major version. Run hedge update --channel stable to take it.`);
+  if (before !== release.commit) await printWhatChanged(options, before, release.commit);
+  await saveNotice(options, undefined);
+  return applyProfile(options);
+}
+
+async function applyProfile(options: UpdateOptions) {
   const profileMoved = await pullProfile(options);
   const applied = await options.runApply();
   return applied === 0 && !profileMoved ? 1 : applied;

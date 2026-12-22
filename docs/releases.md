@@ -1,50 +1,65 @@
 # Cut a Hedge release
 
-A stable release needs a maintainer to start it and a reviewer to approve it.
-A nightly is a prerelease. The scheduled job runs every six hours and skips
-a commit that already has a nightly tag. Both jobs start disabled.
+Push a version tag, then approve the release in Slack. The workflow signs and
+publishes it. Stable and nightly releases start turned off.
 
-## Before the first release
+## Release
 
-1. In the repository settings, create the `Release` environment. Allow
-   deployments from `main` only. Require a maintainer to review each run.
-   Enable **Prevent self-review** and disable administrator bypass. Have
-   another maintainer available to approve the run. A new environment
-   has no required reviewers until you configure them.
-2. Restrict creation, updates and deletion of release tags to the release
-   process. Enable immutable releases. Do not give the entire GitHub
-   Actions app a tag ruleset exception and assume it protects one workflow.
-   Older clients trust version tags without checking any signature until
-   they run the updated installer or updater. The first stable release
-   must contain the verified updater. Treat its tag as a deployment.
-3. Confirm the signing workflows in `release.yml` point to the reviewed
-   commit and the installer trusts the same commit. Keep that commit in
-   the repository history. Use a merge commit to land changes to the signer.
-4. After approval, set the repository variable `HEDGE_STABLE_RELEASES` to
-   `enabled`. Enable `HEDGE_NIGHTLY_RELEASES` separately when the nightly
-   channel is ready.
+1. Tag a commit on `main` and push the tag. Only repository administrators can
+   create `v*` tags.
 
-## Publish
+   ```sh
+   git tag -a v1.2.3 -m "Hedge 1.2.3"
+   git push origin v1.2.3
+   ```
 
-In Actions, select **Release Hedge** and **Run workflow**. Select `main`
-and enter an unused version such as `v1.2.3`. Check the commit and version
-before approving the deployment. A new merge does not change a pending run.
+2. Approve the card in Slack. [The release gate](../.stamphog/README.md#release-gate)
+   says who can approve.
 
-The workflow publishes three files.
+The workflow refuses a commit that is not on `main`. Until the release is
+published, machines ignore the tag. To drop a rejected release, delete its tag.
 
-- `hedge.bundle` contains the Git history at the selected commit.
-- `manifest` contains one line with the channel, tag, full commit ID and
-  SHA-256 of the bundle, separated by single spaces.
-- `manifest.sigstore.json` is the GitHub attestation for the manifest.
+A release has three files:
 
-The signing workflow checks out its own packaging code at its pinned
-revision. It verifies the attestation before publishing. Stable tags use
-`vMAJOR.MINOR.PATCH`. Nightlies use `nightly-YYYYMMDDhhmm` in UTC and
-never become the latest stable release.
+- `hedge.bundle`: the Git history of the released commit.
+- `manifest`: the channel, tag, commit and SHA-256 of the bundle.
+- `manifest.sigstore.json`: the GitHub attestation for the manifest.
 
-## Stop publishing
+## Try a release on one machine
 
-Unset the variable for the affected channel and cancel any run in progress.
-This leaves existing releases available. Ship a fix under a new version.
-Never move an existing tag. Before changing a signer pin, distribute a
-verified client that trusts the new signer through the old signing workflow.
+`hedge update --channel stable` moves one machine to signed releases. Later
+updates stay on them and in the same major version. Run the same command to take
+a new major. `--channel nightly` follows nightlies.
+
+The updater checks the signing workflow and its commit, the tag, the released
+commit and the checksum before it moves the engine. It needs a GitHub CLI with
+`gh attestation verify --signer-digest`.
+
+To follow `main` again, run
+`git -C ~/.local/share/hedge/engine config --unset hedge.release`.
+
+Machines that did not ask for a channel do not check signatures. A machine on
+the older release channel installs a `v*` tag as soon as it exists, before the
+approval. Move those machines before the first tag.
+
+## Turn releases on
+
+1. In the `Release` environment, allow the tags `v*` and remove the branch
+   `first-stable`. Turn on the release gate and remove the required reviewers.
+2. Set the repository variable `HEDGE_STABLE_RELEASES` to `enabled`.
+   `HEDGE_NIGHTLY_RELEASES` turns on nightlies, which need no approval.
+
+To stop publishing, unset the variable and cancel the run.
+
+## Change the signer
+
+`release.yml` runs the signing workflow at a fixed commit, and the updater trusts
+only that commit. A change to the signing workflows, the publish action or
+`package-release.sh` has no effect until both name its commit on `main`:
+
+1. Merge the change.
+2. In a second pull request, set the new commit in `release.yml` and in
+   `src/release.ts`.
+
+After the first release, installed machines trust the old commit. Then release an
+updater that trusts both commits before you switch `release.yml`.
