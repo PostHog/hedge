@@ -578,6 +578,21 @@ _2026-12-08 · [#654](https://github.com/PostHog/hedge/pull/654) · [60da64a](ht
 - The hook refuses a merge card on Codex's `request_user_input_async`, since
   its answer arrives as a message that Hedge does not count.
 
+### A typed ship it is your merge word, and PRs by others need it
+
+- When you type `ship it owner/repo#n` as a whole message in a T3 thread, the
+  agent can merge that pull request without a merge card, once the checks and
+  the required reviews pass. It survives later pushes. A Slack message, an
+  agent's message or quoted text never counts.
+- Any other wording, also "ship it" without the name, still asks on the card.
+- Any newer message or answer from you in that thread ends it, except another
+  such line or a "Merge". So does an accepted proof gap that you have not seen,
+  or a pull request that becomes critical.
+- While a review or a check is missing, or a reviewer requests changes, the
+  agent waits and asks you nothing.
+- A pull request that a bot or another person opened now merges or enters the
+  queue only on your word that names it, in every mode and every repository.
+
 ## [2026-12-08]
 
 Visual highlights: [posthog.github.io/hedge/changelog/#2026-12-08](https://posthog.github.io/hedge/changelog/#2026-12-08).

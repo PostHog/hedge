@@ -9,7 +9,7 @@ import { beforeDeadline, cardDeadline, isCardAsk, isRoundCard, sharedEvents, exe
 import { settingsIn, wordRepos } from "../../pull-requests/lib/merge-card-question.ts";
 
 export type Denial = { hookSpecificOutput: { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string } };
-export type Where = { home: string; env: Env; codexInput?: string; gate?: GateIO; github?: Pick<GateIO, "pull" | "pullFor">; intent?: IntentIO; deadline?: Promise<void>; threads?: ReadThreads };
+export type Where = { home: string; env: Env; codexInput?: string; gate?: GateIO; github?: Required<Pick<GateIO, "pull" | "pullFor" | "login">>; intent?: IntentIO; deadline?: Promise<void>; threads?: ReadThreads };
 
 const fallbackPerson = "the person who runs this machine";
 const deny = (reason: string): Denial => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });

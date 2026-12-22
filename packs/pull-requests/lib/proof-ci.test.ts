@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
+import { runIn } from "./pr-ci.ts";
 import { checkout, cleanFixtures, fakeModel, reviewHead, settings, verdict } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
@@ -680,4 +681,9 @@ test("a closed PR that still carries the no-ci label is judged by its checks", a
   pr.ci([{ name: "test", bucket: "pass" }]);
   pr.pullRequestState({ closed: true, labels: ["no-ci"] });
   expect(ciLine((await pr.hedge("gate")).output)).toBe("ci: green, 1 required check(s) pass");
+});
+
+test("a read of CI past its time limit is stopped, and a read without one is not", () => {
+  expect(runIn("/", { ...process.env }, Date.now() - 1)(["sleep", "30"]).code).not.toBe(0);
+  expect(runIn("/", { ...process.env })(["true"]).code).toBe(0);
 });

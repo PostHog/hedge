@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { mergeCardGate, mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { hearUser, type Hearing } from "./decision-cli.ts";
 import { mergeCardQuestion } from "./decision-ledger.ts";
-import { checkout, cleanFixtures, graded, noDecisions, reviewHead, settings, inRepoMode, type Checkout } from "./proof-testing.ts";
+import { ownPull, checkout, cleanFixtures, graded, noDecisions, reviewHead, settings, inRepoMode, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -125,7 +125,7 @@ test("a gate pass with a gap the agent accepted holds the merge, own tooling inc
   expect((await pr.hedge("gate")).code).toBe(0);
   const other = join(tmpdir(), `merge-card-hold-${process.pid}-${Date.now()}`);
   mkdirSync(join(other, ".local/state/hedge"), { recursive: true });
-  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+  const github = ownPull(head);
   const mergeOn = (exempt: string) => {
     writeFileSync(join(other, ".local/state/hedge/settings.json"), JSON.stringify({ "guards.merge-gate-exempt": exempt }));
     writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8"));
@@ -170,7 +170,7 @@ test("the card the precheck lets through is the one the recorder takes and the m
   const other = join(tmpdir(), `merge-card-precheck-${process.pid}-${Date.now()}`);
   mkdirSync(join(other, ".local/state/hedge"), { recursive: true });
   writeFileSync(join(other, ".local/state/hedge/settings.json"), JSON.stringify({ "guards.merge-gate-exempt": "" }));
-  const where = { home: other, env: { HEDGE_SETTINGS: "{}" }, github: { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined } };
+  const where = { home: other, env: { HEDGE_SETTINGS: "{}" }, github: ownPull(head) };
   const copyLedger = () => writeFileSync(join(other, ".local/state/hedge/decisions.jsonl"), readFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), "utf8"));
   const precheck = async (question: string) => (await mergeCardGate({ tool_name: "AskUserQuestion", tool_input: { questions: [{ question, header: "Merge", options: [{ label: "Merge", description: "x" }, { label: "Keep it open", description: "y" }], multiSelect: false }] } }, where))?.hookSpecificOutput.permissionDecisionReason;
   const record = (question: string) => {
@@ -206,7 +206,7 @@ test("the person's Keep it open on a merge card is recorded, and holds a direct 
   const head = await pr.git("rev-parse", "HEAD");
   expect((await pr.hedge("gate")).code).toBe(0);
   appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "mode", mode: "full", for: "mcp:thread-1", words: '2026-10-25 "mode full"', thread: "mcp:thread-1", message: "m-mode", machine: "hub", at: "2026-10-25T08:00:00Z" })}\n`);
-  const github = { pull: async (repository: string, number: number) => repository === "example/product" && number === 42 ? { head, base: "main", defaultBranch: "main", open: true } : undefined, pullFor: async () => undefined };
+  const github = { ...ownPull(head), pull: async (repository: string, number: number) => repository === "example/product" && number === 42 ? ownPull(head).pull() : undefined };
   const threads = async () => [{ id: "mcp:thread-1", title: "thread-1", projectId: "p", status: "idle" }];
   const merge = async () => (await mergeGate({ tool_name: "Bash", tool_input: { command: `gh pr merge 42 --repo example/product --squash --match-head-commit ${head}` }, cwd: "/" },
     { home: pr.home, env: { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS, T3CODE_THREAD_ID: "mcp:thread-1" }, github, threads }))?.hookSpecificOutput.permissionDecisionReason;
@@ -251,7 +251,7 @@ test("Keep it open on a legacy card repeating a held decision blocks an earlier 
   const head = await pr.git("rev-parse", "HEAD");
   expect((await pr.hedge("gate")).code).toBe(0);
   appendFileSync(join(pr.home, ".local/state/hedge/decisions.jsonl"), `${JSON.stringify({ type: "mode", mode: "full", for: "mcp:thread-1", words: '2026-10-25 "mode full"', thread: "mcp:thread-1", message: "m-mode", machine: "hub", at: "2026-10-25T08:00:00Z" })}\n`);
-  const github = { pull: async (repository: string, number: number) => repository === "example/product" && number === 42 ? { head, base: "main", defaultBranch: "main", open: true } : undefined, pullFor: async () => undefined };
+  const github = { ...ownPull(head), pull: async (repository: string, number: number) => repository === "example/product" && number === 42 ? ownPull(head).pull() : undefined };
   const threads = async () => [{ id: "mcp:thread-1", title: "thread-1", projectId: "p", status: "idle" }];
   const merge = async () => (await mergeGate({ tool_name: "Bash", tool_input: { command: `gh pr merge 42 --repo example/product --squash --match-head-commit ${head}` }, cwd: "/" },
     { home: pr.home, env: { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS, T3CODE_THREAD_ID: "mcp:thread-1" }, github, threads }))?.hookSpecificOutput.permissionDecisionReason;
@@ -283,7 +283,7 @@ test("Keep it open on a legacy card repeating a held decision blocks an earlier 
 test("a Merge answer is the merge word of the thread that asked: it tells that thread to enqueue now, and lifts the hold there and nowhere else", async () => {
   const { pr, head, id } = await agentAcceptedGap();
   expect((await pr.hedge("gate")).code).toBe(0);
-  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+  const github = ownPull(head);
   const topLevel = ["mcp:thread-1", "mcp:conductor-thread"].map((id) => ({ id, title: id, projectId: "p", status: "idle" }));
   const enqueueFrom = async (thread: string) => (await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" },
     { home: pr.home, env: { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS, T3CODE_THREAD_ID: thread }, github, threads: async () => topLevel }))?.hookSpecificOutput.permissionDecisionReason;
@@ -319,7 +319,7 @@ test("a merge word lifts an agent's gap decision only when its card named every 
   const id = /\[(d-[0-9a-f]+)\]/.exec(decided.output)?.[1] ?? "";
   const head = await pr.git("rev-parse", "HEAD");
   expect((await pr.hedge("gate")).code).toBe(0);
-  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+  const github = ownPull(head);
   const merge = async () => (await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS }, github }))?.hookSpecificOutput.permissionDecisionReason;
   expect(await merge()).toContain(`(🤖 ${id} for prod-shape/live-run) itself`);
   pr.choose("Merge", cardQuestion(head, [`${id} for live-run`]));
@@ -349,7 +349,7 @@ test("a gate pass that read a gap the agent accepted, and did not rely on it, me
   await pr.decide("record", "--mark", "🤖", "--class", "proof-gap", "--kind", "live-run", "--pr", "example/product#42", "--question", "Accept the live-run gap? example/product#42: no sandbox", "--answer", "Accept the gap", "--rejected", "Keep the gap open", "--reason", "Nothing runs");
   const head = await pr.git("rev-parse", "HEAD");
   expect((await pr.hedge("gate")).code).toBe(0);
-  const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+  const github = ownPull(head);
   const merge = () => mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { home: pr.home, env: { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS }, github });
   expect(await merge()).toBeUndefined();
 });

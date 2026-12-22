@@ -3,7 +3,7 @@ import { appendFileSync } from "node:fs";
 import { mergeCardGate, mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { ledgerPath, type LedgerEvent } from "./decision-ledger.ts";
 import { isRoundCardFor, mergeCardIn } from "./pr-card.ts";
-import { checkout, cleanFixtures, graded, hubAt, inMode, reviewHead, type Checkout } from "./proof-testing.ts";
+import { ownPull, checkout, cleanFixtures, graded, hubAt, inMode, reviewHead, type Checkout } from "./proof-testing.ts";
 import { levelCardChoice } from "./review-level.ts";
 
 afterEach(cleanFixtures);
@@ -29,7 +29,7 @@ async function gated() {
 function hooks(pr: Checkout, head: string, multiSelect = false) {
   const where = {
     home: pr.home, env: { HEDGE_SETTINGS: pr.env.HEDGE_SETTINGS!, T3CODE_THREAD_ID: "thread-1" }, threads: () => pr.t3.threads(),
-    github: { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined },
+    github: ownPull(head),
     intent: { readText: () => undefined, checkoutRepo: () => "example/product", aliases: () => ({}) },
   };
   const asks = async (...questions: string[]) => (await mergeCardGate({ tool_name: "AskUserQuestion", tool_input: { questions: questions.map((question) => ({ question, header: "Merge", options: [{ label: "Merge" }, { label: "Keep it open" }], multiSelect })) } }, where))?.hookSpecificOutput.permissionDecisionReason;
@@ -45,7 +45,7 @@ test("a merge card that names the PR as a bare owner/repo#n, answered Merge and 
   const bare = `Merge ${ref} at ${head}?`;
   expect(await asks(bare)).toBeUndefined();
   pr.choose("Merge", bare);
-  expect(await refusal()).toContain(`already answered the merge card for ${ref} at ${head} in this thread, record that answer with`);
+  expect(await refusal()).toContain(`already answered the exact question below for ${ref} at ${head} in this thread, record that answer with`);
   const recorded = await recordMerge(pr);
   expect(recorded.output).toContain(`This is the user's merge word for ${ref} at ${head.slice(0, 12)}`);
   expect(await merges()).toBe(true);

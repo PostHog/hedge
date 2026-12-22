@@ -24,6 +24,7 @@ export function fixture(prefix: string) {
 }
 
 export const settings = { "pull-requests.receiptHeading": "Testing", "pull-requests.reviewCeiling": 6, "pull-requests.reviewTimeoutMinutes": 20, "pull-requests.panelSlots": 3 };
+export const ownPull = (head: string) => ({ pull: async () => ({ head, base: "main", defaultBranch: "main", open: true, author: "robin-gh" }), pullFor: async () => undefined, login: async () => "robin-gh" });
 export const lookup = { role: "lookup", work: "Find files", provider: "claude", model: "lookup-model", effort: "medium" };
 export const models = [lookup, { role: "review", work: "Review Claude's code", provider: "codex", model: "review-model", effort: "high" }, { role: "review-codex", work: "Review Codex's code", provider: "claude", model: "review-codex-model", effort: "high" }];
 
@@ -109,6 +110,7 @@ case "$*" in
     fi
     exit 0;;
   "api graphql "*)
+    case "$*" in *latestOpinionatedReviews*) cat "${github}/facts"; exit $?;; esac
     case "$*" in *"reviewThreads(first: 50, after: "*"-f owner="[Ee]xample" -f repo="[Pp]roduct" -F number="[0-9]*) ;; *) echo "gh: the fake serves the review threads of example/product only" >&2; exit 1;; esac
     all="$*"; n=\${all##*-F number=}; n=\${n%%[!0-9]*}
     [ -f "${github}/threads-error" ] && { cat "${github}/threads-error" >&2; exit 1; }
@@ -141,8 +143,8 @@ case "$*" in
     created=null; [ -f "${github}/created" ] && created=$(cat "${github}/created")
     headref=feature; [ -f "${github}/head-ref" ] && headref=$(cat "${github}/head-ref"); headrepo='{"full_name":"example/product"}'; [ -f "${github}/head-repo" ] && headrepo=$(cat "${github}/head-repo")
     labels='[]'; [ -f "${github}/labels-$n" ] && labels=$(cat "${github}/labels-$n")
-    user=; [ -f "${github}/author-$n" ] && user=$(printf ',"user":{"login":"%s"}' "$(cat "${github}/author-$n")")
-    printf '{"number":%s,"title":"Greet new members","body":%s,"draft":%s,"state":"%s","created_at":%s,"merged_at":%s,"labels":%s,"head":{"sha":"%s","ref":"%s","repo":%s},"base":{"ref":"%s","sha":%s,"repo":{"default_branch":"%s"}}%s}\\n' "$n" "$body" "$draft" "$state" "$created" "$merged" "$labels" "$head" "$headref" "$headrepo" "$base" "$basesha" "$defaultbranch" "$user"; exit 0;;
+    user=the-user; [ -f "${github}/author-$n" ] && user=$(cat "${github}/author-$n")
+    printf '{"number":%s,"title":"Greet new members","body":%s,"draft":%s,"state":"%s","created_at":%s,"merged_at":%s,"labels":%s,"head":{"sha":"%s","ref":"%s","repo":%s},"base":{"ref":"%s","sha":%s,"repo":{"default_branch":"%s"}},"user":{"login":"%s"}}\\n' "$n" "$body" "$draft" "$state" "$created" "$merged" "$labels" "$head" "$headref" "$headrepo" "$base" "$basesha" "$defaultbranch" "$user"; exit 0;;
   "api --paginate "*"/issues/"[0-9]*"/events "*)
     filter=; previous=
     for arg in "$@"; do [ "$previous" = "--jq" ] && filter=$arg; previous=$arg; done
@@ -284,7 +286,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   };
   const words: ThreadWord[] = [];
   const thread = "mcp:thread-1";
-  const say = (text: string, answered = "Shall I run one more round?", id = `message-${words.length + 1}`) => words.push({ thread, id, text, answered, at: clock.now.toISOString(), source: "typed" });
+  const say = (text: string, answered = "Shall I run one more round?", id = `message-${words.length + 1}`) => words.push({ thread, id, text, answered, at: clock.now.toISOString(), sent: clock.now.toISOString(), source: "typed" });
   const choose = (option: string, question = "Run one more review round? example/product#42: the review budget is spent.", id = `request-${words.length + 1}:0`) => words.push({ thread, id, text: option, answered: question, at: clock.now.toISOString(), source: "question" });
   const chooseGap = (kind: string, reason: string, option = "Accept the gap", number = 42) => choose(option, `Accept the ${kind} gap? example/product#${number}: ${reason}`);
   const threadWords = async (name: string) => {
@@ -623,7 +625,7 @@ const short = (sha: string) => sha.slice(0, 12);
 export const layer = ({ repository, pr }: Target, head: string) => `${repository}#${pr} at ${short(head)}`;
 export function heldText({ repository, pr }: Target, head: string, named: string) {
   const record = `\`hedge decision record --mark 👤 --class merge --pr ${repository}#${pr} --condition '${head}: merge card'\``;
-  return `Hedge blocked this merge: an agent accepted proof gaps of ${layer({ repository, pr }, head)} (🤖 ${named}) itself, so it merges only on ${person}'s word for that head, whatever else lets it merge: own tooling or a standing merge grant. Only a thread that runs in mode full, which ${person} granted with \`hedge mode set full\`, merges it on its own decision. If ${person} already answered the merge card for ${repository}#${pr} at ${head} in this thread, record that answer with ${record} and merge again; never ask them twice. Otherwise ask them on a merge card with the question "Merge [${repository}#${pr}](https://github.com/${repository}/pull/${pr}) at ${head}? An agent accepted ${named}.", with the PR as owner/repo#n, a Markdown link or its URL, and the options "Merge" and "Keep it open", and record their answer, either one, with ${record}. Merge again only after "Merge". The answer lifts only the decisions its question named that way, only in the T3 thread that asked it, and a push leaves it behind; a gate pass at the new head that saw no such gap lifts the hold.`;
+  return `Hedge blocked this merge: an agent accepted proof gaps of ${layer({ repository, pr }, head)} (🤖 ${named}) itself, so it merges only on ${person}'s word for that head, whatever else lets it merge: own tooling or a standing merge grant. Only a thread that runs in mode full, which ${person} granted with \`hedge mode set full\`, merges it on its own decision. If ${person} already answered the exact question below for ${repository}#${pr} at ${head} in this thread, record that answer with ${record} and merge again; never ask them twice. Otherwise ask them on a merge card with the question "Merge [${repository}#${pr}](https://github.com/${repository}/pull/${pr}) at ${head}? An agent accepted ${named}.", with the PR as owner/repo#n, a Markdown link or its URL, and the options "Merge" and "Keep it open", and record their answer, either one, with ${record}. Merge again only after "Merge". The answer lifts only the decisions its question named that way, only in the T3 thread that asked it, and a push leaves it behind; a gate pass at the new head that saw no such gap lifts the hold.`;
 }
 export const missingText = (missing: string) => `Hedge blocked this merge: \`hedge proof gate\` has not passed at the head of ${missing}. A missing proof store, a pass at an older head, a pass recorded against another base, such as before a stacked PR retargeted, or a pass that a later failed run at the same head replaced does not count, nor a pass from while the mode let the agent decide alone, auto or full, once it is supervised again. Run the gate on each head until it exits 0, then enqueue again. For an incident fix that cannot wait for the gate, ask ${person} with the question tool, naming the PR and its full head sha, with the options "Override the gate" and "Keep the gate closed", and record the answer with \`hedge decision record --mark 👤 --class merge --kind gate-override --pr <owner/repo#n> --condition '<full head sha>: <incident and why>'\`.`;
 export const missingAt = (target: Target, head: string) => missingText(`${layer(target, head)}: run \`hedge proof gate --repo ${target.repository} --pr ${target.pr} --commit ${head}\``);

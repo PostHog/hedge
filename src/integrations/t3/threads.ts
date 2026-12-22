@@ -37,7 +37,7 @@ export type TurnItem = {
 type BoundedThread = { projection: { visibleTurnItems: TurnItem[] }; historyCursor: string | null; hasMoreHistory: boolean };
 type HistoryPage = { items: TurnItem[]; nextCursor: string | null; hasMoreHistory: boolean };
 
-export type ThreadWord = { thread: string; id: string; text: string; answered: string; at: string; source: "question" | "typed" };
+export type ThreadWord = { thread: string; id: string; text: string; answered: string; at: string; sent?: string; source: "question" | "typed" };
 
 export function readSnapshots(client: T3Client): Promise<[ShellSnapshot, ShellSnapshot]> {
   return Promise.all([client.getShell<ShellSnapshot>(), client.call<ShellSnapshot>("orchestration.getArchivedShellSnapshot", {})]);
@@ -123,17 +123,17 @@ function resolveAnswerText(questions: Question[] | undefined, questionId: string
   return [answer].flat().map(labelOf).join(", ");
 }
 
-export async function readThreadWords(client: T3HttpClient, value: string, statePath = t3StatePath(t3UserData(homedir())), latestOnly = false): Promise<ThreadWord[]> {
+export async function readThreadWords(client: T3HttpClient, value: string, statePath = t3StatePath(t3UserData(homedir())), latestOnly = false, since?: string): Promise<ThreadWord[]> {
   const threadId = await resolveThreadId(client, value);
   const answeredInClient = questionsAnsweredInClient(statePath, threadId);
   const answerOf = (item: TurnItem["item"]) => item.type === "user_input_request" && answeredInClient().has(item.requestId ?? "") ? item.questionAnswer : undefined;
   const userWordAt = ({ item }: TurnItem) => (typedByUser(item) && Boolean(item.text)) || Object.keys(answerOf(item)?.answers ?? {}).length > 0;
-  const items = await readTurnItems(client, threadId, (_oldest, _page, read) => !latestOnly || !read.some(userWordAt));
+  const items = await readTurnItems(client, threadId, (oldest, _page, read) => since !== undefined ? !oldest || Date.parse(oldest.item.startedAt) >= Date.parse(since) : !latestOnly || !read.some(userWordAt));
   const words: ThreadWord[] = [];
   let lastAssistant = "";
   for (const { item } of items) {
     if (item.type === "assistant_message" && item.text) lastAssistant = item.text;
-    if (typedByUser(item) && item.text) words.push({ thread: threadId, id: item.messageId ?? item.id ?? "", text: item.text, answered: lastAssistant.slice(0, answeredCap), at: item.updatedAt ?? item.startedAt, source: "typed" });
+    if (typedByUser(item) && (item.text || since !== undefined)) words.push({ thread: threadId, id: item.messageId ?? item.id ?? "", text: item.text ?? "", answered: lastAssistant.slice(0, answeredCap), at: item.updatedAt ?? item.startedAt, ...since === undefined ? {} : { sent: item.startedAt }, source: "typed" });
     const answer = answerOf(item);
     Object.entries(answer?.answers ?? {}).forEach(([question, text], index) => words.push({
       thread: threadId, id: `${item.id}:${index}`, text: resolveAnswerText(item.questions, question, text), answered: (answer!.questionTextById[question] ?? question).slice(0, answeredCap), at: item.updatedAt ?? item.startedAt, source: "question",

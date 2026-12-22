@@ -1,12 +1,14 @@
 import { cardLabel, choseOption, mergeCardIn, storedCard } from "./pr-card.ts";
-import type { ThreadWord } from "./proof-answers.ts";
-import { fold, gateEngineVersion, gateOverride, isScope, keepOpenChoice, keptOpen as keepsOpen, latestHold, live, mergeCardChoice, mergeCardCondition, mergeCardQuestion, prRef, sameThread, type DecisionState, type Env, type LedgerEvent, type PrRef } from "./decision-ledger.ts";
-import { isTextList, latestGateResult, type GateResult } from "./proof.ts";
+import { t3ThreadWords, type ThreadWord, type ThreadWords } from "./proof-answers.ts";
+import { typedMergeWord, type PrFacts, type TypedAnswer, type TypedIO } from "./typed-word.ts";
+import { ciOf, runIn } from "./pr-ci.ts";
+import { fold, gateEngineVersion, gateOverride, isScope, keepOpenChoice, keptOpen as keepsOpen, latestHold, live, mergeCardChoice, mergeCardCondition, mergeCardQuestion, prRef, refText, sameThread, type DecisionState, type Env, type LedgerEvent, type PrRef } from "./decision-ledger.ts";
+import { isTextList, latestGateResult, type CiResult, type GateResult } from "./proof.ts";
 import { grantFor, grantOf, noGrant, rememberingThreads, startedFromSlack, threadMode, threadModeOf, type Mode, type ReadThreads, type ResolvedMode, type ThreadMode } from "./mode.ts";
 import { normalized } from "./proof-answers.ts";
 import { answeredCap } from "../../base/lib/t3/index.ts";
 
-export type Pull = { head: string; base: string; defaultBranch: string; open: boolean; author?: string; labels?: string[]; branch?: string; repository?: string };
+export type Pull = { head: string; base: string; defaultBranch: string; open: boolean; author?: string; labels?: string[]; branch?: string; repository?: string; createdAt?: string };
 export type Grants = { own?: Mode; granted?: Mode; repository: ResolvedMode };
 export type GateIO = {
   pull: (repository: string, pr: number) => Promise<Pull | undefined>;
@@ -20,7 +22,7 @@ export type GateIO = {
   fromSlack?: () => Promise<boolean>;
   wordRepos?: string[];
   thread?: string;
-};
+} & TypedIO<Pull>;
 
 export type Layer = { repository: string; pr: number; head: string; base: string };
 export type HeldLayer = { layer: Layer; gaps: string[]; queueOnly?: true };
@@ -129,22 +131,45 @@ export const answerNeed = (decisions: DecisionState[], layer: Layer, thread: str
 
 export const cardNeed = (decisions: DecisionState[], layer: Layer, thread: string | undefined) => unanswered(decisions, layer, (decision) => mergeCardAt(decision, layer) && askedIn(decision, thread));
 
-export async function rowNeed(decisions: DecisionState[], layer: Layer, io: GateIO): Promise<{ queueOnly?: true } | undefined> {
-  if (isListed(layer.repository, io) && answerNeed(decisions, layer, io.thread).card) return {};
-  return cardNeed(decisions, layer, io.thread).card && await io.fromSlack?.().catch(() => true) ? { queueOnly: true } : undefined;
+export async function byOther(pull: Pull, io: GateIO): Promise<boolean> {
+  if (!pull.author) return true;
+  const login = await io.login?.().catch(() => undefined);
+  return login?.toLowerCase() !== pull.author.toLowerCase();
+}
+
+export type Seen = { events: LedgerEvent[]; decisions: DecisionState[] };
+
+async function typedFor(layer: Layer, pull: Pull, io: GateIO, { events, decisions }: Seen): Promise<TypedAnswer> {
+  if (!io.thread || await io.fromSlack?.().catch(() => true)) return { counts: false };
+  const results = sharedResults(events, layer);
+  const at = { unseenGaps: heldGaps(results, decisions, layer, io.thread).length > 0, heldSince: latestHold(decisions, layer)?.since };
+  return typedMergeWord(layer, pull, io, at).catch((error: Error) => ({ counts: false, why: `it could not be checked (${error.message})` }));
+}
+
+export type NoCard = { card: false; wait?: string };
+
+export type NamedNeed = NoCard | { card: true; need: Extract<AnswerNeed, { card: true }>; from: "listed" | "other"; typed?: string };
+
+export async function namedNeed(layer: Layer, pull: Pull, io: GateIO, seen: Seen): Promise<NamedNeed> {
+  const listed = isListed(layer.repository, io);
+  if (!listed && !await byOther(pull, io)) return { card: false };
+  const need = answerNeed(seen.decisions, layer, io.thread);
+  if (!need.card) return need;
+  const typed = await typedFor(layer, pull, io, seen);
+  if (typed.counts) return { card: false };
+  return typed.wait ? { card: false, wait: typed.why } : { card: true, need, from: listed ? "listed" : "other", typed: typed.why };
+}
+
+export async function rowNeed(layer: Layer, io: GateIO, seen: Seen): Promise<{ queueOnly?: true } | undefined> {
+  if ((await namedNeed(layer, (await io.pull(layer.repository, layer.pr))!, io, seen)).card) return {};
+  return cardNeed(seen.decisions, layer, io.thread).card && await io.fromSlack?.().catch(() => true) ? { queueOnly: true } : undefined;
 }
 
 export type DirectNeed =
-  | AnswerNeed
-  | { card: true; why: "dream" }
-  | { card: true; why: "slack" }
-  | { card: true; why: "word"; mode: Mode; grants: Grants };
+  | NoCard
+  | (Extract<AnswerNeed, { card: true }> | { card: true; why: "dream" } | { card: true; why: "slack" } | { card: true; why: "word"; mode: Mode; grants: Grants }) & { typed?: string };
 
-export async function directNeed(layer: Layer, pull: Pull, io: GateIO, events: LedgerEvent[], decisions: DecisionState[]): Promise<DirectNeed> {
-  if (isListed(layer.repository, io)) {
-    const listed = answerNeed(decisions, layer, io.thread);
-    if (listed.card) return listed;
-  }
+async function directCard(layer: Layer, pull: Pull, io: GateIO, { events, decisions }: Seen): Promise<DirectNeed> {
   const need = cardNeed(decisions, layer, io.thread);
   if (!need.card || need.why !== "unanswered") return need;
   if (await io.fromSlack?.()) return { card: true, why: "slack" };
@@ -154,9 +179,19 @@ export async function directNeed(layer: Layer, pull: Pull, io: GateIO, events: L
   if (grants.granted === "full") return { card: false };
   const mode = grants.granted ?? grants.repository.mode;
   const ownTooling = grants.repository.mode === "full" && grants.repository.repo !== undefined && grants.repository.repo !== "*" && mode !== "supervised";
-  const login = ownTooling ? await io.login?.() : undefined;
-  if (login && pull.author?.toLowerCase() === login.toLowerCase()) return { card: false };
+  if (ownTooling) return { card: false };
   return { card: true, why: "word", mode, grants };
+}
+
+export async function directNeed(layer: Layer, pull: Pull, io: GateIO, seen: Seen): Promise<DirectNeed> {
+  const named = await namedNeed(layer, pull, io, seen);
+  if (named.card) return { ...named.need, typed: named.typed };
+  if (named.wait) return named;
+  const need = await directCard(layer, pull, io, seen);
+  if (!need.card) return need;
+  const typed = await typedFor(layer, pull, io, seen);
+  if (typed.counts) return { card: false };
+  return typed.wait ? { card: false, wait: typed.why } : { ...need, typed: typed.why };
 }
 
 export const gateCommand = ({ repository, pr, head }: Layer) => `hedge proof gate --repo ${repository} --pr ${pr} --commit ${head}`;
@@ -171,16 +206,16 @@ export async function cardLayers(ref: PrRef, io: GateIO, events: LedgerEvent[], 
   const lower: HeldLayer[] = [];
   let gaps: string[] = [];
   let gapCard: string[] | undefined;
-  for (const layer of layers) {
+  for (const layer of layers.toReversed()) {
     const results = sharedResults(events, layer);
     const mode = io.mode ? await io.mode(layer.repository, events) : "supervised";
     const skipped = skips(layer.repository);
-    if (!skipped && !overrideIn(decisions, layer) && !latestPassed(results, mode !== "supervised")) ungated.push(layer);
+    if (!skipped && !overrideIn(decisions, layer) && !latestPassed(results, mode !== "supervised")) ungated.unshift(layer);
     const scans = !skipped || decisions.some((decision) => agentGap(decision) && inRepository(decision, layer.repository));
     const held = mode === "full" || !scans ? [] : heldGaps(results, decisions, layer, io.thread);
     if (layer.pr === top.pr) { gaps = held; gapCard = latestGateResult(results)?.gapCard; continue; }
-    const need = held.length ? {} : await rowNeed(decisions, layer, io);
-    if (need) lower.push({ layer, gaps: held, ...need });
+    const need = held.length ? {} : await rowNeed(layer, io, { events, decisions });
+    if (need) lower.unshift({ layer, gaps: held, ...need });
   }
   return { layers, top, gaps, lower, ungated, ...gapCard ? { gapCard } : {} };
 }
@@ -218,9 +253,11 @@ export const isExempt = (repository: string, exempt: string[]) => {
   return exempt.some((entry) => entry === slug || (entry.endsWith("/*") && slug.startsWith(entry.slice(0, -1))));
 };
 
-export const githubApi = (env: Env, signal?: AbortSignal) => async (path: string): Promise<unknown> => {
+export type GithubApi = (path: string, fields?: Record<string, string | number>) => Promise<unknown>;
+
+export const githubApi = (env: Env, signal?: AbortSignal): GithubApi => async (path, fields = {}) => {
   if (signal?.aborted) throw new Error(`the read of ${path} was stopped`);
-  const child = Bun.spawn(["gh", "api", "-i", path], { stdout: "pipe", stderr: "pipe", timeout: 8_000, env: { ...process.env, ...env, GH_PAGER: "cat" } });
+  const child = Bun.spawn(["gh", "api", "-i", path, ...Object.entries(fields).flatMap(([key, value]) => [typeof value === "number" ? "-F" : "-f", `${key}=${value}`])], { stdout: "pipe", stderr: "pipe", timeout: 8_000, env: { ...process.env, ...env, GH_PAGER: "cat" } });
   const stop = () => child.kill();
   signal?.addEventListener("abort", stop, { once: true });
   try {
@@ -232,20 +269,58 @@ export const githubApi = (env: Env, signal?: AbortSignal) => async (path: string
   } finally { signal?.removeEventListener("abort", stop); }
 };
 
-const fail = (why: string): never => { throw new Error(why); };
+const factsQuery = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+  headRefOid body reviewDecision
+  latestOpinionatedReviews(first: 100) { nodes { state author { login } } pageInfo { hasNextPage } }
+  userContentEdits(first: 100) { nodes { editedAt diff } }
+} } }`;
+type FactsAnswer = {
+  headRefOid: string; body: string; reviewDecision: string | null;
+  latestOpinionatedReviews: { nodes: { state: string; author: { login: string } | null }[]; pageInfo: { hasNextPage: boolean } };
+  userContentEdits: { nodes: { editedAt: string; diff: string | null }[] } | null;
+};
 
-export function githubGateIO(env: Env, read: ReadThreads, api: (path: string) => Promise<unknown>, ledger: () => Promise<LedgerEvent[]>, home: string): GateIO {
+async function prFacts(api: GithubApi, ref: PrRef): Promise<PrFacts> {
+  const [owner, name] = ref.repository.split("/") as [string, string];
+  const answer = await api("graphql", { query: factsQuery, owner, name, number: ref.pr }) as { data?: { repository?: { pullRequest?: FactsAnswer | null } | null } | null; errors?: unknown } | undefined;
+  const found = answer?.data?.repository?.pullRequest;
+  if (!found || answer.errors) return fail(`GitHub showed no reviews of ${refText(ref)}`);
+  if (found.latestOpinionatedReviews.pageInfo.hasNextPage) return fail(`${refText(ref)} has more reviews than one read shows`);
+  return {
+    head: found.headRefOid,
+    body: found.body,
+    edits: found.userContentEdits?.nodes.map(({ editedAt, diff }) => ({ at: editedAt, body: diff ?? "" })),
+    objections: found.latestOpinionatedReviews.nodes.filter(({ state }) => state === "CHANGES_REQUESTED").map(({ author }) => author?.login ?? "a reviewer"),
+    review: found.reviewDecision ?? undefined,
+  };
+}
+
+const fail = (why: string): never => { throw new Error(why); };
+const checksMs = 8_000;
+
+export function once<K extends number | string, R>(read: (repository: string, pr: K) => Promise<R>) {
+  const reads = new Map<string, Promise<R>>();
+  return (repository: string, pr: K) => {
+    const key = `${repository.toLowerCase()}#${pr}`;
+    if (!reads.has(key)) reads.set(key, read(repository, pr));
+    return reads.get(key)!;
+  };
+}
+
+export function githubGateIO(env: Env, read: ReadThreads, api: GithubApi, ledger: () => Promise<LedgerEvent[]>, home: string, words: (since: string) => ThreadWords = (since) => t3ThreadWords(home, false, since)): GateIO {
   const thread = env.T3CODE_THREAD_ID || undefined;
   const threads = rememberingThreads(read);
   let slack: Promise<boolean> | undefined;
   let selected: Promise<ThreadMode> | undefined;
   let own: Promise<ResolvedMode | undefined> | undefined;
   let login: Promise<unknown> | undefined;
+  const checks = new Map<string, CiResult>();
+  let history: { since: string; words: Promise<ThreadWord[]> } | undefined;
   return {
-    pull: async (repository, pr) => {
-      const pull = await api(`repos/${repository}/pulls/${pr}`) as { head: { sha: string; ref: string }; base: { ref: string; repo: { default_branch: string; full_name?: string } }; state: string; user?: { login?: string }; labels?: { name?: string }[] } | undefined;
-      return pull && { head: pull.head.sha, base: pull.base.ref, defaultBranch: pull.base.repo.default_branch, open: pull.state === "open", author: pull.user?.login, labels: (pull.labels ?? []).flatMap((label) => label.name ?? []), branch: pull.head.ref, repository: pull.base.repo.full_name };
-    },
+    pull: once(async (repository, pr: number) => {
+      const pull = await api(`repos/${repository}/pulls/${pr}`) as { head: { sha: string; ref: string }; base: { ref: string; repo: { default_branch: string; full_name?: string } }; state: string; created_at?: string; user?: { login?: string }; labels?: { name?: string }[] } | undefined;
+      return pull && { head: pull.head.sha, base: pull.base.ref, defaultBranch: pull.base.repo.default_branch, open: pull.state === "open", author: pull.user?.login, labels: (pull.labels ?? []).flatMap((label) => label.name ?? []), branch: pull.head.ref, repository: pull.base.repo.full_name, createdAt: pull.created_at };
+    }),
     pullFor: async (repository, branch) => {
       const head = `head=${repository.split("/")[0]}:${encodeURIComponent(branch)}`;
       const list = async (query: string) => await api(`repos/${repository}/pulls?${query}&${head}`) as { number: number }[] | undefined ?? fail(`GitHub showed no pull request list for the branch ${branch} in ${repository}`);
@@ -266,6 +341,19 @@ export function githubGateIO(env: Env, read: ReadThreads, api: (path: string) =>
       repository: threadMode(undefined, { events }).of(repository),
     }),
     login: async () => (await (login ??= api("user")) as { login?: string } | undefined)?.login,
+    typed: (since) => {
+      if (!history || since < history.since) history = { since, words: thread ? words(since)(thread) : Promise.resolve([]) };
+      return history.words;
+    },
+    facts: once((repository, pr: number) => prFacts(api, { repository, pr })),
+    checks: ({ repository, pr, head }, pull) => {
+      const key = `${repository}#${pr}@${head}`;
+      const now = new Date();
+      const read = () => ({ title: "", body: "", draft: false, state: "open" as const, head, base: pull.base, baseSha: "", defaultBranch: pull.defaultBranch, labels: pull.labels ?? [] });
+      const known = checks.get(key) ?? ciOf(home, { repository, pr, commit: head }, runIn("/", { ...process.env, ...env, GH_PAGER: "cat" }, now.getTime() + checksMs), now, env, read, true);
+      checks.set(key, known);
+      return known;
+    },
     thread,
   };
 }
@@ -292,15 +380,15 @@ export async function mergeQuestionLines(ref: PrRef, seed: Pull, given: GateIO, 
   const { top, gaps, lower } = layered;
   const ungated = layered.ungated.filter((layer) => !open || layer.pr !== top.pr);
   if (ungated.length) return [`merge question: not yet: hedge proof gate has not passed at the head of ${ungated.map(layerName).join(", ")}. Run ${ungated.map((layer) => `\`${gateCommand(layer)}\``).join(", ")} until it exits 0, then run this gate again`];
-  const need = await directNeed(top, seed, io, events, decisions);
+  const need = await directNeed(top, seed, io, { events, decisions });
   if (need.card && need.why === "unread-hold") return [`merge question: cannot be asked yet: "${keepOpenChoice}" (${need.hold}) holds ${layerName(top)} with a time the merge hook cannot read, so the hook refuses its merge after every "${mergeCardChoice}" answer, newer ones too. Fix that time in the decision ledger, then run the gate again`];
   const topNeedsCard = !!open || need.card || gaps.length > 0;
   if (!topNeedsCard && !lower.length) return [];
   const long = tooLongLayer(decisions, layered, io.thread);
   if (long) return [`merge question: cannot be asked yet: the exact question for ${layerName(long.layer)} is ${exactQuestion(decisions, long).length} characters, and T3 keeps ${answeredCap}, so the recorded answer would not name every held decision. Clear some held decisions with a gate pass that does not rely on them, then run the gate again`];
-  const kept = lower.toReversed().flatMap(({ layer }) => {
-    const hold = keptOpen(decisions, layer, io.thread);
-    return hold ? [`${layerName(layer)} is held by "${keepOpenChoice}" (${hold}): ask what should change before you ask its card again`] : [];
+  const kept = lower.toReversed().flatMap((held) => {
+    const hold = keptOpen(decisions, held.layer, io.thread);
+    return hold ? [`${layerName(held.layer)} is held by "${keepOpenChoice}" (${hold}): ask what should change before you ask its card again. When nothing should, ask "${exactQuestion(decisions, held)}" and record the answer with ${recordCommand(held.layer)}`] : [];
   });
   if (kept.length) return [`merge question: not yet: ${kept.join("; ")}. Then run this gate again`];
   const rows = cardRows(decisions, lower.toReversed());
@@ -318,6 +406,6 @@ export async function mergeQuestionLines(ref: PrRef, seed: Pull, given: GateIO, 
   return [
     ...rows.length ? [`merge questions (${threadLabel(io.thread)}): ask ${stackCard([...rows, ...topNeedsCard ? cardRows(decisions, [{ layer: top, gaps }]) : []])}`]
       : [`merge question (${threadLabel(io.thread)}): ${exactQuestion(decisions, { layer: top, gaps })}`],
-    ...hold ? [`merge hold: "${keepOpenChoice}" holds ${layerName(top)} (${hold}): only a newer "${mergeCardChoice}" answer to this exact card, asked in this thread, lifts it, in mode full too`] : [],
+    ...hold ? [`merge hold: "${keepOpenChoice}" holds ${layerName(top)} (${hold}): ask what should change before you ask its card again. Only a newer "${mergeCardChoice}" answer to this exact card, asked in this thread, lifts it, in mode full too`] : [],
   ];
 }

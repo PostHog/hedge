@@ -1,0 +1,58 @@
+{
+  "edited": {
+    "data": {
+      "repository": {
+        "pullRequest": {
+          "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "body": "## Merge Danger\n\n<!-- merge-risk -->\n**Merge risk: medium**\n\n**Tier:** critical (e: who may approve a merge)\n<!-- /merge-risk -->",
+          "reviewDecision": "REVIEW_REQUIRED",
+          "latestOpinionatedReviews": {
+            "nodes": [],
+            "pageInfo": {
+              "hasNextPage": false
+            }
+          },
+          "userContentEdits": {
+            "nodes": [
+              {
+                "editedAt": "2026-12-22T09:36:26Z",
+                "diff": "## Merge Danger\n\n<!-- merge-risk -->\n**Merge risk: medium**\n\n**Tier:** critical (e: who may approve a merge)\n<!-- /merge-risk -->"
+              },
+              {
+                "editedAt": "2026-12-22T08:53:40Z",
+                "diff": "## Merge Danger\n\n<!-- merge-risk -->\n**Merge risk: medium**\n\n**Tier:** non-critical\n<!-- /merge-risk -->"
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "neverEdited": {
+    "data": {
+      "repository": {
+        "pullRequest": {
+          "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "body": "## Problem",
+          "reviewDecision": "APPROVED",
+          "latestOpinionatedReviews": {
+            "nodes": [
+              {
+                "state": "APPROVED",
+                "author": {
+                  "login": "a-reviewer"
+                }
+              }
+            ],
+            "pageInfo": {
+              "hasNextPage": false
+            }
+          },
+          "userContentEdits": {
+            "nodes": []
+          }
+        }
+      }
+    }
+  }
+}

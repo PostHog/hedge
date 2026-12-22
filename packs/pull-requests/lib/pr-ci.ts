@@ -5,9 +5,9 @@ import type { CiResult, ProofIdentity } from "./proof.ts";
 
 export type Run = (command: string[]) => { code: number; stdout: string; stderr: string };
 
-export const runIn = (cwd: string, env: Record<string, string | undefined>): Run => (command) => {
+export const runIn = (cwd: string, env: Record<string, string | undefined>, until?: number): Run => (command) => {
   try {
-    const child = Bun.spawnSync(command, { cwd, env: env as Record<string, string>, stdout: "pipe", stderr: "pipe" });
+    const child = Bun.spawnSync(command, { cwd, env: env as Record<string, string>, stdout: "pipe", stderr: "pipe", ...until === undefined ? {} : { timeout: Math.max(1, until - Date.now()) } });
     return { code: child.exitCode ?? 1, stdout: child.stdout.toString(), stderr: child.stderr.toString() };
   } catch (error) {
     return { code: 127, stdout: "", stderr: `${command[0]}: ${(error as Error).message}` };
@@ -303,7 +303,7 @@ export function ciOf(home: string, identity: ProofIdentity, run: Run, now: Date,
   try {
     const pr = read();
     if (skipsCi(pr)) return skippedCi;
-    const fresh = pr.mergedAt !== undefined;
+    const fresh = readOnly || pr.mergedAt !== undefined;
     let required = requiredChecks(home, identity.repository, pr.base, run, now, fresh, readOnly);
     const stacked = !required.length && pr.defaultBranch !== undefined && pr.defaultBranch !== pr.base;
     if (stacked) required = requiredChecks(home, identity.repository, pr.defaultBranch!, run, now, fresh, readOnly);
