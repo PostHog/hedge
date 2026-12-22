@@ -127,6 +127,11 @@ export const isListed = (repository: string, io: GateIO) => isExempt(repository,
 export const answerNeed = (decisions: DecisionState[], layer: Layer, thread: string | undefined): AnswerNeed =>
   unanswered(decisions, layer, (decision) => overrideAt(decision, layer) || (thread !== undefined && mergeCardAt(decision, layer) && askedIn(decision, thread)));
 
+export const cardNeed = (decisions: DecisionState[], layer: Layer, thread: string | undefined) => unanswered(decisions, layer, (decision) => mergeCardAt(decision, layer) && askedIn(decision, thread));
+
+export const needsRow = async (decisions: DecisionState[], layer: Layer, io: GateIO) => (isListed(layer.repository, io) && answerNeed(decisions, layer, io.thread).card)
+  || (await io.fromSlack?.() === true && cardNeed(decisions, layer, io.thread).card);
+
 export type DirectNeed =
   | AnswerNeed
   | { card: true; why: "dream" }
@@ -138,7 +143,7 @@ export async function directNeed(layer: Layer, pull: Pull, io: GateIO, events: L
     const listed = answerNeed(decisions, layer, io.thread);
     if (listed.card) return listed;
   }
-  const need = unanswered(decisions, layer, (decision) => mergeCardAt(decision, layer) && askedIn(decision, io.thread));
+  const need = cardNeed(decisions, layer, io.thread);
   if (!need.card || need.why !== "unanswered") return need;
   if (await io.fromSlack?.()) return { card: true, why: "slack" };
   const grants = await io.grants?.(layer.repository, events) ?? { repository: noGrant };
@@ -155,7 +160,7 @@ export async function directNeed(layer: Layer, pull: Pull, io: GateIO, events: L
 export const gateCommand = ({ repository, pr, head }: Layer) => `hedge proof gate --repo ${repository} --pr ${pr} --commit ${head}`;
 export const fits = (question: string) => question.length < answeredCap;
 
-export type CardLayers = { top: Layer; gaps: string[]; lower: HeldLayer[]; ungated: Layer[]; gapCard?: string[] };
+export type CardLayers = { layers: Layer[]; top: Layer; gaps: string[]; lower: HeldLayer[]; ungated: Layer[]; gapCard?: string[] };
 
 export async function cardLayers(ref: PrRef, io: GateIO, events: LedgerEvent[], decisions: DecisionState[], skips: (repository: string) => boolean): Promise<CardLayers> {
   const layers = await layersOf({ ...ref, via: "merge card" }, io);
@@ -172,9 +177,9 @@ export async function cardLayers(ref: PrRef, io: GateIO, events: LedgerEvent[], 
     const scans = !skipped || decisions.some((decision) => agentGap(decision) && inRepository(decision, layer.repository));
     const held = mode === "full" || !scans ? [] : heldGaps(results, decisions, layer, io.thread);
     if (layer.pr === top.pr) { gaps = held; gapCard = latestGateResult(results)?.gapCard; }
-    else if (held.length || (isListed(layer.repository, io) && answerNeed(decisions, layer, io.thread).card)) lower.push({ layer, gaps: held });
+    else if (held.length || await needsRow(decisions, layer, io)) lower.push({ layer, gaps: held });
   }
-  return { top, gaps, lower, ungated, ...gapCard ? { gapCard } : {} };
+  return { layers, top, gaps, lower, ungated, ...gapCard ? { gapCard } : {} };
 }
 
 export const exactQuestion = (decisions: DecisionState[], { layer, gaps }: HeldLayer, gapRefs?: string[]) => mergePrompt(layer, layer.head, gaps.map((id) => heldName(decisions, id)), gapRefs);
@@ -263,7 +268,14 @@ export function githubGateIO(env: Env, read: ReadThreads, api: (path: string) =>
 }
 
 const layerName = ({ repository, pr }: Layer) => `${repository}#${pr}`;
-const recordCommand = (layer: Layer) => `\`hedge decision record --mark 👤 --class merge --pr ${layerName(layer)} --condition '${layer.head}: merge card'\``;
+export const recordCommand = (layer: Layer) => `\`hedge decision record --mark 👤 --class merge --pr ${layerName(layer)} --condition '${layer.head}: merge card'\``;
+
+export type CardRow = { layer: Layer; question: string };
+
+export const cardRows = (decisions: DecisionState[], held: HeldLayer[], gapRefs?: string[]): CardRow[] => held.map((one, at) => ({ layer: one.layer, question: exactQuestion(decisions, one, at === held.length - 1 ? gapRefs : undefined) }));
+
+export const stackCard = (rows: CardRow[]) => `one card with exactly these questions, lowest layer first, each with two single-select options, "${mergeCardChoice}" and "${keepOpenChoice}": ${rows.map(({ question }) => `"${question}"`).join(", ")}. `
+  + `Put any context in your message before the card. Record each answer, either one, in this thread with ${rows.map(({ layer }) => recordCommand(layer)).join(", ")}. When your question tool takes fewer questions, ask the lowest ones first, and the rest after you record those answers.`;
 const threadLabel = (thread: string | undefined) => thread ? `thread ${thread}` : "no thread: T3CODE_THREAD_ID is unset, and the merge hook refuses a merge without one";
 
 export type OpenGap = { kind: string; ref: string; reason: string };
@@ -283,12 +295,14 @@ export async function mergeQuestionLines(ref: PrRef, seed: Pull, given: GateIO, 
   if (!topNeedsCard && !lower.length) return [];
   const long = tooLongLayer(decisions, layered, io.thread);
   if (long) return [`merge question: cannot be asked yet: the exact question for ${layerName(long.layer)} is ${exactQuestion(decisions, long).length} characters, and T3 keeps ${answeredCap}, so the recorded answer would not name every held decision. Clear some held decisions with a gate pass that does not rely on them, then run the gate again`];
-  const lowerStep = (held: HeldLayer) => {
-    const kept = keptOpen(decisions, held.layer, io.thread);
-    return kept ? `${layerName(held.layer)} is held by "${keepOpenChoice}" (${kept}): ask what should change before you ask its card again` : `ask "${exactQuestion(decisions, held)}" and record it with ${recordCommand(held.layer)}`;
-  };
+  const kept = lower.toReversed().flatMap(({ layer }) => {
+    const hold = keptOpen(decisions, layer, io.thread);
+    return hold ? [`${layerName(layer)} is held by "${keepOpenChoice}" (${hold}): ask what should change before you ask its card again`] : [];
+  });
+  if (kept.length) return [`merge question: not yet: ${kept.join("; ")}. Then run this gate again`];
+  const rows = cardRows(decisions, lower.toReversed());
   if (open) {
-    if (lower.length) return [`merge question: first handle the lower layers, then run this gate again: ${lower.toReversed().map(lowerStep).join("; ")}`];
+    if (rows.length) return [`merge question: first ask ${stackCard(rows)} Then run this gate again`];
     const refs = open.map((gap) => gap.ref);
     if (refs.join() !== layered.gapCard?.join()) return ["merge question: the latest gate changed. Run this gate again."];
     const question = exactQuestion(decisions, { layer: top, gaps }, refs);
@@ -299,8 +313,8 @@ export async function mergeQuestionLines(ref: PrRef, seed: Pull, given: GateIO, 
   }
   const hold = need.card && need.why === "kept" ? need.hold : undefined;
   return [
-    ...lower.length ? [`merge question: first ask the card of each lower layer that needs one, alone, and record its answer${topNeedsCard ? " before you ask this one" : ""}: ${lower.toReversed().map(lowerStep).join("; ")}`] : [],
-    ...topNeedsCard ? [`merge question (${threadLabel(io.thread)}): ${exactQuestion(decisions, { layer: top, gaps })}`] : [],
+    ...rows.length ? [`merge questions (${threadLabel(io.thread)}): ask ${stackCard([...rows, ...topNeedsCard ? cardRows(decisions, [{ layer: top, gaps }]) : []])}`]
+      : [`merge question (${threadLabel(io.thread)}): ${exactQuestion(decisions, { layer: top, gaps })}`],
     ...hold ? [`merge hold: "${keepOpenChoice}" holds ${layerName(top)} (${hold}): only a newer "${mergeCardChoice}" answer to this exact card, asked in this thread, lifts it, in mode full too`] : [],
   ];
 }

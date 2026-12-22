@@ -5,7 +5,7 @@ import { recordSlackStart } from "../../base/lib/slack-started.ts";
 import type { ShellThread } from "../../base/lib/t3/index.ts";
 import { startT3Stub } from "../../../src/integrations/t3/testing.ts";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
-import { fold, ledgerPath, localLedger, sameThread, type LedgerEvent, type ModeGrant, type RepoGrant } from "./decision-ledger.ts";
+import { fold, ledgerPath, localLedger, mergeCardQuestion, sameThread, type LedgerEvent, type ModeGrant, type RepoGrant } from "./decision-ledger.ts";
 import { modeCommand } from "./mode-cli.ts";
 import { modeQuestion, type Mode } from "./mode.ts";
 import type { ThreadWord } from "./proof-answers.ts";
@@ -103,7 +103,7 @@ type At = Awaited<ReturnType<typeof machine>>;
 
 const unreadText = (repositories: string, why = "EISDIR: illegal operation on a directory, read") => `Hedge blocked this merge: the decision ledger could not be read (${why}), so no gate pass counts, and the merge gate cannot tell whether an agent accepted a proof gap in ${repositories} itself, and such a gap holds a merge until the person's word. Try again when the ledger can be read.`;
 
-const heldAt = (target: Target, head: string) => heldText(`${layer(target, head)} (🤖 d-agent-${target.pr} for live-run)`);
+const heldAt = (target: Target, head: string) => heldText(target, head, `d-agent-${target.pr} for live-run`);
 const merge = (target: Target) => `gh pr comment ${target.pr} --repo ${target.repository} --body '/trunk merge'`;
 
 async function hookSays({ pr, head, threads }: At, command = merge(product)) {
@@ -317,7 +317,9 @@ describe("the merge hook resolves a mode for each repository of one call", () =>
 
   test("two repositories in mode auto each hold their gap, in the order the call names them", async () => {
     const at = await machine(holding("auto", "auto"));
-    expect(await hookSays(at, `${merge(tools)} && ${merge(product)}`)).toBe(heldText(`${layer(tools, at.head)} (🤖 d-agent-7 for live-run); ${layer(product, at.head)} (🤖 d-agent-42 for live-run)`));
+    const said = await hookSays(at, `${merge(tools)} && ${merge(product)}`);
+    expect(said).toContain(`${layer(tools, at.head)} (🤖 d-agent-7 for live-run); ${layer(product, at.head)} (🤖 d-agent-42 for live-run)`);
+    expect(said).toContain(`"${mergeCardQuestion(tools, at.head, ["d-agent-7 for live-run"])}", "${mergeCardQuestion(product, at.head, ["d-agent-42 for live-run"])}"`);
   });
 
   test("a missing pass in one repository wins over a held gap in the other", async () => {

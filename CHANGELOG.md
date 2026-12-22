@@ -6,6 +6,17 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### One merge card for a whole stack
+
+- One question card can hold the merge question of every pull request of a
+  stack that needs your answer, lowest first. `hedge proof gate` prints the
+  card, and the merge hook's refusal names the same questions. Each answer
+  still counts only for its own pull request and head. A card with a
+  reversed, missing, repeated or outdated question is refused before you see
+  it.
+- The hook refuses a merge card on Codex's `request_user_input_async`, since
+  its answer arrives as a message that Hedge does not count.
+
 ### Repositories where every merge needs your answer
 
 - `guards.merge-word-repos` lists repositories, as `owner/name` or `owner/*`,

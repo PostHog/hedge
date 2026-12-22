@@ -140,7 +140,7 @@ describe("the Base pack", () => {
 
   const plannedMatchers = {
     claude: "^(Bash|Read|Grep|Glob|Agent|Task|AskUserQuestion|Write|Edit|MultiEdit|NotebookEdit|mcp__.*)$",
-    codex: "^(Bash|exec_command|shell|shell_command|local_shell|request_user_input|apply_patch|mcp__.*)$",
+    codex: "^(Bash|exec_command|shell|shell_command|local_shell|request_user_input|request_user_input_async|apply_patch|mcp__.*)$",
   };
 
   test.each(["claude", "codex"] as const)("plans every %s PreToolUse hook group with the matcher that names the shell, file-read, file-edit, agent, question, and MCP tools", (provider) => {

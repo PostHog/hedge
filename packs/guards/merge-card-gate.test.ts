@@ -7,7 +7,9 @@ import type { Mode } from "../pull-requests/lib/mode.ts";
 import { tempDirs } from "../../src/testing/git.ts";
 import { recordSlackStart } from "../base/lib/slack-started.ts";
 import { cardLog, hook, mergeCardGate, mergeGate, slackMergeGate } from "./hooks/merge-gate.ts";
-import type { GateIO, IntentIO, Pull } from "./lib/merge-gate.ts";
+import type { GateIO, IntentIO, Pull, ToolCall } from "./lib/merge-gate.ts";
+import asyncEvent from "./fixtures/codex-async-question.json";
+import { roundQuestion } from "../pull-requests/lib/proof.ts";
 import type { ThreadWord } from "../pull-requests/lib/proof-answers.ts";
 
 const temp = tempDirs();
@@ -24,19 +26,19 @@ const gap = (id = "d-agent", pr = 9): LedgerEvent => ({ type: "decide", decision
 const pass = (id = "d-agent", pr = 9, commit = head, base = "main"): LedgerEvent => ({ type: "gate", engineVersion: "gate-v1", base, repository: "example/product", pr, commit, passed: true, machine: "box-2", at: "2026-11-16T09:00:00Z", agentGaps: [id], seenGaps: [id] });
 const card = (question: string, answer = "Merge"): LedgerEvent => ({ type: "decide", decision: { id: "c-card", at: "2026-11-16T10:00:00Z", class: "merge", mark: "👤", question, answer, scope: { prs: ["example/product#9"], condition: `${head}: merge card` }, where: { thread, message: "m-card", machine: "hub" } } });
 
-type Setup = { ledger?: LedgerEvent[]; pulls?: Record<number, Pull>; mode?: Mode; hubDown?: boolean; hang?: boolean; exempt?: string; words?: ThreadWord[] };
+type Setup = { ledger?: LedgerEvent[]; pulls?: Record<number, Pull>; mode?: Mode; hubDown?: boolean; hang?: boolean; exempt?: string; listed?: string; words?: ThreadWord[] };
 const top: Pull = { head, base: "main", defaultBranch: "main", open: true };
 
 function where(setup: Setup = {}) {
   const home = temp.make("merge-card-");
   mkdirSync(join(home, ".local/state/hedge"), { recursive: true });
-  writeFileSync(join(home, ".local/state/hedge/settings.json"), JSON.stringify({ "guards.person": "the user", "guards.merge-gate-exempt": setup.exempt ?? "" }));
+  writeFileSync(join(home, ".local/state/hedge/settings.json"), JSON.stringify({ "guards.person": "the user", "guards.merge-gate-exempt": setup.exempt ?? "", "guards.merge-word-repos": setup.listed ?? "" }));
   const written = setup.ledger ?? [gap(), pass()];
   writeFileSync(ledgerPath(home), written.map((event) => `${JSON.stringify(event)}\n`).join(""));
   const pulls = setup.pulls ?? { 9: top };
   const never = new Promise<never>(() => {});
   const gate: GateIO = {
-    pull: async (_repository, pr) => setup.hang ? never : pulls[pr],
+    pull: async (_repository, pr) => setup.hang ? never : pulls[pr] && { repository: "example/product", ...pulls[pr] },
     pullFor: async (_repository, branch) => Number(Object.entries(pulls).find(([, pull]) => pull.branch === branch)?.[0]) || undefined,
     isIssue: async () => false,
     ledger: async () => { if (setup.hubDown) throw new Error("the hub did not answer"); const read = await localLedger(home).read(); expect(read).toEqual(written); return read; },
@@ -48,7 +50,7 @@ function where(setup: Setup = {}) {
 }
 
 const ask = (question: string, choices = options, tool = "AskUserQuestion", extra: Record<string, unknown> = {}) => ({ tool_name: tool, tool_input: { questions: [{ question, header: "Merge", options: choices, multiSelect: false, ...extra }] } });
-const reason = async (call: ReturnType<typeof ask>, setup?: Setup | ReturnType<typeof where>) => {
+const reason = async (call: ToolCall, setup?: Setup | ReturnType<typeof where>) => {
   const at = setup && "home" in setup ? setup : where(setup);
   return (await mergeCardGate(call, at))?.hookSpecificOutput.permissionDecisionReason;
 };
@@ -87,7 +89,7 @@ test("a card that names no PR is refused with the template, and other questions 
 
 test("each question in the call is checked, so a second card in the wrong words is refused", async () => {
   const call = { tool_name: "AskUserQuestion", tool_input: { questions: [{ question: "Which color?", header: "Color", options: [{ label: "Red", description: "x" }, { label: "Blue", description: "y" }], multiSelect: false }, { question: `Merge example/product#9 at ${head}?`, header: "Merge", options, multiSelect: false }] } };
-  expect(await reason(call as ReturnType<typeof ask>)).toContain(`Ask exactly the question "${exact}"`);
+  expect(await reason(call)).toContain(`Ask exactly the question "${exact}"`);
 });
 
 test("before a gate pass at the head the card is refused, and says to run the gate, since the held decisions are not known yet", async () => {
@@ -107,22 +109,134 @@ const stacked = { pulls: { 9: { ...top, base: "lower" }, 8: { head: lowerHead, b
 const claudeCall = (questions: string[]) => ({ tool_name: "AskUserQuestion", tool_input: { questions: questions.map((question, at) => ({ question, header: `Merge ${at + 1}`, options, multiSelect: false })) } });
 const codexCall = (questions: string[]) => ({ tool_name: "request_user_input", tool_input: { questions: questions.map((question, at) => ({ id: `merge_${at + 1}`, header: "Merge", question, options })) } });
 
-test("on a stack, a card goes out only once each lower layer that holds a gap has its own card recorded", async () => {
-  const lowerCard = `ask "${lowerExact}" and record it with \`hedge decision record --mark 👤 --class merge --pr example/product#8 --condition '${lowerHead}: merge card'\``;
-  expect(await reason(ask(`Merge example/product#9 at ${head}?`), stacked)).toContain(`Each lower layer that holds a gap needs its own card, asked alone and recorded before this one: ${lowerCard}`);
-  expect(await reason(ask(exact), stacked)).toContain(`the card for example/product#9 is right, but the merge hook also holds a lower layer`);
-  expect(await reason(claudeCall([exact, lowerExact]) as ReturnType<typeof ask>, stacked)).toContain("asked alone and recorded before this one");
-  expect(await reason(ask(lowerExact), stacked)).toBeUndefined();
-  const lowerMerged: LedgerEvent = { type: "decide", decision: { id: "c-low", at: "2026-11-16T10:00:00Z", class: "merge", mark: "👤", question: lowerExact, answer: "Merge", scope: { prs: ["example/product#8"], condition: `${lowerHead}: merge card` }, where: { thread, message: "m-low", machine: "hub" } } };
-  expect(await reason(ask(exact), { ...stacked, ledger: [...stacked.ledger, lowerMerged] })).toBeUndefined();
-  const lowerKept: LedgerEvent = { type: "decide", decision: { id: "c-keep", at: "2026-11-16T10:00:00Z", class: "merge", mark: "👤", question: lowerExact, answer: "Keep it open", scope: { prs: ["example/product#8"], condition: `${lowerHead}: merge card` }, where: { thread, message: "m-keep", machine: "hub" } } };
-  const kept = await reason(ask(exact), { ...stacked, ledger: [...stacked.ledger, lowerKept] });
-  expect(kept).toContain(`example/product#8 is held by the user's "Keep it open" (c-keep): ask the user what should change before you ask its card again`);
-  expect(kept).not.toContain(lowerExact);
-  const bottomHead = "d".repeat(40);
-  const three = { pulls: { ...stacked.pulls, 8: { ...stacked.pulls[8], base: "bottom" }, 7: { head: bottomHead, base: "main", defaultBranch: "main", open: true, branch: "bottom" } }, ledger: [gap(), pass("d-agent", 9, head, "lower"), gap("d-low", 8), pass("d-low", 8, lowerHead, "bottom"), gap("d-bottom", 7), pass("d-bottom", 7, bottomHead)] };
-  const order = (await reason(ask(exact), three))!;
-  expect(order.indexOf("example/product#7")).toBeLessThan(order.indexOf("example/product#8"));
+const bottomHead = "d".repeat(40);
+const bottomExact = mergeCardQuestion({ repository: "example/product", pr: 7 }, bottomHead, ["d-bottom for live-run"]);
+const three = { pulls: { ...stacked.pulls, 8: { ...stacked.pulls[8], base: "bottom" }, 7: { head: bottomHead, base: "main", defaultBranch: "main", open: true, branch: "bottom" } }, ledger: [gap(), pass("d-agent", 9, head, "lower"), gap("d-low", 8), pass("d-low", 8, lowerHead, "bottom"), gap("d-bottom", 7), pass("d-bottom", 7, bottomHead)] };
+const lowerAnswer = (answer: string): LedgerEvent => ({ type: "decide", decision: { id: `c-low-${answer.length}`, at: "2026-11-16T10:00:00Z", class: "merge", mark: "👤", question: lowerExact, answer, scope: { prs: ["example/product#8"], condition: `${lowerHead}: merge card` }, where: { thread, message: "m-low", machine: "hub" } } });
+const several = (questions: string[], setup: Setup) => reason(claudeCall(questions), setup);
+const inOrder = (questions: string[]) => `Ask one card with exactly these questions, lowest layer first, each with two single-select options, "Merge" and "Keep it open": ${questions.map((question) => `"${question}"`).join(", ")}.`;
+
+test("one card holds the merge question of every layer that needs one, lowest first, and each answer counts only for its own PR", async () => {
+  expect(await several([lowerExact, exact], stacked)).toBeUndefined();
+  expect(await several([bottomExact, lowerExact, exact], three)).toBeUndefined();
+  expect(await reason(codexCall([lowerExact, exact]), stacked)).toBeUndefined();
+  const stackMerges = async (ledger: LedgerEvent[]) => !(await mergeGate({ tool_name: "Bash", tool_input: { command: enqueue.tool_input.command }, cwd: "/" }, { ...where({ ...stacked, ledger: [...stacked.ledger, ...ledger] }), intent }));
+  expect(await stackMerges([lowerAnswer("Merge"), card(exact)])).toBe(true);
+  expect(await stackMerges([lowerAnswer("Merge")])).toBe(false);
+  expect(await stackMerges([card(exact)])).toBe(false);
+  expect(await stackMerges([lowerAnswer("Keep it open"), card(exact)])).toBe(false);
+});
+
+test("a stack card with a reversed, omitted, repeated or stale row is refused with the exact questions to ask", async () => {
+  const stale = mergeCardQuestion({ repository: "example/product", pr: 8 }, "c".repeat(40), ["d-low for live-run"]);
+  for (const rows of [[exact], [exact, lowerExact], [stale, exact], [exact, lowerExact, exact], [lowerExact, `Merge example/product#9 at ${head}?`]]) {
+    const refused = await several(rows, stacked);
+    expect(refused).toContain(inOrder([lowerExact, exact]));
+    expect(refused).toContain(`--pr example/product#8 --condition '${lowerHead}: merge card'`);
+    expect(refused).toContain(`--pr example/product#9 --condition '${head}: merge card'`);
+  }
+  expect(await several([lowerExact, lowerExact], stacked)).toContain("asks about example/product#8 more than once");
+  const whole = [bottomExact, lowerExact, exact];
+  for (const rows of [[bottomExact, exact], [lowerExact, exact], [lowerExact, bottomExact, exact], [exact, lowerExact, bottomExact], [bottomExact, lowerExact, exact, exact], [bottomExact, lowerExact, exact, bottomExact]]) {
+    const refused = (await several(rows, three))!;
+    expect(refused).toContain(inOrder(whole));
+    expect(refused.match(/Ask one card with exactly these questions/g)?.length).toBe(1);
+  }
+  expect(await several([lowerExact, bottomExact], three)).toContain(inOrder([bottomExact, lowerExact]));
+});
+
+test("a stack can be asked in parts from the bottom, and an answered layer needs no second row", async () => {
+  expect(await several([bottomExact], three)).toBeUndefined();
+  expect(await several([bottomExact, lowerExact], three)).toBeUndefined();
+  expect(await reason(ask(exact), { ...stacked, ledger: [...stacked.ledger, lowerAnswer("Merge")] })).toBeUndefined();
+  expect(await reason(ask(exact), stacked)).toContain("When your question tool takes fewer questions, ask the lowest ones first, and the rest after you record those answers.");
+});
+
+test("a lower layer the user kept open asks for what should change, and only a row for it lets the card out", async () => {
+  const kept = { ...stacked, ledger: [...stacked.ledger, lowerAnswer("Keep it open")] };
+  const refused = await reason(ask(exact), kept);
+  expect(refused).toContain(`example/product#8 is held by the user's "Keep it open" (c-low-12): ask the user what should change before you ask its card again`);
+  expect(refused).not.toContain(lowerExact);
+  expect(await several([lowerExact, exact], kept)).toBeUndefined();
+});
+
+test("every refusal of the merge hook names the exact question of each layer that needs one, and the card hook takes that card", async () => {
+  const direct = `gh pr merge 9 --repo example/product --squash --match-head-commit ${head}`;
+  const plain = { ...stacked, ledger: [pass("x", 9, head, "lower"), pass("x", 8, lowerHead)].map((event) => ({ ...event, agentGaps: [], seenGaps: [] })) as LedgerEvent[] };
+  const plainRows = [mergeCardQuestion({ repository: "example/product", pr: 8 }, lowerHead), mergeCardQuestion(ref, head)];
+  const slack = (setup: Setup) => { const at = where(setup); return { ...at, gate: { ...at.gate, fromSlack: async () => true } }; };
+  const refused = async (command: string, at: ReturnType<typeof where>, check = mergeGate) => (await check({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { ...at, intent }))?.hookSpecificOutput.permissionDecisionReason;
+  for (const command of [enqueue.tool_input.command, direct]) {
+    expect(await refused(command, where(stacked))).toContain(inOrder([lowerExact, exact]));
+    expect(await refused(command, where({ ...stacked, ledger: [...stacked.ledger, lowerAnswer("Merge")] }))).toContain(`on a merge card with the question "${exact}"`);
+    expect(await refused(command, where({ ...stacked, listed: "example/*" }))).toContain(inOrder([lowerExact, exact]));
+    expect(await refused(command, slack(plain))).toContain(inOrder(plainRows));
+    expect(await refused(command, slack({ ...plain, mode: "full" }))).toContain(inOrder(plainRows));
+  }
+  expect(await reason(claudeCall(plainRows), slack(plain))).toBeUndefined();
+  const mixed = { ...stacked, ledger: [pass("d-agent", 9, head, "lower"), gap(), { ...pass("x", 8, lowerHead), agentGaps: [], seenGaps: [] } as LedgerEvent], listed: "example/*" };
+  expect(await refused(enqueue.tool_input.command, where(mixed))).toContain(inOrder([plainRows[0]!, exact]));
+});
+
+test("a refusal lists each layer once, lowest first, also when one command queues two PRs of the stack", async () => {
+  const both = `gh pr comment 8 --repo example/product --body '/trunk merge' && ${enqueue.tool_input.command}`;
+  for (const command of [enqueue.tool_input.command, both]) {
+    const refused = (await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { ...where(three), intent }))?.hookSpecificOutput.permissionDecisionReason;
+    expect(refused).toContain(inOrder([bottomExact, lowerExact, exact]));
+  }
+});
+
+test("one card may hold the questions of two unrelated stacks, in any letter case GitHub accepts", async () => {
+  const otherHead = "e".repeat(40);
+  const two = { pulls: { ...stacked.pulls, 5: { ...top, head: otherHead } }, ledger: [...stacked.ledger, gap("d-five", 5), pass("d-five", 5, otherHead)] };
+  const other = mergeCardQuestion({ repository: "example/product", pr: 5 }, otherHead, ["d-five for live-run"]);
+  expect(await several([other, lowerExact, exact.replaceAll("example/product", "Example/Product")], two)).toBeUndefined();
+  const refused = await several([other, exact], two);
+  expect(refused).toContain(inOrder([lowerExact, exact]));
+  expect(refused).not.toContain(other);
+});
+
+test("in an exempt repository the refusal names no gap whose decision was voided, with and without the full gate", async () => {
+  const voided: LedgerEvent = { type: "void", id: "d-agent", reason: "wrong PR", at: "2026-11-16T09:30:00Z" };
+  for (const [check, listed] of [[mergeGate, "example/*"], [slackMergeGate, ""]] as const) {
+    const at = where({ ledger: [gap(), pass(), voided], exempt: "example/*", listed });
+    const refused = (await check(enqueue, { ...at, gate: { ...at.gate, fromSlack: async () => true }, intent }))?.hookSpecificOutput.permissionDecisionReason;
+    expect(refused).toContain(`"${mergeCardQuestion(ref, head)}"`);
+  }
+});
+
+test("without the full gate, a Slack thread's direct merge needs the card of the PR it merges, not of the layers below it", async () => {
+  const at = where({ ...stacked, ledger: [card(mergeCardQuestion(ref, head))] });
+  expect(await slackMergeGate(direct, { ...at, gate: { ...at.gate, fromSlack: async () => true }, intent })).toBeUndefined();
+});
+
+test("the card with the gaps goes out only when no layer below its PR still waits for a gate pass", async () => {
+  const waiting = { ...pass("d-agent", 9, head, "lower"), passed: false, agentGaps: [], gapCard: ["live-run (0000000000000001)"] } as LedgerEvent;
+  const question = `${mergeCardQuestion(ref, head)} It accepts the live-run (0000000000000001) gap.`;
+  const lowerPass = { ...pass("x", 8, lowerHead), agentGaps: [], seenGaps: [] } as LedgerEvent;
+  expect(await reason(ask(question), { ...stacked, ledger: [waiting, lowerPass] })).toBeUndefined();
+  expect(await reason(ask(question), { ...stacked, ledger: [waiting] })).toContain("a lower layer is still blocked");
+});
+
+test("a layer needs its row for a listed repository or a Slack start too, not only for a held gap", async () => {
+  const plain = { ...stacked, ledger: [pass("x", 9, head, "lower"), pass("x", 8, lowerHead)].map((event) => ({ ...event, agentGaps: [], seenGaps: [] })) as LedgerEvent[], mode: "full" as const };
+  const rows = [mergeCardQuestion({ repository: "example/product", pr: 8 }, lowerHead), mergeCardQuestion(ref, head)];
+  expect(await reason(ask(rows[1]!), plain)).toBeUndefined();
+  const slack = where(plain);
+  for (const setup of [{ ...plain, words: undefined, listed: "example/*" }, { ...slack, gate: { ...slack.gate, fromSlack: async () => true } }]) {
+    expect(await reason(ask(rows[1]!), setup)).toContain(inOrder(rows));
+    expect(await reason(claudeCall(rows), setup)).toBeUndefined();
+  }
+  const refused = (await mergeGate({ tool_name: "Bash", tool_input: { command: enqueue.tool_input.command }, cwd: "/" }, { ...where({ ...plain, listed: "example/*" }), intent }))?.hookSpecificOutput.permissionDecisionReason;
+  expect(refused).toContain(inOrder(rows));
+});
+
+test("a card on Codex's async question tool is refused, since its answer arrives as a message that Hedge does not count", async () => {
+  const event = asyncEvent as { tool_name: string; tool_input: { questions: { title: string; options: string[] }[] } };
+  const titled = (title: string, choices = ["Merge", "Keep it open"]) => ({ ...event, tool_input: { questions: [{ title, options: choices }] } });
+  const answer = async (call: object) => (await hook("codex", async () => JSON.stringify(call), temp.make("async-"))).stdout;
+  expect(await answer(event)).toBe("");
+  for (const question of [exact, `${roundQuestion} example/product#9: why`]) expect(await answer(titled(question, question === exact ? undefined : ["Run one more round", "Stop here"]))).toContain("Ask it with request_user_input");
 });
 
 test("a card for a closed PR is refused, a PR GitHub does not show goes out unchecked, and a card that names several PRs gets the template", async () => {
@@ -176,10 +290,10 @@ test("a card goes out unchecked when the hub or GitHub does not answer in time, 
 
 test("when one card cannot be checked or stalls, a refusal of another card in the same call still stands, and nothing is logged as unchecked", async () => {
   const at = where({ hubDown: true });
-  expect(await reason(claudeCall([`Merge example/product#9 at ${head}?`, "Merge it now?"]) as ReturnType<typeof ask>, at)).toContain("its question names no PR");
+  expect(await reason(claudeCall([`Merge example/product#9 at ${head}?`, "Merge it now?"]), at)).toContain("its question names no PR");
   expect(existsSync(join(at.home, cardLog))).toBe(false);
   const stalled = where({ hang: true });
-  expect(await reason(claudeCall([`Merge example/product#9 at ${head}?`, "Merge it now?"]) as ReturnType<typeof ask>, { ...stalled, deadline: new Promise<void>((done) => setImmediate(done)) })).toContain("its question names no PR");
+  expect(await reason(claudeCall([`Merge example/product#9 at ${head}?`, "Merge it now?"]), { ...stalled, deadline: new Promise<void>((done) => setImmediate(done)) })).toContain("its question names no PR");
 });
 
 test("a card below T3's character cap goes out, and one at the cap is refused", async () => {

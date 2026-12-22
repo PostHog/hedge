@@ -139,7 +139,7 @@ test("a gate pass with a gap the agent accepted holds the merge, own tooling inc
     for (const exempt of ["", "example/*"]) {
       const refusal = (await mergeOn(exempt))?.hookSpecificOutput.permissionDecisionReason;
       expect(refusal).toMatch(new RegExp(`an agent accepted proof gaps of example/product#42 at ${head.slice(0, 12)} \\(🤖 d-[0-9a-f]+ for prod-shape\\) itself`));
-      expect(refusal).toContain("hedge decision record --mark 👤 --class merge --pr <owner/repo#n>");
+      expect(refusal).toContain(`hedge decision record --mark 👤 --class merge --pr example/product#42 --condition '${head}: merge card'`);
     }
     const bare = join(tmpdir(), `merge-card-bare-${process.pid}-${Date.now()}`);
     mkdirSync(join(bare, ".local/state/hedge"), { recursive: true });

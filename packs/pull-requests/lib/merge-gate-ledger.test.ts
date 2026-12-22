@@ -370,7 +370,7 @@ describe("a gate pass, an agent-accepted gap and an agent decision recorded unde
     await pr.hedge("gap", "--kind", "prod-shape", "--reason", reason);
     const id = await agentGapIn(pr, "prod-shape");
     expect((await pr.hedge("gate")).code).toBe(0);
-    const held = heldText(`${layer(product, head)} (🤖 ${id} for prod-shape)`);
+    const held = heldText(product, head, `${id} for prod-shape`);
     const missing = missingAt(product, head);
     expect(await everyCheck(pr, head)).toEqual({
       supervised: missing, auto: held, full: "merges",
@@ -385,7 +385,7 @@ describe("a gate pass, an agent-accepted gap and an agent decision recorded unde
     inMode(pr, "supervised");
     const gate = await pr.hedge("gate");
     expect(gate.code).toBe(0);
-    const held = heldText(`${layer(product, head)} (🤖 ${id} for prod-shape)`);
+    const held = heldText(product, head, `${id} for prod-shape`);
     expect(await everyCheck(pr, head)).toEqual({
       supervised: held, auto: held, full: "merges",
     });
@@ -396,7 +396,7 @@ describe("a gate pass, an agent-accepted gap and an agent decision recorded unde
     await pr.hedge("require", "--none", "--reason", "docs only");
     expect((await pr.hedge("gate")).code).toBe(0);
     const id = await agentGapIn(pr, "live-run");
-    const held = heldText(`${layer(product, head)} (🤖 ${id} for live-run)`);
+    const held = heldText(product, head, `${id} for live-run`);
     const missing = missingAt(product, head);
     expect(await everyCheck(pr, head)).toEqual({
       supervised: missing, auto: held, full: "merges",
