@@ -99,6 +99,7 @@ test.each(["café", "my project"])("collect preserves the index for %s and norma
   const base = { sessionId: "s-1", timestamp: "2026-11-05T03:00:00Z", cwd: join(peer, "dev", repo) };
   const read = { type: "tool_use", id: "read", name: "Read", input: { file_path: "~/.agents/memory/./MEMORY.md" } };
   writeHome(peer, { ".claude/projects/-app/s-1.jsonl": [
+    JSON.stringify({ type: "assistant", message: { content: "No timestamp yet" } }),
     JSON.stringify({ ...base, type: "user", message: { content: "Read the index" } }),
     JSON.stringify({ ...base, type: "assistant", message: { content: [read] } }),
   ].join("\n") });
@@ -116,12 +117,18 @@ test.each(["café", "my project"])("collect preserves the index for %s and norma
   expect(readFileSync(join(printed[0]!, "findings.md"), "utf8")).toContain(`Session: peer claude s-1 (${repo})`);
 });
 
-test("analysis escapes Markdown syntax in repository names", async () => {
-  const item = digest({ repo: "app [demo](url) <b> & *test*" });
+test("analysis renders repository names as text without links, mentions or formatting controls", async () => {
+  const item = digest({ repo: "app [demo](url) https://example.org @name \u202etest" });
   const { io: dream, printed } = io(hubHome(), { peers: () => ["peer"], onPeer: async () => ok(line(item)) });
   expect(await dreamCommand(["collect"], dream)).toBe(0);
   expect(await dreamCommand(["analyze", printed[0]!], dream)).toBe(0);
-  expect(readFileSync(join(printed[0]!, "findings.md"), "utf8")).toContain(String.raw`(app \[demo\]\(url\) &lt;b&gt; &amp; \*test\*)`);
+  const report = readFileSync(join(printed[0]!, "findings.md"), "utf8");
+  expect(report).toContain("Session: peer claude s-1 (app ");
+  expect(report).not.toContain("https://");
+  expect(report).not.toContain("@name");
+  expect(report).not.toContain("[demo](url)");
+  expect(report).not.toContain("\u202e");
+  expect(Bun.markdown.html(report)).toContain("Session: peer claude s-1 (app [demo](url) https://example.org @name �test)");
 });
 
 test("collect refuses paths outside memory and invalid index names", async () => {

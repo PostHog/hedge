@@ -319,9 +319,7 @@ function reachedLines(run: string): string[] {
 }
 
 function sourceText(value: string): string {
-  return value.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ")
-    .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
-    .replace(/[\\`*_~|\[\]()]/g, "\\$&");
+  return value.replace(/[^\p{L}\p{M}\p{N} -]/gu, (char) => /[\p{C}\p{Zl}\p{Zp}]/u.test(char) ? "�" : `&#${char.codePointAt(0)};`);
 }
 
 function report(run: string, all: Array<{ file: string; item: Digest }>, cut: number, failed: string[]): string {

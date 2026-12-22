@@ -221,7 +221,7 @@ export function localDigests(home: string, machine: string, since: number, env: 
   const cutoff = new Date(since).toISOString();
   const chosen = [...claude, ...codex].filter((digest) => belongsToDream(digest, home, env) === dreams);
   for (const item of chosen) {
-    item.entries = item.entries.filter((entry) => !entry.at || entry.at >= cutoff);
+    item.entries = item.entries.filter((entry) => entry.at >= cutoff);
     const shown = indexesShown(home, item.session);
     if (shown) item.indexesLoaded = shown;
   }
