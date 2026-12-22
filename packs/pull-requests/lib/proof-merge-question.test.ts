@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { mergeCardGate, mergeGate } from "../../guards/hooks/merge-gate.ts";
+import prFacts from "./fixtures/pr-facts.json";
 import { recordSlackStart } from "../../base/lib/slack-started.ts";
 import { ledgerPath, mergeCardQuestion, type LedgerEvent } from "./decision-ledger.ts";
 import { ownPull, checkout, cleanFixtures, graded, hubAt, inMode, inRepoMode, reviewHead, verdict, type Checkout } from "./proof-testing.ts";
@@ -379,4 +380,34 @@ test("under a mode full grant for the repository, a PR by the signed-in GitHub u
   const unread = await pr.hedge("gate");
   expect(unread.code).toBe(0);
   expect(afterCard(unread.output)).toEqual([`merge question (thread thread-1): ${mergeCardQuestion(ref, head)}`]);
+});
+
+test("a typed ship it takes the PRs it names off the merge question of a stack in a listed repository, until the user takes it back", async () => {
+  const { pr, head } = await withoutGaps();
+  pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "guards.merge-word-repos": "example/product" });
+  await stackOnLower(pr);
+  pr.timeline("2026-10-25T08:00:00Z");
+  pr.t3.threads = async () => [{ id: "thread-1", title: "thread-1", projectId: "product", status: "idle", pullRequests: [lower, ref].map(({ repository, pr: number }) => ({ repository, number, url: `https://github.com/${repository}/pull/${number}`, linkedAt: "2026-10-25T08:01:00Z" })) }];
+  writeFileSync(githubFile(pr, "facts"), JSON.stringify(prFacts.neverEdited));
+  lowerGatePass(pr, [], false);
+  const lines = async () => {
+    const gate = await pr.hedge("gate");
+    expect(gate.code).toBe(0);
+    return afterCard(gate.output);
+  };
+  const say = (text: string) => {
+    pr.clock.now = new Date(pr.clock.now.getTime() + 60_000);
+    pr.say(text);
+  };
+  const lowerExact = mergeCardQuestion(lower, lowerHead);
+  const topExact = mergeCardQuestion(ref, head);
+  expect(await lines()).toEqual([expect.stringContaining(`"${lowerExact}", "${topExact}".`)]);
+  say("ship it");
+  expect(await lines()).toEqual([expect.stringContaining(`"${lowerExact}", "${topExact}".`)]);
+  say("ship it example/product#41");
+  expect(await lines()).toEqual([`merge question (thread thread-1): ${topExact}`]);
+  say("ship it #42");
+  expect(await lines()).toEqual([]);
+  say("wait with #42");
+  expect(await lines()).toEqual([`merge question (thread thread-1): ${topExact}`]);
 });

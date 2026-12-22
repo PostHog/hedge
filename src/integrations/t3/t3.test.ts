@@ -275,6 +275,29 @@ test("the latest-word read stops paging back once a page holds a word it counts,
   expect(await read([typed("m3", "Stop here")], false)).toEqual({ texts: ["Start the lane", "Run another round", "Stop here"], reads: [`${path}/bounded`, `${path}/history?cursor=page-2`, `${path}/history?cursor=page-1`, `${path}/history?cursor=page-0`] });
 });
 
+test("a read since a time pages back until a page starts before it, and gives a typed message the time it was sent", async () => {
+  const item = (id: string, startedAt: string, fields: Partial<TurnItem["item"]> & { type: string }): TurnItem => ({ item: { id, messageId: id, startedAt, updatedAt: "2026-10-25T12:00:00Z", ...fields } });
+  const typed = (id: string, startedAt: string, createdBy = "user", creationSource = "web") => item(id, startedAt, { type: "user_message", createdBy, creationSource, text: id });
+  const history = [
+    [typed("first", "2026-10-25T07:00:00Z")],
+    [typed("before", "2026-10-25T08:00:00Z"), typed("at the time", "2026-10-25T09:00:00Z")],
+    [typed("an agent's", "2026-10-25T09:30:00Z", "agent", "mcp"), typed("after", "2026-10-25T10:00:00Z")],
+  ];
+  const latest = [typed("sent by T3", "2026-10-25T11:00:00Z", "user", "server"), typed("latest", "2026-10-25T11:30:00Z", "user", "mobile")];
+  const t3 = await stub({ shell: { projects: [], threads: [{ id: "mcp:thread-1", title: "Lane", projectId: "project", status: "idle" }] }, turnItems: { "mcp:thread-1": latest }, history: { "mcp:thread-1": history } });
+  const read = (since: string) => withT3Session((client) => readThreadWords(client, "thread-1", join(t3.home, ".t3", "userdata", "statev2.sqlite"), false, since), { home: t3.home });
+  const path = "/api/orchestration/threads/mcp%3Athread-1";
+
+  const words = await read("2026-10-25T09:00:00Z");
+
+  expect(words.map((word) => [word.text, word.sent])).toEqual([
+    ["before", "2026-10-25T08:00:00Z"], ["at the time", "2026-10-25T09:00:00Z"], ["after", "2026-10-25T10:00:00Z"], ["latest", "2026-10-25T11:30:00Z"],
+  ]);
+  expect(t3.httpReads).toEqual([`${path}/bounded`, `${path}/history?cursor=page-2`, `${path}/history?cursor=page-1`]);
+  expect((await read("2026-10-25T11:15:00Z")).map((word) => word.text)).toEqual(["latest"]);
+  expect((await read("2026-10-25T06:00:00Z")).map((word) => word.text)).toEqual(["first", "before", "at the time", "after", "latest"]);
+});
+
 test("question answers stored as option values resolve to their option labels while preserving free-text and label-only answers", async () => {
   const at = "2026-11-30T14:00:35Z";
   const t3 = await stub({

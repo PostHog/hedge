@@ -110,6 +110,7 @@ case "$*" in
     fi
     exit 0;;
   "api graphql "*)
+    case "$*" in *latestOpinionatedReviews*) cat "${github}/facts"; exit $?;; esac
     case "$*" in *"reviewThreads(first: 50, after: "*"-f owner="[Ee]xample" -f repo="[Pp]roduct" -F number="[0-9]*) ;; *) echo "gh: the fake serves the review threads of example/product only" >&2; exit 1;; esac
     all="$*"; n=\${all##*-F number=}; n=\${n%%[!0-9]*}
     [ -f "${github}/threads-error" ] && { cat "${github}/threads-error" >&2; exit 1; }
@@ -285,7 +286,7 @@ printf '{"number":42,"url":"https://github.com/example/product/pull/42","baseRef
   };
   const words: ThreadWord[] = [];
   const thread = "mcp:thread-1";
-  const say = (text: string, answered = "Shall I run one more round?", id = `message-${words.length + 1}`) => words.push({ thread, id, text, answered, at: clock.now.toISOString(), source: "typed" });
+  const say = (text: string, answered = "Shall I run one more round?", id = `message-${words.length + 1}`) => words.push({ thread, id, text, answered, at: clock.now.toISOString(), sent: clock.now.toISOString(), source: "typed" });
   const choose = (option: string, question = "Run one more review round? example/product#42: the review budget is spent.", id = `request-${words.length + 1}:0`) => words.push({ thread, id, text: option, answered: question, at: clock.now.toISOString(), source: "question" });
   const chooseGap = (kind: string, reason: string, option = "Accept the gap", number = 42) => choose(option, `Accept the ${kind} gap? example/product#${number}: ${reason}`);
   const threadWords = async (name: string) => {
