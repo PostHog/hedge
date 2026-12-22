@@ -20,9 +20,6 @@ its place. End with the sketch as a `SKETCH:` block after `COVERED`.
 - **Spaghetti growth**: special cases bolted onto an existing flow, and
   repeated conditionals on one concept that signal a missing model.
 - **Size**: a file the diff pushes from under 1000 lines to over 1000 lines.
-- The coding preferences in the user's agent instructions, when they exist,
-  such as type safety and names and small methods that explain the code
-  instead of comments.
 - The smell baseline in step 3 of the `code-review` skill, and coupling:
   parallel arrays and circular dependencies.
 - Naming: names that hide what a thing holds or does, negated booleans, stale
@@ -39,10 +36,9 @@ Tests:
 
 - Behavior through public seams, as the `tdd` skill defines them.
 - A test for every behavior the goal adds or changes, and for every fixed bug.
-- Tautological tests, tests coupled to internals, mocks that differ from
-  production, and smoke tests that prove nothing.
+- Tests that would still pass when the behavior breaks, and mocks that accept
+  what production refuses.
 - Weakened or deleted assertions, skipped tests, and snapshots regenerated
   wholesale.
 - Flaky constructs: real time, randomness, ordering, shared state between
   tests.
-- Repeated test bodies that want one parameterized test.

@@ -6,6 +6,16 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### Coding standards leave more to the agent
+
+- Agents may write a short comment for a reason the code cannot show.
+- Tests through the entry point a caller uses are a preference. Reviewers no
+  longer list tests to rewrite in a `TESTS:` block. They note a test that
+  cannot catch a real bug as a minor, which needs no answer. Hedge still reads
+  the block in reviews that already have one.
+- `hedge decisions` prints only the decisions table, without the
+  "Involvement" line.
+
 ### Anti-Overengineering context, `fresh-eyes` routing, and `gpt-6.3-astra` pricing
 
 - The Anti-Overengineering review lens now receives the pull request context
