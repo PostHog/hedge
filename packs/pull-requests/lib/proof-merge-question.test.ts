@@ -222,7 +222,7 @@ test("a stacked PR whose lower layer holds a gap prints one card for both layers
     for (const command of commands) expect((await pr.decide(...command)).code).toBe(0);
   };
   const hold = await keepOpen(pr, lower, lowerHead, lowerExact);
-  expect(afterCard((await pr.hedge("gate")).output)).toEqual([`merge question: not yet: example/product#41 is held by "Keep it open" (${hold}): ask what should change before you ask its card again. Then run this gate again`]);
+  expect(afterCard((await pr.hedge("gate")).output)).toEqual([`merge question: not yet: example/product#41 is held by "Keep it open" (${hold}): ask what should change before you ask its card again. When nothing should, ask "${lowerExact}" and record the answer with \`hedge decision record --mark 👤 --class merge --pr example/product#41 --condition '${lowerHead}: merge card'\`. Then run this gate again`]);
   pr.clock.now = new Date(pr.clock.now.getTime() + 60_000);
   await answerTop("Keep it open");
   expect(await merge()).toContain('chose "Keep it open" for example/product#42');

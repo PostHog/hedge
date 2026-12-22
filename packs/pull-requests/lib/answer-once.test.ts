@@ -45,7 +45,7 @@ test("a merge card that names the PR as a bare owner/repo#n, answered Merge and 
   const bare = `Merge ${ref} at ${head}?`;
   expect(await asks(bare)).toBeUndefined();
   pr.choose("Merge", bare);
-  expect(await refusal()).toContain(`already answered the merge card for ${ref} at ${head} in this thread, record that answer with`);
+  expect(await refusal()).toContain(`already answered the exact question below for ${ref} at ${head} in this thread, record that answer with`);
   const recorded = await recordMerge(pr);
   expect(recorded.output).toContain(`This is the user's merge word for ${ref} at ${head.slice(0, 12)}`);
   expect(await merges()).toBe(true);

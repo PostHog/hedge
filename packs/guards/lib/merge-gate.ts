@@ -453,9 +453,9 @@ const aloneReason = "Hedge blocked this merge. Run the merge or queue command on
 const threadReason = (person: string) => `Hedge blocked this merge: T3CODE_THREAD_ID is not set, so the merge gate cannot tell which thread merges, or which grant or merge card counts. Merge from a T3 thread, or ask ${person} to merge.`;
 
 function cardSteps(rows: CardRow[], person: string) {
-  if (rows.length > 1) return `For each of these PRs whose merge card ${person} already answered at that head in this thread, record that answer; never ask them twice. Ask ${stackCard(rows)}`;
+  if (rows.length > 1) return `For each of these exact questions that ${person} already answered in this thread, record that answer; never ask it twice. Ask ${stackCard(rows)}`;
   const [{ layer, question }] = rows as [CardRow];
-  return `If ${person} already answered the merge card for ${layer.repository}#${layer.pr} at ${layer.head} in this thread, record that answer with ${recordCommand(layer)} and merge again; never ask them twice. Otherwise ask them on a merge card with the question "${question}", with the PR as owner/repo#n, a Markdown link or its URL, and the options "${mergeCardChoice}" and "${keepOpenChoice}", and record their answer, either one, with ${recordCommand(layer)}.`;
+  return `If ${person} already answered the exact question below for ${layer.repository}#${layer.pr} at ${layer.head} in this thread, record that answer with ${recordCommand(layer)} and merge again; never ask them twice. Otherwise ask them on a merge card with the question "${question}", with the PR as owner/repo#n, a Markdown link or its URL, and the options "${mergeCardChoice}" and "${keepOpenChoice}", and record their answer, either one, with ${recordCommand(layer)}.`;
 }
 
 type Judged = { io: GateIO; events: LedgerEvent[]; decisions: DecisionState[]; skips: (repository: string) => boolean; person: string };

@@ -201,6 +201,8 @@ test("a lower layer the user kept open asks for what should change, and only a r
   const reversed = await several([exact, lowerExact], kept);
   expect(reversed).toContain("ask the user what should change before you ask its card again");
   expect(reversed).not.toContain(lowerExact);
+  const first = (await mergeGate(enqueue, { ...where(stacked), intent }))?.hookSpecificOutput.permissionDecisionReason;
+  expect(first).toContain("For each of these exact questions that the user already answered in this thread, record that answer; never ask it twice. Ask one card with exactly");
   const merge = (await mergeGate(enqueue, { ...where(kept), intent }))?.hookSpecificOutput.permissionDecisionReason;
   expect(merge).toContain('the user chose "Keep it open" for example/product#8 (c-low-12). Ask the user what should change before you ask its card again.');
   expect(merge).toContain(`Then ask one card with exactly these questions, lowest layer first, each with two single-select options, "Merge" and "Keep it open": "${lowerExact}", "${exact}".`);

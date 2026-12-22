@@ -391,9 +391,9 @@ export async function mergeQuestionLines(ref: PrRef, seed: Pull, given: GateIO, 
   if (!topNeedsCard && !lower.length) return [];
   const long = tooLongLayer(decisions, layered, io.thread);
   if (long) return [`merge question: cannot be asked yet: the exact question for ${layerName(long.layer)} is ${exactQuestion(decisions, long).length} characters, and T3 keeps ${answeredCap}, so the recorded answer would not name every held decision. Clear some held decisions with a gate pass that does not rely on them, then run the gate again`];
-  const kept = lower.toReversed().flatMap(({ layer }) => {
-    const hold = keptOpen(decisions, layer, io.thread);
-    return hold ? [`${layerName(layer)} is held by "${keepOpenChoice}" (${hold}): ask what should change before you ask its card again`] : [];
+  const kept = lower.toReversed().flatMap((held) => {
+    const hold = keptOpen(decisions, held.layer, io.thread);
+    return hold ? [`${layerName(held.layer)} is held by "${keepOpenChoice}" (${hold}): ask what should change before you ask its card again. When nothing should, ask "${exactQuestion(decisions, held)}" and record the answer with ${recordCommand(held.layer)}`] : [];
   });
   if (kept.length) return [`merge question: not yet: ${kept.join("; ")}. Then run this gate again`];
   const rows = cardRows(decisions, lower.toReversed());
