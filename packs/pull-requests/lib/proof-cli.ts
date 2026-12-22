@@ -386,8 +386,8 @@ ${earlierHelp}`,
 the PR body: high when the grade is high or the Tier is critical, low when the grade is low or none and the Tier is
 non-critical, and medium otherwise. A callout without a grade or a Tier line leaves the PR ungraded, and no review runs
 until it is graded; exit 1. level set records the level as a review decision in the decision ledger, in mode auto or
-full with your reason as a 🤖 decision, and the set level wins until another is set. In mode supervised the user sets it:
-ask "Which review level does <owner/repo>#<n> get?" with your question tool once the draft PR exists, then pass the id
+full with your reason as a 🤖 decision, and the set level wins until another is set. In mode supervised only the user
+changes the derived level: ask "Which review level does <owner/repo>#<n> get?" with your question tool once the draft PR exists, then pass the id
 of their answer with --message, and --thread when they answered in another thread. Use owner/repo#n in plain text or as
 the label of its GitHub link. For names with two or more underscores, put the label in backticks. You can also ask "What review level should <owner/repo>#<n> get?". The level applies
 to the whole PR. To show the head, end the question with "get for the whole PR (current head <full SHA>)?".

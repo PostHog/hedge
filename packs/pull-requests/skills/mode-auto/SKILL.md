@@ -32,6 +32,7 @@ Follow **Mode selection** in `~/.agents/guides/pull-requests.md` for switches, r
 Come back during the build only for these and anything the user's agent instructions keep for the user:
 
 - a **critical point**: an unsettled commitment surfaces during the build, or new evidence would change a settled commitment of the brief (scope, architecture, a public contract, durable state ownership, a one-way door, or user-visible behavior);
+- an **incident** you find or cause, or a **go-live** that needs the user;
 - a **safety or external stop**: a secret or sign-in only the user holds, a guard or policy refusal, an unrequested destructive action, an open security finding, or a proof the user named that cannot run.
 
 Pause only the affected slice and keep independent work moving while the card waits. For a blocker or a user decision, including the merge card, follow **Hand back to me** in `~/.agents/guides/t3.md`.
@@ -49,7 +50,3 @@ When every pull request of a stack is ready, bring them together: one merge card
 Before the card, build an explainer of the whole work across its stacks with `explain-diff`, unasked. It names every decision you made, every gap you accepted, and every known issue, so the user reviews the work through it. Link it in the reply above the card, never in a question: each pull request's question is exactly the one the merge gate's refusal names, `Merge [<owner/repo>#<n>](<pull request URL>) at <full head SHA>?`, and the record refuses any other text.
 
 A pull request with a gap you accepted gets its own question on the card, as the merge gate's refusal names it. The user's "Merge" is the merge word for that pull request at that head. Record the answer, "Merge" or "Keep it open", with `hedge decision record --mark 👤 --class merge`; on "Merge" only, merge in the same turn and roll out with `rollout`. A push after the answer needs a new card. When you learn that the user merged a pull request outside the card, watch its deploy with `rollout` from its Deploy step, and change no flag.
-
-## Last line
-
-End every final message with `Mode: Auto` on the line with the next action.

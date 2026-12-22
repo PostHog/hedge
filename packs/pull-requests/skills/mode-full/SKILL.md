@@ -52,7 +52,3 @@ Once a part stops or parks and the user replies with a decision or go-ahead, suc
 ## Final report
 
 Send one report when all the work is done: every pull request with its merge commit and rollout state, `hedge decision report` for every pull request, each council round with its scores, each gap you accepted, each known issue, and each parked part with what it needs from the user.
-
-## Last line
-
-End every final message with `Mode: Full` on the line with the next action.

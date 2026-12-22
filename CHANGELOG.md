@@ -6,6 +6,22 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### Shorter agent rules
+
+- The rules every session loads are about half as long. Agents decide
+  routine matters themselves and ask you only when a rule or the mode
+  reserves the decision, or when your answer changes the outcome.
+- A final reply ends with one line that names your next action. The fixed
+  sentences, the summary block and the mode suffix are gone.
+- In mode supervised, agents use the review level Hedge derives and ask
+  only when they want another one.
+- When you type "ship it" for a pull request, agents do not ask you again,
+  unless it has turned critical, a person objects, or a proof gap came up
+  that you have not seen. A pull request that a bot or another person
+  opened needs your word by name, in every mode.
+- Commands and procedures live in the guides, which agents open when the
+  work needs them.
+
 ### Anti-Overengineering context, `fresh-eyes` routing, and `gpt-6.3-astra` pricing
 
 - The Anti-Overengineering review lens now receives the pull request context

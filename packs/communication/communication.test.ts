@@ -17,7 +17,7 @@ describe("the Communication pack", () => {
   test("adds its rules and links the neutral voice and the sharing skills", () => {
     const result = withPack();
     const agents = fileContent(result, ".agents/AGENTS.md");
-    expect(agents.slice(agents.indexOf("# Communication"))).toMatchSnapshot();
+    expect(agents.slice(agents.indexOf("# Writing and publishing"))).toMatchSnapshot();
     expect(skillSource(result, "writing-voice")).toEqual({ target: ".claude/skills/writing-voice", source: join(import.meta.dir, "skills/writing-voice") });
     for (const name of ["share-plan", "explain-diff", "share-preview"]) expect(skillSource(result, name)).toBeDefined();
   });
