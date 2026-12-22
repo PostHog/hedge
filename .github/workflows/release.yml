@@ -13,7 +13,7 @@ permissions:
 jobs:
   stable:
     if: github.event_name == 'push' && vars.HEDGE_STABLE_RELEASES == 'enabled'
-    uses: PostHog/hedge/.github/workflows/sign-stable.yml@69f5f210319b3b0937c842c48b6536380885fbeb
+    uses: PostHog/hedge/.github/workflows/sign-stable.yml@4d5ecf7daacfe59ac8fbaf5a8eaea9362185901b
   nightly:
     if: github.event_name == 'schedule' && vars.HEDGE_NIGHTLY_RELEASES == 'enabled'
-    uses: PostHog/hedge/.github/workflows/sign-nightly.yml@69f5f210319b3b0937c842c48b6536380885fbeb
+    uses: PostHog/hedge/.github/workflows/sign-nightly.yml@4d5ecf7daacfe59ac8fbaf5a8eaea9362185901b

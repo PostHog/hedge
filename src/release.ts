@@ -9,7 +9,7 @@ export type ReleaseChannel = "stable" | "nightly";
 export type ReleasePin = { tag: string; commit: string };
 export type InstalledRelease = ReleasePin & { newMajor?: string; noticeError?: string };
 
-const signer = "69f5f210319b3b0937c842c48b6536380885fbeb";
+const signer = "4d5ecf7daacfe59ac8fbaf5a8eaea9362185901b";
 const stable = /^v(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})$/;
 const nightly = /^nightly-[0-9]{12}$/;
 
