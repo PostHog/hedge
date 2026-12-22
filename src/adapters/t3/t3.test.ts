@@ -1346,16 +1346,16 @@ describe("T3 tasks client", () => {
   });
 
   test.each([
-    ["claude", { instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "effort", value: "high" }] }],
-    ["codex", { instanceId: "codex", model: "claude-opus-5-5", options: [{ id: "reasoningEffort", value: "high" }] }],
-    ["antigravity", { instanceId: "antigravity", model: "claude-opus-5-5" }],
+    ["claude", { instanceId: "claudeAgent", model: "claude-opus-5-6", options: [{ id: "effort", value: "high" }] }],
+    ["codex", { instanceId: "codex", model: "claude-opus-5-6", options: [{ id: "reasoningEffort", value: "high" }] }],
+    ["antigravity", { instanceId: "antigravity", model: "claude-opus-5-6" }],
   ] as const)("runs a task on the %s model and effort the plan's model table gives its role", async (provider, selection) => {
     const home = temp.make("home-");
     const server = fakeServer({ projects: [project] });
     const { run } = runner(server);
     const models: ModelRow[] = [
       { role: "review", work: "Review", provider: "codex", model: "other", effort: "low" },
-      { role: "implementation", work: "Implementation", provider, model: "claude-opus-5-5", effort: "high" },
+      { role: "implementation", work: "Implementation", provider, model: "claude-opus-5-6", effort: "high" },
     ];
     const client = t3Tasks(server.server, home, { plan: plan("linux", [], [loop], models), run });
     await client.upsert(wantedTask);

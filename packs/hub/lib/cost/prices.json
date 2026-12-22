@@ -1,12 +1,12 @@
 {
-  "note": "A heuristic: hedge cost report splits each subscription's observed weekly rise between requests by these list prices in USD per million tokens, as weights within one provider. A subscription's quota need not follow list prices. Read on 2026-12-08.",
+  "note": "A heuristic: hedge cost report splits each subscription's observed weekly rise between requests by these list prices in USD per million tokens, as weights within one provider. A subscription's quota need not follow list prices. Claude prices read on 2026-12-22, Codex prices on 2026-12-08.",
   "providers": {
     "claude": {
       "source": "https://platform.claude.com/docs/en/about-claude/pricing",
-      "fallback": "claude-opus-5-5",
+      "fallback": "claude-opus-5-6",
       "models": {
         "claude-fable-5-2": { "input": 8, "cacheRead": 0.2, "cacheWrite": 10, "output": 40 },
-        "claude-opus-5-5": { "input": 4, "cacheRead": 0.2, "cacheWrite": 5, "output": 20 },
+        "claude-opus-5-6": { "input": 4, "cacheRead": 0.2, "cacheWrite": 5, "output": 20 },
         "claude-sonnet-5-5": { "input": 2, "cacheRead": 0.1, "cacheWrite": 2.5, "output": 10 },
         "claude-haiku-5-5": { "input": 0.1, "cacheRead": 0.01, "cacheWrite": 0.125, "output": 0.5 }
       }

@@ -138,16 +138,16 @@ async function dayOfWork() {
   await sessionRow(peer, "codex", "00:10:00", { hook_event_name: "SessionStart", session_id: "codex-b", source: "startup" }, { T3CODE_THREAD_ID: conductor });
   await sessionRow(peer, "claude", "00:12:00", { hook_event_name: "SessionStart", session_id: "claude-c" }, { T3CODE_THREAD_ID: loner });
   const usages = {
-    lead: { time: "00:01:00", session: "claude-a", model: "claude-opus-5-5", used: 12, cacheRead: 1000, cacheWrite: 100 },
+    lead: { time: "00:01:00", session: "claude-a", model: "claude-opus-5-6", used: 12, cacheRead: 1000, cacheWrite: 100 },
     helper: { time: "00:02:00", session: "claude-x", parent: "claude-a", model: "claude-sonnet-5-5", used: 11 },
-    stray: { time: "00:06:00", session: "claude-u", model: "claude-opus-5-5", used: 13 },
+    stray: { time: "00:06:00", session: "claude-u", model: "claude-opus-5-6", used: 13 },
     quiet: { time: "00:07:00", session: "claude-a", model: "claude-haiku-5-5" },
     codexFirst: { time: "00:11:00", session: "codex-b", model: "gpt-6.2-sol", used: 20 },
-    loner: { time: "00:13:00", session: "claude-c", model: "claude-opus-5-5", used: 13 },
+    loner: { time: "00:13:00", session: "claude-c", model: "claude-opus-5-6", used: 13 },
     codexLater: { time: "00:25:00", session: "codex-b", model: "gpt-6.2-sol", used: 25 },
-    afterReset: { time: "00:38:00", session: "claude-a", model: "claude-opus-5-5" },
+    afterReset: { time: "00:38:00", session: "claude-a", model: "claude-opus-5-6" },
   } satisfies Record<string, Usage>;
-  await collect(home, "00:00:00", [{ time: "2026-12-03T23:59:00Z", session: "claude-a", model: "claude-opus-5-5", used: 10 }]);
+  await collect(home, "00:00:00", [{ time: "2026-12-03T23:59:00Z", session: "claude-a", model: "claude-opus-5-6", used: 10 }]);
   await collect(home, "00:05:00", [usages.lead, usages.helper]);
   await collect(home, "00:10:00", [usages.stray, usages.quiet]);
   await collect(home, "00:15:00", [usages.codexFirst, usages.loner]);
@@ -173,6 +173,7 @@ test("hedge cost report joins the proxy's requests with the session rows of the 
     expect(code).toBe(0);
     const daily = JSON.parse(out);
     expect(JSON.parse(readFileSync(dailyPath(home), "utf8"))).toEqual(daily);
+    expect(daily.unpriced).toEqual([]);
     const claudeWeights = [weight.opus(usages.lead), weight.sonnet(), weight.opus(usages.stray), weight.haiku(), weight.opus(usages.loner)];
     const share = (part: number) => round((3 * part) / claudeWeights.reduce((sum, value) => sum + value, 0));
     expect(daily.subscriptions).toEqual([
@@ -215,7 +216,7 @@ async function quotaHub(threads: Array<[provider: string, session: string, threa
 }
 
 const everyFiveMinutes = (from: string, count: number) => Array.from({ length: count }, (_, index) => new Date(Date.parse(fullTime(from)) + index * 300_000).toISOString().replace(".000", ""));
-const opus = "claude-opus-5-5";
+const opus = "claude-opus-5-6";
 const oldWeekEnds = "2026-12-04T00:20:00Z";
 const newWeekEnds = "2026-12-11T00:20:00Z";
 const reportOf = async (home: string) => JSON.parse((await cost(home, ["report", "--json"], at("00:45:00"))).out);
