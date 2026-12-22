@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../src/testing/git.ts";
+import { startT3Stub, type T3Stub } from "../base/lib/t3/testing.ts";
 import { recordSlackStart } from "../base/lib/slack-started.ts";
 import { ledgerPath, localLedger, mergeCardQuestion, type LedgerEvent } from "../pull-requests/lib/decision-ledger.ts";
 import { directNeed, githubApi, githubGateIO, mergeQuestionLines, type GithubApi } from "../pull-requests/lib/merge-card-question.ts";
@@ -13,7 +14,8 @@ import { mergeGate, slackMergeGate } from "./hooks/merge-gate.ts";
 import type { IntentIO } from "./lib/merge-gate.ts";
 
 const temp = tempDirs();
-afterEach(() => temp.cleanup());
+let t3: T3Stub | undefined;
+afterEach(async () => { temp.cleanup(); await t3?.stop(); t3 = undefined; });
 
 const repository = "acme/shop";
 const ref = `${repository}#9`;
@@ -196,6 +198,11 @@ describe('a "ship it" the person types in the thread', () => {
     expect(await refusal(direct, { words: shipIt, ledger: [mode("full", { for: "lane" }), card("Keep it open", at(11))] })).toContain('a "Keep it open" is newer');
     expect(await refusal(direct, { words: shipIt, ledger: [card("Keep it open", at(9))] })).toBeUndefined();
     expect(await refusal(direct, { words: [...shipIt, typed("wait", { sent: at(11) }), typed("ship it", { sent: at(12) })] })).toBeUndefined();
+    expect(await refusal(direct, { words: [typed("wait", { sent: at(11) }), typed("wait", { sent: at(9) }), ...named] })).toContain(ended);
+    expect(await refusal(direct, { words: [...named, typed("wait")] })).toContain(ended);
+    expect(await refusal(direct, { words: [{ ...typed("wait", { sent: at(9) }), at: at(11) }, ...named] })).toBeUndefined();
+    expect(await refusal(direct, { words: [{ ...picked("ship it", "What now?", at(9)), sent: at(10) }] })).toContain(question);
+    expect(await refusal(direct, { words: [typed("ship it Acme/Shop#9")] })).toBeUndefined();
   });
 
   test("stops counting when the PR is graded critical now and nothing shows that it was then", async () => {
@@ -393,6 +400,12 @@ test("mode full does not turn a typed word that waits into one that counts", asy
 test("the gate names the layers without a pass from the top one down", async () => {
   const io = githubGateIO({ T3CODE_THREAD_ID: "lane" }, async () => [{ id: "lane", title: "lane", projectId: "p", status: "idle" }], api({ [ref]: { base: "lower" }, "acme/shop#8": { head: lowerHead, branch: "lower" } }, {}), async () => [], temp.make("order-"));
   expect(await mergeQuestionLines({ repository, pr: 9 }, (await io.pull(repository, 9))!, io)).toEqual([expect.stringContaining("has not passed at the head of acme/shop#9, acme/shop#8. ")]);
+});
+
+test("the gate reads the typed words from the thread in T3", async () => {
+  t3 = await startT3Stub({ shell: { projects: [], threads: [{ id: "lane", title: "Lane", projectId: "p", status: "idle" }] }, turnItems: { lane: [{ item: { id: "m", messageId: "m", startedAt: at(10), type: "user_message", createdBy: "user", creationSource: "web", text: "ship it" } }] } });
+  const io = githubGateIO({ T3CODE_THREAD_ID: "lane" }, async () => [], async () => undefined, async () => [], t3.home);
+  expect((await io.typed!(at(8))).map(({ text, sent }) => [text, sent])).toEqual([["ship it", at(10)]]);
 });
 
 test("a stack whose layers were opened in order reads each pull request and the thread once", async () => {
