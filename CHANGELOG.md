@@ -36,7 +36,7 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 - `hedge decisions` prints only the decisions table, without the
   "Involvement" line.
 - The pull request guide no longer asks for test-first work. Each behavior
-  change still needs a test, as `coding-standards.md` says.
+  change still needs a test that fails without it.
 
 ### Anti-Overengineering context, `fresh-eyes` routing, and `gpt-6.3-astra` pricing
 
