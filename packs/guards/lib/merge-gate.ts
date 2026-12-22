@@ -705,7 +705,7 @@ function stackRefusal(stack: Stack, asked: AskedRow[], thread: string | undefine
       : asked.some(({ ref }, at) => !sameRef(ref, needed[at]!.layer)) ? "its questions are not in stack order, lowest layer first" : undefined);
   if (!why) return undefined;
   const next = belowFirst ? lower.toReversed() : needed;
-  const kept = next.filter(({ layer }) => layer.pr !== top.pr).flatMap(({ layer }) => {
+  const kept = next.flatMap(({ layer }) => {
     const hold = keptOpen(decisions, layer, thread);
     return hold ? [`${refOf(layer)} is held by ${person}'s "${keepOpenChoice}" (${hold}): ask ${person} what should change before you ask its card again.`] : [];
   });
@@ -753,7 +753,7 @@ export const cardDeadline = () => after(8_000);
 
 export async function mergeCardRisk(asks: CardAsk[], given: GateIO, exempt: string[], person: string, deadline: Promise<void> = cardDeadline()): Promise<CardCheck> {
   let events: Promise<LedgerEvent[]> | undefined;
-  const io = { ...given, thread: given.thread ?? "", pull: once(given.pull), pullFor: once(given.pullFor), ledger: () => events ??= given.ledger() };
+  const io = { ...given, thread: given.thread ?? crypto.randomUUID(), pull: once(given.pull), pullFor: once(given.pullFor), ledger: () => events ??= given.ledger() };
   const refusals: string[] = [];
   const unchecked: string[] = [];
   const stacks: Stack[] = [];
