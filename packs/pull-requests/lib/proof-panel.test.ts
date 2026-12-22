@@ -1081,7 +1081,8 @@ test.each([
 
   for (const name of names) {
     const brief = lensBrief(pr, "1", name);
-    expect(brief).not.toContain("TESTS:");
+    expect(brief).not.toMatch(/^TESTS:/m);
+    expect(brief).toContain("Write no `TESTS:` block, also where the coding standards below ask for one.");
     expect(brief).toContain("How a test is built is a preference, not a finding.");
   }
 });

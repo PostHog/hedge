@@ -33,6 +33,7 @@ input takes. A **major** is a real bug or a contract break with a narrower
 reach, or a substantial Anti-Overengineering cut.
 A missing test is a **minor**, and so is a test that would still pass when the
 behavior it names breaks. How a test is built is a preference, not a finding.
+Write no `TESTS:` block, also where the coding standards below ask for one.
 A **minor** or a **nit** is noted and needs no answer.
 
 End with:

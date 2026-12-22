@@ -45,7 +45,7 @@ ${input.lens}
 ` : `Check, in order:
 1. Correctness: bugs, broken edge cases, data loss, races, and behavior the PR description promises but the code lacks.
 2. Security: secrets or tokens in code, logs, fixtures, or output; a new entry point without its authentication or permission check; untrusted input that reaches a shell, a query, a file path, a URL, or HTML; widened tokens, scopes, or CI and workflow permissions.
-3. Tests: name changed behavior without a test, and a test that would still pass when that behavior breaks. How a test is built is a preference, not a finding.
+3. Tests: name changed behavior without a test, and a test that would still pass when that behavior breaks. How a test is built is a preference, not a finding. Write no \`TESTS:\` block, also where the rubric below asks for one.
 4. Design and quality against the rubric below: deep modules with small interfaces, no speculative code, no dead code.
 `}
 The rubric is the user's coding standards, word for word:

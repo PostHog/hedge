@@ -117,7 +117,7 @@ Never close and recreate a PR or split a small fix into a stack to reset a spent
 const earlierHelp = `Every full read by one reviewer gets the earlier findings with their answers, each named
 <round>.<n>, such as final-2.1, and the oldest left out past ${historyCap.toLocaleString("en")} characters. The reviewer marks a finding that repeats one answered
 rejected or known minor, with [answered <round>.<n>], while the answer still holds; such a finding needs no answer, and
-the read can count as clean. A tagged TESTS item still gets an answer. A repeat of a fixed finding keeps its severity.
+the read can count as clean. A tagged TESTS item in an older review still gets an answer. A repeat of a fixed finding keeps its severity.
 Each finding and answer is cut at 2,000 characters. When any of them carries a secret, the read gets none of them.`;
 
 const subcommands: Record<string, Subcommand> = {
