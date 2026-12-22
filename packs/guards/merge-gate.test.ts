@@ -8,11 +8,14 @@ import { localLedger, mergeCardQuestion, type Decision, type LedgerEvent } from 
 import { type Mode, type ReadThreads, type ResolvedMode } from "../pull-requests/lib/mode.ts";
 import type { ModeGrant } from "../pull-requests/lib/decision-ledger.ts";
 import { tempDirs } from "../../src/testing/git.ts";
+import { startT3Stub } from "../../src/integrations/t3/testing.ts";
+import snapshot from "../../src/integrations/t3/fixtures/codex-merge.json";
+import { recordSlackStart } from "../base/lib/slack-started.ts";
 import { ansiEscapeReason, localeQuoteReason, nulWordReason } from "../base/lib/shell-words.ts";
 import { devbox, engineSource, resolveEngine, skillSources } from "../../src/testing/packs.ts";
 import { writeJson } from "../pull-requests/lib/proof.ts";
 import { git } from "../../src/testing/git.ts";
-import { mergeGate } from "./hooks/merge-gate.ts";
+import { cardLog, mergeCardGate, mergeGate, slackMergeGate, type Where } from "./hooks/merge-gate.ts";
 import {
   batchReason, beforeDeadline, cliReason, encodedEndpointReason, ghConfigReason, heavyReason, runTimeNameReason, stackMergeReason, realGateIO, strictMergeReason, exemptList, ghAliases, ghBaseRepo, graphqlReason, mergeGateDeadlineMs, readPayload, realIntentIO, mergeGateRisk, mergeIntent, otherEndpointReason, rawReason, shellAliasReason, splitStringReason, unreadPayloadReason,
   type GateIO, type Grants, type IntentIO, type MergeIntent, type Pull,
@@ -867,6 +870,107 @@ describe("the hook against GitHub, faked at the gh boundary, and real checkouts,
     const t3Merge = { repository: "example/product", number: 7, expectedHeadSha: head, stack: true };
     expect(await machine(github, [laneFull, pass("example/product", 7, head, "layer-1"), pass("example/product", 6, lower)]).tool("mcp__t3-code__pull_request_merge", t3Merge)).toBe(strictMergeReason);
     expect(await machine(github, [laneFull, pass("example/product", 7, head, "layer-1")]).tool("mcp__t3-code__pull_request_merge", { ...t3Merge, stack: false })).toContain("example/product#6 (a lower layer of example/product#7)");
+  });
+
+  const codexRun = (id = "t") => {
+    const { threads, projection } = structuredClone(snapshot);
+    const shell = { ...threads[0], id, title: "Work", projectId: "project" };
+    projection.thread.id = projection.providerThreads[0].appThreadId = projection.runs[0].threadId = id;
+    return { shell, projection };
+  };
+
+  const codexCall = { hook_event_name: "PreToolUse", session_id: "session", turn_id: "turn", tool_name: "mcp__t3_code__pull_request_merge", tool_input: { repository: "example/product", number: 9, expectedHeadSha: head, method: "squash" } };
+
+  const withCodex = async (check: (where: Where) => Promise<void>, runs = [codexRun()]) => {
+    const server = await startT3Stub({
+      shell: { projects: [], threads: [...runs.map(run => run.shell), { ...runs[0]!.shell, id: "unrelated", providerInstanceId: "other" }] },
+      rpc: tag => tag === "server.getConfig" ? { settings: { providerInstances: { other: { driver: "claudeAgent" } } } } : undefined,
+      projections: Object.fromEntries(runs.map(run => [run.shell.id, run.projection])),
+    });
+    try {
+      await localLedger(server.home).append(laneFull, pass("example/product", 9, head));
+      const github = { pull: async () => ({ head, base: "main", defaultBranch: "main", open: true }), pullFor: async () => undefined };
+      await check({ home: server.home, github, env: {}, codexInput: JSON.stringify(codexCall) });
+    } finally { await server.stop(); }
+  };
+
+  const fromCodex = async (home: string, input: object, hook = "hooks/merge-gate.ts") => {
+    const bin = fakeGh({ "repos/example/product/pulls/9": pull(head) });
+    const child = Bun.spawn([process.execPath, join(import.meta.dir, hook), "codex"], {
+      cwd: "/", env: { HOME: home, PATH: `${bin}:${process.env.PATH}`, CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "T3 Code" },
+      stdin: new Blob([JSON.stringify(input)]), stdout: "pipe",
+    });
+    const result = await new Response(child.stdout).text();
+    expect(await child.exited).toBe(0);
+    return result ? JSON.parse(result).hookSpecificOutput.permissionDecisionReason : "";
+  };
+
+  test("the Codex hook recovers only the active T3 turn and keeps the head check", () => withCodex(async ({ home }) => {
+    expect(await fromCodex(home, codexCall)).toBe("");
+    const moved = { ...codexCall, tool_input: { ...codexCall.tool_input, expectedHeadSha: older } };
+    expect(await fromCodex(home, moved)).toContain("the merge names the head");
+  }));
+
+  test.each(["hooks/merge-gate.ts", "../base/hooks/slack-merge.ts"])("Codex Slack work needs a card in %s", hook => withCodex(async ({ home }) => {
+    await recordSlackStart(home, "t");
+    expect(await fromCodex(home, codexCall, hook)).toContain("Slack started");
+  }));
+
+  test("Codex without a verified origin can delegate but cannot start a separate thread", async () => {
+    const home = temp.make("launch-");
+    const launch = { ...codexCall, tool_name: "mcp__t3_code__t3_thread_launch", tool_input: {}, agent_id: "child" };
+    const base = "../base/hooks/slack-merge.ts";
+    expect(await fromCodex(home, launch, base)).toContain("Cannot match the Codex session");
+    expect(await fromCodex(home, { ...launch, tool_name: "mcp__t3_code__delegate_task" }, base)).toBe("");
+  });
+
+  test.each(["t3_thread_launch", "create_threads", "t3_thread_send"])("Codex preserves Slack review for %s", tool => withCodex(async ({ home }) => {
+    const call = { ...codexCall, tool_name: "mcp__t3_code__" + tool, tool_input: { threadId: "unrelated" } };
+    expect(await fromCodex(home, call, "../base/hooks/slack-merge.ts")).toBe("");
+    await recordSlackStart(home, "t");
+    expect(await fromCodex(home, call, "../base/hooks/slack-merge.ts")).toContain("Keep Slack work");
+  }));
+
+  test.each(["turn", "stale"])("Codex merge cards still check the question with turn %s", turn_id => withCodex(async where => {
+    const question = { question: "Merge example/product#9?", options: ["Merge", "Keep it open"] };
+    const card = { ...codexCall, turn_id, tool_name: "request_user_input", tool_input: { questions: [question] } };
+    const reply = await mergeCardGate(card, { ...where, codexInput: JSON.stringify(card) });
+    expect(reply?.hookSpecificOutput.permissionDecisionReason).toContain("Ask exactly");
+  }));
+
+  test("Codex recovery shares the merge card deadline", () => withCodex(async where => {
+    const question = { question: "Merge example/product#9?", options: ["Merge", "Keep it open"] };
+    const card = { tool_name: "request_user_input", tool_input: { questions: [question] } };
+    expect(await mergeCardGate(card, { ...where, deadline: Promise.resolve() })).toBeUndefined();
+    expect(readFileSync(join(where.home, cardLog), "utf8")).toContain("Codex lookup timed out");
+  }));
+
+  test.each([
+    { session_id: "wrong" }, { turn_id: "stale" }, { agent_id: "child" }, { hook_event_name: "Stop" },
+    { session_id: "" }, { turn_id: null }, { turn_id: ["turn"] }, { session_id: undefined, tool_input: codexCall },
+  ])("a Codex merge cannot use a Full grant with %j", fields => withCodex(async where => {
+    const source = { ...where, codexInput: JSON.stringify({ ...codexCall, ...fields }) };
+    expect((await mergeGate(codexCall, source))?.hookSpecificOutput.permissionDecisionReason).toContain("Codex");
+    expect((await slackMergeGate(codexCall, source))?.hookSpecificOutput.permissionDecisionReason).toContain("Codex");
+  }));
+
+  test.each(["archived", "completed", "retried", "weak", "ambiguous"])("Codex refuses a %s T3 match", async state => {
+    const run = codexRun();
+    if (state === "archived") Object.assign(run.shell, { archivedAt: "2026-01-01T00:00:00Z" });
+    if (state === "completed") run.projection.providerTurns[0].status = "completed";
+    if (state === "retried") run.projection.runs[0].activeAttemptId = "next";
+    if (state === "weak") run.projection.providerThreads[0].nativeThreadRef.strength = "weak";
+    await withCodex(async where => {
+      expect((await mergeGate(codexCall, where))?.hookSpecificOutput.permissionDecisionReason).toContain("Codex");
+    }, state === "ambiguous" ? [run, codexRun("other")] : [run]);
+  });
+
+  test("Codex distinguishes running turns with the same native session", () => {
+    const other = codexRun("other");
+    other.projection.providerTurns[0].nativeTurnRef.nativeId = "unrelated";
+    return withCodex(async where => {
+      expect(await mergeGate(codexCall, where)).toBeUndefined();
+    }, [codexRun(), other]);
   });
 
   test("the installed hook script gates T3's merge tool", async () => {

@@ -151,6 +151,10 @@ _Avoid_: Claim file, answer log
 The append-only log of the person's approvals of outside pack sources, at `~/.local/state/hedge/approved-sources.jsonl`, owned by the engine and on the hub when the profile has one. Each `approve` row names one source, one commit, its capability, the audit verdict, and the source's revoke epoch. Each `revoke` row raises that epoch, and an approval from an earlier epoch no longer counts. Only `hedge source` commands write it, under one lock, and the Base pack refuses an agent's write to it. No command writes or reads it yet; the source gate will.
 _Avoid_: Allowlist, trust store, approved list
 
+**Merge card**:
+A question card that asks the person to merge one pull request at one head. Its question is the one Hedge prints, with the pull request as `owner/repo#n`, a Markdown link or its URL, and the full head sha. When an agent accepted proof gaps, it also names each held decision. When only the person's gaps hold the gate, `hedge proof gate` prints one card that also says "It accepts the <kind> (<record>) gap". Its "Merge" accepts only the listed gap records at that head. The person's "Merge" is their merge word for that head in the thread that asked.
+_Avoid_: Merge prompt, merge question
+
 **Ask class**:
 The kind of question a decision answers, such as a review round, a proof gap, or a status ask. Each decision names one.
 _Avoid_: Decision type, category
@@ -160,7 +164,7 @@ The `Tier:` line of a pull request's merge-risk callout at HEAD: critical or non
 _Avoid_: Risk level, grade
 
 **Review level**:
-How much review a pull request gets: `low`, `medium`, or `high`. `hedge proof level` derives it from the merge-risk grade and the Tier line, and `hedge proof level set` records another one as a review decision. The first review read pins it. It picks the panel's lenses and the read cap: 2 reads at low, 3 at medium, and 4 at high. Every panel round and final read counts against it, round 1 included. No agent read runs past the cap in any mode, except mode full's one closing read, which checks the fixes of the latest read's blockers. Only the user's `--override` runs one more read when the user asks for it. A final read of a merge of the base that resolved a conflict counts nothing. Reads that a Hedge engine without the cap left count nothing: the PR's first read under the cap frees them once, and every read after it counts.
+How much review a pull request gets: `low`, `medium`, or `high`. `hedge proof level` derives it from the merge-risk grade and the Tier line, and `hedge proof level set` records another one as a review decision. The first review read pins it. It picks the panel's lenses and the read cap: 2 reads at low, 3 at medium, and 4 at high. Every panel round and final read counts against it, round 1 included. Auto and Full share one closing read at the cap. Two independent reviewers check the fix for a blocker from the latest read or a late review bot finding on the same clean head. Only the user's `--override` runs one more read when the user asks for it. A final read of a merge of the base that resolved a conflict counts nothing. Reads that a Hedge engine without the cap left count nothing: the PR's first read under the cap frees them once, and every read after it counts.
 _Avoid_: Review tier, review budget
 
 **Danger PR**:

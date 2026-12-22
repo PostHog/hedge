@@ -1,5 +1,8 @@
 # Verify a change
 
+For changes to how modes settle scope or architecture, also check
+[a Build conversation](build.md).
+
 1. Write a test through a public entry point. Use a disposable home for any
    state. On a devbox prefix each command with `hedge heavy --`.
 2. Run `bun test <file>` before the fix. Check the failing assertion and

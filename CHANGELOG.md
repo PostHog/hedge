@@ -6,6 +6,49 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### Anti-Overengineering context, `fresh-eyes` routing, and `gpt-6.3-astra` pricing
+
+- The Anti-Overengineering review lens now receives the pull request context
+  (description, approach, owed proofs, and evidence) and grades substantial
+  cuts (a new layer, a duplicate subsystem, an unused contract, or 25 or more
+  lines of speculative code) as `major` so the gate requires an answer without
+  unlocking a numbered review round.
+- Panel briefs now strip the `<!-- merge-risk -->` callout from the pull
+  request description before sending it to lenses.
+- Same-family panel lenses (`fresh-eyes` and `:same`) now prefer an optional
+  `fresh-eyes` model row matching the author's family before falling back to
+  the review rows.
+- `hedge cost report` now includes list-price weights for `gpt-6.3-astra`.
+
+### Hedge counts the user's answer once
+
+- A merge, gap, round or level card counts when its question is the question
+  Hedge printed. The PR can be `owner/repo#n`, a Markdown link or its URL.
+  Case, spaces and the last punctuation mark do not matter. Put context in
+  the message before the card or in the option descriptions, not in the
+  question. The merge hook's check before the card and the recorder use the
+  same rule.
+- A merge answer recorded without `--condition '<head>: merge card'` now
+  takes the head from the card. Before, it saved a plain merge decision that
+  the merge hook never counted, and the hook asked the user again. The
+  hook still requires the saved condition, including for older decisions.
+- When only the user's gaps hold the gate, `hedge proof gate` prints one
+  card, "Merge <PR> at <head>? It accepts the <kind> (<record>) gap.",
+  and the gap reasons for the message before it. "Merge" approves that
+  head and the listed gap records. If a gap changes while the card is open,
+  Hedge asks again for the replacement. If the ledger write fails, Hedge
+  withholds the card until the gate can share the records.
+  When an agent's accepted gap still holds the merge, the card also
+  names it, as the merge hook does. The gate records the card's gaps, and
+  the merge hook takes the card only while those gaps alone hold the gate.
+  A "Keep it open" answered later by time withdraws the card's gaps, as it
+  holds the merge.
+- Without gitleaks, the local test run skips the privacy scan tests and
+  prints why. CI installs gitleaks and runs them.
+- After a gate pass, the merge hook refuses a merge card that accepts a gap.
+  A `--landed` gate prints no card with the gaps. The recorder reads the
+  newest gate at the head by its time, not the last row written.
+
 ### A review round finishes after its worktree is gone
 
 - `hedge proof review --wait` finished no round whose worktree was removed
@@ -130,22 +173,17 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 - Job launchers now set `HEDGE_JOB=1`, so a scheduled `hedge` command does
   not count as someone using Hedge. Services restart once to pick it up.
 
-### Mode full ends a spent review cap without the user
+### Auto and Full check a blocker fix at the review cap
 
-- In mode full, a pull request whose review cap is spent while its latest
-  read found blockers gets one closing read. Fix each blocker with a test in
-  a local commit, answer each blocker `fixed` or `rejected`, and run
-  `hedge proof review --scope final` on that commit before you push it. The
-  push then carries the read.
-- Only a final read that hedge runs takes it, never `review-start` or a
-  panel. It counts against the budget and never refills: a dropped closing
-  read, or one under another spelling of the repository, spends it. One
-  that gave no answer runs again on the same commit. Only a thread in mode
-  full runs it, and only hedge captures its answer.
-- Past the closing read, or when it does not apply, the refusal in mode full
-  says how to end the pull request without the user: close it with a
-  follow-up issue that says to reopen it. It no longer prints the review-round card. Modes
-  auto and supervised do not change.
+- Auto and Full share one closing read per PR. It can check a blocker from
+  the last read or an unresolved review bot finding on the last clean head.
+  Commit the fix and regression test on the original branch, then run
+  `hedge proof review --scope final --base <last-reviewed-sha>` before pushing.
+- Two independent reviewers must verify the blocker, test and whole patch.
+  A missing answer can retry on the same commit with unchanged evidence.
+  A refusal spends the attempt. Auto holds the PR and reports the blocker.
+  Full closes the PR and files a follow-up to reopen it. Supervised keeps
+  its current rules.
 
 ### `scripts/proof-eval.ts` grades each blocking item with a model
 

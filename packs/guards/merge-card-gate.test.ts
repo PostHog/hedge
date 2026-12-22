@@ -372,4 +372,33 @@ test("the merge hook shows and accepts a literal label when underscores would hi
   const shown = `Merge [\`${label}\`](${url}) at ${head}?`;
   expect(await reason(ask(`Merge [${label}](${url}) at ${head}?`), setup)).toContain(`Ask exactly the question "${shown}"`);
   expect(await reason(ask(shown), setup)).toBeUndefined();
+  const approval = card(exact.replaceAll("example/product", "Example/__Product__"));
+  const stored = [gap(), pass(), approval].map((event): LedgerEvent => {
+    if (event.type === "gate") return { ...event, repository: "example/__product__" };
+    if (event.type !== "decide") return event;
+    const { decision } = event;
+    return { ...event, decision: { ...decision, scope: { ...decision.scope, prs: [label] } } };
+  });
+  const command = `gh pr merge 9 --repo example/__product__ --squash --match-head-commit ${head}`;
+  expect(await mergeGate({ tool_name: "Bash", tool_input: { command }, cwd: "/" }, { ...where({ ledger: stored }), intent })).toBeUndefined();
+});
+
+test("a card may name the held decisions in any order", async () => {
+  const both = { ...pass("d-zeta"), agentGaps: ["d-zeta", "d-alpha"], seenGaps: ["d-zeta", "d-alpha"] } as LedgerEvent;
+  const ledger = [gap("d-zeta"), gap("d-alpha"), both];
+  expect(await reason(ask(mergeCardQuestion(ref, head, ["d-alpha for live-run", "d-zeta for live-run"])), { ledger })).toBeUndefined();
+  expect(await reason(ask(mergeCardQuestion(ref, head, ["d-zeta for live-run", "d-alpha for live-run"])), { ledger })).toBeUndefined();
+});
+
+test("a review-round card in another form is told both forms it may take", async () => {
+  expect(await reason(ask("Run one more review round? #9: the budget is spent.", roundChoices), granted([]))).toContain(`such as "Run one more review round? PostHog/hedge#12: <why>", or as a Markdown link with that label, so hedge proof review --override can read the answer`);
+});
+
+test("a Merge recorded with a condition other than the merge card's lifts no hold", async () => {
+  const conditioned = (condition: string): LedgerEvent => {
+    const event = card(exact);
+    return event.type === "decide" ? { ...event, decision: { ...event.decision, scope: { ...event.decision.scope, condition } } } : event;
+  };
+  expect(await merges([gap(), pass(), conditioned(`${head}: ship it`)])).toBe(false);
+  expect(await merges([gap(), pass(), conditioned(`${head}: merge card`)])).toBe(true);
 });

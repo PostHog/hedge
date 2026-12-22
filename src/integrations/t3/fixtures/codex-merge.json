@@ -1,0 +1,29 @@
+{
+  "threads": [
+    { "id": "t", "activeRunId": "run", "activeProviderThreadId": "provider", "providerInstanceId": "codex", "status": "running" }
+  ],
+  "projection": {
+    "thread": { "id": "t", "activeProviderThreadId": "provider", "providerInstanceId": "codex" },
+    "providerThreads": [
+      {
+        "id": "provider",
+        "appThreadId": "t",
+        "driver": "codex",
+        "status": "active",
+        "providerInstanceId": "codex",
+        "nativeThreadRef": { "driver": "codex", "nativeId": "session", "strength": "strong" }
+      }
+    ],
+    "runs": [
+      { "id": "run", "threadId": "t", "providerThreadId": "provider", "activeAttemptId": "attempt", "status": "running" }
+    ],
+    "providerTurns": [
+      {
+        "providerThreadId": "provider",
+        "runAttemptId": "attempt",
+        "nativeTurnRef": { "driver": "codex", "nativeId": "turn", "strength": "strong" },
+        "status": "running"
+      }
+    ]
+  }
+}

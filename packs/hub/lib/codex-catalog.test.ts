@@ -48,7 +48,7 @@ test("the routing registry gets the early models in the Pro plan only, so the pr
   const dir = temp.make("codex-catalog-");
   const [path, registryPath] = [join(dir, "catalog.json"), join(dir, "registry.json")];
   const sol61 = { id: "gpt-6.1-sol", display_name: "GPT 6.1 Sol", context_length: 272000 };
-  const registry = { "codex-pro": [{ id: "gpt-6-astra" }, sol61], "codex-team": [sol61], claude: [{ id: "claude-opus-5-5" }] };
+  const registry = { "codex-pro": [{ id: "gpt-6-astra" }, sol61], "codex-team": [sol61], claude: [{ id: "claude-opus-5-6" }] };
   const byUrl = (body: unknown) => (async (url: string) => new Response(JSON.stringify(url.endsWith("/models.json") ? body : { models: [{ slug: "gpt-6.1-sol" }] }))) as unknown as typeof fetch;
   const refresh = { path, registryPath, now: () => 1_800_000_000_000, log: () => {}, force: true };
   expect(await refreshCodexCatalog({ ...refresh, fetch: byUrl(registry) })).toBe(true);
@@ -67,12 +67,12 @@ test("the routing registry serves Claude Mythos as a copy of Claude Fable 5.2 un
   const dir = temp.make("codex-catalog-");
   const [path, registryPath] = [join(dir, "catalog.json"), join(dir, "registry.json")];
   const fable = { id: "claude-fable-5-2", display_name: "Claude Fable 5.2", description: "Claude Fable 5.2 extends Claude Fable 5.", context_length: 1000000 };
-  const registry = { "codex-pro": [{ id: "gpt-6.1-sol" }], claude: [fable, { id: "claude-opus-5-5" }] };
+  const registry = { "codex-pro": [{ id: "gpt-6.1-sol" }], claude: [fable, { id: "claude-opus-5-6" }] };
   const byUrl = (body: unknown) => (async (url: string) => new Response(JSON.stringify(url.endsWith("/models.json") ? body : { models: [{ slug: "gpt-6.1-sol" }] }))) as unknown as typeof fetch;
   const refresh = { path, registryPath, now: () => 1_800_000_000_000, log: () => {}, force: true };
   await refreshCodexCatalog({ ...refresh, fetch: byUrl(registry) });
   const served = JSON.parse(readFileSync(registryPath, "utf8"));
-  expect(served.claude).toEqual([{ id: "claude-mythos-5-2", display_name: "Claude Mythos 5.2", context_length: 1000000 }, fable, { id: "claude-opus-5-5" }]);
+  expect(served.claude).toEqual([{ id: "claude-mythos-5-2", display_name: "Claude Mythos 5.2", context_length: 1000000 }, fable, { id: "claude-opus-5-6" }]);
 
   const mythos = { id: "claude-mythos-5-2", display_name: "Claude Mythos 5.2", context_length: 2000000 };
   await refreshCodexCatalog({ ...refresh, fetch: byUrl({ ...registry, claude: [mythos, fable] }) });

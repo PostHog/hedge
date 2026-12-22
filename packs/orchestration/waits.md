@@ -19,6 +19,14 @@ Read **Questions** in `~/.agents/guides/t3.md` before asking.
 
 Keep the thread Working only when the event you await can wake you and let you continue without me. If you need me now or no such event exists, follow **Waiting on me**. An unrelated watch can hide even a reply marked ❓.
 
+Before an owning thread waits, read every page of `list_thread_pull_requests`. Check each open PR you own within this turn's scope, starting at the bottom of each stack. Respect explicit holds. A scheduled check for one PR covers only that PR.
+
+1. Do the work you can now on each independent PR. Check GitHub approval at the current head, the PR's review budget and the proof judge's verdict separately.
+2. For each blocked PR, name the next step and the event that lets you take that step. Verify that it wakes this thread. If another PR must land first, check how its merge will reach you. Watching the dependent PR alone misses that merge.
+3. Before waiting for review, verify a running review or a review request on the current head. Follow the repository's review route for missing requests. Check any team follow-up separately from GitHub. Confirm who owns it and whether it already went out. Report a missing handoff to the owner instead of repeating the request.
+
+If one PR needs me or no event can unblock it, follow **Waiting on me** even when another PR has a working watch. A refused card leaves no pending question for that action. Report the refusal and keep that action blocked.
+
 - **A pull request**: call `watch_pull_request`.
   - With `until: "merged"`, T3 wakes the thread on failed checks, passed required checks, new comments or reviews, conflicts, and once on the merge or close. It does not wake the thread for a merge or close that the thread made itself through the CLI. Use it when you act on the pull request yourself, such as a merge after approval.
   - Use `until: "checks"` for a handoff after checks only when this is the last wait. With other waits, use `until: "merged"` and follow **Waiting on me** on the check result if I need to act.
@@ -50,6 +58,7 @@ A thread whose title starts with a mark in `orchestration.proseTitles` asks in p
 Each pull request you open for me, including each stack layer, has one **owning thread**. It keeps the link until merge, close or transfer. It handles comments, CI and conflicts as `babysit-pr` says and starts the merge once it is ready and I gave the merge word.
 
 - In a map or loop whose lanes run as `delegate_task` subthreads, the conductor or coordinator owns the pull requests, as `~/.agents/guides/t3.md` says.
+- Ask Hedge's question as it prints it, with the PR as `owner/repo#n`, a Markdown link or its URL, and put context before it, never in it. Record my answer with the command the card names, and never ask me again.
 - My "Merge" answer on a merge card is my merge word in the thread that asked it, for that pull request at that head. That thread merges or enqueues it in the same turn, as soon as the merge gate lets that head through: a `hedge proof gate` pass at that head, except in a repository that skips the gate. It never hands the word to another thread, and never asks me to repeat it in another thread. A new head voids it.
 - Keep watches for real external waits and through transfer to another thread. A park that needs my action follows **Waiting on me**. Respect any snooze I requested.
 - Hand each open pull request over before the thread settles, archives, or moves, to a thread on the same machine: `hedge pr handover` finds the new thread only in this machine's T3.
