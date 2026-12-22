@@ -226,6 +226,16 @@ test("a machine stopped in the middle of its first signed update stays on signed
   expect(await git("rev-parse", "HEAD")).toBe(released);
 });
 
+test("a failed install that changed a tracked file leaves no local changes behind", async () => {
+  const { engine, git, old, publish, update, start } = await machine();
+  writeFileSync(join(engine, "package.json"), JSON.stringify({ name: "test", scripts: { postinstall: "echo broken > hedge; exit 1" } }));
+  await publish("v1.2.0");
+  await start();
+  expect((await update("--channel", "stable")).exitCode).toBe(1);
+  expect(await git("rev-parse", "HEAD")).toBe(old);
+  expect(await git("status", "--porcelain")).toBe("");
+});
+
 test("a release that cannot be installed restores the earlier engine and pin", async () => {
   const { engine, git, old, publish, update } = await machine();
   const first = await publish("v1.2.0");

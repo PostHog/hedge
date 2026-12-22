@@ -88,7 +88,7 @@ async function install(dir: string, work: string, asked: ReleaseChannel | undefi
     return await finish({ tag, commit });
   } catch (error) {
     await git("config", "--local", ...(current ? ["hedge.release", `${current.tag} ${current.commit}`] : ["--unset", "hedge.release"]));
-    await git("checkout", "-q", "--detach", before);
+    await git("checkout", "-q", "--force", "--detach", before);
     await packages();
     throw error;
   }
