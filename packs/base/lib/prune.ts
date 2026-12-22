@@ -119,7 +119,13 @@ function run(command: string[], cwd?: string, timeout = 60_000): { ok: boolean; 
   return { ok: result.exitCode === 0, out: result.stdout.toString().trim() };
 }
 const git = (cwd: string, ...args: string[]) => run(["git", "--no-optional-locks", "-C", cwd, ...args]);
-const mtime = (path: string) => { try { return statSync(path).mtimeMs; } catch { return 0; } };
+const mtime = (path: string) => { try { return lstatSync(path).mtimeMs; } catch { return 0; } };
+const newestEntry = (path: string) => {
+  try {
+    const entries = readdirSync(path);
+    return entries.length ? Math.max(...entries.map((name) => mtime(join(path, name)))) : mtime(path);
+  } catch { return 0; }
+};
 const isDirectory = (path: string) => { try { return lstatSync(path).isDirectory(); } catch { return false; } };
 const children = (path: string) => isDirectory(path) ? readdirSync(path).map((name) => join(path, name)).filter(isDirectory) : [];
 
@@ -357,7 +363,7 @@ function withState(facts: Facts, state: T3State, managed: boolean): Facts {
 function inspect(path: string, processes: Processes, branches: Map<string, string | null>, options: PruneOptions): Facts {
   const base: Facts = {
     path, kind: "orphan", dirty: false, disposable: false, branch: null, unreferenced: 0, landed: false, defaultBranch: null, prMerged: false,
-    inUse: inside(path, processes.running), lastActivity: Math.max(mtime(path), lastSeenInside(path, processes.seen)),
+    inUse: inside(path, processes.running), lastActivity: Math.max(newestEntry(path), lastSeenInside(path, processes.seen)),
     thread: null, stateUnknown: false,
     agent: /\/\.claude\/worktrees\/agent-[^/]+$/.test(path),
   };
