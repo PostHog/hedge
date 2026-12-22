@@ -277,6 +277,8 @@ function commandIntent(found: Command, raw: string, cwd: string | undefined, io:
     const named = namedPr(gh, found, cwd, io);
     const reads = readsEnqueue(sent, raw);
     const unread = reads ? {} : { unreadOnly: true as const };
+    const repos = values(gh, "-R", "--repo");
+    if (new Set(repos).size > 1 || (repos.length && gh.operands.some(arg => prUrl.test(arg)))) return { targets: [], refusal: cliReason };
     if (!named) return { targets: [], refusal: unnamedReason(reads ? "posts `/trunk merge`" : "posts a comment"), ...unread };
     return { targets: [{ ...named, via: `gh ${gh.group} comment${reads ? "" : unreadVia}` }], ...unread };
   }
@@ -461,19 +463,19 @@ export async function consentRisk(targets: MergeTarget[], gate: GateIO, person: 
     const layers = target.direct ? [target] : (await layersOf(target, io)).reverse();
     for (const layer of layers) {
       const current = await io.pull(layer.repository, layer.pr);
-      if (!slack && !keptOpen(decisions, { ...layer, head: current!.head, base: current!.base }, io.thread)) continue;
-      const refusal = await directRisk({ ...target, pr: layer.pr }, current!, io, events, decisions, person);
+      const refusal = await directRisk({ ...target, pr: layer.pr }, current!, io, events, decisions, person, !slack);
       if (refusal) return refusal;
     }
   }
 }
 
-async function directRisk(target: MergeTarget, pull: Pull, io: GateIO, events: LedgerEvent[], decisions: DecisionState[], person: string): Promise<string | undefined> {
+async function directRisk(target: MergeTarget, pull: Pull, io: GateIO, events: LedgerEvent[], decisions: DecisionState[], person: string, holdsOnly = false): Promise<string | undefined> {
   const layer = { repository: target.repository, pr: target.pr, head: pull.head, base: pull.base };
   const ref = `${target.repository}#${target.pr}`;
   const record = `\`hedge decision record --mark 👤 --class merge --pr ${ref} --condition '${pull.head}: merge card'\``;
   const card = `If ${person} already answered the merge card for ${ref} at ${pull.head} in this thread, record that answer with ${record} and merge again; never ask them twice. Otherwise ask them on a merge card with the question "${mergePrompt(layer, pull.head)}", with the PR as owner/repo#n, a Markdown link or its URL, and the options "${mergeCardChoice}" and "${keepOpenChoice}", and record their answer, either one, with ${record}.`;
   if (target.direct?.head !== undefined && target.direct.head !== pull.head) return `Hedge blocked this merge: the merge names the head ${target.direct.head}, but ${ref} is at ${pull.head} on GitHub, the head the merge gate checked. Check that head, then name it.`;
+  if (holdsOnly && !keptOpen(decisions, layer, io.thread)) return undefined;
   if (!io.thread) return `Hedge blocked this merge: T3CODE_THREAD_ID is not set, so the merge gate cannot tell which thread merges, or which grant or merge card counts. Merge from a T3 thread, or ask ${person} to merge.`;
   const need = await directNeed(layer, pull, io, events, decisions);
   if (!need.card) return undefined;

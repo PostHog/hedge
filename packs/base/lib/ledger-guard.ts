@@ -108,6 +108,7 @@ function isLedgerPath(path: string, home: string, state: ResolveState): boolean 
   return formsOf(path, state).some(
     (form) =>
       statePattern.test(form) ||
+      (expansion.test(form) && expandedState.test(form)) ||
       stateRoots(home, state).some((root) => isLedgerEntry(inside(root, form))) ||
       configRoots(home, state).some((root) => inside(root, form) === machineFile),
   );
@@ -846,6 +847,14 @@ function writesLedgerAt(command: Command, cwd: string, home: string, state: Reso
     if (rawRemoved.length && rawRemoved.some((raw) => globMatches(raw, base, home, state, ancestorsOf(ledgerPaths(home, state)).map(toTargetPath), globOpts))) return true;
   }
   if (reads(command, shadowed) || changesFolder.has(name)) return false;
+  // A directory destination leaves the source basename implicit.
+  if (name === "cp" || name === "mv" || name === "install") {
+    const roots = stateRoots(home, state);
+    for (const arg of command.args) {
+      const path = located(arg.replace(/^(?:--target-directory=|-[a-zA-Z]*t)/, ""), base, home);
+      if (formsOf(path, state).some(form => roots.includes(form))) return true;
+    }
+  }
   if ([...command.args, command.chdir ?? ""]
     .flatMap((arg) => [arg, arg.slice(arg.indexOf("=") + 1)])
     .some((arg) => stateHolder.test(arg) || isLedgerPath(located(arg, base, home), home, state))) return true;

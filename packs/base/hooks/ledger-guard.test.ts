@@ -42,7 +42,20 @@ describe("the Base ledger guard on shell calls", () => {
     expect(await refusalOf(bash('echo "{}" > "$XDG_STATE_HOME/hedge/settings.json"'), "codex", home)).toBeDefined();
     expect(await refusalOf(bash('state=$HOME/.local/state; echo "{}" > "$state/hedge/settings.json"'), "codex", home)).toBeDefined();
     expect(await refusalOf(bash('echo "{}" > "$state/app/settings.json"'), "codex", home)).toBeUndefined();
+    expect(await refusalOf(bash('cd "$XDG_STATE_HOME/hedge" && echo "{}" > settings.json'), "codex", home)).toBeDefined();
+    expect(await refusalOf(bash('cd "$base/hedge" && echo ok > notes.txt'), "codex", home)).toBeUndefined();
     expect(await refusalOf(bash("echo '{}' > ./settings.json", home), "codex", home)).toBeUndefined();
+  });
+
+  test("a copy or move into the state directory cannot replace the settings snapshot", async () => {
+    const { home, state } = homeWithState();
+    mkdirSync(join(state, "logs"));
+    symlinkSync(state, join(home, "linked"));
+    for (const command of ["cp", "mv"]) {
+      expect(await refusalOf(bash(`${command} /tmp/settings.json ~/.local/state/hedge/logs/..`), "codex", home)).toBeDefined();
+      expect(await refusalOf(bash(`${command} /tmp/settings.json ~/linked`), "codex", home)).toBeDefined();
+      expect(await refusalOf(bash(`${command} /tmp/settings.json ~/project`), "codex", home)).toBeUndefined();
+    }
   });
 
   test("only Hedge writes Slack launch records", async () => {

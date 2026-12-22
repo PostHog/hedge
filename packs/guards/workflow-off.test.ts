@@ -150,6 +150,10 @@ describe("a merge into a repository whose project workflow is off", () => {
     expect(await tool("example/project")).toBeUndefined();
   });
 
+  test("a direct merge must still name the head checked for personal holds", async () => {
+    expect(await merge(merging("example/project").replace(head, "b".repeat(40)))).toContain("the merge names the head");
+  });
+
   test("keeps the gate for another repository, and for a call from another checkout", async () => {
     expect(await merge(merging("example/other"))).toContain("has not passed at the head of example/other#9");
     expect(await merge(merging("example/project"), other)).toContain("has not passed at the head of example/project#9");
@@ -172,11 +176,18 @@ describe("a merge into a repository whose project workflow is off", () => {
       `env -C ${other} ${enqueue}`,
       `${enqueue} $EXTRA`,
       `${enqueue} {--repo,example/other}`,
+      `${enqueue} -R example/other`,
       `echo --repo example/other | xargs ${enqueue}`,
       `gh api -X PUT repos/example/project/pulls/9/merge -f sha=${head}`,
       `${merging("example/project")} --admin`,
       "gh pr merge 9 --squash",
     ]) expect(await merge(command)).toContain("Hedge blocked");
+  });
+
+  test("a failed decision read keeps the merge blocked", async () => {
+    const unreadable = { ...gate, ledger: async () => { throw new Error("ledger unavailable"); } };
+    const answer = await mergeGate({ tool_name: "Bash", tool_input: { command: merging("example/project") }, cwd: project }, { ...where(), gate: unreadable });
+    expect(reasonOf(answer)).toContain("ledger unavailable");
   });
 
   test("still needs the person's card when Slack started the thread, and that card needs no gate pass", async () => {
