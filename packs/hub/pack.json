@@ -207,8 +207,8 @@
       "needs": [
         "hub"
       ],
-      "sentence": "Threads that stop on a usage limit or a provider outage continue by themselves once the provider answers again.",
-      "risk": "Sends continue messages to stopped threads without you in the room, and starts an alert thread in the hub's thread folder.",
+      "sentence": "Threads that stop on a usage limit or a provider outage continue by themselves once the provider answers again. A one-time scheduled check that found no disk space starts once there is room.",
+      "risk": "Sends continue messages to stopped threads and starts refused scheduled checks without you in the room, up to 24 hours after their planned time, and starts an alert thread in the hub's thread folder.",
       "requires": [
         "own-account-balancing"
       ]

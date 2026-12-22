@@ -16,7 +16,7 @@ export { steerScopes, steerThread, type SteerRequest, type SteerState, type Stee
 export { launchScratchThread, UnansweredLaunch, type ThreadLaunch } from "./launch.ts";
 export { t3Threads, threadUrl } from "./start.ts";
 export {
-  continueText, listLocalThreads, readProviderInstances, recoveryScopes, sendContinue, settingsScopes, upsertProviderInstance,
-  type ContinueMessage, type ProviderInstance, type StoppedThread,
+  continueText, listLocalThreads, listScheduledTasks, preparationFailedCode, readProviderInstances, readThreadRuns, recoveryScopes, retryPreparation, sendContinue, settingsScopes, upsertProviderInstance,
+  type ContinueMessage, type ProviderInstance, type ScheduledTask, type StoppedThread, type ThreadRuns,
 } from "./recovery.ts";
 export { availabilityPath, exhaustedRefusal, providers, readAvailability, type Availability, type Provider, type ProviderStatus } from "./availability.ts";

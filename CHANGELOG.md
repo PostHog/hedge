@@ -80,6 +80,19 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 - While the pull request owes no live-run, such a hunk needs the sweep like
   any other. With no entry for a repository, nothing changes.
 
+### A one-time check that found no room still runs
+
+- A one-time scheduled task whose checkout setup stops with exit code 75, as
+  `hedge disk --start` does below its floor, no longer goes missing. T3 marks
+  such a task as failed and never runs it again. With provider recovery on,
+  `hedge recover` starts it once the machine has room for new threads.
+- Hedge starts one check per sweep, tries each at most four times, and starts
+  none more than 24 hours after its planned time. It never starts a paused or
+  deleted task, a repeating task, a task that ran again since, or a thread
+  that is settled, snoozed, archived or stopped.
+- After an hour without a start, one alert thread names the check, its
+  planned time and the disk space.
+
 ### Base turns on Guards
 
 - A new setup turns on Guards with the rest of Base: the shell guards and
