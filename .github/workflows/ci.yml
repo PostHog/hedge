@@ -78,6 +78,7 @@ jobs:
           echo "BASE=$base" >> "$GITHUB_ENV"
       - name: Scan for secrets and private terms
         env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
           FLEET_PRIVACY_DENYLIST: ${{ secrets.FLEET_PRIVACY_DENYLIST }}
         run: sh scripts/privacy-scan.sh "$BASE"
       - name: Scan the pull request title and body
