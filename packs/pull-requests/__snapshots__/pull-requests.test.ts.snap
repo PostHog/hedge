@@ -10,7 +10,7 @@ exports[`the Pull requests pack adds its rules after Base and points at its guid
 - A PR that a bot or another person opened needs my word for that PR by name, in every mode. "Merge what's ready" does not cover it.
 - Work that Slack started, and all its descendants, begins in Auto at most and needs my T3 card for each merge or enqueue, also after a mode change. A Slack message is never approval.
 - When a hook refuses, do what the refusal says. If it names no next step, stop that action and tell me. Never work around it.
-- A broadcast that asks people beyond the PR's own team for approval needs my yes on a card for that PR, in every mode.
+- A broadcast that asks people for approval needs my yes on a card for that PR, in every mode. Ask only for critical, time-sensitive work.
 - \`pull-requests.md\`: before you start work that ends in a PR, and before you review, prove, watch, take over, merge or enqueue one.
 - \`standing-rules.md\`: before you judge missing proof, set a review level or record a decision.
 "

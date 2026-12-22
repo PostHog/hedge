@@ -1,1 +1,1 @@
-- Before you research a topic, a plan or a decision, run `hedge context search <words>`. When a prompt brings a **Related context** list, open a document before you act on its topic.
+- Before you research a topic, a plan or a decision, run `hedge context search <words>`. When a prompt brings a **Related context** list, open a document before you act on its topic. When the library is not on this machine, use the hub's `context_search` tool: the command then finds nothing and does not say why.

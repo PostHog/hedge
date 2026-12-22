@@ -8,7 +8,7 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ### Shorter agent rules
 
-- The rules every session loads are about half as long. Agents decide
+- The rules every session loads are about a fifth shorter. Agents decide
   routine matters themselves and ask you only when a rule or the mode
   reserves the decision, or when your answer changes the outcome.
 - A final reply ends with one line that names your next action. The fixed
