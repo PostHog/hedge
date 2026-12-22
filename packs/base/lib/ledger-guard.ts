@@ -1110,7 +1110,7 @@ const scriptShells = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "mksh",
 const runtimes = new Set(["bun", "node", "deno", "tsx", "ts-node"]);
 
 const braceEntries = [...scriptEntries, "cli"];
-const plainEnding = /^[\w./@*?-]*$/;
+const plainEnding = /^[\w./@*?,:+=%-]*$/;
 
 function patternNames(parsed: GlobSegment[] | "any", names: string[], globOpts: GlobOptions): boolean {
   if (parsed === "any") return true;
@@ -1124,7 +1124,7 @@ function mayName(raw: string, text: string, names: string[], globOpts: GlobOptio
   const parsed = parseGlob(raw, "/", "/");
   if (parsed !== undefined && patternNames(parsed, names, globOpts)) return true;
   if (!unquoted(raw, "{")) return false;
-  const ending = raw.slice(raw.lastIndexOf("}") + 1);
+  const ending = raw.slice(Math.max(raw.lastIndexOf("}"), raw.lastIndexOf("]")) + 1);
   if (expansion.test(raw) || !plainEnding.test(ending)) return parsed === undefined;
   return patternNames(parseGlob(`*${ending}`, "/", "/") ?? "any", braceEntries, { dotglob: true, nocaseglob: true });
 }
