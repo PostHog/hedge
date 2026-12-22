@@ -1,9 +1,11 @@
-import { listLocalThreads, recoveryScopes, sendContinue, withT3Session, type ContinueMessage, type StoppedThread, type T3Client, type T3SessionOptions } from "../../../base/lib/t3/index.ts";
+import { listLocalThreads, recoveryScopes, sendContinue, withT3Session, type ContinueMessage, type StoppedThread, type T3HttpClient, type T3SessionOptions } from "../../../base/lib/t3/index.ts";
 import { currentAvailability, type Availability, type ProvidersContext, type Provider } from "./availability.ts";
-import { alertOutages, readOutageState, saveOutageState, type OutageEntry, type OutageState } from "./outage.ts";
+import { alertOutages, readOutages, saveOutages, type OutageEntry } from "./outage.ts";
+import { startRefused, sweepRefusedStarts, type StartContext } from "./refused-start.ts";
+import { startRoom } from "../../../base/lib/disk.ts";
 import { isQuotaError } from "../../../base/lib/quota.ts";
 
-export type RecoverContext = ProvidersContext & { session?: T3SessionOptions };
+export type RecoverContext = ProvidersContext & Partial<Pick<StartContext, "room">> & { session?: T3SessionOptions };
 
 const providerOf: Record<string, Provider> = { claudeAgent: "claude", codex: "codex" };
 export const maxOutageTries = 4;
@@ -14,7 +16,7 @@ const connectionError = /connection error|unable to connect to api(?!:)|connecti
 const claudeConnectionResult = /^API Error: (?:Connection (?:error|dropped|refused|closed before the response finished)|Request timed out|Unable to connect to API(?!:))/;
 const refusal = /authentication_failed|\b40[13]\b|unauthori[sz]ed|forbidden|invalid (?:x-)?api.key|login required|billing_error|account_on_hold|oauth_org_not_allowed|verification_required|cloud_credential_error/i;
 
-type Sweep = { client: Pick<T3Client, "call">; context: RecoverContext; availability: () => Promise<Availability>; failed: boolean };
+type Sweep = { client: T3HttpClient; context: RecoverContext; availability: () => Promise<Availability>; failed: boolean };
 
 export async function recoverCommand(args: string[], context: RecoverContext): Promise<number> {
   if (args.length) return context.print("Usage: hedge recover"), 2;
@@ -26,6 +28,7 @@ export async function recoverCommand(args: string[], context: RecoverContext): P
     const sweep: Sweep = { client, context, availability: () => (report ??= currentAvailability(context)), failed: false };
     for (const thread of threads.filter((candidate) => stoppedOnLimit(candidate, now, byId))) await continueLimited(sweep, thread);
     await sweepOutages(sweep, threads, now, byId);
+    await sweepStarts(sweep, threads.filter((thread) => startRefused(thread, now) && !held(thread, now, byId)), now);
     return sweep.failed;
   }, { ...context.session, scopes: recoveryScopes });
   return failed ? 1 : 0;
@@ -38,17 +41,27 @@ async function continueLimited(sweep: Sweep, thread: StoppedThread) {
   if (sent) sweep.context.print(`${label(thread)}: continued after a usage limit; ${provider} is available.`);
 }
 
+async function sweepStarts(sweep: Sweep, refused: StoppedThread[], now: number) {
+  const { home, env, print, room = startRoom(home, env) } = sweep.context;
+  try {
+    if (!(await sweepRefusedStarts(sweep.client, refused, { home, env, print, room, now }))) sweep.failed = true;
+  } catch (error) {
+    print(`Could not check for refused scheduled starts: ${(error as Error).message}`);
+    sweep.failed = true;
+  }
+}
+
 async function sweepOutages(sweep: Sweep, threads: StoppedThread[], now: number, byId: Map<string, StoppedThread>) {
   const { home } = sweep.context;
-  const state = readOutageState(home);
-  const next: OutageState = { version: 1, threads: {} };
+  const saved = readOutages(home);
+  const next: Record<string, OutageEntry> = {};
   const ranOut: StoppedThread[] = [];
   for (const thread of threads) {
-    const entry = state.threads[thread.id];
-    if (entry && held(thread, now, byId) && (thread.activeRunId || thread.status === "failed")) next.threads[thread.id] = entry;
+    const entry = saved[thread.id];
+    if (entry && held(thread, now, byId) && (thread.activeRunId || thread.status === "failed")) next[thread.id] = entry;
     if (!stoppedByOutage(thread, now, byId)) continue;
     const kept: OutageEntry = entry ?? { tries: 0 };
-    next.threads[thread.id] = kept;
+    next[thread.id] = kept;
     if (kept.tries >= maxOutageTries) {
       if (!kept.alerted) ranOut.push(thread);
       continue;
@@ -57,16 +70,16 @@ async function sweepOutages(sweep: Sweep, threads: StoppedThread[], now: number,
     if (now < waitFrom + firstOutageWaitMs * 2 ** kept.tries || !(await availableProvider(sweep, thread))) continue;
     const tries = kept.tries + 1;
     if (!(await send(sweep, thread, { threadId: thread.id, runId: thread.latestRunId!, commandId: `hedge-outage-resume:${thread.id}:${thread.latestRunId}:${tries}`, continuesRun: false }))) continue;
-    next.threads[thread.id] = { tries, triedAt: new Date(now).toISOString() };
+    next[thread.id] = { tries, triedAt: new Date(now).toISOString() };
     sweep.context.print(`${label(thread)}: retried after a provider error, try ${tries} of ${maxOutageTries}.`);
   }
   if (ranOut.length) {
     const started = await alertOutages(ranOut.map((thread) => ({ name: label(thread), error: thread.lastError ?? thread.lastErrorCode ?? "provider error" })), sweep.context.env);
-    if (started) for (const thread of ranOut) next.threads[thread.id] = { ...next.threads[thread.id]!, alerted: true };
+    if (started) for (const thread of ranOut) next[thread.id] = { ...next[thread.id]!, alerted: true };
     sweep.context.print(started ? `Started an alert thread for ${ranOut.length} threads out of tries.` : "Could not start the alert thread; the next sweep tries again.");
     if (!started) sweep.failed = true;
   }
-  await saveOutageState(home, next);
+  await saveOutages(home, next);
 }
 
 async function availableProvider(sweep: Sweep, thread: StoppedThread): Promise<Provider | undefined> {

@@ -46,6 +46,12 @@ itself once the provider answers again. Provider recovery asks the provider thro
 the hub's own-account proxy, so it needs own-account balancing. Without it,
 provider recovery never knows that a provider has capacity, and continues nothing.
 
+Provider recovery also starts a one-time scheduled check that the machine
+refused for lack of disk space. It waits until there is room for new threads,
+for up to 24 hours after the planned time. If a check still waits after an
+hour, an alert thread names it. To drop a check, settle its thread or pause
+its task.
+
 1. Add `provider-recovery=on,own-account-balancing=on` to `--workflows` of
    the command in item 2 of step 9.
 2. Once item 2 of step 9 has turned it on, provider recovery needs at least
