@@ -126,7 +126,7 @@ export const isListed = (repository: string, io: GateIO) => isExempt(repository,
 
 export function answerNeed(decisions: DecisionState[], layer: Layer, thread: string | undefined): AnswerNeed {
   const need = cardNeed(decisions, layer, thread);
-  return need.card && need.why === "unanswered" && decisions.some((decision) => overrideAt(decision, layer) && !Number.isNaN(Date.parse(decision.at))) ? { card: false } : need;
+  return need.card && need.why === "unanswered" && overrideIn(decisions, layer) ? { card: false } : need;
 }
 
 export type DirectNeed =
