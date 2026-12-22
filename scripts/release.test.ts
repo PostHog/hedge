@@ -56,5 +56,6 @@ esac
   expect(command.includes("--verify-tag")).toBe(channel === "stable");
   expect(command.includes("--target source")).toBe(channel === "nightly");
   expect(command.includes("--prerelease --latest=false")).toBe(channel === "nightly");
-  expect(command).toEndWith("hedge.bundle manifest manifest.sigstore.json");
+  const flags = channel === "stable" ? "--verify-tag --notes Stable" : "--target source --prerelease --latest=false --notes Nightly";
+  expect(command).toEndWith(`${flags} build of source manifest manifest.sigstore.json`);
 });

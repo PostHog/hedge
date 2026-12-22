@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { installRelease, releasePin, type ReleaseChannel } from "./release.ts";
+import { installRelease, releaseCommits, releasePin, type ReleaseChannel } from "./release.ts";
 import { lstatSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -172,11 +172,7 @@ async function trackMain(options: UpdateOptions, url: string): Promise<Moved> {
 async function releases(options: UpdateOptions, url: string) {
   const listed = await git(options.engineDir, "ls-remote", "--tags", url, "refs/tags/v*");
   if (!listed.ok) return options.print(`hedge update: could not fetch the engine: ${listed.err}`), undefined;
-  const commits = new Map<string, string>();
-  for (const [commit, ref] of listed.out.split("\n").map((line) => line.split("\t"))) {
-    const name = ref?.replace(/^refs\/tags\//, "");
-    if (name && commit && (name.endsWith("^{}") || !commits.has(name))) commits.set(name.replace(/\^\{\}$/, ""), commit);
-  }
+  const commits = releaseCommits(listed.out);
   return [...commits].flatMap(([tag, commit]) => {
     const version = parse(tag);
     return version ? [{ ...version, commit }] : [];

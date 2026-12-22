@@ -42,11 +42,4 @@ elif git show-ref --verify --quiet "refs/tags/$tag"; then
   exit 1
 fi
 mkdir "$out"
-git bundle create "$out/hedge.bundle" HEAD
-git bundle verify "$out/hedge.bundle" >/dev/null
-if command -v sha256sum >/dev/null 2>&1; then
-  digest=$(sha256sum < "$out/hedge.bundle")
-else
-  digest=$(shasum -a 256 < "$out/hedge.bundle")
-fi
-printf '%s %s %s %s\n' "$channel" "$tag" "$commit" "${digest%% *}" > "$out/manifest"
+printf '%s %s %s\n' "$channel" "$tag" "$commit" > "$out/manifest"

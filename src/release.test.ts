@@ -1,6 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { releaseCandidates } from "./release.ts";
 import { readNotice } from "./update.ts";
@@ -45,12 +44,11 @@ async function machine() {
     writeFileSync(join(engine, "hedge"), `echo "${tag} $*" > "$HOME/applied"\n`);
     await git("commit", "-qam", tag);
     const sha = await git("rev-parse", "HEAD");
-    await git("tag", "-a", tag, "-m", tag);
+    if (tag.startsWith("nightly")) await git("tag", tag);
+    else await git("tag", "-a", tag, "-m", tag);
     const dir = join(assets, tag);
     mkdirSync(dir, { recursive: true });
-    await git("bundle", "create", join(dir, "hedge.bundle"), "HEAD");
-    const digest = createHash("sha256").update(readFileSync(join(dir, "hedge.bundle"))).digest("hex");
-    writeFileSync(join(dir, "manifest"), `${tag.startsWith("nightly") ? "nightly" : "stable"} ${tag} ${sha} ${digest}\n`);
+    writeFileSync(join(dir, "manifest"), `${tag.startsWith("nightly") ? "nightly" : "stable"} ${tag} ${sha}\n`);
     writeFileSync(join(dir, "manifest.sigstore.json"), "signed");
     return sha;
   };
@@ -70,16 +68,35 @@ if [ -f "$file" ]; then cp "$file" "$5"; printf 200; else printf 404; fi`);
   mkdirSync(join(root, ".config/hedge"), { recursive: true });
   writeFileSync(join(root, ".config/hedge/machine.json"), JSON.stringify({ schema: 1, role: "linux", profileDir: profile }));
 
-  const update = async (...args: string[]) => {
+  const updateAt = async (cwd: string, ...args: string[]) => {
     const script = `import { main } from ${JSON.stringify(join(import.meta.dir, "cli.ts"))};
       process.exitCode = await main(${JSON.stringify(["update", ...args])}, { home: Bun.env.HOME, engineRoot: process.cwd(), env: {}, platform: "linux", print: console.log });`;
-    const { exitCode, stdout, stderr } = await spawnAsync([process.execPath, "-e", script], { cwd: engine, env: { ...Bun.env, HOME: root, PATH: `${root}:${Bun.env.PATH}`, GH_HOST: "enterprise.example.invalid" } });
+    const { exitCode, stdout, stderr } = await spawnAsync([process.execPath, "-e", script], { cwd, env: { ...Bun.env, HOME: root, PATH: `${root}:${Bun.env.PATH}`, GH_HOST: "enterprise.example.invalid" } });
     return { exitCode, output: stdout + stderr };
   };
   const applied = () => (existsSync(join(root, "applied")) ? readFileSync(join(root, "applied"), "utf8").split(" ")[0] : undefined);
   const start = () => git("checkout", "-q", "--detach", old);
-  return { root, engine, assets, git, old, publish, update, applied, start };
+  const update = (...args: string[]) => updateAt(engine, ...args);
+  return { root, engine, assets, git, old, publish, update, updateAt, applied, start };
 }
+
+test.each(["v1.2.0", "nightly-202612140600"])("installing %s transfers only the signed commit", async (tag) => {
+  const { root, engine, git, publish, updateAt, applied } = await machine();
+  const client = join(root, "client");
+  cpSync(engine, client, { recursive: true });
+  await git("commit", "-q", "--allow-empty", "-m", "unreleased ancestor");
+  const ancestor = await git("rev-parse", "HEAD");
+  const released = await publish(tag);
+  const channel = tag.startsWith("v") ? "stable" : "nightly";
+  expect(await updateAt(client, "--channel", channel)).toMatchObject({ exitCode: 0 });
+  expect(await spawnGit(client, "rev-parse", "HEAD")).toBe(released);
+  if (channel === "stable") {
+    const annotated = await git("rev-parse", tag);
+    await expect(spawnGit(client, "cat-file", "-e", annotated)).rejects.toThrow();
+  }
+  await expect(spawnGit(client, "cat-file", "-e", ancestor)).rejects.toThrow();
+  expect(applied()).toBe(tag);
+});
 
 test("a machine that asks for stable installs the signed release, records it, and stays on signed releases", async () => {
   const { root, git, publish, update, applied, start } = await machine();
@@ -154,10 +171,9 @@ test("a machine that did not ask for a channel keeps following main without any 
 test.each([
   ["the signature is rejected", "manifest.sigstore.json", () => "forged", "attestation verify failed"],
   ["the signature is missing", "manifest.sigstore.json", () => undefined, "has no signature"],
-  ["the bundle changed", "hedge.bundle", () => "changed", "checksum mismatch"],
   ["the manifest names another release", "manifest", (text: string) => text.replace("v1.2.0", "v1.2.1"), "Invalid Hedge release manifest"],
   ["the manifest has more than one line", "manifest", (text: string) => text + text, "Invalid Hedge release manifest"],
-  ["the manifest names a commit that is not in the bundle", "manifest", (text: string) => text.replace(/[a-f0-9]{40}/, commit), "Unexpected Hedge bundle commit"],
+  ["the manifest disagrees with the release tag", "manifest", (text: string) => text.replace(/[a-f0-9]{40}/, commit), "Unexpected Hedge release commit"],
 ])("nothing moves or applies when %s", async (_, name, change, message) => {
   const { assets, git, old, publish, update, applied, start } = await machine();
   await publish("v1.2.0");

@@ -7,8 +7,9 @@ before pushing the first tag. A tag can update older machines immediately.
 
 1. Before every tag, repeat the [check for older installations](#turn-releases-on)
    in step 2. Stop if any machine could install the tag before approval.
-2. Tag a commit on `main` and push the tag. Only repository administrators can
-   create `v*` tags.
+2. Check that privacy CI passed on the exact commit on `main`. The release
+   includes that commit's metadata. Tag it and push the tag. Only repository
+   administrators can create `v*` tags.
 
    ```sh
    git tag -a v1.2.3 -m "Hedge 1.2.3"
@@ -21,10 +22,9 @@ before pushing the first tag. A tag can update older machines immediately.
 The workflow refuses a commit outside the history of `main`. Machines on
 signed channels wait for publication. Never move or reuse a release tag.
 
-A release has three files:
+The publisher uploads two files.
 
-- `hedge.bundle`: the Git history of the released commit.
-- `manifest`: the channel, tag, commit and SHA-256 of the bundle.
+- `manifest`: the channel, tag and full commit ID.
 - `manifest.sigstore.json`: the GitHub attestation for the manifest.
 
 ## Try a release on one machine
@@ -33,8 +33,10 @@ A release has three files:
 updates stay on them and in the same major version. Run the same command to take
 a new major. `--channel nightly` follows nightlies.
 
-The updater checks the signing workflow and its commit, the tag, the released
-commit and the checksum before it moves the engine. It needs a GitHub CLI with
+The updater verifies the manifest against the pinned signing workflow, source
+ref and commit. It checks that the advertised tag points to the signed commit
+and fetches only that commit at depth one. Git stops history at that commit.
+The updater needs a GitHub CLI with
 `gh attestation verify --signer-digest`.
 
 Removing the local pin restores the profile's channel. Only do this to
