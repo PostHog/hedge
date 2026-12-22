@@ -1269,7 +1269,7 @@ function carryBelowConflict(fromHead: ReturnType<GateWalk>, walk: GateWalk, base
   while (!isCarried(found)) {
     const { stoppedAt, belowRead, cancelled } = found;
     const below = stoppedAt && !belowRead ? baseMerge(stoppedAt) : undefined;
-    if (!below) return { carried: false, stoppedAt: crossed ? stoppedAt : undefined };
+    if (!below) return { carried: false, stoppedAt: crossed && !belowRead ? stoppedAt : undefined };
     crossed = true;
     found = walk(below, cancelled);
   }

@@ -186,6 +186,18 @@ test("at the cap, a conflict merge after a revert of code the last read kept get
   expect(await refusal(finalRead(pr, latest))).toContain(spent);
 });
 
+test("at the cap, a revert above the conflict merge of code the last read kept gets no free read, and the refusal blames no reviewed commit", async () => {
+  const { pr, guide, latest } = await spentPullRequest();
+  await testOnly(pr, 1);
+  await mergeWithConflict(pr, "note");
+  await pr.git("revert", "--no-edit", guide);
+
+  const refused = await refusal(finalRead(pr, latest));
+
+  expect(refused).toContain(spent);
+  expect(refused).not.toContain("that carry stops at");
+});
+
 test("at the cap, a revert that reaches below a conflict merge a read covered spends the budget, also under a new conflict merge", async () => {
   const { pr, latest } = await spentPullRequest();
   const read = await mergeWithConflict(pr, "first note");
@@ -223,7 +235,7 @@ async function readIsFree(home: string, history: Step[], restored?: number) {
     cleanBaseMerge: parentOf("clean merge"), baseMerge: parentOf("conflict merge"),
     quietCommit: (commit) => {
       const quiet = parentOf("test-only", "revert")(commit);
-      return quiet ? { parent: quiet, kinds: ["test" as const], ...commits.get(commit)!.step === "revert" ? { cancels: { commit: latest, parent: panel } } : {} } : undefined;
+      return quiet ? { parent: quiet, ...commits.get(commit)!.step === "revert" ? { kinds: ["revert" as const], cancels: { commit: latest, parent: panel } } : { kinds: ["test" as const] } } : undefined;
     },
     sameTree: (start, _, limit) => restored && start === id(restored + 1) && restored <= limit ? { from: latest, commits: steps("production", restored) } : undefined,
   });
