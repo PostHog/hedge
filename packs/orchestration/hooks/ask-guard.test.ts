@@ -406,6 +406,50 @@ describe("the wake guard", () => {
     expect(await ends({ ...ended, status: "running" })).toBeUndefined();
   });
 
+  const told = { until: "merged", passedChecks: ["test"], owedChecks: [] };
+  const ciLine = "The description is updated.\n\n⏳ **Waiting on** refreshed CI for [#140205](https://github.com/o/r/pull/140205) · Mode: Auto";
+
+  test.each([
+    ["still runs", { passed: false, checksPending: true }],
+    ["is done", {}],
+  ])("sends back a wait on CI that %s again at a commit whose pass T3 already told, held until merge", async (_, rerun) => {
+    const blocked = await ends({ ...watching({ ...told, ...rerun }), pendingBackgroundTasks: [{ ...watchTask, awaited: true }] }, ciLine);
+    expect(blocked).toEqual({ decision: "block", reason: expect.stringContaining("T3 announces passed checks once per commit") });
+    expect(blocked!.reason).toContain("gh pr checks 140205 --repo o/r --watch");
+  });
+
+  test("sends back a wait on CI in a thread that another machine delegated, which nothing else wakes either", async () => {
+    expect(await ends({ ...watching(told), delegatedFrom: { environmentId: "env-2", threadId: "mcp:x" } }, ciLine)).toMatchObject({ decision: "block" });
+  });
+
+  test.each([
+    ["whose pass T3 has not told at this commit", watching({ ...told, passed: false, passedChecks: [], checksPending: true }), ciLine],
+    ["whose other checks T3 still owes a wake for", watching({ ...told, owedChecks: ["deploy"], checksPending: true }), ciLine],
+    ["read by a T3 that does not say which checks it told", watching({ until: "merged" }), ciLine],
+    ["when the closing line waits on a person, not on CI", watching(told), "CI is green.\n\n⏳ **Waiting on** a review of [#140205](https://github.com/o/r/pull/140205)"],
+    ["on a merged PR, whose merge wakes the thread", { pullRequests: [{ ...watching(told).pullRequests[0]!, snapshot: { state: "merged" } }] }, ciLine],
+    ["while a delegated lane runs", { ...watching(told), pendingBackgroundTasks: [{ ...watchTask, awaited: true }, { kind: "subagent", childThreadId: "thread:lane" }] }, ciLine],
+    ["in a thread that waits on another thread", { ...watching(told), blockedOnThreadWait: true }, ciLine],
+    ["in a snoozed thread", { ...watching(told), snoozedUntil: "2999-01-01T00:00:00Z" }, ciLine],
+  ])("lets a wait through %s", async (_, thread, line) => {
+    expect(await ends(thread as Partial<ShellThread>, line)).toBeUndefined();
+  });
+
+  test("reads only the PRs that the closing line names, and every watch when it names none", async () => {
+    const [first] = watching(told).pullRequests;
+    const running = { ...watching({ ...told, passed: false, passedChecks: [], checksPending: true }).pullRequests[0]!, number: 7, url: "https://github.com/o/r/pull/7" };
+    const both = { pullRequests: [first!, running] };
+    expect(await ends(both, ciLine)).toMatchObject({ decision: "block" });
+    expect(await ends(both, "⏳ **Waiting on** CI for #7")).toBeUndefined();
+    expect(await ends(both, "⏳ **Waiting on** CI")).toBeUndefined();
+  });
+
+  test("lets a wait on CI through when a scheduled check of the thread will read it", async () => {
+    const where = home("Robin");
+    scheduled(where, conductor, "2999-01-01T00:00:00.000Z");
+    expect(await ends(watching(told), ciLine, {}, where)).toBeUndefined();
+  });
+
   test("sends back a wait whose only watch, by default with its checks done, is on a closed PR, which T3 no longer awaits", async () => {
     const closed = watching({});
     closed.pullRequests[0]!.snapshot.state = "closed";

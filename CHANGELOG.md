@@ -6,6 +6,16 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 
 ## [Unreleased]
 
+### A wait on CI that T3 will not announce
+
+- T3 tells a thread about passed checks once per commit. A rerun at the same
+  commit, such as after an edit of the pull request description, passes in
+  silence. A thread that ended its turn to wait on that rerun stayed idle,
+  though its checks were green.
+- With the question guard on, Hedge now sends such a turn back once and names
+  the command that waits for the checks. A wait on a review, a merge or a
+  first run of the checks ends the turn as before.
+
 ### Hedge counts the user's answer once
 
 - A merge, gap, round or level card counts when its question is the question
