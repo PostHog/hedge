@@ -58,6 +58,14 @@ describe("the Base ledger guard on shell calls", () => {
     expect(await refusalOf(bash("echo '{}' > ./settings.json", home), "codex", home)).toBeUndefined();
   });
 
+  test("relative writes use the tool working directory for the snapshot check", async () => {
+    const { home, state } = homeWithState();
+    const write = (workdir: string) => refusalOf(call("exec_command", { cmd: "echo '{}' > settings.json", workdir }, home), "codex", home);
+    expect(await write(state)).toContain("settings snapshot");
+    expect(await write(".local/state/hedge")).toContain("settings snapshot");
+    expect(await write("project")).toBeUndefined();
+  });
+
   test("a copy or move into the state directory cannot replace the settings snapshot", async () => {
     const { home, state } = homeWithState();
     mkdirSync(join(state, "logs"));

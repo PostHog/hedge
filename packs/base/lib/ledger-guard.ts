@@ -1458,7 +1458,9 @@ export function ledgerCallRisk({ tool_name, tool_input, cwd = "/" }: ToolCall, h
     if (!program) return unreadableReason;
     if (touchesSharedLedger(program)) return commandReason;
     try {
-      return shellRisk(program, cwd, home);
+      const workdir = text(tool_input.workdir);
+      return shellRisk(program, cwd, home)
+        ?? (workdir && workdir !== cwd ? shellRisk(program, located(workdir, cwd, home), home) : undefined);
     } catch (error) {
       return uncheckedReason(error);
     }
