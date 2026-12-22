@@ -115,17 +115,19 @@ export type AnswerNeed =
   | { card: true; why: "kept"; hold: string }
   | { card: true; why: "unanswered" };
 
-function unanswered(decisions: DecisionState[], layer: Layer, counts: (decision: DecisionState) => boolean): AnswerNeed {
+function cardNeed(decisions: DecisionState[], layer: Layer, thread: string | undefined): AnswerNeed {
   const hold = latestHold(decisions, layer);
-  if (decisions.some((decision) => counts(decision) && Date.parse(decision.at) > (hold?.since ?? -Infinity))) return { card: false };
+  if (thread !== undefined && decisions.some((decision) => mergeCardAt(decision, layer) && askedIn(decision, thread) && Date.parse(decision.at) > (hold?.since ?? -Infinity))) return { card: false };
   if (!hold) return { card: true, why: "unanswered" };
   return { card: true, why: hold.since === Infinity ? "unread-hold" : "kept", hold: hold.id };
 }
 
 export const isListed = (repository: string, io: GateIO) => isExempt(repository, io.wordRepos ?? []);
 
-export const answerNeed = (decisions: DecisionState[], layer: Layer, thread: string | undefined): AnswerNeed =>
-  unanswered(decisions, layer, (decision) => overrideAt(decision, layer) || (thread !== undefined && mergeCardAt(decision, layer) && askedIn(decision, thread)));
+export function answerNeed(decisions: DecisionState[], layer: Layer, thread: string | undefined): AnswerNeed {
+  const need = cardNeed(decisions, layer, thread);
+  return need.card && need.why === "unanswered" && overrideIn(decisions, layer) ? { card: false } : need;
+}
 
 export type DirectNeed =
   | AnswerNeed
@@ -138,7 +140,7 @@ export async function directNeed(layer: Layer, pull: Pull, io: GateIO, events: L
     const listed = answerNeed(decisions, layer, io.thread);
     if (listed.card) return listed;
   }
-  const need = unanswered(decisions, layer, (decision) => mergeCardAt(decision, layer) && askedIn(decision, io.thread));
+  const need = cardNeed(decisions, layer, io.thread);
   if (!need.card || need.why !== "unanswered") return need;
   if (await io.fromSlack?.()) return { card: true, why: "slack" };
   const grants = await io.grants?.(layer.repository, events) ?? { repository: noGrant };

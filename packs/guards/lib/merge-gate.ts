@@ -479,7 +479,7 @@ async function renameRisk(targets: MergeTarget[], io: GateIO, person: string): P
 async function answersRisk(targets: MergeTarget[], io: GateIO, decisions: DecisionState[], person: string): Promise<string | undefined> {
   for (const target of targets) {
     if (!isListed(target.repository, io)) continue;
-    if ((await io.pull(target.repository, target.pr))?.open === false) return `Hedge blocked this merge: ${target.repository}#${target.pr} is not an open PR on GitHub. Reopen it on its own, then ask for its "${mergeCardChoice}".`;
+    if ((await io.pull(target.repository, target.pr))?.open === false) return `Hedge blocked this merge: ${target.repository}#${target.pr} is not an open PR on GitHub. When it was closed but must merge, reopen it in its own call first.`;
     const layers = (await layersOf(target, io)).reverse();
     if (target.compound && layers.length > (target.direct ? 1 : 0)) return aloneReason;
     const missing = layers.flatMap((layer) => {
