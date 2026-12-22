@@ -39,7 +39,7 @@ export function mayReachModule(source: string, modules: string[]) {
       if (before === "." && !["self", "cls"].includes(statement[index - 2]!)) return true;
       if (before === ".") (index === 2 && ["=", ":"].includes(after) ? attributesSet : attributesRead).add(name);
       else if (declared.has(index)) parameters.add(name);
-      else if (after === "=" || (index === 0 && after === ":")) return true;
+      else if ((after === "=" && statement[index + 2] !== "=") || (index === 0 && after === ":")) return true;
       else reads.add(name);
       return false;
     });
@@ -50,8 +50,7 @@ export function mayReachModule(source: string, modules: string[]) {
       // A string can name a module to load. A quote on its own opens a string this scan cannot close.
       if (token.length === 1 || named.test(token)) return true;
       // An f-string can hold its own quote, and then this scan ends it inside a "{" field.
-      const fields = token.replace(/\{\{|\}\}/g, "");
-      if (formatted.test(statement.at(-1) ?? "") && fields.split("{").length !== fields.split("}").length) return true;
+      if (formatted.test(statement.at(-1) ?? "") && token.split("{").length !== token.split("}").length) return true;
     }
     if (/^[([{]$/.test(token)) depth++;
     if (/^[)\]}]$/.test(token) && --depth < 0) return true;

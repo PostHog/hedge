@@ -45,6 +45,8 @@ const unrelated: [string, string][] = [
   ["an attribute of self", "class Runner:\n    def __init__(self, table):\n        self.test_table = table\n        self.name = self \\\n            .test_table.name\n"],
   ["an attribute of cls", "class Runner:\n    @classmethod\n    def run(cls, table):\n        cls.test_table: str = table\n        return cls.test_table.name\n"],
   ["a method beside a formatted string", "def test_table(name):\n    return f'{name}: {{\"rows\"}}'\n"],
+  ["a definition beside a nested format", "def test_table(name, width):\n    return f'{name:<{width}}'\n"],
+  ["an argument that is compared", "def rows(test_table):\n    if test_table == 1:\n        return test_table\n"],
   ["a comment", "limit = 1  # test_table doesn't import this\n"],
   ["a one-line function beside an import", "import os; test_table()\ndef test_table(): import os\n"],
 ];
@@ -72,7 +74,7 @@ const importing: [string, string][] = [
   ["a module passed on from its package", "import shop.tests\n\nprint(shop.tests.test_table)\n"],
   ["a module from a star import", "from shop.tests import *\n\nprint(test_table.rows)\n"],
   ["a formatted string that reuses its quote", "import runpy\n\nprint(f\"{runpy.run_path(\"shop/tests/test_table.py\")[\"rows\"]}\")\n"],
-  ["a formatted string that passes the name on", "from shop.load import load\n\nprint(f\"{load(\"test_table\").rows}\")\n"],
+  ["a formatted string that passes the name on", "from shop.load import load\n\ndef rows(test_table):\n    return f\"{load(\"test_table\").rows}\"\n"],
   ["a keyword that a loader reads", "from importlib import import_module\n\nfor name in dict(test_table=True):\n    import_module(f\"shop.tests.{name}\")\n"],
   ["a keyword that another file may load", "from shop.load import load\n\nload(test_table=True)\n"],
   ["a keyword in a file with an argument of the same name", "from shop.load import load\n\ndef rows(test_table):\n    return load(test_table=True)\n"],
@@ -81,7 +83,10 @@ const importing: [string, string][] = [
   ["an attribute that a base class may load", "from shop.load import Suites\n\nclass Mine(Suites):\n    def rows(self):\n        return self.test_table.rows\n"],
   ["a name that nothing in the file defines", "print(test_table.rows)\n"],
   ["a star import beside an argument of the same name", "from shop.tests import *\n\ndef copy(test_table):\n    return test_table\n\nprint(test_table.rows)\n"],
-  ["a formatted string with literal braces", "from shop.load import load\n\ndef rows(test_table):\n    return f\"}} {load({\"test_table\": 1})}\"\n"],
+  ["an import beside an argument of the same name", "from .tests import test_table\n\ndef copy(test_table):\n    return test_table\n"],
+  ["a package beside an attribute that this file sets", "import shop.tests as tests\n\nclass Runner:\n    def __init__(self, table):\n        self.test_table = table\n        self.rows = tests.test_table.rows\n"],
+  ["an attribute that this file only tests", "from shop.load import Suites\n\nclass Mine(Suites):\n    def rows(self):\n        if self.test_table:\n            return 1\n"],
+  ["a closing bracket this reader cannot match", ")\ndef test_table():\n    pass\n"],
   ["an attribute that a loader fills", "class Suite:\n    def __getattr__(self, name):\n        return __import__(f\"shop.tests.{name}\")\n\n    def rows(self):\n        return self.test_table.rows\n"],
   ["an import after a comment that ends in a carriage return", "# header\rfrom shop.tests import test_table\r"],
   ["a string this reader cannot close", "name = 'open\n\ndef test_table():\n    pass\n"],
@@ -119,6 +124,10 @@ test("the reason names each changed test that shares the search", async () => {
   const { searches, reasons } = await reviewAfter({ "shop/app.py": "from .tests import test_view\n" }, ["shop/tests/test_view.py"]);
   expect(reasons).toEqual([`a change to a test that code imports: one of ${changed}, shop/tests/test_view.py, imported by shop/app.py`]);
   expect(searches).toBe(2);
+});
+
+test("a Python test whose name is no identifier gets a search of its own", async () => {
+  expect(await importerOf({ "shop/app.py": "from shop.load import load\n\nload(\"shop/tests/test_z-b.py\")\n" }, ["shop/tests/test_z-b.py"])).toEqual(["shop/app.py"]);
 });
 
 test("one search covers each changed Python test and each test that imports one", async () => {
