@@ -448,8 +448,8 @@ export function mergeIntent(call: ToolCall, command: string, exempt: string[], i
   return { ...intent, targets: intent.targets.filter((target) => !skipping.includes(target)), ...skipping.length ? { exempt: skipping } : {} };
 }
 
-export async function slackCardRisk(targets: MergeTarget[], gate: GateIO, person: string, known?: LedgerEvent[]): Promise<string | undefined> {
-  const io = { ...gate, pull: once(gate.pull), fromSlack: async () => true };
+export async function consentRisk(targets: MergeTarget[], gate: GateIO, person: string, slack: boolean, known?: LedgerEvent[]): Promise<string | undefined> {
+  const io = { ...gate, pull: once(gate.pull), fromSlack: async () => slack };
   const events = known ?? await io.ledger();
   const decisions = fold(events);
   for (const target of targets) {
@@ -461,6 +461,7 @@ export async function slackCardRisk(targets: MergeTarget[], gate: GateIO, person
     const layers = target.direct ? [target] : (await layersOf(target, io)).reverse();
     for (const layer of layers) {
       const current = await io.pull(layer.repository, layer.pr);
+      if (!slack && !keptOpen(decisions, { ...layer, head: current!.head, base: current!.base }, io.thread)) continue;
       const refusal = await directRisk({ ...target, pr: layer.pr }, current!, io, events, decisions, person);
       if (refusal) return refusal;
     }
@@ -534,7 +535,7 @@ export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: 
     if (!missing.length && !held.length) {
       const queued = [...intent.targets, ...intent.exempt ?? []].filter((target) => !target.direct);
       if (queued.length && await io.fromSlack?.()) {
-        const refusal = await slackCardRisk(queued, io, person, events);
+        const refusal = await consentRisk(queued, io, person, true, events);
         if (refusal) return refusal;
       }
     }

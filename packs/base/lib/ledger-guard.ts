@@ -11,12 +11,12 @@ const ledgerFiles = new Set(["decisions.jsonl", "approved-sources.jsonl", "appro
 const hubMirror = /^approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?$/;
 const migratedLedger = /^decisions\.jsonl\.(?:migrated|late-.*)$/;
 const isLedgerFile = (name: string) => ledgerFiles.has(name) || hubMirror.test(name) || migratedLedger.test(name);
-const guardedFolders = ["source-inspections", "decisions", "slack-started"];
+const guardedEntries = ["source-inspections", "decisions", "slack-started", "settings.json"];
 const guardedFolderNames = new Set(["source-inspections"]);
 const decisionsFolder = /(?:^|\/)hedge\/+(?:decisions|slack-started)(?:\/|$)/;
 const expansion = /[$`]/;
 const machinePattern = /(?:^|\/)\.config\/+hedge\/+machine\.json$/;
-const statePattern = /(?:^|\/)(?:\.local\/state\/hedge\/(?:decisions\.jsonl|approved-sources\.(?:jsonl|lock)|approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?|decisions\.jsonl\.(?:migrated|late-[^/]*)|(?:decisions|source-inspections|slack-started)(?:\/.*)?)|\.config\/hedge\/machine\.json)$/s;
+const statePattern = /(?:^|\/)(?:\.local\/state\/hedge\/(?:settings\.json|decisions\.jsonl|approved-sources\.(?:jsonl|lock)|approved-sources\.[0-9a-f]{64}\.jsonl(?:\.lock)?|decisions\.jsonl\.(?:migrated|late-[^/]*)|(?:decisions|source-inspections|slack-started)(?:\/.*)?)|\.config\/hedge\/machine\.json)$/s;
 const readers = new Set(["cat", "head", "tail", "grep", "jq", "wc", "diff", "stat", "ls"]);
 const removers = new Set(["rm", "rmdir", "mv", "unlink", "shred"]);
 export const editPathField: Record<string, string> = { Write: "file_path", Edit: "file_path", MultiEdit: "file_path", NotebookEdit: "notebook_path" };
@@ -32,7 +32,7 @@ type ResolveState = { cache: Map<string, string>; probes: number };
 const newResolveState = (): ResolveState => ({ cache: new Map(), probes: 0 });
 
 const machinePerson = "the person who runs this machine";
-const ledgerWriters = "only Hedge's own commands write the decision ledger, its hedge-decisions branch and this machine's copy of it, the approvals ledger, and the pack source inspections";
+const ledgerWriters = "only Hedge's own commands write the decision ledger, its hedge-decisions branch and this machine's copy of it, the approvals ledger, the pack source inspections and the settings snapshot";
 export const commandReason = `Hedge blocked this command: ${ledgerWriters}. Run the hedge command that records what you need, or stop and ask ${machinePerson}.`;
 export const editReason = `Hedge blocked this edit: ${ledgerWriters}. Run the hedge command that records what you need, or stop and ask ${machinePerson}.`;
 export const unreadableReason = `Hedge blocked this call: the ledger guard could not read this call, because the hook input is not a tool call it knows. Stop and ask ${machinePerson}.`;
@@ -90,7 +90,7 @@ const inside = (root: string, path: string) => {
   const rest = relative(root, path);
   return rest !== "" && rest !== ".." && !rest.startsWith(`..${sep}`) && !isAbsolute(rest) ? rest : undefined;
 };
-const isLedgerEntry = (rest: string | undefined) => rest !== undefined && (isLedgerFile(rest) || guardedFolders.some((folder) => rest === folder || rest.startsWith(`${folder}/`)));
+const isLedgerEntry = (rest: string | undefined) => rest !== undefined && (isLedgerFile(rest) || guardedEntries.some((entry) => rest === entry || rest.startsWith(`${entry}/`)));
 
 function stateRoots(home: string, state: ResolveState) {
   const root = join(home, stateFolder);
@@ -114,7 +114,7 @@ function isLedgerPath(path: string, home: string, state: ResolveState): boolean 
 }
 
 const ledgerPaths = (home: string, state: ResolveState) => [
-  ...stateRoots(home, state).flatMap((root) => [...ledgerFiles, ...guardedFolders].map((entry) => join(root, entry))),
+  ...stateRoots(home, state).flatMap((root) => [...ledgerFiles, ...guardedEntries].map((entry) => join(root, entry))),
   ...configRoots(home, state).map((root) => join(root, machineFile)),
 ];
 
@@ -363,7 +363,7 @@ function globWriteTargets(home: string, state: ResolveState): TargetPath[] {
     const prefix = toTargetPath(root);
     return [...mirrorTemplates, ...backupTargets].map((segment) => [...prefix, segment]);
   });
-  const guardedSubtrees = roots.flatMap((root) => guardedFolders.map((folder): TargetPath => [...toTargetPath(join(root, folder)), { kind: "subtree" }]));
+  const guardedSubtrees = roots.flatMap((root) => guardedEntries.map((entry): TargetPath => [...toTargetPath(join(root, entry)), { kind: "subtree" }]));
   return [...literalPaths, ...templated, ...guardedSubtrees];
 }
 

@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type Hook, printing, runHook } from "../../base/lib/hook.ts";
+import { workflowOff } from "../../base/lib/project-workflow.ts";
 import { matchThread, type ShellThread, t3CliRunner, withT3Session } from "../../base/lib/t3/index.ts";
 import { backgroundReason, unwaitedBackgroundTasks } from "../lib/background-stop.ts";
 import { awaitsChecks, claudeTaskRuns, isSnoozed, stopCheckDeadlineMs, waits, type ProcessTable, type StopHookEvent } from "../lib/thread-waits.ts";
@@ -180,6 +181,7 @@ export const hookWith = (shell: (home: string) => ReadShell, stop: StopDeps = {}
       const options = { home, shell: shell(home) };
       return printing(await guardCard(event, options, "threadId" in stop ? stop.threadId : process.env.T3CODE_THREAD_ID));
     }
+    if (workflowOff(home, event.cwd)) return printing(undefined);
     return printing(await guardTurnEnd(event, home, shell(home), stop));
   } catch {
     return printing(undefined);

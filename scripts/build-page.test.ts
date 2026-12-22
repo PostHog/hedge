@@ -401,7 +401,7 @@ describe("the site build", () => {
     const slack = shown("packs/slack/index.html");
     expect(slack.slice(0, 2)).toEqual(["Settings 17 settings: 1 required when you add the pack, 1 needed to turn on an optional workflow, 15 optional", "Your agent sets up Slack with you and syncs it to every machine."]);
     expect(slack[2].find(([key]) => key === "slack.pagerTimeZone")).toEqual(["slack.pagerTimeZone", "Page you for an urgent Slack mention stays off until it is set"]);
-    expect(shown("packs/guards/index.html").slice(0, 2)).toEqual(["Settings 6 optional settings", "Your agent sets up Guards with you and syncs it to every machine."]);
+    expect(shown("packs/guards/index.html").slice(0, 2)).toEqual(["Settings 7 optional settings", "Your agent sets up Guards with you and syncs it to every machine."]);
     const memory = shown("packs/memory/index.html");
     expect(memory[0]).toBe("Settings 7 settings: 1 set automatically during setup, 1 needed to turn on a workflow, 5 optional");
     expect(memory[2].find(([key]) => key === "memory.repo")).toEqual(["memory.repo", "Default: from your context repo | Set automatically during setup"]);

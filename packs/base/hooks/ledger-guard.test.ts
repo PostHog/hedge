@@ -31,10 +31,17 @@ function homeWithState() {
   return { home, state };
 }
 
-const blocksCommand = "only Hedge's own commands write the decision ledger, its hedge-decisions branch and this machine's copy of it, the approvals ledger, and the pack source inspections";
+const blocksCommand = "only Hedge's own commands write the decision ledger, its hedge-decisions branch and this machine's copy of it, the approvals ledger, the pack source inspections and the settings snapshot";
 const inspections = "~/.local/state/hedge/source-inspections";
 
 describe("the Base ledger guard on shell calls", () => {
+  test("agents cannot edit the settings snapshot that controls project workflow", async () => {
+    const { home, state } = homeWithState();
+    expect(await refusalOf(call("Write", { file_path: join(state, "settings.json") }), "claude", home)).toBeDefined();
+    expect(await refusalOf(bash("echo '{}' > ~/.local/state/hedge/settings.json"), "codex", home)).toBeDefined();
+    expect(await refusalOf(bash("echo '{}' > ./settings.json", home), "codex", home)).toBeUndefined();
+  });
+
   test("only Hedge writes Slack launch records", async () => {
     const { home, state } = homeWithState();
     expect(await refusalOf(call("Write", { file_path: join(state, "slack-started/threads/a") }), "claude", home)).toBeDefined();

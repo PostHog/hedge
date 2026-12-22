@@ -22,9 +22,9 @@ const roundReason = (round: OpenRound, person: string) => `Hedge blocked this pu
   + "Batch the whole round locally and push once, in a command of its own, so CI runs once per round. "
   + `If the round is stale or you must push now, stop and ask ${person}.`;
 
-export function roundRisk(command: string, cwd: string, person: string, home: string): string | undefined {
+export function roundRisk(command: string, cwd: string, person: string, home: string, off?: string): string | undefined {
   const pushes = pushesIn(command, cwd).filter((pushed) => pushed.destinations.length > 0 && (pushed.unplaced || pushed.repositories.length > 0));
   if (!pushes.length) return undefined;
-  const held = openRounds(home, (head) => pushes.some((pushed) => updates(pushed)(head)))[0];
+  const held = openRounds(home, (head) => pushes.some((pushed) => updates(pushed)(head))).find((round) => round.repository.toLowerCase() !== off);
   return held ? roundReason(held, person) : undefined;
 }
