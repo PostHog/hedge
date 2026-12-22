@@ -107,6 +107,7 @@ describe("a repository in guards.merge-word-repos", () => {
     for (const call of [enqueue, direct]) {
       expect(await refusal(call, { ledger: [fullGrant(), override(9)] })).toBeUndefined();
       expect(await refusal(call, { ledger: [...full, override(9, { head: older })] })).toContain(question(9));
+      expect(await refusal(call, { ledger: [...full, override(9, { at: "not a time" })] })).toContain(question(9));
       expect(await refusal(call, { ledger: [...full, override(9, { at: "2026-11-16T09:00:00Z" }), answer(9, { choice: "Keep it open" })] })).toContain('Robin chose "Keep it open"');
       expect(await refusal(call, { ledger: [...full, answer(9, { choice: "Keep it open" }), override(9, { at: "2026-11-16T11:00:00Z" })] })).toContain('Robin chose "Keep it open"');
     }
