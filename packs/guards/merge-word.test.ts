@@ -3,11 +3,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDirs } from "../../src/testing/git.ts";
 import { ledgerPath, localLedger, mergeCardQuestion, type LedgerEvent } from "../pull-requests/lib/decision-ledger.ts";
-import { githubGateIO } from "../pull-requests/lib/merge-card-question.ts";
+import { githubGateIO, wordReposSetting } from "../pull-requests/lib/merge-card-question.ts";
 import type { ReadThreads } from "../pull-requests/lib/mode.ts";
 import { recordSlackStart } from "../base/lib/slack-started.ts";
 import { mergeCardGate, mergeGate, slackMergeGate } from "./hooks/merge-gate.ts";
 import type { IntentIO, Pull } from "./lib/merge-gate.ts";
+import pack from "./pack.json";
 
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
@@ -70,6 +71,11 @@ async function refusal(call: string | { tool_name: string; tool_input: Record<st
 const question = (pr: number) => mergeCardQuestion({ repository, pr }, heads[pr]!);
 
 describe("a repository in guards.merge-word-repos", () => {
+  test("the pack offers the setting under the name the hook reads, off until the person sets it, and with merge-gate", () => {
+    expect(pack.settings.find(({ key }) => key === wordReposSetting)).toMatchObject({ type: "string", optional: true, ask: "never" });
+    expect(pack.workflows.find(({ id }) => id === "merge-gate")?.settings).toEqual(["guards.merge-gate-exempt", wordReposSetting]);
+  });
+
   const full = [...passes, fullGrant()];
 
   test("an enqueue and a direct merge in a thread with its own full grant both wait for the person's Merge at the head", async () => {
