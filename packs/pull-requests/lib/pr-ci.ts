@@ -303,7 +303,7 @@ export function ciOf(home: string, identity: ProofIdentity, run: Run, now: Date,
   try {
     const pr = read();
     if (skipsCi(pr)) return skippedCi;
-    const fresh = pr.mergedAt !== undefined;
+    const fresh = readOnly || pr.mergedAt !== undefined;
     let required = requiredChecks(home, identity.repository, pr.base, run, now, fresh, readOnly);
     const stacked = !required.length && pr.defaultBranch !== undefined && pr.defaultBranch !== pr.base;
     if (stacked) required = requiredChecks(home, identity.repository, pr.defaultBranch!, run, now, fresh, readOnly);

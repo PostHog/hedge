@@ -29,7 +29,7 @@ type Setup = {
 };
 
 const risk = (tier: string) => `## Merge Danger\n\n<!-- merge-risk -->\n**Merge risk: medium**\n\n**Tier:** ${tier}\n<!-- /merge-risk -->`;
-const typed = (text: string, { sent = at(10), answered = "The pull request is ready." } = {}): ThreadWord => ({ thread: "lane", id: `m-${sent}`, text, answered, at: sent, sent, source: "typed" });
+const typed = (text: string, { sent = at(10), answered = `${ref} is ready.` } = {}): ThreadWord => ({ thread: "lane", id: `m-${sent}`, text, answered, at: sent, sent, source: "typed" });
 const picked = (text: string, answered: string, sent = at(11)): ThreadWord => ({ thread: "lane", id: `q-${sent}`, text, answered, at: sent, source: "question" });
 const mode = (value: "auto" | "full", scope: { for: string } | { repo: string }): LedgerEvent => ({ type: "mode", mode: value, ...scope, words: `2026-11-16 "mode ${value}"`, thread: "conductor", message: `m-${value}`, machine: "hub", at: at(7) });
 const pass = (pr = 9, commit = head, base = "main", more: object = {}): LedgerEvent => ({ type: "gate", engineVersion: "gate-v1", base, repository, pr, commit, passed: true, machine: "box", at: at(9), agentGaps: [], seenGaps: [], ...more });
@@ -109,6 +109,9 @@ describe('a "ship it" the person types in the thread', () => {
   });
 
   test("in a stack asks only for the layer without a word, and says what the other one waits for", async () => {
+    const later = await refusal(direct, { listed: "acme/*", words: [...named, typed("ship it", { sent: at(11) })], checks: "pending" });
+    expect(later).toContain("covers acme/shop#9, but its checks are not green");
+    expect(later).not.toContain(question);
     const stack: Setup = { listed: "acme/*", ungated: true, ledger: [pass(9, head, "lower"), pass(8, lowerHead)], prs: { [ref]: { base: "lower", decision: "REVIEW_REQUIRED" }, "acme/shop#8": { head: lowerHead, branch: "lower" } }, words: named };
     const reason = await refusal(enqueue, stack);
     expect(reason).toContain("covers acme/shop#9, but a required review is missing");
@@ -152,7 +155,7 @@ describe('a "ship it" the person types in the thread', () => {
     expect(await refusal(direct, { ...two({}), prs: {} })).toContain(`this thread also links ${other}`);
     expect(await refusal(direct, { words: shipIt, links: [] })).toContain("this thread did not link this one yet");
     expect(await refusal(direct, { words: shipIt, links: [{ ref, linkedAt: at(11) }] })).toContain("this thread did not link this one yet");
-    for (const answered of [`${other} is ready.`, `${ref} is ready. It follows ${other}.`, "Ready to merge #8?", "Is PR 8 good to go?", `${"Long report. ".repeat(100)}Merge #8 next?`, ""]) expect(await refusal(direct, { words: [typed("ship it", { answered })] })).toContain("the message it answers does not leave this one alone");
+    for (const answered of ["The work is ready.", `${ref} is ready. Ready to merge PR **8**?`, `${other} is ready.`, `${ref} is ready. It follows ${other}.`, "Ready to merge #8?", "Is PR 8 good to go?", `${"Long report. ".repeat(100)}Merge #8 next?`, ""]) expect(await refusal(direct, { words: [typed("ship it", { answered })] })).toContain("the message it answers does not name this one alone");
     for (const answered of [`${ref} is ready.`, "PR 9 is ready.", "[#9](https://github.com/acme/shop/pull/9) is green."]) expect(await refusal(direct, { words: [typed("ship it", { answered })] })).toBeUndefined();
   });
 
@@ -173,8 +176,8 @@ describe('a "ship it" the person types in the thread', () => {
   test("with a PR counts for that PR alone", async () => {
     const links = [{ ref }, { ref: "acme/app#9" }];
     for (const text of ["ship it acme/shop#9", "ship it ACME/Shop#9", "ship it https://github.com/acme/shop/pull/9", "ship it shop#9", "ship it acme/app#3 and acme/shop#9"]) expect(await refusal(direct, { words: [typed(text)], links })).toBeUndefined();
-    for (const text of ["ship it acme/shop#8", "ship it acme/app#9", "ship it #8"]) {
-      const reason = await refusal(direct, { words: [typed(text)], links });
+    for (const text of ["ship it acme/shop#8", "ship it acme/app#9", "ship it #8", "ship it [#9](https://github.com/acme/app/pull/9)", "ship it [app#9](https://github.com/acme/app/pull/9)"]) for (const listed of ["", "acme/*"]) {
+      const reason = await refusal(direct, { words: [typed(text)], links: [{ ref }], listed });
       expect(reason).toContain(question);
       expect(reason).not.toContain("does not count");
     }
@@ -184,11 +187,11 @@ describe('a "ship it" the person types in the thread', () => {
     for (const more of [{ ref: "acme/app#9" }, { ref: "acme/app#9", linkedAt: at(11) }, { ref: "acme/app#9", linkedAt: "" }]) expect(await refusal(direct, { words: [typed("ship it #9")], links: [{ ref }, more] })).toContain("it names #9 without its repository");
   });
 
-  test("stops counting after any newer message or answer, unless that one is a ship it or a Merge, or its card is about another PR", async () => {
+  test("stops counting after any newer message or answer, unless that one is a ship it or a Merge", async () => {
     const ended = "a newer message or answer in this thread ended it";
     for (const text of ["wait", "hang on", "leave it open", "I withdraw my approval", "not now", "don't do it", "thanks", `don't merge ${ref} yet`, "keep acme/app#3 open"]) expect(await refusal(direct, { words: [...named, typed(text, { sent: at(11) })] })).toContain(ended);
-    for (const answered of [picked("Keep it open", question), picked("Not now", "Ship it now?"), picked("Not now", "Ship #8 now?"), { ...picked("Keep it open", question), at: "" }]) for (const words of [[...named, answered], [answered, ...named]]) expect(await refusal(direct, { words })).toContain(ended);
-    for (const other of [picked("Keep it open", question, at(9)), picked("Keep it open", mergeCardQuestion({ repository, pr: 8 }, head)), picked("Merge", mergeCardQuestion({ repository, pr: 9 }, older)), typed("ship it acme/app#3", { sent: at(11) }), typed("wait", { sent: at(9) })]) expect(await refusal(direct, { words: [other, ...named] })).toBeUndefined();
+    for (const answered of [picked("Keep it open", question), picked("Not now", "Ship it now?"), picked("Not now", "Ship #8 now?"), picked("Not now", "Merge PR 9 after acme/shop#8?"), picked("Keep it open", mergeCardQuestion({ repository, pr: 8 }, head)), { ...picked("Keep it open", question), at: "" }]) for (const words of [[...named, answered], [answered, ...named]]) expect(await refusal(direct, { words })).toContain(ended);
+    for (const other of [picked("Keep it open", question, at(9)), picked("Merge", mergeCardQuestion({ repository, pr: 8 }, head)), picked("Merge", mergeCardQuestion({ repository, pr: 9 }, older)), typed("ship it acme/app#3", { sent: at(11) }), typed("wait", { sent: at(9) })]) expect(await refusal(direct, { words: [other, ...named] })).toBeUndefined();
     expect(await refusal(direct, { words: shipIt, ledger: [card("Keep it open", at(11))] })).toContain('Robin chose "Keep it open"');
     expect(await refusal(direct, { words: shipIt, ledger: [mode("full", { for: "lane" }), card("Keep it open", at(11))] })).toContain('a "Keep it open" is newer');
     expect(await refusal(direct, { words: shipIt, ledger: [card("Keep it open", at(9))] })).toBeUndefined();
@@ -239,7 +242,7 @@ describe("a repository in guards.merge-word-repos", () => {
       expect(top).toContain(lower);
       expect(top).not.toContain(question);
       expect((await refusal(call, stack))!.split("guards.merge-word-repos lists that repository")).toHaveLength(2);
-      expect(top).toContain('or, unless Slack started this thread, on a "ship it" Robin types in it that names the PR');
+      expect(top).toContain('or, unless Slack started this thread or an ancestor, on a "ship it" Robin types in it that names the PR');
       expect(await refusal(call, { ...stack, words: [typed("ship it acme/shop#8 acme/shop#9")] })).toBeUndefined();
     }
   });
@@ -326,8 +329,18 @@ test("the refusal of a direct merge without a word says that a typed ship it let
 
 test("the reader sends numbers to GitHub as numbers, and an answer with errors in it could not be checked", async () => {
   const bin = temp.make("gh-");
-  writeFileSync(join(bin, "gh"), `#!/bin/sh\nprintf 'HTTP/2.0 200 OK\\r\\n\\r\\n["%s","%s","%s","%s","%s"]' "$3" "$4" "$5" "$6" "$7"\n`, { mode: 0o755 });
-  expect(await githubApi({ PATH: `${bin}:${process.env.PATH}` })("graphql", { owner: "acme", number: 9 })).toEqual(["graphql", "-f", "owner=acme", "-F", "number=9"]);
+  writeFileSync(join(bin, "edited.json"), JSON.stringify(raw.edited));
+  writeFileSync(join(bin, "gh"), `#!/bin/sh
+for wanted in graphql "-f owner=acme" "-f name=shop" "-F number=9" "-f query=query(" 'pullRequest(number: $number)' headRefOid reviewDecision latestOpinionatedReviews userContentEdits; do
+  case "$*" in *"$wanted"*) ;; *) exit 1;; esac
+done
+printf 'HTTP/2.0 200 OK\\r\\n\\r\\n'
+cat "${bin}/edited.json"
+`, { mode: 0o755 });
+  const live = githubApi({ PATH: `${bin}:${process.env.PATH}` });
+  const facts = (pr: number) => githubGateIO({}, async () => [], live, async () => [], temp.make("facts-")).facts!(repository, pr);
+  expect(await facts(9)).toMatchObject({ head, review: "REVIEW_REQUIRED" });
+  await expect(facts(8)).rejects.toThrow();
   const answers: GithubApi = async () => ({ ...raw.neverEdited, errors: [{ message: "partial" }] });
   await expect(githubGateIO({}, async () => [], answers, async () => [], temp.make("facts-")).facts!(repository, 9)).rejects.toThrow("GitHub showed no reviews of acme/shop#9");
 });
@@ -354,7 +367,8 @@ case "$*" in
 esac
 `, { mode: 0o755 });
   const home = temp.make("checks-");
-  const io = githubGateIO({ PATH: `${bin}:${process.env.PATH}`, HEDGE_SETTINGS: "{}" }, async () => [], async () => undefined, async () => [], home);
+  const env = { PATH: `${bin}:${process.env.PATH}`, HEDGE_SETTINGS: "{}" };
+  const io = githubGateIO(env, async () => [], async () => undefined, async () => [], home);
   const pull = { head, base: "main", defaultBranch: "main", open: true };
   const layer = { repository, pr: 9, head, base: "main" };
   expect(io.checks!(layer, pull)).toMatchObject({ state: "pending", detail: expect.stringContaining("required not reported yet: test") });
@@ -363,6 +377,10 @@ esac
   expect(readFileSync(asked, "utf8")).toBe(reads);
   expect(existsSync(join(home, ".local"))).toBe(false);
   expect(io.checks!({ ...layer, head: older }, pull).state).toBe("unknown");
+  const cached = join(home, ".local/state/hedge/required-checks/acme/shop");
+  mkdirSync(cached, { recursive: true });
+  writeFileSync(join(cached, "main.json"), JSON.stringify({ version: 2, fetchedAt: new Date().toISOString(), checks: [] }));
+  expect(githubGateIO(env, async () => [], async () => undefined, async () => [], home).checks!(layer, pull).state).toBe("pending");
 });
 
 test("mode full does not turn a typed word that waits into one that counts", async () => {

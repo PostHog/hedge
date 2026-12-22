@@ -339,6 +339,14 @@ test("a closed PR above an open layer with a held gap gets no question, since no
   }
 });
 
+test("after a Slack start a card for an enqueue leaves out no layer in the middle", async () => {
+  const at = where({ ...three, ledger: [pass("x", 9, head, "lower"), pass("x", 8, lowerHead, "bottom"), pass("x", 7, bottomHead)].map((event) => ({ ...event, agentGaps: [], seenGaps: [] })) as LedgerEvent[] });
+  const slack = { ...at, gate: { ...at.gate, fromSlack: async () => true } };
+  const rows = [[7, bottomHead], [8, lowerHead], [9, head]].map(([pr, commit]) => mergeCardQuestion({ repository: "example/product", pr: Number(pr) }, String(commit)));
+  expect(await reason(claudeCall([rows[0]!, rows[2]!]), slack)).toContain(inOrder(rows));
+  for (const card of [rows, rows.slice(0, 2), rows.slice(0, 1), rows.slice(2)]) expect(await reason(claudeCall(card), slack)).toBeUndefined();
+});
+
 test("a layer needs its row for a listed repository too, not only for a held gap, and after a Slack start only the enqueue needs the lower one", async () => {
   const plain = { ...stacked, ledger: [pass("x", 9, head, "lower"), pass("x", 8, lowerHead)].map((event) => ({ ...event, agentGaps: [], seenGaps: [] })) as LedgerEvent[], mode: "full" as const };
   const rows = [mergeCardQuestion({ repository: "example/product", pr: 8 }, lowerHead), mergeCardQuestion(ref, head)];

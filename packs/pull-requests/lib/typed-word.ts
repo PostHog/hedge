@@ -15,12 +15,15 @@ const link = new RegExp(`\\[(${short})\\]\\((${url})\\)`, "giu");
 export function shipWord(text: string): string | undefined {
   const match = shipping.exec(text);
   const named = match?.[1] ?? match?.[2] ?? "";
-  return match && [...named.matchAll(link)].every(([, label, to]) => namesPr(label!, onePr(to!)!)) ? named : undefined;
+  return match && [...named.matchAll(link)].every(([, label, to]) => namesPr(label!, onePr(to!)!)) ? named.replace(link, "$2") : undefined;
 }
 
-const mention = new RegExp(`(?:github\\.com/${slug}/${slug}/(?:pull|issues)/|(?:${slug}(?:/${slug})?)?#)\\d+|\\b(?:PR|pull request)(s?)[\\s-]*(\\d+)`, "gi");
+const mention = new RegExp(`\\b(?:PR|pull request)(s?)(?:\\s+(?:no|nr|number)\\b)?[^\\w\\n]*(\\d+)|(?:(?:github\\.com/)?${slug}/${slug}/(?:pull|issues)/|(?:${slug}(?:/${slug})?)?#)\\d+`, "gi");
 
-export const mentionsOnly = (message: string, ref: PrRef) => [...message.matchAll(mention)].every(([text, plural, pr]) => pr ? !plural && Number(pr) === ref.pr : namesPr(text, ref));
+export function namesOnly(message: string, ref: PrRef) {
+  const found = [...message.matchAll(mention)];
+  return found.length > 0 && found.every(([text, plural, pr]) => pr ? !plural && Number(pr) === ref.pr : namesPr(text, ref));
+}
 
 export type LinkedPr = PrRef & { linkedAt?: string };
 export type PrFacts = { head: string; body: string; edits?: { at: string; body: string }[]; objections: string[]; review?: string };
@@ -44,7 +47,7 @@ async function onlyOne(ref: PrRef, links: LinkedPr[], answered: string, sent: nu
     if (sameRef(other, ref)) continue;
     if (!before((await io.pull(other.repository, other.pr))?.closedAt, sent)) return `it names no PR, and this thread also links ${other.repository}#${other.pr}`;
   }
-  return answered && mentionsOnly(answered, ref) ? undefined : "it names no PR, and the message it answers does not leave this one alone";
+  return namesOnly(answered, ref) ? undefined : "it names no PR, and the message it answers does not name this one alone";
 }
 
 async function meaning(named: string, ref: PrRef, links: LinkedPr[], answered: string, sent: number, mustName: boolean, io: Pick<TypedIO, "pull">): Promise<{ why?: string } | undefined> {
@@ -63,12 +66,11 @@ function tierAt({ body, edits }: PrFacts, sent: number) {
 }
 
 const isNewer = ({ sent, at, source }: ThreadWord, than: number) => !(Date.parse((source === "typed" ? sent : at) ?? "") < than);
-const ends = ({ source, text, answered }: ThreadWord, ref: PrRef) => source === "typed" ? shipWord(text) === undefined
-  : !choseOption(mergeCardChoice, text) && (!namedPrs(answered).length || namesPr(answered, ref));
+const ends = ({ source, text }: ThreadWord) => source === "typed" ? shipWord(text) === undefined : !choseOption(mergeCardChoice, text);
 
 async function stopped<P extends PrState>(layer: TypedLayer, pull: P, newer: ThreadWord[], sent: number, io: Required<TypedIO<P>>, { unseenGaps, heldSince }: TypedAt): Promise<Stop | undefined> {
   if (heldSince !== undefined && heldSince >= sent) return { why: 'a "Keep it open" is newer' };
-  if (newer.some((word) => ends(word, layer))) return { why: "a newer message or answer in this thread ended it" };
+  if (newer.some(ends)) return { why: "a newer message or answer in this thread ended it" };
   if (unseenGaps) return { why: "an agent accepted a proof gap that no merge card showed" };
   const facts = await io.facts(layer.repository, layer.pr);
   if (facts.head !== layer.head) return { why: "the PR got another head while Hedge read it", wait: true };
@@ -92,8 +94,9 @@ export async function typedMergeWord<P extends PrState>(layer: TypedLayer, pull:
     if (named === undefined || !(sent >= created)) continue;
     const meant = await meaning(named, layer, await linked(), word.answered, sent, at.mustName, io);
     if (!meant) continue;
-    const stop = meant.why ? meant : await stopped(layer, pull, words.filter((other) => other !== word && isNewer(other, sent)), sent, { ...io, typed, linked, facts, checks }, at);
+    const stop: Stop | undefined = meant.why ? meant : await stopped(layer, pull, words.filter((other) => other !== word && isNewer(other, sent)), sent, { ...io, typed, linked, facts, checks }, at);
     if (!stop) return { counts: true };
+    if (stop.wait) return { counts: false, ...stop };
     first ??= stop;
   }
   return { counts: false, ...first };

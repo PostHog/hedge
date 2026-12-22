@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { startT3Stub, type T3Stub } from "../../base/lib/t3/testing.ts";
 import { t3ThreadWords } from "./proof-answers.ts";
-import { mentionsOnly, shipWord } from "./typed-word.ts";
+import { namesOnly, shipWord } from "./typed-word.ts";
 
 let t3: T3Stub | undefined;
 afterEach(async () => { await t3?.stop(); t3 = undefined; });
@@ -14,7 +14,7 @@ describe("a typed message that is a merge word", () => {
   });
 
   test.each([
-    ["ship it acme/shop#12", "acme/shop#12"], ["ship it: https://github.com/acme/shop/pull/12", "https://github.com/acme/shop/pull/12"], ["ship it [acme/shop#12](https://github.com/acme/shop/pull/12)", "[acme/shop#12](https://github.com/acme/shop/pull/12)"], ["ship it [#12](https://github.com/acme/shop/pull/12)", "[#12](https://github.com/acme/shop/pull/12)"],
+    ["ship it acme/shop#12", "acme/shop#12"], ["ship it: https://github.com/acme/shop/pull/12", "https://github.com/acme/shop/pull/12"], ["ship it [acme/shop#12](https://github.com/acme/shop/pull/12)", "https://github.com/acme/shop/pull/12"], ["ship it [#12](https://github.com/acme/shop/pull/12)", "https://github.com/acme/shop/pull/12"],
     ["acme/shop#12: ship it", "acme/shop#12"], ["acme/shop#12, ship it", "acme/shop#12"], ["#12 ship it", "#12"], ["ship it https://github.com/acme/shop/pull/12/", "https://github.com/acme/shop/pull/12/"], ["ship it my-org/shop.js#12", "my-org/shop.js#12"], ["ship it shop#12", "shop#12"],
     ["stamp it, ship it acme/shop#12, acme/app#3 and #7", "acme/shop#12, acme/app#3 and #7"], ["ship it\n- acme/shop#12\n- acme/app#3", "acme/shop#12\n- acme/app#3"],
   ])("%j names them", (text, names) => {
@@ -32,12 +32,12 @@ describe("a typed message that is a merge word", () => {
 });
 
 describe("the message that a ship it without a name answers", () => {
-  test.each(["The work is ready.", "#12 is ready.", "acme/shop#12 and shop#12 are the same.", "PR 12 passed 340 tests.", "[#12](https://github.com/acme/shop/pull/12) https://github.com/acme/shop/pull/12/files", "Pull request #12 is ready."])("%j leaves the PR alone", (message) => {
-    expect(mentionsOnly(message, shop)).toBe(true);
+  test.each(["#12 is ready.", "acme/shop#12 and shop#12 are the same.", "PR 12 passed 340 tests.", "[#12](https://github.com/acme/shop/pull/12) https://github.com/acme/shop/pull/12/files", "Pull request #12 is ready.", "PR **12**", "PR: 12", "PR no. 12"])("%j names the PR alone", (message) => {
+    expect(namesOnly(message, shop)).toBe(true);
   });
 
-  test.each(["#13 is ready.", "#12 follows #13.", "acme/app#12", "app#12", "PR 13", "PR13", "PRs 12 and 13", "pull request 13", "https://github.com/acme/app/pull/12", "github.com/acme/shop/issues/13", "acme/shop#120"])("%j names another", (message) => {
-    expect(mentionsOnly(message, shop)).toBe(false);
+  test.each(["", "The work is ready.", "Version 13 is ready.", "#12 is done. Ready to merge PR **13**?", "#12 is done. PR: 13?", "#12 is done. PR no. 13?", "#12 is done. Pull request number `13`?", "#12 is done. acme/shop/pull/13?", "#12 is done. [#12](https://github.com/acme/app/pull/12)", "#13 is ready.", "#12 follows #13.", "acme/app#12", "app#12", "PR 13", "PR13", "PRs 12 and 13", "pull request 13", "https://github.com/acme/app/pull/12", "github.com/acme/shop/issues/13", "acme/shop#120"])("%j does not", (message) => {
+    expect(namesOnly(message, shop)).toBe(false);
   });
 });
 

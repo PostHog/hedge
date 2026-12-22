@@ -14,7 +14,7 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   never counts.
 - The message can name pull requests, as `ship it owner/repo#n`. Without a
   name it counts only while the thread links one open pull request and the
-  message you answer names no other one.
+  message you answer names that one and no other.
 - Any newer message or answer from you in that thread ends it, except another
   "ship it" or a "Merge". So does an accepted proof gap that you have not seen,
   or a pull request that becomes critical.

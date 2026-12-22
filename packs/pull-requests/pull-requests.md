@@ -74,10 +74,11 @@ Keep Slack work in this thread or a child with a T3 parent link.
 In any other thread, "ship it" that I type there is my merge word: merge without a card once the checks and the
 required reviews pass. The merge hook reads the message itself. A later push keeps it. My next message or answer in
 that thread ends it, unless that is another "ship it" or a "Merge". Without a PR name it counts only while the
-thread links one open pull request and your message before it names no other. It must name the PR in a repository that
-`guards.merge-word-repos` lists, for a dream PR, and for a PR that a bot or another person opened. Such a PR merges
-or enters the queue only on my word that names it, in every mode. When the word does not count, the hook's refusal
-says why, and names the card to ask. When it says to wait, wait and ask no card.
+thread links one open pull request and your message before it names that one and no other, so name it when you say that
+a PR is ready. It must name the PR in a repository that `guards.merge-word-repos` lists, for a dream PR, and for a PR
+that a bot or another person opened. Such a PR merges or enters the queue only on my word that names it, in every
+mode. When the word does not count, the hook's refusal says why, and names the card to ask. When it says to wait, wait
+and ask no card.
 
 Merge as the `rollout` skill says. When `pull-requests.mergeCommand` is set, use it in repos that name no other method.
 

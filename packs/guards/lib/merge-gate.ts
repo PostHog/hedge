@@ -482,7 +482,7 @@ function holdText(need: Extract<AnswerNeed, { hold: string }>, layer: Layer, per
     : `${person} chose "${keepOpenChoice}" for ${ref} (${need.hold}). Ask ${person} what should change before you ask its card again. Only their newer "${mergeCardChoice}" on a merge card at its head, asked in this thread, lifts that.`;
 }
 
-const listedText = (person: string) => `${wordReposSetting} lists that repository, so each open PR of the stack merges or enters the queue only on ${person}'s own "${mergeCardChoice}" at its current head or, unless Slack started this thread, on a "ship it" ${person} types in it that names the PR. No mode or grant replaces it.`;
+const listedText = (person: string) => `${wordReposSetting} lists that repository, so each open PR of the stack merges or enters the queue only on ${person}'s own "${mergeCardChoice}" at its current head or, unless Slack started this thread or an ancestor, on a "ship it" ${person} types in it that names the PR. No mode or grant replaces it.`;
 
 const slackText = "Slack started this thread or an ancestor. Even in mode full, a Slack message cannot approve a merge or enqueue.";
 
@@ -497,7 +497,7 @@ async function renameRisk(targets: MergeTarget[], io: GateIO, person: string): P
   }
 }
 
-const otherText = ({ repository, pr }: Layer, author: string | undefined, person: string) => `GitHub does not show that the login of this machine opened ${repository}#${pr} (author: ${author ?? "not shown"}), so in every mode it merges or enters the queue only on ${person}'s word that names it: "${mergeCardChoice}" on its card or, unless Slack started this thread, a message ${person} types in it, such as "ship it ${repository}#${pr}".`;
+const otherText = ({ repository, pr }: Layer, author: string | undefined, person: string) => `GitHub does not show that the login of this machine opened ${repository}#${pr} (author: ${author ?? "not shown"}), so in every mode it merges or enters the queue only on ${person}'s word that names it: "${mergeCardChoice}" on its card or, unless Slack started this thread or an ancestor, a message ${person} types in it, such as "ship it ${repository}#${pr}".`;
 const typedText = (layer: Layer, typed: string | undefined, person: string) => typed ? [`The "ship it" ${person} typed does not count for ${layer.repository}#${layer.pr}: ${typed}.`] : [];
 const waitText = (layer: Layer, wait: string, person: string) => `The "ship it" ${person} typed covers ${layer.repository}#${layer.pr}, but ${wait}. Fix or wait for that, then run this merge again, and ask no card for it.`;
 
@@ -685,7 +685,8 @@ function stackRefusal(stack: Stack, asked: AskedRow[], thread: string | undefine
   const isAsked = (layer: Layer) => asked.some(({ ref }) => sameRef(ref, layer));
   const heldAt = (layer: Layer): HeldLayer => layer.pr === top.pr ? { layer, gaps } : lower.find((held) => held.layer.pr === layer.pr) ?? { layer, gaps: [] };
   const isOpen = (layer: Layer) => cardNeed(decisions, layer, thread).card || (layer.pr === top.pr && (gaps.length > 0 || onlyItsGapsHold));
-  const required = lower.filter(({ queueOnly }) => !queueOnly).toReversed();
+  const forQueue = lower.some(({ layer }) => isAsked(layer));
+  const required = lower.filter(({ queueOnly }) => forQueue || !queueOnly).toReversed();
   const belowFirst = onlyItsGapsHold && lower.length > 0;
   const needed = layers.toReversed().filter((layer) => required.some((held) => held.layer.pr === layer.pr) || (isAsked(layer) && isOpen(layer))).map(heldAt);
   const rowProblem = ({ ask, ref }: AskedRow) => {
