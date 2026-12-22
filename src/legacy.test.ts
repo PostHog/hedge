@@ -5,7 +5,7 @@ import { fleetAdapter } from "./adapters/fleet/adapter.ts";
 import { jobsAdapter } from "./adapters/jobs/adapter.ts";
 import type { CommandRunner, RunOptions } from "./adapters/run.ts";
 import { main } from "./cli.ts";
-import { fleetIsHedge, legacyPaths, underLegacyPath } from "./legacy.ts";
+import { fleetIsHedge, installedEngine, legacyPaths, underLegacyPath } from "./legacy.ts";
 import { saveAnswers, saveMachine } from "./profile/profile.ts";
 import { secretCommand } from "../packs/hub/lib/secret-cli.ts";
 import { filesAdapter, type Adapter } from "./reconciler/apply.ts";
@@ -17,6 +17,22 @@ import { git, tempDirs } from "./testing/git.ts";
 const temp = tempDirs();
 afterEach(() => temp.cleanup());
 const { profileDir, hedge } = cliFixtures(temp);
+
+test("only the installer launcher for this checkout identifies a custom engine", () => {
+  const home = temp.make("home-");
+  const engine = join(home, "engine");
+  const launcher = join(home, ".local/bin/hedge");
+  mkdirSync(dirname(launcher), { recursive: true });
+  mkdirSync(join(engine, ".git"), { recursive: true });
+  symlinkSync(engine, join(home, "alias"));
+  const script = (path: string) => `#!/bin/sh\n# Hedge\nexec sh '${path}/hedge' "$@"\n`;
+  for (const content of ["", script(home), script(engine).repeat(2), script(engine).replace("# Hedge", "# custom")]) {
+    writeFileSync(launcher, content);
+    expect(installedEngine(home, engine)).toBe(false);
+  }
+  writeFileSync(launcher, script(join(home, "alias")));
+  expect(installedEngine(home, engine)).toBe(true);
+});
 
 type Machine = { home: string; hedge(args: string[]): Promise<{ code: number; output: string }> };
 
@@ -137,7 +153,7 @@ describe("an engine in a Fleet path from before the rename", () => {
     const lines: string[] = [];
     const code = await main(["prune", "--auto"], { home: machine.home, engineRoot: oldRoot(machine.home), platform: "darwin", env: {}, print: (line) => lines.push(line), run: async () => 0 });
     expect(code).toBe(0);
-    expect(lines).toEqual(["Fleet is now Hedge. Hedge does not move an earlier Fleet on a Mac yet. To stop the jobs of the earlier Fleet on this Mac, run: curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh"]);
+    expect(lines).toEqual(["Fleet is now Hedge. Hedge does not move an earlier Fleet on a Mac yet. To stop the jobs of the earlier Fleet on this Mac, run: curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/3eb9856d8dc12fc7968aac5da4f55fb79591c594/get.sh | sh"]);
   });
 
   test("the launcher is inert when the path it was run by, or the path it resolves to, is a Fleet path", () => {

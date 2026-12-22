@@ -7,7 +7,8 @@ import { canBeDevbox, isCoderName } from "../hub/names.ts";
 import { onHub, quote } from "../hub/ssh.ts";
 import { loadProfile, pullProfile, saveAnswers, validHost } from "../profile/profile.ts";
 import type { ExecResult, Machine } from "./commands.ts";
-import { engineRepo, makesOwnDevbox } from "./defaults.ts";
+import { engineRepo, makesOwnDevbox, profileRelease } from "./defaults.ts";
+import { bootstrapRevision } from "./revisions.ts";
 import { type HumanContext, humanStep, pollMs, type SignIn } from "./human.ts";
 import type { Step, StepOutcome } from "./runner.ts";
 import { boxProfile, readSystem, RefusedTarget, userBus } from "./preflight.ts";
@@ -76,7 +77,7 @@ export async function profileForBox(machine: Machine, profileDir: string | undef
   const origin = await machine.exec(["git", "-C", profileDir, "config", "--get", "remote.origin.url"]);
   if (origin.code !== 0) throw new Error(`${profileDir} has no origin to clone on the devbox`);
   const { engine } = await loadProfile(profileDir);
-  return { url: origin.output.trim(), engineRef: engine.channel === "track" ? "main" : engine.ref };
+  return { url: origin.output.trim(), engineRef: profileRelease(engine) };
 }
 
 /** Asks which SSH host is the devbox, or takes it from --devbox. Skipping leaves a plan for this machine only. */
@@ -151,10 +152,10 @@ function auto(host: string, id: string, title: string, minutes: number, terminal
 /** Installs Hedge on the devbox and names it by the SSH host this machine reaches it by, the name the profile lists it by. */
 async function install(box: Machine, host: string, context: DevboxContext) {
   const { engineRef } = await context.profile();
-  const getSh = `https://raw.githubusercontent.com/${engineRepo}/${engineRef}/get.sh`;
+  const getSh = `https://raw.githubusercontent.com/${engineRepo}/${bootstrapRevision}/get.sh`;
   await nameBox(box, host);
   const hedgeOnly = `{ grep -qF '/.local/share/hedge/engine' "$installer" || { rm -f "$installer"; exit ${refused}; }; }`;
-  const download = `installer=$(mktemp) && { curl -fsSL ${quote(getSh)} -o "$installer" && ${hedgeOnly} && sh "$installer" --ref ${quote(engineRef)} --install-only; s=$?; rm -f "$installer"; exit $s; }`;
+  const download = `installer=$(mktemp) && { curl -fsSL ${quote(getSh)} -o "$installer" && ${hedgeOnly} && sh "$installer" --profile-ref ${quote(engineRef)} --install-only; s=$?; rm -f "$installer"; exit $s; }`;
   const code = await box.run(["sh", "-c", download]);
   if (code === refused) throw new Error(`Your profile pins the engine at ${engineRef}, from before Fleet became Hedge, so Hedge does not install it on ${host}. Set engine.ref in your profile to a Hedge release, then run hedge machine add ${host} again.`);
   if (code !== 0) throw new Error(`Hedge did not install on the devbox. Fix what it says above, then run ${again(context)} again.`);
@@ -296,7 +297,7 @@ async function applyProfile(box: Machine, host: string, context: DevboxContext) 
   const { url, engineRef } = await context.profile();
   const clone = `[ -d "${boxProfile}/.git" ] || gh repo clone ${quote(url)} "${boxProfile}" -- -q`;
   const withEngine = `sh "${boxEngine}/hedge" apply --profile "${boxProfile}"`;
-  const apply = (await engineCurrent(box, context)) ? withEngine : `sh "${boxEngine}/get.sh" --ref ${quote(engineRef)} --profile "${boxProfile}"`;
+  const apply = (await engineCurrent(box, context)) ? withEngine : `sh "${boxEngine}/get.sh" --profile-ref ${quote(engineRef)} --profile "${boxProfile}"`;
   const applied = (await box.run(["sh", "-c", `${userBus} ${clone} && ${apply}`])) === 0;
   const node = await stepsLeft(box);
   if (applied && node === olderEngine) return context.terminal.print(`  · ${host} runs an older Hedge, which cannot list the steps left for you. Run hedge doctor on ${host} to see them.`);

@@ -1,8 +1,9 @@
 import { isFullCommitSha } from "../pack/source-policy.ts";
-import type { AiPlan, SourceRef } from "../pack/types.ts";
+import type { AiPlan, ProfileFile, SourceRef } from "../pack/types.ts";
 import type { Machine } from "./commands.ts";
 
 export const engineRepo = "PostHog/hedge";
+export const profileRelease = (engine: ProfileFile["engine"]) => engine.channel === "track" || engine.ref === "main" ? "stable" : engine.ref;
 
 export const ownDevboxPacks = ["posthog"];
 

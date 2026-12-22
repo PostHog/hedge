@@ -7,7 +7,7 @@ import { branchRef, sourceCache, unpinnedSources, withoutUserinfo } from "./pack
 import { gatedSource, trustClassOf, vouchFor, type ExemptSources, type SourceGate, type Vouch } from "./pack/source-gate.ts";
 import { normalizeRepoKey } from "./pack/source-policy.ts";
 import { anchoredProfileSource, gitValue } from "./profile/profile-source.ts";
-import { defaultSources, makesOwnDevbox } from "./setup/defaults.ts";
+import { defaultSources, makesOwnDevbox, profileRelease } from "./setup/defaults.ts";
 import { teamSources } from "./setup/signins.ts";
 import { cannotTell } from "./pack/types.ts";
 import type { AvailableSource, CatalogEntry, FetchedSource, Finding, KnownMachine, LoadedPack, Plan, Profile, ProfileFile, Report, SourceOrigin, SourceRef } from "./pack/types.ts";
@@ -18,7 +18,9 @@ import { apply, check, filesAdapter, humanStepsLeft, type Adapter, type Issuer, 
 import { refresh } from "./refresh.ts";
 import { listedPack, resolve, undoSettings } from "./reconciler/resolve.ts";
 import { undoingPack, undoVariable } from "./reconciler/ledger.ts";
-import { readNotice, update } from "./update.ts";
+import { installRelease } from "./release.ts";
+import { promptlessGitEnv } from "./repo-env.ts";
+import { officialEngine, readNotice, update } from "./update.ts";
 import { setup, type SetupOptions } from "./setup/setup.ts";
 import { ttyTerminal, type Terminal } from "./setup/terminal.ts";
 import { FlagError } from "./setup/flags.ts";
@@ -43,7 +45,7 @@ import type { Send } from "./usage/batch.ts";
 import { engineVersion, markActive, nodeCount, packFacts, roleOf } from "./usage/install.ts";
 import { shareUsageCommand } from "./commands/share-usage.ts";
 import { asHedge } from "./reconciler/engine-command.ts";
-import { adoptLegacyEnv, customFleetEngine, fleetNotice, inAnyLegacyPath, isOldJob, profileFile, renamedPath, underLegacyPath, withLegacyNames } from "./legacy.ts";
+import { adoptLegacyEnv, customFleetEngine, fleetNotice, inAnyLegacyPath, installedEngine, isOldJob, profileFile, renamedPath, underLegacyPath, withLegacyNames } from "./legacy.ts";
 import { callerExceptions, keyHelperCommand, loopbackBypass } from "./adapters/provider-config/proxy-route.ts";
 import { importFleet, isCopyOf } from "./import-fleet.ts";
 import { besideTheHubHere } from "./usage/ask.ts";
@@ -63,7 +65,7 @@ const usage = `Hedge: one setup for T3 Code, agents, and your workflows
   hedge doctor [--profile <dir>] [--to-do]
                      Check this machine against your profile without changing it,
                      or print the steps left for you as JSON
-  hedge update       Move the engine and your profile forward, then apply
+  hedge update [--channel stable|nightly]       Move the engine and your profile forward, then apply
   hedge refresh      Fetch the pack sources that follow a branch, and when one moved,
                      update the files, skills, guides, and instructions of your packs
   hedge packs [--add <pack>]... [--remove <pack>]... [--workflows <id=on|off,...>] [--set <pack.key=value>]...
@@ -248,6 +250,10 @@ async function reconcile(command: "apply" | "doctor", args: string[], options: C
   const holds = () => fleetOf(options).holds(options.home, options.platform);
   const held = await holds();
   if (held.length && !preview) return printReport({ ok: false, actions: [], findings: held, humanLeft: [] }, command, options.print, false), 1;
+  if (!preview && flags.profile) {
+    const migrated = await migrateRelease(options, flags.profile, args);
+    if (migrated !== undefined) return migrated;
+  }
   const { plan, sources, vouch, remember } = await loadPlan(options, flags.profile, { fetch: !preview, inherit: preview }).catch((error: unknown) => {
     printFindings(held, options.print);
     throw error;
@@ -334,8 +340,23 @@ async function change(command: keyof typeof changes | "hub", args: string[], opt
 
 const asksHelp = (args: string[]) => args.length === 1 && (args[0] === "--help" || args[0] === "-h");
 
+async function migrateRelease(options: CliOptions, profile: string, args: string[]) {
+  const dir = options.engineRoot;
+  if (!installedEngine(options.home, dir)) return;
+  if (await gitValue(dir, "rev-parse", "--abbrev-ref", "HEAD") !== "HEAD") return;
+  if (await gitValue(dir, "config", "--local", "--get", "hedge.release")) return;
+  if (!officialEngine(await gitValue(dir, "config", "--local", "--get", "remote.origin.url") ?? "")) return;
+  const saved = (await loadMachine(options.home))?.profileDir;
+  if (!saved || resolvePath(hedgeProfile(options, saved)) !== resolvePath(profile)) return;
+  const ref = profileRelease((await loadProfile(profile)).engine);
+  const release = await installRelease(dir, undefined, ref === "stable" ? undefined : ref, promptlessGitEnv());
+  options.print(`Engine migrated to verified ${release.tag}.`);
+  return Bun.spawn(["sh", join(dir, "hedge"), "apply", ...args], { stdio: ["inherit", "inherit", "inherit"], env: { ...Bun.env, HOME: options.home } }).exited;
+}
+
 async function runUpdate(args: string[], options: CliOptions) {
-  if (args.length) return options.print("Usage: hedge update"), asksHelp(args) ? 0 : 2;
+  const channel = args[1];
+  if (args.length && (args.length !== 2 || args[0] !== "--channel" || (channel !== "stable" && channel !== "nightly"))) return options.print("Usage: hedge update [--channel stable|nightly]"), asksHelp(args) ? 0 : 2;
   const machine = await loadMachine(options.home);
   if (!machine?.profileDir) throw new Error(noProfile("hedge apply --profile <dir>"));
   const profileDir = hedgeProfile(options, machine.profileDir);
@@ -344,6 +365,7 @@ async function runUpdate(args: string[], options: CliOptions) {
     home: options.home,
     engineDir: options.engineRoot,
     profileDir,
+    channel: channel === "stable" || channel === "nightly" ? channel : undefined,
     engine: profile.engine,
     print: options.print,
     runApply: async () => {

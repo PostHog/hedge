@@ -1,3 +1,4 @@
+import { bootstrapRevision } from "./setup/revisions.ts";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
@@ -46,9 +47,9 @@ export const oldJob = (argv: string[]) => oldJobCommands.find((command) => comma
 
 export const isOldJob = (argv: string[]) => oldJob(argv) !== undefined;
 
-export const fleetIsHedge = "Fleet is now Hedge. Run: curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh";
+export const fleetIsHedge = `Fleet is now Hedge. Run: curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/${bootstrapRevision}/get.sh | sh`;
 
-const fleetOnMac = "Fleet is now Hedge. Hedge does not move an earlier Fleet on a Mac yet. To stop the jobs of the earlier Fleet on this Mac, run: curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/main/get.sh | sh";
+const fleetOnMac = `Fleet is now Hedge. Hedge does not move an earlier Fleet on a Mac yet. To stop the jobs of the earlier Fleet on this Mac, run: curl -fsSL https://raw.githubusercontent.com/PostHog/hedge/${bootstrapRevision}/get.sh | sh`;
 
 export const fleetNotice = (platform: NodeJS.Platform) => (platform === "darwin" ? fleetOnMac : fleetIsHedge);
 
@@ -77,6 +78,21 @@ function underHome(home: string, path: string, inside: (relative: string) => boo
 export const underLegacyPath = (home: string, path: string): boolean => underHome(home, path, inLegacyPath);
 
 export const legacyEngine = ".local/share/fleet/engine";
+
+export function installedEngine(home: string, dir: string): boolean {
+  if (!lstatSync(join(dir, ".git"), { throwIfNoEntry: false })?.isDirectory()) return false;
+  const engine = real(dir);
+  if (engine === real(join(home, ".local/share/hedge/engine"))) return true;
+  const launcher = join(home, ".local/bin/hedge");
+  try {
+    const file = lstatSync(launcher);
+    if (!file.isFile() || file.size > 16384) return false;
+    const path = /^#!\/bin\/sh\n# Hedge\nexec sh '(\/(?:[^'\n]|'\\'')*)\/hedge' "\$@"\n$/.exec(readFileSync(launcher, "utf8"))?.[1];
+    return !!path && realpathSync(path.replaceAll("'\\''", "'")) === engine;
+  } catch {
+    return false;
+  }
+}
 
 export function fleetEngineInstalled(home: string): boolean {
   return lstatSync(join(home, legacyEngine), { throwIfNoEntry: false }) !== undefined;

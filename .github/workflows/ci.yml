@@ -20,6 +20,35 @@ jobs:
       - run: bun run test
       - run: bun run typecheck
       - run: shellcheck get.sh hedge fleet templates/profile/install.sh scripts/*.sh packs/*/hooks/*.sh packs/*/lib/*.sh packs/*/sync/*.sh proof/*.sh
+  verify-cutover:
+    if: github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'fix/use-verified-releases'
+    needs: privacy
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.4
+      - name: Verify the first published stable before changing the install links
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha }}
+          PINS: ${{ needs.privacy.outputs.pins }}
+        run: |
+          dir=$(mktemp -d)
+          git init -q "$dir"
+          bun --no-env-file --config=/dev/null src/release.ts "$dir" v1.1.0
+          test "$(git -C "$dir" config --local hedge.release)" = "v1.1.0 $CANDIDATE"
+          read -ra pins <<< "$PINS"
+          test "${#pins[@]}" = 4
+          for pin in "${pins[@]}"; do
+            git -C "$dir" merge-base --is-ancestor "$pin" HEAD
+          done
   install-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -54,17 +83,37 @@ jobs:
   privacy:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      pins: ${{ steps.pins.outputs.commits }}
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
           fetch-depth: 0
-      - name: Check that releases use the tested publisher
+      - name: Compare the pinned publisher and installer with the tested files
+        id: pins
         run: |
-          pin=$(sed -n 's|^    uses: PostHog/hedge/.github/workflows/sign-stable.yml@||p' .github/workflows/release.yml)
-          [[ $pin =~ ^[0-9a-f]{40}$ ]]
-          grep -Fx "    uses: PostHog/hedge/.github/workflows/sign-nightly.yml@$pin" .github/workflows/release.yml
-          git merge-base --is-ancestor "$pin" HEAD
-          git diff --exit-code "$pin" HEAD -- .github/workflows/sign-*.yml .github/actions/publish scripts/package-release.sh
+          signer=$(sed -n 's|^    uses: PostHog/hedge/.github/workflows/sign-stable.yml@||p' .github/workflows/release.yml)
+          bootstrap=$(sed -n 's/^export const bootstrapRevision = "\(.*\)";/\1/p' src/setup/revisions.ts)
+          guide=$(sed -n 's/^export const setupRevision = "\(.*\)";/\1/p' src/setup/revisions.ts)
+          client=$(sed -n 's|.*engine_slug/\([a-f0-9]*\)/src"$|\1|p' get.sh)
+          for pin in "$signer" "$bootstrap" "$guide" "$client"; do
+            [[ $pin =~ ^[a-f0-9]{40}$ ]]
+            test "$(git cat-file -t "$pin")" = commit
+            git merge-base --is-ancestor "$pin" HEAD || git merge-base --is-ancestor "$pin" refs/tags/v1.1.0
+          done
+          grep -Fx "    uses: PostHog/hedge/.github/workflows/sign-nightly.yml@$signer" .github/workflows/release.yml
+          grep -Fq "const signer = \"$signer\"" src/release.ts
+          git diff --exit-code "$signer" HEAD -- .github/workflows/sign-*.yml .github/actions/publish scripts/package-release.sh
+          git diff --exit-code "$client" HEAD -- src/release.ts src/lock.ts
+          git diff --exit-code "$bootstrap" HEAD -- get.sh
+          git diff --exit-code "$guide" HEAD -- SETUP.md
+          for script in src/release.ts src/lock.ts; do
+            grep -Fq "$(sha256sum "$script" | cut -c1-64)" get.sh
+          done
+          for file in README.md SETUP.md templates/profile/install.sh docs/getting-started.md packs/base/hooks/run.sh; do
+            grep -Fq "/$bootstrap/get.sh" "$file"
+          done
+          echo "commits=$signer $bootstrap $guide $client" >> "$GITHUB_OUTPUT"
       - run: sh scripts/install-gitleaks.sh "$HOME/.local/bin" && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Pick the base commit
         env:

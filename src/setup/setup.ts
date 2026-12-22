@@ -430,7 +430,7 @@ export function draftProfile(draft: Draft, plan: AiPlan): Profile {
   return {
     schema: 1,
     dir: "",
-    engine: { repo: engineRepo, ref: "main", channel: "release" },
+    engine: { repo: engineRepo, ref: "stable", channel: "release" },
     sources: draft.sources ?? defaultSources,
     packs: draft.packs ?? [],
     plan: draft.plan ?? plan,
@@ -445,7 +445,7 @@ function notFetched(ref: SourceRef): FetchedSource {
 
 /** The engine's packs plus each team source this machine has fetched, such as an org's private pack. */
 export async function loadCatalog(engineRoot: string, team: SourceRef[], home: string): Promise<Catalog> {
-  const engine: AvailableSource = { ref: { name: "engine", repo: engineRepo, ref: "main" }, dir: engineRoot, packs: await loadPacks(engineRoot) };
+  const engine: AvailableSource = { ref: { name: "engine", repo: engineRepo, ref: "stable" }, dir: engineRoot, packs: await loadPacks(engineRoot) };
   const catalog: Catalog = {
     sources: [engine],
     packs: [...engine.packs],

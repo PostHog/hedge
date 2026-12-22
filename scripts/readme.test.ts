@@ -2,12 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Window } from "happy-dom";
+import { setupRevision } from "../src/setup/revisions.ts";
 import { main } from "../src/cli.ts";
 
 const root = join(import.meta.dir, "..");
 const read = (path: string) => readFileSync(join(root, path), "utf8");
 const readme = () => read("README.md");
-const rawMain = "https://raw.githubusercontent.com/PostHog/hedge/main/";
+const rawGuide = `https://raw.githubusercontent.com/PostHog/hedge/${setupRevision}/`;
 const site = "https://posthog.github.io/hedge/";
 const words = (text: string) => text.replace(/\s+/g, " ");
 
@@ -92,13 +93,13 @@ describe("the README", () => {
     expect(steps).toEqual(["1 Download [T3 Code](https://t3.codes)", "2 Paste this prompt", "3 Grow to multiple machines"]);
   });
 
-  test("gives one prompt that points at a setup guide on main and takes the guide's Mac path", () => {
+  test("gives one prompt that points at the pinned setup guide and takes the guide's Mac path", () => {
     const [first, second, ...rest] = prompt().split("\n");
     expect(rest).toEqual([]);
     const urls = [...first!.matchAll(/https:\/\/\S+/g)].map((match) => match[0].replace(/[.,)]$/, ""));
     expect(urls.length).toBe(1);
-    expect(urls[0]!.startsWith(rawMain)).toBe(true);
-    const guide = urls[0]!.slice(rawMain.length);
+    expect(urls[0]!.startsWith(rawGuide)).toBe(true);
+    const guide = urls[0]!.slice(rawGuide.length);
     expect(existsSync(join(root, guide))).toBe(true);
     const route = words(read(guide).slice(0, read(guide).indexOf("\n## "))).match(/`(Where Hedge runs: [^`]+)`, follow \[Hedge on this Mac/);
     expect(second).toBe(route![1]!);

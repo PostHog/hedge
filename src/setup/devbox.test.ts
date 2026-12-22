@@ -61,7 +61,7 @@ describe("the devbox over SSH", () => {
     expect(JSON.parse(readFileSync(join(nodeHome, ".config/hedge/machine.json"), "utf8"))).toEqual({ schema: 1, role: "devbox", name: "node-1", os: "linux" });
     expect(onTheBox).toContain("gh auth login --hostname github.com --git-protocol https --web --scopes repo,read:org,admin:public_key,admin:ssh_signing_key,workflow");
     expect(onTheBox).toContain("gh auth setup-git");
-    expect(onTheBox).toContainEqual(expect.stringContaining(`gh repo clone https://github.com/nora/nora-hedge.git "$HOME/.local/share/hedge/profile" -- -q && sh "$HOME/.local/share/hedge/engine/get.sh" --ref main --profile "$HOME/.local/share/hedge/profile"`));
+    expect(onTheBox).toContainEqual(expect.stringContaining(`gh repo clone https://github.com/nora/nora-hedge.git "$HOME/.local/share/hedge/profile" -- -q && sh "$HOME/.local/share/hedge/engine/get.sh" --profile-ref stable --profile "$HOME/.local/share/hedge/profile"`));
     expect((await overSsh(box.machine, "node-1").exec(["codex", "exec", "ok"])).code).toBe(0);
     expect(onTheBox).toContain("t3 up --connect --yes --headless");
     expect(box.runs).toContainEqual({ command: ["ssh", "-t", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "node-1", expect.stringContaining("claude auth login")], input: true });
@@ -74,7 +74,7 @@ describe("the devbox over SSH", () => {
     expect(result.output).toContain("  · node-1 does not link back to this machine, because T3 Connect is off here. Turn it on with t3 up --connect, and T3 Code on node-1 can pair with this machine.");
   });
 
-  test("links back from the devbox when T3 Connect is on here, and installs the engine of a tracking profile from main", async () => {
+  test("links back from the devbox when T3 Connect is on here, and installs the engine of a tracking profile from stable", async () => {
     const home = homeWithHosts();
     const box = fakeMachine(home, {}, { connectHere: true });
     const result = await hedgeSetup(home, ["--preset", "starter", "--devbox", "node-1"], ["", "", ""], box);
@@ -84,7 +84,7 @@ describe("the devbox over SSH", () => {
     const dir = join(home, ".local/share/hedge/profile");
     const file = JSON.parse(readFileSync(join(dir, "hedge.json"), "utf8"));
     writeFileSync(join(dir, "hedge.json"), JSON.stringify({ ...file, engine: { ...file.engine, ref: "v0.1.0", channel: "track" } }));
-    expect((await profileForBox(box.machine, dir)).engineRef).toBe("main");
+    expect((await profileForBox(box.machine, dir)).engineRef).toBe("stable");
   });
 
   test("links the devbox at the tunnel hostname that t3 connect status prints, not at the shared relay", async () => {

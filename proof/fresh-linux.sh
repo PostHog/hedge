@@ -526,7 +526,7 @@ if [ -n "$source_engine" ]; then
   url="file://$work/get.sh"
   note "local mode: get.sh and the engine come from a local copy at $commit (ref $ref)"
 else
-  url="https://raw.githubusercontent.com/PostHog/hedge/$ref/get.sh"
+  url="https://raw.githubusercontent.com/PostHog/hedge/3eb9856d8dc12fc7968aac5da4f55fb79591c594/get.sh"
   note "public mode: get.sh and the engine come from $url"
 fi
 get_args=
@@ -591,6 +591,10 @@ check_rerun "$user_a" "one-liner" "$work/a-run3" "$work/a-before" signins
 
 say "User B: a devbox installs from the profile repo"
 make_user "$user_b" "$work/home-b"
+if [ -z "$engine_git" ]; then
+  install -d -m 755 -o "$user_b" -g "$user_b" "$(home_of "$user_b")/.proof/real"
+  install -m 755 "$(home_of "$user_a")/.proof/real/gh" "$(home_of "$user_b")/.proof/real/gh"
+fi
 sign_in "$user_b"
 profile="$(home_of "$user_b")/hedge-proof-hedge"
 note "\$ git clone https://github.com/hedge-proof/hedge-proof-hedge.git ~/hedge-proof-hedge"
