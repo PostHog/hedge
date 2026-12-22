@@ -55,7 +55,7 @@ test("hedge cost collect drains the proxy's usage queue into one row per request
   expect((await collect(home, queue.fetch)).code).toBe(0);
   expect(rowsOf(join(costDir(home), "requests/2026-12-04.jsonl"))).toEqual([{
     at: Date.parse("2026-12-04T23:59:58.100Z"), provider: "claude", session: "11111111-1111-4111-8111-111111111111", parent: "22222222-2222-4222-8222-222222222222",
-    subscription: "01234567", model: "claude-opus-5-5", failed: false, compaction: false,
+    subscription: "01234567", model: "claude-opus-5-6", failed: false, compaction: false,
     input: 10, cacheRead: 1000, cacheWrite: 200, output: 300, unclassified: 0, week: { used: 40, resetsAt: 1796857200000 },
   }]);
   expect(rowsOf(join(costDir(home), "requests/2026-12-05.jsonl"))).toEqual([{

@@ -17,6 +17,7 @@ export type T3Fixture = {
   links?: LinkedEnvironment[];
   tools?: ToolHandler;
   rpc?: (tag: string, payload: unknown) => unknown;
+  stream?: (tag: string) => unknown;
   exit?: (tag: string, payload: unknown) => unknown;
   loseAnswer?: (tag: string, payload: unknown) => boolean;
   failRevoke?: true;
@@ -137,6 +138,8 @@ export async function startT3Stub(fixture: T3Fixture): Promise<T3Stub> {
         const recorded = fixture.exit?.(message.tag, message.payload);
         if (recorded && fixture.loseAnswer?.(message.tag, message.payload)) return socket.close();
         if (recorded) return void socket.send(JSON.stringify({ _tag: "Exit", requestId: message.id, exit: recorded }));
+        const streamed = fixture.stream?.(message.tag);
+        if (streamed) return void socket.send(JSON.stringify({ _tag: "Chunk", requestId: message.id, values: [streamed] }));
         const receipt = message.tag === "orchestration.launchThread" ? launchReceipts.get(message.payload.commandId) : undefined;
         const refused = message.tag === "orchestration.launchThread" && (!isModelSelection(message.payload.modelSelection) || !runtimeModes.includes(message.payload.runtimeMode));
         const value = refused ? undefined : receipt ?? (message.tag === "orchestration.getArchivedShellSnapshot" ? fixture.archived ?? { projects: [], threads: [] }

@@ -4,7 +4,7 @@ The public Hedge engine: the `hedge` CLI, `get.sh`, and the public packs.
 `GLOSSARY.md` holds the words to use.
 
 - Use Bun. Do not use npm or Yarn.
-- Keep owned code small and typed. Write no comments; let names explain the code.
+- Keep owned code small and typed. Comment only on a reason the code cannot show.
 - Run `bun run test` and `bun run typecheck` after every change. Keep
   `bun run test` under 5 seconds, and never wait on real time. See the
   [verification recipe](proof/README.md) for testing a change.
@@ -27,7 +27,6 @@ The public Hedge engine: the `hedge` CLI, `get.sh`, and the public packs.
   repo names, email addresses, internal numbers, customer data, or secrets.
   The `privacy` CI job enforces this with gitleaks and a deny-list that lives
   outside this repo.
-- Write documentation in simplified technical English.
 
 ## Pull requests to main
 

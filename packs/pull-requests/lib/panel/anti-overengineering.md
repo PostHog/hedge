@@ -53,7 +53,9 @@ prevents data loss, compatibility that protects stored data, a deploy
 boundary, or a contract read outside the repository, security controls,
 accessibility, and everything the goal asks for.
 
-A cut is no bug, so grade it `minor` unless it also fixes a bug or a
-contract break of the brief, and grade lines alone a `nit`. Rank findings by
-what the cut removes: a dependency, a contract, or a layer first, then a
-helper, a branch, or a parameter.
+Grade a substantial cut `major`: a new layer, a duplicate subsystem, an unused
+contract, or 25 or more lines of speculative code. Grade a smaller cut `minor`,
+and grade lines alone a `nit`. Grade any confirmed bug or contract break
+separately, as the brief says. Rank findings by what the cut removes: a
+dependency, a contract, or a layer first, then a helper, a branch, or a
+parameter.

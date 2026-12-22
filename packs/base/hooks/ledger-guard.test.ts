@@ -188,6 +188,81 @@ describe("the Base ledger guard on shell calls", () => {
     expect(await refusalOf(bash(command))).toContain(blocksCommand);
   });
 
+  test.each([
+    "bun report.ts photos/{one,two}.png photos/*.png",
+    "node resize.js {small,large}.jpg $width",
+    "node resize.js {small,large}-thumb@2x.png $width",
+    "bun report.ts photos/{one,two}*.png $width",
+    "bun report.ts $folder/{one,two}/*.png $width",
+    "node resize.js photos/{one,two}* $width",
+    "node resize.js photos/{one,two}[[:digit:]a].pn[gG] $width",
+    "bun test src/*.{test,spec}.ts $flags",
+    "node report.js {ledger,balances}.csv --format $format",
+    "node resize.js photos/{one,two}.png --output {small,large}/thumbs/ $width",
+    "bun test src/{one,two}.test.ts ledger.test.ts lib/{one,two}.test.[jt]s --timeout $ms",
+    "node resize.js {small,large}/li.ts $width",
+    "node resize.js photos/{one,two}+thumb.png $width",
+    "node resize.js photos/{one,two},v+1.png $width",
+    "node resize.js photos/{one,two}-100%.png $width",
+    "bun test src/{one,two}.test.ts $flags",
+    "node resize.js ../photos/{one,two}.png $width",
+    "tsx pack.ts models/{a,{b,c}}.glb models/{d,e}.glb",
+    "deno run pack.ts page-{1..3}.html `date`",
+    "cd /tmp/shop; for s in one two; do du -h photos/$s; done\ncat > report.ts <<'E'\nfor (const p of process.argv.slice(2)) console.log(p);\nE\nbun report.ts photos/{one,two}.png photos/*.png 2>&1 | cut -c1-80 | head",
+  ])("allows a script whose brace argument cannot name a Hedge entry: %s", async (command) => {
+    expect(await refusalOf(bash(command))).toBeUndefined();
+  });
+
+  test.each([
+    "bun src/{cli,x}.ts $S < row.json",
+    "bun src/cli.{ts,js} $S < row.json",
+    "bun src/{x,cl}i.ts $S < row.json",
+    "bun src/{x.,cli.}ts $S < row.json",
+    "bun src/{CL,x}I.TS $S < row.json",
+    "bun {src,x}/cli.ts $S < row.json",
+    "bun {src/cl,x}i $S < row.json",
+    "bun {x.png,src/cli.ts} $S < row.json",
+    "bun x.png{,/../src/cli.ts} $S < row.json",
+    "bun {x.png,src/cli.ts}'' $S < row.json",
+    "bun {src/cli,x}'.ts' $S < row.json",
+    "bun {src/cli,x}.t\\s $S < row.json",
+    "bun src/{cli,x}.js $S < row.json",
+    "bun src/{cli,x}.mjs $S < row.json",
+    "bun src/{cli,x}.cjs $S < row.json",
+    "bun src/{cli,x}.ts# $S < row.json",
+    "bun src/[{}c]li.ts $S < row.json",
+    "bun {src,x}/* $S < row.json",
+    "bun {src/cli,x}.ts/.. $S < row.json",
+    "bun {src/[,/}c]li.ts $S < row.json",
+    "bun {src/a[,/}{c],d}li.ts $S < row.json",
+    "bun {src,x}/CLI.TS $S < row.json",
+    "bun {src/cli.ts,x}/. $S < row.json",
+    "bun {src/cli,x.png}.{ts,js} $S < row.json",
+    "C='src/cli.ts source'; bun $C{a,b}.png $S < row.json",
+    "bun `echo src/cli.ts source`{a,b}.png $S < row.json",
+    "bash {-,'hedge source --le\"\"dger-append;: '}c $S",
+    "bun e{x..x}ec $S",
+    "node {-,x}e $S",
+    "node {--eval{9..A}x,y}.png $S",
+    "node {--eval{A..9}x,y}.png $S",
+    "bun {a,b}.png $S src/cli.ts source --ledger-append < row.json",
+    "bun {a,b}.png src/{cli,x}.ts $S < row.json",
+    "bun {a,b}.png source --ledger-append < row.json",
+    "{hedge,x} $S < row.json",
+    "{x.png,~/.local/bin/hedge} $S < row.json",
+    "sh {~/.local/bin/hedge,x.png} $S < row.json",
+    "sh {src/cli,x}.ts $S < row.json",
+    "{src/cli,x}.ts $S < row.json",
+    "ssh hub 'bun src/{cli,x}.ts $S' < row.json",
+  ])("refuses a brace word that can name a Hedge entry: %s", async (command) => {
+    expect(await refusalOf(bash(command))).toContain(blocksCommand);
+  });
+
+  test("allows a long brace list of short names", async () => {
+    const names = Array.from({ length: 600 }, (_, index) => `image${index}`).join(",");
+    expect(await refusalOf(bash(`node resize.js photos/{${names}}.png $width`))).toBeUndefined();
+  });
+
   test("refuses a globbed launcher path while a file in the folder matches the globbed flag", async () => {
     const folder = temp.make("cwd-");
     writeFileSync(join(folder, "--ledger-append"), "");
