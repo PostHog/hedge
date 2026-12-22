@@ -567,6 +567,17 @@ _2026-12-08 · [#654](https://github.com/PostHog/hedge/pull/654) · [60da64a](ht
 - `hedge proof gate` prints the merge question of each layer in a listed
   repository in mode full too, lowest first.
 
+### One merge card for a whole stack
+
+- One question card can hold the merge question of every pull request of a
+  stack that needs your answer, lowest first. `hedge proof gate` prints the
+  card, and the merge hook's refusal names the same questions. Each answer
+  still counts only for its own pull request and head. A card with a
+  reversed, missing, repeated or outdated question is refused before you see
+  it.
+- The hook refuses a merge card on Codex's `request_user_input_async`, since
+  its answer arrives as a message that Hedge does not count.
+
 ## [2026-12-08]
 
 Visual highlights: [posthog.github.io/hedge/changelog/#2026-12-08](https://posthog.github.io/hedge/changelog/#2026-12-08).

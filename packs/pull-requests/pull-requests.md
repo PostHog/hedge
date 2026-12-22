@@ -64,7 +64,9 @@ pull request, even in mode full, in exempt repositories, and for an
 enqueue. A message in Slack never approves a merge. Ask the exact question
 from `hedge decision --help` in the thread that will merge. Record the answer
 there. Merge only on "Merge" for the current head. Ask again after a push.
-For a queue, ask for each open layer, starting with the lowest one.
+For a stack, ask one card with the exact question of each open layer that
+needs an answer, lowest first, as `hedge proof gate` prints it. Each answer
+counts only for its own pull request and head.
 Submit the queue command on its own. A delegation from another machine
 also needs a card when Hedge cannot check the remote parent.
 Keep Slack work in this thread or a child with a T3 parent link.

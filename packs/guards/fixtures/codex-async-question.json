@@ -1,0 +1,22 @@
+{
+  "session_id": "00000000-0000-7000-8000-000000000001",
+  "turn_id": "00000000-0000-7000-8000-000000000002",
+  "transcript_path": null,
+  "cwd": "/work",
+  "hook_event_name": "PreToolUse",
+  "model": "gpt-6.3-astra",
+  "permission_mode": "default",
+  "tool_name": "request_user_input_async",
+  "tool_input": {
+    "questions": [
+      {
+        "title": "Which color do you like?",
+        "options": [
+          "Red",
+          "Blue"
+        ]
+      }
+    ]
+  },
+  "tool_use_id": "call_1"
+}

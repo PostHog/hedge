@@ -247,9 +247,10 @@ describe("a repository in guards.merge-word-repos", () => {
     expect(wrong).not.toContain("hunter2");
   });
 
-  test("a wrong entry leaves the checks of merge and review-round cards on", async () => {
+  test("a wrong entry refuses a merge card, since no answer to it could merge", async () => {
     const card = { tool_name: "AskUserQuestion", tool_input: { questions: [{ question: mergeCardQuestion({ repository, pr: 9 }, older), options: [{ label: "Merge" }, { label: "Keep it open" }] }] } };
-    for (const listed of ["shop", repository]) expect(await refusal(card, { ledger: full, listed })).toContain(question(9));
+    expect(await refusal(card, { ledger: full, listed: repository })).toContain(question(9));
+    expect(await refusal(card, { ledger: full, listed: "shop" })).toContain("Hedge blocked this merge card: guards.merge-word-repos: entry 1 is neither owner/name nor owner/*");
   });
 
   test("without the applied settings file, the list of the session's settings counts", async () => {

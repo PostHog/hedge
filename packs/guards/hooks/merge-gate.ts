@@ -28,15 +28,17 @@ function gateSettings(home: string, env: Env): GateSettings {
   return { person: typeof person === "string" && person.trim() ? person.trim() : fallbackPerson, exempt: exemptList(settings["guards.merge-gate-exempt"]), words: () => found ? wordRepos(settings) : missingSettings(file), text };
 }
 
-const questionTool = /(^|__)(AskUserQuestion|request_user_input)$/;
+const questionTool = /(^|__)(AskUserQuestion|request_user_input|request_user_input_async)$/;
+const asyncReason = "Hedge blocked this card: request_user_input_async returns at once, and its answer arrives as a message, which Hedge does not count. Ask it with request_user_input, which waits for the answer.";
 export const cardLog = ".local/state/hedge/logs/merge-card.log";
 
-function cardAsks(input: Record<string, unknown> = {}): CardAsk[] {
+function cardAsks(input: Record<string, unknown> = {}, shown: "question" | "title"): CardAsk[] {
   const questions = Array.isArray(input.questions) ? input.questions as Record<string, unknown>[] : [];
   return questions.flatMap((item) => {
-    if (typeof item?.question !== "string") return [];
+    const question = item?.[shown];
+    if (typeof question !== "string") return [];
     const options = Array.isArray(item.options) ? item.options.flatMap((option) => typeof option?.label === "string" ? [option.label as string] : typeof option === "string" ? [option] : []) : [];
-    return [{ question: item.question, options, multiSelect: item.multiSelect === true }];
+    return [{ question, options, multiSelect: item.multiSelect === true }];
   });
 }
 
@@ -48,8 +50,10 @@ function logUnchecked(home: string, why: string) {
 }
 
 export async function mergeCardGate(call: ToolCall, where: Where): Promise<Denial | undefined> {
-  const asks = cardAsks(call.tool_input);
+  const answersLater = call.tool_name?.endsWith("request_user_input_async") === true;
+  const asks = cardAsks(call.tool_input, answersLater ? "title" : "question");
   if (!asks.some(ask => isCardAsk(ask) || isRoundCard(ask))) return undefined;
+  if (answersLater) return deny(asyncReason);
   const deadline = where.deadline ?? cardDeadline();
   if (where.codexInput) {
     try {
@@ -62,7 +66,10 @@ export async function mergeCardGate(call: ToolCall, where: Where): Promise<Denia
   try { settings = gateSettings(where.home, where.env); }
   catch { logUnchecked(where.home, "the guard settings could not be read"); return undefined; }
   const env = { ...where.env, HEDGE_SETTINGS: where.env.HEDGE_SETTINGS ?? settings.text };
-  const io = where.gate ?? { ...realGateIO(where.home, env, where.threads), ...where.github };
+  let words: string[] = [];
+  try { words = settings.words(); }
+  catch (error) { if (asks.some(isCardAsk)) return deny(`Hedge blocked this merge card: ${(error as Error).message}. The merge hook refuses every merge until that setting is fixed.`); }
+  const io = { ...where.gate ?? { ...realGateIO(where.home, env, where.threads), ...where.github }, wordRepos: words };
   const round = await roundCardRisk(asks, io, settings.person, deadline);
   if (round.refusal) return deny(round.refusal);
   if (round.unchecked) logUnchecked(where.home, round.unchecked);

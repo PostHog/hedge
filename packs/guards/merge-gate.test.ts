@@ -1704,7 +1704,7 @@ describe("the merge hook is the one authority for agent merges", () => {
     expect(await merge({ grants: inheritedFull })).toBeUndefined();
     for (const pull of dreams) {
       expect(await merge({ grants: ownFull, pull })).toBeUndefined();
-      expect(await merge({ grants: inheritedFull, pull })).toContain("is a dream PR");
+      expect(await merge({ grants: inheritedFull, pull })).toMatch(/is a dream PR.*on a merge card with the question/);
       expect(await merge({ grants: ownTooling, pull: { ...pull, author: "robin-gh" } })).toContain("is a dream PR");
       expect(await merge({ grants: inheritedFull, pull, ledger: [card(t1)] })).toBeUndefined();
     }
