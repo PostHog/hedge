@@ -72,7 +72,7 @@ test("at the cap, a conflict merge after one commit that puts the last read's fi
   expect((await finalRead(pr, latest)).code).toBe(0);
 });
 
-const carryStopsAt = (commit: string) => `HEAD holds a merge of the base that resolved a conflict. A read of that merge spends no budget when the gate carries a review to the commit below it, but that carry stops at ${commit.slice(0, 7)}. A carry spans at most 20 clean merges of the base and 30 other commits.`;
+const carryStopsAt = (commit: string) => `HEAD holds a merge of the base that resolved a conflict. A read of that merge spends no budget when the gate carries a review to the commit below it, but that carry stops at ${commit.slice(0, 7)}. A carry spans at most 20 clean merges of the base and 30 other commits, not counting reverted ones.`;
 
 test.each<[string, (pr: Checkout, latest: string) => Promise<string>]>([
   ["an unread commit", (pr) => pr.commit("feature.ts", "greet by surname\n")],
