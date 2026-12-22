@@ -154,10 +154,10 @@ describe('a "ship it" the person types in the thread', () => {
   });
 
   test("is found for each layer of a stack, also when one PR is newer than the other", async () => {
-    const words = [typed("ship it acme/shop#8", { sent: at(9) }), typed(`ship it ${ref}`, { sent: at(11) })];
-    for (const [created, lowerCreated] of [[at(10), at(8)], [at(8), at(8)]]) for (const call of [enqueue, direct]) {
+    const word = (number: number, hour: number) => typed(`ship it acme/shop#${number}`, { sent: at(hour) });
+    for (const [created, lowerCreated, words] of [[at(10), at(8), [word(8, 9), word(9, 11)]], [at(8), at(10), [word(9, 9), word(8, 11)]]] as const) for (const call of [enqueue, direct]) {
       const prs = { [ref]: { base: "lower", created }, "acme/shop#8": { head: lowerHead, branch: "lower", created: lowerCreated } };
-      expect(await refusal(call, { listed: "acme/*", ungated: true, ledger: [pass(9, head, "lower"), pass(8, lowerHead)], prs, words })).toBeUndefined();
+      expect(await refusal(call, { listed: "acme/*", ungated: true, ledger: [pass(9, head, "lower"), pass(8, lowerHead)], prs, words: [...words] })).toBeUndefined();
     }
   });
 
@@ -224,7 +224,7 @@ describe("a repository in guards.merge-word-repos", () => {
       const top = await refusal(call, { ...stack, words: named });
       expect(top).toContain(lower);
       expect(top).not.toContain(question);
-      expect(top!.split("guards.merge-word-repos lists that repository")).toHaveLength(2);
+      expect((await refusal(call, stack))!.split("guards.merge-word-repos lists that repository")).toHaveLength(2);
       expect(top).toContain('or on a "ship it" Robin types in this thread that names it');
       expect(await refusal(call, { ...stack, words: [typed("ship it acme/shop#8 acme/shop#9")] })).toBeUndefined();
     }
