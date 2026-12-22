@@ -162,6 +162,6 @@ export function cleanBaseMerge(identity: ProofIdentity, run: Run, conflicted = f
     if (!bases.some((ref) => run(["git", "merge-base", "--is-ancestor", baseSide, ref]).code === 0)) return undefined;
     const remerge = run(["env", "LC_ALL=C", "git", "show", "--no-color", "--remerge-diff", "--format=", "--no-relative", "--no-ext-diff", "--no-textconv", commit]);
     if (remerge.code !== 0) return undefined;
-    return !remerge.stdout.trim() || (conflicted && /^remerge CONFLICT /m.test(remerge.stdout)) ? reviewedSide : undefined;
+    return (conflicted ? /^remerge CONFLICT /m.test(remerge.stdout) : !remerge.stdout.trim()) ? reviewedSide : undefined;
   };
 }

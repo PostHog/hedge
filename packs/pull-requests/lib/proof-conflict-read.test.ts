@@ -1,8 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnAsync } from "../../../src/testing/spawn.ts";
-import { checkout, cleanFixtures, fakeModel, graded, inMode, type Checkout } from "./proof-testing.ts";
+import { cleanBaseMerge } from "./proof-checkout.ts";
+import { carryLimits, startReview } from "./proof.ts";
+import { checkout, cleanFixtures, fakeModel, fixture, graded, inMode, type Checkout } from "./proof-testing.ts";
 
 afterEach(cleanFixtures);
 
@@ -200,31 +202,76 @@ test("at the cap, a revert that reaches below a conflict merge a read covered sp
   expect(await refusal(finalRead(pr, read))).toContain(spent);
 });
 
-const revertedLatest = (pr: Checkout, latest: string) => pr.git("revert", "--no-edit", latest);
 const shell = async (pr: Checkout, script: string) => expect(await spawnAsync(["sh", "-ec", script], { cwd: pr.repository, env: pr.env })).toMatchObject({ exitCode: 0 });
 const testOnly = (pr: Checkout, count: number) => shell(pr, `for i in $(seq ${count}); do echo "test(\\"note ${count} $i\\", () => {});" > notes.test.ts; git add notes.test.ts; git commit -qm "Test $i"; done`);
-const cleanMerges = (pr: Checkout, count: number) => shell(pr, `for i in $(seq ${count}); do git checkout -q main; echo "step ${count} $i" > base.md; git add base.md; git commit -qm "Base $i"; git update-ref refs/remotes/origin/main HEAD; git checkout -q feature; git merge -q --no-edit refs/remotes/origin/main; done`);
 
-test.each<[string, (pr: Checkout, latest: string) => Promise<unknown>, (pr: Checkout, count: number) => Promise<unknown>, number]>([
-  ["28 test-only commits on edited back code", editedBack, testOnly, 28],
-  ["29 test-only commits on a revert", revertedLatest, testOnly, 29],
-  ["20 clean merges on a revert", revertedLatest, cleanMerges, 20],
-  ["20 clean merges on edited back code", editedBack, cleanMerges, 20],
-])("at the cap, a conflict merge gets its free read as far as the gate carries the code below it, and no further: %s", async (_, restore, add, carried) => {
-  const { pr, latest } = await spentPullRequest();
-  await restore(pr, latest);
-  await add(pr, carried);
-  expect((await pr.hedge("gate")).output).not.toContain("review: HEAD not reviewed");
-  const last = await head(pr);
-  await add(pr, 2);
-  expect((await pr.hedge("gate")).output).toContain("review: HEAD not reviewed");
-  await mergeWithConflict(pr, "first note");
-  expect(await refusal(finalRead(pr, latest))).toContain(spent);
+type Step = "production" | "test-only" | "revert" | "clean merge" | "conflict merge";
+const steps = (step: Step, count: number) => Array<Step>(count).fill(step);
 
-  await pr.git("reset", "-q", "--hard", last);
-  await mergeWithConflict(pr, "second note");
-  await pr.commit("late.test.ts", "test(\"late\", () => {});\n");
-  expect((await finalRead(pr, latest)).code).toBe(0);
+async function readIsFree(home: string, history: Step[], restored?: number) {
+  const id = (index: number) => index.toString(16).padStart(40, "a");
+  const [panel, latest] = [id(0), id(1)] as const;
+  const commits = new Map(["production", "production", ...history].map((step, index) => [id(index), { step, parent: id(index - 1) }]));
+  const parentOf = (...kinds: string[]) => (commit: string) => { const at = commits.get(commit)!; return kinds.includes(at.step) ? at.parent : undefined; };
+  const identity = { repository: "example/product", pr: 42, commit: id(history.length + 1) };
+  const reviews = join(home, ".local/state/hedge/proof/example/product/42/reviews");
+  for (const [name, commit, finished] of [["1", panel, 1], ["final-1", latest, 2]] as const) {
+    mkdirSync(join(reviews, name), { recursive: true });
+    writeFileSync(join(reviews, name, "round.json"), JSON.stringify({ ...identity, commit, round: 1, startedAt: "2026-12-01T00:00:00Z", reviewer: "gpt" }));
+    writeFileSync(join(reviews, name, "findings.md"), "FINDINGS:\n(none)\n");
+    utimesSync(join(reviews, name, "findings.md"), finished, finished);
+  }
+  const { directory } = await startReview(home, identity, {
+    scope: "final", base: latest, limits: { level: "high" }, onHistory: () => true, lockBudget: (_, step) => step(), now: () => new Date(),
+    cleanBaseMerge: parentOf("clean merge"), baseMerge: parentOf("conflict merge"),
+    quietCommit: (commit) => {
+      const quiet = parentOf("test-only", "revert")(commit);
+      return quiet ? { parent: quiet, kinds: ["test" as const], ...commits.get(commit)!.step === "revert" ? { cancels: { commit: latest, parent: panel } } : {} } : undefined;
+    },
+    sameTree: (start, _, limit) => restored && start === id(restored + 1) && restored <= limit ? { from: latest, commits: steps("production", restored) } : undefined,
+  });
+  return JSON.parse(readFileSync(join(directory, "round.json"), "utf8")).conflictRead === true;
+}
+
+test.each<[string, Step[], Step, number]>([
+  ["test-only commits on edited back code", ["production", "production"], "test-only", carryLimits.quiet - 2],
+  ["test-only commits on a revert", ["revert"], "test-only", carryLimits.quiet - 1],
+  ["clean merges on edited back code", ["production", "production"], "clean merge", carryLimits.merges],
+  ["clean merges on a revert", ["revert"], "clean merge", carryLimits.merges],
+])("a conflict merge gets its free read up to the gate's carry limit, and not one step past it: %s", async (_, restore, step, limit) => {
+  const above: Step[] = ["conflict merge", "test-only"];
+  const restored = restore.length === 2 ? 2 : undefined;
+
+  expect(await readIsFree(fixture("hedge-conflict-read-"), [...restore, ...steps(step, limit), ...above], restored)).toBe(true);
+  expect(await readIsFree(fixture("hedge-conflict-read-"), [...restore, ...steps(step, limit + 1), ...above], restored)).toBe(false);
+});
+
+test("only a merge of the base that conflicted counts as a conflict merge", async () => {
+  const { pr } = await reviewedPullRequest();
+  const identity = { repository: "example/product", pr: 42, commit: await head(pr) };
+  const run = (command: string[]) => { const ran = Bun.spawnSync(command, { cwd: pr.repository, env: pr.env }); return { code: ran.exitCode, stdout: ran.stdout.toString(), stderr: ran.stderr.toString() }; };
+  await pr.advanceBase("base.md", "the base moves on\n");
+  await pr.git("merge", "-q", "--no-edit", "refs/remotes/origin/main");
+  const clean = await head(pr);
+  const conflict = await mergeWithConflict(pr, "note");
+
+  const parentOf = cleanBaseMerge(identity, run, true, () => ({ base: "main" }) as never);
+
+  expect([parentOf(clean), parentOf(conflict)]).toEqual([undefined, clean]);
+});
+
+test("at the cap, a refusal after a reset does not call a commit unread that the dropped read covered", async () => {
+  const { pr, panel } = await reviewedPullRequest();
+  const kept = await pr.commit("feature.ts", "greet by name\n");
+  await pr.commit("extra.ts", "wave\n");
+  expect((await finalRead(pr, panel)).code).toBe(0);
+  await pr.git("reset", "-q", "--hard", kept);
+  await mergeWithConflict(pr, "note");
+
+  const refused = await refusal(finalRead(pr, panel));
+
+  expect(refused).toContain(spent);
+  expect(refused).not.toContain("no read covers");
 });
 
 test("at the cap, a conflict merge gets its free read after separate commits put the last read's files back", async () => {
