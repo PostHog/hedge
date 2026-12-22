@@ -418,6 +418,10 @@ describe("the wake guard", () => {
     expect(blocked!.reason).toContain("gh pr checks 140205 --repo o/r --watch");
   });
 
+  test.each(["ci on #140205", "the checks (all 20) of #140205", "Checks"])("sends back a wait on %s, in any case and beside brackets", async (event) => {
+    expect(await ends(watching(told), `⏳ **Waiting on** ${event}`)).toMatchObject({ decision: "block" });
+  });
+
   test("sends back a wait on CI in a thread that another machine delegated, which nothing else wakes either", async () => {
     expect(await ends({ ...watching(told), delegatedFrom: { environmentId: "env-2", threadId: "mcp:x" } }, ciLine)).toMatchObject({ decision: "block" });
   });
@@ -428,6 +432,7 @@ describe("the wake guard", () => {
     ["after a push, while T3 still holds the pass of the commit before it", watching({ ...told, checksPending: undefined }), ciLine],
     ["read by a T3 that does not say which checks it told", watching({ until: "merged" }), ciLine],
     ["when the closing line waits on a person, not on CI", watching(told), "CI is green.\n\n⏳ **Waiting on** a review of [#140205](https://github.com/o/r/pull/140205)"],
+    ["when the closing line waits on a person and names CI in brackets", watching(told), "⏳ **Waiting on** a review of #140205 (CI is green) · Mode: Auto"],
     ["on a merged PR, whose merge wakes the thread", { pullRequests: [{ ...watching(told).pullRequests[0]!, snapshot: { state: "merged" } }] }, ciLine],
     ["while a delegated lane runs", { ...watching(told), pendingBackgroundTasks: [{ ...watchTask, awaited: true }, { kind: "subagent", childThreadId: "thread:lane" }] }, ciLine],
     ["in a thread that waits on another thread", { ...watching(told), blockedOnThreadWait: true }, ciLine],

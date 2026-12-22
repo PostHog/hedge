@@ -50,14 +50,14 @@ const awaitedByT3 = ({ source, snapshot, watch }: ShellPullRequest) => Boolean(w
 
 const wakes = (threads: ShellThread[], thread: ShellThread) => waits(threads, thread) || (thread.pullRequests ?? []).some(awaitedByT3);
 
-const waitsOnChecks = /\bCI\b|\bchecks\b/;
+const waitsOnChecks = (line: string) => /\b(ci|checks)\b/i.test(line.replace(/\([^()]*\)/g, ""));
 const isWatchTask = ({ taskId }: { taskId?: string }) => Boolean(taskId?.startsWith("pull-request-watch:"));
 const readSincePush = ({ checksPending }: PullRequestWatch) => checksPending !== undefined;
 const passTold = ({ watch }: ShellPullRequest) => readSincePush(watch!) && Boolean(watch!.passedChecks?.length) && !watch!.owedChecks?.length;
 
 function toldPasses(threads: ShellThread[], thread: ShellThread, message: string): ShellPullRequest[] {
   const line = closingLine(message);
-  if (!waitsOnChecks.test(line)) return [];
+  if (!waitsOnChecks(line)) return [];
   if (waits(threads, { ...thread, pendingBackgroundTasks: thread.pendingBackgroundTasks?.filter((task) => !isWatchTask(task)) })) return [];
   const watched = (thread.pullRequests ?? []).filter((pr) => awaitedByT3(pr) && (pr.snapshot?.state ?? "open").toLowerCase() === "open");
   const named = watched.filter(({ number }) => new RegExp(`#${number}\\b`).test(line));
