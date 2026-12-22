@@ -24,14 +24,14 @@ const lowerHead = "b".repeat(40);
 const older = "c".repeat(40);
 const at = (hour: number, minute = 0) => `2026-11-16T${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}:00Z`;
 
-type Pr = { author?: string | null; head?: string; headAtRead?: string; base?: string; branch?: string; state?: string; created?: string; closed?: string; body?: string; edits?: { editedAt: string; diff: string | null }[] | null; reviews?: string[]; decision?: string | null; moreReviews?: boolean };
+type Pr = { author?: string | null; head?: string; headAtRead?: string; base?: string; branch?: string; state?: string; created?: string; body?: string; edits?: { editedAt: string; diff: string | null }[] | null; reviews?: string[]; decision?: string | null; moreReviews?: boolean };
 type Setup = {
-  prs?: Record<string, Pr>; words?: ThreadWord[] | "unreadable"; links?: { ref: string; linkedAt?: string; source?: string }[]; ledger?: LedgerEvent[]; login?: string | null;
+  prs?: Record<string, Pr>; words?: ThreadWord[] | "unreadable"; ledger?: LedgerEvent[]; login?: string | null;
   listed?: string; exempt?: string; ungated?: boolean; thread?: string | null; slackStart?: string; noFacts?: boolean; baseOnly?: boolean; checks?: CiResult["state"];
 };
 
 const risk = (tier: string) => `## Merge Danger\n\n<!-- merge-risk -->\n**Merge risk: medium**\n\n**Tier:** ${tier}\n<!-- /merge-risk -->`;
-const typed = (text: string, { sent = at(10), answered = `${ref} is ready.\n\nShip it ${ref}?` } = {}): ThreadWord => ({ thread: "lane", id: `m-${sent}`, text, answered, at: sent, sent, source: "typed" });
+const typed = (text: string, sent = at(10)): ThreadWord => ({ thread: "lane", id: `m-${sent}`, text, answered: `${ref} is ready.`, at: sent, sent, source: "typed" });
 const picked = (text: string, answered: string, sent = at(11)): ThreadWord => ({ thread: "lane", id: `q-${sent}`, text, answered, at: sent, source: "question" });
 const mode = (value: "auto" | "full", scope: { for: string } | { repo: string }): LedgerEvent => ({ type: "mode", mode: value, ...scope, words: `2026-11-16 "mode ${value}"`, thread: "conductor", message: `m-${value}`, machine: "hub", at: at(7) });
 const pass = (pr = 9, commit = head, base = "main", more: object = {}): LedgerEvent => ({ type: "gate", engineVersion: "gate-v1", base, repository, pr, commit, passed: true, machine: "box", at: at(9), agentGaps: [], seenGaps: [], ...more });
@@ -54,7 +54,7 @@ const api = (prs: Record<string, Pr>, { login, noFacts }: Setup): GithubApi => a
   const [, slug, number] = /^repos\/([^/]+\/[^/]+)\/pulls\/(\d+)$/.exec(path) ?? [];
   const show = (name: string, id: number, pr: Pr) => ({
     number: id, head: { sha: pr.head ?? head, ref: pr.branch ?? "feature" }, base: { ref: pr.base ?? "main", repo: { default_branch: "main", full_name: name } }, state: pr.state ?? "open",
-    created_at: pr.created ?? at(8), closed_at: pr.closed ?? null, user: pr.author === null ? undefined : { login: pr.author ?? "robin-gh" }, labels: [],
+    created_at: pr.created ?? at(8), user: pr.author === null ? undefined : { login: pr.author ?? "robin-gh" }, labels: [],
   });
   if (slug) { const pr = prs[`${slug}#${number}`]; return pr && show(slug, Number(number), pr); }
   const [, name, state, branch] = /^repos\/([^/]+\/[^/]+)\/pulls\?state=(open|closed)&.*head=[^:]+:(.+)$/.exec(path) ?? [];
@@ -72,8 +72,7 @@ async function refusal(call: string | { tool_name: string; tool_input: Record<st
   writeFileSync(join(home, ".local/state/hedge/settings.json"), JSON.stringify({ "guards.person": "Robin", "guards.merge-gate-exempt": setup.exempt ?? "", "guards.merge-word-repos": setup.listed ?? "" }));
   writeFileSync(ledgerPath(home), [...setup.ungated ? [] : [pass()], ...setup.ledger ?? []].map((event) => `${JSON.stringify(event)}\n`).join(""));
   if (setup.slackStart) await recordSlackStart(home, setup.slackStart);
-  const links = setup.links ?? [{ ref }];
-  const threads = async (): Promise<ShellThread[]> => [{ id: "other", title: "other", projectId: "p", status: "idle" }, { id: "lane", title: "lane", projectId: "p", status: "idle", pullRequests: links.map(({ ref: name, linkedAt = at(8, 1), source = "created" }) => ({ repository: name.split("#")[0]!, number: Number(name.split("#")[1]), url: "", source, linkedAt })) }];
+  const threads = async (): Promise<ShellThread[]> => [{ id: "other", title: "other", projectId: "p", status: "idle" }, { id: "lane", title: "lane", projectId: "p", status: "idle" }];
   const env = { T3CODE_THREAD_ID: setup.thread === null ? undefined : setup.thread ?? "lane" };
   const words = (since: string) => async (thread: string) => { if (setup.words === "unreadable") throw new Error("Cannot read T3 thread lane (offline)"); return (setup.words ?? []).filter((word) => word.thread === thread && !(Date.parse(word.sent ?? word.at) < Date.parse(since))); };
   const checks = (): CiResult => ({ state: setup.checks ?? "green", detail: "what CI says" });
@@ -83,15 +82,13 @@ async function refusal(call: string | { tool_name: string; tool_input: Record<st
 }
 
 const question = mergeCardQuestion({ repository, pr: 9 }, head);
-const shipIt = [typed("ship it")];
 const named = [typed(`ship it ${ref}`)];
 
 describe('a "ship it" the person types in the thread', () => {
-  test("lets the agent merge the one PR of the thread without a card, in every mode", async () => {
+  test("that names the PR lets the agent merge it without a card, in every mode", async () => {
     expect(await refusal(direct)).toContain(question);
-    expect(await refusal(direct, { words: shipIt })).toBeUndefined();
-    expect(await refusal(direct, { words: shipIt, ledger: [mode("auto", { repo: repository })] })).toBeUndefined();
-    expect(await refusal(direct, { words: [typed("ship it #9")] })).toBeUndefined();
+    expect(await refusal(direct, { words: named })).toBeUndefined();
+    expect(await refusal(direct, { words: named, ledger: [mode("auto", { repo: repository })] })).toBeUndefined();
   });
 
   test("replaces neither the gate pass nor the checks", async () => {
@@ -111,7 +108,7 @@ describe('a "ship it" the person types in the thread', () => {
   });
 
   test("in a stack asks only for the layer without a word, and says what the other one waits for", async () => {
-    const later = await refusal(direct, { listed: "acme/*", words: [...named, typed("ship it", { sent: at(11) })], checks: "pending" });
+    const later = await refusal(direct, { listed: "acme/*", words: [...named, typed(`ship it ${ref}`, at(11))], checks: "pending" });
     expect(later).toContain("covers acme/shop#9, but its checks are not green");
     expect(later).not.toContain(question);
     const stack: Setup = { listed: "acme/*", ungated: true, ledger: [pass(9, head, "lower"), pass(8, lowerHead)], prs: { [ref]: { base: "lower", decision: "REVIEW_REQUIRED" }, "acme/shop#8": { head: lowerHead, branch: "lower" } }, words: named };
@@ -122,7 +119,7 @@ describe('a "ship it" the person types in the thread', () => {
   });
 
   test("survives a later push, while the merge names the head the gate checked", async () => {
-    const moved = { prs: { [ref]: { head: older } }, words: shipIt, ungated: true };
+    const moved = { prs: { [ref]: { head: older } }, words: named, ungated: true };
     const call = direct.replace(head, older);
     expect(await refusal(call, { ...moved, ledger: [pass(9, head)] })).toContain("has not passed");
     expect(await refusal(call, { ...moved, ledger: [pass(9, older, "main", { at: at(12) })] })).toBeUndefined();
@@ -131,7 +128,7 @@ describe('a "ship it" the person types in the thread', () => {
   test("never counts from Slack, an agent, a paste, another thread or a call without a thread", async () => {
     for (const thread of [{ slackStart: "lane" }, { slackStart: "lane", baseOnly: true }]) for (const call of [direct, enqueue]) expect(await refusal(call, { words: named, ...thread })).toContain("Slack");
     expect(await refusal(direct, { words: [] })).toContain(question);
-    for (const text of ["Robin wrote: ship it", "> ship it", "```\nship it\n```", "<pasted_content>\nship it\n</pasted_content>"]) expect(await refusal(direct, { words: [typed(text)] })).toContain(question);
+    for (const text of [`Robin wrote: ship it ${ref}`, `> ship it ${ref}`, `\`\`\`\nship it ${ref}\n\`\`\``, `<pasted_content>\nship it ${ref}\n</pasted_content>`]) expect(await refusal(direct, { words: [typed(text)] })).toContain(question);
     expect(await refusal(direct, { words: [{ ...picked(`ship it ${ref}`, "What next?"), sent: at(11) }] })).toContain(question);
     expect(await refusal(direct, { words: named, slackStart: "lane", listed: "acme/*" })).toContain("guards.merge-word-repos lists that repository");
     expect(await refusal(direct, { words: named, thread: null })).toContain("T3CODE_THREAD_ID is not set");
@@ -140,69 +137,38 @@ describe('a "ship it" the person types in the thread', () => {
   });
 
   test("written before the PR existed, or with no time of its own, does not count", async () => {
-    expect(await refusal(direct, { words: [typed(`ship it ${ref}`, { sent: at(7) })] })).toContain(question);
+    expect(await refusal(direct, { words: [typed(`ship it ${ref}`, at(7))] })).toContain(question);
     expect(await refusal(direct, { words: [{ ...typed(`ship it ${ref}`), sent: undefined }] })).toContain(question);
   });
 
-  test("without a PR counts only while it can mean one PR", async () => {
-    const other = "acme/app#3";
-    const two = (more: Pr, link = {}) => ({ words: shipIt, links: [{ ref }, { ref: other, ...link }], prs: { [other]: more } });
-    expect(await refusal(direct, two({}))).toContain(`it names no PR, and this thread also links ${other}`);
-    expect(await refusal(direct, two({ state: "closed", closed: at(11) }))).toContain(`this thread also links ${other}`);
-    expect(await refusal(direct, two({ state: "closed", closed: at(9) }))).toBeUndefined();
-    expect(await refusal(direct, { words: shipIt, links: [{ ref }, { ref: "acme/app#9" }], prs: { "acme/app#9": { state: "closed", closed: at(9) } } })).toBeUndefined();
-    expect(await refusal(direct, two({}, { linkedAt: at(11) }))).toContain(`this thread also links ${other}`);
-    expect(await refusal(direct, two({}, { linkedAt: "" }))).toContain(`this thread also links ${other}`);
-    expect(await refusal(direct, two({}, { source: "stack-dismissed" }))).toBeUndefined();
-    expect(await refusal(direct, { ...two({}), prs: {} })).toContain(`this thread also links ${other}`);
-    expect(await refusal(direct, { words: shipIt, links: [] })).toContain("this thread did not link this one yet");
-    expect(await refusal(direct, { words: shipIt, links: [{ ref, linkedAt: at(11) }] })).toContain("this thread did not link this one yet");
-    for (const answered of ["The work is ready.", "", `${ref} is ready.`, `Ship it ${ref}`, `${ref} is done. Ready to merge PR&nbsp;8?`, `Ship it ${ref}?\n\nReady to merge PR 8?`, `Ship it ${other}?`, `Ship it ${ref} and ${other}?`]) expect(await refusal(direct, { words: [typed("ship it", { answered })] })).toContain(`the message it answers does not end with the line "Ship it ${ref}?"`);
-    for (const answered of [`${"PR 8 is merged. ".repeat(100)}\n\nShip it ${ref}?`, "Ship it [#9](https://github.com/acme/shop/pull/9)?"]) expect(await refusal(direct, { words: [typed("ship it", { answered })] })).toBeUndefined();
-  });
-
-  test("says why the newest one does not count", async () => {
-    const reason = await refusal(direct, { words: [typed("ship it #9", { sent: at(9) }), typed("ship it")], links: [{ ref }, { ref: "acme/app#9" }], prs: { "acme/app#9": {} } });
-    expect(reason).toContain('The "ship it" Robin typed does not count for acme/shop#9: it names no PR, and this thread also links acme/app#9.');
-    expect(reason).not.toContain("without its repository");
-  });
-
   test("is found for each layer of a stack, also when one PR is newer than the other", async () => {
-    const word = (number: number, hour: number) => typed(`ship it acme/shop#${number}`, { sent: at(hour) });
+    const word = (number: number, hour: number) => typed(`ship it acme/shop#${number}`, at(hour));
     for (const [created, lowerCreated, words] of [[at(10), at(8), [word(8, 9), word(9, 11)]], [at(8), at(10), [word(9, 9), word(8, 11)]]] as const) for (const call of [enqueue, direct]) {
       const prs = { [ref]: { base: "lower", created }, "acme/shop#8": { head: lowerHead, branch: "lower", created: lowerCreated } };
       expect(await refusal(call, { listed: "acme/*", ungated: true, ledger: [pass(9, head, "lower"), pass(8, lowerHead)], prs, words: [...words] })).toBeUndefined();
     }
   });
 
-  test("with a PR counts for that PR alone", async () => {
-    const links = [{ ref }, { ref: "acme/app#9" }];
-    for (const text of ["ship it acme/shop#9", "ship it ACME/Shop#9", "ship it https://github.com/acme/shop/pull/9", "ship it shop#9", "ship it acme/app#3 and acme/shop#9"]) expect(await refusal(direct, { words: [typed(text)], links })).toBeUndefined();
-    for (const text of ["ship it acme/shop#8", "ship it acme/app#9", "ship it #8", "ship it [#9](https://github.com/acme/app/pull/9)", "ship it [app#9](https://github.com/acme/app/pull/9)"]) for (const listed of ["", "acme/*"]) {
-      const reason = await refusal(direct, { words: [typed(text)], links: [{ ref }], listed });
-      expect(reason).toContain(question);
-      expect(reason).not.toContain("does not count");
+  test("counts only as the whole line with the full name, whatever the message before it asks", async () => {
+    for (const text of ["Ship it ACME/Shop#9", `ship it ${ref} \n`]) expect(await refusal(direct, { words: [typed(text)] })).toBeUndefined();
+    for (const text of ["ship it", ` ship it ${ref}`, "ship it!", "ship it #9", "ship it shop#9", "ship it acme/shop#8", "ship it acme/app#9", "ship it acme/shop#99", `ship it ${ref}.`, `ship it ${ref} acme/app#3`, `${ref} ship it`, `stamp it, ship it ${ref}`, "ship it https://github.com/acme/shop/pull/9", `ship it [${ref}](https://github.com/acme/shop/pull/9)`]) {
+      for (const answered of [`Ship it ${ref}?`, `Ship it acme/shop#8?\nShip it ${ref}?`, `Ready to merge acme/shop#8? Here is the old prompt.\n\n    Ship it ${ref}?`]) expect(await refusal(direct, { words: [{ ...typed(text), answered }] })).toContain(question);
     }
-    expect(await refusal(direct, { words: named, links: [] })).toBeUndefined();
-    expect(await refusal(direct, { words: [typed("ship it #9 acme/app#3")], links: [{ ref }, { ref: "acme/app#3" }] })).toBeUndefined();
-    for (const wrong of [[{ ref: "acme/app#9" }], [{ ref, linkedAt: at(11) }]]) expect(await refusal(direct, { words: [typed("ship it #9")], links: wrong })).toContain("it names #9 without its repository");
-    for (const more of [{ ref: "acme/app#9" }, { ref: "acme/app#9", linkedAt: at(11) }, { ref: "acme/app#9", linkedAt: "" }]) expect(await refusal(direct, { words: [typed("ship it #9")], links: [{ ref }, more] })).toContain("it names #9 without its repository");
   });
 
-  test("stops counting after any newer message or answer, unless that one is a ship it or a Merge", async () => {
+  test("stops counting after any newer message or answer, unless that one is a ship it line or a Merge", async () => {
     const ended = "a newer message or answer in this thread ended it";
-    for (const text of ["wait", "hang on", "leave it open", "I withdraw my approval", "not now", "don't do it", "thanks", `don't merge ${ref} yet`, "keep acme/app#3 open"]) expect(await refusal(direct, { words: [...named, typed(text, { sent: at(11) })] })).toContain(ended);
+    for (const text of ["wait", "", "ship it", "hang on", "leave it open", "I withdraw my approval", "not now", "don't do it", "thanks", `don't merge ${ref} yet`, "keep acme/app#3 open"]) expect(await refusal(direct, { words: [...named, typed(text, at(11))] })).toContain(ended);
     for (const answered of [picked("Keep it open", question), picked("Not now", "Ship it now?"), picked("Not now", "Ship #8 now?"), picked("Not now", "Merge PR 9 after acme/shop#8?"), picked("Keep it open", mergeCardQuestion({ repository, pr: 8 }, head)), { ...picked("Keep it open", question), at: "" }]) for (const words of [[...named, answered], [answered, ...named]]) expect(await refusal(direct, { words })).toContain(ended);
-    for (const other of [picked("Keep it open", question, at(9)), picked("Merge", mergeCardQuestion({ repository, pr: 8 }, head)), picked("Merge", mergeCardQuestion({ repository, pr: 9 }, older)), typed("ship it acme/app#3", { sent: at(11) }), typed("wait", { sent: at(9) })]) expect(await refusal(direct, { words: [other, ...named] })).toBeUndefined();
-    expect(await refusal(direct, { words: shipIt, ledger: [card("Keep it open", at(11))] })).toContain('Robin chose "Keep it open"');
-    expect(await refusal(direct, { words: shipIt, ledger: [mode("full", { for: "lane" }), card("Keep it open", at(11))] })).toContain('a "Keep it open" is newer');
-    expect(await refusal(direct, { words: shipIt, ledger: [card("Keep it open", at(9))] })).toBeUndefined();
-    expect(await refusal(direct, { words: [...shipIt, typed("wait", { sent: at(11) }), typed("ship it", { sent: at(12) })] })).toBeUndefined();
-    expect(await refusal(direct, { words: [typed("wait", { sent: at(11) }), typed("wait", { sent: at(9) }), ...named] })).toContain(ended);
+    for (const other of [picked("Keep it open", question, at(9)), picked("Merge", mergeCardQuestion({ repository, pr: 8 }, head)), picked("Merge", mergeCardQuestion({ repository, pr: 9 }, older)), typed("ship it acme/app#3", at(11)), typed("wait", at(9))]) expect(await refusal(direct, { words: [other, ...named] })).toBeUndefined();
+    expect(await refusal(direct, { words: named, ledger: [card("Keep it open", at(11))] })).toContain('Robin chose "Keep it open"');
+    expect(await refusal(direct, { words: named, ledger: [mode("full", { for: "lane" }), card("Keep it open", at(11))] })).toContain('a "Keep it open" is newer');
+    expect(await refusal(direct, { words: named, ledger: [card("Keep it open", at(9))] })).toBeUndefined();
+    expect(await refusal(direct, { words: [...named, typed("wait", at(11)), typed(`ship it ${ref}`, at(12))] })).toBeUndefined();
+    expect(await refusal(direct, { words: [typed("wait", at(11)), typed("wait", at(9)), ...named] })).toContain(ended);
     expect(await refusal(direct, { words: [...named, typed("wait")] })).toContain(ended);
-    expect(await refusal(direct, { words: [{ ...typed("wait", { sent: at(9) }), at: at(11) }, ...named] })).toBeUndefined();
-    expect(await refusal(direct, { words: [{ ...picked("ship it", `Ship it ${ref}?`, at(9)), sent: at(10) }] })).toContain(question);
-    expect(await refusal(direct, { words: shipIt, links: [{ ref: "Acme/Shop#9" }] })).toBeUndefined();
+    expect(await refusal(direct, { words: [{ ...typed("wait", at(9)), at: at(11) }, ...named] })).toBeUndefined();
+    expect(await refusal(direct, { words: [{ ...picked(`ship it ${ref}`, "What next?", at(9)), sent: at(10) }] })).toContain(question);
   });
 
   test("stops counting when the PR is graded critical now and nothing shows that it was then", async () => {
@@ -242,15 +208,15 @@ describe("a repository in guards.merge-word-repos", () => {
   test("takes a typed word that names the PR, for each open layer, and no other", async () => {
     for (const call of [enqueue, direct]) {
       expect(await refusal(call, { listed: "acme/*", words: named })).toBeUndefined();
-      expect(await refusal(call, { listed: "acme/*", words: shipIt })).toContain("it names no PR, and this one must be named");
+      expect(await refusal(call, { listed: "acme/*", words: [typed("ship it")] })).toContain(question);
       const stack = { listed: "acme/*", ungated: true, ledger: [pass(9, head, "lower"), pass(8, lowerHead)], prs: { [ref]: { base: "lower" }, "acme/shop#8": { head: lowerHead, branch: "lower" } } };
       const lower = mergeCardQuestion({ repository, pr: 8 }, lowerHead);
       const top = await refusal(call, { ...stack, words: named });
       expect(top).toContain(lower);
       expect(top).not.toContain(question);
       expect((await refusal(call, stack))!.split("guards.merge-word-repos lists that repository")).toHaveLength(2);
-      expect(top).toContain('or, unless Slack started this thread or an ancestor, on a "ship it" Robin types in it that names the PR');
-      expect(await refusal(call, { ...stack, words: [typed("ship it acme/shop#8 acme/shop#9")] })).toBeUndefined();
+      expect(top).toContain('or, unless Slack started this thread or an ancestor, on a "ship it owner/repo#n" Robin types in it for that PR');
+      expect(await refusal(call, { ...stack, words: [typed("ship it acme/shop#8", at(9)), ...named] })).toBeUndefined();
     }
   });
 });
@@ -265,7 +231,7 @@ describe("a PR that the login of this machine did not open", () => {
   test.each(others)("%s: needs a word that names it for an enqueue and a direct merge, in every mode, exempt or not", async (_who, setup) => {
     for (const call of [enqueue, direct]) for (const ledger of grants) for (const exempt of ["", "acme/*"]) {
       expect(await refusal(call, { ...setup, ledger, exempt })).toContain("only on Robin's word that names it");
-      expect(await refusal(call, { ...setup, ledger, exempt, words: shipIt })).toContain("it names no PR, and this one must be named");
+      expect(await refusal(call, { ...setup, ledger, exempt, words: [typed("ship it")] })).toContain(question);
       expect(await refusal(call, { ...setup, ledger, exempt, words: named })).toBeUndefined();
       expect(await refusal(call, { ...setup, ledger: [...ledger, card("Merge", at(10))], exempt })).toBeUndefined();
       expect(await refusal(call, { ...setup, ledger: [...ledger, card("Merge", at(10), older)], exempt })).toContain(question);
@@ -277,7 +243,7 @@ describe("a PR that the login of this machine did not open", () => {
     const reason = await refusal(enqueue, stack);
     expect(reason).toContain("opened acme/shop#8 (author: someone)");
     expect(reason).toContain("opened acme/shop#9 (author: not shown)");
-    expect(reason).toContain('or, unless Slack started this thread or an ancestor, a message Robin types in it, such as "ship it acme/shop#9"');
+    expect(reason).toContain('or, unless Slack started this thread or an ancestor, a "ship it acme/shop#9" Robin types in it');
   });
 
   test("without the full gate, a Slack thread's direct merge of one still needs the word", async () => {
@@ -333,14 +299,14 @@ describe("a PR that the login of this machine did not open", () => {
 
 test("a dream PR takes a typed word only when it names the PR", async () => {
   const dream: Setup = { prs: { [ref]: { branch: "dream/tidy" } }, ledger: [mode("full", { repo: repository })] };
-  const reason = await refusal(direct, { ...dream, words: shipIt });
-  expect(reason).toContain("it names no PR, and this one must be named");
-  expect(reason).toContain('on a "ship it" Robin types in this thread that names it, or in a thread');
+  const reason = await refusal(direct, { ...dream, words: [typed("ship it")] });
+  expect(reason).toContain(question);
+  expect(reason).toContain('on a "ship it acme/shop#9" Robin types in this thread, or in a thread');
   expect(await refusal(direct, { ...dream, words: named })).toBeUndefined();
 });
 
-test("the refusal of a direct merge without a word says that a typed ship it lets it through", async () => {
-  expect(await refusal(direct)).toContain('or after Robin types "ship it" in this thread.');
+test("the refusal of a direct merge without a word says which line lets it through", async () => {
+  expect(await refusal(direct)).toContain('or after Robin types "ship it acme/shop#9" in this thread.');
 });
 
 test("the reader sends numbers to GitHub as numbers, and an answer with errors in it could not be checked", async () => {

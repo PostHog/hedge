@@ -483,7 +483,7 @@ function holdText(need: Extract<AnswerNeed, { hold: string }>, layer: Layer, per
     : `${person} chose "${keepOpenChoice}" for ${ref} (${need.hold}). Ask ${person} what should change before you ask its card again. Only their newer "${mergeCardChoice}" on a merge card at its head, asked in this thread, lifts that.`;
 }
 
-const listedText = (person: string) => `${wordReposSetting} lists that repository, so each open PR of the stack merges or enters the queue only on ${person}'s own "${mergeCardChoice}" at its current head or, unless Slack started this thread or an ancestor, on a "ship it" ${person} types in it that names the PR. No mode or grant replaces it.`;
+const listedText = (person: string) => `${wordReposSetting} lists that repository, so each open PR of the stack merges or enters the queue only on ${person}'s own "${mergeCardChoice}" at its current head or, unless Slack started this thread or an ancestor, on a "ship it owner/repo#n" ${person} types in it for that PR. No mode or grant replaces it.`;
 
 const slackText = "Slack started this thread or an ancestor. Even in mode full, a Slack message cannot approve a merge or enqueue.";
 
@@ -498,7 +498,7 @@ async function renameRisk(targets: MergeTarget[], io: GateIO, person: string): P
   }
 }
 
-const otherText = ({ repository, pr }: Layer, author: string | undefined, person: string) => `GitHub does not show that the login of this machine opened ${repository}#${pr} (author: ${author ?? "not shown"}), so in every mode it merges or enters the queue only on ${person}'s word that names it: "${mergeCardChoice}" on its card or, unless Slack started this thread or an ancestor, a message ${person} types in it, such as "ship it ${repository}#${pr}".`;
+const otherText = ({ repository, pr }: Layer, author: string | undefined, person: string) => `GitHub does not show that the login of this machine opened ${repository}#${pr} (author: ${author ?? "not shown"}), so in every mode it merges or enters the queue only on ${person}'s word that names it: "${mergeCardChoice}" on its card or, unless Slack started this thread or an ancestor, a "ship it ${repository}#${pr}" ${person} types in it.`;
 const typedText = (layer: Layer, typed: string | undefined, person: string) => typed ? [`The "ship it" ${person} typed does not count for ${layer.repository}#${layer.pr}: ${typed}.`] : [];
 const waitText = (layer: Layer, wait: string, person: string) => `The "ship it" ${person} typed covers ${layer.repository}#${layer.pr}, but ${wait}. Fix or wait for that, then run this merge again, and ask no card for it.`;
 
@@ -557,8 +557,8 @@ async function directRisk(target: MergeTarget, pull: Pull, judged: Judged): Prom
   if ("hold" in need) return `Hedge blocked this merge: ${steps}`;
   if (need.why === "unanswered") return `Hedge blocked this merge: ${ref} needs ${person}'s word that names it. ${steps}`;
   if (need.why === "slack") return `Hedge blocked this merge: ${slackText} ${steps}`;
-  if (need.why === "dream") return `Hedge blocked this merge: ${ref} is a dream PR, with a dream/ or deep/ branch or a dream or deep-dream label. It merges only on ${person}'s "${mergeCardChoice}" at its head in this thread, on a "ship it" ${person} types in this thread that names it, or in a thread ${person} granted mode full itself, not by inheritance or a default. ${steps}`;
-  return `Hedge blocked this merge: ${ref} needs ${person}'s word. This thread runs in mode ${need.mode}${need.grants.granted ? "" : ` (${need.grants.repository.from})`}. An agent merges on its own only in a thread granted mode full, or in mode auto or full in a repository with its own grant at mode full, not the grant for *, when the GitHub login of this machine opened the PR and it is no dream PR, or after ${person} types "ship it" in this thread. ${steps}`;
+  if (need.why === "dream") return `Hedge blocked this merge: ${ref} is a dream PR, with a dream/ or deep/ branch or a dream or deep-dream label. It merges only on ${person}'s "${mergeCardChoice}" at its head in this thread, on a "ship it ${ref}" ${person} types in this thread, or in a thread ${person} granted mode full itself, not by inheritance or a default. ${steps}`;
+  return `Hedge blocked this merge: ${ref} needs ${person}'s word. This thread runs in mode ${need.mode}${need.grants.granted ? "" : ` (${need.grants.repository.from})`}. An agent merges on its own only in a thread granted mode full, or in mode auto or full in a repository with its own grant at mode full, not the grant for *, when the GitHub login of this machine opened the PR and it is no dream PR, or after ${person} types "ship it ${ref}" in this thread. ${steps}`;
 }
 
 const heldLayer = (decisions: DecisionState[], layer: Layer, gaps: string[]) => gaps.length ? [`${layer.repository}#${layer.pr} at ${layer.head.slice(0, 12)} (🤖 ${gaps.map((id) => heldName(decisions, id)).join(", ")})`] : [];

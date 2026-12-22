@@ -1,15 +1,14 @@
 import { cardLabel, choseOption, mergeCardIn, storedCard } from "./pr-card.ts";
 import { t3ThreadWords, type ThreadWord, type ThreadWords } from "./proof-answers.ts";
-import { typedMergeWord, type LinkedPr, type PrFacts, type TypedAnswer, type TypedIO } from "./typed-word.ts";
+import { typedMergeWord, type PrFacts, type TypedAnswer, type TypedIO } from "./typed-word.ts";
 import { ciOf, runIn } from "./pr-ci.ts";
-import { linkedPullRequests } from "./pr-owners.ts";
 import { fold, gateEngineVersion, gateOverride, isScope, keepOpenChoice, keptOpen as keepsOpen, latestHold, live, mergeCardChoice, mergeCardCondition, mergeCardQuestion, prRef, refText, sameThread, type DecisionState, type Env, type LedgerEvent, type PrRef } from "./decision-ledger.ts";
 import { isTextList, latestGateResult, type CiResult, type GateResult } from "./proof.ts";
 import { grantFor, grantOf, noGrant, rememberingThreads, startedFromSlack, threadMode, threadModeOf, type Mode, type ReadThreads, type ResolvedMode, type ThreadMode } from "./mode.ts";
 import { normalized } from "./proof-answers.ts";
-import { answeredCap, matchThread } from "../../base/lib/t3/index.ts";
+import { answeredCap } from "../../base/lib/t3/index.ts";
 
-export type Pull = { head: string; base: string; defaultBranch: string; open: boolean; author?: string; labels?: string[]; branch?: string; repository?: string; createdAt?: string; closedAt?: string };
+export type Pull = { head: string; base: string; defaultBranch: string; open: boolean; author?: string; labels?: string[]; branch?: string; repository?: string; createdAt?: string };
 export type Grants = { own?: Mode; granted?: Mode; repository: ResolvedMode };
 export type GateIO = {
   pull: (repository: string, pr: number) => Promise<Pull | undefined>;
@@ -23,7 +22,7 @@ export type GateIO = {
   fromSlack?: () => Promise<boolean>;
   wordRepos?: string[];
   thread?: string;
-} & Omit<TypedIO<Pull>, "pull">;
+} & TypedIO<Pull>;
 
 export type Layer = { repository: string; pr: number; head: string; base: string };
 export type HeldLayer = { layer: Layer; gaps: string[]; queueOnly?: true };
@@ -140,10 +139,10 @@ export async function byOther(pull: Pull, io: GateIO): Promise<boolean> {
 
 export type Seen = { events: LedgerEvent[]; decisions: DecisionState[] };
 
-async function typedFor(layer: Layer, pull: Pull, io: GateIO, { events, decisions }: Seen, mustName: boolean): Promise<TypedAnswer> {
+async function typedFor(layer: Layer, pull: Pull, io: GateIO, { events, decisions }: Seen): Promise<TypedAnswer> {
   if (!io.thread || await io.fromSlack?.().catch(() => true)) return { counts: false };
   const results = sharedResults(events, layer);
-  const at = { mustName, unseenGaps: heldGaps(results, decisions, layer, io.thread).length > 0, heldSince: latestHold(decisions, layer)?.since };
+  const at = { unseenGaps: heldGaps(results, decisions, layer, io.thread).length > 0, heldSince: latestHold(decisions, layer)?.since };
   return typedMergeWord(layer, pull, io, at).catch((error: Error) => ({ counts: false, why: `it could not be checked (${error.message})` }));
 }
 
@@ -156,7 +155,7 @@ export async function namedNeed(layer: Layer, pull: Pull, io: GateIO, seen: Seen
   if (!listed && !await byOther(pull, io)) return { card: false };
   const need = answerNeed(seen.decisions, layer, io.thread);
   if (!need.card) return need;
-  const typed = await typedFor(layer, pull, io, seen, true);
+  const typed = await typedFor(layer, pull, io, seen);
   if (typed.counts) return { card: false };
   return typed.wait ? { card: false, wait: typed.why } : { card: true, need, from: listed ? "listed" : "other", typed: typed.why };
 }
@@ -190,7 +189,7 @@ export async function directNeed(layer: Layer, pull: Pull, io: GateIO, seen: See
   if (named.wait) return named;
   const need = await directCard(layer, pull, io, seen);
   if (!need.card) return need;
-  const typed = await typedFor(layer, pull, io, seen, isDream(pull) || isListed(layer.repository, io) || await byOther(pull, io));
+  const typed = await typedFor(layer, pull, io, seen);
   if (typed.counts) return { card: false };
   return typed.wait ? { card: false, wait: typed.why } : { ...need, typed: typed.why };
 }
@@ -319,8 +318,8 @@ export function githubGateIO(env: Env, read: ReadThreads, api: GithubApi, ledger
   let history: { since: string; words: Promise<ThreadWord[]> } | undefined;
   return {
     pull: once(async (repository, pr: number) => {
-      const pull = await api(`repos/${repository}/pulls/${pr}`) as { head: { sha: string; ref: string }; base: { ref: string; repo: { default_branch: string; full_name?: string } }; state: string; created_at?: string; closed_at?: string | null; user?: { login?: string }; labels?: { name?: string }[] } | undefined;
-      return pull && { head: pull.head.sha, base: pull.base.ref, defaultBranch: pull.base.repo.default_branch, open: pull.state === "open", author: pull.user?.login, labels: (pull.labels ?? []).flatMap((label) => label.name ?? []), branch: pull.head.ref, repository: pull.base.repo.full_name, createdAt: pull.created_at, closedAt: pull.closed_at ?? undefined };
+      const pull = await api(`repos/${repository}/pulls/${pr}`) as { head: { sha: string; ref: string }; base: { ref: string; repo: { default_branch: string; full_name?: string } }; state: string; created_at?: string; user?: { login?: string }; labels?: { name?: string }[] } | undefined;
+      return pull && { head: pull.head.sha, base: pull.base.ref, defaultBranch: pull.base.repo.default_branch, open: pull.state === "open", author: pull.user?.login, labels: (pull.labels ?? []).flatMap((label) => label.name ?? []), branch: pull.head.ref, repository: pull.base.repo.full_name, createdAt: pull.created_at };
     }),
     pullFor: async (repository, branch) => {
       const head = `head=${repository.split("/")[0]}:${encodeURIComponent(branch)}`;
@@ -345,10 +344,6 @@ export function githubGateIO(env: Env, read: ReadThreads, api: GithubApi, ledger
     typed: (since) => {
       if (!history || since < history.since) history = { since, words: thread ? words(since)(thread) : Promise.resolve([]) };
       return history.words;
-    },
-    linked: async () => {
-      const own = matchThread(await threads(thread), thread ?? "", (item) => item.id);
-      return own ? linkedPullRequests(own).map(({ repository, number, linkedAt }): LinkedPr => ({ repository, pr: number, linkedAt })) : [];
     },
     facts: once((repository, pr: number) => prFacts(api, { repository, pr })),
     checks: ({ repository, pr, head }, pull) => {

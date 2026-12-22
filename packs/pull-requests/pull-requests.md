@@ -71,15 +71,13 @@ Submit the queue command on its own. A delegation from another machine
 also needs a card when Hedge cannot check the remote parent.
 Keep Slack work in this thread or a child with a T3 parent link.
 
-In any other thread, "ship it" that I type there is my merge word: merge without a card once the checks and the
-required reviews pass. The merge hook reads the message itself. A later push keeps it. My next message or answer in
-that thread ends it, unless that is another "ship it" or a "Merge". Without a PR name it counts only while the
-thread links one open pull request and your message before it ends with the line `Ship it owner/repo#n?` for that one. End
-the message with that line when a PR is ready and you ask no card. The "ship it" itself
-must name the PR in a repository that `guards.merge-word-repos` lists, for a dream PR, and for a PR
-that a bot or another person opened. Such a PR merges or enters the queue only on my word that names it, in every
-mode. When the word does not count, the hook's refusal says why, and names the card to ask. When it says to wait, wait
-and ask no card.
+In any other thread, the line `ship it owner/repo#n`, typed there as my whole message, is my merge word for that pull
+request: merge without a card once the checks and the required reviews pass. The merge hook reads the message itself. Any
+other wording, also "ship it" without the name, still needs the card. When a PR is ready and you ask no card, give me
+the line to send. A later push keeps the word. My next message or answer in that thread ends it, unless that is another
+such line or a "Merge". A PR that a bot or another person opened merges or enters the queue only on my "Merge" or that
+line, in every mode. When the word does not count, the hook's refusal says why, and names the card to ask. When it says
+to wait, wait and ask no card.
 
 Merge as the `rollout` skill says. When `pull-requests.mergeCommand` is set, use it in repos that name no other method.
 

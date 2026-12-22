@@ -580,15 +580,13 @@ _2026-12-08 · [#654](https://github.com/PostHog/hedge/pull/654) · [60da64a](ht
 
 ### A typed ship it is your merge word, and PRs by others need it
 
-- A "ship it" that you type in a T3 thread lets the agent merge that work
-  without a merge card, once the checks and the required reviews pass. It
-  survives later pushes. A Slack message, an agent's message or quoted text
-  never counts.
-- The message can name pull requests, as `ship it owner/repo#n`. Without a
-  name it counts only while the thread links one open pull request and the
-  message you answer ends with the line `Ship it owner/repo#n?` for that one.
+- When you type `ship it owner/repo#n` as a whole message in a T3 thread, the
+  agent can merge that pull request without a merge card, once the checks and
+  the required reviews pass. It survives later pushes. A Slack message, an
+  agent's message or quoted text never counts.
+- Any other wording, also "ship it" without the name, still asks on the card.
 - Any newer message or answer from you in that thread ends it, except another
-  "ship it" or a "Merge". So does an accepted proof gap that you have not seen,
+  such line or a "Merge". So does an accepted proof gap that you have not seen,
   or a pull request that becomes critical.
 - While a review or a check is missing, or a reviewer requests changes, the
   agent waits and asks you nothing.

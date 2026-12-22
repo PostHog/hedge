@@ -382,12 +382,11 @@ test("under a mode full grant for the repository, a PR by the signed-in GitHub u
   expect(afterCard(unread.output)).toEqual([`merge question (thread thread-1): ${mergeCardQuestion(ref, head)}`]);
 });
 
-test("a typed ship it takes the PRs it names off the merge question of a stack in a listed repository, until the user types something else", async () => {
+test("a typed ship it takes the PR it names off the merge question of a stack in a listed repository, until the user types something else", async () => {
   const { pr, head } = await withoutGaps();
   pr.env.HEDGE_SETTINGS = JSON.stringify({ ...JSON.parse(pr.env.HEDGE_SETTINGS!), "guards.merge-word-repos": "example/product" });
   await stackOnLower(pr);
   pr.timeline("2026-10-25T08:00:00Z");
-  pr.t3.threads = async () => [{ id: "thread-1", title: "thread-1", projectId: "product", status: "idle", pullRequests: [lower, ref].map(({ repository, pr: number }) => ({ repository, number, url: `https://github.com/${repository}/pull/${number}`, linkedAt: "2026-10-25T08:01:00Z" })) }];
   writeFileSync(githubFile(pr, "facts"), JSON.stringify(prFacts.neverEdited));
   lowerGatePass(pr, [], false);
   const lines = async () => {
@@ -406,7 +405,7 @@ test("a typed ship it takes the PRs it names off the merge question of a stack i
   expect(await lines()).toEqual([expect.stringContaining(`"${lowerExact}", "${topExact}".`)]);
   say("ship it example/product#41");
   expect(await lines()).toEqual([`merge question (thread thread-1): ${topExact}`]);
-  say("ship it #42");
+  say("ship it example/product#42");
   expect(await lines()).toEqual([]);
   say("wait with #42");
   expect(await lines()).toEqual([expect.stringContaining(`"${lowerExact}", "${topExact}".`)]);
