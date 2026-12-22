@@ -1,6 +1,6 @@
 ---
 name: slack-reply
-description: Post or edit a reply, a reaction, or a live status in the Slack thread that started this T3 thread, with hedge slack-reply, and format it for Slack. Use when the prompt of the thread gives you a Slack reply token, or when the owner asks you to unmute Hedge in that Slack thread.
+description: Post or edit a reply, reaction or live status in the Slack thread that started this T3 thread. Use when the prompt gives you a Slack reply token, or when the owner asks you to unmute Hedge there.
 ---
 
 # Write in the Slack thread that started this T3 thread

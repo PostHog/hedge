@@ -1,11 +1,10 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
 exports[`the Communication pack adds its rules and links the neutral voice and the sharing skills 1`] = `
-"# Communication
+"# Writing and publishing
 
-- Before you draft anything I send or publish, such as a chat message, an email, a pull request description, or a doc, read the \`writing-voice\` skill and write in that voice.
-- When I ask for an update, lead with the outcome, then what is left and what waits on me.
-- Write Markdown links as plain links, never wrapped in backticks. Use inline code only for commands, flags, code symbols, and file paths. Write pull request numbers, lane names, timestamps, counts, and status words in plain text.
-- Draft privately. When I ask to publish, follow the audience and destination in the team or profile rules. Without a configured destination, use \`share-plan\` only for material cleared for anyone with the link. Tell me who can read it.
+- Draft Slack messages, emails and posts only when I ask or a rule here calls for one. Text that goes out under my name follows the \`writing-voice\` skill.
+- What you create stays private until I ask you to share it. Scrub it first, and tell me who can read it. Without a configured destination, ask me where.
+- Write each PR and issue as a plain Markdown link, never in backticks.
 "
 `;
