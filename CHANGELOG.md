@@ -13,8 +13,10 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
   current head before an agent enqueues or merges it. No mode, grant or
   exemption replaces the answer. The list is empty by default. The merge hook
   refuses when it cannot read the decision ledger or an entry of the list.
-- `hedge proof gate` prints the merge question for a listed repository in mode
-  full too.
+- In every repository, the merge hook now refuses when GitHub answers 404 for
+  the pull requests of a base branch, since a layer below could be missing.
+- `hedge proof gate` prints the merge question of each layer in a listed
+  repository in mode full too, lowest first.
 
 ### Anti-Overengineering context, `fresh-eyes` routing, and `gpt-6.3-astra` pricing
 

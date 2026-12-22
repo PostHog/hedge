@@ -439,7 +439,7 @@ export function mergeIntent(call: ToolCall, command: string, exempt: string[], i
       if (one.targets.length || one.refusal) { parts++; if (one.unreadOnly) unreadParts++; }
       intent = { targets: [...intent.targets, ...one.targets], refusal: intent.refusal ?? one.refusal };
     }
-    if (compound) for (const target of intent.targets) if (!target.direct) target.compound = true;
+    if (compound) for (const target of intent.targets) target.compound = true;
     if (parts > 0 && parts === unreadParts) intent.unreadOnly = true;
     if ((intent.targets.some((target) => target.direct) && commands.some(writesDecision)) || (intent.targets.length > 0 && commands.some(runsGate))) return { targets: [], refusal: batchReason, ...intent.unreadOnly ? { unreadOnly: true } : {} };
     if (!intent.refusal && (commands.some(builtName) || definesFunction.test(command) || startsBuilt.test(command)) && namesMergeIn([...new Set(commands.flatMap(wordsOf))].join(" "))) return { targets: [], refusal: runTimeNameReason };
@@ -448,7 +448,7 @@ export function mergeIntent(call: ToolCall, command: string, exempt: string[], i
   return { ...intent, targets: intent.targets.filter((target) => !skipping.includes(target)), ...skipping.length ? { exempt: skipping } : {} };
 }
 
-const aloneReason = "Hedge blocked this enqueue. Submit the queue command on its own so the head and the comment cannot change within the call.";
+const aloneReason = "Hedge blocked this merge. Run the merge or queue command on its own, so no head and no comment can change within the call.";
 const threadReason = (person: string) => `Hedge blocked this merge: T3CODE_THREAD_ID is not set, so the merge gate cannot tell which thread merges, or which grant or merge card counts. Merge from a T3 thread, or ask ${person} to merge.`;
 
 function cardSteps(layer: Layer, person: string) {
@@ -465,14 +465,21 @@ function holdText(need: Extract<AnswerNeed, { hold: string }>, layer: Layer, per
 
 const listedText = (person: string) => `${wordReposSetting} lists that repository, so each open PR of the stack merges or enters the queue only on ${person}'s own "${mergeCardChoice}" at its current head. No mode or grant replaces it.`;
 
-async function answersRisk(targets: MergeTarget[], io: GateIO, decisions: DecisionState[], person: string): Promise<string | undefined> {
+async function renameRisk(targets: MergeTarget[], io: GateIO, person: string): Promise<string | undefined> {
   if (!io.wordRepos?.length) return;
   for (const target of targets) {
-    const current = (await io.pull(target.repository, target.pr))?.repository ?? target.repository;
-    if (![target.repository, current].some((name) => isListed(name, io))) continue;
-    if (current.toLowerCase() !== target.repository.toLowerCase()) return `Hedge blocked this merge: GitHub now calls ${target.repository} ${current}, and ${listedText(person)} Run it again with ${current}, so its answers and gate passes match.`;
+    const pull = await io.pull(target.repository, target.pr);
+    if (!pull && !(await layersOf(target, io)).length) continue;
+    const current = pull?.repository ?? target.repository;
+    if (current.toLowerCase() !== target.repository.toLowerCase() && [target.repository, current].some((name) => isListed(name, io))) return `Hedge blocked this merge: GitHub now calls ${target.repository} ${current}, and ${listedText(person)} ${isListed(current, io) ? `Run it again with ${current}, so its answers and gate passes match.` : `The setting does not list the new name. Ask ${person} to put ${current} in ${wordReposSetting} before any merge there.`}`;
+  }
+}
+
+async function answersRisk(targets: MergeTarget[], io: GateIO, decisions: DecisionState[], person: string): Promise<string | undefined> {
+  for (const target of targets) {
+    if (!isListed(target.repository, io)) continue;
     const layers = (await layersOf(target, io)).reverse();
-    if (layers.length && target.compound) return aloneReason;
+    if (target.compound && layers.length > (target.direct ? 1 : 0)) return aloneReason;
     const missing = layers.flatMap((layer) => {
       const need = answerNeed(decisions, layer, io.thread);
       return need.card ? [`${"hold" in need ? `${holdText(need, layer, person)} ` : ""}${cardSteps(layer, person)}`] : [];
@@ -486,7 +493,7 @@ export async function slackCardRisk(targets: MergeTarget[], gate: GateIO, person
   const events = known ?? await io.ledger();
   const decisions = fold(events);
   for (const target of targets) {
-    if (target.compound) return aloneReason;
+    if (target.compound && !target.direct) return aloneReason;
     if (target.direct?.refusal) return target.direct.refusal;
     const pull = await io.pull(target.repository, target.pr);
     if (!pull && !target.direct && await io.isIssue(target.repository, target.pr)) continue;
@@ -545,7 +552,10 @@ export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: 
     try { events = await io.ledger(); decisions = fold(events); } catch (error) { hubError = (error as Error).message; }
   };
   const resultsAt = (layer: Layer) => events ? sharedResults(events, layer) : [];
+  const all = [...intent.targets, ...intent.exempt ?? []];
   try {
+    const renamed = await renameRisk(all, io, person);
+    if (renamed) return renamed;
     for (const target of intent.targets) {
       for (const layer of await layersOf(target, io)) {
         await readLedger();
@@ -564,7 +574,6 @@ export async function mergeGateRisk(intent: MergeIntent, given: GateIO, person: 
       for (const layer of await layersOf(target, io)) hold(resultsAt(layer), layer, await modeOf(layer.repository));
     }
     if (!missing.length && !held.length) {
-      const all = [...intent.targets, ...intent.exempt ?? []];
       const unanswered = await answersRisk(all, io, decisions, person);
       if (unanswered) return unanswered;
       const queued = all.filter((target) => !target.direct);

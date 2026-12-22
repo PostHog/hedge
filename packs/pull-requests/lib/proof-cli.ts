@@ -534,7 +534,7 @@ reserved and the minutes since the PR opened, each gap with who accepted it and 
 ready and from ready to now; --json carries it as mergeCard. When the merge needs the user's word, the next line,
 "merge question (thread <id>): ...", is a question the merge-card hook takes for its card: for a gap an agent accepted,
 in mode supervised or auto, for a dream PR, and for the user's "Keep it open", in mode full too, with a "merge hold:" line
-after it. A thread granted mode full itself gets none, unless guards.merge-word-repos lists the repository. A lower layer of the stack that holds a gap gets a line before it, and
+after it. A thread granted mode full itself gets none, unless guards.merge-word-repos lists the repository. A lower layer of the stack that needs its own answer gets a line before it, and
 a question longer than T3 keeps gets a line that says why it waits; once this thread answered "Merge" on the top card, only
 the lower line prints. A "Keep it open" whose time the hook cannot read gets a line that says to fix that time first. The
 question reads the ledger the gate judged plus the pass it just shared, with no hub read after the pass, and it does not read

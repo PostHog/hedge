@@ -1,6 +1,6 @@
 import { cardLabel, choseOption, mergeCardIn, storedCard } from "./pr-card.ts";
 import type { ThreadWord } from "./proof-answers.ts";
-import { fold, gateEngineVersion, gateOverride, keepOpenChoice, keptOpen as keepsOpen, latestHold, live, mergeCardChoice, mergeCardCondition, mergeCardQuestion, prRef, sameThread, type DecisionState, type Env, type LedgerEvent, type PrRef } from "./decision-ledger.ts";
+import { fold, gateEngineVersion, gateOverride, isScope, keepOpenChoice, keptOpen as keepsOpen, latestHold, live, mergeCardChoice, mergeCardCondition, mergeCardQuestion, prRef, sameThread, type DecisionState, type Env, type LedgerEvent, type PrRef } from "./decision-ledger.ts";
 import { isTextList, latestGateResult, type GateResult } from "./proof.ts";
 import { grantFor, grantOf, noGrant, rememberingThreads, startedFromSlack, threadMode, threadModeOf, type Mode, type ReadThreads, type ResolvedMode, type ThreadMode } from "./mode.ts";
 import { normalized } from "./proof-answers.ts";
@@ -172,7 +172,7 @@ export async function cardLayers(ref: PrRef, io: GateIO, events: LedgerEvent[], 
     const scans = !skipped || decisions.some((decision) => agentGap(decision) && inRepository(decision, layer.repository));
     const held = mode === "full" || !scans ? [] : heldGaps(results, decisions, layer, io.thread);
     if (layer.pr === top.pr) { gaps = held; gapCard = latestGateResult(results)?.gapCard; }
-    else if (held.length) lower.push({ layer, gaps: held });
+    else if (held.length || (isListed(layer.repository, io) && answerNeed(decisions, layer, io.thread).card)) lower.push({ layer, gaps: held });
   }
   return { top, gaps, lower, ungated, ...gapCard ? { gapCard } : {} };
 }
@@ -194,8 +194,8 @@ export const wordReposSetting = "guards.merge-word-repos";
 
 export function wordRepos(settings: Record<string, unknown>): string[] {
   const entries = repositoryList(settings[wordReposSetting], wordReposSetting);
-  const wrong = entries.find((entry) => !/^[\w.-]+\/(?:\*|[\w.-]+)$/.test(entry));
-  if (wrong) throw new Error(`${wordReposSetting} holds ${wrong}, which is neither owner/name nor owner/*`);
+  const wrong = entries.findIndex((entry) => entry === "*" || entry.endsWith(".git") || !isScope(entry));
+  if (wrong >= 0) throw new Error(`${wordReposSetting}: entry ${wrong + 1} is neither owner/name nor owner/*`);
   return entries;
 }
 
@@ -299,7 +299,7 @@ export async function mergeQuestionLines(ref: PrRef, seed: Pull, given: GateIO, 
   }
   const hold = need.card && need.why === "kept" ? need.hold : undefined;
   return [
-    ...lower.length ? [`merge question: first ask the card of each lower layer that holds a gap, alone, and record its answer${topNeedsCard ? " before you ask this one" : ""}: ${lower.toReversed().map(lowerStep).join("; ")}`] : [],
+    ...lower.length ? [`merge question: first ask the card of each lower layer that needs one, alone, and record its answer${topNeedsCard ? " before you ask this one" : ""}: ${lower.toReversed().map(lowerStep).join("; ")}`] : [],
     ...topNeedsCard ? [`merge question (${threadLabel(io.thread)}): ${exactQuestion(decisions, { layer: top, gaps })}`] : [],
     ...hold ? [`merge hold: "${keepOpenChoice}" holds ${layerName(top)} (${hold}): only a newer "${mergeCardChoice}" answer to this exact card, asked in this thread, lifts it, in mode full too`] : [],
   ];

@@ -47,9 +47,11 @@ empty by default. In a listed repository, each open PR of the stack waits for
 the person's "Merge" at its current head, for an enqueue and for a direct
 merge. No mode, grant or exemption replaces that answer, and a push needs a
 new one. The answer counts only in the T3 thread that asked it. The person's
-gate override at that head also counts, from any thread. The setting works only
-while `merge-gate` is on. When a listed repository gets a new name on GitHub,
-put the new name in the list.
+gate override at that head also counts, from any thread, though a direct merge
+outside mode full can still need its merge card. The setting works only while
+`merge-gate` is on. When a listed repository gets a new name on GitHub, put the
+new name in the list: the hook refuses a merge that uses the old name, but it
+cannot connect the new name to an entry that holds only the old one.
 
 When the person adds Claude allow rules that let agents request reviewers or
 post `/trunk merge` without the auto-mode review, list the same rules, one per
