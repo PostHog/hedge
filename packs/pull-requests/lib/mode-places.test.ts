@@ -6,6 +6,7 @@ import type { ShellThread } from "../../base/lib/t3/index.ts";
 import { startT3Stub } from "../../../src/integrations/t3/testing.ts";
 import { mergeGate } from "../../guards/hooks/merge-gate.ts";
 import { fold, ledgerPath, localLedger, mergeCardQuestion, sameThread, type LedgerEvent, type ModeGrant, type RepoGrant } from "./decision-ledger.ts";
+import { mergeCardOf } from "./merge-card-question.ts";
 import { modeCommand } from "./mode-cli.ts";
 import { modeQuestion, type Mode } from "./mode.ts";
 import type { ThreadWord } from "./proof-answers.ts";
@@ -37,11 +38,11 @@ type Machine = {
 
 const agentGap = ({ repository, pr }: Target): LedgerEvent => ({
   type: "decide", decision: {
-    id: `d-agent-${pr}`, at, class: "proof-gap", mark: "🤖", question: `Accept the live-run gap? ${repository}#${pr}: no sandbox`, answer: "Accept the gap", rejected: "Keep the gap open", reason: "x",
+    id: `d-a${pr}`, at, class: "proof-gap", mark: "🤖", question: `Accept the live-run gap? ${repository}#${pr}: no sandbox`, answer: "Accept the gap", rejected: "Keep the gap open", reason: "x",
     scope: { prs: [`${repository}#${pr}`], kinds: ["live-run"] }, effect: "accept", where: { thread: "thread-1", machine: "box" },
   },
 });
-const onEndPass = ({ repository, pr }: Target, commit: string): LedgerEvent => ({ type: "gate", engineVersion: "gate-v1", base: "main", repository, pr, commit, passed: true, machine: "box", at, onEnd: true, agentGaps: [`d-agent-${pr}`], seenGaps: [`d-agent-${pr}`] });
+const onEndPass = ({ repository, pr }: Target, commit: string): LedgerEvent => ({ type: "gate", engineVersion: "gate-v1", base: "main", repository, pr, commit, passed: true, machine: "box", at, onEnd: true, agentGaps: [`d-a${pr}`], seenGaps: [`d-a${pr}`] });
 
 async function spendToCeiling(pr: Checkout, targets: Target[], commits: string[]) {
   if (!targets.length) return;
@@ -103,7 +104,7 @@ type At = Awaited<ReturnType<typeof machine>>;
 
 const unreadText = (repositories: string, why = "EISDIR: illegal operation on a directory, read") => `Hedge blocked this merge: the decision ledger could not be read (${why}), so no gate pass counts, and the merge gate cannot tell whether an agent accepted a proof gap in ${repositories} itself, and such a gap holds a merge until the person's word. Try again when the ledger can be read.`;
 
-const heldAt = (target: Target, head: string) => heldText(target, head, `d-agent-${target.pr} for live-run`);
+const heldAt = (target: Target, head: string) => heldText(target, head, `d-a${target.pr} for live-run`);
 const merge = (target: Target) => `gh pr comment ${target.pr} --repo ${target.repository} --body '/trunk merge'`;
 
 async function hookSays({ pr, head, threads }: At, command = merge(product)) {
@@ -318,8 +319,9 @@ describe("the merge hook resolves a mode for each repository of one call", () =>
   test("two repositories in mode auto each hold their gap, in the order the call names them", async () => {
     const at = await machine(holding("auto", "auto"));
     const said = await hookSays(at, `${merge(tools)} && ${merge(product)}`);
-    expect(said).toContain(`${layer(tools, at.head)} (🤖 d-agent-7 for live-run); ${layer(product, at.head)} (🤖 d-agent-42 for live-run)`);
-    expect(said).toContain(`"${mergeCardQuestion(tools, at.head, ["d-agent-7 for live-run"])}", "${mergeCardQuestion(product, at.head, ["d-agent-42 for live-run"])}"`);
+    expect(said).toContain(`${layer(tools, at.head)} (🤖 d-a7 for live-run); ${layer(product, at.head)} (🤖 d-a42 for live-run)`);
+    expect(said).toContain(`"${mergeCardQuestion(tools, at.head, ["d-a7 for live-run"])}", "${mergeCardQuestion(product, at.head, ["d-a42 for live-run"])}"`);
+    expect(mergeCardOf(mergeCardQuestion(tools, at.head, ["d-a7 for live-run"]), tools, at.head)?.held).toEqual(["d-a7 for live-run"]);
   });
 
   test("a missing pass in one repository wins over a held gap in the other", async () => {
@@ -345,7 +347,7 @@ describe("an unread decision ledger in the merge hook", () => {
 
   test("on the target path, mode supervised holds a gap an agent accepted in mode auto", async () => {
     const place = await machine({ passes: [], events: [agentGap(product)] });
-    appendFileSync(ledgerPath(place.pr.home), `${JSON.stringify({ type: "gate", engineVersion: "gate-v1", base: "main", repository: product.repository, pr: product.pr, commit: place.head, passed: true, machine: "box", at, agentGaps: ["d-agent-42"], seenGaps: ["d-agent-42"] })}\n`);
+    appendFileSync(ledgerPath(place.pr.home), `${JSON.stringify({ type: "gate", engineVersion: "gate-v1", base: "main", repository: product.repository, pr: product.pr, commit: place.head, passed: true, machine: "box", at, agentGaps: ["d-a42"], seenGaps: ["d-a42"] })}\n`);
     expect(await hookSays(place)).toBe(heldAt(product, place.head));
   });
 });

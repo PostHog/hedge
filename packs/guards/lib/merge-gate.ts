@@ -9,7 +9,7 @@ import type { PrRef } from "../../pull-requests/lib/decision-ledger.ts";
 import { normalized, t3ThreadWords } from "../../pull-requests/lib/proof-answers.ts";
 import { answeredCap } from "../../base/lib/t3/index.ts";
 import { isRoundCardFor, namedPrs, onePr } from "../../pull-requests/lib/pr-card.ts";
-import { agentGap, answerNeed, cardLayers, cardNeed, cardRows, mergeCardOf, directNeed, exactQuestion, gateCommand, githubApi, githubGateIO, isExempt, heldGaps, heldName, inRepository, isListed, keptOpen, needsRow, recordCommand, stackCard, latestPassed, layersOf, overrideIn, sharedResults, tooLongLayer, wordReposSetting, type AnswerNeed, type CardLayers, type CardRow, type GateIO, type HeldLayer, type Layer, type Pull } from "../../pull-requests/lib/merge-card-question.ts";
+import { agentGap, answerNeed, cardLayers, cardNeed, cardRows, mergeCardOf, directNeed, exactQuestion, gateCommand, githubApi, githubGateIO, isExempt, heldGaps, heldName, inRepository, isListed, keptOpen, rowNeed, recordCommand, stackCard, latestPassed, layersOf, overrideIn, sharedResults, tooLongLayer, wordReposSetting, type AnswerNeed, type CardLayers, type CardRow, type GateIO, type HeldLayer, type Layer, type Pull } from "../../pull-requests/lib/merge-card-question.ts";
 import { endpointOf, fieldName, ghGroups, inOrder, parseGh, values, type Gh } from "./gh.ts";
 import { aliasesIn, githubSlug, operandsOf, stackArgs } from "./git.ts";
 import { commandsIn, shellRefusal, shellTools, type Command, type Scope } from "../../base/lib/shell-words.ts";
@@ -464,8 +464,8 @@ async function askSteps(targets: MergeTarget[], { io, events, decisions, skips, 
   const needed: HeldLayer[] = [];
   for (const target of targets) {
     const { top, gaps, lower } = await cardLayers(target, io, events, decisions, skips);
-    const topNeeds = gaps.length > 0 || (target.direct ? (await directNeed(top, (await io.pull(top.repository, top.pr))!, io, events, decisions)).card : await needsRow(decisions, top, io));
-    needed.push(...[...lower.toReversed(), ...topNeeds ? [{ layer: top, gaps }] : []].filter(({ layer }) => !hasRow(needed.map((one) => one.layer), layer)));
+    const topNeeds = gaps.length > 0 || (target.direct ? (await directNeed(top, (await io.pull(top.repository, top.pr))!, io, events, decisions)).card : await rowNeed(decisions, top, io) !== undefined);
+    needed.push(...[...lower.filter(({ queueOnly }) => !target.direct || !queueOnly).toReversed(), ...topNeeds ? [{ layer: top, gaps }] : []].filter(({ layer }) => !hasRow(needed.map((one) => one.layer), layer)));
   }
   const holds = needed.flatMap(({ layer }) => {
     const need = cardNeed(decisions, layer, io.thread);
@@ -477,7 +477,7 @@ async function askSteps(targets: MergeTarget[], { io, events, decisions, skips, 
 function holdText(need: Extract<AnswerNeed, { hold: string }>, layer: Layer, person: string) {
   const ref = `${layer.repository}#${layer.pr}`;
   return need.why === "unread-hold" ? `${person}'s "${keepOpenChoice}" for ${ref} (${need.hold}) has a time the hook cannot read, so no merge card counts as newer. Fix its time in the decision ledger, then ask again.`
-    : `${person} chose "${keepOpenChoice}" for ${ref} (${need.hold}). Only their newer "${mergeCardChoice}" on a merge card at its head, asked in this thread, lifts that.`;
+    : `${person} chose "${keepOpenChoice}" for ${ref} (${need.hold}). Ask ${person} what should change before you ask its card again. Only their newer "${mergeCardChoice}" on a merge card at its head, asked in this thread, lifts that.`;
 }
 
 const listedText = (person: string) => `${wordReposSetting} lists that repository, so each open PR of the stack merges or enters the queue only on ${person}'s own "${mergeCardChoice}" at its current head. No mode or grant replaces it.`;
@@ -507,7 +507,7 @@ async function answersRisk(targets: MergeTarget[], judged: Judged): Promise<stri
 }
 
 export async function slackCardRisk(targets: MergeTarget[], gate: GateIO, person: string, known?: Judged): Promise<string | undefined> {
-  const io = { ...gate, pull: once(gate.pull), fromSlack: async () => true };
+  const io: GateIO = { ...gate, pull: once(gate.pull), pullFor: once(gate.pullFor), fromSlack: async () => true, mode: async (repository, events) => await gate.mode?.(repository, events).catch(() => undefined) ?? "supervised" };
   const events = known?.events ?? await io.ledger();
   const judged: Judged = { io, events, decisions: fold(events), skips: known?.skips ?? (() => true), person };
   for (const target of targets) {
@@ -668,9 +668,13 @@ function stackRefusal(stack: Stack, asked: AskedRow[], thread: string | undefine
   if (tooLong) return `Hedge blocked this merge card: the exact question "${tooLong.slice(0, 80)}…" is ${tooLong.length} characters, and T3 keeps ${answeredCap}, so the recorded answer would not name every held decision. Clear some held decisions with a gate pass that does not rely on them, then ask again.`;
   const isAsked = (layer: Layer) => asked.some(({ ref }) => isRow(ref, layer));
   const heldAt = (layer: Layer): HeldLayer => layer.pr === top.pr ? { layer, gaps } : lower.find((held) => held.layer.pr === layer.pr) ?? { layer, gaps: [] };
-  const needed = layers.toReversed().filter((layer) => layer.pr === top.pr || lower.some((held) => held.layer.pr === layer.pr) || isAsked(layer)).map(heldAt);
+  const isOpen = (layer: Layer) => cardNeed(decisions, layer, thread).card || (layer.pr === top.pr && (gaps.length > 0 || onlyItsGapsHold));
+  const belowFirst = onlyItsGapsHold && lower.length > 0;
+  const needed = layers.toReversed().filter((layer) => lower.some((held) => held.layer.pr === layer.pr) || (isAsked(layer) && isOpen(layer))).map(heldAt);
   const rowProblem = ({ ask, ref }: AskedRow) => {
-    const { layer, gaps } = needed.find((held) => isRow(held.layer, ref))!;
+    const found = needed.find((held) => isRow(held.layer, ref));
+    if (!found) return `${refOf(ref)} already has its answer at that head in this thread, and nobody asks for it twice`;
+    const { layer, gaps } = found;
     const row = mergeCardOf(ask.question, layer, layer.head);
     const names = gaps.map((id) => heldName(decisions, id).toLowerCase()).sort();
     return !choicesFit(ask) ? `it does not offer ${choicesText}`
@@ -680,20 +684,23 @@ function stackRefusal(stack: Stack, asked: AskedRow[], thread: string | undefine
       : names.length ? `it must name each held decision as the hook names it, and only those: ${names.join(", ")}` : `it names held decisions, and ${refOf(layer)} holds none`;
   };
   const repeated = asked.find(({ ref }, at) => asked.slice(0, at).some((earlier) => isRow(earlier.ref, ref)));
-  const omitted = needed.filter(({ layer }) => !isAsked(layer));
+  const omitted = needed.filter(({ layer, queueOnly }) => !queueOnly && !isAsked(layer));
   const why = asked.map(rowProblem).find(Boolean)
+    ?? (belowFirst ? `the layers below ${name} need their answers before the card with its gaps` : undefined)
     ?? (repeated ? `it asks about ${refOf(repeated.ref)} more than once`
       : omitted.length ? `the merge hook also needs an answer for ${omitted.map(({ layer }) => refOf(layer)).join(", ")}, below ${name} in its stack`
-      : asked.some(({ ref }, at) => !isRow(ref, needed[at]!.layer)) ? "its questions are not in stack order, lowest layer first" : undefined);
+      : asked.some(({ ref }, at) => !isRow(ref, needed.filter(({ layer }) => isAsked(layer))[at]!.layer)) ? "its questions are not in stack order, lowest layer first" : undefined);
   if (!why) return undefined;
-  const kept = omitted.flatMap(({ layer }) => {
+  const next = belowFirst ? lower.toReversed() : needed;
+  const kept = next.filter(({ layer }) => layer.pr !== top.pr).flatMap(({ layer }) => {
     const hold = keptOpen(decisions, layer, thread);
     return hold ? [`${refOf(layer)} is held by ${person}'s "${keepOpenChoice}" (${hold}): ask ${person} what should change before you ask its card again.`] : [];
   });
-  const rows = cardRows(decisions, needed, onlyItsGapsHold ? gapCard : undefined);
+  const rows = cardRows(decisions, next, onlyItsGapsHold && !belowFirst ? gapCard : undefined);
   const steps = kept.length ? kept.join(" ")
+    : !rows.length ? "Ask nothing, and merge."
     : rows.length > 1 ? `Ask ${stackCard(rows)}`
-    : `Ask exactly the question "${rows[0]!.question}" with ${choicesText}, and put any context in your message before the card; the PR may also be its URL. Record ${person}'s answer, either one, in this thread with ${recordCommand(top)}.`;
+    : `Ask exactly the question "${rows[0]!.question}" with ${choicesText}, and put any context in your message before the card; the PR may also be its URL. Record ${person}'s answer, either one, in this thread with ${recordCommand(rows[0]!.layer)}.`;
   return `Hedge blocked this merge card, so ${person} sees no card that the merge hook would not count: ${why}. ${steps}`;
 }
 
@@ -733,7 +740,7 @@ export const cardDeadline = () => after(8_000);
 
 export async function mergeCardRisk(asks: CardAsk[], given: GateIO, exempt: string[], person: string, deadline: Promise<void> = cardDeadline()): Promise<CardCheck> {
   let events: Promise<LedgerEvent[]> | undefined;
-  const io = { ...given, pull: once(given.pull), ledger: () => events ??= given.ledger() };
+  const io = { ...given, pull: once(given.pull), pullFor: once(given.pullFor), ledger: () => events ??= given.ledger() };
   const refusals: string[] = [];
   const unchecked: string[] = [];
   const stacks: Stack[] = [];
@@ -749,11 +756,15 @@ export async function mergeCardRisk(asks: CardAsk[], given: GateIO, exempt: stri
   if (!await Promise.race([Promise.all(cards.map(read)).then(() => true), deadline.then(() => false)])) unchecked.push("the check did not finish in time");
   const rows = cards.flatMap((ask) => { const ref = onePr(ask.question); return ref ? [{ ask, ref }] : []; });
   const highest = stacks.filter(({ top }) => !stacks.some((other) => !isRow(other.top, top) && hasRow(other.layers, top)));
+  const corrected: Stack[] = [];
   for (const stack of highest) {
+    if (corrected.some(({ layers }) => layers.some((layer) => hasRow(stack.layers, layer)))) continue;
     const refusal = stackRefusal(stack, rows.filter(({ ref }) => hasRow(stack.layers, ref)), io.thread, person);
-    if (refusal) refusals.push(refusal);
+    if (!refusal) continue;
+    corrected.push(stack);
+    refusals.push(refusal);
   }
-  return { ...refusals.length ? { refusal: [...new Set(refusals)].join(" ") } : {}, ...unchecked.length ? { unchecked: unchecked.join("; ") } : {} };
+  return { ...refusals.length ? { refusal: refusals.join(" ") } : {}, ...unchecked.length ? { unchecked: unchecked.join("; ") } : {} };
 }
 
 function once<K extends number | string, R>(read: (repository: string, pr: K) => Promise<R>) {

@@ -216,8 +216,8 @@ test("a stacked PR whose lower layer holds a gap prints one card for both layers
   expect(commands.length).toBe(2);
   const merge = async (heads = layers) => (await mergeGate({ tool_name: "Bash", tool_input: { command: "gh pr comment 42 --repo example/product --body '/trunk merge'" }, cwd: "/" }, { ...where, github: { ...where.github, pull: async (_repository: string, number: number) => ({ ...heads[number]!, defaultBranch: "main", open: true }) } }))?.hookSpecificOutput.permissionDecisionReason;
   const answerTop = async (choice: string) => {
-    pr.choose("Merge", lowerExact);
-    pr.choose(choice, topExact);
+    pr.choose("Merge", lowerExact, `request-${choice}:0`);
+    pr.choose(choice, topExact, `request-${choice}:1`);
     for (const command of commands) expect((await pr.decide(...command)).code).toBe(0);
   };
   const hold = await keepOpen(pr, lower, lowerHead, lowerExact);

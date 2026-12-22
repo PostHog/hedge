@@ -23,7 +23,7 @@ export type GateIO = {
 };
 
 export type Layer = { repository: string; pr: number; head: string; base: string };
-export type HeldLayer = { layer: Layer; gaps: string[] };
+export type HeldLayer = { layer: Layer; gaps: string[]; queueOnly?: true };
 type StackTop = { repository: string; pr: number; via: string };
 const stackDepth = 12;
 
@@ -129,8 +129,10 @@ export const answerNeed = (decisions: DecisionState[], layer: Layer, thread: str
 
 export const cardNeed = (decisions: DecisionState[], layer: Layer, thread: string | undefined) => unanswered(decisions, layer, (decision) => mergeCardAt(decision, layer) && askedIn(decision, thread));
 
-export const needsRow = async (decisions: DecisionState[], layer: Layer, io: GateIO) => (isListed(layer.repository, io) && answerNeed(decisions, layer, io.thread).card)
-  || (await io.fromSlack?.() === true && cardNeed(decisions, layer, io.thread).card);
+export async function rowNeed(decisions: DecisionState[], layer: Layer, io: GateIO): Promise<{ queueOnly?: true } | undefined> {
+  if (isListed(layer.repository, io) && answerNeed(decisions, layer, io.thread).card) return {};
+  return cardNeed(decisions, layer, io.thread).card && await io.fromSlack?.().catch(() => true) ? { queueOnly: true } : undefined;
+}
 
 export type DirectNeed =
   | AnswerNeed
@@ -164,7 +166,7 @@ export type CardLayers = { layers: Layer[]; top: Layer; gaps: string[]; lower: H
 
 export async function cardLayers(ref: PrRef, io: GateIO, events: LedgerEvent[], decisions: DecisionState[], skips: (repository: string) => boolean): Promise<CardLayers> {
   const layers = await layersOf({ ...ref, via: "merge card" }, io);
-  const top = layers.find((layer) => layer.pr === ref.pr)!;
+  const top = layers.find((layer) => layer.pr === ref.pr) ?? layers[0]!;
   const ungated: Layer[] = [];
   const lower: HeldLayer[] = [];
   let gaps: string[] = [];
@@ -176,8 +178,9 @@ export async function cardLayers(ref: PrRef, io: GateIO, events: LedgerEvent[], 
     if (!skipped && !overrideIn(decisions, layer) && !latestPassed(results, mode !== "supervised")) ungated.push(layer);
     const scans = !skipped || decisions.some((decision) => agentGap(decision) && inRepository(decision, layer.repository));
     const held = mode === "full" || !scans ? [] : heldGaps(results, decisions, layer, io.thread);
-    if (layer.pr === top.pr) { gaps = held; gapCard = latestGateResult(results)?.gapCard; }
-    else if (held.length || await needsRow(decisions, layer, io)) lower.push({ layer, gaps: held });
+    if (layer.pr === top.pr) { gaps = held; gapCard = latestGateResult(results)?.gapCard; continue; }
+    const need = held.length ? {} : await rowNeed(decisions, layer, io);
+    if (need) lower.push({ layer, gaps: held, ...need });
   }
   return { layers, top, gaps, lower, ungated, ...gapCard ? { gapCard } : {} };
 }
