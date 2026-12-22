@@ -226,6 +226,8 @@ describe("the Base ledger guard on shell calls", () => {
     "bun src/{cli,x}.mjs $S < row.json",
     "bun src/{cli,x}.cjs $S < row.json",
     "bun src/{cli,x}.ts# $S < row.json",
+    "bun src/[{}c]li.ts $S < row.json",
+    "bun {src,x}/* $S < row.json",
     "bun {src/cli,x}.ts/.. $S < row.json",
     "bun {src/[,/}c]li.ts $S < row.json",
     "bun {src/a[,/}{c],d}li.ts $S < row.json",
