@@ -196,6 +196,43 @@ describe("the hidden thread check", () => {
     expect(await check({ ...thread, pendingBackgroundTasks: [monitor] }, "Waiting for your sign-in.")).toMatchObject({ decision: "block" });
   });
 
+  test("during Stop only the active provider's sign-in can surface a watched thread", async () => {
+    const thread = { id: asker, title: "Login", projectId: "p", status: "running", activeRunId: "run", pendingBackgroundTasks: [], ...watched({ passed: false }) };
+    const login = { taskId: "login", kind: "command", awaited: true, needsUserAction: true };
+    const projection = {
+      thread: { activeProviderThreadId: "provider" },
+      providerThreads: [{ id: "provider", pendingBackgroundTasks: [login] }, { id: "other", pendingBackgroundTasks: [] }],
+    };
+    const stub = await startT3Stub({ shell: { projects: [], threads: [thread] }, projections: { [asker]: projection } });
+    try {
+      const stop = () => guardStop({ transcript_path: transcript(claudeSays("Waiting for your sign-in.")) }, stub.home, asker);
+      expect(await stop()).toBeUndefined();
+      projection.thread.activeProviderThreadId = "other";
+      expect(await stop()).toMatchObject({ decision: "block" });
+      projection.providerThreads = [];
+      expect(await stop()).toMatchObject({ decision: "block" });
+    } finally {
+      await stub.stop();
+    }
+  });
+
+  test("T3 rolls a child action up to its owner, unlike an ordinary wait or a fork", async () => {
+    const root = { id: asker, title: "Owner", projectId: "p", status: "running", ...watched({ passed: false }) };
+    const child = { ...root, id: "child", status: "completed", lineage: { parentThreadId: asker, relationshipToParent: "subagent" } };
+    const task = { kind: "command", awaited: true, needsUserAction: true };
+    const leaf = { ...child, creationSource: "mcp", id: "leaf", lineage: { ...child.lineage, parentThreadId: child.id }, pendingBackgroundTasks: [task] };
+    const stop = () => guardStop({ transcript_path: transcript(claudeSays(question)) }, home(), asker, hiddenIn(async () => ({ threads: [root, child, leaf] })));
+    expect(await stop()).toBeUndefined();
+    task.needsUserAction = false;
+    expect(await stop()).toMatchObject({ decision: "block" });
+    task.needsUserAction = true;
+    leaf.creationSource = "provider";
+    expect(await stop()).toMatchObject({ decision: "block" });
+    leaf.creationSource = "mcp";
+    child.lineage.relationshipToParent = "fork";
+    expect(await stop()).toMatchObject({ decision: "block" });
+  });
+
   test("only a new action brings a snoozed thread back", async () => {
     const snooze = { snoozedAt: "2026-12-01T12:00:00Z", snoozedUntil: "2999-01-01T00:00:00Z" };
     const action = (needsUserActionAt: string) => ({ kind: "monitor", awaited: true, needsUserAction: true, needsUserActionAt });

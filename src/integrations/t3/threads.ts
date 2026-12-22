@@ -10,7 +10,7 @@ export type ShellPullRequest = { repository: string; number: number; url: string
 
 export type ShellThread = {
   id: string; title: string; projectId: string; status: string;
-  activeRunId?: string | null; activityRunStatus?: string | null;
+  activeRunId?: string | null; activityRunStatus?: string | null; creationSource?: string;
   pendingBackgroundTasks?: { kind: string; taskId?: string; childThreadId?: string; awaited?: boolean; needsUserAction?: boolean; needsUserActionAt?: string }[];
   blockedOnThreadWait?: boolean; delegatedFrom?: { environmentId?: string; threadId?: string } | null;
   createdAt?: string; latestUserMessageAt?: string | null; latestRunRequestedAt?: string | null;
