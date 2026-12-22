@@ -82,9 +82,9 @@ export const hiddenIn = (shell: ReadShell, now = Date.now): IsHidden => async (t
     const thread = matchThread(threads, threadId, (item) => item.id);
     if (!thread || thread.lineage?.parentThreadId || asksInProse(thread.title, proseTitles(home))) return false;
     const snoozed = isSnoozed(thread, now());
-    if (needsUserAction(provider ?? thread, snoozed ? thread.snoozedAt : null) || childNeedsUserAction(threads, thread)) return false;
-    return snoozed || claudeTaskRuns(event)
-      || waits(threads, thread) || (thread.pullRequests ?? []).some(awaitsChecks);
+    const held = snoozed || claudeTaskRuns(event) || waits(threads, thread) || (thread.pullRequests ?? []).some(awaitsChecks);
+    return held && !needsUserAction(thread, snoozed ? thread.snoozedAt : null, provider?.pendingBackgroundTasks)
+      && !childNeedsUserAction(threads, thread);
   } catch {
     return false;
   }
