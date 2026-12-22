@@ -5,7 +5,9 @@ before pushing the first tag. A tag can update older machines immediately.
 
 ## Release
 
-1. Tag a commit on `main` and push the tag. Only repository administrators can
+1. Before every tag, repeat the [check for older installations](#turn-releases-on)
+   in step 2. Stop if any machine could install the tag before approval.
+2. Tag a commit on `main` and push the tag. Only repository administrators can
    create `v*` tags.
 
    ```sh
@@ -13,7 +15,7 @@ before pushing the first tag. A tag can update older machines immediately.
    git push origin v1.2.3
    ```
 
-2. Approve the card in Slack. [The release gate](../.stamphog/README.md#release-gate)
+3. Approve the card in Slack. [The release gate](../.stamphog/README.md#release-gate)
    says who can approve.
 
 The workflow refuses a commit outside the history of `main`. Machines on

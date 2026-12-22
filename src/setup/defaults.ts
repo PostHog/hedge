@@ -3,6 +3,7 @@ import type { AiPlan, SourceRef } from "../pack/types.ts";
 import type { Machine } from "./commands.ts";
 
 export const engineRepo = "PostHog/hedge";
+export const defaultEngine = { repo: engineRepo, ref: "main", channel: "track" } as const;
 
 export const ownDevboxPacks = ["posthog"];
 

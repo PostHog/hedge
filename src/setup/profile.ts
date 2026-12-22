@@ -5,11 +5,10 @@ import type { AiPlan, PackManifest, Profile, ProfileFile, ProfileSource, Setting
 import { bothChanged, loadProfile, pullProfile, pushedBehind, pushedFirst, pushFailed, rebaseNonProfileChanges, saveAnswers, type GitRunner } from "../profile/profile.ts";
 import { profileSourceOf } from "../profile/profile-source.ts";
 import type { Machine } from "./commands.ts";
-import { defaultSources, engineRepo } from "./defaults.ts";
+import { defaultEngine, defaultSources } from "./defaults.ts";
 import { legacyProfileFileName, profileFile, profileFileName } from "../legacy.ts";
 import { knowGitHub } from "./known-hosts.ts";
 import { withoutCredentials } from "../credentials.ts";
-import { releaseIn, releaseRefsAtHead } from "../update.ts";
 import { packCatalog } from "../catalog.ts";
 import { answered, chooseFrom, type Draft } from "./questions.ts";
 import type { Step, StepOutcome } from "./runner.ts";
@@ -296,7 +295,7 @@ async function makeProfile(context: ProfileContext): Promise<void> {
   const { inferred: _inferred, ...picked } = draft;
   const memorySetting = shareProfile ? { "context.repo": profileRepo } : memory && memory.repo !== shared?.named ? { [memory.key]: memory.repo } : undefined;
   const answers: Partial<ProfileFile> = {
-    ...(existsSync(profileFile(dir)) ? {} : { schema: 1, engine: await enginePin(context), sources: defaultSources, plan: context.defaultPlan, settings: {}, workflows: {}, catalog: packCatalog.revision }),
+    ...(existsSync(profileFile(dir)) ? {} : { schema: 1, engine: defaultEngine, sources: defaultSources, plan: context.defaultPlan, settings: {}, workflows: {}, catalog: packCatalog.revision }),
     ...picked,
     ...(memorySetting ? { settings: { ...draft.settings, ...memorySetting } } : {}),
   };
@@ -555,15 +554,6 @@ async function startFiles(dir: string, context: ProfileContext, sharedWith: stri
   await write("install.sh", (path) => copyFile(join(context.engineRoot, "templates/profile/install.sh"), path));
   await write("about-me.md", (path) => writeFile(path, "# About me\n\nWrite how you like to work here. Agents read it after your packs' rules.\n"));
   await write("README.md", (path) => writeFile(path, profileGuide(context.packs(), sharedWith)));
-}
-
-/** The engine ref this profile pins: the release tag the engine runs on, or main on the track channel. */
-async function enginePin({ machine, engineRoot }: ProfileContext): Promise<ProfileFile["engine"]> {
-  const local = await machine.exec(["git", "-C", engineRoot, "config", "--local", "--get", "hedge.release"]);
-  if (local.code === 0) return { repo: engineRepo, ref: "main", channel: "track" };
-  const refs = await machine.exec(releaseRefsAtHead(engineRoot));
-  const ref = refs.code === 0 ? releaseIn(refs.output) : undefined;
-  return ref ? { repo: engineRepo, ref, channel: "release" } : { repo: engineRepo, ref: "main", channel: "track" };
 }
 
 async function git(machine: Machine, dir: string, ...args: string[]) {
