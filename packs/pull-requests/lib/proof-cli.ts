@@ -26,12 +26,15 @@ import { addedLines, isLockfile } from "./pr-size.ts";
 import { parseVerify, submittedFixes, unreadableFindings, verifiedFindings, verifyPrompt, type SubmittedFix, type VerifyInput } from "./proof-verify.ts";
 import { secretKinds } from "../../base/hooks/secret-guard.ts";
 import { leftOutNote, rangeIsEmpty, reviewRange } from "./proof-range.ts";
-import { quietCommitIn, sameTreeIn } from "./proof-delta.ts";
+import { gitCommitReader, quietCommitIn, sameTreeIn } from "./proof-delta.ts";
 import { baseDrift, baseRefs, baseTip, cleanBaseMerge, mergeBase, pullRequestDetails, topLevel } from "./proof-checkout.ts";
 import { readCriticalPaths } from "./proof-judge.ts";
 import { previewJudge, finalGate, reviewLimit, type FinalGate } from "./proof-gate.ts";
 import { githubApi, githubGateIO, mergeQuestionLines, type OpenGap, type GateIO, type Pull } from "./merge-card-question.ts";
 import { candidateMarks, candidateSetting, checkMarksRef, gatesOnCandidate, isCandidate, markCandidate, refusal } from "./proof-candidate.ts";
+import { ghThrough } from "./gh.ts";
+import { closingFindings } from "./pr-threads.ts";
+import { checkClosingFix, closingReviewers, needsFiles } from "./closing-review.ts";
 import { anchorCheck } from "./finding-anchors.ts";
 import { answeredLevel, antiOverengineeringLens, dangerOf, levelCardChoice, levelDecisionOf, lensesOf, levelLine, levelName, levelPrompt, levelQuestion, levelValue, effectiveLevel, rebloatWarning, splitHintLines, type Level, type ReviewLevel } from "./review-level.ts";
 import { reviewRules } from "./review-rules.ts";
@@ -66,18 +69,21 @@ high, round 1 included, whoever set the level. ${dangerHelp} Every read counts, 
 and the cap is checked on every new reservation; a retry of a reserved read reuses its slot. Every spelling of the
 repository reads and writes the PR's one set of review records; a dropped read and a final read of a merge of the base
 that resolved a conflict count for nothing. Reads that a Hedge engine without the cap left on a PR count for nothing:
-the PR's first read under the cap frees them once, and every read after it counts. No agent read runs past the cap. At the cap, revert the unread production
-commits, list each open non-blocking major under "## Known issues" and answer it "<n>. known: <why>"; an open blocker
-holds the merge.
+the PR's first read under the cap frees them once, and every read after it counts. At the cap, first check whether the
+closing read applies. Otherwise revert unread production commits and list eligible non-blocking majors under
+"## Known issues". An open blocker holds the merge.
 Before the last read under the cap, hedge fetches the base and refuses the read while the base has commits since the PR's
 merge base that change files the PR changes, so that a merge of the base happens while a read is left to cover it. Merge
 the base into the PR first, or pass --allow-base-drift to spend the read without the merge.
-Mode full alone gets one closing read past the cap: a final read that hedge runs, never review-start or a panel, when the
-latest read of the PR found a blocker, answers every blocker fixed or rejected, and fixes at least one. Run it on the
-unpushed fix commit, then push the reviewed commit. It counts, and a dropped closing read, or one under another spelling
-of the repository, spends it too; one that gave no answer runs again on the same commit. Past it, hedge prints how to end
-the PR without the user: close it with a follow-up issue that reopens it.
-Only the user's --override runs a read past the cap, or a later round with --scope full: in mode supervised, when hedge
+Auto and Full share one closing read per PR, including existing PRs. Answer each blocker from the last read with
+hedge proof respond (fixed or rejected, at least one fixed). After a clean read, an unresolved review bot finding
+on that exact GitHub head can also qualify. Commit the fix and regression test locally. Before pushing, run
+hedge proof review --scope final --base <last-reviewed-sha>. Both independent reviewers must verify the blocker,
+test and entire patch. Only Hedge captures the verdicts. A dropped read or another repository spelling still
+spends the attempt. Retry a missing answer only on the same commit with the original evidence. A malformed
+approval spends the attempt. A new thread still needs its own answer at the gate. If a blocker remains,
+Auto holds the PR and reports it. Full closes it and files a follow-up to reopen it.
+Only the user's --override runs another ordinary read past the cap, or a later round with --scope full: in mode supervised, when hedge
 proof asks for it, ask the question it prints with your question tool, with the options "Run one more round" and
 "Stop here"; in mode auto and mode full, never solicit that card, and confirm it with your question tool only when the
 user asks for another round, without switching modes. Use the question hedge proof prints when it prints one; otherwise
@@ -303,8 +309,9 @@ runs again with the lenses it started with when you pass no --lens.
 row when verifying submitted fixes if the table has one matching the cross-family rule, else the review
 row for a PR that Claude wrote, and the review-codex row for a PR that Codex wrote when the table has one, else the
 review row. On the both plan that reviewer is the family that did not write the PR; on a single plan it is a fresh
-session of that provider. A Claude reviewer gets only the Read, Grep, and Glob tools. A Codex reviewer runs without the
-Codex sandbox, which cannot start where Linux refuses user namespaces, and its prompt tells it to work read-only. hedge builds the prompt of a full read from the diff, the PR title and description, and the coding
+session of that provider. A Claude reviewer gets only the Read, Grep, and Glob tools. A closing read keeps Codex
+read-only and supplies both sides of the patch. Larger patches need a working sandbox. Other Codex reviews run without
+the Codex sandbox, which cannot start where Linux refuses user namespaces. Their prompts require read-only work. hedge builds the prompt of a full read from the diff, the PR title and description, and the coding
 standards in ~/.agents/guides/coding-standards.md, and saves the reviewer's answer as the findings. hedge checks each
 finding's anchor against the diff and prints the result after the findings; it keeps it apart, in anchors.md. Answer them with hedge proof respond. Scope and --base work as for
 review-start. When the reviewer gives no answer, the round stays reserved and the next hedge proof review on the same
@@ -805,10 +812,34 @@ function historyOf(records: Awaited<ReturnType<typeof reviewRecords>>) {
   return secret ? `[left out: an earlier finding or answer carries a ${secret}]` : history;
 }
 
+async function reviewerFailure(directory: string, answer: { cause: string; model: string }, label: string, print: CommandContext["print"]) {
+  const unsaved = await recordFailure(directory, answer.cause).then(() => "", (error: Error) => ` hedge could not save this cause: ${error.message}`);
+  if (isQuotaExhausted(answer.cause)) {
+    print(`The reviewer ${answer.model} stopped: ${answer.cause}. ${label} stays reserved; run hedge proof review again once the quota is back.${unsaved}`);
+    return quotaExitCode;
+  }
+  throw new Error(`The reviewer ${answer.model} gave no findings (${answer.cause}). ${label} stays reserved; run hedge proof review again to retry it.${unsaved}`);
+}
+
 async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: Family, context: CommandContext) {
   const { print, home, cwd, env, run } = context;
   const limit = numberSetting("pull-requests.reviewTimeoutMinutes", env) * 60_000;
   const from = reserved.from!;
+  const reservation = await requireReservation(reserved.directory);
+  if (reservation.closing === true && !reservation.council) {
+    const failure = "This older closing read is spent and has no independent verdicts. Hold the unverified fix.";
+    await writeJson(join(reserved.directory, "round.json"), { ...reservation, unreadable: true, lastFailure: failure });
+    await storeCapturedFindings(reserved.directory, head, roundId(reserved.id), failure, "No verdict");
+    throw new Error(failure);
+  }
+  if (reservation.council) {
+    const { diff, files } = reviewRange(run, from, head.commit, from);
+    const changes = gitCommitReader(run, () => baseRefs(head, run)).changes(from, head.commit);
+    if (!changes) throw new Error("Cannot check the changed test files. Retry the closing read on this commit.");
+    const failure = await checkClosingFix({ directory: reserved.directory, id: reserved.id, head, author, home, env, cwd: topLevel(run) ?? cwd, limit, diff, changes, reviewRules: reviewRules(files, baseTip(head, run), run), mode: async () => (await context.modes(head.repository)).mode, external: (base) => closingFindings(head, base, ghThrough(run)) }, reservation.council);
+    if (failure) return reviewerFailure(reserved.directory, failure, "The closing read on this commit", print);
+    return printSavedReview(reserved, context);
+  }
   const { files, leftOut, diff } = reviewRange(run, from, head.commit, mergeBase(head, run));
   const diffFile = join(reserved.directory, "diff.patch");
   const records = await reviewRecords(home, head);
@@ -819,14 +850,7 @@ async function askReviewer(reserved: SingleRound, head: ProofIdentity, author: F
   await writeFile(diffFile, diff, { mode: 0o600 });
   const answer = await askModel("reviewer", row, { prompt, cwd: topLevel(run) ?? cwd, readable: [join(home, ".agents/skills"), reserved.directory] }, env, limit);
   const label = reserved.round === "final" ? "The final read" : `Round ${reserved.round}`;
-  if (!answer.ok) {
-    const unsaved = await recordFailure(reserved.directory, answer.cause).then(() => "", (error: Error) => ` hedge could not save this cause: ${error.message}`);
-    if (isQuotaExhausted(answer.cause)) {
-      print(`The reviewer ${answer.model} stopped: ${answer.cause}. ${label} stays reserved; run hedge proof review again once the quota is back.${unsaved}`);
-      return quotaExitCode;
-    }
-    throw new Error(`The reviewer ${answer.model} gave no findings (${answer.cause}). ${label} stays reserved; run hedge proof review again to retry it.${unsaved}`);
-  }
+  if (!answer.ok) return reviewerFailure(reserved.directory, answer, label, print);
   if (fixes) return saveVerifyRead(reserved, head, { ...answer, label }, fixes, diff, print);
   const anchors = anchorCheck(answer.text, diff, records);
   await storeCapturedFindings(reserved.directory, head, roundId(reserved.id), answer.text, answer.model, answer.usage);
@@ -885,7 +909,15 @@ async function reserveRound(options: Map<string, string>, head: ProofIdentity, c
   const now = context.now ?? (() => new Date());
   const dropUnanswered = (directory: string) => roundStep(directory, context, () => dropFinalRead(directory, head, now()));
   const emptyRange = (start: string) => rangeIsEmpty(context.run, start, head.commit, mergeBase(head, context.run));
-  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, ...prAdded !== undefined ? { prAdded } : {}, ...antiOverengineering ? { antiOverengineering } : {}, ...beforeReserve ? { beforeReserve } : {}, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {}, ...level.danger ? { danger: level.danger } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), firstFinalRead: () => requireMutationSweep(context.home, head, context.run, context.env, pull?.body), lastRead: async () => { if (!options.has(allowBaseDrift)) requireSettledBase(head, context.run); }, quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), sameTree: sameTreeIn(context.run), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
+  const checkCouncil = async (evidence: string) => {
+    closingReviewers(await authorOf(context.home, head), context.env);
+    if (!from) throw new Error("A closing read needs a reviewed base commit.");
+    const { diff } = reviewRange(context.run, from, head.commit, from);
+    if (needsFiles(diff, evidence) && context.run(["codex", "sandbox", "--", "true"]).code !== 0) {
+      throw new Error("The closing patch needs file access but the Codex sandbox cannot start. Reduce the patch or use a supported host. No attempt was reserved.");
+    }
+  };
+  const reserved = await startReview(context.home, head, { pullHead: pullHeadOf(pull, head), panel, ...prAdded !== undefined ? { prAdded } : {}, ...antiOverengineering ? { antiOverengineering } : {}, ...beforeReserve ? { beforeReserve } : {}, dropUnanswered, emptyRange, onHistory: onHistoryOf(head, context.run), opening: async () => panel && !await panelCommit(context.home, head), scope, base, from, ...isCommitSha(pull?.baseSha) ? { forkBase: pull.baseSha } : {}, ...permit, checkCouncil, external: (base) => closingFindings(head, base, ghThrough(context.run)), limits, pin: { level: level.level, source: level.source, ...level.user ? { user: level.user } : {}, ...level.danger ? { danger: level.danger } : {} }, pinNow: () => gradedLevel(head, context), decision, phase: options.get("--phase"), cleanBaseMerge: cleanBaseMerge(head, context.run), baseMerge: cleanBaseMerge(head, context.run, true), firstFinalRead: () => requireMutationSweep(context.home, head, context.run, context.env, pull?.body), lastRead: async () => { if (!options.has(allowBaseDrift)) requireSettledBase(head, context.run); }, quietCommit: quietCommitIn(context.run, () => baseRefs(head, context.run)), sameTree: sameTreeIn(context.run), capturedBy, lock: async (directory) => lockNewRound(directory, await context.lock()), lockBudget: (reviews, step) => withLevelLock(reviews, head, context, step), now });
   return { ...reserved, scope, base, from: reserved.from ?? from, phase: options.get("--phase") };
 }
 
@@ -995,9 +1027,11 @@ async function unrecordedRound(options: Map<string, string>, head: ProofIdentity
 }
 
 function requireSameRequest({ reservation, directory }: { reservation: Reservation; directory: string }, options: Map<string, string>, run: Run) {
-  if (!reservation.decision || reservation.recorded) return;
+  if (!reservation.closing && (!reservation.decision || reservation.recorded)) return;
   const reserved = reservedOptions(reservation);
-  if (reserved !== requestedOptions(options, reservation, run)) throw new Error(`Review round ${basename(directory)} at this HEAD is reserved with ${reserved}, and its decision is not recorded yet. Run its command again with ${reserved} to record it, or remove ${directory} to drop it`);
+  if (reserved === requestedOptions(options, reservation, run)) return;
+  if (reservation.closing) throw new Error(`Retry the closing read with ${reserved} on the same commit.`);
+  throw new Error(`Review round ${basename(directory)} at this HEAD is reserved with ${reserved}, and its decision is not recorded yet. Run its command again with ${reserved} to record it, or remove ${directory} to drop it`);
 }
 
 const reservedOptions = ({ scope, base, phase }: Reservation & { phase?: string }) =>
