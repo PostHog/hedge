@@ -11,7 +11,7 @@ const head = (pr: Checkout) => pr.git("rev-parse", "HEAD");
 const refusal = (run: Promise<unknown>) => run.then(() => "ran", (error: Error) => error.message);
 const finalRead = (pr: Checkout, base: string, ...more: string[]) => pr.hedge("review", "--scope", "final", "--base", base, ...more);
 
-async function spentPullRequest() {
+async function reviewedPullRequest() {
   const pr = await checkout();
   inMode(pr, "auto");
   pr.pullRequestState({ body: graded("non-critical", "low") });
@@ -21,7 +21,11 @@ async function spentPullRequest() {
   const reviewer = fakeModel(pr, "REVIEWER", clean);
   await pr.hedge("review");
   expect((await pr.hedge("review", "--wait")).code).toBe(0);
-  const panel = await head(pr);
+  return { pr, reviewer, panel: await head(pr) };
+}
+
+async function spentPullRequest() {
+  const { pr, reviewer, panel } = await reviewedPullRequest();
   const latest = await pr.commit("feature.ts", "greet by name\n");
   expect((await finalRead(pr, panel)).code).toBe(0);
   return { pr, reviewer, panel, latest };
@@ -144,4 +148,27 @@ test("at the cap, an edit inside a merge of the base that had no conflict spends
 
   expect(refused).toContain(spent);
   expect(refused).not.toContain("resolved a conflict");
+});
+
+test("at the cap, a conflict merge gets its free read from the last read on HEAD's history, not from one that a reset dropped", async () => {
+  const { pr, panel, latest } = await spentPullRequest();
+  await pr.git("reset", "-q", "--hard", panel);
+  await mergeWithConflict(pr, "note");
+
+  expect(await refusal(finalRead(pr, latest))).toContain(spent);
+  expect((await finalRead(pr, panel)).code).toBe(0);
+});
+
+test("a read the user orders of code that is back at the last read spends the budget", async () => {
+  const { pr, panel } = await reviewedPullRequest();
+  await pr.commit("feature.ts", "greet by surname\n");
+  await pr.commit("feature.ts", "greet\n");
+  await pr.commit("notes.test.ts", "test(\"notes\", () => {});\n");
+  expect(await refusal(finalRead(pr, panel))).toContain("HEAD needs no final read: final read carried from");
+  pr.choose("Run one more round");
+  expect((await finalRead(pr, panel, "--override", `2026-10-25 "Run one more round"`)).code).toBe(0);
+  const read = await head(pr);
+
+  await pr.commit("feature.ts", "greet loudly\n");
+  expect(await refusal(finalRead(pr, read))).toContain(spent);
 });
