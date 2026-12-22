@@ -301,6 +301,20 @@ test("a read since a time pages back until a page starts before it, and gives a 
   expect((await read("2026-10-25T06:00:00Z")).map((word) => word.text)).toEqual(["first", "before", "at the time", "after", "latest"]);
 });
 
+test("only a read since a time gives the whole message that a typed one answers, and the time it was sent", async () => {
+  const at = "2026-10-25T10:00:00Z";
+  const report = `${"Long report. ".repeat(100)}Merge #8 next?`;
+  const t3 = await stub({ shell: { projects: [], threads: [{ id: "mcp:thread-1", title: "Lane", projectId: "project", status: "idle" }] }, turnItems: { "mcp:thread-1": [
+    { item: { id: "report", type: "assistant_message", text: report, startedAt: at, updatedAt: at } },
+    { item: { id: "word", messageId: "word", type: "user_message", createdBy: "user", creationSource: "web", text: "ship it", startedAt: at, updatedAt: at } },
+  ] } });
+  const read = (since?: string) => withT3Session((client) => readThreadWords(client, "thread-1", join(t3.home, ".t3", "userdata", "statev2.sqlite"), false, since), { home: t3.home });
+  const word = { thread: "mcp:thread-1", id: "word", text: "ship it", at, source: "typed" as const };
+
+  expect(await read()).toStrictEqual([{ ...word, answered: report.slice(0, 1000) }]);
+  expect(await read(at)).toStrictEqual([{ ...word, answered: report, sent: at }]);
+});
+
 test("question answers stored as option values resolve to their option labels while preserving free-text and label-only answers", async () => {
   const at = "2026-11-30T14:00:35Z";
   const t3 = await stub({

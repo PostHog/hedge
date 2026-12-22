@@ -123,7 +123,7 @@ test("the person's Keep it open on the PR still prints the exact merge question,
   expect(gate.code).toBe(0);
   expect(afterCard(gate.output)).toEqual([
     `merge question (thread thread-1): ${mergeCardQuestion(ref, head)}`,
-    `merge hold: "Keep it open" holds example/product#42 (${hold}): only a newer "Merge" answer to this exact card, asked in this thread, lifts it, in mode full too`,
+    `merge hold: "Keep it open" holds example/product#42 (${hold}): ask what should change before you ask its card again. Only a newer "Merge" answer to this exact card, asked in this thread, lifts it, in mode full too`,
   ]);
 });
 

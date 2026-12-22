@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tempDirs } from "../../src/testing/git.ts";
 import { recordSlackStart } from "../base/lib/slack-started.ts";
 import { ledgerPath, localLedger, mergeCardQuestion, type LedgerEvent } from "../pull-requests/lib/decision-ledger.ts";
-import { githubApi, githubGateIO, mergeQuestionLines, type GithubApi } from "../pull-requests/lib/merge-card-question.ts";
+import { directNeed, githubApi, githubGateIO, mergeQuestionLines, type GithubApi } from "../pull-requests/lib/merge-card-question.ts";
 import type { ShellThread } from "../../src/integrations/t3/index.ts";
 import type { CiResult } from "../pull-requests/lib/proof.ts";
 import type { ThreadWord } from "../pull-requests/lib/proof-answers.ts";
@@ -145,6 +145,7 @@ describe('a "ship it" the person types in the thread', () => {
     expect(await refusal(direct, two({}))).toContain(`it names no PR, and this thread also links ${other}`);
     expect(await refusal(direct, two({ state: "closed", closed: at(11) }))).toContain(`this thread also links ${other}`);
     expect(await refusal(direct, two({ state: "closed", closed: at(9) }))).toBeUndefined();
+    expect(await refusal(direct, { words: shipIt, links: [{ ref }, { ref: "acme/app#9" }], prs: { "acme/app#9": { state: "closed", closed: at(9) } } })).toBeUndefined();
     expect(await refusal(direct, two({}, { linkedAt: at(11) }))).toContain(`this thread also links ${other}`);
     expect(await refusal(direct, two({}, { linkedAt: "" }))).toContain(`this thread also links ${other}`);
     expect(await refusal(direct, two({}, { source: "stack-dismissed" }))).toBeUndefined();
@@ -178,6 +179,7 @@ describe('a "ship it" the person types in the thread', () => {
       expect(reason).not.toContain("does not count");
     }
     expect(await refusal(direct, { words: named, links: [] })).toBeUndefined();
+    expect(await refusal(direct, { words: [typed("ship it #9 acme/app#3")], links: [{ ref }, { ref: "acme/app#3" }] })).toBeUndefined();
     for (const wrong of [[{ ref: "acme/app#9" }], [{ ref, linkedAt: at(11) }]]) expect(await refusal(direct, { words: [typed("ship it #9")], links: wrong })).toContain("it names #9 without its repository");
     for (const more of [{ ref: "acme/app#9" }, { ref: "acme/app#9", linkedAt: at(11) }, { ref: "acme/app#9", linkedAt: "" }]) expect(await refusal(direct, { words: [typed("ship it #9")], links: [{ ref }, more] })).toContain("it names #9 without its repository");
   });
@@ -361,6 +363,17 @@ esac
   expect(readFileSync(asked, "utf8")).toBe(reads);
   expect(existsSync(join(home, ".local"))).toBe(false);
   expect(io.checks!({ ...layer, head: older }, pull).state).toBe("unknown");
+});
+
+test("mode full does not turn a typed word that waits into one that counts", async () => {
+  const io = githubGateIO({ T3CODE_THREAD_ID: "lane" }, async () => [{ id: "lane", title: "lane", projectId: "p", status: "idle" }], api({ [ref]: { author: "someone", decision: "REVIEW_REQUIRED" } }, {}), async () => [], temp.make("full-"), () => async () => named);
+  const full = { ...io, grants: async () => ({ own: "full" as const, repository: { mode: "full" as const, from: "a test" } }) };
+  expect(await directNeed({ repository, pr: 9, head, base: "main" }, (await io.pull(repository, 9))!, full, { events: [], decisions: [] })).toEqual({ card: false, wait: "a required review is missing" });
+});
+
+test("the gate names the layers without a pass from the top one down", async () => {
+  const io = githubGateIO({ T3CODE_THREAD_ID: "lane" }, async () => [{ id: "lane", title: "lane", projectId: "p", status: "idle" }], api({ [ref]: { base: "lower" }, "acme/shop#8": { head: lowerHead, branch: "lower" } }, {}), async () => [], temp.make("order-"));
+  expect(await mergeQuestionLines({ repository, pr: 9 }, (await io.pull(repository, 9))!, io)).toEqual([expect.stringContaining("has not passed at the head of acme/shop#9, acme/shop#8. ")]);
 });
 
 test("a stack whose layers were opened in order reads each pull request and the thread once", async () => {

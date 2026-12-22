@@ -411,6 +411,6 @@ export async function mergeQuestionLines(ref: PrRef, seed: Pull, given: GateIO, 
   return [
     ...rows.length ? [`merge questions (${threadLabel(io.thread)}): ask ${stackCard([...rows, ...topNeedsCard ? cardRows(decisions, [{ layer: top, gaps }]) : []])}`]
       : [`merge question (${threadLabel(io.thread)}): ${exactQuestion(decisions, { layer: top, gaps })}`],
-    ...hold ? [`merge hold: "${keepOpenChoice}" holds ${layerName(top)} (${hold}): only a newer "${mergeCardChoice}" answer to this exact card, asked in this thread, lifts it, in mode full too`] : [],
+    ...hold ? [`merge hold: "${keepOpenChoice}" holds ${layerName(top)} (${hold}): ask what should change before you ask its card again. Only a newer "${mergeCardChoice}" answer to this exact card, asked in this thread, lifts it, in mode full too`] : [],
   ];
 }
