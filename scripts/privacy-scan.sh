@@ -78,7 +78,7 @@ denied() {
 scan_commit() {
   commit=$1
   short=$(git rev-parse --short "$commit" 2>/dev/null) || broken "could not read commit $commit"
-  git log -1 --format='%an%n%cn%n%B' "$commit" >"$work/names-and-message" 2>/dev/null || broken "could not read commit $short"
+  git log -1 --format='%an%n%n%cn%n%n%B' "$commit" >"$work/names-and-message" 2>/dev/null || broken "could not read commit $short"
   denied "$work/names-and-message" "the author, committer, or message of commit $short"
   git log -1 --format='%an%n%ae%n%cn%n%ce%n%B' "$commit" >"$work/blobs/message-$commit" 2>/dev/null || broken "could not read commit $short"
   feed "message-$commit" "$work/blobs/message-$commit"

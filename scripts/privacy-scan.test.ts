@@ -14,7 +14,11 @@ afterEach(() => {
 });
 
 function git(dir: string, ...args: string[]) {
-  const result = Bun.spawnSync(["git", ...args], { cwd: dir, env: gitEnv() });
+  return gitWithEnv(dir, gitEnv(), ...args);
+}
+
+function gitWithEnv(dir: string, env: ReturnType<typeof gitEnv>, ...args: string[]) {
+  const result = Bun.spawnSync(["git", ...args], { cwd: dir, env });
   if (result.exitCode !== 0) throw new Error(result.stderr.toString());
   return result.stdout.toString().trim();
 }
@@ -69,6 +73,27 @@ describe.skipIf(!scans)("privacy scan", () => {
     const { dir, base } = repoWithBase();
     commit(dir, "notes.md", "Nothing private here.\n");
     expect(scan(dir, base)).toMatchObject({ code: 0 });
+  });
+
+  test("checks both names for private terms and both emails for secrets", () => {
+    const { dir, base } = repoWithBase();
+    const token = fakeGitHubToken();
+    const email = `${token}@example.com`;
+    const env = {
+      ...gitEnv(),
+      GIT_AUTHOR_NAME: plantedTerm,
+      GIT_COMMITTER_NAME: plantedTerm,
+      GIT_AUTHOR_EMAIL: email,
+      GIT_COMMITTER_EMAIL: email,
+    };
+    gitWithEnv(dir, env, "commit", "--allow-empty", "-m", "Change");
+    const result = scan(dir, base);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("line 1, matches a deny-list term");
+    expect(result.output).toContain("line 3, matches a deny-list term");
+    expect(result.output).toMatch(/gitleaks rule .* matched message-\w+, line 2\./);
+    expect(result.output).toMatch(/gitleaks rule .* matched message-\w+, line 4\./);
+    expect(result.output).not.toContain(token);
   });
 
   test("ignores email addresses only in the author and committer fields", () => {
@@ -135,7 +160,7 @@ describe.skipIf(!scans)("privacy scan", () => {
     expect(result.code).toBe(1);
     const blob = git(dir, "rev-parse", `HEAD:${path}`);
     expect(result.output).toContain(`message of commit ${author}, line 1`);
-    expect(result.output).toContain(`message of commit ${git(dir, "rev-parse", "--short", head)}, line 3`);
+    expect(result.output).toContain(`message of commit ${git(dir, "rev-parse", "--short", head)}, line 5`);
     expect(result.output).toContain("changed path(s)");
     expect(result.output).toContain(`blob ${blob}`);
     expect(result.output).toContain(`matched message-${head},`);
