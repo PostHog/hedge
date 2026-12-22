@@ -173,6 +173,7 @@ test("hedge cost report joins the proxy's requests with the session rows of the 
     expect(code).toBe(0);
     const daily = JSON.parse(out);
     expect(JSON.parse(readFileSync(dailyPath(home), "utf8"))).toEqual(daily);
+    expect(daily.unpriced).toEqual([]);
     const claudeWeights = [weight.opus(usages.lead), weight.sonnet(), weight.opus(usages.stray), weight.haiku(), weight.opus(usages.loner)];
     const share = (part: number) => round((3 * part) / claudeWeights.reduce((sum, value) => sum + value, 0));
     expect(daily.subscriptions).toEqual([
@@ -257,13 +258,6 @@ test("hedge cost report leaves a step across the night's drain gap unallocated",
 test("hedge cost report prices the review model gpt-6.1-sol at its own list price", async () => {
   const home = await quotaHub([["codex", "codex-review", "thread-review"]], {
     "2026-12-04T00:30:00Z": [{ time: "00:30:00", session: "codex-review", model: "gpt-6.1-sol", used: 2, resetsAt: newWeekEnds }],
-  }, everyFiveMinutes("00:00:00", 9));
-  expect((await reportOf(home)).unpriced).toEqual([]);
-});
-
-test("hedge cost report recognizes Opus 5.6 without falling back to an estimated price", async () => {
-  const home = await quotaHub([["claude", "claude-now", "thread-now"]], {
-    "2026-12-04T00:30:00Z": [{ time: "00:30:00", session: "claude-now", model: opus, used: 4, resetsAt: newWeekEnds }],
   }, everyFiveMinutes("00:00:00", 9));
   expect((await reportOf(home)).unpriced).toEqual([]);
 });
