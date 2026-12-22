@@ -106,13 +106,14 @@ test("a failing gate prints no merge card line, and its receipt writes no merge 
   expect(pr.githubBody()).not.toContain("**Merge card:**");
 });
 
-test("the receipt writes the merge card block into the PR body without the minutes to the card, and prints the full line", async () => {
+test("the public merge card omits counts, decision IDs and timings while the CLI prints the full line", async () => {
   const { pr, id } = await agentAcceptedGap();
   delete pr.env.HEDGE_HANDLERS;
   expect((await pr.hedge("gate")).code).toBe(0);
   const receipt = await pr.hedge("receipt");
   expect(receipt.code).toBe(0);
-  expect(pr.githubBody()).toContain(`**Merge card:** medium, two-way door · Review level medium · reads 1 · 180 min · gaps: prod-shape (🤖 agent ${id}) · 2 known issues · 120 min opened to ready\n`);
+  expect(pr.githubBody()).toContain("**Merge card:** medium, two-way door · Review level medium · gaps: prod-shape · known issues listed\n");
+  expect(receipt.output).toContain(`reads 1 · 180 min · gaps: prod-shape (🤖 agent ${id})`);
   expect(receipt.output).toContain("· 120 min opened to ready, 60 min ready to card");
   expect(receipt.output).not.toContain("held:");
   expect(pr.githubBody()).not.toContain("held:");

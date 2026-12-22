@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { readdir } from "node:fs/promises";
-import { riskCalloutOf, type DecisionState } from "./decision-ledger.ts";
+import { riskCalloutOf } from "./decision-ledger.ts";
 import type { Plan } from "./proof-panel.ts";
 import type { Display } from "./proof-display.ts";
 import type { ReviewDisplay } from "./proof-review-display.ts";
-import { endTable, oneLine } from "./proof-end-table.ts";
-import { sweepExclusionText, type KindProof, type ProofSummary, type SweepExclusion } from "./proof.ts";
+import { oneLine } from "./proof-end-table.ts";
+import { summaryGaps, sweepExclusionText, type KindProof, type ProofSummary, type SweepExclusion } from "./proof.ts";
 
 export const receiptOpen = "<!-- hedge-proof-receipt";
 export const receiptClose = "<!-- /hedge-proof-receipt -->";
@@ -100,12 +100,6 @@ function guardedReason(kind: string, reason: string) {
   return literal(oneLine(reason));
 }
 
-const modelSnapshot = /-20\d{6}$/;
-function guardModel(field: string, model: string) {
-  guardField(field, model.replace(modelSnapshot, ""));
-  return literal(model);
-}
-
 export const short = (commit: string) => commit.slice(0, 7);
 export const at = (commit: string) => `\`${short(commit)}\``;
 const cell = (text: string) => text.replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
@@ -114,7 +108,7 @@ export const prodShapeResult = "measured on production; details in the receipt";
 
 export type ReceiptReview = ReviewDisplay & { lenses?: Plan["lenses"] };
 export type ReceiptInput = {
-  summary: ProofSummary; gated: boolean; landed: boolean; display: Display; notChecked: string[]; reviews: ReceiptReview[];
+  summary: ProofSummary; gated: boolean; landed: boolean; display: Display; notChecked: string[]; reviews: Pick<ReceiptReview, "commit">[];
   screenshots: { commit: string; names: string[] }[]; card?: string;
 };
 
@@ -148,17 +142,19 @@ function kindRow(kind: KindProof, input: ReceiptInput, warnings: string[]) {
   return row([kind.kind, ran, `${result}${excluded}`, from.cell]);
 }
 
-function reviewRow(reviews: ReceiptReview[]) {
-  if (!reviews.length) return row(["Review", "no finished review", "", ""]);
-  const models = [...new Set(reviews.flatMap((review) => review.lenses
-    ? review.lenses.map(({ model }) => guardModel(`panel model of ${review.label}`, model))
-    : review.reviewer ? [guardModel(`reviewer of ${review.label}`, review.reviewer)] : []))];
-  const labels = reviews.map((review) => guardField("review label", review.label));
-  const lenses = Math.max(0, ...reviews.map((review) => review.lenses?.length ?? 0));
-  const who = lenses ? `${lenses}-lens panel (${models.join(", ")})` : `single reviewer (${models.join(", ") || "unnamed"})`;
-  const sum = (key: keyof ReviewDisplay["counts"]) => reviews.reduce((total, review) => total + review.counts[key], 0);
+function reviewRow({ reviews, summary }: ReceiptInput) {
+  if (!reviews.length) return row(["Review", "no finished review", summary.review.state, ""]);
   const [first, last] = [reviews[0]!.commit, reviews.at(-1)!.commit];
-  return row(["Review", `${who}, ${labels.join(", ")}`, `${sum("findings")} findings: ${sum("fixed")} fixed, ${sum("rejected")} rejected, ${sum("unknown")} other`, first === last ? at(last) : `${at(first)} to ${at(last)}`]);
+  return row(["Review", "code review", summary.review.state, first === last ? at(last) : `${at(first)} to ${at(last)}`]);
+}
+
+function gateTable(summary: ProofSummary) {
+  const gaps = summaryGaps(summary).map(({ kind, gap }) => {
+    const reason = gap.reason ? guardedReason(kind, gap.reason) : "no reason recorded";
+    const who = { agent: "an agent", "the user": "the user", "standing rule": "a standing rule" };
+    return `${kind}: ${reason} (${gap.accepted ? `accepted by ${who[gap.accepted.by]}` : "not accepted"})`;
+  });
+  return ["| Gate | Skipped proofs |", "| --- | --- |", row([summary.code === 0 ? "passed" : "held", gaps.join("; ") || "none"])];
 }
 
 const judgeResults: Record<ProofSummary["judge"]["state"], string> = { pass: "✅ passed at", fail: "❌ failed at", unavailable: "unavailable at", skipped: "not yet run at" };
@@ -177,9 +173,9 @@ export function renderSection(input: ReceiptInput) {
   }
   const section = [
     ...input.card ? [input.card, ""] : [],
-    "| Proof | What ran | Result | Commit |", "| --- | --- | --- | --- |", ...rows, reviewRow(input.reviews), judgeRow(input.summary), "",
+    "| Proof | What ran | Result | Commit |", "| --- | --- | --- | --- |", ...rows, reviewRow(input), judgeRow(input.summary), "",
     ...input.gated
-      ? endTable([{ ref: input.summary, summary: input.summary, reason: (kind, reason) => guardedReason(kind, reason) }])
+      ? gateTable(input.summary)
       : [`**End table:** no gate at HEAD yet. Run hedge proof gate${input.landed ? " --landed" : ""}, then hedge proof receipt.`],
     "",
     `**Not checked:** ${notChecked.join("; ") || "none recorded"}`,

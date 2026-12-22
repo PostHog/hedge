@@ -66,7 +66,7 @@ export async function runReceipt(head: ProofIdentity, items: string[] | undefine
   const reviews = await receiptReviews(head, home);
   const timeline = readTimeline(head, first, context.run);
   const passed = gated && summary.code === 0;
-  const card = passed ? mergeCardBlock({ summary, body: first.body, timeline }) : undefined;
+  const card = passed ? mergeCardBlock({ summary, body: first.body }) : undefined;
   const done = (line: string) => {
     if (passed) print(mergeCardLine({ ref: head, summary, body: first.body, timeline }, context.now?.() ?? new Date()));
     print(line);
