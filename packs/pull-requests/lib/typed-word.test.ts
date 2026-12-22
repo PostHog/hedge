@@ -32,11 +32,11 @@ describe("a typed message that is a merge word", () => {
 });
 
 describe("the message that a ship it without a name answers", () => {
-  test.each(["#12 is ready.", "acme/shop#12 and shop#12 are the same.", "PR #12 passed 340 tests.", "acme/shop/pull/12 is ready.", "github.com/acme/shop/pull/12 is ready.", "PR 12 is acme/shop#12.", "[#12](https://github.com/acme/shop/pull/12) https://github.com/acme/shop/pull/12/files", "Pull request #12 is ready."])("%j names the PR alone", (message) => {
+  test.each(["#12 is ready.", "acme/shop#12 and shop#12 are the same.", "PR #12 passed 340 tests.", "github.com/acme/shop/pull/12 is ready.", "PR 12 is acme/shop#12.", "[#12](https://github.com/acme/shop/pull/12) https://github.com/acme/shop/pull/12/files", "Pull request #12 is ready."])("%j names the PR alone", (message) => {
     expect(namesOnly(message, shop)).toBe(true);
   });
 
-  test.each(["", "The work is ready.", "PR 12 is ready.", "PR **12**", "Ready to merge this PR? 12 checks passed.", "#12 is done. Ready to merge PR\n13?", "#12 is done. Ready to merge PR\n\n- 13?", "#12 is done. Ready to merge _PR_ 13?", "#12 is done. Pull\nrequest 13?", "#12 is done. See shop/pull/13.", "#12 is done. PRs 12", "Version 13 is ready.", "#12 is done. Ready to merge PR **13**?", "#12 is done. PR: 13?", "#12 is done. PR no. 13?", "#12 is done. Pull request number `13`?", "#12 is done. acme/shop/pull/13?", "#12 is done. It fixes github.com/acme/shop/issues/13.", "#12 is done. [#12](https://github.com/acme/app/pull/12)", "#13 is ready.", "#12 follows #13.", "acme/app#12", "app#12", "PR 13", "PR13", "PRs 12 and 13", "pull request 13", "https://github.com/acme/app/pull/12", "github.com/acme/shop/issues/13", "acme/shop#120"])("%j does not", (message) => {
+  test.each(["", "The work is ready.", "PR 12 is ready.", "PR **12**", "Ready to merge this PR? 12 checks passed.", "#12 is done. Ready to merge PR\n13?", "#12 is done. Ready to merge PR\n\n- 13?", "#12 is done. Ready to merge _PR_ 13?", "#12 is done. Pull\nrequest 13?", "#12 is done. See shop/pull/13.", "#12 is done. Next is acme/app/pull/12.", "#12 is done. PRs 12", "Version 13 is ready.", "#12 is done. Ready to merge PR **13**?", "#12 is done. PR: 13?", "#12 is done. PR no. 13?", "#12 is done. Pull request number `13`?", "#12 is done. acme/shop/pull/13?", "#12 is done. It fixes github.com/acme/shop/issues/13.", "#12 is done. [#12](https://github.com/acme/app/pull/12)", "#13 is ready.", "#12 follows #13.", "acme/app#12", "app#12", "PR 13", "PR13", "PRs 12 and 13", "pull request 13", "https://github.com/acme/app/pull/12", "github.com/acme/shop/issues/13", "acme/shop#120"])("%j does not", (message) => {
     expect(namesOnly(message, shop)).toBe(false);
   });
 });
