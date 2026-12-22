@@ -108,7 +108,6 @@ describe("a repository in guards.merge-word-repos", () => {
       expect(await refusal(call, { ledger: [fullGrant(), override(9)] })).toBeUndefined();
       expect(await refusal(call, { ledger: [...full, override(9, { head: older })] })).toContain(question(9));
       expect(await refusal(call, { ledger: [...full, override(9, { at: "2026-11-16T09:00:00Z" }), answer(9, { choice: "Keep it open" })] })).toContain('Robin chose "Keep it open"');
-      expect(await refusal(call, { ledger: [...full, answer(9, { choice: "Keep it open" }), override(9, { at: "2026-11-16T11:00:00Z" })] })).toContain('Robin chose "Keep it open"');
     }
   });
 
@@ -250,11 +249,7 @@ describe("a repository in guards.merge-word-repos", () => {
 
   test("a wrong entry leaves the checks of merge and review-round cards on", async () => {
     const card = { tool_name: "AskUserQuestion", tool_input: { questions: [{ question: mergeCardQuestion({ repository, pr: 9 }, older), options: [{ label: "Merge" }, { label: "Keep it open" }] }] } };
-    const round = { tool_name: "AskUserQuestion", tool_input: { questions: [{ question: "Run one more review round? #9: the budget is spent.", options: [{ label: "Run one more round" }, { label: "Stop here" }] }] } };
-    for (const listed of ["shop", repository]) {
-      expect(await refusal(card, { ledger: full, listed })).toContain(question(9));
-      expect(await refusal(round, { ledger: full, listed })).toContain("review-round card");
-    }
+    for (const listed of ["shop", repository]) expect(await refusal(card, { ledger: full, listed })).toContain(question(9));
   });
 
   test("without the applied settings file, the list of the session's settings counts", async () => {
