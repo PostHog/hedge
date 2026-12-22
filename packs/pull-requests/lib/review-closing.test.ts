@@ -120,6 +120,7 @@ test.each(["auto", "full"] as const)("a second reviewer holding the fix in %s sp
   expect(await gate(pr)).toContain("HEAD not reviewed");
   expect(await pushRefusal(pr)).toContain("Hedge blocked this push");
   reviewer.answer("VERIFIED feature.test.ts");
+  await pr.commit("feature.ts", "greet by name only\n");
   expect(await refusal(pr.hedge(...next))).toContain("closing read is spent");
 });
 
@@ -140,6 +141,77 @@ test.each(["auto", "full"] as const)("an unresolved bot finding on the last clea
 
   expect(reviewer.prompts().at(-1)).toContain("The greeting drops the name.");
   expect(await pushRefusal(pr)).toBeUndefined();
+});
+
+test.each(["auto", "full"] as const)("in %s both reviewers see the corrected patch, original bot report and HOLD", async (mode) => {
+  const { pr, reviewer, next, read } = await spentOnBlocker(mode, clean);
+  pr.githubHead(read);
+  botFinding(pr, read);
+  reviewer.answer("HOLD missing guest coverage");
+  const held = await refusal(pr.hedge(...next));
+  expect(held).toContain("HOLD missing guest coverage");
+  expect(held).toContain(`hedge proof review --scope final --base ${read}`);
+  expect(held).not.toContain(capCard);
+  expect(await pushRefusal(pr)).toContain("Hedge blocked this push");
+  reviewer.answer("VERIFIED feature.test.ts");
+  await pr.git("commit", "--allow-empty", "-qm", "Same patch");
+  expect(await refusal(pr.hedge(...next))).toContain("closing read is spent");
+  await pr.commit("feature.test.ts", "expect(greet('Ada')).toBe('Hello Ada')\nexpect(greet()).toBe('Hello guest')\n");
+  botFinding(pr, read, { isResolved: true });
+  expect(await refusal(pr.hedge(...next))).toContain("evidence or reviewed head changed");
+  botFinding(pr, read);
+  expect((await pr.hedge(...next)).code).toBe(0);
+  for (const prompt of [reviewer.prompts().at(-1)!, readFileSync(join(pr.home, "second-prompt"), "utf8")]) {
+    expect(prompt).toContain("The greeting drops the name.");
+    expect(prompt).toContain("missing guest coverage");
+    expect(prompt).toContain("+greet by name");
+    expect(prompt).toContain("Hello guest");
+  }
+  expect(await pushRefusal(pr)).toBeUndefined();
+  expect(await gate(pr)).not.toContain("HEAD not reviewed");
+  expect(await closingSpentAfter(pr)).toContain(closingSpent);
+});
+
+test("a correction gets one attempt and needs both votes even after the first reviewer accepts it", async () => {
+  const { pr, reviewer, next } = await spentOnBlocker("auto");
+  await respond(pr, "final-1", "fixed: greet by name");
+  reviewer.answer("HOLD: missing guest coverage");
+  expect(await refusal(pr.hedge(...next))).toContain("Commit one correction");
+  await pr.commit("feature.test.ts", "expect(greet()).toBe('Hello guest')\n");
+  reviewer.answer("VERIFIED feature.test.ts");
+  writeFileSync(join(pr.home, "second"), "HOLD missing named case");
+  expect(await refusal(pr.hedge(...next))).toContain("Hold the PR");
+  expect(readFileSync(join(pr.home, "second-prompt"), "utf8")).toContain("fixed: greet by name");
+  expect(await pushRefusal(pr)).toContain("Hedge blocked this push");
+  await pr.commit("feature.test.ts", "test both cases\n");
+  expect(await refusal(pr.hedge(...next))).toContain(closingSpent);
+});
+
+test.each(["HOLD", "HOLD: ...", "VERIFIED missing.test.ts\nHOLD missing coverage", "HOLD missing coverage\nVERIFIED feature.test.ts"])("a changed patch cannot retry an unclear verdict %s", async (answer) => {
+  const { pr, reviewer, next } = await spentOnBlocker("auto");
+  await respond(pr, "final-1", "fixed: greet by name");
+  reviewer.answer(answer);
+  expect(await refusal(pr.hedge(...next))).toContain("Hold the PR");
+  await pr.commit("feature.ts", "greet guests too\n");
+  reviewer.answer("VERIFIED feature.test.ts");
+  expect(await refusal(pr.hedge(...next))).toContain(closingSpent);
+});
+
+test("a correction stays on the rejected patch's history and in the original mode", async () => {
+  const { pr, reviewer, next, read } = await spentOnBlocker("auto");
+  await respond(pr, "final-1", "fixed: greet by name");
+  reviewer.answer("HOLD missing guest coverage");
+  expect(await refusal(pr.hedge(...next))).toContain("Commit one correction");
+  reviewer.answer("VERIFIED feature.test.ts");
+  await pr.commit("feature.ts", "greet guests too\n");
+  inMode(pr, "supervised");
+  expect(await refusal(pr.hedge(...next))).toContain(capCard);
+  inMode(pr, "full");
+  expect(await refusal(pr.hedge(...next))).toContain(closingSpent);
+  inMode(pr, "auto");
+  await pr.git("checkout", "-qb", "rewrite", read);
+  await pr.commit("feature.ts", "greet guests instead\n");
+  expect(await refusal(pr.hedge(...next))).toContain(closingSpent);
 });
 
 test("a finding edited during voting cannot give the fix credit", async () => {
