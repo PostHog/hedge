@@ -51,11 +51,11 @@ type IdleLimits = Pick<PruneOptions, "now" | "minIdleHours" | "unownedIdleHours"
 const owned = (facts: Facts) => Boolean(facts.thread) || facts.agent || facts.stateUnknown;
 const idleWindow = (facts: Facts, options: IdleLimits) => owned(facts) ? options.minIdleHours : options.unownedIdleHours;
 
-const prunedCopy = (path: string) => `refs/hedge/pruned/${basename(path)}`;
+const prunedCopies = (path: string) => `refs/hedge/pruned/${basename(path)}`;
 
 export function decide(facts: Facts, options: IdleLimits & Pick<PruneOptions, "agentIdleHours">): Verdict {
   const keep = (reason: string) => ({ path: facts.path, remove: false, reason });
-  const remove = (reason: string) => ({ path: facts.path, remove: true, reason: facts.dirty ? `${reason}; its lockfile changes stay on ${prunedCopy(facts.path)}` : reason });
+  const remove = (reason: string) => ({ path: facts.path, remove: true, reason: facts.dirty ? `${reason}; its lockfile changes stay under ${prunedCopies(facts.path)}` : reason });
   const idle = (options.now - facts.lastActivity) / hour;
   const closed = facts.thread && closedAs(facts.thread);
   if (facts.kind === "main") return keep("primary checkout");
@@ -393,7 +393,7 @@ const makeWritable = (path: string) => { run(["find", path, "-xdev", "-type", "d
 
 function copyChanges(path: string): boolean {
   const copy = git(path, "stash", "create");
-  return copy.ok && (!copy.out || git(path, "update-ref", prunedCopy(path), copy.out).ok);
+  return copy.ok && (!copy.out || git(path, "update-ref", `${prunedCopies(path)}/${copy.out}`, copy.out).ok);
 }
 
 function removeIfDecided(facts: Facts, verdict: Verdict, options: PruneOptions, decideNow: (state: T3State) => Verdict): Verdict {

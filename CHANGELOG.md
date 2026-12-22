@@ -43,7 +43,7 @@ Under each `### ` heading of a release, a line gives the date, the pull request,
 - The automatic clean-up now treats a changed `Cargo.lock` like a changed
   pnpm or Bun lockfile. A worktree with any other change stays.
 - Before it removes a worktree with a changed lockfile, Hedge keeps a copy in
-  Git. The clean-up log names the ref for `git stash apply`.
+  Git. The clean-up log names the refs for `git stash apply`.
 
 ### A review round finishes after its worktree is gone
 
