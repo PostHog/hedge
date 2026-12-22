@@ -45,12 +45,11 @@ Patch: ${patch}
 Evidence: ${findings}`;
 }
 
-const correctableDecision = /^\{\s*"decision"\s*:\s*"CORRECTABLE"\s*,\s*"objection"\s*:\s*("(?:[^"\\]|\\.)*")\s*\}$/;
+const correctableDecision = /^\{\s*"decision"\s*:\s*"CORRECTABLE"\s*,\s*"objection"\s*:\s*"(?:[^"\\]|\\.)*"\s*\}$/;
 
 function correctableObjection(answer: string) {
-  const objection = correctableDecision.exec(answer)?.[1];
-  if (!objection) return;
-  try { return redactSecrets(JSON.parse(objection) as string).trim() || undefined; }
+  if (!correctableDecision.test(answer)) return;
+  try { return redactSecrets((JSON.parse(answer) as { objection: string }).objection).trim() || undefined; }
   catch { return; }
 }
 

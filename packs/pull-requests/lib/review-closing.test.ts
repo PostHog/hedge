@@ -14,6 +14,8 @@ afterAll(() => { cleanFixtures(); roots.splice(0).forEach((root) => rmSync(root,
 
 const blocker = (anchor: string) => `FINDINGS:\n- feature.ts:1 | blocker | Correctness | the greeting drops the name | greet by name | anchor: ${anchor}\nCOVERED: feature.ts\n`;
 const major = (anchor: string) => `FINDINGS:\n- feature.ts:1 | major | Correctness | the greeting drops the name | greet by name | anchor: ${anchor}\nCOVERED: feature.ts\n`;
+const observed = readFileSync(join(import.meta.dir, "fixtures/closing-review-correctable.json"), "utf8");
+const observedObjection = 'greet() returns "Hello undefined" instead of "Hello guest". Add the guest fallback and a regression test asserting that greet() returns "Hello guest".';
 const correctable = (objection: string) => JSON.stringify({ decision: "CORRECTABLE", objection });
 const clean = "FINDINGS:\n(none)\nCOVERED: feature.ts\n";
 const spent = "The review budget of 2 reads at review level low is spent";
@@ -148,9 +150,9 @@ test.each(["auto", "full"] as const)("in %s both reviewers see the corrected pat
   const { pr, reviewer, next, read } = await spentOnBlocker(mode, clean);
   pr.githubHead(read);
   botFinding(pr, read);
-  reviewer.answer(correctable("missing guest coverage"));
+  reviewer.answer(observed);
   const held = await refusal(pr.hedge(...next));
-  expect(held).toContain("missing guest coverage");
+  expect(held).toContain(observedObjection);
   expect(reviewer.prompts().at(-1)).toContain('"decision":"CORRECTABLE"');
   expect(held).toContain(`hedge proof review --scope final --base ${read}`);
   expect(held).not.toContain(capCard);
@@ -165,7 +167,7 @@ test.each(["auto", "full"] as const)("in %s both reviewers see the corrected pat
   expect((await pr.hedge(...next)).code).toBe(0);
   for (const prompt of [reviewer.prompts().at(-1)!, readFileSync(join(pr.home, "second-prompt"), "utf8")]) {
     expect(prompt).toContain("The greeting drops the name.");
-    expect(prompt).toContain("missing guest coverage");
+    expect(prompt).toContain(JSON.stringify(observedObjection).slice(1, -1));
     expect(prompt).toContain("+greet by name");
     expect(prompt).toContain("Hello guest");
     expect(prompt).not.toContain('"decision":"CORRECTABLE"');
@@ -252,20 +254,21 @@ test("a long objection can quote both verdicts and reaches both reviewers in ful
   }
 });
 
-const objection = correctable("missing guest coverage");
 test.each([
   ["a HOLD with a concrete reason", "HOLD missing guest coverage"],
   ["a HOLD that repeats Hedge's correction step", "HOLD missing guest coverage. Commit one correction on top of this patch and rerun hedge proof review --scope final"],
-  ["a HOLD before a correctable decision", `HOLD\n${objection}`],
-  ["a HOLD after a correctable decision", `${objection}\nHOLD`],
-  ["an approval after a correctable decision", `${objection}\nVERIFIED feature.test.ts`],
-  ["two decisions in one object", `{"decision":"HOLD",${objection.slice(1)}`],
-  ["an unknown field", `${objection.slice(0, -1)},"verdict":"HOLD"}`],
-  ["another decision", objection.replace("CORRECTABLE", "HOLD")],
-  ["a truncated decision", objection.slice(0, -2)],
+  ["a HOLD before a correctable decision", `HOLD\n${observed}`],
+  ["a HOLD after a correctable decision", `${observed}\nHOLD`],
+  ["an approval after a correctable decision", `${observed}\nVERIFIED feature.test.ts`],
+  ["two decisions in one object", `{"decision":"HOLD",${observed.slice(1)}`],
+  ["two objections in one object", `${observed.slice(0, -1)},"objection":"missing guest coverage"}`],
+  ["a non-breaking space between the fields", `{"decision":\u00a0${observed.slice('{"decision":'.length)}`],
+  ["an unknown field", `${observed.slice(0, -1)},"verdict":"HOLD"}`],
+  ["another decision", observed.replace("CORRECTABLE", "HOLD")],
+  ["a truncated decision", observed.slice(0, -2)],
   ["a blank objection", correctable(" ")],
-  ["a line break inside the objection", objection.replace("guest ", "guest\n")],
-  ["a decision inside Markdown", "```json\n" + objection + "\n```"],
+  ["a line break inside the objection", observed.replace("guest ", "guest\n")],
+  ["a decision inside Markdown", "```json\n" + observed + "\n```"],
 ])("%s spends the closing read, and a changed patch cannot reopen it", async (_, answer) => {
   const { pr, reviewer, next } = await spentOnBlocker("auto");
   await respond(pr, "final-1", "fixed: greet by name");
