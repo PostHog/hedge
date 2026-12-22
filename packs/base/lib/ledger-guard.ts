@@ -1,5 +1,5 @@
 import { readlinkSync, realpathSync } from "node:fs";
-import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { commandsIn, pipelinesIn, shellCommand, shellInput, shells, shellTools, type Command, type Scope } from "./shell-words.ts";
 
 export type ToolCall = { tool_name: string; tool_input: Record<string, unknown>; cwd?: string };
@@ -1109,22 +1109,27 @@ const scriptEntries = ["hedge", "fleet", "cli.ts", "cli.js", "cli.mjs", "cli.cjs
 const scriptShells = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "fish"]);
 const runtimes = new Set(["bun", "node", "deno", "tsx", "ts-node"]);
 
-const plainBraceEnding = /^[^$`]*\}[\w./-]*(\.\w+)$/;
+const braceEntries = [...scriptEntries, "cli"];
+const plainEnding = /^[\w./@*?-]*$/;
 
-function braceMayNameEntry(raw: string): boolean {
-  if (!unquoted(raw, "{")) return false;
-  const extension = plainBraceEnding.exec(raw)?.[1]?.toLowerCase();
-  return extension === undefined || scriptEntries.some((entry) => extname(entry) === extension);
+function patternNames(parsed: GlobSegment[] | "any", names: string[], globOpts: GlobOptions): boolean {
+  if (parsed === "any") return true;
+  const last = parsed.at(-1);
+  return last === undefined || names.some((name) => segmentMatches(last, { kind: "literal", text: name }, globOpts));
+}
+
+function braceMayName(raw: string): boolean {
+  const ending = raw.slice(raw.lastIndexOf("}") + 1);
+  return !plainEnding.test(ending) || patternNames(parseGlob(`*${ending}`, "/", "/") ?? "any", braceEntries, { dotglob: true, nocaseglob: true });
 }
 
 function mayName(raw: string, text: string, names: string[], globOpts: GlobOptions): boolean {
   if (names.includes(basename(text))) return true;
   if (!unquotedPattern(raw)) return false;
   const parsed = parseGlob(raw, "/", "/");
-  if (parsed === undefined) return braceMayNameEntry(raw);
-  if (parsed === "any") return true;
-  const last = parsed.at(-1);
-  return last === undefined || names.some((name) => segmentMatches(last, { kind: "literal", text: name }, globOpts));
+  if (parsed !== undefined && patternNames(parsed, names, globOpts)) return true;
+  if (!unquoted(raw, "{")) return false;
+  return expansion.test(raw) ? parsed === undefined : braceMayName(raw);
 }
 
 function scriptAt(command: Command, globOpts: GlobOptions): number | undefined {
