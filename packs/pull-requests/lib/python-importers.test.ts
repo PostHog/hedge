@@ -10,7 +10,7 @@ afterEach(cleanFixtures);
 
 const changed = "shop/tests/test_table.py";
 
-async function reviewAfter(files: Record<string, string>, alsoChanged: string[] = []) {
+async function reviewAfter(files: Record<string, string>, alsoChanged: string[] = [], folder = ".") {
   const repository = fixture("hedge-python-importers-");
   const save = async (contents: Record<string, string>) => {
     for (const [path, text] of Object.entries(contents)) {
@@ -27,7 +27,7 @@ async function reviewAfter(files: Record<string, string>, alsoChanged: string[] 
   let searches = 0;
   const run: Run = (command) => {
     if (command[1] === "grep") searches++;
-    const result = Bun.spawnSync(command, { cwd: repository, stdout: "pipe", stderr: "pipe" });
+    const result = Bun.spawnSync(command, { cwd: join(repository, folder), stdout: "pipe", stderr: "pipe" });
     return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
   };
   const { breaks } = carryBreaks(gitCommitReader(run, () => []), head, new Set([read]), () => false);
@@ -40,13 +40,13 @@ const importerOf = async (...change: Parameters<typeof reviewAfter>) =>
 const unrelated: [string, string][] = [
   ["a method and its call", "class Runner:\n    def test_table(self):\n        return 1\n\n    def run(self):\n        return self.test_table()\n"],
   ["a function argument", "import os\n\ndef copy(source, test_table, *, limit=1):\n    return os.path.join(source, test_table)\n"],
-  ["a keyword argument over several lines", "from shop import copy\n\ncopy(\n    source=1,\n    test_table=2,\n)\n"],
+  ["an annotated argument over several lines", "def config(\n    source: dict[str, int],\n    *,\n    test_table: str = \"rows\",\n) -> dict:\n    return {\"id\": test_table, \"name\": test_table.lower()}\n"],
   ["a method of an imported object", "from shop.client import client\n\nclient.test_table()\n"],
   ["an attribute of self", "class Runner:\n    def __init__(self, table):\n        self.test_table = table\n        self.name = self \\\n            .test_table.name\n"],
-  ["an attribute of cls", "class Runner:\n    @classmethod\n    def run(cls):\n        return cls.test_table.name\n"],
+  ["an attribute of cls", "class Runner:\n    @classmethod\n    def run(cls, table):\n        cls.test_table: str = table\n        return cls.test_table.name\n"],
   ["a method beside a formatted string", "def test_table(name):\n    return f'{name}: {{\"rows\"}}'\n"],
   ["a comment", "limit = 1  # test_table doesn't import this\n"],
-  ["a one-line function beside an import", "import os; test_table = 1\ndef test_table(): import os\n"],
+  ["a one-line function beside an import", "import os; test_table()\ndef test_table(): import os\n"],
 ];
 
 for (const [shape, code] of unrelated) {
@@ -74,6 +74,14 @@ const importing: [string, string][] = [
   ["a formatted string that reuses its quote", "import runpy\n\nprint(f\"{runpy.run_path(\"shop/tests/test_table.py\")[\"rows\"]}\")\n"],
   ["a formatted string that passes the name on", "from shop.load import load\n\nprint(f\"{load(\"test_table\").rows}\")\n"],
   ["a keyword that a loader reads", "from importlib import import_module\n\nfor name in dict(test_table=True):\n    import_module(f\"shop.tests.{name}\")\n"],
+  ["a keyword that another file may load", "from shop.load import load\n\nload(test_table=True)\n"],
+  ["a keyword in a file with an argument of the same name", "from shop.load import load\n\ndef rows(test_table):\n    return load(test_table=True)\n"],
+  ["a member that a loader may read by name", "from shop.load import Suites\n\nclass Mine(Suites):\n    test_table = 1\n"],
+  ["an annotated member", "from shop.load import Suites\n\nclass Mine(Suites):\n    test_table: int\n"],
+  ["an attribute that a base class may load", "from shop.load import Suites\n\nclass Mine(Suites):\n    def rows(self):\n        return self.test_table.rows\n"],
+  ["a name that nothing in the file defines", "print(test_table.rows)\n"],
+  ["a star import beside an argument of the same name", "from shop.tests import *\n\ndef copy(test_table):\n    return test_table\n\nprint(test_table.rows)\n"],
+  ["a formatted string with literal braces", "from shop.load import load\n\ndef rows(test_table):\n    return f\"}} {load({\"test_table\": 1})}\"\n"],
   ["an attribute that a loader fills", "class Suite:\n    def __getattr__(self, name):\n        return __import__(f\"shop.tests.{name}\")\n\n    def rows(self):\n        return self.test_table.rows\n"],
   ["an import after a comment that ends in a carriage return", "# header\rfrom shop.tests import test_table\r"],
   ["a string this reader cannot close", "name = 'open\n\ndef test_table():\n    pass\n"],
@@ -103,6 +111,7 @@ test("a Python test carries when code only shares a name with another test that 
 test("a file that is not plain Python still needs a review when it names a Python test", async () => {
   expect(await importerOf({ "bin/check": "#!/bin/sh\ncd shop/tests && pytest -k test_table\n" })).toEqual(["bin/check"]);
   expect(await importerOf({ "shop/fast.pyx": "from shop.tests cimport test_table\n" })).toEqual(["shop/fast.pyx"]);
+  expect(await importerOf({ "shop/fast.pyx": "#!python\nfrom shop.tests cimport test_table\ndef rows(test_table): pass\n" })).toEqual(["shop/fast.pyx"]);
   expect(await importerOf({ "bin/worker": "#!/usr/bin/env python3\ndef test_table(): pass\n" })).toEqual([]);
 });
 
@@ -121,4 +130,10 @@ test("one search covers each changed Python test and each test that imports one"
     "shop/tests/test_beta.py": "from .test_table import rows\n",
     "shop/app.py": "from .tests.test_beta import rows\n",
   })).toEqual(["shop/app.py"]);
+});
+
+test("a run from a subfolder reads the file that names the test, not its namesake at the root", async () => {
+  const root = { "conftest.py": "def test_table(): pass\n" };
+  expect(await importerOf({ ...root, "shop/conftest.py": "from .tests import test_table\n" }, [], "shop")).toEqual(["shop/conftest.py"]);
+  expect(await importerOf({ ...root, "shop/app.py": "def test_table(): pass\n" }, [], "shop")).toEqual([]);
 });

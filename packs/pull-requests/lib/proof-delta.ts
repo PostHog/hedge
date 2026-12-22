@@ -137,7 +137,7 @@ function whyNotQuiet(reader: CommitReader, commit: string, parent: string) {
   if (odd.length) return `a change to the mode or type of a test file: ${listed(odd)}`;
   const tests = changedTests(changes);
   const importer = codeImporter(reader, commit, tests);
-  if (importer) return `a change to a test that code imports: ${tests.length > 1 ? "one of " : ""}${listed(tests)}, imported by ${importer}`;
+  if (importer) return `a change to a test that code imports: ${tests.length > 1 ? "one of " : ""}${tests.join(", ")}, imported by ${importer}`;
   return "a change the gate does not count as test-only";
 }
 
@@ -193,7 +193,7 @@ export function gitCommitReader(run: Run, baseRefs: () => string[]): CommitReade
     },
     filesNaming: (commit, words) => {
       const pattern = words.length === 1 ? ["-F", "-w", "-e", words[0]!] : ["-E", "-w", "-e", words.join("|")];
-      const result = run(["git", "grep", "--no-color", "-z", "-l", ...pattern, commit, "--", ":(top)"]);
+      const result = run(["git", "grep", "--no-color", "--full-name", "-z", "-l", ...pattern, commit, "--", ":(top)"]);
       if (result.code === 1 && !result.stdout) return [];
       if (result.code !== 0) return undefined;
       return result.stdout.split("\0").filter(Boolean).map((hit) => hit.slice(commit.length + 1));

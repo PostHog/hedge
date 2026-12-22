@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isolateGit } from "../../src/testing/git.ts";
@@ -12,10 +12,10 @@ isolateGit();
 const roots: string[] = [];
 afterAll(() => { cleanFixtures(); roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })); });
 
-async function refusal(pr: Checkout, command: string) {
+async function refusal(pr: Checkout, command: string, folder = ".") {
   const root = mkdtempSync(join(tmpdir(), "push-carry-root-"));
   roots.push(root);
-  return (await guardCall({ tool_name: "Bash", tool_input: { command }, cwd: pr.repository }, pr.home, root))?.hookSpecificOutput.permissionDecisionReason;
+  return (await guardCall({ tool_name: "Bash", tool_input: { command }, cwd: join(pr.repository, folder) }, pr.home, root))?.hookSpecificOutput.permissionDecisionReason;
 }
 
 const lensAnswer = (findings: string) => `FINDINGS:\n${findings}\nCOVERED: app.ts, feature.txt, limits.test.ts\n`;
@@ -224,6 +224,14 @@ describe("a push to a pull request past its review budget", () => {
     await fresh();
     const test = await pr.commit("limits.test.ts", "export const most = 4;\n");
     expect(await refusal(pr, "git push origin feature")).toContain(`- ${short(test)}: a change to a test that code imports: limits.test.ts, imported by app.ts`);
+  });
+
+  test("is refused from a subfolder when a Python test it changes is imported by code there", async () => {
+    await fresh();
+    mkdirSync(join(pr.repository, "shop"));
+    await pr.commit("shop/app.py", "from . import test_table\n");
+    await pr.commit("shop/test_table.py", "rows = 1\n");
+    expect(await refusal(pr, "git push origin feature", "shop")).toContain("a change to a test that code imports: shop/test_table.py, imported by shop/app.py");
   });
 
   test("passes an exact revert of a commit since the read, and refuses one that is not exact", async () => {
