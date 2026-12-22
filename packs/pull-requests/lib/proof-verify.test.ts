@@ -3,6 +3,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseVerify, submittedFixes, verifiedFindings, verifyPrompt } from "./proof-verify.ts";
 import { knownBlockers, reviewedFindings } from "./proof-findings.ts";
+import { reviewBudget } from "./proof.ts";
 import { openRounds } from "./proof-store.ts";
 import { historyCap } from "./proof-review.ts";
 import { checkout, cleanFixtures, fakeModel, reviewHead, type Checkout } from "./proof-testing.ts";
@@ -152,23 +153,27 @@ test("a first malformed verify answer leaves the read unfinished, and the next r
   expect(await gate(pr)).toContain("review: HEAD reviewed in final read 1");
 });
 
-test("a second malformed answer is saved as an unreadable read: one blocker and an open line per fix, a spent read, and no reviewed HEAD", async () => {
+test("a second malformed answer is saved as an unreadable read: open fixes, no budget spent and no reviewed HEAD", async () => {
   const { pr, reviewed, reviewer } = await fixedPullRequest("VERIFY:\n- closed 1.1\n");
+  const budget = () => reviewBudget(pr.home, roundJson(pr, "1"));
   await failure(finalRead(pr, reviewed));
+  expect((await budget())?.spent).toBe(2);
 
   expect((await finalRead(pr, reviewed)).code).toBe(0);
 
   const findings = saved(pr, "final-1");
   expect(findings).toContain("- blocker | verify | the verify read gave no readable verdict (no verdict for 1.2)");
-  expect(findings).toContain("| the next read reads this delta again; at the cap only the user's --override runs it");
+  expect(findings).toContain("| this read does not spend a budget slot. Run the review again for this delta");
   expect(findings).toContain("- major | feature.ts:1 | open 1.1: the verify read gave no readable verdict");
   expect(findings).toContain("- major | feature.ts:2 | open 1.2: the verify read gave no readable verdict");
   expect(roundJson(pr, "final-1").unreadable).toBe(true);
+  expect((await budget())?.spent).toBe(1);
   expect(openRounds(pr.home).map(({ round }) => round)).not.toContain("final-1");
   const output = await gate(pr);
   expect(output).toContain(`review: HEAD not reviewed, last review covered ${reviewed.slice(0, 7)}`);
   reviewer.answer("VERIFY:\n- closed 1.1\n- closed 1.2\n");
   expect((await finalRead(pr, reviewed)).code).toBe(0);
+  expect((await budget())?.spent).toBe(2);
   expect(reviewer.prompts().at(-1)).toContain("1.1: - major | feature.ts:1");
 });
 

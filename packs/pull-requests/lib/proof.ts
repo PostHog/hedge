@@ -131,9 +131,9 @@ function finalReadPhase(value: string): FinalReadPhase {
 
 type CapRead = { reservation: string; spends: boolean; marked: boolean };
 type Spent = { reads: CapRead[]; names: string[]; reservations: string[]; finished: string[] };
-type ReservedAs = { reservationId?: string; startedAt?: string; commit?: string; scope?: string; phase?: FinalReadPhase; conflictRead?: boolean; capped?: unknown };
+type ReservedAs = { reservationId?: string; startedAt?: string; commit?: string; scope?: string; phase?: FinalReadPhase; conflictRead?: boolean; unreadable?: true; capped?: unknown };
 const reservationOf = ({ reservationId, startedAt, commit, scope, phase }: ReservedAs) => JSON.stringify([reservationId, startedAt, commit, scope, phase]);
-const capReadOf = (round: ReservedAs): CapRead => ({ reservation: reservationOf(round), spends: !round.conflictRead, marked: "capped" in round });
+const capReadOf = (round: ReservedAs): CapRead => ({ reservation: reservationOf(round), spends: !round.conflictRead && round.unreadable !== true, marked: "capped" in round });
 
 export async function savedFindings(directory: string) {
   try { return await readFile(join(directory, "findings.md"), "utf8"); }
